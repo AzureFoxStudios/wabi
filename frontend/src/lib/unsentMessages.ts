@@ -10,7 +10,7 @@ import { get, writable, type Readable } from 'svelte/store';
 import type { Message } from './socket-types';
 import type { MessageType } from '../../../packages/wabi-protocol/src/generated/MessageType';
 import type { MessagePayload, QueuedAction } from './wabidb/types';
-import { getWabiDB } from './wabidb';
+import { getWabiDB, openWabiDB } from './wabidb';
 import { MESSAGE_QUEUE_ACTIONS } from './wabidb/queue/groupPolicy';
 import { getSocket } from './socketConnection';
 import { channels, currentChannel, joinChannel } from './channelStore';
@@ -86,15 +86,17 @@ async function read(here: boolean): Promise<void> {
 /** Follow the queue from now on. Returns the way to stop. */
 export function followUnsentMessages(): () => void {
 	whenUnanswered(askTheRoom);
-	const db = getWabiDB();
-	if (!db) return () => {};
 	const failed = (error: unknown) => console.warn('[queue] Could not read what waits on this device', error);
-	const stop = [
-		db.onChange((here) => void read(here).catch(failed)),
-		groupMembership.onContextChanged(() => void read(false).catch(failed))
-	];
-	void read(false).then(_askAboutUnanswered).catch(failed);
-	return () => stop.forEach((end) => end());
+	/** Signed in just now, or the page is new: the rooms can be here before the queue has been read. */
+	const start = () => void read(false).then(_askAboutUnanswered).catch(failed);
+	let over = false;
+	let stop: Array<() => void> = [];
+	void openWabiDB().then((db) => {
+		if (over) return;
+		stop = [db.onChange((here) => void read(here).catch(failed)), groupMembership.onContextChanged(start)];
+		start();
+	}).catch(failed);
+	return () => { over = true; stop.forEach((end) => end()); };
 }
 
 /** What a row says about its message. */
@@ -173,11 +175,17 @@ function isTheSame(stored: Message, row: Message): boolean {
 	return stored.text === envelope && (isE2eeEnvelopeText(envelope) || mediaOf(stored) === mediaOf(row));
 }
 
+/** The rooms that came over the line that stands now. */
+let arrivedOver: { sock: object | null; rooms: Set<string> } = { sock: null, rooms: new Set() };
+
 /**
  * The latest messages of a room came from the server. What it has of ours arrived; the rest is put
  * back, and where nobody knows, it is decided now or shortly after. `before`: the rows that stood here.
  */
 export function _roomArrived(channelId: string, stored: Message[], before: Message[] = []): void {
+	const sock = getSocket();
+	if (arrivedOver.sock !== sock) arrivedOver = { sock, rooms: new Set() };
+	arrivedOver.rooms.add(channelId);
 	for (const message of stored) _messageArrived(channelId, message.clientMessageId);
 	const arrived = new Set(stored.map((message) => message.clientMessageId).filter(Boolean));
 	for (const action of keptIn(channelId)) if (!arrived.has(of(action).clientMessageId)) place(action);
@@ -187,7 +195,6 @@ export function _roomArrived(channelId: string, stored: Message[], before: Messa
 	const named = new Set(before.filter((message) => isStoredRow(message) && message.clientMessageId).map((message) => message.id));
 	const nameless = stored.filter((message) => !message.clientMessageId && !named.has(message.id) && isOwnMessage(message, get(currentUser)));
 	const sentAt = new Map(keptIn(channelId).map((action) => [of(action).clientMessageId, action.attemptedAt]));
-	const sock = getSocket();
 	for (const row of openRows(channelId)) {
 		const at = sentAt.get(String(row.clientMessageId)) ?? row.timestamp;
 		const found = nameless.findIndex((message) => message.timestamp >= at - CLOCKS_MS && isTheSame(message, row));
@@ -221,16 +228,20 @@ function askTheRoom(channelId: string, sock: object): void {
 	}, patience.ask);
 }
 
-/** Signed in, and the rooms are here: one that nobody has open does not come by itself. */
+/** Signed in, and the list of rooms is here: find out about every message without an answer. */
 export function _askAboutUnanswered(): void {
 	if (!groupMembership.ready()) return;
 	const open = new Set([get(currentChannel), ...roomsInView()]);
-	const asked = new Set<string>();
-	for (const action of get(kept).filter(isUndecided)) {
-		const { channelId, clientMessageId } = of(action);
-		if (!get(channels).some((channel) => channel.id === channelId)) notConfirmed(channelId, clientMessageId);
-		else if (!open.has(channelId) && !asked.has(channelId)) joinChannel(channelId);
-		asked.add(channelId);
+	const undecided = get(kept).filter(isUndecided).map(of);
+	for (const channelId of new Set(undecided.map((message) => message.channelId))) {
+		if (!get(channels).some((channel) => channel.id === channelId)) {
+			for (const message of undecided) if (message.channelId === channelId) notConfirmed(channelId, message.clientMessageId);
+		} else if (arrivedOver.sock === getSocket() && arrivedOver.rooms.has(channelId)) {
+			_roomArrived(channelId, (get(channelMessages)[channelId] ?? []).filter(isStoredRow));
+		} else if (!open.has(channelId)) {
+			// One that somebody has open comes by itself.
+			joinChannel(channelId);
+		}
 	}
 }
 

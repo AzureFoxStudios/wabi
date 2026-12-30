@@ -5,6 +5,7 @@
 	import Icon from '../ui/Icon.svelte';
 	import LoadLine from '../ui/LoadLine.svelte';
 	import Segmented from '../ui/Segmented.svelte';
+	import { copyOrSay } from '$lib/clipboard';
 	import { getServerUrl } from '$lib/serverUrl';
 	import { closedToOthers } from '$lib/tunnelDoor';
 	import { getAuthToken } from '$lib/authSession';
@@ -149,22 +150,7 @@
 
 	async function copyText(text: string, label: string): Promise<void> {
 		const owner = requestOwner;
-		try {
-			await navigator.clipboard.writeText(text);
-		} catch {
-			// Fallback for non-secure contexts.
-			if (!owner?.active) return;
-			const ta = document.createElement('textarea');
-			ta.value = text;
-			ta.style.position = 'fixed';
-			ta.style.opacity = '0';
-			document.body.appendChild(ta);
-			ta.select();
-			const success = document.execCommand('copy');
-			ta.remove();
-			if (!success) return;
-		}
-		if (!owner?.active) return;
+		if (!await copyOrSay(text) || !owner?.active) return;
 		copied = label;
 		clearTimeout(copyTimer);
 		copyTimer = setTimeout(() => { copied = ''; }, 1500);

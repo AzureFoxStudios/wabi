@@ -17,6 +17,7 @@
 	import { startChannelDockSync } from '$lib/channelDockPanels';
 	import { startMessageLinks } from '$lib/messageLinks';
 	import { startAskedPlaces } from '$lib/pwa/deepLink';
+	import { startUnsentMessages } from '$lib/unsentNotice';
 	import { forgetAskedPlace, noteAskedPlace, placeWasAsked } from '$lib/askedPlace';
 	import { startPanelWindows } from '$lib/windowing/panelWindows';
 	import { DOCK_DEFAULT_PANEL, DOCK_MIN_PANEL, dockWidthFor, resizeKeyWidth } from '$lib/dockClamp';
@@ -620,6 +621,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	onMount(startChannelDockSync);
 	onMount(startMessageLinks);
 	onMount(startAskedPlaces);
+	onMount(startUnsentMessages);
 	onMount(startOldBotKeysNotice);
 	onMount(startGameScreenshots);
 	// Floating panels come back where they were left, each account with its own.

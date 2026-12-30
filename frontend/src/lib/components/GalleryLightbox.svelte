@@ -12,7 +12,8 @@
 	import Menu from './ui/Menu.svelte';
 	import SpoilerCover from './ui/SpoilerCover.svelte';
 	import { openShareModal } from '$lib/shareStore';
-	import { buildShareLink, buildShareRefText, copyToClipboard } from '$lib/shareToChannel';
+	import { buildShareLink, buildShareRefText } from '$lib/shareToChannel';
+	import { copyOrSay } from '$lib/clipboard';
 	import { galleryRef } from '$lib/galleryRef';
 	import { uncover } from '$lib/spoilers';
 	import {
@@ -248,8 +249,8 @@
 					triggerLabel={$_('messages.viewer.more_actions')}
 					align="end"
 					items={[
-						{ id: 'link', label: $_('gallery.copy_link'), icon: 'link', onSelect: () => void copyToClipboard(buildShareLink(record)) },
-						{ id: 'ref', label: $_('gallery.copy_ref'), icon: 'at', onSelect: () => void copyToClipboard(buildShareRefText(record)) },
+						{ id: 'link', label: $_('gallery.copy_link'), icon: 'link', onSelect: () => void copyOrSay(buildShareLink(record)) },
+						{ id: 'ref', label: $_('gallery.copy_ref'), icon: 'at', onSelect: () => void copyOrSay(buildShareRefText(record)) },
 						...(mayCover(item) ? [{ id: 'spoiler', label: $_(item.spoiler ? 'gallery.unmark_spoiler' : 'gallery.mark_spoiler'), icon: item.spoiler ? 'eye' as const : 'eyeOff' as const, onSelect: () => onSpoiler(item, !item.spoiler) }] : [])
 					]}
 				><Icon name="more" /></Menu>

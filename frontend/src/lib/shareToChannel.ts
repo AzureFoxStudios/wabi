@@ -54,10 +54,4 @@ export function buildShareRefText(record: ObjectRefRecord): string {
 	return `^${KIND_NS[record.kind]}/${slug}`;
 }
 
-export async function copyToClipboard(text: string): Promise<void> {
-	try {
-		await navigator.clipboard.writeText(text);
-	} catch {
-		/* ignore */
-	}
-}
+export { copyToClipboard } from './clipboard';

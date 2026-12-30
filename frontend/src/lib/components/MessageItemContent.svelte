@@ -25,24 +25,12 @@
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { inkFor } from '$lib/theme/identity';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import { tick } from 'svelte';
-	import { get } from 'svelte/store';
-	import { composerHandoff, dismissComposerHandoff, stageComposerHandoff } from '$lib/composerHandoff';
-	import { _removeOptimisticMessage, isUnsentRow } from '$lib/messageStore';
-	import { showToast } from '$lib/toast';
+	import { isUnsentRow } from '$lib/messageStore';
+	import { unsentActs } from '$lib/unsentActions';
 
 	export let message: Message;
 	export let messageDomId = '';
 	$: notOnServer = isUnsentRow(message);
-	const removeRow = () => _removeOptimisticMessage(currentChannel, message.id);
-	/** The text goes back into the message box; the row goes once the box has it. */
-	async function takeBack(): Promise<void> {
-		try { stageComposerHandoff(currentChannel, message.text, () => true); } catch { showToast($_('delivery.box_closed'), 'error'); return; }
-		const waiting = get(composerHandoff);
-		await tick();
-		if (waiting && get(composerHandoff)?.id === waiting.id) { dismissComposerHandoff(waiting.id); showToast($_('delivery.box_closed'), 'error'); return; }
-		removeRow();
-	}
 	export let author: User | undefined;
 	export let displayUsername: string;
 	export let replyToMsg: Message | undefined;
@@ -376,9 +364,9 @@
 		<MessageDeliveryRow
 			{ownMessage}
 			deliveryState={message.deliveryState}
+			deliveryOutcome={message.deliveryOutcome}
 			deliveryError={message.deliveryError}
-			onTakeBack={notOnServer && message.text?.trim() ? takeBack : undefined}
-			onRemove={notOnServer ? removeRow : undefined}
+			acts={notOnServer ? unsentActs(currentChannel, message) : null}
 		/>
 		{#if ownMessage && !message.deliveryState && message.persistenceState}
 			<MessagePersistenceRow

@@ -1227,12 +1227,14 @@ export class SocketManager {
 		on('message-error', (raw: unknown) => {
 			const failure = parseMessageFailure(raw);
 			if (!failure) return;
+			// The server does not know either whether it was written. That is found out like an answer that never came.
+			if (failure.outcome === 'unknown') { messageDeliveries.unconfirm(sock, failure); return; }
 			failure.error = sendRefusalText(raw) ?? failure.error;
 			messageDeliveries.settle(sock, failure);
 			_updateOptimisticMessage(failure.channelId,
 				message => message.clientMessageId === failure.clientMessageId && isOwnMessage(message, get(currentUser)) &&
-					Boolean(message.deliveryState) && (message.deliveryOutcome !== 'rejected' || failure.outcome === 'rejected'),
-				{ deliveryState: 'failed', deliveryError: failure.outcome === 'unknown' ? undefined : failure.error, deliveryOutcome: failure.outcome });
+					Boolean(message.deliveryState),
+				{ deliveryState: 'failed', deliveryError: failure.error, deliveryOutcome: 'rejected' });
 			void getWabiDB()?.settleMessageReceipt(failure.channelId, failure.clientMessageId, realm,
 				{ status: 'failed', error: failure.error, outcome: failure.outcome, reason: failure.reason }).catch(error => console.warn('[queue] Could not record message rejection', error));
 		});

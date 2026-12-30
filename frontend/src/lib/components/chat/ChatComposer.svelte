@@ -352,10 +352,13 @@ import type { MediaAlbum } from '$lib/api';
 		if (!waiting || waiting.channelId !== effectiveChannel || postingBlocked || editingMessage) return;
 		untrack(() => {
 			const next = appendHandoffText(messageInput, waiting.text, composerInputMaxLength ?? 0);
-			if (next === null) { dismissComposerHandoff(waiting.id); showToast($_('chat_composer.reference_too_long'), 'error'); return; }
+			if (next === null) { dismissComposerHandoff(waiting.id); if (!waiting.returned) showToast($_('chat_composer.reference_too_long'), 'error'); return; }
 			if (takeComposerHandoff(waiting.id, effectiveChannel) === null) return;
-			composerEntities = reconcileMessageEntities(messageInput, next, composerEntities);
+			const { replyTo, entities = [] } = waiting.returned ?? {};
+			const at = next.length - waiting.text.length;
+			composerEntities = [...reconcileMessageEntities(messageInput, next, composerEntities), ...entities.map(entity => ({ ...entity, start: entity.start + at, end: entity.end + at }))];
 			messageInput = next; previousComposerInput = next;
+			replyingTo ??= ($channelMessages[effectiveChannel] ?? []).find((message: Message) => message.id === replyTo) ?? null;
 			textareaElement?.focus();
 		});
 	});
@@ -655,7 +658,8 @@ import type { MediaAlbum } from '$lib/api';
 			});
 			if (!operationCurrent()) return;
 			if (result.reason) {
-				showToast(result.sent > 0 ? $_('chat_composer.sent_partial', { values: { sent: result.sent, total: payloads.length } }) : $_('chat_composer.message_not_sent'), 'error');
+				// Part of a long message is on its way: that is worth saying beside the reason.
+				if (!result.told || result.sent > 0) showToast(result.sent > 0 ? $_('chat_composer.sent_partial', { values: { sent: result.sent, total: payloads.length } }) : $_('chat_composer.message_not_sent'), 'error');
 			} else if (!messageInput) {
 				suggestions?.close(); showMediaMenu = false; sendCooldownMessage = '';
 				sendTyping(false, draftChannel);
@@ -706,7 +710,7 @@ import type { MediaAlbum } from '$lib/api';
 			})
 		});
 		if (!operationCurrent()) return;
-		if (result.reason) { showToast($_('chat_composer.gif_not_sent'), 'error'); return; }
+		if (result.reason) { if (!result.told) showToast($_('chat_composer.gif_not_sent'), 'error'); return; }
 		suggestions?.close();
 		showEmojiPicker = false;
 		showMediaMenu = false;
@@ -739,7 +743,7 @@ import type { MediaAlbum } from '$lib/api';
 				}))
 			});
 			if (!operationCurrent()) return;
-			if (result.reason) showToast($_('chat_composer.message_not_sent'), 'error');
+			if (result.reason) { if (!result.told) showToast($_('chat_composer.message_not_sent'), 'error'); }
 			else {
 				showEmojiPicker = false;
 				textareaElement?.focus({ preventScroll: true });
@@ -847,7 +851,7 @@ import type { MediaAlbum } from '$lib/api';
 					accepted: () => transaction.settle(draft => settleComposerUpload(draft, submitted, !channelForceSpoiler)) });
 				if (!operationCurrent()) return;
 				if (result.reason) {
-					showToast($_('chat_composer.uploaded_not_sent'), 'error');
+					if (!result.told) showToast($_('chat_composer.uploaded_not_sent'), 'error');
 					return;
 				}
 				// Files chosen meanwhile are waiting in their card: then there is no room to linger.

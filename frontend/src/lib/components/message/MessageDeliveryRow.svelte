@@ -1,33 +1,31 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import type { Message } from '$lib/socket-types';
+	import type { UnsentActs } from '$lib/unsentActions';
 
 	let {
 		ownMessage,
 		deliveryState,
+		deliveryOutcome,
 		deliveryError,
-		onTakeBack,
-		onRemove
+		acts = null
 	}: {
 		ownMessage: boolean;
 		deliveryState?: Message['deliveryState'];
+		deliveryOutcome?: Message['deliveryOutcome'];
 		deliveryError?: string;
-		/** The server does not have it: its text can go back into the message box … */
-		onTakeBack?: () => void;
-		/** … or the row can go, here only. */
-		onRemove?: () => void;
+		/** What its writer can do with it while the server does not have it. */
+		acts?: UnsentActs | null;
 	} = $props();
 
 	let statusText = $derived(
 		deliveryState === 'queued'
 			? $_('delivery.queued')
 			: deliveryState === 'sending'
-			? $_('delivery.sending')
-			: deliveryState === 'failed'
-				? deliveryError?.trim()
-					? deliveryError
-					: $_('delivery.unconfirmed')
-				: null
+				? $_(deliveryOutcome === 'unknown' ? 'delivery.checking' : 'delivery.sending')
+				: deliveryState === 'failed'
+					? deliveryError?.trim() || $_('delivery.unconfirmed')
+					: null
 	);
 </script>
 
@@ -41,10 +39,12 @@
 	>
 		{statusText}
 	</div>
-	{#if deliveryState === 'failed' && onRemove}
+	{#if acts}
 		<div class="message-delivery-acts">
-			{#if onTakeBack}<button type="button" class="w-btn w-btn--sm" onclick={onTakeBack}>{$_('delivery.take_back')}</button>{/if}
-			<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={onRemove}>{$_('delivery.remove')}</button>
+			{#if acts.tryAgain}<button type="button" class="w-btn w-btn--sm" onclick={acts.tryAgain}>{$_('delivery.try_again')}</button>{/if}
+			{#if acts.edit}<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={acts.edit}>{$_('delivery.edit')}</button>{/if}
+			{#if acts.copy}<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={acts.copy}>{$_('delivery.copy')}</button>{/if}
+			{#if acts.remove}<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={acts.remove}>{$_('delivery.remove')}</button>{/if}
 		</div>
 	{/if}
 {/if}
