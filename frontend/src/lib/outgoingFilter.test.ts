@@ -35,6 +35,7 @@ test('every place that sends words asks the filter, or says here why not', () =>
 	const places: Record<string, 'asks' | `no: ${string}`> = {
 		'components/chat/ChatComposer.svelte': 'asks',
 		'components/DirectDmDialog.svelte': 'asks',
+		'components/ForwardDialog.svelte': 'asks',
 		'components/MessageList.svelte': 'asks',
 		'components/QuickResourcesPanel.svelte': 'asks',
 		'components/ShareToChannelModal.svelte': 'asks',
@@ -48,7 +49,21 @@ test('every place that sends words asks the filter, or says here why not', () =>
 	for (const file of new Glob('**/*.{ts,svelte}').scanSync(root)) {
 		if (/\.test\.ts$/.test(file)) continue;
 		const source = readFileSync(root + file, 'utf8');
-		if (/\b(sendMessage|sendChatMessage|sendDirectMessage|editMessage)\(/.test(source)) found[file] = /\bfilterOutgoing\(/.test(source) ? 'asks' : 'no';
+		if (/\b(sendMessage|sendChatMessage|sendDirectMessage|editMessage)\(|emit\('message'/.test(source)) found[file] = /\bfilterOutgoing\(/.test(source) ? 'asks' : 'no';
 	}
 	expect(found).toEqual(Object.fromEntries(Object.entries(places).map(([file, answer]) => [file, answer.split(':')[0]])));
+});
+
+test('and where words leave in several ways, each of them asks', () => {
+	const part = (file: string, from: string) => {
+		const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+		expect(source).toContain(from);
+		const rest = source.slice(source.indexOf(from) + from.length);
+		return rest.slice(0, rest.search(/\n\t(async )?function /));
+	};
+	const composer = './components/chat/ChatComposer.svelte';
+	expect(part(composer, 'function outgoing(')).toContain('filterOutgoing(');
+	expect(part(composer, 'async function handleSubmit(')).toMatch(/filterOutgoing\([^]*editMessage\([^]*outgoing\(typed\)/);
+	for (const sends of ['async function handleGifSelect(', 'async function uploadSelectedFiles(']) expect(part(composer, sends)).toContain('outgoing(');
+	expect(part('./components/MessageList.svelte', 'async function saveEdit(')).toMatch(/filterOutgoing\([^]*editMessage\(/);
 });

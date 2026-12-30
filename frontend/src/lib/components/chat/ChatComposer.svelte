@@ -3,8 +3,9 @@
 
 	import { createEventDispatcher, onDestroy, onMount, tick, untrack } from 'svelte';
 	import { composerDrafts, type ComposerDraft } from '$lib/composerDraftState';
+	import { isUnsentRow } from '$lib/messageStore';
 	import { sendComposerBatch } from '$lib/composerSendBatch';
-	import { settleComposerText, settleComposerUpload } from '$lib/composerSendSettlement';
+	import { settleComposerEdit, settleComposerText, settleComposerUpload } from '$lib/composerSendSettlement';
 	import { captureGroupAccess } from '$lib/groupAccess';
 	import { get } from 'svelte/store';
 	import { channelMessages, channels, currentChannel, currentUser, editMessage, emojis, getDMOtherUser, sendMessage, sendTyping, userLookup, type Emoji, type Message, type MessageEntity, type User } from '$lib/socket';
@@ -358,7 +359,7 @@ import type { MediaAlbum } from '$lib/api';
 	export async function receiveFiles(files: File[], mode: 'replace' | 'append'): Promise<void> { if (postingBlocked) return; const prepared = await prepareIncomingFiles(files); if (!operationCurrent() || prepared.length === 0) return; applySelectedFiles(prepared, mode); if (!$isMobile) textareaElement?.focus(); }
 	export function insertQuickMention(username: string): void { if (postingBlocked) return; const token = `@${username}`; const needsSpace = messageInput.length > 0 && !/\s$/.test(messageInput); const next = needsSpace ? `${messageInput} ${token} ` : `${token} `; composerEntities = reconcileMessageEntities(messageInput, next, composerEntities); messageInput = next; previousComposerInput = messageInput; suggestions?.close(); textareaElement?.focus(); }
 	export function startEditingLastMessage(): void { if (postingBlocked) return; const messages = $channelMessages[effectiveChannel] || []; // A message carries the author's socket id or "user-<dbId>" (history loaded after a channel switch uses the latter), so use the same test the message list does.
-		const userMessages = messages.filter((m: Message) => isOwnMessage(m, $currentUser)); if (userMessages.length > 0) { const last = userMessages[userMessages.length - 1]; editingMessage = last; messageInput = last.text; composerEntities = []; previousComposerInput = messageInput; } }
+		const userMessages = messages.filter((m: Message) => isOwnMessage(m, $currentUser)); if (userMessages.length > 0) { const last = userMessages[userMessages.length - 1]; if (isUnsentRow(last) && last.deliveryState !== 'sending') return; editingMessage = last; messageInput = last.text; composerEntities = []; previousComposerInput = messageInput; } }
 	function syncComposerEntities() { composerEntities = reconcileMessageEntities(previousComposerInput, messageInput, composerEntities); previousComposerInput = messageInput; }
 	function resetComposerEntityState() { composerEntities = []; previousComposerInput = messageInput; }
 	function resolveOutgoingPlaceEntities(text: string): MessageEntity[] { if (!composerEntities.length || !text) return []; return rebaseMessageEntitiesForText(text, composerEntities); }
@@ -539,12 +540,16 @@ import type { MediaAlbum } from '$lib/api';
 			const { id } = editingMessage;
 			const edited = filterOutgoing(messageInput.trim());
 			if (edited === null) return;
+			const submitted = snapshotDraft();
+			draftOwner.save(submitted);
+			const transaction = draftOwner.beginSend();
+			if (!transaction) return;
 			commandBusy = true;
-			// An edit that did not leave stays open with its words, and the reason has been said.
-			const left = await editMessage(effectiveChannel, id, edited).finally(() => (commandBusy = false));
-			if (!left || !operationCurrent() || editingMessage?.id !== id || messageInput !== typed) return;
-			editingMessage = null;
-			clearAfterSend();
+			try {
+				// An edit that did not leave stays open with its words, and the reason has been said.
+				if (await editMessage(effectiveChannel, id, edited)) transaction.settle(draft => settleComposerEdit(draft, submitted));
+				if (operationCurrent() && !messageInput) clearAfterSend();
+			} finally { commandBusy = false; transaction.finish(); }
 			return;
 		}
 

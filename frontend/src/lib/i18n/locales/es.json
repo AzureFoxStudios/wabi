@@ -10317,7 +10317,11 @@
     "remove": "Quitar",
     "box_closed": "El cuadro de mensaje no puede recibirlo ahora. El texto sigue aquí.",
     "not_sent": "No enviado: {reason}",
-    "edit_not_saved": "No se guardó el cambio. {reason}"
+    "edit_not_saved": "No se guardó el cambio. {reason}",
+    "edit_offline": "Sin conexión. El mensaje no se cambió.",
+    "edit_too_early": "Este mensaje aún no ha llegado. Guárdalo otra vez en un momento.",
+    "edit_not_open": "Este mensaje no está abierto en este dispositivo, así que no se puede editar aquí. No se cambió.",
+    "why_not_kept": "Este dispositivo no pudo guardarlo para después."
   },
   "limit_refusal": {
     "message_too_long": "Un mensaje puede tener como máximo 20.000 caracteres. Envía el resto en otro mensaje o como archivo.",

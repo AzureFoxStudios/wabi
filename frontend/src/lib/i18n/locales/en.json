@@ -10317,7 +10317,11 @@
     "remove": "Remove",
     "box_closed": "The message box cannot take it right now. The text stays here.",
     "not_sent": "Not sent: {reason}",
-    "edit_not_saved": "The edit was not saved. {reason}"
+    "edit_not_saved": "The edit was not saved. {reason}",
+    "edit_offline": "Not connected. The message was not changed.",
+    "edit_too_early": "This message has not arrived yet. Save it again in a moment.",
+    "edit_not_open": "This message is not open on this device, so it can’t be edited here. It was not changed.",
+    "why_not_kept": "This device could not keep it for later."
   },
   "limit_refusal": {
     "message_too_long": "A message can have at most 20,000 characters. Send the rest in a second one, or as a file.",

@@ -57,6 +57,29 @@ describe('the chat filter', () => {
 		expect(filtered('hi @Kai :rumor: https://bad.example/a?b www.fine.example', { terms: ['@kai', ':rumor:', 'bad.example'] })).toBe('hi ••• ••• ••• www.fine.example');
 	});
 
+	test('an address, or words that begin in a name, leave nothing behind', () => {
+		const cases: [term: string, text: string, sent: string][] = [
+			['mira@example.org', 'Write to Mira@example.org today', 'Write to ••• today'],
+			['mira sol', 'ask @mira sol about it', 'ask ••• about it'],
+			['aa:bb:cc:dd:ee:ff', 'it is aa:bb:cc:dd:ee:ff.', 'it is •••.'],
+			['mira@example.org', '`mail("mira@example.org")`', '`mail("•••")`'],
+			['rumor', 'rumor@example.org or mira@rumor.org', '•••@example.org or mira@•••.org']
+		];
+		for (const [term, text, sent] of cases) expect(filtered(text, { terms: [term] })).toBe(sent);
+	});
+
+	test('only a finished code block is code', () => {
+		expect(filtered('look ``` rumor')).toBe('look ``` •••');
+	});
+
+	test('knows words in Thai, whose marks are no letters', () => {
+		expect(filtered('ที่ดิน: https://th.example.org/ที่ดิน #ที่ทำงาน', { terms: ['ที่ดิน', 'งาน'] })).toBe('•••: https://th.example.org/ที่ดิน #ที่ทำงาน');
+	});
+
+	test('covers what others write wherever it stands', () => {
+		expect(applyChatFilter('#rumor `rumor` @kai rumor', 'incoming', settings).text).toBe('#••• `•••` @••• •••');
+	});
+
 	test('keeps back a whole message for a word anywhere in it', () => {
 		expect(applyChatFilter('https://example.org/rumor', 'outgoing', { ...settings, mode: 'hide' }).hidden).toBe(true);
 	});
