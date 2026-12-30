@@ -69,6 +69,17 @@ export async function storedFile(url: string, sealed?: { channelId: string; encr
 	return sealed ? (await import('$lib/e2ee')).decryptAttachmentBlob(sealed.channelId, blob, sealed.encryption) : blob;
 }
 
+/** The browser saves a stored file by itself and shows how far it is; only what it cannot read goes through the page. */
+export async function downloadStored(name: string, url: string, sealed?: Parameters<typeof storedFile>[1]): Promise<unknown> {
+	if (sealed || /^(?:data|blob):/.test(url)) return downloadThing(name, () => storedFile(url, sealed));
+	try {
+		return await (await import('$lib/fileLinks/takeFile')).downloadFile(url, fileName(name));
+	} catch (error) {
+		console.warn('[thing] download failed', error);
+		say('thing_menu.download_failed');
+	}
+}
+
 /** Hand a file to another app: only where there is a share sheet, elsewhere the entry stays away. */
 export function shareFile(name: string, bytes: () => Blob | Promise<Blob>): Act | undefined {
 	if (!hasShareSheet()) return undefined;

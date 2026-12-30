@@ -5,7 +5,7 @@
 <script lang="ts">
 	import { thing, type Thing } from '$lib/context-menu/thing';
 	import { refLink } from '$lib/context-menu/thingLinks';
-	import { downloadThing, storedFile } from '$lib/context-menu/thingActs';
+	import { downloadStored } from '$lib/context-menu/thingActs';
 	import { onMount, untrack } from 'svelte';
 	import { _, dateLocale } from '$lib/i18n';
 	import { openChannel } from '$lib/channelNavigation';
@@ -105,7 +105,7 @@
 				href: page ? refLink(page) : null,
 				copyText: page || link ? null : hit.title,
 				// A file sent in an encrypted room is opened in its message, where its key is.
-				download: link && !hit.state ? () => downloadThing(hit.title, () => storedFile(link)) : undefined
+				download: link && !hit.state ? () => downloadStored(hit.title, link) : undefined
 			})
 		};
 	}

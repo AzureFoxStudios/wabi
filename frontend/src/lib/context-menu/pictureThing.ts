@@ -1,7 +1,8 @@
 /** The menu of a picture or a file that somebody put on the server, wherever one is shown. */
 import { openUploadAndTell } from '$lib/openUpload';
 import { mediaUrl } from '$lib/mediaUrl';
-import { canCopyPicture, copyPicture, downloadThing, shareFile, storedFile } from './thingActs';
+import { showsInTab, openInTab } from '$lib/fileLinks/takeFile';
+import { canCopyPicture, copyPicture, downloadStored, shareFile, storedFile } from './thingActs';
 import type { Thing } from './openThing';
 import type { ThingActions } from './thingItems';
 
@@ -20,11 +21,11 @@ export function pictureThing({ title, url, sealed, open, more }: {
 		title,
 		actions: () => ({
 			open,
-			// A browser opens no address that is the picture itself.
-			newTab: sealed || /^(?:data|blob):/.test(url) ? undefined : () => window.open(mediaUrl(url), '_blank', 'noopener'),
+			// Not a sealed one, and not one whose address is the picture itself: a browser opens none of those.
+			newTab: !sealed && showsInTab(url) ? () => openInTab(url) : undefined,
 			copyPicture: canCopyPicture() ? () => copyPicture(bytes) : undefined,
 			share: shareFile(title, bytes),
-			download: () => downloadThing(title, bytes),
+			download: () => downloadStored(title, url, sealed),
 			...more?.()
 		})
 	};
@@ -38,7 +39,7 @@ export function uploadThing(name: string, url: string): Thing {
 		actions: () => ({
 			open: () => openUploadAndTell(mediaUrl(url), { name }),
 			share: shareFile(name, bytes),
-			download: () => downloadThing(name, bytes)
+			download: () => downloadStored(name, url)
 		})
 	};
 }
