@@ -9,7 +9,7 @@ import { NEW_SETTINGS } from './use-new.mjs';
 const table = JSON.parse(await readFile(new URL('../../docs/audits/authz-routes.json', import.meta.url))).routes;
 // Not asked: doors that fetch from other machines, or that carry somebody away from the app.
 const LEFT_OUT = /^\/(image-proxy|url-preview|steam\/(link|library)|lan\/discover)/;
-const reading = [...new Set(table.filter(({ method, path }) => method === 'GET' && !LEFT_OUT.test(path)).map(({ path }) => `/api${path}`))].sort();
+export const reading = [...new Set(table.filter(({ method, path }) => method === 'GET' && !LEFT_OUT.test(path)).map(({ path }) => `/api${path}`))].sort();
 
 /** Everybody who looks. `nobody` has not signed in. */
 export const VIEWERS = ['owner', 'admin_one', 'admin_two', 'moderator', 'member_01', 'member_02', 'member_03', 'member_04', 'member_05', 'member_07', 'member_08', 'member_10', 'member_25', 'guest', 'bot_helper', 'bot_news', 'bot_off', 'nobody'];
@@ -33,6 +33,7 @@ function choices(world, path, word) {
 export const POLICIES = ['payments_access', 'runtime_tuning', 'frontend_app_metadata', 'auth_policy', 'upload_limits', 'download_limits', 'community_node_access', 'community_node_announcements', 'translator_assist', 'staff_peer_actions', 'ai_space_marking', 'bot_blob_downloads', 'bots_paused', 'bot_activity_log', 'guest_profile_images', 'guest_default_media'];
 
 export function doors(world) {
+	if (world.doors) return world.doors; // own-data.mjs knows its rooms only when it sees them.
 	const list = [];
 	for (const path of reading) {
 		let forms = [path];

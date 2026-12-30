@@ -50,10 +50,10 @@ export async function storedRows(home) {
  * anew only when nobody is connected at a stop; after any other stop the file is
  * an older one, and comparing it would compare the past with itself.
  */
-export async function settle(program, home) {
+export async function settle(program, home, options) {
 	const height = async () => Number(/"watermark":(\d+)/.exec(await readFile(snapshotOf(home), 'utf8').catch(() => ''))?.[1] ?? -1);
 	const before = await height();
-	await stop(await start(program, home));
+	await stop(await start(program, home, options));
 	if (inOneFile(home)) return;
 	const after = await height(), database = new DatabaseSync(databaseOf(home), { readOnly: true });
 	const { seq } = database.prepare('select max(seq) as seq from applied_commit_seq').get();
@@ -125,6 +125,15 @@ export async function goBackToTheLog(program, home) {
 	for (const name of await readdir(engine(home))) if (/^(wabi\.sqlite3.*|projections|before-sqlite)$/.test(name)) await rename(`${engine(home)}/${name}`, `${aside}/${name}`);
 	for (const name of await readdir(written)) await rename(`${written}/${name}`, `${engine(home)}/${name}`);
 	return aside;
+}
+
+/** The ids of all rooms, and of everybody who is in one, those with the most rooms first, from a STOPPED copy. */
+export function roomsAndPeople(home) {
+	const database = new DatabaseSync(databaseOf(home), { readOnly: true });
+	const rooms = database.prepare('select key from channels').all().map(({ key }) => Buffer.from(key).toString());
+	const people = database.prepare('select user_id as id from channel_members group by user_id order by count(*) desc').all().map(({ id }) => id);
+	database.close();
+	return { rooms, people };
 }
 
 /** Of these messages, those that a STOPPED copy does not hold with the text they were sent with. */

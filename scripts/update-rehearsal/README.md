@@ -89,6 +89,23 @@ A difference that a document announces has a rule in `announced.mjs` with the
 name of that document. Every other difference is a finding, and the program
 ends with an error.
 
+## With your own data
+
+`own-data.mjs` does the same with a COPY of a real data folder: the old version, the move,
+a second start, the move from the log alone, whether the old version leaves the new data
+alone, and the way back. The accounts that look are the real ones of that server, signed in
+with a key made for the run. It prints names of tables and doors, counts, sizes and times,
+never a name or a text of somebody, and deletes its copies at the end.
+
+```bash
+unshare -rn bash -c 'ip link set lo up && node scripts/update-rehearsal/own-data.mjs \
+  --old OLD_SERVER --new NEW_SERVER --check WABIDB_CLI --data COPY_OF_THE_DATA_FOLDER'
+```
+
+It refuses to run with a network: a server with real data sends notifications to real phones.
+The copy must come from a stopped server. What differs between two starts of the old version
+is only counted; everything else that differs is named.
+
 ## Before every update
 
 What is here now belongs to one pair of versions: OLD is the last one with a log (Git tag
@@ -104,5 +121,6 @@ versions with the one file, OLD opens what NEW left: take `goBackToTheLog` and t
 ## What it cannot tell
 
 It looks through the doors a client uses, not at a screen. It does not use a
-real phone, a real AI, a real call between two networks, Docker, or real data.
+real phone, a real AI, a real call between two networks, or Docker. Real data has a program
+of its own, above.
 A person's own data on their device is not looked at.
