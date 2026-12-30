@@ -31,7 +31,13 @@ const TIGHT_FOR_MS = 5_000;
 const WHOLE_PIECE = 16 * 1024;
 const SMALLEST_PIECE = 1_000;
 
-interface Mark { id: number; at: number; handed: number; /** Bytes before it that were still under way. */ ahead: number }
+interface Mark {
+	id: number; at: number; handed: number;
+	/** Bytes before it that were still under way. */
+	ahead: number;
+	/** Told how much longer than a small one it took. */
+	tried?: (longer: number) => void;
+}
 
 export class CallLine {
 	private handed = 0;
@@ -118,14 +124,22 @@ export class CallLine {
 
 	private tell(): void { for (const goOn of [...this.waiting]) goOn(); }
 
-	private mark(): void {
-		if (this.marks.length >= MOST_MARKS) return; // the line is dead: the ones under way say so
+	/** A mark that carries so many bytes there and back: whether the line takes more than it does now. `tried` hears nothing
+	 *  when there is nothing to compare it with yet, or when the connection ends before the answer. */
+	tryWith(bytes: number, tried: (longer: number) => void): void {
+		if (this.trips.length > 2) this.mark({ tried, fill: noise(bytes) });
+	}
+
+	private mark({ tried, fill }: { tried?: Mark['tried']; fill?: string } = {}): void {
+		// The line is dead: the oldest says for how long, and a new one has to tell when it is back. The server loses answers
+		// that it cannot send, so the ones under way may never come.
+		if (this.marks.length >= MOST_MARKS) this.marks.splice(1, 1);
 		const at = this.now();
-		const mark = { id: nextMark++, at, handed: this.handed, ahead: this.underWay };
+		const mark = { id: nextMark++, at, handed: this.handed, ahead: this.underWay, tried };
 		this.marks.push(mark);
 		this.marked = mark;
 		if (this.firstMarkAt === Infinity) this.firstMarkAt = at;
-		this.socket.emit('wabidb-ping', { mark: mark.id });
+		this.socket.emit('wabidb-ping', { mark: mark.id, fill });
 	}
 
 	private readonly onAnswer = (data: unknown): void => {
@@ -134,13 +148,14 @@ export class CallLine {
 		if (index < 0) return;
 		const mark = this.marks[index], now = this.now(), trip = Math.max(1, now - mark.at);
 		this.marks.splice(0, index + 1);
+		mark.tried?.(trip - this.quiet);
 		this.answered = true;
 		const came = Math.max(0, mark.handed - this.arrived);
 		this.arrived += came;
 		this.trips = [...this.trips.slice(-2), trip];
 		const rate = mark.ahead * 1000 / trip;
 		this.rates = [...this.rates.slice(-4), rate];
-		this.noteQuiet(trip, mark.ahead <= QUIET, now);
+		this.noteQuiet(trip, mark.ahead <= QUIET && !mark.tried, now);
 
 		const late = this.late();
 		if (late > TOO_LATE_MS) {
@@ -188,6 +203,11 @@ export class CallLine {
 		this.socket.off?.('wabidb-pong', this.onAnswer);
 		this.socket.off?.('disconnect', this.reset);
 	}
+}
+
+/** So many letters that no packing on the way makes smaller. */
+function noise(bytes: number): string {
+	return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(Math.ceil(bytes * 3 / 4)))));
 }
 
 let nextMark = 1;

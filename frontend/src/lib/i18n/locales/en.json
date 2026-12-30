@@ -1375,7 +1375,8 @@
     "picture_still": "Weak connection: still picture",
     "picture_off": "Weak connection: no picture",
     "picture_gone": "No picture is coming",
-    "picture_off_own": "Weak connection: your picture is off so that the voice gets through. It comes back by itself."
+    "picture_off_own": "Weak connection: your picture is off so that the voice gets through. It comes back by itself.",
+    "no_signal": "No signal right now"
   },
   "activity": {
     "all": "All",

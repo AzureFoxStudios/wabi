@@ -326,6 +326,42 @@ describe('wabidb video lane receiver display path', () => {
 		lane.stopAll();
 	});
 
+	test('voices go out thin for whoever asked, and this end asks for thin ones when its own line is weak', async () => {
+		const told: any[] = [], sent: any[] = [], voices = { thin: false, stuck: false, look() {}, trial: () => 0, tried() {} };
+		const laneFor = (shared: boolean) => new WabidbVideoLane({ sessionId: 'channel:c1', userId: '2', shared, voices: voices as any,
+			socket: { id: 'sock-self', emit: (_event: string, { voice }: any) => { if (voice) sent.push(voice); } },
+			onVoice: (shape) => told.push(shape), onVoiceStuck: (stuck) => told.push({ stuck }), onScreenSound: (paused) => told.push({ paused }) });
+		const lane = laneFor(false), begun = performance.now();
+		const look = (seconds: number, of = lane) => { told.length = sent.length = 0; (of as any).lookAtVoices(begun + seconds * 1000); return { told: [...told], sent: [...sent] }; };
+		const say = (voice: string, to = lane) => to.handleRemoteEnvelope({ sessionId: 'channel:c1', userId: '3', kind: 'video', seq: 0, payload: '', ended: true, voice, senderSocket: 'peer' });
+		await lane.startLocalVideo('screen', { getTracks: () => [{ stop() {} }] } as any);
+		expect(look(0)).toEqual({ told: [], sent: [] });
+		say('thin');
+		expect(look(1).told).toEqual(['thin', { paused: true }]); // in a call of two the sound of the screen has to wait as well
+		expect(look(7).told).toEqual([]);
+		expect(look(9).told).toEqual(['full', { paused: false }]); // nothing was said for eight seconds: they may be gone
+		say('thin'); look(1); say('full');
+		expect(look(2).told[0]).toBe('full');
+
+		voices.thin = true;
+		expect(look(10)).toEqual({ told: ['thin', { paused: true }], sent: ['thin'] });
+		expect(look(11).sent).toEqual([]);
+		expect(look(12).sent).toEqual(['thin']);
+		voices.stuck = true;
+		expect(look(15)).toEqual({ told: [{ stuck: true }], sent: [] });
+		expect(get(wabidbPictureTrouble).get('channel:c1')?.get('own:voice')).toBe('gone');
+		Object.assign(voices, { thin: false, stuck: false });
+		expect(look(16)).toEqual({ told: ['full', { stuck: false }, { paused: false }], sent: ['full'] });
+		expect(look(20)).toEqual({ told: [], sent: [] });
+		lane.stopAll();
+
+		const room = laneFor(true); // the others in a voice room still hear the screen
+		await room.startLocalVideo('screen', { getTracks: () => [{ stop() {} }] } as any);
+		say('thin', room);
+		expect(look(1, room).told).toEqual(['thin']);
+		room.stopAll();
+	});
+
 	test('stopAll tears the exposed stream back out of the store', async () => {
 		const lane = makeLane();
 		const envelopes = screenEnvelopeFrom('4', 0, new Uint8Array([7, 8, 9]));

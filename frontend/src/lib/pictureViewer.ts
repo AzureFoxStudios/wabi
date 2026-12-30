@@ -35,17 +35,18 @@ const TAKES_EFFECT_MS = 500;
 /** The two clocks do not run at the same speed, and the way may get longer: the quickest slowly loses its value. */
 const DRIFT = 0.005;
 
-/** How long the pieces of one picture take, beyond the quickest. */
-class Delay {
+/** How long the pieces of one picture or one voice take, beyond the quickest. */
+export class Delay {
+	/** When the last one came. */
+	cameAt = 0;
 	private quickest = Infinity;
-	private noted = 0;
 	private least = Infinity;
 	private notBefore = -Infinity;
 
 	came(at: number, now: number): void {
 		const took = now - at;
-		this.quickest = Math.min(took, this.quickest + (now - this.noted) * DRIFT);
-		this.noted = now;
+		this.quickest = Math.min(took, this.quickest + (now - this.cameAt) * DRIFT);
+		this.cameAt = now;
 		if (at >= this.notBefore) this.least = Math.min(this.least, took);
 	}
 

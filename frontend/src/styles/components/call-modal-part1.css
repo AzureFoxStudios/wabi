@@ -549,6 +549,21 @@
 		display: none;
 	}
 
+	/* What is wrong with the connection stands under the name. Beside it, it would cut the name off. */
+	.call-head__lead:has(.call-head__status) {
+		flex-wrap: wrap;
+		gap: 0 10px;
+	}
+
+	.call-head__lead:has(.call-head__status) .call-head__meta {
+		display: none;
+	}
+
+	.call-head__status {
+		flex-basis: 100%;
+		order: 1;
+	}
+
 	.call-head__actions {
 		gap: 0;
 	}

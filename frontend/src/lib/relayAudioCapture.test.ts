@@ -93,6 +93,37 @@ describe('relay encoder source ownership', () => {
 		expect(f.recorders[0].closed).toBeGreaterThanOrEqual(2);
 	});
 
+	test('the same voice in another shape: the one before goes on until the new one records, whose first piece says so', async () => {
+		const f = fixture(), mic = f.track('mic'), sent: [string, number, boolean][] = [];
+		const as = (name: string) => (_page: Uint8Array, seq: number, goesOn: boolean) => { sent.push([name, seq, goesOn]); };
+		const page = (recorder: number) => f.recorders[recorder].ondataavailable(new Uint8Array(1));
+		await f.capture.start(f.ctx, mic, as('full'));
+		page(0); page(0);
+		const ready = f.capture.start(f.ctx, mic, as('thin'), 'thin');
+		page(0);
+		await ready;
+		page(0); page(1); page(1);
+		expect(sent).toEqual([['full', 0, false], ['full', 1, false], ['full', 2, false], ['thin', 0, true], ['thin', 1, false]]);
+		expect(f.recorders.map((recorder) => recorder.closed > 0)).toEqual([true, false]);
+		f.capture.stop();
+	});
+
+	test('a new shape that fails leaves the voice as it was, and stop in the middle of a change ends both', async () => {
+		let made = 0;
+		const f = fixture(Promise.resolve(), () => ++made === 2 ? Promise.reject(new Error('no encoder')) : made === 3 ? new Promise(() => {}) : Promise.resolve());
+		const mic = f.track('mic'), closed = () => f.recorders.map((recorder) => recorder.closed > 0);
+		await f.capture.start(f.ctx, mic, f.emit);
+		await expect(f.capture.start(f.ctx, mic, f.emit, 'thin')).rejects.toThrow('no encoder');
+		f.recorders[0].ondataavailable(new Uint8Array(1));
+		expect([f.emitted, closed()]).toEqual([[0], [false, true]]);
+		const ready = f.capture.start(f.ctx, mic, f.emit, 'thin');
+		await Promise.resolve();
+		f.capture.stop();
+		await ready;
+		for (const recorder of f.recorders) recorder.ondataavailable(new Uint8Array(1));
+		expect([f.emitted, closed()]).toEqual([[0], [true, true, true]]);
+	});
+
 	test('initialization failure rejects honestly and releases owned nodes', async () => {
 		const f = fixture(Promise.reject(new Error('worklet blocked')));
 		await expect(f.capture.start(f.ctx, f.track('mic'), f.emit)).rejects.toThrow('worklet blocked');

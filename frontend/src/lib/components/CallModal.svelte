@@ -52,6 +52,7 @@
 		selectedLocalScreenStream as localScreenStream,
 		mediaViewSessionId
 	} from '$lib/callingVideoState';
+	import { wabidbPictureTrouble } from '$lib/wabidbVideoLane';
 	import ContextMenu from '$lib/components/context-menu/ContextMenu.svelte';
 	import type { ContextMenuItem } from '$lib/context-menu/types';
 	import {
@@ -259,7 +260,7 @@
 	$: dockedRegionLabel = minimizedCallLabel(callTitle);
 	$: callStatusWords = connectionWords(
 		stageChannelId && stageSession && !$isInCall ? sessionConnectionState(stageSession.lifecycle) : $connectionState
-	);
+	) ?? ($wabidbPictureTrouble.get(stageChannelId ?? $mediaViewSessionId ?? '')?.has('own:voice') ? $_('calls.no_signal') : null);
 	$: compactDock = $layoutStore.isMobile;
 	// The camera store defaults to "on" outside a call; a listen-only room has no camera to show.
 	$: cameraOn = $isInCall && !$isVideoOff;

@@ -31,7 +31,7 @@ export interface WabidbMediaEnvelope {
   ended?: boolean;
   /** With `ended`: only for now, the line has no room for it. */
   why?: 'line';
-  /** With `ended`: it goes on in another shape. Only older apps have to begin anew for that. */
+  /** With `ended`, or with the first piece of a voice: it goes on in another shape. Only older apps have to begin anew for that. */
   goesOn?: boolean;
   /** With `ended` and no source, which older apps pass over: words to whoever sends pictures.
    * `ask`: send a full one, there is nothing to build on; `of` names one picture (see videoStreamKey), without it all
@@ -39,6 +39,10 @@ export interface WabidbMediaEnvelope {
   ask?: 'full';
   of?: string;
   room?: number;
+  /** Like `room`, for the voices: the line of whoever says this is weak, so they come thin for a while (thinVoice.ts). */
+  voice?: 'thin' | 'full';
+  /** With the first piece of a voice: how many ms of it there are in each one, when they are not the usual 40. */
+  pieceMs?: number;
   /** This picture is smaller, or only one now and then, because a line is weak. */
   weak?: 'small' | 'still';
   /** Nothing new: sent once more for somebody who has none yet, and at first less sharp than what the others have. */
@@ -87,6 +91,8 @@ export function parseWabidbMediaEnvelope(raw: any): WabidbMediaEnvelope | null {
     ...(raw.ask === 'full' && { ask: 'full' as const }),
     ...(typeof raw.of === 'string' && { of: raw.of }),
     ...(typeof raw.room === 'number' && raw.room >= 0 && { room: raw.room }),
+    ...((raw.voice === 'thin' || raw.voice === 'full') && { voice: raw.voice as 'thin' | 'full' }),
+    ...(typeof raw.pieceMs === 'number' && raw.pieceMs >= 20 && raw.pieceMs <= 1_000 && { pieceMs: raw.pieceMs }),
     ...((raw.weak === 'small' || raw.weak === 'still') && { weak: raw.weak as 'small' | 'still' }),
     ...(raw.again === true && { again: true }),
     ...(typeof raw.at === 'number' && { at: raw.at })

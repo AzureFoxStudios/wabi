@@ -1375,7 +1375,8 @@
     "picture_still": "Conexión débil: imagen fija",
     "picture_off": "Conexión débil: sin imagen",
     "picture_gone": "No llega ninguna imagen",
-    "picture_off_own": "Conexión débil: tu imagen está apagada para que pase la voz. Vuelve sola."
+    "picture_off_own": "Conexión débil: tu imagen está apagada para que pase la voz. Vuelve sola.",
+    "no_signal": "Sin señal ahora mismo"
   },
   "activity": {
     "all": "Todo",

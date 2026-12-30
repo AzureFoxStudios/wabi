@@ -1,19 +1,23 @@
 // On a weak line the voice stays on time and the picture gives way: smaller first, then one now and then or none, and it says
-// so in a few words. When the line is good again it all comes back by itself. For calls that go through the server.
+// so in a few words. When the line is good again it all comes back by itself. With one bar of signal there is room for the voice
+// alone, made smaller. For calls that go through the server.
 //   node scripts/weak-line-browser-smoke.mjs
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { callWalk, startCallLab, until } from './call-lab.mjs';
 
-/** Kilobits a second. The voice alone needs about 120, a camera in full 600. */
-const WEAK = 240, VERY_WEAK = 140;
+/** Kilobits a second. The voice alone needs about 120, on a weak line 35, and a camera in full 600. */
+const WEAK = 240, VERY_WEAK = 60;
+/** As a phone has it far from the next mast: kilobits a second from this person and to them, and the way there takes 0.3 s. */
+const ONE_BAR = { up: 50, down: 100, delay: 300 };
 
 const lab = await startCallLab(chromium, { mode: 'wabidb' });
 const walk = callWalk(lab, 'through the server');
 
-/** The voice comes about as quickly as on the good line, and it stays so. `most`: the longest it was late on the way there. */
-async function onTime(one, quick, why) {
-	const enough = (late) => late.pieces > 50 && late.middle < quick.middle + 300, began = Date.now();
+/** The voice comes about as quickly as on the good line, and it stays so. `further`: how much longer the way itself takes now.
+ *  On a weak line it comes in pieces of 120 ms, eight a second. */
+async function onTime(one, quick, why, further = 0) {
+	const enough = (late) => late.pieces >= 20 && late.gap < 1000 && late.middle < quick.middle + further + 300, began = Date.now();
 	await until(`${one.name} hears the voice on time, ${why}`, async () => { const late = await one.voiceLate(3000); return enough(late) || late; }, 30_000);
 	const took = Math.round((Date.now() - began) / 1000), after = await one.voiceLate(6000);
 	console.log(`        ${why}: on time after ${took} s, then ${JSON.stringify(after)}`);
@@ -61,6 +65,22 @@ try {
 		await lab.connect(ann, ben);
 		await ann.press('openChannelCallPanel');
 		await weakAndBack(ann, ben, ann, 'down', [ann]);
+		await ann.hangUp();
+	}, { limit: 300 });
+	await walk.step('in a call of two on one bar of signal, and when there is none for a while', async () => {
+		await lab.connect(ann, ben);
+		await ann.press('openChannelCallPanel');
+		await ann.stampVoice(); await ben.stampVoice();
+		const quick = await ben.voiceLate(3000), noSignal = ann.page.locator('.call-head').getByText('No signal right now');
+		const bothOnTime = async (why) => { for (const one of [ben, ann]) await onTime(one, quick, `${why}, ${one.name} listens`, ONE_BAR.delay - 30); };
+		ann.line.change(ONE_BAR);
+		await bothOnTime('on one bar');
+		ann.line.change({ dead: true });
+		await noSignal.waitFor();
+		ann.line.change({ dead: false });
+		await noSignal.waitFor({ state: 'hidden' });
+		await bothOnTime('on one bar again');
+		ann.line.change({ up: 0, down: 0, delay: 30 });
 		await ann.hangUp();
 	}, { limit: 300 });
 	walk.end();

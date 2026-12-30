@@ -693,9 +693,10 @@ async function doConnectWabidbCall(
 				sessionId: newSessionId, userId: String(userId), socket,
 				viewSessionId: audioSessionId,
 				shared: !isDirectCall,
-				onPaused: (source, paused) => {
-					// A line that has no room for the screen has none for its sound either: the voice needs it.
-					if (source === 'screen') relay.pauseScreenAudio(paused);
+				onVoice: shape => relay.useVoice(shape),
+				onVoiceStuck: stuck => relay.holdVoice(stuck),
+				onScreenSound: paused => relay.pauseScreenAudio(paused),
+				onPaused: (_source, paused) => {
 					if (paused && Date.now() - toldPictureOffAt > 60_000) {
 						toldPictureOffAt = Date.now();
 						toast(get(_)('calls.picture_off_own'), { tone: 'warning' });
