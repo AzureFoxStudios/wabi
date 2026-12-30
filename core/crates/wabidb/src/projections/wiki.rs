@@ -1,7 +1,7 @@
 use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::query::{apply_limit, WikiFilter, QueryableProjection};
 use serde::{Deserialize, Serialize};
@@ -120,8 +120,8 @@ impl WikiProjection {
         prefix.extend_from_slice(&(channel_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(channel_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("wiki_pages", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("wiki_pages", &prefix, |key, value| {
+            if let Some(record) = readable("wiki_pages", key, decode_record(value)) {
                 if include_deleted || !record.is_deleted {
                     results.push(record);
                 }
@@ -191,10 +191,8 @@ impl WikiRevisionProjection {
         prefix.extend_from_slice(&(page_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(page_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("wiki_revisions", &prefix, |_key, value| {
-            if let Ok(record) = decode_revision_record(value) {
-                results.push(record);
-            }
+        state.prefix_scan("wiki_revisions", &prefix, |key, value| {
+            results.extend(readable("wiki_revisions", key, decode_revision_record(value)));
         })?;
         results.sort_by(|a, b| a.created_at_micros.cmp(&b.created_at_micros));
         Ok(results)
@@ -260,8 +258,8 @@ impl QueryableProjection for WikiProjection {
                     prefix.extend_from_slice(&(page_id.len() as u64).to_le_bytes());
                     prefix.extend_from_slice(page_id.as_bytes());
                 }
-                state.prefix_scan("wiki_pages", &prefix, |_key, value| {
-                    if let Ok(record) = decode_record(value) {
+                state.prefix_scan("wiki_pages", &prefix, |key, value| {
+                    if let Some(record) = readable("wiki_pages", key, decode_record(value)) {
                         if !filter.include_deleted && record.is_deleted {
                             return;
                         }
@@ -270,8 +268,8 @@ impl QueryableProjection for WikiProjection {
                 })?;
             }
             None => {
-                state.for_each("wiki_pages", |_key, value| {
-                    if let Ok(record) = decode_record(value) {
+                state.for_each("wiki_pages", |key, value| {
+                    if let Some(record) = readable("wiki_pages", key, decode_record(value)) {
                         if let Some(page_id) = &filter.page_id {
                             if &record.page_id != page_id {
                                 return;

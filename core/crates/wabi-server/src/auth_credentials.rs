@@ -626,7 +626,7 @@ mod tests {
     async fn reopen_server(config: ServerConfig) -> AppState {
         // Disk workers retain the advisory lock while closing admitted writes.
         // Wait only for that teardown; never remove its inode or hide another
-        // startup failure from the restart/replay assertions below.
+        // startup failure from what is checked after the restart.
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             match AppState::new(config.clone()).await {
@@ -1044,8 +1044,8 @@ mod tests {
             "transfer must durably remove the former Owner role"
         );
         assert!(!state.is_admin(actor.user_id).await);
-        // Simulate a pre-fix historical stale Owner row. It stays replayable,
-        // but all callers of the shared adapter see ordinary Member authority.
+        // A stale Owner row, as versions before the fix left it. Whoever asks the
+        // adapter sees an ordinary Member.
         state.wdb.ingest_event("rbac", "assign_role", &serde_json::json!({
             "userId":actor.user_id, "workspaceId":"default-workspace", "role":"Owner", "assignedBy":target,
         })).await.unwrap();

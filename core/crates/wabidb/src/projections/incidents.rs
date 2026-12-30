@@ -1,7 +1,7 @@
 use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::query::{apply_limit, IncidentsFilter, QueryableProjection};
 use serde::{Deserialize, Serialize};
@@ -73,8 +73,8 @@ impl IncidentProjection {
         prefix.extend_from_slice(&(channel_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(channel_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("incidents", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("incidents", &prefix, |key, value| {
+            if let Some(record) = readable("incidents", key, decode_record(value)) {
                 if include_deleted || !record.is_deleted {
                     results.push(record);
                 }
@@ -148,8 +148,8 @@ impl QueryableProjection for IncidentProjection {
                     prefix.extend_from_slice(&(incident_id.len() as u64).to_le_bytes());
                     prefix.extend_from_slice(incident_id.as_bytes());
                 }
-                state.prefix_scan("incidents", &prefix, |_key, value| {
-                    if let Ok(record) = decode_record(value) {
+                state.prefix_scan("incidents", &prefix, |key, value| {
+                    if let Some(record) = readable("incidents", key, decode_record(value)) {
                         if !filter.include_deleted && record.is_deleted {
                             return;
                         }
@@ -158,8 +158,8 @@ impl QueryableProjection for IncidentProjection {
                 })?;
             }
             None => {
-                state.for_each("incidents", |_key, value| {
-                    if let Ok(record) = decode_record(value) {
+                state.for_each("incidents", |key, value| {
+                    if let Some(record) = readable("incidents", key, decode_record(value)) {
                         if let Some(incident_id) = &filter.incident_id {
                             if &record.incident_id != incident_id {
                                 return;

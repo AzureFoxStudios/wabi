@@ -38,6 +38,7 @@ pub mod project_runs;
 pub mod project_tasks;
 pub mod query;
 pub mod reactions;
+pub(crate) mod records;
 pub mod recovery_codes;
 pub mod room_placement;
 pub mod room_writes;

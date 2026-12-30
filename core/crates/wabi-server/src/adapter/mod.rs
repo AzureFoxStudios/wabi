@@ -146,7 +146,7 @@ impl WdbAdapter {
     }
 
     /// Open with the Authority's identity selected before root-key resolution
-    /// or engine startup. The adapter and sequencer share the engine identity.
+    /// or engine startup. The adapter and the writer share the engine identity.
     pub async fn open_with_node_id(data_dir: &Path, node_id: String) -> Result<Self> {
         if !crate::config::valid_node_id(&node_id) {
             return Err(WabiError::Validation {
@@ -509,9 +509,8 @@ impl WdbAdapter {
         })
     }
 
-    /// True for nameless ghost channel rows left behind by older replays
-    /// (an update event applied before any create event materialized a
-    /// placeholder row with an empty name). Every real create path sets a
+    /// True for nameless ghost channel rows that older versions left behind
+    /// (an update before any create made a row with an empty name). Every real create path sets a
     /// non-empty name, an owner (or at least a created-at timestamp), so
     /// a row matching ALL of these can only be a ghost — filtering it
     /// cleans up legacy data without touching real channels.
@@ -916,7 +915,7 @@ impl WabiStore for WdbAdapter {
         // deletions left tombstones in the index with no durable event,
         // and without this filter every page load re-served them to all
         // clients ("zombie channels"). Also drop legacy nameless ghost
-        // rows (created by old replays applying an update before any
+        // rows (older versions made them for an update before any
         // create) — they rendered as bare "#" / raw-id channels.
         let all: Vec<Channel> = ChannelProjection
             .query(&state, &ChannelsFilter::default())?
@@ -1837,13 +1836,7 @@ impl WabiStore for WdbAdapter {
         else {
             return Ok(participants);
         };
-        let keys: Vec<String> = serde_json::from_slice(&keys_bytes).map_err(|e| {
-            wabidb::error::WabiError::Validation {
-                command: "get_call_participants".into(),
-                reason: format!("decode secondary index: {e}"),
-            }
-        })?;
-        for k in keys {
+        for k in call_participants::decode_keys(&keys_bytes)? {
             let pk = call_participants::encode_key(&k);
             if let Some(bytes) = self
                 .engine
@@ -1863,35 +1856,23 @@ impl WabiStore for WdbAdapter {
     ) -> Result<Vec<wabidb::domain::CallSignal>> {
         use wabidb::projections::call_signals;
         let mut signals = Vec::new();
-        let mut decode_error = None;
-        self.engine.projection_state().prefix_scan(
+        self.engine.projection_state().try_prefix_scan(
             call_signals::INDEX_NAME,
             format!("{session_id}:").as_bytes(),
             |k, v| {
                 // Key format: "<session_id>:<20-digit-zero-padded-signal_id>"
                 let key = String::from_utf8_lossy(k);
-                let Some((stored_session, id_str)) = key.rsplit_once(':') else {
-                    return;
-                };
-                if stored_session != session_id {
-                    return;
+                let id = key
+                    .rsplit_once(':')
+                    .filter(|(stored_session, _)| *stored_session == session_id)
+                    .and_then(|(_, id)| id.parse::<u64>().ok());
+                if id.is_some_and(|id| id > since_signal_id) {
+                    signals.push(call_signals::decode_value(v)?);
                 }
-                let Ok(id) = id_str.parse::<u64>() else {
-                    return;
-                };
-                if id <= since_signal_id {
-                    return;
-                }
-                match call_signals::decode_value(v) {
-                    Ok(sig) => signals.push(sig),
-                    Err(e) => decode_error = Some(e),
-                }
+                Ok(())
             },
         )?;
         signals.sort_by_key(|s| s.signal_id);
-        if let Some(error) = decode_error {
-            return Err(error);
-        }
         Ok(signals)
     }
 
@@ -2734,7 +2715,7 @@ impl WabiStore for WdbAdapter {
     }
 
     // ================================================================
-    // Payments (Phase 1: event-sourced projection)
+    // Payments
     // ================================================================
 
     async fn get_payment_policy(&self, key: &str) -> Result<Option<serde_json::Value>> {

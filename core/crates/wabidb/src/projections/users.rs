@@ -387,8 +387,8 @@ fn service_bot_clash(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
-/// Admission only: older duplicate names remain replayable. The sequencer
-/// isolates identity writes, so every check observes preceding applied names.
+/// Only for new names: accounts of older versions may have the same one. Every
+/// check sees the names of all changes before it.
 pub fn preflight_command(
     events: &[crate::command::EventToWrite], state: &ProjectionState,
 ) -> Result<()> {
@@ -480,36 +480,35 @@ impl Projection for UsersProjection {
             // user_updated patches an existing record in place.
             let key = encode_key(record.user_id);
             if let Some(existing_bytes) = state.get("users", &key)? {
-                if let Ok(mut existing) = decode_record(&existing_bytes) {
-                    // Credential-only patches do not repeat a stale login name.
-                    if !record.username.is_empty() && record.username != existing.username {
-                        existing.username = record.username;
-                    }
-                    if let Some(color) = record.color.strip_prefix("\0") {
-                        existing.color = color.to_string();
-                    } else if !record.color.is_empty() {
-                        existing.color = record.color.clone();
-                    }
-                    if record.profile_picture.is_some() {
-                        existing.profile_picture = record.profile_picture.clone();
-                    }
-                    if record.username_font.is_some() {
-                        existing.username_font = record.username_font.clone();
-                    }
-                    if record.bio.is_some() {
-                        existing.bio = record.bio.clone();
-                    }
-                    if record.status_message.is_some() {
-                        existing.status_message = record.status_message.clone();
-                    }
-                    // Non-empty password_hash in the event replaces the stored hash.
-                    if !record.password_hash.is_empty()
-                        && record.password_hash != existing.password_hash
-                    {
-                        existing.password_hash = record.password_hash.clone();
-                    }
-                    record = existing;
+                let mut existing = decode_record(&existing_bytes)?;
+                // Credential-only patches do not repeat a stale login name.
+                if !record.username.is_empty() && record.username != existing.username {
+                    existing.username = record.username;
                 }
+                if let Some(color) = record.color.strip_prefix("\0") {
+                    existing.color = color.to_string();
+                } else if !record.color.is_empty() {
+                    existing.color = record.color.clone();
+                }
+                if record.profile_picture.is_some() {
+                    existing.profile_picture = record.profile_picture.clone();
+                }
+                if record.username_font.is_some() {
+                    existing.username_font = record.username_font.clone();
+                }
+                if record.bio.is_some() {
+                    existing.bio = record.bio.clone();
+                }
+                if record.status_message.is_some() {
+                    existing.status_message = record.status_message.clone();
+                }
+                // Non-empty password_hash in the event replaces the stored hash.
+                if !record.password_hash.is_empty()
+                    && record.password_hash != existing.password_hash
+                {
+                    existing.password_hash = record.password_hash.clone();
+                }
+                record = existing;
             }
         }
         let key = encode_key(record.user_id);
@@ -540,20 +539,13 @@ impl QueryableProjection for UsersProjection {
                 }
             }
             None => {
-                let mut failure = None;
-                state.for_each("users", |_key, value| {
-                    if failure.is_some() { return; }
-                    match decode_record(value) {
-                        Ok(record) => {
-                            if let Some(active) = filter.is_active {
-                                if record.is_active != active { return; }
-                            }
-                            results.push(record);
-                        }
-                        Err(error) => failure = Some(error),
+                state.try_prefix_scan("users", &[], |_key, value| {
+                    let record = decode_record(value)?;
+                    if filter.is_active.is_none_or(|active| record.is_active == active) {
+                        results.push(record);
                     }
+                    Ok(())
                 })?;
-                if let Some(error) = failure { return Err(error); }
             }
         }
         apply_limit(&mut results, filter.limit);

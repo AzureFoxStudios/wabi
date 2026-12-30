@@ -6,8 +6,10 @@
 
 use crate::error::{Result, WabiError};
 use crate::import;
+use crate::projections::records::record_of;
 use crate::store::{self, schema, sql_error, ProjectionContentFingerprint, ProjectionState};
 use rusqlite::Connection;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// What is in a table.
@@ -66,6 +68,24 @@ fn wrong_in(sql: &Connection) -> Result<Vec<String>> {
         .and_then(|mut query| query.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>())
         .map(|found| found.into_iter().filter(|line| line != "ok").collect())
         .map_err(sql_error)
+}
+
+/// Rows that this version cannot read, a line for each table that has any. The
+/// app leaves such a row out of its lists, or says that something went wrong
+/// where the row decides something.
+pub fn unreadable(data_dir: &Path) -> Result<Vec<String>> {
+    let mut found: BTreeMap<String, (u64, String)> = BTreeMap::new();
+    look(data_dir, |sql| {
+        store::each_row(sql, |table, key, value| {
+            if let Some(Err(error)) = record_of(table, key, value) {
+                let first = || (0, format!("{}: {error}", key.escape_ascii()));
+                found.entry(table.to_owned()).or_insert_with(first).0 += 1;
+            }
+            Ok(())
+        })
+    })?;
+    let line = |(table, (rows, first))| format!("{table}: {rows} row(s) cannot be read. The first is {first}");
+    Ok(found.into_iter().map(line).collect())
 }
 
 /// Write the database as it is at this moment to `target`, a new file. Returns

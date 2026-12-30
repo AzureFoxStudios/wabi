@@ -225,17 +225,15 @@ fn not_recorded(marker: &Path, cause: anyhow::Error) -> anyhow::Error {
 pub(crate) fn read(engine: &WabiDbEngine) -> Result<RevocationStore> {
     let state = engine.projection_state();
     let mut result = RevocationStore::default();
-    let mut failure = None;
     let mut ready = false;
-    state.for_each(
-        projection::INDEX,
-        |key, bytes| match projection::decode_value(key, bytes) {
-            Ok(Value::Global { epoch }) => result.epoch = epoch,
-            Ok(Value::User {
+    state.try_prefix_scan(projection::INDEX, &[], |key, bytes| {
+        match projection::decode_value(key, bytes)? {
+            Value::Global { epoch } => result.epoch = epoch,
+            Value::User {
                 user_id,
                 floor,
                 exempt_jtis,
-            }) => {
+            } => {
                 result.user_iat_revoked.insert(user_id, floor);
                 if !exempt_jtis.is_empty() {
                     result
@@ -243,19 +241,16 @@ pub(crate) fn read(engine: &WabiDbEngine) -> Result<RevocationStore> {
                         .insert(user_id, exempt_jtis.into_iter().collect::<HashSet<_>>());
                 }
             }
-            Ok(Value::Token { jti, expires_at }) => {
+            Value::Token { jti, expires_at } => {
                 result.jtis.insert(jti, expires_at);
             }
-            Ok(Value::LegacyUser { user_id }) => {
+            Value::LegacyUser { user_id } => {
                 result.users.insert(user_id);
             }
-            Ok(Value::Initialized) => ready = true,
-            Err(error) => failure = Some(error),
-        },
-    )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
+            Value::Initialized => ready = true,
+        }
+        Ok(())
+    })?;
     if !ready {
         return Err(wabidb::error::WabiError::Validation {
             command: "auth_revocations".into(),

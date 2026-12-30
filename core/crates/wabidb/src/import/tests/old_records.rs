@@ -7,11 +7,7 @@
 //! The folder cannot be made again: later versions write other records.
 
 use super::*;
-use crate::projections::codec::RecordCodec;
-use crate::projections::{
-    album_items, dm_identities, dm_message_recipients, dm_messages, emotes, gallery, incidents, layouts, lore,
-    payments, reactions, users, webhooks, whiteboard_docs, wiki,
-};
+use crate::projections::{album_items, dm_identities};
 use crate::store::rows::Table;
 
 const NAME: &str = "pre_versioning_records";
@@ -29,54 +25,22 @@ async fn open_older(folder: &Path) -> WabiDbEngine {
     WabiDbEngine::open(config).await.unwrap()
 }
 
-/// A row's record as it decodes, by table. Tables that are not listed hold keys,
-/// ids or counters, which are compared as they are.
-fn describe(table: &str, value: &[u8]) -> String {
-    fn show<T: std::fmt::Debug>(decoded: crate::error::Result<T>) -> String {
-        match decoded {
-            Ok(value) => format!("{value:?}"),
-            Err(error) => format!("DECODE ERROR: {error}"),
-        }
-    }
+/// A row's record as it decodes. Tables without one hold keys, ids or counters,
+/// which are compared as they are.
+fn describe(table: &str, key: &[u8], value: &[u8]) -> String {
+    let text = match record_of(if table == "messages_by_channel_time" { "message_versions" } else { table }, key, value) {
+        Some(Ok(record)) => format!("{record:?}"),
+        Some(Err(error)) => format!("DECODE ERROR: {error}"),
+        None => return format!("raw {}", hex::encode(value)),
+    };
+    // The description is older than some fields. A record without them must read
+    // exactly as it did then.
     match table {
-        "users" => show(users::decode_record(value)),
-        "channel_members" => show(channel_members::decode_record(value)),
         "messages" | "messages_by_channel_time" => {
-            // The description is older than version 2: a message without the
-            // details of version 2 must read exactly as it did then.
-            show(messages::decode_record(value)).replace(&format!(", extras: {:?}", messages::MessageExtras::default()), "")
+            text.replace(&format!(", extras: {:?}", messages::MessageExtras::default()), "")
         }
-        "reactions" => show(reactions::decode_reaction(value)),
-        "emotes" => show(emotes::decode_record(value)),
-        "webhooks" => show(webhooks::decode_record(value)),
-        "user_layouts" => show(layouts::decode_record(value)),
-        "whiteboard_docs" => show(whiteboard_docs::decode_record(value)),
-        "albums" => show(albums::decode_record(value)),
-        // The same: an item without a recorded adder or a spoiler mark reads as it did then.
-        "album_items" => show(album_items::decode_record(value))
-            .replace(", is_spoiler: false", "")
-            .replace(", added_by_user_id: None", ""),
-        "wiki_pages" => show(wiki::decode_record(value)),
-        "wiki_revisions" => show(wiki::decode_revision_record(value)),
-        "forum_posts" => show(forum::decode_record(value)),
-        "forum_votes" => show(forum::decode_voter(value)),
-        "incidents" => show(incidents::decode_record(value)),
-        "gallery_works" => show(gallery::decode_record(value)),
-        "gallery_feedback" => show(gallery::decode_feedback_record(value)),
-        "lore_repos" => show(lore::decode_repo_record(value)),
-        "lore_commits" => show(lore::decode_record(value)),
-        "lore_file_changes" => show(lore::decode_change_record(value)),
-        "lore_tokens" => show(lore::decode_token_record(value)),
-        "lore_bindings" => show(lore::decode_binding_record(value)),
-        "lore_promotes" => show(lore::decode_promote_record(value)),
-        "payment_account_links" => show(payments::PaymentAccountLinkRecord::decode(value)),
-        "payment_intents" => show(payments::PaymentIntentRecord::decode(value)),
-        "payment_policies" => show(payments::PaymentPolicyRecord::decode(value)),
-        "payment_user_blocks" => show(payments::PaymentUserBlockRecord::decode(value)),
-        "dm_messages" => show(dm_messages::decode_record(value)),
-        "dm_message_recipients" => show(dm_message_recipients::decode_record(value)),
-        "dm_identities" => show(dm_identities::decode_record(value)),
-        _ => format!("raw {}", hex::encode(value)),
+        "album_items" => text.replace(", is_spoiler: false", "").replace(", added_by_user_id: None", ""),
+        _ => text,
     }
 }
 
@@ -84,7 +48,7 @@ fn describe(table: &str, value: &[u8]) -> String {
 fn described(state: &ProjectionState) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     let mut add = |table: &str, key: &[u8], value: &[u8]| {
-        found.insert(format!("{table} {} {}", hex::encode(key), describe(table, value)));
+        found.insert(format!("{table} {} {}", hex::encode(key), describe(table, key, value)));
         Ok(true)
     };
     state.for_each_index_row(&mut add).unwrap();

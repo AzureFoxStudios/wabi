@@ -2,16 +2,14 @@
 //! channel's membership revision.
 //!
 //! Handles `channel_member_added`, `channel_member_removed` and
-//! `channel_members_changed`. The rows live in the SQLite read model's
-//! `channel_members` and `channel_membership_versions` tables (ADR-0001), not
-//! in `projections/snapshot.json`. The user deletion projection, which stays
-//! in memory, removes a deleted user's rows here
-//! ([`remove_user`]).
+//! `channel_members_changed`. The rows live in the tables `channel_members` and
+//! `channel_membership_versions`. The user deletion projection removes a deleted
+//! user's rows here ([`remove_user`]).
 
 use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::store::rows::{self, Table};
 use serde::{Deserialize, Serialize};
@@ -161,8 +159,8 @@ impl ChannelMembersProjection {
     pub fn channel_ids_of_user(state: &ProjectionState, user_id: u64) -> Result<Vec<String>> {
         let mut channels = Vec::new();
         state.read(|conn| {
-            rows::scan_members_of_user(conn, user_id, |_key, value| {
-                if let Ok(record) = decode_record(value) {
+            rows::scan_members_of_user(conn, user_id, |key, value| {
+                if let Some(record) = readable("channel_members", key, decode_record(value)) {
                     if record.user_id == user_id {
                         channels.push(record.channel_id);
                     }
@@ -203,7 +201,7 @@ pub(crate) fn remove_user(
     state.write(|conn| {
         let mut rows = Vec::new();
         rows::scan_members_of_user(conn, user_id, |key, value| {
-            if let Ok(record) = decode_record(value) {
+            if let Some(record) = readable("channel_members", key, decode_record(value)) {
                 if record.user_id == user_id {
                     rows.push((key.to_vec(), record.channel_id));
                 }

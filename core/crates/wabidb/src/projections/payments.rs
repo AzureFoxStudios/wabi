@@ -1,9 +1,8 @@
 //! Payment projection: account links, intents, policies, user blocks.
 //!
 //! Phase 1 of the payments roadmap (docs/plans/2026-08-18-payments-p2p-audit-and-roadmap.md):
-//! moves the payment surface out of JSONL files and handler-local no-ops into
-//! the event-sourced projection engine, so account links / intents / policies
-//! are replayed from the stream log on restart.
+//! account links, intents and policies are rows of the database and are there
+//! again after a restart.
 //!
 //! Event types (stream `payments`):
 //! - `payment_account_link_upserted` / `payment_account_link_deleted`
@@ -17,7 +16,7 @@
 use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::format::versioned::{self, RecordFormat};
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -248,7 +247,7 @@ fn encode_policy_key(key: &str) -> Vec<u8> {
     buf
 }
 
-fn encode_user_block_key(workspace_id: &str, user_id: i64) -> Vec<u8> {
+pub(crate) fn encode_user_block_key(workspace_id: &str, user_id: i64) -> Vec<u8> {
     let mut buf = Vec::new();
     push_len_prefix(&mut buf, workspace_id);
     buf.extend_from_slice(&user_id.to_le_bytes());
@@ -357,10 +356,8 @@ impl PaymentsProjection {
     ) -> Result<Vec<PaymentAccountLinkRecord>> {
         let prefix = decode_user_prefix(user_id);
         let mut results = Vec::new();
-        state.prefix_scan("payment_account_links", &prefix, |_key, value| {
-            if let Ok(record) = PaymentAccountLinkRecord::decode(value) {
-                results.push(record);
-            }
+        state.prefix_scan("payment_account_links", &prefix, |key, value| {
+            results.extend(readable("payment_account_links", key, PaymentAccountLinkRecord::decode(value)));
         })?;
         results.sort_by(|a, b| b.linked_at.cmp(&a.linked_at));
         Ok(results)
@@ -387,17 +384,13 @@ impl PaymentsProjection {
     ) -> Result<Vec<PaymentIntentRecord>> {
         let mut results = Vec::new();
         if include_all {
-            state.for_each("payment_intents", |_key, value| {
-                if let Ok(record) = PaymentIntentRecord::decode(value) {
-                    results.push(record);
-                }
+            state.for_each("payment_intents", |key, value| {
+                results.extend(readable("payment_intents", key, PaymentIntentRecord::decode(value)));
             })?;
         } else {
             let prefix = decode_user_prefix(user_id);
-            state.prefix_scan("payment_intents", &prefix, |_key, value| {
-                if let Ok(record) = PaymentIntentRecord::decode(value) {
-                    results.push(record);
-                }
+            state.prefix_scan("payment_intents", &prefix, |key, value| {
+                results.extend(readable("payment_intents", key, PaymentIntentRecord::decode(value)));
             })?;
         }
         results.sort_by(|a, b| b.created_at.cmp(&a.created_at));
@@ -411,11 +404,11 @@ impl PaymentsProjection {
         intent_id: &str,
     ) -> Result<Option<PaymentIntentRecord>> {
         let mut found = None;
-        state.for_each("payment_intents", |_key, value| {
+        state.for_each("payment_intents", |key, value| {
             if found.is_some() {
                 return;
             }
-            if let Ok(record) = PaymentIntentRecord::decode(value) {
+            if let Some(record) = readable("payment_intents", key, PaymentIntentRecord::decode(value)) {
                 if record.id == intent_id {
                     found = Some(record);
                 }
@@ -436,16 +429,17 @@ impl PaymentsProjection {
         }
     }
 
+    /// Who may not use payments. A block that cannot be read is an error: it is
+    /// still a block.
     pub fn list_user_blocks(
         state: &ProjectionState,
         workspace_id: &str,
     ) -> Result<Vec<PaymentUserBlockRecord>> {
         let prefix = decode_workspace_prefix(workspace_id);
         let mut results = Vec::new();
-        state.prefix_scan("payment_user_blocks", &prefix, |_key, value| {
-            if let Ok(record) = PaymentUserBlockRecord::decode(value) {
-                results.push(record);
-            }
+        state.try_prefix_scan("payment_user_blocks", &prefix, |_key, value| {
+            results.push(PaymentUserBlockRecord::decode(value)?);
+            Ok(())
         })?;
         Ok(results)
     }

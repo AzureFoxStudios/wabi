@@ -181,7 +181,7 @@ fn invalid_preflight(reason: &str) -> WabiError {
     }
 }
 
-/// Check a room write against the placement visible at its sequencer turn.
+/// Check a room write against the placement that the writer sees at its turn.
 /// A change from missing to placed also rejects the stale legacy admission.
 pub(crate) fn preflight_room_owner(
     precondition: &RoomOwnerPrecondition,

@@ -167,16 +167,16 @@ pub(crate) fn messages_by_id(sql: &Connection, message_id: &str) -> Result<Vec<(
 pub(crate) fn messages_by_author(
     sql: &Connection,
     author_user_id: u64,
-    mut each: impl FnMut(&[u8]),
+    mut each: impl FnMut(&[u8], &[u8]),
 ) -> Result<()> {
     (|| -> rusqlite::Result<()> {
         let mut statement = sql.prepare_cached(
-            "SELECT record FROM messages WHERE author_user_id = ?1 \
+            "SELECT key, record FROM messages WHERE author_user_id = ?1 \
              ORDER BY length(CAST(message_id AS BLOB)), CAST(message_id AS BLOB), key",
         )?;
         let mut rows = statement.query(params![author_user_id as i64])?;
         while let Some(row) = rows.next()? {
-            each(row.get_ref(0)?.as_blob()?);
+            each(row.get_ref(0)?.as_blob()?, row.get_ref(1)?.as_blob()?);
         }
         Ok(())
     })()

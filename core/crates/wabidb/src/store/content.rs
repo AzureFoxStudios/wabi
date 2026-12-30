@@ -120,6 +120,17 @@ pub(super) fn fingerprint(
     })
 }
 
+/// Every row of every table, with the table's name, the key and the record.
+pub(crate) fn each_row(sql: &Connection, mut each: impl FnMut(&str, &[u8], &[u8]) -> Result<()>) -> Result<()> {
+    for (name, table) in schema::tables_in(sql)? {
+        rows::walk(sql, &table.read, &[], None, false, |key, value| each(&name, key, value).map(|()| true))?;
+    }
+    for table in Table::ALL {
+        rows::walk(sql, table.sql(), &[], None, false, |key, value| each(table.name(), key, value).map(|()| true))?;
+    }
+    Ok(())
+}
+
 /// Every row of `table` in key order with every column that is read somewhere:
 /// lookups by id and by author use the others. The record is the last one.
 fn whole_rows(sql: &Connection, table: Table, mut each: impl FnMut(&[Vec<u8>]) -> Result<()>) -> Result<()> {

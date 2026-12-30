@@ -15,8 +15,7 @@
 //! { "user_id": 7, "badge_id": "founder", "assigned_by": 1 }
 //! ```
 //!
-//! The index is keyed `(user_id, badge_id)`; removal deletes the key, so
-//! replay is idempotent and the live view always reflects current state.
+//! The key is `(user_id, badge_id)`; a removal deletes the row.
 
 use crate::store::ProjectionState;
 use crate::error::Result;
@@ -122,18 +121,10 @@ impl BadgesProjection {
         user_id: u64,
     ) -> Result<Vec<UserBadgeRecord>> {
         let mut out = Vec::new();
-        let mut read_error = None;
-        state.prefix_scan("user_badges", &encode_user_prefix(user_id), |_key, value| {
-            if read_error.is_none() {
-                match decode_record(value) {
-                    Ok(record) => out.push(record),
-                    Err(error) => read_error = Some(error),
-                }
-            }
+        state.try_prefix_scan("user_badges", &encode_user_prefix(user_id), |_key, value| {
+            out.push(decode_record(value)?);
+            Ok(())
         })?;
-        if let Some(error) = read_error {
-            return Err(error);
-        }
         out.sort_by(|a, b| a.badge_id.cmp(&b.badge_id));
         Ok(out)
     }

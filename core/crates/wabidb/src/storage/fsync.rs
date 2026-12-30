@@ -6,10 +6,8 @@
 //! power loss between the rename and the fsync can leave the directory without
 //! the new entry (even though the file itself is on disk).
 //!
-//! Missing directory fsyncs is the #1 cause of custom database corruption on
-//! power loss. Every atomic-rename operation in WabiDB (blob write, commit index
-//! segment seal, snapshot file rotation) MUST fsync the parent directory after
-//! the rename completes.
+//! Whoever renames a file in the data folder (the import, the way back) fsyncs
+//! its folder afterwards. SQLite does it by itself for its own files.
 //!
 //! ## Platform behavior
 //!
@@ -140,8 +138,7 @@ pub async fn create_dir_durable(root: &Path, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Synchronously fsync a directory. Use this when called from sync code paths
-/// (e.g. during segment recovery on engine startup).
+/// The same for code that is not async.
 pub fn fsync_dir_sync<P: AsRef<Path>>(path: P) -> Result<()> {
     let path = path.as_ref();
 

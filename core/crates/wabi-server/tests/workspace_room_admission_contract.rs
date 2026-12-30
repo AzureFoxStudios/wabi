@@ -19,7 +19,7 @@ fn config(path: &std::path::Path) -> WabiDbConfig {
 
 async fn place(store: &WdbAdapter, room: &str, owner: &str) {
     let state = store.engine().projection_state();
-    let epoch = room_placement::decode(&state.get(room_placement::INDEX, room.as_bytes()).unwrap())
+    let epoch = room_placement::decode(&state.get(room_placement::INDEX, room.as_bytes()).unwrap().unwrap())
         .unwrap()
         .epoch
         + 1;

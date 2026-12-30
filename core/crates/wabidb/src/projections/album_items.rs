@@ -1,7 +1,7 @@
 use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
 
@@ -115,7 +115,7 @@ const FORMAT: RecordFormat = RecordFormat::new(*b"ALIT", "album_item projection"
 
 /// The oldest version that holds everything the item says: 3 for a spoiler, else
 /// 2 when it says who added it, else 1. An item stored before a version keeps
-/// its bytes when a replay writes its row again, or when it is removed, and
+/// its bytes when its row is written again, and
 /// builds from before version 3 read every item that is not a spoiler.
 pub fn encode_record(r: &AlbumItemRecord) -> Vec<u8> {
     if r.is_spoiler {
@@ -167,8 +167,8 @@ impl AlbumItemsProjection {
         prefix.extend_from_slice(&(album_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(album_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("album_items", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("album_items", &prefix, |key, value| {
+            if let Some(record) = readable("album_items", key, decode_record(value)) {
                 if include_deleted || !record.is_deleted {
                     results.push(record);
                 }

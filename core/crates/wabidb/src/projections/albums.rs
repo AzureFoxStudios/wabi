@@ -1,7 +1,7 @@
 use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -59,74 +59,42 @@ pub fn encode_key(scope_type: &str, scope_id: &str, album_id: &str) -> Vec<u8> {
 }
 
 impl AlbumProjection {
-    /// Resolve a sequence-assigned album ID without scanning every scope.
-    /// Older snapshots predate `album_by_id`; their rows are rebuilt at open.
+    /// An album by its id alone, without a walk through every scope.
     pub fn get_album_by_id(state: &ProjectionState, album_id: &str) -> Result<Option<AlbumRecord>> {
-        if let Some(key) = state.get(ID_INDEX, album_id.as_bytes())? {
-            let bytes = state.get("albums", &key)?.ok_or_else(|| crate::error::WabiError::Corrupt {
-                location: ID_INDEX.into(),
-                detail: format!("album {album_id} points to a missing row"),
-            })?;
-            let record = decode_record(&bytes)?;
-            if record.album_id != album_id || encode_key(&record.scope_type, &record.scope_id, album_id) != key {
-                return Err(crate::error::WabiError::Corrupt {
-                    location: ID_INDEX.into(),
-                    detail: format!("album {album_id} lookup does not match its row"),
-                });
-            }
-            return Ok(Some(record));
-        }
-        if state.index_len(ID_INDEX)? == state.index_len("albums")? {
-            return Ok(None);
-        }
-        // An old in-memory/snapshot state may lack this derived index. The
-        // engine backfills it before serving requests; keep a read-only
-        // fallback for callers constructing ProjectionState directly.
-        let mut found = None;
-        let mut error = None;
-        state.for_each("albums", |_key, value| match decode_record(value) {
-            Ok(record) if record.album_id == album_id => {
-                if found.replace(record).is_some() {
-                    error = Some(crate::error::WabiError::Corrupt {
-                        location: "albums".into(),
-                        detail: format!("duplicate album ID {album_id}"),
-                    });
-                }
-            }
-            Ok(_) => {}
-            Err(failure) => error = Some(failure),
+        let Some(key) = state.get(ID_INDEX, album_id.as_bytes())? else { return Ok(None) };
+        let bytes = state.get("albums", &key)?.ok_or_else(|| crate::error::WabiError::Corrupt {
+            location: ID_INDEX.into(),
+            detail: format!("album {album_id} points to a missing row"),
         })?;
-        if let Some(error) = error {
-            return Err(error);
+        let record = decode_record(&bytes)?;
+        if record.album_id != album_id || encode_key(&record.scope_type, &record.scope_id, album_id) != key {
+            return Err(crate::error::WabiError::Corrupt {
+                location: ID_INDEX.into(),
+                detail: format!("album {album_id} lookup does not match its row"),
+            });
         }
-        Ok(found)
+        Ok(Some(record))
     }
 
-    /// Add the derived lookup to snapshots written before this index existed.
-    /// Call only before the dispatcher starts; this does not alter durable
-    /// album records or the applied commit watermark.
+    /// Make the lookup by album id for data from before it existed (the import).
+    /// Changes no album.
     pub fn rebuild_id_index(state: &ProjectionState) -> Result<usize> {
         let album_count = state.index_len("albums")?;
         if album_count == state.index_len(ID_INDEX)? {
             return Ok(0);
         }
         let mut rows = Vec::with_capacity(album_count);
-        let mut error = None;
-        state.for_each("albums", |key, value| match decode_record(value) {
-            Ok(record) => {
-                if key != encode_key(&record.scope_type, &record.scope_id, &record.album_id) {
-                    error = Some(crate::error::WabiError::Corrupt {
-                        location: "albums".into(),
-                        detail: format!("album {} has a mismatched scope key", record.album_id),
-                    });
-                }
-                rows.push((record.album_id, key.to_vec()));
+        state.try_prefix_scan("albums", &[], |key, value| {
+            let record = decode_record(value)?;
+            if key != encode_key(&record.scope_type, &record.scope_id, &record.album_id) {
+                return Err(crate::error::WabiError::Corrupt {
+                    location: "albums".into(),
+                    detail: format!("album {} has a mismatched scope key", record.album_id),
+                });
             }
-            Err(failure) => error = Some(failure),
+            rows.push((record.album_id, key.to_vec()));
+            Ok(())
         })?;
-        if let Some(error) = error {
-            return Err(error);
-        }
         let mut seen = HashMap::with_capacity(rows.len());
         for (album_id, key) in &rows {
             if let Some(previous) = seen.insert(album_id, key) {
@@ -180,8 +148,8 @@ impl AlbumProjection {
         prefix.extend_from_slice(&(scope_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(scope_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("albums", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("albums", &prefix, |key, value| {
+            if let Some(record) = readable("albums", key, decode_record(value)) {
                 if include_deleted || !record.is_deleted {
                     results.push(record);
                 }

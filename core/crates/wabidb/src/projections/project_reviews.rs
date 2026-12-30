@@ -183,16 +183,10 @@ impl ProjectReviewProjection {
     /// Every review of a Project, the latest change first.
     pub fn list(state: &ProjectionState, channel_id: &str) -> Result<Vec<ProjectReviewRecord>> {
         let mut rows = Vec::new();
-        let mut error = None;
-        state.prefix_scan(INDEX_NAME, &channel_prefix(channel_id), |_key, value| {
-            match decode_record(value) {
-                Ok(row) => rows.push(row),
-                Err(err) => error = Some(err),
-            }
+        state.try_prefix_scan(INDEX_NAME, &channel_prefix(channel_id), |_key, value| {
+            rows.push(decode_record(value)?);
+            Ok(())
         })?;
-        if let Some(err) = error {
-            return Err(err);
-        }
         rows.sort_by(|a, b| {
             b.updated_at_micros
                 .cmp(&a.updated_at_micros)

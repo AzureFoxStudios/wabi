@@ -357,7 +357,7 @@ async fn is_a_member_of_the_server(state: &AppState, user_id: i64) -> Result<boo
 }
 
 /// Require a live channel and its current authorization. Never infer membership
-/// from dm-* IDs: doing so resurrects access after removal/deletion/replay.
+/// from dm-* IDs: doing so gives access back after a removal or a deletion.
 ///
 /// The AI of a member also needs its keeper to be in the room and able to open it.
 pub async fn require_access(state: &AppState, user_id: i64, channel_id: &str) -> Result<Channel> {

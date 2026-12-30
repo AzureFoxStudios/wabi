@@ -77,9 +77,8 @@ pub trait WabiStore: Send + Sync {
     /// Patch mutable profile fields on a user (avatar, font, bio, status, color, username).
     async fn update_user(&self, user_id: u64, updates: crate::domain::UserUpdate) -> Result<()>;
 
-    /// Hard-delete a user via the `user_deleted` tombstone event. Removes
-    /// the account row plus dependent rows (channel memberships, DM
-    /// identities) from the projections on apply/replay. Intended for guest
+    /// Delete a user for good (event `user_deleted`): the account row and what
+    /// hangs on it (channel memberships, DM identities). Intended for guest
     /// accounts whose last socket disconnected; never for registered users.
     async fn delete_user(&self, user_id: u64) -> Result<()>;
 
@@ -844,7 +843,7 @@ pub trait WabiStore: Send + Sync {
         Ok(())
     }
 
-    /// Remove a Lore repo registration from the event log.
+    /// Take a Lore repo out of the list.
     async fn lore_delete_repo(&self, _channel_id: i64, _deleted_by: i64) -> Result<()> {
         Ok(())
     }
@@ -896,7 +895,7 @@ pub trait WabiStore: Send + Sync {
         Ok(Vec::new())
     }
 
-    /// Record a Lore commit in the event log.
+    /// Record a Lore commit.
     async fn lore_commit(
         &self,
         _channel_id: i64,

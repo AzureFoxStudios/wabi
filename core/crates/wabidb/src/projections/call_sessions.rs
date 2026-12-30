@@ -76,8 +76,7 @@ pub fn decode_value(bytes: &[u8]) -> Result<CallSession> {
 }
 
 /// Bind new local call writes to the parent room whose ownership was checked.
-/// Historical replay remains unchanged. Call creation commands are isolated
-/// sequencer windows so later commands see their applied parent binding.
+/// The import does not ask this. A later command sees the binding of the one before it.
 pub(crate) fn preflight_room_writes(
     events: &[EventToWrite],
     condition: Option<&RoomOwnerPrecondition>,

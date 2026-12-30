@@ -1,7 +1,7 @@
 use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
 
@@ -72,8 +72,8 @@ impl GalleryWorkProjection {
         prefix.extend_from_slice(&(channel_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(channel_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("gallery_works", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("gallery_works", &prefix, |key, value| {
+            if let Some(record) = readable("gallery_works", key, decode_record(value)) {
                 if include_deleted || !record.is_deleted {
                     results.push(record);
                 }
@@ -189,8 +189,8 @@ impl GalleryFeedbackProjection {
     ) -> Result<()> {
         let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
         prefix.extend_from_slice(channel_id.as_bytes());
-        state.prefix_scan("gallery_feedback", &prefix, |_key, value| {
-            if let Ok(record) = decode_feedback_record(value) {
+        state.prefix_scan("gallery_feedback", &prefix, |key, value| {
+            if let Some(record) = readable("gallery_feedback", key, decode_feedback_record(value)) {
                 if !record.is_deleted {
                     visit(record);
                 }
@@ -207,8 +207,8 @@ impl GalleryFeedbackProjection {
         prefix.extend_from_slice(&(work_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(work_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("gallery_feedback", &prefix, |_key, value| {
-            if let Ok(record) = decode_feedback_record(value) {
+        state.prefix_scan("gallery_feedback", &prefix, |key, value| {
+            if let Some(record) = readable("gallery_feedback", key, decode_feedback_record(value)) {
                 if include_deleted || !record.is_deleted {
                     results.push(record);
                 }

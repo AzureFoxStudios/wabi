@@ -276,6 +276,16 @@ impl ProjectionState {
         })
     }
 
+    /// The same, until `each` fails.
+    pub fn try_prefix_scan(
+        &self,
+        table: &str,
+        prefix: &[u8],
+        mut each: impl FnMut(&[u8], &[u8]) -> Result<()>,
+    ) -> Result<()> {
+        self.scan(table, Scan::of_prefix(prefix, false), |key, value| each(key, value).map(|()| true))
+    }
+
     /// Rows whose key starts with `prefix`, the highest key first, until `each`
     /// returns `false`. "The last fifty" costs fifty rows, however many there
     /// are.

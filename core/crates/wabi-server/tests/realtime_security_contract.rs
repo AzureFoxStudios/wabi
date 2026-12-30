@@ -4670,11 +4670,11 @@ async fn owner_lifts_an_unattributed_voice_restriction_on_itself_and_an_admin_do
         ("voice-unmute", "voice-unmute-error", "voice-user-unmuted"),
         ("voice-undeafen", "voice-undeafen-error", "voice-user-undeafened"),
     ] {
-        let seq = ps.applied_commit_seq();
+        let seq = engine.applied_commit_seq();
         admin_c.emit(command, json!({"channelId": room, "targetUserId": admin})).await;
         let refusal = admin_c.event(error).await;
         assert!(refusal["error"].as_str().unwrap().contains("rank"), "{command}: {refusal}");
-        assert_eq!(ps.applied_commit_seq(), seq);
+        assert_eq!(engine.applied_commit_seq(), seq);
         owner_c.barrier().await;
         assert!(!owner_c.events.iter().any(|e| e[0] == lifted), "a refused {command} was broadcast");
     }

@@ -14,6 +14,7 @@ use crate::command::RoomOwnerPrecondition;
 use crate::domain_modules::{DomainIndexes, DomainProjection};
 use crate::engine::WabiDbEngine;
 use crate::projections::messages::MessagesProjection;
+use crate::projections::records::record_of;
 use crate::projections::{room_placement, test_poison};
 use crate::store::writer::LatestTime;
 use crate::store::ROOM_FOR_PAGES;
@@ -246,6 +247,21 @@ async fn every_row_arrives_whatever_is_left_of_the_older_files() {
             assert_eq!(send(&engine, "the next one").await.unwrap(), WRITTEN + 1, "{folder}, {shape}");
         }
     }
+}
+
+/// The list of what is in which table has every table, and today's version reads
+/// what older ones wrote.
+#[tokio::test]
+async fn every_record_that_came_over_can_be_read() {
+    let dir = old(FOLDERS[0]);
+    let engine = WabiDbEngine::open(config(dir.path())).await.unwrap();
+    assert_eq!(crate::inspect::unreadable(dir.path()).unwrap(), Vec::<String>::new());
+    let known = |table: &str, key: &[u8], value: &[u8]| {
+        let keys_only = table == crate::projections::albums::ID_INDEX;
+        assert!(keys_only || record_of(table, key, value).is_some(), "what is in the table {table}?");
+        Ok(true)
+    };
+    engine.projection_state().for_each_index_row(known).unwrap();
 }
 
 /// After an ordinary end the two files hold everything, and damage in the log is

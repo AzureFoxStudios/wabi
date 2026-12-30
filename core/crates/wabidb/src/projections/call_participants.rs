@@ -37,21 +37,27 @@ pub fn secondary_key(session_id: &str) -> Vec<u8> {
     format!("{}{}", SECONDARY_INDEX_PREFIX, session_id).into_bytes()
 }
 
+/// The participant keys of one call, as the secondary index has them.
+pub fn decode_keys(bytes: &[u8]) -> Result<Vec<String>> {
+    serde_json::from_slice(bytes).map_err(|e| WabiError::Corrupt {
+        location: INDEX_NAME.into(),
+        detail: format!("the participants of a call: {e}"),
+    })
+}
+
 /// Update the secondary index when a participant is added or updated.
 /// Stores a JSON array of participant_keys for the session.
 fn secondary_add(state: &ProjectionState, session_id: &str, participant_key: &str) -> Result<()> {
     let key = secondary_key(session_id);
-    let mut keys: Vec<String> = state
-        .get(INDEX_NAME, &key)?
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
-    if !keys.contains(&participant_key.to_string()) {
-        keys.push(participant_key.to_string());
+    let mut keys = match state.get(INDEX_NAME, &key)? {
+        Some(bytes) => decode_keys(&bytes)?,
+        None => Vec::new(),
+    };
+    if keys.iter().any(|known| known == participant_key) {
+        return Ok(());
     }
-    if let Ok(bytes) = serde_json::to_vec(&keys) {
-        state.insert(INDEX_NAME, key, bytes)?;
-    }
-    Ok(())
+    keys.push(participant_key.to_string());
+    state.insert(INDEX_NAME, key, serde_json::json!(keys).to_string())
 }
 
 pub struct CallParticipantsProjection;

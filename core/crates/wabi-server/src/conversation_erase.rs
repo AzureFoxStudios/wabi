@@ -4,8 +4,9 @@
 //! or a crash, is done again from the start: every step may run twice, and the
 //! marks go last. Until then nobody can open the DM.
 //!
-//! The database keeps the original records in its event log, as for every
-//! deleted message; this is not a claim about the operator's disk or backups.
+//! The text is gone from the database then, as with every deleted message
+//! (docs/architecture/PERSISTENCE_MODEL.md, "What a delete does"); backups that
+//! were made before still have it.
 
 use std::{path::Path, time::{Duration, Instant}};
 use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore, projections::forum::ForumProjection};

@@ -23,8 +23,8 @@ pub trait Projection: Send + Sync {
 
 ## Tables
 
-`state.insert(table, key, value)`, `get`, `remove`, `prefix_scan`, `prefix_scan_reverse`,
-`for_each`. A table is made when something is stored in it for the first time. Keys and values
+`state.insert(table, key, value)`, `get`, `remove`, `for_each`, `prefix_scan`,
+`prefix_scan_reverse`, and `try_prefix_scan`, which ends at the first error. A table is made when something is stored in it for the first time. Keys and values
 are bytes, and the rows are in the order of the keys. Reading fifty rows out of a million costs
 fifty, so choose a key that begins with what will be asked for.
 
@@ -49,8 +49,12 @@ same `apply` as the row it points to. Often an SQL index on a table with columns
 
 A value is a record in postcard with a version in front (`format::versioned`), a few are JSON.
 Each module has `encode_record`, `decode_record` and `encode_key`. The rules for changing a
-record are in [STORAGE_FORMAT.md](../architecture/STORAGE_FORMAT.md) §4.1. A record that cannot be
-read is an error with the name of the table, never "there is none".
+record are in [STORAGE_FORMAT.md](../architecture/STORAGE_FORMAT.md) §4.1.
+
+A record that cannot be read is an error, never "there is none". The exception is a list that
+people look at, so that one row does not take the others with it: `codec::readable` leaves the row
+out and names it in the log. A list that says who may do what is no such list, and a change never
+writes over a row that it cannot read. `wabidb-cli check` names all such rows.
 
 ## What is checked before anything is stored
 
@@ -74,7 +78,8 @@ server.
 1. The record and its key in `projections/<name>.rs`, with `encode_v1`/`decode_v1` and a new
    tag of four bytes. Its golden bytes go into `tests::golden_records`
    (`every_durable_record_is_versioned` finds one that was forgotten).
-2. The projection, and its line in `engine/handlers.rs`.
+2. The projection, and its line in `engine/handlers.rs`. The table's line in
+   `projections/records.rs`, for whoever goes through all tables.
 3. What the rest of the server sees: a type in `domain`, the method in the `WabiStore` trait, its
    implementation in `core/crates/wabi-server/src/adapter`. Copy the write path of the module next
    to it: some streams are the room, some are not.

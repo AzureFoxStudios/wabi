@@ -3,6 +3,7 @@
 //! crash and nothing is made without a trace.
 use crate::store::ProjectionState;
 use crate::error::{Result, WabiError};
+use crate::projections::codec::readable;
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::project_tasks::{self, ProjectTaskRecord};
 use serde::{Deserialize, Serialize};
@@ -181,14 +182,10 @@ impl ProjectRuleProjection {
     /// The rules of a Project that are not deleted, the oldest first.
     pub fn list(state: &ProjectionState, channel_id: &str) -> Result<Vec<ProjectRuleRecord>> {
         let mut rows = Vec::new();
-        let mut error = None;
-        state.prefix_scan(INDEX_NAME, &channel_prefix(channel_id), |_key, value| match decode_record(value) {
-            Ok(row) => rows.push(row),
-            Err(err) => error = Some(err),
+        state.try_prefix_scan(INDEX_NAME, &channel_prefix(channel_id), |_key, value| {
+            rows.push(decode_record(value)?);
+            Ok(())
         })?;
-        if let Some(err) = error {
-            return Err(err);
-        }
         rows.retain(|row: &ProjectRuleRecord| row.state != RuleState::Deleted);
         rows.sort_by(|a, b| a.created_at_micros.cmp(&b.created_at_micros).then_with(|| a.rule_id.cmp(&b.rule_id)));
         Ok(rows)
@@ -198,8 +195,8 @@ impl ProjectRuleProjection {
     /// so that it does not stop the others.
     pub fn all_on(state: &ProjectionState) -> Result<Vec<ProjectRuleRecord>> {
         let mut rows = Vec::new();
-        state.for_each(INDEX_NAME, |_key, value| {
-            rows.extend(decode_record(value).ok().filter(|row| row.state == RuleState::On));
+        state.for_each(INDEX_NAME, |key, value| {
+            rows.extend(readable(INDEX_NAME, key, decode_record(value)).filter(|row| row.state == RuleState::On));
         })?;
         Ok(rows)
     }

@@ -1,5 +1,5 @@
-//! Ordered account/session denial state. New commands validate the whole
-//! bounded delta before encryption; replay applies the same transition rules.
+//! Which sign-ins no longer count. The whole of a change is checked before any row
+//! is written; the import goes by the same rules.
 use crate::{
     store::ProjectionState,
     error::{Result, WabiError},
@@ -286,15 +286,12 @@ pub(crate) fn validate_global_floor(state: &ProjectionState, epoch: u64) -> Resu
         state,
         None,
     )?;
-    let mut failure = None;
-    state.for_each(INDEX, |key, bytes| match decode_value(key, bytes) {
-        Ok(Value::User { floor, .. }) if floor >= epoch => {
-            failure = Some(bad("recovery floor must exceed every account floor"));
+    state.try_prefix_scan(INDEX, &[], |key, bytes| match decode_value(key, bytes)? {
+        Value::User { floor, .. } if floor >= epoch => {
+            Err(bad("recovery floor must exceed every account floor"))
         }
-        Err(error) => failure = Some(error),
-        _ => {}
-    })?;
-    failure.map_or(Ok(()), Err)
+        _ => Ok(()),
+    })
 }
 
 pub(crate) fn preflight(events: &[EventToWrite], state: &ProjectionState, now: u64) -> Result<()> {
@@ -354,8 +351,7 @@ pub(crate) fn validate_password_only_update(
 
 /// Only the Authority's two existing-format account transactions may join a
 /// denial delta. Arbitrary mixed writes, migrations and additional operations
-/// remain forbidden. The sequencer isolates these controls and validates all
-/// events before writing, then the dispatcher applies the whole commit.
+/// remain forbidden. All events are checked before anything is written.
 fn validate_credential_command(
     events: &[EventToWrite],
     delta: &Delta,
@@ -448,10 +444,10 @@ impl Projection for AuthRevocationsProjection {
     }
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         if event.stream_id != STREAM {
-            return Err(bad("invalid revocation replay stream"));
+            return Err(bad("not the stream of revocations"));
         }
         let changes = plan(&decode(&event.payload)?, state, None)?;
-        // Everything was validated before any index mutation, including replay.
+        // Everything was checked before any row changes.
         for (key, value) in changes {
             match value {
                 Some(value) => state.insert(

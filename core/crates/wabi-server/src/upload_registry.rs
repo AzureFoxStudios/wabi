@@ -343,7 +343,7 @@ impl UploadRegistry {
         Ok(newly_inserted)
     }
 
-    /// Commit the denial to the event log before acknowledging it.
+    /// Save the denial in the database before acknowledging it.
     /// The JSON registry remains a local compatibility copy. Keep an in-memory
     /// denial even if either durable write fails.
     pub async fn revoke_canonical(
@@ -483,8 +483,8 @@ impl UploadRegistry {
         Ok(())
     }
 
-    /// Rebuild metadata that arrived through the event log after a stopped
-    /// baseline. Refuse missing or changed nonrevoked bytes instead of making
+    /// Rebuild metadata that is in the database and not in the registry file.
+    /// Refuse missing or changed nonrevoked bytes instead of making
     /// a restored Authority silently serve an incomplete upload tree.
     pub async fn reconcile_published_assets(
         &self,

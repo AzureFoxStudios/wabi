@@ -1,7 +1,7 @@
 use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
 
@@ -44,7 +44,7 @@ pub fn decode_record(buf: &[u8]) -> Result<DmIdentityRecord> {
 
 /// Payload of `dm_onetime_prekey_consumed`: remove one one-time prekey from a
 /// device's bundle. Nothing in the workspace writes this event today, but the
-/// projection replays any that a data directory holds. Never change its fields.
+/// import reads those of older logs. Never change its fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConsumedPayload {
     pub user_id: u64,
@@ -87,10 +87,8 @@ impl DmIdentitiesProjection {
     pub fn list_identities(state: &ProjectionState, user_id: u64) -> Result<Vec<DmIdentityRecord>> {
         let prefix = user_id.to_be_bytes().to_vec();
         let mut results = Vec::new();
-        state.prefix_scan("dm_identities", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
-                results.push(record);
-            }
+        state.prefix_scan("dm_identities", &prefix, |key, value| {
+            results.extend(readable("dm_identities", key, decode_record(value)));
         })?;
         Ok(results)
     }

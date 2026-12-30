@@ -42,11 +42,12 @@ impl Projection for OwnerProjection {
 }
 
 impl OwnerProjection {
-    /// Read the current owner user id from projection state, if any.
+    /// The account that owns the server. `None`: nobody claimed it yet. A row that
+    /// cannot be read is an error, or the next person could claim the server.
     pub fn get_owner(state: &ProjectionState) -> Result<Option<u64>> {
-        let stored = state.get("server_meta", OWNER_KEY)?;
-        Ok(stored
-            .and_then(|value| serde_json::from_slice::<OwnerRecord>(&value).ok())
-            .map(|record| record.owner_user_id))
+        let Some(value) = state.get("server_meta", OWNER_KEY)? else { return Ok(None) };
+        serde_json::from_slice::<OwnerRecord>(&value).map(|record| Some(record.owner_user_id)).map_err(|error| {
+            crate::error::WabiError::Corrupt { location: "server_meta".into(), detail: format!("the owner: {error}") }
+        })
     }
 }

@@ -16,18 +16,10 @@ impl WdbAdapter {
 
     pub fn workspace_list(&self, prefix: &str) -> ApiResult<Vec<WorkspaceRecord>> {
         let mut rows = Vec::new();
-        let mut error = None;
-        self.engine.projection_state().prefix_scan(
-            workspace::INDEX,
-            prefix.as_bytes(),
-            |_, bytes| match workspace::decode(bytes) {
-                Ok(row) => rows.push(row),
-                Err(err) => error = Some(err),
-            },
-        )?;
-        if let Some(error) = error {
-            return Err(error.into());
-        }
+        self.engine.projection_state().try_prefix_scan(workspace::INDEX, prefix.as_bytes(), |_, bytes| {
+            rows.push(workspace::decode(bytes)?);
+            Ok(())
+        })?;
         Ok(rows)
     }
 
@@ -59,12 +51,12 @@ impl WdbAdapter {
         Ok(())
     }
 
-    // The sequencer receipt includes projection completion. Verify the actual read
-    // model before acknowledging a write; a missing handler must not look saved.
+    // Look at the row itself before saying that it is saved: a missing handler
+    // must not look saved.
     fn workspace_receipt(&self, expected: WorkspaceRecord) -> ApiResult<WorkspaceRecord> {
         let actual = self.workspace_get(&expected.key)?;
         if actual.as_ref() != Some(&expected) {
-            return Err(AppError::Internal("Workspace commit was not applied to its read model; retain the pending local changes".into()));
+            return Err(AppError::Internal("The workspace change is not in the database; retain the pending local changes".into()));
         }
         Ok(expected)
     }

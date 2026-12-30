@@ -319,18 +319,10 @@ impl ProjectTaskProjection {
     /// Every saved version of every card, in the order they were saved.
     pub fn history(state: &ProjectionState, channel_id: &str) -> Result<Vec<ProjectTaskStep>> {
         let mut steps = Vec::new();
-        let mut error = None;
-        state.prefix_scan(
-            "project_task_history",
-            &channel_prefix(channel_id),
-            |_key, bytes| match decode_step(bytes) {
-                Ok(step) => steps.push(step),
-                Err(err) => error = Some(err),
-            },
-        )?;
-        if let Some(err) = error {
-            return Err(err);
-        }
+        state.try_prefix_scan("project_task_history", &channel_prefix(channel_id), |_key, bytes| {
+            steps.push(decode_step(bytes)?);
+            Ok(())
+        })?;
         steps.sort_by_key(|step| step.updated_at_micros);
         Ok(steps)
     }

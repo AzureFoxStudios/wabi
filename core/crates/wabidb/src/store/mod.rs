@@ -32,6 +32,7 @@ pub(crate) mod writer;
 pub(crate) use connection::{
     at_rest, log_of, make_new_private, make_new_private_folder, open_to_fill, sql_error,
 };
+pub(crate) use content::each_row;
 pub(crate) use schema::MAX_COMMIT_SEQ;
 pub use state::{ProjectionContentFingerprint, ProjectionState};
 #[cfg(test)]

@@ -77,27 +77,16 @@ async fn commit_with_password(
 fn read(engine: &WabiDbEngine) -> Result<HashMap<String, i64>> {
     let mut codes = HashMap::new();
     let mut ready = false;
-    let mut failure = None;
-    engine
-        .projection_state()
-        .for_each(
-            projection::INDEX,
-            |key, bytes| match projection::decode_value(key, bytes) {
-                Ok(Value::Code {
-                    digest,
-                    user_id,
-                    consumed: false,
-                }) => {
-                    codes.insert(digest, user_id);
-                }
-                Ok(Value::Code { consumed: true, .. }) => {}
-                Ok(Value::Initialized) => ready = true,
-                Err(error) => failure = Some(error),
-            },
-        )?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
+    engine.projection_state().try_prefix_scan(projection::INDEX, &[], |key, bytes| {
+        match projection::decode_value(key, bytes)? {
+            Value::Code { digest, user_id, consumed: false } => {
+                codes.insert(digest, user_id);
+            }
+            Value::Code { consumed: true, .. } => {}
+            Value::Initialized => ready = true,
+        }
+        Ok(())
+    })?;
     if !ready {
         return Err(validation(
             "canonical recovery-code migration is incomplete",

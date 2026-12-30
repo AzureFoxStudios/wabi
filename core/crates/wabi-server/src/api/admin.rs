@@ -2893,8 +2893,7 @@ fn dashboard_audit_entry(
         "targetUser": user_name("user_id"),
         "targetChannel": channel,
         "details": details,
-        // Existing AuditEntry has no event timestamp. No persistent codec or
-        // replay changes are needed to display the history already recorded.
+        // AuditEntry has no time.
         "createdAt": null,
     })
 }

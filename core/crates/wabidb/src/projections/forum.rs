@@ -1,7 +1,7 @@
 use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::query::{apply_limit, ForumFilter, QueryableProjection};
 use serde::{Deserialize, Serialize};
@@ -156,8 +156,8 @@ impl ForumProjection {
         prefix.extend_from_slice(&(thread_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(thread_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("forum_posts", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("forum_posts", &prefix, |key, value| {
+            if let Some(record) = readable("forum_posts", key, decode_record(value)) {
                 if include_deleted || !record.is_deleted {
                     results.push(record);
                 }
@@ -173,8 +173,8 @@ impl ForumProjection {
         prefix.extend_from_slice(&(channel_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(channel_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("forum_posts", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("forum_posts", &prefix, |key, value| {
+            if let Some(record) = readable("forum_posts", key, decode_record(value)) {
                 if record.is_thread_starter && (include_deleted || !record.is_deleted) {
                     results.push(record);
                 }
@@ -195,8 +195,8 @@ impl ForumProjection {
         let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
         prefix.extend_from_slice(channel_id.as_bytes());
         let mut threads: HashMap<String, ThreadReplies> = HashMap::new();
-        state.prefix_scan("forum_posts", &prefix, |_key, value| {
-            let Ok(post) = decode_record(value) else { return };
+        state.prefix_scan("forum_posts", &prefix, |key, value| {
+            let Some(post) = readable("forum_posts", key, decode_record(value)) else { return };
             if post.is_deleted || post.is_thread_starter || !shown(post.created_at_micros) {
                 return;
             }
@@ -216,8 +216,8 @@ impl ForumProjection {
         let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
         prefix.extend_from_slice(channel_id.as_bytes());
         let mut authors = Vec::new();
-        state.prefix_scan("forum_posts", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("forum_posts", &prefix, |key, value| {
+            if let Some(record) = readable("forum_posts", key, decode_record(value)) {
                 authors.push((record.author_user_id, record.created_at_micros, record.is_thread_starter));
             }
         })?;
@@ -229,7 +229,7 @@ impl ForumProjection {
     pub fn standing_posts(state: &ProjectionState) -> Result<Vec<StandingPost>> {
         let mut posts = Vec::new();
         state.for_each("forum_posts", |key, value| {
-            if let Ok(record) = decode_record(value) {
+            if let Some(record) = readable("forum_posts", key, decode_record(value)) {
                 if !record.is_deleted {
                     posts.push(StandingPost {
                         key: key.to_vec(),
@@ -256,7 +256,9 @@ impl ForumProjection {
     pub fn up_votes(state: &ProjectionState) -> Result<Vec<(Vec<u8>, u64)>> {
         let mut votes = Vec::new();
         state.for_each("forum_votes", |key, value| {
-            if let (Ok(vote), Some(post)) = (decode_voter(value), key.len().checked_sub(8)) {
+            if let (Some(vote), Some(post)) =
+                (readable("forum_votes", key, decode_voter(value)), key.len().checked_sub(8))
+            {
                 if vote.direction == "up" {
                     votes.push((key[..post].to_vec(), vote.voter_user_id));
                 }
@@ -270,8 +272,8 @@ impl ForumProjection {
         let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
         prefix.extend_from_slice(channel_id.as_bytes());
         let mut newest = None;
-        state.prefix_scan("forum_posts", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("forum_posts", &prefix, |key, value| {
+            if let Some(record) = readable("forum_posts", key, decode_record(value)) {
                 if !record.is_deleted {
                     newest = newest.max(Some(record.created_at_micros));
                 }
@@ -288,8 +290,8 @@ impl ForumProjection {
     ) -> Result<()> {
         let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
         prefix.extend_from_slice(channel_id.as_bytes());
-        state.prefix_scan("forum_posts", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
+        state.prefix_scan("forum_posts", &prefix, |key, value| {
+            if let Some(record) = readable("forum_posts", key, decode_record(value)) {
                 if !record.is_deleted {
                     visit(record);
                 }
@@ -306,8 +308,8 @@ impl ForumProjection {
         post_id: &str,
     ) -> Result<Vec<ForumVoteRecord>> {
         let mut votes = Vec::new();
-        state.prefix_scan("forum_votes", &encode_key(channel_id, thread_id, post_id), |_key, value| {
-            votes.extend(decode_voter(value).ok());
+        state.prefix_scan("forum_votes", &encode_key(channel_id, thread_id, post_id), |key, value| {
+            votes.extend(readable("forum_votes", key, decode_voter(value)));
         })?;
         Ok(votes)
     }
@@ -396,7 +398,8 @@ impl ForumProjection {
     fn apply_whole_post(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let mut record: ForumPostRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.channel_id, &record.thread_id, &record.post_id);
-        if let Some(Ok(stored)) = state.get("forum_posts", &key)?.map(|bytes| decode_record(&bytes)) {
+        if let Some(bytes) = state.get("forum_posts", &key)? {
+            let stored = decode_record(&bytes)?;
             (record.votes_up, record.votes_down) = (stored.votes_up, stored.votes_down);
         }
         state.insert("forum_posts", key, encode_record(&record))?;
@@ -404,21 +407,17 @@ impl ForumProjection {
     }
 
     /// One vote per account and post: the same way again changes nothing, the
-    /// other way moves it. The log still holds repeats from builds that counted
-    /// every press, so this decides, not the route.
+    /// other way moves it. This decides it, not the route.
     fn apply_post_voted(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let v = decode_vote(&event.payload)?;
         if !matches!(v.direction.as_str(), "up" | "down") {
             return Ok(());
         }
         let key = encode_key(&v.channel_id, &v.thread_id, &v.post_id);
-        let Some(Ok(mut record)) = state.get("forum_posts", &key)?.map(|bytes| decode_record(&bytes)) else {
-            return Ok(());
-        };
+        let Some(bytes) = state.get("forum_posts", &key)? else { return Ok(()) };
+        let mut record = decode_record(&bytes)?;
         let voter_key = voter_key(&key, v.actor_user_id);
-        // A row this build cannot read (a newer build's) is counted anew; the
-        // recount of that start puts it right (`engine::core_projections`).
-        let before = state.get("forum_votes", &voter_key)?.and_then(|bytes| decode_voter(&bytes).ok());
+        let before = state.get("forum_votes", &voter_key)?.map(|bytes| decode_voter(&bytes)).transpose()?;
         match before.as_ref().map(|vote| vote.direction.as_str()) {
             Some(same) if same == v.direction => return Ok(()),
             Some("up") => record.votes_up = record.votes_up.saturating_sub(1),
@@ -448,7 +447,7 @@ impl ForumProjection {
         prefix.extend_from_slice(s.thread_id.as_bytes());
         let mut updates: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
         state.prefix_scan("forum_posts", &prefix, |key, value| {
-            if let Ok(mut record) = decode_record(value) {
+            if let Some(mut record) = readable("forum_posts", key, decode_record(value)) {
                 if key != s.post_id.as_bytes() && record.is_solution {
                     record.is_solution = false;
                     updates.push((key.to_vec(), encode_record(&record)));
@@ -462,11 +461,9 @@ impl ForumProjection {
         // Set solution on the target post
         let key = encode_key(&s.channel_id, &s.thread_id, &s.post_id);
         if let Some(bytes) = state.get("forum_posts", &key)? {
-            if let Ok(mut record) = decode_record(&bytes) {
-                record.is_solution = true;
-                let value = encode_record(&record);
-                state.insert("forum_posts", key, value)?;
-            }
+            let mut record = decode_record(&bytes)?;
+            record.is_solution = true;
+            state.insert("forum_posts", key, encode_record(&record))?;
         }
         Ok(())
     }
@@ -488,8 +485,8 @@ impl QueryableProjection for ForumProjection {
                     prefix.extend_from_slice(&(thread_id.len() as u64).to_le_bytes());
                     prefix.extend_from_slice(thread_id.as_bytes());
                 }
-                state.prefix_scan("forum_posts", &prefix, |_key, value| {
-                    if let Ok(record) = decode_record(value) {
+                state.prefix_scan("forum_posts", &prefix, |key, value| {
+                    if let Some(record) = readable("forum_posts", key, decode_record(value)) {
                         if filter.threads_only && !record.is_thread_starter {
                             return;
                         }
@@ -501,8 +498,8 @@ impl QueryableProjection for ForumProjection {
                 })?;
             }
             None => {
-                state.for_each("forum_posts", |_key, value| {
-                    if let Ok(record) = decode_record(value) {
+                state.for_each("forum_posts", |key, value| {
+                    if let Some(record) = readable("forum_posts", key, decode_record(value)) {
                         if let Some(thread_id) = &filter.thread_id {
                             if &record.thread_id != thread_id {
                                 return;

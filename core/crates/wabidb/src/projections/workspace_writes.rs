@@ -1,5 +1,5 @@
 //! Parent-room admission for new channel-stream workspace commands.
-//! Historical events continue through their existing replay handlers.
+//! The import does not ask this.
 
 use crate::{
     store::ProjectionState,
@@ -11,7 +11,7 @@ use crate::{
     command::{EventToWrite, RoomOwnerPrecondition},
 };
 
-/// Shared by the adapter and sequencer. These events use their payload's
+/// Shared by the adapter and the writer. These events use their payload's
 /// channel ID as the stream, rather than a separate object stream.
 pub fn is_room_event(event_type: &str) -> bool {
     matches!(

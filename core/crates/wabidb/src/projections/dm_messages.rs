@@ -1,7 +1,7 @@
 use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::query::{apply_limit, DmMessagesFilter, QueryableProjection};
 use serde::{Deserialize, Serialize};
@@ -68,10 +68,8 @@ impl DmMessagesProjection {
         prefix.extend_from_slice(&(dm_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(dm_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("dm_messages", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
-                results.push(record);
-            }
+        state.prefix_scan("dm_messages", &prefix, |key, value| {
+            results.extend(readable("dm_messages", key, decode_record(value)));
         })?;
         Ok(results)
     }
@@ -105,8 +103,8 @@ impl QueryableProjection for DmMessagesProjection {
                 let mut prefix = Vec::new();
                 prefix.extend_from_slice(&(dm_id.len() as u64).to_le_bytes());
                 prefix.extend_from_slice(dm_id.as_bytes());
-                state.prefix_scan("dm_messages", &prefix, |_key, value| {
-                    if let Ok(record) = decode_record(value) {
+                state.prefix_scan("dm_messages", &prefix, |key, value| {
+                    if let Some(record) = readable("dm_messages", key, decode_record(value)) {
                         if let Some(author) = filter.author_id {
                             if record.author_user_id != author {
                                 return;
@@ -117,8 +115,8 @@ impl QueryableProjection for DmMessagesProjection {
                 })?;
             }
             None => {
-                state.for_each("dm_messages", |_key, value| {
-                    if let Ok(record) = decode_record(value) {
+                state.for_each("dm_messages", |key, value| {
+                    if let Some(record) = readable("dm_messages", key, decode_record(value)) {
                         if let Some(author) = filter.author_id {
                             if record.author_user_id != author {
                                 return;

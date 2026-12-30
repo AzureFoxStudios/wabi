@@ -1,7 +1,7 @@
 use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
 
@@ -57,13 +57,13 @@ impl LoreRepoProjection {
         }
     }
 
-    /// List all registered Lore repos.
+    /// Which room has which project on the Lore server. A row that cannot be read
+    /// is an error: the project of a room must not look free to another one.
     pub fn list_repos(state: &ProjectionState) -> Result<Vec<LoreRepoRecord>> {
         let mut results = Vec::new();
-        state.for_each("lore_repos", |_key, value| {
-            if let Ok(record) = decode_repo_record(value) {
-                results.push(record);
-            }
+        state.try_prefix_scan("lore_repos", &[], |_key, value| {
+            results.push(decode_repo_record(value)?);
+            Ok(())
         })?;
         Ok(results)
     }
@@ -173,10 +173,8 @@ impl LoreCommitProjection {
         let mut prefix = Vec::new();
         prefix.extend_from_slice(&channel_id.to_le_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("lore_commits", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
-                results.push(record);
-            }
+        state.prefix_scan("lore_commits", &prefix, |key, value| {
+            results.extend(readable("lore_commits", key, decode_record(value)));
         })?;
         Ok(results)
     }
@@ -305,9 +303,7 @@ impl LoreFileChangeProjection {
             let seq_bytes: [u8; 8] = key[8..].try_into().unwrap_or([0xff; 8]);
             let seq = u64::from_be_bytes(seq_bytes);
             if seq > since {
-                if let Ok(record) = decode_change_record(value) {
-                    results.push(record);
-                }
+                results.extend(readable("lore_file_changes", key, decode_change_record(value)));
             }
         })?;
         Ok(results)
@@ -404,8 +400,8 @@ impl LoreTokenProjection {
     /// Non-revoked tokens for a channel (for the management list UI).
     pub fn list_tokens(state: &ProjectionState, channel_id: i64) -> Result<Vec<LoreTokenRecord>> {
         let mut results = Vec::new();
-        state.for_each("lore_tokens", |_key, value| {
-            if let Ok(record) = decode_token_record(value) {
+        state.for_each("lore_tokens", |key, value| {
+            if let Some(record) = readable("lore_tokens", key, decode_token_record(value)) {
                 if record.channel_id == channel_id && !record.revoked {
                     results.push(record);
                 }
@@ -419,8 +415,8 @@ impl LoreTokenProjection {
 // LoreBindingRecord — chat-channel → repo path binding ("pipe")
 //
 // One binding per channel. Mode is stored as a string ("none"|"direct"|"stage"|"hybrid")
-// rather than an enum so adding modes later never breaks postcard replay of older
-// events (golden rule 5).
+// rather than an enum so that a mode that is added later never makes older rows
+// unreadable (golden rule 5).
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -474,10 +470,8 @@ impl LoreBindingProjection {
     /// All bindings (for startup wiring and admin surfaces).
     pub fn list_bindings(state: &ProjectionState) -> Result<Vec<LoreBindingRecord>> {
         let mut results = Vec::new();
-        state.for_each("lore_bindings", |_key, value| {
-            if let Ok(record) = decode_binding_record(value) {
-                results.push(record);
-            }
+        state.for_each("lore_bindings", |key, value| {
+            results.extend(readable("lore_bindings", key, decode_binding_record(value)));
         })?;
         Ok(results)
     }
@@ -589,8 +583,8 @@ impl LorePromoteProjection {
     /// All promotes originating from a message (one per attachment promoted).
     pub fn promotes_for_message(state: &ProjectionState, message_id: &str) -> Result<Vec<LorePromoteRecord>> {
         let mut results = Vec::new();
-        state.for_each("lore_promotes", |_key, value| {
-            if let Ok(record) = decode_promote_record(value) {
+        state.for_each("lore_promotes", |key, value| {
+            if let Some(record) = readable("lore_promotes", key, decode_promote_record(value)) {
                 if record.message_id == message_id {
                     results.push(record);
                 }
@@ -603,10 +597,8 @@ impl LorePromoteProjection {
     pub fn promotes_for_channel(state: &ProjectionState, channel_id: i64) -> Result<Vec<LorePromoteRecord>> {
         let prefix = channel_id.to_le_bytes().to_vec();
         let mut results = Vec::new();
-        state.prefix_scan("lore_promotes", &prefix, |_key, value| {
-            if let Ok(record) = decode_promote_record(value) {
-                results.push(record);
-            }
+        state.prefix_scan("lore_promotes", &prefix, |key, value| {
+            results.extend(readable("lore_promotes", key, decode_promote_record(value)));
         })?;
         Ok(results)
     }

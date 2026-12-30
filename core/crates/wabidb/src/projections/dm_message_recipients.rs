@@ -1,7 +1,7 @@
 use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
 
@@ -67,10 +67,8 @@ impl DmMessageRecipientsProjection {
         prefix.extend_from_slice(&(message_id.len() as u64).to_le_bytes());
         prefix.extend_from_slice(message_id.as_bytes());
         let mut results = Vec::new();
-        state.prefix_scan("dm_message_recipients", &prefix, |_key, value| {
-            if let Ok(record) = decode_record(value) {
-                results.push(record);
-            }
+        state.prefix_scan("dm_message_recipients", &prefix, |key, value| {
+            results.extend(readable("dm_message_recipients", key, decode_record(value)));
         })?;
         Ok(results)
     }

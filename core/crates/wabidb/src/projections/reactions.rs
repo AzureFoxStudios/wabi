@@ -2,8 +2,8 @@
 //!
 //! Per the kanban card body (wabidb-25):
 //! - A `Reaction` struct with `message_id`, `user_id`, `reaction_type` (an emoji
-//!   string), `created_at_micros`, and `key_id` (the active encryption key id
-//!   at the time of the reaction — used for tombstoning on rotation).
+//!   string), `created_at_micros`, and `key_id` (of the older encrypted log;
+//!   nothing reads it).
 //! - A `ReactionsProjection` that implements the `Projection` trait.
 //! - The `event_type` is `reaction_added`.
 //! - The composite key in the projection index is `(message_id, user_id,
@@ -26,7 +26,7 @@
 use crate::format::versioned::{self, RecordFormat};
 use crate::store::ProjectionState;
 use crate::error::Result;
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::query::{apply_limit, ReactionsFilter, QueryableProjection};
 use serde::{Deserialize, Serialize};
@@ -47,9 +47,8 @@ pub struct Reaction {
     pub reaction_type: String,
     /// Server time of the reaction, in microseconds since Unix epoch.
     pub created_at_micros: i64,
-    /// The active encryption key id at the time of the reaction. Used by
-    /// the retention engine to tombstone reactions whose key has been
-    /// destroyed (Council Review #1 §1.4).
+    /// Which key encrypted the older log at the time. Nothing reads it; it stays
+    /// because the layout of a stored record does.
     pub key_id: String,
 }
 
@@ -97,10 +96,8 @@ impl ReactionsProjection {
         let mut prefix = Vec::from(message_id.as_bytes());
         prefix.push(0);
         let mut results = Vec::new();
-        state.prefix_scan("reactions", &prefix, |_key, value| {
-            if let Ok(reaction) = decode_reaction(value) {
-                results.push(reaction);
-            }
+        state.prefix_scan("reactions", &prefix, |key, value| {
+            results.extend(readable("reactions", key, decode_reaction(value)));
         })?;
         Ok(results)
     }
@@ -141,8 +138,8 @@ impl QueryableProjection for ReactionsProjection {
             Some(message_id) => {
                 let mut prefix = Vec::from(message_id.as_bytes());
                 prefix.push(0);
-                state.prefix_scan("reactions", &prefix, |_key, value| {
-                    if let Ok(reaction) = decode_reaction(value) {
+                state.prefix_scan("reactions", &prefix, |key, value| {
+                    if let Some(reaction) = readable("reactions", key, decode_reaction(value)) {
                         if let Some(uid) = filter.user_id {
                             if reaction.user_id != uid {
                                 return;
@@ -153,8 +150,8 @@ impl QueryableProjection for ReactionsProjection {
                 })?;
             }
             None => {
-                state.for_each("reactions", |_key, value| {
-                    if let Ok(reaction) = decode_reaction(value) {
+                state.for_each("reactions", |key, value| {
+                    if let Some(reaction) = readable("reactions", key, decode_reaction(value)) {
                         if let Some(uid) = filter.user_id {
                             if reaction.user_id != uid {
                                 return;

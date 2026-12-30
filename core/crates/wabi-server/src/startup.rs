@@ -764,10 +764,10 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
         if let Err(e) = service.health_check().await {
             tracing::warn!("[lore] Health check failed: {} — Lore addon disabled", e);
         } else {
-            // Rehydrate the in-memory repo index from durable WDB records so
-            // Lore survives a restart (the index is not persisted on its own).
-            if let Ok(records) = state.wdb.list_lore_repos().await {
-                if !records.is_empty() {
+            // Lore keeps the list of rooms and their projects in memory. Without
+            // that list a project would look free to every room, so Lore stays off.
+            match state.wdb.list_lore_repos().await {
+                Ok(records) => {
                     let count = records.len();
                     service
                         .load_existing_repos(
@@ -783,12 +783,11 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
                                 .collect(),
                         )
                         .await;
-                    tracing::info!("[lore] Rehydrated {} Lore repo(s) from WDB", count);
+                    state.set_lore_service(Arc::new(service)).await;
+                    tracing::info!("[lore] Lore addon initialized with {count} project(s)");
                 }
+                Err(e) => tracing::error!("[lore] The list of projects cannot be read: {e} — Lore addon disabled"),
             }
-            let lore_service = Arc::new(service);
-            state.set_lore_service(lore_service).await;
-            tracing::info!("[lore] Lore addon initialized");
         }
     }
 

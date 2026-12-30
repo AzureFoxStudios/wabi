@@ -31,7 +31,7 @@ impl WdbAdapter {
             essential:true,};
         self.engine.run_command(cmd).await?;
         // The record contains a private account association.
-        // API reads construct viewer-safe data. Event logs remain operator-readable.
+        // API reads leave out what a viewer may not see. The operator can read the row.
         if self.get_user(user_id).await?.is_none() {return Err(AppError::NotFound("Account no longer exists".into()));}
         Ok(row)
     }

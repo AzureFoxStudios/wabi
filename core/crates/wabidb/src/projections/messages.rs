@@ -1,7 +1,7 @@
 use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::format::versioned::{self, RecordFormat};
-use crate::projections::codec::RecordCodec;
+use crate::projections::codec::{readable, RecordCodec};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::query::{apply_limit, MessagesFilter, QueryableProjection};
 use crate::store::rows::{self, Table};
@@ -199,8 +199,8 @@ impl From<crate::domain::Message> for MessageRecord {
 const FORMAT: RecordFormat = RecordFormat::new(*b"MESG", "messages projection");
 
 /// Version 2 is written only for a message that has something in `extras`.
-/// Every other message keeps the version-1 bytes it always had, so a replay of
-/// an older log still produces the rows an older build saved.
+/// Every other message keeps the version-1 bytes it always had, so that the import
+/// of an older log makes the rows that the older build saved.
 pub fn encode_record(r: &MessageRecord) -> Vec<u8> {
     if !r.extras.is_empty() {
         return versioned::encode(&FORMAT, 2, r);
@@ -489,8 +489,8 @@ impl MessagesProjection {
         let upper = prefix_successor(&prefix);
         let mut results = Vec::new();
         state.read(|conn| {
-            rows::scan(conn, Table::Messages, &prefix, Some(&upper), false, |_key, value| {
-                if let Ok(record) = decode_record(value) {
+            rows::scan(conn, Table::Messages, &prefix, Some(&upper), false, |key, value| {
+                if let Some(record) = readable("messages", key, decode_record(value)) {
                     if include_deleted || !record.is_deleted {
                         results.push(record);
                     }
@@ -610,8 +610,8 @@ impl MessagesProjection {
         let upper = prefix_successor(&prefix);
         let mut ids = Vec::new();
         state.read(|conn| {
-            rows::scan(conn, Table::Messages, &prefix, Some(&upper), false, |_key, value| {
-                if let Ok(record) = decode_record(value) {
+            rows::scan(conn, Table::Messages, &prefix, Some(&upper), false, |key, value| {
+                if let Some(record) = readable("messages", key, decode_record(value)) {
                     if record.extras.is_pinned && !record.is_deleted {
                         ids.push(record.message_id);
                     }
@@ -806,11 +806,11 @@ impl QueryableProjection for MessagesProjection {
                 let mut seen_ids: std::collections::HashSet<String> =
                     std::collections::HashSet::new();
                 state.read(|conn| {
-                    rows::scan(conn, Table::MessageVersions, &prefix, Some(&upper), true, |_key, value| {
+                    rows::scan(conn, Table::MessageVersions, &prefix, Some(&upper), true, |key, value| {
                         if results.len() >= limit {
                             return Ok(false); // early exit — window is full
                         }
-                        let Ok(record) = decode_record(value) else {
+                        let Some(record) = readable("message_versions", key, decode_record(value)) else {
                             return Ok(true);
                         };
                         if !seen_ids.insert(record.message_id.clone()) {
@@ -849,8 +849,8 @@ impl QueryableProjection for MessagesProjection {
             (None, Some(author_id)) => {
                 let mut results = Vec::new();
                 state.read(|conn| {
-                    rows::messages_by_author(conn, *author_id, |value| {
-                        if let Ok(record) = decode_record(value) {
+                    rows::messages_by_author(conn, *author_id, |key, value| {
+                        if let Some(record) = readable("messages", key, decode_record(value)) {
                             if filter.include_deleted || !record.is_deleted {
                                 results.push(record);
                             }
@@ -863,8 +863,8 @@ impl QueryableProjection for MessagesProjection {
             (None, None) => {
                 let mut results = Vec::new();
                 state.read(|conn| {
-                    rows::scan(conn, Table::Messages, &[], None, false, |_key, value| {
-                        if let Ok(record) = decode_record(value) {
+                    rows::scan(conn, Table::Messages, &[], None, false, |key, value| {
+                        if let Some(record) = readable("messages", key, decode_record(value)) {
                             if filter.include_deleted || !record.is_deleted {
                                 results.push(record);
                             }
@@ -923,9 +923,8 @@ pub(crate) fn stored_message_count(state: &ProjectionState) -> usize {
 mod tests {
     use super::*;
 
-    /// The projection's rows under the names and keys of the in-memory
-    /// indexes it had before the read model, so these tests still state what
-    /// each of those indexes held:
+    /// The projection's rows under the names and keys of the indexes it had
+    /// before it had tables, so these tests still state what each of them held:
     /// - `messages`, `messages_by_channel`: the latest row of each message,
     ///   keyed by channel and message id;
     /// - `messages_by_author`: the same rows keyed by author and message id;
@@ -970,7 +969,7 @@ mod tests {
         entries
     }
 
-    /// What `state.get(index, key)` returned before the read model.
+    /// The row that the index of old had under this key.
     fn stored_value(state: &ProjectionState, index: &str, key: &[u8]) -> Option<Vec<u8>> {
         stored_entries(state, index, key)
             .into_iter()
@@ -1531,8 +1530,8 @@ mod tests {
     }
 
     #[test]
-    fn secondary_indexes_built_during_replay() {
-        // Simulate a full replay: a fresh state applies the same events that
+    fn the_same_events_make_the_same_rows() {
+        // A fresh state applies the same events that
         // were previously dispatched. The secondary indexes must match.
         let live = ProjectionState::new();
         let proj = MessagesProjection;
@@ -1553,7 +1552,7 @@ mod tests {
             recorded.push(event);
         }
 
-        // Replay into a fresh state through the same apply path.
+        // Into a fresh state, the same way.
         let replayed = ProjectionState::new();
         for event in &recorded {
             proj.apply(event, &replayed).unwrap();

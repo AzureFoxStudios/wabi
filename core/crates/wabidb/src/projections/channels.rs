@@ -148,10 +148,17 @@ pub(crate) fn decode_created_payload(payload: &[u8]) -> Result<Channel> {
     })
 }
 
-/// The row an update starts from when it has no usable stored channel.
-/// Replay must store the same bytes every time (the read model is rebuilt
-/// from the log), so the creation time is zero, not the clock at apply time
-/// as in `Channel::new`; the update event carries no time of its own.
+/// Decode the record of a stored channel.
+pub fn decode_stored(value: &[u8]) -> Result<Channel> {
+    serde_json::from_slice(value).map_err(|error| crate::error::WabiError::Corrupt {
+        location: "channels".into(),
+        detail: error.to_string(),
+    })
+}
+
+/// The row an update starts from when there is no stored channel. An event makes
+/// the same row whenever it is applied, so the creation time is zero, not the
+/// clock's as in `Channel::new`: the update event has no time of its own.
 fn blank_channel(channel_id: &str) -> Channel {
     let mut channel = Channel::new(channel_id, "", 0);
     channel.created_at_micros = 0;
@@ -185,10 +192,6 @@ impl ChannelProjection {
 
     /// Remove the channel row from the `channels` table. Payload is
     /// `{"channel_id": "..."}` (what `WdbAdapter::delete_channel` emits).
-    /// Deleting through a durable event (instead of a projection-only
-    /// overwrite) is what makes deletions survive event-log replay
-    /// and snapshot restores — the old overwrite-only path
-    /// resurrected deleted channels on every restart ("zombie channels").
     fn apply_deleted(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let value: serde_json::Value = serde_json::from_slice(&event.payload).map_err(|e| {
             crate::error::WabiError::Validation {
@@ -228,7 +231,7 @@ impl ChannelProjection {
         }
         let key = channel_id.as_bytes().to_vec();
         let existing = match Self::stored_record(state, &channel_id)? {
-            Some(bytes) => Some(serde_json::from_slice::<Channel>(&bytes).unwrap_or_else(|_| blank_channel(&channel_id))),
+            Some(bytes) => Some(decode_stored(&bytes)?),
             None => None,
         };
         // Ghost-row guard: an update for a channel the projection has never
@@ -303,20 +306,16 @@ impl QueryableProjection for ChannelProjection {
 
     fn query(&self, state: &ProjectionState, filter: &ChannelsFilter) -> Result<Vec<Channel>> {
         let mut results = Vec::new();
-        let decode = |value: &[u8]| serde_json::from_slice::<Channel>(value)
-            .map_err(|error| crate::error::WabiError::Corrupt {
-                location: "channels".into(), detail: error.to_string(),
-            });
         match &filter.channel_id {
             Some(channel_id) => {
                 if let Some(bytes) = Self::stored_record(state, channel_id)? {
-                    results.push(decode(&bytes)?);
+                    results.push(decode_stored(&bytes)?);
                 }
             }
             None => {
                 state.read(|conn| {
                     rows::scan(conn, Table::Channels, &[], None, false, |_key, value| {
-                        results.push(decode(value)?);
+                        results.push(decode_stored(value)?);
                         Ok(true)
                     })
                 })?;
@@ -338,7 +337,7 @@ mod tests {
         insert_raw_for_tests(state, std::str::from_utf8(&key).unwrap(), &value).unwrap();
     }
 
-    /// What `state.get("channels", key)` returned before the read model.
+    /// The row of this channel as it is stored.
     fn stored_row(state: &ProjectionState, key: &[u8]) -> Option<Vec<u8>> {
         ChannelProjection::stored_record(state, std::str::from_utf8(key).unwrap()).unwrap()
     }
@@ -489,8 +488,7 @@ mod tests {
         let channel_id = format!("ch_{:x}", 2);
         assert!(stored_row(&state, channel_id.as_bytes()).is_some());
 
-        // Deleting via the durable event removes the projection row — this
-        // is what keeps a deletion true across restart/replay (no zombies).
+        // The delete takes the row away.
         proj.apply(
             &DurableEvent {
                 commit_seq: 3,

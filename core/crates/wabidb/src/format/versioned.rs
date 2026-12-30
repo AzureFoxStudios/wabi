@@ -83,17 +83,11 @@ pub fn is_versioned(bytes: &[u8]) -> bool {
 /// The bytes of a stored value that a content fingerprint hashes.
 ///
 /// A version-1 record is its legacy postcard bytes behind a header (the golden
-/// tests assert the payload is byte-identical), and replay re-encodes some
-/// rows. So a row that a build from before versioning saved as raw postcard
-/// comes out of this build's replay of the same event with a version-1 header.
-/// Both are the same content, and both hash as the payload. Without this,
-/// offline inspection reports a healthy upgraded directory as "replay differs
-/// from persisted projection".
+/// tests assert the payload is byte-identical). A row that a build from before
+/// versioning saved as raw postcard, and the same row written again with a
+/// version-1 header, are the same content, and both hash as the payload.
 ///
-/// Every other value hashes as it is, a version-2 record included. A layout
-/// change does change the payload, so a projection saved before that change
-/// will not match a replay after it: the saved projection has to be rebuilt
-/// from the log when a record's version is bumped.
+/// Every other value hashes as it is, a version-2 record included.
 pub fn fingerprint_bytes(value: &[u8]) -> &[u8] {
     match value.strip_prefix(&MARKER) {
         Some(rest) if rest.len() >= 5 && rest[4] == 1 => &rest[5..],

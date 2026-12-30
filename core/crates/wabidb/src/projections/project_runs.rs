@@ -98,18 +98,10 @@ impl ProjectWorkerProjection {
     }
     pub fn list(state: &ProjectionState, channel: &str) -> Result<Vec<ProjectWorker>> {
         let mut values = vec![];
-        let mut error = None;
-        state.prefix_scan(
-            WORKER_INDEX,
-            &prefix(channel),
-            |_, bytes| match decode_worker(bytes) {
-                Ok(v) => values.push(v),
-                Err(e) => error = Some(e),
-            },
-        )?;
-        if let Some(e) = error {
-            return Err(e);
-        }
+        state.try_prefix_scan(WORKER_INDEX, &prefix(channel), |_, bytes| {
+            values.push(decode_worker(bytes)?);
+            Ok(())
+        })?;
         values.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(values)
     }
@@ -172,14 +164,10 @@ impl ProjectRunProjection {
     }
     fn scan(state: &ProjectionState, prefix: &[u8]) -> Result<Vec<ProjectRun>> {
         let mut values = vec![];
-        let mut error = None;
-        state.prefix_scan(INDEX, prefix, |_, bytes| match decode(bytes) {
-            Ok(v) => values.push(v),
-            Err(e) => error = Some(e),
+        state.try_prefix_scan(INDEX, prefix, |_, bytes| {
+            values.push(decode(bytes)?);
+            Ok(())
         })?;
-        if let Some(e) = error {
-            return Err(e);
-        }
         values.sort_by_key(|r| r.created_at_micros);
         Ok(values)
     }

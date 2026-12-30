@@ -42,15 +42,17 @@ fn main() -> ExitCode {
 }
 
 fn check(folder: &Path) -> Result<bool> {
-    let problems = inspect::problems(folder)?;
-    for problem in &problems {
-        println!("{problem}");
+    let mut sound = true;
+    for wrong in [inspect::problems, inspect::unreadable] {
+        for line in wrong(folder)? {
+            println!("{line}");
+            sound = false;
+        }
     }
-    let newest = inspect::contents(folder)?.newest_change;
-    if problems.is_empty() {
-        println!("sound, up to change {newest}");
+    if sound {
+        println!("sound, up to change {}", inspect::contents(folder)?.newest_change);
     }
-    Ok(problems.is_empty())
+    Ok(sound)
 }
 
 fn status(folder: &Path) -> Result<bool> {

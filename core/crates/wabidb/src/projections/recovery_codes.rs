@@ -1,5 +1,6 @@
-//! Ordered one-use code state and atomic owner/session recovery. Only SHA-256
-//! digests enter this log. Consumed digests remain as reuse-prevention records.
+//! One-time recovery codes, and the recovery of the owner with one of them, in one
+//! step. Only SHA-256 digests are stored. A spent one stays, so that it is never
+//! accepted again.
 use crate::{
     store::ProjectionState,
     error::{Result, WabiError},
@@ -301,7 +302,7 @@ impl Projection for RecoveryCodesProjection {
     }
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         if event.stream_id != STREAM {
-            return Err(bad("invalid recovery replay stream"));
+            return Err(bad("not the stream of recovery codes"));
         }
         let writes = plan(&decode(&event.payload)?, state)?;
         for (index, key, value) in writes {

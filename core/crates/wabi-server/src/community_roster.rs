@@ -179,7 +179,7 @@ impl CommunityRosterStore {
     }
 
     /// Recover canonical roster state from WabiDB. A legacy sidecar is imported
-    /// once when the projection has no row; later updates live in the event log.
+    /// once when the database has no row; later updates live there.
     pub async fn attach_db(&self, engine: &WabiDbEngine) -> anyhow::Result<()> {
         if self.load_db(engine)? {
             return Ok(());
