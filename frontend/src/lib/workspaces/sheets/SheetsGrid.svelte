@@ -28,7 +28,7 @@
     import {cycleAbsolute,shiftFormulaText} from './refText';
     import {carried,followMove,followOrder,type Followed,type Place} from './follow';
     import {asOneStep,rehearse} from './rehearsal';
-    import {hasFormulas,type Move} from './moves';
+    import {hasFormulas,stillOther,toldOf,type Move,type Told} from './moves';
     import {fillValues} from './fillSeries';
     import {findCells,replaceInput,stepHit,type FindCell,type FindOptions} from './sheetFind';
     import {autoSumRange,excelSerial,explainError} from './cellHelpers';
@@ -147,19 +147,13 @@
     $effect(()=>{if(current&&!current.rows.some(row=>row.id===selectedRow)){selectedRow=current.rows[0]?.id||'';endRow='';}if(current&&!current.columns.some(column=>column.id===selectedColumn)){selectedColumn=current.columns[0]?.id||'';endColumn='';}});
     $effect(()=>{if(!editing&&current)draft=selectedVersions.length===1?inputOf(selectedVersions[0],book,current.id):'';});
     /** Formulas that show another result because somebody cut and pasted here. It stays until it is read or the move is undone. */
-    let told=$state.raw<{sheet:string;cell:string;move:string;places:Place[]}[]>([]);
-    const comparing=new Set<SheetWorker>();
-    const othersNow=$derived.by(()=>{
-        const sheets=new Map(book.sheets.map(sheet=>[sheet.id,sheet])),there=({sheet,row,column}:Place)=>sheets.get(sheet)?.cells[cellKey(row,column)]?.some(({expression})=>expression);
-        const all=told.filter(({sheet,cell,move})=>sheets.get(sheet)?.cells[cell]?.some(({id})=>id===move)).flatMap(({places})=>places).filter(there);
-        return[...new Map(all.map(place=>[[place.sheet,place.row,place.column].join('|'),place])).values()];
-    });
+    let told=$state.raw<Told[]>([]);
+    const comparing=new Set<SheetWorker>(),othersNow=$derived(stillOther(told,book));
     /** Each move by a worker of its own: the one that calculates the sheet drops what is no longer the newest. */
     function compare(move:Move){
-        if(!hasFormulas(move.before))return;
-        const [{sheet,row,column}]=move.to,cell=cellKey(row,column),version=heads(move.after.sheets.find(({id})=>id===sheet)?.cells[cell]||[])[0]?.id,worker=new SheetWorker();if(!version)return;
-        comparing.add(worker);
-        void worker.run<Place[]>('compare',move).then(places=>{if(!disposed&&places.length)told=[...told,{sheet,cell,move:version,places}];}).catch(e=>{if(!disposed)console.error('[sheets] comparing',e);}).finally(()=>{comparing.delete(worker);worker.close();});
+        const mine=hasFormulas(move.before)?toldOf(move):null;if(!mine)return;
+        const worker=new SheetWorker();comparing.add(worker);told=[...told,mine];
+        void worker.run<Place[]>('compare',move).then(places=>{if(!disposed)told=told.map(one=>one.entry===mine.entry?{...one,places}:one);}).catch(e=>{if(!disposed)console.error('[sheets] comparing',e);}).finally(()=>{comparing.delete(worker);worker.close();});
     }
     $effect(()=>{
         const source=book,id=++calculationId;if(calculationTimer)clearTimeout(calculationTimer);calculating=true;
@@ -1017,7 +1011,7 @@
     {#if error}
         <div class="sheet-notice"><Notice title={error} text={$_('office.sheets.unchanged')} ondismiss={()=>(error='')} /></div>
     {:else if othersNow.length}
-        <div class="sheet-notice"><Notice tone="warn" title={$_('office.sheets.other_results',{values:{count:othersNow.length,cells:othersNow.slice(0,5).map(cellAt).join(', ')+(othersNow.length>5?' …':'')}})} text={$_('office.sheets.other_results_text',{values:{count:othersNow.length}})} ondismiss={()=>(told=[])} /></div>
+        <div class="sheet-notice"><Notice tone="warn" title={$_('office.sheets.other_results',{values:{count:othersNow.length,cells:othersNow.slice(0,5).map(cellAt).join(', ')+(othersNow.length>5?' …':'')}})} text={$_('office.sheets.other_results_text',{values:{count:othersNow.length}})} ondismiss={()=>(told=told.map(one=>({...one,places:[]})))} /></div>
     {/if}
     {#if selectedVersions.length>1}
         <div class="sheet-notice">

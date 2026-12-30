@@ -4,10 +4,9 @@
  * was and as it is right after, in the worker and by the same clock, so nothing anybody types meanwhile is mixed in.
  */
 import { calculate, type Calculation } from './calculate';
-import { named, type Place } from './follow';
-import { cellKey, heads, type Expr } from './formula';
+import type { Place } from './follow';
+import { cellKey, heads, type Expr, type WorkbookSnapshot } from './formula';
 import type { Move } from './moves';
-
 
 const keyOf = ({ sheet, row, column }: Place) => `${sheet}/${cellKey(row, column)}`;
 const result = (found: Calculation, key: string): unknown => found.errors[key] ?? found.values[key] ?? null;
@@ -18,18 +17,21 @@ const placed = (expr: Expr): boolean => expr.type === 'call' ? ['ROW', 'COLUMN']
 /** The formulas that show something else because of the move, by the place they stand in now. */
 export function otherResults({ before, after, from, to }: Move, now = new Date()): Place[] {
 	const moved = new Map(from.map((place, i) => [keyOf(place), to[i]])), targets = new Set(to.map(keyOf)), found: Place[] = [];
-	const filled = ({ sheet, row, column }: Place) => heads(before.sheets.find(({ id }) => id === sheet)?.cells[cellKey(row, column)] ?? []).some(({ input }) => input !== '');
-	// Written over: whatever counted that number shows another one now, as one expects. What lost a number that went away still counts.
-	const over = to.some((place) => !moved.has(keyOf(place)) && filled(place)), left = over ? from.filter(filled) : [];
-	const home = before.sheets.find(({ id }) => id === from[0]?.sheet), rows = new Map(home?.rows.map(({ id }, i) => [id, i])), columns = new Map(home?.columns.map(({ id }, i) => [id, i]));
-	const between = (places: Map<string, number>, id: string, a: string, b: string) => { const at = places.get(id) ?? NaN, one = places.get(a) ?? NaN, two = places.get(b) ?? NaN; return at >= Math.min(one, two) && at <= Math.max(one, two); };
-	const reads = (expr: Expr) => [...named(expr)].some((part) => { const [a, b] = part.type === 'range' ? [part.from, part.to] : [part, part]; return a.sheet === home?.id && left.some(({ row, column }) => between(rows, row, a.row, b.row) && between(columns, column, a.column, b.column)); });
-	const was = calculate(before, now), is = calculate(after, now);
+	const at = ({ sheet, row, column }: Place) => heads(before.sheets.find(({ id }) => id === sheet)?.cells[cellKey(row, column)] ?? []).filter(({ input }) => input !== '');
+	const over = to.flatMap((place, i) => (!moved.has(keyOf(place)) && at(place).length ? [{ place, comes: at(from[i]) }] : []));
+	/** The workbook as it was, only that the cells which were written over are empty or hold already what comes. */
+	const without = (holds: boolean): WorkbookSnapshot => ({ sheets: before.sheets.map((sheet) => {
+		const cells = { ...sheet.cells };
+		for (const { place, comes } of over) if (place.sheet === sheet.id) { const cell = cellKey(place.row, place.column); cells[cell] = holds ? comes.map((version) => ({ ...version, cell, parents: [] })) : []; }
+		return { ...sheet, cells };
+	}) });
+	// Whatever counted a number that is written over shows another one, as one expects. That's no news, and neither is what follows from it.
+	const was = [before, ...(over.length ? [without(false), without(true)] : [])].map((book) => calculate(book, now)), is = calculate(after, now);
 	for (const sheet of before.sheets) for (const [cell, all] of Object.entries(sheet.cells)) {
 		const versions = heads(all), key = `${sheet.id}/${cell}`, went = moved.get(key), [row, column] = cell.split('|'), expression = versions[0]?.expression;
-		if (versions.length !== 1 || !expression || (targets.has(key) && !went) || (went && placed(expression)) || (over && !reads(expression))) continue;
-		const place = went ?? { sheet: sheet.id, row, column };
-		if (!alike(result(was, key), result(is, keyOf(place)))) found.push(place);
+		if (versions.length !== 1 || !expression || (targets.has(key) && !went) || (went && placed(expression))) continue;
+		const place = went ?? { sheet: sheet.id, row, column }, shows = result(is, keyOf(place));
+		if (!was.some((then) => alike(result(then, key), shows))) found.push(place);
 	}
 	return found;
 }
