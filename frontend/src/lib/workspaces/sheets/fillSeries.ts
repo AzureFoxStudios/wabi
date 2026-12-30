@@ -6,7 +6,7 @@
  *  - two or more plain numbers continue the series by their step (1, 2 gives 3, 4, 5);
  *  - a single number, or anything else, is copied; a single day (`days`) goes on with the next one, and days whole
  *    months apart with the next month;
- *  - a single text ending in a number counts up ("Item 1" gives "Item 2"), unless it is a time or a day kept as text;
+ *  - a single text ending in a number counts up ("Item 1" gives "Item 2"), unless it says a time or a day: 08:60 is none;
  *  - a block of several cells repeats in order.
  * A formula is copied as a formula: `shift` says how far it has moved from the cell it came from, so
  * the caller can move its relative references with `shiftFormulaText`.
@@ -15,8 +15,6 @@ import { daysInMonth, parseIsoDate, serialToDate, shiftMonths } from './formulaF
 
 export interface FilledCell { input: string; shift: number }
 
-/** 08:59, 30/12/2026 or 30 Dec 2026 kept as text, as from a CSV file. The last number is no counter: 08:60 is no time. */
-const MOMENT = /\d:\d{2}$|(?:^|\s)(?:\d{1,2}([-/.])\d{1,2}\1\d{4}|\d{1,2}\/\d{1,2}\/\d{2}|\d{1,2}[\s-]+(?:de\s+)?[\p{L}\p{M}.]+[\s-]+(?:del?\s+)?\d{4}|[\p{L}\p{M}.]+\s+\d{1,2},\s*\d{4})$/u;
 const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 /** 0.1 + 0.2 must read 0.3, not 0.30000000000000004, and half past nine what it is when somebody types it. */
@@ -32,7 +30,8 @@ function months(days: number[]): { step: number; last: boolean } | null {
 	return step && (last || dates.every(({ d }) => d === dates[0].d)) && at.every((month, i) => month === at[0] + step * i) ? { step, last } : null;
 }
 
-export function fillValues(source: string[], count: number, days = false): FilledCell[] {
+/** `moment`: whether a text says a day or a time in the way of the person's language, as from a CSV file. */
+export function fillValues(source: string[], count: number, days = false, moment = (_text: string) => false): FilledCell[] {
 	const k = source.length;
 	if (k === 0 || count <= 0) return [];
 	const trimmed = source.map((input) => input.trim());
@@ -45,7 +44,7 @@ export function fillValues(source: string[], count: number, days = false): Fille
 		const step = k === 1 ? 1 : (numbers[k - 1] - numbers[0]) / (k - 1), largest = Math.max(...numbers.map(Math.abs), Math.abs(numbers[k - 1] + step * count));
 		return Array.from({ length: count }, (_, i) => ({ input: clean(numbers[k - 1] + step * (i + 1), largest), shift: 0 }));
 	}
-	if (k === 1 && !source[0].startsWith('=') && !NUMBER.test(trimmed[0]) && !MOMENT.test(trimmed[0])) {
+	if (k === 1 && !source[0].startsWith('=') && !NUMBER.test(trimmed[0]) && !moment(trimmed[0])) {
 		const counted = /^(.*?)(\d+)$/.exec(source[0]);
 		if (counted) {
 			const width = counted[2].length;

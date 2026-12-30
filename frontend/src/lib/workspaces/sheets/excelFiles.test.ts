@@ -14,7 +14,7 @@ import { joinCells, joinedCells } from './merges';
 import { addCfRule, addSheet, axes, cachedResultIsStale, cfRules, columnWidth, insertAxis, noteMove, orderedSheets, setCell, setColumnWidth, setStyle, snapshot, styleOf, type CellStyle } from './model';
 
 import { filledTo, fromOpenFormula, openFormula, plainReferences } from './fileReferences';
-import { openParts, openStyle } from './openFile';
+import { Marks, openParts, openStyle } from './openFile';
 
 const HOUSEHOLD = new URL('../../../../scripts/fixtures/household.xlsx', import.meta.url);
 const by = 'test';
@@ -287,8 +287,11 @@ describe('what the program the file comes from can do and Wabi can’t', () => {
 
 describe('nothing goes missing without a word', () => {
 	test('a row beyond the last one is refused, also when the rows before it are empty', async () => {
-		for (const row of [10001, 10002, 12000]) expect(importBook(made({ A1: { t: 'n', v: 1 }, [`A${row}`]: { t: 'n', v: 100 } }, {}, `A1:A${row}`), 'x.xlsx')).rejects.toMatchObject({ key: 'office.sheets.file_grid' });
+		for (const row of [10001, 10002, 12000]) await expect(importBook(made({ A1: { t: 'n', v: 1 }, [`A${row}`]: { t: 'n', v: 100 } }, {}, `A1:A${row}`), 'x.xlsx')).rejects.toMatchObject({ key: 'office.sheets.file_grid' });
 		expect((await importBook(made({ A1: { t: 'n', v: 1 }, A10000: { t: 'n', v: 100 } }, {}, 'A1:A10000'), 'x.xlsx')).sheets[0].rows).toBe(10000);
+		// Only a height down there, and a list to choose from on another sheet: nothing is written beyond the room.
+		const high = changed(made({ A1: { t: 'n', v: 1 } }), { 'xl/worksheets/sheet1.xml': (xml) => xml.replace('</sheetData>', '<row r="1048576" ht="12.8" customHeight="1"/></sheetData>').replace('</worksheet>', '<extLst><ext><x14:dataValidations count="1"><x14:dataValidation type="list"><x14:formula1><xm:f>Lists!$A$1:$A$3</xm:f></x14:formula1></x14:dataValidation></x14:dataValidations></ext></extLst></worksheet>') });
+		expect((await importBook(high, 'x.xlsx')).sheets[0].cells).toHaveLength(1);
 	});
 	test('money in brackets counts in a CSV file, a code in brackets doesn’t', async () => {
 		const read = opened(await importBook(new TextEncoder().encode('Paid\n"(1,200.50)"\n(500)\n(75)\n3000\n(081)').buffer as ArrayBuffer, 'x.csv'));
@@ -316,11 +319,16 @@ describe('nothing goes missing without a word', () => {
 	test('a text that looks like a code of the file format stays that text', async () => {
 		for (const format of ['xlsx', 'ods']) {
 			const book = fresh();
-			book.type('A1', '_x0041_');
-			book.type('A2', 'my_x000D_file_x0042_');
+			for (const [name, input] of Object.entries({ A1: '_x0041_', A2: 'IMG_X1024_file_x0042_', A3: 'a\r\nb', B1: '=IF(A1="_x0041_",1,0)' })) book.type(name, input);
 			const again = opened(await importBook((await save(book, format)).bytes, `x.${format}`));
-			expect(['A1', 'A2'].map((name) => again.shown.value(name))).toEqual(['_x0041_', 'my_x000D_file_x0042_']);
+			expect(['A1', 'A2', 'B1'].map((name) => again.shown.value(name))).toEqual(['_x0041_', 'IMG_X1024_file_x0042_', 1]);
+			expect(String(again.shown.value('A3')).replace('\r', '')).toBe('a\nb');
 		}
+	});
+	test('a file that never ends a text is no reason to wait', () => {
+		const since = performance.now();
+		new Marks().hideIn('<text:p '.repeat(100000));
+		expect(performance.now() - since).toBeLessThan(2000);
 	});
 	test('a formula made to be slow is read at once', () => {
 		const since = performance.now();

@@ -112,8 +112,8 @@ export function partsOf(zip: Zip): FileParts {
 	const arrays: string[] = [];
 	let choices = 0, links = 0, colors = 0, tiny = 0, unmerged = 0, groups = false, view = false, formats = false, widths = false, hidden = listed.some((sheet) => sheet.hidden), heights = false, panes = false, filters = false, locks = /<(?:\w+:)?workbookProtection\s/.test(book), print = false, rich = false, fonts = false, lines = false, other = false;
 	for (const { name, path } of listed) {
-		const all = read(path), cut = beyondRows(all), numbers = numbersOfLooks(cut < 0 ? all : all.slice(0, cut)), found: (SheetPart['rules'][number] & { priority: number })[] = [];
-		const rows = all.slice(0, all.indexOf('</sheetData>') + 1 || undefined), rest = all.replace(/<(?:\w+:)?sheetData[\s>][\s\S]*<\/(?:\w+:)?sheetData>/, '');
+		const all = read(path), end = all.search(/<\/(?:\w+:)?sheetData>/), rows = end < 0 ? all : all.slice(0, end), cut = beyondRows(rows), numbers = numbersOfLooks(cut < 0 ? all : all.slice(0, cut)), found: (SheetPart['rules'][number] & { priority: number })[] = [];
+		const rest = all.replace(/<(?:\w+:)?sheetData[\s>][\s\S]*<\/(?:\w+:)?sheetData>/, '');
 		for (const { tag, inner } of elements(rest, 'conditionalFormatting')) {
 			const areas = (attribute(tag, 'sqref') ?? '').split(/\s+/).filter(Boolean);
 			for (const one of elements(inner, 'cfRule')) {
@@ -160,7 +160,7 @@ export function partsOf(zip: Zip): FileParts {
 				columns: [...elements(table.inner, 'tableColumn')].map(({ tag }) => (attribute(tag, 'name') ?? '').replace(/_x000a_/gi, '\n'))
 			});
 		}
-		sheets.push({ name, xml: all, numbers, rules, merges, filled: filledFormulas(rows), ...(width > 0 ? { width } : {}), beyond: cut >= 0 && /<(?:\w+:)?(?:v|f|is)[\s>]/.test(all.slice(cut)) });
+		sheets.push({ name, xml: all, numbers, rules, merges, filled: filledFormulas(rows), ...(width > 0 ? { width } : {}), beyond: cut >= 0 && /<(?:\w+:)?(?:v|f|is)[\s>]/.test(rows.slice(cut)) });
 	}
 	const names = [...elements(book, 'definedName')].map(({ tag, inner }) => ({ name: attribute(tag, 'name') ?? '', sheet: listed[Number(attribute(tag, 'localSheetId') ?? -1)]?.name ?? null, text: plain(inner) }));
 	const own = names.filter(({ name }) => !/^_xl/i.test(name)), shared = read('xl/sharedStrings.xml');

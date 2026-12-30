@@ -21,7 +21,7 @@
     import {axes,orderedSheets,snapshot,sheets,setCell,setCells,setStyle,noteMove,shownLook,styleOf,cfRules,addCfRule,removeCfRule,formatValue,newSheet as addSheet,renameSheet,reorderSheet,removeSheet,restoreSheet,insertAxis,removeAxis,cornersAfter,reorderRows,columnWidth,hasWidth,numberWidth,setColumnWidth,fill,recoverRemoved,cachedResultIsStale,cellKey,heads,inputOf,type CellStyle,type CellTarget,type Change} from './model';
     import {CF_OPS,cfResolve,cfStyleAt,type CfOp,type CfRule} from './conditional';
     import {columnName,literal,parseFormula,shiftFormula,FORMULA_FUNCTIONS,type CellVersion,type Expr,type Scalar,type WorkbookSnapshot} from './formula';
-    import {editInput,isoText,resultFormat,understand,wayOf,wayOfList} from './typing';
+    import {editInput,isoText,resultFormat,saysMoment,understand,wayOf,wayOfList} from './typing';
     import type {Calculation} from './calculate';
     import {MOST_PIECES,references,sortRows,stretches,takesSeveral} from './viewRows';
     import {SheetWorker} from './workerClient';
@@ -467,12 +467,12 @@
             if(preview.direction==='down'){
                 for(let c=b.c0;c<=b.c1;c++){
                     const source:string[]=[];for(let r=b.r0;r<=b.r1;r++)source.push(input(r,c));
-                    fillValues(source,preview.r1-b.r1,look(b.r0,c).format==='date').forEach((filled,index)=>{const r=b.r1+1+index;placements.push({r,c,input:shiftFormulaText(filled.input,filled.shift?rowOf(r)-rowOf(r-filled.shift):0,0,limits),look:look(b.r0+index%source.length,c)});});
+                    fillValues(source,preview.r1-b.r1,look(b.r0,c).format==='date',text=>saysMoment(text,way)).forEach((filled,index)=>{const r=b.r1+1+index;placements.push({r,c,input:shiftFormulaText(filled.input,filled.shift?rowOf(r)-rowOf(r-filled.shift):0,0,limits),look:look(b.r0+index%source.length,c)});});
                 }
             }else{
                 for(let r=b.r0;r<=b.r1;r++){
                     const source:string[]=[];for(let c=b.c0;c<=b.c1;c++)source.push(input(r,c));
-                    fillValues(source,preview.c1-b.c1,look(r,b.c0).format==='date').forEach((filled,index)=>placements.push({r,c:b.c1+1+index,input:shiftFormulaText(filled.input,0,filled.shift,limits),look:look(r,b.c0+index%source.length)}));
+                    fillValues(source,preview.c1-b.c1,look(r,b.c0).format==='date',text=>saysMoment(text,way)).forEach((filled,index)=>placements.push({r,c:b.c1+1+index,input:shiftFormulaText(filled.input,0,filled.shift,limits),look:look(r,b.c0+index%source.length)}));
                 }
             }
             if(placements.length>MAX_CLIP_CELLS)throw new Told('office.sheets.most_cells',{count:MAX_CLIP_CELLS});

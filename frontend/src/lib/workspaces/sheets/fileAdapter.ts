@@ -202,7 +202,10 @@ function textFile(sheet: WorkSheet, range: (area: string) => { e: { r: number; c
 		return /[",;\t\r\n]/.test(said) || (!r && !c && said.startsWith('ID')) ? `"${said.replaceAll('"', '""')}"` : said;
 	}).join(sign)).join('\n');
 }
-const CODED = /_x(?=[0-9a-f]{4}_)/gi;
+/** Excel reads _x0041_ as the letter A, unless its first sign is written that way itself. */
+const uncoded = (words: string) => words.replace(/_(x)(?=[0-9a-f]{4}_)/gi, '_x005F_$1');
+/** An OpenDocument text has no room for signs below the blank: the package would write _x000d_, and people would read that. */
+const plainSigns = (words: string) => words.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
 const ERRORS: Record<string, number> = { '#NULL!': 0x00, '#DIV/0!': 0x07, '#VALUE!': 0x0f, '#REF!': 0x17, '#NAME?': 0x1d, '#NUM!': 0x24, '#N/A': 0x2a };
 type OutCell = CellObject & { F?: string; D?: boolean };
 const typed = (value: Scalar): CellObject => ({ t: typeof value === 'number' ? 'n' : typeof value === 'boolean' ? 'b' : 's', v: value ?? '' });
@@ -245,8 +248,8 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 				const made: Made = number !== undefined ? { cell: typed(number), as: 'value' } : officeCell(version, book, sheet.id, calculated.counts?.[id] ?? value, error, format, !!source.moved);
 				cell = made.cell;
 				if (cell.f && format === 'ods') cell.f = hidden.hide(cell.f);
-				// Excel reads _x0041_ in a text as the letter A, unless its first sign is written that way itself.
-				if (format === 'xlsx' && typeof cell.v === 'string') cell.v = cell.v.replace(CODED, '_x005F_x');
+				if (cell.f && format === 'xlsx') cell.f = uncoded(cell.f);
+				if (typeof cell.v === 'string') cell.v = format === 'xlsx' ? uncoded(cell.v) : plainSigns(cell.v);
 				if (made.as === 'text') texts.push(place(r, c));
 				if (made.as === 'result') results.push(place(r, c));
 				if (cell.f && (fills.has(id) || made.ranges)) {

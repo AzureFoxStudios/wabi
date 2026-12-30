@@ -15,9 +15,10 @@ export class Marks {
 	private known = new Map<string, string | null>();
 	/** All the formulas of a file, before it is read. A sign of money keeps its country: $ is said in many. */
 	hideIn(xml: string): string {
-		// The package reads _x0041_ as the letter A, as Excel would. Here it is what somebody wrote.
-		return xml.replace(/<text:p[\s>][\s\S]*?<\/text:p>/g, (all) => all.replace(/_x(?=[0-9a-f]{4}_)/gi, '_x005F_x')).replace(/(\stable:formula=)(?:"([^"]*)"|'([^']*)')/g, (_, name, double, single) => `${name}"of:=${this.formula(fromOpenFormula(plain(double ?? single)))}"`)
-			.replace(/(<number:currency-symbol\s[^>]*>)([^<]+)(?=<)/g, (all, tag: string, sign: string) => { const country = attribute(tag, 'number:country'); return country && /^[A-Z]{2}$/.test(country) && !/[\]"-]/.test(sign) ? `${tag}[$${sign}-${attribute(tag, 'number:language') ?? 'en'}-${country}]` : all; });
+		return xml.replace(/(\stable:formula=)(?:"([^"]*)"|'([^']*)')/g, (_, name, double, single) => `${name}"of:=${this.formula(fromOpenFormula(plain(double ?? single)))}"`)
+			.replace(/(<number:currency-symbol\s[^>]*>)([^<]+)(?=<)/g, (all, tag: string, sign: string) => { const country = attribute(tag, 'number:country'); return country && /^[A-Z]{2}$/.test(country) && !/[\]"-]/.test(sign) ? `${tag}[$${sign}-${attribute(tag, 'number:language') ?? 'en'}-${country}]` : all; })
+			// The package reads _x0041_ as the letter A, as Excel would. Here it is what somebody wrote. Only a sign below the blank it writes that way itself.
+			.replace(/>[^<]+/g, (words) => words.replace(/_(x)(?=(?!00[01])[0-9a-f]{4}_)/gi, '_x005F_$1'));
 	}
 	private formula(text: string): string { return `\ue000${this.formulas.push(text) - 1}\ue001`; }
 	/** The formula or the format that was hidden. */
@@ -146,7 +147,7 @@ export function openParts(xml: string, settings = ''): { widths: Map<string, (nu
 		widths, left: [
 			...found.filter(([, number]) => number).map(([what, number]) => ({ what, count: number })), ...(looks ? [{ what: 'looks' as const }] : []), ...(narrow ? [{ what: 'widths' as const }] : []),
 			...(/table:visibility="(?:collapse|filter)"/.test(xml) ? [{ what: 'hidden' as const }] : []), ...(/table:display-filter-buttons="true"/.test(xml) ? [{ what: 'filters' as const }] : []), ...(/table:protected="true"/.test(xml) ? [{ what: 'locks' as const }] : []),
-			...([['fonts', fonts], ['heights', heights], ['groups', /<table:table-(?:row|column)-group[\s>]/.test(xml)], ['panes', set('(?:Horizontal|Vertical)SplitMode', '2')], ['view', /\stable:tab-color="/.test(xml) || set('ShowGrid', 'false')],
+			...([['fonts', fonts], ['heights', heights], ['groups', /<table:table-(?:row|column)-group[\s>]/.test(xml)], ['panes', set('(?:Horizontal|Vertical)SplitMode', '2')], ['view', /\stable(?:ooo)?:tab-color="/.test(xml) || set('ShowGrid', 'false')],
 				['print', /\stable:print-ranges="|<table:table-header-(?:rows|columns)[\s>]|fo:break-before="page"/.test(xml)]] as const).filter(([, yes]) => yes).map(([what]) => ({ what }))
 		]
 	};

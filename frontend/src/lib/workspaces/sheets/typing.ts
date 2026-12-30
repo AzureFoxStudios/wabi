@@ -175,6 +175,8 @@ export function understand(typed: string, way: Way, style: CellStyle = {}, times
 	}
 	return { input: typed };
 }
+/** Whether a text would become a day or a time if somebody typed it. */
+export const saysMoment = (text: string, way: Way) => ['date', 'time', 'datetime'].includes(understand(text, way).style?.format ?? '');
 
 /**
  * How the values of one pasted column are written. A list comes from one place: with 3/30/2026 in it 3/4/2026 is a
