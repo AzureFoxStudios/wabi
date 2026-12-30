@@ -10,6 +10,10 @@ Enabling a packaged addon in the client and permitting it on the server are sepa
 
 Local drafts are scoped by account and server. Sharing is an explicit upload to the chosen Wabi server and uses server-enforced artifact permissions. The server operator can read uploaded artifact contents; this feature does not claim end-to-end encryption. A link alone grants no new access. Snapshot publication and live synchronization are distinct modes.
 
+A shared file sends what waits on the device while it is open, once more when somebody looks away or closes it, and after that from the background: when the app starts, when the connection is back, and every five minutes while the server doesn't answer. The list of files that wait is `wabi-office-waiting` in the browser's local storage; the work itself stays in the file's own record until the server has taken it. A pile the server refused goes out again only when something in it, the person's rights or the protected cells change, or after five minutes.
+
+While a file is frozen (Snapshot), only its owner can type in it, and their draft leaves the device only with **Publish revision**. What an editor typed just before the freeze stays on their device and goes out when the owner opens the file for editing again. An owner with two devices can publish from both: the newer state is fetched and merged first.
+
 ## Editing and handoffs
 
 The document editor preserves local edits and unsubmitted review drafts. The spreadsheet editor additionally retains unfinished cell entries and conflicting scalar versions. A protected range is enforced by the server, not merely by a disabled input.
