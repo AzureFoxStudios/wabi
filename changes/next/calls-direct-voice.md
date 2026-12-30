@@ -2,4 +2,4 @@
 kind: better
 area: Calls
 ---
-In a call straight from one device to the other the voice now comes on time on one bar of signal: it gets smaller while the line is weak, and is as good as before a few seconds after the line is. Until now it came up to three seconds late, with holes. This works in Chrome, Edge and the apps for Windows and Android, not in Firefox and Safari. On a weak line the voice still needs the camera off.
+On one bar of signal the voices in a call straight from one device to the other catch up now: after half a minute they are less than a second late, until now it was nearly four. They sound thinner meanwhile, and are whole again when the line is. This works when the one who speaks uses Chrome, Edge or the app for Windows or Android, not with Firefox or Safari, and both cameras have to be off.

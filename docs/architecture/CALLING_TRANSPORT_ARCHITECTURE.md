@@ -333,12 +333,13 @@ telephone, and when that is not enough its packets get longer. 10 to 20 seconds
 after the line got better all of it is back.
 
 Voices only, one person on that line, the other on a good one, as they heard each
-other, first the one on that line (`direct-line-browser-smoke.mjs`, Chromium 151):
+other, first the one on that line (`direct-line-browser-smoke.mjs`, Chromium 151,
+the middle of two runs without and three with it; the way itself takes 0.3 s):
 
 | | without | with it |
 |---|---|---|
-| Half a minute after the line got weak | 0.7 and 3.7 s late | WITH_ONE_BAR |
-| When the line is good again | still 0.4 and 3.0 s late | WITH_GOOD |
+| Half a minute after the line got weak | 0.7 and 3.7 s late | 0.7 and 0.8 s late |
+| When the line is good again | still 0.5 and 3.2 s late | 0.3 and 0.3 s late |
 
 In that half minute the one on the good line hears words 2.5 to 3 seconds late with
 it, too: they pile up before the voice gets smaller, and the browser that plays
