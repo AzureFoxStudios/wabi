@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from './browser-check-setup.mjs';
 import { emptyServer } from './disposable-server.mjs';
+import { TONES, hearTones, playTones } from './call-sound.mjs';
 import { apiOf } from './signed-in-page.mjs';
 import { slowLine } from './slow-line.mjs';
 import { waitForAppShell } from './smoke-shell.mjs';
@@ -138,8 +139,9 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 	}
 
 	/** `direct: false`: an app that has no connections from browser to browser, as the Linux app.
-	 *  `line`: this person's own line to the server, see slow-line.mjs; `me.line.change` makes it worse or better. */
-	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false, direct = true, line, viewport = { width: 1280, height: 800 } } = {}) {
+	 *  `line`: this person's own line, see slow-line.mjs; `me.line.change` makes it worse or better.
+	 *  `tones`: the microphone hears tones by the clock, for `me.listens`. See call-sound.mjs. */
+	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false, direct = true, line, tones = false, viewport = { width: 1280, height: 800 } } = {}) {
 		if (old) {
 			assert.ok(oldRoot, 'WABI_CALL_TEST_OLD_APP names no older copy of the app');
 			oldApp ??= await serveOld(oldRoot);
@@ -149,6 +151,8 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 		const own = line && await slowLine(server.origin, line);
 		if (own) { lines.push(own); account = { ...account, origin: own.origin }; }
 		const context = await browser.newContext({ viewport, permissions: ['microphone', 'camera'] });
+		if (own) await context.exposeFunction('__door', own.candidate);
+		if (tones) await context.addInitScript(playTones, TONES);
 		await context.addInitScript(({ account, route, guest, relayOnly, direct, through }) => {
 			const scope = encodeURIComponent(account.origin);
 			if (through) sessionStorage.setItem('wabi.serverUrlSession', through);
@@ -166,6 +170,29 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 				constructor(config, ...rest) { super(relayOnly ? { ...config, iceTransportPolicy: 'relay' } : config, ...rest); window.__peers.push(this); }
 				setConfiguration(config) { super.setConfiguration(relayOnly ? { ...config, iceTransportPolicy: 'relay' } : config); }
 			};
+			if (through) {
+				// A direct call goes over this person's line, too: neither side is told an address of the other that goes past it.
+				const bare = (description) => description && { type: description.type, sdp: description.sdp?.replace(/^a=(candidate|end-of-candidates).*\r\n/gm, '') };
+				const door = async (whose, one) => {
+					const candidate = await window.__door(whose, one.candidate);
+					return candidate && { candidate, sdpMid: one.sdpMid, sdpMLineIndex: one.sdpMLineIndex, usernameFragment: one.usernameFragment };
+				};
+				window.RTCPeerConnection = class extends window.RTCPeerConnection {
+					set onicecandidate(tell) {
+						super.onicecandidate = tell && (async (event) => {
+							const candidate = event.candidate && await door('mine', event.candidate);
+							if (candidate || !event.candidate) tell.call(this, { candidate });
+						});
+					}
+					async createOffer(...how) { return bare(await super.createOffer(...how)); }
+					async createAnswer(...how) { return bare(await super.createAnswer(...how)); }
+					setRemoteDescription(description) { return super.setRemoteDescription(bare(description)); }
+					async addIceCandidate(one) {
+						const candidate = one?.candidate ? await door('theirs', one) : one;
+						if (candidate !== '') await super.addIceCandidate(candidate);
+					}
+				};
+			}
 			if (!direct) delete window.RTCPeerConnection;
 		}, { account, route, guest, relayOnly, direct, through: own?.origin });
 		const page = await context.newPage();
@@ -310,6 +337,8 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 				const at = (part) => late[Math.min(late.length - 1, Math.floor(late.length * part))] ?? null;
 				return { pieces: late.length, middle: at(0.5), worst5: at(0.95), worst: at(1), gap: Math.round(Math.max(...came.slice(1).map((time, i) => time - came[i]))) };
 			}, ms),
+			/** What comes out of this person's speakers for `ms`, when the other one was opened with `tones`: see hearTones. */
+			listens: (ms) => page.evaluate(hearTones, { ...TONES, ms }),
 			/** What stands on this person's call screen: its title, the number of people it names, and everybody there with whether
 			 *  a picture of them moves and whether they are marked as speaking or muted. */
 			screen: () => page.evaluate(async () => {
