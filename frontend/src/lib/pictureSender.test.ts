@@ -117,15 +117,21 @@ test('a screen that stands still gets sharp and then sends nothing until somebod
 
 test('behind another tab nobody may count what is new on a screen: it is looked at every second, and that is no reason for full pictures', async () => {
 	(globalThis as any).document.hidden = true;
-	const { sent, pass } = await sender('screen');
+	const { one, sent, pass } = await sender('screen');
 	source.frames = 1;
 	pass(4000, false);
 	encoder.full = [];
 	pass(60_000, false);
-	(globalThis as any).document.hidden = false;
 	expect(encoder.full.filter(Boolean).length).toBeWithin(1, 4);
 	expect(encoder.full.length).toBeGreaterThan(50);
 	expect(sent.at(-1)!.again).toBeUndefined(); // there may be something new in it
+	sent.length = 0;
+	one.askedForFull();
+	pass(1100, false);
+	(globalThis as any).document.hidden = false;
+	// A full one is blurry at first. Whoever has a sharp picture keeps it until this one is sharp, too.
+	expect(sent.length).toBeGreaterThan(5);
+	expect(sent.filter(({ again }) => !again)).toEqual([]);
 });
 
 test('behind another tab a film that comes slowly does not stand still after a full picture', async () => {
