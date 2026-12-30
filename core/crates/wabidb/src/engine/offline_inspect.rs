@@ -1,5 +1,5 @@
 //! Bounded offline verification of a complete frozen engine history.
-//! No sequencer, dispatcher task, replication, manifest update or snapshot write
+//! No sequencer, dispatcher task, manifest update or snapshot write
 //! is started. The only filesystem mutation is creating a missing persistent
 //! advisory lock; its existing contents and inode are preserved.
 use super::locks::{ProjectionContentFingerprint, ProjectionState};
@@ -272,52 +272,6 @@ fn inventory(
     Ok(entries)
 }
 
-/// A digest of what a stopped engine's read model holds: its
-/// `applied_commit_seq` and every row (all columns) of every table, in key
-/// order. Two read models with the same rows have the same digest even when
-/// the files differ byte for byte, which they do after a rebuild.
-///
-/// `Ok(None)` when there is no file, or only one the engine would replace
-/// and rebuild from the log. An error when the file cannot be verified
-/// without changing the directory (its write-ahead log still holds frames)
-/// or fails SQLite's integrity check. Nothing is created or changed.
-pub fn read_model_content_digest(data_dir: &Path) -> Result<Option<String>> {
-    use crate::projections::read_model::{Frozen, ReadModel, Table};
-    let model = match ReadModel::open_frozen(data_dir) {
-        Frozen::Missing | Frozen::Replaced(..) => return Ok(None),
-        Frozen::Refused(reason) => {
-            return Err(WabiError::Validation {
-                command: "read_model_content_digest".into(),
-                reason: format!("the projection read model cannot be used: {reason}"),
-            })
-        }
-        Frozen::Unverifiable(reason) => {
-            return Err(WabiError::Validation {
-                command: "read_model_content_digest".into(),
-                reason: format!("the projection read model cannot be verified: {reason}"),
-            })
-        }
-        Frozen::Usable(model) => model,
-    };
-    let mut hash = blake3::Hasher::new();
-    hash.update(b"wabi/read-model-content/v1\0");
-    hash.update(&model.messages_applied_seq().to_le_bytes());
-    for table in Table::ALL {
-        hash.update(table.name().as_bytes());
-        hash.update(&[0]);
-        model.for_each_full_row(table, |columns| {
-            hash.update(&[1]);
-            for column in columns {
-                hash.update(&(column.len() as u64).to_le_bytes());
-                hash.update(column);
-            }
-            Ok(())
-        })?;
-        hash.update(&[2]);
-    }
-    Ok(Some(hash.finalize().to_hex().to_string()))
-}
-
 /// Verify every indexed event against a full replay from an empty view, then
 /// compare with the saved projection at exactly the requested checkpoint.
 /// Histories pruned below a required indexed record refuse this support profile.
@@ -432,7 +386,7 @@ pub async fn inspect_frozen_locked(
         .any(|pair| pair[0].commit_seq >= pair[1].commit_seq)
         || indexed.first().is_some_and(|entry| entry.commit_seq == 0)
         || indexed.last().map_or(0, |entry| entry.commit_seq) != expected_seq
-        || crate::replication::commit_prefix_fingerprint(&indexed, expected_seq) != expected_prefix
+        || crate::fingerprint::commit_prefix_fingerprint(&indexed, expected_seq) != expected_prefix
     {
         return Err(refused(
             "inspection committed prefix differs from expected checkpoint",

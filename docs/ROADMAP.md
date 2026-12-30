@@ -100,18 +100,12 @@ The goal is not “turn mesh back on.” The goal is to earn each distributed-sy
 
 Required gates before production HA language:
 
-1. live two-node state convergence;
-2. restart/catch-up correctness;
-3. deletion/tombstone convergence;
-4. clear passive-writer rules;
-5. no split-brain under failure injection;
-6. Anchor realtime/WebSocket behavior proven, not HTTP-only marketing;
-7. real deletion-safe standby export/import;
-8. manual promotion runbook tested on a clean host;
-9. uploads/blobs recovered with state;
-10. only then evaluate automatic election/failover.
+1. a complete backup restores on a clean computer, uploads and blobs included;
+2. nothing that was deleted comes back with it;
+3. the old computer cannot take writes after a move, and the runbook for the move is tested;
+4. Anchor realtime/WebSocket behavior proven, not HTTP-only marketing.
 
-Until those pass, the **Authority is the single source of truth** and experimental replication stays explicitly gated.
+The **Authority is the single source of truth**. Copying the database between running servers and electing a new one were taken out on 30 December 2026 (git tag `takeover-code-2026-12-30`).
 
 ## Security/privacy work that should not be shortcut
 

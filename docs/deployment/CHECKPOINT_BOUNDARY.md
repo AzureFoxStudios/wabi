@@ -88,8 +88,7 @@ starts owned, bounded core exports; no complete-instance readiness verdict is en
 inventory and comprehensive clean restore acceptance remain required. A private staging
 copy must not be labeled recovery-ready until those checks pass. Manual
 unavailable-host promotion, durable distributed fencing and old-node reseeding
-come afterward. The current standby endpoints remain unavailable and the
-development receiver remains `fullInstanceReady: false`.
+come afterward.
 
 Local evidence and fixture-specific limits are recorded in
 [the dated checks](../testing/CHECKPOINT_BOUNDARY_2026-09-28.md).

@@ -1,6 +1,6 @@
 use super::*;
 // Gated wrappers: these take the engine lock's flock (see fork_gate).
-use super::super::tests::{activate_passive, activate_restored};
+use super::super::tests::activate_restored;
 
 struct Fixture {
     temp: tempfile::TempDir,
@@ -49,8 +49,8 @@ impl Fixture {
             schema_version: 1,
             captured_at_unix_ms: 1,
             applied_commit_seq: 0,
-            commit_prefix_fingerprint: wabidb::replication::commit_prefix_fingerprint(&[], 0),
-            bootstrap_fingerprint: wabidb::replication::replica_fingerprint(&self.root),
+            commit_prefix_fingerprint: wabidb::fingerprint::commit_prefix_fingerprint(&[], 0),
+            bootstrap_fingerprint: wabidb::fingerprint::replica_fingerprint(&self.root),
             node_id: "archive-unit-fixture".into(),
             server_config: serde_json::json!({
                 "node_id": "archive-unit-fixture",
@@ -147,7 +147,7 @@ fn rewrite_header(bytes: &[u8], change: impl FnOnce(&mut LiveCheckpointMetadata)
 }
 
 #[test]
-fn live_restore_is_fenced_without_the_passive_flag_and_cannot_use_stopped_activation() {
+fn live_restore_is_always_fenced_and_cannot_use_stopped_activation() {
     let fixture = Fixture::new();
     let receipt = fixture.export("archive.age", fixture.metadata()).unwrap();
     let archive = fixture.temp.path().join("archive.age");
@@ -164,12 +164,8 @@ fn live_restore_is_fenced_without_the_passive_flag_and_cannot_use_stopped_activa
         hex::encode(Sha256::digest(fs::read(&archive).unwrap()))
     );
     let unused_receipt = fixture.temp.path().join("missing-receipt");
-    for result in [
-        activate_restored(&target, &unused_receipt),
-        activate_passive(&target, &unused_receipt, true),
-    ] {
-        assert!(result.unwrap_err().to_string().contains("live checkpoint"));
-    }
+    let refused = activate_restored(&target, &unused_receipt).unwrap_err();
+    assert!(refused.to_string().contains("live checkpoint"));
     fs::remove_file(target.join("data/wabidb").join(WRITER_FENCE_MARKER)).unwrap();
     assert!(refuse_live_activation(&target.join("data")).is_err());
     let blocked = fixture.temp.path().join("controlled");

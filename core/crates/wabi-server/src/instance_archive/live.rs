@@ -379,7 +379,7 @@ pub(crate) fn export_frozen(
         bail!("active signing secret cannot round-trip the persisted resolver");
     }
     if input.metadata.bootstrap_fingerprint
-        != wabidb::replication::replica_fingerprint(input.root_key)
+        != wabidb::fingerprint::replica_fingerprint(input.root_key)
         || input
             .metadata
             .server_config
@@ -578,10 +578,15 @@ pub(super) fn seal_inactive_restore(stage: &Path, metadata: &LiveCheckpointMetad
     let entries =
         wabidb::commit_index::batcher::read_all_entries(&data.join("wabidb/global/commit-index"))?;
     let position = entries.last().map(|e| e.commit_seq).unwrap_or(0);
-    let (watermark, _) = canonical_projection_snapshot(&data)?;
+    let snapshot: serde_json::Value =
+        serde_json::from_slice(&fs::read(data.join("wabidb/projections/snapshot.json"))?)?;
+    let watermark = snapshot
+        .get("watermark")
+        .and_then(|value| value.as_u64())
+        .context("projection snapshot has no watermark")?;
     if position != metadata.applied_commit_seq
         || watermark != position
-        || wabidb::replication::commit_prefix_fingerprint(&entries, position)
+        || wabidb::fingerprint::commit_prefix_fingerprint(&entries, position)
             != metadata.commit_prefix_fingerprint
     {
         bail!("restored live checkpoint position/prefix disagrees with metadata");
@@ -590,7 +595,7 @@ pub(super) fn seal_inactive_restore(stage: &Path, metadata: &LiveCheckpointMetad
     let root: [u8; 32] = hex::decode(root.trim())?
         .try_into()
         .map_err(|_| anyhow::anyhow!("invalid restored root key"))?;
-    if wabidb::replication::replica_fingerprint(&root) != metadata.bootstrap_fingerprint
+    if wabidb::fingerprint::replica_fingerprint(&root) != metadata.bootstrap_fingerprint
         || metadata
             .server_config
             .get("jwt_secret")

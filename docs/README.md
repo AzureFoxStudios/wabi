@@ -34,8 +34,8 @@ The product is deliberately **not a federated network**: one client may know man
 | [architecture/SHARED_MEDIA_NODES.md](architecture/SHARED_MEDIA_NODES.md) | Multi-tenant shared Media Nodes, tenant isolation, Media Pools, quotas, pairing, privacy, and CGNAT behavior |
 | [architecture/WABI_MULTI_SERVER_ARCHITECTURE.md](architecture/WABI_MULTI_SERVER_ARCHITECTURE.md) | One client, many independent servers — **not federation** |
 | [architecture/GEOGRAPHIC_COMMUNITY_WEB.md](architecture/GEOGRAPHIC_COMMUNITY_WEB.md) | Master design for one community across regions: room ownership, recovery, regional delivery and voluntary bandwidth |
-| [architecture/INSTANCE_RECOVERY_INVENTORY.md](architecture/INSTANCE_RECOVERY_INVENTORY.md) | State paths and consistency boundary for whole-instance recovery and future standby work |
-| [architecture/SERVER_MESH_PLAN.md](architecture/SERVER_MESH_PLAN.md) | Authority/helper/Anchor/replication/standby boundaries; experimental HA work |
+| [architecture/INSTANCE_RECOVERY_INVENTORY.md](architecture/INSTANCE_RECOVERY_INVENTORY.md) | State paths and consistency boundary for whole-instance recovery |
+| [architecture/SERVER_MESH_PLAN.md](architecture/SERVER_MESH_PLAN.md) | What Authority, helpers and Anchors do, and what several computers cannot do yet |
 | [architecture/ADDON_ARCHITECTURE.md](architecture/ADDON_ARCHITECTURE.md) · [ADDONS.md](ADDONS.md) | Curated integrations and runtime plugins |
 | [architecture/DOMAIN_MODULES.md](architecture/DOMAIN_MODULES.md) | Records and routes supplied by a crate outside this repository (first step) |
 | [architecture/ENGINEERING_STANDARDS.md](architecture/ENGINEERING_STANDARDS.md) | Engineering standards |
@@ -46,7 +46,6 @@ The product is deliberately **not a federated network**: one client may know man
 |---|---|
 | [deployment/FRESH_INSTALL.md](deployment/FRESH_INSTALL.md) | Canonical clean single-Authority install |
 | [deployment/BACKUP_AND_RECOVERY.md](deployment/BACKUP_AND_RECOVERY.md) | Conservative backup/restore procedure and HA non-claims |
-| [deployment/EXPERIMENTAL_DB_REPLICA.md](deployment/EXPERIMENTAL_DB_REPLICA.md) | Development-only fenced WabiDB receiver setup and limits; not a standby |
 | [deployment/LEGACY_UPLOAD_BACKFILL.md](deployment/LEGACY_UPLOAD_BACKFILL.md) | Explicit stopped-Authority migration for older registered uploads before experimental byte catch-up |
 | [deployment/REGIONAL_UPLOAD_CACHE.md](deployment/REGIONAL_UPLOAD_CACHE.md) | Opt-in bounded Anchor upload cache, Authority revalidation, and field measurement limits |
 | [NETWORKING.md](NETWORKING.md) | LAN, VPN/private access, HTTPS, tunnels, call networking, multi-node boundary |
@@ -92,5 +91,5 @@ Older documentation and completed/stale plans are kept on the **`docs-history`**
 1. Keep `README.md`, `PROJECT_STATUS.md`, and the relevant architecture/deployment doc aligned when a feature changes maturity.
 2. Put dated implementation work under `plans/YYYY-MM-DD-*.md`; do not use a plan as the permanent operator manual.
 3. Mark optional/experimental dependencies honestly. A source file existing is not proof that a feature is release-ready.
-4. Never describe independent Wabi servers as federated, WabiDB experimental replication as production HA, or current DMs/private rooms as E2EE.
+4. Never describe independent Wabi servers as federated, one Authority with helpers and Anchors as highly available, or current DMs/private rooms as E2EE.
 5. Keep the default single-Authority install boring. Advanced topology should be additive, explicit, and fail closed.

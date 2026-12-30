@@ -204,15 +204,11 @@ TURN, SFU, SRT/media gateway, tunnels/private access, and other helpers perform 
 
 Current limitation: the path is HTTP-oriented; native WebSocket upgrade forwarding is not a completed guarantee. Therefore Anchor is not yet a complete regional realtime edge.
 
-### WabiDB peer replication — experimental
+### No copies between running servers
 
-Authentication/timeouts/failure handling exist in the replication transport, but full live projection convergence, deletion semantics, and writer/failover safety are not proven.
+One Authority holds the state. Copying the database to another computer and electing a new Authority were experiments and were taken out on 30 December 2026 (git tag `takeover-code-2026-12-30`).
 
-The network sync surface is explicitly experimental/fail-closed by default. It is not a production backup or HA feature.
 
-### Warm standby — incomplete
-
-Standby envelope/storage groundwork exists, but safe export/import/promotion of live current state is not complete. Automatic Authority election is intentionally disabled.
 
 The required progression is real backup/export → tested restore → manual promotion → failure injection/no split-brain proof → only then consider automatic failover.
 
@@ -289,7 +285,7 @@ The key deployment state includes:
 
 A WabiDB root key must be preserved with the encrypted data it protects.
 
-Experimental peer replication/standby is not a backup substitute. See [`../deployment/BACKUP_AND_RECOVERY.md`](../deployment/BACKUP_AND_RECOVERY.md).
+See [`../deployment/BACKUP_AND_RECOVERY.md`](../deployment/BACKUP_AND_RECOVERY.md).
 
 ## 15. Security/privacy invariants
 
@@ -300,14 +296,13 @@ Experimental peer replication/standby is not a backup substitute. See [`../deplo
 - Operator/break-glass interfaces must remain private and strongly gated.
 - Runtime plugins/external helpers expand the trust/attack surface.
 - Public deployments should use TLS or a deliberately private encrypted access path.
-- Experimental sync/standby write surfaces should fail closed unless explicitly enabled for development/testing.
 
 ## 16. Repository map
 
 | Path | Responsibility |
 |---|---|
 | `core/crates/wabi-server/` | Authority/API/realtime/auth/integration coordinator |
-| `core/crates/wabidb/` | Event store, sequencer, projections, recovery, experimental replication |
+| `core/crates/wabidb/` | Event store, sequencer, projections, recovery |
 | `crates/wabi-core/` | Shared protocol/domain wire types and TS generation |
 | `frontend/` | Web/static client and workspace UI |
 | `src-tauri/` | Native shell |
@@ -324,7 +319,6 @@ Experimental peer replication/standby is not a backup substitute. See [`../deplo
 - E2EE DMs/private rooms;
 - production active-active writers;
 - automatic Authority failover/election;
-- production-ready WabiDB peer replication/standby restore;
 - a complete regional WebSocket edge through Anchor;
 - a full CAD editor;
 - safely sandboxed arbitrary hostile backend plugins;

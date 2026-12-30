@@ -63,9 +63,6 @@ ROUTER_ROOT = (API / "routes.rs", "create_api_router")
 # the `if <fn>()` condition that encloses the `.nest`/`.merge`; an unknown
 # condition stops the generator rather than being guessed.
 ENV_GATES = {
-    # api/routes.rs: /sync is nested only when WABIDB_EXPERIMENTAL_REPLICATION
-    # is truthy when the router is built.
-    "experimental_replication_enabled": "env:WABIDB_EXPERIMENTAL_REPLICATION",
     # api/field.rs: without WABI_FIELD_PILOT=1 only a /capability stub (plus
     # a fallback) is mounted (early return); both authenticate, then answer
     # 404. The session routes need the flag.

@@ -3,9 +3,9 @@
 **Status:** canonical conservative runbook for the current single-Authority deployment.  
 **Updated:** 2026-12-23
 
-This document intentionally describes the boring recovery path that can be reasoned about today. It does **not** treat experimental WabiDB replication or warm-standby endpoints as backups.
+This document intentionally describes the boring recovery path that can be reasoned about today.
 
-The [instance recovery inventory](../architecture/INSTANCE_RECOVERY_INVENTORY.md) maps known Authority state, external paths, and the consistency work required before a live standby exporter can be trusted.
+The [instance recovery inventory](../architecture/INSTANCE_RECOVERY_INVENTORY.md) maps known Authority state, external paths, and the consistency work required before a complete backup of a running server can be trusted.
 
 ## Lost password of the owner
 
@@ -132,11 +132,11 @@ In `main` since 24 December 2026 (built 23 December 2026): the file also holds `
 
 ## Admins-on-admins switch
 
-`admin_policies.json` in the data directory holds the owner's "Admins can act on other admins" switch under the key `staff_peer_actions`, with who last changed it (`changedBy`) and when (`changedAt`). Restoring an older copy of this file, or promoting an experimental standby whose data directory received a sidecar copy of it, can bring the switch back ON with a stale `changedBy`/`changedAt`. After any restore or promotion, check Admin › Roles and turn the switch off if you did not mean it to be on. The server logs `staff_peer_actions: admins can act on other admins (owner switch is ON)` at startup when the switch is on. A missing or unreadable file reads as off.
+`admin_policies.json` in the data directory holds the owner's "Admins can act on other admins" switch under the key `staff_peer_actions`, with who last changed it (`changedBy`) and when (`changedAt`). Restoring an older copy of this file, can bring the switch back ON with a stale `changedBy`/`changedAt`. After any restore, check Admin › Roles and turn the switch off if you did not mean it to be on. The server logs `staff_peer_actions: admins can act on other admins (owner switch is ON)` at startup when the switch is on. A missing or unreadable file reads as off.
 
 ## Who may turn guest access on
 
-In `main` since 24 December 2026 (built 23 December 2026). `admin_policies.json` also holds `guest_access_opening` (`adminsMayOpen`, `changedBy`, `changedAt`): whether admins may let guests in. Only the owner may while the file or the setting is missing, or while either cannot be read. Restoring an older copy, or promoting an experimental standby, can bring "admins too" back. No startup log line names this setting: look at Admin › Rules overview after a restore.
+In `main` since 24 December 2026 (built 23 December 2026). `admin_policies.json` also holds `guest_access_opening` (`adminsMayOpen`, `changedBy`, `changedAt`): whether admins may let guests in. Only the owner may while the file or the setting is missing, or while either cannot be read. Restoring an older copy can bring "admins too" back. No startup log line names this setting: look at Admin › Rules overview after a restore.
 
 **Going back to an older version:** it ignores the setting and keeps it in the file. Until the next upgrade **every admin can turn guest access on again**.
 
@@ -149,13 +149,13 @@ In `main` since 24 December 2026 (built 22 December 2026). `admin_policies.json`
 | `report_handling` (`moderatorsHandle`): who handles reports | moderators, admins and the owner | admins and the owner |
 | `reference_desk_visibility` (`beforeSignIn`): may people who are not signed in read the Reference Desk | yes | no |
 
-Restoring an older copy, or promoting an experimental standby, can bring an older choice back. No startup log line exists for them: look at Admin › Rules overview after a restore. It lists every rule as it holds now and names a settings file that cannot be read. A rule marked as not understood is damaged by itself: the server takes the strict side, and saving that setting again repairs it. When a whole file cannot be read, the page shows for each rule in it what the server does until the file is repaired or a backup is put back.
+Restoring an older copy can bring an older choice back. No startup log line exists for them: look at Admin › Rules overview after a restore. It lists every rule as it holds now and names a settings file that cannot be read. A rule marked as not understood is damaged by itself: the server takes the strict side, and saving that setting again repairs it. When a whole file cannot be read, the page shows for each rule in it what the server does until the file is repaired or a backup is put back.
 
 **Going back to an older version:** nothing has to be changed first. The older server ignores both settings and keeps them in the file, and they count again after the next upgrade. Until then moderators can handle reports again, and **anybody can read the Reference Desk without signing in, also when you had switched that off**. Take text out of the desk first if that matters.
 
 ## Who may add a call helper machine
 
-In `main` since 24 December 2026 (built 22 December 2026). `admin_policies.json` also holds `call_helper_machines` (`adminsMayAdd`, `changedBy`, `changedAt`): whether admins may add a machine that carries calls. The owner and admins may while the file or the setting is missing. Only the owner may while the file or the saved value cannot be read. A value the server cannot read is replaced at the owner's next save; a whole file it cannot read is never written over, so repair it first. Restoring an older copy, or promoting an experimental standby, can bring "the owner and admins" back. No startup log line exists for it: check Admin › Infrastructure after a restore.
+In `main` since 24 December 2026 (built 22 December 2026). `admin_policies.json` also holds `call_helper_machines` (`adminsMayAdd`, `changedBy`, `changedAt`): whether admins may add a machine that carries calls. The owner and admins may while the file or the setting is missing. Only the owner may while the file or the saved value cannot be read. A value the server cannot read is replaced at the owner's next save; a whole file it cannot read is never written over, so repair it first. Restoring an older copy can bring "the owner and admins" back. No startup log line exists for it: check Admin › Infrastructure after a restore.
 
 `node_registry.json` holds the paired machines and the pairing codes, and since then also who made each code. Restoring an older copy can bring back machines you removed and codes that were used or cancelled. Check the list of machines after a restore. A code from an old copy works for a day at most after it was made.
 
@@ -180,11 +180,11 @@ In `main` since 24 December 2026. `admin_policies.json` also holds the owner's c
 
 This part and the next are for a build with human spaces (22 December 2026, in `main` since 24 December 2026).
 
-The same `admin_policies.json` holds two more owner settings: `bot_blob_downloads` (may a bot's key download a file by its fingerprint) and `ai_space_marking` (may admins mark rooms as human or AI spaces). Both are on when the file or the setting is missing, and off when the file or the saved value cannot be read. Restoring an older copy, or promoting an experimental standby, can turn either back on. No startup log line exists for them: check both after a restore.
+The same `admin_policies.json` holds two more owner settings: `bot_blob_downloads` (may a bot's key download a file by its fingerprint) and `ai_space_marking` (may admins mark rooms as human or AI spaces). Both are on when the file or the setting is missing, and off when the file or the saved value cannot be read. Restoring an older copy can turn either back on. No startup log line exists for them: check both after a restore.
 
 ## Pause of all bots
 
-The same `admin_policies.json` holds the owner's "Pause all bots" switch under the key `bots_paused`, in `main` since 24 December 2026. Bots run when the file or the setting is missing. Restoring an older copy, or promoting an experimental standby, can pause the bots or set them going again: check Admin › Channels after any restore. When the file cannot be read, or the saved value is malformed, every bot is refused; the pause check never refuses a person. While the whole file cannot be read the switch in Admin cannot be changed, because the server never writes over a file it cannot read: repair the file first. A malformed value alone is replaced when the owner resumes with the password. The server logs `bots_paused: every bot is refused (the owner's switch is ON, or admin_policies.json cannot be read)` at startup while bots are paused, and one warning when the file becomes unreadable.
+The same `admin_policies.json` holds the owner's "Pause all bots" switch under the key `bots_paused`, in `main` since 24 December 2026. Bots run when the file or the setting is missing. Restoring an older copy can pause the bots or set them going again: check Admin › Channels after any restore. When the file cannot be read, or the saved value is malformed, every bot is refused; the pause check never refuses a person. While the whole file cannot be read the switch in Admin cannot be changed, because the server never writes over a file it cannot read: repair the file first. A malformed value alone is replaced when the owner resumes with the password. The server logs `bots_paused: every bot is refused (the owner's switch is ON, or admin_policies.json cannot be read)` at startup while bots are paused, and one warning when the file becomes unreadable.
 
 ## Private chats in the bot log
 
@@ -235,7 +235,7 @@ In `main` since 24 December 2026. The same `admin_policies.json` holds two more 
 | `channel_deletion` | `{"adminsMayDelete": true}`: admins delete channels too | Only the owner deletes channels |
 | `account_names` | `{"refuseLookAlikes": false}`: only exact copies of a name are refused | A name that looks like another account's is refused |
 
-- **After a restore.** An older copy, or an experimental standby you promote, can bring a relaxed answer back. Check Admin, Channels and Admin, People. The server logs `channel_deletion: admins may delete channels (owner setting)` or `account_names: look-alike names allowed, exact copies refused (owner setting)` at startup while one is relaxed.
+- **After a restore.** An older copy can bring a relaxed answer back. Check Admin, Channels and Admin, People. The server logs `channel_deletion: admins may delete channels (owner setting)` or `account_names: look-alike names allowed, exact copies refused (owner setting)` at startup while one is relaxed.
 - **A file that cannot be read.** Both strict rules apply, the owner can still delete channels, and the switches cannot be changed until the file is repaired. The server never writes over a file it cannot read.
 - **An older Wabi version** ignores both keys. There every admin can delete channels again, whatever the switch said, and look-alike names are refused. The keys stay in the file, so a newer version finds them again.
 - **After an upgrade**, admins (the accounts in the operator's `admin_user_ids` list included) can no longer delete channels until the owner turns the switch on. A server with no owner account cannot delete channels until ownership is given to somebody, or until the operator writes `channel_deletion` into the file while the server is stopped.
@@ -271,7 +271,7 @@ What happens when something is missing or broken:
 | Either file cannot be read, or holds a word Wabi does not know | Nobody can join or be moved into any voice room, and the room settings cannot be saved. |
 | Repair | Stop the server. Correct the file, or move it away. Start the server. Without the second file listen-only rooms are at their strictest. Without the first file every room is open. |
 
-**Going back to the previous version.** It does not know the second file. It leaves the file alone, and a listen-only room then silences everybody, the owner included. Nothing opens. When you return to the newer version, the choices are there again, also when rooms were saved in between. Two things to know: a room that was made listen-only by the previous version and has no saved choice lets only the owner speak afterwards; and a backup or an experimental standby copy made by the previous version does not carry the second file.
+**Going back to the previous version.** It does not know the second file. It leaves the file alone, and a listen-only room then silences everybody, the owner included. Nothing opens. When you return to the newer version, the choices are there again, also when rooms were saved in between. Two things to know: a room that was made listen-only by the previous version and has no saved choice lets only the owner speak afterwards; and a backup made by the previous version does not carry the second file.
 
 Mutes and deafens that staff put on somebody are stored as before, and still per room. The newer version also applies them in the rooms under that room. The previous version does not: after going back, somebody muted in the main room can speak in its breakout rooms again. The mute itself is not lost.
 
@@ -347,7 +347,7 @@ If the server had the file before and it is gone at a start, that counts as "can
 
 **After a restore, look at Admin › Storage.** A backup without this file and without `seen_files.json`, or an older copy, opens every file for anyone who has its address again if you had switched that off since. A damaged file does not stop the start. The log names it as an error, and saving the settings again in Admin › Storage repairs it; a copy of the damaged file stays beside the new one as `upload_links.json.damaged-<time>` and can be deleted once you have looked at it.
 
-**Going back to an older version:** nothing has to be changed first, but the older server does not know this file. **Every uploaded file then opens again for anyone who has its address, also when you had switched that off.** The settings stay in the file and count again after the next upgrade. An older experimental standby copy does not copy the file. Files that a deleted message closed stay closed: they are in `upload_registry.json` and in the event history like every other removed file, and older versions refuse them too.
+**Going back to an older version:** nothing has to be changed first, but the older server does not know this file. **Every uploaded file then opens again for anyone who has its address, also when you had switched that off.** The settings stay in the file and count again after the next upgrade. Files that a deleted message closed stay closed: they are in `upload_registry.json` and in the event history like every other removed file, and older versions refuse them too.
 
 `upload_closings.json` beside it names deleted messages whose files were being closed when the server stopped; the next start finishes them. It is nearly always empty. Without it such files stay open, so keep it with the rest of the data. An older version ignores it. In `main` since 24 December 2026 (built 23 December 2026) it also names deleted rooms whose files are being closed, and closed files that are still to be erased, for example until a report is closed. Without it, or after an older version saved it, those stay on the disk, closed.
 
@@ -465,7 +465,7 @@ For a trusted remote site, the separate [encrypted instance inbox](ENCRYPTED_INS
 
 The command prints the restored data and uploads paths. Keep the original Authority fenced/stopped, supply any external config or services from the [instance recovery inventory](../architecture/INSTANCE_RECOVERY_INVENTORY.md), and verify the restored server before changing traffic. Losing the age private key makes the archive unreadable. An interrupted restore can leave a private `.wabi-restore-*` staging directory; inspect and remove it only after confirming no restore is running. For a planned move between two hosts, use `restore --controlled-move` and the fence receipt below; a plain restore is for isolated backup inspection or a separately controlled disaster recovery decision and does not prevent a second writer from starting.
 
-The export/restore path is a **stopped backup and isolated restore**, not a hot snapshot or automatically promoted standby. The separate guarded move commands below require operator control of the old writer. The snapshot tool holds the local advisory lock during export, fencing participating current binaries. It cannot fence older binaries that ignore that lock, another filesystem copy, or an independently writable host; keep all old writers stopped. Historical backups may contain content later deleted or expired, so restoring an older archive requires the normal retention/privacy review. External plugin/Lore stores and environment-managed secrets remain separate. The tool refuses missing persisted core-key files, but cannot prove that a running deployment actually used those files when environment overrides were set; preserve and restore the root-key override separately, and consider replacing a sign-in key override after a plain restore (above).
+The export/restore path is a **stopped backup and isolated restore**, not a hot snapshot. The separate guarded move commands below require operator control of the old writer. The snapshot tool holds the local advisory lock during export, fencing participating current binaries. It cannot fence older binaries that ignore that lock, another filesystem copy, or an independently writable host; keep all old writers stopped. Historical backups may contain content later deleted or expired, so restoring an older archive requires the normal retention/privacy review. External plugin/Lore stores and environment-managed secrets remain separate. The tool refuses missing persisted core-key files, but cannot prove that a running deployment actually used those files when environment overrides were set; preserve and restore the root-key override separately, and consider replacing a sign-in key override after a plain restore (above).
 
 If `data/wabidb/writer-fenced-v1` exists in an archive, the restored WabiDB engine rejects new local canonical commits and the full Wabi Authority refuses to boot from that tree. Keep that marker with the data. Deleting it does not establish a safe promotion: the previous Authority may still be writable, and no distributed lease exists yet.
 
@@ -481,46 +481,11 @@ For an operator who controls both machines, the snapshot tool can retire the **o
 
 The receipt is a workflow guard bound to the encrypted archive and its persisted root key. It records the old tree's fence at receipt time; the archive's embedded fence establishes that it was exported after the fence was present. It cannot independently attest the state of a remote machine or detect an operator removing the fence and restarting the old Authority between steps. Because the restored archive contains the same root key, a person with the decrypted restore could fabricate an equivalent receipt. Keep control of both hosts and activate only one replacement copy. This is not a distributed lease and cannot prevent another unfenced copy from starting. The procedure cannot safely promote a standby while the former Authority is unreachable or merely partitioned: it cannot place a fence on a machine the operator cannot control. It does not create a live checkpoint or choose a writer by quorum. Do not remove the marker from the old data tree to rejoin it; reconcile or reseed from the current Authority instead.
 
-### Rejoin the retired machine as a passive copy
+### Look into a backup without starting a server from it
 
-After a controlled move, the old machine must receive the **new Authority's** state, including writes made after the move. Keep its original data tree and `writer-fenced-v1` marker untouched. Stop the new Authority for a complete encrypted export of its current data and uploads trees. Use the recipient printed by `keygen` for the operator-held recovery identity:
+`restore --inactive` unpacks an archive into a new directory that no server starts on: it writes the marker `data/wabidb/writer-fenced-v1` and leaves the sign-in key (`data/jwt_secret`) out. Use it to check that a backup can be decrypted and is complete. To run a server from the backup, restore it again without `--inactive`.
 
-```bash
-wabi-instance-snapshot export \
-  --data-dir /srv/wabi-new/data \
-  --uploads-dir /srv/wabi-new/uploads \
-  --recipient age1YOUR_RECIPIENT \
-  --output /secure/reseed.age
-```
-
-Transfer that archive over the protected operator channel, then restore it into a **new empty directory** on the returned machine with `--passive-replica`:
-
-```bash
-wabi-instance-snapshot restore \
-  --input /secure/reseed.age \
-  --identity-file /secure/wabi-recovery.agekey \
-  --target-root /srv/wabi-reseeded \
-  --passive-replica
-```
-
-A passive restore never writes the sign-in key: the restored copy has no `data/jwt_secret`. Copy it by hand from the stopped old Authority before `activate-passive` (below); until then the copy cannot be activated.
-
-Resume the new Authority after its stopped export is durably published and its original data tree is intact. Check the restored community root key, representative users/permissions/content and upload hashes against that export. The restored `data/wabidb/writer-fenced-v1` must remain present; the full Authority must refuse to boot from this tree. The [experimental receiver](EXPERIMENTAL_DB_REPLICA.md) can then use that passive tree for further catch-up under its stated limits. It cannot serve clients while fenced. A disposable [controlled-move process check](../testing/CONTROLLED_MOVE_RECEIPT_2026-09-27.md) covers the reseed sequence on one machine. A [two-network field run](../testing/REMOTE_CONTROLLED_MOVE_2026-09-27.md) moved the stopped Authority from Iyoku to Ronin and reseeded Iyoku as a fenced passive copy. Recovery from an unreachable old Authority and automatic failover remain unproven.
-
-### Candidate controlled move from a caught-up passive copy
-
-`seal-passive-move` and `activate-passive` provide a guarded **planned move** when an operator can stop and fence the old Authority and the passive copy has already caught up. They compare the entire configured data and uploads trees, including sidecars and keys. The generated projection snapshot is compared by decoded, order-normalized content and watermark because its byte ordering can differ after replay. The SQLite read model (`wabidb/projections/read-model.sqlite3`, messages and channels) is compared the same way, by its rows and not its bytes, because a file rebuilt from the log holds the same rows in a different layout; its `-wal` and `-shm` side files are not compared. A read model whose write-ahead log still holds frames, or that fails SQLite's integrity check, makes the comparison fail (test: `core/crates/wabi-server/src/instance_archive/mod.rs::tests::passive_move_claims_compare_the_read_model_by_content_not_bytes`). This is a check at a stopped boundary; the live receiver still reports `fullInstanceReady: false` and does not declare its own promotion readiness.
-
-1. While the old Authority is healthy, confirm the candidate is on a trusted host with matching external secrets, plugin data and services, and arrange an approved client entry point as in the stopped move above. Wait for WabiDB, upload and sidecar copying to settle; this status alone does not prove completeness.
-2. Stop the old Authority and passive receiver. Verify both process exits on each host. Keep each `wabidb/.lock` inode; the stopped tool checks and holds actual OS ownership. Resolve a legacy root `.lock` only after every old process is stopped. If the receiver left an **empty** `uploads/.replica` staging directory, remove it with `rmdir`; if it is nonempty, leave the copy fenced and resolve the unfinished transfer. Keep the old Authority stopped and run `wabi-instance-snapshot fence-stopped --data-dir /srv/wabi-old/data` there. Verify that this old tree refuses Authority startup.
-3. On the old host, run `wabi-instance-snapshot seal-passive-move --data-dir /srv/wabi-old/data --uploads-dir /srv/wabi-old/data/uploads --receipt /secure/passive-move-receipt.json`. Use the actual configured uploads directory. This command requires the old writer fence, hashes every file and directory in both roots, and writes a private receipt outside those roots. Transfer the receipt to the candidate host over the protected operator channel.
-4. A passive copy never receives the sign-in key from a restore. Copy `data/jwt_secret` from the stopped, fenced old Authority into the candidate's data directory over the protected operator channel, private to the service account (mode 0600), for example `install -m 600 /secure/jwt_secret /srv/wabi-passive/data/jwt_secret`. It must be byte-identical to the old key: the receipt covers it. Without it, `activate-passive` refuses and says to copy it.
-5. On the candidate host, run `wabi-instance-snapshot activate-passive --target-root /srv/wabi-passive --receipt /secure/passive-move-receipt.json --external-state-reviewed`. The final flag is an explicit operator assertion that separately managed secrets, plugins and services were reviewed. A missing, changed or extra file, unequal projection state, invalid receipt, absent passive fence or active lock leaves the candidate fenced. The tool removes the candidate's writer fence only after the comparison passes.
-6. Start only the candidate Authority with its matching external configuration. Verify readiness, the same community identity and existing sessions, permissions, history, uploads, deletions and a new write through the intended client entry point. Keep the retired source fenced. Reseed it from the new Authority before using it as a passive receiver again.
-
-The receipt is a workflow guard, not remote attestation: both trees hold the root key used to authenticate it. The tool cannot detect an operator restarting the old host outside this procedure, and it cannot fence an unreachable host. File equality at one stopped point does not establish a durable live cross-file checkpoint, deletion-safe retention, or complete external service state. An unmatched candidate must stay fenced; use the complete stopped export/restore path or repair its state before trying again. Do not use this procedure for a partitioned or unreachable old Authority.
-
-A [disposable real-process loopback check](../testing/CONTROLLED_PASSIVE_MOVE_2026-09-27.md) passed the guarded move, same community/session/history/upload reads and a post-move write. A remote passive activation and physical three-site move have not been run.
+A retired machine that comes back does not catch up. Its data tree stays fenced, and every change after the move is only on the new Authority. Restore a new backup of the new Authority there, or remove the old tree.
 
 ## Restore onto a clean Authority
 
@@ -692,15 +657,11 @@ If a release changes persistent record formats or WabiDB recovery semantics, its
 
 ## What is **not** a backup today
 
-### WabiDB peer replication
+### Copies between running servers
 
-Network replication code exists behind an explicit experimental gate. A [separate fenced WabiDB-only receiver](EXPERIMENTAL_DB_REPLICA.md) has passed disposable two-process restart/catch-up checks using the sender's applied-position-based push worker. With both upload trees explicitly configured, it can also copy newly published nonrevoked uploads in verified chunks; older registered files require [offline backfill](LEGACY_UPLOAD_BACKFILL.md). An optional fixed allowlist lane can copy selected top-level sidecars, including the upload registry and notes, but has no checkpoint shared with the database or uploads. Unregistered files, other sidecars and external stores remain outside this path. Complete live-state convergence, promotion after an unreachable host loss and production failover remain unproven. The controlled stopped-tree move above passed only for its disposable fixture. A peer is therefore **not** a substitute for a tested backup.
+There are none. A server that copied itself to another one while running existed as an experiment and was taken out on 30 December 2026 (the git tag `takeover-code-2026-12-30`). Use backups.
 
-### Warm standby endpoints
 
-The old standby export path could present an encrypted envelope without a valid live-state backup payload. That behavior has been removed/fails closed in the current multi-node consolidation work.
-
-Until a deletion-safe exporter, importer, and manual promotion runbook are implemented and tested end to end, standby endpoints are **not** a supported disaster-recovery mechanism.
 
 ### Filesystem copy of a running Authority
 
@@ -760,23 +721,6 @@ The quarantine command also leaves `projections/read-model.rebuild`, so the next
 If startup then refuses a different commit, it is safe to repeat the procedure for that commit. If more than one or two commits fail, stop: a bad build or wider damage is more likely than a few bad events, so restore the backup instead.
 
 The Authority refuses to start if `quarantine.json` cannot be parsed, or if it lists a commit above every commit on disk (the next write would receive that number and be skipped) (tests: `engine::quarantine_tests::unparseable_quarantine_file_refuses_startup`, `engine::quarantine_tests::quarantine_file_listing_a_future_seq_refuses_startup`). Restore the file from the copy taken in step 2.
-
-## Future HA acceptance gate
-
-Wabi should not call a multi-node arrangement “HA” until all of the following are demonstrated in repeatable tests:
-
-- live two-node convergence;
-- restart catch-up;
-- deletion/tombstone semantics;
-- passive writer/no-split-brain rules;
-- real standby export and import of current state;
-- tested manual promotion with explicit operator action;
-- recovery of uploads/blobs, not only event metadata;
-- documented key handling;
-- failure injection showing the surviving node does not silently diverge.
-
-Automatic election/failover comes **after** a safe manual recovery path, not before it.
-
 
 ## Candidate first-boot and disposable restore gate
 

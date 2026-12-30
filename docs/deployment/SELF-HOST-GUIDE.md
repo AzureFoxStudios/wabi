@@ -203,7 +203,7 @@ and native launch arguments must match the chosen configuration; desktop ports
 are assigned on first use and then saved.
 
 Wabi does not provide federation or production automatic failover. Experimental
-Anchor, replication and standby work is described in
+Work with several computers is described in
 [project status](../PROJECT_STATUS.md). Server operators can read current
 messages and DMs; private transport and retention do not make content E2EE.
 
