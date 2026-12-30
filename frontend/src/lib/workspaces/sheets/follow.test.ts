@@ -3,6 +3,7 @@ import * as Y from 'yjs';
 import { calculate } from './calculate';
 import { followMove, followRemoval, type Followed } from './follow';
 import { cellKey, columnIndex } from './formula';
+import { fromSheet } from './refText';
 import { addSheet, axes, initialize, inputOf, orderedSheets, removeAxis, setCell, setCells, snapshot, versions } from './model';
 
 function book(cells: Record<string, string>, more: Record<string, string> = {}) {
@@ -25,7 +26,8 @@ function book(cells: Record<string, string>, more: Record<string, string> = {}) 
 		move(from: string[], to: string[], on?: keyof typeof sheet) {
 			const texts = from.map((name) => this.text(name)), sources = from.map((name) => at(name)), goals = to.map((name) => at(name, on));
 			from.forEach((name) => put(name, ''));
-			to.forEach((name, i) => put(name, texts[i], on));
+			// As the grid does it: a formula that goes to another sheet names the one it came from.
+			to.forEach((name, i) => put(name, on ? fromSheet(texts[i], 'Sheet 1') : texts[i], on));
 			write(followMove(snapshot(data), sources[0].sheet, sources, goals));
 		},
 		remove(kind: 'rows' | 'columns', name: string) { const place = at(name), id = kind === 'rows' ? place.row : place.column; write(followRemoval(snapshot(data), place.sheet, kind, id)); removeAxis(data, place.sheet, kind, id, {}); }

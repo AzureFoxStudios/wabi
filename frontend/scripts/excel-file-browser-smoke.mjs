@@ -79,7 +79,7 @@ try {
 	await covers();
 	const title = (await joined.innerText()).trim();
 	assert.notEqual(title, '');
-	const middle = await at('C1');
+	const middle = await at('B1');
 	await page.mouse.click(middle.x + 20, middle.y + 10);
 	assert.equal(await name.inputValue(), 'A1', 'a click anywhere on it takes the whole');
 	await page.keyboard.press('ArrowRight'); assert.equal(await name.inputValue(), 'E1');
