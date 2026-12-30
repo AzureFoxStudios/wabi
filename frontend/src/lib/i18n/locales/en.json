@@ -1386,6 +1386,9 @@
     "picture_off": "Weak connection: no picture",
     "picture_gone": "No picture is coming",
     "picture_off_own": "Weak connection: your picture is off so that the voice gets through. It comes back by itself.",
+    "pictures_away": "Your connection is weak. The pictures are off for you, so that the voices get through.",
+    "cameras_away": "Your connection is weak. The cameras are off for you, so that the voices get through. The shared screen stays.",
+    "pictures_back": "Show them again",
     "no_signal": "No signal right now",
     "no_mic_http": "No calls here: a browser only gives the microphone to an https address, and this one starts with http. The Wabi app on a computer can call.",
     "no_mic_browser": "This browser gives Wabi no microphone and no camera. Try another browser, or the Wabi app on a computer."

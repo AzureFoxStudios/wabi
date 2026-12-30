@@ -1,4 +1,4 @@
-import { describe, expect, test, beforeAll, afterAll, beforeEach } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test, beforeAll, afterAll, beforeEach } from 'bun:test';
 import { get } from 'svelte/store';
 import {
 	WabidbVideoLane,
@@ -370,6 +370,109 @@ describe('wabidb video lane receiver display path', () => {
 		expect(get(wabidbRemoteVideoStreams).has('user-4:screen')).toBe(true);
 		lane.stopAll();
 		expect(get(wabidbRemoteVideoStreams).has('user-4:screen')).toBe(false);
+	});
+});
+
+/** A voice room, seen from the one connection of user 2, whose server leaves pictures out for whoever asks. Its clock is this one. */
+describe('a weak line in a voice room', () => {
+	let clock = 0;
+	const lanes: WabidbVideoLane[] = [];
+	const time = () => spyOn(performance, 'now').mockImplementation(() => clock);
+	afterEach(() => { for (const lane of lanes.splice(0)) lane.stopAll(); (performance.now as any).mockRestore?.(); });
+
+	function inTheRoom({ olderServer = false } = {}) {
+		clock = 10_000;
+		time();
+		const said: any[] = [], asked: string[] = [], voices = { thin: false, stuck: false, look() {}, trial: () => 0, tried() {} };
+		const lane = new WabidbVideoLane({ sessionId: 'channel:c1', userId: '2', shared: true, voices: voices as any, jitterBufferTargetMs: 0, socket: {
+			id: 'sock-self',
+			emit: (_event: string, words: any) => said.push(words),
+			timeout: () => ({ emit: (_event: string, { leaveOut }: any, answer: any) => {
+				asked.push(leaveOut.join());
+				answer(olderServer ? new Error('operation has timed out') : null, { ok: true, leaveOut });
+			} })
+		} });
+		lanes.push(lane);
+		lane.begin();
+		return {
+			lane, voices, said, asked,
+			comes(user: string, source: 'camera' | 'screen') {
+				const [piece] = splitFrameIntoChunks('channel:c1', user, 0, new Uint8Array([1, 2]), { codec: 'vp8', width: 640, height: 360, keyFrame: true, source });
+				lane.handleRemoteEnvelope({ ...piece, at: clock, senderSocket: `sock-${user}` });
+			},
+			hears: (user: string, words: object) => lane.handleRemoteEnvelope({ sessionId: 'channel:c1', userId: user, kind: 'video', seq: 0, payload: '', ended: true, ...words, senderSocket: `sock-${user}` }),
+			during(seconds: number) { for (const end = clock + seconds * 1000; clock < end; clock += 200) (lane as any).goOn(); },
+			word: (key: string) => get(wabidbPictureTrouble).get('channel:c1')?.get(key),
+			step: (source: 'camera' | 'screen') => (lane as any).senders.get(source).step
+		};
+	}
+
+	test('with room for thin voices only, the pictures are left out for that person alone, until they ask for them', () => {
+		const { lane, voices, said, asked, comes, during, word } = inTheRoom();
+		comes('3', 'camera'); comes('4', 'camera'); comes('4', 'screen');
+		during(1);
+		expect([asked.at(-1), word('own:view'), word('user-3:camera')]).toEqual(['', undefined, undefined]);
+		voices.thin = true;
+		during(2);
+		expect(asked.at(-1)).toBe('camera,screen,screen-sound');
+		expect(['own:view', 'user-3:camera', 'user-4:screen'].map(word)).toEqual(['off', 'still', 'still']);
+		during(6); // an old face says nothing any more, an old text still does
+		expect(['own:view', 'user-3:camera', 'user-4:screen'].map(word)).toEqual(['off', 'off', 'still']);
+		expect(said.some(({ room }) => room === 0)).toBe(false);
+
+		said.length = 0;
+		lane.showAgain();
+		expect([asked.at(-1), said.some(({ ask }) => ask === 'full'), word('own:view')]).toEqual(['screen-sound', true, undefined]);
+		comes('3', 'camera');
+		expect(word('user-3:camera')).toBe(undefined);
+	});
+
+	test('whoever has no room from the beginning hears which pictures there are, and nobody hears it all the time', async () => {
+		const viewer = inTheRoom();
+		viewer.voices.thin = true;
+		viewer.during(1);
+		expect(viewer.word('own:view')).toBe(undefined); // nothing is on
+		viewer.hears('3', { shows: ['camera'] });
+		viewer.during(2);
+		expect([viewer.word('user-3:camera'), viewer.word('own:view')]).toEqual(['off', 'off']);
+		viewer.hears('3', { source: 'camera' }); // switched off
+		viewer.during(1);
+		expect([viewer.word('user-3:camera'), viewer.word('own:view')]).toEqual([undefined, undefined]);
+
+		const { lane, said, hears, during } = inTheRoom(), shows = () => said.filter((one) => one.shows).map((one) => one.shows);
+		hears('5', { voice: 'thin' });
+		expect(shows()).toEqual([]);
+		await lane.startLocalVideo('camera', { getTracks: () => [{ stop() {} }] } as any);
+		for (let i = 0; i < 4; i++) { hears('5', { voice: 'thin' }); during(2); }
+		expect(shows()).toEqual([['camera']]);
+		during(4);
+		hears('5', { voice: 'thin' });
+		expect(shows()).toHaveLength(2);
+	});
+
+	test('for a weak line in the room a screen gets smaller for everybody, but stays readable, and hardly smaller when the server helps', async () => {
+		const { lane, hears, during, step } = inTheRoom();
+		await lane.startLocalVideo('screen', { getTracks: () => [{ stop() {} }] } as any);
+		during(60);
+		expect(step('screen').fps).toBe(12);
+		hears('5', { room: 2_000 }); // an older app
+		during(1);
+		expect([step('screen').fps, step('screen').width]).toEqual([4, 1280]);
+		hears('5', { room: 2_000, without: ['camera'] });
+		during(1);
+		expect(step('screen').fps).toBe(8);
+		hears('5', { room: 2_000, without: ['screen'] }); // they do not get it at all
+		during(1);
+		expect(step('screen').fps).toBe(12);
+	});
+
+	test('an older server leaves nothing out, and is not asked forever', () => {
+		const { voices, asked, comes, during, word } = inTheRoom({ olderServer: true });
+		comes('3', 'camera');
+		during(1);
+		voices.thin = true;
+		during(2);
+		expect([asked.length, word('own:view')]).toEqual([3, undefined]);
 	});
 });
 

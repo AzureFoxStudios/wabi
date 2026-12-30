@@ -1,6 +1,6 @@
 // On a weak line the voice stays on time and the picture gives way: smaller first, then one now and then or none, and it says
 // so in a few words. When the line is good again it all comes back by itself. With one bar of signal there is room for the voice
-// alone, made smaller. For calls that go through the server.
+// alone, made smaller; in a voice room the others go on seeing each other. For calls that go through the server.
 //   node scripts/weak-line-browser-smoke.mjs
 // WABI_CALL_TEST_OLD_APP=<frontend folder of an older copy> puts that app on the other side, for a step of its own.
 import assert from 'node:assert/strict';
@@ -17,9 +17,9 @@ const walk = callWalk(lab, 'through the server');
 
 /** The voice comes about as quickly as on the good line, and it stays so. `further`: how much longer the way itself takes now.
  *  On a weak line it comes in pieces of 120 ms, eight a second. */
-async function onTime(one, quick, why, further = 0) {
+async function onTime(one, quick, why, further = 0, within = 30_000) {
 	const enough = (late) => late.pieces >= 20 && late.gap < 1000 && late.middle < quick.middle + further + 300, began = Date.now();
-	await until(`${one.name} hears the voice on time, ${why}`, async () => { const late = await one.voiceLate(3000); return enough(late) || late; }, 30_000);
+	await until(`${one.name} hears the voice on time, ${why}`, async () => { const late = await one.voiceLate(3000); return enough(late) || late; }, within);
 	const took = Math.round((Date.now() - began) / 1000), after = await one.voiceLate(6000);
 	console.log(`        ${why}: on time after ${took} s, then ${JSON.stringify(after)}`);
 	assert.ok(enough(after), `the voice got late again, ${why}: ${JSON.stringify(after)}, on the good line ${JSON.stringify(quick)}`);
@@ -85,6 +85,27 @@ async function everybodyNew() {
 		await ann.press('openChannelCallPanel'); await ben.press('openChannelCallPanel');
 		await weakAndBack(ann, ben, ben, 'up', [ann, ben]);
 		for (const one of [ann, ben]) await one.leave(room);
+	}, { limit: 300 });
+	await walk.step('in a voice room of three, one of them on one bar of signal: voices for them, pictures for the others', async () => {
+		const cat = await walk.person('weak_cat', { line: { delay: 30 } }), room = await lab.room(ann, ben, cat);
+		for (const one of [ann, ben, cat]) { await one.enter(room); await walk.state(one, { inCall: true, connection: 'connected' }, 'in the room'); }
+		await cat.press('openChannelCallPanel');
+		await ann.stampVoice(); await ben.stampVoice();
+		const quick = await cat.voiceLate(3000);
+		for (const one of [ann, ben]) await one.camera();
+		for (const one of [ann, ben]) await cat.moves(one, 'camera', 'on a good line');
+		cat.line.change(ONE_BAR);
+		// What both cameras sent until then has to come through first.
+		await onTime(cat, quick, 'on one bar, with two cameras on in the room', ONE_BAR.delay - 30, 60_000);
+		const seen = await ann.picture(ben), again = cat.page.getByRole('button', { name: 'Show them again' }).first();
+		assert.ok(seen?.width >= 480 && seen.perSecond > 10, `the others see only ${JSON.stringify(seen)}`);
+		await cat.page.getByText('The pictures are off for you').first().waitFor();
+		cat.line.change({ up: 0, down: 0, delay: 30 });
+		await again.click();
+		for (const one of [ann, ben]) await cat.moves(one, 'camera', 'when they asked for it');
+		await again.waitFor({ state: 'hidden' });
+		for (const one of [ann, ben, cat]) { if (one !== cat) await one.camera(); await one.leave(room); }
+		await cat.context.close();
 	}, { limit: 300 });
 	await walk.step('in a call of two, the line of whoever watches', async () => {
 		await lab.connect(ann, ben);

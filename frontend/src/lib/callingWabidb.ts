@@ -262,6 +262,11 @@ export function wabidbStopRemoteVideo(userId: string, channelId?: string): void 
 	}
 }
 
+/** The person wants to see the pictures of this call that their line has no room for. `callId` as in callSessionManager. */
+export function showPicturesAgain(callId: string): void {
+	for (const { lane } of videoSessions.values()) if (lane.viewSessionId === callId) lane.showAgain();
+}
+
 function teardownWabidbVideoLane(channelId?: string): void {
 	for (const [key, session] of videoSessions) {
 		if (channelId && key !== channelId) continue;

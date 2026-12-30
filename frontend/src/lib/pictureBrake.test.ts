@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { Allowance, shareOf, stepFor, STEPS, weaknessOf, type PictureKind, type PictureStep } from './pictureBrake';
+import { Allowance, shareOf, shareOfEach, stepFor, STEPS, weaknessOf, type PictureKind, type PictureStep } from './pictureBrake';
 
 /** What a picture goes through while the room changes. */
 function walk(kind: PictureKind, rooms: number[]) {
@@ -37,6 +37,13 @@ test('a shared screen goes before the camera, which keeps a little', () => {
 	expect(shareOf('camera', 40_000, live)).toBe(12_000);
 	expect(shareOf('camera', 300_000, live)).toBeGreaterThan(80_000);
 	expect(shareOf('camera', 40_000, ['camera'])).toBe(40_000);
+});
+
+test('whoever cannot go so low takes it from the others, and together they stay within the room', () => {
+	const leasts = [30_000, 110_000, 30_000];
+	expect(shareOfEach(200_000, leasts)).toBe(45_000);
+	expect(shareOfEach(600_000, leasts)).toBe(200_000);
+	for (const room of [180_000, 240_000, 400_000]) expect(leasts.reduce((sum, least) => sum + Math.max(least, shareOfEach(room, leasts)), 0)).toBeCloseTo(room, 3);
 });
 
 test('a strained line gets less at once, a calm one more bit by bit, and after a step too far it waits longer', () => {

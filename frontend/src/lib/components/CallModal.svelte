@@ -103,6 +103,7 @@
 	import PresenterOverlayCanvas from './PresenterOverlayCanvas.svelte';
 	import CallParticipantGrid from './CallParticipantGrid.svelte';
 	import { followStreamBottom, streamScrollerFor } from './chat/composerGeometry';
+	import WeakLineNote from './WeakLineNote.svelte';
 	import CallStage from './CallStage.svelte';
 	import { callSessions, focusedCallSessionId } from '$lib/callSessionManager';
 	import { CALL_ROUTE_LABELS, callRoute } from '$lib/callRoute';
@@ -1305,6 +1306,8 @@
 					</div>
 				</div>
 			{/if}
+
+			<div class="call-weak-line"><WeakLineNote callId={stageSession?.id ?? $mediaViewSessionId ?? ''} /></div>
 
 			<div class="call-stage" class:call-stage--grid={!hasChannelStage} bind:this={callStageElement}>
 				{#if hasChannelStage && stageSession}
