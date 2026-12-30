@@ -138,18 +138,11 @@ impl WdbAdapter {
         Ok(role)
     }
 
-    /// Engine config with the bootstrap key resolved the server way:
-    /// `WABIDB_ROOT_KEY` env > persisted `<data_dir>/root_key` >
-    /// generated + persisted (see `crate::secrets::resolve_root_key`).
+    /// What the engine needs to open this folder, with the server's root key
+    /// (`crate::secrets::resolve_root_key`).
     pub fn resolved_config(data_dir: &Path) -> Result<WabiDbConfig> {
-        let key = crate::secrets::resolve_root_key(data_dir).map_err(|e| WabiError::Corrupt {
-            location: "wabidb root key resolution".into(),
-            detail: format!("failed to resolve bootstrap root key: {e}"),
-        })?;
-        let mut config = WabiDbConfig::new(
-            data_dir.to_path_buf(),
-            key,
-        );
+        let key = crate::secrets::resolve_root_key(data_dir)?;
+        let mut config = WabiDbConfig::new(data_dir.to_path_buf(), key);
         config.accept_unmatched_root_key = crate::secrets::accepts_lost_root_key();
         Ok(config)
     }
@@ -205,7 +198,7 @@ impl WdbAdapter {
         let data_dir = config.data_dir.clone();
         let engine = match WabiDbEngine::open_with_modules(config, node_id, modules).await {
             Err(WabiError::WrongRootKey { .. }) => {
-                return Err(WabiError::WrongRootKey { explanation: crate::secrets::explain_wrong_root_key(&data_dir).await });
+                return Err(WabiError::WrongRootKey { explanation: crate::secrets::explain_wrong_root_key(&data_dir) });
             }
             opened => opened?,
         };
@@ -365,8 +358,8 @@ impl WdbAdapter {
     }
 
     /// Reference to the underlying engine (for advanced callers).
-    pub fn engine(&self) -> &WabiDbEngine {
-        &*self.engine
+    pub fn engine(&self) -> &Arc<WabiDbEngine> {
+        &self.engine
     }
 
     /// Whether new account names that only look like another account's
@@ -425,7 +418,6 @@ impl WdbAdapter {
         event_type: &str,
         payload: Vec<u8>,
         essential: bool,
-        idempotency_key: Option<String>,
     ) -> Result<u64> {
         let room_owner_precondition = wabidb::projections::workspace_writes::is_room_event(event_type)
             .then(|| self.room_owner_precondition(&stream_id, command_name))
@@ -437,7 +429,6 @@ impl WdbAdapter {
             event_type,
             payload,
             essential,
-            idempotency_key,
             room_owner_precondition,
         )
         .await
@@ -452,7 +443,6 @@ impl WdbAdapter {
         event_type: &str,
         payload: Vec<u8>,
         essential: bool,
-        idempotency_key: Option<String>,
     ) -> Result<u64> {
         let precondition = self.room_owner_precondition(channel_id, command_name)?;
         self.run_with_owner_precondition(
@@ -462,7 +452,6 @@ impl WdbAdapter {
             event_type,
             payload,
             essential,
-            idempotency_key,
             Some(precondition),
         )
         .await
@@ -476,7 +465,6 @@ impl WdbAdapter {
         event_type: &str,
         payload: Vec<u8>,
         essential: bool,
-        idempotency_key: Option<String>,
         room_owner_precondition: Option<RoomOwnerPrecondition>,
     ) -> Result<u64> {
         // The room, not the stream: an album's stream is not its room's id.
@@ -488,7 +476,7 @@ impl WdbAdapter {
             room_owner_precondition,
             caller_user_id,
             command_name: command_name.into(),
-            idempotency_key,
+            idempotency_key: None,
             events: vec![EventToWrite { stream_id, event_type: event_type.into(), payload }],
             essential,
         };
@@ -624,7 +612,6 @@ impl WabiStore for WdbAdapter {
                 "user_registered",
                 payload,
                 true,
-                None,
             )
             .await?;
         Ok(seq)
@@ -684,7 +671,6 @@ impl WabiStore for WdbAdapter {
             "channel_updated",
             Self::payload_json(&payload)?,
             false,
-            None,
         )
         .await?;
         Ok(())
@@ -712,7 +698,6 @@ impl WabiStore for WdbAdapter {
             "reaction_added",
             payload,
             false,
-            None,
             room_owner_precondition,
         )
         .await?;
@@ -742,7 +727,6 @@ impl WabiStore for WdbAdapter {
             "channel_member_added",
             payload,
             false,
-            None,
         )
         .await?;
         Ok(())
@@ -766,59 +750,6 @@ impl WabiStore for WdbAdapter {
             "channel_member_removed",
             payload,
             false,
-            None,
-        )
-        .await?;
-        Ok(())
-    }
-
-    async fn ban_user(
-        &self,
-        channel_id: &str,
-        actor_user_id: u64,
-        target_user_id: u64,
-        reason: &str,
-    ) -> Result<()> {
-        let payload = serde_json::json!({
-            "channel_id": channel_id,
-            "actor_user_id": actor_user_id,
-            "target_user_id": target_user_id,
-            "reason": reason,
-        });
-        self.run_room(
-            channel_id,
-            actor_user_id,
-            "ban_user",
-            format!("bans:{}", channel_id),
-            "ban_added",
-            Self::payload_json(&payload)?,
-            false,
-            None,
-        )
-        .await?;
-        Ok(())
-    }
-
-    async fn unban_user(
-        &self,
-        channel_id: &str,
-        actor_user_id: u64,
-        target_user_id: u64,
-    ) -> Result<()> {
-        let payload = serde_json::json!({
-            "channel_id": channel_id,
-            "actor_user_id": actor_user_id,
-            "target_user_id": target_user_id,
-        });
-        self.run_room(
-            channel_id,
-            actor_user_id,
-            "unban_user",
-            format!("bans:{}", channel_id),
-            "ban_removed",
-            Self::payload_json(&payload)?,
-            false,
-            None,
         )
         .await?;
         Ok(())
@@ -859,7 +790,6 @@ impl WabiStore for WdbAdapter {
             "user_updated",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -879,7 +809,6 @@ impl WabiStore for WdbAdapter {
             "user_deleted",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -979,7 +908,6 @@ impl WabiStore for WdbAdapter {
             "owner_claimed",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -1103,7 +1031,6 @@ impl WabiStore for WdbAdapter {
             "channel_deleted",
             Self::payload_json(&payload)?,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -1250,7 +1177,6 @@ impl WabiStore for WdbAdapter {
             "channel_messages_cleared",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -1276,7 +1202,6 @@ impl WabiStore for WdbAdapter {
                     "message_deleted",
                     payload,
                     true,
-                    None,
                 )
                 .await?;
             // The `message_deleted` event empties the message in the read
@@ -1315,7 +1240,6 @@ impl WabiStore for WdbAdapter {
                 "message_edited",
                 payload,
                 true,
-                None,
             )
             .await?;
         }
@@ -1344,7 +1268,6 @@ impl WabiStore for WdbAdapter {
             "reaction_removed",
             payload,
             false,
-            None,
             room_owner_precondition,
         )
         .await?;
@@ -1377,7 +1300,6 @@ impl WabiStore for WdbAdapter {
             "user_muted",
             Self::payload_json(&payload)?,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -1401,7 +1323,6 @@ impl WabiStore for WdbAdapter {
             "user_unmuted",
             Self::payload_json(&payload)?,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -1432,7 +1353,6 @@ impl WabiStore for WdbAdapter {
             "user_deafened",
             Self::payload_json(&payload)?,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -1455,7 +1375,6 @@ impl WabiStore for WdbAdapter {
                 "target_user_id": target_user_id,
             }))?,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -1522,7 +1441,6 @@ impl WabiStore for WdbAdapter {
             "emote_upserted",
             payload,
             false,
-            None,
         )
         .await?;
         Ok(())
@@ -1536,7 +1454,6 @@ impl WabiStore for WdbAdapter {
             "emote_deleted",
             format!("emo_{}", name).into_bytes(),
             false,
-            None,
         )
         .await?;
         Ok(())
@@ -1576,7 +1493,6 @@ impl WabiStore for WdbAdapter {
             "webhook_upserted",
             payload,
             false,
-            None,
         )
         .await?;
         Ok(())
@@ -1629,7 +1545,6 @@ impl WabiStore for WdbAdapter {
             "user_layout_upserted",
             payload,
             false,
-            None,
         )
         .await?;
         Ok(())
@@ -1669,66 +1584,6 @@ impl WabiStore for WdbAdapter {
             "whiteboard_doc_upserted",
             payload,
             false,
-            None,
-        )
-        .await?;
-        Ok(())
-    }
-
-    async fn get_channel_retention(&self, channel_id: &str) -> Result<Option<RetentionPolicy>> {
-        let state = self.engine.projection_state();
-        let key = channel_id.as_bytes().to_vec();
-        match state.get("channel_retention", &key)? {
-            Some(bytes) => Ok(Some(Self::decode::<RetentionPolicy>(&bytes)?)),
-            None => Ok(None),
-        }
-    }
-
-    async fn upsert_channel_retention(
-        &self,
-        channel_id: &str,
-        days: u32,
-        set_by_user_id: u64,
-    ) -> Result<()> {
-        let payload = serde_json::json!({
-            "channel_id": channel_id,
-            "days": days,
-            "set_by_user_id": set_by_user_id,
-        });
-        self.run_room(
-            channel_id,
-            set_by_user_id,
-            "upsert_channel_retention",
-            format!("channel_retention:{}", channel_id),
-            "channel_retention_upserted",
-            Self::payload_json(&payload)?,
-            false,
-            None,
-        )
-        .await?;
-        Ok(())
-    }
-
-    async fn upsert_member_role(
-        &self,
-        channel_id: &str,
-        user_id: u64,
-        role: wabidb::domain::MemberRole,
-    ) -> Result<()> {
-        let payload = serde_json::json!({
-            "channel_id": channel_id,
-            "user_id": user_id,
-            "role": role as u8,
-        });
-        self.run_room(
-            channel_id,
-            user_id,
-            "upsert_member_role",
-            format!("member_roles:{}", channel_id),
-            "member_role_upserted",
-            Self::payload_json(&payload)?,
-            false,
-            None,
         )
         .await?;
         Ok(())
@@ -1737,10 +1592,7 @@ impl WabiStore for WdbAdapter {
     /// Generic event ingest — WDB-compat routing table.
     ///
     /// Maps `(entity, op)` pairs from the old `ingest_wabi_event` funnel to
-    /// typed WDB commands. Writes go through `self.run()` so they enter the
-    /// stream log durably, even if no projection handler exists yet. When a
-    /// future projection is added for the entity, replay from the stream log
-    /// will pick up these events.
+    /// typed commands.
     async fn ingest_event(
         &self,
         entity: &str,
@@ -1775,7 +1627,6 @@ impl WabiStore for WdbAdapter {
                     "role_assigned",
                     Self::payload_json(&pl)?,
                     false,
-                    None,
                 )
                 .await?;
             }
@@ -1801,7 +1652,6 @@ impl WabiStore for WdbAdapter {
                     "role_removed",
                     Self::payload_json(&pl)?,
                     false,
-                    None,
                 )
                 .await?;
             }
@@ -1827,7 +1677,6 @@ impl WabiStore for WdbAdapter {
                     "badge_assigned",
                     Self::payload_json(&pl)?,
                     false,
-                    None,
                 )
                 .await?;
             }
@@ -1848,7 +1697,6 @@ impl WabiStore for WdbAdapter {
                     "badge_removed",
                     Self::payload_json(&pl)?,
                     false,
-                    None,
                 )
                 .await?;
             }
@@ -1866,7 +1714,6 @@ impl WabiStore for WdbAdapter {
                     "channel_settings_updated",
                     Self::payload_json(&pl)?,
                     false,
-                    None,
                 )
                 .await?;
             }
@@ -1891,28 +1738,6 @@ impl WabiStore for WdbAdapter {
                     "channel_updated",
                     Self::payload_json(&pl)?,
                     false,
-                    None,
-                )
-                .await?;
-            }
-            // Payment event types — retained for replay-compat/audit of the
-            // pre-Phase-1 envelope shape (no projection consumes these;
-            // superseded by the typed payment_* projection events written by
-            // the WdbAdapter payment store methods).
-            ("payment", _) => {
-                let pl = serde_json::json!({
-                    "entity": entity,
-                    "op": op,
-                    "payload": payload,
-                });
-                self.run(
-                    0,
-                    "ingest_payment_event",
-                    "payments".into(),
-                    &format!("payment_{}", op),
-                    Self::payload_json(&pl)?,
-                    false,
-                    None,
                 )
                 .await?;
             }
@@ -1924,12 +1749,6 @@ impl WabiStore for WdbAdapter {
             }
         }
         Ok(())
-    }
-
-    async fn is_user_banned(&self, _user_id: u64) -> Result<bool> {
-        // Account bans live in the Authority blacklist sidecar, outside
-        // WabiDB. Never return false here as an apparent authorization check.
-        Err(WabiError::Validation { command: "is_user_banned".into(), reason: "Check AppState blacklist for account bans".into() })
     }
 
     // --- call-session state (replaces WDB call_session_* tables) ---
@@ -2224,7 +2043,6 @@ impl WabiStore for WdbAdapter {
                 "album_created",
                 payload,
                 true,
-                None,
             )
             .await?;
         Ok(format!("alb_{:x}", seq))
@@ -2259,7 +2077,6 @@ impl WabiStore for WdbAdapter {
                 "album_deleted",
                 payload,
                 true,
-                None,
             )
             .await?;
         }
@@ -2307,7 +2124,6 @@ impl WabiStore for WdbAdapter {
                 "album_item_removed",
                 payload,
                 true,
-                None,
             )
             .await?;
         }
@@ -2382,7 +2198,6 @@ impl WabiStore for WdbAdapter {
                 "wiki_page_created",
                 payload,
                 true,
-                None,
             )
             .await?;
         Ok(format!("page_{:x}", seq))
@@ -2428,7 +2243,6 @@ impl WabiStore for WdbAdapter {
                         "wiki_revision_created",
                         rev_payload,
                         true,
-                        None,
                     )
                     .await?;
                 let _ = rev_seq;
@@ -2481,7 +2295,6 @@ impl WabiStore for WdbAdapter {
             "wiki_page_edited",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -2507,7 +2320,6 @@ impl WabiStore for WdbAdapter {
                 "wiki_page_deleted",
                 payload,
                 true,
-                None,
             )
             .await?;
         }
@@ -2625,7 +2437,6 @@ impl WabiStore for WdbAdapter {
                 "forum_thread_created",
                 payload,
                 true,
-                None,
             )
             .await?;
         Ok(format!("post_{:x}", seq))
@@ -2668,7 +2479,6 @@ impl WabiStore for WdbAdapter {
                 "forum_post_created",
                 payload,
                 true,
-                None,
             )
             .await?;
         Ok(format!("post_{:x}", seq))
@@ -2730,7 +2540,6 @@ impl WabiStore for WdbAdapter {
             "forum_post_edited",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -2758,7 +2567,6 @@ impl WabiStore for WdbAdapter {
                 "forum_post_deleted",
                 payload,
                 true,
-                None,
             )
             .await?;
         }
@@ -2788,7 +2596,6 @@ impl WabiStore for WdbAdapter {
             "forum_post_voted",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -2815,7 +2622,6 @@ impl WabiStore for WdbAdapter {
             "forum_post_solution_set",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -2847,7 +2653,6 @@ impl WabiStore for WdbAdapter {
                 "forum_thread_meta_updated",
                 payload,
                 true,
-                None,
             )
             .await?;
         }
@@ -2916,7 +2721,6 @@ impl WabiStore for WdbAdapter {
                 "incident_created",
                 payload,
                 true,
-                None,
             )
             .await?;
         Ok(format!("inc_{:x}", seq))
@@ -2973,7 +2777,6 @@ impl WabiStore for WdbAdapter {
             "incident_updated",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3002,7 +2805,6 @@ impl WabiStore for WdbAdapter {
                 "incident_resolved",
                 payload,
                 true,
-                None,
             )
             .await?;
         }
@@ -3030,7 +2832,6 @@ impl WabiStore for WdbAdapter {
             "payment_policy_upserted",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3061,7 +2862,6 @@ impl WabiStore for WdbAdapter {
             "payment_account_link_upserted",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3082,7 +2882,6 @@ impl WabiStore for WdbAdapter {
             "payment_account_link_deleted",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3098,7 +2897,6 @@ impl WabiStore for WdbAdapter {
             "payment_intent_created",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3156,7 +2954,6 @@ impl WabiStore for WdbAdapter {
             "payment_intent_confirmed",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(Some(record))
@@ -3190,7 +2987,6 @@ impl WabiStore for WdbAdapter {
             "payment_intent_rejected",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(Some(record))
@@ -3215,7 +3011,6 @@ impl WabiStore for WdbAdapter {
             "payment_user_block_upserted",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3236,7 +3031,6 @@ impl WabiStore for WdbAdapter {
             "payment_user_block_deleted",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3266,7 +3060,6 @@ impl WabiStore for WdbAdapter {
             "lore_repo_registered",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3281,7 +3074,6 @@ impl WabiStore for WdbAdapter {
             "lore_repo_deleted",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3312,7 +3104,6 @@ impl WabiStore for WdbAdapter {
             "lore_binding_set",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3327,7 +3118,6 @@ impl WabiStore for WdbAdapter {
             "lore_binding_removed",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3363,7 +3153,6 @@ impl WabiStore for WdbAdapter {
             "lore_promoted",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3415,7 +3204,6 @@ impl WabiStore for WdbAdapter {
             "lore_commit",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3460,7 +3248,6 @@ impl WabiStore for WdbAdapter {
                 "lore_file_change",
                 payload,
                 true,
-                None,
             )
             .await?;
         Ok(seq)
@@ -3501,7 +3288,6 @@ impl WabiStore for WdbAdapter {
             "lore_token_minted",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3516,7 +3302,6 @@ impl WabiStore for WdbAdapter {
             "lore_token_revoked",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3608,7 +3393,6 @@ impl WabiStore for WdbAdapter {
                 "gallery_work_uploaded",
                 payload,
                 true,
-                None,
             )
             .await?;
         Ok(format!("work_{:x}", seq))
@@ -3664,7 +3448,6 @@ impl WabiStore for WdbAdapter {
             "gallery_work_edited",
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -3691,7 +3474,6 @@ impl WabiStore for WdbAdapter {
                 "gallery_work_deleted",
                 payload,
                 true,
-                None,
             )
             .await?;
         }
@@ -3745,7 +3527,6 @@ impl WabiStore for WdbAdapter {
                 "gallery_feedback_added",
                 payload,
                 false,
-                None,
             )
             .await?;
         Ok(format!("feedback_{:x}", seq))
@@ -3774,7 +3555,6 @@ impl WabiStore for WdbAdapter {
                 "gallery_feedback_deleted",
                 payload,
                 true,
-                None,
             )
             .await?;
         }

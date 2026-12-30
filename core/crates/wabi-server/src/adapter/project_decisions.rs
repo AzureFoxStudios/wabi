@@ -178,7 +178,7 @@ impl WdbAdapter {
     }
 
     async fn save_decision(&self, command: &str, actor: u64, saved: SavedDecision) -> Result<ProjectDecisionRecord, DecisionWriteError> {
-        self.run(actor, command, saved.decision.channel_id.clone(), EVENT, encode_event(&saved), true, None).await?;
+        self.run(actor, command, saved.decision.channel_id.clone(), EVENT, encode_event(&saved), true).await?;
         Ok(saved.decision)
     }
 }

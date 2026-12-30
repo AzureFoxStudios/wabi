@@ -24,7 +24,7 @@ use crate::fingerprint::root_key_name;
 use crate::import;
 use crate::storage::fsync::fsync_dir;
 use crate::store::writer::{Job, Work};
-use crate::store::{self, ProjectionState, Running, MAX_COMMIT_SEQ};
+use crate::store::{self, schema, Opened, ProjectionState, Running, MAX_COMMIT_SEQ};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -41,14 +41,16 @@ pub const LIVE_CHECKPOINT_MARKER: &str = "live-checkpoint-v1";
 #[derive(Clone)]
 pub struct WabiDbConfig {
     pub data_dir: PathBuf,
-    /// The log of an older version can only be read with it (`import`), and
-    /// backups carry it. Nothing in the database needs it.
+    /// The secret a server is recognized by: what it signs is signed with keys
+    /// that come from it, and backups carry it. It is in memory only and never
+    /// written here. The log of an older version can only be read with it
+    /// (`import`); nothing in the database needs it.
     pub root_key: [u8; 32],
     /// Whether the folder may be made when it does not exist.
     pub allow_init: bool,
-    /// Bring over the data of an older version although its log cannot be read
-    /// with this root key. Only for an operator whose own key is lost for good.
-    /// Without it such a start is refused with [`WabiError::WrongRootKey`].
+    /// Open data that belongs to another root key, and give it this one. Only
+    /// for an operator whose own key is lost for good. Without it such a start
+    /// is refused with [`WabiError::WrongRootKey`].
     pub accept_unmatched_root_key: bool,
     /// Account numbers that files outside the database name. An account has the
     /// number of the change that made it, so when only the database is put back
@@ -161,7 +163,8 @@ impl WabiDbEngine {
                     handlers: &handlers,
                 })?;
                 let opened = store::open(&config.data_dir)?;
-                import::note_the_end(&opened)?;
+                import::note_the_end(&config.data_dir, &opened)?;
+                check_root_key(&opened, &root_key, config.accept_unmatched_root_key)?;
                 let saved = opened.readers.applied_commit_seq();
                 if !modules.is_empty() {
                     opened.change(saved, |state| domain_modules::bring_up_to_date(state, &modules))?;
@@ -515,6 +518,32 @@ fn look_for_fences(data_dir: &Path) -> Result<(bool, bool)> {
         }
     }
     Ok((fenced, durable))
+}
+
+/// The database knows the name of its root key. With another key everything in it
+/// could be read all the same, but to its members the server would be a different
+/// one, without a word. Mostly it is a line in the settings that somebody added.
+fn check_root_key(opened: &Opened, root_key: &[u8; 32], accept: bool) -> Result<()> {
+    let name = root_key_name(root_key);
+    let known = opened.writer.read(|sql| schema::read_about::<String>(sql, schema::ROOT_KEY_NAME))?;
+    if known.as_deref() == Some(name.as_str()) {
+        return Ok(());
+    }
+    if known.is_some() {
+        if !accept {
+            tracing::error!("the root key is not the key of this data; nothing was changed");
+            return Err(WabiError::WrongRootKey {
+                explanation: "the root key is not the key of this data; nothing was changed".into(),
+            });
+        }
+        tracing::warn!(
+            "the root key is not the key of this data. This start was allowed all the same, and the data \
+             belongs to this key from now on"
+        );
+    }
+    opened.change(opened.readers.applied_commit_seq(), |state| {
+        state.write(|sql| schema::write_about(sql, schema::ROOT_KEY_NAME, name).map_err(store::sql_error))
+    })
 }
 
 fn above_numbers_in_use(saved: u64, in_use: &[u64]) -> u64 {

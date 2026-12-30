@@ -17,7 +17,6 @@ impl WdbAdapter {
     ) -> Result<String> {
         self.require_local_room_owner(channel_id, "send_message")?;
         let content = &crate::upload_uses::plain_upload_text(content);
-        let idem = format!("send_message:{}:{}", channel_id, uuid::Uuid::new_v4());
         // Canonical wire/DB id: UUID. Must be stamped into the record BEFORE
         // commit so projection, session_messages, and socket emits agree.
         // Using only commit_seq caused client keyed {#each} collapses when
@@ -37,7 +36,7 @@ impl WdbAdapter {
             author_device_id: String::new(),
             created_at_micros,
             encrypted_body_ref: content.to_string(),
-            idempotency_key: Some(idem.clone()),
+            idempotency_key: None,
             edit_history: vec![],
             edited_at_micros: None,
             is_deleted: false,
@@ -53,7 +52,6 @@ impl WdbAdapter {
             "message_created",
             encode_record(&record),
             true,
-            Some(idem),
         )
         .await?;
         Ok(message_id)
@@ -82,7 +80,6 @@ impl WdbAdapter {
             "message_edited",
             encode_record(&record),
             true,
-            None,
         )
         .await?;
         if pinned { self.note_pinned(&record.channel_id, message_id); }

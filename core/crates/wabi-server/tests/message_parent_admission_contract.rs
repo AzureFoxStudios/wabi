@@ -6,8 +6,7 @@ mod writer_drain;
 use wabi_server::adapter::WdbAdapter;
 use wabidb::{
     domain::ChannelKind,
-    engine::{locks::ProjectionState, wabi_store::WabiStore, WabiDbConfig},
-    projections::message_lookup,
+    engine::{wabi_store::WabiStore, WabiDbConfig},
 };
 
 fn config(path: &std::path::Path) -> WabiDbConfig {
@@ -22,7 +21,7 @@ async fn missing_parent_reactions_fail_without_commits_or_projection_changes() {
     let store = WdbAdapter::open_with_config_and_node_id(config(dir.path()), "site-a".into())
         .await
         .unwrap();
-    let before = store.engine().barrier().current();
+    let before = store.engine().applied_commit_seq();
     assert!(store
         .add_reaction("missing-message", 1, "thumbsup")
         .await
@@ -31,20 +30,14 @@ async fn missing_parent_reactions_fail_without_commits_or_projection_changes() {
         .remove_reaction("missing-message", 1, "thumbsup")
         .await
         .is_err());
-    assert_eq!(store.engine().barrier().current(), before);
+    assert_eq!(store.engine().applied_commit_seq(), before);
     assert_eq!(store.engine().projection_state().index_len("reactions").unwrap(), 0);
     assert_eq!(store.engine().projection_state().index_len("messages").unwrap(), 0);
-    assert_eq!(
-        wabidb::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
-            .unwrap()
-            .len(),
-        0
-    );
     assert!(store.engine().is_healthy());
 }
 
 #[tokio::test]
-async fn adapter_id_lookup_tracks_edits_clear_and_event_replay() {
+async fn adapter_id_lookup_tracks_edits_clear_and_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let store = WdbAdapter::open_with_config_and_node_id(config(dir.path()), "site-a".into())
         .await
@@ -75,32 +68,18 @@ async fn adapter_id_lookup_tracks_edits_clear_and_event_replay() {
         .await
         .unwrap()
         .is_empty());
-    let before = store.engine().barrier().current();
+    let before = store.engine().applied_commit_seq();
     drop(store);
-    let stopped = writer_drain::wait_for_stopped_engine(dir.path()).await;
-    ProjectionState::remove_saved_projections_for_tests(dir.path());
-    drop(stopped);
     let reopened = writer_drain::retry(
         || WdbAdapter::open_with_config_and_node_id(config(dir.path()), "site-a".into()),
         |error| matches!(error, wabidb::error::WabiError::AlreadyRunning),
     )
     .await
     .unwrap();
-    assert_eq!(reopened.engine().barrier().current(), before);
+    assert_eq!(reopened.engine().applied_commit_seq(), before);
     assert_eq!(
         reopened.get_message_typed(&id).await.unwrap(),
         Some(cleared)
-    );
-    // The lookup by ID is an index of the SQLite read model, which
-    // `remove_snapshot` deleted too: the answer above came from the log.
-    assert!(ProjectionState::read_model_path(dir.path()).is_file());
-    assert_eq!(
-        reopened
-            .engine()
-            .projection_state()
-            .index_len(message_lookup::INDEX).unwrap(),
-        0,
-        "the in-memory ID index no longer exists"
     );
     assert!(reopened
         .list_messages_typed(&room, 10)
@@ -118,7 +97,7 @@ async fn identity_is_selected_before_open_and_cannot_be_changed_by_adapter_build
     assert_eq!(store.engine().local_node_id(), "site-a");
     let store = store.with_local_node_id("site-a".into()).unwrap();
     assert!(store.engine().is_healthy());
-    assert_eq!(store.engine().barrier().current(), 0);
+    assert_eq!(store.engine().applied_commit_seq(), 0);
     assert!(store.with_local_node_id("site-b".into()).is_err());
     let reopened = writer_drain::retry(
         || WdbAdapter::open_with_config_and_node_id(config(dir.path()), "site-a".into()),
@@ -128,7 +107,7 @@ async fn identity_is_selected_before_open_and_cannot_be_changed_by_adapter_build
     .unwrap();
     assert_eq!(reopened.engine().local_node_id(), "site-a");
     assert!(reopened.engine().is_healthy());
-    assert_eq!(reopened.engine().barrier().current(), 0);
+    assert_eq!(reopened.engine().applied_commit_seq(), 0);
 }
 
 #[tokio::test]

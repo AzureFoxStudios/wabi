@@ -212,7 +212,6 @@ impl WdbAdapter {
             "project_task_created",
             encode_record(&record),
             true,
-            None,
         )
         .await?;
         Ok(record)
@@ -274,7 +273,6 @@ impl WdbAdapter {
             "project_task_updated",
             encode_record(&record),
             true,
-            None,
         )
         .await?;
         Ok(record)

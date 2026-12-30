@@ -26,7 +26,6 @@ impl WdbAdapter {
             WORKER_EVENT,
             encode_worker(worker),
             true,
-            None,
         )
         .await?;
         Ok(())
@@ -58,7 +57,6 @@ impl WdbAdapter {
             EVENT,
             encode(run),
             true,
-            None,
         )
         .await?;
         Ok(())

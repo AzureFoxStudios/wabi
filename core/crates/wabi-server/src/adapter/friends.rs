@@ -34,7 +34,6 @@ impl WdbAdapter {
             friends::EVENT,
             payload,
             true,
-            None,
         )
         .await?;
         Ok(())

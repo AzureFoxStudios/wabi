@@ -14,6 +14,9 @@ const APPLICATION_ID: i64 = 0x5741_4249;
 /// is refused and not touched.
 pub(crate) const SCHEMA_VERSION: i64 = 1;
 
+/// The row of `about` that names the root key (`engine::check_root_key`).
+pub(crate) const ROOT_KEY_NAME: &str = "root_key";
+
 /// The largest number a change may get. Above it is damage, not a count: SQLite
 /// stores the number as a signed 64-bit integer, and it never comes near.
 pub(crate) const MAX_COMMIT_SEQ: u64 = 1 << 62;

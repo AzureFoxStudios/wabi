@@ -23,7 +23,7 @@ pub enum WabiError {
         /// What SQLite reported.
         detail: String,
     },
-    /// The log of an older version cannot be read with this root key.
+    /// The root key is not the key of this data.
     WrongRootKey {
         /// For the operator: what that means and what to do. Never the key.
         explanation: String,

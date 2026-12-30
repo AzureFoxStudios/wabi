@@ -71,80 +71,6 @@ struct Args {
     lan_reachable_at: Option<String>,
 }
 
-/// Maintenance: delete messages whose author has no corresponding user
-/// record. These "ghost" messages render as `Unknown user` / `1` because the
-/// author id (e.g. an early/test account) was never persisted as a profile.
-/// Run with `WABI_PURGE_ORPHANS=1 wabi-server --data-dir ./data`.
-async fn purge_orphaned_messages(data_dir: &str) -> anyhow::Result<()> {
-    use crate::adapter::WdbAdapter;
-    use wabidb::engine::wabi_store::WabiStore;
-
-    info!("purge-orphans: opening store at {}", data_dir);
-    let adapter = WdbAdapter::open(std::path::Path::new(data_dir)).await?;
-    let channels = adapter.list_channels(None).await?;
-    info!("purge-orphans: channels found = {}", channels.len());
-    for ch in &channels {
-        info!(
-            "purge-orphans: channel_id={} name={:?}",
-            ch.channel_id, ch.name
-        );
-    }
-    let all = adapter.list_all_messages_typed().await?;
-    info!(
-        "purge-orphans: total messages in projection = {}",
-        all.len()
-    );
-    let users = adapter.list_users().await?;
-    info!("purge-orphans: total users = {}", users.len());
-    for u in &users {
-        info!(
-            "purge-orphans: USER id={} username={:?}",
-            u.user_id, u.username
-        );
-    }
-    for m in &all {
-        let author = adapter.get_user(m.author_user_id).await.ok().flatten();
-        info!(
-            "purge-orphans: ALL msg={} channel_id={} author_user_id={} has_author={} content={:?}",
-            m.message_id,
-            m.channel_id,
-            m.author_user_id,
-            author.is_some(),
-            m.content.chars().take(20).collect::<String>()
-        );
-    }
-    let mut purged = 0usize;
-    for ch in channels {
-        let msgs = adapter.list_messages_typed(&ch.channel_id, 100_000).await?;
-        for m in msgs {
-            let author = adapter.get_user(m.author_user_id).await.ok().flatten();
-            let username = author
-                .as_ref()
-                .map(|u| u.username.clone())
-                .unwrap_or_default();
-            info!(
-                "purge-orphans: chan={} msg={} author_user_id={} has_author={} username={:?}",
-                ch.channel_id,
-                m.message_id,
-                m.author_user_id,
-                author.is_some(),
-                username
-            );
-            let has_author = author.is_some();
-            if !has_author {
-                info!(
-                    "purge-orphans: deleting {} (author {}) in {}",
-                    m.message_id, m.author_user_id, ch.channel_id
-                );
-                adapter.delete_message(&m.message_id, 75).await?;
-                purged += 1;
-            }
-        }
-    }
-    info!("purge-orphans: done, purged {} message(s)", purged);
-    Ok(())
-}
-
 async fn wait_for_shutdown(shutdown_on_stdin_close: bool) {
     let ctrl_c = async {
         signal::ctrl_c()
@@ -200,9 +126,8 @@ pub async fn run() -> anyhow::Result<()> {
 /// [`run`] for a host executable that carries domain modules
 /// (`crate::domain_modules`). The stock `wabi-server` passes none.
 ///
-/// Modules are loaded only by the normal server path. The helper and
-/// Planner modes and the `WABI_PURGE_ORPHANS`
-/// maintenance run open no module.
+/// Modules are loaded only by the normal server path, not by the helper and
+/// Planner modes.
 pub async fn run_with_modules(
     modules: Vec<crate::domain_modules::DomainModule>,
 ) -> anyhow::Result<()> {
@@ -266,15 +191,6 @@ pub async fn run_with_modules(
 
 /// The server itself, once logging is set up.
 async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) -> anyhow::Result<()> {
-    // One-shot maintenance mode: purge messages whose author no longer
-    // exists as a user (orphaned/ghost messages). Triggered via the
-    // WABI_PURGE_ORPHANS env var so it doesn't disturb clap arg parsing.
-    if std::env::var("WABI_PURGE_ORPHANS").is_ok() {
-        let data_dir =
-            std::env::var("WABI_PURGE_DATA_DIR").unwrap_or_else(|_| "./data".to_string());
-        return purge_orphaned_messages(&data_dir).await;
-    }
-
     info!("🚀 Wabi Node v{}", env!("CARGO_PKG_VERSION"));
 
     // --- Helper mode: outbound worker, no listening socket ---
@@ -775,6 +691,7 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
         );
     }
     let _storage_watch = spawn_storage_watch(&state);
+    spawn_deleting_of_older_files(&state);
     crate::project_rules::spawn(state.clone());
     // Lists the disk refused (it was full, for example) are saved once it takes them again.
     let lists = state.clone();
@@ -955,7 +872,7 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
 
     // A settings file made in the last minute is missed too if it is gone at the next start.
     state.seen_files.note();
-    write_last_snapshot(&state).await;
+    close_database(&state).await;
     server_result?;
     door_result?;
 
@@ -963,27 +880,48 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     Ok(())
 }
 
+/// The files of the version before `wabi.sqlite3` stay for a week after the data
+/// moved, in case somebody wants to go back. They hold text that people delete in
+/// that week, so not longer.
+const KEEP_OLDER_FILES: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+
+fn spawn_deleting_of_older_files(state: &Arc<AppState>) {
+    let state = state.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60 * 60));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            let deleted = state.instance_operations.run(state.wdb.engine().forget_older_files(KEEP_OLDER_FILES)).await;
+            match deleted {
+                Ok(true) => info!("The files of the version before wabi.sqlite3 are deleted (wabidb/before-sqlite)"),
+                Ok(false) => {}
+                Err(error) => tracing::warn!("The files of the version before wabi.sqlite3 could not be deleted: {error}"),
+            }
+        }
+    });
+}
+
 /// How long a stop waits for requests under way.
 const DRAIN_AT_MOST: std::time::Duration = std::time::Duration::from_secs(4);
 
-/// Write the storage engine's last snapshot, so that the next start does not
-/// read the log since the one before. On a thread of its own, because leaving
-/// the runtime would wait for a blocking task: a disk that does not answer
-/// costs a longer next start, never a stop that hangs.
-async fn write_last_snapshot(state: &Arc<AppState>) {
-    let (done, written) = tokio::sync::oneshot::channel();
+/// Save what is still waiting and leave the database as one file. On a thread of
+/// its own, because leaving the runtime would wait for a blocking task: a disk
+/// that does not answer must not make a stop hang. What was confirmed is saved
+/// either way.
+async fn close_database(state: &Arc<AppState>) {
+    let (done, closed) = tokio::sync::oneshot::channel();
     let state = state.clone();
-    let started = std::thread::Builder::new().name("wabi-last-snapshot".into()).spawn(move || {
-        let _ = done.send(state.wdb.engine().write_last_snapshot());
+    let started = std::thread::Builder::new().name("wabi-db-close".into()).spawn(move || {
+        state.wdb.engine().close();
+        let _ = done.send(());
     });
     if let Err(error) = started {
-        tracing::warn!("The last snapshot was not written: {error}");
+        tracing::warn!("The database was not closed: {error}");
         return;
     }
-    match tokio::time::timeout(std::time::Duration::from_secs(20), written).await {
-        Ok(Ok(Ok(()))) => {}
-        Ok(Ok(Err(error))) => tracing::warn!("The last snapshot was not written: {error}"),
-        Ok(Err(_)) | Err(_) => tracing::warn!("The last snapshot was not finished in time; the next start reads more of the log"),
+    if tokio::time::timeout(std::time::Duration::from_secs(20), closed).await.is_err() {
+        tracing::warn!("The database was not closed in time. Nothing is lost; the next start goes on from there");
     }
 }
 

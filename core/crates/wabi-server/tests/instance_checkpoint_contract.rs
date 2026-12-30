@@ -207,7 +207,7 @@ async fn coordinated_fixture_copy_preserves_matching_database_sidecars_uploads_a
     let recovered = AppState::new(config(&copy_data, &copy_uploads))
         .await
         .unwrap();
-    assert_eq!(recovered.wdb.engine().barrier().current(), position);
+    assert_eq!(recovered.wdb.engine().applied_commit_seq(), position);
     assert_eq!(*recovered.owner_user_id.read().await, Some(owner as i64));
     assert!(
         recovered
@@ -325,7 +325,7 @@ async fn cancelling_a_started_copy_caller_keeps_both_guards_until_blocking_work_
     })
     .await
     .unwrap();
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
     assert!(!waiting.is_finished());
     release_tx.send(()).unwrap();
     finished_rx.await.unwrap();

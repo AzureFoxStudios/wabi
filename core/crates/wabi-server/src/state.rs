@@ -715,10 +715,25 @@ impl AppState {
 
         let mut wdb_config = WdbAdapter::resolved_config(&wdb_data_dir)?;
         wdb_config.numbers_in_use = named_accounts.into_iter().collect();
+        // Nobody gets an answer until it is done. The log has it too, but on the
+        // screen of the server (`docker logs`) is only what is printed.
+        let moves = wabidb::inspect::moves_at_the_next_start(&wdb_data_dir);
+        if moves {
+            eprintln!(
+                "Wabi: the data of this server was written by an older version. It moves into one database now, once. \
+                 The server answers when that is done; please do not stop it."
+            );
+        }
         let wdb: Arc<WdbAdapter> = Arc::new(
             WdbAdapter::open_with_modules(wdb_config, config.node_id.clone(), engine_modules)
                 .await?,
         );
+        if moves {
+            eprintln!(
+                "Wabi: the data has moved. It is in wabidb/wabi.sqlite3 now. The older files are in wabidb/before-sqlite \
+                 and are deleted in a week."
+            );
+        }
         wdb.set_clock_floor({
             let hidden = conversation_hidden.clone();
             Box::new(move |channel_id| hidden.first_free_micros(channel_id))
@@ -739,10 +754,9 @@ impl AppState {
         small_copies
             .forget_erased(Path::new(&config.uploads_dir), |name| upload_registry.is_closed_for_good(name, wdb.engine()))
             .await;
-        let community_root_key = crate::secrets::resolve_root_key(&wdb_data_dir)?;
         let community_roster = CommunityRosterStore::open_canonical(
             &config.data_dir,
-            &community_root_key,
+            wdb.engine().bootstrap_key(),
             wdb.engine(),
         )
         .await?;

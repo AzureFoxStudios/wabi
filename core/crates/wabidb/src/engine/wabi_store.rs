@@ -74,23 +74,6 @@ pub trait WabiStore: Send + Sync {
     /// Remove a user from a channel.
     async fn remove_channel_member(&self, channel_id: &str, user_id: u64) -> Result<()>;
 
-    /// Ban a user from a channel.
-    async fn ban_user(
-        &self,
-        channel_id: &str,
-        actor_user_id: u64,
-        target_user_id: u64,
-        reason: &str,
-    ) -> Result<()>;
-
-    /// Unban a user.
-    async fn unban_user(
-        &self,
-        channel_id: &str,
-        actor_user_id: u64,
-        target_user_id: u64,
-    ) -> Result<()>;
-
     /// Patch mutable profile fields on a user (avatar, font, bio, status, color, username).
     async fn update_user(&self, user_id: u64, updates: crate::domain::UserUpdate) -> Result<()>;
 
@@ -298,49 +281,6 @@ pub trait WabiStore: Send + Sync {
 
     /// Persist a whiteboard board document's raw JSON by board id.
     async fn put_whiteboard_doc(&self, _board_id: &str, _json: &str) -> Result<()> {
-        Ok(())
-    }
-
-    /// Get retention policy for a channel.
-    async fn get_channel_retention(&self, _channel_id: &str) -> Result<Option<RetentionPolicy>> {
-        Ok(None)
-    }
-
-    /// Upsert a retention policy for a channel.
-    async fn upsert_channel_retention(
-        &self,
-        _channel_id: &str,
-        _days: u32,
-        _set_by_user_id: u64,
-    ) -> Result<()> {
-        Ok(())
-    }
-
-    /// Check if a user is currently banned (server-wide, v1).
-    ///
-    /// WDB-compat: the original WDB was server-wide (no per-channel
-    /// scope). Per-channel ban listing goes through `list_bans(channel_id)`.
-    /// For v1 this returns `Ok(false)` (no-op); real implementation lands
-    /// when the bans projection is wired into the engine.
-    async fn is_user_banned(&self, _user_id: u64) -> Result<bool> {
-        Ok(false)
-    }
-
-    /// Set a member's role on a channel (wabidb's RBAC model: per-channel
-    /// member role, not workspace role definition).
-    ///
-    /// WDB-compat: replaces `upsert_role_definition(workspace_id,
-    /// role_name, display_name, priority, color, is_hoisted)` from the
-    /// old WDB API. The wabidb RBAC model is per-channel with a
-    /// `MemberRole` enum discriminator (Member/Moderator/Admin/Owner).
-    /// For v1 this is a no-op; real implementation lands when the
-    /// role_assignments projection is wired into the engine.
-    async fn upsert_member_role(
-        &self,
-        _channel_id: &str,
-        _user_id: u64,
-        _role: crate::domain::MemberRole,
-    ) -> Result<()> {
         Ok(())
     }
 

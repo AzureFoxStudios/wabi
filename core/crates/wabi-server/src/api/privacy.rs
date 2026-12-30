@@ -84,15 +84,8 @@ async fn channel_summary(
     let privacy = privacy_value(&state.config.data_dir);
     let private_automation = bool_field(&privacy, "privateContentAutomation", false);
 
-    let retention = if let Some(label) = super::retention_policy::label(&state.config.data_dir, &channel_id)? {
-        label
-    } else {
-        match state.wdb.get_channel_retention(&channel_id).await? {
-            Some(policy) if policy.days == 0 => "forever".to_string(),
-            Some(policy) => format!("{}d", policy.days),
-            None => "24h".to_string(),
-        }
-    };
+    let retention = super::retention_policy::label(&state.config.data_dir, &channel_id)?
+        .unwrap_or_else(|| "24h".to_string());
 
     Ok(Json(ChannelPrivacySummary {
         channel_id,

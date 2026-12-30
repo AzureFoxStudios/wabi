@@ -144,7 +144,7 @@ impl WdbAdapter {
     }
 
     async fn save_handover(&self, command: &str, actor: u64, saved: SavedHandover) -> Result<ProjectHandoverRecord, HandoverWriteError> {
-        self.run(actor, command, saved.handover.channel_id.clone(), EVENT, encode_event(&saved), true, None).await?;
+        self.run(actor, command, saved.handover.channel_id.clone(), EVENT, encode_event(&saved), true).await?;
         Ok(saved.handover)
     }
 }

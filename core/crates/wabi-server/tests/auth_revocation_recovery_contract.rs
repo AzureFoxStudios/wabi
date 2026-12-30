@@ -80,7 +80,7 @@ async fn migration_and_new_denials_survive_event_replay_despite_a_stale_sidecar(
     assert!(!state.is_token_revoked("changed", 8, now as i64 - 20).await);
     assert!(state.is_token_revoked("own", 8, now as i64 - 20).await);
     assert!(!state.is_token_revoked("ordinary", 7, now as i64).await);
-    let commit = state.wdb.engine().barrier().current();
+    let commit = state.wdb.engine().applied_commit_seq();
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
         legacy.to_string(),
@@ -88,12 +88,11 @@ async fn migration_and_new_denials_survive_event_replay_despite_a_stale_sidecar(
     );
     drop(state);
     let stopped = writer_drain::wait_for_stopped_engine(&directory.path().join("wabidb")).await;
-    std::fs::remove_file(directory.path().join("wabidb/projections/snapshot.json")).unwrap();
     std::fs::write(&file, "stale and malformed legacy file after migration").unwrap();
     drop(stopped);
     let reopened = writer_drain::app_state(&config(directory.path())).await.unwrap();
     assert_eq!(
-        reopened.wdb.engine().barrier().current(),
+        reopened.wdb.engine().applied_commit_seq(),
         commit,
         "no second import of the stale file"
     );
@@ -141,10 +140,10 @@ async fn concurrent_revocations_keep_all_denials_and_advance_the_same_user_floor
     let floor = guards.user_iat_revoked[&8];
     assert!(floor >= started_at + 32);
     drop(guards);
-    let commit = state.wdb.engine().barrier().current();
+    let commit = state.wdb.engine().applied_commit_seq();
     drop(state);
     let reopened = writer_drain::app_state(&config(directory.path())).await.unwrap();
-    assert_eq!(reopened.wdb.engine().barrier().current(), commit);
+    assert_eq!(reopened.wdb.engine().applied_commit_seq(), commit);
     assert_eq!(reopened.revocations.read().await.jtis.len(), 32);
     assert_eq!(
         reopened.revocations.read().await.user_iat_revoked[&8],
@@ -178,7 +177,7 @@ async fn a_fenced_writer_does_not_publish_memory_denials_or_acknowledge_logout()
     )
     .unwrap();
     let app = create_api_router(state.clone()).with_state(state.clone());
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
     state.wdb.engine().fence_local_writer().await.unwrap();
     let response = app
         .oneshot(
@@ -201,7 +200,7 @@ async fn a_fenced_writer_does_not_publish_memory_denials_or_acknowledge_logout()
         .await
         .is_err());
     assert!(state.revoke_all_tokens().await.is_err());
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
     assert!(state.revocations.read().await.jtis.is_empty());
     assert!(state.revocations.read().await.user_iat_revoked.is_empty());
     assert_eq!(state.revocations.read().await.epoch, 0);

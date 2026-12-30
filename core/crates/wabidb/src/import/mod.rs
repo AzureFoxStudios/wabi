@@ -72,20 +72,10 @@ pub(crate) fn run(start: &Start) -> Result<()> {
     if database.try_exists()? {
         return if folder::holds_data(&old) { finish(start, &database) } else { Ok(()) };
     }
-    let kept = folder::in_the_way(data_dir);
     if old.is_empty() {
-        if kept.is_empty() {
-            return Ok(());
-        }
-        return Err(refuse(
-            data_dir,
-            format!(
-                "the database wabi.sqlite3 is missing. This server has one: {KEPT} holds the files it was \
-                 made from. Put it back from a backup. To begin again from those older files, and lose what \
-                 was written since, move them out of {KEPT} to where they were"
-            ),
-        ));
+        return database_gone(data_dir).map_or(Ok(()), Err);
     }
+    let kept = folder::in_the_way(data_dir);
     if !kept.is_empty() {
         return Err(refuse(
             data_dir,
@@ -119,6 +109,32 @@ pub(crate) fn run(start: &Start) -> Result<()> {
         began.elapsed().as_secs_f64()
     );
     Ok(())
+}
+
+/// The folder had a database, and it is not there any more. An empty one must not
+/// take its place.
+pub(crate) fn database_gone(data_dir: &Path) -> Option<WabiError> {
+    let database = store::path_in(data_dir);
+    if database.symlink_metadata().is_ok() || !folder::old_files(data_dir).is_empty() {
+        return None;
+    }
+    let hint = if !folder::in_the_way(data_dir).is_empty() {
+        format!(
+            ". To begin again from the older files it was made from, and lose what was written since, move them \
+             out of {KEPT} to where they were"
+        )
+    } else if folder::is_signed(data_dir) || store::log_of(&database).symlink_metadata().is_ok() {
+        String::new()
+    } else {
+        return None;
+    };
+    Some(refuse(
+        data_dir,
+        format!(
+            "the database wabi.sqlite3 is missing, and this folder had one. Put the complete folder back from a \
+             backup{hint}"
+        ),
+    ))
 }
 
 /// Delete the files of the older version when the move was longer ago than
@@ -159,9 +175,10 @@ fn finish(start: &Start, database: &Path) -> Result<()> {
     ))
 }
 
-/// The start got to the end: from now on, older files in the folder are not
-/// the ones that the database was made from.
-pub(crate) fn note_the_end(opened: &Opened) -> Result<()> {
+/// The start got to the end: the folder has a database, and from now on older
+/// files in it are not the ones that the database was made from.
+pub(crate) fn note_the_end(data_dir: &Path, opened: &Opened) -> Result<()> {
+    folder::sign(data_dir)?;
     let state = &opened.writer;
     let about = |name| state.read(|sql| schema::read_about::<i64>(sql, name));
     if about(IMPORTED_AT)?.is_none() || about(PUT_AWAY)?.is_some() {

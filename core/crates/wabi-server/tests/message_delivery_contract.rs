@@ -314,7 +314,7 @@ async fn instance_pause_holds_a_real_socket_message_until_release() {
     let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
     let mut recipient = Client::connect(&app, &token(&state, recipient_id)).await;
     recipient.join_channel(&channel).await;
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
     let paused = state.instance_operations.quiesce().await.unwrap();
     // The fixture's Engine.IO transport is outside API middleware, so a 200
     // here demonstrates callback admission rather than an HTTP-only pause.
@@ -333,7 +333,7 @@ async fn instance_pause_holds_a_real_socket_message_until_release() {
     })
     .await
     .unwrap();
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
     assert!(state
         .wdb
         .list_messages_typed(&channel, 10)
@@ -355,7 +355,7 @@ async fn instance_pause_holds_a_real_socket_message_until_release() {
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].message_id, id);
     assert_eq!(messages[0].content, "held then committed");
-    assert_eq!(state.wdb.engine().barrier().current(), before + 1);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before + 1);
 }
 
 #[tokio::test]

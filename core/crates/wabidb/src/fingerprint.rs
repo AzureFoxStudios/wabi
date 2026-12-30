@@ -1,7 +1,7 @@
-//! A short name for a root key, for backups.
+//! A short name for a root key.
 
-/// Names a server's root key without revealing it, so that a backup can say which
-/// one it carries. Not a login of any kind.
+/// Names a server's root key without revealing it, so that a database and its
+/// backups can say which one they belong to. Not a login of any kind.
 /// (The words in the hash are from the time when servers could copy each other;
 /// every backup has names that were made with them.)
 pub fn root_key_name(root_key: &[u8; 32]) -> String {

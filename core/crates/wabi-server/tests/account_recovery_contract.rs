@@ -175,12 +175,11 @@ async fn issued_and_consumed_codes_survive_replay_without_reimporting_a_stale_fi
     assert!(!stored.contains(&codes[0]));
     assert!(stored.contains(&digest(&codes[0])));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
-    let commit = state.wdb.engine().barrier().current();
+    let commit = state.wdb.engine().applied_commit_seq();
     drop(state);
-    std::fs::remove_file(dir.path().join("wabidb/projections/snapshot.json")).unwrap();
     std::fs::write(&file, "stale malformed source").unwrap();
     let reopened = reopen_server(dir.path()).await;
-    assert_eq!(reopened.wdb.engine().barrier().current(), commit);
+    assert_eq!(reopened.wdb.engine().applied_commit_seq(), commit);
     assert!(!reopened
         .consume_recovery_code(legacy_code, 8)
         .await
@@ -206,7 +205,7 @@ async fn concurrent_requests_can_spend_a_code_only_once() {
         .await
         .unwrap()
         .remove(0);
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
     let mut tasks = vec![];
     for _ in 0..32 {
         let state = state.clone();
@@ -220,7 +219,7 @@ async fn concurrent_requests_can_spend_a_code_only_once() {
         successes += usize::from(task.await.unwrap());
     }
     assert_eq!(successes, 1);
-    assert_eq!(state.wdb.engine().barrier().current(), before + 1);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before + 1);
     assert!(state.recovery_codes.read().await.is_empty());
     drop(state);
     let reopened = reopen_server(dir.path()).await;
@@ -253,7 +252,7 @@ async fn http_recovery_spends_the_code_restores_owner_and_revokes_sessions_in_on
             .is_token_revoked("previous-exemption", original_owner, old_iat)
             .await
     );
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
     let (status, body) = post(
         state.clone(),
         "/auth/recover",
@@ -263,7 +262,7 @@ async fn http_recovery_spends_the_code_restores_owner_and_revokes_sessions_in_on
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_ne!(body.get("success"), Some(&json!(true)));
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
     let (status, body) = post(
         state.clone(),
         "/auth/recover",
@@ -274,7 +273,7 @@ async fn http_recovery_spends_the_code_restores_owner_and_revokes_sessions_in_on
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["success"], true);
     assert_eq!(body["owner_user_id"], original_owner);
-    assert_eq!(state.wdb.engine().barrier().current(), before + 1);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before + 1);
     assert_eq!(
         state.wdb.get_owner_user_id().await.unwrap(),
         Some(original_owner as u64)
@@ -294,11 +293,10 @@ async fn http_recovery_spends_the_code_restores_owner_and_revokes_sessions_in_on
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(state.wdb.engine().barrier().current(), before + 1);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before + 1);
     drop(state);
-    std::fs::remove_file(dir.path().join("wabidb/projections/snapshot.json")).unwrap();
     let reopened = reopen_server(dir.path()).await;
-    assert_eq!(reopened.wdb.engine().barrier().current(), before + 1);
+    assert_eq!(reopened.wdb.engine().applied_commit_seq(), before + 1);
     assert_eq!(*reopened.owner_user_id.read().await, Some(original_owner));
     assert!(
         reopened
@@ -327,7 +325,7 @@ async fn a_voluntary_transfer_spends_the_previous_owner_codes_and_keeps_the_new_
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(*state.owner_user_id.read().await, Some(successor));
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
     let epoch = state.revocations.read().await.epoch;
     for code in &codes {
         let (status, body) = post(
@@ -350,7 +348,7 @@ async fn a_voluntary_transfer_spends_the_previous_owner_codes_and_keeps_the_new_
     }
     assert_eq!(*state.owner_user_id.read().await, Some(successor));
     assert_eq!(state.revocations.read().await.epoch, epoch);
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
     assert!(state.recovery_codes.read().await.is_empty());
     let successor_code = state
         .generate_recovery_codes(successor, 1)
@@ -358,7 +356,6 @@ async fn a_voluntary_transfer_spends_the_previous_owner_codes_and_keeps_the_new_
         .unwrap()
         .remove(0);
     drop(state);
-    std::fs::remove_file(dir.path().join("wabidb/projections/snapshot.json")).unwrap();
     let reopened = Arc::new(reopen_server(dir.path()).await);
     assert_eq!(*reopened.owner_user_id.read().await, Some(successor));
     for code in &codes {
@@ -408,7 +405,7 @@ async fn a_transfer_spends_codes_left_by_earlier_owners_too() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
     let epoch = state.revocations.read().await.epoch;
     for (code, uid) in [(&stale, former), (&kept, middle)] {
         let (status, _) = post(
@@ -430,10 +427,9 @@ async fn a_transfer_spends_codes_left_by_earlier_owners_too() {
     }
     assert_eq!(*state.owner_user_id.read().await, Some(successor));
     assert_eq!(state.revocations.read().await.epoch, epoch);
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
     assert!(state.recovery_codes.read().await.is_empty());
     drop(state);
-    std::fs::remove_file(dir.path().join("wabidb/projections/snapshot.json")).unwrap();
     let reopened = reopen_server(dir.path()).await;
     assert!(!reopened.recover_owner_with_code(&stale, former).await.unwrap());
     assert_eq!(*reopened.owner_user_id.read().await, Some(successor));
@@ -503,7 +499,7 @@ async fn a_fenced_writer_cannot_issue_spend_or_acknowledge_recovery() {
         .remove(0);
     let access = token(&state, uid, false);
     let stepup = token(&state, uid, true);
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
     state.wdb.engine().fence_local_writer().await.unwrap();
     assert!(state.generate_recovery_codes(uid, 5).await.is_err());
     assert!(state.consume_recovery_code(&code, uid).await.is_err());
@@ -534,7 +530,7 @@ async fn a_fenced_writer_cannot_issue_spend_or_acknowledge_recovery() {
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_ne!(body.get("success"), Some(&json!(true)));
     assert!(body.get("codes").is_none());
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
     assert_eq!(state.recovery_codes.read().await.len(), 1);
     assert_eq!(
         code_value(&state, &code),
@@ -569,7 +565,7 @@ async fn instance_pause_holds_real_http_logout_until_release() {
     )
     .unwrap()
     .claims;
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
     let paused = state.instance_operations.quiesce().await.unwrap();
     let request = state.clone();
     let caller = tokio::spawn(async move {
@@ -589,7 +585,7 @@ async fn instance_pause_holds_real_http_logout_until_release() {
     .await
     .unwrap();
     assert!(!caller.is_finished());
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
     assert!(!state
         .revocations
         .read()
@@ -603,7 +599,7 @@ async fn instance_pause_holds_real_http_logout_until_release() {
         .unwrap();
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["success"], true);
-    assert_eq!(state.wdb.engine().barrier().current(), before + 1);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before + 1);
     assert!(state.is_token_revoked(&claims.jti, uid, claims.iat).await);
     drop(state);
     let reopened = reopen_server(dir.path()).await;
@@ -628,7 +624,7 @@ async fn instance_pause_drains_an_owned_recovery_worker_after_http_cancellation(
         .unwrap()
         .remove(0);
     assert!(state.set_owner_durably(other, Some(uid)).await.unwrap());
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
     let held = state.recovery_codes.write().await;
     let baseline = Arc::strong_count(&state.recovery_codes);
     let request = state.clone();
@@ -658,7 +654,7 @@ async fn instance_pause_drains_an_owned_recovery_worker_after_http_cancellation(
         Poll::Ready(())
     })
     .await;
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
     assert_eq!(*state.owner_user_id.read().await, Some(other));
     drop(held);
     let paused = tokio::time::timeout(std::time::Duration::from_secs(3), pause)
@@ -666,7 +662,7 @@ async fn instance_pause_drains_an_owned_recovery_worker_after_http_cancellation(
         .unwrap()
         .unwrap();
     // Pause cannot finish until canonical state and its auth view agree.
-    assert_eq!(state.wdb.engine().barrier().current(), before + 1);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before + 1);
     assert_eq!(*state.owner_user_id.read().await, Some(uid));
     assert_eq!(
         state.wdb.get_owner_user_id().await.unwrap(),
@@ -697,7 +693,7 @@ async fn instance_pause_drains_a_cancelled_http_handler_before_its_database_writ
 
     let dir = tempfile::tempdir().unwrap();
     let state = Arc::new(AppState::new(config(dir.path())).await.unwrap());
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel();
     let entered = Arc::new(tokio::sync::Mutex::new(Some(entered_tx)));
@@ -739,13 +735,13 @@ async fn instance_pause_drains_a_cancelled_http_handler_before_its_database_writ
         Poll::Ready(())
     })
     .await;
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
     release_tx.send(()).unwrap();
     let paused = tokio::time::timeout(std::time::Duration::from_secs(3), pause)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(state.wdb.engine().barrier().current(), before + 1);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before + 1);
     assert!(state
         .wdb
         .list_users()
@@ -969,7 +965,7 @@ async fn invalid_counts_and_missing_accounts_cannot_issue_codes_or_recover_phant
     .unwrap();
     let state = AppState::new(config(dir.path())).await.unwrap();
     let uid = user(&state, "member").await;
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
     for (uid, count) in [(uid, 0), (uid, 33), (-1, 1), (1000000, 1)] {
         assert!(state.generate_recovery_codes(uid, count).await.is_err());
     }
@@ -977,7 +973,7 @@ async fn invalid_counts_and_missing_accounts_cannot_issue_codes_or_recover_phant
         .recover_owner_with_code("orphan-code", 1000000)
         .await
         .is_err());
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
     assert_eq!(*state.owner_user_id.read().await, Some(uid));
     assert_eq!(state.revocations.read().await.epoch, 0);
     assert_eq!(state.recovery_codes.read().await.len(), 1);
@@ -993,13 +989,13 @@ async fn stale_and_fenced_owner_changes_do_not_publish_memory_or_issue_new_codes
         .set_owner_durably(other, Some(original))
         .await
         .unwrap());
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
     assert!(!state
         .set_owner_durably(original, Some(original))
         .await
         .unwrap());
     assert!(state.generate_recovery_codes(original, 5).await.is_err());
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
     assert!(state.recovery_codes.read().await.is_empty());
     state.wdb.engine().fence_local_writer().await.unwrap();
     assert!(state
@@ -1011,7 +1007,7 @@ async fn stale_and_fenced_owner_changes_do_not_publish_memory_or_issue_new_codes
         state.wdb.get_owner_user_id().await.unwrap(),
         Some(other as u64)
     );
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
 }
 
 #[tokio::test]
@@ -1115,7 +1111,7 @@ async fn a_transfer_waiting_behind_code_recovery_cannot_override_the_recovered_o
         .set_owner_durably(other, Some(original))
         .await
         .unwrap());
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
     let held = state.owner_user_id.write().await;
     let recovering = state.clone();
     let recovery =
@@ -1140,7 +1136,7 @@ async fn a_transfer_waiting_behind_code_recovery_cannot_override_the_recovered_o
         state.wdb.get_owner_user_id().await.unwrap(),
         Some(original as u64)
     );
-    assert_eq!(state.wdb.engine().barrier().current(), before + 1);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before + 1);
     assert!(state.revocations.read().await.epoch > 0);
 }
 
@@ -1163,7 +1159,7 @@ async fn a_code_lets_an_owner_without_the_password_sign_in_again() {
     let state = Arc::new(AppState::new(config(dir.path())).await.unwrap());
     let owner = real_account(&state, "keeper", "the-lost-one").await;
     let code = state.generate_recovery_codes(owner, 5).await.unwrap().remove(0);
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
 
     // A password the server does not take uses nothing up.
     let (status, _) = post(state.clone(), "/auth/recover", json!({"code": code, "newPassword": "short"}), None).await;
@@ -1173,26 +1169,25 @@ async fn a_code_lets_an_owner_without_the_password_sign_in_again() {
         json!({"code": "0".repeat(32), "newPassword": "chosen-anew"}), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert!(!wrong.to_string().contains("keeper"));
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
     assert_eq!(sign_in(&state, "keeper", "the-lost-one").await, StatusCode::OK);
 
     // As copied from paper: groups, capitals and spaces.
     let typed = code.to_uppercase().as_bytes().chunks(4)
         .map(|part| std::str::from_utf8(part).unwrap()).collect::<Vec<_>>().join("-");
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
     let (status, body) = post(state.clone(), "/auth/recover",
         json!({"code": format!(" {typed} "), "newPassword": "chosen-anew"}), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["username"], "keeper");
     assert_eq!(body["passwordChanged"], true);
-    assert_eq!(state.wdb.engine().barrier().current(), before + 1, "one write for code, owner, sign-outs and password");
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before + 1, "one write for code, owner, sign-outs and password");
     assert_eq!(sign_in(&state, "keeper", "the-lost-one").await, StatusCode::UNAUTHORIZED);
     assert_eq!(sign_in(&state, "keeper", "chosen-anew").await, StatusCode::OK);
     let (status, _) = post(state.clone(), "/auth/recover", json!({"code": code, "newPassword": "another-one"}), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "each code works once");
 
     drop(state);
-    std::fs::remove_file(dir.path().join("wabidb/projections/snapshot.json")).unwrap();
     let reopened = Arc::new(reopen_server(dir.path()).await);
     assert_eq!(sign_in(&reopened, "keeper", "chosen-anew").await, StatusCode::OK);
     assert_eq!(reopened.recovery_codes.read().await.len(), 4);
@@ -1325,10 +1320,10 @@ async fn a_former_owners_code_sets_no_password_and_the_new_owner_hears_of_it() {
         .unwrap();
     let told: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
     assert_eq!(told, json!({"unused": 0, "heldByFormerOwners": 2}));
-    let before = state.wdb.engine().barrier().current();
+    let before = state.wdb.engine().applied_commit_seq();
     let (status, _) = post(state.clone(), "/auth/recover", json!({"code": codes[0], "newPassword": "chosen-anew"}), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(state.wdb.engine().barrier().current(), before);
+    assert_eq!(state.wdb.engine().applied_commit_seq(), before);
     assert_eq!(*state.owner_user_id.read().await, Some(owner));
     let (status, _) = post(state.clone(), "/auth/recover", json!({"code": codes[0], "userId": former}), None).await;
     assert_eq!(status, StatusCode::OK, "the older form of the request works as documented");

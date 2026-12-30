@@ -165,7 +165,7 @@ impl WdbAdapter {
     }
 
     async fn save_review(&self, command: &str, actor: u64, record: ProjectReviewRecord) -> Result<ProjectReviewRecord, ReviewWriteError> {
-        self.run(actor, command, record.channel_id.clone(), EVENT, encode_record(&record), true, None).await?;
+        self.run(actor, command, record.channel_id.clone(), EVENT, encode_record(&record), true).await?;
         Ok(record)
     }
 }

@@ -99,13 +99,28 @@ pub fn latest_change_time(data_dir: &Path) -> Result<Option<i64>> {
     store::look_at_rest(&store::path_in(data_dir), |sql| schema::read_about(sql, schema::LATEST_TIME))
 }
 
-/// Whether the log of an older version can be read with this root key. `None`:
-/// there is nothing that needs a key, as in every folder of this version.
+/// Whether the data belongs to this root key. `None`: there is nothing that says
+/// it.
 pub fn root_key_fits(data_dir: &Path, root_key: &[u8; 32]) -> Result<Option<bool>> {
-    if has_database(data_dir) || !import::has_older_files(data_dir) {
-        return Ok(None);
+    if !has_database(data_dir) {
+        return if import::has_older_files(data_dir) { import::key_fits(data_dir, root_key) } else { Ok(None) };
     }
-    import::key_fits(data_dir, root_key)
+    let known: Option<String> =
+        store::look_at_rest(&store::path_in(data_dir), |sql| schema::read_about(sql, schema::ROOT_KEY_NAME))?;
+    Ok(known.map(|known| known == crate::fingerprint::root_key_name(root_key)))
+}
+
+/// Whether the next start brings the data of an older version into the database.
+/// That takes a while when there is much of it.
+pub fn moves_at_the_next_start(data_dir: &Path) -> bool {
+    !has_database(data_dir) && import::has_older_files(data_dir)
+}
+
+/// Why a start on this folder is refused before anything else is looked at: it
+/// had a database, and the file is gone. `None` in every other case, also for a
+/// new folder.
+pub fn database_gone(data_dir: &Path) -> Option<WabiError> {
+    import::database_gone(data_dir)
 }
 
 /// Make a database from the files of an older version, as the first start does,
@@ -212,7 +227,8 @@ mod tests {
         assert_eq!(newest_change(dir.path()).unwrap(), 3);
         let latest = latest_change_time(dir.path()).unwrap().unwrap();
         assert!((began..=now()).contains(&latest), "{latest}");
-        assert_eq!(root_key_fits(dir.path(), &[7; 32]).unwrap(), None);
+        assert_eq!(root_key_fits(dir.path(), &crate::tests::ROOT_KEY).unwrap(), Some(true));
+        assert_eq!(root_key_fits(dir.path(), &[7; 32]).unwrap(), Some(false));
         assert_eq!(listing(dir.path()), before, "looking leaves no files behind");
         assert_eq!(content.watermark, 3);
         assert_eq!(fingerprint(&store::path_in(dir.path())).unwrap(), content);

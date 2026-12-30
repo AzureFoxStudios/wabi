@@ -388,7 +388,7 @@ async fn encrypted_live_archive_preserves_active_keys_security_retained_state_an
             .await
             .unwrap();
     assert!(inspected.engine().local_writer_fenced().await);
-    assert_eq!(inspected.engine().barrier().current(), seq);
+    assert_eq!(inspected.engine().applied_commit_seq(), seq);
     assert_eq!(inspected.get_owner_user_id().await.unwrap(), Some(user));
     let history = inspected.list_messages_typed(&channel, 20).await.unwrap();
     assert_eq!(history.len(), 1);
@@ -504,7 +504,7 @@ async fn resource_limit_refusal_leaves_no_output_and_source_can_resume() {
             .unwrap();
     assert_eq!(
         metadata.applied_commit_seq,
-        state.wdb.engine().barrier().current()
+        state.wdb.engine().applied_commit_seq()
     );
 }
 
@@ -594,7 +594,7 @@ async fn live_archive_crosses_authenticated_inbox_and_cli_restore_stays_inactive
         .send_message(&channel, user, "after checkpoint", false, &[])
         .await
         .unwrap();
-    assert!(state.wdb.engine().barrier().current() > receipt.applied_commit_seq);
+    assert!(state.wdb.engine().applied_commit_seq() > receipt.applied_commit_seq);
 
     let token = temp.path().join("inbox-token");
     std::fs::write(&token, b"0123456789abcdef0123456789abcdef\n").unwrap();

@@ -860,7 +860,6 @@ mod tests {
         );
         let config = state.config.clone();
         drop(state);
-        std::fs::remove_file(directory.path().join("wabidb/projections/snapshot.json")).unwrap();
         let reopened = reopen_server(config).await;
         assert_eq!(
             reopened
@@ -1062,7 +1061,6 @@ mod tests {
         assert!(!state.is_admin(actor.user_id).await);
         let mut config = state.config.clone();
         drop(state);
-        std::fs::remove_file(directory.path().join("wabidb/projections/snapshot.json")).unwrap();
         let reopened = reopen_server(config.clone()).await;
         assert!(reopened.is_owner(target).await);
         assert!(!reopened.is_admin(actor.user_id).await);

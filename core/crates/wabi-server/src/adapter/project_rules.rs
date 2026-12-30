@@ -161,7 +161,7 @@ impl WdbAdapter {
     }
 
     async fn save_rule(&self, command: &str, actor: u64, saved: SavedRule) -> Result<ProjectRuleRecord, RuleWriteError> {
-        self.run(actor, command, saved.rule.channel_id.clone(), EVENT, encode_event(&saved), true, None).await?;
+        self.run(actor, command, saved.rule.channel_id.clone(), EVENT, encode_event(&saved), true).await?;
         Ok(saved.rule)
     }
 }

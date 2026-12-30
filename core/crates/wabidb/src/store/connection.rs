@@ -157,15 +157,20 @@ pub(super) fn open_at_rest(path: &Path) -> Result<Connection> {
     Connection::open_with_flags(at_rest(path)?, flags).map_err(sql_error)
 }
 
+/// The write-ahead log of a database: changes that are not in the file yet.
+pub(crate) fn log_of(path: &Path) -> std::path::PathBuf {
+    let mut log = path.as_os_str().to_owned();
+    log.push("-wal");
+    log.into()
+}
+
 /// The name under which SQLite opens a file that nobody uses, without changing it
 /// and without making files beside it. When a server was stopped by force, there
 /// is a write-ahead log that has to be read; SQLite then writes its index of that
 /// log (`-shm`), and nothing else.
 pub(crate) fn at_rest(path: &Path) -> Result<String> {
     use std::fmt::Write as _;
-    let mut log = path.as_os_str().to_owned();
-    log.push("-wal");
-    let has_log = std::fs::metadata(log).is_ok_and(|log| log.len() > 0);
+    let has_log = std::fs::metadata(log_of(path)).is_ok_and(|log| log.len() > 0);
     let text = path.to_str().ok_or_else(|| WabiError::Corrupt {
         location: path.display().to_string(),
         detail: "SQLite cannot open a file whose name is not UTF-8".into(),

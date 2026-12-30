@@ -46,17 +46,6 @@ struct Report {
     complete: bool,
 }
 
-fn regular_file(path: &Path, description: &str) -> Result<()> {
-    let metadata = std::fs::symlink_metadata(path)
-        .with_context(|| format!("{description} is missing: {}", path.display()))?;
-    ensure!(
-        metadata.is_file() && !metadata.file_type().is_symlink(),
-        "{description} must be a regular file: {}",
-        path.display()
-    );
-    Ok(())
-}
-
 fn real_directory(path: &Path, description: &str) -> Result<()> {
     let metadata = std::fs::symlink_metadata(path)
         .with_context(|| format!("{description} is missing: {}", path.display()))?;
@@ -77,13 +66,12 @@ async fn run(args: Args) -> Result<Report> {
     real_directory(&args.data_dir, "Authority data directory")?;
     let wdb_dir = args.data_dir.join("wabidb");
     real_directory(&wdb_dir, "WabiDB directory")?;
-    regular_file(&wdb_dir.join("storage-manifest.json"), "WabiDB manifest")?;
-    let has_external_key = std::env::var("WABIDB_ROOT_KEY")
-        .ok()
-        .is_some_and(|value| !value.trim().is_empty());
-    if !has_external_key {
-        regular_file(&wdb_dir.join("root_key"), "WabiDB root key")?;
-    }
+    // Not even a preview moves the data of an older version.
+    ensure!(
+        wabidb::inspect::has_database(&wdb_dir),
+        "there is no database (wabi.sqlite3) in {}. Start the server of this version on it once, stop it, and run this again",
+        wdb_dir.display()
+    );
     if args.apply {
         for marker in ["writer-fenced-v1", "activation-pending-v1"] {
             match std::fs::symlink_metadata(wdb_dir.join(marker)) {
@@ -186,7 +174,6 @@ async fn run(args: Args) -> Result<Report> {
                 payload: payload.clone(),
             });
         }
-        let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
         adapter
             .engine()
             .run_command(CommandCommit {
@@ -259,19 +246,22 @@ mod tests {
         use wabidb::projections::handler::{DurableEvent, Projection};
         let dir = tempfile::tempdir().unwrap();
         let store = open_released(&dir.path().join("wabidb")).await;
-        for session in sessions {
-            call_sessions::CallSessionsProjection
-                .apply(
-                    &DurableEvent {
-                        commit_seq: 0,
-                        stream_id: format!("call_session:{}", session.session_id),
-                        event_type: "call_session_created".into(),
-                        payload: call_sessions::encode_value(session).unwrap(),
-                    },
-                    &store.engine().projection_state(),
-                )
-                .unwrap();
-        }
+        let created: Vec<DurableEvent> = sessions
+            .iter()
+            .map(|session| DurableEvent {
+                commit_seq: 0,
+                stream_id: format!("call_session:{}", session.session_id),
+                event_type: "call_session_created".into(),
+                payload: call_sessions::encode_value(session).unwrap(),
+            })
+            .collect();
+        store
+            .engine()
+            .change_tables(move |state| {
+                created.iter().try_for_each(|event| call_sessions::CallSessionsProjection.apply(event, state))
+            })
+            .await
+            .unwrap();
         drop(store);
         dir
     }
@@ -398,7 +388,7 @@ mod tests {
             .is_err());
             let store = open_released(&dir.path().join("wabidb")).await;
             assert_eq!(store.engine().projection_state().index_len(INDEX).unwrap(), 0);
-            assert_eq!(store.engine().barrier().current(), 0);
+            assert_eq!(store.engine().applied_commit_seq(), 0);
         }
     }
 
@@ -416,25 +406,22 @@ mod tests {
         for collision in [Some(false), Some(true), None] {
             let dir = legacy_call_snapshot(std::slice::from_ref(&session)).await;
             let store = open_released(&dir.path().join("wabidb")).await;
-            let state = store.engine().projection_state();
-            if let Some(inactive) = collision {
-                let room_id =
-                    call_sessions::placement_room_id(&session.session_id, &session.channel_id)
-                        .unwrap();
-                let mut channel = Channel::new(room_id.as_ref(), "Legacy collision", 1);
-                channel.is_active = !inactive;
-                wabidb::projections::channels::insert_raw_for_tests(
-                    &state,
-                    &room_id,
-                    &serde_json::to_vec(&channel).unwrap(),
-                );
-            } else {
-                state.insert(
-                    call_sessions::INDEX_NAME,
-                    b"wrong-key".to_vec(),
-                    call_sessions::encode_value(&session).unwrap(),
-                ).unwrap();
-            }
+            let session = session.clone();
+            store
+                .engine()
+                .change_tables(move |state| {
+                    let Some(inactive) = collision else {
+                        let value = call_sessions::encode_value(&session)?;
+                        return state.insert(call_sessions::INDEX_NAME, b"wrong-key".to_vec(), value);
+                    };
+                    let room_id = call_sessions::placement_room_id(&session.session_id, &session.channel_id)?;
+                    let mut channel = Channel::new(room_id.as_ref(), "Legacy collision", 1);
+                    channel.is_active = !inactive;
+                    let record = serde_json::to_vec(&channel).unwrap();
+                    wabidb::projections::channels::insert_raw_for_tests(state, &room_id, &record)
+                })
+                .await
+                .unwrap();
             drop(store);
             assert!(run(Args {
                 data_dir: dir.path().into(),
@@ -446,7 +433,7 @@ mod tests {
             .is_err());
             let store = open_released(&dir.path().join("wabidb")).await;
             assert_eq!(store.engine().projection_state().index_len(INDEX).unwrap(), 0);
-            assert_eq!(store.engine().barrier().current(), 0);
+            assert_eq!(store.engine().applied_commit_seq(), 0);
         }
     }
 
@@ -455,7 +442,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let wdb_dir = dir.path().join("wabidb");
         let store = open_released(&wdb_dir).await;
-        let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
         let outcome = store
             .engine()
             .run_command(CommandCommit {

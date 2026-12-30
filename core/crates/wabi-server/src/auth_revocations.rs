@@ -87,14 +87,14 @@ fn restore_floor(store: &RevocationStore, now: u64, not_before: Option<u64>) -> 
 
 /// The latest plausible time a Lore connect token in the data was made. It can
 /// lie ahead of every clock, and a new sign-in key does not end such a token.
-fn newest_connect_token(engine: &WabiDbEngine) -> Option<u64> {
+fn newest_connect_token(engine: &WabiDbEngine) -> wabidb::error::Result<Option<u64>> {
     let mut newest = None;
     engine.projection_state().for_each("lore_tokens", |_, bytes| {
         if let Ok(token) = wabidb::projections::lore::decode_token_record(bytes) {
             newest = newest.max(crate::instance_archive::plausible_secs(token.created_at_micros));
         }
     })?;
-    newest
+    Ok(newest)
 }
 
 /// What the restore sign-out went by, in unix seconds.
@@ -194,7 +194,8 @@ async fn apply_restore_sign_out_at(
         tracing::warn!("[auth] the restore time in {} could not be read ({error}); signing out up to the data's newest change and this clock only", marker.display());
         None
     });
-    let not_before = marker_time.max(newest_commit).max(newest_connect_token(engine));
+    let newest_token = newest_connect_token(engine).map_err(|error| not_recorded(&marker, error.into()))?;
+    let not_before = marker_time.max(newest_commit).max(newest_token);
     let operation = restore_floor(store, now, not_before);
     let Operation::GlobalFloor { epoch: floor } = operation else {
         unreachable!("restore_floor makes a global floor")

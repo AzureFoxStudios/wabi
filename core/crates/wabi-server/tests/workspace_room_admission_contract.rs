@@ -148,12 +148,8 @@ async fn forum_and_incident_adapters_keep_local_workflows_and_refuse_remote_muta
 
     place(&store, &forum, "site-b").await;
     place(&store, &incident_room, "site-b").await;
-    let before = store.engine().barrier().current();
+    let before = store.engine().applied_commit_seq();
     let expected = rows(&state);
-    let count =
-        wabidb::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
-            .unwrap()
-            .len();
     assert!(store
         .create_forum_thread(&forum, "Must refuse", 1, None, None, None)
         .await
@@ -203,14 +199,8 @@ async fn forum_and_incident_adapters_keep_local_workflows_and_refuse_remote_muta
         .resolve_incident(&incident_room, &incident, 1)
         .await
         .is_err());
-    assert_eq!(store.engine().barrier().current(), before);
+    assert_eq!(store.engine().applied_commit_seq(), before);
     assert_eq!(rows(&state), expected);
-    assert_eq!(
-        wabidb::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
-            .unwrap()
-            .len(),
-        count
-    );
 
     place(&store, &forum, "site-a").await;
     store
@@ -223,20 +213,17 @@ async fn forum_and_incident_adapters_keep_local_workflows_and_refuse_remote_muta
             .unwrap()
             .is_deleted
     );
-    let watermark = store.engine().barrier().current();
+    let watermark = store.engine().applied_commit_seq();
     let expected = rows(&state);
     drop(state);
     drop(store);
-    let stopped = writer_drain::wait_for_stopped_engine(dir.path()).await;
-    ProjectionState::remove_saved_projections_for_tests(dir.path());
-    drop(stopped);
     let reopened = writer_drain::retry(
         || WdbAdapter::open_with_config_and_node_id(config(dir.path()), "site-a".into()),
         |error| matches!(error, wabidb::error::WabiError::AlreadyRunning),
     )
     .await
     .unwrap();
-    assert_eq!(reopened.engine().barrier().current(), watermark);
+    assert_eq!(reopened.engine().applied_commit_seq(), watermark);
     assert_eq!(rows(&reopened.engine().projection_state()), expected);
     assert!(reopened.engine().is_healthy());
 }

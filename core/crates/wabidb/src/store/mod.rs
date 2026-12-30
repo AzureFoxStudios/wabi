@@ -29,7 +29,7 @@ mod state;
 mod upkeep;
 pub(crate) mod writer;
 
-pub(crate) use connection::{at_rest, sql_error};
+pub(crate) use connection::{at_rest, log_of, sql_error};
 pub(crate) use schema::MAX_COMMIT_SEQ;
 pub use state::{ProjectionContentFingerprint, ProjectionState};
 #[cfg(test)]

@@ -1511,12 +1511,12 @@ mod tests {
             .revoke_canonical("new.png", &engine, 42)
             .await
             .unwrap());
-        let after_first = engine.barrier().current();
+        let after_first = engine.applied_commit_seq();
         assert!(!registry
             .revoke_canonical("new.png", &engine, 42)
             .await
             .unwrap());
-        assert_eq!(engine.barrier().current(), after_first);
+        assert_eq!(engine.applied_commit_seq(), after_first);
 
         std::fs::write(
             data.join("upload_registry.json"),

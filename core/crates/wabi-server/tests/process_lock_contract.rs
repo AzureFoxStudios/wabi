@@ -29,15 +29,16 @@ fn failed_first_boot_retries_through_the_adapter_without_replacing_existing_keys
 #[ignore = "subprocess fixture with an isolated bootstrap environment"]
 async fn adapter_retry_child() {
     let path = std::path::PathBuf::from(std::env::var_os("WABI_TEST_ADAPTER_RETRY_DIR").unwrap());
-    let mut failed = WabiDbConfig::new(path.clone(), BootstrapSource::Keychain);
+    // Something is where the database belongs.
+    let in_the_way = path.join("wabi.sqlite3");
+    std::fs::create_dir(&in_the_way).unwrap();
+    let mut failed = WabiDbConfig::new(path.clone(), [7; 32]);
     failed.allow_init = true;
-    assert!(matches!(
-        WabiDbEngine::open(failed).await.unwrap_err(),
-        WabiError::KeychainUnavailable
-    ));
+    let error = WabiDbEngine::open(failed).await.unwrap_err();
+    assert!(matches!(error, WabiError::Corrupt { .. }), "{error}");
     assert!(path.join(".lock").exists());
     assert!(!path.join("root_key").exists());
-    assert!(!path.join("storage-manifest.json").exists());
+    std::fs::remove_dir(&in_the_way).unwrap();
 
     let adapter = WdbAdapter::open(&path).await.unwrap();
     let persisted = std::fs::read(path.join("root_key")).unwrap();

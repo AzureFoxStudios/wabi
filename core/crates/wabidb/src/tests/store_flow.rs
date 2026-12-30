@@ -410,18 +410,52 @@ async fn a_file_this_build_cannot_use_is_refused_and_not_touched() {
     assert!(error.contains("not a regular file"), "{error}");
 }
 
-/// Nothing in the database is locked with it: a server whose key is lost, or
-/// typed wrong, still has all its data.
+/// A server whose key is lost for good still has all its data. One whose key was
+/// changed by mistake does not become another server without a word.
 #[tokio::test]
-async fn the_database_opens_with_any_root_key() {
+async fn another_root_key_is_refused_until_it_is_accepted() {
     let dir = tempfile::tempdir().unwrap();
-    open(dir.path()).await.run_command(note(b"kept")).await.unwrap();
+    let engine = open(dir.path()).await;
+    engine.run_command(note(b"kept")).await.unwrap();
+    let name = engine.root_key_name();
+    drop(engine);
     let mut other = config(dir.path());
     other.root_key = [9; 32];
-    let engine = WabiDbEngine::open(other).await.unwrap();
+    let error = WabiDbEngine::open(other.clone()).await.unwrap_err();
+    assert!(matches!(error, WabiError::WrongRootKey { .. }), "{error}");
+    assert_eq!(open(dir.path()).await.root_key_name(), name, "nothing was changed");
+    other.accept_unmatched_root_key = true;
+    let engine = WabiDbEngine::open(other.clone()).await.unwrap();
     assert_eq!(noted(&engine, 1), Some(b"kept".to_vec()));
-    assert_eq!(engine.root_key_name(), crate::fingerprint::root_key_name(&[9; 32]));
-    engine.run_command(note(b"goes on")).await.unwrap();
+    assert_ne!(engine.root_key_name(), name);
+    drop(engine);
+    other.accept_unmatched_root_key = false;
+    WabiDbEngine::open(other).await.unwrap();
+    assert!(WabiDbEngine::open(config(dir.path())).await.is_err(), "it belongs to the other key now");
+}
+
+/// Somebody put a backup back that left the database out, for example. An empty
+/// server would look as if everything had been lost, and the first one to sign up
+/// would own it.
+#[tokio::test]
+async fn a_folder_that_lost_its_database_does_not_become_a_new_server() {
+    let dir = tempfile::tempdir().unwrap();
+    open(dir.path()).await.run_command(note(b"kept")).await.unwrap();
+    let database = crate::store::path_in(dir.path());
+    let bytes = std::fs::read(&database).unwrap();
+    std::fs::remove_file(&database).unwrap();
+    let told = WabiDbEngine::open(config(dir.path())).await.unwrap_err().to_string();
+    assert!(told.contains("wabi.sqlite3 is missing") && told.contains("backup"), "{told}");
+    assert!(crate::inspect::database_gone(dir.path()).is_some() && !database.exists());
+    std::fs::write(&database, bytes).unwrap();
+    assert!(crate::inspect::database_gone(dir.path()).is_none());
+    assert_eq!(noted(&open(dir.path()).await, 1), Some(b"kept".to_vec()));
+
+    // Only its log is left. SQLite would delete that and begin an empty database.
+    let other = tempfile::tempdir().unwrap();
+    std::fs::write(other.path().join("wabi.sqlite3-wal"), b"the last changes").unwrap();
+    assert!(WabiDbEngine::open(config(other.path())).await.is_err());
+    assert_eq!(std::fs::read(other.path().join("wabi.sqlite3-wal")).unwrap(), b"the last changes");
 }
 
 #[tokio::test]
