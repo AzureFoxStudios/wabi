@@ -237,7 +237,10 @@
       "password_mismatch": "Passwords do not match",
       "registration_failed": "Couldn’t create the account",
       "username_password_required": "Username and password required",
-      "login_failed": "Couldn’t sign in"
+      "login_failed": "Couldn’t sign in",
+      "no_answer": "The server didn’t answer in time. The signal may be weak: just try again.",
+      "no_answer_account": "The server didn’t answer in time. Your account may already be there: press the button again and Wabi checks.",
+      "no_answer_guest": "The server didn’t answer in time. The signal may be weak: try again. If your name is taken now, it was you a moment ago: pick another one."
     },
     "qr": {
       "open_modal": "Join with a QR code",
@@ -520,6 +523,7 @@
       "retrying": "Retrying…",
       "retry": "Retry"
     },
+    "not_here_yet": "No connection right now, and this room's messages aren't on this device. They'll show up as soon as there's a signal.",
     "pagination": {
       "loading": "Loading…",
       "show_older_loaded": "Show older loaded messages",
@@ -1510,7 +1514,19 @@
       "export_xlsx": "XLSX · supported subset",
       "export_ods": "ODS · supported subset",
       "export_csv": "CSV · active sheet",
-      "export_tsv": "TSV · active sheet"
+      "export_tsv": "TSV · active sheet",
+      "unchanged": "Your spreadsheet is unchanged.",
+      "server_older": "This server runs an older Wabi that doesn’t know {what} yet. Ask whoever runs it to update Wabi.",
+      "server_silent": "Wabi hasn’t been able to ask this server yet whether it knows {what}. Try again once you’re connected.",
+      "formula_long": "This formula is too long for a shared spreadsheet. Split it over two cells, or add up a range, like =SUM(A1:A50).",
+      "thing_underline": "underlined text",
+      "thing_color": "text colors",
+      "thing_color_rules": "conditional formatting",
+      "share_older": "This server runs an older Wabi that doesn’t know everything in this spreadsheet yet: {things}. Ask whoever runs it to update Wabi, then share it.",
+      "share_long": "A formula in {cell} is or was too long for a shared spreadsheet. Shorten it, download the spreadsheet as XLSX, open that file here and share that one.",
+      "rule_protected": "Part of this range is protected. Only the owner can color it.",
+      "order_protected": "This order would move protected cells into or out of a colored range. Only the owner can apply it.",
+      "restore_protected": "This sheet has protected cells. Only the owner can bring it back."
     },
     "present": {
       "private_notes": "Private notes · this device",
@@ -1526,6 +1542,45 @@
     },
     "gate": {
       "turn_on": "Turn on {tool}"
+    },
+    "trouble": {
+      "document": "this document",
+      "sheets": "this spreadsheet",
+      "present": "this presentation",
+      "kept": "Your work is still here on this device.",
+      "export": "Export recovery",
+      "refused": {
+        "title": "This server won’t take something in {file}",
+        "text": "Until it does, what you change stays on this device and nobody else sees it. Undoing your last steps may help."
+      },
+      "protected": {
+        "title": "You changed something in a protected range",
+        "text": "Undo it, or ask the owner to remove the protection. Until then, what you change stays on this device and nobody else sees it."
+      },
+      "readonly": {
+        "title": "You can’t change {file} right now",
+        "text": "What you changed stays on this device and nobody else sees it."
+      },
+      "later": {
+        "title": "Wabi can’t reach the server right now",
+        "text": "Keep going. Your changes are saved on this device and go out as soon as it answers."
+      },
+      "signin": {
+        "title": "You’re signed out",
+        "text": "Sign in again. Until then your changes stay on this device."
+      },
+      "gone": {
+        "title": "You no longer have access to {file}",
+        "text": "The copy on this device stays, with everything you changed."
+      },
+      "changed": {
+        "title": "Your last changes came too late",
+        "text": "The owner froze {file} or published a newer version. Your changes are still on this device. Make a private copy to keep them."
+      },
+      "device": {
+        "title": "This device couldn’t save your last changes",
+        "text": "Keep this window open. Export recovery gives you a file with everything in it."
+      }
     }
   },
   "rail": {
@@ -8107,6 +8162,8 @@
     "meta_title": "Wabi — talk, create, and work together",
     "meta_img_alt": "Wabi communication workspace interface",
     "update_title": "Wabi has an update",
+    "sign_in_first_title": "The server can’t be reached like this",
+    "sign_in_first_text": "Something in front of it wants to see you first, like a sign-in page. Reload to get there.",
     "update_text": "Finish or copy any unsent draft, then reload for the latest fixes.",
     "update_aria": "Wabi update available",
     "dismiss_aria": "Dismiss update notice",
@@ -8554,10 +8611,15 @@
     "send_sticker": "Send {name}",
     "favorite": "Add to favorites",
     "unfavorite": "Remove from favorites",
-    "favorite_toggle": "Favorite: {name}"
+    "favorite_toggle": "Favorite: {name}",
+    "skin_tones": "Skin tones",
+    "skin_tones_of": "Skin tones of {name}"
   },
   "app_page": {
     "setting_up": "Setting up Wabi",
+    "app_coming": "You’re signed in. Wabi is on its way.",
+    "app_coming_reload": "Load again",
+    "app_coming_slow": "On a weak signal the first time can take two minutes.",
     "bundle_failed": "Wabi could not load everything it needs. It keeps trying, and opens by itself once the connection is back.",
     "import_profile_1": "Import your display name and profile picture from {source}?",
     "import_profile_2": "If the display name is unavailable on this server, {brand} will still try the picture.",

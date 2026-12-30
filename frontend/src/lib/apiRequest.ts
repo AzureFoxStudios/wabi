@@ -16,7 +16,16 @@ export class ApiRequestSessionChangedError extends Error {
 	constructor() { super('Your session changed before the request completed.'); this.name = 'ApiRequestSessionChangedError'; }
 }
 
+/** The server may be there: the answer just did not come in time. So whatever was asked may have happened.
+ * These words reach people who see an error as it came. */
+export class RequestTimeoutError extends Error {
+	constructor() { super('The server did not answer in time. Check your connection and try again.'); this.name = 'RequestTimeoutError'; }
+}
+
 export const API_TIMEOUT_MS = 15_000;
+/** For the few requests somebody stands and waits for, like signing in: on one bar of signal the answer
+ * can come after half a minute, and giving up before that only means asking again. */
+export const PATIENT_TIMEOUT_MS = 60_000;
 export const RETRY_DELAYS_MS = [600, 2000];
 
 /** For a request that carries a file. The server lets it take as long as it needs while at least 256 KB
@@ -129,7 +138,7 @@ export function createApiRequester(dependencies: {
 				const attempt = new AbortController();
 				const retire = () => attempt.abort(lifetime.signal.reason);
 				lifetime.signal.addEventListener('abort', retire, { once: true });
-				const timeoutError = new Error(`Request timed out after ${timeoutMs}ms`);
+				const timeoutError = new RequestTimeoutError();
 				const timeout = setTimeout(() => attempt.abort(timeoutError), timeoutMs);
 				// Native composition also keeps caller cancellation connected to a
 				// streaming response after headers have been returned. Older webviews

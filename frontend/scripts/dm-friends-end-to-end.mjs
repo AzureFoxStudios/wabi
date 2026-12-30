@@ -373,7 +373,7 @@ try {
 	await pwaPhone.reload({ waitUntil: 'load' });
 	assert.equal(await pwaPhone.evaluate(() => Boolean(navigator.serviceWorker.controller)), true, 'PWA reload is service-worker controlled');
 	await pwaPhone.locator('.mobile-bottom-nav').waitFor({ state: 'visible', timeout: 60000 });
-	await pwaPhone.evaluate(() => navigator.serviceWorker.dispatchEvent(new Event('controllerchange')));
+	await pwaPhone.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'wabi-version', version: 'the next one' } })));
 	await pwaPhone.getByRole('region', { name: 'Wabi update available' }).getByRole('button', { name: 'Reload' }).waitFor();
 	await pwaPhone.getByRole('button', { name: 'Dismiss update notice' }).click();
 	await openDmConversation(pwaPhone, dm.channelId);
