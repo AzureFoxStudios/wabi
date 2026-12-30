@@ -17,7 +17,7 @@
 	import { flowHandleParts, flowNameWanted, setFlowNames } from '$lib/whiteboard/flowTool';
 	import { getToolHandler, onTextPlacement, type ToolPointerEvent, type ToolInteraction, type TextPlacement } from '$lib/whiteboard/tools';
 	import { broadcastCursor } from '$lib/whiteboard/boardSync';
-	import { getRasterStrokeDirtyBounds, rasterRedo, rasterUndo } from '$lib/whiteboard/rasterLayers';
+	import { getRasterStrokeDirtyBounds } from '$lib/whiteboard/rasterLayers';
 	import { dequeueWhiteboardImport, queueWhiteboardImport, whiteboardPendingImports, type PendingWhiteboardImport } from '$lib/whiteboard/whiteboardSurface';
 	import { createWhiteboardImageElement, uploadWhiteboardImage } from '$lib/whiteboard/imageImports';
 	import { resolveWhiteboardLayerId, resolveWritableWhiteboardLayerId, MAX_WHITEBOARD_LAYERS } from '$lib/whiteboard/layers';
@@ -470,9 +470,11 @@
 		try {
 			const uploaded = await uploadWhiteboardImage(boardId, nextImport.file);
 			const state = get(boardStore);
-			const targetLayer = resolveImportLayer(nextImport);
-			const imageEl = createWhiteboardImageElement(uploaded, state.viewport, canvasWidth || containerEl?.clientWidth || 960, canvasHeight || containerEl?.clientHeight || 640, state.elements.filter((element) => element.layerId === targetLayer.layerId).reduce((max, element) => Math.max(max, element.zIndex), 0), targetLayer.layerId);
-			boardStore.placeImport(imageEl);
+			boardStore.asOneStep(() => {
+				const targetLayer = resolveImportLayer(nextImport);
+				const imageEl = createWhiteboardImageElement(uploaded, state.viewport, canvasWidth || containerEl?.clientWidth || 960, canvasHeight || containerEl?.clientHeight || 640, state.elements.filter((element) => element.layerId === targetLayer.layerId).reduce((max, element) => Math.max(max, element.zIndex), 0), targetLayer.layerId);
+				boardStore.placeImport(imageEl);
+			});
 			preloadImage(uploaded.fileUrl);
 		} catch (error) { const message = error instanceof Error ? error.message : 'Failed to import image'; setImportError(`Failed to import ${nextImport.file.name}: ${message}`); }
 		finally { dequeueWhiteboardImport(channelId, nextImport.id); importBusy = false; void maybeProcessPendingImports(); }
@@ -509,11 +511,10 @@
 		if (ctrl && e.key.toLowerCase() === 'z') {
 			if (readOnly) return;
 			e.preventDefault();
-			// A Paint layer has steps of its own, which come first while it is chosen.
-			if (e.shiftKey) rasterRedo() || boardStore.redo(); else rasterUndo() || boardStore.undo();
+			if (e.shiftKey) boardStore.redo(); else boardStore.undo();
 			return;
 		}
-		if (ctrl && e.key.toLowerCase() === 'y') { if (readOnly) return; e.preventDefault(); rasterRedo() || boardStore.redo(); return; }
+		if (ctrl && e.key.toLowerCase() === 'y') { if (readOnly) return; e.preventDefault(); boardStore.redo(); return; }
 		if (ctrl && e.key.toLowerCase() === 'a') { e.preventDefault(); boardStore.selectAll(); return; }
 		if (ctrl && e.key.toLowerCase() === 'd') { if (readOnly) return; const sel = get(selection); if (sel.size > 0) { e.preventDefault(); boardStore.duplicateElements([...sel]); } return; }
 		if (e.key === 'Escape') { boardStore.clearSelection(); boardStore.setTool('select'); return; }
@@ -649,34 +650,35 @@
 		const vp = state.viewport;
 		pasteCount += 1;
 		// One undo step for the whole paste (layer + element).
-		boardStore.pushHistoryCheckpoint();
-		const layerId = createPasteLayer(suggestPasteLayerName(plan, pasteCount));
-		const maxZ = state.elements
-			.filter((element) => element.layerId === layerId)
-			.reduce((max, element) => Math.max(max, element.zIndex), 0);
-		const centerX = vp.x + (canvasWidth || containerEl?.clientWidth || 960) / vp.zoom / 2;
-		const centerY = vp.y + (canvasHeight || containerEl?.clientHeight || 640) / vp.zoom / 2;
-		if (plan.kind === 'code') {
-			const el = buildCodeElement({
-				id: generateElementId(),
-				x: 0, y: 0, zIndex: maxZ + 1, layerId,
-				code: text, language: plan.language, fontSize: 13
-			});
-			el.x = centerX - el.width / 2;
-			el.y = centerY - el.height / 2;
-			boardStore.placeImport(el);
-		} else {
-			const style = state.style;
-			const el = buildTextElement({
-				id: generateElementId(),
-				x: 0, y: 0, zIndex: maxZ + 1, layerId,
-				text: text.trim(), fontSize: style.fontSize || 16, fontFamily: style.fontFamily || 'sans-serif', fontId: style.fontId,
-				strokeColor: style.strokeColor, strokeWidth: style.strokeWidth, fillColor: style.fillColor
-			});
-			el.x = centerX - el.width / 2;
-			el.y = centerY - el.height / 2;
-			boardStore.placeImport(el);
-		}
+		boardStore.asOneStep(() => {
+			const layerId = createPasteLayer(suggestPasteLayerName(plan, pasteCount));
+			const maxZ = state.elements
+				.filter((element) => element.layerId === layerId)
+				.reduce((max, element) => Math.max(max, element.zIndex), 0);
+			const centerX = vp.x + (canvasWidth || containerEl?.clientWidth || 960) / vp.zoom / 2;
+			const centerY = vp.y + (canvasHeight || containerEl?.clientHeight || 640) / vp.zoom / 2;
+			if (plan.kind === 'code') {
+				const el = buildCodeElement({
+					id: generateElementId(),
+					x: 0, y: 0, zIndex: maxZ + 1, layerId,
+					code: text, language: plan.language, fontSize: 13
+				});
+				el.x = centerX - el.width / 2;
+				el.y = centerY - el.height / 2;
+				boardStore.placeImport(el);
+			} else {
+				const style = state.style;
+				const el = buildTextElement({
+					id: generateElementId(),
+					x: 0, y: 0, zIndex: maxZ + 1, layerId,
+					text: text.trim(), fontSize: style.fontSize || 16, fontFamily: style.fontFamily || 'sans-serif', fontId: style.fontId,
+					strokeColor: style.strokeColor, strokeWidth: style.strokeWidth, fillColor: style.fillColor
+				});
+				el.x = centerX - el.width / 2;
+				el.y = centerY - el.height / 2;
+				boardStore.placeImport(el);
+			}
+		});
 	}
 
 	async function handlePaste(e: ClipboardEvent) {
