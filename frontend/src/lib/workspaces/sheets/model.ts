@@ -2,11 +2,12 @@ import * as Y from 'yjs';
 import {asImported,cellKey,heads,literal,parseFormula,renderFormula,shiftFormula,type Axis,type CellVersion,type Expr,type WorkbookSnapshot,type Scalar} from './formula';
 import {CF_MAX_RULES,validateCfRule,type CfRule} from './conditional';
 import {numberText} from './numbers';
+import {OWN_SIGN,timeText} from './typing';
 import {text} from './values';
 import {admitColorRule,admitFormula,admitStyle} from './sharedLimits';
 import {Told} from './told';
 export interface CellStyle {
-    bold?:boolean;italic?:boolean;underline?:boolean;format?:'general'|'number'|'percent'|'currency'|'text'|'date';
+    bold?:boolean;italic?:boolean;underline?:boolean;format?:'general'|'number'|'percent'|'currency'|'text'|'date'|'time'|'datetime';
     align?:'left'|'center'|'right';fill?:string;color?:string;wrap?:boolean;border?:boolean;precision?:number;currency?:string;
 }
 export type YSheet=Y.Map<unknown>;
@@ -47,30 +48,34 @@ export function snapshot(data:Y.Map<unknown>):WorkbookSnapshot {
 }
 export function versions(sheet:YSheet,row:string,column:string){const cell=cellKey(row,column);return heads(Array.from(map<CellVersion>(sheet,'ops'),([id,value])=>current(value,id)).filter(value=>value.cell===cell));}
 export function inputOf(version:CellVersion|undefined,book:WorkbookSnapshot,sheetId:string){return version?.expression?renderFormula(version.expression,book,sheetId):version?.input||'';}
-export function setCell(data:Y.Map<unknown>,sheetId:string,row:string,column:string,input:string,origin:unknown,prepared?:{expression?:Expr;literal?:Scalar;cached?:Scalar;imported?:boolean},expectedParents?:string[]){
+export function setCell(data:Y.Map<unknown>,sheetId:string,row:string,column:string,input:string,origin:unknown,prepared?:{expression?:Expr;literal?:Scalar;cached?:Scalar;imported?:boolean},expectedParents?:string[],look?:CellStyle){
     if(input.length>8192)throw new Told('office.sheets.cell_long',{count:8192});const sheet=activeSheet(data,sheetId);
     if(!axes(sheet,'rows').some(item=>item.id===row)||!axes(sheet,'columns').some(item=>item.id===column))throw new Told('office.sheets.cell_gone');
     const ops=map<CellVersion>(sheet,'ops');if(ops.size>=200000)throw new Told('office.sheets.history_full');
     let expression=prepared?.expression,parseError:string|undefined;
     if(input.startsWith('=')&&!expression&&prepared?.literal===undefined){try{expression=parseFormula(input,snapshot(data),sheetId);}catch(error){parseError=error instanceof Error?error.message:'#UNSUPPORTED!';}}
-    admitFormula(data,expression);
+    admitFormula(data,expression);const style=look&&checkStyle(data,look);
     const id=uid(),version:CellVersion={id,cell:cellKey(row,column),input,parents:expectedParents??versions(sheet,row,column).map(value=>value.id),...(expression?{expression}:{}),...(parseError?{parseError}:{}),...(prepared||{})};
-    data.doc!.transact(()=>ops.set(id,version),origin);
+    data.doc!.transact(()=>{ops.set(id,version);if(style)map<CellStyle>(sheet,'styles').set(version.cell,style);},origin);
 }
+/** `look`: how the cell looks from now on, all of it; without it the cell keeps its look. */
+export interface Change extends CellTarget{input:string;look?:CellStyle;}
 /** Preflight the whole batch: Yjs transactions do not roll back thrown errors. */
-export function setCells(data:Y.Map<unknown>,sheetId:string,changes:(CellTarget&{input:string})[],origin:unknown){
+export function setCells(data:Y.Map<unknown>,sheetId:string,changes:Change[],origin:unknown){
     const sheet=activeSheet(data,sheetId),ops=map<CellVersion>(sheet,'ops');
     if(changes.length>20000||ops.size+changes.length>200000)throw new Told('office.sheets.history_full');
     const rows=new Set(axes(sheet,'rows').map(row=>row.id)),columns=new Set(axes(sheet,'columns').map(column=>column.id));
-    const book=snapshot(data),current=book.sheets.find(sheet=>sheet.id===sheetId)!,prepared:CellVersion[]=[];
+    const book=snapshot(data),current=book.sheets.find(sheet=>sheet.id===sheetId)!,prepared:CellVersion[]=[],styles=map<CellStyle>(sheet,'styles'),looks:[string,CellStyle][]=[];
     for(const change of changes){
         if(!rows.has(change.row)||!columns.has(change.column)||change.input.length>8192)throw new Error('A target or value is invalid; nothing was changed.');
         const id=uid(),cell=cellKey(change.row,change.column),version:CellVersion={id,cell,input:change.input,parents:heads(current.cells[cell]||[]).map(item=>item.id)};
         if(change.input.startsWith('=')){try{version.expression=parseFormula(change.input,book,sheetId);}catch(e){version.parseError=e instanceof Error?e.message:'#UNSUPPORTED!';}}
         admitFormula(data,version.expression);prepared.push(version);
+        if(change.look)looks.push([cell,checkStyle(data,change.look)]);
     }
     if(new Set(prepared.map(version=>version.cell)).size!==prepared.length)throw new Error('Batch contains duplicate target cells; nothing was changed.');
-    data.doc!.transact(()=>{for(const version of prepared)ops.set(version.id,version);},origin);
+    if(styles.size+looks.filter(([cell])=>!styles.has(cell)).length>200000)throw new Told('office.sheets.history_full');
+    data.doc!.transact(()=>{for(const version of prepared)ops.set(version.id,version);for(const[cell,look]of looks)styles.set(cell,look);},origin);
 }
 export function paste(data:Y.Map<unknown>,sheetId:string,startRow:number,startColumn:number,values:string[][],origin:unknown){
     const sheet=activeSheet(data,sheetId),rows=axes(sheet,'rows'),columns=axes(sheet,'columns');
@@ -101,15 +106,19 @@ export function setColumnWidth(data:Y.Map<unknown>,sheetId:string,id:string,widt
     if(!before||before.removed||!Number.isInteger(width)||width<60||width>600)throw new Told('office.sheets.width_range');data.doc!.transact(()=>columns.set(id,{...before,width}),origin);
 }
 export function styleOf(sheet:YSheet,row:string,column:string):CellStyle{return map<CellStyle>(sheet,'styles').get(cellKey(row,column))||{};}
-export function setStyle(data:Y.Map<unknown>,sheetId:string,cells:CellTarget[],patch:CellStyle,origin:unknown){
-    const sheet=activeSheet(data,sheetId),styles=map<CellStyle>(sheet,'styles'),rows=new Set(axes(sheet,'rows').map(row=>row.id)),columns=new Set(axes(sheet,'columns').map(column=>column.id));
-    if(cells.length>20000||styles.size+cells.filter(cell=>!styles.has(cellKey(cell.row,cell.column))).length>200000)throw new Error('Formatting range exceeds the supported limit.');
-    if(cells.some(cell=>!rows.has(cell.row)||!columns.has(cell.column)))throw new Error('A formatting target was removed.');
+/** A look as this spreadsheet can keep it, or the reason why not. */
+function checkStyle(data:Y.Map<unknown>,patch:CellStyle):CellStyle{
     if(patch.fill&&!/^#[0-9a-f]{6}$/i.test(patch.fill))throw new Error('Use a six-digit hexadecimal fill color.');
     if(patch.color&&!/^#[0-9a-f]{6}$/i.test(patch.color))throw new Error('Use a six-digit hexadecimal text color.');
     if(patch.precision!==undefined&&(!Number.isInteger(patch.precision)||patch.precision<0||patch.precision>10))throw new Told('office.sheets.decimals_range');
     if(patch.currency!==undefined&&!/^[A-Z]{3}$/.test(patch.currency))throw new Error('Use a three-letter currency code.');
-    const admitted=admitStyle(data,patch);
+    return admitStyle(data,patch);
+}
+export function setStyle(data:Y.Map<unknown>,sheetId:string,cells:CellTarget[],patch:CellStyle,origin:unknown){
+    const sheet=activeSheet(data,sheetId),styles=map<CellStyle>(sheet,'styles'),rows=new Set(axes(sheet,'rows').map(row=>row.id)),columns=new Set(axes(sheet,'columns').map(column=>column.id));
+    if(cells.length>20000||styles.size+cells.filter(cell=>!styles.has(cellKey(cell.row,cell.column))).length>200000)throw new Error('Formatting range exceeds the supported limit.');
+    if(cells.some(cell=>!rows.has(cell.row)||!columns.has(cell.column)))throw new Error('A formatting target was removed.');
+    const admitted=checkStyle(data,patch);
     data.doc!.transact(()=>{for(const cell of cells){const key=cellKey(cell.row,cell.column);styles.set(key,{...(styles.get(key)||{}),...admitted});}},origin);
 }
 /** Conditional-formatting rules live on the sheet map as flat `cf:<id>` keys (no nested map to race on). */
@@ -138,18 +147,28 @@ export function fill(data:Y.Map<unknown>,sheetId:string,from:{r:number;c:number}
 }
 export function cachedResultIsStale(data:Y.Map<unknown>){for(const{value}of orderedSheets(data)){if(map<string>(value,'structureEdits').size)return true;for(const op of map<CellVersion>(value,'ops').values())if(!op.imported)return true;}return false;}
 export function recoverRemoved(sheet:YSheet){const rows=new Set(axes(sheet,'rows').map(row=>row.id)),columns=new Set(axes(sheet,'columns').map(column=>column.id));return Array.from(map<CellVersion>(sheet,'ops').values()).filter(value=>{const[row,column]=value.cell.split('|');return !rows.has(row)||!columns.has(column);});}
-export function formatValue(value:Scalar,style:CellStyle){
+const intl=new Map<string,Intl.NumberFormat|Intl.DateTimeFormat>();
+/** Intl's formatters are slow to make and a grid asks for hundreds at once. */
+function made<T extends Intl.NumberFormat|Intl.DateTimeFormat>(key:string,make:()=>T):T{let found=intl.get(key);if(!found){if(intl.size>200)intl.clear();intl.set(key,found=make());}return found as T;}
+/** A value as the person reads it. `tag`: how they write numbers and days, like en-GB. */
+export function formatValue(value:Scalar,style:CellStyle,tag='en-US'):string{
     if(typeof value!=='number')return text(value);
     const precision=style.precision===undefined?undefined:Math.max(0,Math.min(10,style.precision));
     const digits=precision===undefined?{}:{minimumFractionDigits:precision,maximumFractionDigits:precision};
+    const number=(options:Intl.NumberFormatOptions)=>made(`${tag} ${JSON.stringify(options)}`,()=>new Intl.NumberFormat(tag,{numberingSystem:'latn',...options})).format(value);
     switch(style.format){
-        case'number':return value.toLocaleString('en-US',{maximumFractionDigits:4,...digits});
-        case'percent':return value.toLocaleString('en-US',{style:'percent',maximumFractionDigits:2,...digits});
-        case'currency':return value.toLocaleString('en-US',{style:'currency',currency:/^[A-Z]{3}$/.test(style.currency||'')?style.currency!:'USD',...digits});
-        // Explicit native serial convention. Source-application date systems are
-        // converted at import, never inferred from arbitrary text.
-        case'date':{if(!Number.isFinite(value)||Math.abs(value)>2000000)return '#DATE!';const date=new Date(Date.UTC(1899,11,30)+Math.trunc(value)*86400000);return Number.isNaN(date.valueOf())?'#DATE!':date.toISOString().slice(0,10);}
-        default:return numberText(value);
+        case'number':return number({maximumFractionDigits:4,...digits});
+        case'percent':return number({style:'percent',maximumFractionDigits:2,...digits});
+        case'currency':{const currency=/^[A-Z]{3}$/.test(style.currency||'')?style.currency!:'USD';return number({style:'currency',currency,...(OWN_SIGN.has(currency)?{currencyDisplay:'narrowSymbol' as const}:{}),...digits});}
+        case'time':return Math.abs(value)>2000000?'#DATE!':timeText(value);
+        case'date':case'datetime':{
+            // Rounded to the second first, so a minute before midnight stays on its day. The month is a word: 3/4 is two days.
+            const seconds=Math.round(value*86400),day=Math.floor(seconds/86400);if(!Number.isFinite(value)||Math.abs(value)>2000000)return'#DATE!';
+            const date=new Date(Date.UTC(1899,11,30)+day*86400000);if(Number.isNaN(date.valueOf()))return'#DATE!';
+            const shown=made(`${tag} day`,()=>new Intl.DateTimeFormat(tag,{year:'numeric',month:'short',day:'numeric',timeZone:'UTC',calendar:'gregory',numberingSystem:'latn'})).format(date);
+            return style.format==='date'?shown:`${shown} ${timeText((seconds-day*86400)/86400)}`;
+        }
+        default:{const plain=numberText(value);return made(`${tag} plain`,()=>new Intl.NumberFormat(tag,{numberingSystem:'latn'})).format(0.5).includes(',')?plain.replace('.',','):plain;}
     }
 }
 export {Y,cellKey,heads,literal};

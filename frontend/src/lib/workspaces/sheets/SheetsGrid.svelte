@@ -9,14 +9,15 @@
     import type {IconName} from '$lib/components/ui/icons';
     import type {MenuEntry} from '$lib/components/context-menu/ContextMenu.svelte';
     import {toast} from '$lib/toast';
-    import {_} from '$lib/i18n';
+    import {_,dateLocale} from '$lib/i18n';
     import './sheets.css';
     import {download,Y,type ArtifactSession,type PrivateDraft} from '../session';
     import {request,WorkspaceError,type Meta,type ProtectedRange} from '../bridge';
     import {parseAnchor,rangeAnchor} from '../anchors';
-    import {orderedSheets,snapshot,sheets,setCell,setCells,setStyle,styleOf,cfRules,addCfRule,removeCfRule,formatValue,addSheet,renameSheet,reorderSheet,removeSheet,restoreSheet,insertAxis,removeAxis,reorderRows,columnWidth,setColumnWidth,fill,recoverRemoved,cachedResultIsStale,cellKey,heads,inputOf,type CellStyle,type CellTarget} from './model';
+    import {orderedSheets,snapshot,sheets,setCell,setCells,setStyle,styleOf,cfRules,addCfRule,removeCfRule,formatValue,addSheet,renameSheet,reorderSheet,removeSheet,restoreSheet,insertAxis,removeAxis,reorderRows,columnWidth,setColumnWidth,fill,recoverRemoved,cachedResultIsStale,cellKey,heads,inputOf,type CellStyle,type CellTarget,type Change} from './model';
     import {CF_OPS,cfResolve,cfStyleAt,type CfOp,type CfRule} from './conditional';
-    import {columnName,literal,type CellVersion,type Scalar} from './formula';
+    import {columnName,literal,parseFormula,type CellVersion,type Scalar} from './formula';
+    import {editInput,isoText,resultFormat,understand,wayOf} from './typing';
     import type {Calculation} from './calculate';
     import {MOST_PIECES,references,sortRows,stretches,takesSeveral} from './viewRows';
     import {SheetWorker} from './workerClient';
@@ -133,7 +134,7 @@
         return $_(e.answered?'office.sheets.server_older':'office.sheets.server_silent',{values:{what}});
     }
     $effect(()=>{if(current&&!current.rows.some(row=>row.id===selectedRow)){selectedRow=current.rows[0]?.id||'';endRow='';}if(current&&!current.columns.some(column=>column.id===selectedColumn)){selectedColumn=current.columns[0]?.id||'';endColumn='';}});
-    $effect(()=>{if(!editing&&current)draft=selectedVersions.length===1?inputOf(selectedVersions[0],book,current.id):'';});
+    $effect(()=>{if(!editing&&current)draft=selectedVersions.length===1?asTyped(selectedVersions[0]):'';});
     $effect(()=>{
         const source=book,id=++calculationId;if(calculationTimer)clearTimeout(calculationTimer);calculating=true;
         calculationTimer=setTimeout(()=>{void engine.run<Calculation>('calculate',source).then(result=>{if(!disposed&&id===calculationId){calculations=result;calculating=false;}}).catch(e=>{if(!disposed&&id===calculationId){console.error('[sheets] calculation',e);error=$_('office.sheets.calculate_failed');calculating=false;}});},180);
@@ -152,7 +153,24 @@
     function value(row:string,column:string):string{
         if(!current||!ysheet)return'';const key=`${current.id}/${cellKey(row,column)}`,versions=heads(current.cells[cellKey(row,column)]||[]);
         if(versions.length>1)return'#CONFLICT!';if(calculations.errors[key])return versions[0]?.cached!==undefined?`${String(versions[0].cached??'')} ${cachedResultIsStale(session.data)?'STALE':'†'}`:calculations.errors[key];
-        return formatValue(calculations.values[key]??typed(versions[0]),styleOf(ysheet,row,column));
+        return formatValue(calculations.values[key]??typed(versions[0]),styleOf(ysheet,row,column),$dateLocale);
+    }
+    /** How this person writes numbers and days. */
+    const way=$derived(wayOf($dateLocale));
+    const times=()=>takesTimes(session.data);
+    /** What the editor shows for a cell: 30/12/2026, not the number the day is kept as. */
+    function asTyped(version:CellVersion):string{
+        const[row,column]=version.cell.split('|');return editInput(inputOf(version,book,current!.id),typed(version),ysheet?styleOf(ysheet,row,column):{},way,times());
+    }
+    /** What somebody typed, as the cell keeps it. A new formula takes the format of what it adds up, unless the cell has one. */
+    function understood(text:string,sheetId:string,row:string,column:string):{input:string;look?:CellStyle}{
+        const at=sheets(session.data).get(sheetId),style=at?styleOf(at,row,column):{};
+        if(text.startsWith('=')){
+            if(style.format&&style.format!=='general')return{input:text};
+            try{const format=resultFormat(parseFormula(text,book,sheetId),ref=>{const sheet=sheets(session.data).get(ref.sheet);return sheet?styleOf(sheet,ref.row,ref.column):{};});
+                return format&&(times()||format.format!=='time'&&format.format!=='datetime')?{input:text,look:{...style,...format}}:{input:text};}catch{return{input:text};}
+        }
+        const read=understand(text,way,style,times());return read.style?{input:read.input,look:{...style,...read.style}}:{input:read.input};
     }
     /** A typed (non-formula) value shows at once, before the calculator answers or if it cannot. */
     function typed(version:CellVersion|undefined):Scalar{
@@ -166,13 +184,14 @@
         try{
             if(!editable)throw new Told('office.sheets.lost_editing');
             if($sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===target.sheet&&range.rows.includes(target.row)&&range.columns.includes(target.column)))throw new Told('office.sheets.now_protected');
-            setCell(session.data,target.sheet,target.row,target.column,draft,session.origin,undefined,target.parents);
+            const{input,look}=understood(draft,target.sheet,target.row,target.column);
+            setCell(session.data,target.sheet,target.row,target.column,input,session.origin,undefined,target.parents,look);
             session.stageDraft(bufferId,null);editing=false;editingTarget=null;error='';return true;
         }catch(e){error=say(e);return false;}
     }
     /** The check mark: keeps what was typed and stays on the cell. */
     function applyEdit(){if(commit())grid?.focus();}
-    function cancelEdit(){if(!editingTarget)return;attempt(()=>{session.stageDraft(bufferId,null);editing=false;editingTarget=null;draft=selectedVersions.length===1&&current?inputOf(selectedVersions[0],book,current.id):'';grid?.focus();});}
+    function cancelEdit(){if(!editingTarget)return;attempt(()=>{session.stageDraft(bufferId,null);editing=false;editingTarget=null;draft=selectedVersions.length===1&&current?asTyped(selectedVersions[0]):'';grid?.focus();});}
     function choose(row:string,column:string,extend=false):boolean{if(!commit())return false;grid?.focus();inner=null;if(extend){endRow=row;endColumn=column;}else{selectedRow=row;selectedColumn=column;endRow='';endColumn='';}return true;}
     function startEdit(){void openEditor('edit');}
 
@@ -336,20 +355,20 @@
         if(!preview||!b||!current)return;
         attempt(()=>{
             const sheet=current!,limits={rows:sheet.rows.length,columns:sheet.columns.length},placements:Placement[]=[];
-            const input=(r:number,c:number)=>cellInputText(rows[r].id,sheet.columns[c].id);
+            const input=(r:number,c:number)=>cellInputText(rows[r].id,sheet.columns[c].id),look=(r:number,c:number)=>ysheet?styleOf(ysheet,rows[r].id,sheet.columns[c].id):{};
             if(preview.direction==='down'){
                 for(let c=b.c0;c<=b.c1;c++){
                     const source:string[]=[];for(let r=b.r0;r<=b.r1;r++)source.push(input(r,c));
-                    fillValues(source,preview.r1-b.r1).forEach((filled,index)=>{const r=b.r1+1+index;placements.push({r,c,input:shiftFormulaText(filled.input,filled.shift?rowOf(r)-rowOf(r-filled.shift):0,0,limits)});});
+                    fillValues(source,preview.r1-b.r1,look(b.r0,c).format==='date').forEach((filled,index)=>{const r=b.r1+1+index;placements.push({r,c,input:shiftFormulaText(filled.input,filled.shift?rowOf(r)-rowOf(r-filled.shift):0,0,limits),look:look(b.r0+index%source.length,c)});});
                 }
             }else{
                 for(let r=b.r0;r<=b.r1;r++){
                     const source:string[]=[];for(let c=b.c0;c<=b.c1;c++)source.push(input(r,c));
-                    fillValues(source,preview.c1-b.c1).forEach((filled,index)=>placements.push({r,c:b.c1+1+index,input:shiftFormulaText(filled.input,0,filled.shift,limits)}));
+                    fillValues(source,preview.c1-b.c1,look(r,b.c0).format==='date').forEach((filled,index)=>placements.push({r,c:b.c1+1+index,input:shiftFormulaText(filled.input,0,filled.shift,limits),look:look(r,b.c0+index%source.length)}));
                 }
             }
             if(placements.length>MAX_CLIP_CELLS)throw new Told('office.sheets.most_cells',{count:MAX_CLIP_CELLS});
-            const changes=placements.map(place=>({row:rows[place.r].id,column:sheet.columns[place.c].id,input:place.input}));
+            const changes=placements.map(place=>({row:rows[place.r].id,column:sheet.columns[place.c].id,input:place.input,look:place.look}));
             permitted(changes);setCells(session.data,sheet.id,changes,session.origin);
             // The selection grows to include what was filled; the anchor moves to its top-left so it can grow either way.
             selectedRow=rows[b.r0].id;selectedColumn=sheet.columns[b.c0].id;
@@ -542,6 +561,11 @@
         if(!current)return'';const versions=heads(current.cells[cellKey(row,column)]||[]);
         return versions.length===1?inputOf(versions[0],book,current.id):'';
     }
+    /** A day goes to other programs as 2026-12-30, which every one of them reads. */
+    function forOthers(row:string,column:string):string{
+        const number=raw(row,column),format=ysheet&&styleOf(ysheet,row,column).format;
+        return typeof number==='number'&&(format==='date'||format==='datetime')&&number>60?isoText(number,format==='datetime'):value(row,column);
+    }
     /** Copy and cut come from the browser's own events, so Ctrl+C, Ctrl+X and the Edit menu all land here. */
     function copyEvent(event:ClipboardEvent,cut=false){
         if(inEditor(event)||!current||!event.clipboardData)return;
@@ -550,8 +574,8 @@
         const rowIds=[...new Set(selection.map(cell=>cell.row))],columnIds=[...new Set(selection.map(cell=>cell.column))];
         if(rowIds.length*columnIds.length>MAX_CLIP_CELLS){error=$_('office.sheets.most_cells',{values:{count:MAX_CLIP_CELLS}});return;}
         error='';
-        const tsv=valuesToTsv(rowIds.map(row=>columnIds.map(column=>({text:value(row,column),numeric:typeof raw(row,column)==='number'}))));
-        const clip:CellClip={v:1,rows:rowIds.length,columns:columnIds.length,cells:rowIds.map(row=>columnIds.map(column=>cellInputText(row,column))),origin:{r:sheetRow.get(rowIds[0])??0,c:colIndex.get(columnIds[0])??0},from:rowIds.map(row=>sheetRow.get(row)??0),cut};
+        const tsv=valuesToTsv(rowIds.map(row=>columnIds.map(column=>({text:forOthers(row,column),numeric:typeof raw(row,column)==='number'}))));
+        const clip:CellClip={v:1,rows:rowIds.length,columns:columnIds.length,cells:rowIds.map(row=>columnIds.map(column=>cellInputText(row,column))),looks:rowIds.map(row=>columnIds.map(column=>ysheet?styleOf(ysheet,row,column):{})),origin:{r:sheetRow.get(rowIds[0])??0,c:colIndex.get(columnIds[0])??0},from:rowIds.map(row=>sheetRow.get(row)??0),cut};
         event.clipboardData.setData('text/plain',tsv);event.clipboardData.setData(WABI_CELLS_MIME,JSON.stringify(clip));
         lastClip={clip,tsv,sheet:current.id,cells:selection.map(cell=>({...cell}))};
         copied=new Set(selection.map(cell=>cellKey(cell.row,cell.column)));
@@ -569,13 +593,14 @@
             const placements:Placement[]=clip
                 ?placeClip(clip,at,selection.length>1?bounds:null,{rows:sheet.rows.length,columns:columns.length},rowOf)
                 :parseTsv(plain).flatMap((cells,r)=>cells.map((input,c)=>({r:at.r+r,c:at.c+c,input})));
+            const foreign=!clip;
             if(placements.length>MAX_CLIP_CELLS)throw new Told('office.sheets.most_cells',{count:MAX_CLIP_CELLS});
             if(placements.some(place=>place.r>=rows.length||place.c>=columns.length))throw new Told('office.sheets.paste_no_room');
-            const changes=new Map<string,CellTarget&{input:string}>();
+            const changes=new Map<string,Change>();
             // A cut moves the cells: clear where they were first, then write over any overlap.
             const moving=!!clip&&!!lastClip&&lastClip.clip.cut&&lastClip.tsv===plain&&lastClip.sheet===sheet.id;
-            if(moving)for(const cell of lastClip!.cells)changes.set(cellKey(cell.row,cell.column),{...cell,input:''});
-            for(const place of placements){const row=rows[place.r].id,column=columns[place.c].id;changes.set(cellKey(row,column),{row,column,input:place.input});}
+            if(moving)for(const cell of lastClip!.cells)changes.set(cellKey(cell.row,cell.column),{...cell,input:'',look:{}});
+            for(const place of placements){const row=rows[place.r].id,column=columns[place.c].id;changes.set(cellKey(row,column),{row,column,...(foreign?understood(place.input,sheet.id,row,column):{input:place.input,look:place.look})});}
             const list=[...changes.values()];permitted(list);setCells(session.data,sheet.id,list,session.origin);
             if(moving)lastClip=null;
             copied=new Set();
@@ -639,18 +664,18 @@
         if(!current||!bounds)return;
         attempt(()=>{
             const b=bounds,sheet=current!,limits={rows:sheet.rows.length,columns:sheet.columns.length},placements:Placement[]=[];
-            const input=(r:number,c:number)=>cellInputText(rows[r].id,sheet.columns[c].id);
+            const input=(r:number,c:number)=>cellInputText(rows[r].id,sheet.columns[c].id),look=(r:number,c:number)=>ysheet?styleOf(ysheet,rows[r].id,sheet.columns[c].id):{};
             if(direction==='down'){
                 const single=b.r1===b.r0,from=single?b.r0-1:b.r0;
                 if(from<0)throw new Told('office.sheets.nothing_above');
-                for(let c=b.c0;c<=b.c1;c++){const targets:Pos[]=[];for(let r=single?b.r0:b.r0+1;r<=b.r1;r++)targets.push({r,c});placements.push(...fillPlacements({r:from,c,input:input(from,c)},targets,limits,rowOf));}
+                for(let c=b.c0;c<=b.c1;c++){const targets:Pos[]=[];for(let r=single?b.r0:b.r0+1;r<=b.r1;r++)targets.push({r,c});placements.push(...fillPlacements({r:from,c,input:input(from,c),look:look(from,c)},targets,limits,rowOf));}
             }else{
                 const single=b.c1===b.c0,from=single?b.c0-1:b.c0;
                 if(from<0)throw new Told('office.sheets.nothing_left');
-                for(let r=b.r0;r<=b.r1;r++){const targets:Pos[]=[];for(let c=single?b.c0:b.c0+1;c<=b.c1;c++)targets.push({r,c});placements.push(...fillPlacements({r,c:from,input:input(r,from)},targets,limits,rowOf));}
+                for(let r=b.r0;r<=b.r1;r++){const targets:Pos[]=[];for(let c=single?b.c0:b.c0+1;c<=b.c1;c++)targets.push({r,c});placements.push(...fillPlacements({r,c:from,input:input(r,from),look:look(r,from)},targets,limits,rowOf));}
             }
             if(!placements.length)return;
-            const changes=placements.map(place=>({row:rows[place.r].id,column:sheet.columns[place.c].id,input:place.input}));
+            const changes=placements.map(place=>({row:rows[place.r].id,column:sheet.columns[place.c].id,input:place.input,look:place.look}));
             permitted(changes);setCells(session.data,sheet.id,changes,session.origin);
         });
     }
@@ -770,11 +795,11 @@
         {id:'remove',label:$_('office.sheets.sheet_remove'),icon:'trash',danger:true,disabled:!editable||available.length<2,hint:$_('office.sheets.sheet_remove_hint'),onSelect:()=>removeSheetById(tabMenuSheet)}
     ]);
 
-    const FORMATS:{value:NonNullable<CellStyle['format']>;key:string}[]=[{value:'general',key:'office.sheets.format_general'},{value:'number',key:'office.sheets.format_number'},{value:'currency',key:'office.sheets.format_currency'},{value:'percent',key:'office.sheets.format_percent'},{value:'date',key:'office.sheets.format_date'},{value:'text',key:'office.sheets.format_text'}];
+    const FORMATS:{value:NonNullable<CellStyle['format']>;key:string}[]=[{value:'general',key:'office.sheets.format_general'},{value:'number',key:'office.sheets.format_number'},{value:'currency',key:'office.sheets.format_currency'},{value:'percent',key:'office.sheets.format_percent'},{value:'date',key:'office.sheets.format_date'},{value:'time',key:'office.sheets.format_time'},{value:'datetime',key:'office.sheets.format_datetime'},{value:'text',key:'office.sheets.format_text'}];
     const formatLabel=$derived($_((FORMATS.find(item=>item.value===selectedStyle.format)??FORMATS[0]).key));
     const formatItems=$derived<MenuEntry[]>(FORMATS.map(item=>({id:`format-${item.value}`,label:$_(item.key),role:'menuitemradio',checked:(selectedStyle.format||'general')===item.value,disabled:!allowSelected,onSelect:()=>style({format:item.value})})));
     const CURRENCIES=['USD','THB','EUR','GBP','JPY'];
-    const currencyItems=$derived<MenuEntry[]>(CURRENCIES.map(code=>({id:`currency-${code}`,label:code,keepCase:true,role:'menuitemradio',checked:(selectedStyle.currency||'USD')===code,disabled:!allowSelected,onSelect:()=>style({currency:code})})));
+    const currencyItems=$derived<MenuEntry[]>([...new Set([...CURRENCIES,...(selectedStyle.currency?[selectedStyle.currency]:[])])].map(code=>({id:`currency-${code}`,label:code,keepCase:true,role:'menuitemradio',checked:(selectedStyle.currency||'USD')===code,disabled:!allowSelected,onSelect:()=>style({currency:code})})));
     const SORTS:{value:'none'|'asc'|'desc';key:string}[]=[{value:'none',key:'office.sheets.sort_none'},{value:'asc',key:'office.sheets.sort_up'},{value:'desc',key:'office.sheets.sort_down'}];
     const sortItems=$derived<MenuEntry[]>(SORTS.map(item=>({id:`sort-${item.value}`,label:$_(item.key),role:'menuitemradio',checked:sort===item.value,hint:item.value==='none'?undefined:$_('office.sheets.your_view_only'),onSelect:()=>{sort=item.value;sortColumn=activeColumn;}})));
     const CHARTS:{value:'none'|'bar'|'line'|'pie';key:string}[]=[{value:'none',key:'office.sheets.chart_none'},{value:'bar',key:'office.sheets.chart_bar'},{value:'line',key:'office.sheets.chart_line'},{value:'pie',key:'office.sheets.chart_pie'}];
@@ -919,7 +944,7 @@
         <div class="sheet-notice">
             <Notice tone="warn" title={$_('office.sheets.conflict')} text={$_('office.sheets.conflict_help')}>
                 {#snippet actions()}
-                    {#each selectedVersions as version (version.id)}<button type="button" class="w-btn w-btn--sm" disabled={!allowSelected} onclick={()=>keepVersion(version)}>{(current&&inputOf(version,book,current.id))||$_('office.sheets.empty_cell')}</button>{/each}
+                    {#each selectedVersions as version (version.id)}<button type="button" class="w-btn w-btn--sm" disabled={!allowSelected} onclick={()=>keepVersion(version)}>{(current&&asTyped(version))||$_('office.sheets.empty_cell')}</button>{/each}
                 {/snippet}
             </Notice>
         </div>

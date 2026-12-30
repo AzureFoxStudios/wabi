@@ -4,7 +4,7 @@
  * `source` is the selected cells in order (top to bottom, or left to right). The result is the next
  * `count` cells beyond them. Following Excel's AutoFill:
  *  - two or more plain numbers continue the series by their step (1, 2 gives 3, 4, 5);
- *  - a single number, or anything else, is copied;
+ *  - a single number, or anything else, is copied; a single day (`days`) goes on with the next one;
  *  - a single text ending in a number counts up ("Item 1" gives "Item 2");
  *  - a block of several cells repeats in order.
  * A formula is copied as a formula: `shift` says how far it has moved from the cell it came from, so
@@ -19,13 +19,13 @@ function clean(value: number): string {
 	return String(Number(value.toFixed(10)));
 }
 
-export function fillValues(source: string[], count: number): FilledCell[] {
+export function fillValues(source: string[], count: number, days = false): FilledCell[] {
 	const k = source.length;
 	if (k === 0 || count <= 0) return [];
 	const trimmed = source.map((input) => input.trim());
-	if (k >= 2 && trimmed.every((input) => NUMBER.test(input))) {
+	if ((k >= 2 || days) && trimmed.every((input) => NUMBER.test(input))) {
 		const numbers = trimmed.map(Number);
-		const step = (numbers[k - 1] - numbers[0]) / (k - 1);
+		const step = k === 1 ? 1 : (numbers[k - 1] - numbers[0]) / (k - 1);
 		return Array.from({ length: count }, (_, i) => ({ input: clean(numbers[k - 1] + step * (i + 1)), shift: 0 }));
 	}
 	if (k === 1 && !source[0].startsWith('=') && !NUMBER.test(trimmed[0])) {

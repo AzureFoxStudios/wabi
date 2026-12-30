@@ -12,7 +12,7 @@ import type { ProtectedRange } from '../bridge';
 import type { CfRule } from './conditional';
 
 /** The names the server uses (RULES in workspace_sheets.rs). */
-export type SheetRule = 'functions' | 'underline' | 'color' | 'colorRules';
+export type SheetRule = 'functions' | 'underline' | 'color' | 'colorRules' | 'times';
 /** The server's answer; null while it has never answered this device. */
 export type Takes = ReadonlySet<string> | null;
 
@@ -23,7 +23,7 @@ export class NotTaken extends Error {
 }
 /** What isn't a function goes by a name from the language files. */
 export const THINGS: Record<Exclude<SheetRule, 'functions'>, string> = {
-    underline: 'office.sheets.thing_underline', color: 'office.sheets.thing_color', colorRules: 'office.sheets.thing_color_rules'
+    underline: 'office.sheets.thing_underline', color: 'office.sheets.thing_color', colorRules: 'office.sheets.thing_color_rules', times: 'office.sheets.thing_times'
 };
 
 const shared = new WeakMap<Y.Map<unknown>, Takes>();
@@ -53,10 +53,14 @@ export function admitFormula(data: Y.Map<unknown>, expr: Expr | undefined): void
     if (!fitsShared(expr)) throw new NotTaken('long', true);
     for (const name of functionsIn(expr)) if (!FIRST_FUNCTIONS.includes(name)) need(data, 'functions', name);
 }
+const isTime = (style: CellStyle) => style.format === 'time' || style.format === 'datetime';
+/** Whether a time can be kept as one here; otherwise 12:30 stays text. */
+export const takesTimes = (data: Y.Map<unknown>): boolean => !shared.has(data) || !!shared.get(data)?.has('times');
 const NEWER_STYLES = ['underline', 'color'] as const;
 /** The change as this server takes it: taking an underline or a colour off again needs nothing new. */
 export function admitStyle(data: Y.Map<unknown>, patch: CellStyle): CellStyle {
     const admitted = { ...patch };
+    if (isTime(admitted)) need(data, 'times');
     for (const rule of NEWER_STYLES) {
         if (!(rule in admitted) || !shared.has(data) || shared.get(data)?.has(rule)) continue;
         if (admitted[rule]) need(data, rule);
@@ -88,6 +92,7 @@ export function refusedIn(data: Y.Map<unknown>, takes: Takes): NotTaken[] {
             else if (!takes?.has('functions')) for (const name of functionsIn(expression)) if (!FIRST_FUNCTIONS.includes(name)) refuse('functions', name);
         }
         for (const style of styles.values()) for (const rule of NEWER_STYLES) if (style[rule] && !takes?.has(rule)) refuse(rule);
+        if (!takes?.has('times') && [...styles.values()].some(isTime)) refuse('times');
         if (!takes?.has('colorRules') && [...sheet.keys()].some((key) => key.startsWith('cf:'))) refuse('colorRules');
     }
     return [...found.values()];
