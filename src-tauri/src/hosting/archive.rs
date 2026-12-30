@@ -340,10 +340,12 @@ pub fn snapshot(data: &Path, destination: &Path) -> Result<()> {
     }
     result
 }
-/// The manifest is what versions from before the database had.
+/// The manifest is what versions from before the database had. For them
+/// `projections` is a folder; a file with this name says that there was a database.
 fn has_a_database(data: &Path) -> bool {
-    let length = |name: &str| fs::metadata(data.join("wabidb").join(name)).map_or(0, |found| found.len());
-    length("wabi.sqlite3") > 0 || length("storage-manifest.json") > 0
+    let folder = data.join("wabidb");
+    let length = |name: &str| fs::metadata(folder.join(name)).map_or(0, |found| found.len());
+    length("wabi.sqlite3") > 0 || (length("storage-manifest.json") > 0 && !folder.join("projections").is_file())
 }
 fn verified_manifest(snapshot: &Path) -> Result<Manifest> {
     let metadata =
@@ -983,6 +985,10 @@ mod tests {
             assert!(snapshot(&data, &backup).unwrap_err().contains("wabi.sqlite3"));
             assert!(!backup.exists());
         }
+        // An older version was started there by mistake.
+        fs::write(data.join("wabidb/projections"), b"the data is in wabi.sqlite3").unwrap();
+        fs::write(data.join("wabidb/storage-manifest.json"), b"{}").unwrap();
+        assert!(snapshot(&data, &t.0.join("1")).unwrap_err().contains("wabi.sqlite3"));
     }
     #[test]
     fn older_v1_publication_lock_entries_are_readable_but_not_restored() {

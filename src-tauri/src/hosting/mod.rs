@@ -15,13 +15,42 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::Manager;
 
 type Result<T> = std::result::Result<T, String>;
+/// What a start ends with when somebody stopped it. Not a failure to show.
+const STOPPED_MEANWHILE: &str = "Stopped while it was starting. The data is kept.";
+
 #[derive(Default)]
-pub struct HostState(pub tokio::sync::Mutex<Host>);
+pub struct HostState {
+    host: tokio::sync::Mutex<Host>,
+    /// How many are waiting for the lock in order to stop the community.
+    stops: AtomicUsize,
+}
+impl HostState {
+    /// The lock for somebody who wants the community stopped. A start holds it for as long
+    /// as the server takes to come up, so it looks whether anybody waits here and gives up.
+    async fn lock_to_stop(&self) -> tokio::sync::MutexGuard<'_, Host> {
+        struct Waiting<'a>(&'a AtomicUsize);
+        impl Drop for Waiting<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        self.stops.fetch_add(1, Ordering::SeqCst);
+        let _waiting = Waiting(&self.stops);
+        self.host.lock().await
+    }
+    fn go_on(&self) -> Result<()> {
+        match self.stops.load(Ordering::SeqCst) {
+            0 => Ok(()),
+            _ => Err(STOPPED_MEANWHILE.into()),
+        }
+    }
+}
 #[derive(Default)]
 pub struct Host {
     child: Option<OwnedServer>,
@@ -254,6 +283,18 @@ fn authority_command(
         .env("WABI_CORS_ORIGINS", authority_cors_origins());
     command
 }
+/// Waits until the server says where it listens. There is no time limit: the first start
+/// after an update may move the data into the database and read every uploaded file once,
+/// and that takes as long as it takes. Killing it would only make it begin again. The wait
+/// also ends when the server does, or when somebody wants it stopped.
+async fn address(said: &mut tokio::sync::oneshot::Receiver<String>, state: &HostState) -> Result<String> {
+    loop {
+        state.go_on()?;
+        if let Ok(answer) = tokio::time::timeout(Duration::from_millis(250), &mut *said).await {
+            return answer.map_err(|_| "Authority stopped during startup. The port may be occupied, data locked, or recovery may have failed; inspect hosting/logs.".to_string());
+        }
+    }
+}
 async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Result<()> {
     check_exit(host)?;
     if host.child.is_some() {
@@ -360,19 +401,8 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
     host.lan = lan;
     host.bootstrap_token = Some(bootstrap_token);
     let result: Result<()> = async {
-        // The first start after an update may move the data into the database. That
-        // takes as long as it takes; its file is there meanwhile.
-        let move_goes_on = root.join("data/wabidb/wabi.sqlite3.new");
-        let mut since = tokio::time::Instant::now();
-        let value = loop {
-            match tokio::time::timeout(Duration::from_secs(1), &mut rx).await {
-                Ok(answer) => break answer
-                    .map_err(|_| "Authority stopped during startup. The port may be occupied, data locked, or recovery may have failed; inspect hosting/logs.".to_string())?,
-                Err(_) if move_goes_on.exists() => since = tokio::time::Instant::now(),
-                Err(_) if since.elapsed() >= Duration::from_secs(60) => return Err("Authority startup timed out; inspect hosting/logs".to_string()),
-                Err(_) => {}
-            }
-        };
+        let state = app.state::<HostState>();
+        let value = address(&mut rx, &state).await?;
         let address: SocketAddr = value.parse().map_err(|_| "Invalid Authority listener record".to_string())?;
         let expected = if lan { "0.0.0.0" } else { "127.0.0.1" };
         if address.ip().to_string() != expected || address.port() == 0 || (port != 0 && port != address.port()) { return Err("Authority did not honor its requested listener".into()); }
@@ -381,6 +411,7 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
         let mut ready = false;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
         while tokio::time::Instant::now() < deadline {
+            state.go_on()?;
             check_exit(host)?;
             if host.child.is_none() { return Err("Authority exited before becoming ready".into()); }
             if local_request(host, "/readyz", None, None).await.is_ok()
@@ -394,17 +425,15 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
         }
         Ok(())
     }.await;
-    if let Err(error) = result {
+    if result.is_err() {
         let _ = stop(host).await;
-        host.error = Some(error.clone());
-        return Err(error);
     }
-    Ok(())
+    result
 }
 async fn start(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Result<()> {
     let result = start_inner(app, host, lan).await;
     if let Err(error) = &result {
-        host.error = Some(error.clone());
+        host.error = (error != STOPPED_MEANWHILE).then(|| error.clone());
     }
     result
 }
@@ -483,7 +512,7 @@ pub async fn host_status(
     state: tauri::State<'_, HostState>,
 ) -> Result<HostStatus> {
     authorize(&window)?;
-    status(&app, &mut *state.0.lock().await).await
+    status(&app, &mut *state.host.lock().await).await
 }
 #[tauri::command]
 pub async fn host_start(
@@ -492,7 +521,7 @@ pub async fn host_start(
     state: tauri::State<'_, HostState>,
 ) -> Result<HostStatus> {
     authorize(&window)?;
-    let mut host = state.0.lock().await;
+    let mut host = state.host.lock().await;
     start(&app, &mut host, false).await?;
     status(&app, &mut host).await
 }
@@ -503,7 +532,7 @@ pub async fn host_stop(
     state: tauri::State<'_, HostState>,
 ) -> Result<HostStatus> {
     authorize(&window)?;
-    let mut host = state.0.lock().await;
+    let mut host = state.lock_to_stop().await;
     stop(&mut host).await?;
     status(&app, &mut host).await
 }
@@ -514,7 +543,7 @@ pub async fn host_restart(
     state: tauri::State<'_, HostState>,
 ) -> Result<HostStatus> {
     authorize(&window)?;
-    let mut host = state.0.lock().await;
+    let mut host = state.host.lock().await;
     let lan = host.lan;
     stop(&mut host).await?;
     start(&app, &mut host, lan).await?;
@@ -535,7 +564,7 @@ pub async fn host_sharing(
                 .into(),
         );
     }
-    let mut host = state.0.lock().await;
+    let mut host = state.host.lock().await;
     if lan && local_request(&host, "/api/setup/status", None, None).await?["setupRequired"] != false
     {
         return Err("Create the owner account locally before enabling network access".into());
@@ -561,7 +590,7 @@ pub async fn host_lan_addresses(
     }
     #[cfg(not(mobile))]
     {
-        let mut host = state.0.lock().await;
+        let mut host = state.host.lock().await;
         check_exit(&mut host)?;
         let port = host
             .address
@@ -590,7 +619,7 @@ pub async fn host_account(
     device_proof: Option<String>,
 ) -> Result<Value> {
     authorize(&window)?;
-    let host = state.0.lock().await;
+    let host = state.host.lock().await;
     if register
         && (host.lan
             || local_request(&host, "/api/setup/status", None, None).await?["setupRequired"]
@@ -619,7 +648,7 @@ pub async fn host_invite(
     expires_in_hours: u32,
 ) -> Result<Value> {
     authorize(&window)?;
-    let host = state.0.lock().await;
+    let host = state.host.lock().await;
     if local_request(&host, "/api/setup/status", None, None).await?["setupRequired"] != false {
         return Err("Finish creating the owner before inviting anyone".into());
     }
@@ -642,7 +671,7 @@ pub async fn host_backup(
     if !confirm {
         return Err("A backup pauses this community; confirmation required".into());
     }
-    let mut host = state.0.lock().await;
+    let mut host = state.host.lock().await;
     let resume = host.child.is_some();
     let lan = host.lan;
     let root = root(&app)?;
@@ -686,7 +715,7 @@ pub async fn host_restore(
     if !confirm {
         return Err("Restore replaces current content; explicit confirmation required".into());
     }
-    let mut host = state.0.lock().await;
+    let mut host = state.host.lock().await;
     let root = root(&app)?;
     if host.lease.is_none() {
         host.lease = Some(profile::ProfileLease::acquire(&root)?);
@@ -745,14 +774,47 @@ pub fn host_quit(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Result<
 }
 pub async fn shutdown(app: tauri::AppHandle) {
     if let Some(state) = app.try_state::<HostState>() {
-        let _ = stop(&mut *state.0.lock().await).await;
+        let _ = stop(&mut *state.lock_to_stop().await).await;
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{authority_command, authority_cors_origins, host_cors_origins, local_main_origin};
-    use std::{ffi::OsStr, path::Path};
+    use super::{
+        address, authority_command, authority_cors_origins, host_cors_origins, local_main_origin,
+        HostState, STOPPED_MEANWHILE,
+    };
+    use std::{ffi::OsStr, path::Path, sync::Arc, time::Duration};
+
+    /// A start that takes long holds the lock. Whoever wants to stop or quit must not
+    /// have to wait for it.
+    #[tokio::test]
+    async fn a_start_that_takes_long_can_be_stopped() {
+        let state = Arc::new(HostState::default());
+        let (server, mut said) = tokio::sync::oneshot::channel::<String>();
+        let held = state.host.lock().await;
+        let stop = tokio::spawn({
+            let state = Arc::clone(&state);
+            async move { drop(state.lock_to_stop().await) }
+        });
+        let waited = tokio::time::timeout(Duration::from_secs(20), address(&mut said, &state));
+        assert_eq!(waited.await.unwrap().unwrap_err(), STOPPED_MEANWHILE);
+        assert!(!stop.is_finished());
+        drop(held);
+        stop.await.unwrap();
+
+        // Nobody waits any more, nor does somebody who gave up: the next start goes on.
+        let held = state.host.lock().await;
+        assert!(tokio::time::timeout(Duration::from_millis(20), state.lock_to_stop()).await.is_err());
+        drop(held);
+        server.send("127.0.0.1:4000".into()).unwrap();
+        assert_eq!(address(&mut said, &state).await.unwrap(), "127.0.0.1:4000");
+
+        // A server that ends by itself is not waited for.
+        let (server, mut said) = tokio::sync::oneshot::channel::<String>();
+        drop(server);
+        assert!(address(&mut said, &state).await.unwrap_err().contains("inspect hosting/logs"));
+    }
 
     #[test]
     fn native_controls_require_the_local_main_origin() {
