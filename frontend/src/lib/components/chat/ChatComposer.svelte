@@ -340,10 +340,6 @@ import type { MediaAlbum } from '$lib/api';
 			spoiler: markAsSpoiler, createAlbum: createAlbumFromUpload,
 			albumName: uploadAlbumName, reply: replyingTo, editing: editingMessage }), files: [...selectedFiles] };
 	}
-	/** What stays of a draft when somebody goes out of a live room: nothing that was already said there. */
-	function ownWords(draft: ComposerDraft): ComposerDraft {
-		return { ...draft, reply: null, ...(draft.editing ? { editing: null, text: '', entities: [] } : {}) };
-	}
 	function applySettledDraft(next: ComposerDraft): void {
 		if (selectedFiles.length !== next.files.length || selectedFiles.some((file, i) => file !== next.files[i])) {
 			for (const preview of filePreviews) {
@@ -954,7 +950,7 @@ import type { MediaAlbum } from '$lib/api';
 	}
 	onDestroy(() => {
 		sharedOnItsWay?.back(); sharedOnItsWay = null;
-		draftOwner.save(wordsOnly ? ownWords(snapshotDraft()) : snapshotDraft());
+		draftOwner.save(snapshotDraft());
 		draftOwner.release();
 		mounted = false;
 		arrival.drop();

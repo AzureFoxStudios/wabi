@@ -50,7 +50,7 @@ import DmHub from '$lib/components/DmHub.svelte';
 	import { activeWorkspaceView, selectWorkspaceView } from '$lib/workspaceNavigationState';
 	import type { WorkspaceViewKey } from './chat/types';
 	import AuthErrorBanner from '$lib/components/AuthErrorBanner.svelte';
-	import { channelUnreadCounts, channels, currentChannel, currentUser, users, getSocket, leaveVoiceChannel as leaveSocketVoiceChannel, joinChannel, type User } from '$lib/socket';
+	import { channelUnreadCounts, channels, currentChannel, currentUser, users, getSocket, leaveVoiceChannel as leaveSocketVoiceChannel, joinChannel, switchChannel, type User } from '$lib/socket';
 	import { activeCalls, activeVoiceChannel, callMode, connectionState, incomingCall, outgoingCall, isInCall, activeGroupCall, groupCallRingingTargets, isVideoOff, toggleVideo, isMuted, toggleMute, channelCallPanelOpen, callOfflineNotice } from '$lib/calling';
 	import { connectionWords, cornerBar, dockCallPanel } from '$lib/callShell';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -560,8 +560,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		activeView = 'chat';
 		layoutStore.closeCenterDm();
 		selectWorkspaceView('messages');
-		currentChannel.set(channelId);
-		void joinChannel(channelId);
+		switchChannel(channelId);
 	}
 	const MOBILE_EDGE_SWIPE_MIN_X_PX = 56;
 	const MOBILE_EDGE_SWIPE_MAX_Y_PX = 72;
@@ -822,8 +821,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 			if (detail.stage === 'channel' || detail.channelId) selectWorkspaceView('messages');
 			if (typeof detail.channelId === 'string' && detail.channelId) {
 				layoutStore.closeCenterDm();
-				currentChannel.set(detail.channelId);
-				void joinChannel(detail.channelId);
+				switchChannel(detail.channelId);
 			}
 			return;
 		}

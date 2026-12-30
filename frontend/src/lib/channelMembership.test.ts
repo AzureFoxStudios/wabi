@@ -32,6 +32,16 @@ describe('channel membership ordering', () => {
 		await expect(access.ensure('ch')).rejects.toThrow('Conversation membership required');
 		expect(calls).toBe(2);
 	});
+	test('says with which status it was refused, and does not wait on a new connection for one that hangs on the old', async () => {
+		let line = 0, calls = 0;
+		const access = createChannelMembership({ server: () => 'https://wabi.test', token: () => jwt('1'), line: () => line,
+			fetch: () => { calls++; return calls === 1 ? new Promise(() => {}) : Promise.resolve(new Response('', { status: 503 })); } });
+		void access.ensure('ch');
+		void access.ensure('ch');
+		expect(calls).toBe(1);
+		line += 1;
+		await expect(access.ensure('ch')).rejects.toMatchObject({ status: 503, message: 'Cannot open channel (503)' });
+	});
 	test('rejects an HTML fallback or wrong-channel success', async () => {
 		for (const response of [new Response('<html>SPA</html>'), joined('other')]) {
 			const access = createChannelMembership({ server: () => 'https://wabi.test', token: () => jwt('1'), fetch: async () => response });

@@ -137,6 +137,24 @@ test('the other settings of a room go along with a time, and the two numbers of 
 	expect(get(channels)[0]).toMatchObject({ name: 'kitchen', autoDeleteAfter: 'live' });
 });
 
+test('an older Live, or one that was skipped, does not say its time once more after a later pick', async () => {
+	channels.set([{ id: 'r1', name: 'hall', createdAt: 0, type: 'text', autoDeleteAfter: '24h' } as any]);
+	const { asked, answers } = slowServer();
+	const save = (settings: object) => updateChannelSettings('r1', settings as never);
+	const saves = [save({ autoDeleteAfter: 'live', liveTtlMs: 600_000 })];
+	await turn();
+	saves.push(save({ autoDeleteAfter: 'live', liveCap: 50, name: 'kitchen' }), save({ autoDeleteAfter: '7d' }));
+	await turn();
+	answers[0](yes());
+	await turn();
+	answers[1](yes());
+	await Promise.all(saves);
+	expect(asked).toEqual(['live', '7d']);
+	// What else was changed in them still goes out.
+	expect(sent).toEqual([['update-channel-settings', { channelId: 'r1', settings: { name: 'kitchen' } }]]);
+	expect(row().autoDeleteAfter).toBe('7d');
+});
+
 test('a room somebody just made knows its time when the server says it', async () => {
 	for (const [answer, known] of [[{ autoDeleteAfter: 'live' }, true], [{ autoDeleteAfter: null }, true], [{}, false]] as const) {
 		channels.set([]);

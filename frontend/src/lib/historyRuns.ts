@@ -42,6 +42,16 @@ export function leaveRoom(channelId: string): boolean {
 }
 export const insideRoom = (channelId: string): boolean => inside.has(channelId);
 
+const shownOut = new Set<(channelId: string) => void>();
+/** Hear when the server does not let this person back into a live room after a lost connection: its views stand at the door again. */
+export function onSentAway(listener: (channelId: string) => void): () => void {
+	shownOut.add(listener);
+	return () => { shownOut.delete(listener); };
+}
+export function sendAway(channelId: string): void {
+	for (const listener of [...shownOut]) listener(channelId);
+}
+
 /** Rooms somebody has open in a view that can read back, or is inside of. After a lost connection they are asked for what came meanwhile. */
 export const roomsInView = (): string[] => [...new Set([...open.keys(), ...inside.keys()])];
 

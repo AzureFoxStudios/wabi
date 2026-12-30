@@ -6,10 +6,11 @@ let realm: string | null = 'mine';
 const { ComposerDraftMemory } = await import('$lib/composerDrafts');
 const memory = () => new ComposerDraftMemory<any>(() => realm);
 const composerDrafts = memory(), forumDrafts = memory(), wikiDrafts = memory();
-mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => realm, composerDrafts }));
+mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => realm, composerDrafts, ownWords: (draft: any) => ({ ...draft, reply: null, ...(draft.editing ? { editing: null, text: '' } : {}) }) }));
 mock.module('$lib/forumDraftState', () => ({ forumDrafts }));
 mock.module('$lib/wikiDraftState', () => ({ wikiDrafts }));
 const { draftsToMove, hasUnsent, takeDrafts } = await import('./windowDrafts');
+const { enterRoom, leaveRoom } = await import('$lib/historyRuns');
 
 const message = (more = {}) => ({ text: '', gifCaption: '', entities: [], files: [], spoiler: false, createAlbum: false, albumName: '', reply: null, editing: null, ...more });
 const page = (more = {}) => ({ selectedPageId: null, editMode: false, editTitle: '', editBody: '', editSavedTitle: '', editSavedBody: '', showNewPage: false, newPageTitle: '', newPageBody: '', newPageParentId: null, ...more });
@@ -45,6 +46,15 @@ test('a message goes behind the one that is there, with its mentions, reply and 
 	at(composerDrafts, message({ text: 'First' }));
 	expect(takeDrafts(moved)).toBe(true);
 	expect(composerDrafts.all()[0].value).toEqual(message({ text: 'First\n\nAt Kiln now', entities: [place(10)], reply: { id: 'm2' }, files: [file] }));
+});
+
+test('out of a live room only words go along that were not said there yet', () => {
+	at(composerDrafts, message({ text: 'mine', reply: { id: 'live_1' } }));
+	at(composerDrafts, message({ text: 'said diff', editing: { id: 'live_2', text: 'said differently' } }), 'dm-right');
+	enterRoom('c1');
+	expect(draftsToMove(false)!.drafts.map(({ surface, draft }: any) => [surface, draft.text, draft.reply])).toEqual([['panel', 'mine', null]]);
+	leaveRoom('c1');
+	expect(draftsToMove(false)!.drafts).toHaveLength(2);
 });
 
 test('an answer in the forum too; a wiki page that would push another one out stays where it is', () => {

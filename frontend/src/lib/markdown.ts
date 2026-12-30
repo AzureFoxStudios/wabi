@@ -32,7 +32,7 @@ let emojiCacheVersion = 0;
 let emoteCacheVersion = 0;
 let emojiByName = new Map<string, { name: string; url: string }>();
 
-function clearMarkdownRenderCache(): void {
+export function clearMarkdownRenderCache(): void {
 	markdownRenderCache.clear();
 }
 

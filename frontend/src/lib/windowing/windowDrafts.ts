@@ -3,9 +3,10 @@
  * the memory of one window, so it goes along to the main window when the panel is put back there, and
  * closing the window asks first. Only ever sent to the window this one was opened from.
  */
-import { composerDraftRealm, composerDrafts, type ComposerDraft } from '$lib/composerDraftState';
+import { composerDraftRealm, composerDrafts, ownWords, type ComposerDraft } from '$lib/composerDraftState';
 import type { ComposerDraftMemory } from '$lib/composerDrafts';
 import { forumDrafts, type ForumDraft } from '$lib/forumDraftState';
+import { insideRoom } from '$lib/historyRuns';
 import { reconcileMessageEntities } from '$lib/placeRegistry';
 import { wikiDrafts, type WikiDraft } from '$lib/wikiDraftState';
 
@@ -68,7 +69,13 @@ export const hasUnsent = (): boolean => typedHere().length > 0;
 
 /** What goes along to the main window, or null when nothing is typed here. */
 export function draftsToMove(textOnly: boolean): WindowDrafts | null {
-	const realm = composerDraftRealm(), drafts = typedHere();
+	const realm = composerDraftRealm();
+	// A visit to a live room ends with this window, and with it what was being answered or changed there.
+	const drafts = typedHere().flatMap((one) => {
+		if (one.kind !== 'chat' || !insideRoom(one.channel)) return [one];
+		const draft = ownWords(one.draft as ComposerDraft);
+		return chat.typed(draft) ? [{ ...one, draft }] : [];
+	});
 	if (!realm || !drafts.length) return null;
 	if (!textOnly) return { realm, drafts, filesLeft: 0 };
 	let filesLeft = 0;

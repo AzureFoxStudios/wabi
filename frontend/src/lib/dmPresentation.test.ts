@@ -64,6 +64,9 @@ test('the last message in a few words: never the envelope, never what a spoiler 
 	expect(words({ text: 'This device doesn’t have the key', encrypted: true, e2eeUnreadable: 'no-key' })).toBe('This device doesn’t have the key');
 	// Encrypted and opened on this device: its words, like in the conversation itself.
 	expect(words({ text: 'soup at seven', encrypted: true, e2ee: true })).toBe('soup at seven');
+	// The big list keeps them out all the same.
+	const big = (message: Partial<Message>) => lastMessageWords([{ id: 'm', userId: 'user-2', type: 'text', text: 'soup at seven', ...message } as Message], {}, self, uncovered, speak(en), { hideEncrypted: true });
+	expect([big({ encrypted: true, e2ee: true }), big({ encrypted: true, e2ee: true, userId: 'user-1' }), big({})]).toEqual(['Open to read the latest message', 'Open to read the latest message', 'soup at seven']);
 	expect(words({ type: 'file', text: 'Shared: menu.pdf', fileName: 'menu.pdf' })).toBe('menu.pdf');
 	expect(words({ type: 'file', text: 'Shared 3 files', files: [{}, {}, {}] as Message['files'] })).toBe('3 files');
 	expect(words(null)).toBe('No messages yet');

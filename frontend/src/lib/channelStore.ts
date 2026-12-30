@@ -20,7 +20,8 @@ import { _ } from './i18n';
 import { sharedReorderBatch } from './channelReorder';
 import { captureGroupAccess, groupMembership } from './groupAccess';
 import { holdsChat, isLiveRoom } from './channelTypes';
-import { insideRoom } from './historyRuns';
+import { insideRoom, roomsInView } from './historyRuns';
+import { centerDmChannelId, selectedDmChannelId } from './layoutStoreStates';
 import { parseRetentionTimeline } from './messageRetentionTimeline';
 import { roomRetention } from './retentionDisplay';
 import { noAnswer } from './signingIn';
@@ -150,31 +151,100 @@ socket.subscribe((next) => {
 	policySocket?.on('voice-channel-admitted', onVoiceAdmitted);
 });
 
-/**
- * Ask the server for a room: what was said there last, and what is said from now on. False when it did not let this
- * person in; they have been told why. After a lost connection the rooms in view are asked for again by themselves.
- * At the door of a live room nothing is asked: its words come once somebody goes in (liveVisit.ts).
- */
-export async function joinChannel(channelId: string): Promise<boolean> {
-	const sock = getSocket();
-	if (!sock || !channelId) return true;
+/** A live room nobody here is inside of: this person stands at its door, where nothing is asked for (liveVisit.ts). */
+export function atLiveDoor(channelId: string): boolean {
 	const room = getChannelById(channelId);
-	if (room && holdsChat(room) && isLiveRoom(room) && !insideRoom(channelId)) return true;
+	return Boolean(room && holdsChat(room) && isLiveRoom(room)) && !insideRoom(channelId);
+}
+
+/** Questions about a room that the server answers only to its members, and that wait for this person to be one. */
+const untilLetIn = new Map<string, (() => void)[]>();
+async function becomeMember(channelId: string): Promise<void> {
+	await ensureChannelMembership(channelId);
+	const waiting = untilLetIn.get(channelId) ?? [];
+	untilLetIn.delete(channelId);
+	for (const goOn of waiting) goOn();
+}
+
+/**
+ * Asks about a room what only its members are told; `ask` gives null for a refusal. On a first visit the server is just
+ * letting this person in, or they still stand at the door of a live room: then it is asked once more when they are in.
+ */
+export async function askAsMember<T>(channelId: string, ask: () => Promise<T | null>, refused?: () => void): Promise<T | null> {
+	const letIn = new Promise<void>((goOn) => { untilLetIn.set(channelId, [...(untilLetIn.get(channelId) ?? []), goOn]); });
+	const answer = await ask();
+	if (answer !== null) return answer;
+	refused?.();
+	await letIn;
+	return ask();
+}
+
+/** For what hangs on a room besides its words, as its whiteboard: only members get it, and nobody becomes one at the door of a live room. */
+export async function enterForBoard(channelId: string): Promise<void> {
+	if (atLiveDoor(channelId)) await becomeMember(channelId).catch(() => {});
+}
+
+interface Refusal {
+	why: string;
+	/** Nobody said no. The server did not get to it, as in the moment when everybody comes back to it. */
+	later: boolean;
+}
+
+/** One question. Null: this person is in, or it is not for this connection to ask any more. */
+async function askToJoin(channelId: string): Promise<Refusal | null> {
+	const sock = getSocket();
+	if (!sock || !channelId || atLiveDoor(channelId)) return null;
 	const socketId = sock.id;
 	let hasAccess: () => boolean;
 	try { hasAccess = captureGroupAccess(channelId); }
-	catch { showToast('You no longer have access to this group', 'error'); return false; }
+	catch { return { why: 'You no longer have access to this group', later: false }; }
 	try {
-		await ensureChannelMembership(channelId);
+		await becomeMember(channelId);
 		if (hasAccess() && getSocket() === sock && (!socketId || sock.id === socketId)) sock.emit('join-channel', channelId);
-		return true;
+		return null;
 	} catch (error) {
-		if (getSocket() !== sock || sock.id !== socketId) return true;
 		// The line went down on the way: the room says so itself, and is asked for again when it is back.
-		if (noAnswer(error) && sock.connected === false) return true;
-		showToast(noAnswer(error) ? get(_)('messages.room_no_answer') : error instanceof Error ? error.message : 'Could not open channel', 'error');
-		return false;
+		if (getSocket() !== sock || sock.id !== socketId || (noAnswer(error) && sock.connected === false)) return null;
+		const status = (error as { status?: number })?.status ?? 0;
+		const later = noAnswer(error) || status === 429 || status >= 500;
+		return { later, why: later ? get(_)('messages.room_no_answer') : error instanceof Error ? error.message : 'Could not open channel' };
 	}
+}
+
+/** Rooms on screen: in the middle, in a panel beside it, in a window of their own. */
+export const roomsOnScreen = (): string[] =>
+	[...new Set([get(currentChannel), ...roomsInView(), get(centerDmChannelId), get(selectedDmChannelId)])].filter((id): id is string => Boolean(id));
+
+/** In milliseconds: when a room is asked for again, how long that may grow, and after how long the person hears about it. */
+export const askingAgain = { first: 2_000, longest: 60_000, say: 10_000 };
+/** The newest asking for each room. An older one gives way to it. */
+const asking = new Map<string, object>();
+
+/**
+ * Ask the server for a room: what was said there last, and what is said from now on. While the room is on screen it is
+ * asked until there is an answer, for nothing said there gets here before that. `once`: whoever asks has a button to try
+ * again. False when the server did not let this person in; they have been told why. After a lost connection the rooms on
+ * screen are asked for again by themselves. At the door of a live room nothing is asked: its words come once somebody goes in.
+ */
+export async function joinChannel(channelId: string, once = false): Promise<boolean> {
+	const sock = getSocket();
+	const socketId = sock?.id;
+	const mine = {};
+	const began = Date.now();
+	const wanted = () => asking.get(channelId) === mine && getSocket() === sock && sock?.id === socketId && roomsOnScreen().includes(channelId);
+	asking.set(channelId, mine);
+	try {
+		let said = false;
+		for (let pause = askingAgain.first; ; pause = Math.min(pause * 2, askingAgain.longest)) {
+			const refusal = await askToJoin(channelId);
+			if (!refusal) return true;
+			if (once || !refusal.later) { showToast(refusal.why, 'error'); return false; }
+			if (!wanted()) return true;
+			if (!said && Date.now() - began >= askingAgain.say) { said = true; showToast(get(_)('messages.room_behind'), 'warning'); }
+			await new Promise((goOn) => setTimeout(goOn, pause * (1 + Math.random() / 4)));
+			if (!wanted()) return true;
+		}
+	} finally { if (asking.get(channelId) === mine) asking.delete(channelId); }
 }
 
 export function switchChannel(channelId: string): void {
@@ -395,19 +465,21 @@ async function changeLifetime(channelId: string, value: string | number | null):
 }
 
 /** The newest pick of a time for each room. They go to the server one after the other, or an earlier one could win over a later one. */
-const lifetimePicks = new Map<string, { done: Promise<boolean> }>();
-function pickLifetime(channelId: string, value: string | number | null): Promise<boolean> {
+const lifetimePicks = new Map<string, { done: Promise<unknown> }>();
+/** `skipped`: another one was picked while this one waited, so nobody needs it any more. */
+function pickLifetime(channelId: string, value: string | number | null): Promise<'saved' | 'not saved' | 'skipped'> {
 	const room = voicePolicyKey(channelId);
 	const earlier = lifetimePicks.get(room)?.done;
-	const mine = {} as { done: Promise<boolean> };
+	const mine = {} as { done: Promise<unknown> };
 	lifetimePicks.set(room, mine);
-	return (mine.done = (async () => {
+	const done = (async () => {
 		await earlier;
-		// Another one was picked while this one waited: nobody needs it any more.
-		if (lifetimePicks.get(room) !== mine) return true;
-		try { return await changeLifetime(channelId, value); }
+		if (lifetimePicks.get(room) !== mine) return 'skipped' as const;
+		try { return (await changeLifetime(channelId, value)) ? 'saved' as const : 'not saved' as const; }
 		finally { if (lifetimePicks.get(room) === mine) lifetimePicks.delete(room); }
-	})());
+	})();
+	mine.done = done;
+	return done;
 }
 
 async function persistVoicePolicy(channelId: string, value: NonNullable<Channel['voiceSettings']>): Promise<Channel['voiceSettings']> {
@@ -443,7 +515,8 @@ export async function updateChannelSettings(channelId: string, settings: {
 	const context = voicePolicyKey(channelId);
 	const isCurrent = () => getSocket() === sock && context === voicePolicyKey(channelId);
 
-	if (settings.autoDeleteAfter !== undefined && !(await pickLifetime(channelId, settings.autoDeleteAfter))) return;
+	const time = settings.autoDeleteAfter === undefined ? null : await pickLifetime(channelId, settings.autoDeleteAfter);
+	if (time === 'not saved') return;
 
 	if (!isCurrent()) return;
 	if (settings.voiceSettings !== undefined) {
@@ -467,10 +540,12 @@ export async function updateChannelSettings(channelId: string, settings: {
 		...(settings.forceSpoiler !== undefined ? { forceSpoiler: settings.forceSpoiler } : {}),
 		...(settings.voiceSettings !== undefined ? { voiceSettings: settings.voiceSettings } : {})
 	} : ch));
-	// The time is saved already, and said twice it could undo a newer one. A live room's two numbers only count together with it.
-	const { autoDeleteAfter: _saved, ...others } = settings;
-	const rest = settings.liveTtlMs === undefined && settings.liveCap === undefined ? others : settings;
-	if (Object.keys(rest).length > 0) sock.emit('update-channel-settings', { channelId, settings: rest });
+	const { autoDeleteAfter, liveTtlMs, liveCap, ...rest } = settings;
+	// The time is saved already. A live room's two numbers only count when it is said once more with them, and that would undo a newer one.
+	const numbers = (liveTtlMs !== undefined || liveCap !== undefined) && time === 'saved' && !lifetimePicks.has(context) && isLiveRoom(getChannelById(channelId))
+		? { autoDeleteAfter, ...(liveTtlMs !== undefined ? { liveTtlMs } : {}), ...(liveCap !== undefined ? { liveCap } : {}) } : {};
+	const changes = { ...rest, ...numbers };
+	if (Object.keys(changes).length > 0) sock.emit('update-channel-settings', { channelId, settings: changes });
 }
 
 export function _updatePinnedChannels(): void { updatePinnedChannels(); }

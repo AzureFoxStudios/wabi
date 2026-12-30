@@ -203,7 +203,7 @@ try {
   await page.route('**/api/channels/group-test/join', route => new Promise(resolve => {
     releaseJoin = () => resolve(route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ joined: true, channelId: 'group-test' }) }));
   }));
-  await page.evaluate(() => window.__group.joinChannel('group-test'));
+  await page.evaluate(() => { void window.__group.joinChannel('group-test'); }); // it ends only when this script lets the answer through
   for (let n = 0; !releaseJoin && n < 100; n++) await new Promise(resolve => setTimeout(resolve, 10));
   assert.ok(releaseJoin);
   await receive('group-removed', { channelId: 'group-test', membershipRevision: '9' });

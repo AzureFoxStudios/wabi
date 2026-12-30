@@ -554,7 +554,7 @@
                 {/if}
               </span>
               <span class="dm-hub-bottom">
-                <span class="dm-hub-preview">{lastMessageWords(previewMessages, channel, $currentUser, $isCovered, $_)}</span>
+                <span class="dm-hub-preview">{lastMessageWords(previewMessages, channel, $currentUser, $isCovered, $_, { hideEncrypted: true })}</span>
                 {#if unread > 0}
                   <span class="w-badge w-badge--sm dm-hub-badge" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>
                 {/if}

@@ -38,8 +38,8 @@ import { messageDeliveries, parseMessageAcceptance, parseMessageFailure, isOwnMe
 import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
 import { isLocalRow } from './historyWindow';
-import { inRuns, insideRoom, isRun, roomsInView, rowsAt, runsOf, withoutRooms } from './historyRuns';
-import { channels, currentChannel, joinChannel, descendantIds, _updatePinnedChannels, readLastChannel, persistLastChannel, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
+import { inRuns, insideRoom, isRun, rowsAt, runsOf, sendAway, withoutRooms } from './historyRuns';
+import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _updatePinnedChannels, readLastChannel, persistLastChannel, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
 import { accessPolicyUpdateRefreshesRooms, type ChannelAccessPolicyUpdate } from './channelAccessEvents';
 import { channelAccessPolicyVersion } from './channelAccessPolicyVersion';
 import { refreshRoleHolders } from './serverRoles';
@@ -810,6 +810,8 @@ export class SocketManager {
 			_resetPendingReorders();
 			void refreshRoleHolders();
 			aiListChanged();
+			// Empty only at the start, and after somebody signed out.
+			const inUse = get(channels).length > 0;
 			const offered = dedupeByIdKey(normalizeChannelList(payload?.channels));
 			const nextChannels = offered.filter(channel => channel.type !== 'group' || (realm && groupMembership.apply(channel, realm)));
 			if (realm) {
@@ -853,31 +855,18 @@ export class SocketManager {
 			// cards/labels stop showing "ch_…" ids.
 			backfillCallSessionChannelNames(nextChannels);
 
-			const activeChannel = get(currentChannel);
-			const savedChannelId = readLastChannel();
-			const savedChannel = savedChannelId
-				? nextChannels.find((channel) => channel.id === savedChannelId)
-				: undefined;
-			const activeChannelStillExists = nextChannels.some((channel) => channel.id === activeChannel);
-			if (nextChannels.length > 0 && savedChannel) {
-				currentChannel.set(savedChannel.id);
-				joinChannel(savedChannel.id);
-			} else if (nextChannels.length > 0 && !activeChannelStillExists) {
-				const newChannel = landingRoom(nextChannels);
-				currentChannel.set(newChannel);
-				persistLastChannel(newChannel);
-				joinChannel(newChannel);
-			} else if (nextChannels.length > 0) {
-				persistLastChannel(activeChannel);
-				joinChannel(activeChannel);
-			} else {
-				currentChannel.set('');
-				persistLastChannel('');
-			}
-			// Every other room that is on screen, private chats above all: what came while the connection
+			const known = (id: string | null) => Boolean(id) && nextChannels.some((channel) => channel.id === id);
+			const active = get(currentChannel);
+			const remembered = readLastChannel();
+			// After a lost connection the open room stays open. The remembered one is where to begin, and all tabs share it.
+			const open = inUse && known(active) ? active
+				: known(remembered) ? remembered! : known(active) ? active : nextChannels.length > 0 ? landingRoom(nextChannels) : '';
+			currentChannel.set(open);
+			persistLastChannel(open);
+			// And every other room that is on screen, private chats above all: what came while the connection
 			// was down is not in it, and nothing would say so.
-			for (const id of new Set([...roomsInView(), get(centerDmChannelId), get(selectedDmChannelId)])) {
-				if (id && id !== get(currentChannel) && nextChannels.some((channel) => channel.id === id)) joinChannel(id);
+			for (const id of roomsOnScreen()) {
+				if (known(id)) void joinChannel(id).then((admitted) => { if (!admitted) sendAway(id); });
 			}
 
 			_setUsers(payload?.users || []);
