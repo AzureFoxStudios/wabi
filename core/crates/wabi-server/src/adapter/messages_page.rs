@@ -91,8 +91,7 @@ mod tests {
     use super::*;
     use wabidb::domain::ChannelKind;
 
-    /// The engine keeps only some files open. Taking a reaction back and deleting the
-    /// message work on the ones it had closed, and all of it is there after a restart.
+    /// All of it is still so after a restart.
     #[tokio::test]
     async fn reactions_on_many_messages_can_be_taken_back_and_deleted_with_the_message() {
         let folder = tempfile::tempdir().unwrap();
@@ -120,7 +119,6 @@ mod tests {
             }
         };
         check(store).await;
-        wabidb::store::ProjectionState::remove_saved_projections_for_tests(folder.path());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let again = loop {
             match WdbAdapter::open(folder.path()).await {

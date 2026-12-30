@@ -1,6 +1,6 @@
 use crate::domain::{
     Album, AlbumItem, CallParticipant, CallSession, CallSignal, Channel, ChannelMember, EmojiRoleRule,
-    Emote, ForumPost, GalleryFeedback, GalleryWork, Incident, Message, Reaction, RetentionPolicy, User,
+    Emote, ForumPost, GalleryFeedback, GalleryWork, Incident, Message, Reaction, User,
     UserLayout, Webhook, WikiPage, WikiRevision,
 };
 use crate::error::Result;

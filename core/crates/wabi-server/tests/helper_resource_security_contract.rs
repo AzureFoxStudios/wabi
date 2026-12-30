@@ -716,14 +716,11 @@ async fn delayed_media_credentials_recheck_revocation_and_moderation() {
                     .mute_user(&room.channel_id, user, user, i64::MAX)
                     .await
                     .unwrap();
-                let projection = state.wdb.engine().projection_state();
+                let engine = state.wdb.engine();
                 let mut key = None;
-                projection.for_each("mutes", |stored, _| key = Some(stored.to_vec())).unwrap();
-                projection.insert(
-                    "mutes",
-                    key.expect("real mute command created a row"),
-                    b"corrupt".to_vec(),
-                ).unwrap();
+                engine.projection_state().for_each("mutes", |stored, _| key = Some(stored.to_vec())).unwrap();
+                let key = key.expect("real mute command created a row");
+                engine.change_tables(|state| state.insert("mutes", key, "corrupt")).await.unwrap();
             }
             _ => {}
         }
@@ -1695,11 +1692,12 @@ async fn corrupt_durable_mute_queues_deny_all_for_an_active_livekit_participant(
             assert_eq!(row.channel_id, channel);
             assert_eq!(row.user_id, user);
             assert_eq!(row.until_micros, i64::MAX);
-            projection.insert(
-                voice_restrictions::MUTES,
-                key,
-                b"corrupt".to_vec(),
-            ).unwrap();
+            state
+                .wdb
+                .engine()
+                .change_tables(|state| state.insert(voice_restrictions::MUTES, key, "corrupt"))
+                .await
+                .unwrap();
             assert!(state.wdb.is_user_muted(&channel, user).await.is_err());
         }
         let before = state.job_queue.list_jobs(None).await;
@@ -2055,6 +2053,18 @@ async fn private_chat_media_rooms_are_left_out_of_the_room_list() {
     assert_eq!(listed_labels(&listed, &rooms), vec!["H", "voice"], "owner list: {listed}");
 }
 
+/// Make the stored row of a channel unreadable.
+async fn damage_channel(state: &AppState, channel: &str) {
+    assert!(state.wdb.get_channel(channel).await.unwrap().is_some());
+    let channel = channel.to_owned();
+    state
+        .wdb
+        .engine()
+        .change_tables(move |state| wabidb::projections::channels::insert_raw_for_tests(state, &channel, b"corrupt"))
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn private_chat_media_room_list_fails_closed() {
     let (dir, state, _owner, admin, rooms) = private_media_room_fixture().await;
@@ -2065,19 +2075,7 @@ async fn private_chat_media_room_list_fails_closed() {
         .await
         .unwrap()
         .channel_id;
-    // Channel rows live in the SQLite read model, not the key-value
-    // projection. Test-only corruption of G's row in place.
-    let read_model = wabidb::store::ProjectionState::read_model_path(
-        &dir.path().join("wabidb"),
-    );
-    let changed = rusqlite::Connection::open(read_model)
-        .unwrap()
-        .execute(
-            "UPDATE channels SET record = ?1 WHERE key = ?2",
-            rusqlite::params![b"corrupt".to_vec(), group.as_bytes()],
-        )
-        .unwrap();
-    assert_eq!(changed, 1, "group G has a channels row");
+    damage_channel(&state, &group).await;
     assert!(state.wdb.get_channel(&group).await.is_err(), "row now unreadable");
 
     let app = create_api_router(state.clone()).with_state(state.clone());
@@ -2283,17 +2281,7 @@ async fn private_chat_media_rooms_cannot_be_placed_or_moved_by_staff_outside_the
         .await
         .unwrap()
         .channel_id;
-    let read_model = wabidb::store::ProjectionState::read_model_path(
-        &dir.path().join("wabidb"),
-    );
-    let changed = rusqlite::Connection::open(read_model)
-        .unwrap()
-        .execute(
-            "UPDATE channels SET record = ?1 WHERE key = ?2",
-            rusqlite::params![b"corrupt".to_vec(), group.as_bytes()],
-        )
-        .unwrap();
-    assert_eq!(changed, 1, "group G has a channels row");
+    damage_channel(&state, &group).await;
     let before = media_snapshot(&state).await;
     let (status, body) = assign(owner, room_of("G")).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");

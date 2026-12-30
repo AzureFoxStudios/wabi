@@ -1,5 +1,5 @@
-//! An ordinary stop writes the last snapshot, also with somebody connected or
-//! with a client that never finishes its request, and it does not hang.
+//! An ordinary stop closes the database, also with somebody connected or with a
+//! client that never finishes its request, and it does not hang.
 #![cfg(unix)]
 #[path = "fixtures/stopped_server.rs"]
 mod stopped_server;
@@ -8,7 +8,7 @@ use std::{io::Write, net::TcpStream, time::Duration};
 use stopped_server::Running;
 
 #[tokio::test]
-async fn the_last_snapshot_is_written_while_somebody_is_connected() {
+async fn the_database_is_closed_while_somebody_is_connected() {
     let mut s = Running::start().await;
     let token = s.register().await["accessToken"].as_str().unwrap().to_owned();
     let http = reqwest::Client::new();
@@ -24,8 +24,9 @@ async fn the_last_snapshot_is_written_while_somebody_is_connected() {
         if answer.split('\u{1e}').any(|packet| packet == "2") { http.post(&path).body("3").send().await.unwrap(); }
     }
     assert!(answer.contains("\"sid\""), "{answer}");
+    assert!(s.left_in_the_log() > 0, "nothing to close: this test sees nothing");
     let took = s.stop().await;
-    assert!(s.snapshot().is_file(), "no snapshot after {took:?}");
+    assert_eq!(s.left_in_the_log(), 0, "not closed after {took:?}");
     assert!(took < Duration::from_secs(4), "{took:?}");
 }
 
@@ -37,7 +38,7 @@ async fn a_client_that_never_finishes_its_request_does_not_hold_the_stop() {
     slow.write_all(b"POST /api/auth/login HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n{").unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     let took = s.stop().await;
-    assert!(s.snapshot().is_file(), "no snapshot after {took:?}");
+    assert_eq!(s.left_in_the_log(), 0, "not closed after {took:?}");
     assert!(took < Duration::from_secs(9), "a container is killed ten seconds after it was asked to stop: {took:?}");
 }
 

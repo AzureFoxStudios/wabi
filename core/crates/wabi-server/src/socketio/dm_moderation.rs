@@ -1,6 +1,6 @@
 // WDB-compat shim: this file calls `state.app.wdb.X(...)` for
 // methods the WDB doesn't have equivalents for yet
-// (is_user_muted, get_channel_retention, mute_user, etc.).
+// (is_user_muted, mute_user, etc.).
 // The compat WdbClient in `db/` returns no-op defaults for all
 // of these. When WDB has the corresponding engine methods, this
 // file can be migrated to use `state.app.wdb.X(...)` instead.
@@ -124,7 +124,7 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
         // A deleted DM keeps its messages; re-creating it must not serve the
         // ones whose retention ran out. If expiry cannot be checked, refuse.
         let now_micros = chrono::Utc::now().timestamp_micros();
-        if let Err(error) = crate::api::retention_policy::sweep_expired_channel(&state.app, &channel_id, now_micros, 1000).await {
+        if let Err(error) = crate::api::retention_policy::sweep_expired_channel(&state.app, &channel_id, now_micros, crate::api::retention_policy::TOGETHER).await {
             warn!("[sio] create-dm: retention sweep failed for {}: {}", channel_id, error);
             let _ = socket.emit("dm-error", &json!({ "error": "Failed to open DM", "channelId": channel_id }));
             return;

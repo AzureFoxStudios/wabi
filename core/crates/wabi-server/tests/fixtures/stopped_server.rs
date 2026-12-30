@@ -3,7 +3,6 @@
 use serde_json::{json, Value};
 use std::{
     net::TcpListener,
-    path::PathBuf,
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
@@ -44,7 +43,11 @@ impl Running {
 
     pub fn url(&self, path: &str) -> String { format!("http://127.0.0.1:{}{path}", self.port) }
 
-    pub fn snapshot(&self) -> PathBuf { self.dir.path().join("data/wabidb/projections/snapshot.json") }
+    /// How many bytes are not in the database file yet, but only in its log.
+    /// A database that was closed has no log.
+    pub fn left_in_the_log(&self) -> u64 {
+        std::fs::metadata(self.dir.path().join("data/wabidb/wabi.sqlite3-wal")).map_or(0, |log| log.len())
+    }
 
     pub async fn register(&self) -> Value {
         reqwest::Client::new().post(self.url("/api/auth/register")).json(&json!({"username": "one_person", "password": "Local-fixture-only-1!"}))
@@ -59,7 +62,6 @@ impl Running {
 
     /// Stop it as a service manager does. How long it took.
     pub async fn stop(&mut self) -> Duration {
-        let _ = std::fs::remove_file(self.snapshot());
         let asked = Instant::now();
         assert!(Command::new("kill").args(["-TERM", &self.child.id().to_string()]).status().unwrap().success());
         while asked.elapsed() < Duration::from_secs(20) {

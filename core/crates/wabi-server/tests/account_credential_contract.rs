@@ -1,11 +1,6 @@
 //! Credential writes and delayed profile events must agree at the durable boundary.
 use wabi_server::adapter::WdbAdapter;
-use wabidb::{
-    crypto::aes_gcm_record::decrypt_record,
-    engine::wabi_store::WabiStore,
-    command::{CommandCommit, EventToWrite, ReplayEnvelope},
-    stream_log::segment_reader::SegmentReader,
-};
+use wabidb::engine::wabi_store::WabiStore;
 
 async fn account_fixture() -> (
     tempfile::TempDir,
@@ -351,98 +346,6 @@ async fn non_owner_admin_member_and_bot_cannot_create_rotate_or_disable_bots() {
 }
 
 #[tokio::test]
-async fn delayed_profile_event_cannot_restore_a_password_from_before_a_reset() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = WdbAdapter::open(directory.path()).await.unwrap();
-    let uid = store
-        .create_user("profile-race", None, "old-password-hash")
-        .await
-        .unwrap();
-    store
-        .update_user(
-            uid,
-            wabidb::domain::UserUpdate {
-                bio: Some("profile submitted before password reset".into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    // Capture the real adapter-built event, then deliver that already-built
-    // profile patch after a credential reset, as a delayed sequencer write.
-    let stream = format!("user:{uid}");
-    let segment = directory
-        .path()
-        .join("streams/other")
-        .join(wabidb::sequencer::stream_dir_name(&stream))
-        .join("events/00000001.wseg");
-    let records = SegmentReader::open(segment)
-        .await
-        .unwrap()
-        .read_records()
-        .await
-        .unwrap();
-    let record = records.last().unwrap();
-    let key = store
-        .engine()
-        .key_registry()
-        .lock()
-        .await
-        .get_active_key(&stream, record.header.commit_seq)
-        .unwrap()
-        .key_material;
-    let plaintext = decrypt_record(
-        &key,
-        record.header.commit_seq,
-        &record.header.encode(),
-        &record.payload,
-    )
-    .unwrap();
-    let envelope: ReplayEnvelope = serde_json::from_slice(&plaintext).unwrap();
-    assert_eq!(envelope.event_type, "user_updated");
-    store
-        .update_user(
-            uid,
-            wabidb::domain::UserUpdate {
-                password_hash: Some("new-password-hash".into()),
-                username: Some("new-login-name".into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    store
-        .engine()
-        .run_command(CommandCommit {
-            caller_user_id: uid,
-            command_name: "delayed_profile_patch".into(),
-            idempotency_key: None,
-            room_owner_precondition: None,
-            essential: true,
-            events: vec![EventToWrite {
-                stream_id: stream,
-                event_type: envelope.event_type,
-                payload: envelope.payload,
-            }],
-        })
-        .await
-        .unwrap();
-    let user = store.get_user(uid).await.unwrap().unwrap();
-    assert_eq!(
-        user.password_hash, "new-password-hash",
-        "profile writes must never carry a credential replacement"
-    );
-    assert_eq!(
-        user.username, "new-login-name",
-        "a bio-only patch must not restore a stale login name"
-    );
-    assert_eq!(
-        user.bio.as_deref(),
-        Some("profile submitted before password reset")
-    );
-}
-
-#[tokio::test]
 async fn concurrent_registration_and_rename_cannot_claim_another_login_name() {
     let directory = tempfile::tempdir().unwrap();
     let store = std::sync::Arc::new(WdbAdapter::open(directory.path()).await.unwrap());
@@ -512,16 +415,17 @@ async fn ambiguous_legacy_login_names_fail_closed_without_breaking_record_decode
         .create_user("legacy", None, "original-hash")
         .await
         .unwrap();
-    let state = store.engine().projection_state();
-    let bytes = state.get("users", &uid.to_be_bytes()).unwrap();
+    let bytes = store.engine().projection_state().get("users", &uid.to_be_bytes()).unwrap().unwrap();
     let mut record = wabidb::projections::users::decode_record(&bytes).unwrap();
     record.user_id = uid + 1000;
     record.username = "LEGACY".into();
-    state.insert(
-        "users",
-        record.user_id.to_be_bytes().to_vec(),
-        wabidb::projections::users::encode_record(&record),
-    ).unwrap();
+    store
+        .engine()
+        .change_tables(move |state| {
+            state.insert("users", record.user_id.to_be_bytes(), wabidb::projections::users::encode_record(&record))
+        })
+        .await
+        .unwrap();
     assert_eq!(store.list_users().await.unwrap().len(), 2);
     assert!(store.get_user_by_username("legacy").await.is_err());
 }

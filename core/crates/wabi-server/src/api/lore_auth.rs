@@ -313,6 +313,7 @@ mod tests {
     use wabidb::{
         domain::{ChannelKind, MemberRole},
         projections::lore::{encode_token_record, LoreTokenRecord},
+        store::ProjectionState,
     };
 
     async fn fixture() -> (tempfile::TempDir, Arc<AppState>, AuthUser, LoreTokenRecord) {
@@ -380,7 +381,10 @@ mod tests {
         validate_current_capability(&state, &auth, original.channel_id, true)
             .await
             .unwrap();
-        let projections = state.wdb.engine().projection_state();
+        let store = async |record: &LoreTokenRecord| {
+            let (key, bytes) = (original.token_hash.clone(), encode_token_record(record));
+            state.wdb.engine().change_tables(|state| state.insert("lore_tokens", key, bytes)).await.unwrap();
+        };
         for mutation in [
             "revoked", "user", "channel", "issued", "scope", "hash", "missing",
         ] {
@@ -393,16 +397,14 @@ mod tests {
                 "scope" => record.scopes = "read".into(),
                 "hash" => record.token_hash = "00".repeat(32),
                 "missing" => {
-                    projections.remove("lore_tokens", original.token_hash.as_bytes()).unwrap();
+                    let key = original.token_hash.clone();
+                    let gone = move |state: &ProjectionState| state.remove("lore_tokens", key.as_bytes()).map(drop);
+                    state.wdb.engine().change_tables(gone).await.unwrap();
                 }
                 _ => unreachable!(),
             }
             if mutation != "missing" {
-                projections.insert(
-                    "lore_tokens",
-                    original.token_hash.as_bytes().to_vec(),
-                    encode_token_record(&record),
-                ).unwrap();
+                store(&record).await;
             }
             assert!(
                 validate_current_capability(&state, &auth, original.channel_id, true)
@@ -415,11 +417,7 @@ mod tests {
                     .await
                     .unwrap();
             }
-            projections.insert(
-                "lore_tokens",
-                original.token_hash.as_bytes().to_vec(),
-                encode_token_record(&original),
-            ).unwrap();
+            store(&original).await;
         }
         drop(admission);
         drop(membership);

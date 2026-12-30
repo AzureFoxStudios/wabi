@@ -532,12 +532,12 @@ async fn corrupt_storage_and_registry_fail_closed() {
     let mut data = catalog(&app, &admin).await;
     custom(&mut data, member);
     assert_eq!(save(&app, &admin, &data).await.0, StatusCode::OK);
-    let p = state.wdb.engine().projection_state();
-    p.insert(
-        "service_access",
-        b"v1".to_vec(),
-        b"corruption".to_vec(),
-    ).unwrap();
+    state
+        .wdb
+        .engine()
+        .change_tables(|state| state.insert("service_access", "v1", "corruption"))
+        .await
+        .unwrap();
     assert_eq!(
         request(
             &app,

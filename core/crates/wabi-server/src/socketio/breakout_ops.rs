@@ -435,12 +435,12 @@ async fn on_create_breakout_rooms(socket: SocketRef, data: Value, state: SioStat
         // Listed first, so a change of the voice room's rule meanwhile reaches them too.
         let kept = async {
             crate::api::retention_policy::follow(&state.app.config.data_dir, &parent_channel_id, &children)?;
-            let mut label = crate::api::channels::retention_label(&state.app, &parent_channel_id).await?;
+            let mut label = crate::api::channels::retention_label(&state.app, &parent_channel_id).await;
             loop {
                 for room in &children {
                     crate::api::channels::keep_breakout_as(&state.app, room, &label).await?;
                 }
-                let now = crate::api::channels::retention_label(&state.app, &parent_channel_id).await?;
+                let now = crate::api::channels::retention_label(&state.app, &parent_channel_id).await;
                 if now == label { return Ok::<_, crate::error::AppError>(()); }
                 label = now;
             }

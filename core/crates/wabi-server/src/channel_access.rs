@@ -32,7 +32,7 @@ pub fn publication_gate<'a>(state: &'a AppState, channel_id: &str) -> &'a tokio:
     gate_of(&state.channel_publication_gates, channel_id)
 }
 
-fn gate_of<'a>(gates: &'a [tokio::sync::Mutex<()>], channel_id: &str) -> &'a tokio::sync::Mutex<()> {
+pub(crate) fn gate_of<'a>(gates: &'a [tokio::sync::Mutex<()>], channel_id: &str) -> &'a tokio::sync::Mutex<()> {
     let mut hash = DefaultHasher::new();
     channel_id.hash(&mut hash);
     &gates[(hash.finish() % gates.len() as u64) as usize]

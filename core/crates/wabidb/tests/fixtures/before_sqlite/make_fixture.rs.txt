@@ -100,7 +100,7 @@ fn vote(user_id: u64, thread: &str, direction: &str) -> EventToWrite {
 
 fn friends(state: FriendState) -> EventToWrite {
     let row = FriendRelationship::new(7, 8, 7, state, T + 100);
-    json_event(&row.id(), crate::projections::friends::EVENT, serde_json::to_value(&row).unwrap())
+    json_event("friends:7:8", crate::projections::friends::EVENT, serde_json::to_value(&row).unwrap())
 }
 
 /// The tables are saved after these.
@@ -126,6 +126,10 @@ fn first_part() -> Vec<Vec<EventToWrite>> {
             ),
         ],
         vec![json_event("ch_old", "channel_created", channel("ch_old", "deleted later"))],
+        // An account gets the number of its commit: the next three are 7, 8 and 9.
+        vec![event("emotes", 6, "emote_upserted", emotes::encode_record(&sample::emote()))],
+        vec![event("webhooks:ch_general", 1, "webhook_upserted", webhooks::encode_record(&sample::webhook()))],
+        vec![event("user_layouts:7", 6, "user_layout_upserted", layouts::encode_record(&sample::user_layout()))],
         vec![account(7, "mira")],
         vec![account(8, "tomo")],
         vec![account(9, "sanna")],
@@ -149,9 +153,6 @@ fn first_part() -> Vec<Vec<EventToWrite>> {
     let single = [
         event(&format!("reactions:{message}"), 6, "reaction_added", reactions::encode_reaction(&sample::reaction())),
         event(&format!("reactions:{message}"), 6, "reaction_added", reactions::encode_reaction(&by_8)),
-        event("emotes", 6, "emote_upserted", emotes::encode_record(&sample::emote())),
-        event("webhooks:ch_general", 1, "webhook_upserted", webhooks::encode_record(&sample::webhook())),
-        event("user_layouts:7", 6, "user_layout_upserted", layouts::encode_record(&sample::user_layout())),
         event("whiteboard_docs:wb_1", 6, "whiteboard_doc_upserted", whiteboard_docs::encode_record(&sample::whiteboard_doc())),
         event("albums:ch_general", 6, "album_created", albums::encode_record(&sample::album())),
         event("album_items:alb_1", 6, "album_item_added", album_items::encode_record(&sample::album_item_spoiler())),
@@ -194,14 +195,19 @@ fn second_part(thread: &str) -> Vec<Vec<EventToWrite>> {
     vec![
         vec![message_event("message_edited", &edited)],
         vec![message_event("message_deleted", &deleted)],
-        vec![event(&format!("reactions:{}", by_8.message_id), 6, "reaction_removed", reactions::encode_reaction(&by_8))],
+        vec![event(
+            &format!("reactions:{}:{}:removed", by_8.message_id, by_8.reaction_type),
+            6,
+            "reaction_removed",
+            reactions::encode_reaction(&by_8),
+        )],
         vec![event("ch_forum", 6, "forum_post_created", forum::encode_record(&reply))],
         vec![vote(8, thread, "up")],
         vec![vote(9, thread, "up")],
         vec![json_event("badges", "badge_assigned", json!({"user_id": 8, "badge_id": "founder", "assigned_by": 7}))],
         vec![json_event("rbac", "role_assigned", json!({"workspace_id": "default", "user_id": 8, "role": "moderator"}))],
-        vec![json_event("voice", "user_muted", json!({"channel_id": GENERAL, "target_user_id": 8, "until_micros": i64::MAX, "actor_user_id": 7, "set_at_micros": T}))],
-        vec![json_event("voice", "user_deafened", json!({"channel_id": GENERAL, "target_user_id": 8, "actor_user_id": 7, "set_at_micros": T}))],
+        vec![json_event("mutes:ch_general:8", "user_muted", json!({"channel_id": GENERAL, "target_user_id": 8, "until_micros": i64::MAX, "actor_user_id": 7, "set_at_micros": T}))],
+        vec![json_event("deafens:ch_general:8", "user_deafened", json!({"channel_id": GENERAL, "target_user_id": 8, "actor_user_id": 7, "set_at_micros": T}))],
         vec![json_event("channels:ch_general", "channel_updated", json!({"channel_id": GENERAL, "name": "lobby", "position": 3}))],
         // Two events, one command.
         vec![
@@ -225,10 +231,10 @@ fn third_part(thread: &str) -> Vec<Vec<EventToWrite>> {
     vec![
         // Takes the account, its keys and its place in both rooms.
         vec![event("users", 6, "user_deleted", user_deletion::encode_payload(&UserDeleted { user_id: 9 }))],
-        vec![json_event(SECOND, "channel_messages_cleared", json!({"channel_id": SECOND, "cleared_at_micros": T + 301}))],
+        vec![json_event(SECOND, "channel_messages_cleared", json!({"channelId": SECOND, "clearedAtMicros": T + 301}))],
         vec![message_event("message_created", &a_message(SECOND, "m-last", 7, "after the clearing ✿"))],
         vec![vote(8, thread, "down")],
-        vec![json_event("voice", "user_unmuted", json!({"channel_id": GENERAL, "target_user_id": 8, "actor_user_id": 7, "set_at_micros": T + 302}))],
+        vec![json_event("mutes:ch_general:8", "user_unmuted", json!({"channel_id": GENERAL, "target_user_id": 8, "actor_user_id": 7, "set_at_micros": T + 302}))],
         vec![
             event(GENERAL, 6, "wiki_page_edited", wiki::encode_record(&page)),
             event(GENERAL, 6, "wiki_revision_created", wiki::encode_revision_record(&revision)),
@@ -247,12 +253,13 @@ fn third_part(thread: &str) -> Vec<Vec<EventToWrite>> {
 }
 
 async fn write(engine: &WabiDbEngine, commands: impl IntoIterator<Item = Vec<EventToWrite>>) {
+    let mut refused = Vec::new();
     for events in commands {
         for event in &events {
             engine.get_or_create_stream_key(&event.stream_id).await.unwrap();
         }
         let what: Vec<_> = events.iter().map(|event| event.event_type.clone()).collect();
-        engine
+        let answer = engine
             .run_command(CommandCommit {
                 caller_user_id: 7,
                 caller_device_id: "fixture".into(),
@@ -263,9 +270,12 @@ async fn write(engine: &WabiDbEngine, commands: impl IntoIterator<Item = Vec<Eve
                 essential: true,
                 response_tx: tokio::sync::oneshot::channel().0,
             })
-            .await
-            .unwrap_or_else(|error| panic!("{what:?}: {error}"));
+            .await;
+        if let Err(error) = answer {
+            refused.push(format!("{what:?}: {error}"));
+        }
     }
+    assert!(refused.is_empty(), "{refused:#?}");
 }
 
 /// Every row: its table, then the columns in hex. The table `events` held the

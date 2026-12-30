@@ -545,8 +545,8 @@ async fn signed_source_route_uses_actual_capture_and_preserves_old_schemas_after
         receipt.applied_commit_seq
     );
     assert_eq!(
-        verified.claims().commit_prefix_fingerprint,
-        receipt.commit_prefix_fingerprint
+        verified.claims().content_fingerprint,
+        receipt.content_fingerprint
     );
     assert_eq!(
         verified.claims().bootstrap_fingerprint,
@@ -603,8 +603,8 @@ async fn signed_source_route_uses_actual_capture_and_preserves_old_schemas_after
         verified.claims().applied_commit_seq
     );
     assert_eq!(
-        protected.commit_prefix_fingerprint,
-        verified.claims().commit_prefix_fingerprint
+        protected.content_fingerprint,
+        verified.claims().content_fingerprint
     );
     let root_key: [u8; 32] = hex::decode(
         std::fs::read_to_string(inactive.join("data/wabidb/root_key"))

@@ -80,7 +80,7 @@ async fn open(state: &Arc<AppState>, bot: &AuthUser, member: Member, chat: &str)
         return Err(AppError::BadRequest(CLOSED.into()));
     }
     // A chat from before modes were kept may have been deleted and left messages.
-    crate::api::retention_policy::sweep_expired_channel(state, chat, chrono::Utc::now().timestamp_micros(), 1000).await
+    crate::api::retention_policy::sweep_expired_channel(state, chat, chrono::Utc::now().timestamp_micros(), crate::api::retention_policy::TOGETHER).await
         .map_err(|error| AppError::Internal(format!("private chat retention: {error}")))?;
     // Asked after every wait, so that a call refused later leaves no empty chat.
     member.require_allowed(state).await?;

@@ -1215,19 +1215,14 @@ async fn incomplete_existing_database_is_preserved_without_replacement_key() {
     let config = test_config(dir.path());
     let state = AppState::new(config.clone()).await.unwrap();
     drop(state);
-    let key_path = dir.path().join("wabidb/root_key");
-    let original_key = std::fs::read(&key_path).unwrap();
-    std::fs::remove_file(&key_path).unwrap();
-    assert!(AppState::new(config.clone()).await.is_err());
-    assert!(!key_path.exists());
-    std::fs::write(&key_path, &original_key).unwrap();
-    let manifest = dir.path().join("wabidb/storage-manifest.json");
-    let original_manifest = std::fs::read(&manifest).unwrap();
-    std::fs::remove_file(&manifest).unwrap();
-    assert!(AppState::new(config.clone()).await.is_err());
-    assert!(!manifest.exists());
-    assert_eq!(std::fs::read(&key_path).unwrap(), original_key);
-    std::fs::write(&manifest, original_manifest).unwrap();
+    wait_for_writer_drain(dir.path()).await;
+    for part in ["root_key", "wabi.sqlite3"] {
+        let (path, aside) = (dir.path().join("wabidb").join(part), dir.path().join("aside"));
+        std::fs::rename(&path, &aside).unwrap();
+        assert!(AppState::new(config.clone()).await.is_err(), "started without {part}");
+        assert!(!path.exists(), "made a new {part}");
+        std::fs::rename(&aside, &path).unwrap();
+    }
     writer_drain::app_state(&config).await.unwrap();
 }
 

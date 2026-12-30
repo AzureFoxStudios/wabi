@@ -958,11 +958,13 @@ async fn a_member_reads_reacts_and_removes_their_own_things_in_an_announcement_c
 async fn turn_into_announcement(state: &AppState, channel: &str) {
     let mut row = state.wdb.get_channel(channel).await.unwrap().unwrap();
     row.channel_kind = ChannelKind::Announcement;
-    wabidb::projections::channels::insert_raw_for_tests(
-        &state.wdb.engine().projection_state(),
-        channel,
-        &serde_json::to_vec(&row).unwrap(),
-    );
+    let (channel, row) = (channel.to_owned(), serde_json::to_vec(&row).unwrap());
+    state
+        .wdb
+        .engine()
+        .change_tables(move |state| wabidb::projections::channels::insert_raw_for_tests(state, &channel, &row))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

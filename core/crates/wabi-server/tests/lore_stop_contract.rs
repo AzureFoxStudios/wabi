@@ -34,7 +34,7 @@ async fn a_stop_waits_for_the_lore_change_that_runs_and_begins_no_other() {
     let _waiting = put("waiting.txt");
     tokio::time::sleep(Duration::from_millis(300)).await;
     let took = s.stop().await;
-    assert!(s.snapshot().is_file(), "no snapshot after {took:?}");
+    assert_eq!(s.left_in_the_log(), 0, "the database was not closed after {took:?}");
     std::fs::remove_file(&slow).unwrap();
 
     let dir = std::mem::replace(&mut s.dir, tempfile::tempdir().unwrap());

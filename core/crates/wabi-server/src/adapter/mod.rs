@@ -19,8 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use wabidb::domain::{
-    Ban, Channel, ChannelMember, EmojiRoleRule, Emote, Message, Reaction,
-    RetentionPolicy, RoleDefinition, User, UserLayout, Webhook,
+    Channel, ChannelMember, EmojiRoleRule, Emote, Message, Reaction, User, UserLayout, Webhook,
 };
 use wabidb::engine::wabi_store::WabiStore;
 use wabidb::engine::{WabiDbConfig, WabiDbEngine};
@@ -64,7 +63,9 @@ pub struct WdbAdapter {
     wiki_write: tokio::sync::Mutex<()>,
     /// Edit, delete and pin each read a message record and write it back
     /// whole; without this one of two at the same moment would undo the other.
-    message_rewrite: tokio::sync::Mutex<()>,
+    /// A room has its turn at one of these (`message_writes`), so rooms do not
+    /// wait for each other.
+    message_rewrite: [tokio::sync::Mutex<()>; 64],
     /// Per room somebody asked about, the messages that may be pinned (`pinned_messages`).
     pin_lists: std::sync::Mutex<std::collections::HashMap<String, messages_page::PinList>>,
     payment_write: tokio::sync::Mutex<()>,
@@ -209,7 +210,7 @@ impl WdbAdapter {
             project_run_write: tokio::sync::Mutex::new(()),
             project_task_write: tokio::sync::Mutex::new(()),
             wiki_write: tokio::sync::Mutex::new(()),
-            message_rewrite: tokio::sync::Mutex::new(()),
+            message_rewrite: std::array::from_fn(|_| tokio::sync::Mutex::new(())),
             pin_lists: Default::default(),
             payment_write: tokio::sync::Mutex::new(()),
             album_item_write: Default::default(),
@@ -756,33 +757,13 @@ impl WabiStore for WdbAdapter {
     }
 
     async fn update_user(&self, user_id: u64, updates: wabidb::domain::UserUpdate) -> Result<()> {
-        use wabidb::projections::users::{encode_record, UserRecord};
-
         let current = self
             .get_user(user_id)
             .await?
             .ok_or_else(|| WabiError::NotFound {
                 what: format!("User {} not found", user_id),
             })?;
-
-        let record = UserRecord {
-            user_id,
-            username: updates.username.unwrap_or_default(),
-            handle: current.handle,
-            color: updates.color.unwrap_or(current.color),
-            // Empty is an established no-password-change patch. Carrying the
-            // snapshot hash would let a delayed profile edit undo a reset.
-            password_hash: updates.password_hash.unwrap_or_default(),
-            is_registered: current.is_registered,
-            is_active: current.is_active,
-            created_at_micros: current.created_at_micros,
-            last_seen_micros: current.last_seen_micros,
-            profile_picture: updates.profile_picture.or(current.profile_picture),
-            username_font: updates.username_font.or(current.username_font),
-            bio: updates.bio.or(current.bio),
-            status_message: updates.status_message.or(current.status_message),
-        };
-        let payload = encode_record(&record);
+        let payload = wabidb::projections::users::encode_record(&changed_account(current, updates));
         self.run(
             user_id,
             "update_user",
@@ -1183,33 +1164,8 @@ impl WabiStore for WdbAdapter {
     }
 
     async fn delete_message(&self, message_id: &str, actor_user_id: u64) -> Result<()> {
-        use wabidb::projections::messages::{encode_record, MessageRecord};
-        let _rewrite = self.message_rewrite.lock().await;
-        if let Some(mut m) = self.get_message_typed(message_id).await? {
-            self.require_local_room_owner(&m.channel_id, "delete_message")?;
-            m.is_deleted = true;
-            m.edited_at_micros = Some(now_micros());
-            let mut record = MessageRecord::from(m);
-            // The event must not write the deleted text once more.
-            record.erase_content();
-            let payload = encode_record(&record);
-            let commit_seq = self
-                .run_room(
-                    &record.channel_id,
-                    actor_user_id,
-                    "delete_message",
-                    record.channel_id.clone(),
-                    "message_deleted",
-                    payload,
-                    true,
-                )
-                .await?;
-            // The `message_deleted` event empties the message in the read
-            // model. The original record stays in the encrypted segment. The trait returns (), so the commit seq is
-            // deliberately unused here.
-            let _ = commit_seq;
-        }
-        Ok(())
+        let Some(message) = self.get_message_typed(message_id).await? else { return Ok(()) };
+        self.erase_messages(&message.channel_id, &[message.message_id], actor_user_id).await
     }
 
     async fn edit_message(
@@ -1218,32 +1174,7 @@ impl WabiStore for WdbAdapter {
         actor_user_id: u64,
         new_content: &str,
     ) -> Result<()> {
-        use wabidb::projections::messages::{encode_record, MessageRecord};
-        let _rewrite = self.message_rewrite.lock().await;
-        if let Some(mut m) = self.get_message_typed(message_id).await? {
-            if m.is_deleted {
-                // Rewriting the record would bring a deleted message back.
-                return Err(WabiError::NotFound { what: format!("message {message_id}") });
-            }
-            self.require_local_room_owner(&m.channel_id, "edit_message")?;
-            m.content = new_content.to_string();
-            // Marked places and pages are positions in the old text.
-            m.extras.entities_json = None;
-            m.edited_at_micros = Some(now_micros());
-            let record = MessageRecord::from(m);
-            let payload = encode_record(&record);
-            self.run_room(
-                &record.channel_id,
-                actor_user_id,
-                "edit_message",
-                record.channel_id.clone(),
-                "message_edited",
-                payload,
-                true,
-            )
-            .await?;
-        }
-        Ok(())
+        self.rewrite_text(message_id, actor_user_id, new_content).await
     }
 
     async fn remove_reaction(&self, message_id: &str, user_id: u64, emote: &str) -> Result<()> {
@@ -3033,6 +2964,8 @@ impl WabiStore for WdbAdapter {
             true,
         )
         .await?;
+        // The block itself named who set it; nothing else says who took it off.
+        tracing::info!(user_id, by = actor_user_id, "[payments] block lifted");
         Ok(())
     }
 
@@ -3851,12 +3784,62 @@ impl WdbAdapter {
     }
 }
 
+/// What is saved when somebody changes their account. An empty name and an
+/// empty password say that these stay: with the ones of `current`, a change of
+/// the profile that was held up would undo a new password.
+fn changed_account(current: User, updates: wabidb::domain::UserUpdate) -> wabidb::projections::users::UserRecord {
+    wabidb::projections::users::UserRecord {
+        user_id: current.user_id,
+        username: updates.username.unwrap_or_default(),
+        handle: current.handle,
+        color: updates.color.unwrap_or(current.color),
+        password_hash: updates.password_hash.unwrap_or_default(),
+        is_registered: current.is_registered,
+        is_active: current.is_active,
+        created_at_micros: current.created_at_micros,
+        last_seen_micros: current.last_seen_micros,
+        profile_picture: updates.profile_picture.or(current.profile_picture),
+        username_font: updates.username_font.or(current.username_font),
+        bio: updates.bio.or(current.bio),
+        status_message: updates.status_message.or(current.status_message),
+    }
+}
+
+#[cfg(test)]
+mod delayed_change_tests {
+    use super::*;
+    use wabidb::domain::UserUpdate;
+
+    #[tokio::test]
+    async fn delayed_profile_event_cannot_restore_a_password_from_before_a_reset() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = WdbAdapter::open(folder.path()).await.unwrap();
+        let uid = store.create_user("profile-race", None, "old-password-hash").await.unwrap();
+        let bio = "profile submitted before password reset";
+        let before = store.get_user(uid).await.unwrap().unwrap();
+        let delayed = changed_account(before, UserUpdate { bio: Some(bio.into()), ..Default::default() });
+        let reset = UserUpdate {
+            password_hash: Some("new-password-hash".into()),
+            username: Some("new-login-name".into()),
+            ..Default::default()
+        };
+        store.update_user(uid, reset).await.unwrap();
+        let payload = wabidb::projections::users::encode_record(&delayed);
+        store.run(uid, "update_user", format!("user:{uid}"), "user_updated", payload, true).await.unwrap();
+
+        let user = store.get_user(uid).await.unwrap().unwrap();
+        assert_eq!(user.password_hash, "new-password-hash", "profile writes must never carry a credential replacement");
+        assert_eq!(user.username, "new-login-name", "a bio-only patch must not restore a stale login name");
+        assert_eq!(user.bio.as_deref(), Some(bio));
+    }
+}
+
 #[cfg(test)]
 mod breakout_channel_security_tests {
     use super::*;
 
     #[tokio::test]
-    async fn breakout_parent_is_in_initial_commit_and_survives_full_event_replay() {
+    async fn breakout_parent_is_in_initial_commit_and_survives_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let adapter = WdbAdapter::open(dir.path()).await.unwrap();
         let owner = adapter.create_user("breakout-owner", None, "test-hash").await.unwrap();
@@ -3867,7 +3850,6 @@ mod breakout_channel_security_tests {
             "parent authority must be in the creation commit, not a later patch");
         assert_eq!(adapter.get_channel(&child).await.unwrap().unwrap().parent_id.as_deref(), Some(parent.as_str()));
         drop(adapter);
-        wabidb::store::ProjectionState::remove_saved_projections_for_tests(dir.path());
         // Dropping does not wait for the engine to stop: retry only on
         // `AlreadyRunning`, every 10 ms, up to 5 s.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);

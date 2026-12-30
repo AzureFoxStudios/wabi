@@ -226,10 +226,7 @@ async fn an_older_item_names_nobody_and_keeps_the_old_rule() {
     let album = Album::start(ChannelKind::Gallery).await;
     let server = &album.server;
     let item = album.added(server.ben, "anna.png").await;
-    let state = server.state.wdb.engine().projection_state();
-    let mut old = AlbumItemsProjection::get_item(&state, &album.id, &item).unwrap().unwrap();
-    old.added_by_user_id = None;
-    state.insert("album_items", encode_key(&album.id, &item), encode_record(&old)).unwrap();
+    album.make_old(&item).await;
 
     let (_, listed) = server.get(&album.items(), server.ben).await;
     assert!(listed["items"][0].get("added_by").is_none(), "{listed}");
@@ -378,11 +375,12 @@ impl Album {
     }
 
     /// The stored item as it was before the adder was recorded.
-    fn make_old(&self, item: &str) {
-        let state = self.server.state.wdb.engine().projection_state();
-        let mut old = AlbumItemsProjection::get_item(state, &self.id, item).unwrap().unwrap();
+    async fn make_old(&self, item: &str) {
+        let engine = self.server.state.wdb.engine();
+        let mut old = AlbumItemsProjection::get_item(engine.projection_state(), &self.id, item).unwrap().unwrap();
         old.added_by_user_id = None;
-        state.insert("album_items", encode_key(&self.id, item), encode_record(&old)).unwrap();
+        let key = encode_key(&self.id, item);
+        engine.change_tables(move |state| state.insert("album_items", key, encode_record(&old))).await.unwrap();
     }
 }
 
@@ -394,7 +392,7 @@ async fn the_order_of_an_album_is_saved_for_everybody() {
     for _ in 0..4 {
         ids.push(album.added(server.ben, "anna.png").await);
     }
-    album.make_old(&ids[1]);
+    album.make_old(&ids[1]).await;
     assert_eq!(album.listed().await, ids, "by age until somebody arranges it");
     assert!(server.state.wdb.list_items(&album.id).await.unwrap().iter().all(|item| item.sort_order == 0));
 
@@ -408,7 +406,7 @@ async fn the_order_of_an_album_is_saved_for_everybody() {
     assert_eq!(seen["items"][0]["added_by"], server.ben);
     assert!(seen["items"][1].get("added_by").is_none());
     let state = server.state.wdb.engine().projection_state();
-    let version = |id: &str| state.get("album_items", &encode_key(&album.id, id)).unwrap()[14];
+    let version = |id: &str| state.get("album_items", &encode_key(&album.id, id)).unwrap().unwrap()[14];
     assert_eq!((version(&ids[1]), version(&ids[2])), (1, 2));
 
     // The same order again writes nothing; one move writes one commit.

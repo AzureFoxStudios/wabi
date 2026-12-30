@@ -58,11 +58,10 @@ async fn saved_before_the_decision(delay: Duration, in_document: bool) -> bool {
     let (room, other) = (community_room(&server, "from").await, community_room(&server, "to").await);
     let (name, message) = post(&server, server.anna, &room).await;
     // A server with some documents, so that looking takes a moment.
-    let state = server.state.wdb.engine().projection_state().clone();
-    for n in 0..3000 {
-        state.insert(wabidb::projections::workspace::INDEX, format!("filler:{n:05}").into_bytes(),
-            json!({"update": STANDARD.encode(vec![7u8; 30_000])}).to_string().into_bytes()).unwrap();
-    }
+    server.state.wdb.engine().change_tables(|state| {
+        let text = json!({"update": STANDARD.encode(vec![7u8; 30_000])}).to_string();
+        (0..1000).try_for_each(|n| state.insert(wabidb::projections::workspace::INDEX, format!("filler:{n:05}"), &text))
+    }).await.unwrap();
     let (mine, id, gone) = (server.clone(), room.clone(), message.clone());
     let delete = tokio::spawn(async move { deleted(&mine, mine.anna, &id, &gone).await });
     while !server.state.wdb.get_message_typed(&message).await.unwrap().is_none_or(|m| m.is_deleted) { tokio::time::sleep(Duration::from_millis(1)).await; }

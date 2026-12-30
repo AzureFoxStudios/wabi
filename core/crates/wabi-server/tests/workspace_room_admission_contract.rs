@@ -5,9 +5,10 @@ mod writer_drain;
 use wabi_server::adapter::WdbAdapter;
 use wabidb::{
     domain::ChannelKind,
-    engine::{locks::ProjectionState, wabi_store::WabiStore, WabiDbConfig},
+    engine::{wabi_store::WabiStore, WabiDbConfig},
     projections::{forum::ForumProjection, incidents::IncidentProjection, room_placement},
     command::{CommandCommit, EventToWrite},
+    store::ProjectionState,
 };
 
 fn config(path: &std::path::Path) -> WabiDbConfig {

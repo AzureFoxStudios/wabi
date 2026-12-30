@@ -9,7 +9,9 @@ use std::{path::Path, sync::Arc, time::Duration};
 use wabi_server::{
     adapter::WdbAdapter,
     config::{LoreAddonConfig, ServerConfig, ServerRole},
-    instance_archive::{restore_inactive, LiveCheckpointMetadata, LiveExportLimits},
+    instance_archive::{
+        restore_inactive, verify_inactive_live, LiveArchiveReceipt, LiveCheckpointMetadata, LiveExportLimits, VerifyLimits,
+    },
     instance_checkpoint::InstanceCheckpointBoundary,
     state::AppState,
     upload_registry::UploadKind,
@@ -80,29 +82,20 @@ fn fixture_path(path: &Path) -> &str {
     path.to_str().unwrap()
 }
 
-async fn inactive_refused(
-    target: &Path,
-    receipt: &wabi_server::instance_archive::LiveArchiveReceipt,
-    archive: &Path,
-    identity: &Path,
-) {
-    assert!(wabi_server::instance_archive::verify_inactive_live(
-        target, receipt, archive, identity,
-        wabidb::engine::offline_inspect::InspectionLimits::default(),
-    ).await.is_err(), "invalid inactive fixture was accepted");
+fn inactive_refused(target: &Path, receipt: &LiveArchiveReceipt, archive: &Path, identity: &Path) {
+    let verified = verify_inactive_live(target, receipt, archive, identity, VerifyLimits::default());
+    assert!(verified.is_err(), "invalid inactive fixture was accepted");
     assert_eq!(std::fs::read(target.join("data/wabidb/writer-fenced-v1")).unwrap(), b"fenced\n");
     assert_eq!(std::fs::read(target.join("data/wabidb/live-checkpoint-v1")).unwrap(),
         b"inactive live checkpoint; promotion requires a separate verified protocol\n");
 }
 
-async fn inactive_edit_refused(
-    path: &Path, replacement: &[u8], target: &Path,
-    receipt: &wabi_server::instance_archive::LiveArchiveReceipt,
-    archive: &Path, identity: &Path,
+fn inactive_edit_refused(
+    path: &Path, replacement: &[u8], target: &Path, receipt: &LiveArchiveReceipt, archive: &Path, identity: &Path,
 ) {
     let original = std::fs::read(path).unwrap();
     std::fs::write(path, replacement).unwrap();
-    inactive_refused(target, receipt, archive, identity).await;
+    inactive_refused(target, receipt, archive, identity);
     assert_eq!(std::fs::read(path).unwrap(), replacement, "verification repaired private input");
     std::fs::write(path, original).unwrap();
 }
@@ -278,18 +271,10 @@ async fn encrypted_live_archive_preserves_active_keys_security_retained_state_an
         std::fs::read(restored_uploads.join("kept.bin")).unwrap(),
         b"retained upload fixture bytes"
     );
-    let offline = wabi_server::instance_archive::verify_inactive_live(
-        &target,
-        &receipt,
-        &output,
-        &key_file,
-        wabidb::engine::offline_inspect::InspectionLimits::default(),
-    )
-    .await
-    .unwrap();
-    assert!(offline.database.full_history_replayed);
-    assert!(offline.database.persisted_projection_matches);
-    assert_eq!(offline.database.applied_commit_seq, seq);
+    let verify = || verify_inactive_live(&target, &receipt, &output, &key_file, VerifyLimits::default());
+    let offline = verify().unwrap();
+    assert!(!offline.made_from_a_log);
+    assert_eq!(offline.database.watermark, seq);
     assert!(offline.active_bundle_keys_match && offline.inactive_guards_preserved);
     assert!(offline.source_receipt_matched);
     assert_eq!(offline.published_uploads_checked, 1);
@@ -300,59 +285,56 @@ async fn encrypted_live_archive_preserves_active_keys_security_retained_state_an
     assert!(!public.contains(&hex::encode(active_root)));
     assert!(!public.contains(&data.to_string_lossy().to_string()));
 
-    // A pass must not stand for rows nobody looked at: a read model that is
-    // there but was not compared with the log refuses, and says why.
-    let read_model = restored_data.join("wabidb/projections/read-model.sqlite3");
-    assert!(!read_model.exists(), "a live backup carries no read model");
-    std::fs::write(&read_model, b"not a database").unwrap();
-    let refused = wabi_server::instance_archive::verify_inactive_live(
-        &target, &receipt, &output, &key_file,
-        wabidb::engine::offline_inspect::InspectionLimits::default(),
-    ).await.err().expect("a read model nobody compared was accepted").to_string();
-    assert!(refused.contains("the projection read model exists and was not compared with the log"), "{refused}");
-    std::fs::remove_file(&read_model).unwrap();
-    wabi_server::instance_archive::verify_inactive_live(
-        &target, &receipt, &output, &key_file,
-        wabidb::engine::offline_inspect::InspectionLimits::default(),
-    ).await.expect("the copy is whole again, so the refusals below have their own reasons");
+    // Rows are looked at, not only counted: one changed message is refused.
+    let database = restored_data.join("wabidb/wabi.sqlite3");
+    let whole = std::fs::read(&database).unwrap();
+    let changed = rusqlite::Connection::open(&database)
+        .unwrap()
+        .execute("UPDATE messages SET record = x'00' WHERE message_id = ?1", [&retained])
+        .unwrap();
+    assert_eq!(changed, 1);
+    let refused = verify().err().expect("a changed message was accepted").to_string();
+    assert!(refused.contains("the database is not the one"), "{refused}");
+    std::fs::write(&database, whole).unwrap();
+    verify().expect("the copy is whole again, so the refusals below have their own reasons");
 
     // Reject source mismatches, private-header tampering, damaged publication
     // and unknown state loss without repairing files or releasing live guards.
     let mut wrong_receipt = receipt.clone();
-    wrong_receipt.commit_prefix_fingerprint = "00".repeat(32);
-    inactive_refused(&target, &wrong_receipt, &output, &key_file).await;
+    wrong_receipt.content_fingerprint = "00".repeat(32);
+    inactive_refused(&target, &wrong_receipt, &output, &key_file);
     wrong_receipt = receipt.clone();
     wrong_receipt.inventory_sha256 = "00".repeat(32);
-    inactive_refused(&target, &wrong_receipt, &output, &key_file).await;
+    inactive_refused(&target, &wrong_receipt, &output, &key_file);
     wrong_receipt = receipt.clone();
     wrong_receipt.encrypted_archive_sha256 = "00".repeat(32);
-    inactive_refused(&target, &wrong_receipt, &output, &key_file).await;
+    inactive_refused(&target, &wrong_receipt, &output, &key_file);
     wrong_receipt = receipt.clone();
     wrong_receipt.file_count += 1;
-    inactive_refused(&target, &wrong_receipt, &output, &key_file).await;
+    inactive_refused(&target, &wrong_receipt, &output, &key_file);
     for (path, replacement) in [
         (restored_data.join("jwt_secret"), b"invalid signing fixture".as_slice()),
         (restored_data.join("unknown/new-component.json"), b"changed opaque fixture".as_slice()),
         (restored_uploads.join("kept.bin"), b"different upload fixture bytes".as_slice()),
         (restored_data.join("upload_registry.json"), b"{\"files\":{},\"revoked\":[]}".as_slice()),
     ] {
-        inactive_edit_refused(&path, replacement, &target, &receipt, &output, &key_file).await;
+        inactive_edit_refused(&path, replacement, &target, &receipt, &output, &key_file);
     }
     let mut changed_metadata = serde_json::to_value(&metadata).unwrap();
     changed_metadata["capturedAtUnixMs"] = serde_json::json!(metadata.captured_at_unix_ms + 1);
     inactive_edit_refused(&target.join("live-checkpoint.json"),
-        &serde_json::to_vec(&changed_metadata).unwrap(), &target, &receipt, &output, &key_file).await;
+        &serde_json::to_vec(&changed_metadata).unwrap(), &target, &receipt, &output, &key_file);
     std::fs::remove_dir(restored_data.join("unknown/empty")).unwrap();
-    inactive_refused(&target, &receipt, &output, &key_file).await;
+    inactive_refused(&target, &receipt, &output, &key_file);
     std::fs::create_dir(restored_data.join("unknown/empty")).unwrap();
     let addons = restored_data.join("addons.json");
     let old_addons = std::fs::read(&addons).ok();
     std::fs::write(&addons, b"{\"switches\":{\"lore\":true}}").unwrap();
-    inactive_refused(&target, &receipt, &output, &key_file).await;
+    inactive_refused(&target, &receipt, &output, &key_file);
     if let Some(bytes) = old_addons { std::fs::write(&addons, bytes).unwrap(); }
     else { std::fs::remove_file(&addons).unwrap(); }
     std::fs::create_dir(target.join("plugins")).unwrap();
-    inactive_refused(&target, &receipt, &output, &key_file).await;
+    inactive_refused(&target, &receipt, &output, &key_file);
     std::fs::remove_dir(target.join("plugins")).unwrap();
 
     // Exercise the actual operator command, including redacted failure output.
@@ -397,14 +379,14 @@ async fn encrypted_live_archive_preserves_active_keys_security_retained_state_an
     let projection = inspected.engine().projection_state();
     use wabidb::projections::{auth_revocations as revocations, recovery_codes as codes};
     let key = b"token:fixture-denial";
-    let bytes = projection.get(revocations::INDEX, key).unwrap();
+    let bytes = projection.get(revocations::INDEX, key).unwrap().unwrap();
     assert!(matches!(
         revocations::decode_value(key, &bytes).unwrap(),
         revocations::Value::Token { .. }
     ));
     let digest = hex::encode(Sha256::digest(code.as_bytes()));
     let key = codes::code_key(&digest);
-    let bytes = projection.get(codes::INDEX, &key).unwrap();
+    let bytes = projection.get(codes::INDEX, &key).unwrap().unwrap();
     assert!(matches!(
         codes::decode_value(&key, &bytes).unwrap(),
         codes::Value::Code { consumed: true, .. }

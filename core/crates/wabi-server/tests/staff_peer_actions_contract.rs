@@ -386,14 +386,14 @@ const SWITCH_OFF_STATES: [Option<&str>; 3] = [
 
 /// Overwrites an account's stored role row with bytes that do not decode
 /// (the rbac_roles key layout: workspace length, workspace, user id).
-fn corrupt_role_row(state: &AppState, uid: u64) {
+async fn corrupt_role_row(state: &AppState, uid: u64) {
     let workspace = "default-workspace";
     let mut key = (workspace.len() as u64).to_le_bytes().to_vec();
     key.extend_from_slice(workspace.as_bytes());
     key.extend_from_slice(&uid.to_le_bytes());
-    let projection = state.wdb.engine().projection_state();
-    assert!(projection.get("rbac_roles", &key).unwrap().is_some(), "the key layout matches the stored row");
-    projection.insert("rbac_roles", key, b"not a role record".to_vec()).unwrap();
+    let engine = state.wdb.engine();
+    assert!(engine.projection_state().get("rbac_roles", &key).unwrap().is_some(), "the key layout matches the stored row");
+    engine.change_tables(|state| state.insert("rbac_roles", key, "not a role record")).await.unwrap();
 }
 
 /// owner, stored admins A and B, moderators M and N, member U, an admin whose
@@ -422,7 +422,7 @@ async fn matrix(state: &AppState) -> Matrix {
             .await
             .unwrap();
     }
-    corrupt_role_row(state, ids[6]);
+    corrupt_role_row(state, ids[6]).await;
     let ids: Vec<i64> = ids.into_iter().map(|id| id as i64).collect();
     assert_eq!(state.staff_rank(ids[7]).await, Some(2));
     assert_eq!(state.staff_rank(ids[6]).await, None);
@@ -1096,12 +1096,14 @@ async fn switch_on_peer_lift_only_for_non_owner_placed() {
 
     // An unattributed restriction (written before actor metadata) is not
     // shown to be non-owner, so the peer lift refuses it.
-    let ps = state.wdb.engine().projection_state();
-    let seq = ps.applied_commit_seq();
-    ps.insert(MUTES, encode_key(&room, admin_b), serde_json::to_vec(&json!({"channel_id": room, "user_id": admin_b,
-        "muted_by_user_id": 0, "until_micros": i64::MAX, "set_at_micros": 0})).unwrap()).unwrap();
-    ps.insert(DEAFENS, encode_key(&room, admin_b), serde_json::to_vec(&json!({"channel_id": room, "user_id": admin_b,
-        "deafened_by_user_id": 0, "set_at_micros": 0})).unwrap()).unwrap();
+    let seq = applied(&state);
+    let key = encode_key(&room, admin_b);
+    let muted = json!({"channel_id": room, "user_id": admin_b, "muted_by_user_id": 0, "until_micros": i64::MAX, "set_at_micros": 0});
+    let deafened = json!({"channel_id": room, "user_id": admin_b, "deafened_by_user_id": 0, "set_at_micros": 0});
+    state.wdb.engine().change_tables(move |state| {
+        state.insert(MUTES, &key, muted.to_string())?;
+        state.insert(DEAFENS, &key, deafened.to_string())
+    }).await.unwrap();
     a_c.settle().await;
     a_c.events.clear();
     for (_, _, lift, error, _, _, unattributed) in cases {

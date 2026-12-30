@@ -365,17 +365,11 @@ async fn deactivated_account_gets_no_push() {
     let f = fixture().await;
     register(&f.state, record(f.a, "a-phone", "a-session", now())).await;
     assert_eq!(deliverable(&f.state, f.a).await, ["a-phone"]);
-    let projection = f.state.wdb.engine().projection_state();
-    let mut user = wabidb::projections::users::decode_record(
-        &projection.get("users", &f.a.to_be_bytes()).unwrap(),
-    )
-    .unwrap();
+    use wabidb::projections::users::{decode_record, encode_record};
+    let (engine, key) = (f.state.wdb.engine(), f.a.to_be_bytes());
+    let mut user = decode_record(&engine.projection_state().get("users", &key).unwrap().unwrap()).unwrap();
     user.is_active = false;
-    projection.insert(
-        "users",
-        f.a.to_be_bytes().to_vec(),
-        wabidb::projections::users::encode_record(&user),
-    ).unwrap();
+    engine.change_tables(move |state| state.insert("users", key, encode_record(&user))).await.unwrap();
     assert!(deliverable(&f.state, f.a).await.is_empty(), "an inactive account still gets push");
     assert_eq!(stored(&f.state, f.a).await, ["a-phone"], "the record is kept, not deleted");
 }

@@ -240,7 +240,7 @@ pub(crate) async fn apply_channel_retention(
     for room in breakouts.iter().filter(|room| inside.contains(room)) {
         let guard = state.retention_policy_lock.write().await;
         // Somebody may have given it its own time just now.
-        if retention_label(state, room).await? != label && followers(dir, channel_id)?.contains(room) {
+        if retention_label(state, room).await != label && followers(dir, channel_id)?.contains(room) {
             apply_to_one_channel(state, &guard, room, &label).await?;
             followed.push(room.as_str());
         }
@@ -260,17 +260,10 @@ pub(crate) async fn keep_breakout_as(state: &AppState, room: &str, label: &str) 
     apply_to_one_channel(state, &guard, room, label).await
 }
 
-/// How long this channel keeps its chat now. Rooms from before exact labels have
-/// only a number of days, or nothing, which means a day.
-pub(crate) async fn retention_label(state: &AppState, channel_id: &str) -> Result<String> {
-    if let Some(current) = state.channel_auto_delete_label.read().await.get(channel_id).cloned() {
-        return Ok(current);
-    }
-    Ok(match state.wdb.get_channel_retention(channel_id).await? {
-        Some(policy) if policy.days == 0 => "forever".to_string(),
-        Some(policy) => format!("{}d", policy.days),
-        None => "24h".to_string(),
-    })
+/// How long this channel keeps its chat now.
+pub(crate) async fn retention_label(state: &AppState, channel_id: &str) -> String {
+    let chosen = state.channel_auto_delete_label.read().await.get(channel_id).cloned();
+    chosen.unwrap_or_else(|| crate::api::retention_policy::WITHOUT_A_CHOICE.into())
 }
 
 /// A deleted room has no rule about its chat any more.
@@ -290,14 +283,13 @@ async fn apply_to_one_channel(state: &AppState, _guard: &tokio::sync::RwLockWrit
             .filter(|ms| *ms > 0 && *ms <= 365 * 86_400_000)
             .ok_or_else(|| AppError::BadRequest("Unsupported retention duration".into()))?)
     };
-    let previous_label = retention_label(state, channel_id).await?;
+    let previous_label = retention_label(state, channel_id).await;
     crate::api::retention_policy::compact_empty_epochs(&state.config.data_dir, channel_id, |from, through| {
         Ok(!wabidb::projections::messages::MessagesProjection::list_messages_in_time_range(
             &state.wdb.engine().projection_state(), channel_id, from, through, 1,
         )?.is_empty())
     }).map_err(|e| AppError::Internal(format!("compact retention history: {e}")))?;
-    // The exact file is authoritative. Failed writes must not change runtime
-    // behavior or the database's legacy whole-day compatibility record.
+    // The file is what counts. When it cannot be written, nothing changes.
     crate::api::retention_policy::set_with_previous(&state.config.data_dir, channel_id, &label, &previous_label)
         .map_err(|e| AppError::Internal(format!("persist exact retention: {e}")))?;
     {
@@ -328,14 +320,10 @@ async fn get_channel_retention_epochs(
     let channel = crate::channel_access::require_access(&state, auth.user_id, &id).await?;
     let mut epochs = match crate::api::retention_policy::epochs(&state.config.data_dir, &id)? {
         Some(epochs) => epochs,
-        None => {
-            let label = match state.wdb.get_channel_retention(&id).await? {
-                Some(policy) if policy.days == 0 => "forever".to_string(),
-                Some(policy) => format!("{}d", policy.days),
-                None => "24h".to_string(),
-            };
-            vec![crate::api::retention_policy::RetentionEpoch { from_micros: 0, label }]
-        }
+        None => vec![crate::api::retention_policy::RetentionEpoch {
+            from_micros: 0,
+            label: crate::api::retention_policy::WITHOUT_A_CHOICE.into(),
+        }],
     };
     if let Some(cutoff) = crate::channel_access::dm_history_cutoff(&state, auth.user_id, &channel)? {
         // For somebody who deleted this DM once, the choice that held then is

@@ -1101,17 +1101,13 @@ mod tests {
             .await
             .unwrap();
         state.bot_registry.create(bot).await.unwrap();
-        let projection = state.wdb.engine().projection_state();
+        let (engine, key) = (state.wdb.engine(), inactive.to_be_bytes());
         let mut record = wabidb::projections::users::decode_record(
-            &projection.get("users", &inactive.to_be_bytes()).unwrap(),
+            &engine.projection_state().get("users", &key).unwrap().unwrap(),
         )
         .unwrap();
         record.is_active = false;
-        projection.insert(
-            "users",
-            inactive.to_be_bytes().to_vec(),
-            encode_record(&record),
-        ).unwrap();
+        engine.change_tables(move |state| state.insert("users", key, encode_record(&record))).await.unwrap();
         let mut stepup_claims = JwtClaims {
             sub: actor.user_id.to_string(),
             username: actor.username.clone(),

@@ -217,27 +217,21 @@ async fn open(data_dir: &Path) -> Fixture {
 
 /// Switch an account off in the users projection (pattern from
 /// `auth_credentials.rs`'s owner-target tests).
-fn switch_off(state: &AppState, user_id: i64) {
-    set_active(state, user_id, false);
+async fn switch_off(state: &AppState, user_id: i64) {
+    set_active(state, user_id, false).await;
 }
 
 /// Switch an account back on, the same way.
-fn switch_on(state: &AppState, user_id: i64) {
-    set_active(state, user_id, true);
+async fn switch_on(state: &AppState, user_id: i64) {
+    set_active(state, user_id, true).await;
 }
 
-fn set_active(state: &AppState, user_id: i64, active: bool) {
-    let projection = state.wdb.engine().projection_state();
-    let key = (user_id as u64).to_be_bytes();
-    let mut record =
-        wabidb::projections::users::decode_record(&projection.get("users", &key).unwrap())
-            .unwrap();
+async fn set_active(state: &AppState, user_id: i64, active: bool) {
+    use wabidb::projections::users::{decode_record, encode_record};
+    let (engine, key) = (state.wdb.engine(), (user_id as u64).to_be_bytes());
+    let mut record = decode_record(&engine.projection_state().get("users", &key).unwrap().unwrap()).unwrap();
     record.is_active = active;
-    projection.insert(
-        "users",
-        key.to_vec(),
-        wabidb::projections::users::encode_record(&record),
-    ).unwrap();
+    engine.change_tables(move |state| state.insert("users", key, encode_record(&record))).await.unwrap();
 }
 
 async fn owner_access(state: &Arc<AppState>, viewer: i64) -> serde_json::Value {
@@ -303,7 +297,7 @@ async fn banned_and_switched_off_devices_leave_the_listener_and_return_on_unban(
         .restrict_channel("p1-channel-2", c, "timeout", Some(4_000_000_000))
         .await
         .unwrap();
-    switch_off(&state, b);
+    switch_off(&state, b).await;
     let keys_before = std::fs::read(data_dir.join("tailcat/keys.json")).unwrap();
 
     // 1) The listener starts with the owner's and C's keys only.
@@ -348,7 +342,7 @@ async fn banned_and_switched_off_devices_leave_the_listener_and_return_on_unban(
     // 4b) Switching B back on and asking for a re-check brings B back, with
     // one restart and no new registration.
     let before = spawn_count(&args_log);
-    switch_on(&state, b);
+    switch_on(&state, b).await;
     state.tailcat.recheck_key_owners().await;
     let args = wait_for_spawn_after(&args_log, before, "after switching B back on").await;
     assert!(args.contains(&nodekey('3')), "switched-on B's key did not come back: {args}");
@@ -424,8 +418,8 @@ async fn switching_the_owner_off_keeps_the_owners_devices_on_the_listener() {
     assert!(args.contains(&nodekey('1')) && args.contains(&nodekey('2')), "{args}");
 
     let before = spawn_count(&args_log);
-    switch_off(&state, owner);
-    switch_off(&state, a);
+    switch_off(&state, owner).await;
+    switch_off(&state, a).await;
     state.tailcat.recheck_key_owners().await;
     let args = wait_for_spawn_after(&args_log, before, "after switching A off").await;
     tokio::time::sleep(Duration::from_millis(600)).await;
@@ -797,22 +791,24 @@ async fn an_unreadable_row_cuts_off_the_member_but_never_the_owner() {
     state.tailcat.recheck_key_owners().await;
     wait_for_list(&r.log, "1235", "C is banned again").await;
 
-    let projection = state.wdb.engine().projection_state();
-    let row = |id: i64| (id as u64).to_be_bytes().to_vec();
-    let good_c = projection.get("users", &row(r.f.c)).unwrap();
-    let damage = |id: i64| {
-        projection.insert("users", row(id), b"not a user record".to_vec()).unwrap()
+    let engine = state.wdb.engine();
+    let row = |id: i64| (id as u64).to_be_bytes();
+    let good_c = engine.projection_state().get("users", &row(r.f.c)).unwrap().unwrap();
+    let put = async |id: i64, bytes: Vec<u8>| {
+        let key = row(id);
+        engine.change_tables(move |state| state.insert("users", key, bytes)).await.unwrap()
     };
-    damage(r.f.c);
+    let damage = async |id: i64| put(id, b"not a user record".to_vec()).await;
+    damage(r.f.c).await;
     blacklist.remove_user(r.f.c).await.unwrap();
     state.tailcat.recheck_key_owners().await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(on_list(&r.log), "1235", "an account that cannot be read is left off");
-    projection.insert("users", row(r.f.c), good_c.to_vec()).unwrap();
+    put(r.f.c, good_c).await;
     wait_for_list(&r.log, "12345", "C comes back by itself once the row reads").await;
 
-    damage(r.f.owner);
-    damage(r.f.a);
+    damage(r.f.owner).await;
+    damage(r.f.a).await;
     state.tailcat.recheck_key_owners().await;
     wait_for_list(&r.log, "145", "the owner stays, A is left off").await;
     assert_eq!(state.tailcat.key_owner_access(r.f.owner).await, "member");
@@ -890,8 +886,8 @@ async fn a_damaged_key_file_is_said_plainly_and_the_owner_can_still_connect() {
 async fn an_account_shown_as_unknown_is_off_the_listener() {
     let r = running().await;
     let state = r.f.state.clone();
-    state.wdb.engine().projection_state().insert("users", (r.f.c as u64).to_be_bytes().to_vec(),
-        b"not a user record".to_vec()).unwrap();
+    let key = (r.f.c as u64).to_be_bytes();
+    state.wdb.engine().change_tables(move |state| state.insert("users", key, "not a user record")).await.unwrap();
     assert_eq!(access_of(&owner_access(&state, r.f.viewer).await, "c-key"), "unknown");
     wait_for_list(&r.log, "1235", "the unknown account's device leaves").await;
     r.stop().await;

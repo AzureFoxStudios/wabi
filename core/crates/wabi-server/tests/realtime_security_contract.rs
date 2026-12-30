@@ -1639,85 +1639,14 @@ fn files_containing(root: &Path, needle: &[u8]) -> Vec<std::path::PathBuf> {
     found
 }
 
-/// Every committed event in the WabiDB log, decoded through the engine's own
-/// key registry: `(stream id, event type, payload)`. Segments hold only
-/// AES-GCM ciphertext, so a byte scan of them cannot see what an event says;
-/// this reads what the server actually stored. A record that does not
-/// decrypt fails the test rather than being skipped.
-async fn decoded_events(state: &AppState) -> Vec<(String, String, Vec<u8>)> {
-    use wabidb::{
-        crypto::aes_gcm_record::decrypt_record, command::ReplayEnvelope,
-        stream_log::segment_reader::SegmentReader,
-    };
-    let engine = state.wdb.engine();
-    let streams = engine.data_dir().join("streams");
-    let mut decoded = Vec::new();
-    let mut segments = 0;
-    for kind in std::fs::read_dir(&streams).unwrap().flatten() {
-        let Ok(stream_dirs) = std::fs::read_dir(kind.path()) else { continue };
-        for stream_dir in stream_dirs.flatten() {
-            let dir_name = stream_dir.file_name().to_string_lossy().into_owned();
-            let candidates = wabidb::sequencer::stream_id_candidates(&dir_name);
-            let Ok(files) = std::fs::read_dir(stream_dir.path().join("events")) else { continue };
-            for file in files.flatten() {
-                let path = file.path();
-                if path.extension() != Some(std::ffi::OsStr::new("wseg")) {
-                    continue;
-                }
-                segments += 1;
-                let records = SegmentReader::open(&path)
-                    .await
-                    .unwrap()
-                    .read_records()
-                    .await
-                    .unwrap();
-                for record in records {
-                    let stream = candidates
-                        .iter()
-                        .find(|id| {
-                            wabidb::stream_identity::stream_id_hash(id)
-                                == record.header.stream_id_hash
-                        })
-                        .unwrap_or_else(|| panic!("no stream id for a record in {path:?}"));
-                    let key = engine
-                        .key_registry()
-                        .lock()
-                        .await
-                        .get_active_key(stream, record.header.commit_seq)
-                        .unwrap()
-                        .key_material;
-                    let plaintext = decrypt_record(
-                        &key,
-                        record.header.commit_seq,
-                        &record.header.encode(),
-                        &record.payload,
-                    )
-                    .unwrap_or_else(|error| panic!("record in {path:?} did not decode: {error}"));
-                    let envelope: ReplayEnvelope = serde_json::from_slice(&plaintext).unwrap();
-                    decoded.push((envelope.stream_id, envelope.event_type, envelope.payload));
-                }
-            }
-        }
-    }
-    assert!(segments > 0, "no event segments found under {streams:?}");
-    decoded
-}
-
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack.windows(needle.len()).any(|window| window == needle)
-}
-
 /// A direct person-to-person transfer (question 27): the offer, answer and
 /// connection candidates pass through the server only to the recipient's
 /// account room. Staff cannot join another account's room and receive none of
 /// the signaling. The server stores neither the file name nor the transfer
-/// id: no decoded WabiDB event (the encrypted event log, read through the
-/// engine's keys) holds them, and no file under the data or uploads tree
-/// holds them in plain bytes (the SQLite read model, uploads and any other
-/// plaintext file). A control message shows the decoded check sees what a
-/// byte scan of the encrypted segments cannot. This covers stored data only,
-/// not log output: tests install no file logger, so what a trace-level log
-/// would hold is not checked here.
+/// id: no file under the data or uploads tree holds them, the database and its
+/// log among them. A control message shows that such a look finds what is
+/// stored. This covers stored data only, not log output: tests install no file
+/// logger, so what a trace-level log would hold is not checked here.
 #[tokio::test]
 async fn direct_transfer_offers_reach_only_the_recipient_not_staff() {
     let dir = tempfile::tempdir().unwrap();
@@ -1785,8 +1714,7 @@ async fn direct_transfer_offers_reach_only_the_recipient_not_staff() {
         assert!(leaked.is_empty(), "transfer signaling reached staff: {leaked:?}");
     }
 
-    // Control: an ordinary message the server does store. The decoded
-    // check finds its text; a byte scan of the encrypted segments does not.
+    // Control: an ordinary message the server does store is found.
     let marker = "control-marker-q27-stored-message";
     let room = state
         .wdb
@@ -1805,29 +1733,9 @@ async fn direct_transfer_offers_reach_only_the_recipient_not_staff() {
         )
         .await;
     sender.event("message-accepted").await;
-    assert!(
-        decoded_events(&state)
-            .await
-            .iter()
-            .any(|(_, _, payload)| contains(payload, marker.as_bytes())),
-        "the decoded-event check cannot see a stored message"
-    );
-    let segments_dir = state.wdb.engine().data_dir().join("streams");
-    assert!(
-        files_containing(&segments_dir, marker.as_bytes()).is_empty(),
-        "segments hold plain bytes; the byte scan alone would cover them"
-    );
+    let database = state.wdb.engine().data_dir();
+    assert!(!files_containing(database, marker.as_bytes()).is_empty(), "this look does not see a stored message");
 
-    // The encrypted event log, decoded.
-    for (stream, event_type, payload) in decoded_events(&state).await {
-        for needle in [&b"secret-plans.pdf"[..], &b"t-27"[..]] {
-            assert!(
-                !contains(event_type.as_bytes(), needle) && !contains(&payload, needle),
-                "transfer stored as WabiDB event {event_type} on {stream}"
-            );
-        }
-    }
-    // Plaintext stores: the read model, uploads and every other plain file.
     let uploads = Path::new(&state.config.uploads_dir).to_path_buf();
     for root in [dir.path().to_path_buf(), uploads] {
         for needle in [&b"secret-plans.pdf"[..], &b"t-27"[..]] {
@@ -1901,8 +1809,11 @@ async fn corrupt_voice_restrictions_refuse_admission_and_fanout_then_durable_pol
     sender.events.clear();
     observer.events.clear();
     for index in [MUTES, DEAFENS] {
-        state.wdb.engine().projection_state().insert(index, encode_key(&channel, member),
-            b"CORRUPT-VOICE-RESTRICTION-FIXTURE".to_vec(),).unwrap();
+        let key = encode_key(&channel, member);
+        let row = key.clone();
+        state.wdb.engine()
+            .change_tables(move |state| state.insert(index, row, "CORRUPT-VOICE-RESTRICTION-FIXTURE"))
+            .await.unwrap();
         let request_id = format!("corrupt-{index}");
         sender.emit("voice-channel-join", json!({"channelId": channel, "requestId": request_id})).await;
         let error = sender.event("voice-channel-error").await;
@@ -1916,7 +1827,7 @@ async fn corrupt_voice_restrictions_refuse_admission_and_fanout_then_durable_pol
         observer.barrier().await;
         assert!(!sender.events.iter().any(|event| event[0] == "voice-channel-admitted"));
         assert!(!observer.events.iter().any(|event| event[0] == "voice-channel-joined"));
-        state.wdb.engine().projection_state().remove(index, &encode_key(&channel, member)).unwrap();
+        state.wdb.engine().change_tables(move |state| state.remove(index, &key).map(drop)).await.unwrap();
     }
     state.wdb.mute_user(&channel, owner, member, i64::MAX).await.unwrap();
     sender.emit("voice-channel-join", json!({"channelId": channel})).await;
@@ -2163,16 +2074,12 @@ async fn livekit_voice_moderation_queues_current_grants_and_denies_non_admins_an
         .mute_user(&channel, owner, member, i64::MAX)
         .await
         .unwrap();
-    let projection = state.wdb.engine().projection_state();
+    let engine = state.wdb.engine();
     let key = encode_key(&channel, member);
-    let row = decode_mute(&projection.get(MUTES, &key).expect("durable mute row")).unwrap();
+    let row = decode_mute(&engine.projection_state().get(MUTES, &key).unwrap().expect("durable mute row")).unwrap();
     assert_eq!(row.user_id, member);
     assert_eq!(row.channel_id, channel);
-    projection.insert(
-        MUTES,
-        key,
-        b"CORRUPT-MUTE-FIXTURE".to_vec(),
-    ).unwrap();
+    engine.change_tables(|state| state.insert(MUTES, key, "CORRUPT-MUTE-FIXTURE")).await.unwrap();
     assert!(state.wdb.is_user_muted(&channel, member).await.is_err());
     let before = state.job_queue.list_jobs(None).await;
     admin
@@ -2706,16 +2613,12 @@ async fn live_relay_enforces_durable_mute_deafen_and_corrupt_policy_then_recover
         .mute_user(&channel, owner, publisher, i64::MAX)
         .await
         .unwrap();
-    let projection = state.wdb.engine().projection_state();
+    let engine = state.wdb.engine();
     let key = encode_key(&channel, publisher);
-    let row = decode_mute(&projection.get(MUTES, &key).unwrap()).unwrap();
+    let row = decode_mute(&engine.projection_state().get(MUTES, &key).unwrap().unwrap()).unwrap();
     assert_eq!(row.channel_id, channel);
     assert_eq!(row.user_id, publisher);
-    projection.insert(
-        MUTES,
-        key,
-        b"CORRUPT-RELAY-MUTE".to_vec(),
-    ).unwrap();
+    engine.change_tables(|state| state.insert(MUTES, key, "CORRUPT-RELAY-MUTE")).await.unwrap();
     assert!(state.wdb.is_user_muted(&channel, publisher).await.is_err());
     publish(&sender, &session, 0, "corrupt-muted-publisher-drop").await;
     sender.barrier().await;
@@ -2742,14 +2645,10 @@ async fn live_relay_enforces_durable_mute_deafen_and_corrupt_policy_then_recover
         .await
         .unwrap();
     let key = encode_key(&channel, target);
-    let row = decode_deafen(&projection.get(DEAFENS, &key).unwrap()).unwrap();
+    let row = decode_deafen(&engine.projection_state().get(DEAFENS, &key).unwrap().unwrap()).unwrap();
     assert_eq!(row.channel_id, channel);
     assert_eq!(row.user_id, target);
-    projection.insert(
-        DEAFENS,
-        key,
-        b"CORRUPT-RELAY-DEAFEN".to_vec(),
-    ).unwrap();
+    engine.change_tables(|state| state.insert(DEAFENS, key, "CORRUPT-RELAY-DEAFEN")).await.unwrap();
     assert!(state.wdb.is_user_deafened(&channel, target).await.is_err());
     publish(&sender, &session, 1, "corrupt-deafened-receiver-drop").await;
     received(&mut healthy, "corrupt-deafened-receiver-drop").await;
@@ -4745,14 +4644,16 @@ async fn owner_lifts_an_unattributed_voice_restriction_on_itself_and_an_admin_do
     let admin = staff_account(&state, "admin", "Admin", owner).await;
     let room = unique_relay_channel(&state, "legacy lift room", owner).await;
     // Records as replayed from payloads written before actor metadata existed.
-    let ps = state.wdb.engine().projection_state();
+    let engine = state.wdb.engine();
     for uid in [owner, admin] {
         state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
-        let seq = ps.applied_commit_seq();
-        ps.insert(MUTES, encode_key(&room, uid), serde_json::to_vec(&json!({"channel_id": room, "user_id": uid,
-            "muted_by_user_id": 0, "until_micros": i64::MAX, "set_at_micros": 0})).unwrap()).unwrap();
-        ps.insert(DEAFENS, encode_key(&room, uid), serde_json::to_vec(&json!({"channel_id": room, "user_id": uid,
-            "deafened_by_user_id": 0, "set_at_micros": 0})).unwrap()).unwrap();
+        let key = encode_key(&room, uid);
+        let muted = json!({"channel_id": room, "user_id": uid, "muted_by_user_id": 0, "until_micros": i64::MAX, "set_at_micros": 0});
+        let deafened = json!({"channel_id": room, "user_id": uid, "deafened_by_user_id": 0, "set_at_micros": 0});
+        engine.change_tables(move |state| {
+            state.insert(MUTES, &key, muted.to_string())?;
+            state.insert(DEAFENS, &key, deafened.to_string())
+        }).await.unwrap();
         assert!(state.wdb.is_user_muted(&room, uid).await.unwrap());
         assert!(state.wdb.is_user_deafened(&room, uid).await.unwrap());
     }

@@ -553,24 +553,19 @@ mod tests {
         let bot = state.wdb.create_user("standing-bot", None, "hash").await.unwrap();
         state.bot_registry.create(bot).await.unwrap();
         let off = state.wdb.create_user("standing-off", None, "hash").await.unwrap();
-        let projection = state.wdb.engine().projection_state();
-        let key = off.to_be_bytes();
-        let mut record =
-            wabidb::projections::users::decode_record(&projection.get("users", &key).unwrap())
-                .unwrap();
+        use wabidb::projections::users::{decode_record, encode_record};
+        let (engine, key) = (state.wdb.engine(), off.to_be_bytes());
+        let mut record = decode_record(&engine.projection_state().get("users", &key).unwrap().unwrap()).unwrap();
         record.is_active = false;
-        projection.insert(
-            "users",
-            key.to_vec(),
-            wabidb::projections::users::encode_record(&record),
-        ).unwrap();
         // A row that does not decode: a real failed read of that account.
         let broken = state.wdb.create_user("standing-broken", None, "hash").await.unwrap();
-        projection.insert(
-            "users",
-            broken.to_be_bytes().to_vec(),
-            b"not a user record".to_vec(),
-        ).unwrap();
+        engine
+            .change_tables(move |state| {
+                state.insert("users", key, encode_record(&record))?;
+                state.insert("users", broken.to_be_bytes(), "not a user record")
+            })
+            .await
+            .unwrap();
         for (id, expected) in [
             (0, Standing::NoAccount),
             (987_654, Standing::NoAccount),

@@ -85,7 +85,7 @@ async fn channel_summary(
     let private_automation = bool_field(&privacy, "privateContentAutomation", false);
 
     let retention = super::retention_policy::label(&state.config.data_dir, &channel_id)?
-        .unwrap_or_else(|| "24h".to_string());
+        .unwrap_or_else(|| super::retention_policy::WITHOUT_A_CHOICE.into());
 
     Ok(Json(ChannelPrivacySummary {
         channel_id,

@@ -155,10 +155,11 @@ async fn a_guest_reads_the_score_and_cannot_vote() {
 #[tokio::test]
 async fn votes_without_a_known_voter_stay_in_the_score_and_are_named() {
     let f = Forum::new().await;
-    let state = f.w.state.wdb.engine().projection_state();
-    let mut stored = forum::ForumProjection::get_post(&state, &f.room, &f.thread, &f.thread).unwrap().unwrap();
+    let engine = f.w.state.wdb.engine();
+    let mut stored = forum::ForumProjection::get_post(engine.projection_state(), &f.room, &f.thread, &f.thread).unwrap().unwrap();
     stored.votes_up = 3;
-    state.insert("forum_posts", forum::encode_key(&f.room, &f.thread, &f.thread), forum::encode_record(&stored)).unwrap();
+    let key = forum::encode_key(&f.room, &f.thread, &f.thread);
+    engine.change_tables(move |state| state.insert("forum_posts", key, forum::encode_record(&stored))).await.unwrap();
     let milo = f.w.person(f.w.milo);
     f.vote(&milo, "up").await;
     let post = f.seen(&milo).await;

@@ -1323,30 +1323,15 @@ async fn refused_plaintext_and_client_plaintext_leave_no_trace_in_server_data_or
         assert!(!session.contains(marker.as_str()), "session cache: {marker}");
     }
 
-    // Everything on disk (segments, commit index, read model and its WAL,
-    // sidecars, uploads), plus a full projection snapshot written to a scratch
-    // directory (the live process cannot be restarted here: see `http`).
-    let snapshot = tempfile::tempdir().unwrap();
-    state.wdb.engine().projection_state().save_snapshot(snapshot.path()).unwrap();
-    // snapshot.json hex-encodes keys and values; scan both spellings. The
-    // safety rule patterns live in server_center.json by design, so that file
-    // is excluded (it is checked separately above for reports).
+    // Everything on disk: the database and its log, the other files, uploads.
+    // The safety rule patterns live in server_center.json by design, so that
+    // file is excluded (it is checked separately above for reports).
     let hits = |marker: &str| -> Vec<PathBuf> {
-        let hex: String = marker.bytes().map(|b| format!("{b:02x}")).collect();
-        [marker.to_string(), hex]
-            .iter()
-            .flat_map(|needle| {
-                files_containing(dir.path(), needle).into_iter().chain(files_containing(snapshot.path(), needle))
-            })
-            .filter(|p| !p.ends_with("server_center.json"))
-            .collect()
+        files_containing(dir.path(), marker).into_iter().filter(|p| !p.ends_with("server_center.json")).collect()
     };
     let control_hits = hits(&control_marker);
-    // Message bodies live in the SQLite read model (and its WAL), so that is
-    // where the control must show up. The projection snapshot holds no
-    // message bodies today: it is scanned too, but without a positive control.
     assert!(
-        control_hits.iter().any(|p| p.starts_with(dir.path())),
+        !control_hits.is_empty(),
         "positive control: readable text was not found in the data dir, so the scan is blind; \
          found {control_hits:?} among {:?}",
         files_named(dir.path())

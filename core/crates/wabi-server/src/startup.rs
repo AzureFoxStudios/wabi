@@ -653,7 +653,7 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
                     let now_micros = chrono::Utc::now().timestamp_micros();
                     for channel_id in channel_ids {
                         if let Err(error) = api::retention_policy::sweep_expired_channel(
-                            &state, &channel_id, now_micros, 1000,
+                            &state, &channel_id, now_micros, api::retention_policy::TOGETHER,
                         ).await {
                             tracing::warn!(channel = %channel_id, "[retention-reaper] sweep failed: {error}");
                         }
