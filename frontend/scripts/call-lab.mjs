@@ -181,7 +181,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 			enter: (room) => me.call('joinVoiceChannel', room),
 			leave: (room) => me.call('leaveVoiceChannel', room),
 			/** What stands on this person's call screen: its title, the number of people it names, and everybody there with whether
-			 *  a picture of them moves and whether they are marked as speaking. */
+			 *  a picture of them moves and whether they are marked as speaking or muted. */
 			screen: () => page.evaluate(async () => {
 				(await import('/src/lib/calling.ts')).openChannelCallPanel();
 				await new Promise((resolve) => setTimeout(resolve, 100));
@@ -192,8 +192,17 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 				return { title: text(document, '.call-head__title'), count: text(document, '.call-head__meta'), people: all.map((one, i) => ({
 					name: text(one, '.name > span, .cstage-person__name, .cstage-chip__name, .cstage-tile-label'),
 					...(one.querySelector('video') ? { moves: seen(one) > before[i] + 2 } : {}), ...(one.classList.contains('speaking') ? { speaking: true } : {}),
+					...(one.querySelector('[aria-label="Muted"], .cstage-mark--muted') ? { muted: true } : {}),
 					...(text(one, '.away, .cstage-person__state') ? { says: text(one, '.away, .cstage-person__state') } : {}) })) };
 			}),
+			/** How often the mark of who speaks comes or goes on somebody's tile in a call, within four seconds. */
+			markChanges: (other) => page.evaluate((name) => new Promise((resolve) => {
+				const on = () => [...document.querySelectorAll('.call-stage .media-tile')].find((tile) => tile.querySelector('.name > span')?.textContent.trim() === name)?.classList.contains('speaking');
+				let last = on(), changes = 0;
+				const watch = new MutationObserver(() => { const now = on(); if (now !== last) { last = now; changes++; } });
+				watch.observe(document.querySelector('.call-stage'), { subtree: true, childList: true, attributeFilter: ['class'] });
+				setTimeout(() => { watch.disconnect(); resolve(changes); }, 4000);
+			}), other.name),
 			ring: (other, video = false) => me.call('startCall', other.stable, video, { scope: 'dm', displayName: other.name }),
 			incoming: page.locator('.incoming-call-modal'),
 			answer: () => me.incoming.getByRole('button', { name: 'Answer' }).click(),
