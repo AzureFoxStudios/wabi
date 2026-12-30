@@ -145,7 +145,12 @@ export interface Wanted {
 /** An exact match for MATCH, VLOOKUP and XLOOKUP. */
 export function lookedFor(target: Exclude<Scalar, null>, wild: boolean): Wanted {
 	if (wild && typeof target === 'string' && hasWildcard(target)) {
-		const pattern = plain(target);
+		const pattern = plain(target), [, before, word, after] = /^(\*?)([^*?~]*)(\*?)$/.exec(pattern) ?? [];
+		// "App*" and "*app*" are what people write, often in every row of a long list.
+		if (word) {
+			const has = before ? (after ? (one: string) => one.includes(word) : (one: string) => one.endsWith(word)) : (one: string) => one.startsWith(word);
+			return { test: (item) => typeof item === 'string' && has(plain(item)) };
+		}
 		return { test: (item) => typeof item === 'string' && wildcardMatch(pattern, plain(item)) };
 	}
 	return { test: (item) => sameKind(item, target) && compare(item, target) === 0, exact: { value: target, textNumbers: false } };

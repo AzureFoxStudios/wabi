@@ -839,8 +839,8 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 			walk(area, (one) => { if (one !== null && one !== '') filled++; });
 			return area.size - filled;
 		},
-		LARGE: (args) => ranked(args, (a, b) => b - a),
-		SMALL: (args) => ranked(args, (a, b) => a - b),
+		LARGE: (args) => ranked(args, true),
+		SMALL: (args) => ranked(args, false),
 		RANK: (args) => {
 			const x = numberOf(args[0]);
 			const list = ascending(areaOf(args[1])), upward = args[2] ? numberOf(args[2]) !== 0 : false;
@@ -1195,9 +1195,9 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 	function calls(expr: Expr, name: string): boolean {
 		return expr.type === 'call' ? expr.name === name || expr.args.some((arg) => calls(arg, name)) : expr.type === 'unary' ? calls(expr.value, name) : expr.type === 'binary' && (calls(expr.left, name) || calls(expr.right, name));
 	}
-	function ranked(args: Expr[], order: (a: number, b: number) => number) {
-		const list = numbers([args[0]]).sort(order), k = Math.ceil(numberOf(args[1]));
-		return k >= 1 && k <= list.length ? list[k - 1] : fail('#NUM!');
+	function ranked(args: Expr[], fromTop: boolean) {
+		const found = evaluate(args[0]), list = found instanceof Area ? ascending(found) : numbers([args[0]]).sort((a, b) => a - b), k = Math.ceil(numberOf(args[1]));
+		return k >= 1 && k <= list.length ? list[fromTop ? list.length - k : k - 1] : fail('#NUM!');
 	}
 	function is(arg: Expr, test: (one: Scalar) => boolean) {
 		const found = attempt(() => valueOf(arg));

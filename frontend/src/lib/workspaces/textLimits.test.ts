@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import { bytes, characters, fitting, parts, SLIDE_BODY, SLIDE_TITLE, tooMany, typed } from './textLimits';
-import { addSlide, collection, fromMarkdown, removeSlide, initialize, readSlides, tooLong, validateNative } from './present/model';
+import { addSlide, collection, fromMarkdown, removeSlide, restoreSlide, initialize, readSlides, tooLong, validateNative } from './present/model';
 
 const LETTERS = ['a', 'я', 'ก', '🙂'];
 
@@ -76,11 +76,20 @@ describe('slides from a document', () => {
 		const doc = new Y.Doc(), data = doc.getMap('data');
 		initialize(data, 'Opening');
 		const id = addSlide(data, { title: 'Long', body: 'ก'.repeat(SLIDE_BODY + 100) }), undo = new Y.UndoManager(data, { trackedOrigins: new Set(['me']) });
-		doc.transact(() => removeSlide(data, id), 'me');
+		doc.transact(() => removeSlide(data, id, 'bytes'), 'me');
 		expect(readSlides(data)).toHaveLength(1);
 		expect(bytes(String(collection(data).get(id)!.get('body')))).toBeLessThanOrEqual(SLIDE_BODY);
 		undo.undo();
 		expect(readSlides(data)[1].body).toBe('ก'.repeat(SLIDE_BODY + 100));
+		doc.destroy();
+	});
+	test('a slide somebody took away keeps all its text where characters count', () => {
+		const doc = new Y.Doc(), data = doc.getMap('data');
+		initialize(data, 'Opening');
+		const long = 'ก'.repeat(SLIDE_BODY - 100), id = addSlide(data, { title: 'Long', body: long });
+		removeSlide(data, id);
+		restoreSlide(data, id);
+		expect(readSlides(data)[1].body).toBe(long);
 		doc.destroy();
 	});
 	test('a deck names the slide that is too long', () => {

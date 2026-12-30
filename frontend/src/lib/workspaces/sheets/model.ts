@@ -135,7 +135,8 @@ export function removeAxis(data:Y.Map<unknown>,sheetId:string,kind:'rows'|'colum
  */
 export function cornersAfter(sheet:YSheet,ids:string[],corners:Corners):Corners {
     const covers=coveredBy(placesIn(sheet),corners),rows=axes(sheet,'rows'),first=rows.findIndex(row=>covers('rows',row.id)),last=rows.findLastIndex(row=>covers('rows',row.id));
-    return first<0?corners:{...corners,r0:ids[first],r1:ids[last]};
+    // All its rows were removed, and a removed row keeps an old number: over two of them it would color what then stands between.
+    return first<0?{...corners,r1:corners.r0}:{...corners,r0:ids[first],r1:ids[last]};
 }
 export function reorderRows(data:Y.Map<unknown>,sheetId:string,ids:string[],origin:unknown){
     const sheet=activeSheet(data,sheetId),list=axes(sheet,'rows');

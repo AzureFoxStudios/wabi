@@ -1,36 +1,39 @@
 /**
- * Formulas follow the cells they count with, as in Excel: when cells are cut and pasted somewhere else, and when
- * the first or last row of what a sum covers is deleted. Otherwise the sum would go on without them and nobody
+ * Formulas follow the cells they count with: when cells are cut and pasted somewhere else or the first or last row
+ * of what a sum covers is deleted, as in Excel, and when somebody keeps a sort order for everybody. Otherwise the sum would go on without them and nobody
  * would notice, or show #REF!.
  */
 import { cellKey, heads, renderFormula, type CellVersion, type Expr, type Ref, type SheetSnapshot, type WorkbookSnapshot } from './formula';
 import type { Change } from './model';
 
 type Range = Expr & { type: 'range' };
-interface Follow { ref?: (ref: Ref) => Ref; range: (range: Range) => Range }
+interface Place { sheet: string; row: string; column: string }
+/** `home`: the cell the formula stands in. */
+interface Follow { ref?: (ref: Ref) => Ref; range: (range: Range, home: Place) => Range }
 /** The same expression comes back when nothing in it changes. */
-function inside(expr: Expr, follow: Follow): Expr {
+function inside(expr: Expr, follow: Follow, home: Place): Expr {
 	switch (expr.type) {
 		case 'ref': return follow.ref?.(expr) ?? expr;
-		case 'range': return follow.range(expr);
-		case 'unary': { const value = inside(expr.value, follow); return value === expr.value ? expr : { ...expr, value }; }
-		case 'binary': { const left = inside(expr.left, follow), right = inside(expr.right, follow); return left === expr.left && right === expr.right ? expr : { ...expr, left, right }; }
-		case 'call': { const args = expr.args.map((arg) => inside(arg, follow)); return args.every((arg, i) => arg === expr.args[i]) ? expr : { ...expr, args }; }
+		case 'range': return follow.range(expr, home);
+		case 'unary': { const value = inside(expr.value, follow, home); return value === expr.value ? expr : { ...expr, value }; }
+		case 'binary': { const left = inside(expr.left, follow, home), right = inside(expr.right, follow, home); return left === expr.left && right === expr.right ? expr : { ...expr, left, right }; }
+		case 'call': { const args = expr.args.map((arg) => inside(arg, follow, home)); return args.every((arg, i) => arg === expr.args[i]) ? expr : { ...expr, args }; }
 		default: return expr;
 	}
 }
 /** The cells whose formula has to change, by sheet. */
 export type Followed = Map<string, Change[]>;
-function through(book: WorkbookSnapshot, follow: Follow): Followed {
+/** `then`: how the workbook stands when the changes go in. It names the cells. */
+function through(book: WorkbookSnapshot, follow: Follow, then = book): Followed {
 	const found: Followed = new Map();
 	for (const sheet of book.sheets) {
 		const rows = new Set(sheet.rows.map(({ id }) => id)), columns = new Set(sheet.columns.map(({ id }) => id)), list: Change[] = [];
 		for (const [cell, all] of Object.entries(sheet.cells)) {
 			const versions = heads(all), [row, column] = cell.split('|');
 			if (versions.length !== 1 || !versions[0].expression || !rows.has(row) || !columns.has(column)) continue;
-			const version: CellVersion = versions[0], expression = inside(version.expression!, follow);
+			const version: CellVersion = versions[0], expression = inside(version.expression!, follow, { sheet: sheet.id, row, column });
 			if (expression === version.expression) continue;
-			const input = renderFormula(expression, book, sheet.id);
+			const input = renderFormula(expression, then, sheet.id);
 			// `imported` with a power in it would be read from its text once more.
 			list.push({ row, column, input, keep: { expression, ...(version.cached === undefined ? {} : { cached: version.cached }), ...(version.imported && !input.includes('^') ? { imported: true } : {}) } });
 		}
@@ -38,7 +41,6 @@ function through(book: WorkbookSnapshot, follow: Follow): Followed {
 	}
 	return found;
 }
-interface Place { sheet: string; row: string; column: string }
 const at = (sheet: SheetSnapshot) => ({ rows: new Map(sheet.rows.map(({ id }, i) => [id, i])), columns: new Map(sheet.columns.map(({ id }, i) => [id, i])) });
 
 /** `from[i]` has moved to `to[i]`. */
@@ -89,4 +91,45 @@ export function followRemoval(book: WorkbookSnapshot, sheetId: string, kind: 'ro
 			return gone === range.from ? { ...range, from: next } : { ...range, to: next };
 		}
 	});
+}
+/**
+ * The rows are about to lie in the order `ids`. A sum over several rows goes on covering the same ones, as long as
+ * they still lie side by side; otherwise it keeps its place, as in Excel. A running total (B$1:B7 in row 7) covers
+ * what then stands above it.
+ */
+export function followOrder(book: WorkbookSnapshot, sheetId: string, ids: string[]): Followed {
+	const sheet = book.sheets.find(({ id }) => id === sheetId), before = sheet && at(sheet).rows;
+	// Rows that came or went in between: `reorderRows` says so.
+	if (!sheet || !before || ids.length !== before.size || ids.some((id) => !before.has(id))) return new Map();
+	const after = new Map(ids.map((id, i) => [id, i]));
+	const then = { ...book, sheets: book.sheets.map((one) => (one === sheet ? { ...one, rows: ids.map((id) => one.rows[before.get(id)!]) } : one)) };
+	/** Where the rows from one place to another end up; sums over the same rows ask only once. */
+	const known = new Map<string, [number, number]>();
+	const spread = (low: number, high: number) => {
+		const key = `${low}|${high}`;
+		let found = known.get(key);
+		if (!found) {
+			found = [Infinity, -1];
+			for (const { id } of sheet.rows.slice(low, high + 1)) { const place = after.get(id)!; found = [Math.min(found[0], place), Math.max(found[1], place)]; }
+			known.set(key, found);
+		}
+		return found;
+	};
+	return through(book, {
+		range(range, home) {
+			const { from, to } = range, a = before.get(from.row), b = before.get(to.row);
+			if (range.whole === 'columns' || from.sheet !== sheetId || to.sheet !== sheetId || a === undefined || b === undefined) return range;
+			const own = (corner: Ref, other: Ref) => home.sheet === sheetId && corner.row === home.row && !corner.absoluteRow && other.absoluteRow;
+			let first = ids[a], last = ids[b];
+			if (own(to, from)) last = to.row;
+			else if (own(from, to)) first = from.row;
+			// Within one row it travels with that row, as a single cell does.
+			else if (a === b) return range;
+			else {
+				const [low, high] = spread(Math.min(a, b), Math.max(a, b));
+				if (high - low === Math.abs(b - a)) [first, last] = a < b ? [ids[low], ids[high]] : [ids[high], ids[low]];
+			}
+			return first === from.row && last === to.row ? range : { ...range, from: { ...from, row: first }, to: { ...to, row: last } };
+		}
+	}, then);
 }

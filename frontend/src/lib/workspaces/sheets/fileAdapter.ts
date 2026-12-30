@@ -217,13 +217,13 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 			const version = versions[0], error = calculated.errors[id], value = calculated.values[id] ?? null, address = columnName(c) + (r + 1);
 			let cell: OutCell | undefined;
 			if (flat) {
-				if (version || value !== null) cell = { t: 's', v: error ? safeText(error) : typeof value === 'number' ? numberInText(value, style) : safeText(value) };
+				if (version || value !== null) cell = { t: 's', v: error ? safeText(error) : typeof value === 'number' ? numberInText(value, style) : calculated.counts?.[id] === undefined ? safeText(value) : String(value) };
 			} else if (version || value !== null) {
 				// "1,200" that counts as a number leaves as one, with a format that shows it that way. Excel would step over a text.
 				const counts = version && !version.expression ? calculated.counts?.[id] : undefined, read = counts === undefined ? undefined : understand(String(value), wayOf('en-US'), style);
 				const number = read && Number(read.input) === counts ? counts : undefined;
 				if (number !== undefined) style = { ...style, ...read!.style };
-				const made: Made = number !== undefined ? { cell: typed(number), as: 'value' } : officeCell(version, book, sheet.id, value, error, format, !!source.moved);
+				const made: Made = number !== undefined ? { cell: typed(number), as: 'value' } : officeCell(version, book, sheet.id, calculated.counts?.[id] ?? value, error, format, !!source.moved);
 				cell = made.cell;
 				if (cell.f && format === 'ods') cell.f = hidden.hide(cell.f);
 				if (made.as === 'text') texts.push(place(r, c));

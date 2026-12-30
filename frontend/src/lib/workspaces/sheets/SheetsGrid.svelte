@@ -29,7 +29,7 @@
     import {arrowAction,canPoint,liveSpan,pointInsert,type EditMode,type PointSpan} from './pointMode';
     import {fromSheet,cycleAbsolute,shiftFormulaText} from './refText';
     import {fillValues} from './fillSeries';
-    import {followMove,followRemoval,type Followed} from './follow';
+    import {followMove,followOrder,followRemoval,type Followed} from './follow';
     import {findCells,replaceInput,stepHit,type FindCell,type FindOptions} from './sheetFind';
     import {autoSumRange,excelSerial,explainError} from './cellHelpers';
     import {coveredBy,limitTo,NotTaken,placesIn,protectedUnder,takesCharts,takesTimes,whatIsLeft,THINGS,type Corners,type Places} from './sharedLimits';
@@ -734,8 +734,10 @@
             let clip=parseClip(event.clipboardData?.getData(WABI_CELLS_MIME));
             // Some browsers drop custom clipboard types: our own last copy is recognised by its text.
             if(!clip&&lastClip&&lastClip.tsv===plain)clip=lastClip.clip;
+            // What was cut moves once. Pasted again, or in another spreadsheet, it is a copy like any other.
+            if(clip?.cut&&!(lastClip?.clip.cut&&lastClip.tsv===plain))clip={...clip,cut:false};
             // Cut here, pasted on another sheet: the cells leave the first one, and their formulas keep pointing there.
-            const cutFrom=clip?.cut&&lastClip?.clip.cut&&lastClip.tsv===plain?book.sheets.find(other=>other.id===lastClip!.sheet&&other.id!==sheet.id):undefined;
+            const cutFrom=clip?.cut?book.sheets.find(other=>other.id===lastClip!.sheet&&other.id!==sheet.id):undefined;
             if(clip&&cutFrom){
                 const own=$sessionState.meta?.role==='owner';
                 if(!own&&lastClip!.cells.some(cell=>protections.some(range=>range.sheetId===cutFrom.id&&range.rows.includes(cell.row)&&range.columns.includes(cell.column))))throw new Told('office.sheets.cut_protected');
@@ -749,8 +751,10 @@
             if(placements.some(place=>place.r>=rows.length||place.c>=columns.length))throw new Told('office.sheets.paste_no_room');
             const changes=new Map<string,Change>();
             // A cut moves the cells: clear where they were first, then write over any overlap.
-            const moving=!!clip&&!!lastClip&&lastClip.clip.cut&&lastClip.tsv===plain&&lastClip.sheet===sheet.id;
-            if(moving)for(const cell of lastClip!.cells)changes.set(cellKey(cell.row,cell.column),{...cell,input:'',look:{}});
+            const moving=!!clip?.cut&&lastClip!.sheet===sheet.id,home=moving?sheet:cutFrom,there=home&&{rows:new Set(home.rows.map(row=>row.id)),columns:new Set(home.columns.map(column=>column.id))};
+            // Somebody may have removed a row of them since.
+            const left=there?lastClip!.cells.filter(cell=>there.rows.has(cell.row)&&there.columns.has(cell.column)):[];
+            if(moving)for(const cell of left)changes.set(cellKey(cell.row,cell.column),{...cell,input:'',look:{}});
             const ways=new Map<number,typeof way>();if(foreign)for(const c of new Set(placements.map(place=>place.c)))ways.set(c,wayOfList(placements.filter(place=>place.c===c).map(place=>place.input),way));
             const ours=!!clip&&!!lastClip&&lastClip.tsv===plain;
             placements.forEach((place,i)=>{const row=rows[place.r].id,column=columns[place.c].id,keep=ours?carried(i,place,lastClip!.clip.cut):undefined;changes.set(cellKey(row,column),{row,column,...(foreign?understood(place.input,sheet.id,row,column,ways.get(place.c)):{input:place.input,look:place.look}),...(keep?{keep}:{})});});
@@ -759,7 +763,7 @@
             const follow=()=>followMove(snapshot(session.data),lastClip!.sheet,lastClip!.cells,wentTo);
             if(wentTo.length)maySend(follow());
             setCells(session.data,sheet.id,list,session.origin);
-            if(cutFrom){const left=cutFrom;setCells(session.data,left.id,lastClip!.cells.filter(cell=>left.cells[cellKey(cell.row,cell.column)]).map(cell=>({...cell,input:''})),session.origin);}
+            if(cutFrom)setCells(session.data,cutFrom.id,left.filter(cell=>cutFrom.cells[cellKey(cell.row,cell.column)]).map(cell=>({...cell,input:''})),session.origin);
             if(wentTo.length){noteMove(session.data,sheet.id,session.origin);sendAlong(follow());}
             if(moving||cutFrom)lastClip=null;
             copied=new Set();
@@ -1026,7 +1030,8 @@
     const cfArgs=$derived(CF_OPS.find(item=>item.op===cfOp)?.args??0);
     function cfAt(row:string,column:string){
         if(!cfResolved.length||!current)return undefined;
-        return cfStyleAt(cfResolved,row,column,raw(row,column),!!calculations.errors[`${current.id}/${cellKey(row,column)}`]);
+        const found=raw(row,column);
+        return cfStyleAt(cfResolved,row,column,found,!!calculations.errors[`${current.id}/${cellKey(row,column)}`],typeof found==='number'?value(row,column):undefined);
     }
     function cfRangeLabel(rule:Corners){
         const covers=coveredBy(cfPlaces,rule),columns=(current?.columns??[]).filter(column=>covers('columns',column.id));
@@ -1066,8 +1071,9 @@
             if(joinedCells(ysheet,current.rows,current.columns,current.cells).some(({r0,r1})=>goesTo.slice(r0,r1+1).some((place,i)=>place!==goesTo[r0]+i)))throw new Told('office.sheets.order_joined');
             // What a formula fills into the rows below it starts again wherever the formula ends up, beside other rows than now.
             if(Object.entries(calculations.filled??{}).some(([to,from])=>to.startsWith(current!.id+'/')&&to.split('|')[0]!==from.split('|')[0]))throw new Told('office.sheets.order_filled');
+            const followed=maySend(followOrder(snapshot(session.data),current.id,ids));
             if(ownChart?.sheet===current.id)ownChart={...ownChart,chart:{...ownChart.chart,...cornersAfter(ysheet,ids,ownChart.chart)}};
-            reorderRows(session.data,current.id,ids,session.origin);sort='none';
+            sendAlong(followed);reorderRows(session.data,current.id,ids,session.origin);sort='none';
         });
     }
     /** 30/12/2026, 5 % and 1,5 mean the same in a rule as in a cell. The rules about letters keep what was typed. */
