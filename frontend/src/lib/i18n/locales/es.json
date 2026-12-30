@@ -49,6 +49,7 @@
     "close": "Cerrar",
     "regenerate": "Regenerar",
     "cancel": "Cancelar",
+    "continue": "Continuar",
     "save": "Guardar",
     "more": "Más",
     "open": "Abrir",
@@ -564,6 +565,9 @@
     },
     "new_messages_label": "Mensajes nuevos desde tu última lectura",
     "start_of": "Inicio de #{channel}",
+    "empty_channel": "Todavía no hay mensajes. El primero que envíes inicia la conversación aquí.",
+    "write_first": "Escribe el primer mensaje",
+    "no_match": "Ningún mensaje coincide con “{query}”",
     "day_today": "Hoy",
     "day_yesterday": "Ayer",
     "jump_latest": "Ir a lo más reciente",
@@ -576,7 +580,11 @@
     "new_kicker": "Nuevos",
     "sending": "Enviando…",
     "download_file": "Descargar {name}",
-    "opening_encrypted": "Abriendo este mensaje"
+    "opening_encrypted": "Abriendo este mensaje",
+    "no_crypto_send": "Este navegador no puede cifrar aquí, porque la dirección empieza por http. No se ha enviado nada.",
+    "no_crypto_edit": "Este navegador no puede cifrar aquí, porque la dirección empieza por http. El mensaje no ha cambiado.",
+    "no_crypto_locked_text": "Tiene cifrado experimental, y eso no funciona en una dirección que empieza por http. Usa un dispositivo en el que ya la hayas leído: uno nuevo solo abre lo que se envíe después de añadirlo.",
+    "no_crypto_browser": "A este navegador le falta lo que necesita el cifrado experimental. Usa otro navegador o la app de Wabi en un ordenador."
   },
   "context_menu": {
     "aria_label": "Acciones del mensaje",
@@ -1360,7 +1368,9 @@
     "route_server": "A través de este servidor",
     "route_direct": "Directa (entre pares)",
     "empty_title": "No estás en una llamada",
-    "empty_body": "Únete a una sala de voz desde la barra lateral o desde la lista de abajo."
+    "empty_body": "Únete a una sala de voz desde la barra lateral o desde la lista de abajo.",
+    "no_mic_http": "Aquí no hay llamadas: un navegador solo da el micrófono a una dirección https, y esta empieza por http. La app de Wabi en un ordenador sí puede llamar.",
+    "no_mic_browser": "Este navegador no le da a Wabi ni micrófono ni cámara. Prueba otro navegador o la app de Wabi en un ordenador."
   },
   "activity": {
     "all": "Todo",
@@ -1496,7 +1506,19 @@
       "export_xlsx": "XLSX · subconjunto compatible",
       "export_ods": "ODS · subconjunto compatible",
       "export_csv": "CSV · hoja activa",
-      "export_tsv": "TSV · hoja activa"
+      "export_tsv": "TSV · hoja activa",
+      "unchanged": "Tu hoja de cálculo no cambió.",
+      "server_older": "Este servidor usa una versión anterior de Wabi que aún no conoce {what}. Pide a quien lo administra que actualice Wabi.",
+      "server_silent": "Wabi aún no ha podido preguntar a este servidor si conoce {what}. Inténtalo de nuevo cuando haya conexión.",
+      "formula_long": "Esta fórmula es demasiado larga para una hoja de cálculo compartida. Repártela en dos celdas o suma un rango, como =SUM(A1:A50).",
+      "thing_underline": "el texto subrayado",
+      "thing_color": "los colores de texto",
+      "thing_color_rules": "el formato condicional",
+      "share_older": "Este servidor usa una versión anterior de Wabi que aún no conoce todo lo que hay en esta hoja de cálculo: {things}. Pide a quien lo administra que actualice Wabi y luego compártela.",
+      "share_long": "Una fórmula de {cell} es o fue demasiado larga para una hoja de cálculo compartida. Acórtala, descarga la hoja de cálculo como XLSX, abre ese archivo aquí y comparte esa.",
+      "rule_protected": "Parte de este rango está protegida. Solo el propietario puede darle color.",
+      "order_protected": "Este orden metería celdas protegidas en un rango con color o las sacaría de él. Solo el propietario puede aplicarlo.",
+      "restore_protected": "Esta hoja tiene celdas protegidas. Solo el propietario puede recuperarla."
     },
     "present": {
       "private_notes": "Notas privadas · este dispositivo",
@@ -1512,6 +1534,45 @@
     },
     "gate": {
       "turn_on": "Activar {tool}"
+    },
+    "trouble": {
+      "document": "este documento",
+      "sheets": "esta hoja de cálculo",
+      "present": "esta presentación",
+      "kept": "Tu trabajo sigue aquí, en este dispositivo.",
+      "export": "Exportar recuperación",
+      "refused": {
+        "title": "Este servidor no acepta algo de {file}",
+        "text": "Mientras tanto, lo que cambies se queda en este dispositivo y nadie más lo ve. Deshacer tus últimos pasos puede ayudar."
+      },
+      "protected": {
+        "title": "Cambiaste algo en un rango protegido",
+        "text": "Deshazlo o pide al propietario que quite la protección. Hasta entonces, lo que cambies se queda en este dispositivo y nadie más lo ve."
+      },
+      "readonly": {
+        "title": "Ahora no puedes cambiar {file}",
+        "text": "Lo que cambiaste se queda en este dispositivo y nadie más lo ve."
+      },
+      "later": {
+        "title": "Wabi no puede conectar con el servidor ahora",
+        "text": "Sigue trabajando. Tus cambios están guardados en este dispositivo y saldrán en cuanto el servidor responda."
+      },
+      "signin": {
+        "title": "Tu sesión está cerrada",
+        "text": "Vuelve a iniciar sesión. Hasta entonces, tus cambios se quedan en este dispositivo."
+      },
+      "gone": {
+        "title": "Ya no tienes acceso a {file}",
+        "text": "La copia de este dispositivo se queda, con todo lo que cambiaste."
+      },
+      "changed": {
+        "title": "Tus últimos cambios llegaron tarde",
+        "text": "El propietario congeló {file} o publicó una versión más nueva. Tus cambios siguen en este dispositivo. Haz una copia privada para conservarlos."
+      },
+      "device": {
+        "title": "Este dispositivo no pudo guardar tus últimos cambios",
+        "text": "No cierres esta ventana. Exportar recuperación te da un archivo con todo."
+      }
     }
   },
   "rail": {
@@ -1727,6 +1788,7 @@
     "add_layer": "Añadir capa",
     "add_vector": "+ Vectorial",
     "add_paint": "+ Pintura",
+    "no_more_layers": "Una pizarra puede tener {count} capas. Elimina una para añadir otra.",
     "selected_layer": "Capa seleccionada",
     "layer_opacity_percent": "Opacidad de la capa (%)",
     "blend": "Mezcla",
@@ -4736,6 +4798,7 @@
     "next_step": "Siguiente paso",
     "due": "vence {date}",
     "nothing_queued": "Nada en cola. Añade una tarjeta para empezar.",
+    "nothing_free": "Ahora mismo no hay nada que empezar. Todas las tarjetas de Por hacer y En curso están asignadas, bloqueadas o en espera.",
     "needs_call": "Necesita tu decisión",
     "answer_by": "responder antes del {date}",
     "no_reply": "Sin respuesta → {fallback}",
@@ -5190,6 +5253,8 @@
     "intro_default": "Crea una solicitud de pago no custodial. {brand} no almacena tarjetas ni credenciales bancarias y no mueve el dinero por sí mismo.",
     "loading": "Cargando proveedores de pago...",
     "cannot_create": "Tu cuenta no puede crear pagos en este servidor.",
+    "access_unknown": "No se pudo preguntar al servidor si puedes solicitar pagos. Inténtalo de nuevo.",
+    "not_loaded": "El formulario de pago no se cargó. Recarga la página e inténtalo de nuevo.",
     "no_rails": "Aún no hay vías de pago habilitadas en este servidor.",
     "creating_qr": "Creando QR...",
     "creating": "Creando...",
@@ -5204,9 +5269,10 @@
     "reference": "Referencia de pago",
     "reference_ph": "Número de móvil tailandés o ID PromptPay",
     "privacy_note": "Privacidad: la app bancaria del pagador mostrará tu nombre registrado en PromptPay cuando escanee. {brand} en sí mismo nunca ve el pago.",
-    "note_private": "Añadir una nota privada a esta solicitud",
+    "note_private": "Añadir una nota a esta solicitud",
     "note": "Añadir una nota",
     "note_label": "Nota",
+    "operator_reads": "El operador del servidor puede leer esta solicitud y su nota, también en una conversación con cifrado experimental.",
     "optional": "Opcional",
     "thai_ref_needed": "Las solicitudes PromptPay tailandesas necesitan tu propio número PromptPay antes de que {brand} pueda crear el código QR. Guárdalo en Referencias de pago guardadas o introdúcelo como número de un solo uso.",
     "refresh_providers": "Actualizar proveedores"
@@ -6791,6 +6857,7 @@
     "send_cooldown": "El envío se ha pausado un momento. Tu mensaje sigue aquí.",
     "create_payment_request": "Crear solicitud de pago",
     "empty_after_processing": "El mensaje está vacío después de procesarlo.",
+    "filter_blocked": "No se envió. Tu filtro del chat bloquea esto: {words}",
     "command_not_sent": "No se pudo enviar el comando. Inténtalo de nuevo.",
     "no_channel_selected": "No hay ningún canal seleccionado.",
     "unable_split": "No se pudo dividir el mensaje en partes.",
@@ -6846,6 +6913,17 @@
     "other_window": "Los ajustes se abren en la ventana principal. Escríbelo allí.",
     "not_saved": "El cambio se ve aquí, pero no se pudo guardar en tu cuenta.",
     "failed": "No funcionó. No se envió nada. Inténtalo de nuevo."
+  },
+  "room_cmd": {
+    "near": "“/{typed}” no es un comando. ¿Querías decir /{name}?",
+    "no_words": "/{name} no lleva palabras detrás. ¿Es un mensaje?",
+    "needs_words": "Escribe algo después de /{name}.",
+    "send_as_message": "Enviar como mensaje",
+    "search_elsewhere": "La búsqueda funciona en el canal del centro. Escríbelo allí.",
+    "main_window": "/{name} funciona en la ventana principal. Escríbelo allí.",
+    "no_channel": "Ningún canal se llama “{name}”.",
+    "name_a_channel": "Solo se pueden marcar canales. Escribe el nombre de uno después de /{name}.",
+    "deletion_staff": "Solo los moderadores y cargos superiores pueden usar el modo de eliminación, y solo en canales."
   },
   "dm_hub": {
     "and_more": " y {count} más",
@@ -8713,10 +8791,8 @@
   },
   "dmconv": {
     "group_message": "Mensaje de grupo",
-    "no_conversation": "La conversación no está disponible.",
     "enter_place": "Escribe un lugar después de /directions.",
     "place_not_found": "No se encontró el lugar \"{place}\".",
-    "not_sent_retry": "El mensaje no se envió. Inténtalo de nuevo.",
     "another_call": "Hay otra llamada en curso",
     "the_group": "el grupo",
     "user_suffix": "Usuario de {brand}",
@@ -8726,6 +8802,7 @@
     "video_call_named_blocked": "Videollamada con {name} · {status}",
     "back_to_group_messages": "Volver a los mensajes del grupo",
     "turning_on": "Activando…",
+    "keys_updated": "Se actualizaron las claves de cifrado para los dispositivos actuales de esta conversación.",
     "turn_on_encryption": "Activar cifrado experimental",
     "back_conversations": "Volver a las conversaciones",
     "close_dm": "Cerrar DM",
@@ -8735,7 +8812,8 @@
     "recipient_missing": "Los datos del destinatario no están disponibles. Vuelve a conectarte para actualizar esta conversación.",
     "apply_new_messages": "Se aplica a los mensajes nuevos. No verificado de forma independiente.",
     "apply_lifetime": "Se aplica a los mensajes nuevos. Los mensajes anteriores conservan su propia duración.",
-    "keep_new_for": "Conservar los mensajes nuevos durante",
+    "keep_new_for": "Guardar los mensajes nuevos",
+    "change_kept": "{kept}. Cambiar cuánto se conservan los mensajes nuevos",
     "ai_before": "Cuentas de IA aquí: {names}. Si activas el cifrado experimental, siguen en la lista de miembros pero no reciben clave: no pueden leer los mensajes nuevos ni publicar aquí.",
     "ai_choose": "Lo que se envió antes de forma legible por el servidor sigue siendo legible para ellas. El cifrado no se puede volver a desactivar.",
     "ai_after": "Cuentas de IA aquí: {names}. No tienen clave, así que no pueden leer los mensajes cifrados ni publicar aquí.",
@@ -8748,7 +8826,17 @@
     "messaging": "Estás escribiendo a {name}.",
     "send_message": "Enviar un mensaje",
     "jump_latest": "Ir a los mensajes más recientes",
-    "latest": "Último"
+    "latest": "Último",
+    "tools": "Herramientas de la conversación",
+    "open_map": "Abrir mapa",
+    "wallpaper": "Fondo de la conversación",
+    "no_crypto_title": "Este navegador no puede cifrar aquí",
+    "no_crypto_text": "Esta dirección empieza por http. El cifrado experimental necesita https o la app de Wabi en un ordenador.",
+    "no_crypto_readable": "O envía mensajes legibles por el servidor: entonces puede leerlos quien lleva este servidor, y quizá también otros en esta Wi-Fi.",
+    "no_crypto_readable_https": "O envía mensajes legibles por el servidor: entonces puede leerlos quien lleva este servidor.",
+    "no_crypto_send": "Enviar legible por el servidor",
+    "no_crypto_sending": "Cambiando…",
+    "no_crypto_locked_title": "Este navegador no puede abrir esta conversación"
   },
   "project_tree": {
     "collapse_named": "Contraer {name}",
@@ -10211,7 +10299,6 @@
     "launch_note": "Necesita Steam en este equipo. No es una invitación a una partida.",
     "disconnect": "Desconectar",
     "add": "Añadir",
-    "turn_on": "Activar",
     "stay": "Quedarse",
     "new_album": "Nuevo álbum",
     "new_album_more": "Nuevo álbum…",
@@ -10221,8 +10308,6 @@
     "leave_recording": "¿Salir y detener la grabación?",
     "leave_recording_body": "Hay una grabación de llamada en curso.",
     "leave_and_stop": "Salir y detener",
-    "deletion_mode": "¿Activar el modo de eliminación?",
-    "deletion_mode_body": "El modo de eliminación borra mensajes al instante para todos.",
     "payments_sign_in": "Inicia sesión con una cuenta registrada para crear pagos.",
     "import": "Importar"
   },
@@ -10270,7 +10355,11 @@
     "remove": "Quitar",
     "box_closed": "El cuadro de mensaje no puede recibirlo ahora. El texto sigue aquí.",
     "not_sent": "No enviado: {reason}",
-    "edit_not_saved": "No se guardó el cambio. {reason}"
+    "edit_not_saved": "No se guardó el cambio. {reason}",
+    "edit_offline": "Sin conexión. El mensaje no se cambió.",
+    "edit_too_early": "Este mensaje aún no ha llegado. Guárdalo otra vez en un momento.",
+    "edit_not_open": "Este mensaje no está abierto en este dispositivo, así que no se puede editar aquí. No se cambió.",
+    "why_not_kept": "Este dispositivo no pudo guardarlo para después."
   },
   "limit_refusal": {
     "message_too_long": "Un mensaje puede tener como máximo 20.000 caracteres. Envía el resto en otro mensaje o como archivo.",
@@ -10381,7 +10470,7 @@
     "intro_admins": "Los administradores te ayudan a llevar el servidor. Solo tú nombras a un administrador, así que también puedes decidir esto más tarde.",
     "intro_moderators": "Los moderadores cuidan las salas en el día a día y están por debajo de los administradores.",
     "intro_guests": "Los invitados son visitantes sin cuenta. Si pueden entrar o no se decide en {place}.",
-    "intro_bots": "Los bots son cuentas para programas. Un servidor nuevo tiene uno, hermes-bot, que no hace nada hasta que le conectes un programa.",
+    "intro_bots": "Los bots son cuentas para programas. Un servidor nuevo no tiene ninguno hasta que añadas uno.",
     "about_staff_peer_actions": "Desactivado: un administrador no puede silenciar ni suspender a otro administrador ni quitarle el rol; solo tú puedes. Activado: pueden hacérselo entre ellos, nunca a ti.",
     "about_channel_deletion": "Eliminar un canal lo quita, con sus mensajes, para todos, y la aplicación no puede recuperarlo.",
     "about_word_filters_for_admins": "Los filtros de palabras actúan sobre mensajes con palabras que apuntas en {place}. Un servidor nuevo no tiene ninguno, así que esto importa cuando añadas alguno.",
@@ -11143,20 +11232,16 @@
     "past_week": "la última semana",
     "past_month": "el último mes",
     "needs_person": "Necesita a una persona",
-    "nothing_needs": "No hay preguntas pendientes.",
     "answer_it": "Responder",
     "answer_aria": "Responder: {question}",
     "ready": "Listo para empezar",
     "yours": "tuya",
     "unlocks": "tarjetas que la esperan: {n}",
-    "nothing_ready": "Ninguna tarjeta libre puede empezar ahora.",
     "blocked": "Bloqueado",
     "first": "Primero: {title}",
-    "nothing_blocked": "Nada está bloqueado.",
     "changed": "Qué ha cambiado",
     "nothing_changed": "No ha cambiado nada en este tiempo.",
     "decided": "Decidido",
-    "nothing_doing": "No hay tarjetas en curso.",
     "card_changed_at": "tarjeta modificada: {when}",
     "more_rows": "Y {n} más.",
     "page_new": "página nueva en la wiki",

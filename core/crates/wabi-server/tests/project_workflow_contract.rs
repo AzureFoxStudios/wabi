@@ -161,6 +161,22 @@ async fn a_person_answers_the_question_on_a_card_once() {
 }
 
 #[tokio::test]
+async fn catch_up_puts_your_own_cards_first_where_the_list_is_cut_off() {
+    let w = world().await;
+    let hana = w.person(w.hana);
+    for (status, list) in [("in_progress", "inProgress"), ("todo", "blocked")] {
+        let more = |holder: u64, priority: &str| json!({"status": status, "priority": priority, "assigneeUserId": holder, "blockedReason": if status == "todo" { json!("Rain") } else { Value::Null }});
+        card(&w, &hana, "Hana's", more(w.hana, "low")).await;
+        for number in 0..51 {
+            card(&w, &hana, &format!("Milo's {number}"), more(w.milo, "high")).await;
+        }
+        let all = briefing(&w, &hana, 0).await;
+        assert_eq!((titles(&all[list])[0], &all[list]["total"]), ("Hana's", &json!(52)), "{list}");
+        assert!(!titles(&briefing(&w, &w.person(w.milo), 0).await[list]).contains(&"Hana's"), "{list}");
+    }
+}
+
+#[tokio::test]
 async fn a_catch_up_tells_what_moved_and_nothing_of_another_room() {
     let w = world().await;
     let bot = w.bot("ai", &[&w.project]).await;

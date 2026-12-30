@@ -3,7 +3,7 @@
 use super::LiveArchiveReceipt;
 use crate::state::AppState;
 use anyhow::{ensure, Context, Result};
-use wabi_consensus::source_context::{
+use super::signed_source::{
     AllocationKnowledge, SignedSourceContext, SourceClaims, MAX_SOURCE_CONTEXT_BYTES,
     SOURCE_PROFILE,
 };
@@ -89,7 +89,6 @@ mod filesystem {
             unix::fs::{MetadataExt, OpenOptionsExt},
         },
         path::{Path, PathBuf},
-        sync::Arc,
         time::{Duration, Instant},
     };
     const NOFOLLOW: i32 = 0o400000;
@@ -97,33 +96,6 @@ mod filesystem {
     pub(crate) struct SourceDirectory {
         root: PathBuf,
         directory: File,
-    }
-    /// Retains the original directory and verified file identity while another
-    /// owned job consumes the same file. This is not Ready/source admission.
-    pub(crate) struct ArchiveLease {
-        directory: Arc<SourceDirectory>,
-        id: String,
-        file: File,
-        original: fs::Metadata,
-    }
-    impl ArchiveLease {
-        /// Inspect the original held descriptor and name; do not substitute a
-        /// newly opened file after publication. Call on success AND refusal.
-        pub(crate) fn verify(&self) -> Result<()> {
-            self.directory.verify()?;
-            let held = self.file.metadata()?;
-            let named = fs::symlink_metadata(self.directory.relative(&format!("{}.age", self.id)))?;
-            self.directory.check_archive_metadata(&held)?;
-            self.directory.check_archive_metadata(&named)?;
-            ensure!(
-                !named.file_type().is_symlink()
-                    && archive_metadata_unchanged(&self.original, &held)
-                    && archive_metadata_unchanged(&self.original, &named),
-                "original archive identity changed"
-            );
-            self.directory.verify()?;
-            Ok(())
-        }
     }
     #[derive(Clone, Copy, Debug)]
     pub(super) enum PublicationPoint {
@@ -175,11 +147,6 @@ mod filesystem {
                 "unsafe checkpoint directory"
             );
             Ok(())
-        }
-        /// Recheck the pinned directory around an owned source-read result,
-        /// including refusal before an archive lease could be constructed.
-        pub(crate) fn verify_owned_root(&self) -> Result<()> {
-            self.verify()
         }
         fn private_file(&self, name: &str) -> Result<File> {
             self.verify()?;
@@ -327,46 +294,6 @@ mod filesystem {
         ) -> Result<File> {
             self.verified_archive_file_hook(id, receipt, max_bytes, timeout, |_, _| {})
         }
-        /// The consumed File is the original verified descriptor. Its clone
-        /// pins that same identity for final checks, along with this directory.
-        pub(crate) fn verified_archive_with_lease(
-            self: &Arc<Self>,
-            id: &str,
-            receipt: &LiveArchiveReceipt,
-            max_bytes: u64,
-            timeout: Duration,
-        ) -> Result<(File, ArchiveLease)> {
-            self.verified_archive_with_lease_hook(id, receipt, max_bytes, timeout, |_| {})
-        }
-        fn verified_archive_with_lease_hook(
-            self: &Arc<Self>,
-            id: &str,
-            receipt: &LiveArchiveReceipt,
-            max_bytes: u64,
-            timeout: Duration,
-            before_lease: impl FnOnce(&File),
-        ) -> Result<(File, ArchiveLease)> {
-            let deadline = Instant::now()
-                .checked_add(timeout)
-                .context("invalid verification deadline")?;
-            let (file, original) = self.verified_archive_file_and_metadata_hook(
-                id,
-                receipt,
-                max_bytes,
-                timeout,
-                |_, _| {},
-            )?;
-            before_lease(&file);
-            let lease = ArchiveLease {
-                directory: self.clone(),
-                id: id.into(),
-                file: file.try_clone()?,
-                original,
-            };
-            lease.verify()?;
-            ensure!(Instant::now() < deadline, "archive verification timed out");
-            Ok((file, lease))
-        }
         fn verified_archive_file_hook(
             &self,
             id: &str,
@@ -375,19 +302,6 @@ mod filesystem {
             timeout: Duration,
             after_read: impl FnOnce(&File, Instant),
         ) -> Result<File> {
-            self.verified_archive_file_and_metadata_hook(
-                id, receipt, max_bytes, timeout, after_read,
-            )
-            .map(|(file, _)| file)
-        }
-        fn verified_archive_file_and_metadata_hook(
-            &self,
-            id: &str,
-            receipt: &LiveArchiveReceipt,
-            max_bytes: u64,
-            timeout: Duration,
-            after_read: impl FnOnce(&File, Instant),
-        ) -> Result<(File, fs::Metadata)> {
             ensure!(valid_job_id(id), "invalid checkpoint job ID");
             let deadline = Instant::now()
                 .checked_add(timeout)
@@ -436,7 +350,7 @@ mod filesystem {
                 "held archive changed"
             );
             ensure!(Instant::now() < deadline, "archive verification timed out");
-            Ok((file, metadata))
+            Ok(file)
         }
         fn check_archive_metadata(&self, metadata: &fs::Metadata) -> Result<()> {
             ensure!(
@@ -483,7 +397,7 @@ mod filesystem {
     }
 }
 #[cfg(target_os = "linux")]
-pub(crate) use filesystem::{ArchiveLease, SourceDirectory};
+pub(crate) use filesystem::SourceDirectory;
 #[cfg(not(target_os = "linux"))]
 pub(crate) struct SourceDirectory;
 #[cfg(not(target_os = "linux"))]

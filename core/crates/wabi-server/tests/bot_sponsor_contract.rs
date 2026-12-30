@@ -85,7 +85,7 @@ async fn sponsor_mark_is_owner_set_and_sponsor_shared() {
     assert_eq!(sponsors(&w, w.hana).await.1[0]["sharedProjectIds"], json!([w.project]));
     assert_eq!(w.mark(&bot, Some(w.milo)).await.0, 200);
     assert_eq!(sponsors(&w, w.milo).await.1[0]["sharedProjectIds"], json!([]));
-    assert!(wabi_server::instance_sidecars::NAMES.contains(&FILE));
+    assert!(wabi_server::small_files::FILES.iter().any(|file| file.name == FILE), "damaged in silence");
     let events: Vec<_> = w.log(bot.id).await.iter().map(|line| line["event"].as_str().unwrap().to_owned()).collect();
     assert_eq!(events, ["sponsor_set", "sponsor_shared", "sponsor_unshared", "sponsor_shared", "sponsor_set"]);
 }

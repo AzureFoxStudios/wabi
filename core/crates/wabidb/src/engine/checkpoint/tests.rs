@@ -89,7 +89,7 @@ async fn pause_drains_a_commit_window_and_holds_the_next_window_until_release() 
             .unwrap();
     assert_eq!(
         paused.prefix_fingerprint(),
-        crate::replication::commit_prefix_fingerprint(&entries, first.commit_seq)
+        crate::fingerprint::commit_prefix_fingerprint(&entries, first.commit_seq)
     );
     assert!(matches!(
         next_rx.try_recv(),
@@ -124,9 +124,7 @@ async fn cancelling_a_waiting_engine_pause_restores_both_mutation_paths() {
         Poll::Ready(())
     })
     .await;
-    assert!(engine.replication_ingest.try_lock().is_err());
     drop(pause);
-    assert!(engine.replication_ingest.try_lock().is_ok());
     drop(active);
     engine
         .run_command(command(b"still-writable").0)
@@ -186,45 +184,4 @@ async fn an_applied_position_without_its_index_prefix_refuses_a_boundary() {
     engine.barrier.advance(99).unwrap();
     assert!(matches!(engine.pause_for_checkpoint().await,
         Err(WabiError::Validation { command, .. }) if command == "checkpoint_boundary"));
-}
-
-#[tokio::test]
-async fn pause_blocks_valid_inbound_replication_without_changing_the_receiver_fence() {
-    let source_dir = tempfile::tempdir().unwrap();
-    let source = open_engine(source_dir.path()).await;
-    source
-        .run_command(command(b"replicated-after-release").0)
-        .await
-        .unwrap();
-    let entry = crate::commit_index::batcher::read_all_entries(
-        &source_dir.path().join("global/commit-index"),
-    )
-    .unwrap()
-    .remove(0);
-    let relative = "streams/channel/checkpoint-fixture/events/00000001.wseg";
-    let bytes = std::fs::read(source_dir.path().join(relative)).unwrap();
-    let replica_dir = tempfile::tempdir().unwrap();
-    std::fs::write(replica_dir.path().join(WRITER_FENCE_MARKER), b"fenced\n").unwrap();
-    let replica = open_engine(replica_dir.path()).await;
-    let paused = replica.pause_for_checkpoint().await.unwrap();
-    let receiver = replica.clone();
-    let incoming = tokio::spawn(async move {
-        receiver
-            .ingest_replicated_commit(entry, vec![("checkpoint-fixture".into(), 1, 1, bytes)])
-            .await
-    });
-    assert!(replica.replication_ingest.try_lock().is_err());
-    assert_eq!(replica.barrier.current(), 0);
-    assert!(!replica_dir.path().join(relative).exists());
-    assert!(replica.durable_writer_fenced());
-    drop(paused);
-    incoming.await.unwrap().unwrap();
-    assert_eq!(replica.barrier.current(), source.barrier.current());
-    assert_eq!(
-        replica
-            .projection_state
-            .get("events", b"checkpoint_fixture_event"),
-        Some(b"replicated-after-release".to_vec())
-    );
-    assert!(replica.local_writer_fenced().await);
 }

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { _ } from '$lib/i18n';
+	import { _, dateLocale } from '$lib/i18n';
 	import { tick } from 'svelte';
 	import type { ProjectCard } from '$lib/business/sharedCards';
 	import type { Lens } from '$lib/business/projectColors';
@@ -23,10 +23,10 @@
 	const narrow = $derived(width < 860);
 	const days = $derived(weekOf(week));
 	const today = dayKey(new Date());
-	const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
-	const full = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
-	const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
-	const columns = projectColumns();
+	const date = $derived(new Intl.DateTimeFormat($dateLocale, { month: 'short', day: 'numeric' }));
+	const full = $derived(new Intl.DateTimeFormat($dateLocale, { dateStyle: 'medium' }));
+	const weekday = $derived(new Intl.DateTimeFormat($dateLocale, { weekday: 'short' }));
+	const columns = $derived(projectColumns($_));
 	const owner = (card: ProjectCard) => card.assigneeUserId == null ? $_('kan.opt_unassigned') : who(card.assigneeUserId);
 	const status = (card: ProjectCard) => columns.find(c => c.id === card.status)?.label ?? card.status;
 	const chosen = $derived(rows.find(card => card.taskId === picked));

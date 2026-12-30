@@ -1,5 +1,7 @@
 # Geographic community nodes: capacity and failure design
 
+> Some records named here went with the take-over code on 30 December 2026. They are under the git tag `takeover-code-2026-12-30`.
+
 **Recorded:** 2026-09-26  
 **Status:** Engineering target and implementation plan; the resilient topology described here is not shipped.  
 **Related:** [multi-node runtime plan](../architecture/SERVER_MESH_PLAN.md), [project status](../PROJECT_STATUS.md), [backup and recovery](../deployment/BACKUP_AND_RECOVERY.md).
@@ -30,17 +32,17 @@ capture, protected decrypt, root-derived community identity and actual
 same-database Authority reconstruction checks pass. Final frozen workspace
 acceptance is **2,663 passed, 0 failed, 15 ignored**, with unchanged source and
 frontend hashes; ignored external fixtures are not claimed accepted.
-See [the exact source/outcome record](../testing/SIGNED_CHECKPOINT_SOURCE_2026-10-02.md).
+See the exact source/outcome record.
 
 This is a prerequisite for recovery, not automatic survival or local room
 ownership. Allocation knowledge and every writer/quorum/full-instance permit
 remain unknown/false. The first signed-byte schema is limited to 64 MiB of
-logical ciphertext. The [next transfer contract](2026-10-02-checkpoint-byte-rpc-contract.md)
+logical ciphertext. The next transfer contract
 requires authenticated voter/store binding, exact peer acknowledgments,
 retrieval/reseeding and owned storage work. That opt-in byte service now has
 frozen local workspace and genuine-producer acceptance; the physical trial
 still failed its final restarted endpoint. The subsequent isolated
-[durable observation format](2026-10-02-checkpoint-availability-control-format.md)
+durable observation format
 passed 95 consensus checks, including a healthy-majority commit after the third
 endpoint stopped, purged V2 snapshot catch-up through two reopened-store/actor
 restarts, and six SIGKILL transaction boundaries. Its separate old-program V1
@@ -48,19 +50,19 @@ membership/snapshot startup and V2 rollback-refusal gate now passes. A later
 69-check library-only regression and the separately executed stronger
 flat-legacy-command/stored-result positive and V2 refusal also pass; these
 counts overlap. The later
-[genuine encrypted producer contract](../testing/geographic-2026-10-02/availability-control-producer2.json)
+genuine encrypted producer contract
 passed seven local checks after repairing a closed-service generation in the
 fixture. It covers real observation commits, peer-copy reconstruction and
 inactive core verification, source/upload refusals, reseed and majority/minority
 cases. It is a test bridge, not an automatic full-instance recovery path or a
 physical three-site result. Its accepted nineteen source files now passed
-[guarded adoption into the shared checkout](../testing/geographic-2026-10-02/availability-control-root-adoption-1.json)
+guarded adoption into the shared checkout
 without changing the current graph or nonowned source. The
-[current-root consensus run](../testing/geographic-2026-10-02/availability-control-root-consensus1.json)
+current-root consensus run
 passed 95 checks, and the separate
-[actual preserved-reader gate](../testing/geographic-2026-10-02/availability-control-root-v1-reader1.json)
+actual preserved-reader gate
 passed on the same 539 unchanged inputs. The subsequent
-[current-root genuine producer](../testing/geographic-2026-10-02/availability-control-root-producer1.json)
+current-root genuine producer
 passed seven checks with zero failures and one ignored physical-export entry on
 5,187 unchanged inputs. Enabled-state acceptance and production recovery wiring
 remain pending; the temporarily assigned compiler slot has returned to Office.
@@ -253,7 +255,7 @@ Database reads may move to a regional node only after live projection convergenc
 | Work package | Deliverable | Current gap |
 |---|---|---|
 | Instance state map | [Inventory and consistency rules](../architecture/INSTANCE_RECOVERY_INVENTORY.md) for WabiDB, uploads, keys, sidecars and optional addons | Source inventory, offline encrypted export/isolated restore, and [disposable file/API rehearsal](../testing/INSTANCE_RECOVERY_2026-09-26.md) exist; live cross-file consistency and external-store coverage remain open |
-| Standby data path | Snapshot plus ordered incremental catch-up, verification and live projection application | [Encrypted offsite transport](../deployment/ENCRYPTED_INSTANCE_INBOX.md) exists for a complete **stopped** archive and passed a disposable loopback restore. A passive restore is durably fenced before publication. A separate fenced receiver passed [two-process loopback catch-up and encrypted-baseline checks](../testing/DB_REPLICA_PROCESS_2026-09-27.md), including rejection of a push that skipped a committed entry; legitimate numeric sequence gaps are allowed. Ordered `upload_revoked_v1` denials and `upload_published_v1` file expectations reach the receiver. When both upload trees are configured, newly published nonrevoked files can also follow in bounded, hash-verified chunks. Authority startup can reconstruct missing registry entries from these events and bytes. Older registered files can join this path after explicit offline backfill. An opt-in fixed sidecar lane copied a later notes change and deletion plus the upload registry in the disposable process check. It has no cross-file checkpoint, completeness proof or promotion path; unregistered uploads, other files, external services and plugin state remain outside the path. The stopped archive crossed from Iyoku to Ronin in a [two-network controlled-move field check](../testing/REMOTE_CONTROLLED_MOVE_2026-09-27.md). A [two-network live receiver check](../testing/REMOTE_FENCED_REPLICA_2026-09-27.md) then saw applied/indexed commit position advance from 19 to 21 and copied one later 4,096-byte upload with a matching hash while the Authority ran. A [local stopped-tree comparison](../testing/REPLICA_STATE_COMPARISON_2026-09-27.md) found all fixture paths present on both sides and equal decoded projection state at one watermark after graceful receiver shutdown; it does not cover unknown/external state or a live cross-file checkpoint. This is narrow WabiDB/upload acceptance, not a complete standby or three-site check |
+| Standby data path | Snapshot plus ordered incremental catch-up, verification and live projection application | [Encrypted offsite transport](../deployment/ENCRYPTED_INSTANCE_INBOX.md) exists for a complete **stopped** archive and passed a disposable loopback restore. A passive restore is durably fenced before publication. A separate fenced receiver passed two-process loopback catch-up and encrypted-baseline checks, including rejection of a push that skipped a committed entry; legitimate numeric sequence gaps are allowed. Ordered `upload_revoked_v1` denials and `upload_published_v1` file expectations reach the receiver. When both upload trees are configured, newly published nonrevoked files can also follow in bounded, hash-verified chunks. Authority startup can reconstruct missing registry entries from these events and bytes. Older registered files can join this path after explicit offline backfill. An opt-in fixed sidecar lane copied a later notes change and deletion plus the upload registry in the disposable process check. It has no cross-file checkpoint, completeness proof or promotion path; unregistered uploads, other files, external services and plugin state remain outside the path. The stopped archive crossed from Iyoku to Ronin in a [two-network controlled-move field check](../testing/REMOTE_CONTROLLED_MOVE_2026-09-27.md). A two-network live receiver check then saw applied/indexed commit position advance from 19 to 21 and copied one later 4,096-byte upload with a matching hash while the Authority ran. A local stopped-tree comparison found all fixture paths present on both sides and equal decoded projection state at one watermark after graceful receiver shutdown; it does not cover unknown/external state or a live cross-file checkpoint. This is narrow WabiDB/upload acceptance, not a complete standby or three-site check |
 | Recovery control | Operator promotion, durable writer fence, old-node rejoin and tested restore tooling | WabiDB has a tested local durable sequencer fence. A controlled stopped move now fences the old tree before export; its guarded restore requires that archived fence and remains inactive until it receives a receipt for the exact encrypted archive. The receipt is not remote attestation; the operator must physically control and stop the old host. A [two-network field check](../testing/REMOTE_CONTROLLED_MOVE_2026-09-27.md) moved a disposable stopped Authority from Iyoku to Ronin, then reseeded Iyoku from Ronin's later stopped archive as a fenced passive copy; 30 durable file hashes matched. There is no distributed lease/epoch, live standby promotion, or automated old-node rejoin acceptance |
 | Client and node routing | Stable community identity, multiple trusted endpoints, active-node discovery and reconnect | Candidate signed entry-point roster, owner editor in Server Center, and client URL pinning exist in the working tree. Roster updates now enter WabiDB after one-time sidecar import, and a fenced development receiver caught an update in a disposable loopback check. Desktop Tailcat probes its temporary proxy without credentials and restores the previous URL after a stopped tunnel; it still requires a fresh sign-in because peer identity is not roster-bound. A complete standby, independent Anchor roster serving, live-leader discovery and cross-site acceptance remain open |
 | Regional traffic | WebSocket-capable Anchor, authorized file cache, measured media placement and origin fallback | Current Anchor passes focused streaming and WebSocket tests. A [real Authority plus two-Anchor loopback preflight](../testing/THREE_SITE_REAL_AUTHORITY_PREFLIGHT_2026-09-27.md) passed disposable sign-in, live messaging, upload/download, polling/WebSocket and independent Anchor-loss checks. The same loopback run confirmed each Anchor serves an identical 28,424-byte embedded app chunk locally, without an Authority request, and forwards missing versions; this is scoped static byte offload, not regional chat locality. An optional bounded upload cache passed a real Authority-to-Anchor loopback fill, hit and revocation check; it requires a fresh Authority HEAD check for each hit. See [test receipt](../testing/REGIONAL_UPLOAD_CACHE_2026-09-27.md). Its 8 MiB per-file limit excludes the 10 MB art-drop scenario above. A three-computer Tailscale follow-up counted zero upstream bytes for that app chunk at both Anchors. For a 262,144-byte upload, the equipment Anchor drew 263,175 Authority-to-Anchor bytes on a miss and 504 on a hit. These are controlled TCP-path samples, not whole-uplink or sustained bandwidth results; media placement and long-lived regional realtime remain open. That earlier run found iRonin and Iyoku on the same uplink. After the operator reported iRonin's move, a [fresh run](../testing/THREE_SITE_FIELD_2026-09-28.md) confirmed three distinct egresses and exercised local HTTP/WebSocket clients on the remote hosts. Same-desktop, sustained traffic and media acceptance remain open. Helpers do not carry canonical state |
@@ -362,21 +364,21 @@ to four rooms, a shared correlation/identity observer, aggregate ceilings,
 nonbursting pacing and owned sibling cancellation. Current focused acceptance
 passes 18 single-room and 24 many-room fixture checks with frozen source hashes;
 the isolated two-file run also passes, without adding those counts together.
-See [the exact receipt](../testing/geographic-2026-10-02/rooms-load-acceptance2.json).
+See the exact receipt.
 This prepares step 10's many-room workload but is not a network capacity or
 privacy/locality result. Step 12 still requires calibrated many-room/hot-room
 traffic, backpressure and actual server/network measurements.
 
-The October 1 [probe-supervisor acceptance](../testing/GEOGRAPHIC_PROBE_SUPERVISOR_2026-10-01.md)
+The October 1 probe-supervisor acceptance
 covers actual local controller/supervisor death, PID/start/executable-checked
 adoption, lock-preserving cleanup and suspend-aware lifetime bounds. It uses
 synthetic children, not Wabi. It creates no
-node keys; the initial local slice creates no remote fixture. The [encrypted transport acceptance plan](../testing/ENCRYPTED_RECOVERY_RPC_PLAN.md)
+node keys; the initial local slice creates no remote fixture. The encrypted transport acceptance plan
 now records local compiled-worker acceptance; it still requires repeating
 authenticated RPC and failure/cleanup on all three physical sites before any
 writer or recovery gate can close.
 
-The [probe-controller acceptance](../testing/GEOGRAPHIC_PROBE_CONTROLLER_2026-10-01.md)
+The probe-controller acceptance
 adds bounded private Unix requests, worker identity checks and original-command
 fingerprint validation after a lost reply. Its 25 checks use synthetic peers;
 the corresponding Rust worker fingerprint and codec golden subsequently passed,
@@ -387,11 +389,11 @@ exact timed-out proposal was stored.
 The same four helper sources then passed all 58 synthetic checks separately
 on Ronin and Iyoku with Python 3.14.7, zero skips and verified disposal of their
 private stages and processes. See the
-[remote runtime receipt](../testing/geographic-2026-10-01/remote-python-helper-contracts.json).
+remote runtime receipt.
 This qualifies helper behavior on those hosts, not Rust, encrypted interhost
 RPC, complete Wabi recovery or regional room ownership.
 
-The later [physical encrypted coordination acceptance](../testing/PHYSICAL_ENCRYPTED_RECOVERY_RPC_2026-10-01.md)
+The later physical encrypted coordination acceptance
 uses the frozen Rust worker and unchanged helpers across all three computers.
 Four operations and every worker's loss/majority write/return pass exact receipt
 and full operation-state comparison. All owned roots/processes are cleaned.
@@ -400,7 +402,7 @@ the random listener but its existing allowed unused private port 3000 passed
 all six actual TCP paths. No firewall or live service was changed. This does
 not activate Wabi, recover a complete instance or close Gates B, C or D.
 
-The subsequent [local opaque recovery-byte store](../testing/RECOVERY_MATERIAL_2026-10-01.md)
+The subsequent local opaque recovery-byte store
 adds exact manifest/object durability and bounded crash recovery. Eleven new
 parent checks pass, including eight SIGKILL publication cases; the package's
 same-source rerun passes 50 checks after one preserved existing leader-selection
@@ -468,7 +470,7 @@ stop an isolated minority from acknowledging canonical writes. This preserves
 the node-loss goal while still measuring local fanout and origin upload relief.
 The earlier WAN-isolated conversation scenario is a later explicit policy/topology
 gate, not an implicit fallback when this quorum is unavailable. See the
-[delivery and recovery traffic contract](../architecture/GEOGRAPHIC_WRITER_AUTHORITY.md#delivery-locality-and-recovery-traffic-are-separate-measurements).
+delivery and recovery traffic contract.
 
 ## Three-site acceptance scenario
 
@@ -521,13 +523,13 @@ correctly failed safe startup; its failure is retained and only the test fixture
 was corrected to use the durable upload publisher. These counts describe
 separate receipts, not additional unique checks.
 
-See [the byte-RPC contract](2026-10-02-checkpoint-byte-rpc-contract.md) and
-[actual producer acceptance](../testing/geographic-2026-10-02/byte-rpc-producer4.json).
+See the byte-RPC contract and
+actual producer acceptance.
 Fresh frozen-workspace session 47619 passed 2,673 checks, zero failures and 15 ignored entries across 88 groups, with unchanged source/build hashes. Physical three-site byte transfer,
 committed availability, inactive verification, safe activation, automatic recovery,
 regional room ownership and capacity/privacy gates remain open.
 
-The subsequent [physical ciphertext fixture](../testing/PHYSICAL_CHECKPOINT_BYTES_2026-10-02.md)
+The subsequent physical ciphertext fixture
 passed its local consensus/producer/export guards, copied the genuine encrypted
 capture to Ronin and Iyoku, and reseeded Ronin's deleted copy directly from
 Iyoku. The complete physical run remains failed because its final restarted
@@ -538,7 +540,7 @@ were not rechecked, and no writer activation or automatic recovery occurred.
 
 ### October 2: availability proposal and restart rehearsal
 
-The [proposal collector](../architecture/CHECKPOINT_AVAILABILITY_PROPOSAL.md)
+The proposal collector
 now binds actual applied control membership, exact signed checkpoint context,
 distinct voters and fresh byte receipts. Expiry, reused operation IDs, changed
 membership and failed fresh rechecks refuse success. Full consensus session
@@ -547,7 +549,7 @@ all 33 before-run inputs remained unchanged at terminal readback. Its nine
 proposal unit checks use synthetic peer ACKs. No availability command is
 committed and every activation/quorum/full-instance permission remains false.
 
-The subsequent [genuine-producer proposal contract](../testing/geographic-2026-10-02/availability-producer2.json)
+The subsequent genuine-producer proposal contract
 passed seven checks with zero failures and all 5,198 source/static hashes
 unchanged during the exclusive rerun. Fresh authenticated local/peer receipts
 and replacement of a failed peer observation are exercised against genuine
@@ -563,17 +565,17 @@ the remaining writer/locality/capacity gates still need their own acceptance.
 
 ### October 3: retained inactive peer candidates
 
-The [new operator job source](../deployment/CHECKPOINT_PEER_CANDIDATES.md) adds
+The new operator job source adds
 default-off approved-peer retrieval and independent bounded core inspection
 of an existing Ready capture, retaining encrypted bytes and a private fenced
-tree. The repaired [frozen local run](../testing/geographic-2026-10-02/availability-control-root-peer2.json)
+tree. The repaired frozen local run
 compiled and passed 11 checks with zero failures and one ignored physical-export
 entry on 5,189 unchanged inputs. Its first failure and exact failed/repaired
 sources remain preserved. This is a retrieval slice;
 automatic publication, enabled-state recovery, production writer fencing,
 single-node recovery, room locality and measured capacity remain required.
 
-The later [saved Office state gate](../testing/OFFICE_SAVED_STATE_RECOVERY_2026-10-03.md)
+The later saved Office state gate
 passes the expanded peer fixture and existing checkpoint checks (11/0/1) on
 5,190 unchanged inputs. Genuine enabled main Wabi documents/sheets/native deck
 records, deltas, ACLs, review/protection and paused presentation state match the
@@ -581,7 +583,7 @@ retained inactive history without clearing guards or starting a writer. Full
 permission-checked restored API, external inventory and automatic recovery
 remain required; this is not ERP or a completed Gate B.
 
-Current [physical readiness](../testing/PHYSICAL_CHECKPOINT_BYTES_2026-10-02.md#october-3-readiness-refresh)
+Current physical readiness
 again reaches Ronin and Iyoku by SSH. Three approved address checks found two
 distinct public IPv4 exits, with raw addresses kept out of saved evidence.
 Current independent site/uplink placement is unverified and requires operator
@@ -602,9 +604,9 @@ a new compile slot must be coordinated before implementation.
 
 ### October 4: configured publication and original restart work
 
-The [configured publication run](../testing/geographic-2026-10-02/publication-authority-remote-acceptance7.json)
+The configured publication run
 passed 35 checks, zero failures and one ignored helper on the frozen 20-file
-[source6 snapshot](../testing/geographic-2026-10-02/publication-authority-source6.json).
+source6 snapshot.
 It uses genuine signed Ready exports and three encrypted loopback control
 voters. Synced original intent precedes HTTP 202; same-operation historical
 retry survives a runtime restart and does not require a live majority. Fresh
@@ -616,13 +618,13 @@ was compiled and hashed, not executed; no desktop or media acceptance follows.
 Full evidence was saved and the original locked temporary workspace was
 removed. Attempts 2–7 cumulatively removed 20,245,186,882 temporary bytes;
 this is not a current disk-size measurement. Live data and shared caches were
-preserved. See the [dated report](../testing/GEOGRAPHIC_PUBLICATION_ACCEPTANCE_2026-10-04.md)
+preserved. See the dated report
 for original failures, collection, fresh absence and exact helper cleanup.
 
-The subsequent [pending inventory](../testing/geographic-2026-10-02/publication-authority-pending-inventory-adoption1.json)
-and [automatic scheduler](../testing/geographic-2026-10-02/publication-authority-restart-scheduler-adoption1.json)
+The subsequent pending inventory
+and automatic scheduler
 are applied but remain uncompiled and untested in the new 22-file
-[source7 snapshot](../testing/geographic-2026-10-02/publication-authority-source7.json).
+source7 snapshot.
 The scheduler attaches through the normal router, retains only weak idle
 Authority ownership, and joins its actual retained task before draining
 publication work. It uses original journal IDs, runs one original job at a
@@ -664,7 +666,7 @@ wait for terminal handles before cleaning scratch or probing original locks.
 
 ### October 4 follow-up: source7 scheduler definitions accepted
 
-The [original source7 run9](../testing/geographic-2026-10-02/publication-authority-remote-acceptance9.json)
+The original source7 run9
 compiled and passed 38 checks, zero failures and two ignored helpers on 22
 unchanged inputs. The actual isolated original-intent child passed through its
 parent; no child count is added twice. This supersedes the earlier unverified
@@ -683,7 +685,7 @@ remain required; readiness and canonical writer permission remain false.
 
 ### October 4: actual original Capture process crash and follower reopen
 
-The [source9 run10](../testing/geographic-2026-10-02/publication-authority-remote-acceptance10.json) passed **39 checks, zero failures and three ignored helper definitions**, with both compilations successful and all 23 frozen source inputs unchanged. The two nested successful child checks overlap their parents and are not added again. The normal server executable was compiled and hashed, not executed; the frontend was an API-only placeholder.
+The source9 run10 passed **39 checks, zero failures and three ignored helper definitions**, with both compilations successful and all 23 frozen source inputs unchanged. The two nested successful child checks overlap their parents and are not added again. The normal server executable was compiled and hashed, not executed; the frontend was an API-only placeholder.
 
 The genuine checkpoint fixture killed the exact original collector process with SIGKILL after its original local Capture intent was synced, before normal-router attachment or HTTP 202. Two encrypted control voters survived in the same parent process. Reopening the original WabiDB and publication runtime with initialization disabled preserved the application message and the signed source, encrypted archive, journal and advisory-lock identities. With actual node 2 elected and the original collector now a follower, publication refused with HTTP 503. Original child PID/start identity was independently pinned by the outer owner; the seed had no terminal libtest verdict before SIG9 and the reopened child passed exactly once.
 
@@ -691,4 +693,4 @@ This proves original Capture restart preservation and checkpoint-publication ref
 
 The complete original archive (6,626,078 bytes; SHA256 `74409fcedf044cf401ac91b6cf60fb2b6a7b6fa6e64c8e4aa7a19108f18f615b`) verified all 263 entries and 82 drained ownership intervals. Original-lock cleanup removed 3,770,711,025 temporary bytes. Fresh 14:00:12UTC verification found the root and all 741 original process identities absent, with no PID reuse. Five local helpers were archived and removed. Geo explicitly released Ronin for one bounded Office/Push successor run under its remaining source/graph/runner gates; no Office execution is inferred. Attempts 2–10 cumulatively removed 29,153,975,073 temporary bytes, not a current disk-size measurement. Shared data and caches were preserved.
 
-The independently reviewed [two-path test adoption](../testing/geographic-2026-10-02/publication-authority-genuine-crash-adoption4.json) now matches the exact 23 source9 postimages in the shared checkout. No production source or dependency graph changed. Full enabled-instance restore, every-path writer/key allocation, authenticated client recovery, room locality, three physical uplinks and measured capacity remain open; main Wabi precedes ERP.
+The independently reviewed two-path test adoption now matches the exact 23 source9 postimages in the shared checkout. No production source or dependency graph changed. Full enabled-instance restore, every-path writer/key allocation, authenticated client recovery, room locality, three physical uplinks and measured capacity remain open; main Wabi precedes ERP.

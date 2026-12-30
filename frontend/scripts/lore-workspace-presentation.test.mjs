@@ -73,3 +73,15 @@ test('writes retain conditional requests and confirmations; metadata reads canno
   const readSection = source.slice(source.indexOf('async function reload()'), source.indexOf('async function run('));
   assert.doesNotMatch(readSection, /uploadLoreFile\(|deleteLoreFile\(|reviewLoreBranch\(/);
 });
+
+
+test('project Board does not repeat the repository history that Files already owns', () => {
+  const project = text('components/ProjectWorkspace.svelte');
+  const board = project.slice(project.indexOf("{#if tab === 'plan'}"), project.indexOf("{:else if tab === 'briefing'}"));
+  assert.match(board, /<SharedProjectBoard\b/);
+  assert.doesNotMatch(board, /ProjectCommitStrip|LoreCommitLog|LoreHistoryBrowser/);
+  assert.match(project, /<LoreWorkspace\s*\/>/);
+  const files = text('components/lore/LoreProjectWorkspace.svelte');
+  assert.match(files, /id: 'history', label: \$_\('lore_project.side_all_commits'\)/);
+  assert.match(files, /<LoreCommitLog\b/);
+});

@@ -2,12 +2,13 @@
 import { browser } from '$app/environment';
 import { getAuthToken } from '$lib/authSession';
 import { tryRefresh } from '$lib/api/authRefresh';
+import { canKeepKeys } from '$lib/canKeepKeys';
 import { getServerUrl } from '$lib/serverUrl';
 import type { Message } from '$lib/socket-types';
 import { E2eeNoKeyError, classifyUnreadable, unreadableMessageText, type E2eeUnreadableClass } from './e2eeUnreadable';
 import type { AttachmentEncryptionMeta } from '../../../packages/wabi-protocol/src';
 
-import { E2EE_MESSAGE_PREFIX, markE2eeObserved, rememberE2eeRead } from './e2eeEnvelope';
+import { E2EE_MESSAGE_PREFIX, forgetE2eeRead, markE2eeObserved, rememberE2eeRead, sealedFields } from './e2eeEnvelope';
 import { describeDevice } from './e2eeDevices';
 import { autoUpdateKeysChosen } from './dm/dmSendPreferences';
 export { E2EE_MESSAGE_PREFIX };
@@ -132,7 +133,7 @@ export class E2eeTrustError extends Error {
 }
 
 function requireCrypto(): SubtleCrypto {
-	if (!browser || !globalThis.crypto?.subtle) throw new Error('This client does not provide WebCrypto required for E2EE.');
+	if (!browser || !canKeepKeys()) throw new E2eeNoKeyError('This client does not provide WebCrypto required for E2EE.');
 	return globalThis.crypto.subtle;
 }
 
@@ -183,6 +184,22 @@ function safeLocalGet(key: string): string | null {
 function safeLocalSet(key: string, value: string): void {
 	try { localStorage.setItem(key, value); } catch { throw new Error('This client cannot persist E2EE key material locally.'); }
 }
+function safeLocalRemove(key: string): void {
+	try { localStorage.removeItem(key); } catch { /* nothing can be kept here at all */ }
+}
+/** What the server would tell again, and this browser has no room for. It holds until the page is closed. */
+const unwritten = new Map<string, string>();
+const kept = (key: string): string | null => unwritten.get(key) ?? safeLocalGet(key);
+function keep(key: string, value: string): void {
+	try { safeLocalSet(key, value); unwritten.delete(key); }
+	catch { unwritten.set(key, value); }
+}
+
+/**
+ * A request that gets no answer has to end, because the button that sent it waits for it in every view.
+ * Long enough for a weak line to come back after a hole.
+ */
+const REQUEST_TIMEOUT_MS = 30_000;
 
 async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Response> {
 	const r = realm();
@@ -190,6 +207,7 @@ async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Re
 		const token = getAuthToken(r.server) || getAuthToken();
 		if (!token) throw new Error('Your session expired. Sign in again before using E2EE.');
 		return fetch(`${r.server}${path}`, {
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 			...init,
 			credentials: 'include',
 			headers: { Authorization: `Bearer ${token}`, ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...(init.headers ?? {}) }
@@ -201,9 +219,10 @@ async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Re
 }
 
 async function responseJson(response: Response): Promise<any> {
+	// A good answer cut off in the middle is no answer. Read as an empty one it would say "not encrypted".
+	if (response.ok) return response.json();
 	const value = await response.json().catch(() => ({}));
-	if (!response.ok) throw new Error(value?.error || `E2EE request failed (${response.status}).`);
-	return value;
+	throw new Error(value?.error || `E2EE request failed (${response.status}).`);
 }
 
 function deviceStorageKey(): string { return `wabi:e2ee-device:v${DEVICE_VERSION}:${realm().key}`; }
@@ -378,7 +397,8 @@ export async function listMyE2eeDevices(): Promise<MyE2eeDevice[]> {
 	const mine = storedDeviceId();
 	const devices = (Array.isArray(body?.devices) ? body.devices : []) as E2eeDeviceBundle[];
 	const listed = await Promise.all(devices.filter((device) => !device.revokedAt).map(async (device) => ({
-		...device, fingerprint: await fingerprintDevice(device), current: device.deviceId === mine,
+		// On plain http there are no tools to work it out; the list is still worth seeing.
+		...device, fingerprint: canKeepKeys() ? await fingerprintDevice(device) : '', current: device.deviceId === mine,
 	})));
 	return listed.sort((a, b) => Number(b.current) - Number(a.current) || String(b.lastSeenAt).localeCompare(String(a.lastSeenAt)));
 }
@@ -510,23 +530,30 @@ async function pinDevices(devices: E2eeDeviceBundle[], allowNew: boolean): Promi
 	if (unknown.length) throw new E2eeTrustError('New or changed E2EE devices require verification before rekeying.', unknown);
 }
 
-function cacheRoomStatus(channelId: string, status: E2eeRoomStatus): void {
-	const existing = safeLocalGet(roomStatusStorageKey(channelId));
-	if (existing) {
-		try {
-			const prior = JSON.parse(existing) as E2eeRoomStatus;
-			// E2EE has no downgrade endpoint. Never let a stale/lying disabled
-			// response erase a locally observed encrypted-room boundary.
-			if (prior.enabled && !status.enabled) return;
-		} catch {}
+/** Writes the answer down and returns the status that counts on this device. */
+function cacheRoomStatus(channelId: string, status: E2eeRoomStatus): E2eeRoomStatus {
+	const prior = cachedRoomStatus(channelId);
+	// E2EE has no downgrade endpoint. Never let a stale/lying disabled
+	// response erase a locally observed encrypted-room boundary.
+	if (prior?.enabled && !status.enabled) return prior;
+	const key = roomStatusStorageKey(channelId);
+	keep(key, JSON.stringify(status));
+	if (status.enabled && !prior?.enabled && unwritten.has(key)) {
+		// Nothing may say "not encrypted" here after the next start. The bare fact fits where that stood.
+		safeLocalRemove(key);
+		try { safeLocalSet(key, JSON.stringify({ ...status, devices: [], keyEnvelopes: [] })); } catch { /* then the server is asked */ }
 	}
-	safeLocalSet(roomStatusStorageKey(channelId), JSON.stringify(status));
+	return status;
 }
 
 function cachedRoomStatus(channelId: string): E2eeRoomStatus | null {
-	const raw = safeLocalGet(roomStatusStorageKey(channelId));
+	const raw = kept(roomStatusStorageKey(channelId));
 	if (!raw) return null;
-	try { return JSON.parse(raw) as E2eeRoomStatus; } catch { return null; }
+	try {
+		const status = JSON.parse(raw) as E2eeRoomStatus;
+		// An older Wabi also wrote down answers that had stopped halfway.
+		return typeof status?.enabled === 'boolean' ? status : null;
+	} catch { return null; }
 }
 
 /** This device's last stored status for a room (no network), or null. Never a downgrade of an observed encrypted room. */
@@ -535,18 +562,18 @@ export function storedE2eeRoomStatus(channelId: string): E2eeRoomStatus | null {
 }
 
 export async function getE2eeRoomStatus(channelId: string, allowCached = true): Promise<E2eeRoomStatus> {
+	let answered = false;
 	try {
 		const response = await authorizedFetch(`/api/e2ee/channels/${encodeURIComponent(channelId)}`);
+		answered = true;
 		const status = await responseJson(response) as E2eeRoomStatus;
-		cacheRoomStatus(channelId, status);
-		// cacheRoomStatus rejects a disabled response after this device has
-		// observed encryption. Return that pinned boundary to callers too.
-		return cachedRoomStatus(channelId) ?? status;
+		if (typeof status?.enabled !== 'boolean') throw new Error('The answer does not say whether this conversation is encrypted.');
+		return cacheRoomStatus(channelId, status);
 	} catch (error) {
-		if (allowCached) {
-			const cached = cachedRoomStatus(channelId);
-			if (cached) return cached;
-		}
+		const cached = allowCached ? cachedRoomStatus(channelId) : null;
+		// Without a line this device goes by what it knows. An answer that is of no use can hide that
+		// the conversation is encrypted by now, so an older "not encrypted" does not count beside it.
+		if (cached && (cached.enabled || !answered)) return cached;
 		throw error;
 	}
 }
@@ -646,11 +673,12 @@ async function wrapRoomKey(
 }
 
 async function cacheRoomKey(channelId: string, epoch: number, roomKey: Uint8Array): Promise<void> {
-	safeLocalSet(roomKeyStorageKey(channelId, epoch), JSON.stringify(await wrapLocalBytes(roomKey)));
+	// The server keeps a sealed copy for this device, so without room for it here it is fetched again next time.
+	keep(roomKeyStorageKey(channelId, epoch), JSON.stringify(await wrapLocalBytes(roomKey)));
 }
 
 async function cachedRoomKey(channelId: string, epoch: number): Promise<Uint8Array | null> {
-	const raw = safeLocalGet(roomKeyStorageKey(channelId, epoch));
+	const raw = kept(roomKeyStorageKey(channelId, epoch));
 	if (!raw) return null;
 	try { return await unwrapLocalBytes(JSON.parse(raw)); } catch { return null; }
 }
@@ -717,6 +745,11 @@ async function setRoom(channelId: string, rekey: boolean, allowNewDevices: boole
 	const roomKey = crypto.getRandomValues(new Uint8Array(32));
 	const envelopes = await buildRoomEnvelopes(channelId, status, epoch, roomKey, allowNewDevices, withoutAiAccounts);
 	const endpoint = rekey ? 'rekey' : 'enable';
+	if (!status.enabled) {
+		// From here on only the server knows whether the conversation is still readable: the answer can get lost.
+		unwritten.delete(roomStatusStorageKey(channelId));
+		safeLocalRemove(roomStatusStorageKey(channelId));
+	}
 	await responseJson(await authorizedFetch(`/api/e2ee/channels/${encodeURIComponent(channelId)}/${endpoint}`, {
 		method: 'POST',
 		body: JSON.stringify({
@@ -732,12 +765,25 @@ async function setRoom(channelId: string, rekey: boolean, allowNewDevices: boole
 	return getE2eeRoomStatus(channelId, false);
 }
 
+/** Conversations whose encryption is being turned on. What is sent there meanwhile waits until that is through, and is sealed. */
+const turningOn = new Map<string, Promise<unknown>>();
+async function turnedOn(channelId: string): Promise<void> {
+	const key = roomStatusStorageKey(channelId);
+	while (turningOn.has(key)) await turningOn.get(key);
+}
+
 /**
  * Explicit user action: first-time enabling accepts/pins the currently shown participant devices.
  * `withoutAiAccounts` are the AI accounts the person was told get no key. Never fill it in for them.
  */
 export async function enableE2eeRoom(channelId: string, withoutAiAccounts: number[] = []): Promise<E2eeRoomStatus> {
-	return setRoom(channelId, false, true, withoutAiAccounts);
+	const key = roomStatusStorageKey(channelId);
+	// One after the other: the second one finds it done.
+	const attempt = Promise.resolve(turningOn.get(key)).then(() => setRoom(channelId, false, true, withoutAiAccounts));
+	const through = attempt.catch(() => {});
+	turningOn.set(key, through);
+	try { return await attempt; }
+	finally { if (turningOn.get(key) === through) turningOn.delete(key); }
 }
 
 /** Rekey refuses newly introduced device identities unless the caller explicitly approves them. */
@@ -749,13 +795,6 @@ export async function getE2eeSecuritySummary(channelId: string): Promise<{ statu
 	const status = await getE2eeRoomStatus(channelId, false);
 	const devices = await Promise.all(status.devices.map(async (device) => ({ ...device, fingerprint: await fingerprintDevice(device) })));
 	return { status, devices };
-}
-
-function sensitiveOptions(options: Record<string, unknown>): Record<string, unknown> {
-	const allowed = ['replyTo', 'gifUrl', 'emojiUrl', 'emojiName', 'fileUrl', 'fileName', 'fileSize', 'files', 'attachmentEncryption', 'attachmentStorage', 'smallCopy', 'isSpoiler', 'entities'];
-	const out: Record<string, unknown> = {};
-	for (const key of allowed) if (options[key] !== undefined) out[key] = options[key];
-	return out;
 }
 
 function opaqueFileRefs(options: Record<string, unknown>): Array<{ fileUrl: string; fileName: string; fileSize: number }> {
@@ -773,6 +812,7 @@ function opaqueFileRefs(options: Record<string, unknown>): Array<{ fileUrl: stri
 export async function encryptMessageForChannel(
 	channelId: string, text: string, type: string, options: Record<string, unknown> = {},
 ): Promise<null | { wireText: string; wireType: 'text'; wireOptions: Record<string, unknown>; epoch: number }> {
+	await turnedOn(channelId);
 	let status = await getE2eeRoomStatus(channelId);
 	if (!status.enabled) {
 		if (status.pendingDefault) throw new Error('Encryption is pending. Wait for participants to prepare their devices, or explicitly choose server-readable messages.');
@@ -786,7 +826,7 @@ export async function encryptMessageForChannel(
 	const identity = await ensureE2eeDeviceRegistered();
 	const roomKeyBytes = await currentRoomKey(channelId, status.epoch, status);
 	const roomKey = await requireCrypto().importKey('raw', roomKeyBytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
-	const payload: E2eePayload = { v: 1, text, type, options: sensitiveOptions(options) };
+	const payload: E2eePayload = { v: 1, text, type, options: sealedFields(options) };
 	const iv = crypto.getRandomValues(new Uint8Array(12));
 	const aad = messageAad(channelId, status.epoch, status.membershipRevision, identity.deviceId);
 	const ciphertext = await requireCrypto().encrypt(
@@ -818,14 +858,6 @@ function parseEnvelope(content: string): E2eeMessageEnvelope | null {
 		if (value?.v !== 1 || typeof value.room !== 'string' || typeof value.senderDeviceId !== 'string') return null;
 		return value as E2eeMessageEnvelope;
 	} catch { return null; }
-}
-
-function safeDecryptedOptions(options: Record<string, unknown>): Partial<Message> {
-	const out: Record<string, unknown> = {};
-	for (const key of ['replyTo', 'gifUrl', 'emojiUrl', 'emojiName', 'fileUrl', 'fileName', 'fileSize', 'files', 'attachmentEncryption', 'attachmentStorage', 'smallCopy', 'isSpoiler', 'entities']) {
-		if (options[key] !== undefined) out[key] = options[key];
-	}
-	return out as Partial<Message>;
 }
 
 function pinnedSender(userId: number, deviceId: string, pinned: { encryptionPublicKey: string; signingPublicKey: string }): E2eeDeviceBundle {
@@ -875,6 +907,8 @@ export async function prepareIncomingE2eeMessage(channelId: string, message: Mes
 	// renderer. The store's contract is authenticated plaintext or a safe
 	// failure marker, never the encrypted bytes.
 	if (!envelope) return undecryptableMessage(message, 'envelope_did_not_parse', 'failed-check');
+	// Nothing can be checked here, so nothing has failed a check, and the server need not be asked.
+	if (!canKeepKeys()) return undecryptableMessage(message, 'no_webcrypto', 'no-key');
 	try {
 		if (envelope.room !== channelId) throw new Error('Encrypted message room mismatch.');
 		const senderUserId = normalizeMessageUserId(message.userId);
@@ -920,7 +954,7 @@ export async function prepareIncomingE2eeMessage(channelId: string, message: Mes
 		const payload = JSON.parse(decoder.decode(clear)) as E2eePayload;
 		if (payload?.v !== 1 || typeof payload.text !== 'string' || typeof payload.type !== 'string') throw new Error('Invalid decrypted message payload.');
 		const read = {
-			...safeDecryptedOptions(payload.options || {}),
+			...(sealedFields(payload.options || {}) as Partial<Message>),
 			text: payload.text,
 			type: payload.type as Message['type'],
 			encrypted: true,
@@ -945,7 +979,7 @@ export async function prepareIncomingE2eeMessage(channelId: string, message: Mes
  * screen, the search index, or a notification.
  */
 function undecryptableMessage(message: Message, detail: string, kind: E2eeUnreadableClass): E2eePreparedMessage {
-	return markE2eeObserved({
+	return forgetE2eeRead(markE2eeObserved({
 		...message,
 		text: unreadableMessageText(kind),
 		type: 'text' as Message['type'],
@@ -954,7 +988,7 @@ function undecryptableMessage(message: Message, detail: string, kind: E2eeUnread
 		e2eeVerified: false,
 		e2eeError: detail,
 		e2eeUnreadable: kind
-	});
+	}));
 }
 
 function chunkIv(prefix: Uint8Array, index: number): Uint8Array {
@@ -971,6 +1005,7 @@ function fileAad(channelId: string, epoch: number, fileId: string, index: number
 export async function encryptAttachmentForChannel(
 	channelId: string, file: File,
 ): Promise<null | { file: File; metadata: E2eeAttachmentMeta; originalName: string }> {
+	await turnedOn(channelId);
 	let status = await getE2eeRoomStatus(channelId);
 	if (!status.enabled) {
 		if (status.pendingDefault) throw new Error('Encryption is pending. The file was not uploaded. Wait for participants or choose server-readable messages.');

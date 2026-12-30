@@ -696,7 +696,7 @@ Office tools are an **integration candidate, not a deployed feature**. Every ent
 |---|---|---|---|
 | `PREVIEW` | `.w-tag--mat` | Folio after the Office group (once); office editor crumb; Documents/Sheets/Present library titles; More menu and palette rows ("preview" hint in lowercase mono inside menus); phone Workspaces sheet group "OFFICE · PREVIEW"; gate kicker | "Integration candidate, not a deployed feature" |
 | `OPTIONAL ADD-ON · PREVIEW` | kicker | Sheets/Present gate; Settings › Add-ons rows | same |
-| `EXPERIMENTAL` | `.w-tag--mat` | Volunteer boost card; replication / warm-standby settings (admins); experimental call transports if exposed | "Experimental: not a production guarantee" |
+| `EXPERIMENTAL` | `.w-tag--mat` | Volunteer boost card; experimental call transports if exposed | "Experimental: not a production guarantee" |
 | "off on this device" | menu/palette hint (`--w-t-micro`) | Sheets/Present when the add-on is off | — |
 
 Never: "Beta", "New", "NEW!" badges on features, "Available now", "Coming soon", "Production", "Shipped", "Recommended", "Pro". The unread marker **NEW** is the only use of that word and it marks messages, not features. Wiki pages lose the "NEW" badge.

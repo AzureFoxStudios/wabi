@@ -4,9 +4,9 @@
 	writes it. "In progress" is what the card says, never a claim that somebody is at work right now.
 -->
 <script lang="ts">
-	import { activity, orderedQuestions, personalFirst } from '$lib/business/briefingView';
+	import { activity, starts, preview, orderedQuestions, personalFirst } from '$lib/business/briefingView';
 	import { onMount } from 'svelte';
-	import { _ } from '$lib/i18n';
+	import { _, dateLocale } from '$lib/i18n';
 	import { getStoredDbUserId } from '$lib/authSession';
 	import { isGuestAccount } from '$lib/guestAccount';
 	import { currentUser } from '$lib/presenceIdentity';
@@ -41,12 +41,12 @@
 	function when(micros: number): string {
 		const date = new Date(micros / 1000);
 		return date.toDateString() === new Date().toDateString()
-			? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-			: date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+			? date.toLocaleTimeString($dateLocale, { hour: '2-digit', minute: '2-digit' })
+			: date.toLocaleDateString($dateLocale, { month: 'short', day: 'numeric' });
 	}
-	const due = (millis: number) => new Date(millis).toLocaleDateString([], { month: 'short', day: 'numeric' });
+	const due = (millis: number) => new Date(millis).toLocaleDateString($dateLocale, { month: 'short', day: 'numeric' });
 	const spans = $derived([
-		...(looked == null ? [] : [{ value: 'look', label: $_('pflow.since_look', { values: { when: new Date(looked).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) } }) }]),
+		...(looked == null ? [] : [{ value: 'look', label: $_('pflow.since_look', { values: { when: new Date(looked).toLocaleString($dateLocale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) } }) }]),
 		{ value: 'day', label: $_('pflow.past_day') }, { value: 'days3', label: $_('pflow.past_3_days') },
 		{ value: 'week', label: $_('pflow.past_week') }, { value: 'month', label: $_('pflow.past_month') }
 	]);
@@ -55,10 +55,14 @@
 	let expanded = $state<Record<string, boolean>>({});
 	let account = $state<number | null>(null);
 	const feed = $derived(data ? activity(data) : { items: [], total: 0 });
+	const visible = $derived(expanded.feed ? feed.items : preview(feed.items));
+	const ready = $derived(data ? starts(data) : { items: [], total: 0 });
 	const waiting = $derived(data ? data.questions.total + data.suggestions.total + data.reviews.total : 0);
+	/** With nothing on one side, the other has the whole width. */
+	const oneSide = $derived(!data || !(waiting || feed.total) || !(data.blocked.total || ready.total || data.inProgress.total));
 	const mine = (card: CardLine) => account != null && card.assigneeUserId === account;
-	const day = (at: number) => new Date(at / 1000).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-	const clock = (at: number) => new Date(at / 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+	const day = (at: number) => new Date(at / 1000).toLocaleDateString($dateLocale, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+	const clock = (at: number) => new Date(at / 1000).toLocaleTimeString($dateLocale, { hour: '2-digit', minute: '2-digit' });
 	function jump(id: string) {
 		const target = document.getElementById(id);
 		target?.focus({ preventScroll: true });
@@ -121,23 +125,27 @@
 	<LoadLine active={loading} label={$_('pflow.loading')} class="briefing-load" />
 	<header>
 		<h2>{$_('pflow.catch_up')}</h2>
-		<Select label={$_('pflow.since')} heading={$_('pflow.since')} options={spans} bind:value={span} onchange={() => void load()} />
+		<Select label={$_('pflow.since')} heading={$_('pflow.since')} options={spans} bind:value={span} onchange={() => { expanded.feed = false; void load(); }} />
 		<Tooltip text={$_('network_health.refresh')} placement="bottom"><button type="button" class="w-ibtn" aria-label={$_('network_health.refresh')} disabled={loading} onclick={() => void load()}><Icon name="refresh" /></button></Tooltip>
 	</header>
 	{#if error}<Notice title={error} onretry={() => void load()} retryLabel={$_('common.retry')} />
 	{:else if data}
 		<div class="digest">
+			{#if waiting || data.blocked.total || ready.total || feed.total}
 			<nav aria-label={$_('pflow.catch_up')}>
-				{#each [['catch-needs', 'pflow.needs_person', waiting], ['catch-blocked', 'pflow.blocked', data.blocked.total], ['catch-changed', 'pflow.changed', feed.total]] as [id, label, count]}
-					<button type="button" onclick={() => jump(String(id))}><strong>{count}</strong>{$_(String(label))}</button>
+				{#each [['catch-needs', 'pflow.needs_person', waiting], ['catch-blocked', 'pflow.blocked', data.blocked.total], ['catch-ready', 'pflow.ready', ready.total], ['catch-changed', 'pflow.changed', feed.total]] as [id, label, count]}
+					{#if count}
+					<button type="button" class:needs={id === 'catch-needs'} onclick={() => jump(String(id))}><strong>{count}</strong>{$_(String(label))}</button>
+					{/if}
 				{/each}
 			</nav>
+			{/if}
 
-			<div class="columns">
+			<div class="columns" class:one={oneSide}>
 				<div>
+					{#if waiting}
 					<section aria-labelledby="catch-needs">
 						<h3 tabindex="-1" id="catch-needs">{$_('pflow.needs_person')}</h3>
-						{#if !waiting}<p class="meta">{$_('pflow.nothing_needs')}</p>{/if}
 						{#each orderedQuestions(data.questions.items).filter((card, i) => expanded.questions || i < 2 || answering === card.taskId) as card (card.taskId)}
 							<div class="question">
 								{#if answering === card.taskId}
@@ -176,11 +184,12 @@
 							{@render toggle('suggestions', $_('pflow.state_suggested'), data.suggestions.items.length, data.suggestions.total, 1)}
 						{/if}
 					</section>
+					{/if}
 
 					<section aria-labelledby="catch-changed">
 						<h3 tabindex="-1" id="catch-changed">{$_('pflow.changed')}</h3>
-						{#each feed.items.slice(0, expanded.feed ? undefined : 5) as event, i}
-							{#if !i || day(event.at) !== day(feed.items[i-1].at)}<h4>{day(event.at)}</h4>{/if}
+						{#each visible as event, i}
+							{#if !i || day(event.at) !== day(visible[i-1].at)}<h4>{day(event.at)}</h4>{/if}
 							<div class="event">
 								<time datetime={new Date(event.at / 1000).toISOString()}>{clock(event.at)}</time>
 								{#if event.kind === 'card'}
@@ -204,32 +213,39 @@
 				</div>
 
 				<div>
+					{#if data.blocked.total}
 					<section aria-labelledby="catch-blocked">
 						<h3 tabindex="-1" id="catch-blocked">{$_('pflow.blocked')}<small aria-hidden="true">{data.blocked.total}</small></h3>
 						{#each personalFirst(data.blocked.items, (item) => mine(item)).slice(0, expanded.blocked ? undefined : 2) as card (card.taskId)}
 							<div class="stuck">
 								{@render cardRow(card, card.blockedReason ?? '')}
-					{#each card.waitsOn as other (other.taskId)}
+								{#each card.waitsOn as other (other.taskId)}
 								<button type="button" class="link unlock" onclick={() => onOpenCard(other.taskId)}><Icon name="arrowRight" size={12} />{$_('pflow.first', { values: { title: other.title } })} <span class="meta">{stage(other.status)}{#if other.assigneeUserId != null}{' · '}{nameOf(other.assigneeUserId)}{/if}</span></button>
 							{/each}
 							</div>
-						{:else}<p class="meta">{$_('pflow.nothing_blocked')}</p>{/each}
+						{/each}
 						{@render toggle('blocked', $_('pflow.blocked'), data.blocked.items.length, data.blocked.total, 2)}
 					</section>
+					{/if}
+					{#if ready.total}
 					<section aria-labelledby="catch-ready">
-						<h3 id="catch-ready">{$_('pflow.ready')}<small aria-hidden="true">{data.ready.total}</small></h3>
-						{#each personalFirst(data.ready.items, (item) => item.yours).slice(0, expanded.ready ? undefined : 3) as card (card.taskId)}
+						<h3 tabindex="-1" id="catch-ready">{$_('pflow.ready')}<small aria-hidden="true">{ready.total}</small></h3>
+						{#each ready.items.slice(0, expanded.ready ? undefined : 3) as card (card.taskId)}
 							{@render cardRow(card, [card.priority === 'urgent' ? $_('project_map.urgent') : '', card.dueDateMillis != null ? $_('project_map.due', { values: { date: due(card.dueDateMillis) } }) : '', card.waitedForBy.length ? $_('pflow.unlocks', { values: { n: card.waitedForBy.length } }) : ''].filter(Boolean).join(' · '), card.yours)}
-						{:else}<p class="meta">{$_('pflow.nothing_ready')}</p>{/each}
-						{@render toggle('ready', $_('pflow.ready'), data.ready.items.length, data.ready.total, 3)}
+						{/each}
+						{@render toggle('ready', $_('pflow.ready'), ready.items.length, ready.total, 3)}
 					</section>
-					<details>
+					{/if}
+					{#if data.inProgress.total}
+					<!-- What you have started yourself is in sight at once. After that it stays the way a person leaves it. -->
+					<details open={expanded.doing ?? data.inProgress.items.some(mine)} ontoggle={(event) => { expanded.doing = event.currentTarget.open; }}>
 						<summary>{$_('project_map.in_progress')} · {data.inProgress.total}</summary>
-						{#each data.inProgress.items as card (card.taskId)}
+						{#each personalFirst(data.inProgress.items, mine) as card (card.taskId)}
 							{@render cardRow(card, `${card.assigneeUserId == null ? $_('kan.opt_unassigned') : nameOf(card.assigneeUserId)} · ${$_('pflow.card_changed_at', { values: { when: when(card.updatedAtMicros) } })}`)}
-						{:else}<p class="meta">{$_('pflow.nothing_doing')}</p>{/each}
+						{/each}
 						{@render toggle('doing', '', data.inProgress.items.length, data.inProgress.total, Infinity)}
 					</details>
+					{/if}
 				</div>
 			</div>
 		</div>
@@ -242,12 +258,15 @@
 	header, .digest { max-width: 68rem; margin: auto; }
 	header { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 18px 0 12px; }
 	h2 { font: var(--w-t-title); margin: 0 auto 0 0; }
-	nav { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); border-block: var(--w-bw) solid var(--w-line-strong); }
+	nav { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 8px; border-block: var(--w-bw) solid var(--w-line-strong); }
 	nav button, .jump { display: flex; align-items: center; gap: 10px; border: none; background: none; font: var(--w-t-label); color: var(--w-mute); cursor: pointer; text-align: start; padding: 12px 0; }
 	nav strong { font: var(--w-t-display); color: var(--w-text); }
-	nav button:first-child strong { color: var(--w-sig); }
+	nav button.needs strong { color: var(--w-sig); }
 	.columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 48px; }
 	.columns > div { min-width: 0; }
+	.columns.one > div { display: contents; }
+	.columns.one section[aria-labelledby="catch-changed"] { order: 1; }
+	.columns.one details { order: 2; }
 	h3, summary { display: flex; align-items: center; gap: 8px; margin: 22px 0 6px; color: var(--w-text); font: var(--w-t-heading); scroll-margin-top: 12px; }
 	small, time, h4 { color: var(--w-faint); font: var(--w-t-mono); }
 	h4 { margin: 14px 0 0; }
@@ -280,10 +299,16 @@
 
 	.question .link { color: var(--w-accent); }
 	@container briefing (min-width: 48rem) {
-		.columns { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); }
+		.columns:not(.one) { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); }
 		.review { grid-template-columns: minmax(0,1fr) auto; gap: 12px; }
 	}
+	@container briefing (width < 48rem) {
+		.columns > div { display: contents; }
+		section[aria-labelledby="catch-changed"] { order: 1; }
+		details { order: 2; }
+	}
 	@container briefing (max-width: 36rem) {
+		h2 { flex: 1 0 100%; }
 		nav button { flex-direction: column; align-items: start; gap: 2px; font: var(--w-t-caption); padding-inline-end: 4px; overflow-wrap: anywhere; }
 		nav strong { font: var(--w-t-title); }
 		.question { flex-wrap: wrap; }

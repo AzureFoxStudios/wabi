@@ -1,6 +1,6 @@
 <!-- One decision: what was asked, the answer, why, who agreed. An idea never looks agreed. -->
 <script lang="ts">
-	import { _ } from '$lib/i18n';
+	import { _, dateLocale } from '$lib/i18n';
 	import { reviewDecision, sourceLink, WorkflowError, type Decision } from '$lib/business/projectWorkflow';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
@@ -13,7 +13,7 @@
 	let saving = $state(false);
 	let error = $state('');
 	const link = $derived(sourceLink(row.source));
-	const day = (micros: number) => new Date(micros / 1000).toLocaleDateString([], { month: 'short', day: 'numeric' });
+	const day = (micros: number) => new Date(micros / 1000).toLocaleDateString($dateLocale, { month: 'short', day: 'numeric' });
 	const by = $derived(row.suggestedByAi ? $_('pflow.name_ai', { values: { name: nameOf(row.suggestedByUserId) } }) : nameOf(row.suggestedByUserId));
 	const DOT = { approved: 'w-dot--ok', suggested: 'w-dot--warn', declined: 'w-dot--off', replaced: 'w-dot--off' };
 

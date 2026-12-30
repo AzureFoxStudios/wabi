@@ -1,5 +1,10 @@
 # Controlled move from a caught-up passive copy — 2026-09-27
 
+> **Taken out on 30 December 2026:** passive copies, `seal-passive-move` and `activate-passive`
+> are no longer part of Wabi (git tag `takeover-code-2026-12-30`). This is the record of what was
+> tried at the time. Moving a stopped server by hand still works, see
+> [Backup and Recovery](../deployment/BACKUP_AND_RECOVERY.md#candidate-controlled-move-of-a-stopped-authority).
+
 **Scope:** Disposable single-computer loopback process check of main Wabi. This is a planned move with the old Authority under operator control. It is not recovery after an unreachable node or a three-network field result.
 
 The process check used a real Authority, two Anchors and a fenced `wabi-db-replica-dev` receiver. It exported an encrypted stopped baseline, resumed the Authority, then replicated a later message and a 4,096-byte upload. The receiver advanced from applied/indexed commit 17 to 19, verified the upload SHA-256 `495b63b9b5c41b598d95c9b884215a755c800e1994630244c7b80498b719049c`, and still reported `writerFenced: true` and `fullInstanceReady: false`.
@@ -20,4 +25,4 @@ The same change made Socket.IO durable-message deletion wait for WabiDB confirma
 
 The focused `wabi-instance-snapshot` tests also passed: 13 tests covered encrypted export/restore, locks, paths, source fencing, receipt tampering, changed/extra files, changed projection state, and successful activation. The disposable process run removed its temporary roots on exit.
 
-This establishes a **guarded planned move at one stopped boundary** for the exercised fixture, including individual and channel-wide current-view deletion, one timed-expiry canary and active/passive upload denial. It does not show a shared live cross-file checkpoint, completeness for every optional/plugin/external store, secure erasure of raw history/caches/backups, all retention modes or backlogs, a remote old-host fence, automatic election, or a physical three-site trial. The receipt uses the persisted root key held by both copies; it is a workflow check, not remote attestation. Operators must independently keep the old host stopped and fenced and review external state before activation. See the [runbook](../deployment/BACKUP_AND_RECOVERY.md#candidate-controlled-move-from-a-caught-up-passive-copy).
+This establishes a **guarded planned move at one stopped boundary** for the exercised fixture, including individual and channel-wide current-view deletion, one timed-expiry canary and active/passive upload denial. It does not show a shared live cross-file checkpoint, completeness for every optional/plugin/external store, secure erasure of raw history/caches/backups, all retention modes or backlogs, a remote old-host fence, automatic election, or a physical three-site trial. The receipt uses the persisted root key held by both copies; it is a workflow check, not remote attestation. Operators must independently keep the old host stopped and fenced and review external state before activation.

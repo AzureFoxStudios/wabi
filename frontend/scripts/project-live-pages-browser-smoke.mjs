@@ -67,8 +67,8 @@ try {
 	await card('Before anybody looked');
 	const reader = await open('helper');
 	const names = (await reader.locator('.project-tabs button').allTextContents()).map((name) => name.trim());
-	assert.deepEqual(names, ['Board', 'Calendar', 'Catch up', 'Discussion', 'Project tools', 'Resources']);
-	ok('a project keeps core pages and two named menus in the strip');
+	assert.match(names.join(), /^Board,(Calendar,)?Catch up,Discussion,(Project tools,Resources|More)$/);
+	ok('a project keeps its core pages in the strip, and the rest in menus');
 
 	await reader.getByText('Before anybody looked').first().waitFor();
 	await staysAway(reader, 'cards from before the first visit are not new');

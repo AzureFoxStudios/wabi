@@ -77,11 +77,27 @@ impl Client {
         Self::transport(&self.app, Method::POST, &self.path(), format!("42{}", json!([name, payload]))).await;
     }
 
+    /// An event that the server answers with an ack, without waiting for it.
+    pub async fn emit_for_answer(&self, name: &str, payload: Value) {
+        Self::transport(&self.app, Method::POST, &self.path(), format!("421{}", json!([name, payload]))).await;
+    }
+
+    /// An event that the server answers with an ack, and that answer.
+    pub async fn ask(&mut self, name: &str, payload: Value) -> Value {
+        self.emit_for_answer(name, payload).await;
+        let answer = tokio::time::timeout(Duration::from_secs(30), self.event("ack")).await;
+        answer.unwrap_or_else(|_| panic!("no answer to {name}"))
+    }
+
     async fn poll(&mut self) {
         let batch = Self::transport(&self.app, Method::GET, &self.path(), String::new()).await;
         for packet in batch.split('\u{1e}') {
             if let Some(event) = packet.strip_prefix("42") {
                 self.events.push(serde_json::from_str(event).unwrap());
+            } else if let Some(answer) = packet.strip_prefix("431") {
+                // The ack of question 1. `ask` waits for each, so they can share the number.
+                let answer: Value = serde_json::from_str(answer).unwrap();
+                self.events.push(json!(["ack", answer[0]]));
             } else if packet == "2" {
                 Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
             }
