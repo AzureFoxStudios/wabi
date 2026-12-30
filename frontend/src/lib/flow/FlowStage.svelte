@@ -20,13 +20,13 @@
 	import { secondColor } from './look';
 	import { appliedTheme } from '$lib/theme/roles';
 
-	let { run, mode, actions, titled = true, view: chosen = $bindable() }: { run: FlowRun; mode: 'card' | 'page'; actions?: Snippet; titled?: boolean; view?: FlowViewName } = $props();
+	let { run, mode, actions, titled = true, view: chosen = $bindable(), trying: opened = $bindable() }: { run: FlowRun; mode: 'card' | 'page'; actions?: Snippet; titled?: boolean; view?: FlowViewName; trying?: boolean } = $props();
 
 	const { doc } = untrack(() => run);
 	const views = viewsOf(doc);
 	const big: FlowViewName[] = views.filter((view) => view !== 'numbers');
 	const canTry = doc.dials.length > 0 || doc.parts.some((part) => part.rule || part.planned);
-	let trying = $state(untrack(() => mode === 'page') && canTry);
+	const trying = $derived(canTry && (opened ?? mode === 'page'));
 	const tab = $derived<FlowViewName>(chosen && big.includes(chosen) ? chosen : !doc.show && big.includes('map') ? 'map' : big[0]);
 	const names: Record<FlowViewName, string> = $derived({ numbers: '', day: doc.round ? $_('flow.view_day') : $_('flow.view_cycle', { values: { cycle: doc.cycle.name } }), loop: doc.loop?.name || $_('flow.view_loop'), map: $_('flow.map'), chart: $_('flow.view_chart'), compare: $_('flow.view_compare') });
 	const shown = $derived(mode === 'page' ? views : views.filter((view) => view === 'numbers' || view === tab));
@@ -47,7 +47,7 @@
 			{@render actions?.()}
 		</header>
 	{/if}
-	<div class="playbar"><FlowPlayBar {run} bind:trying {canTry} /></div>
+	<div class="playbar"><FlowPlayBar {run} bind:trying={() => trying, (open) => (opened = open)} {canTry} /></div>
 	{#if run.tape.cut}<div class="small">{$_('flow.cut', { values: { when: clockWords(doc, run.tape.rounds - 0.001, { say: $_, locale: $locale ?? 'en' }) } })}</div>{/if}
 	{#if trying}<FlowTry {run} />{/if}
 	{#if mode === 'card' && big.length > 1}

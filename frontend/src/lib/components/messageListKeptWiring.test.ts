@@ -101,15 +101,15 @@ describe('the rest of the kept-content plumbing', () => {
 		const content = read('./message/MessageContent.svelte');
 		expect(content).toContain("mapKept = serverReadableActionBlock('forward', message, roomKeep)");
 		expect(content.match(/use:flowMaps=\{\{[^}]*kept: mapKept[^}]*\}\}/g)).toHaveLength(content.match(/use:flowMaps/g)!.length);
-		expect(read('./ReaderTabImpl.svelte')).toContain("kept: post && $readerSelection?.remoteMedia === false ? forwardHint('encrypted-message') : null");
+		expect(read('./ReaderTabImpl.svelte')).toContain('kept: kept && forwardHint(kept)');
 		expect(read('../flow/FlowCard.svelte')).toContain('openFlowMaker({ source, kept: kept?.() })');
 		expect(read('../flow/FlowMaker.svelte')).toMatch(/disabled=\{nothing \|\| !!kept\}[^>]*onclick=\{send\}/);
 	});
 
 	test('a kept long message opens in the Reader with remote media off', () => {
-		expect(read('./message/MessageContent.svelte')).toMatch(/<LongMessagePreview[\s\S]*?keepOnDevice=\{contentOnDevice\}[\s\S]*?\/>/);
-		expect(read('./message/LongMessagePreview.svelte')).toContain('openPostInReader(message, text, room, { keepOnDevice })');
-		expect(read('../posts/openPost.ts')).toContain('remoteMedia: !options.keepOnDevice');
+		expect(read('./message/MessageContent.svelte')).toMatch(/<LongMessagePreview[\s\S]*?\{keepReason\}[\s\S]*?\/>/);
+		expect(read('./message/LongMessagePreview.svelte')).toContain('openPostInReader(message, text, room, { keepReason })');
+		expect(read('../posts/openPost.ts')).toContain('remoteMedia: !options.keepReason');
 		expect(read('./ReaderTabImpl.svelte')).toContain('{ remoteMedia: $readerSelection.remoteMedia !== false }');
 	});
 });

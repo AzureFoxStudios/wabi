@@ -1,4 +1,4 @@
-import { passOver, playRound, playerOf, quietRounds, readyToRun, roundsIn, startRun, dialValues, valueOf, type FlowNet } from './engine';
+import { countOf, passOver, playRound, playerOf, quietRounds, readyToRun, roundsIn, startRun, dialValues, valueOf, type FlowNet } from './engine';
 import { FLOW_LIMITS, type FlowChoices, type FlowDoc, type Measure } from './types';
 
 // ---------------------------------------------------------------------------
@@ -75,12 +75,13 @@ export function countUp(doc: FlowDoc, choices: FlowChoices, players: readonly st
 		const lines = job.wants ? parts.map((id) => net.index.get(id) ?? -1) : [];
 		let next = 0;
 		const note = (until: number) => {
-			for (; next <= RANGE_POINTS && (next * net.rounds) / RANGE_POINTS <= until; next++) lines.forEach((i, k) => job.points[k][next].push(i < 0 ? 0 : s.have[i]));
+			for (; next <= RANGE_POINTS && (next * net.rounds) / RANGE_POINTS <= until; next++) lines.forEach((i, k) => job.points[k][next].push(i < 0 ? 0 : countOf(net, s, i)));
 		};
-		note(0);
 		let busy = 0;
 		let breath = BITE;
 		while (s.round < net.rounds && s.work < FLOW_LIMITS.work) {
+			// Up to the end of this round it is what it is now, and so is the line people see.
+			note(s.round + 1 - 1e-9);
 			const moved = playRound(net, s);
 			if (s.work > breath) {
 				breath = s.work + BITE;
@@ -88,16 +89,15 @@ export function countUp(doc: FlowDoc, choices: FlowChoices, players: readonly st
 			}
 			if (moved) {
 				busy++;
-				for (const goal of goals) if (goal.at < 0 && goal.i >= 0 && (goal.kind === 'time' || goal.kind === 'chance') && net.start[goal.i] + total(goal.i) >= goal.need) goal.at = s.round;
+				for (const goal of goals) if (goal.at < 0 && goal.i >= 0 && (goal.kind === 'time' || goal.kind === 'chance') && (net.kinds[goal.i] ? s.have[goal.i] : net.start[goal.i] + total(goal.i)) >= goal.need) goal.at = s.round;
 			}
-			note(s.round - 1);
 			if (!moved) {
 				const quiet = Math.min(quietRounds(net, s), net.rounds - s.round);
 				if (quiet > 0) passOver(net, s, quiet);
-				note(s.round - 1);
 			}
 		}
 		note(net.rounds);
+		/** Everything that ever came, also what is gone again. */
 		function total(i: number): number {
 			return net.parts[i].kind === 'step' ? s.worked[i] : s.got[i];
 		}
@@ -105,7 +105,7 @@ export function countUp(doc: FlowDoc, choices: FlowChoices, players: readonly st
 			const measure = measures[k];
 			if (goal.i < 0) job.missed[k]++;
 			else if (goal.kind === 'per') job.values[k].push((total(goal.i) / s.round) * perUnit(doc, measure));
-			else if (goal.kind === 'end') job.values[k].push(s.have[goal.i]);
+			else if (goal.kind === 'end') job.values[k].push(countOf(net, s, goal.i));
 			else if (goal.kind === 'chance') job.values[k].push(goal.at >= 0 ? 100 : 0);
 			else if (goal.at >= 0) job.values[k].push(goal.at / perUnit(doc, measure));
 			else job.missed[k]++;

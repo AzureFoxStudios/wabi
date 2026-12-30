@@ -1,4 +1,4 @@
-import { copyState, passOver, playRound, quietRounds, readyToRun, startRun, priceNow, type FlowNet, type FlowState } from './engine';
+import { copyState, countOf, passOver, playRound, quietRounds, readyToRun, startRun, priceNow, type FlowNet, type FlowState } from './engine';
 import { FLOW_LIMITS, type FlowChoices, type FlowDoc } from './types';
 
 // ---------------------------------------------------------------------------
@@ -36,6 +36,8 @@ export interface FlowTape {
 	busy: Int32Array;
 	/** Column with what a choice or a step costs next. -1 without one. */
 	costs: Int32Array;
+	/** Column with what a choice was paid so far. -1 without one. */
+	paid: Int32Array;
 	pace: Pace;
 }
 
@@ -55,15 +57,6 @@ class Grow {
 	}
 }
 
-/** What a part shows: a count, how often a step worked, or the number a rule looks at. */
-function shows(net: FlowNet, s: FlowState, i: number): number {
-	const kind = net.parts[i].kind;
-	if (kind === 'step') return s.worked[i];
-	if (kind === 'choice') return s.pick[i];
-	if (kind === 'chance' || kind === 'source') return s.got[i];
-	return s.have[i];
-}
-
 export function recordRun(doc: FlowDoc, choices: FlowChoices = {}): FlowTape {
 	const net = readyToRun(doc, choices);
 	const s = startRun(net);
@@ -71,10 +64,13 @@ export function recordRun(doc: FlowDoc, choices: FlowChoices = {}): FlowTape {
 	const m = net.links.length;
 	const busy = new Int32Array(n).fill(-1);
 	const costs = new Int32Array(n).fill(-1);
+	const paid = new Int32Array(n).fill(-1);
 	let width = n;
 	net.parts.forEach((part, i) => {
 		if (net.takes[i] > 0) busy[i] = width++;
-		if (part.kind === 'choice' && net.outs[i].length) costs[i] = width++;
+		if (part.kind !== 'choice' || !net.outs[i].length) return;
+		costs[i] = width++;
+		paid[i] = width++;
 	});
 
 	const at = new Grow(1024);
@@ -96,10 +92,12 @@ export function recordRun(doc: FlowDoc, choices: FlowChoices = {}): FlowTape {
 		from.push(what.length);
 		writeMoves();
 		at.push(round);
-		for (let i = 0; i < n; i++) table.push(net.parts[i].kind === 'rule' ? ruleCount(net, s, i) : shows(net, s, i));
+		for (let i = 0; i < n; i++) table.push(net.parts[i].kind === 'rule' ? ruleCount(net, s, i) : countOf(net, s, i));
 		for (let i = 0; i < n; i++) {
-			if (busy[i] >= 0) table.push(s.job[i] > 0 ? 1 - s.job[i] / net.takes[i] : 0);
-			if (costs[i] >= 0) table.push(priceNow(net, s, net.outs[i][s.pick[i]]));
+			if (busy[i] >= 0) table.push(s.job[i] > 0 ? 1 - s.job[i] / s.long[i] : 0);
+			if (costs[i] < 0) continue;
+			table.push(priceNow(net, s, net.outs[i][s.pick[i]]));
+			table.push(s.paid[i]);
 		}
 	};
 	frame(0);
@@ -140,7 +138,7 @@ export function recordRun(doc: FlowDoc, choices: FlowChoices = {}): FlowTape {
 	from.push(what.length);
 	return {
 		doc, choices, net, rounds: s.round, cut: s.round < net.rounds, frames: at.length, at: Int32Array.from(at.data.subarray(0, at.length)), width, table: table.data.slice(0, table.length),
-		from: Int32Array.from(from.data.subarray(0, from.length)), what: Int32Array.from(what.data.subarray(0, what.length)), many: many.data.slice(0, many.length), busy, costs, pace: paceOf(doc, net)
+		from: Int32Array.from(from.data.subarray(0, from.length)), what: Int32Array.from(what.data.subarray(0, what.length)), many: many.data.slice(0, many.length), busy, costs, paid, pace: paceOf(doc, net)
 	};
 
 	/** Puts frames together two by two, and what moved in both of them too. The first one stays by itself. */
@@ -163,10 +161,10 @@ export function recordRun(doc: FlowDoc, choices: FlowChoices = {}): FlowTape {
 	}
 }
 
+/** What the rule on this part looks at. */
 function ruleCount(net: FlowNet, s: FlowState, i: number): number {
 	const rule = net.rules.find((one) => one.part === i);
-	if (!rule) return 0;
-	return rule.when === 'today' ? s.today[rule.of] : net.parts[rule.of].kind === 'step' ? s.worked[rule.of] : s.have[rule.of];
+	return rule ? (rule.when === 'today' ? s.today[rule.of] : countOf(net, s, rule.of)) : 0;
 }
 
 /** The last frame at or before this round. */
@@ -280,6 +278,8 @@ export function dayLines(tape: FlowTape, part: string, marks: readonly string[],
 	const i = net.index.get(part);
 	if (i === undefined) return [];
 	const marked = marks.map((id) => net.index.get(id) ?? -1);
+	// Only a store has things going in and out of it. Anything else only ever counts up, a goal behind a choice by what was bought.
+	const store = net.parts[i].kind === 'store';
 	const lines: DayLine[] = [];
 	const lineAt = (day: number) => {
 		while (lines.length <= day && lines.length < most) lines.push({ day: lines.length + 1, got: 0, gone: 0, left: lines[lines.length - 1]?.left ?? countAt(tape, 0, i), marks: marks.map(() => 0) });
@@ -287,7 +287,8 @@ export function dayLines(tape: FlowTape, part: string, marks: readonly string[],
 	};
 	for (let f = 1; f < tape.frames; f++) {
 		const line = lineAt(Math.floor((tape.at[f] - 1) / net.cycle));
-		for (let e = tape.from[f]; e < tape.from[f + 1]; e++) {
+		if (!store) line.got += countAt(tape, f, i) - countAt(tape, f - 1, i);
+		else for (let e = tape.from[f]; e < tape.from[f + 1]; e++) {
 			const l = tape.what[e];
 			if (l < 0) continue;
 			if (net.to[l] === i) line.got += tape.many[e];

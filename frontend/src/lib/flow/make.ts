@@ -4,6 +4,7 @@ import { onAuthSessionCleared } from '$lib/authSession';
 import { showToast } from '$lib/toast';
 import type { BoardElement, FlowRole } from '$lib/whiteboard/elementTypes';
 import { flowAt, putFlow } from './fences';
+import { fetchQuietly } from './load';
 
 // ---------------------------------------------------------------------------
 // The door for whoever wants to write a map or send one somewhere. The windows
@@ -29,7 +30,7 @@ export const openFlowSender = (sending: FlowSending): Promise<void> => open(() =
 
 /** The map on a whiteboard, or only the chosen parts of it. */
 export async function sendFromBoard(elements: readonly BoardElement[], nameOf: (role: FlowRole) => string, only?: ReadonlySet<string>): Promise<void> {
-	const parts = await Promise.all([import('./board'), import('./text')]).catch(noLine);
+	const parts = await fetchQuietly(() => Promise.all([import('./board'), import('./text')]), true).catch(noLine);
 	if (!parts) return;
 	const doc = parts[0].boardToDoc(elements, '', nameOf, only);
 	// Parts with nothing between them are no map anybody could play.
@@ -77,7 +78,7 @@ async function open(load: () => Promise<{ default: unknown }>, props: Record<str
 	// Nothing of one account opens or stays open for the next.
 	const off = onAuthSessionCleared(close);
 	try {
-		const [{ mount, unmount }, view] = await Promise.all([import('svelte'), load()]);
+		const [{ mount, unmount }, view] = await fetchQuietly(() => Promise.all([import('svelte'), load()]), true);
 		if (over) return;
 		take = (gone) => void unmount(gone);
 		app = mount(view.default as never, { target: document.body, props: { ...props, onclose: close } as never });

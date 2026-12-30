@@ -45,6 +45,9 @@
 	min-height: 20px;
 	background: color-mix(in srgb, var(--w-text) 40%, transparent);
 }
+.flow-sketch__lost {
+	color: var(--w-text);
+}
 .flow-sketch__way.is-flat {
 	flex-direction: row;
 	justify-content: center;

@@ -56,11 +56,13 @@ The words are English in every language of the app, like code, so a copied map a
 | `rule Pace: when Coins gets 18 a day, slow Guests to 50%` | Watches a number. `over`, `under`, `has`, `gets … a day`; then `slow`, `stop` or `open` |
 | `exit Rent`, `goal New stall` | Leaves here; what it is all for |
 
-Every part can also have `planned` (drawn dashed, and readers can leave it out), `at 2 3` (column and row) and `"small words below it"`. Give a place to all parts or to none; on a narrow screen the map places them itself. Parts that are only used in a link need no line: the first is a source, the last a goal, one with shares a chance.
+Every part can also have `planned` (drawn dashed, and readers can leave it out), `at 2 3` (column and row) and `"small words below it"`. Give every part a place of its own, or none a place; on a narrow screen the map places them itself. Parts that are only used in a link need no line: the first is a source, the last a goal, one with shares a chance.
 
 ### Links
 
-`A -> B: 5 coins` carries at most five at once. Into a step it is what the step needs; out of a choice it is the price, and `20 coins, first 5, then +10` makes it change. `A ..> B: "helps"` is a dotted remark that does nothing.
+Things come whole: what a source gives, amounts, prices, starts and limits have no fractions, and a slider used for one of them goes in whole steps. Shares and the number in a rule may have them. Nothing is quicker than a round, so `every 5 min` needs a round of 5 minutes or less.
+
+`A -> B: 5 coins` carries at most five at once. Into a step it is what the step needs; out of a choice it is the price, and `20 coins, first 5, then +10` makes it change. In a chain such as `Rain -> Lands? -> Field: 80%` the share belongs to the part that is a chance. `A ..> B: "helps"` is a dotted remark that does nothing; all of its line is words.
 
 ### For whoever looks at it
 
@@ -96,7 +98,9 @@ A whole run is worked out before it is shown (`tape.ts`). Every view reads the s
 1. `fences.ts` recognises the block. It imports nothing, because every message list uses it.
 2. A renderer turns the block into `<pre class="language-flow">`.
 3. `use:flowMaps={{ html, mode }}` (`show.ts`) stands on the element with the text. It hides the `<pre>` and puts a sketch there: title, sentence, the longest way through. `mode: 'card'` shows one view at a time, `'page'` all of them below each other.
-4. When somebody comes near, `FlowCard.svelte` is fetched and takes the place of the sketch. A room with a map in it costs no more than one without until then, and without a connection the sketch stays and tries again.
+4. When somebody comes near, `FlowCard.svelte` is fetched and takes the place of the sketch. A room with a map in it costs no more than one without until then.
+
+Without a connection the sketch stays and tries again after 5 seconds, 15 seconds and then every minute, or as soon as the line is back. Many browsers never ask again for a script whose import failed, so `load.ts` brings the files by plain requests first and imports them once all are there. The page itself names them (`flow` and `flowWindows` in `scripts/first-visit-build.ts`).
 
 A new place that shows text needs only the marker from step 2 and the action from step 3. Previews of one line use `flowsAsWords`, which gives the name of the map.
 

@@ -107,6 +107,8 @@
 				window.__wabiFetchText = () => Promise.all(words.app.map(bring));
 				// The sign-in page calls this when somebody starts to type there.
 				window.__wabiFetchApp = () => Promise.all([...files.app, ...words.app].map(bring));
+				// Somebody comes near a flow map, or opens a window that makes or sends one.
+				window.__wabiFetchFlow = (windows) => Promise.all([...files.flow, ...(windows ? files.flowWindows : [])].map(bring));
 				if (location.pathname !== '/') return;
 				// The door first: it opens the live connection while the others are still arriving.
 				for (const href of new Set([...files.door, ...words.door])) ask(href);

@@ -96,6 +96,41 @@ describe('mistakes', () => {
 		expect(wrong('')).toEqual(['1 empty']);
 		expect(wrong('store A\nstore A\nTap -> A')).toEqual(['2 twice']);
 	});
+	test('what is quicker than a round, with what makes it so', () => {
+		const clock = 'round: 10 min\nFans -> Coins\n';
+		expect(readFlowText(`${clock}source Fans: 1 every 5 min`).mistakes).toEqual([{ line: 3, why: 'short', what: '5 min' }]);
+		expect(wrong(`${clock}step Coins: takes 2-20 min`)).toEqual(['3 short']);
+		expect(wrong(`${clock}row Song: every 1 min`)).toEqual(['3 short']);
+		expect(readFlowText(`${clock}player Quick: 12:30 Lunch = look 1, cook 10`).mistakes).toEqual([{ line: 3, why: 'short', what: 'look 1' }]);
+		// It is still there for a round.
+		expect(readFlowText(`${clock}player Quick: 12:30 Lunch = look 1`).doc.players[0].visits[0].does[0].rounds).toBe(1);
+		expect(wrong(`${clock}source Fans: 1 every 10 min\nplayer Quick: 12:30 Lunch = look 10`)).toEqual([]);
+	});
+	test('hours beside minutes on a map without a clock', () => {
+		expect(readFlowText('length: 120 rounds\nsource Bus: 1 every 2 h\nsource Bike: 1 every 30 min\nBus -> Stop\nBike -> Rack').mistakes).toEqual([{ line: 3, why: 'clock', what: '30 min' }]);
+		expect(wrong('length: 3 days\nsource Bus: 1 every 2 h\nBus -> Stop')).toEqual(['2 clock']);
+		expect(wrong('source Bus: 1 every 2 h\nBus -> Stop\nnumber buses: Stop per day')).toEqual(['3 clock']);
+		// One kind of time is as good as a round, and a day of its own is not a time.
+		expect(wrong('length: 7 days\nsource Bus: 1 every 2 days\nBus -> Stop')).toEqual([]);
+		expect(wrong('cycle: day, 24 rounds\nlength: 3 days\nsource Bus: 1 every 2 h\nBus -> Stop')).toEqual([]);
+		// The line that is there but makes no sense is named already.
+		expect(wrong('round: soon\nsource Bus: 1 every 2 h\nsource Bike: 1 every 30 min\nBus -> Stop\nBike -> Rack')).toEqual(['1 time']);
+	});
+	test('half a thing, also from a dial', () => {
+		expect(readFlowText('source Drip: 0.5 l\nDrip -> Pot').mistakes).toEqual([{ line: 1, why: 'whole', what: '0.5' }]);
+		expect(wrong('store Purse: start 100\nPurse -> Hat: 2.5 coins, first 1.5, then +0.5')).toEqual(['2 whole', '2 whole', '2 whole']);
+		expect(wrong('Tap -> Pot\nstore Pot: start 1.5, limit 9.5')).toEqual(['2 whole', '2 whole']);
+		const { doc, mistakes } = readFlowText('Tap -> Pot\ndial Rate: 0.5 l, 0-2\nsource Tap: {Rate}');
+		expect(mistakes).toEqual([{ line: 2, why: 'whole', what: 'Rate' }]);
+		expect(doc.dials[0]).toEqual({ name: 'Rate', value: 1, min: 0, max: 2, step: 1, unit: 'l' });
+		// A share is fine with it, and so is what a rule looks at.
+		expect(wrong('dial Luck: 12.5, 0-50\nRain -> Lands?\nLands? -> Field: {Luck}%\nLands? -> River: 2.5%\nrule R: when Field over 1.5, slow Rain to 12.5%')).toEqual([]);
+	});
+	test('two parts on one spot', () => {
+		expect(readFlowText('A -> B -> D\nA -> C -> D\nsource A: at 1 1\nstore B: at 2 2\nstore C: at 2 2\ngoal D: at 1 3').mistakes).toEqual([{ line: 5, why: 'same', what: 'C' }]);
+		expect(wrong('A -> B\nsource A: at 1 1\ngoal B: at 1.5 1')).toEqual([]);
+		expect(wrong('loop One:\n- Look (at 1 1) -> Buy (at 1 1)')).toEqual(['2 same']);
+	});
 	test('nothing typed makes it throw or take long', () => {
 		const bits = ['->', '..>', ':', ',', ';', '"', '(', ')', '{', '}', '=', '-', '\n', '\n', ' ', 'source ', 'store ', 'rule ', 'when ', 'player ', 'loop x:\n', '- ', 'a', 'B?', '7:30', '4 in 10', '1/0', 'every ', '3 min', 'number ', 'chart ', 'row ', 'dial ', 'title:', 'round:', 'length:', '99999999999', '0', '-1', 'start ', 'limit ', '💧', 'ชา'];
 		let n = 12345;
@@ -193,6 +228,54 @@ describe('what people type anyway', () => {
 		expect(part('A -> B\nstore A: at 0 0\ngoal B: at 2 2', 'A').at).toEqual([1, 1]);
 		expect(read('A -> B\nstore A: at 1 1').mistakes).toEqual([{ line: 2, why: 'place', what: 'B' }]);
 	});
+	test('a share at the end of a chain is about the chance in it', () => {
+		const kinds = (text: string) => {
+			const { doc, mistakes } = read(text);
+			expect(mistakes).toEqual([]);
+			return [doc.parts.map(({ kind }) => kind).join(' '), doc.links.map(({ share }) => share ?? '-').join(' ')];
+		};
+		expect(kinds('Rain -> Lands? -> Field: 80%')).toEqual(['source chance goal', '- 80']);
+		expect(kinds('Rain -> Lands -> Field: 80%\nchance Lands')).toEqual(['source chance goal', '- 80']);
+		expect(kinds('Rain -> Lands -> Field: 80%')).toEqual(['source chance goal', '- 80']);
+		expect(kinds('Rain -> Lands? -> Field -> Barn: 80%')).toEqual(['source chance store goal', '- 80 -']);
+		expect(countAt(recordRun(read('length: 100 rounds\nRain -> Lands? -> Field: 80%').doc), 60, 2)).toBeGreaterThan(30);
+		expect(read('Rain -> Lands? -> Field: 80%\nLands? -> River: 40%').mistakes).toEqual([{ line: 2, why: 'share', what: 'Lands?' }]);
+	});
+	test('a number goes by the player it names, whatever the capitals and quotes', () => {
+		const text = (as: string) => `round: 1 h\nplayer Lazy: 12:00 Lunch = cook 60\nplayer "All day": 8:00 Work = cook 600\nsource Fans: 1 every 1 h, while cook\nFans -> Coins\nnumber a: Coins per day, as ${as}`;
+		for (const as of ['All day', 'all day', '"All day"']) {
+			const { doc, mistakes } = read(text(as));
+			expect({ as, mistakes }).toEqual({ as, mistakes: [] });
+			expect(doc.numbers[0].as).toBe('All day');
+		}
+		expect(read(text('All')).mistakes).toEqual([{ line: 6, why: 'player', what: 'All' }]);
+		expect(read(text('All')).doc.numbers[0].as).toBeUndefined();
+	});
+	test('a visit at round 150 is at round 150', () => {
+		expect(read('cycle: fight, 200 rounds\nlength: 1 fight\nplayer Me: 150 Late = look 10\nFans -> Coins').doc.players[0].visits).toEqual([{ at: 150, name: 'Late', does: [{ doing: 'look', rounds: 10 }] }]);
+	});
+	test('a dotted line takes all its words', () => {
+		const words = (rest: string) => {
+			const { doc, mistakes } = read(`A -> B\nB ..> A: ${rest}`);
+			expect(mistakes).toEqual([]);
+			expect(readFlowText(writeFlowText(doc)).doc).toEqual(doc);
+			return doc.links[1].label;
+		};
+		expect(words('new recipes, but not more coins')).toBe('new recipes, but not more coins');
+		expect(words('3 times faster')).toBe('3 times faster');
+		expect(words('50% faster')).toBe('50% faster');
+		expect(words('"a, b"')).toBe('a, b');
+		expect(words('more "coins", less work')).toBe('more coins, less work');
+	});
+	test('a thing that reads like a share comes back as the thing', () => {
+		for (const thing of ['% water', 'of 3 kinds', 'in 5 minutes', '/ 2', '%', 'in total', 'olives'])
+			for (const share of [undefined, 45]) {
+				const doc = { ...emptyDoc(), parts: [{ id: 'A', kind: share ? ('chance' as const) : ('store' as const), name: 'A' }, { id: 'B', kind: 'goal' as const, name: 'B' }], links: [{ id: 'l', from: 'A', to: 'B', amount: share ? 1 : 20, thing, ...(share ? { share } : {}) }] };
+				const { doc: back, mistakes } = readFlowText(writeFlowText(doc));
+				expect(mistakes).toEqual([]);
+				expect([back.links[0].amount, back.links[0].share, back.links[0].thing]).toEqual([share ? 1 : 20, share, thing]);
+			}
+	});
 	test('a chance that gives away too much is told so', () => {
 		expect(read('Rain -> Lands?\nLands? -> Field: 80%\nLands? -> River: 40%').mistakes).toEqual([{ line: 3, why: 'share', what: 'Lands?' }]);
 		expect(read('Rain -> Lands?\nLands? -> Field: 1 in 3\nLands? -> River: 2 in 3').mistakes).toEqual([]);
@@ -230,7 +313,7 @@ test('the guide for AIs shows a map without a mistake, and every word in it is k
 	expect(mistakes).toEqual([]);
 	expect(new Set(doc.parts.map((part) => part.kind))).toEqual(new Set(['source', 'chance', 'store', 'step', 'choice', 'goal', 'rule']));
 	expect(doc.numbers).toHaveLength(2);
-	const more = `${source}\ncycle: day\ndoing cook: At the stove\nplayer Quick: 12:30 Lunch = look 1, cook 5\nsource Fans: 1 every 5 min, while cook\nFans -> Coins: 20 coins, first 5, then +10\nloop One visit:\n- Look -> Serve: who is here?`;
+	const more = `${source}\ncycle: day\ndoing cook: At the stove\nplayer Quick: 12:30 Lunch = look 10, cook 30\nsource Fans: 1 every 10 min, while cook\nFans -> Coins: 20 coins, first 5, then +10\nloop One visit:\n- Look -> Serve: who is here?`;
 	expect(readFlowText(more).mistakes).toEqual([]);
 	expect(readFlowText('length: 60 rounds\ncycle: fight, 20 rounds\nsource Rain: 2 every 3 rounds, at 2 3\nstore Barrel: at 2 4\nRain -> Barrel').mistakes).toEqual([]);
 });

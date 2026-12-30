@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
+import { waitForState } from './office-state-wait.mjs';
 import { openWorkspace, skipOwnerSetup, WORKSPACES } from './smoke-shell.mjs';
 
 const app = await startApp(chromium);
@@ -75,6 +76,22 @@ try {
 		await shown(maker().locator('.see'), 'The noodle stall');
 		await page.waitForTimeout(1500);
 		await app.picture(page, 'make-stall');
+		// Whoever stopped it to look at something can go on writing.
+		await maker().locator('.see .playbar button').first().click();
+		const clock = () => maker().locator('.see .playbar').innerText();
+		await maker().locator('.see').getByRole('button', { name: 'Try other numbers' }).click();
+		const dial = maker().locator('.see .dial input').first();
+		await dial.focus();
+		await page.keyboard.press('Home');
+		const turned = await dial.inputValue(), still = await clock();
+		const before = await text().inputValue();
+		await text().fill(`${before}# a remark\n`);
+		await page.waitForTimeout(1500);
+		assert.equal(await clock(), still, 'it still stands still');
+		assert.equal(await dial.inputValue(), turned, 'at the number that was tried');
+		const line = before.match(/^dial .*$/m)[0];
+		await text().fill(before.replace(line, line.replace(/: (\d+)/, (_all, n) => `: ${Number(n) + 5}`)));
+		await waitForState(page, (turned) => document.querySelector('.flow-maker .see .dial input')?.value !== turned, turned);
 		await text().fill('title: Bee hotel\nBees -> Hotel: 2 bees\nthis is no line\nHotel -> Garden');
 		await shown(maker().locator('.see'), 'Bee hotel');
 		await maker().getByRole('button', { name: /Line 3/ }).click();
@@ -132,7 +149,8 @@ try {
 		await app.picture(page, 'make-send');
 		// Enter in a number of the preview is that number, not Send.
 		await picker().locator('.row', { hasText: 'garden' }).click();
-		await picker().locator('.preview').getByText('Hotel', { exact: true }).first().click();
+		const hotel = await picker().locator('.preview').getByText('Hotel', { exact: true }).first().boundingBox();
+		await page.mouse.click(hotel.x + hotel.width / 2, hotel.y + hotel.height / 2);
 		const numbers = picker().locator('.preview input[type=number], .preview input[inputmode]');
 		if (await numbers.count()) {
 			await numbers.first().fill('4');
@@ -198,8 +216,15 @@ try {
 		await page.locator('.flow-fields').getByLabel('Per round', { exact: true }).fill('7');
 		await sendTheBoard();
 		await picker().getByRole('textbox', { name: 'Name of the map' }).fill('Wood to gold');
+		await picker().getByPlaceholder('Add a few words').fill('Seven a round now.');
 		await pick('handbook');
 		const question = page.getByRole('dialog', { name: "It's there already" });
+		await question.waitFor();
+		// Going back loses neither the words nor the channel.
+		await page.keyboard.press('Escape');
+		await question.waitFor({ state: 'detached' });
+		assert.equal(await picker().getByPlaceholder('Add a few words').inputValue(), 'Seven a round now.');
+		await picker().getByRole('button', { name: 'Send', exact: true }).click();
 		await question.waitFor();
 		await app.picture(page, 'make-replace');
 		assert.ok(!(await pages())[0].body.includes('source Forest: 7'), 'nothing changed yet');
@@ -208,7 +233,8 @@ try {
 		await page.getByRole('button', { name: 'Go there' }).waitFor();
 		const now = await pages();
 		assert.equal(now.length, 1);
-		assert.match(now[0].body, /^Words before\.\n\n```flow\n[\s\S]*source Forest: 7[\s\S]*```\n\nWords after\.$/);
+		assert.match(now[0].body, /^Words before\.\n\n[\s\S]*```flow\n[\s\S]*source Forest: 7[\s\S]*```\n\nWords after\.$/);
+		assert.ok(now[0].body.includes('Seven a round now.'));
 	});
 	await part('a wiki page that is being written', async () => {
 		await go(rooms.wiki);

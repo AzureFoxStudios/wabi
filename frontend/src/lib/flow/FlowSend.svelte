@@ -109,6 +109,27 @@
 	}
 </script>
 
+<ChannelPickerDialog
+	title={$_('flow.send')}
+	action={$_('flow.send_now')}
+	note
+	short
+	{nameOf}
+	focusSearch={false}
+	ready={!tooLong}
+	takes={(type) => !NOWHERE.has(type ?? '')}
+	fits={(channel) => !composerPostingBlocked(channel.type, $currentUser?.highestRole)}
+	onpick={send}
+	{onclose}
+>
+	{#snippet preview()}
+		<input class="w-field" bind:value={name} maxlength="120" placeholder={$_('flow.name')} aria-label={$_('flow.name')} />
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+		<div class="preview" tabindex="0" role="group" aria-label={$_('flow.see')} onkeydown={enter}><FlowStage {run} mode="card" titled={false} /></div>
+		{#if mistakes.length}<p class="left-out">{$_('flow.mistakes', { values: { n: mistakes.length } })}: {$_(`flow.mistake_${worst.why}`, { values: { what: worst.what } })}</p>{/if}
+	{/snippet}
+</ChannelPickerDialog>
+<!-- On top of it, so that going back loses neither the words nor the channel. -->
 {#if old}
 	<BaseModal isOpen onClose={() => (old = null)} size="sm" title={$_('flow.there_already')} closeLabel={$_('flow.close')} padded>
 		<p class="ask">{$_('flow.there_already_text', { values: { name: name.trim(), page: old.page.title } })}</p>
@@ -117,26 +138,6 @@
 			<button type="button" class="w-btn w-btn--primary" disabled={busy} onclick={() => old && intoWiki(old.channelId, old.note, old.page)}>{$_('flow.replace_it')}</button>
 		</footer>
 	</BaseModal>
-{:else}
-	<ChannelPickerDialog
-		title={$_('flow.send')}
-		action={$_('flow.send_now')}
-		note
-		{nameOf}
-		focusSearch={false}
-		ready={!tooLong}
-		takes={(type) => !NOWHERE.has(type ?? '')}
-		fits={(channel) => !composerPostingBlocked(channel.type, $currentUser?.highestRole)}
-		onpick={send}
-		{onclose}
-	>
-		{#snippet preview()}
-			<input class="w-field" bind:value={name} maxlength="120" placeholder={$_('flow.name')} aria-label={$_('flow.name')} />
-			<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-			<div class="preview" tabindex="0" role="group" aria-label={$_('flow.see')} onkeydown={enter}><FlowStage {run} mode="card" titled={false} /></div>
-			{#if mistakes.length}<p class="left-out">{$_('flow.mistakes', { values: { n: mistakes.length } })}: {$_(`flow.mistake_${worst.why}`, { values: { what: worst.what } })}</p>{/if}
-		{/snippet}
-	</ChannelPickerDialog>
 {/if}
 
 <style>

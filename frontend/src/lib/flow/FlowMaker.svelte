@@ -8,7 +8,8 @@
 	import { prefersReducedMotion } from '$lib/motion/reducedMotion';
 	import { FLOW_EXAMPLES } from './examples';
 	import { confirmAction } from '$lib/confirm';
-	import { asBlock, insideFence } from './fences';
+	import { copyMap } from './copy';
+	import { insideFence } from './fences';
 	import FlowForm from './FlowForm.svelte';
 	import FlowStage from './FlowStage.svelte';
 	import { openFlowSender } from './make';
@@ -34,6 +35,7 @@
 	let field = $state<HTMLTextAreaElement | null>(null);
 	let side = $state<'write' | 'see'>('write');
 	let view = $state<FlowViewName>();
+	let trying = $state<boolean>();
 	let copied = $state(false);
 	let gone = $state(false);
 
@@ -42,20 +44,21 @@
 	/** What `run` was made from. */
 	let drawn = '';
 
-	function read(): void {
+	/** `other`: another map, not a change to this one. */
+	function read(other = false): void {
 		const reading = readFlowText(text);
 		mistakes = reading.mistakes;
 		const empty = mistakes.some((one) => one.why === 'empty' || one.why === 'long');
 		// While somebody types, the last map that worked stays.
-		if (empty ? !text.trim() : text !== drawn) show(empty ? null : reading.doc);
+		if (empty ? !text.trim() : text !== drawn) show(empty ? null : reading.doc, other);
 	}
-	function show(doc: FlowDoc | null): void {
-		const at = run?.round ?? 0;
+	function show(doc: FlowDoc | null, other: boolean): void {
+		const next = doc && new FlowRun(doc, calm);
+		if (run && !other) next?.follow(run);
 		run?.see(false);
 		drawn = text;
-		run = doc && new FlowRun(doc, calm);
+		run = next;
 		run?.see(true, true);
-		run?.goTo(at);
 	}
 	untrack(read);
 	$effect(() => {
@@ -74,7 +77,8 @@
 		if (picked === 'mine') mine = text;
 		picked = key;
 		text = key === 'mine' ? mine : (FLOW_EXAMPLES.find((one) => one.key === key)?.text ?? '');
-		read();
+		view = trying = undefined;
+		read(true);
 	}
 	function typed(): void {
 		picked = 'mine';
@@ -150,12 +154,12 @@
 		asking = false;
 		if (sure) onclose();
 	}
-	async function copy(): Promise<void> {
-		await navigator.clipboard?.writeText(asBlock(text)).then(() => {
-			safe = text;
-			copied = true;
-			setTimeout(() => (copied = false), 1600);
-		}, () => {});
+	async function copy(event: MouseEvent & { currentTarget: HTMLElement }): Promise<void> {
+		const what = text;
+		if (!(await copyMap(what, event.currentTarget))) return;
+		safe = what;
+		copied = true;
+		setTimeout(() => (copied = false), 1600);
 	}
 </script>
 
@@ -182,7 +186,7 @@
 			</details>
 		</div>
 		<div class="see">
-			{#if run}{#key run}<FlowStage {run} mode="card" bind:view />{/key}{:else}<p class="none">{$_('flow.mistake_empty')}</p>{/if}
+			{#if run}{#key run}<FlowStage {run} mode="card" bind:view bind:trying />{/key}{:else}<p class="none">{$_('flow.mistake_empty')}</p>{/if}
 		</div>
 	</div>
 	<footer class="w-dialog__foot" slot="footer">

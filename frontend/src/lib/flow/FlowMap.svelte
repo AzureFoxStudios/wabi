@@ -113,8 +113,9 @@
 		if (part.kind === 'step') return net.takes[i] > 0 ? progressAt(tape, frame, i, round) : -1;
 		if (part.kind === 'choice') {
 			const price = tape.costs[i] >= 0 ? tape.table[frame * tape.width + tape.costs[i]] : 0;
-			const from = net.ins[i].length ? net.from[net.ins[i][0]] : -1;
-			return price > 0 && from >= 0 ? Math.min(1, shown(net.parts[from].id) / price) : -1;
+			// What a store has saved up for it, or what a step has put down already.
+			const from = net.ins[i].length ? net.parts[net.from[net.ins[i][0]]] : null;
+			return price > 0 && from ? Math.min(1, (from.kind === 'store' ? shown(from.id) : tape.table[frame * tape.width + tape.paid[i]]) / price) : -1;
 		}
 		if (part.kind === 'rule') {
 			const rule = net.rules.find((one) => one.part === i);
@@ -213,7 +214,12 @@
 						style:width="{2 * Math.max(20, placed.w + 3)}px"
 						style:height="{2 * Math.max(20, placed.h + 3)}px"
 						onclick={() => (open = open === one.id ? null : one.id)}
-					></button>
+					>
+						{#if placed.label.side !== 'inside'}
+							<!-- Its name is as good to tap as the shape. -->
+							<span class="touch__name" style:left="{placed.label.x - placed.x + Math.max(20, placed.w + 3)}px" style:top="{placed.label.y - placed.y + Math.max(20, placed.h + 3)}px" style:width="{placed.label.w}px" style:height="{placed.label.h}px"></span>
+						{/if}
+					</button>
 				{/if}
 			{/each}
 		{/snippet}
@@ -311,6 +317,9 @@
 		border-radius: var(--radius-lg);
 		background: none;
 		cursor: pointer;
+	}
+	.touch__name {
+		position: absolute;
 	}
 	.touch:focus-visible {
 		outline: 2px solid var(--flow-1);

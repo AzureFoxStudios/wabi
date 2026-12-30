@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { startFlow, step as oldStep } from '$lib/whiteboard/flowSim';
 import type { FlowMap } from '$lib/whiteboard/flowMap';
-import { copyState, passOver, playRound, quietRounds, readyToRun, roll, startRun, type FlowNet, type FlowState } from './engine';
+import { copyState, countOf, passOver, playRound, quietRounds, readyToRun, roll, startRun, type FlowNet, type FlowState } from './engine';
 import { readFlowText } from './text';
 import { emptyDoc, type FlowChoices, type FlowDoc, type Link, type Part } from './types';
 
@@ -85,7 +85,7 @@ function newMap(seed: number): FlowDoc {
 			id: `p${i}`, kind,
 			...(kind === 'source' ? { gives: 1 + pick(3), every: { from: long, to: long + pick(3) * 5, unit: 'round' as const }, odds: pick(2) ? 100 : 30, hours: pick(3) ? undefined : ([10, 10 + pick(40)] as [number, number]), during: pick(3) ? undefined : ['a'] } : {}),
 			...(kind === 'store' ? { start: pick(4), limit: pick(2) ? 3 + pick(20) : 0, kinds: pick(4) ? undefined : 6 } : {}),
-			...(kind === 'step' && pick(2) ? { takes: { from: 2 + pick(9), to: 0, unit: 'round' as const } } : {})
+			...(kind === 'step' && pick(2) ? { takes: { from: 1 + long, to: 1 + long + pick(3) * 4, unit: 'round' as const } } : {})
 		};
 	});
 	const links: (Partial<Link> & Pick<Link, 'from' | 'to'>)[] = [];
@@ -124,7 +124,7 @@ describe('passing over quiet rounds', () => {
 						for (let i = 0; i < quiet; i++) expect({ seed, round: slow.round, moved: playRound(net, slow) }).toEqual({ seed, round: slow.round - 1, moved: false });
 					}
 				}
-				for (const field of ['have', 'spare', 'held', 'wait', 'paid', 'job', 'worked', 'today', 'got', 'need', 'clock', 'moved'] as const)
+				for (const field of ['have', 'spare', 'held', 'wait', 'paid', 'fresh', 'job', 'long', 'worked', 'today', 'got', 'need', 'clock', 'moved'] as const)
 					expect({ seed, round: slow.round, field, is: [...quick[field]] }).toEqual({ seed, round: slow.round, field, is: [...slow[field]] });
 			}
 		}
@@ -307,6 +307,70 @@ describe('the clock and the cycle', () => {
 			expect([...quick.have, ...quick.clock, ...quick.today]).toEqual([...slow.have, ...slow.clock, ...slow.today]);
 		}
 		expect(played).toBeLessThan(50);
+	});
+});
+
+describe('maps people write', () => {
+	/** Plays the whole map. */
+	const run = (text: string, choices: FlowChoices = {}) => {
+		const { doc, mistakes } = readFlowText(text);
+		expect(mistakes).toEqual([]);
+		const net = readyToRun(doc, choices);
+		const state = startRun(net);
+		while (state.round < net.rounds) if (!playRound(net, state)) passOver(net, state, Math.min(quietRounds(net, state), net.rounds - state.round));
+		return { net, state, count: (id: string) => countOf(net, state, net.index.get(id)!), got: (id: string) => state.got[net.index.get(id)!] };
+	};
+	test('a source counts what it gave, and a rule can go by that', () => {
+		const inn = 'round: 1 h\nlength: 2 days\nsource Guests: 1 every 1 h\nGuests -> Inn';
+		expect(run(inn).count('Guests')).toBe(48);
+		expect(run(`${inn}\nrule Enough: when Guests gets 5 a day, stop Guests`).count('Inn')).toBe(10);
+		expect(run(`${inn}\nrule Enough: when Guests has 5, stop Guests`).count('Inn')).toBe(5);
+	});
+	test('a rule can go by a chance and by a choice', () => {
+		expect(run('length: 50 rounds\nRain -> Lands?\nLands? -> Field: 50%\nrule R: when Lands? has 5, stop Rain').count('Lands?')).toBeLessThanOrEqual(6);
+		expect(run('length: 50 rounds\nRain -> Tank\nTank -> Next?\nNext? -> Hat: 5\nrule R: when Next? has 10, stop Rain').count('Hat')).toBe(2);
+	});
+	test('a step can pay for something that costs less, as much or more than it makes', () => {
+		for (const makes of [3, 5, 10, 12, 25]) {
+			const { count } = run(`length: 400 rounds\nOre -> Mill\nstep Mill\nMill -> Next?: ${makes} coins\nNext? -> Hat: 10 coins`);
+			// All it makes becomes hats, and it is never stuck for long.
+			const hats = Math.floor((count('Mill') * makes) / 10);
+			expect({ makes, few: hats - count('Hat') > 2 }).toEqual({ makes, few: false });
+			expect(count('Hat')).toBeLessThanOrEqual(hats);
+			expect(count('Mill')).toBeGreaterThan(100);
+		}
+	});
+	test('a step can feed a step whose price goes up', () => {
+		const { count } = run('length: 300 rounds\nOre -> Mill\nstep Mill\nstep Press\nMill -> Press: 4 planks, first 3, then +5\nPress -> Table');
+		// 3, 4, 9, 14 ... of what the mill makes, four at a time.
+		expect(count('Table')).toBeGreaterThan(15);
+	});
+	test('a step takes between its two times', () => {
+		const { count } = run('length: 40000 rounds\nstore Dough: start 1000000\nstep Oven: takes 2-6 rounds\nDough -> Oven\nOven -> Bread');
+		expect(Math.abs(count('Bread') - 10_000)).toBeLessThan(200);
+	});
+	test('once a day, nine to five, comes every day', () => {
+		const { count } = run('round: 1 h\nlength: 30 days\nsource Van: 1 every 1 day, between 9:00 and 17:00\nVan -> Shop');
+		expect(count('Shop')).toBeGreaterThanOrEqual(29);
+		expect(count('Shop')).toBeLessThanOrEqual(30);
+	});
+	test('a rule can stop, slow and open a goal and an exit', () => {
+		for (const kind of ['goal', 'exit']) {
+			const map = (rule: string) => run(`length: 100 rounds\nRain -> Pond\nPond -> Sea\n${kind} Sea\nstore Pond\n${rule}`).count('Sea');
+			expect(map('rule R: when Sea has 10, stop Sea')).toBe(10);
+			expect(map('rule R: when Pond over 1000, open Sea')).toBe(0);
+			const slowed = map('rule R: when Pond under 1000, slow Sea to 25%');
+			expect(slowed).toBeGreaterThan(20);
+			expect(slowed).toBeLessThan(100);
+		}
+	});
+	test('three times one in three loses nothing', () => {
+		const { count, got } = run('length: 20 rounds\nsource Rain: 1000\nRain -> Lands?: 1000\nLands? -> A: 1 in 3\nLands? -> B: 1 in 3\nLands? -> C: 1 in 3');
+		expect(got('Lands?')).toBeGreaterThan(15_000);
+		expect(got('Lands?') - count('A') - count('B') - count('C')).toBeLessThanOrEqual(1000);
+	});
+	test('"gets 12" without a day is how many are in it', () => {
+		expect(run('length: 100 rounds\nsource Rain\nstore Barrel\nRain -> Barrel\nrule Full: when Barrel gets 12, stop Rain').count('Barrel')).toBe(12);
 	});
 });
 

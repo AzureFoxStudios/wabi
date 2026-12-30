@@ -127,6 +127,8 @@ declare global {
 		 */
 		__wabiFetchApp?: () => Promise<unknown>;
 		__wabiFetchText?: () => Promise<unknown>;
+		/** The same for what plays a flow map, or also for the windows that make and send one. */
+		__wabiFetchFlow?: (windows?: boolean) => Promise<unknown>;
 		__enterReconnectMode?: () => void;
 		__WABI_BOOT_BRAND__?: BootBrandSnapshot;
 		/** Server-stamped brand injected into index.html by wabi-server. */

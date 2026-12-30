@@ -23,6 +23,7 @@
 	} from './readerDocumentTools';
 	import { flowMaps } from '$lib/flow/show';
 	import { forwardHint } from '$lib/privacy/contentEgress';
+	import { e2eeStatusRevision, roomContentKeepReason } from '$lib/dm/dmE2eeState';
 	import {
 		readerSelection, readerHistory, readerPreferences, readerProgressByDocument,
 		openReaderDocument, openReaderHistoryEntry, openTemporaryReaderFile, openReaderBook,
@@ -92,6 +93,10 @@
 	const isPrinted = $derived(!!images[0]?.draw);
 	const horizontal = $derived(isImageMode ? $readerPreferences.readingDirection === 'horizontal' : textLayout === 'paged');
 	const post = $derived($readerSelection?.post);
+	// A map in a kept message is not sent on from here either, for the reason it has in its room right now.
+	const kept = $derived(!post || $readerSelection?.remoteMedia !== false ? null
+		: !post.kept || post.kept === 'encrypted-message' ? 'encrypted-message'
+			: roomContentKeepReason(post.roomId, $channels.find((channel) => channel.id === post.roomId)?.type, $e2eeStatusRevision));
 	const page = $derived($readerSelection && post ? renderPost($readerSelection.content, post.pictures, $_('messages.media.click_enlarge'), { remoteMedia: $readerSelection.remoteMedia !== false }) : null);
 	const html = $derived(page ? page.body : $readerSelection && !isImageMode ? renderReaderHtml($readerSelection.content, $readerSelection.format, { remoteMedia: $readerSelection.remoteMedia !== false }) : '');
 	const theme = $derived(post ? $readerPreferences.postTheme : $readerPreferences.theme === 'auto' ? (systemDark ? 'night' : 'paper') : $readerPreferences.theme);
@@ -604,7 +609,7 @@
 							</header>
 							<!-- The delegated handler only enhances real links and real code action buttons. -->
 							<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events (Delegated clicks originate from native links and buttons, which already support keyboard activation.) -->
-							<div class="reader-document-body" bind:this={body} use:flowMaps={{ html, mode: horizontal ? 'card' : 'page', kept: post && $readerSelection?.remoteMedia === false ? forwardHint('encrypted-message') : null }} onclick={handleArticleClick}>{@html html}</div>
+							<div class="reader-document-body" bind:this={body} use:flowMaps={{ html, mode: horizontal ? 'card' : 'page', kept: kept && forwardHint(kept) }} onclick={handleArticleClick}>{@html html}</div>
 						</article>
 						{#if post && outline.length > 1 && textLayout === 'scroll' && !sidebarOpen}
 							<nav class="post-margin" aria-label={$_('rti.toc_aria')}>{#each outline as heading (heading.id)}<button type="button" class:active={activeHeading === heading.id} aria-current={activeHeading === heading.id ? 'true' : undefined} onclick={() => goToHeading(heading.id)}>{heading.label}{#if heading.count}<span>{heading.count}</span>{/if}</button>{/each}</nav>

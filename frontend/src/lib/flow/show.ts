@@ -1,5 +1,8 @@
+import { get } from 'svelte/store';
+import { _ } from '$lib/i18n';
 import './flow.css';
 import { MOST_MAPS, hasFlow, sketchOf } from './fences';
+import { fetchQuietly, waitAfter } from './load';
 
 // ---------------------------------------------------------------------------
 // The one door between a text and its flow maps. Every place that shows text
@@ -87,6 +90,18 @@ export function flowMaps(node: HTMLElement, place: FlowPlace) {
 	};
 }
 
+const fetchPlayer = () => fetchQuietly(() => Promise.all([import('svelte'), import('./FlowCard.svelte')]));
+/** One player for all maps, and one count of how often it did not come. */
+let player: ReturnType<typeof fetchPlayer> | null = null;
+let failures = 0;
+function getPlayer(): ReturnType<typeof fetchPlayer> {
+	return (player ??= fetchPlayer().catch((error) => {
+		player = null;
+		failures++;
+		throw error;
+	}));
+}
+
 function show(pre: HTMLElement, mode: Mode, kept: () => string | null | undefined): Shown {
 	const source = pre.textContent ?? '';
 	const host = document.createElement('div');
@@ -102,14 +117,27 @@ function show(pre: HTMLElement, mode: Mode, kept: () => string | null | undefine
 
 	let stopped = false;
 	let off: (() => void) | null = null;
+	let forget = () => {};
+	/** No line right now. The sketch stays and tries again by itself. */
+	const again = () => {
+		// With a line it is the server that has a new Wabi, and this page is still the old one.
+		if (failures >= 3 && navigator.onLine && !box.querySelector('.flow-sketch__lost')) box.append(Object.assign(document.createElement('span'), { className: 'flow-sketch__lost', textContent: get(_)('flow.reload') }));
+		const retry = () => {
+			forget();
+			watch.observe(host);
+		};
+		const timer = setTimeout(retry, waitAfter(failures) * 1000);
+		addEventListener('online', retry);
+		forget = () => {
+			clearTimeout(timer);
+			removeEventListener('online', retry);
+		};
+	};
 	const play = async () => {
 		watch.disconnect();
-		const loaded = await Promise.all([import('svelte'), import('./FlowCard.svelte')]).catch((error) => {
-			// No line right now. The sketch stays, and it tries again.
-			console.warn('[flow] the player did not load', error);
-			setTimeout(() => !stopped && watch.observe(host), 5000);
-		});
-		if (!loaded || stopped) return;
+		const loaded = await getPlayer().catch((error) => console.warn('[flow] the player did not load', error));
+		if (stopped) return;
+		if (!loaded) return again();
 		const [{ mount, unmount }, { default: FlowCard }] = loaded;
 		const card = document.createElement('div');
 		host.style.minHeight = `${host.offsetHeight}px`;
@@ -138,6 +166,7 @@ function show(pre: HTMLElement, mode: Mode, kept: () => string | null | undefine
 		pre, host, source,
 		stop() {
 			stopped = true;
+			forget();
 			watch.disconnect();
 			off?.();
 			host.remove();

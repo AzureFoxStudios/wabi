@@ -128,7 +128,7 @@ const toTop = async (map) => {
 const picture = async (name, target) => {
 	if (target) await target.scrollIntoViewIfNeeded();
 	await page.waitForTimeout(900);
-	await page.screenshot({ path: `${shots}/${name}.jpg`, type: 'jpeg', quality: 72 });
+	await page.screenshot({ path: `${shots}/${name}.jpg`, type: 'jpeg', quality: 72, timeout: 60_000 });
 };
 /** Nothing hangs over the side, and the words around the map did not dress it up. */
 const fits = async (map, where) => {
@@ -230,6 +230,9 @@ try {
 	});
 	await part('it opens big, and closes again with Escape', async () => {
 		const map = page.locator('.chat-container .flow-place').nth(1);
+		await map.getByRole('button', { name: 'Chart', exact: true }).click();
+		await map.getByRole('button', { name: 'Try other numbers' }).click();
+		await map.locator('.try').waitFor();
 		await map.getByRole('button', { name: 'Open big' }).click();
 		const dialog = page.getByRole('dialog', { name: 'The noodle stall' });
 		await dialog.locator('.flow--page').waitFor();
@@ -237,6 +240,11 @@ try {
 		await page.keyboard.press('Escape');
 		await dialog.waitFor({ state: 'detached' });
 		await map.locator('.flow--card').waitFor();
+		assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Open big', 'back where one came from');
+		assert.equal(await map.getByRole('button', { name: 'Chart', exact: true }).getAttribute('aria-pressed'), 'true', 'the view is the same');
+		assert.ok(await map.locator('.try').isVisible(), 'and what was open is open');
+		await map.getByRole('button', { name: 'Try other numbers' }).click();
+		await map.getByRole('button', { name: 'Flow map', exact: true }).click();
 	});
 	await part('a line it cannot read is named, and the rest still plays', async () => {
 		const map = page.locator('.chat-container .flow-place').nth(2);
@@ -251,6 +259,14 @@ try {
 		await map.scrollIntoViewIfNeeded();
 		await map.getByRole('button', { name: /^Copy/ }).click();
 		assert.equal(await page.evaluate(() => navigator.clipboard.readText()), block(textOf('small')));
+		// On plain http a browser has no clipboard to write to.
+		await page.evaluate(() => navigator.clipboard.writeText('something else'));
+		await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined }));
+		await map.getByRole('button', { name: /^Cop/ }).click();
+		await map.getByRole('button', { name: 'Copied' }).waitFor();
+		assert.match(await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? ''), /^Cop/);
+		await page.evaluate(() => delete navigator.clipboard);
+		assert.equal(await page.evaluate(() => navigator.clipboard.readText()), block(textOf('small')), 'and it is copied all the same');
 	});
 
 	/** Every place, one after the other. */

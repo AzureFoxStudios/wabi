@@ -474,7 +474,7 @@
 			text={messageText}
 			room={{ id: currentChannel, label: longMessageContextLabel, kind: currentChannelRecord?.type }}
 			spoiler={effectiveSpoiler}
-			keepOnDevice={contentOnDevice}
+			{keepReason}
 		/>
 	{:else}
 		{@const body = showTranslation ? '' : parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice })}

@@ -130,6 +130,26 @@ export class FlowRun {
 		const off = (this.choices.off ?? []).filter((one) => one !== id);
 		this.choose({ off: on ? off : [...off, id] });
 	}
+	/** The map was changed while somebody watched: goes on where the last one was, as fast or as still, with what they turned as long as the map says the same about it. */
+	follow(last: FlowRun): void {
+		const same = <T>(of: (doc: FlowDoc) => T | undefined): boolean => {
+			const now = of(this.doc);
+			return now !== undefined && JSON.stringify(now) === JSON.stringify(of(last.doc));
+		};
+		const { dials = {}, edits = {}, off = [], player, ...rest } = last.choices;
+		const kept = (key: string) => key.slice(0, key.lastIndexOf('.'));
+		this.choices = {
+			...rest,
+			...(player && this.doc.players.some((one) => one.name === player) ? { player } : {}),
+			dials: Object.fromEntries(Object.entries(dials).filter(([name]) => same((doc) => doc.dials.find((dial) => dial.name === name)))),
+			edits: Object.fromEntries(Object.entries(edits).filter(([key]) => same((doc) => doc.parts.find((part) => part.id === kept(key)) ?? doc.links.find((link) => link.id === kept(key))))),
+			off: off.filter((id) => same((doc) => doc.parts.find((part) => part.id === id)))
+		};
+		this.speed = last.speed;
+		this.#wanted = last.#wanted;
+		this.#pressed = last.#pressed;
+		this.goTo(last.round);
+	}
 	putBack(): void {
 		const { round } = this;
 		this.choices = {};

@@ -2,6 +2,7 @@ import { browser } from '$app/environment';
 import { writable } from 'svelte/store';
 import { mobileTabQueue } from '$lib/mobileTabQueue';
 import { onAuthSessionCleared } from '$lib/authSession';
+import type { KeepReason } from '$lib/privacy/contentEgress';
 import { inferReaderCodeLanguage, isReaderCodeFile } from '$lib/readerCode';
 import { BookError } from '$lib/readerEpub';
 
@@ -55,6 +56,8 @@ export interface ReaderPost {
 	roomId: string;
 	room: string;
 	messageId: string;
+	/** Why this message is kept on the device, when it is (privacy/contentEgress.ts). */
+	kept?: KeepReason;
 	pictures: { name: string; url: string; shown: string; alt: string; width?: number; height?: number }[];
 }
 

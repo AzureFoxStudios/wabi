@@ -173,6 +173,44 @@ try {
 		await privacy.context.close();
 	}
 
+	{ // A flow map whose files get lost: its sketch stays, nobody is told off, and it plays with all its looks once the line is back.
+		const owner = (await fetch(`${server.origin}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'made_up_owner', password: PASSWORD }) }).then((response) => response.json())).accessToken;
+		const ask = (path, account, body) => fetch(server.origin + path, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${account}` }, body: JSON.stringify(body ?? {}) }).then((response) => response.json());
+		const made = await ask('/api/channels', owner, { name: 'garden', channel_type: 'text' }), id = made.channelId ?? made.id;
+		await ask(`/api/channels/${id}/join`, token);
+		await ask('/api/messages', owner, { channel_id: id, content: 'Look:\n```flow\ntitle: Rain barrel\nRain -> Barrel -> Garden\n```' });
+		assert.ok(list.flow.length && list.flowWindows.length, 'the page names the files of a flow map');
+		const { context, page, asked, broken } = await visitor(WIDE);
+		await context.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
+		let lose = true;
+		await page.route((url) => [...list.flow, ...list.flowWindows].includes(url.pathname), (route) => lose ? route.abort('connectionreset') : route.continue());
+		await page.goto(origin);
+		await page.locator(SIGN_IN).fill('made_up_member');
+		await page.locator('.login-auth-panel input[type="password"]').fill(PASSWORD);
+		await page.keyboard.press('Enter');
+		await page.locator(WRITE).waitFor();
+		assert.deepEqual(asked.filter((path) => list.flowWindows.includes(path) || list.flow.includes(path)), [], 'nobody without a map loads anything for it');
+		await page.locator(`.channel-item[data-channel-id="${id}"]:visible`).first().click();
+		await page.locator('.flow-sketch').waitFor();
+		await page.waitForTimeout(7000);
+		assert.equal(await page.locator('.flow-place .flow').count(), 0, 'the player was lost');
+		assert.equal(await page.getByText(words.main_layout.screen_load_failed).count(), 0, 'and nobody hears about it');
+		lose = false;
+		await page.evaluate(() => dispatchEvent(new Event('online')));
+		await page.locator('.flow-place .flow').waitFor();
+		const looks = () => page.locator('.flow-place .body').first().evaluate((shape) => getComputedStyle(shape).strokeWidth);
+		assert.equal(await looks(), '1.7px', 'it has its styles');
+		// The window to make one: said when it is lost, and there the next time.
+		lose = true;
+		await page.locator('.flow-place').getByRole('button', { name: words.flow.own_copy }).click();
+		await page.getByText(words.flow.not_loaded).first().waitFor();
+		lose = false;
+		await page.locator('.flow-place').getByRole('button', { name: words.flow.own_copy }).click();
+		await page.locator('.flow-maker .flow').waitFor();
+		assert.deepEqual(broken, []);
+		await context.close();
+	}
+
 	{ // The server was updated while a page was open: the old names are gone there.
 		const { context, page } = await visitor(WIDE);
 		await page.goto(origin);

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { copyState, passOver, playRound, quietRounds, readyToRun, startRun } from './engine';
 import { FLOW_EXAMPLES } from './examples';
-import { countUp } from './stats';
+import { RANGE_POINTS, countUp } from './stats';
 import { countAt, dayLines, frameAt, marksOf, recordRun, roundAt, secondsAt, type FlowTape } from './tape';
 import { readFlowText } from './text';
 import { FLOW_LIMITS } from './types';
@@ -96,6 +96,57 @@ describe('the tape', () => {
 	});
 });
 
+describe('the line and the table', () => {
+	const tapeOf = (text: string) => {
+		const { doc, mistakes } = readFlowText(text);
+		expect(mistakes).toEqual([]);
+		return { doc, tape: recordRun(doc, {}) };
+	};
+	const statsOf = (doc: Parameters<typeof countUp>[0]) => {
+		const work = countUp(doc, {});
+		while (work.more(50));
+		return work.stats();
+	};
+	const oven = 'length: 96 rounds\nstore Dough: start 1000\nstep Oven: takes 3 rounds\nDough -> Oven\nOven -> Bread: 2 loaves\nnumber baked: Oven at the end\nnumber a round: Oven per round\nchart: Oven, Dough';
+	test('a step is how often it worked, in the number, the line and the range', () => {
+		const { doc, tape } = tapeOf(oven);
+		const worked = countAt(tape, tape.frames - 1, tape.net.index.get('Oven')!);
+		expect(worked).toBeGreaterThan(30);
+		const { numbers, range } = statsOf(doc);
+		expect(numbers[''][0].value).toBe(worked);
+		expect(numbers[''][1].value).toBeCloseTo(worked / 96, 6);
+		// Nothing is left to luck here, so the range is the line itself.
+		doc.chart!.parts.forEach((id, k) => {
+			for (let p = 0; p <= RANGE_POINTS; p++) {
+				const is = countAt(tape, frameAt(tape, p), tape.net.index.get(id)!);
+				expect({ id, p, low: range[k].low[p], high: range[k].high[p] }).toEqual({ id, p, low: is, high: is });
+			}
+		});
+	});
+	test('the table counts what was bought, not what was paid for it', () => {
+		const { tape } = tapeOf('length: 40 rounds\nWork -> Coins\nCoins -> Next?\nNext? -> Hat: 5 coins\nchart: Hat');
+		const lines = dayLines(tape, 'Hat', []);
+		const all = lines.reduce((sum, { got }) => sum + got, 0);
+		expect(all).toBe(lines[lines.length - 1].left);
+		expect(all).toBeGreaterThan(5);
+		expect(all).toBeLessThanOrEqual(8);
+	});
+	test('a source and a step have a line of their own in it', () => {
+		const { tape } = tapeOf(oven.replace('chart: Oven, Dough', 'chart: Oven'));
+		const lines = dayLines(tape, 'Oven', []);
+		expect(lines.reduce((sum, { got }) => sum + got, 0)).toBe(lines[lines.length - 1].left);
+		expect(lines.every(({ gone }) => gone === 0)).toBe(true);
+	});
+	test('a choice that a step pays for says how much it has', () => {
+		const { tape } = tapeOf('length: 60 rounds\nOre -> Mill\nstep Mill: takes 4 rounds\nMill -> Next?: 3 coins\nNext? -> Hat: 10 coins');
+		const i = tape.net.index.get('Next?')!;
+		expect(tape.paid[i]).toBeGreaterThan(-1);
+		const paid = new Set(Array.from({ length: tape.frames }, (_, f) => tape.table[f * tape.width + tape.paid[i]]));
+		expect(paid.size).toBeGreaterThan(3);
+		expect(Math.max(...paid)).toBeLessThan(10);
+	});
+});
+
 describe('the big numbers', () => {
 	const all = (key: string, choices = {}) => {
 		const work = countUp(docOf(key), choices);
@@ -122,6 +173,13 @@ describe('the big numbers', () => {
 		const slow = countUp(docOf('fight'), {});
 		while (slow.more(0));
 		expect(slow.stats()).toEqual(all('fight'));
+	});
+	test('a collection counts kinds, not doubles', () => {
+		const doc = readFlowText('length: 400 rounds\nDig -> Finds\nstore Finds: 18 kinds\nnumber All: rounds to 18 Finds').doc;
+		const work = countUp(doc, {});
+		while (work.more(50));
+		// On average 18 * (1 + 1/2 + ... + 1/18) = 63.
+		expect(Math.abs(work.stats().numbers[''][0].value - 63)).toBeLessThan(8);
 	});
 	test('say so when it does not happen in time', () => {
 		const doc = readFlowText('round: 1 h\nlength: 2 days\nWork: source, one every 1 h\nCoins: store\nWork -> Coins\nnumber Far: days to 500 Coins').doc;
