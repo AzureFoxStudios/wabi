@@ -15,10 +15,10 @@ struct OldFile {
     /// Room -> its time.
     channels: BTreeMap<String, String>,
     /// Room -> every time it had, when it had more than one.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     epochs: BTreeMap<String, Vec<KeepTime>>,
     /// Breakout room -> the voice room whose time it takes on.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     follows: BTreeMap<String, String>,
 }
 
@@ -103,7 +103,7 @@ mod tests {
         write(dir.path(), rooms.clone()).unwrap();
         assert_eq!(read(dir.path().to_str().unwrap()).unwrap(), rooms);
         write(dir.path(), BTreeMap::new()).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.path().join(FILE)).unwrap().split_whitespace().collect::<String>(), r#"{"channels":{},"epochs":{},"follows":{}}"#);
+        assert_eq!(std::fs::read_to_string(dir.path().join(FILE)).unwrap().split_whitespace().collect::<String>(), r#"{"channels":{}}"#);
         // Before there were epochs and breakout rooms.
         assert_eq!(read_text(br#"{"channels":{}}"#).unwrap(), BTreeMap::new());
         assert_eq!(read(tempfile::tempdir().unwrap().path().to_str().unwrap()).unwrap(), BTreeMap::new());

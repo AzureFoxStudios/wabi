@@ -103,6 +103,8 @@ export async function rememberedFiles(home) {
 /** The ids of the messages in a STOPPED copy whose end is not the one that the times of their room give them. */
 export async function wrongEnds(home) {
 	const database = new DatabaseSync(databaseOf(home), { readOnly: true }), wrong = [];
+	// A version that does not write down the end was the last one that had this folder.
+	if (!database.prepare("select 1 from sqlite_master where name = 'message_rooms'").get()) { database.close(); return wrong; }
 	const UNITS = { ms: 1n, s: 1000n, m: 60_000n, h: 3_600_000n, d: 86_400_000n };
 	const times = await keepTimes(home, database), listed = new Set(database.prepare('select key from channels').all().map(({ key }) => Buffer.from(key).toString()));
 	const messages = database.prepare('select messages.id, message_rooms.id as room, created, expires from messages join message_rooms on no = n >> 34');
