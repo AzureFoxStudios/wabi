@@ -248,12 +248,12 @@ users.subscribe(() => {
 
 /** A new line to the server. What was said last may have got lost with the old one, and a server that was restarted knows no offer any more. */
 let heard: unknown;
-/** The server that line goes to. Another tab can change which one is chosen, for this one too, and the line stays. */
+/** The server that line goes to. Another tab can choose another one, for this tab too, and the line stays where it is. */
 let here: string | null = null;
 socket.subscribe((next) => {
 	if (next === heard) return;
 	heard = next;
-	if (next) here = normalizeServerUrl(get(activeServerUrl));
+	if (next) here = normalizeServerUrl(next.io?.uri ?? get(activeServerUrl));
 	// Its first word once it knows this device: said earlier, an offer would have no name on it.
 	next?.on?.('init', () => {
 		for (const wait of waits.values()) wait.again?.();

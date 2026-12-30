@@ -854,6 +854,15 @@ test('an offer takes its place on the rail, where it is found after its line is 
 	expect(get(stubStrip)).toEqual(['users', 'dms', 'transfers']);
 });
 
+test('signed out of is the server this line goes to, whichever another tab has chosen meanwhile', () => {
+	socket.set({ id: 'socket-1', connected: true, emit: () => {}, on: () => {}, io: { uri: 'https://other.example/' } });
+	offer('waiting');
+	clearAuthSession(HOME);
+	expect(listed()).toEqual(['plan.txt']);
+	clearAuthSession('https://other.example');
+	expect(listed()).toEqual([]);
+});
+
 test('signing out stops what runs and leaves no names behind, but only here', async () => {
 	await received('on the disk');
 	const { pc, channel } = await sending(file('x'.repeat(100)));
