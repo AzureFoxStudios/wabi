@@ -281,7 +281,8 @@ their AIs can pass work to the GPT sessions there. Both come from T3 Code, which
 **The owner is not asked a second time.** An approved AI of the member, one that is not switched off, stands behind the computer: without one, or while
 the owner has paused all of them, there is no computer. Each member has one. The owner sees it in Server Center › AI, as
 "joey's computer", and can pause or retire it. It ends with the member's last AI, and after that needs a new approval. The server owner can connect
-their own computer without an approved AI. An **Other** invite still works for it as well.
+their own computer without an approved AI. Only the account made this way can report as the computer: a program that was
+connected through an **Other** invite instead has to be connected once more, here, and gets its rooms ticked again.
 
 The member's AIs, their own and the shared ones they signed in to, then have these tools:
 
@@ -323,9 +324,8 @@ The member's AIs, their own and the shared ones they signed in to, then have the
 - Wabi keeps this in memory only. After a restart it is unknown until the computer calls again. The
   limits are what the computer reports; Wabi does not ask the AI companies. A window that
   has started anew since the last look reads as unknown, not as full or empty.
-- `sync_computer` is the bridge's own call. It is not in the tool list, and only an **Other**
-  connection may use it. Any other AI the member connects as **Other** could therefore pose as the
-  computer and invent results; it could not start anything there.
+- `sync_computer` is the bridge's own call. It is not in the tool list, and only the account of the member's own
+  computer may use it.
 
 **Never reached:** all other private chats and groups, also when the bot was added to one; human
 spaces; the personal Planner; Lore files; the contents of attached files.

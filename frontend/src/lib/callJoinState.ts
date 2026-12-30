@@ -8,6 +8,7 @@
  * touches sockets or media and is unit-tested on its own (callJoinState.test.ts).
  */
 import { get, writable, type Readable } from 'svelte/store';
+import { NoMediaHereError } from './noMediaHere';
 import { VoiceTimeoutError } from './voiceTimeout';
 
 /** "Join" sends your mic there; "Listen" only receives. */
@@ -75,8 +76,8 @@ export function createCallJoinTracker(onError?: (channelId: string, error: unkno
 		} catch (error) {
 			if (runs.get(channelId) !== token) return false;
 			runs.delete(channelId);
-			// A timed-out person was told why and until when; a Retry here would not help.
-			if (isAbort(error) || error instanceof VoiceTimeoutError) {
+			// Somebody timed out, or without a microphone on this page, was told why; a Retry would not help.
+			if (isAbort(error) || error instanceof VoiceTimeoutError || error instanceof NoMediaHereError) {
 				patch(channelId, null);
 				return false;
 			}
