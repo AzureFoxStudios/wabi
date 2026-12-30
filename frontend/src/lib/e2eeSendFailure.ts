@@ -7,6 +7,7 @@
 export function encryptionFailureText(error: unknown, what: 'message' | 'edit'): string {
 	const raw = (error instanceof Error ? error.message : typeof error === 'string' ? error : '').toLowerCase();
 	const nothing = what === 'message' ? 'Nothing was sent.' : 'The message was not changed.';
+	if (raw.includes('not opened here')) return `This device can’t open this message, so it can’t edit it either. ${nothing}`;
 	if (raw.includes('registered account') || raw.includes('sign in with')) return `This account can’t use encryption. Sign in with a registered account. ${nothing}`;
 	if (raw.includes('session expired') || raw.includes('sign in again')) return `Your session ended. Sign in again, then try once more. ${nothing}`;
 	if (raw.includes('webcrypto') || raw.includes('persist') || raw.includes('key material')) return `This browser can’t keep encryption keys. Try another browser, or leave private browsing. ${nothing}`;

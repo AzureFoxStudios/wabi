@@ -42,6 +42,31 @@ export const isE2eeRead = (message: object): boolean => E2EE_READ in message;
 
 type ReadRecord = { envelope: string; fields: Record<string, unknown> };
 
+/** What an envelope holds beside the words and the kind of the message: one list, for sealing and for opening. */
+const SEALED_FIELDS = ['replyTo', 'gifUrl', 'emojiUrl', 'emojiName', 'fileUrl', 'fileName', 'fileSize', 'files', 'attachmentEncryption', 'attachmentStorage', 'smallCopy', 'isSpoiler', 'entities'];
+export function sealedFields(from: Record<string, unknown>): Record<string, unknown> {
+	return Object.fromEntries(SEALED_FIELDS.filter((key) => from[key] !== undefined).map((key) => [key, from[key]]));
+}
+
+/**
+ * What an edit seals again beside the new words. The server keeps only the new envelope, and the
+ * keys of the files are in the old one. It comes from what this device has read, never from the row,
+ * where the server's fields stand too. Marked places are left out: they were positions in the old words.
+ * Null for a message this device has not opened, because then it cannot know what would be lost.
+ */
+export function sealedBesideWords(message: { text?: unknown; type?: unknown } | undefined): { type: string; options: Record<string, unknown> } | null {
+	const record = (message as Record<symbol, unknown> | undefined)?.[E2EE_READ] as ReadRecord | undefined;
+	if (!message || isE2eeEnvelopeText(message.text) || (!record && isE2eeObserved(message))) return null;
+	const { entities: _places, ...options } = sealedFields(record?.fields ?? {});
+	return { type: String(record?.fields.type ?? message.type ?? 'text'), options };
+}
+
+/** For a version of the message that this device cannot open: what it read of an earlier one says nothing about it. */
+export function forgetE2eeRead<T extends object>(message: T): T {
+	delete (message as Record<symbol, unknown>)[E2EE_READ];
+	return message;
+}
+
 export function rememberE2eeRead<T extends object>(message: T, envelope: string, fields: Record<string, unknown>): T {
 	if (isE2eeEnvelopeText(envelope)) (message as Record<symbol, unknown>)[E2EE_READ] = { envelope, fields } satisfies ReadRecord;
 	return message;
