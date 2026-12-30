@@ -182,12 +182,16 @@ export function storedDifferences(before, after) {
 	return tables;
 }
 
-/** In the register of uploads a start notes when each file was last written to, to read only new ones. It says nothing about what is stored. */
-const withoutNotes = (key, value) => key === 'unchangedSince' ? undefined : value;
+/**
+ * What a side file says. In the register of uploads a start notes when each file was
+ * last written to, to read only new ones, and the names of the closed ones stand there
+ * in any order. Neither says anything about what is stored.
+ */
+const values = text => JSON.parse(text, (key, value) => key === 'unchangedSince' ? undefined : key === 'revoked' && Array.isArray(value) ? value.sort() : value);
 /** The fingerprint of that register, whatever the order it is written in. */
 export async function registerOfUploads(home) {
-	const { files, revoked } = JSON.parse(await readFile(`${home}/data/upload_registry.json`, 'utf8'), withoutNotes);
-	return print(JSON.stringify([Object.entries(files).sort(([one], [two]) => one < two ? -1 : 1), revoked.sort()]));
+	const { files, revoked } = values(await readFile(`${home}/data/upload_registry.json`, 'utf8'));
+	return print(JSON.stringify([Object.entries(files).sort(([one], [two]) => one < two ? -1 : 1), revoked]));
 }
 
 /** Everything beside the database, from two stopped copies: uploads byte by byte, side files value by value, what is gone and what is new. */
@@ -203,7 +207,7 @@ export async function filesDifferences(before, after) {
 		const [was, now] = [await read(before, name), await read(after, name)];
 		if (now === undefined || was === undefined) { if (now !== was) found.push(`${name} is ${now === undefined ? 'gone' : 'new'}`); }
 		else if (!name.endsWith('.json')) { if (now !== was) found.push(`${name} ${now.startsWith(was) ? 'has more lines' : 'lost or changed a line'}`); }
-		else walk(name, JSON.parse(was, withoutNotes), JSON.parse(now, withoutNotes), found);
+		else walk(name, values(was), values(now), found);
 		const mode = home => stat(`${home}/data/${name}`).then(({ mode: bits }) => (bits & 0o777).toString(8), () => undefined);
 		const [mine, theirs] = [await mode(before), await mode(after)];
 		if (mine && theirs && mine !== theirs) found.push(`${name} may be read by others than before (${mine} -> ${theirs})`);

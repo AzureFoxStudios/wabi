@@ -102,6 +102,24 @@ test('the same row has the same name and fingerprint in both kinds of data folde
 	assert.equal(storedDifferences(await storedRows(log), await storedRows(file)).users.gone.length, 1);
 });
 
+test('in the register of uploads the order of the closed names and the notes of a start say nothing', async context => {
+	const { filesDifferences, registerOfUploads } = await import('../update-rehearsal/stored.mjs');
+	const root = mkdtempSync(join(tmpdir(), 'wabi-uploads-'));
+	context.after(() => rmSync(root, { recursive: true }));
+	const home = (name, register) => {
+		for (const folder of ['uploads', 'data/blobs']) mkdirSync(`${root}/${name}/${folder}`, { recursive: true });
+		writeFileSync(`${root}/${name}/data/upload_registry.json`, JSON.stringify(register));
+		return `${root}/${name}`;
+	};
+	const before = home('before', { files: { 'a.png': { size: 3 } }, revoked: ['b.png', 'c.png'] });
+	const after = home('after', { files: { 'a.png': { size: 3, unchangedSince: [1, 2] } }, revoked: ['c.png', 'b.png'] });
+	assert.deepEqual(await filesDifferences(before, after), []);
+	assert.equal(await registerOfUploads(before), await registerOfUploads(after));
+	const lost = home('lost', { files: { 'a.png': { size: 4 } }, revoked: ['c.png'] });
+	assert.equal((await filesDifferences(before, lost)).length, 3);
+	assert.notEqual(await registerOfUploads(before), await registerOfUploads(lost));
+});
+
 test('a stored message is read as the program that wrote it meant it', async () => {
 	const { decodeMessage } = await import('../update-rehearsal/stored.mjs');
 	// The bytes of core/crates/wabidb/src/tests/golden_records.rs: without a mark, layout 1, layout 2.
