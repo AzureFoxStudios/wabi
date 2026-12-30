@@ -614,6 +614,7 @@ pub async fn host_account(
     username: String,
     password: String,
     register: bool,
+    handle: Option<String>,
     community_name: Option<String>,
     starter_channels: Option<Vec<Value>>,
     device_proof: Option<String>,
@@ -634,7 +635,7 @@ pub async fn host_account(
         } else {
             "/api/auth/login"
         },
-        Some(json!({"username":username,"password":password,"communityName":community_name,"starterChannels":starter_channels})),
+        Some(json!({"username":username,"password":password,"handle":handle,"communityName":community_name,"starterChannels":starter_channels})),
         None,
         device_proof.as_deref().filter(|_| !register),
     )

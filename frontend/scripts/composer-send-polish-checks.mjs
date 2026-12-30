@@ -30,7 +30,8 @@ export async function runComposerSendChecks(page, account) {
       if (!String(url).includes('/api/upload/resumable/')) return state.fetch(url, init);
       state.uploadRequests++;
       if (!String(url).endsWith('/init')) throw new Error(`Unexpected fixture upload request: ${url}`);
-      if (state.uploadInitFailure) return new Response('{}', { status: 503 });
+      // A refusal. A server that is only busy (503) would be asked again for a while.
+      if (state.uploadInitFailure) return new Response('{}', { status: 415 });
       const file = JSON.parse(init.body);
       return new Response(JSON.stringify({ uploadId: 'polish-fixture', completed: true,
         fileUrl: `/uploads/polish-fixture/${file.fileName}` }), { status: 200 });

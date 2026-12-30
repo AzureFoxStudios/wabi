@@ -92,7 +92,8 @@ try {
 	await composer.click();
 	await staff.keyboard.type('Pick your fruit');
 	await staff.keyboard.press('Enter');
-	const message = staff.locator('[data-message-id]').filter({ hasText: 'Pick your fruit' }).first();
+	// Until the server has it, it carries a number of the page's own, which nobody else knows.
+	const message = staff.locator('[data-message-id]:not([data-message-id^="optimistic:"])').filter({ hasText: 'Pick your fruit' }).first();
 	await message.waitFor();
 	const messageId = await message.getAttribute('data-message-id');
 	await message.click({ button: 'right' });

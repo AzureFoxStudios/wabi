@@ -20,14 +20,17 @@
  *   the destructive branch is never taken without an answer.
  */
 
+import { get } from 'svelte/store';
+import { _ } from '$lib/i18n';
+
 export interface ConfirmOptions {
 	/** The action as a question: "Delete this message?" */
 	title: string;
 	/** One sentence of consequence: "It will be removed for everyone in #general." */
 	body?: string;
-	/** Verb + object for the action button: "Delete message". Defaults to "Continue". */
+	/** Verb + object for the action button: "Delete message". Defaults to "Continue", in the person's language. */
 	confirm?: string;
-	/** Label of the safe button; `null` hides it (acknowledge-only). Defaults to "Cancel". */
+	/** Label of the safe button; `null` hides it (acknowledge-only). Defaults to "Cancel", in the person's language. */
 	cancel?: string | null;
 	/** Destructive action: outlined danger button, first focus on Cancel. */
 	danger?: boolean;
@@ -77,6 +80,11 @@ type Pending = {
 };
 
 let current: Pending | null = null;
+
+/** A question can come before the language files do, and it must not show a key. */
+function word(key: string, english: string): string {
+	try { return get(_)(key, { default: english }); } catch { return english; }
+}
 
 const defaultMount: ConfirmMount = async (props) => {
 	if (typeof document === 'undefined') throw new Error('confirmAction needs a document');
@@ -131,8 +139,8 @@ function show(options: ConfirmOptions, password?: { label: string; take: (value:
 			isOpen: true,
 			title: options.title,
 			message: options.body ?? '',
-			confirmText: options.confirm ?? 'Continue',
-			cancelText: options.cancel === undefined ? 'Cancel' : options.cancel,
+			confirmText: options.confirm ?? word('common.continue', 'Continue'),
+			cancelText: options.cancel === undefined ? word('common.cancel', 'Cancel') : options.cancel,
 			variant: options.danger ? 'danger' : 'info',
 			overlayZIndex: CONFIRM_Z,
 			onConfirm: () => settle(entry, true),

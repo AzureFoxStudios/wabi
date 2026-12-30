@@ -14,6 +14,7 @@
 	} from '$lib/layoutStoreStates';
 	import { channelMessages, channels, currentUser, sendMessage, joinChannel, type Message, type User } from '$lib/socket';
 	import { isOwnMessage as isOwnAccountMessage } from '$lib/userLookupStore';
+	import { filterOutgoing } from '$lib/outgoingFilter';
 	import { cachedE2eeStatus, refreshE2eeStatus } from '$lib/dm/dmE2eeState';
 	import type { E2eeRoomStatus } from '$lib/e2ee';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -138,16 +139,18 @@
 	let dmSendError = '';
 
 	async function sendMicroDm(): Promise<void> {
-		const text = dmDraft.trim();
+		const typed = dmDraft.trim();
 		const channelId = microDmChannelId;
-		if (!text || !channelId || !dmCanSend) return;
+		if (!typed || !channelId || !dmCanSend) return;
+		const text = filterOutgoing(typed);
+		if (text === null) return;
 		dmDraft = '';
 		dmSendError = '';
 		void scrollDmToBottom();
 		const result = await sendMessage(channelId, text, 'text');
 		// A message that did not leave keeps its words in the field.
 		if (result.ok === false && result.reason !== 'empty') {
-			if (!dmDraft) dmDraft = text;
+			if (!dmDraft) dmDraft = typed;
 			dmSendError = $_('qrp.not_sent');
 		}
 	}
