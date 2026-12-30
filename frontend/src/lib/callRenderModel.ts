@@ -71,7 +71,7 @@ export function buildParticipants(
 	return list.sort((a, b) => a.id.localeCompare(b.id));
 }
 
-export function buildRosterParticipants(
+function buildRosterParticipants(
 	rosterMembers: { userId: string; username: string; profilePicture?: string; isMuted?: boolean }[],
 	existingCallUserIds: Set<string>
 ): ParticipantMedia[] {
@@ -201,7 +201,7 @@ export function buildActiveSpeakerLevels(
 			continue;
 		}
 		const call = calls.find((entry) => entry.userId === participant.id);
-		levels[participant.id] = (call ? call.isAudioEnabled && call.isSpeaking : speaking.has(participant.id)) ? 1 : 0;
+		levels[participant.id] = speaking.has(participant.id) || call?.isSpeaking ? 1 : 0;
 	}
 	return levels;
 }

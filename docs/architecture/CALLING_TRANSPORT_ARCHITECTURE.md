@@ -435,10 +435,19 @@ somebody whose app crashed. A voice room has a list of its own from the server
 (`voiceChannelMembers`).
 
 Who speaks is heard on this device and said by nobody else. `speakingUsers` holds
-`user-<number>`, also for a voice from the relay, which names people by number.
+`user-<number>`, also for a voice from the relay, which names people by number. In a
+group one voice comes twice, over the relay and over a direct connection, and only
+one of the two is played. So each side says when it hears somebody and neither that
+it does not: the mark goes 0.7 seconds after the last sound (`heard` in
+`callingAudioMonitors.ts`). For the same reason "Muted" goes by what arrives over a
+direct connection (`Call.isAudioEnabled`), not by whether Wabi plays it.
 
-`frontend/scripts/call-people-browser-smoke.mjs` checks all of this in real
-browser pages. One of them has no `RTCPeerConnection`, as the Linux app.
+Two limits. The mark belongs to a person, not to a call: somebody who talks in a
+group call is also marked in a voice room where they only listen. And LiveKit keeps
+who speaks in `activeCalls`, which the call window reads and a voice room does not.
+
+`frontend/scripts/call-people-browser-smoke.mjs` checks this in real browser pages,
+without LiveKit. One of them has no `RTCPeerConnection`, as the Linux app.
 
 ## Socket replacement and group readmission (2026-09-08)
 

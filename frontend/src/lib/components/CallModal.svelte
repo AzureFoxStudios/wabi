@@ -1062,8 +1062,8 @@
 	function isTileSpeaking(tile: RenderTile): boolean {
 		if ($isDeafened) return false;
 		if (tile.isLocal) return $isLocalSpeaking && !$isMuted;
-		const owner = tileOwnerParticipantId(tile.id), call = $activeCalls.find((entry) => entry.userId === owner);
-		return call ? call.isAudioEnabled && call.isSpeaking : $speakingUsers.has(owner);
+		const owner = tileOwnerParticipantId(tile.id);
+		return $speakingUsers.has(owner) || $activeCalls.some((call) => call.userId === owner && call.isSpeaking);
 	}
 
 	function openRingingMenu(event: MouseEvent, target: { stableUserId: string; username: string }) {
