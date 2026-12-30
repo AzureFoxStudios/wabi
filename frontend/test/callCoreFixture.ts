@@ -13,8 +13,8 @@ export const ME = 1;
 
 /** The microphones that are plugged in. A browser takes the first one unless it is asked for another; it cannot open a busy one, and a slow one takes a moment. */
 export const microphones: { deviceId: string; label: string; busy?: boolean; slow?: boolean }[] = [{ deviceId: 'default', label: 'Fixture microphone' }];
-/** The cameras. As on a phone only one of them opens at a time. A browser takes the first one unless it is asked for another. */
-export const cameras: { deviceId: string; label: string; facing?: 'user' | 'environment'; busy?: boolean }[] = [{ deviceId: 'camera', label: 'Fixture camera' }];
+/** The cameras. As on a phone only one of them opens at a time. A browser takes the first one unless it is asked for another. One is there once its `opening` is over. */
+export const cameras: { deviceId: string; label: string; facing?: 'user' | 'environment'; busy?: boolean; opening?: Promise<unknown> }[] = [{ deviceId: 'camera', label: 'Fixture camera' }];
 const deviceChanges = new Set<() => void>();
 /** The browser says that something was plugged in or out. */
 export function devicesChanged(): void { for (const run of deviceChanges) run(); }
@@ -108,8 +108,14 @@ export class FixturePeer {
 	getStats() { return Promise.resolve(new Map()); }
 	createOffer() { return Promise.resolve({ type: 'offer', sdp: '' }); }
 	createAnswer() { return Promise.resolve({ type: 'answer', sdp: '' }); }
-	setLocalDescription(description: { type: string }) { this.localDescription = description; this.signalingState = description.type === 'offer' ? 'have-local-offer' : 'stable'; return Promise.resolve(); }
-	setRemoteDescription(description: { type: string }) { this.remoteDescription = description; this.signalingState = description.type === 'offer' ? 'have-remote-offer' : 'stable'; return Promise.resolve(); }
+	setLocalDescription(description: { type: string }) { this.localDescription = description; return this.now(description.type === 'offer' ? 'have-local-offer' : 'stable'); }
+	setRemoteDescription(description: { type: string }) { this.remoteDescription = description; return this.now(description.type === 'offer' ? 'have-remote-offer' : 'stable'); }
+	/** With the answer both sides agree on what each lane carries. */
+	private now(state: string) {
+		this.signalingState = state;
+		if (state === 'stable') for (const lane of this.lanes) lane.currentDirection = lane.direction;
+		return Promise.resolve();
+	}
 	addIceCandidate() { return Promise.resolve(); }
 	setConfiguration() {}
 	restartIce() {}
@@ -190,6 +196,7 @@ Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
 		if (wanted.video && (camera!.busy || tracks.some((track) => track.kind === 'video' && track.from && track.from !== camera && track.readyState === 'live'))) {
 			throw new DOMException('Could not start video source', 'NotReadableError');
 		}
+		if (wanted.video && camera!.opening) await camera!.opening;
 		return new FixtureStream([...(wanted.audio ? [new FixtureTrack('audio', microphone)] : []), ...(wanted.video ? [new FixtureTrack('video', camera)] : [])]);
 	},
 	getDisplayMedia: async () => new FixtureStream([new FixtureTrack('video')]),
