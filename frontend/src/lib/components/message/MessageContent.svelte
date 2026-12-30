@@ -35,6 +35,7 @@
 	import UnfurlCard from '$lib/components/UnfurlCard.svelte';
 	import SteamJoinButton from '$lib/components/plugins/SteamJoinButton.svelte';
 	import type { MessageEntity } from '$lib/socket';
+	import { currentUser } from '$lib/presenceIdentity';
 	import LoreChatCitation from '$lib/components/lore/LoreChatCitation.svelte';
 	import RemoteMediaGate from './RemoteMediaGate.svelte';
 	import { albumsHint, keepReasonFor } from '$lib/privacy/contentEgress';
@@ -109,6 +110,7 @@
 	);
 	$: keepReason = keepReasonFor(message, roomKeep);
 	$: contentOnDevice = keepReason !== null;
+	$: reader = $currentUser?.username;
 	// The same URLs MessageFileContent renders (resolveAttachmentUrl), so the gate decides on
 	// exactly what would load.
 	$: remoteAttachments = contentOnDevice ? remoteAttachmentUrls(message) : [];
@@ -394,7 +396,7 @@
 					on:click={onHandleMarkdownContentClick}
 					on:keydown={pressCover}
 				>
-			{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice })}{/if}
+			{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice, reader })}{/if}
 		</div>
 			{/if}
 		</div>
@@ -452,7 +454,7 @@
 		{#if !albumAnnouncement && messageText && (message.files ? messageText !== `Shared ${message.files.length} files` : messageText !== `Shared: ${message.fileName}`)}
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
 			<div class="markdown-content" class:spoiler={covered} {...cover} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
-				{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice })}{/if}
+				{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice, reader })}{/if}
 			</div>
 		{/if}
 	{:else if sentAsEmote && message.emojiUrl}
@@ -479,7 +481,7 @@
 			keepOnDevice={contentOnDevice}
 		/>
 	{:else}
-		{@const body = showTranslation ? '' : parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice })}
+		{@const body = showTranslation ? '' : parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice, reader })}
 		<div class="message-text" class:is-clamped={textCollapsible && !textExpanded && !covered} use:measureLongText>
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
 			<div class="markdown-content" class:spoiler={covered} {...cover} data-emotes={largeEmotes(showTranslation ? (translatedText ?? '').replace(/</g, '&lt;') : body)} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>

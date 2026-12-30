@@ -64,7 +64,7 @@ small.md-subtext strong {
 	border-radius: var(--radius-sm);
 }
 /* the person reading is mentioned: same chip, a firmer edge */
-.markdown-content .mention-token-user[data-ref-id='current-user'] {
+:root .mention-token.mention-token-self {
 	border-color: color-mix(in srgb, var(--w-accent) 55%, transparent);
 }
 

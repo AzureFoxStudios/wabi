@@ -72,7 +72,6 @@
 	export let roleDefinitions: any[];
 	export let channels: Channel[];
 	export let currentUser: User | undefined;
-	export let users: User[];
 	export let emojis: Emoji[];
 	export let editingMessageId: string | null;
 	export let editText: string;
@@ -384,7 +383,7 @@
 				persistenceError={message.persistenceError}
 			/>
 		{/if}
-		<MessageReactions {message} {currentUser} {users} {emojis} canReact={canReact && !notOnServer} {onToggleReaction} />
+		<MessageReactions {message} {currentUser} {emojis} canReact={canReact && !notOnServer} {onToggleReaction} />
 	</div>
 </div>
 {/if}

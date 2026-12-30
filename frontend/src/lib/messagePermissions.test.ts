@@ -34,7 +34,7 @@ describe('guests cannot react', () => {
 	});
 
 	const chips = (canReact: boolean) => render(MessageReactions as any, { props: {
-		message, users: [], emojis: [], currentUser: undefined, canReact, onToggleReaction: noop
+		message, emojis: [], currentUser: undefined, canReact, onToggleReaction: noop
 	} }).body;
 
 	test('reactions already there stay visible with their count, but are not buttons', () => {

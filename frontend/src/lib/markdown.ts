@@ -315,6 +315,14 @@ function isSafeUrl(url: string): boolean {
 	return SAFE_URL_PROTOCOLS.test(trimmed);
 }
 
+/** @everyone, @here and @all call whoever reads them. */
+export const mentionsEverybody = (name: string): boolean => /^(everyone|here|all)$/i.test(name);
+
+/** The class of a mention that calls the person reading, as Activity counts them (notificationDisplay.ts). */
+function selfMention(name: string, reader?: string): string {
+	return reader && (mentionsEverybody(name) || name.toLowerCase() === reader.toLowerCase()) ? ' mention-token-self' : '';
+}
+
 type MathSlot = { token: string; tex: string; displayMode: boolean };
 
 /**
@@ -419,7 +427,8 @@ function renderMathSlots(html: string, slots: MathSlot[]): string {
 
 function injectMessageEntityPlaceholders(
 	text: string,
-	entities: MessageEntity[] = []
+	entities: MessageEntity[] = [],
+	reader?: string
 ): { preparedText: string; replacements: Array<{ token: string; html: string }> } {
 	if (!entities.length) {
 		return {
@@ -454,7 +463,7 @@ function injectMessageEntityPlaceholders(
 		if (kind === 'place') {
 			html =
 				`<span class="mention-token mention-token-${kind}" ` +
-				`data-place-id="${escapeHtml(entity.targetId)}"` +
+				`data-place-id="${escapeHtml(entity.targetId)}" ` +
 				`data-place-layer-id="${escapeHtml(entity.layerId || '')}" ` +
 				`data-place-poi-id="${escapeHtml(entity.poiId || '')}" ` +
 				`data-place-name="${escapeHtml(entity.label)}" ` +
@@ -465,7 +474,7 @@ function injectMessageEntityPlaceholders(
 				`</span>`;
 		} else {
 			html =
-				`<span class="mention-token mention-token-${kind}" ` +
+				`<span class="mention-token mention-token-${kind}${kind === 'user' ? selfMention(entity.targetId, reader) : ''}" ` +
 				`data-ref-kind="${escapeHtml(kind)}" ` +
 				`data-ref-id="${escapeHtml(entity.targetId)}" ` +
 				`data-ref-label="${escapeHtml(entity.label)}">` +
@@ -495,11 +504,13 @@ export type ParseMessageOptions = {
 	 * device (privacy/contentEgress.ts). Custom emoji served by this server still render.
 	 */
 	remoteImages?: boolean;
+	/** The name of the person reading: a mention of them stands out (`mention-token-self`). */
+	reader?: string;
 };
 
 export function parseMessage(text: string, entities: MessageEntity[] = [], options: ParseMessageOptions = {}): string {
 	const remoteImages = options.remoteImages !== false;
-	const cacheKey = `${emojiCacheVersion}:${emoteCacheVersion}:${options.allowTables ? 'tables' : 'chat'}:${remoteImages ? 'img' : 'noimg'}:${text}:${entities.length > 0 ? JSON.stringify(entities) : ''}`;
+	const cacheKey = `${emojiCacheVersion}:${emoteCacheVersion}:${options.allowTables ? 'tables' : 'chat'}:${remoteImages ? 'img' : 'noimg'}:${options.reader ?? ''}:${text}:${entities.length > 0 ? JSON.stringify(entities) : ''}`;
 	const cached = markdownRenderCache.get(cacheKey);
 	if (cached !== undefined) {
 		markdownRenderCache.delete(cacheKey);
@@ -507,7 +518,7 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 		return cached;
 	}
 
-	const { preparedText, replacements } = injectMessageEntityPlaceholders(text, entities);
+	const { preparedText, replacements } = injectMessageEntityPlaceholders(text, entities, options.reader);
 	text = preparedText;
 
 	// 1) Protect code so math extractors never rewrite $ inside fences/backticks
@@ -525,7 +536,7 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	text = text.replace(
 		/(^|[\s(])@(everyone|here|all|[a-zA-Z0-9._-]{2,32})\b/g,
 		(_match, prefix: string, mention: string) =>
-			`${prefix}<span class="mention-token">@${mention}</span>`
+			`${prefix}<span class="mention-token${selfMention(mention, options.reader)}">@${mention}</span>`
 	);
 	// Clickable #channel (no space after # → not a markdown header).
 	// MessageList routes data-ref-kind=channel → navigateToRef; name→id resolve stays there.

@@ -87,7 +87,7 @@
  const html = $derived.by(() => {
   $objectRefStore; $activeServerUrl; $currentUser?.dbUserId;
   const entities = forumReferenceEntities(text, token => { const result = resolveObjectRef(token); return result.status === 'unique' ? result.record : null; });
-  return ready ? parseMessage(text, entities, { allowTables: true }) : '';
+  return ready ? parseMessage(text, entities, { allowTables: true, reader: $currentUser?.username }) : '';
  });
  const objectCards = $derived.by(() => {
   $objectRefStore;

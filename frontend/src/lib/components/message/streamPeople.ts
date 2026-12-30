@@ -1,8 +1,19 @@
-/** Names and colors of people in rows between the messages. */
+/** People in the stream: who wrote and reacted, and names and colors in rows between the messages. */
 import { derived } from 'svelte/store';
 import { _ } from '$lib/i18n';
 import type { CardPerson } from '$lib/projectCards';
-import { serverMembers, users, type User } from '$lib/socket';
+import { serverMembers, users } from '$lib/presenceIdentity';
+import type { User } from '$lib/socket-types';
+import { createUserLookupStore, getUserByIdentityId, getUserByMessageAuthor, type UserLookup } from '$lib/userLookupStore';
+
+/** Everybody with an account here, or a message would lose its author when they close the app. The row of somebody who is online wins. */
+export const people = createUserLookupStore(derived([serverMembers, users], ([$members, $online]) => [...$members, ...$online]));
+
+/** Who wrote a message. An account that is gone is nobody, not whoever has its name now. */
+export function authorOf(message: { userId?: string; user?: string }, known: UserLookup): User | undefined {
+	const account = /^(?:user-)?(\d+)$/.exec(message.userId ?? '')?.[1];
+	return account ? getUserByIdentityId(`user-${account}`, known) : getUserByMessageAuthor(message, known);
+}
 
 /** `$colorOf(id)`: the color a member chose, or null. */
 export const colorOf = derived([serverMembers, users], ([$members, $users]) => (id: number): string | null => {

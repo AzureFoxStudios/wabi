@@ -39,7 +39,6 @@
 		isMediaUrl,
 		isModelFile,
 		isVideo,
-		isYouTubeUrl,
 		isZipFile
 	} from './message/messageMediaUtils';
 	import {
@@ -48,9 +47,8 @@
 		type TranslatorSettings
 	} from './message/messageTranslator';
 	import ZipPreviewPanel from './ZipPreviewPanel.svelte';
-	import YouTubeWatchEmbed from './plugins/YouTubeWatchEmbed.svelte';
 	import SpotifyControlsEmbed from './plugins/SpotifyControlsEmbed.svelte';
-	import { parseMessage } from '$lib/markdown';
+	import { mentionsEverybody } from '$lib/markdown';
 	import {
 		getStoredAccessibilitySettings,
 		type DeletionCountdownMode
@@ -59,6 +57,8 @@
 	import { spoilerKeepsClick } from './message/spoilerClick';
 	import { saveAttachment, saveBlob } from './message/attachmentDownload';
 	import { copyOrShow } from './message/copyOrShow';
+	import { authorOf, people } from './message/streamPeople';
+	import { getUserByUsername } from '$lib/userLookupStore';
 	import { isCovered, uncover } from '$lib/spoilers';
 	import { quotedWords, quoteState } from '$lib/messageQuote';
 	import { longpress } from '$lib/actions/longpress';
@@ -158,13 +158,6 @@
 		admin: 3,
 		owner: 4
 	};
-	const fallbackRoleLabels: Record<string, string> = {
-		owner: $_('server_policy.role_owner'),
-		admin: $_('settings.tabs.admin'),
-		mod: $_('server_policy.role_moderator'),
-		member: $_('upop.role_member'),
-		guest: $_('login.tabs.guest')
-	};
 
 	$: activeChannelId = channelId || $currentChannel || '';
 	$: activeMessageChannel = $channels.find((channel) => channel.id === activeChannelId) || null;
@@ -201,10 +194,6 @@
 	let burstArrivalTimestamps: number[] = [];
 	let burstAnimationSuppressed = false;
 	let burstAnimationResetHandle: number | null = null;
-	let userBySocketId = new Map<string, User>();
-	let userByDbId = new Map<number, User>();
-	let userByUsername = new Map<string, User>();
-	let userByMentionValue = new Map<string, User>();
 	let messageById = new Map<string, Message>();
 	let ownIdentityIds = new Set<string>();
 	let incomingFilterCache = new Map<string, ChatFilterResult>();
@@ -226,7 +215,6 @@
 	let pendingAlbumUploadMeta: AlbumAnnouncementMeta | null = null;
 	let pendingAlbumUploadMessage: Message | null = null;
 	let albumAnnouncementUploadName: string | null = null;
-	let recentAlbumAnnouncementUploadCounts = new Map<string, number>();
 	let translatedMessages: Record<string, string> = {};
 	// Local view state only: detected source language and manual-translation errors per message.
 	let translationSourceLangs: Record<string, string> = {};
@@ -309,7 +297,12 @@
 			.then((mod) => {
 				UserPopoutComponent = mod.default;
 			})
-			.catch((error) => console.error('Failed to load UserPopout:', error))
+			.catch((error) => {
+				console.error('Failed to load UserPopout:', error);
+				// Closed again, so that the next press asks for it once more.
+				showUserPopout = false;
+				showToast(get(_)('states.error_load'), 'error');
+			})
 			.finally(() => {
 				userPopoutLoadPromise = null;
 			});
@@ -482,30 +475,6 @@
 	}
 
 	$: {
-		const nextBySocketId = new Map<string, User>();
-		const nextByDbId = new Map<number, User>();
-		const nextByUsername = new Map<string, User>();
-		const nextByMentionValue = new Map<string, User>();
-		for (const user of $users) {
-			if (user.id) nextBySocketId.set(user.id, user);
-			if (typeof user.dbUserId === 'number') nextByDbId.set(user.dbUserId, user);
-			const usernameKey = user.username.trim().toLowerCase();
-			if (usernameKey) {
-				nextByUsername.set(usernameKey, user);
-				nextByMentionValue.set(usernameKey, user);
-			}
-			const handleKey = user.handle?.trim().toLowerCase();
-			if (handleKey) {
-				nextByMentionValue.set(handleKey, user);
-			}
-		}
-		userBySocketId = nextBySocketId;
-		userByDbId = nextByDbId;
-		userByUsername = nextByUsername;
-		userByMentionValue = nextByMentionValue;
-	}
-
-	$: {
 		// t_14d68056: messageById is a reply-lookup index only (used by
 		// getReplyToMessage). Rebuild it from the *filtered render list* plus
 		// the tail of `messages` instead of re-scanning the full history on
@@ -530,30 +499,9 @@
 		incomingFilterCache = new Map();
 	}
 
-	function getUserByUsername(username: string): User | undefined {
-		const normalized = username.trim().toLowerCase();
-		return userByUsername.get(normalized);
-	}
-
-	function getUserByIdentityId(userId: string | undefined): User | undefined {
-		if (!userId) return undefined;
-		if (userId.startsWith('user-')) {
-			const dbUserId = Number(userId.substring(5));
-			if (!Number.isNaN(dbUserId)) {
-				const byDbId = userByDbId.get(dbUserId);
-				if (byDbId) return byDbId;
-			}
-		}
-		return userBySocketId.get(userId);
-	}
-
-	function getUserByMessageAuthor(message: Message): User | undefined {
-		return getUserByIdentityId(message.userId) || getUserByUsername(message.user || '');
-	}
-
 	function resolveLocalNicknameForMessage(message: Message, author?: User): string {
 		if (!$displayEnhancementSettingsStore.localNicknamesEnabled) return '';
-		const resolvedUser = author || getUserByMessageAuthor(message);
+		const resolvedUser = author || authorOf(message, $people);
 		if (resolvedUser) {
 			const key = getUserIdentityKey(resolvedUser);
 			return key ? $localNicknamesStore[key] || '' : '';
@@ -564,57 +512,12 @@
 
 	function getMessageDisplayUsername(message: Message, author?: User): string {
 		const fallback = (message.user || '').trim();
-		const resolved = author || getUserByMessageAuthor(message);
+		const resolved = author || authorOf(message, $people);
 		const baseName = $displayEnhancementSettingsStore.removeNicknamesEnabled
 			? resolved?.username || fallback || get(_)('messages.unknown_user')
 			: fallback || resolved?.username || get(_)('messages.unknown_user');
 		const localNickname = resolveLocalNicknameForMessage(message, resolved);
 		return localNickname || baseName;
-	}
-
-	$: roleLabelMap = (() => {
-		const labels: Record<string, string> = { ...fallbackRoleLabels };
-		for (const role of $roleDefinitions) {
-			labels[role.roleName] = role.displayName;
-		}
-		return labels;
-	})();
-
-	function getUserTopRoleName(user: User | undefined): string {
-		if (!user) return 'guest';
-		if (user.highestRole) return user.highestRole;
-		return user.dbUserId ? 'member' : 'guest';
-	}
-
-	function getRoleBadgeTone(roleName: string): 'owner' | 'admin' | 'mod' | 'default' {
-		if (roleName === 'owner') return 'owner';
-		if (roleName === 'admin') return 'admin';
-		if (roleName === 'mod') return 'mod';
-		return 'default';
-	}
-
-	function getTopRoleBadgeLabel(user: User | undefined): string | null {
-		if (!user || !$displayEnhancementSettingsStore.topRoleEverywhereEnabled) return null;
-		const roleName = getUserTopRoleName(user);
-		return roleLabelMap[roleName] || roleName;
-	}
-
-	function getTopRoleBadgeTone(user: User | undefined): 'owner' | 'admin' | 'mod' | 'default' {
-		return getRoleBadgeTone(getUserTopRoleName(user));
-	}
-
-	function shouldShowStaffTag(user: User | undefined): boolean {
-		if (!user || !$displayEnhancementSettingsStore.staffTagEnabled) return false;
-		const roleName = getUserTopRoleName(user);
-		return roleName === 'owner' || roleName === 'admin' || roleName === 'mod';
-	}
-
-	function getUserByMentionValue(mentionToken: string): User | undefined {
-		const normalized = mentionToken.trim().replace(/^@/, '').toLowerCase();
-		if (!normalized || normalized === 'everyone' || normalized === 'here' || normalized === 'all') {
-			return undefined;
-		}
-		return userByMentionValue.get(normalized);
 	}
 
 	function isOwnPopoutTarget(user: User): boolean {
@@ -634,7 +537,7 @@
 	function handleUsernameClick(event: MouseEvent, message: Message, resolvedUser?: User): void {
 		const target = event.currentTarget as HTMLElement | null;
 		if (!target || !$displayEnhancementSettingsStore.clickableMentionsEnabled) return;
-		const user = resolvedUser || getUserByMessageAuthor(message);
+		const user = resolvedUser || authorOf(message, $people);
 		if (!user) return;
 		openUserPopoutForUser(user, target);
 	}
@@ -646,9 +549,18 @@
 		event.stopPropagation();
 		const target = event.currentTarget as HTMLElement | null;
 		if (!target) return;
-		const user = resolvedUser || getUserByMessageAuthor(message);
+		const user = resolvedUser || authorOf(message, $people);
 		if (!user) return;
 		openUserPopoutForUser(user, target);
+	}
+
+	/** Pressing a mention is pressing that person's name. Where there is nobody to open, it says so. */
+	function openMentioned(mention: HTMLElement): void {
+		const name = (mention.dataset.refId || mention.textContent || '').trim().replace(/^@/, '');
+		const everybody = mentionsEverybody(name);
+		const user = everybody ? undefined : getUserByUsername(name, $people);
+		if (user) openUserPopoutForUser(user, mention);
+		else showToast(get(_)(everybody ? 'msgl.mention_everyone' : 'msgl.mention_nobody', { values: { name: everybody ? `@${name}` : name } }), 'info');
 	}
 
 	async function handleMarkdownContentClick(event: MouseEvent): Promise<void> {
@@ -665,6 +577,14 @@
 			await openPreferredMapSurface(placeId, { layerId: layerId || null, poiId: poiId || null });
 			return;
 		}
+		const mention = target.closest<HTMLElement>('.mention-token:not([data-ref-kind]), [data-ref-kind="user"]');
+		if (mention) {
+			if (!$displayEnhancementSettingsStore.clickableMentionsEnabled) return;
+			event.preventDefault();
+			event.stopPropagation();
+			openMentioned(mention);
+			return;
+		}
 		const refTokenEl = target.closest('[data-ref-kind]');
 		if (refTokenEl instanceof HTMLElement) {
 			const refKind = refTokenEl.dataset.refKind;
@@ -672,9 +592,6 @@
 			if (refKind && refId) {
 				let navRef: NavRef;
 				switch (refKind) {
-					case 'user':
-						navRef = { kind: 'user', userId: refId };
-						break;
 					case 'channel':
 						navRef = { kind: 'channel', channelId: refId };
 						break;
@@ -696,23 +613,6 @@
 				return;
 			}
 		}
-		if (!$displayEnhancementSettingsStore.clickableMentionsEnabled) return;
-		const mentionTokenEl = target.closest('.mention-token');
-		if (!(mentionTokenEl instanceof HTMLElement)) return;
-		const mentionText = mentionTokenEl.textContent || '';
-		event.preventDefault();
-		event.stopPropagation();
-		const user = getUserByMentionValue(mentionText);
-		const username = user?.username || mentionText.replace(/^@/, '').trim();
-		if (!username) return;
-		if (browser && navigator.clipboard) {
-			try {
-				await navigator.clipboard.writeText(username);
-			} catch {
-				// no-op
-			}
-		}
-		showToast(get(_)('msgl.copied'), 'info', 1200);
 	}
 
 	function canUseRevealAllSpoilers(): boolean {
@@ -1116,17 +1016,6 @@
 		return value.trim().toLowerCase();
 	}
 
-	function getRecentAlbumAnnouncementUploadCount(name: string): number {
-		return recentAlbumAnnouncementUploadCounts.get(normalizeAlbumName(name)) || 0;
-	}
-
-	function recordAlbumAnnouncementUpload(name: string, count: number): void {
-		const key = normalizeAlbumName(name);
-		const next = new Map(recentAlbumAnnouncementUploadCounts);
-		next.set(key, (next.get(key) || 0) + count);
-		recentAlbumAnnouncementUploadCounts = next;
-	}
-
 	function getAlbumAnnouncementPreviewFiles(message: Message): FileAttachment[] {
 		if (!Array.isArray(message.files)) return [];
 		return message.files
@@ -1140,30 +1029,6 @@
 
 	function openAlbumPanel(): void {
 		openMediaAlbumsSurface();
-	}
-
-	function getAlbumAnnouncementStatusLabel(meta: AlbumAnnouncementMeta, itemCount = 0): string {
-		if (albumAnnouncementUploadName === meta.name) return get(_)('media_albums.uploading');
-		const recentCount = getRecentAlbumAnnouncementUploadCount(meta.name);
-		if (recentCount > 0) return get(_)('msgl.added_status', { values: { n: recentCount } });
-		if (itemCount > 0) return get(_)('msgl.items_count', { values: { n: itemCount } });
-		return get(_)('msgl.click_upload');
-	}
-
-	function getAlbumAnnouncementSupportText(meta: AlbumAnnouncementMeta, itemCount = 0): string {
-		if (albumAnnouncementUploadName === meta.name) {
-			return get(_)('message_content.album_uploading_support');
-		}
-		const recentCount = getRecentAlbumAnnouncementUploadCount(meta.name);
-		if (itemCount > 0) {
-			return recentCount > 0
-				? get(_)('msgl.open_albums_latest')
-				: get(_)('message_content.album_open_browse');
-		}
-		if (recentCount > 0) {
-			return get(_)('msgl.upload_done');
-		}
-		return get(_)('msgl.click_first');
 	}
 
 	function handleAlbumAnnouncementActivate(meta: AlbumAnnouncementMeta, hasFiles: boolean, message?: Message): void {
@@ -1243,7 +1108,6 @@
 			}
 
 			if (addedCount > 0) {
-				recordAlbumAnnouncementUpload(meta.name, addedCount);
 				showToast(addedCount === 1 ? get(_)('msgl.added_one', { values: { album: targetAlbum.name } }) : get(_)('msgl.added_other', { values: { n: addedCount, album: targetAlbum.name } }), 'info');
 			}
 		} catch (error) {
@@ -1488,19 +1352,6 @@
 		const currentIds = getCurrentReactionIdentityIds();
 		return currentIds.some(id => userIds.includes(id));
 	}
-	function getReactionUsername(userId: string): string {
-		if (userId.startsWith('user-')) {
-			const dbUserId = Number(userId.substring(5));
-			if (!Number.isNaN(dbUserId)) {
-				const userRecord = userByDbId.get(dbUserId);
-				if (userRecord?.username) return userRecord.username;
-			}
-		}
-		return userBySocketId.get(userId)?.username || get(_)('messages.unknown_user');
-	}
-	function getReactionTooltip(userIds: string[]): string {
-		return userIds.map(getReactionUsername).filter(Boolean).join(', ');
-	}
 	function toggleReaction(messageId: string, emojiId: string, channelId: string = activeChannelId) {
 		if (!canReact) return;
 		const message = messages.find(m => m.id === messageId);
@@ -1714,12 +1565,6 @@
 			showMessage(historyKey, messageId);
 		}
 	}
-	// Extract URLs from message text
-	function isYouTubeQueueChannel(channelId: string): boolean {
-		const channel = $channels.find((ch) => ch.id === channelId);
-		return Boolean(channel?.watchQueueEnabled);
-	}
-
 	function parseRoleGateText(text: string): { title: string; description: string } {
 		const normalized = (text || '').trim();
 		if (!normalized) return { title: get(_)('messages.role_gate.title'), description: '' };
@@ -2165,7 +2010,7 @@
 {#if entriesBefore[0]?.above.length}<StreamEntries entries={entriesBefore[0].above} cards={projectCards} news={projectNews} channelId={activeChannelId} />{/if}
 {#each visibleMessages as message, localIndex (rowKeys[localIndex])}
 	{@const mark = streamMarks[localIndex]}
-	{@const author = getUserByMessageAuthor(message)}
+	{@const author = authorOf(message, $people)}
 	{@const displayUsername = getMessageDisplayUsername(message, author)}
 	{@const replyToMsg = getReplyToMessage(message.replyTo)}
 	{@const groupedWithPrevious = mark?.groupedWithPrevious ?? false}
@@ -2241,7 +2086,6 @@
 			roleDefinitions={$roleDefinitions}
 			channels={$channels}
 			currentUser={$currentUser}
-			users={$users as any[]}
 			emojis={$emojis}
 			personalPinnedMessageIdSet={personalPinnedMessageIdSet}
 			editingMessageId={editingMessageId}

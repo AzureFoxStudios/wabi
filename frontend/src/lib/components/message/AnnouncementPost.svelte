@@ -6,6 +6,7 @@
 	import { _ } from '$lib/i18n';
 	import type { Message } from '$lib/socket';
 	import { parseMessage } from '$lib/markdown';
+	import { currentUser } from '$lib/presenceIdentity';
 	import { openPostInReader, type PostPicture } from '$lib/posts/openPost';
 	import { countEntries, groupEntries, placePictures, readPost, type PostBlock } from '$lib/posts/postParts';
 	import { holdPhotoSpace, loadWhenNear, withPhotoSize } from './photoSpace';
@@ -39,7 +40,8 @@
 	const parts = $derived(post.sections.map((section) => ({ title: section.title, count: countEntries(section) })));
 	const minutes = $derived(getLongMessageStats(text).readMinutes);
 
-	const html = (markdown: string) => parseMessage(markdown, message.entities || []);
+	const reader = $derived($currentUser?.username);
+	const html = (markdown: string) => parseMessage(markdown, message.entities || [], { reader });
 	const enlarge = (picture: PostPicture) => onEnlarge(picture.url, pictures.length > 1 ? pictures.map((one) => one.url) : undefined);
 	const menu = (event: MouseEvent) => { if (pictures.length === 1) onPictureMenu(event, message); };
 </script>
