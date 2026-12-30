@@ -468,15 +468,27 @@ try {
 	await phone.waitForFunction(() => document.documentElement.dataset.theme === 'light');
 	await openStickers(phone);
 	verifyBounds(await mobilePicker.boundingBox(), phone.viewportSize());
-	const checkTouchTargets = () => mobilePicker.locator('.picker-head button:visible').evaluateAll(buttons => buttons.every(button => {
+	const badTouchTargets = () => mobilePicker.locator('.picker-head button:visible').evaluateAll(buttons => buttons.flatMap(button => {
 		const rect = button.getBoundingClientRect();
 		const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+		const name = `${button.ariaLabel ?? button.textContent.trim()} (${Math.round(rect.width)} × ${Math.round(rect.height)} at ${Math.round(rect.left)}, ${Math.round(rect.top)})`;
+		if (rect.width < 44 || rect.height < 44) return [`${name} is too small`];
 		// Test the middle of all four edges, clear of the rounded corners.
-		return rect.width >= 44 && rect.height >= 44 &&
-			[[x, rect.top + 2], [x, rect.bottom - 2], [rect.left + 2, y], [rect.right - 2, y]].every(
-				([left, top]) => button.contains(document.elementFromPoint(left, top)));
+		return [[x, rect.top + 2], [x, rect.bottom - 2], [rect.left + 2, y], [rect.right - 2, y]]
+			.map(([left, top]) => document.elementFromPoint(left, top)).filter(there => !button.contains(there))
+			.map(there => `${name} is under ${there?.outerHTML.slice(0, 120)}`);
 	}));
-	assert(await checkTouchTargets(), 'all tab and playback controls have a full touch target');
+	// Right after a reload the shell and the picker may still be moving.
+	const checkTouchTargets = async (what) => {
+		let bad;
+		for (let tries = 0; tries < 50; tries++) {
+			bad = await badTouchTargets();
+			if (!bad.length) return;
+			await phone.waitForTimeout(100);
+		}
+		assert.fail(`${what}: ${bad.join('; ')}`);
+	};
+	await checkTouchTargets('all tab and playback controls have a full touch target');
 	await shot(phone, '08-small-pack');
 	const collections = mobilePicker.locator('.compact-collections select').first();
 	await collections.selectOption('recent');
@@ -527,7 +539,7 @@ try {
 	await phone.setViewportSize({ width: 568, height: 320 });
 	await openStickers(phone);
 	verifyBounds(await mobilePicker.boundingBox(), phone.viewportSize());
-	assert(await checkTouchTargets(), 'the landscape header is clear of the application shell');
+	await checkTouchTargets('the landscape header is clear of the application shell');
 	assert((await mobilePicker.locator('.emoji-grid').boundingBox()).height >= 100);
 	await shot(phone, '10-landscape');
 	await mobilePicker.getByRole('button', { name: 'Close', exact: true }).tap();
