@@ -5,6 +5,8 @@ export function createChannelMembership(deps: {
 	token: () => string | null;
 	fetch: (url: string, options: RequestInit) => Promise<Response>;
 	access?: (channelId: string) => () => boolean;
+	/** Another value on every connection: a join that hangs on a lost one is not waited for on the next. */
+	line?: () => number;
 }) {
 	const pending = new Map<string, Promise<{ server: string; token: string }>>();
 	function subject(token: string): string | null {
@@ -30,7 +32,7 @@ export function createChannelMembership(deps: {
 		const server = deps.server();
 		const token = deps.token();
 		if (!channelId || !token) return Promise.reject(new Error('Sign in to open this channel'));
-		const key = JSON.stringify([server, token, channelId]);
+		const key = JSON.stringify([server, token, channelId, deps.line?.() ?? 0]);
 		const existing = pending.get(key);
 		if (existing) return existing;
 		const work = (async () => {
@@ -38,7 +40,7 @@ export function createChannelMembership(deps: {
 				method: 'POST', headers: { Authorization: `Bearer ${token}` }
 			});
 			const body = await response.json().catch(() => null);
-			if (!response.ok) throw new Error(body?.error || `Cannot open channel (${response.status})`);
+			if (!response.ok) throw Object.assign(new Error(body?.error || `Cannot open channel (${response.status})`), { status: response.status });
 			if (body?.joined !== true || body?.channelId !== channelId) {
 				throw new Error('Server did not confirm channel membership');
 			}

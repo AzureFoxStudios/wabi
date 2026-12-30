@@ -593,12 +593,12 @@ export function _appendOptimisticMessage(channelId: string, message: Message): v
 export const isUnsentRow = (message: { id?: string }): boolean => String(message.id ?? '').startsWith('optimistic:');
 /** Nobody here is inside this live room: what was said there goes. What this person could not send stays, or their words would be lost. */
 export function _letGoOfLiveRoom(channelId: string): void {
-	channelMessages.update((state) => {
-		if (!state[channelId]) return state;
-		const { [channelId]: rows, ...rest } = state;
+	channelMessages.update((state) => runsOf(channelId).reduce((left, key) => {
+		if (!left[key]) return left;
+		const { [key]: rows, ...rest } = left;
 		const unsent = rows.filter(isUnsentRow);
-		return unsent.length ? { ...rest, [channelId]: unsent } : rest;
-	});
+		return unsent.length ? { ...rest, [key]: unsent } : rest;
+	}, state));
 }
 export function _removeOptimisticMessage(channelId: string, messageId: string): void { removeOptimisticMessage(channelId, messageId); }
 export function _updateOptimisticMessage(channelId: string, matcher: (message: Message) => boolean, patch: Partial<Message>): void {

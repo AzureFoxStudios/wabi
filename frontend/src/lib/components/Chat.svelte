@@ -30,6 +30,7 @@
 	import { followGrowth } from '$lib/actions/followGrowth';
 	import { isOwnMessage } from '$lib/messageDelivery';
 	import { channelFirstUnread, channelUnreadCounts, forgetFirstUnread } from '$lib/messageStore';
+	import { onSentAway } from '$lib/historyRuns';
 	import { goInto, goOutOf, visitOver } from '$lib/liveVisit';
 	import { layoutStore } from '$lib/layoutStore';
 	import { isMobile } from '$lib/layoutStoreStates';
@@ -168,6 +169,7 @@
 		chatContainer?.querySelector<HTMLElement>('.live-door button')?.focus();
 	}
 	onDestroy(() => { if (insideOf) goOutOf(insideOf); });
+	onDestroy(onSentAway((room) => { if (room === insideOf) { goOutOf(room); insideOf = ''; } }));
 	$: dmCallTargetUser = getDMOtherUser(currentChannelData, $currentUser, $userLookup);
 	$: paymentTargetLabel = (() => {
 		if (isDMChannel && dmCallTargetUser?.username) return $_('qrp.conv_with', { values: { name: dmCallTargetUser.username } });
