@@ -102,7 +102,7 @@ try {
 	assert.equal(rows.length, 100, 'also the rows that were not in sight');
 	assert(long.pages >= 2 && long.pages <= 4, `${long.pages} pages`);
 	assert.deepEqual(await page.locator('.sheet-print thead th').allTextContents(), ['Name', 'Amount'], 'the names of the columns stand on every page');
-	await page.locator('.sheet-toolbar input').first().fill('Person 9'); await page.waitForTimeout(300);
+	await page.getByRole('textbox', { name: 'Filter my view' }).fill('Person 9'); await page.waitForTimeout(300);
 	await page.locator('.sheet-grid').focus(); await page.keyboard.press('Control+p');
 	await paper('filtered');
 	assert.equal((await onPaper(page))[0].length, 11, 'only what the filter leaves');

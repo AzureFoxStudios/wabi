@@ -75,6 +75,7 @@ try {
 		assert(Math.abs(box.x - first.x) < 1.5 && Math.abs(box.y - first.y) < 1.5 && Math.abs(box.x + box.width - last.x - last.width) < 1.5 && Math.abs(box.height - first.height) < 1.5, `the joined cell lies over its cells: ${JSON.stringify([box, first, last])}`);
 	};
 	await choose(page, 'A3'); // back to the left edge
+	await page.waitForFunction(() => document.querySelector('.sheet-grid').scrollLeft === 0);
 	await covers();
 	const title = (await joined.innerText()).trim();
 	assert.notEqual(title, '');
