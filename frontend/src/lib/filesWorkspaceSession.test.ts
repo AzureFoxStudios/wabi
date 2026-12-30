@@ -407,6 +407,35 @@ if (process.env[FILES_WORKSPACE_FIXTURE] !== '1') {
 			session.dispose();
 		});
 
+		const alpha = { channelId: 1, repoName: 'a', createdBy: 7, createdAt: 1, channelKey: 'ch_1', channelName: 'Alpha' };
+		const beta = { channelId: 2, repoName: 'b', createdBy: 7, createdAt: 1, channelKey: 'ch_2', channelName: 'Beta' };
+
+		test('searching every space finds words that stand apart, like searching one space', async () => {
+			const harness = makeHarness();
+			harness.listHandler(async () => [{ path: 'docs/design/README.md', size: 1 }]);
+			const session = createFilesWorkspaceSession(harness.deps);
+			await session.searchSpaces('docs readme', [alpha]);
+			expect(get(session.searchResults).map((result) => result.path)).toEqual(['docs/design/README.md']);
+			session.dispose();
+		});
+
+		test('a search with more hits than rows looks in every space and knows the true number', async () => {
+			const harness = makeHarness();
+			harness.listHandler(async (_token, id) => {
+				harness.calls.lists += 1;
+				return Array.from({ length: id === 1 ? 350 : 1 }, (_, index) => ({ path: `space-${id}/note-${index}.md`, size: 1 }));
+			});
+			const session = createFilesWorkspaceSession(harness.deps);
+			await session.searchSpaces('note', [alpha, beta]);
+			expect(get(session.searchResults)).toHaveLength(300);
+			expect(get(session.searchTotal)).toBe(351);
+			expect(harness.calls.lists).toBe(2);
+			// Emptying the search empties the number with it.
+			await session.searchSpaces('', []);
+			expect(get(session.searchTotal)).toBe(0);
+			session.dispose();
+		});
+
 		test('closing preview invalidates pending bytes and revokes the URL', async () => {
 			const harness = makeHarness();
 			const gate = deferred<Blob>();

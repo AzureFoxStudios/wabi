@@ -94,6 +94,7 @@
 	let previewLoading = $state(false);
 	let previewError = $state<string | null>(null);
 	let globalSearchResults = $state<SearchResult[]>([]);
+	let globalSearchTotal = $state(0);
 	let globalSearchLoading = $state(false);
 	let globalSearchError = $state<string | null>(null);
 	let globalSearchWarning = $state<string | null>(null);
@@ -149,6 +150,9 @@
 			}),
 			session.searchResults.subscribe((v) => {
 				globalSearchResults = v;
+			}),
+			session.searchTotal.subscribe((v) => {
+				globalSearchTotal = v;
 			}),
 			session.searchLoading.subscribe((v) => {
 				globalSearchLoading = v;
@@ -429,7 +433,10 @@
 	}
 
 	const itemsLabel = (count: number) => $_(count === 1 ? 'files_ws.items_one' : 'files_ws.items_many', { values: { count } });
-	const matchesLabel = (count: number) => $_(count === 1 ? 'files_ws.matches_one' : 'files_ws.matches_many', { values: { count } });
+	const matchesLabel = (shown: number, total: number) =>
+		total > shown
+			? $_('files_ws.matches_capped', { values: { shown, total } })
+			: $_(total === 1 ? 'files_ws.matches_one' : 'files_ws.matches_many', { values: { count: total } });
 
 	const JOB_GLYPH: Record<UploadStatus, IconName> = {
 		pending: 'clock',
@@ -583,7 +590,7 @@
 										/>
 									</div>
 								{:else}
-									<p class="files-count" role="status">{matchesLabel(globalSearchResults.length)}</p>
+									<p class="files-count" role="status">{matchesLabel(globalSearchResults.length, globalSearchTotal)}</p>
 									<ul class="files-rows" role="list">
 										{#each globalSearchResults as result (result.channelId + ':' + result.path)}
 											{@render pathRow(
@@ -607,11 +614,7 @@
 									</EmptyState>
 								</div>
 							{:else}
-								<p class="files-count" role="status">
-									{found.total > found.items.length
-										? $_('files_ws.matches_capped', { values: { shown: found.items.length, total: found.total } })
-										: matchesLabel(found.total)}
-								</p>
+								<p class="files-count" role="status">{matchesLabel(found.items.length, found.total)}</p>
 								<ul class="files-rows" role="list">
 									{#each found.items as item (item.path)}
 										{@render pathRow(item, splitPath(item.path).dir, () => openFile(item.path))}
