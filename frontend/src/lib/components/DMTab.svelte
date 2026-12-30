@@ -11,7 +11,7 @@
 	import { showToast } from '$lib/toast';
 	import { confirmAction } from '$lib/confirm';
 	import { NOTES_DM_ID } from '$lib/layoutStore';
-	import { startCall, startGroupCall, type GroupCallRingingTarget } from '$lib/calling';
+	import { activeCallSessionId, incomingCall, outgoingCall, startCall, startGroupCall, type GroupCallRingingTarget } from '$lib/calling';
 	import { longpress } from '$lib/actions/longpress';
 	import ContextMenu, { type MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import type { ContextMenuIcon } from '$lib/context-menu/types';
@@ -26,16 +26,18 @@
 	import GroupSettingsPanel from './GroupSettingsPanel.svelte';
 	import CreateGroupModal from './CreateGroupModal.svelte';
 	import type { User, Channel, Message } from '$lib/socket';
-	import { pinnedDmIdsStore, prunePinnedDms, togglePinnedDm } from '$lib/pinDms';
+	import { pinnedDmIdsStore, setPinnedDm, togglePinnedDm } from '$lib/pinDms';
 	import { getUserIdentityKey } from '$lib/localNicknames';
 	import { buildDmDirectoryUsers, getDmDirectoryKey } from '$lib/dmUserDirectory';
 	import { hasBotMember } from '$lib/dm/botSwitch';
-	import { buildDmPlaceholderChannel, findExistingDmChannel, getDmStableUserId, resolveDmOtherUser } from '$lib/dmConversations';
+	import { buildDmPlaceholderChannel, findExistingDmChannel, getDmStableUserId, resolveDmOtherUser, sortConversations } from '$lib/dmConversations';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { inkFor } from '$lib/theme/identity';
 	import ProfileName from './ProfileName.svelte';
 	import ProfileMedia from './ProfileMedia.svelte';
-	import { livePresenceForUser } from '$lib/dmPresentation';
+	import { conversationRowWords, lastMessageWords, livePresenceForUser } from '$lib/dmPresentation';
+	import { isCovered } from '$lib/spoilers';
+	import type { Translate } from '$lib/i18n/translate';
 
 	const directoryKeys = directoryNavigation();
 	type ConversationAction = {
@@ -105,17 +107,7 @@
 
 	$: dmConversationChannels = $channels.filter((ch) => ch.type === 'dm' || ch.type === 'group');
 	$: pinnedDmSet = new Set($pinnedDmIdsStore);
-	$: prunePinnedDms(dmConversationChannels.map((ch) => ch.id));
-	$: dmChannels = [...dmConversationChannels].sort((a, b) => {
-		const aPinned = pinnedDmSet.has(a.id);
-		const bPinned = pinnedDmSet.has(b.id);
-		if (aPinned !== bPinned) return aPinned ? -1 : 1;
-		const aMsgs = $channelMessages[a.id] || [];
-		const bMsgs = $channelMessages[b.id] || [];
-		const aLast = aMsgs.length > 0 ? aMsgs[aMsgs.length - 1].timestamp : 0;
-		const bLast = bMsgs.length > 0 ? bMsgs[bMsgs.length - 1].timestamp : 0;
-		return bLast - aLast;
-	});
+	$: dmChannels = sortConversations(dmConversationChannels, pinnedDmSet, $channelMessages, $currentUser, $users, $serverMembers);
 
 	$: filteredUsers = buildDmDirectoryUsers({
 		onlineUsers: $users,
@@ -125,7 +117,7 @@
 	});
 
 	// Rows are built here, not in the template: every store they read is named in this statement,
-	// so Svelte re-derives them when messages, unread counts, presence or the theme change.
+	// so Svelte re-derives them when messages, unread counts, presence, the theme or the language change.
 	$: conversationRows = buildConversationRows(
 		dmChannels,
 		$channelMessages,
@@ -138,7 +130,10 @@
 		pinnedDmSet,
 		selectedDmId,
 		conversationQuery,
-		conversationFilter
+		conversationFilter,
+		viewerIsGuest,
+		$isCovered,
+		$_
 	);
 	$: filterApplied = conversationFilter !== 'all';
 	$: listFiltered = filterApplied || conversationQuery.trim() !== '';
@@ -152,25 +147,16 @@
 		return first ? first.toLocaleUpperCase() : '?';
 	}
 
-	function lastPreview(messages: Record<string, Message[]>, channelId: string, self: User | null): string {
-		const msgs = messages[channelId] || [];
-		if (msgs.length === 0) return $_('dm.no_messages');
-		const last = msgs[msgs.length - 1];
-		const mine = Boolean(self && (last.userId === self.id || last.user === self.username));
-		const body = last.type === 'text' || !last.type ? (last.text || '').replace(/\s+/g, ' ').trim() : $_('dm.sent_a', { values: { type: last.type } });
-		return mine ? $_('dm.you_prefix', { values: { body } }) : body;
-	}
-
-	function relativeTime(messages: Record<string, Message[]>, channelId: string): string {
+	function relativeTime(messages: Record<string, Message[]>, channelId: string, t: Translate): string {
 		const msgs = messages[channelId] || [];
 		if (msgs.length === 0) return '';
 		const ts = msgs[msgs.length - 1].timestamp ?? 0;
 		if (!ts) return '';
 		const diff = Date.now() - ts;
-		if (diff < 60000) return $_('dm.time_now');
-		if (diff < 3600000) return $_('dm.time_m', { values: { count: Math.floor(diff / 60000) } });
-		if (diff < 86400000) return $_('dm.time_h', { values: { count: Math.floor(diff / 3600000) } });
-		return $_('dm.time_d', { values: { count: Math.floor(diff / 86400000) } });
+		if (diff < 60000) return t('dm.time_now');
+		if (diff < 3600000) return t('dm.time_m', { values: { count: Math.floor(diff / 60000) } });
+		if (diff < 86400000) return t('dm.time_h', { values: { count: Math.floor(diff / 3600000) } });
+		return t('dm.time_d', { values: { count: Math.floor(diff / 86400000) } });
 	}
 
 	function buildConversationRows(
@@ -185,7 +171,10 @@
 		pinned: Set<string>,
 		selectedId: string | null,
 		query: string,
-		filter: ConversationFilter
+		filter: ConversationFilter,
+		guest: boolean,
+		covered: typeof $isCovered,
+		t: Translate
 	): ConversationRow[] {
 		const needle = query.trim().toLowerCase();
 		const rows: ConversationRow[] = [];
@@ -196,18 +185,16 @@
 			const unread = unreadCounts[channel.id] || 0;
 			if (filter === 'groups' && !isGroup) continue;
 			if (filter === 'unread' && unread === 0) continue;
-			const name = isGroup ? channel.name || $_('panels.group') : other!.username;
+			const name = isGroup ? channel.name || t('channel_type.group') : other!.username;
 			if (needle) {
 				const haystack = [name, other?.handle || '', ...(isGroup ? (channel.memberUsers || []).map((member) => member.username) : [])].join(' ').toLowerCase();
 				if (!haystack.includes(needle)) continue;
 			}
 			const color = isGroup ? '' : other!.roleColor || other!.color || '';
 			const presence = isGroup ? 'unavailable' : livePresenceForUser(other, liveUsers, isConnected);
-			const preview = lastPreview(messages, channel.id, self);
 			const isPinned = pinned.has(channel.id);
-			const time = relativeTime(messages, channel.id);
-			const memberCount = channel.members?.length || 0;
-			const actions = getInlineActions(channel, other);
+			const time = relativeTime(messages, channel.id, t);
+			const actions = getInlineActions(channel, other, guest, t);
 			// The hover tray holds every non-danger action plus More.
 			const trayButtons = actions.filter((action) => !action.danger).length + 1;
 			const inkStyle = ink(color);
@@ -220,19 +207,17 @@
 				initial: initialOf(name),
 				color,
 				presence,
-				preview: isGroup && memberCount ? `${memberCount} members · ${preview}` : preview,
+				...conversationRowWords({
+					name, isGroup, presence, unread, pinned: isPinned,
+					memberCount: channel.members?.length || 0,
+					preview: lastMessageWords(messages[channel.id], channel, self, covered, t)
+				}, t),
 				time,
 				unread,
 				pinned: isPinned,
 				selected: selectedId === channel.id,
 				actions,
-				style: `${inkStyle}${inkStyle && !inkStyle.trimEnd().endsWith(';') ? ';' : ''}--dm-tray-n: ${trayButtons}`,
-				ariaLabel: [
-					isGroup ? `${name}, group` : name,
-					unread ? `${unread} unread` : null,
-					isPinned ? 'pinned' : null,
-					preview
-				].filter(Boolean).join(', ')
+				style: `${inkStyle}${inkStyle && !inkStyle.trimEnd().endsWith(';') ? ';' : ''}--dm-tray-n: ${trayButtons}`
 			});
 		}
 		return rows;
@@ -294,11 +279,12 @@
 			return;
 		}
 
+		// Plain words; the server's own text goes to the log, never the screen.
 		const serverError = result.ok ? '' : (result as { ok: false; error: string }).error;
-		const refusal = dmRefusalKey(serverError);
+		if (serverError) console.warn('[DMs] Could not start a conversation:', serverError);
 		createDmError = result.ok
-			? 'The conversation was created, but the server did not send it back yet. Try opening it again in a moment.'
-			: refusal ? $_(refusal) : serverError;
+			? $_('dm.created_pending')
+			: $_(dmRefusalKey(serverError) ?? 'dm_hub.pending_failed');
 		showNewDM = true;
 	}
 
@@ -311,8 +297,10 @@
 				danger: true
 			});
 			if (!leave) return;
-			try { await leaveGroup(channel.id); }
-			catch (error) {
+			try {
+				await leaveGroup(channel.id);
+				setPinnedDm(channel.id, false);
+			} catch (error) {
 				console.error('[DMs] leaving the group failed', error);
 				showToast($_('dm.leave_group_failed'), 'error');
 			}
@@ -334,6 +322,7 @@
 			showToast(result.error, 'error');
 			return;
 		}
+		setPinnedDm(channel.id, false);
 		if (wasSelected) layoutStore.closeRightDm();
 	}
 
@@ -342,7 +331,10 @@
 		try {
 			await startCall($socket, getUserIdentityKey(user), withVideo, { scope: 'dm', displayName: user.username });
 		} catch (error) {
+			// Every other failure was already said by startCall itself.
 			console.warn(`[Call] DM quick ${withVideo ? 'video' : 'voice'} call failed to start:`, error);
+			const refused = callRefusalKey(error);
+			if (refused) showToast($_(refused), 'error');
 		}
 	}
 
@@ -356,7 +348,7 @@
 				if (memberId.startsWith('user-')) {
 					const dbUserId = Number.parseInt(memberId.substring(5), 10);
 					const member = [...$users, ...$serverMembers].find((u) => u.dbUserId === dbUserId);
-					invitees.set(memberId, { stableUserId: memberId, username: member?.username || 'Member' });
+					invitees.set(memberId, { stableUserId: memberId, username: member?.username || $_('upop.role_member') });
 					continue;
 				}
 				const member = [...$users, ...$serverMembers].find((u) => u.id === memberId);
@@ -366,8 +358,8 @@
 				}
 			}
 
-			await startGroupCall($socket, channel.id, channel.name || 'Group', withVideo, {
-				localDisplayName: $currentUser?.username || `${brandName} User`,
+			await startGroupCall($socket, channel.id, channel.name || $_('channel_type.group'), withVideo, {
+				localDisplayName: $currentUser?.username || $_('dmconv.user_suffix', { values: { brand: brandName } }),
 				invitees: Array.from(invitees.values())
 			});
 		} catch (error) {
@@ -377,15 +369,15 @@
 		}
 	}
 
-	function buildConversationActions(channel: Channel, other: User | null): ConversationAction[] {
+	function buildConversationActions(channel: Channel, other: User | null, guest: boolean, t: Translate): ConversationAction[] {
 		const actions: ConversationAction[] = [];
 
-		if (channel.type === 'dm' && other && !viewerIsGuest) {
+		if (channel.type === 'dm' && other && !guest) {
 			actions.push(
 				{
 					id: 'voice',
-					label: $_('user.voice_call'),
-					title: $_('dm.call_title', { values: { name: other.username } }),
+					label: t('user.voice_call'),
+					title: t('dm.call_title', { values: { name: other.username } }),
 					icon: 'phone',
 					glyph: 'phone',
 					showInline: true,
@@ -393,8 +385,8 @@
 				},
 				{
 					id: 'video',
-					label: $_('user.video_call'),
-					title: $_('dm.video_call_title', { values: { name: other.username } }),
+					label: t('user.video_call'),
+					title: t('dm.video_call_title', { values: { name: other.username } }),
 					icon: 'video',
 					glyph: 'video',
 					showInline: true,
@@ -405,8 +397,8 @@
 			actions.push(
 				{
 					id: 'voice',
-					label: $_('user.voice_call'),
-					title: $_('dm.call_title', { values: { name: channel.name || $_('dm.group_lower') } }),
+					label: t('user.voice_call'),
+					title: t('dm.call_title', { values: { name: channel.name || t('dm.group_lower') } }),
 					icon: 'phone',
 					glyph: 'phone',
 					showInline: true,
@@ -414,8 +406,8 @@
 				},
 				{
 					id: 'video',
-					label: $_('user.video_call'),
-					title: $_('dm.video_call_title', { values: { name: channel.name || $_('dm.group_lower') } }),
+					label: t('user.video_call'),
+					title: t('dm.video_call_title', { values: { name: channel.name || t('dm.group_lower') } }),
 					icon: 'video',
 					glyph: 'video',
 					showInline: true,
@@ -426,8 +418,8 @@
 
 		actions.push({
 			id: 'remove',
-			label: channel.type === 'group' ? $_('dm.leave_group_confirm') : $_('dm.delete_confirm'),
-			title: channel.type === 'group' ? $_('dm.leave_title', { values: { name: channel.name || $_('dm.group_lower') } }) : $_('dm.delete_with', { values: { name: other?.username || $_('dm.this_person') } }),
+			label: channel.type === 'group' ? t('dm.leave_group_confirm') : t('dm.delete_confirm'),
+			title: channel.type === 'group' ? t('dm.leave_title', { values: { name: channel.name || t('dm.group_lower') } }) : t('dm.delete_with', { values: { name: other?.username || t('dm.this_person') } }),
 			icon: channel.type === 'group' ? 'log-out' : 'trash-2',
 			glyph: channel.type === 'group' ? 'logout' : 'trash',
 			danger: true,
@@ -438,15 +430,17 @@
 		return actions;
 	}
 
-	function getInlineActions(channel: Channel, other: User | null): ConversationAction[] {
-		return buildConversationActions(channel, other).filter((action) => action.showInline);
+	function getInlineActions(channel: Channel, other: User | null, guest: boolean, t: Translate): ConversationAction[] {
+		return buildConversationActions(channel, other, guest, t).filter((action) => action.showInline);
 	}
 
 	function toggleConversationPin(channelId: string): void {
 		togglePinnedDm(channelId);
 	}
 
-	$: headerActions = selectedDmChannel ? getInlineActions(selectedDmChannel, dmOther) : [];
+	/** Why nobody can be called right now: the same rule as startCall, which would refuse. A voice room does not count. */
+	$: callBlockedWord = $activeCallSessionId || $outgoingCall || $incomingCall ? $_('dmconv.another_call') : '';
+	$: headerActions = selectedDmChannel ? getInlineActions(selectedDmChannel, dmOther, viewerIsGuest, $_) : [];
 	$: headerCallActions = headerActions.filter((action) => action.id === 'voice' || action.id === 'video');
 	$: headerRemoveAction = headerActions.find((action) => action.id === 'remove');
 	$: activeHeaderTitle = activeGroup?.name || (isKeepNotesSelected ? $_('places.notes') : dmOther?.username || $_('chat.dm.badge'));
@@ -497,8 +491,8 @@
 		layoutStore.closeRightDm();
 	}
 
-	$: contextMenuItems = buildContextMenuItems(contextMenuChannel, contextMenuUser, pinnedDmSet);
-	$: headerActionMenuItems = buildHeaderActionMenuItems({ headerRemoveAction, activeGroup, selectedDmId, isKeepNotesSelected, showGroupSettings });
+	$: contextMenuItems = buildContextMenuItems(contextMenuChannel, contextMenuUser, pinnedDmSet, callBlockedWord, viewerIsGuest, $_);
+	$: headerActionMenuItems = buildHeaderActionMenuItems({ headerRemoveAction, activeGroup, selectedDmId, isKeepNotesSelected, showGroupSettings, t: $_ });
 	$: filterMenuItems = [
 		{ id: 'k-show', type: 'kicker', label: $_('panels.show') },
 		...(['all', 'unread', 'groups'] as const).map((value) => ({
@@ -508,10 +502,10 @@
 			checked: conversationFilter === value
 		}))
 	] satisfies MenuEntry[];
-	const newConversationItems: MenuEntry[] = [
+	$: newConversationItems = [
 		{ id: 'new-dm', label: $_('panels.new_message'), icon: 'chat', onSelect: () => { createDmError = ''; showNewDM = true; } },
 		{ id: 'new-group', label: $_('dm.new_group'), icon: 'users', onSelect: () => { showCreateGroup = true; } }
-	];
+	] satisfies MenuEntry[];
 
 	function handleFilterSelect(id: string): void {
 		const value = id.slice('filter:'.length);
@@ -523,21 +517,21 @@
 		conversationFilter = 'all';
 	}
 
-	function buildContextMenuItems(contextMenuChannel: Channel | null, contextMenuUser: User | null, pinned: Set<string>): MenuEntry[] {
+	function buildContextMenuItems(contextMenuChannel: Channel | null, contextMenuUser: User | null, pinned: Set<string>, blocked: string, guest: boolean, t: Translate): MenuEntry[] {
 		if (!contextMenuChannel) return [];
 		const channel = contextMenuChannel;
-		const actions = buildConversationActions(channel, contextMenuUser);
+		const actions = buildConversationActions(channel, contextMenuUser, guest, t);
 
 		const items: MenuEntry[] = [
 			{
 				id: 'open',
-				label: $_('dm.open_conversation'),
+				label: t('dm.open_conversation'),
 				icon: 'chat',
 				onSelect: () => selectConversation(channel)
 			},
 			{
 				id: 'pin-toggle',
-				label: pinned.has(channel.id) ? $_('dm.unpin') : $_('dm.pin'),
+				label: pinned.has(channel.id) ? t('dm.unpin') : t('dm.pin'),
 				icon: 'pin',
 				onSelect: () => toggleConversationPin(channel.id)
 			}
@@ -548,6 +542,8 @@
 				label: action.label,
 				icon: action.glyph,
 				danger: action.danger,
+				disabled: !action.danger && Boolean(blocked),
+				hint: action.danger ? undefined : blocked || undefined,
 				onSelect: action.onSelect
 			});
 		}
@@ -555,19 +551,19 @@
 		return items;
 	}
 
-	function buildHeaderActionMenuItems({ headerRemoveAction, activeGroup, selectedDmId, isKeepNotesSelected, showGroupSettings }: {
+	function buildHeaderActionMenuItems({ headerRemoveAction, activeGroup, selectedDmId, isKeepNotesSelected, showGroupSettings, t }: {
 		headerRemoveAction: ConversationAction | undefined; activeGroup: Channel | null;
-		selectedDmId: string | null; isKeepNotesSelected: boolean; showGroupSettings: boolean;
+		selectedDmId: string | null; isKeepNotesSelected: boolean; showGroupSettings: boolean; t: Translate;
 	}): MenuEntry[] {
 		const items: MenuEntry[] = [];
 		if (selectedDmId && !isKeepNotesSelected) items.push({
-			id: 'header-find-game', label: $_('dm.find_game'), icon: 'gamepad',
+			id: 'header-find-game', label: t('dm.find_game'), icon: 'gamepad',
 			onSelect: () => openGames({ channelId: selectedDmId, tab: 'match' })
 		});
 		if (activeGroup) {
 			items.push({
 				id: 'header-group-settings',
-				label: showGroupSettings ? $_('dm.back_to_messages') : $_('dm.group_settings'),
+				label: showGroupSettings ? t('dm.back_to_messages') : t('dm.group_settings'),
 				icon: 'gear',
 				onSelect: toggleGroupSettings
 			});
@@ -604,7 +600,7 @@
 					<span class="w-tag dm-head-tag">{$_('locality.only_you_device')}</span>
 				{/if}
 				{#each headerCallActions as action (action.id)}
-					<button type="button" class="w-ibtn w-ibtn--sm" on:click={action.onSelect} title={action.title} aria-label={action.title}>
+					<button type="button" class="w-ibtn w-ibtn--sm" on:click={action.onSelect} disabled={Boolean(callBlockedWord)} title={callBlockedWord ? `${action.title} · ${callBlockedWord}` : action.title} aria-label={action.title}>
 						<Icon name={action.glyph} size={16} />
 					</button>
 				{/each}
@@ -763,7 +759,7 @@
 						</button>
 						<span class="dm-row-tray">
 							{#each row.actions.filter((action) => !action.danger) as action (action.id)}
-								<button type="button" class="w-ibtn w-ibtn--sm" title={action.title} aria-label={action.title} on:click|stopPropagation={action.onSelect}>
+								<button type="button" class="w-ibtn w-ibtn--sm" disabled={Boolean(callBlockedWord)} title={callBlockedWord ? `${action.title} · ${callBlockedWord}` : action.title} aria-label={action.title} on:click|stopPropagation={action.onSelect}>
 									<Icon name={action.glyph} size={16} />
 								</button>
 							{/each}
@@ -1234,6 +1230,8 @@
 		.dm-rowb :global(.w-ibtn) {
 			position: relative;
 			height: 32px;
+			/* The kit's 44px floor for touch fields would push the edge out of the band, where it is cut. */
+			min-height: 0;
 		}
 		.dm-rowb :global(.w-ibtn) {
 			width: 32px;

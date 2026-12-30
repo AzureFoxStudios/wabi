@@ -16,8 +16,12 @@ import { getAuthToken, getStoredDbUserId, getStoredUsername, authSessionGenerati
 import { getServerUrl } from './serverUrl';
 import { accountPreferenceKey } from './openingSurfacePreference';
 import { showToast } from './toast';
+import { _ } from './i18n';
 import { sharedReorderBatch } from './channelReorder';
 import { captureGroupAccess, groupMembership } from './groupAccess';
+import { isLiveRetention } from '../../../shared/messageRetention.js';
+import { parseRetentionTimeline } from './messageRetentionTimeline';
+import { roomRetention } from './retentionDisplay';
 
 export const channels = writable<Channel[]>([]);
 export const pinnedChannels = writable<Channel[]>([]);
@@ -166,16 +170,8 @@ export function switchChannel(channelId: string): void {
 	if (currentChannelId !== channelId) {
 		const previousChannel = get(channels).find((channel) => channel.id === currentChannelId);
 		currentChannel.set(channelId);
-		if ((previousChannel?.autoDeleteAfter as string | null | undefined) === 'live') {
-			void import('./messageStore').then(({ channelMessages }) => {
-				channelMessages.update((state) => {
-					const next = { ...state };
-					delete next[currentChannelId];
-					return next;
-				});
-			});
-			}
-		}
+		if (isLiveRetention(previousChannel?.autoDeleteAfter)) void import('./messageStore').then(({ leaveLiveRoom }) => leaveLiveRoom(currentChannelId));
+	}
 	joinChannel(channelId);
 }
 
@@ -204,6 +200,7 @@ export async function createChannel(
 				type: (created.channel_type || channelType || 'text') as Channel['type'],
 				...(created.description ? { description: created.description } : {}),
 				...(created.force_spoiler != null ? { forceSpoiler: created.force_spoiler } : {}),
+				...(created.autoDeleteAfter !== undefined ? { autoDeleteAfter: created.autoDeleteAfter } : {}),
 				...(nestedParent ? { parentId: nestedParent } : {})
 			} as Channel;
 			channels.update((list) => list.some((c) => c.id === next.id)
@@ -328,17 +325,41 @@ function retentionWireValue(value: string | number | null): string {
 	return trimmed || 'forever';
 }
 
-async function persistRetentionChoice(channelId: string, value: string | number | null): Promise<void> {
-	const token = getAuthToken();
-	if (!token) throw new Error('Sign in again before changing retention.');
-	const response = await fetch(`${getServerUrl()}/api/channels/${encodeURIComponent(channelId)}/retention`, {
-		method: 'PUT',
+/** Asks how long a room keeps its messages, or with `change` for another time. Half a minute at most. */
+function askRetention(channelId: string, change?: string): Promise<Response> {
+	const headers: Record<string, string> = { Authorization: `Bearer ${getAuthToken()}` };
+	return fetch(`${getServerUrl()}/api/channels/${encodeURIComponent(channelId)}/retention`, {
+		...(change ? { method: 'PUT', body: JSON.stringify({ retention: change }) } : {}),
 		credentials: 'include',
-		headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-		body: JSON.stringify({ retention: retentionWireValue(value) })
+		headers: change ? { ...headers, 'Content-Type': 'application/json' } : headers,
+		signal: AbortSignal.timeout(30_000)
 	});
-	const data = await response.json().catch(() => ({}));
-	if (!response.ok) throw new Error(data.error || `Retention could not be saved (${response.status}).`);
+}
+
+/** `unknown` is no "no": the request went out and no answer came back, so the server may have saved it. */
+async function persistRetentionChoice(channelId: string, value: string | number | null): Promise<'saved' | 'not saved' | 'unknown'> {
+	if (!getAuthToken() || (typeof navigator !== 'undefined' && navigator.onLine === false)) return 'not saved';
+	try {
+		const response = await askRetention(channelId, retentionWireValue(value));
+		if (response.ok) return 'saved';
+		console.warn(`[channelStore] The message lifetime was not saved (${response.status}):`, await response.text().catch(() => ''));
+		// A proxy that gives up says so with 502 to 504, while the server behind it may still be at it.
+		return response.status >= 500 ? 'unknown' : 'not saved';
+	} catch (error) {
+		console.warn('[channelStore] No answer about the new message lifetime:', error);
+		return 'unknown';
+	}
+}
+
+/** The time the server keeps for a room now, as in its row (null: nothing goes by itself). Undefined: it does not say. */
+async function readRetentionChoice(channelId: string): Promise<string | null | undefined> {
+	try {
+		const response = await askRetention(channelId);
+		const label = response.ok ? parseRetentionTimeline(await response.json())?.at(-1)?.label : undefined;
+		return label === 'forever' ? null : label;
+	} catch {
+		return undefined;
+	}
 }
 
 async function persistVoicePolicy(channelId: string, value: NonNullable<Channel['voiceSettings']>): Promise<Channel['voiceSettings']> {
@@ -372,10 +393,20 @@ export async function updateChannelSettings(channelId: string, settings: {
 	const isCurrent = () => getSocket() === sock && context === voicePolicyKey(channelId);
 
 	if (settings.autoDeleteAfter !== undefined) {
-		try {
-			await persistRetentionChoice(channelId, settings.autoDeleteAfter);
-		} catch (error) {
-			showToast(error instanceof Error ? error.message : 'Retention could not be saved.', 'error');
+		const before = getChannelById(channelId)?.autoDeleteAfter;
+		let answer = await persistRetentionChoice(channelId, settings.autoDeleteAfter);
+		if (answer === 'unknown') {
+			let held = await readRetentionChoice(channelId);
+			if (context !== voicePolicyKey(channelId)) return;
+			// The live connection may have said it meanwhile.
+			const told = getChannelById(channelId)?.autoDeleteAfter;
+			if (held === undefined && told !== before) held = told;
+			// With no answer at all the room shows no time until the server says one.
+			channels.update((list) => list.map((ch) => ch.id === channelId ? { ...ch, autoDeleteAfter: held } : ch));
+			if (held !== undefined) answer = roomRetention({ autoDeleteAfter: held }) === roomRetention(settings) ? 'saved' : 'not saved';
+		}
+		if (answer !== 'saved') {
+			showToast(get(_)(answer === 'unknown' ? 'dmconv.lifetime_unknown' : 'file_offers.save_error'), 'error');
 			return;
 		}
 	}

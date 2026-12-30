@@ -12,7 +12,6 @@
 	import AlbumsAgreement from './media-albums/AlbumsAgreement.svelte';
 	import { openMediaAlbumsSurface } from '$lib/mediaAlbumsWorkspace';
 	import { afterUpdate, createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
-	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
 	import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, prepareNewConversationEncryption, rekeyE2ee, timesToLook, turnOnE2ee, whyNoKeyHere, worthAnotherLook } from '$lib/dm/dmE2eeState';
 	import { canKeepKeys } from '$lib/canKeepKeys';
@@ -30,6 +29,7 @@
 	import { showToast } from '$lib/toast';
 	import { isLiveRetention, normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
 	import { automaticGateAction, automaticGateKey, dmAutoUpdateKeys, dmReadableByDefault } from '$lib/dm/dmSendPreferences';
+	import { createRetentionPick } from '$lib/dm/retentionPick';
 	import { dmEncryptionError, dmGateActionView, dmRetentionChoice, dmRetentionControlLabel, dmRetentionOptions, dmRetentionPhrase, dmSendGate, type DmActionError, type DmEncryptionAction, type DmSendGateActionId } from '$lib/dm/dmConversationCopy';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -105,19 +105,22 @@
 	$: messages = $messagesForChannel || [];
 	$: filteredMessages = filterMessages(messages, '', Number.POSITIVE_INFINITY);
 	$: pinnedMessages = pinnedIn(messages, $channelPins[channelId]);
-	$: selectedRetention = dmRetentionChoice(activeChannel);
-	// The control shows the server-confirmed lifetime: a choice that fails to save snaps back.
-	let retentionValue = '';
-	$: retentionValue = selectedRetention;
+	// The control shows what the server says about this chat (null: it has not said), never a pick that is
+	// not saved yet. The menu ticks the pick meanwhile.
+	const retentionPick = createRetentionPick((id, value) => updateChannelSettings(id, { autoDeleteAfter: normalizeMessageRetentionDuration(value) }));
+	$: savingRetention = $retentionPick?.id === activeChannel?.id ? $retentionPick : null;
+	$: retentionValue = dmRetentionChoice(activeChannel);
+	$: retentionTicked = savingRetention ? savingRetention.value : retentionValue;
+	$: retentionWords = savingRetention?.slow ? $_('profile_settings.saving') : dmRetentionPhrase(retentionValue, $_);
 	$: retentionOptions = dmRetentionOptions($_);
 	let retentionItems: MenuEntry[] = [];
 	$: retentionItems = retentionOptions.map((option) => ({
 		id: `kept-${option.value || 'forever'}`,
 		label: option.label,
 		role: 'menuitemradio',
-		checked: option.value === retentionValue,
+		checked: option.value === retentionTicked,
 		keepCase: true,
-		onSelect: () => void setRetention(option.value)
+		onSelect: () => setRetention(option.value)
 	}) as MenuEntry);
 	// A device that was refused a key: what needs one stays shut here and says why, everything else is open.
 	// It cannot turn encryption on either, so it is not asked what that does to an AI.
@@ -262,15 +265,8 @@
 		return updated;
 	}
 
-	async function setRetention(value: string): Promise<void> {
-		if (!activeChannel || value === retentionValue) return;
-		const id = activeChannel.id;
-		retentionValue = value;
-		await updateChannelSettings(id, { autoDeleteAfter: normalizeMessageRetentionDuration(value) });
-		// The control reflects the server-confirmed policy, not a speculative selection that
-		// might fail to persist while this device is offline.
-		await tick();
-		if (mounted) retentionValue = dmRetentionChoice(get(channels).find((entry) => entry.id === id) ?? activeChannel);
+	function setRetention(value: string): void {
+		if (activeChannel && value !== retentionTicked) void retentionPick.pick(activeChannel.id, value);
 	}
 
 	/** The button in the header: with an AI account here the person first reads what it loses. */
@@ -390,8 +386,8 @@
 			{#if activeChannel}
 				<!-- Beside the panel: below it would lie on the tools when they stand in a second line. -->
 				<Tooltip text={$_('dmconv.apply_lifetime')} placement="left">
-					<Menu items={retentionItems} label={$_('dmconv.keep_new_for')} triggerLabel={dmRetentionControlLabel(retentionValue, $_)} class="w-select dm-tool-kept" heading={$_('dmconv.keep_new_for')}>
-						<Icon name="clock" size={14} /><span class="w-select__value">{dmRetentionPhrase(retentionValue, $_)}</span><Icon name="chevDown" size={16} />
+					<Menu items={retentionItems} label={$_('dmconv.keep_new_for')} triggerLabel={savingRetention?.slow ? retentionWords : dmRetentionControlLabel(retentionValue, $_)} aria-busy={savingRetention?.slow || undefined} class="w-select dm-tool-kept" heading={$_('dmconv.keep_new_for')}>
+						<Icon name="clock" size={14} /><span class="w-select__value">{retentionWords}</span><Icon name="chevDown" size={16} />
 					</Menu>
 				</Tooltip>
 			{/if}

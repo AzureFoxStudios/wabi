@@ -162,6 +162,7 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
                     view["joined"] = json!(joined);
                 }
             }
+            crate::api::channels::tell_retention(&state.app, &mut view).await;
             channels.push(view);
         }
     }

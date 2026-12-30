@@ -38,7 +38,6 @@ test('every place that sends words asks the filter, or says here why not', () =>
 		'components/MessageList.svelte': 'asks',
 		'components/QuickResourcesPanel.svelte': 'asks',
 		'components/ShareToChannelModal.svelte': 'asks',
-		'components/live/LiveChannelView.svelte': 'asks',
 		'components/media-albums/MediaAlbumsTabImpl.svelte': 'no: the line that tells the chat about a new album is Wabi’s own',
 		'directDm/directDmSession.ts': 'no: DirectDmDialog hands it words that were asked about',
 		'forwardMessage.ts': 'asks',

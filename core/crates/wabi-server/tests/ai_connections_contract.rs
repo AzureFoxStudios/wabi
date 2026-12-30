@@ -22,6 +22,11 @@ use wabidb::{
     engine::wabi_store::WabiStore,
 };
 
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+#[path = "fixtures/private_chat_server.rs"]
+mod private_chat_server;
+
 const ORIGIN: &str = "https://wabi.example";
 const BACK: &str = "http://127.0.0.1:36085/callback";
 
@@ -1665,6 +1670,20 @@ async fn an_ai_writes_first_to_its_own_person_and_reads_the_answer() {
     // The bot's own key has no such right: a private chat still needs a call.
     let rooms = w.json(Method::GET, &format!("/api/bot/channel-access?botUserId={}", r.bot), &token(&w.state, w.owner, false, false), json!(null)).await.1;
     assert!(!rooms.to_string().contains(&chat), "{rooms}");
+}
+
+/// An app that is open hears of the new chat with what it would hear at sign-in, also how long
+/// the chat keeps its messages.
+#[tokio::test]
+async fn an_open_app_hears_how_long_the_new_chat_keeps_its_messages() {
+    let r = rooms().await;
+    let from = r.w.app.clone().layer(axum::Extension(ConnectInfo("127.0.0.1:9".parse::<SocketAddr>().unwrap())));
+    let mut app = private_chat_server::Socket::knock(&from, &token(&r.w.state, r.w.member, false, false)).await.0;
+    app.emit("join", json!("name")).await;
+    app.first(&["init"]).await;
+    r.tool("message_my_person", json!({"text": "The beans are planted"})).await;
+    let heard = app.first(&["dm-channel-added"]).await.1;
+    assert_eq!((&heard["channelId"], &heard["channel"]["autoDeleteAfter"]), (&json!(private_chat(r.w.member, r.bot)), &json!("24h")), "{heard}");
 }
 
 /// Seen by its person only, in every list and after a restart. The owner is in the

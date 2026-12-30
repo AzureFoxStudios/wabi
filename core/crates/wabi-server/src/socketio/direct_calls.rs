@@ -395,8 +395,15 @@ async fn on_call_initiate(socket: SocketRef, data: Value, state: SioState, io: S
 /// app that rings already answers it with "busy", and that ends the call.
 /// `rooms` are the rooms in `init`: a group call in any other does not ring.
 async fn emit_init(socket: &SocketRef, state: &SioState, stable_id: &str, rooms: &HashSet<String>, mut init: Value) {
-    // Both are held until init is out: the word that a call is over comes after it.
+    // All three are held until init is out: the word that a call is over, or that a room has
+    // another time for its messages, comes after it. A save waits for `kept`, so no `await` after it.
     let groups = state.group_call_sessions.read().await;
+    let kept = state.app.channel_auto_delete_label.read().await;
+    for room in init["channels"].as_array_mut().into_iter().flatten().filter(|room| room.get("autoDeleteAfter").is_some()) {
+        if let Some(label) = room["id"].as_str().and_then(|id| kept.get(id)) {
+            room["autoDeleteAfter"] = crate::api::channels::retention_to_tell(label);
+        }
+    }
     let direct = dm_call_rings().read().expect("dm ring lock");
     let now = std::time::Instant::now();
     init["ringing"] = direct.iter()

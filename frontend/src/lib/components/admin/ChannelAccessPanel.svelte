@@ -5,7 +5,7 @@
 	import { channels, currentUser, type Channel } from '$lib/socket';
 	import { createChannel, deleteChannel, updateChannelSettings, type CreateableChannelType } from '$lib/channelStore';
 	import { getChannelTypeLabelKey } from '$lib/channelTypes';
-	import { accessWords, hasChannelGate, OPEN_TO_ALL, roomAccess } from '../sidebar/channelSettingsModel';
+	import { accessWords, hasChannelGate, isChatLikeKind, OPEN_TO_ALL, roomAccess } from '../sidebar/channelSettingsModel';
 	import { listedRoles, refreshRoleHolders } from '$lib/serverRoles';
 	import RoleAccessPicker from '../sidebar/RoleAccessPicker.svelte';
 	import { channelNoun, deleteConfirmCopy, roomsBelow } from '../sidebar/channelSidebarHelpers';
@@ -15,6 +15,8 @@
 	import { watchAiSpaces } from '$lib/aiSpaceEvents';
 	import { aiCanUse, connectedServerAis } from '$lib/aiConnections';
 	import { hasAddonCapability } from '$lib/addonInventory';
+	import { roomRetention } from '$lib/retentionDisplay';
+	import { retentionFact } from '$lib/privacy/privacyState';
 
 	let { customChannels, onOpenChannel }: { customChannels?: AdminChannelEntry[]; onOpenChannel?: (channelId: string) => boolean } = $props();
 
@@ -51,11 +53,12 @@
 	);
 
 	const whoOpens = (channelId: string) => accessWords(roomAccess(gates, channelId), $listedRoles, $_);
+	/** Said where the room's own settings say it too: for a room with a chat, once the server has told. */
 	function retentionLabel(channel: Channel): string {
-		const value = (channel as { autoDeleteAfter?: string | null }).autoDeleteAfter;
-		if (value === null) return $_('channel_access.retention_forever');
-		if (value === undefined) return '—';
-		return value === 'live' ? $_('channel_access.retention_live') : value;
+		const kept = isChatLikeKind(channel.type) ? roomRetention(channel) : null;
+		if (kept === 'forever') return $_('channel_access.retention_forever');
+		if (kept === 'live') return $_('channel_access.retention_live');
+		return retentionFact(kept, $_) ?? '—';
 	}
 
 	async function request(path: string, init: RequestInit = {}, server = $activeServerUrl) {

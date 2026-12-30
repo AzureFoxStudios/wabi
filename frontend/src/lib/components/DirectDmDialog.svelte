@@ -63,7 +63,6 @@
 		endDirectDm();
 		step = 'choose';
 		pasted = '';
-		draft = '';
 		copyNote = '';
 	}
 
@@ -96,9 +95,14 @@
 	}
 
 	async function send(): Promise<void> {
-		if (!draft.trim() || tooLong) return;
-		const text = filterOutgoing(draft);
-		if (text !== null && await sendDirectMessage(text)) draft = '';
+		const typed = draft;
+		if (!typed.trim() || tooLong) return;
+		const text = filterOutgoing(typed);
+		if (text === null) return;
+		// Out of the field at once: a second press would send the same words again.
+		draft = '';
+		// Whatever goes wrong here ends the chat. The words wait in the field for the next one.
+		if (!(await sendDirectMessage(text))) draft = draft ? `${typed}\n${draft}` : typed;
 	}
 
 	function composerKey(event: KeyboardEvent): void {

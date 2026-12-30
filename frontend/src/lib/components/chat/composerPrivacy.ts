@@ -20,6 +20,8 @@ import {
 	type PrivacyPolicy,
 	type PrivacySubjectInput
 } from '../../privacy/privacyState';
+import { isGuestAccount } from '../../guestAccount';
+import { isLiveRetention } from '../../../../../shared/messageRetention.js';
 
 // ---------------------------------------------------------------- colophon presence
 
@@ -75,6 +77,25 @@ export function announcementMenuLimits(
 ): { canEdit: boolean; canRespond: boolean; canPromote: boolean } {
 	const open = !composerPostingBlocked(roomType, highestRole);
 	return { canEdit: open, canRespond: open, canPromote: open };
+}
+
+/**
+ * Why this person sends no files here, as the key of its sentence. The server takes none from a guest.
+ * A live room saves nothing, but a file that is sent there would stay on the server's disk.
+ */
+export function composerNoFiles(
+	user: Parameters<typeof isGuestAccount>[0], roomType: string | null | undefined, autoDeleteAfter: unknown
+): 'chat_composer.guest_no_files' | 'chat_composer.live_no_files' | null {
+	if (isGuestAccount(user)) return 'chat_composer.guest_no_files';
+	return !isPrivateConversationType(roomType) && isLiveRetention(autoDeleteAfter) ? 'chat_composer.live_no_files' : null;
+}
+
+const FILE_ROWS = new Set(['file', 'gallery', 'photo', 'audio']);
+/** The attach menu where only words go, without a rule left over on top. */
+export function rowsWithoutFiles<Row extends { id: string; type?: string }>(rows: Row[]): Row[] {
+	const left = rows.filter((row) => !FILE_ROWS.has(row.id));
+	while (left[0]?.type === 'separator') left.shift();
+	return left;
 }
 
 /** DMs and groups are the only rooms whose policy the composer reads. */
