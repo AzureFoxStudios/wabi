@@ -177,8 +177,9 @@ const IN_A_ROOM: &[(&str, Remove)] = &[
     ("wiki_revisions", begin_with),
 ];
 
-/// Gone with the row of the room itself.
-const WITH_THE_ROOM: &[&str] = &["channels", super::keep_times::TABLE];
+/// Gone without being asked for here: the room's own rows with the delete, reactions with
+/// their message.
+const GO_ALONG: &[&str] = &["channels", "reactions", super::keep_times::TABLE];
 
 /// The tables in which nothing belongs to a room, or what does stays: files (their links
 /// are closed), documents (their owner still has them), Lore (the repository is on the Lore
@@ -224,7 +225,7 @@ const NOT_IN_A_ROOM: &[&str] = &[
 #[doc(hidden)]
 pub fn unlisted_tables(state: &ProjectionState) -> Vec<String> {
     let listed = |name: &str| {
-        IN_A_ROOM.iter().any(|(table, _)| *table == name) || WITH_THE_ROOM.contains(&name) || NOT_IN_A_ROOM.contains(&name)
+        IN_A_ROOM.iter().any(|(table, _)| *table == name) || GO_ALONG.contains(&name) || NOT_IN_A_ROOM.contains(&name)
     };
     state.table_names().iter().filter(|name| !listed(name)).map(|name| name.to_string()).collect()
 }

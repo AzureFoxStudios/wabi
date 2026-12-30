@@ -185,7 +185,7 @@ export {
 // RE-EXPORTS FROM channels.ts
 // ============================================================================
 
-export { createChannelApi, deleteChannelApi } from './channels';
+export { createChannelApi, deleteChannelApi, type DeletedRoom } from './channels';
 
 // ============================================================================
 // RE-EXPORTS FROM lore.ts

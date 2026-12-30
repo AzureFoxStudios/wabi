@@ -664,7 +664,7 @@ mod tests {
         delete(&sql, Span::of(n), 60, 9, 2).unwrap();
         let line = Deleted { n, id: "m".into(), author: 7, created: 1_000, at: 60, seq: 9, reason: 2 };
         assert_eq!(find(&sql, "m").unwrap(), [("room".to_owned(), Found::Deleted(line.clone()))]);
-        assert_eq!(over(&sql, None, 100, 9).unwrap(), []);
+        assert_eq!(over(&sql, None, &[], 100, 9).unwrap(), []);
     }
 
     /// Messages from an older form come one by one, some of them twice.
