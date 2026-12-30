@@ -19,7 +19,7 @@
 	import { boardSyncReady, broadcastCursor } from '$lib/whiteboard/boardSync';
 	import { getRasterStrokeDirtyBounds } from '$lib/whiteboard/rasterLayers';
 	import { dequeueWhiteboardImport, queueWhiteboardImport, whiteboardPendingImports, type PendingWhiteboardImport } from '$lib/whiteboard/whiteboardSurface';
-	import { createWhiteboardImageElement, mayWorkLater, uploadWhiteboardImage } from '$lib/whiteboard/imageImports';
+	import { createWhiteboardImageElement, mayWorkLater, stepAside, uploadWhiteboardImage } from '$lib/whiteboard/imageImports';
 	import { getChannelBoardId } from '$lib/whiteboard/boardTypes';
 	import { layerAllowsNewContent } from '$lib/whiteboard/layerEditingLocks';
 	import { resolveFlowLayerId, resolveWhiteboardLayerId, resolveWritableWhiteboardLayerId, MAX_WHITEBOARD_LAYERS } from '$lib/whiteboard/layers';
@@ -493,9 +493,7 @@
 			boardStore.asOneStep(() => {
 				const targetLayer = resolveImportLayer(nextImport);
 				const imageEl = createWhiteboardImageElement(uploaded, state.viewport, canvasWidth || containerEl?.clientWidth || 960, canvasHeight || containerEl?.clientHeight || 640, state.elements.filter((element) => element.layerId === targetLayer.layerId).reduce((max, element) => Math.max(max, element.zIndex), 0), targetLayer.layerId);
-				// Pictures that waited together would lie exactly on each other, and look like one.
-				const taken = () => state.elements.some((element) => element.type === 'image' && element.x === imageEl.x && element.y === imageEl.y);
-				for (let nth = 0; nth < 100 && taken(); nth++) { imageEl.x += 32; imageEl.y += 32; }
+				stepAside(imageEl, state.elements.filter((element) => element.type === 'image'));
 				boardStore.placeImport(imageEl);
 			});
 			preloadImage(uploaded.fileUrl);
