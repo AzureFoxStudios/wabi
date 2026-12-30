@@ -69,8 +69,10 @@ export const rows = (room = 'hall') => get(channelMessages)[room] ?? [];
 export const row = (id: string, room = 'hall') => rows(room).find((message) => message.id === id || message.clientMessageId === id);
 /** What waits on the device, oldest first. */
 export const waiting = () => [...kept.values()].filter(({ status }) => status === 'pending');
-/** A moment passes on the clock, for what is due at once. */
-export const moment = async (ms = 5) => { await new Promise((resolve) => setTimeout(resolve, ms)); await settle(); };
+/** A moment passes on the clock, for what is due at once and for what that sets going. In turns, so that a slow machine gets as far as a fast one. */
+export const moment = async (ms = 6) => {
+	for (let turn = 0; turn < 3; turn++) { await new Promise((resolve) => setTimeout(resolve, Math.ceil(ms / 3))); await settle(); }
+};
 /** Everything the person was told, by toast. */
 export const told = () => { const now = toasts.snapshot(); return [now.current, ...now.queued].flatMap((item) => (item ? [item.message] : [])); };
 
