@@ -1432,26 +1432,40 @@
   },
   "office": {
     "library": {
-      "truth_documents": "Private on this device until you share. Shared documents are server-readable.",
-      "truth_sheets": "Private on this device until you share. Shared spreadsheets are server-readable.",
-      "truth_present": "Private on this device until you share. Shared presentations are server-readable.",
+      "truth_documents": "Kept in this browser, on this device only, until you share. Shared documents are server-readable.",
+      "truth_sheets": "Kept in this browser, on this device only, until you share. Shared spreadsheets are server-readable.",
+      "truth_present": "Kept in this browser, on this device only, until you share. Shared presentations are server-readable.",
       "new_document": "New document",
       "new_spreadsheet": "New spreadsheet",
       "new_presentation": "New presentation",
       "open_file": "Open file…",
       "on_device": "On this device",
       "shared_with_you": "Shared with you",
-      "refresh_shared": "Refresh shared",
+      "refresh_shared": "Refresh library",
       "edited_at": "Edited {time}",
-      "empty_documents_title": "Nothing on this device yet",
+      "empty_documents_title": "No documents on this device yet",
       "empty_documents_body": "Start a document. It stays on this device until you share it.",
       "empty_sheets_title": "No spreadsheets on this device yet",
       "empty_sheets_body": "Start a spreadsheet. It stays on this device until you share it.",
       "empty_present_title": "No presentations on this device yet",
       "empty_present_body": "Start a presentation. It stays on this device until you share it.",
-      "shared_empty": "Nothing shared with you yet",
-      "shared_error_title": "Couldn’t load shared documents",
-      "shared_error_body": "Documents on this device are unchanged."
+      "shared_empty": "Nothing has been shared with you here yet.",
+      "shared_error_title": "Couldn’t load what others shared with you",
+      "shared_error_body": "What’s on this device is unchanged.",
+      "join_presentation": "Join a presentation",
+      "unsent": "Not sent yet",
+      "unpublished": "Not published yet",
+      "local_error_title": "Couldn’t read what’s on this device",
+      "local_error_body": "Nothing was changed. Try again in a moment.",
+      "live": "Collaborative",
+      "snapshot": "Snapshot",
+      "link_label": "Document link or ID",
+      "link_hint": "Paste a Wabi link to open it",
+      "open_shared_documents": "Open shared document",
+      "open_shared_sheets": "Open shared spreadsheet",
+      "open_shared_present": "Open shared presentation",
+      "link_invalid": "That isn’t a Wabi link to a document, spreadsheet or presentation.",
+      "link_other_server": "This link belongs to another server. Switch to that server first, then open it."
     },
     "editor": {
       "document_title": "Document title",
@@ -1564,13 +1578,24 @@
         "text": "The copy on this device stays, with everything you changed."
       },
       "changed": {
-        "title": "Your last changes came too late",
-        "text": "The owner froze {file} or published a newer version. Your changes are still on this device. Make a private copy to keep them."
+        "title": "Your changes haven’t gone out yet",
+        "text": "Somebody else changed or froze {file} at the same moment. Yours are saved on this device. Press Retry to send them again."
       },
       "device": {
         "title": "This device couldn’t save your last changes",
         "text": "Keep this window open. Export recovery gives you a file with everything in it."
       }
+    },
+    "frozen": {
+      "title": "The owner has frozen {file}",
+      "text": "You can read it. You’ll see something new when the owner publishes it.",
+      "waiting": "What you changed just before that is still on this device. It goes out when the owner opens it for editing again."
+    },
+    "saved": {
+      "synced": "Synced to this server.",
+      "unpublished": "Saved on this device. The others see it when you press “{button}”.",
+      "unsent": "Saved on this device. It hasn’t reached the server yet.",
+      "publish": "Publish revision"
     }
   },
   "rail": {

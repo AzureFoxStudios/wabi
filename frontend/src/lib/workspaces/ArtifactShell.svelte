@@ -15,6 +15,7 @@
 	import { serverMembers, currentUser } from '$lib/presenceIdentity';
 	import { channels } from '$lib/channelStore';
 	import { listedMembers } from '$lib/guestMemberVisibility';
+	import { canFriendUser } from '$lib/friendshipRelation';
 	import { workspaceLink, openWorkspace, WorkspaceError, type Role, type Review } from './bridge';
 	import { ArtifactSession, download, editText, makePrivateCopy, type PrivateDraft } from './session';
 	import { describeAnchor, linkAnchor } from './anchors';
@@ -89,7 +90,9 @@
 	let reviewId: string = crypto.randomUUID();
 	let draftId = $state('review:' + crypto.randomUUID());
 
-	const editable = $derived(!$sessionState.meta || ['owner', 'editor'].includes($sessionState.meta.role));
+	const editable = $derived.by(() => { $sessionState.meta; return session.editable; });
+	/** An editor whose owner froze the file reads along until it is opened again. */
+	const frozen = $derived($sessionState.meta?.mode === 'snapshot' && $sessionState.meta.role === 'editor');
 	const title = $derived.by(() => { $sessionState.tick; return session.title; });
 	const references = $derived.by(() => { $sessionState.tick; return Object.fromEntries($sessionState.reviews.map((item) => [item.id, describeAnchor(session.doc, item.anchor)])); });
 	const stagedReviews = $derived(Object.entries($sessionState.drafts).filter(([, draft]) => draft.kind === 'review'));
@@ -98,7 +101,8 @@
 	const selectedReference = $derived.by(() => { $sessionState.tick; return describeAnchor(session.doc, selectionAnchor); });
 	const isOwner = $derived(!$sessionState.meta || $sessionState.meta.role === 'owner');
 	const isAdmin = $derived(['owner', 'admin'].includes($currentUser?.highestRole ?? ''));
-	const people = $derived(listedMembers($serverMembers).filter((user) => user.dbUserId && !(String(user.dbUserId) in grants)));
+	/** The server opens files only for people with an account: no guests, no AIs. */
+	const people = $derived(listedMembers($serverMembers).filter((user) => canFriendUser(user) && !(String(user.dbUserId) in grants)));
 	const serverHost = $derived.by(() => { try { return new URL(session.scope.server).host; } catch { return session.scope.server; } });
 
 	async function run(fn: () => Promise<unknown>) {
@@ -134,7 +138,7 @@
 			if (!alive) return;
 			if (session.record.meta) {
 				await session.sync();
-				if (alive) note('Synced to this server.');
+				if (alive) note($_(`office.saved.${$sessionState.waiting ?? 'synced'}`, { values: { button: $_('office.saved.publish') } }));
 			} else {
 				// Saving is a deliberate action, so it is the moment to ask the browser to keep the file, and to say how that went.
 				const persistence = await requestPersistence();
@@ -361,7 +365,7 @@
 		const meta = $sessionState.meta;
 		const list: StageHeaderAction[] = [];
 		if (meta) list.push({ id: 'review', label: openReviews ? `Review, ${openReviews} open` : 'Review', icon: 'chat', iconOnly: true, pressed: reviewOpen, onSelect: () => { reviewOpen = !reviewOpen; } });
-		if (meta?.mode === 'snapshot' && meta.role === 'owner') list.push({ id: 'publish', label: 'Publish revision', icon: 'upload', variant: 'default', disabled: busy, onSelect: () => void run(() => session.sync(true)) });
+		if (meta?.mode === 'snapshot' && meta.role === 'owner') list.push({ id: 'publish', label: $_('office.saved.publish'), icon: 'upload', variant: 'default', disabled: busy, onSelect: () => void run(() => session.sync(true)) });
 		list.push(...actions);
 		// Taking a copy away is one click, not a trip into ⋯: the tool's first export is its headline format
 		// (XLSX, Markdown, PPTX). On a phone it stays in ⋯ > Export, so the title keeps its room.
@@ -416,6 +420,12 @@
 			{#snippet actions()}
 				<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => run(async () => { await session.flush(); await session.sync(); session.startPolling(); })}>{$_('common.retry')}</button>
 				<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={backup}>{$_('office.trouble.export')}</button>
+			{/snippet}
+		</Notice>
+	{:else if frozen}
+		<Notice class="workspace-notice" tone="info" icon="lock" title={$_('office.frozen.title', { values: { file } })} text={$_(`office.frozen.${$sessionState.waiting ? 'waiting' : 'text'}`)}>
+			{#snippet actions()}
+				<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => run(privateCopy)}>{$_('office.editor.make_private_copy')}</button>
 			{/snippet}
 		</Notice>
 	{/if}
