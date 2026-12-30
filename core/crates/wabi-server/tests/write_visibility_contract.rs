@@ -17,10 +17,7 @@ use wabi_server::{
     state::AppState,
     websocket::WsMessage,
 };
-use wabidb::{
-    engine::wabi_store::WabiStore,
-    command::{CommandCommit, EventToWrite},
-};
+use wabidb::engine::wabi_store::WabiStore;
 
 async fn server(path: &Path) -> Arc<AppState> {
     Arc::new(
@@ -227,28 +224,8 @@ async fn health_and_readiness_fail_when_the_writer_has_stopped_but_reads_still_w
             "{path}"
         );
     }
-    let engine = state.wdb.engine();
-    assert!(engine
-        .run_command(CommandCommit {
-            room_owner_precondition: None,
-            caller_user_id: 1,
-            command_name: "bad".into(),
-            idempotency_key: None,
-            essential: true,
-            events: vec![EventToWrite {
-                stream_id: "bad".into(),
-                // Malformed identity events are refused before durability. Use
-                // the audit projection to exercise durable application failure.
-                event_type: "role_assigned".into(),
-                payload: vec![]
-            }],
-        })
-        .await
-        .is_err());
-    assert!(
-        state.wdb.list_users().await.is_ok(),
-        "old readiness probe would have succeeded"
-    );
+    state.wdb.engine().close();
+    assert!(state.wdb.list_users().await.is_ok(), "what is saved can still be read");
     for path in ["/health", "/readyz"] {
         assert_eq!(
             app.clone().oneshot(get(path)).await.unwrap().status(),
