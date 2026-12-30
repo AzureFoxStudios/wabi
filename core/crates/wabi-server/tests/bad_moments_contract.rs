@@ -68,20 +68,28 @@ fn copy_of(from: &Path) -> tempfile::TempDir {
     dir
 }
 
-/// Where an older version had how long the rooms keep their messages.
+/// Where an older version had how long the rooms keep their messages, who deleted which
+/// direct chat, and what it knows about encryption.
 const TIMES: &str = "channel_retention.json";
+const DELETED: &str = "conversation_hidden.json";
+const ENCRYPTION: &str = "e2ee_state.json";
 
-/// Make this data what such a version left: the times are in the file only, and the list
-/// of files that were there names it. For a next start on a copy of it. Only messages that
+/// Make this data what such a version left: these things are in files only, and the list of
+/// files that were there names them. For a next start on a copy of it. Only messages that
 /// are written after this have no end, as they had none then.
-async fn times_in_the_file(s: &Server, text: &str) {
-    s.state.wdb.engine().change_tables(|tables| tables.clear_table("keep_times")).await.unwrap();
-    std::fs::write(s.file(TIMES), text).unwrap();
+async fn left_by_an_older_version(s: &Server, files: &[(&str, &str)]) {
+    s.state.wdb.engine().change_tables(|tables| ["keep_times", "server_notes"].iter().try_for_each(|table| tables.clear_table(table))).await.unwrap();
     let list = s.file("seen_files.json");
     let mut names: Value = std::fs::read(&list).map_or(json!({"seen": []}), |bytes| serde_json::from_slice(&bytes).unwrap());
-    names["seen"].as_array_mut().unwrap().push(json!(TIMES));
+    for (name, text) in files {
+        std::fs::write(s.file(name), text).unwrap();
+        names["seen"].as_array_mut().unwrap().push(json!(name));
+    }
     std::fs::write(list, names.to_string()).unwrap();
 }
+
+const NOBODY_DELETED: (&str, &str) = (DELETED, r#"{"channels":{}}"#);
+const NO_ENCRYPTION: (&str, &str) = (ENCRYPTION, r#"{"devices":[],"rooms":{}}"#);
 
 fn kept(dir: &Path, name: &str) -> Vec<Vec<u8>> {
     std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path())
@@ -135,9 +143,9 @@ async fn a_server_with_another_root_key_does_not_start_and_says_what_to_do() {
 #[tokio::test]
 async fn a_refused_start_names_the_file_what_it_is_for_and_what_to_do() {
     let s = Server::start().await;
-    times_in_the_file(&s, r#"{"channels":{}}"#).await;
+    left_by_an_older_version(&s, &[(TIMES, r#"{"channels":{}}"#), NOBODY_DELETED, NO_ENCRYPTION]).await;
     for (name, purpose) in [
-        ("bots.json", "bot"), ("server_center.json", "rules"), (TIMES, "keeps its messages"),
+        ("bots.json", "bot"), ("server_center.json", "rules"), (TIMES, "keeps its messages"), (DELETED, "private chats"), (ENCRYPTION, "encryption"),
         ("node_registry.json", "helper machines"), ("ai_connections.json", "AI"), ("upload_registry.json", "file"),
         ("blacklist", "banned"),
     ] {
@@ -188,7 +196,7 @@ async fn every_damaged_file_is_named_to_the_owner_and_admins_without_its_content
     let mut names = vec![
         "admin_policies.json", "server_center.json", "ai_spaces.json", "addons.json", "upload_links.json",
         "ai_connections.json", "bot_ai_sponsors.json", "bot_post_policy.json", "bot_requests.json", "bots.json",
-        "community_setup.json", "conversation_bot_workspace.json", "conversation_hidden.json", "conversation_notes.json", "e2ee_state.json", "field_sessions_v1.json",
+        "community_setup.json", "conversation_bot_workspace.json", "conversation_notes.json", "field_sessions_v1.json",
         "file_offer_policy.json", "forum_extras.json", "job_queue.json", "join-invites-v1.json", "lore_backups.json", "lore_roles.json", "node_registry.json", "owner_handover.json", "service_endpoints.json",
         "staff-password-resets-v1.json", "tailcat/keys.json", "upload_closings.json", "upload_registry.json", "voice_listen_only_speakers.json",
         "voice_policies.json", "volunteer_boosters.json", "web_push.json",
@@ -387,11 +395,8 @@ async fn a_list_in_the_place_of_the_community_rules_is_damage() {
         std::fs::write(dir.path().join("server_center.json"), text).unwrap();
         assert!(start(dir.path()).await.is_err(), "{text}");
     }
-    for file in ["voice_policies.json", "e2ee_state.json"] {
-        std::fs::write(s.file(file), "[]").unwrap();
-        assert_eq!(s.get("/admin/server-rules", s.owner).await.1["unreadableFiles"], json!([file]));
-        std::fs::remove_file(s.file(file)).unwrap();
-    }
+    std::fs::write(s.file("voice_policies.json"), "[]").unwrap();
+    assert_eq!(s.get("/admin/server-rules", s.owner).await.1["unreadableFiles"], json!(["voice_policies.json"]));
 }
 
 #[tokio::test]
@@ -560,8 +565,8 @@ async fn a_missing_file_opens_nothing_that_was_closed() {
     }
     // The next start sees them all; a list from then on says so.
     let had = first.after_a_crash().await;
-    times_in_the_file(&had, r#"{"channels":{"ch_staff":"1h"}}"#).await;
-    for name in ["server_center.json", TIMES] {
+    left_by_an_older_version(&had, &[(TIMES, r#"{"channels":{"ch_staff":"1h"}}"#), NOBODY_DELETED, NO_ENCRYPTION]).await;
+    for name in ["server_center.json", TIMES, DELETED, ENCRYPTION] {
         let dir = copy_of(had.dir.path());
         std::fs::remove_file(dir.path().join(name)).unwrap();
         let s = had.on(dir).await;
@@ -634,7 +639,7 @@ async fn sign_up(s: &Server, path: &str, body: Value) -> StatusCode {
 async fn no_message_is_deleted_while_the_list_of_times_is_missing() {
     let s = Server::start().await;
     let room = s.state.wdb.create_channel("kept", wabidb::domain::ChannelKind::Text, s.owner, false).await.unwrap();
-    times_in_the_file(&s, &json!({"channels": {&room: "forever"}}).to_string()).await;
+    left_by_an_older_version(&s, &[(TIMES, &json!({"channels": {&room: "forever"}}).to_string())]).await;
     let before = s.state.wdb.send_message(&room, s.owner, "keep me", false, &[]).await.unwrap();
     let dir = copy_of(s.dir.path());
     std::fs::remove_file(dir.path().join(TIMES)).unwrap();

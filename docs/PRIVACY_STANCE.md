@@ -78,8 +78,8 @@ unencrypted rooms as **server-readable** and encrypted rooms as
 
 ### New-room experimental behavior and limits
 
-The Tim rollout records a pending-encryption policy in
-`e2ee_state.json` before a new DM or group is created. A message in that room
+The server saves that the room waits for encryption before a new DM or
+group is created. A message in that room
 cannot be stored as plaintext while pending. When every participant has opened
 an updated Wabi client and registered a device, a participant client can wrap
 the room key to those devices and enable encrypted messages. Text then uses the
@@ -102,11 +102,11 @@ verified operator-blind confidentiality guarantee**. It needs a protocol,
 client-integrity, key-verification, recovery, attachment and multi-device
 review before that claim changes.
 
-The new-room policy is a JSON sidecar addition, so its state must be backed up
-with `e2ee_state.json`. Rolling back to an older Authority binary that ignores
-this policy can accept plaintext in a room that was pending encryption. Use a
-matching stopped-instance backup for rollback. Do not delete the registry to
-clear a problem; damaged registry state blocks sends and key changes.
+All of this is in the database (since 31 December 2026; older versions had it in
+`e2ee_state.json`), so every backup of the database has it. Going back to an
+Authority binary from before October 2026, which ignores that a room waits, can
+accept plaintext in it. What cannot be read blocks sends and key changes in the
+rooms it is about.
 
 ### Client-side handling of decrypted content
 
@@ -161,7 +161,7 @@ and a modified client is not bound by them.
 
 The current release path retains the existing encrypted-envelope and attachment mechanisms; it does not convert existing ciphertext to plaintext. A room's registry flag reports `experimental_e2ee`, not verified operator-blind confidentiality. The separate DM “Sealed / Private / Open” menu was a device-local label with no connection to message encryption and is no longer presented as a security control. Existing stored preferences are left untouched.
 
-Unreadable, malformed or incomplete `e2ee_state.json` now blocks registry changes, enabled-room privacy lookup and every message in a private chat rather than treating damaged state as an empty registry. The file remains intact for recovery. Restore it with the matching stopped Authority backup; do not delete it to clear the error. An absent registry still represents a fresh installation, so deleting the file cannot be distinguished from never having enabled encryption. This check does not prove resilience to a malicious operator, rollback to an older valid registry, or the full E2EE acceptance checklist above.
+What the server knows about a room's encryption is in the database. When it cannot be read, every message and every key change in that room is refused, rather than treating it as a room without encryption. A server that comes from a version with `e2ee_state.json` and finds encrypted messages but not that file lets only the owner in. This does not prove resilience to a malicious operator, rollback to an older valid registry, or the full E2EE acceptance checklist above.
 
 ## Independent servers, not federation
 

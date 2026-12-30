@@ -21,7 +21,7 @@ import { argument, copyHome, fingerprints, killHard, newSecret, open, sha256, st
 import { SPOILERS } from './spoil.mjs';
 import { rehearseEncrypted } from './encrypted.mjs';
 import { block, rehearseRestore } from './restore.mjs';
-import { filesDifferences, goBackToTheLog, inOneFile, notStored, rowsFromTheLog, rowsWrittenBy, settle, storedDifferences, wrongEnds } from './stored.mjs';
+import { filesDifferences, goBackToTheLog, inOneFile, MOVED_FILES, notStored, rowsFromTheLog, rowsWrittenBy, settle, storedDifferences, wrongEnds } from './stored.mjs';
 import { useNewVersion } from './use-new.mjs';
 import { doorsNotTried, look, missingFromPicture } from './view.mjs';
 import { load, save } from './world.mjs';
@@ -441,7 +441,7 @@ if (wanted.includes('files')) {
 // ---------------------------------------------------------------- the same files, cut off in the middle
 if (wanted.includes('damaged')) {
 	// docs/deployment/BACKUP_AND_RECOVERY.md, "A damaged small file": these stop the start.
-	const STOPS = ['bots.json', 'server_center.json', 'channel_retention.json', 'node_registry.json', 'ai_connections.json', 'upload_registry.json', 'blacklist.txt', 'wabidb/root_key'];
+	const STOPS = ['bots.json', 'server_center.json', ...MOVED_FILES, 'node_registry.json', 'ai_connections.json', 'upload_registry.json', 'blacklist.txt', 'wabidb/root_key'];
 	const names = [...(await readdir(`${base('full')}/data`)).filter(name => /\.jsonl?$/.test(name)), 'blacklist.txt', 'jwt_secret', 'wabidb/root_key'].sort();
 	for (const name of names) {
 		const home = await copyHome(base('full'), join(root, `damaged-${name.replace('/', '-')}`)), path = `${home}/data/${name}`;

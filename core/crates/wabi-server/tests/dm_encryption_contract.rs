@@ -12,6 +12,9 @@
 //! The test client never holds real keys. Device "public keys", wrapped room
 //! keys and message ciphertext are opaque random strings in the shapes the
 //! server validates; the server cannot tell the difference, which is the point.
+#[path = "fixtures/saved_notes.rs"]
+mod saved_notes;
+
 use axum::{
     body::{to_bytes, Body},
     http::{Method, Request, StatusCode},
@@ -32,7 +35,7 @@ use wabi_server::{
     config::{LoreAddonConfig, ServerConfig, ServerRole},
     state::AppState,
 };
-use wabidb::{domain::MemberRole, engine::wabi_store::WabiStore};
+use wabidb::{domain::MemberRole, engine::wabi_store::WabiStore, projections::server_notes::{ENCRYPTED_ROOMS, NEW_ROOM_MODES}};
 
 const PREFIX: &str = "wabi-e2ee-v1:";
 
@@ -969,10 +972,9 @@ async fn encrypted_room_cannot_be_downgraded_by_api_role_membership_or_restart()
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // A damaged registry fails closed for every room, and is not rewritten.
-    let registry = dir.path().join("e2ee_state.json");
-    let original = std::fs::read(&registry).unwrap();
-    std::fs::write(&registry, b"{damaged").unwrap();
+    // What is known about the room cannot be read: it is closed, and that is not rewritten.
+    let original = saved_notes::read_note(&state, ENCRYPTED_ROOMS, &room.ch).unwrap();
+    saved_notes::write_note(&state, ENCRYPTED_ROOMS, &room.ch, "{damaged").await;
     let (status, _) = request(
         &app,
         Method::POST,
@@ -991,8 +993,8 @@ async fn encrypted_room_cannot_be_downgraded_by_api_role_membership_or_restart()
     )
     .await;
     assert!(!status.is_success());
-    assert_eq!(std::fs::read(&registry).unwrap(), b"{damaged");
-    std::fs::write(&registry, &original).unwrap();
+    assert_eq!(saved_notes::read_note(&state, ENCRYPTED_ROOMS, &room.ch).unwrap(), "{damaged");
+    saved_notes::write_note(&state, ENCRYPTED_ROOMS, &room.ch, original).await;
     drop(app);
 
     // Staff roles (owner by claim, admin by configuration) do not unlock plaintext.
@@ -1078,84 +1080,43 @@ async fn encrypted_room_cannot_be_downgraded_by_api_role_membership_or_restart()
     assert!(all_ciphertext(&contents), "{contents:?}");
 }
 
-/// FINDING (reported, not fixed): the stance treats a missing
-/// `e2ee_state.json` as a fresh install. If the WabiDB data says a room holds
-/// ciphertext but the registry file is gone (restored without sidecars,
-/// deleted by an operator), the room silently reverts to the earlier
-/// server-readable policy and plaintext is accepted. Run with `--ignored` to
-/// see it fail; it becomes an ordinary test when the boundary is fixed.
+/// Older versions had what is known about encryption in `e2ee_state.json`. A server that
+/// comes from one of them and has encrypted messages, but not that file, lets only the
+/// owner in: without it these rooms would take readable text again.
 #[tokio::test]
-#[ignore = "FINDING: missing e2ee_state.json silently re-admits plaintext in a room whose stored messages are ciphertext"]
-async fn missing_registry_does_not_reopen_plaintext_in_a_room_with_ciphertext_history() {
+async fn a_missing_file_of_an_older_version_opens_no_encrypted_room() {
     let dir = tempfile::tempdir().unwrap();
     let config = server_config(dir.path());
     let state = open_server(config.clone()).await;
     let app = http(&state);
     let room = encrypted_group(&app, &state, "missing-registry", &["a", "b"]).await;
-    let (status, _) = request(
-        &app,
-        Method::POST,
-        "/messages",
-        &bearer(&state, room.users[0]),
-        json!({"channel_id":room.ch,"content":room.envelope(&app, &state, 0, 1).await}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    drop(app);
-    drop(state);
-    std::fs::remove_file(dir.path().join("e2ee_state.json")).unwrap();
-    let state = open_server(config).await;
-    let app = http(&state);
-    let (status, body) = request(
-        &app,
-        Method::POST,
-        "/messages",
-        &bearer(&state, room.users[0]),
-        json!({"channel_id":room.ch,"content":"plaintext after registry loss"}),
-    )
-    .await;
-    assert_ne!(status, StatusCode::OK, "plaintext accepted after registry loss: {body}");
-}
+    let send = async |state: &Arc<AppState>, app: &Router, content: String| {
+        request(app, Method::POST, "/messages", &bearer(state, room.users[0]), json!({"channel_id":room.ch,"content":content})).await
+    };
+    assert_eq!(send(&state, &app, room.envelope(&app, &state, 0, 1).await).await.0, StatusCode::OK);
+    let known = saved_notes::encryption_state(&state);
+    // As such a version leaves it, and nobody ever wrote down which files were there.
+    state.wdb.engine().change_tables(|tables| tables.clear_table("server_notes")).await.unwrap();
+    let _ = std::fs::remove_file(dir.path().join("seen_files.json"));
+    drop((app, state));
 
-/// KNOWN GAP RECORD, not a desired behaviour. This test deliberately asserts
-/// the vulnerable behaviour that exists today (a missing registry re-admits
-/// plaintext), so the gap stays visible in every run. It is to be inverted by
-/// the follow-up that adds a durable per-room encryption marker in WabiDB, at
-/// which point the ignored test above becomes the real contract.
-#[tokio::test]
-async fn known_gap_missing_registry_currently_readmits_plaintext() {
-    let dir = tempfile::tempdir().unwrap();
-    let config = server_config(dir.path());
     let state = open_server(config.clone()).await;
     let app = http(&state);
-    let room = encrypted_group(&app, &state, "missing-observed", &["a", "b"]).await;
-    let (status, _) = request(
-        &app,
-        Method::POST,
-        "/messages",
-        &bearer(&state, room.users[0]),
-        json!({"channel_id":room.ch,"content":room.envelope(&app, &state, 0, 1).await}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    drop(app);
-    drop(state);
-    std::fs::remove_file(dir.path().join("e2ee_state.json")).unwrap();
+    assert!(state.seen_files.waits_for("e2ee_state.json"));
+    let (status, body) = send(&state, &app, "plaintext after registry loss".into()).await;
+    assert_ne!(status, StatusCode::OK, "readable text was taken: {body}");
+    assert!(!room_status(&app, &state, room.users[0], &room.ch).await.0.is_success());
+    assert!(all_ciphertext(&stored(&state, &room.ch).await));
+    drop((app, state));
+
+    // Put back while the server is stopped: everything is as it was.
+    std::fs::write(dir.path().join("e2ee_state.json"), known.to_string()).unwrap();
     let state = open_server(config).await;
     let app = http(&state);
-    let (_, status) = room_status(&app, &state, room.users[0], &room.ch).await;
-    // The room status no longer reports encryption: clients can see it.
-    assert_eq!(status["enabled"], false, "{status}");
-    let (status, _) = request(
-        &app,
-        Method::POST,
-        "/messages",
-        &bearer(&state, room.users[0]),
-        json!({"channel_id":room.ch,"content":"plaintext after registry loss"}),
-    )
-    .await;
-    // KNOWN GAP: accepted as server-readable. Invert with the follow-up fix.
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved_notes::encryption_state(&state), known);
+    assert_eq!(send(&state, &app, "plaintext after the file is back".into()).await.0, StatusCode::FORBIDDEN);
+    let (status, body) = send(&state, &app, room.envelope(&app, &state, 0, 1).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 // ---------------------------------------------------------------------------
@@ -1429,8 +1390,7 @@ async fn server_stores_only_public_device_keys_and_keys_wrapped_to_registered_de
 
     // The stored registry: only the documented fields, every wrapped key is
     // addressed to an active registered device of a current member.
-    let registry: Value =
-        serde_json::from_slice(&std::fs::read(dir.path().join("e2ee_state.json")).unwrap()).unwrap();
+    let registry = saved_notes::encryption_state(&state);
     let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
     for key in keys(&registry) {
         assert!(["devices", "rooms", "newRoomPolicies", "albumAgreements"].contains(&key.as_str()), "registry field {key}");
@@ -1525,8 +1485,7 @@ async fn removed_or_deleted_members_force_rekey_and_lose_access_to_new_wrapped_k
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, _) = room_status(&app, &state, removed, &room.ch).await;
     assert!(!status.is_success(), "removed member fetched new wrapped keys");
-    let registry = std::fs::read_to_string(dir.path().join("e2ee_state.json")).unwrap();
-    let registry: Value = serde_json::from_str(&registry).unwrap();
+    let registry = saved_notes::encryption_state(&state);
     assert!(registry["rooms"][&room.ch]["envelopes"]
         .as_array()
         .unwrap()
@@ -2262,11 +2221,7 @@ async fn a_bot_member_cannot_choose_server_readable_for_a_new_room() {
         .await;
     let group = sio_a.event("group-created").await["channelId"].as_str().unwrap().to_string();
     state.wdb.add_channel_member(&group, bot, MemberRole::Member).await.unwrap();
-    let policy = || {
-        let data: Value =
-            serde_json::from_slice(&std::fs::read(dir.path().join("e2ee_state.json")).unwrap()).unwrap();
-        data["newRoomPolicies"][group.as_str()].clone()
-    };
+    let policy = || saved_notes::encryption_state(&state)["newRoomPolicies"][group.as_str()].clone();
     let before = policy();
     assert_eq!(before["mode"], "pending_encryption", "{before}");
 
@@ -2339,11 +2294,11 @@ async fn new_forum_post_in_existing_thread_is_refused_after_encryption_and_on_a_
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // Damaged registry: conversations fail closed. An ordinary room never
-    // reads the registry, so its forum keeps working.
+    // What is known about the room cannot be read: it is closed. An ordinary room is
+    // never looked up, so its forum keeps working.
     let text = state.wdb.create_channel("general", wabidb::domain::ChannelKind::Text, a, false).await.unwrap();
     state.wdb.add_channel_member(&text, a, MemberRole::Member).await.unwrap();
-    std::fs::write(dir.path().join("e2ee_state.json"), b"{damaged").unwrap();
+    saved_notes::write_note(&state, NEW_ROOM_MODES, ch, "{damaged").await;
     let (status, body) = request(&app, Method::POST, &format!("/forum/{ch}/threads"), &auth, json!({"title":"t","body":"damaged"})).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "conversation with damaged registry: {body}");
     let (status, body) = request(&app, Method::POST, &format!("/forum/{text}/threads"), &auth, json!({"title":"t","body":"public"})).await;
@@ -2409,10 +2364,9 @@ async fn device_identities_cannot_be_silently_replaced_or_restored() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "same device id, different keys");
-    let registry = std::fs::read_to_string(dir.path().join("e2ee_state.json")).unwrap();
+    let original = saved_notes::encryption_state(&state);
     let (status, _) = request(&app, Method::DELETE, &format!("/e2ee/devices/{device}"), &bearer(&state, a), Value::Null).await;
     assert_eq!(status, StatusCode::OK);
-    let original: Value = serde_json::from_str(&registry).unwrap();
     let keys = &original["devices"][0];
     let (status, _) = request(
         &app,
@@ -2423,8 +2377,7 @@ async fn device_identities_cannot_be_silently_replaced_or_restored() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "revoked device restored with its own keys");
-    let after: Value = serde_json::from_slice(&std::fs::read(dir.path().join("e2ee_state.json")).unwrap()).unwrap();
-    assert!(!after["devices"][0]["revokedAt"].is_null());
+    assert!(!saved_notes::encryption_state(&state)["devices"][0]["revokedAt"].is_null());
 }
 
 #[tokio::test]

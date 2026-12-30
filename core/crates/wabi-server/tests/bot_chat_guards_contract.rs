@@ -1,6 +1,8 @@
 //! The server's word filters stop a bot's chat post as they stop a member's, and never shut the bot out.
 #[path = "fixtures/guardrail_world.rs"]
 mod guardrail_world;
+#[path = "fixtures/saved_notes.rs"]
+mod saved_notes;
 
 use axum::http::Method;
 use guardrail_world::{world, Bot, World};
@@ -109,8 +111,7 @@ async fn bot_post_word_filter_skips_pending_rooms() {
     assert_eq!(status, 200, "{saved}");
     assert_eq!(answer(&w, "group-readable", &bot, "BADWORD ok").await.0, 403);
     assert!(list.is_channel_timed_out("group-readable", bot.id as i64).await.is_none());
-    let pending = json!({"devices": [], "rooms": {}, "newRoomPolicies": {"group-pending": {"mode": "pending_encryption", "createdAt": "2026-12-22T00:00:00Z", "chosenByUserId": null}}});
-    std::fs::write(w.file("e2ee_state.json"), pending.to_string()).unwrap();
+    saved_notes::waits_for_encryption(&w.state, "group-pending").await;
     let (status, why) = answer(&w, "group-pending", &bot, "BADWORD ok").await;
     assert_eq!(status, 400, "{why}");
     assert!(!why.to_string().contains("Say it kindly"), "{why}");

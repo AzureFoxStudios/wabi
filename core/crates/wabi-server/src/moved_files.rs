@@ -30,12 +30,12 @@ const FILES: &[MovedFile] = &[crate::api::e2ee::OLD_FILE, crate::conversation_hi
 
 fn read(data_dir: &str, file: &MovedFile) -> anyhow::Result<Option<Documents>> {
     let path = Path::new(data_dir).join(file.name);
-    match std::fs::read(&path) {
+    let found = match std::fs::read(&path) {
         Ok(bytes) => (file.read)(&bytes).map(Some),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
-    }
-    .map_err(|error| crate::small_files::stops_the_start(file.name, &path, error))
+    };
+    found.map_err(|error| crate::small_files::stops_the_start(file.name, &path, error))
 }
 
 fn is_here(tables: &ProjectionState, file: &MovedFile) -> wabidb::error::Result<bool> {
@@ -113,7 +113,8 @@ pub fn write_old_files(database: &Path, folder: &Path) -> anyhow::Result<Vec<&'s
     let mut written = Vec::new();
     for file in FILES {
         if is_here(&tables, file)? {
-            crate::sidecar_store::write_whole(&folder.join(file.name), &(file.write)(&tables)?)?;
+            let bytes = (file.write)(&tables).map_err(|error| anyhow::anyhow!("{} cannot be written: {error}", file.name))?;
+            crate::sidecar_store::write_whole(&folder.join(file.name), &bytes)?;
             written.push(file.name);
         }
     }

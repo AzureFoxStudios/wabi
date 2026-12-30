@@ -40,7 +40,7 @@ Use SQLite's own tools on the file only while no server runs, or `wabidb-cli`
 
 ## 2. The database file
 
-- `application_id` is `0x57414249` ("WABI"), `user_version` is the layout, now **2**.
+- `application_id` is `0x57414249` ("WABI"), `user_version` is the layout, now **3**.
   A file of another program or of a newer layout is refused, and not one byte of it
   changed (test: `tests::store_flow::a_file_this_build_cannot_use_is_refused_and_not_touched`).
 - Write-ahead log, `synchronous = FULL`: an answered change is on the disk.
@@ -62,6 +62,7 @@ Use SQLite's own tools on the file only while no server runs, or `wabidb-cli`
 | `channel_members` | room id and account | Who is in a room. |
 | `channel_membership_versions` | room id | The number of the last change of its members. |
 | `module_events` | – | Events of domain modules ([DOMAIN_MODULES.md](DOMAIN_MODULES.md)). Only when a server has some. |
+| `server_notes` | list and name | Small documents that only the server understands, as JSON: the devices, keys and rooms of the experimental encryption, and who deleted which direct chat (`projections/server_notes.rs` names the lists). |
 | every other one | `k` | A projection's table: keys and values as bytes, `k` and `v`. It is made when something is stored in it for the first time. |
 
 The row number of a message is the number of its room and, below that, a running number in
@@ -86,6 +87,14 @@ only then drops the old tables, all in one transaction (`import/old_messages.rs`
 `import::tests::a_power_cut_while_messages_get_their_new_form_loses_nothing`). How long each
 room keeps its messages was in a file beside the database until then
 ([MESSAGE_RETENTION.md](../features/MESSAGE_RETENTION.md#the-file-of-older-versions)).
+
+**Layout 2** had no `server_notes`. What is in it was in `e2ee_state.json` and
+`conversation_hidden.json`, beside the database. The first start of a newer build brings
+them in, once, each file in one change (`moved_files.rs` in the server). Until then every
+question about such a list gets an error, never "there is none" (tests:
+`projections::server_notes::tests`, `moved_files_contract` in the server). To move another
+file the same way: name its lists there, raise `SCHEMA_VERSION`, so that no older build
+opens a database it would read without them, and add the file to `moved_files.rs`.
 
 ## 3. Numbers
 

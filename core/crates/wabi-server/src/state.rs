@@ -698,9 +698,7 @@ impl AppState {
         // screen of the server (`docker logs`) is only what is printed.
         let moves = wabidb::inspect::moves_at_the_next_start(&wdb_data_dir);
         // Better now than after the move.
-        if wabidb::inspect::newest_change(&wdb_data_dir).is_some() {
-            crate::moved_files::look(&config.data_dir, &wdb_data_dir.join("wabi.sqlite3"))?;
-        }
+        crate::moved_files::look(&config.data_dir, &wdb_data_dir.join("wabi.sqlite3"))?;
         if moves {
             crate::api::retention_policy::look_at_old_file(&config.data_dir)?;
             eprintln!(

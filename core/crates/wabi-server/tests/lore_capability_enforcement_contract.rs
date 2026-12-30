@@ -7,6 +7,8 @@
 
 #[path = "fixtures/fake_program.rs"]
 mod fake_program;
+#[path = "fixtures/saved_notes.rs"]
+mod saved_notes;
 
 use std::{path::{Path, PathBuf}, sync::Arc};
 
@@ -1766,8 +1768,7 @@ async fn a_private_chat_that_waits_for_encryption_takes_no_lore_files() {
         ]
     };
     let (open, waits) = (make(f.state.clone()).await, make(f.state.clone()).await);
-    let pending = json!({"devices": [], "rooms": {}, "newRoomPolicies": {(waits.clone()): {"mode": "pending_encryption", "createdAt": "2026-12-22T00:00:00Z", "chosenByUserId": null}}});
-    std::fs::write(f._dir.path().join("e2ee_state.json"), pending.to_string()).unwrap();
+    saved_notes::waits_for_encryption(&f.state, &waits).await;
     for (method, uri, body) in writes(&open) {
         let (status, answer) = ask(format!("Bot {key}"), method.clone(), uri.clone(), body.clone()).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "a bot, {method} {uri}: {answer}");

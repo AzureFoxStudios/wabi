@@ -19,7 +19,7 @@ import { join, resolve } from 'node:path';
 import { Person } from './client.mjs';
 import { differences, grouped, named } from './compare.mjs';
 import { argument, fingerprints, newSecret, open, start, stop, throwAway, twoPrograms, workFolder } from './server.mjs';
-import { deletedSince, goBackToTheLog, inOneFile, registerOfUploads, roomsAndPeople, settle, storedDifferences, storedRows, wrongEnds } from './stored.mjs';
+import { deletedSince, goBackToTheLog, inOneFile, registerOfUploads, rememberedFiles, roomsAndPeople, settle, storedDifferences, storedRows, wrongEnds } from './stored.mjs';
 import { POLICIES, look, reading } from './view.mjs';
 
 const usage = 'Usage: node scripts/update-rehearsal/own-data.mjs --old OLD_SERVER --new NEW_SERVER --data COPY_OF_THE_DATA_FOLDER';
@@ -154,6 +154,7 @@ async function compareFiles(title, before, after) {
 	const list = async home => {
 		const prints = Object.fromEntries(Object.entries(await fingerprints(`${home}/data`)).filter(([name]) => !name.startsWith('wabidb/') || name === 'wabidb/root_key'));
 		if (prints['upload_registry.json']) prints['upload_registry.json'] = await registerOfUploads(home);
+		if (prints['seen_files.json']) prints['seen_files.json'] = await rememberedFiles(home);
 		return prints;
 	};
 	const [was, now] = [await list(before), await list(after)];

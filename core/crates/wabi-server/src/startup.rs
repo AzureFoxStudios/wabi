@@ -80,21 +80,28 @@ struct Args {
 fn write_older_files(data: &Path, target: &Path) -> anyhow::Result<()> {
     use api::retention_policy::{write_old_file, OLD_FILE};
     let database = data.join("wabidb");
+    let file = database.join("wabi.sqlite3");
     let newest = wabidb::inspect::older_files_from_database(&database, target).map_err(|error| match error {
         wabidb::error::WabiError::AlreadyRunning => anyhow::anyhow!("a server runs on this data; stop it first"),
         other => other.into(),
     })?;
-    if let Err(error) = write_old_file(&database.join("wabi.sqlite3"), target) {
-        // Half of it is of no use, and everybody who gets at it can read it.
-        std::fs::remove_dir_all(target)?;
-        return Err(error.context(format!("{OLD_FILE} cannot be written")));
-    }
+    let small = write_old_file(&file, target)
+        .map_err(|error| error.context(format!("{OLD_FILE} cannot be written")))
+        .and_then(|()| moved_files::write_old_files(&file, target));
+    let small = match small {
+        Ok(others) => [vec![OLD_FILE], others].concat().join(", "),
+        Err(error) => {
+            // Half of it is of no use, and everybody who gets at it can read it.
+            std::fs::remove_dir_all(target)?;
+            return Err(error);
+        }
+    };
     println!(
         "Written and compared, up to change {newest}: {target}\n\
          To start the version before SQLite (Git tag before-sqlite) with it:\n\
          1. In {database}, move every file whose name begins with wabi.sqlite3, the file projections and, if it is \
          there, the folder before-sqlite to another place.\n\
-         2. Move the file {OLD_FILE} from {target} into {data}. It replaces the one that is there.\n\
+         2. Move these files from {target} into {data}: {small}. They replace those that are there.\n\
          3. Move everything else that is in {target} into {database}.\n\
          The file root_key stays where it is, and so does everything else beside that folder.\n\
          {target} holds everything the server knows, and it is not encrypted. If you do not go back after all, \

@@ -5,8 +5,9 @@
 // Two kinds of data folder: one SQLite file (`wabi.sqlite3`), and the one of the
 // versions before it, which kept a log with two files beside it. The same row
 // has the same name and the same fingerprint in both, and so has a message,
-// whichever form it is stored in, and how long a room keeps its messages, which
-// was in `channel_retention.json` before it came into the database.
+// whichever form it is stored in, and what was in files beside the database
+// before it came into it: how long a room keeps its messages, who deleted which
+// private chat, what the server knows about encryption.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -25,7 +26,17 @@ const snapshotOf = home => `${engine(home)}/projections/snapshot.json`;
 /** What the server notes about the file itself, and what a version with a log kept only to find messages by. */
 const NOTES = ['about', 'read_model_meta', 'applied_commit_seq'];
 const TABLES_OF_MESSAGES = ['messages', 'message_versions', 'message_rooms', 'deleted_messages'];
-const KEEP_TIMES = 'keep_times';
+const KEEP_TIMES = 'keep_times', SERVER_NOTES = 'server_notes';
+/** The files whose content came into the database. An older version reads them from `data/`. */
+export const MOVED_FILES = ['channel_retention.json', 'conversation_hidden.json', 'e2ee_state.json'];
+/** The lists in SERVER_NOTES, and where they were. */
+const OLD_LISTS = {
+	deleted_chats: ['conversation_hidden.json', file => file.channels],
+	encryption_devices: ['e2ee_state.json', file => Object.groupBy(file.devices ?? [], device => device.userId)],
+	encrypted_rooms: ['e2ee_state.json', file => file.rooms],
+	new_room_modes: ['e2ee_state.json', file => file.newRoomPolicies],
+	album_agreements: ['e2ee_state.json', file => file.albumAgreements]
+};
 const WAYS_TO_FIND = ['messages_by_channel', 'messages_by_author', 'messages_by_channel_time', 'message_by_id_v1', 'events'];
 
 /** `table key` -> fingerprint of the row. */
@@ -35,7 +46,8 @@ export async function storedRows(home) {
 	// Each with the one before it in its room, so that another order is another row.
 	for (const { room, id, ...message } of messagesIn(database)) add('messages', Buffer.from(`${room}\n${id}`), JSON.stringify(message));
 	for (const [room, row] of await keepTimes(home, database)) add(KEEP_TIMES, room, JSON.stringify(row));
-	for (const { name } of database.prepare("select name from sqlite_master where type = 'table'").all()) if (![...NOTES, ...TABLES_OF_MESSAGES, KEEP_TIMES].includes(name)) {
+	for (const [key, document] of await serverNotes(home, database)) add(SERVER_NOTES, key, JSON.stringify(document));
+	for (const { name } of database.prepare("select name from sqlite_master where type = 'table'").all()) if (![...NOTES, ...TABLES_OF_MESSAGES, KEEP_TIMES, SERVER_NOTES].includes(name)) {
 		withColumns.push(name);
 		for (const row of database.prepare(`select * from "${name}"`).iterate()) {
 			if (Object.keys(row).join() === 'k,v') add(name, row.k, row.v);
@@ -64,6 +76,29 @@ async function keepTimes(home, database) {
 	if (rows.delete('')) return new Map([...rows].map(([room, value]) => [room, row(value)]));
 	const { channels = {}, epochs = {}, follows = {} } = JSON.parse(await readFile(`${home}/data/channel_retention.json`, 'utf8').catch(() => '{}'));
 	return new Map([...new Set([...Object.keys(channels), ...Object.keys(follows)])].map(room => [room, row({ times: epochs[room] ?? (channels[room] ? [{ fromMicros: 0, label: channels[room] }] : []), follows: follows[room] })]));
+}
+/** `list key` -> document, with its fields in order and without the empty ones, which older versions did not write. */
+async function serverNotes(home, database) {
+	const inOrder = value => {
+		if (Array.isArray(value)) return value.map(inOrder);
+		if (!value || typeof value !== 'object') return value;
+		return Object.fromEntries(Object.entries(value).filter(([, part]) => part !== null && !(Array.isArray(part) && !part.length)).sort(([one], [other]) => one < other ? -1 : 1).map(([key, part]) => [key, inOrder(part)]));
+	};
+	const found = new Map(), table = database.prepare('select 1 from sqlite_master where name = ?').get(SERVER_NOTES);
+	const rows = new Map((table ? database.prepare(`select k, v from ${SERVER_NOTES}`).all() : []).map(({ k, v }) => [Buffer.from(k).toString(), JSON.parse(Buffer.from(v))]));
+	for (const [list, [name, of]] of Object.entries(OLD_LISTS)) {
+		// The row without a key says that the list is here.
+		const documents = rows.delete(`${list}\0`)
+			? [...rows].filter(([key]) => key.startsWith(`${list}\0`)).map(([key, document]) => [key.slice(list.length + 1), document])
+			: Object.entries(of(JSON.parse(await readFile(`${home}/data/${name}`, 'utf8').catch(() => '{}'))) ?? {});
+		for (const [key, document] of documents) found.set(`${list} ${key}`, inOrder(document));
+	}
+	return found;
+}
+/** The files that the server remembers to have had, without those whose content came into the database. */
+export async function rememberedFiles(home) {
+	const { seen, ...others } = JSON.parse(await readFile(`${home}/data/seen_files.json`, 'utf8').catch(() => '{}'));
+	return JSON.stringify([(seen ?? []).filter(name => !MOVED_FILES.includes(name)).sort(), others]);
 }
 /** The ids of the messages in a STOPPED copy whose end is not the one that the times of their room give them. */
 export async function wrongEnds(home) {
@@ -161,7 +196,7 @@ export async function goBackToTheLog(program, home) {
 	assert.match(stdout, /Written and compared, up to change \d+/);
 	await mkdir(aside);
 	for (const name of await readdir(engine(home))) if (/^(wabi\.sqlite3.*|projections|before-sqlite)$/.test(name)) await rename(`${engine(home)}/${name}`, `${aside}/${name}`);
-	for (const name of await readdir(written)) await rename(`${written}/${name}`, `${name === 'channel_retention.json' ? `${home}/data` : engine(home)}/${name}`);
+	for (const name of await readdir(written)) await rename(`${written}/${name}`, `${MOVED_FILES.includes(name) ? `${home}/data` : engine(home)}/${name}`);
 	return aside;
 }
 
@@ -266,6 +301,10 @@ export async function filesDifferences(before, after) {
 	const sideFiles = async home => (await readdir(`${home}/data`)).filter(name => /\.(jsonl?|txt)$|^jwt_secret$/.test(name));
 	const read = (home, name) => readFile(`${home}/data/${name}`, 'utf8').catch(() => undefined);
 	for (const name of new Set([...await sideFiles(before), ...await sideFiles(after), 'wabidb/root_key'])) {
+		if (name === 'seen_files.json') {
+			if (await rememberedFiles(before) !== await rememberedFiles(after)) found.push(`${name} names other files`);
+			continue;
+		}
 		const [was, now] = [await read(before, name), await read(after, name)];
 		if (now === undefined || was === undefined) { if (now !== was) found.push(`${name} is ${now === undefined ? 'gone' : 'new'}`); }
 		else if (!name.endsWith('.json')) { if (now !== was) found.push(`${name} ${now.startsWith(was) ? 'has more lines' : 'lost or changed a line'}`); }

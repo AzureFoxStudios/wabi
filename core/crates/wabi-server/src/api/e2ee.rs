@@ -1045,52 +1045,36 @@ pub async fn validate_outbound_message(
 }
 
 #[cfg(test)]
-mod registry_tests {
+mod tests {
     use super::*;
 
     #[test]
-    fn missing_registry_is_a_fresh_instance_but_corrupt_registry_is_preserved() {
-        let directory = tempfile::tempdir().unwrap();
-        let dir = directory.path().to_str().unwrap();
-        assert!(read_data(dir).unwrap().rooms.is_empty());
-        for invalid in [b"{".as_slice(), b"{}", b"null", b"{\"devices\":[],\"rooms\":[]}", b"private-canary"] {
-            std::fs::write(store_path(dir), invalid).unwrap();
-            let error = read_data(dir).unwrap_err().to_string();
-            assert!(!error.contains("private-canary"));
-            assert!(room_is_enabled(dir, "dm-test").is_err());
-            let mut invoked = false;
-            assert!(mutate_data(dir, |_| { invoked = true; Ok(()) }).is_err());
-            assert!(!invoked);
-            assert_eq!(std::fs::read(store_path(dir)).unwrap(), invalid);
+    fn the_file_of_an_older_version_is_read_whole_or_not_at_all() {
+        for damaged in ["", "{", "{}", "null", "[]", r#"{"devices":[],"rooms":[]}"#, "private-canary"] {
+            let error = (OLD_FILE.read)(damaged.as_bytes()).unwrap_err().to_string();
+            assert!(!error.contains("private-canary"), "{error}");
         }
+        // Before new rooms waited for encryption there were only these two.
+        assert!((OLD_FILE.read)(br#"{"devices":[],"rooms":{}}"#).unwrap().is_empty());
+        let device = |id: &str, user: i64, created: &str| json!({
+            "deviceId": id, "userId": user, "label": null, "encryptionPublicKey": "k", "signingPublicKey": "k",
+            "createdAt": created, "lastSeenAt": created, "revokedAt": null,
+        });
+        let known = json!({
+            "devices": [device("device-one", 7, "2026-09-01"), device("device-two", 8, "2026-09-02"), device("device-three", 7, "2026-09-03")],
+            "rooms": {"dm-1": {"channelId": "dm-1", "enabled": true, "epoch": 3, "membershipRevision": 9, "enabledByUserId": 7,
+                "enabledAt": "2026-09-15", "rekeyedAt": "2026-09-15", "envelopes": []}},
+            "newRoomPolicies": {"dm-2": {"mode": "server_readable", "createdAt": "2026-10-01", "chosenByUserId": 7, "consentingUserIds": [7]}},
+            "albumAgreements": {"dm-1": [7, 8]},
+        });
+        let documents = (OLD_FILE.read)(known.to_string().as_bytes()).unwrap();
+        assert_eq!(documents.len(), 5);
+        assert_eq!(documents[&(ENCRYPTION_DEVICES, "7".into())].as_array().unwrap().len(), 2);
+        assert_eq!(documents[&(NEW_ROOM_MODES, "dm-2".into())], known["newRoomPolicies"]["dm-2"]);
+        assert_eq!(documents[&(ENCRYPTED_ROOMS, "dm-1".into())], known["rooms"]["dm-1"]);
+        assert_eq!(documents[&(ALBUM_AGREEMENTS, "dm-1".into())], json!([7, 8]));
     }
 
-    #[test]
-    fn unreadable_registry_is_not_replaced() {
-        let directory = tempfile::tempdir().unwrap();
-        let dir = directory.path().to_str().unwrap();
-        std::fs::create_dir(store_path(dir)).unwrap();
-        assert!(read_data(dir).is_err());
-        assert!(mutate_data(dir, |_| Ok(())).is_err());
-        assert!(store_path(dir).is_dir());
-    }
-
-    #[test]
-    fn valid_existing_room_survives_registry_update() {
-        let directory = tempfile::tempdir().unwrap();
-        let dir = directory.path().to_str().unwrap();
-        let room = RoomState {
-            channel_id: "dm-test".into(), enabled: true, epoch: 3,
-            membership_revision: 9, enabled_by_user_id: 1,
-            enabled_at: "2026-09-15".into(), rekeyed_at: "2026-09-15".into(),
-            envelopes: vec![],
-        };
-        mutate_data(dir, |data| { data.rooms.insert(room.channel_id.clone(), room.clone()); Ok(()) }).unwrap();
-        assert!(room_is_enabled(dir, "dm-test").unwrap());
-        mutate_data(dir, |_| Ok(())).unwrap();
-        let after = read_data(dir).unwrap();
-        assert_eq!(serde_json::to_value(&after.rooms["dm-test"]).unwrap(), serde_json::to_value(&room).unwrap());
-    }
     async fn make_test_state() -> (tempfile::TempDir, Arc<AppState>) {
         // Keep the TempDir alive for the whole test: dropping it deletes the
         // data dir out from under AppState and the first engine write panics
@@ -1122,64 +1106,70 @@ mod registry_tests {
     }
 
     #[tokio::test]
-    async fn corrupt_registry_blocks_plaintext_before_content_processing() {
-        let (directory, state) = make_test_state().await;
-        let original = b"{broken-registry";
-        std::fs::write(directory.path().join("e2ee_state.json"), original).unwrap();
-        let result = validate_outbound_message(&state, "dm-test", 1, "plain-message-canary").await;
-        assert_eq!(result.unwrap_err(), REGISTRY_UNAVAILABLE);
+    async fn what_cannot_be_read_closes_the_room_and_is_not_written_over() {
+        let (_directory, state) = make_test_state().await;
+        mark_new_room_pending(&state, "dm-test", 1).await.unwrap();
+        state.wdb.engine().change_tables(|tables| tables.insert(server_notes::TABLE, "encrypted_rooms\0dm-test", "{private-canary")).await.unwrap();
+        assert_eq!(validate_outbound_message(&state, "dm-test", 1, "hello").await.unwrap_err(), REGISTRY_UNAVAILABLE);
+        assert!(room_is_enabled(&state, "dm-test").is_err());
+        assert!(mark_new_room_pending(&state, "dm-test", 1).await.is_err());
+        let kept = state.wdb.engine().projection_state().get(server_notes::TABLE, "encrypted_rooms\0dm-test").unwrap();
+        assert_eq!(kept.unwrap(), b"{private-canary");
+        // Another private room does not suffer from it, and an ordinary one is not looked up.
+        mark_new_room_pending(&state, "dm-other", 1).await.unwrap();
         let room = state.wdb.create_channel("ordinary", wabidb::domain::ChannelKind::Text, 1, false).await.unwrap();
         assert_eq!(validate_outbound_message(&state, &room, 1, "hello").await, Ok(false));
         assert!(validate_outbound_message(&state, &room, 1, "wabi-e2ee-v1:{}").await.is_err());
-        assert_eq!(std::fs::read(directory.path().join("e2ee_state.json")).unwrap(), original);
+    }
+
+    /// Nobody can say yet what these rooms are, so every private room is closed.
+    #[tokio::test]
+    async fn before_the_old_file_is_taken_over_no_private_room_takes_text() {
+        let (_directory, state) = make_test_state().await;
+        state.wdb.engine().change_tables(|tables| tables.clear_table(server_notes::TABLE)).await.unwrap();
+        assert_eq!(validate_outbound_message(&state, "dm-test", 1, "hello").await.unwrap_err(), REGISTRY_UNAVAILABLE);
+        assert!(mark_new_room_readable(&state, "dm-test", 1).await.is_err());
+        assert!(room_was_known(&state, "dm-test").is_err());
     }
 
     #[tokio::test]
     async fn new_room_requires_each_sender_to_choose_plaintext_and_recreation_resets_it() {
-        let (directory, state) = make_test_state().await;
-        let dir = directory.path().to_str().unwrap();
-        mark_new_room_pending(dir, "dm-test").unwrap();
+        let (_directory, state) = make_test_state().await;
+        mark_new_room_pending(&state, "dm-test", 1).await.unwrap();
         assert!(validate_outbound_message(&state, "dm-test", 1, "private-canary").await.is_err());
         assert!(validate_outbound_message(&state, "dm-test", 2, "private-canary").await.is_err());
 
-        mutate_data(dir, |data| {
+        change_room(&state, "test", 1, "dm-test", |data| {
             let policy = data.new_room_policies.get_mut("dm-test").unwrap();
             policy.mode = NewRoomMode::ServerReadable;
             policy.chosen_by_user_id = Some(1);
             policy.consenting_user_ids.insert(1);
             Ok(())
-        }).unwrap();
+        }).await.unwrap();
         assert!(!validate_outbound_message(&state, "dm-test", 1, "private-canary").await.unwrap());
         assert!(validate_outbound_message(&state, "dm-test", 2, "private-canary").await
             .unwrap_err().contains("your own device"));
 
         // Stable DM IDs can be reused after deletion. The new conversation
         // must not inherit the previous conversation's plaintext choice.
-        mark_new_room_pending(dir, "dm-test").unwrap();
+        mark_new_room_pending(&state, "dm-test", 1).await.unwrap();
         assert!(validate_outbound_message(&state, "dm-test", 1, "private-canary").await.is_err());
-        assert_eq!(read_data(dir).unwrap().new_room_policies["dm-test"].mode, NewRoomMode::PendingEncryption);
+        assert_eq!(read_room(&state, "dm-test").unwrap().new_room_policies["dm-test"].mode, NewRoomMode::PendingEncryption);
     }
 
-    #[test]
-    fn the_chat_with_an_ai_never_changes_a_mode_that_is_there() {
-        let directory = tempfile::tempdir().unwrap();
-        let dir = directory.path().to_str().unwrap();
-        mark_new_room_pending(dir, "dm-pending").unwrap();
-        assert!(!mark_new_room_readable(dir, "dm-pending", 2).unwrap());
-        assert_eq!(read_data(dir).unwrap().new_room_policies["dm-pending"].mode, NewRoomMode::PendingEncryption);
-        assert!(mark_new_room_readable(dir, "dm-new", 2).unwrap());
-        let policy = read_data(dir).unwrap().new_room_policies["dm-new"].clone();
+    #[tokio::test]
+    async fn the_chat_with_an_ai_never_changes_a_mode_that_is_there() {
+        let (_directory, state) = make_test_state().await;
+        let mode_of = |id: &str| read_room(&state, id).unwrap().new_room_policies[id].clone();
+        mark_new_room_pending(&state, "dm-pending", 2).await.unwrap();
+        assert!(!mark_new_room_readable(&state, "dm-pending", 2).await.unwrap());
+        assert_eq!(mode_of("dm-pending").mode, NewRoomMode::PendingEncryption);
+        assert!(mark_new_room_readable(&state, "dm-new", 2).await.unwrap());
+        let policy = mode_of("dm-new");
         assert_eq!((policy.mode, policy.consenting_user_ids), (NewRoomMode::ServerReadable, BTreeSet::from([2])));
-        assert!(!mark_new_room_readable(dir, "dm-new", 3).unwrap());
-        assert_eq!(read_data(dir).unwrap().new_room_policies["dm-new"].consenting_user_ids, BTreeSet::from([2]));
-    }
-
-    #[test]
-    fn legacy_registry_without_new_room_policy_remains_readable() {
-        let directory = tempfile::tempdir().unwrap();
-        let dir = directory.path().to_str().unwrap();
-        std::fs::write(store_path(dir), br#"{"devices":[],"rooms":{}}"#).unwrap();
-        let data = read_data(dir).unwrap();
-        assert!(data.new_room_policies.is_empty());
+        assert!(!mark_new_room_readable(&state, "dm-new", 3).await.unwrap());
+        assert_eq!(mode_of("dm-new").consenting_user_ids, BTreeSet::from([2]));
+        forget_new_room(&state, "dm-new").await.unwrap();
+        assert!(!room_was_known(&state, "dm-new").unwrap());
     }
 }
