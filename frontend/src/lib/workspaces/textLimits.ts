@@ -40,7 +40,7 @@ export function tooMany(text: string, limit: number, counts: Counts = 'character
 /** What somebody typed or pasted into `before`, cut where the limit is reached. What stood there already stays. */
 export function typed(before: string, after: string, limit: number): { text: string; caret: number } | null {
 	const over = tooMany(after, limit);
-	if (!over || after.length <= before.length) return null;
+	if (!over || characters(after) <= characters(before)) return null;
 	let start = 0, end = 0;
 	const most = Math.min(before.length, after.length);
 	while (start < most && before[start] === after[start]) start++;
@@ -65,13 +65,17 @@ export function parts(text: string, limit: number): string[] {
 	return [...all, rest];
 }
 
-const answers = new Map<string, Counts>();
-/** Asked only for a text that is long enough to make a difference, and once per server while Wabi is open. */
-export async function askCounts(scope: Scope): Promise<Counts> {
+const answers = new Map<string, { until: number; counts: Promise<Counts> }>();
+/**
+ * Asked only for a text that is long enough to make a difference. Without an answer, and on a server that may
+ * get its update any minute, the same question goes out again half a minute later at the earliest.
+ */
+export function askCounts(scope: Scope): Promise<Counts> {
 	const known = answers.get(scope.server);
-	if (known === 'characters') return known;
-	const { textCounts } = await request<{ textCounts?: unknown }>(scope, '/capabilities');
-	const counts: Counts = textCounts === 'characters' ? 'characters' : 'bytes';
-	answers.set(scope.server, counts);
+	if (known && Date.now() < known.until) return known.counts;
+	const counts = request<{ textCounts?: unknown }>(scope, '/capabilities').then(({ textCounts }): Counts => textCounts === 'characters' ? 'characters' : 'bytes');
+	const answer = { until: Date.now() + 30_000, counts };
+	answers.set(scope.server, answer);
+	void counts.then((known) => { if (known === 'characters') answer.until = Infinity; }, () => {});
 	return counts;
 }
