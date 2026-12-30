@@ -97,7 +97,9 @@
 	async function send(): Promise<void> {
 		const text = draft;
 		if (!text.trim() || tooLong) return;
-		if (await sendDirectMessage(text)) draft = '';
+		// Out of the field at once: a second press would send the same words again.
+		draft = '';
+		if (!(await sendDirectMessage(text))) draft = draft ? `${text}\n${draft}` : text;
 	}
 
 	function composerKey(event: KeyboardEvent): void {
