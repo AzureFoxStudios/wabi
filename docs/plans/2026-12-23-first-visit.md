@@ -78,7 +78,7 @@ Repaired in both places: the worker ignores the header for build files, and the 
 
 ## What guards it
 
-- `frontend/scripts/check-first-visit.mjs`, after a build and in `ci.yml`: fails when the sign-in page needs more than 20 files or 430 kB (now 14 and 353), and has limits for the app and for pages of their own. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with.
+- `frontend/scripts/check-first-visit.mjs`, after a build and in `frontend-checks.yml`: fails when the sign-in page needs more than 20 files or 430 kB (now 14 and 353), and has limits for the app and for pages of their own. It also fails when the sign-in page uses a text that is not in the part of the language file it comes with.
 - `frontend/scripts/first-visit-browser-smoke.mjs`, with the other browser checks: the real build from the real server at desktop and phone width, in three languages: signing in, a later visit, no connection, lost files, and a page still open after an update.
 - A server test for the compressed files and their headers.
 

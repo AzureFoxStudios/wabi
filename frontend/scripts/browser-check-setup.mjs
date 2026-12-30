@@ -1,6 +1,6 @@
 // Set-up shared by the browser check scripts that serve Wabi components from their own small Vite
 // server. Keep it to things several of them need.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { basename, join } from 'node:path';
 import { createServer as createViteServer } from 'vite';
@@ -40,12 +40,22 @@ const appPagePlugin = {
 /** Not the server.watch option: SvelteKit's own settings are merged over it and turn watching on again. */
 const noWatching = { name: 'wabi-no-watching', configResolved(config) { config.server.watch = null; } };
 
+/** Worktrees often share one node_modules through a link. Vite serves only files inside the project: it refused the fonts in there, and pages got other ones without a word. */
+const linkedPackages = {
+	name: 'wabi-linked-packages',
+	configResolved(config) {
+		const packages = join(config.root, 'node_modules');
+		if (existsSync(packages)) config.server.fs.allow.push(realpathSync(packages));
+	}
+};
+
 /**
  * Vite's createServer for a browser check. Same options, plus:
  * - The app's aliases, behind any the check sets itself, and every package the app imports bundled
  *   before the first page load. Vite otherwise finds packages while the page runs, and then either
  *   reloads it in the middle of a check or leaves it blank ("504 Outdated Optimize Dep").
  *   The search follows a check's stand-ins, so the one behind the socket module is named.
+ * - Packages behind a link are served too (fonts).
  * - No file watching. SvelteKit rewrites .svelte-kit whenever a full-app server starts, and a
  *   watching neighbour then reloads its page in the middle of a check.
  * - A dependency cache of its own, because two servers must not rebuild one cache at the same time.
@@ -61,7 +71,7 @@ export function createServer(options) {
 		logLevel: 'error', // Svelte's compile warnings would bury the failure
 		...options,
 		...(ownPage && { resolve: { ...options.resolve, alias: [...aliasList(options.resolve?.alias), ...aliasList(appAliases)] } }),
-		plugins: [noWatching, ...(ownPage ? [appPagePlugin] : []), ...(options.plugins ?? [])],
+		plugins: [noWatching, linkedPackages, ...(ownPage ? [appPagePlugin] : []), ...(options.plugins ?? [])],
 		optimizeDeps: options.optimizeDeps ?? (ownPage ? { entries: ['src/routes/**/+*.svelte'], include: ['socket.io-client'] } : undefined),
 		cacheDir: options.cacheDir ?? (lane ? join(lane, name) : undefined)
 	});

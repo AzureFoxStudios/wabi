@@ -1,0 +1,79 @@
+name: Frontend checks
+
+# Everything about the page that needs no server. Another workflow has to call it: ci.yml does for
+# every pull request and every push to main, build.yml for a release tag and a run by hand.
+# No `concurrency` here: a called workflow goes by its caller's name, so the usual group would be
+# the caller's own, and it would stop itself.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  WABI_SOURCE_REVISION: ${{ github.sha }}
+
+jobs:
+  frontend-checks:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: install node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: install bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - name: Runtime toolchain fingerprint (Node2Shell floor)
+        run: node scripts/security/toolchain-fingerprint.mjs --require-bun
+
+      # Deterministic install from the committed lockfile — no fallback.
+      # (bun install --frozen-lockfile with no bun.lock checked in resolves
+      # an unrestricted graph and exits 0, so it pins nothing.)
+      - name: install dependencies (locked)
+        run: cd frontend && npm ci --no-audit --no-fund
+
+      - name: unit tests
+        run: cd frontend && bun test --isolate src/lib
+
+      - name: Calendar daylight-saving regression tests
+        run: cd frontend && TZ=America/New_York bun test src/lib/business/calendarOccurrences.test.ts src/lib/business/calendarForm.test.ts
+
+      # Build the same static SPA the server embeds so the uploaded artifact
+      # matches production shape (index.html present).
+      - name: build (static SPA)
+        run: |
+          cd frontend
+          STATIC_BUILD=1 npm run build
+          test -f build/index.html
+
+      # docs/plans/2026-12-23-first-visit.md: a page that loads much more again is noticed here.
+      - name: Size of the first visit
+        working-directory: frontend
+        run: node scripts/check-first-visit.mjs
+
+      - name: Verify PWA installation and offline app assets
+        run: |
+          cd frontend
+          npx playwright install --with-deps chromium
+          WABI_SMOKE_CHROMIUM_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')" \
+            xvfb-run -a node scripts/pwa-production-smoke.mjs
+
+      # svelte-check gates the job: currently 0 errors / warnings only.
+      # Soft-failing (continue-on-error) hid real regressions.
+      - name: svelte-check
+        run: cd frontend && bun run check
+
+      - name: upload frontend build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: frontend-build
+          path: frontend/build

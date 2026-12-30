@@ -197,7 +197,7 @@ pub(super) async fn tell_gone(state: &AppState, bot: u64) {
     }
 }
 
-/// The account the server makes for itself at its first start, while nobody uses it.
+/// The account servers made for themselves until December 2026, while nobody uses it.
 async fn is_idle_service_bot(state: &AppState, user: &User) -> bool {
     user.username.eq_ignore_ascii_case(HERMES_BOT_USERNAME) && state.bot_registry.first_key(user.user_id).await.is_some()
 }
@@ -354,7 +354,7 @@ async fn rename(State(state): State<Arc<AppState>>, auth: AuthUser, Json(input):
             false => None,
         }.ok_or_else(|| AppError::NotFound("Bot not found".into()))?;
         if user.username.eq_ignore_ascii_case(HERMES_BOT_USERNAME) {
-            return Err(AppError::BadRequest("The server uses this account by its name, so it keeps it".into()));
+            return Err(AppError::BadRequest("The server made this account itself, and it keeps its name".into()));
         }
         if !state.bot_registry.is_enabled(bot).await {
             return Err(AppError::Conflict("This AI is disconnected".into()));

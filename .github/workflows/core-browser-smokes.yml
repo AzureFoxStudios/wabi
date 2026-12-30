@@ -135,6 +135,25 @@ jobs:
           compression-level: 0
           retention-days: 3
 
+      # The Authority alone, for the pictures of change notes (changes/README.md): building it takes too
+      # long for one picture. Its name says from which state of the Rust code it is.
+      - name: Pack the Authority for the pictures
+        id: pictures
+        run: |
+          mkdir "$RUNNER_TEMP/pictures"
+          strip -o "$RUNNER_TEMP/pictures/wabi-server" target/debug/wabi-server
+          tar --zstd -cf wabi-server.tar.zst -C "$RUNNER_TEMP/pictures" wabi-server
+          state=$(node -e "import('./frontend/scripts/pictures/server-program.mjs').then(({ rustState }) => console.log(rustState()))")
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wabi-server-${{ steps.pictures.outputs.state }}
+          path: wabi-server.tar.zst
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
   authority:
     name: Disposable Authority + real app smokes
     needs: server

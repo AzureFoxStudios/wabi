@@ -24,6 +24,12 @@ USES = re.compile(r"^(\s*(?:-\s+)?uses:\s*)([^\s#]+)(\s*(?:#.*)?)$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
+def own_workflow(value: str) -> bool:
+    """A workflow of this repository, called by another one. GitHub takes it from the caller's own commit
+    and accepts no other, and its `uses:` lines are checked here like those of every workflow."""
+    return bool(re.fullmatch(r"\./\.github/workflows/[\w.-]+\.ya?ml", value)) and (ROOT / value).is_file()
+
+
 def spec_of(value: str) -> str | None:
     """Return the action-pins.json key for an already-pinned or unpinned value."""
     for key, meta in PINS.items():
@@ -50,6 +56,9 @@ def main() -> int:
                 out.append(line)
                 continue
             prefix, value, suffix = m.groups()
+            if own_workflow(value):
+                out.append(line)
+                continue
             if "@" not in value or "/" not in value:
                 problems.append(f"{p.relative_to(ROOT)}:{lineno}: unrecognised uses: {value}")
                 out.append(line)
@@ -80,7 +89,7 @@ def main() -> int:
                 if line.lstrip().startswith("#"):
                     continue
                 m = re.search(r"\buses:\s*([^\s#]+)", line)
-                if m and not SHA.fullmatch(m.group(1).rsplit("@", 1)[-1]):
+                if m and not own_workflow(m.group(1)) and not SHA.fullmatch(m.group(1).rsplit("@", 1)[-1]):
                     problems.append(f"{pathlib.Path(path).relative_to(ROOT)}:{lineno}: unpinned {m.group(1)}")
     for problem in problems:
         print(f"ERROR: {problem}", file=sys.stderr)

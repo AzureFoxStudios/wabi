@@ -584,7 +584,11 @@
     "new_kicker": "New",
     "sending": "Sending…",
     "download_file": "Download {name}",
-    "opening_encrypted": "Opening this message"
+    "opening_encrypted": "Opening this message",
+    "no_crypto_send": "This browser can't encrypt here, because the address starts with http. Nothing was sent.",
+    "no_crypto_edit": "This browser can't encrypt here, because the address starts with http. The message was not changed.",
+    "no_crypto_locked_text": "It has experimental encryption, and that doesn't work on an address that starts with http. Use a device you've read it on before: a new one only opens what is sent after it was added.",
+    "no_crypto_browser": "This browser doesn't have what experimental encryption needs. Use another browser, or the Wabi app on a computer."
   },
   "context_menu": {
     "aria_label": "Message actions",
@@ -1368,7 +1372,9 @@
     "route_server": "Through this server",
     "route_direct": "Direct (peer-to-peer)",
     "empty_title": "Not in a call",
-    "empty_body": "Join a voice room from the sidebar or from the list below."
+    "empty_body": "Join a voice room from the sidebar or from the list below.",
+    "no_mic_http": "No calls here: a browser only gives the microphone to an https address, and this one starts with http. The Wabi app on a computer can call.",
+    "no_mic_browser": "This browser gives Wabi no microphone and no camera. Try another browser, or the Wabi app on a computer."
   },
   "activity": {
     "all": "All",
@@ -1735,6 +1741,7 @@
     "add_layer": "Add layer",
     "add_vector": "+ Vector",
     "add_paint": "+ Paint",
+    "no_more_layers": "A board can have {count} layers. Delete one to add another.",
     "selected_layer": "Selected layer",
     "layer_opacity_percent": "Layer opacity percent",
     "blend": "Blend",
@@ -8760,7 +8767,14 @@
     "messaging": "You’re messaging {name}.",
     "send_message": "Send a message",
     "jump_latest": "Jump to the latest messages",
-    "latest": "Latest"
+    "latest": "Latest",
+    "no_crypto_title": "This browser can't encrypt here",
+    "no_crypto_text": "This address starts with http. Experimental encryption needs https, or the Wabi app on a computer.",
+    "no_crypto_readable": "Or send server-readable: then whoever runs this server can read it, and others in this Wi-Fi could too.",
+    "no_crypto_readable_https": "Or send server-readable: then whoever runs this server can read it.",
+    "no_crypto_send": "Send server-readable",
+    "no_crypto_sending": "Switching…",
+    "no_crypto_locked_title": "This browser can't open this conversation"
   },
   "project_tree": {
     "collapse_named": "Collapse {name}",
@@ -10411,7 +10425,7 @@
     "intro_admins": "Admins help you run the server. Only you make somebody an admin, so you can also decide this later.",
     "intro_moderators": "Moderators look after the rooms day to day and rank below admins.",
     "intro_guests": "Guests are visitors without an account. Whether they may come in at all is under {place}.",
-    "intro_bots": "Bots are accounts for programs. A new server has one, hermes-bot, which does nothing until you connect a program to it.",
+    "intro_bots": "Bots are accounts for programs. A new server has none until you add one.",
     "about_staff_peer_actions": "Off: an admin cannot mute another admin, time them out or take their role away; only you can. On: they can do it to each other, never to you.",
     "about_channel_deletion": "Deleting a channel takes it and its messages away for everyone, and the app cannot bring it back.",
     "about_word_filters_for_admins": "Word filters act on messages with words you list under {place}. A new server has none, so this matters once you add some.",
