@@ -1820,7 +1820,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 						</div>
 						<div class="center-dm-thread">
 							{#if $layoutStore.centerDmChannelId}
-								<DmConversationView context="center" channelIdProp={$layoutStore.centerDmChannelId} otherUserProp={$centerDmOtherUser} channelProp={$centerGroupChannel} />
+								<DmConversationView context="center" channelIdProp={$layoutStore.centerDmChannelId} otherUserProp={$centerDmOtherUser} channelProp={$centerGroupChannel} on:openSettings={(event) => openSettings(event.detail?.paymentSurface ?? null)} />
 							{:else}
 								<div class="center-dm-empty">
 									<Icon name="dm" size={28} />

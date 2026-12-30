@@ -15,6 +15,7 @@ const search = writable({ query: '', expanded: false });
 const me = writable<Record<string, unknown> | null>(null);
 const signOut = writable<(() => void) | null>(null);
 const showView = writable<((view: string) => void) | null>(null);
+const phone = writable(false);
 let ownWindow = false, sure = true, placeFound = true;
 let dmAnswer: { ok: boolean; channelId?: string; error?: string } = { ok: true, channelId: 'dm-1' };
 const rooms = [{ id: 'general', name: 'General', type: 'text' }, { id: 'garden', name: 'Garden Club', type: 'text' }, { id: 'dm-1', name: 'Mira', type: 'dm' }];
@@ -24,7 +25,8 @@ mock.module('$lib/components/chat/ChatHeader.svelte', () => ({ chatSearch: searc
 mock.module('$lib/confirm', () => ({ confirmAction: async () => sure }));
 mock.module('$lib/detachedSession', () => ({ isDetachedWindow: () => ownWindow }));
 mock.module('$lib/directionsAssist', () => ({ pushLocalDirectionsCard: async (...args: string[]) => { if (placeFound) called('directions')(...args); return placeFound; } }));
-mock.module('$lib/layoutStoreStates', () => ({ isMobile: writable(false) }));
+mock.module('$lib/layoutStoreStates', () => ({ isMobile: phone }));
+mock.module('$lib/layoutStoreRightPanel', () => ({ closeRightPanel: called('sheet closed') }));
 mock.module('$lib/mapWorkspace', () => ({ openFullMapTab: called('map') }));
 mock.module('$lib/modelViewportTab', () => ({ openModelViewportSurface: called('3d') }));
 mock.module('$lib/plannerWorkspace', () => ({ openPlannerSurface: called('planner') }));
@@ -51,7 +53,7 @@ async function run(line: string, channelId = 'general', openPaymentSheet: typeof
 	const read = readRoomLine(line);
 	if (read?.kind !== 'run') throw new Error(`${line} is no command`);
 	try {
-		(await prepareRoomCommand(read, { channelId, openPaymentSheet }))();
+		await (await prepareRoomCommand(read, { channelId, openPaymentSheet }))();
 	} catch (error) {
 		if (error instanceof CommandRefusal) return `refused: ${error.message}`;
 		throw error;
@@ -60,7 +62,7 @@ async function run(line: string, channelId = 'general', openPaymentSheet: typeof
 }
 
 beforeEach(() => {
-	ownWindow = false; sure = true; placeFound = true; dmAnswer = { ok: true, channelId: 'dm-1' };
+	ownWindow = false; sure = true; placeFound = true; phone.set(false); dmAnswer = { ok: true, channelId: 'dm-1' };
 	me.set({ id: 'user-1', dbUserId: 1, username: 'Kai', highestRole: 'owner', roles: ['owner'] });
 	stage.set({ channelId: 'general', searchable: true });
 	search.set({ query: '', expanded: false });
@@ -124,6 +126,15 @@ describe('where a command leads', () => {
 		expect(await run('/logout')).toBe('sign out');
 		sure = false;
 		expect(await run('/logout')).toBe('');
+	});
+
+	test('on a phone nothing opens behind the sheet the line was typed in', async () => {
+		for (const line of ['/map', '/todo', '/read', '/3d', '/business', '/mainchat']) {
+			expect([line, await run(line)]).toEqual([line, expect.not.stringContaining('sheet closed')]);
+			phone.set(true);
+			expect([line, await run(line)]).toEqual([line, expect.stringMatching(/^sheet closed, ./)]);
+			phone.set(false);
+		}
 	});
 
 	test('a window of its own has no center stage', async () => {

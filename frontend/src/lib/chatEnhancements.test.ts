@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { applyChatFilter, expandInputWithChatAlias, isChatAlias, type ChatFilterSettings } from './chatEnhancements';
+import { get } from 'svelte/store';
+import { applyChatFilter, chatFilterStore, expandInputWithChatAlias, isLoneAlias, setChatFilterSettings, type ChatFilterSettings } from './chatEnhancements';
 
 const own = (trigger: string, replacement: string, enabled = true) => ({ id: trigger, trigger, replacement, enabled });
 
@@ -27,14 +28,42 @@ describe('your own shortcuts', () => {
 	test('leave every other line alone', () => {
 		const list = [own('/shrug', 'x'), own('/off', 'y', false), own('/empty', '')];
 		for (const line of ['/shrugs', 'say /shrug', '/off', '/empty', '  two spaces ', '/']) {
-			expect(isChatAlias(line, list)).toBe(false);
 			expect(expandInputWithChatAlias(line, list)).toBe(line);
 		}
-		expect(isChatAlias('/shrug and more', list)).toBe(true);
+	});
+
+	test('take Enter from an open list only while nothing follows them', () => {
+		const list = [own('/shrug', 'x'), own('/good night', 'y'), own('/off', 'z', false)];
+		const lines = ['/shrug', ' /SHRUG ', '/good night', '/shrug and more', '/shrug :smi', '/shrugs', '/off', 'shrug'];
+		expect(lines.filter((line) => isLoneAlias(line, list))).toEqual(['/shrug', ' /SHRUG ', '/good night']);
 	});
 });
 
-test('the chat filter puts in what you chose, whatever signs are in it', () => {
-	const settings: ChatFilterSettings = { enabled: true, mode: 'censor', terms: ['rumor'], replacement: '$&!', applyToIncoming: true, applyToOutgoing: true };
-	expect(applyChatFilter('A Rumor', 'incoming', settings).text).toBe('A $&!');
+describe('the chat filter', () => {
+	const settings: ChatFilterSettings = { enabled: true, mode: 'censor', terms: ['rumor', 'kai'], replacement: '•••', applyToIncoming: true, applyToOutgoing: true };
+	const filtered = (text: string, change: Partial<ChatFilterSettings> = {}) => applyChatFilter(text, 'outgoing', { ...settings, ...change }).text;
+
+	test('puts in what you chose, whatever signs are in it', () => {
+		expect(filtered('A Rumor', { replacement: '$&!' })).toBe('A $&!');
+	});
+
+	test('covers words, and leaves whole what a cut would break', () => {
+		expect(filtered('A rumor: https://example.org/rumor/1, `rumor()`, :rumor:, @kai, #rumor and ^rumor-list. Rumors!'))
+			.toBe('A •••: https://example.org/rumor/1, `rumor()`, :rumor:, @kai, #rumor and ^rumor-list. •••s!');
+		expect(filtered('```\nrumor\n```\nrumor')).toBe('```\nrumor\n```\n•••');
+	});
+
+	test('covers a name, a link or an emoji you blocked as such', () => {
+		expect(filtered('hi @Kai :rumor: https://bad.example/a?b www.fine.example', { terms: ['@kai', ':rumor:', 'bad.example'] })).toBe('hi ••• ••• ••• www.fine.example');
+	});
+
+	test('keeps back a whole message for a word anywhere in it', () => {
+		expect(applyChatFilter('https://example.org/rumor', 'outgoing', { ...settings, mode: 'hide' }).hidden).toBe(true);
+	});
+
+	test('uses dots, because stars alone on a line draw a rule through the chat', () => {
+		// The stars were the default, and every device has them stored.
+		setChatFilterSettings({ replacement: '***' });
+		expect(get(chatFilterStore).replacement).toBe('•••');
+	});
 });

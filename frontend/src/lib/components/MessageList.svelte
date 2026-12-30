@@ -808,15 +808,12 @@
 		editText = contextMenuMessage.text;
 		contextMenuVisible = false;
 	}
-	function saveEdit(messageId: string, text?: string) {
+	/** False while the edit has to stay open: the chat filter or the encryption kept it back, and said so. */
+	async function saveEdit(messageId: string, text?: string): Promise<boolean> {
 		const next = filterOutgoing((text ?? editText).trim());
-		// The chat filter keeps it back and says so: the edit stays open.
-		if (next === null) return;
-		if (next) {
-			editMessage(activeChannelId, messageId, next);
-		}
-		editingMessageId = null;
-		editText = '';
+		if (next === null || (next && !(await editMessage(activeChannelId, messageId, next)))) return false;
+		if (editingMessageId === messageId) cancelEdit();
+		return true;
 	}
 	function cancelEdit() {
 		editingMessageId = null;
@@ -2532,7 +2529,11 @@
 />
 
 <style>
+	/* It stays in sight: every click on a message deletes while it is there. */
 	.moderation-delete-toolbar {
+		position: sticky;
+		top: 8px;
+		z-index: 5;
 		display: flex;
 		align-items: center;
 		gap: 10px;

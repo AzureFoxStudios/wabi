@@ -94,7 +94,7 @@
 	export let onQuickReact: (messageId: string, emojiId: string) => void;
 	export let onToggleReaction: (messageId: string, emojiId: string) => void;
 	export let onJumpToMessage: (messageId: string) => void;
-	export let onSaveEdit: (messageId: string, text: string) => void;
+	export let onSaveEdit: (messageId: string, text: string) => Promise<boolean>;
 	export let onCancelEdit: () => void;
 	export let onEnlargeImage: (url: string, gallery?: string[]) => void;
 	export let onEnlargeVideo: (url: string) => void;

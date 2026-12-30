@@ -41,8 +41,9 @@
 	/** '#' for a channel; DM hosts pass another mark. Only read to tell a conversation from a
 	 *  channel: the empty room is named in words, never by a glyph (§2.6). */
 	export let emptyStateIcon = '#';
-	export let emptyStateSubtitle = 'No messages yet. The first one you send starts the conversation here.';
-	export let emptyStateActionLabel = 'Write the first message';
+	/** What an empty room says; without words of its own it says what an empty channel says. */
+	export let emptyStateSubtitle: string | null = null;
+	export let emptyStateActionLabel: string | null = null;
 	/** Whether there is a message box to go to. */
 	export let canWrite = true;
 	export let channelPaneInTransition: PaneTransition;
@@ -159,11 +160,11 @@
 					{#if roomTopic}<p class="stream-start__desc">{roomTopic}</p>{/if}
 				{/if}
 				{#if !postingBlocked}
-				<p class="stream-start__desc stream-start__next">{emptyStateSubtitle}</p>
+				<p class="stream-start__desc stream-start__next">{emptyStateSubtitle ?? $_('messages.empty_channel')}</p>
 				{#if canWrite}<div class="stream-start__actions">
 					<button class="w-btn w-btn--primary w-btn--sm" type="button" on:click={focusComposer}>
 						<Icon name="pencil" />
-						{emptyStateActionLabel}
+						{emptyStateActionLabel ?? $_('messages.write_first')}
 					</button>
 				</div>{/if}
 				{/if}
@@ -172,7 +173,7 @@
 			<!-- The count is said (and announced) once, by the search toolbar or the masthead's
 			     search; this block says what to try next. -->
 			<div class="stream-start stream-start--empty stream-start--search">
-				<h2 class="stream-start__title stream-start__title--quiet">No messages match “{searchInput}”</h2>
+				<h2 class="stream-start__title stream-start__title--quiet">{$_('messages.no_match', { values: { query: searchInput } })}</h2>
 				<p class="stream-start__desc">{$_('stage.search_help')}</p>
 			</div>
 		{/if}

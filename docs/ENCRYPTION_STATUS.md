@@ -68,6 +68,8 @@ The renderer never shows a message whose text is still an envelope: it shows ske
 
 Older pages and the list of pinned messages (2026-12-23, in `main` since 24 December 2026) are opened the same way, on the device. A page is drawn once its messages are open, or after 1.5 seconds with those still closed as skeleton lines. What was opened is held in memory, never written on the device (`frontend/scripts/private-history-browser-smoke.mjs` reads the browser's storage to see that).
 
+**Correcting a message (2026-12-30).** An edit is sealed again for everybody who is in the conversation now, and the server keeps only that new envelope. The client therefore seals the keys of the files, the quoted reply and the kind of the message again beside the new words; before, they were lost with the old envelope. They come from what this device has opened, never from the server's fields beside the envelope. A device that cannot open a message refuses to edit it. Somebody who joined later can read the corrected words, the quote and the file names, but not the files: their key belongs to the earlier key period (`frontend/src/lib/messageStoreEditKept.test.ts`).
+
 Proof:
 - `frontend/src/lib/e2eeHydration.test.ts` counts the requests. No requests when the keys are local; one per conversation otherwise; one more for a burst from a new device. A changed key still fails locally.
 - `frontend/scripts/e2ee-dm-open-speed-smoke.mjs`: 40 messages, 300 ms simulated latency. Before: raw envelopes on screen, 43 status requests, 2.9 s. After: no envelope ever in the page, 3 requests, about 1.2 s.

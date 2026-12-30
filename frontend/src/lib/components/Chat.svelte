@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { onMount, onDestroy, tick, createEventDispatcher } from 'svelte';
 	import { get, readable } from 'svelte/store';
-	import { showToast } from '$lib/toast';
 	import {
 		channelMessagesStore,
 		channels,
@@ -18,6 +17,7 @@
 		channelHasMoreHistory,
 		channelHistoryLoading,
 		channelHasNewerHistory,
+		channelMissedMessages,
 		channelHistoryFailed,
 		loadLatestHistory,
 		loadOlderMessages,
@@ -38,12 +38,14 @@
 	import { animationPassStore } from '$lib/animationPass';
 	import { getAuthToken } from '$lib/authSession';
 	import { paymentAccessStore, refreshPaymentAccess } from '$lib/payments/paymentAccessStore';
+	import ConversationPayment from '$lib/payments/ConversationPayment.svelte';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { getSearchEngineProvider, openExternalSearch } from '$lib/searchEngineJump';
 	import { currentChatSurface } from '$lib/whiteboard/whiteboardSurface';
 	import { activeWorkspaceView } from '$lib/workspaceNavigationState';
 	import { isRoutedChannelType, isTextLikeChannelType } from '$lib/channelTypes';
 	import { isLiveRetention } from '../../../../shared/messageRetention.js';
+	import Icon from './ui/Icon.svelte';
 	import ChannelModePlaceholder from './ChannelModePlaceholder.svelte';
 	import ChatComposer from './chat/ChatComposer.svelte';
 	import FileDropOverlay from './chat/FileDropOverlay.svelte';
@@ -76,10 +78,8 @@
 	const instanceId = Math.random().toString(36).slice(2, 8);
 	$: companion = surface === 'companion';
 	$: viewChannelId = channelId ?? $currentChannel;
-	let PaymentSheetCmp: typeof import('$lib/payments/PaymentSheet.svelte').default | null = null;
 
 	$: chatSurface = companion ? 'messages' : $currentChatSurface;
-	$: if (paymentSheetOpen && !PaymentSheetCmp) void import('$lib/payments/PaymentSheet.svelte').then((module) => (PaymentSheetCmp = module.default));
 
 	// The Project workspace owns the visible Board / Wiki / Discussion navigation.
 	// Keep this local mode so the ordinary channel stream and composer render only
@@ -116,6 +116,7 @@
 	// the message list / pinned filter chain below.
 	$: messagesForChannel = channelMessagesStore(historyKey);
 	$: messages = $messagesForChannel || [];
+	$: missedMessages = $channelMissedMessages[historyKey] || 0;
 	$: pinnedMessages = pinnedIn(messages, $channelPins[viewChannelId]);
 	$: currentChannelData = $channels.find(ch => ch.id === viewChannelId);
 	$: channelDisplayName = currentChannelData?.name || viewChannelId;
@@ -134,13 +135,11 @@
 	$: projectNews = discussionProjectId ? followProjectNews(discussionProjectId) : noProjectNews;
 	$: isLiveChannel = isLiveRetention(currentChannelData?.autoDeleteAfter);
 	$: dmCallTargetUser = getDMOtherUser(currentChannelData, $currentUser, $userLookup);
-	let paymentTargetKind: 'channel' | 'dm' | 'group' | 'workspace' | null = null;
 	$: paymentTargetLabel = (() => {
-		if (isDMChannel && dmCallTargetUser?.username) return `DM with ${dmCallTargetUser.username}`;
+		if (isDMChannel && dmCallTargetUser?.username) return $_('qrp.conv_with', { values: { name: dmCallTargetUser.username } });
 		if (isGroupChannel) return channelDisplayName;
 		return channelDisplayName ? `#${channelDisplayName}` : viewChannelId;
 	})();
-	$: paymentTargetKind = isDMChannel ? 'dm' : isGroupChannel ? 'group' : 'channel';
 	$: channelPaneAnimation = (() => {
 		const baseDuration = $animationPassStore.level === 'full' ? 340 : 250;
 		const baseDistance = $animationPassStore.level === 'full' ? 34 : 22;
@@ -152,25 +151,10 @@
 		};
 	})();
 
-	// ── Payment modals ──────────────────────────────────────────────────────────
-	let paymentSheetOpen = false;
-	let paymentSheetOpenSeed = 0;
-	let paymentSheetPrefillAmountInput: string | null = null;
-	let paymentSheetPrefillDescription: string | null = '';
-	let paymentSheetPrefillCustomerRef: string | null = '';
+	// ── Payments ────────────────────────────────────────────────────────────────
+	let paymentSheet: ConversationPayment;
 	$: paymentButtonEnabled = Boolean($currentUser?.dbUserId) && Boolean(getAuthToken()) && $paymentAccessStore.loaded && $paymentAccessStore.canCreate;
 	$: if ($currentUser?.dbUserId) void refreshPaymentAccess();
-
-	type PaymentSheetPrefill = { amountInput?: string | null; description?: string | null; customerRef?: string | null };
-
-	function openPaymentSheet(prefill: PaymentSheetPrefill = {}): void {
-		if (!paymentButtonEnabled) { showToast($_('ask.payments_sign_in'), 'info'); return; }
-		paymentSheetPrefillAmountInput = typeof prefill.amountInput === 'string' && prefill.amountInput.trim().length > 0 ? prefill.amountInput.trim() : null;
-		paymentSheetPrefillDescription = typeof prefill.description === 'string' ? prefill.description.trim() : '';
-		paymentSheetPrefillCustomerRef = typeof prefill.customerRef === 'string' ? prefill.customerRef.trim() : '';
-		paymentSheetOpenSeed += 1;
-		paymentSheetOpen = true;
-	}
 
 	// ── Composer bindings ───────────────────────────────────────────────────────
 	let chatComposer: ChatComposer;
@@ -512,9 +496,9 @@
 					followLatestMessages = true;
 					void scrollToBottom(true);
 				}}
-				aria-label="Jump to newest messages"
+				aria-label={missedMessages ? $_('messages.jump_latest_label', { values: { count: missedMessages } }) : $_('dmconv.jump_latest')}
 			>
-				<span aria-hidden="true">↓</span> Newest
+				{missedMessages ? $_('messages.jump_latest_new', { values: { count: missedMessages } }) : $_('dmconv.latest')}<Icon name="chevDown" size={16} />
 			</button>
 		{/if}
 
@@ -531,28 +515,18 @@
 				bind:replyingTo
 				bind:composerVisible
 				bind:isTextareaFocused
-				onOpenPaymentSheet={openPaymentSheet}
+				onOpenPaymentSheet={(prefill) => void paymentSheet?.show(prefill)}
 			/>
 			{/key}
 		{/if}
 	</div>
 
-		{#if PaymentSheetCmp}
-		<svelte:component this={PaymentSheetCmp}
-			isOpen={paymentSheetOpen}
-			openSeed={paymentSheetOpenSeed}
-			initialAmountInput={paymentSheetPrefillAmountInput}
-			initialDescription={paymentSheetPrefillDescription}
-			initialCustomerRef={paymentSheetPrefillCustomerRef}
-			defaultTargetLabel={paymentTargetLabel}
-			defaultTargetKind={paymentTargetKind}
-			onClose={() => {
-				paymentSheetOpen = false;
-			}}
-			onManageConnections={() => {
-				paymentSheetOpen = false;
-				dispatch('openSettings', { paymentSurface: 'connections' });
-			}}
-			defaultChannelId={viewChannelId}
+		{#key viewChannelId}
+		<ConversationPayment
+			bind:this={paymentSheet}
+			channelId={viewChannelId}
+			label={paymentTargetLabel}
+			kind={isDMChannel ? 'dm' : isGroupChannel ? 'group' : 'channel'}
+			onManageConnections={() => dispatch('openSettings', { paymentSurface: 'connections' })}
 		/>
-		{/if}
+		{/key}

@@ -361,7 +361,7 @@
 			return;
 		}
 		setPaymentSheetPrefill({
-			amountInput: '100.00',
+			amountInput: null,
 			currency: null,
 			countryCode: null,
 			description: '',
