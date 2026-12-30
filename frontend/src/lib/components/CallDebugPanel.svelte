@@ -1,7 +1,7 @@
 <!-- frontend/src/lib/components/CallDebugPanel.svelte
 	Shareable calling-diagnostics panel. Shows the metrics captured by
 	callingDiagnostics.ts (ping/jitter/loss/bitrate/packet totals) plus the
-	active transport and participant count. Works on BOTH transports: samples
+	route and participant count. Works on BOTH transports: samples
 	come from WebRTC getStats() or the wabidb relay counters + socket RTT
 	echo, tagged via the `source` row. Pure read-only view of the call
 	stores — safe to embed anywhere; MainLayout floats it over the stage.
@@ -9,6 +9,8 @@
 	never see raw transport names or lifecycle enums.
 -->
 <script lang="ts">
+	import { _ } from '$lib/i18n';
+	import { CALL_ROUTE_LABELS, currentCallRoute } from '$lib/callRoute';
 	import { activeCalls, activeVoiceChannel, callConnectionDiagnostics, callTransportState, connectionState } from '$lib/calling';
 	import { voiceChannelMembers } from '$lib/presenceStore';
 	import { callParticipantCount, formatDiag } from '$lib/components/sidebar/channelSidebarHelpers';
@@ -43,8 +45,8 @@
 		];
 		if (showTransport) {
 			items.push({
-				label: 'Transport',
-				value: `${$callTransportState.activeTransport.toUpperCase()}${d.source ? ` (${d.source === 'webrtc' ? 'WebRTC stats' : 'wabidb relay'})` : ''}`
+				label: 'Route',
+				value: `${$_($currentCallRoute ? CALL_ROUTE_LABELS[$currentCallRoute] : 'calls.route_unknown')}${d.source ? ` (${d.source === 'webrtc' ? 'WebRTC stats' : 'wabidb relay'})` : ''}`
 			});
 		}
 		if (showParticipants) {

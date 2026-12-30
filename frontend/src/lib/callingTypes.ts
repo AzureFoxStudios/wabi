@@ -108,6 +108,8 @@ export interface CallConnectionDiagnostics {
 	playbackGaps?: number | null;
 	/** Which transport produced this sample ('webrtc' | 'wabidb' | null). */
 	source?: 'webrtc' | 'wabidb' | null;
+	/** Direct connections only: whether a call helper (a TURN relay) carries them. Null while that is not known. */
+	throughHelper?: boolean | null;
 }
 
 export interface PeerConnectionState {
