@@ -28,9 +28,10 @@
     import {accept as acceptName,callAt,signatureParts,suggest} from './autocomplete';
     import {FUNCTION_CATALOG,summariesIn,type FunctionInfo} from './functionCatalog';
     import {arrowAction,canPoint,liveSpan,pointInsert,type EditMode,type PointSpan} from './pointMode';
-    import {fromSheet,cycleAbsolute,shiftFormulaText} from './refText';
+    import {cycleAbsolute,shiftFormulaText} from './refText';
+    import {rehearse} from './rehearsal';
     import {fillValues} from './fillSeries';
-    import {followMove,followOrder,followRemoval,type Followed} from './follow';
+    import {carried,followMove,followOrder,followRemoval,type Followed} from './follow';
     import {findCells,replaceInput,stepHit,type FindCell,type FindOptions} from './sheetFind';
     import {autoSumRange,excelSerial,explainError} from './cellHelpers';
     import {coveredBy,limitTo,NotTaken,placesIn,protectedUnder,takesCharts,takesTimes,whatIsLeft,THINGS,type Corners,type Places} from './sharedLimits';
@@ -129,9 +130,10 @@
     function maySend(followed:Followed){
         if($sessionState.meta&&$sessionState.meta.role!=='owner'&&[...followed].some(([sheet,cells])=>cells.some(({row,column})=>protections.some(range=>range.sheetId===sheet&&range.rows.includes(row)&&range.columns.includes(column)))))throw new Told('office.sheets.protected_formula');
         if([...followed.values()].some(cells=>cells.length>20000))throw new Told('office.sheets.history_full');
+        for(const[sheet,cells]of followed)for(const{row,column,input}of cells)if(input.length>8192)throw new Told('office.sheets.formula_too_long',{cell:cellAt({sheet,row,column})});
         return followed;
     }
-    const sendAlong=(followed:Followed)=>{for(const[sheet,cells]of followed)setCells(session.data,sheet,cells,session.origin);};
+    const sendAlong=(data:typeof session.data,followed:Followed)=>{for(const[sheet,cells]of followed)setCells(data,sheet,cells,session.origin);};
     function attempt(fn:()=>void){error='';try{fn();}catch(e){error=say(e);}}
     // ---- a shared spreadsheet holds only what its server takes (see sharedLimits.ts) ----
     let asking=false;
@@ -699,6 +701,8 @@
         event.preventDefault();
         if(cut&&!allowSelected){error=$_('office.sheets.cant_cut');return;}
         const rowIds=[...new Set(selection.map(cell=>cell.row))],columnIds=[...new Set(selection.map(cell=>cell.column))];
+        // Moved, only one of the two entries would arrive.
+        if(cut&&selection.some(cell=>heads(current!.cells[cellKey(cell.row,cell.column)]||[]).length>1)){error=$_('office.sheets.cut_conflict');return;}
         if(rowIds.length*columnIds.length>MAX_CLIP_CELLS){error=$_('office.sheets.most_cells',{values:{count:MAX_CLIP_CELLS}});return;}
         error='';
         const tsv=valuesToTsv(rowIds.map(row=>columnIds.map(column=>({text:forOthers(row,column),numeric:typeof raw(row,column)==='number'}))));
@@ -710,20 +714,16 @@
     }
     const unknownIn=(expr:Expr):boolean=>expr.type==='call'?!FORMULA_FUNCTIONS.has(expr.name)||expr.args.some(unknownIn):expr.type==='binary'?unknownIn(expr.left)||unknownIn(expr.right):expr.type==='unary'&&unknownIn(expr.value);
     /**
-     * What a cell of our own last copy has besides its text: a text of a file that looks like a number, or a formula
-     * Wabi can't work out. A cut one goes with its last result; a copy counts with other cells, so it has none.
+     * What a copy of a cell has besides its text: a text of a file that looks like a number, or a formula Wabi can't
+     * work out. The copy counts with other cells, so it has no last result.
      */
-    function carried(i:number,place:Placement,cut:boolean):Change['keep']{
+    function alsoIn(i:number,place:Placement):Change['keep']{
         const last=lastClip!,from=last.cells[last.cells.length===1?0:i],source=book.sheets.find(sheet=>sheet.id===last.sheet),versions=source&&from?heads(source.cells[cellKey(from.row,from.column)]||[]):[],version=versions[0];
         if(versions.length!==1||inputOf(version,book,last.sheet)!==last.clip.cells.flat()[last.cells.length===1?0:i])return undefined;
-        const{literal,expression,cached,parseError,imported}=version;
+        const{literal,expression}=version;
         if(literal!==undefined)return{literal};
-        if(expression&&unknownIn(expression)){
-            if(cut)return{expression,...(cached===undefined?{}:{cached}),...(imported&&!version.input.includes('^')?{imported}:{})};
-            if(last.sheet!==current!.id)return undefined;
-            return{expression:shiftFormula(expression,book,rowOf(place.r)-(sheetRow.get(from.row)??0),place.c-(colIndex.get(from.column)??0))};
-        }
-        return cut&&parseError&&cached!==undefined?{parseError,cached,...(imported?{imported}:{})}:undefined;
+        if(!expression||!unknownIn(expression)||last.sheet!==current!.id)return undefined;
+        return{expression:shiftFormula(expression,book,rowOf(place.r)-(sheetRow.get(from.row)??0),place.c-(colIndex.get(from.column)??0))};
     }
     function paste(event:ClipboardEvent){
         if(!editable||!current||inEditor(event))return;event.preventDefault();
@@ -738,20 +738,21 @@
             // What was cut moves once. Pasted again, or in another spreadsheet, it is a copy like any other.
             if(clip?.cut&&!(lastClip?.clip.cut&&lastClip.tsv===plain))clip={...clip,cut:false};
             // What was cut goes as it stands now: somebody may have put a row in since, and its formulas went along.
-            const cutHome=clip?.cut?book.sheets.find(other=>other.id===lastClip!.sheet):undefined;
-            if(clip&&cutHome){
-                const width=clip.columns,rowIds=new Set(cutHome.rows.map(row=>row.id)),columnIds=new Set(cutHome.columns.map(column=>column.id));
-                clip={...clip,cells:clip.cells.map((line,r)=>line.map((input,c)=>{
-                    const cell=lastClip!.cells[r*width+c],now=heads(cutHome.cells[cellKey(cell.row,cell.column)]||[]);
-                    return rowIds.has(cell.row)&&columnIds.has(cell.column)&&now.length<2?now[0]?inputOf(now[0],book,cutHome.id):'':input;
-                }))};
-            }
+            const asItWas=snapshot(session.data),cutHome=clip?.cut?asItWas.sheets.find(other=>other.id===lastClip!.sheet):undefined,goal=asItWas.sheets.find(other=>other.id===sheet.id)!;
             // Cut here, pasted on another sheet: the cells leave the first one, and their formulas keep pointing there.
-            const cutFrom=clip?.cut?book.sheets.find(other=>other.id===lastClip!.sheet&&other.id!==sheet.id):undefined;
-            if(clip&&cutFrom){
-                const own=$sessionState.meta?.role==='owner';
-                if(!own&&lastClip!.cells.some(cell=>protections.some(range=>range.sheetId===cutFrom.id&&range.rows.includes(cell.row)&&range.columns.includes(cell.column))))throw new Told('office.sheets.cut_protected');
-                clip={...clip,cells:clip.cells.map(line=>line.map(input=>fromSheet(input,cutFrom.name)))};
+            const cutFrom=cutHome&&cutHome!==goal?cutHome:undefined;
+            if(cutFrom&&$sessionState.meta?.role!=='owner'&&lastClip!.cells.some(cell=>protections.some(range=>range.sheetId===cutFrom.id&&range.rows.includes(cell.row)&&range.columns.includes(cell.column))))throw new Told('office.sheets.cut_protected');
+            let goes:ReturnType<typeof carried>[]=[];
+            if(clip&&cutHome){
+                const width=clip.columns,texts=clip.cells,rowIds=new Set(cutHome.rows.map(row=>row.id)),columnIds=new Set(cutHome.columns.map(column=>column.id));
+                goes=lastClip!.cells.map((cell,i)=>{
+                    const now=heads(cutHome.cells[cellKey(cell.row,cell.column)]||[]);
+                    if(now.length>1)throw new Told('office.sheets.cut_conflict');
+                    // Its row was removed since: what it said when it was cut.
+                    if(!rowIds.has(cell.row)||!columnIds.has(cell.column))return carried({id:'',cell:'',parents:[],input:texts[Math.floor(i/width)][i%width]},asItWas,cutHome,goal);
+                    return now[0]?carried(now[0],asItWas,cutHome,goal):{input:texts[Math.floor(i/width)][i%width]};
+                });
+                clip={...clip,cells:texts.map((line,r)=>line.map((_text,c)=>goes[r*width+c].input))};
             }
             const placements:Placement[]=clip
                 ?placeClip(clip,at,selection.length>1?bounds:null,{rows:sheet.rows.length,columns:columns.length},rowOf)
@@ -759,23 +760,28 @@
             const foreign=!clip;
             if(placements.length>MAX_CLIP_CELLS)throw new Told('office.sheets.most_cells',{count:MAX_CLIP_CELLS});
             if(placements.some(place=>place.r>=rows.length||place.c>=columns.length))throw new Told('office.sheets.paste_no_room');
+            const wentTo=cutHome?placements.slice(0,lastClip!.cells.length).map(place=>({sheet:sheet.id,row:rows[place.r].id,column:columns[place.c].id})):[];
+            // Put down where it came from: nothing has moved.
+            if(cutHome===goal&&wentTo.length===placements.length&&wentTo.every((to,i)=>to.row===lastClip!.cells[i].row&&to.column===lastClip!.cells[i].column)){lastClip=null;copied=new Set();return;}
             const changes=new Map<string,Change>();
-            // A cut moves the cells: clear where they were first, then write over any overlap.
-            const moving=!!clip?.cut&&lastClip!.sheet===sheet.id,home=moving?sheet:cutFrom,there=home&&{rows:new Set(home.rows.map(row=>row.id)),columns:new Set(home.columns.map(column=>column.id))};
-            // Somebody may have removed a row of them since.
+            // A cut moves the cells: clear where they were first, then write over any overlap. Somebody may have removed a row of them since.
+            const there=cutHome&&{rows:new Set(cutHome.rows.map(row=>row.id)),columns:new Set(cutHome.columns.map(column=>column.id))};
             const left=there?lastClip!.cells.filter(cell=>there.rows.has(cell.row)&&there.columns.has(cell.column)):[];
-            if(moving)for(const cell of left)changes.set(cellKey(cell.row,cell.column),{...cell,input:'',look:{}});
+            if(cutHome&&!cutFrom)for(const cell of left)changes.set(cellKey(cell.row,cell.column),{...cell,input:'',look:{}});
             const ways=new Map<number,typeof way>();if(foreign)for(const c of new Set(placements.map(place=>place.c)))ways.set(c,wayOfList(placements.filter(place=>place.c===c).map(place=>place.input),way));
             const ours=!!clip&&!!lastClip&&lastClip.tsv===plain;
-            placements.forEach((place,i)=>{const row=rows[place.r].id,column=columns[place.c].id,keep=ours?carried(i,place,lastClip!.clip.cut):undefined;changes.set(cellKey(row,column),{row,column,...(foreign?understood(place.input,sheet.id,row,column,ways.get(place.c)):{input:place.input,look:place.look}),...(keep?{keep}:{})});});
+            placements.forEach((place,i)=>{const row=rows[place.r].id,column=columns[place.c].id,keep=cutHome?(goes[i]??goes[0])?.keep:ours?alsoIn(i,place):undefined;changes.set(cellKey(row,column),{row,column,...(foreign?understood(place.input,sheet.id,row,column,ways.get(place.c)):{input:place.input,look:place.look}),...(keep?{keep}:{})});});
             const list=[...changes.values()];permitted(list);
-            const wentTo=moving||cutFrom?placements.slice(0,lastClip!.cells.length).map(place=>({sheet:sheet.id,row:rows[place.r].id,column:columns[place.c].id})):[];
-            const follow=(now:WorkbookSnapshot)=>followMove(now,lastClip!.sheet,lastClip!.cells,wentTo,asItWas),asItWas=snapshot(session.data);
+            const follow=(now:WorkbookSnapshot)=>followMove(now,lastClip!.sheet,lastClip!.cells,wentTo,asItWas);
             if(wentTo.length){const{formulas,apart}=follow(asItWas);if(apart.length)throw new Told('office.sheets.move_apart');maySend(formulas);}
-            setCells(session.data,sheet.id,list,session.origin);
-            if(cutFrom)setCells(session.data,cutFrom.id,left.filter(cell=>cutFrom.cells[cellKey(cell.row,cell.column)]).map(cell=>({...cell,input:''})),session.origin);
-            if(wentTo.length){noteMove(session.data,sheet.id,session.origin);sendAlong(follow(snapshot(session.data)).formulas);}
-            if(moving||cutFrom)lastClip=null;
+            const write=(data:typeof session.data)=>{
+                setCells(data,sheet.id,list,session.origin);
+                if(cutFrom)setCells(data,cutFrom.id,left.filter(cell=>cutFrom.cells[cellKey(cell.row,cell.column)]).map(cell=>({...cell,input:''})),session.origin);
+                if(wentTo.length){noteMove(data,sheet.id,session.origin);sendAlong(data,follow(snapshot(data)).formulas);}
+            };
+            if(cutHome||(isShared&&list.length>200))rehearse(session.data,isShared,write,new Told('office.sheets.too_large'));
+            write(session.data);
+            if(cutHome)lastClip=null;
             copied=new Set();
             // The pasted block becomes the selection, as in Excel (one cell over a selection keeps that selection).
             if(!(clip&&clip.rows===1&&clip.columns===1&&selection.length>1)&&placements.length>1){endRow=rows[Math.max(...placements.map(place=>place.r))].id;endColumn=columns[Math.max(...placements.map(place=>place.c))].id;}
@@ -830,7 +836,11 @@
     function axis(kind:'rows'|'columns',remove=false){if(!current)return;attempt(()=>{
         if(!commit())throw new Told('office.sheets.finish_cell');permitted([]);const id=kind==='rows'?selectedRow:selectedColumn;
         if(remove&&$sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===current!.id&&(kind==='rows'?range.rows:range.columns).includes(id)))throw new Told('office.sheets.axis_protected');
-        if(remove){const followed=maySend(followRemoval(book,current!.id,kind,id));if(axes(sheets(session.data).get(current!.id)!,kind).length>1)sendAlong(followed);removeAxis(session.data,current!.id,kind,id,session.origin);}else insertAxis(session.data,current!.id,kind,(kind==='rows'?current!.rows:current!.columns).findIndex(item=>item.id===id)+1,session.origin);
+        if(remove){
+            const sheet=current!.id,followed=maySend(followRemoval(book,sheet,kind,id)),write=(data:typeof session.data)=>{if(axes(sheets(data).get(sheet)!,kind).length>1)sendAlong(data,followed);removeAxis(data,sheet,kind,id,session.origin);};
+            if(followed.size)rehearse(session.data,isShared,write,new Told('office.sheets.too_large'));
+            write(session.data);
+        }else insertAxis(session.data,current!.id,kind,(kind==='rows'?current!.rows:current!.columns).findIndex(item=>item.id===id)+1,session.origin);
     });}
     /** Ctrl+D and Ctrl+R: copy the top row (or left column) of the selection across the rest; one cell copies from the cell above (or left). */
     function fillBlock(direction:'down'|'right'){
@@ -1070,19 +1080,17 @@
     const ownersOnly=(rule:typeof selectionCorners,places:Places)=>underRule(rule,places)!=='';
     const ownersRules=$derived.by(()=>{dataEpoch;const places=ysheet&&placesIn(ysheet);return new Set(places?cfList.filter(rule=>ownersOnly(rule,places)).map(rule=>rule.id):[]);});
     const selectionOwnersOnly=$derived.by(()=>{dataEpoch;return!!ysheet&&ownersOnly(selectionCorners,placesIn(ysheet));});
-    /** What one formula adds to a file when it is written again, and what a server takes altogether (12 MB), with some room left. */
-    const BYTES_PER_FORMULA=750,LARGEST_SHARED=11*1024*1024;
     function cellAt(place:{sheet:string;row:string;column:string}):string{
         const sheet=book.sheets.find(({id})=>id===place.sheet),name=sheet?`${columnName(sheet.columns.findIndex(({id})=>id===place.column))}${sheet.rows.findIndex(({id})=>id===place.row)+1}`:'';
         return sheet&&sheet.id!==current?.id?`${sheet.name} ${name}`:name;
     }
-    async function askApart(names:string,ids:string[]){
-        const all=names.split('\n'),count=all.length,shown=all.slice(0,5).join(', ')+(count>5?' …':'');
+    async function askApart(all:string[],ids:string[],agreed:string){
+        const count=all.length,shown=all.slice(0,5).join(', ')+(count>5?' …':'');
         const yes=await confirmAction({title:$_('office.sheets.order_apart_title'),body:$_('office.sheets.order_apart',{values:{count,cells:shown}}),confirm:$_('office.sheets.order_apart_yes'),cancel:$_('common.cancel')});
         // Somebody may have changed the sheet, or the view, while the question stood there.
-        if(yes&&!disposed&&rows.length===ids.length&&rows.every((row,i)=>row.id===ids[i]))applyOrder(names);
+        if(yes&&!disposed&&rows.length===ids.length&&rows.every((row,i)=>row.id===ids[i]))applyOrder(agreed);
     }
-    /** `agreed`: the person was told which formulas will count other rows. */
+    /** `agreed`: the formulas the person was told about, as they were then, that will count other rows. */
     function applyOrder(agreed=''){
         attempt(()=>{
             if(!commit()||!current||!ysheet)return;
@@ -1094,13 +1102,13 @@
             if(joinedCells(ysheet,current.rows,current.columns,current.cells).some(({r0,r1})=>goesTo.slice(r0,r1+1).some((place,i)=>place!==goesTo[r0]+i)))throw new Told('office.sheets.order_joined');
             // What a formula fills into the rows below it starts again wherever the formula ends up, beside other rows than now.
             if(Object.entries(calculations.filled??{}).some(([to,from])=>to.startsWith(current!.id+'/')&&to.split('|')[0]!==from.split('|')[0]))throw new Told('office.sheets.order_filled');
-            const{formulas,apart}=followOrder(snapshot(session.data),current.id,ids),followed=maySend(formulas);
-            const count=[...followed.values()].reduce((sum,cells)=>sum+cells.length,0);
-            if(session.record.meta&&count>500&&Y.encodeStateAsUpdate(session.doc).byteLength+count*BYTES_PER_FORMULA>LARGEST_SHARED)throw new Told('office.sheets.order_too_large',{count});
-            const names=[...new Set(apart.map(cellAt))].join('\n');
-            if(names!==agreed){void askApart(names,ids);return;}
+            const now=snapshot(session.data),sheet=current.id,{formulas,apart}=followOrder(now,sheet,ids),followed=maySend(formulas);
+            const count=[...followed.values()].reduce((sum,cells)=>sum+cells.length,0),write=(data:typeof session.data)=>{sendAlong(data,followed);reorderRows(data,sheet,ids,session.origin);};
+            rehearse(session.data,isShared,write,new Told('office.sheets.order_too_large',{count}));
+            const asked=[...new Set(apart.map(({sheet,row,column})=>[sheet,row,column,...heads(now.sheets.find(({id})=>id===sheet)!.cells[cellKey(row,column)]).map(({id})=>id)].join('|')))].sort().join();
+            if(apart.length&&asked!==agreed){void askApart([...new Set(apart.map(cellAt))],ids,asked);return;}
             if(ownChart?.sheet===current.id)ownChart={...ownChart,chart:{...ownChart.chart,...cornersAfter(ysheet,ids,ownChart.chart)}};
-            sendAlong(followed);reorderRows(session.data,current.id,ids,session.origin);sort='none';
+            write(session.data);sort='none';
         });
     }
     /** 30/12/2026, 5 % and 1,5 mean the same in a rule as in a cell. The rules about letters keep what was typed. */

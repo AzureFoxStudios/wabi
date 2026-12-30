@@ -98,3 +98,9 @@ export function shiftFormula(expr:Expr,book:WorkbookSnapshot,dr:number,dc:number
     switch(expr.type){case'ref':return shift(expr);case'range':return{...expr,from:shift(expr.from),to:shift(expr.to)};case'unary':return{...expr,value:shiftFormula(expr.value,book,dr,dc)};case'binary':return{...expr,left:shiftFormula(expr.left,book,dr,dc),right:shiftFormula(expr.right,book,dr,dc)};case'call':return{...expr,args:expr.args.map(e=>shiftFormula(e,book,dr,dc))};default:return expr;}
 }
 export function literal(input:string):Scalar{if(input==='')return null;if(input.startsWith("'"))return input.slice(1);if(/^(?:true|false)$/i.test(input))return input.toLowerCase()==='true';if(/^[+-]?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(input)){const n=Number(input);if(Number.isFinite(n))return n;}return input;}
+/**
+ * A CSV file came in with every column as text, so its numbers are texts too. An Excel file knows the difference:
+ * it has numbers of its own or formulas, and what is text in there is meant.
+ */
+export const onlyText = (sheet: SheetSnapshot) =>
+	!Object.values(sheet.cells).some((versions) => versions.some(({ imported, literal: kept, input }) => imported && (typeof kept === 'number' || typeof kept === 'boolean' || (kept === undefined && input.startsWith('=')))));
