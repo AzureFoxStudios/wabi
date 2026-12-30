@@ -171,7 +171,8 @@ test('voices without room for a moment only: soon after that all the pictures ar
 	const seen = room(() => 700_000, 60_000, (viewer, now) => { viewer.noRoom = now >= 20_000 && now < 22_000; });
 	expect(seen.pictures(20_400, 22_000)).toBe(0);
 	expect(seen.without(20_000)).toBeLessThan(5_000);
-	expect(seen.pictures(27_000)).toBeGreaterThan(390_000);
+	expect(seen.pictures(25_000)).toBeGreaterThan(300_000);
+	expect(seen.pictures(35_000)).toBeGreaterThan(390_000);
 });
 
 test('a good line gets everything, however many people there are', () => {

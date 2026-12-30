@@ -8,8 +8,9 @@
  * before an answered mark has arrived, and an answer that takes longer than this line needs on a quiet
  * moment says how long a word has to wait now. While that is too long no piece of a picture goes at all.
  *
- * How much may be under way gets less only when the answers stay late, and a picture was in their way. A lost packet holds
- * everything up for a moment, and then it comes in one go: that says nothing about how much the line carries.
+ * How much may be under way gets less only when the answers stay late. A lost packet holds everything up for a moment, and
+ * then it comes in one go: that says nothing about how much the line carries. And when the way itself has become longer, the
+ * pictures grow as fast again as at the beginning.
  */
 
 /** A word may wait this much longer than on the quiet line before the picture has to give way. */
@@ -234,7 +235,6 @@ export class CallLine {
 		this.behind = this.moments.length === MOMENTS && now - last!.at < LAST_MOMENT_MS ? Math.max(0, trip - this.quiet - this.uneven) : 0;
 		if (this.behind <= TOO_LATE_MS) return;
 		const { ahead } = this.moments.find((one) => one.trip === trip)!, got = ahead / trip;
-		if (ahead <= 0) return; // no picture is to blame
 		// When it was full, what got through says how much may be under way without anybody waiting for it.
 		const fits = ahead > this.window / 2 ? got * (this.quiet + EASY_MS) : Infinity;
 		this.window = Math.max(SMALLEST, got * this.quiet, Math.min(this.window * 0.6, fits));
@@ -255,7 +255,10 @@ export class CallLine {
 		if (now - this.slower[0].at < SLOWER_FOR_MS) return;
 		const before = this.slower.filter(({ at }) => now - at > SLOWER_FOR_MS / 2), after = this.slower.slice(before.length);
 		const slow = quickestOf(before), stays = Math.abs(slow - quickestOf(after)) < AS_SLOW_MS;
-		if (stays) this.quiet = Math.min(slow, quickestOf(after), this.quickest + SLOWER_AT_MOST_MS);
+		if (stays) {
+			this.quiet = Math.min(slow, quickestOf(after), this.quickest + SLOWER_AT_MOST_MS);
+			this.cutAt = -Infinity; // the answers were late because of the way, and not because of what was on it
+		}
 		this.slower = stays ? [] : after;
 	}
 
