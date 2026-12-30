@@ -222,6 +222,7 @@
 	{#if devicePickerOpen}
 		<div
 			class="device-picker"
+			data-toast-anchor
 			role="dialog"
 			aria-labelledby={`${dockId}-devices`}
 			bind:this={devicePickerEl}
@@ -292,7 +293,7 @@
 	<!-- `call-controls` and the Leave key's `end` class are the hooks the audio smoke harness
 	     (test/call-panel-browser-harness.ts) clicks; data-call-leave is the stable one. No style
 	     uses them. -->
-	<div class="call-dock call-controls" id={dockId} role="group" aria-label={$_('call.dock_label')} use:cornerBar>
+	<div class="call-dock call-controls" id={dockId} role="group" aria-label={$_('call.dock_label')} data-toast-anchor use:cornerBar>
 		{#each barControls as control (control)}
 			{#if control === 'mic'}
 				<Tooltip text={isMuted ? $_('call.unmute_mic') : $_('profile_card.mute_mic')} placement="top">

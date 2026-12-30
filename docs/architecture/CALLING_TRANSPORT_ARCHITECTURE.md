@@ -390,6 +390,30 @@ Relay capture starts only after correlated `wabidb-call-joined` authorization.
 Socket loss stops both encoders immediately; rejoin restarts with fresh Opus
 headers. Client and server changes to this acknowledgment must ship together.
 
+### Another microphone or speaker during a call (2026-12-30)
+
+The microphone is one choice, wherever it is made: in the settings or in the list
+in the call (`callDevices.ts`). Another one takes its place in the running call.
+Chromium passes over a mere wish for a device, so `audioCapture.ts` asks for the
+picked one with `exact`. When the microphone in use is unplugged the call takes
+the one the system uses and says which. When there is none it says that nobody
+hears this person, and goes on as soon as one is plugged in. The picked one stays
+the choice for the next call; it does not come back by itself in this one.
+
+Voices come out of three places: an `<audio>` for each direct connection, the
+graph of `callAudioGraph.ts` for the relay, and that of `spatialEngine.ts` for
+placed voices. All of them register with `callSpeaker.ts` (`playsCall`), which
+sends them to the one speaker that was picked, also those that begin later.
+Firefox cannot send a graph to another speaker, so there it plays through an
+`<audio>`. Safari on the iPhone has no choice of speakers at all.
+
+The sound of a shared screen on a direct connection has an `<audio>` of its own,
+because every picture in a call is muted. The browser is asked to leave the voices
+of the call out of that sound (`restrictOwnAudio`). A browser that does not know
+that sends them back to whoever speaks when a whole screen is shared with sound.
+
+Check in real pages: `call-devices-browser-smoke.mjs`.
+
 ## Receiving and handover
 
 Relay decoders are keyed by account, sender socket, and microphone/screen

@@ -17,6 +17,7 @@
  */
 
 import { setNativeOutputMuted, setNativeSessionVolume } from './nativeVoice';
+import { graphPlayer, playsCall } from './callSpeaker';
 
 // Browser guard without $app/environment — this module is imported (via the
 // relay) from bun:test, which cannot resolve SvelteKit virtual modules.
@@ -57,6 +58,7 @@ export function ensureCallAudioGraph(): CallAudioGraphHandle | null {
 		master = master ?? ctx.createGain();
 		master.gain.value = 1;
 		master.connect(ctx.destination);
+		playsCall(graphPlayer(ctx, master)); // for as long as the page lives
 		// Autoplay policies suspend contexts created without a user gesture
 		// (or after backgrounding). Without state tracking the graph stays
 		// suspended forever and relayed calls are silently deaf — so make

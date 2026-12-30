@@ -1,0 +1,84 @@
+/** One choice of speaker for everything a call is heard through, whether that plays already or starts later. */
+import { afterEach, expect, test } from 'bun:test';
+import { callSpeaker, callSpeakersChanged, graphPlayer, pickCallSpeaker, playsCall, throughCallSpeaker } from './callSpeaker';
+
+/** Plays on '' until it is told otherwise. The browser refuses the speakers in `refuses`. */
+class Player {
+	on = '';
+	constructor(private refuses: string[] = []) {}
+	async setSinkId(id: string) {
+		if (this.refuses.includes(id)) throw new DOMException('Requested device not found', 'NotFoundError');
+		this.on = id;
+	}
+}
+const ends: (() => void)[] = [];
+const plays = <Kind extends Player>(player: Kind) => { ends.push(playsCall(player)); return player; };
+const settle = async () => { for (let turn = 0; turn < 20; turn++) await Promise.resolve(); };
+afterEach(async () => { for (const end of ends.splice(0)) end(); await pickCallSpeaker('default'); });
+
+test('everything that plays goes there, also what starts later; what has ended is left alone', async () => {
+	const [voice, gone] = [plays(new Player()), new Player()];
+	playsCall(gone)();
+	expect(await pickCallSpeaker('headset')).toBe(true);
+	const later = plays(new Player()), element = new Player();
+	const { destroy } = throughCallSpeaker(element as never);
+	await settle();
+	expect([voice.on, gone.on, later.on, element.on, callSpeaker()]).toEqual(['headset', '', 'headset', 'headset', 'headset']);
+	destroy();
+	expect(await pickCallSpeaker('default')).toBe(true); // the browser's row for "whatever the system uses"
+	expect([voice.on, later.on, element.on, callSpeaker()]).toEqual(['', '', 'headset', '']);
+});
+
+test('one that does not start is not the choice, and what starts later goes where the rest is', async () => {
+	const voice = plays(new Player(['broken']));
+	await pickCallSpeaker('headset');
+	expect(await pickCallSpeaker('broken')).toBe(false);
+	const later = plays(new Player());
+	await settle();
+	expect([voice.on, later.on, callSpeaker()]).toEqual(['headset', 'headset', 'headset']);
+});
+
+test('a browser that plays everything where it wants says no', async () => {
+	ends.push(playsCall({}));
+	expect(await pickCallSpeaker('headset')).toBe(false);
+	expect(callSpeaker()).toBe('');
+});
+
+test('unplugged, the call is heard on the usual speaker; plugged in again, it goes back', async () => {
+	const voice = plays(new Player());
+	await pickCallSpeaker('headset');
+	callSpeakersChanged(['default', 'laptop']);
+	await settle();
+	expect([voice.on, callSpeaker()]).toEqual(['', '']);
+	callSpeakersChanged(['default', 'laptop', 'headset']);
+	await settle();
+	expect([voice.on, callSpeaker()]).toEqual(['headset', 'headset']);
+});
+
+test('where only an <audio> can choose its speaker, an audio graph plays through one', async () => {
+	const page = globalThis as Record<string, unknown>, { HTMLMediaElement: Element, Audio: Sound } = page;
+	const made: (Player & { srcObject: unknown; playing: boolean })[] = [];
+	class Media extends Player {
+		srcObject: unknown = null; playing = false;
+		constructor() { super(['broken']); made.push(this); }
+		async play() { this.playing = true; }
+		pause() { this.playing = false; }
+	}
+	Object.assign(page, { HTMLMediaElement: Media, Audio: Media });
+	try {
+		const wires = new Set(['speakers']);
+		const context = { destination: 'speakers', createMediaStreamDestination: () => ({ stream: 'the sound of the call' }) };
+		const name = (node: unknown) => node === 'speakers' ? 'speakers' : 'element';
+		const out = { connect: (to: unknown) => { wires.add(name(to)); }, disconnect: (to: unknown) => { wires.delete(name(to)); } };
+		plays(graphPlayer(context as never, out as never) as Player);
+		expect(await pickCallSpeaker('broken')).toBe(false);
+		expect([...wires]).toEqual(['speakers']);
+		await pickCallSpeaker('headset');
+		const [, element] = made;
+		expect([[...wires], element.on, element.playing, element.srcObject]).toEqual([['element'], 'headset', true, 'the sound of the call']);
+		await pickCallSpeaker('monitor');
+		expect([made.length, element.on]).toEqual([2, 'monitor']);
+		await pickCallSpeaker('default');
+		expect([[...wires], element.playing, element.srcObject]).toEqual([['speakers'], false, null]);
+	} finally { Object.assign(page, { HTMLMediaElement: Element, Audio: Sound }); }
+});

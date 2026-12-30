@@ -41,7 +41,8 @@
 		spatialAudioDiagnostics,
 		spatialSeatDebugState,
 		toggleSpatialAudioEnabled,
-		callOfflineNotice
+		callOfflineNotice,
+		screenShares as allScreenShares
 	} from '$lib/calling';
 	import {
 		selectedRemoteVideo as wabidbRemoteVideoStreams,
@@ -64,10 +65,7 @@
 		isSameIdList,
 		isSameSpeakerState,
 		sanitizePinnedIds,
-		debugSeatStyle,
-		listMediaDevices,
-		selectAudioOutput,
-		type MediaDeviceGroups
+		debugSeatStyle
 	} from './callModalHelpers';
 	import {
 		buildActiveSpeakerLevels,
@@ -101,6 +99,8 @@
 	import { callSessions, focusedCallSessionId } from '$lib/callSessionManager';
 	import { callConnectionDetailsOpen, leaveCall as leaveViewedCall, openConnectionDetails } from '$lib/callSurfaces';
 	import { activeWorkspaceView } from '$lib/workspaceNavigationState';
+	import { callDevices, lookForCallDevices, pickCallDevice } from '$lib/callDevices';
+	import { throughCallSpeaker } from '$lib/callSpeaker';
 	import CallControls from './CallControls.svelte';
 	import IncomingCallModal from './IncomingCallModal.svelte';
 	import OutgoingCallModal from './OutgoingCallModal.svelte';
@@ -122,7 +122,7 @@
 		recordingUploadWords,
 		sessionConnectionState
 	} from '$lib/callShell';
-	import { onDestroy, afterUpdate, onMount } from 'svelte';
+	import { onDestroy, afterUpdate } from 'svelte';
 
 	type CallViewportMode = 'embedded' | 'focus' | 'docked';
 
@@ -158,54 +158,11 @@
 	/** The spatial seat map lives in the stage; it is opened from the header's Call options. */
 	let spatialSeatsOpen = false;
 
-	let mediaDevices: MediaDeviceGroups | null = null;
-	let selectedAudioInputId: string | null = null;
-	let selectedAudioOutputId: string | null = null;
-	let mediaDevicesLoaded = false;
-
-	const STORAGE_AUDIO_INPUT = 'wabi-call-audio-input';
-	const STORAGE_AUDIO_OUTPUT = 'wabi-call-audio-output';
-
-	onMount(() => {
-		try {
-			const storedInput = localStorage.getItem(STORAGE_AUDIO_INPUT);
-			const storedOutput = localStorage.getItem(STORAGE_AUDIO_OUTPUT);
-			if (storedInput) selectedAudioInputId = storedInput;
-			if (storedOutput) selectedAudioOutputId = storedOutput;
-		} catch {
-			/* localStorage may be unavailable */
-		}
-	});
-
-	async function handleOpenDevicePicker() {
-		if (mediaDevicesLoaded) return;
-		mediaDevicesLoaded = true;
-		mediaDevices = await listMediaDevices();
-	}
-
-	async function handleSelectDevice(kind: 'audioinput' | 'audiooutput', deviceId: string) {
-		if (kind === 'audioinput') {
-			selectedAudioInputId = deviceId;
-			try {
-				localStorage.setItem(STORAGE_AUDIO_INPUT, deviceId);
-			} catch {
-				/* ignore */
-			}
-		} else {
-			selectedAudioOutputId = deviceId;
-			try {
-				localStorage.setItem(STORAGE_AUDIO_OUTPUT, deviceId);
-			} catch {
-				/* ignore */
-			}
-			await selectAudioOutput(deviceId);
-		}
-	}
-
 	const PRESENTER_OVERLAY_MAX_HISTORY = 24;
 	const presenterOverlayTools: PresenterOverlayTool[] = ['pen', 'arrow', 'rect', 'ellipse'];
 
 	$: spatialAudioActive = $spatialAudioRuntimeStatus.active;
+	$: sharesWithSound = $allScreenShares.filter((share) => share.stream.getAudioTracks().length > 0);
 	$: spatialQuickToggleVisible = $spatialAudioRuntimeStatus.quickToggleVisible;
 	// Stage targeting (2026-09-07): the panel shows the session the user
 	// clicked from the roster, falling back to the focused session. Lets a
@@ -1149,7 +1106,7 @@
 	</div>
 {/if}
 
-{#if $isInCall && $activeCalls.length > 0}
+{#if $isInCall && ($activeCalls.length > 0 || sharesWithSound.length > 0)}
 	<div class="remote-audio-sink" aria-hidden="true">
 		{#each $activeCalls as call (call.userId)}
 			<audio
@@ -1157,6 +1114,17 @@
 				playsinline
 				muted={$isDeafened || spatialAudioActive}
 				use:bindMediaStream={call.stream}
+				use:throughCallSpeaker
+			></audio>
+		{/each}
+		<!-- The tiles that show a shared screen are silent, so its sound plays here, too. -->
+		{#each sharesWithSound as share (share.userId)}
+			<audio
+				autoplay
+				playsinline
+				muted={$isDeafened || spatialAudioActive}
+				use:bindMediaStream={share.stream}
+				use:throughCallSpeaker
 			></audio>
 		{/each}
 	</div>
@@ -1416,11 +1384,11 @@
 				onPresenterOverlayUndo={undoPresenterOverlay}
 				onPresenterOverlayRedo={redoPresenterOverlay}
 				onPresenterOverlayClear={clearPresenterOverlay}
-				devices={mediaDevices}
-				selectedAudioInputId={selectedAudioInputId}
-				selectedAudioOutputId={selectedAudioOutputId}
-				onOpenDevicePicker={handleOpenDevicePicker}
-				onSelectDevice={handleSelectDevice}
+				devices={$callDevices.all}
+				selectedAudioInputId={$callDevices.microphone}
+				selectedAudioOutputId={$callDevices.speaker}
+				onOpenDevicePicker={() => void lookForCallDevices()}
+				onSelectDevice={(kind, deviceId) => void pickCallDevice(kind, deviceId)}
 			/>
 		</section>
 	</div>

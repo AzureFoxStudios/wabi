@@ -205,9 +205,17 @@ export function prepareActiveAudioCaptureSession(
 	return replace ? captureOwner.replace(commit) : captureOwner.ensure(commit);
 }
 
+let microphoneGone: (() => void) | null = null;
+/** `run` when the microphone in use ends by itself: unplugged, or its battery is empty. */
+export function onMicrophoneGone(run: () => void): void {
+	microphoneGone = run;
+}
+
 export async function createAudioCaptureSession(): Promise<LocalAudioCaptureSession> {
 	const mode = resolveEffectiveAudioProcessingMode();
 	const sourceStream = await requestAudioSourceStream(mode);
+	// `stop()` does not come here, only the device itself.
+	sourceStream.getAudioTracks()[0]?.addEventListener('ended', () => { if (captureOwner.current?.sourceStream === sourceStream) microphoneGone?.(); });
 
 	if (mode === 'dsp') {
 		try {
@@ -232,15 +240,10 @@ export async function createAudioCaptureSession(): Promise<LocalAudioCaptureSess
 	};
 }
 
-function isRecoverableMediaDeviceError(error: unknown): error is DOMException {
-	return (
-		error instanceof DOMException &&
-		(error.name === 'NotFoundError' ||
-			error.name === 'OverconstrainedError' ||
-			error.name === 'NotReadableError' ||
-			error.name === 'AbortError')
-	);
-}
+const nameOf = (error: unknown): string => (error as Error | undefined)?.name ?? '';
+/** The device that was asked for is not plugged in. Not every browser calls this one a DOMException. */
+const notThere = (error: unknown): boolean => ['NotFoundError', 'OverconstrainedError'].includes(nameOf(error));
+const isRecoverableMediaDeviceError = (error: unknown): boolean => notThere(error) || ['NotReadableError', 'AbortError'].includes(nameOf(error));
 
 /** Without https there is no `mediaDevices` at all, and asking for a microphone would only crash. */
 export function assertMediaDevicesAvailable(): void {
@@ -260,9 +263,10 @@ async function requestAudioSourceStream(mode: EffectiveAudioProcessingMode): Pro
 	if (preferredMicId) {
 		attempts.push({
 			label: 'preferred microphone',
+			// Without `exact` it is a wish, and a browser may pass over it. Chromium does.
 			audio: {
 				...baseAudioConstraints,
-				deviceId: preferredMicId
+				deviceId: { exact: preferredMicId }
 			},
 			clearPreferredDevice: true
 		});
@@ -291,7 +295,7 @@ async function requestAudioSourceStream(mode: EffectiveAudioProcessingMode): Pro
 			if (!isRecoverableMediaDeviceError(error)) {
 				throw error;
 			}
-			if (attempt.clearPreferredDevice) {
+			if (attempt.clearPreferredDevice && !notThere(error)) { // one that is only unplugged stays the choice
 				console.warn('[WebRTC] Preferred microphone failed, clearing saved mic device preference:', error);
 				setPreferredMicDeviceId(null);
 			} else {
@@ -317,7 +321,7 @@ export async function requestCameraStream(): Promise<MediaStream> {
 			label: 'preferred camera',
 			video: {
 				...CAMERA_CONSTRAINTS,
-				deviceId: preferredCameraId
+				deviceId: { exact: preferredCameraId }
 			},
 			clearPreferredDevice: true
 		});
@@ -346,7 +350,7 @@ export async function requestCameraStream(): Promise<MediaStream> {
 			if (!isRecoverableMediaDeviceError(error)) {
 				throw error;
 			}
-			if (attempt.clearPreferredDevice) {
+			if (attempt.clearPreferredDevice && !notThere(error)) { // one that is only unplugged stays the choice
 				console.warn('[WebRTC] Preferred camera failed, clearing saved camera preference:', error);
 				setPreferredCameraDeviceId(null);
 			} else {
