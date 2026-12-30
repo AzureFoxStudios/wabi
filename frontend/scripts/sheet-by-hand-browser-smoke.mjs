@@ -1,0 +1,132 @@
+// A hand in a spreadsheet. While somebody writes in a cell, copy, paste and the mouse belong to the text. In a
+// sorted or filtered view, picked cells, AutoSum and a filled block mean the rows somebody sees, under their own
+// numbers. Choosing between two people's entries changes the cell it was asked about. And the numbers are right.
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { cell, choose, create, open, shows, type } from './office-files.mjs';
+import { startApp } from './signed-in-page.mjs';
+
+const app = await startApp(chromium);
+const SHEET = 'sheets';
+const bar = (page) => page.locator('.sheet-formula__input').inputValue();
+const editor = (page) => page.locator('.sheet-cell-editor');
+const middle = async (page, name) => { const box = await cell(page, name).boundingBox(); return [box.x + box.width / 2, box.y + box.height / 2]; };
+async function drag(page, from, to) {
+	await page.mouse.move(...await middle(page, from)); await page.mouse.down();
+	await page.mouse.move(...await middle(page, to), { steps: 4 });
+	await page.waitForTimeout(100); // the grid reads the pointer once per frame
+	await page.mouse.up();
+}
+const tool = (page, name) => page.getByRole('button', { name, exact: true });
+const sort = async (page, entry) => { await page.getByRole('button', { name: /^Sort my view/ }).click(); await page.getByRole('menuitemradio', { name: entry }).click(); };
+/** The numbers beside the rows somebody sees. */
+const rowNumbers = (page, count) => page.locator('.sheet-grid tbody th.row-label').evaluateAll((heads, count) => heads.slice(0, count).map((head) => Number(head.textContent)), count);
+
+const errors = [];
+try {
+	await app.api.register('owner');
+	const anna = await app.api.register('anna');
+	await app.api('/server-center/reception/complete', { token: anna.token });
+	const page = await app.tab(await app.device({ permissions: ['clipboard-read', 'clipboard-write'] }), anna);
+	page.on('pageerror', (error) => errors.push(error.message));
+	const file = async (title, cells) => { await open(page, SHEET, await create(page, SHEET, title, cells)); };
+
+	// ---- The right numbers ----
+	await file('Household', {
+		A1: 'Rent', B1: '640', A2: 'Food', B2: '215.4', A3: 'Apples', B3: '3.2', A4: 'apple juice', B4: '2.1', A5: 'Bus', B5: 'none yet',
+		D1: '=SUMIF(A1:A5,"app*",B1:B5)', D2: '=COUNTIF(B1:B5,"<5")', D3: '=SUM(B1:B5)', D4: '=0.1+0.2=0.3', D5: '=-2^2', D6: '=2^3^2', D7: '=C9=0', D8: '=C9=""', D9: '="RENT"=A1'
+	});
+	for (const [name, text] of Object.entries({ D1: '5.3', D2: '2', D3: '860.7', D4: 'TRUE', D5: '4', D6: '64', D7: 'TRUE', D8: 'TRUE', D9: 'TRUE' })) await shows(page, name, text);
+	await app.picture(page, 'right-numbers');
+	console.log('- the numbers people know from Excel');
+
+	// ---- Copy, paste and the mouse inside a cell ----
+	await choose(page, 'F1'); await page.keyboard.type('one two');
+	await editor(page).evaluate((field) => field.setSelectionRange(0, 3));
+	await page.keyboard.press('Control+c');
+	await editor(page).evaluate((field) => field.setSelectionRange(7, 7));
+	await page.keyboard.press('Control+v');
+	assert.equal(await editor(page).inputValue(), 'one twoone');
+	const box = await editor(page).boundingBox();
+	await page.mouse.click(box.x + 14, box.y + box.height / 2);
+	assert.equal(await editor(page).inputValue(), 'one twoone', 'a click in the text keeps the cell open');
+	await page.keyboard.press('Home'); await page.keyboard.type('>');
+	await page.mouse.dblclick(box.x + 14, box.y + box.height / 2);
+	assert.equal(await editor(page).inputValue(), '>one twoone');
+	await page.keyboard.press('Enter');
+	await shows(page, 'F1', '>one twoone');
+	assert.equal(await cell(page, 'F2').innerText().then((text) => text.trim()), '');
+	console.log('- copy, paste and clicks inside a cell stay in its text');
+
+	// ---- Rows somebody sorted for themselves ----
+	const list = { A1: 'Mia', B1: '30', A2: 'Noi', B2: '10', A3: 'Lek', B3: '40', A4: 'Ana', B4: '20' };
+	await file('Points', list);
+	await choose(page, 'B1'); await sort(page, 'Selected column: descending');
+	await shows(page, 'B1', '40');
+	assert.deepEqual(await rowNumbers(page, 5), [3, 1, 4, 2, 5], 'a row keeps its number');
+	await choose(page, 'A1'); await shows(page, 'A1', 'Lek');
+	assert.deepEqual(await rowNumbers(page, 4), [3, 1, 4, 2], 'looking at another column does not sort again');
+	// The two highest: rows 3 and 1 of the sheet, which lie apart.
+	await cell(page, 'D1').dblclick(); await page.keyboard.type('=SUM(');
+	await drag(page, 'B1', 'B2');
+	assert.equal(await editor(page).inputValue(), '=SUM(B1,B3');
+	await page.keyboard.type(')'); await page.keyboard.press('Enter');
+	await shows(page, 'D1', '70');
+	await app.picture(page, 'sorted');
+	await sort(page, 'Original row order');
+	await shows(page, 'D3', '70');
+	console.log('- cells picked in a sorted view are the ones somebody pointed at');
+
+	// ---- … or filtered ----
+	await file('Shopping', { A1: 'fruit', B1: '1', A2: 'bread', B2: '2', A3: 'fruit', B3: '4', A4: 'milk', B4: '8', A5: 'fruit', B5: '16', A6: 'fruit total' });
+	await page.getByLabel('Filter my view', { exact: true }).fill('fruit');
+	await page.waitForFunction(() => document.querySelectorAll('.sheet-grid tbody th.row-label').length === 4);
+	assert.deepEqual(await rowNumbers(page, 4), [1, 3, 5, 6]);
+	await cell(page, 'B4').click();
+	await page.keyboard.press('Alt+=');
+	assert.equal(await bar(page), '=SUM(B1,B3,B5)');
+	await page.keyboard.press('Enter');
+	await shows(page, 'B4', '21');
+	await app.picture(page, 'filtered');
+	await page.getByLabel('Filter my view', { exact: true }).fill('');
+	await shows(page, 'B6', '21');
+	console.log('- AutoSum in a filtered view adds up what is in sight');
+
+	// ---- Two people wrote into one cell ----
+	await file('Together', { A1: 'before', B2: ['12', '13'], C3: 'after' });
+	await shows(page, 'B2', '#CONFLICT!');
+	await drag(page, 'B2', 'C3');
+	await page.locator('.sheet-notice').getByRole('button', { name: '13', exact: true }).click();
+	await shows(page, 'B2', '13');
+	await shows(page, 'C3', 'after');
+	assert.equal(await page.locator('.sheet-notice').count(), 0);
+	console.log('- the chosen entry goes into its own cell');
+
+	// ---- What a color rule covers, by the sheet’s own rows ----
+	await file('Colors', list);
+	await drag(page, 'B1', 'B2');
+	await page.getByRole('button', { name: 'More spreadsheet tools', exact: true }).click();
+	await page.getByRole('menuitem', { name: /^Conditional formatting/ }).click();
+	const rules = page.getByRole('region', { name: 'Conditional formatting', exact: true });
+	await rules.getByLabel('Value', { exact: true }).fill('5');
+	await rules.getByRole('button', { name: 'Add rule', exact: true }).click();
+	await rules.getByText(/^B1:B2/).first().waitFor();
+	await choose(page, 'B1'); await sort(page, 'Selected column: descending');
+	await shows(page, 'B1', '40');
+	await rules.getByText(/^B1:B2/).first().waitFor();
+	const filled = async (name) => (await cell(page, name).evaluate((node) => getComputedStyle(node).backgroundColor)) === 'rgb(255, 199, 206)';
+	assert.deepEqual([await filled('B1'), await filled('B2'), await filled('B3'), await filled('B4')], [false, true, false, true], 'the colored cells stay colored, wherever they are shown');
+	await drag(page, 'B1', 'B2');
+	await rules.getByText('the selected rows lie apart').waitFor();
+	assert(await rules.getByRole('button', { name: 'Add rule', exact: true }).isDisabled());
+	await app.picture(page, 'color-rule');
+	console.log('- a color rule stays on its cells when somebody sorts');
+
+	assert.deepEqual(errors.filter((error) => !error.includes('ResizeObserver loop')), []);
+	console.log('sheet by hand: passed');
+} catch (error) {
+	await app.failed();
+	throw error;
+} finally {
+	await app.stop();
+}
