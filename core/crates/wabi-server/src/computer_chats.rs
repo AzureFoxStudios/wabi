@@ -351,7 +351,7 @@ impl ComputerChats {
     pub fn look(&self, member: i64, has: &Has, opened: Option<&Opened>, now: i64) -> Value {
         self.with(member, now, |desk| {
             desk.looked_until = now + LOOKING_SECONDS;
-            let state = if now - desk.seen > AWAY_SECONDS { "away" } else if !desk.knows { "old" } else if !desk.shown { "hidden" } else { "connected" };
+            let state = if desk.seen == 0 || now - desk.seen > AWAY_SECONDS { "away" } else if !desk.knows { "old" } else if !desk.shown { "hidden" } else { "connected" };
             let same = has.list.as_deref() == Some(desk.list.as_str()) && has.seen <= desk.counter;
             let since = if same { has.seen } else { 0 };
             let mut chats: Vec<&Chat> = desk.chats.values().filter(|row| row.0 > since).filter_map(|row| row.1.as_ref()).collect();
