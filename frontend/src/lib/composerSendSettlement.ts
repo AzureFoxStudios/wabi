@@ -44,8 +44,10 @@ export function settleComposerUpload(
 }
 
 /** A photo or recording sent from its own dialog goes at once and alone. What waits in the card, or an
- * edit, keeps its words, reply and album. A cover chosen for the card covers the capture too. */
-export function captureDraft(draft: ComposerDraft, file: File): ComposerDraft {
+ * edit, keeps its words, reply and album; a line for Wabi (`forWabi`) stays in the field as well. A cover
+ * chosen for the card covers the capture too. */
+export function captureDraft(draft: ComposerDraft, file: File, forWabi = false): ComposerDraft {
   const alone = { ...draft, files: [file], createAlbum: false, albumName: '' };
-  return draft.files.length || draft.editing ? { ...alone, text: '', entities: [], reply: null } : alone;
+  if (draft.files.length || draft.editing) return { ...alone, text: '', entities: [], reply: null };
+  return forWabi ? { ...alone, text: '', entities: [] } : alone;
 }

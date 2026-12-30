@@ -1,5 +1,7 @@
 import type { MediaAlbumScopeType } from '$lib/api';
 import { isPrivateConversationType } from '$lib/privacy/privacyState';
+import { readSaid } from '$lib/commands/roomCommands';
+import { quotedWords } from '$lib/messageQuote';
 
 export interface FilePreview {
 	file: File;
@@ -47,9 +49,11 @@ export function isAlbumEligibleFile(file: File): boolean {
 	return file.type.startsWith('image/');
 }
 
-export function buildDefaultUploadAlbumName(channelName: string | undefined, messageInput: string): string {
+/** What a new album is called until somebody names it: the room, and the first words that go out beside the files. Covered words never become a title. */
+export function buildDefaultUploadAlbumName(channelName: string | undefined, typed: string, covered = false): string {
 	const base = channelName || 'upload';
-	const snippet = messageInput.trim().slice(0, 40);
+	const said = readSaid(typed);
+	const snippet = covered || said?.spoiler ? '' : quotedWords(said?.words ?? typed).trim().slice(0, 40).trim();
 	return snippet ? `${base} - ${snippet}` : base;
 }
 

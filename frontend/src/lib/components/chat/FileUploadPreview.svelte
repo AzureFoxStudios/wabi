@@ -26,7 +26,7 @@
 	export let albumEligibleSelection = false;
 	export let createAlbumFromUpload = false;
 	export let uploadAlbumName = '';
-	export let buildDefaultUploadAlbumName: () => string;
+	export let suggestedAlbumName = '';
 	export let onAlbumUploadToggle: (checked: boolean) => void;
 	export let onCancelUpload: () => void;
 	export let onRemoveFile: (index: number) => void;
@@ -190,7 +190,7 @@
 						{#if !targetAlbumId}
 							<label class="staged-field">
 								<span>{$_('file_upload_preview.album_name')}</span>
-								<input class="w-field w-field--chrome" type="text" bind:value={uploadAlbumName} placeholder={buildDefaultUploadAlbumName()} maxlength="80" />
+								<input class="w-field w-field--chrome" type="text" bind:value={uploadAlbumName} placeholder={suggestedAlbumName} maxlength="80" />
 							</label>
 						{/if}
 						<p class="staged-album__hint">

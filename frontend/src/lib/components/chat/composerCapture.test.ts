@@ -7,7 +7,7 @@ const between = (from: string, to: string) => composer.slice(composer.indexOf(fr
 // Files waiting in the card were thrown away when somebody took a photo or recorded a message.
 test('a photo or recording joins the files that wait and never takes their place', () => {
 	const captures = between('async function handlePhotoCapture(', 'function ensureEmojiPickerLoaded(');
-	expect(captures).toContain('captureDraft(snapshotDraft(), file)');
+	expect(captures).toContain('captureDraft(snapshotDraft(), file, forWabi(');
 	expect(captures).toContain('selectedFiles = [...selectedFiles, file];');
 	expect(captures).not.toContain('clearFilePreviews(');
 	// The dialogs close themselves. Closing them after the upload threw away a recording begun meanwhile.

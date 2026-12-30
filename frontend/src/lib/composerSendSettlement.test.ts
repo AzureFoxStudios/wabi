@@ -107,6 +107,13 @@ describe('a photo or recording from its own dialog', () => {
     expect(settleComposerUpload({ ...typed, files: [recording] }, sent, true)).toMatchObject({ files: [], text: '', reply: null, spoiler: false });
   });
 
+  test('leaves a line for Wabi in the field', () => {
+    const line = { ...draft([]), text: '/pay 5 pizza' };
+    const sent = captureDraft(line, recording, true);
+    expect(sent).toMatchObject({ files: [recording], text: '', reply: { id: 'submitted-reply' } });
+    expect(settleComposerUpload({ ...line, files: [recording] }, sent, true)).toMatchObject({ files: [], text: '/pay 5 pizza' });
+  });
+
   test('leaves an edit alone', () => {
     const edit = { ...draft([]), text: 'half an edit', reply: null, editing: { id: 'mine' } as ComposerDraft['editing'] };
     const sent = captureDraft(edit, recording);

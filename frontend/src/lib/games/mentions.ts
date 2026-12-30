@@ -1,5 +1,5 @@
 import { get } from 'svelte/store';
-import { currentUser } from '$lib/socket';
+import { currentUser } from '$lib/presenceIdentity';
 import { authSessionGeneration, getAuthToken } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
 import { createGameClient } from './client';

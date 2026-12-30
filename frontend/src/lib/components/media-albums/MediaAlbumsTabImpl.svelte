@@ -211,10 +211,6 @@
 		uploadInputElement?.click();
 	}
 
-	function getAlbumPreviewItems(albumId: number): MediaAlbumItem[] {
-		return albumPreviewMap[albumId] || [];
-	}
-
 	function closeAlbumContextMenu(): void {
 		albumContextMenu = null;
 	}
@@ -916,7 +912,7 @@
 				<EmptyState icon="image" title={scopeType === 'dm' ? $_('media_albums.no_albums_dm') : $_('media_albums.no_albums_channel')} text={$_('media_albums.create_hint')} />
 			{:else}
 				{#each albums as album (album.id)}
-					{@const previewItems = getAlbumPreviewItems(album.id)}
+					{@const previewItems = albumPreviewMap[album.id] || []}
 					<AlbumCard
 						{album}
 						{selectedAlbumId}
