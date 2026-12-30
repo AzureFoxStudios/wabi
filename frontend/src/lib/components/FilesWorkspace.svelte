@@ -44,6 +44,7 @@
 		searchFiles,
 		splitPath
 	} from '$lib/filesBrowse';
+	import { listIsAbout } from '$lib/fileSearch';
 	import { formatBytes } from '$lib/lore/workspacePresentation';
 	import { setStageHeader, clearStageHeader, type StageHeaderAction, type StageHeaderInput } from '$lib/stageHeader';
 	import { isMobile } from '$lib/layoutStoreStates';
@@ -98,7 +99,8 @@
 	let globalSearchLoading = $state(false);
 	let globalSearchError = $state<string | null>(null);
 	let globalSearchWarning = $state<string | null>(null);
-	let globalSearchTouched = $state(false);
+	/** The text the matches from all spaces belong to; empty before a search. */
+	let searched = $state('');
 	let uploadJobs = $state<UploadJob[]>([]);
 
 	$effect(() => {
@@ -171,6 +173,7 @@
 				// selection so the auto-pick effect re-resolves once spaces reload.
 				selectedChannelId = null;
 				folder = '';
+				searched = '';
 			})
 		];
 		return () => {
@@ -194,6 +197,7 @@
 	/** "All spaces" is a scope of the space picker; the selected space is kept for when you pick a result. */
 	let scopeAll = $state(false);
 	let query = $state('');
+	const searchedThis = $derived(listIsAbout(query, searched));
 	let isDragging = $state(false);
 	let fileInput = $state<HTMLInputElement | null>(null);
 	// Measured, like Notes: the stage can be narrower than the window (sidebar and dock). A guess
@@ -326,12 +330,12 @@
 
 	/** Cross-space file search (Enter to run). Partial results are kept with an honest warning. */
 	function searchAcrossSpaces(): void {
-		globalSearchTouched = true;
-		void session.searchSpaces(query, Object.values(spaces));
+		searched = query.trim();
+		void session.searchSpaces(searched, Object.values(spaces));
 	}
 
 	function clearGlobalSearch() {
-		globalSearchTouched = false;
+		searched = '';
 		void session.searchSpaces('', []);
 	}
 
@@ -555,7 +559,9 @@
 
 					{#if scopeAll}
 						<div class="files-scroll">
-							{#if globalSearchLoading}
+							{#if !searchedThis}
+								<div class="files-pad"><EmptyState as="p" title={$_('files_ws.type_query')} /></div>
+							{:else if globalSearchLoading}
 								<div class="files-pad"><Skeleton variant="row" rows={6} label={$_('files_ws.searching_all')} /></div>
 							{:else if globalSearchError}
 								<div class="files-notices">
@@ -581,14 +587,7 @@
 									</div>
 								{/if}
 								{#if !globalSearchResults.length}
-									<div class="files-pad">
-										<EmptyState
-											as="p"
-											title={globalSearchTouched && query.trim()
-												? $_('files_ws.no_matches', { values: { query: query.trim() } })
-												: $_('files_ws.type_query')}
-										/>
-									</div>
+									<div class="files-pad"><EmptyState as="p" title={$_('files_ws.no_matches', { values: { query: searched } })} /></div>
 								{:else}
 									<p class="files-count" role="status">{matchesLabel(globalSearchResults.length, globalSearchTotal)}</p>
 									<ul class="files-rows" role="list">

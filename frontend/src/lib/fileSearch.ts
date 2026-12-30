@@ -30,6 +30,11 @@ export function pathMatcher(query: string): ((path: string) => boolean) | null {
 	};
 }
 
+/** A list of matches belongs to the text it was searched for. Another one in the field is only looked for on Enter. */
+export function listIsAbout(typed: string, searched: string): boolean {
+	return searched !== '' && typed.trim() === searched;
+}
+
 /**
  * Searches one space's file list. Folders match through the files inside them. An empty query
  * matches nothing (the browser shows the folder instead).
