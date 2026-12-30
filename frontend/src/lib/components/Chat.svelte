@@ -60,6 +60,7 @@
 	import { isNearMessageBottom } from '$lib/messageViewport';
 	import { keepAround, showMessage } from '$lib/messagePagination';
 	import { createHistoryReader } from '$lib/historyView';
+	import { latestStored } from '$lib/historyWindow';
 	import { channelPins, pinnedIn } from '$lib/channelPins';
 	import { followProjectCards, NO_CARDS } from '$lib/projectCards';
 	import { followProjectNews, NO_NEWS } from '$lib/projectNews/news';
@@ -269,7 +270,8 @@
 		if (key !== lastSeenNewest) {
 			const sameRoom = lastSeenNewest.startsWith(`${historyKey}|`);
 			lastSeenNewest = key;
-			if (sameRoom && newest && newest.deliveryState && isOwnMessage(newest, $currentUser) && !$channelHasNewerHistory[historyKey]) followLatestMessages = true;
+			// One that was refused earlier only comes last again when the one behind it has arrived.
+			if (sameRoom && newest && newest.deliveryState && newest.deliveryState !== 'failed' && isOwnMessage(newest, $currentUser) && !$channelHasNewerHistory[historyKey]) followLatestMessages = true;
 		}
 	}
 	$: if (messages.length || pinnedMessages.length || $projectCards.cards.length || $projectNews !== NO_NEWS) void scrollToBottom();
@@ -342,7 +344,7 @@
 	$: if (companion && viewChannelId && messages.length && followLatestMessages
 		&& typeof document !== 'undefined' && document.visibilityState === 'visible'
 		&& chatContainer?.getClientRects().length) {
-		const readKey = `${viewChannelId}:${messages[messages.length - 1]?.id ?? ''}`;
+		const readKey = `${viewChannelId}:${latestStored(messages)?.id ?? ''}`;
 		if (readKey !== companionReadKey) {
 			companionReadKey = readKey;
 			markChannelAsRead(viewChannelId);

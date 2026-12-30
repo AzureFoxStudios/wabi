@@ -8,6 +8,7 @@ const { sendRefusalText } = await import('./limitRefusal');
 const { composerHandoff, takeComposerHandoff } = await import('./composerHandoff');
 const { editUnsent, unsentActs } = await import('./unsentActions');
 const { patience, takeUnsent, unsentMessages, unsentRow, waitingMessages } = await import('./unsentMessages');
+const { latestStored } = await import('./historyWindow');
 const { disableScope, enableScope } = await import('./wabidb/scopes/registry');
 patience.ask = patience.late = 0;
 
@@ -58,6 +59,24 @@ test('a waiting message is refused after the page was loaded again: its writer i
 	expect(next.all('message')).toEqual([]);
 	expect(rows()).toMatchObject([{ text: 'hello', deliveryError: 'Not sent: You are muted here.' }]);
 	expect(told()).toEqual([]);
+});
+
+test('what was not sent stands at the end of the room, whatever comes after it', async () => {
+	const line = await openPage([mine('m0', 'earlier')]);
+	const others = (id: string, text: string) => line.receive('message', { channelId: 'hall', message: mine(id, text, { user: 'kai', userId: 'user-2', senderStableId: 'user-2' }) });
+	await sendMessage('hall', 'soup');
+	line.receive('message-error', refused(line.all('message')[0]));
+	await settle();
+	others('m1', 'bread');
+	expect(texts()).toEqual(['earlier', 'bread', 'soup']);
+	await sendMessage('hall', 'cheese');
+	others('m2', 'wine');
+	expect(texts()).toEqual(['earlier', 'bread', 'wine', 'soup', 'cheese']);
+	// In the order of the server, which had the wine first. The soup goes on waiting for its writer.
+	line.receive('message-accepted', taken(line.all('message')[1], 'm3'));
+	await settle();
+	expect(texts()).toEqual(['earlier', 'bread', 'wine', 'cheese', 'soup']);
+	expect(latestStored(rows())?.id).toBe('m3');
 });
 
 test('no answer in time is no verdict: nothing is offered while the line stands, and the answer still counts', async () => {

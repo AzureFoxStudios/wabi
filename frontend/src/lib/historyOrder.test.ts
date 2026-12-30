@@ -26,3 +26,10 @@ test('a page that overlaps renews what is there, in its place', () => {
 	const rows = mergeHistoryMessages([said('d', 3), said('e', 3)], [said('c', 3), { ...said('d', 3), text: 'D' }], true);
 	expect(words(rows)).toBe('c D e');
 });
+
+test('an older page goes above, and what was not sent stays at the end', () => {
+	const unsent = { ...said('soup', 2), id: 'optimistic:hall:1', clientMessageId: 'optimistic:hall:1', deliveryState: 'failed' } as Message;
+	channelMessages.set({ hall: [said('c', 3), said('d', 4), unsent] });
+	page('before', [said('a', 1), said('b', 2)]);
+	expect(words(get(channelMessages).hall)).toBe('a b c d soup');
+});

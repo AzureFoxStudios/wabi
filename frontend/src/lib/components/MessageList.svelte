@@ -129,7 +129,7 @@
 	} from '$lib/placeRegistry';
 	import { messageLink } from '$lib/messageLinks';
 	import { loadNewerHistory } from '$lib/messagePagination';
-	import { WINDOW_ROWS, WINDOW_SLACK } from '$lib/historyWindow';
+	import { latestStored, WINDOW_ROWS, WINDOW_SLACK } from '$lib/historyWindow';
 	import { navigateToRef, type NavRef } from '$lib/navigateToRef';
 	import { openFullMapTab, openMapPanel, openPreferredMapSurface } from '$lib/mapWorkspace';
 	import { openMediaAlbumsSurface } from '$lib/mediaAlbumsWorkspace';
@@ -1984,13 +1984,13 @@
 		lastChannelForRenderWindow = activeChannelId;
 		messageRenderLimit = MESSAGE_RENDER_BATCH;
 		lastObservedMessageCount = messages.length;
-		lastObservedLastMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
+		lastObservedLastMessageId = latestStored(messages)?.id ?? null;
 		burstArrivalTimestamps = [];
 		burstAnimationSuppressed = false;
 		clearBurstAnimationReset();
 	}
 	$: {
-		const latestMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
+		const latestMessageId = latestStored(messages)?.id ?? null;
 		if (
 			lastObservedLastMessageId !== null &&
 			latestMessageId !== null &&
@@ -2157,7 +2157,7 @@
 		};
 	}
 	$: {
-		const latestKey = messageKeyOf(messages[messages.length - 1]);
+		const latestKey = messageKeyOf(latestStored(messages));
 		if (latestKey !== lastSeenLatestKey) {
 			// Pages loaded on the way down are not new messages.
 			if (lastSeenLatestKey && awayFromLatest && messages.length > lastSeenCount && !goesOn && !wentOn) {

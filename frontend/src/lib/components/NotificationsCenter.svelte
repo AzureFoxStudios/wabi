@@ -23,6 +23,7 @@
 	import { channels, channelMessages, channelUnreadCounts, currentUser, serverMembers, users, type User } from '$lib/socket';
 	import { friendships, startFriendshipSync, acceptFriendship, dismissFriendship } from '$lib/friendships';
 	import { followedChannelSnapshots, markFollowedChannelRead } from '$lib/followingSnapshots';
+	import { latestStored } from '$lib/historyWindow';
 	import { savedServers, switchToSavedServer, switchToSavedServerChannel } from '$lib/savedServers';
 	import { remoteFriendRequests } from '$lib/crossServerFriendRequests';
 	import { normalizeServerUrl, resolveServerUrl } from '$lib/serverUrl';
@@ -99,7 +100,7 @@
 	$: people = [...$serverMembers, ...$users];
 	$: dmAlerts = $channels
 		.filter((channel) => (channel.type === 'dm' || channel.type === 'group') && ($channelUnreadCounts[channel.id] || 0) > 0)
-		.map((channel) => ({ channel, unread: $channelUnreadCounts[channel.id] || 0, last: ($channelMessages[channel.id] || []).at(-1) }));
+		.map((channel) => ({ channel, unread: $channelUnreadCounts[channel.id] || 0, last: latestStored($channelMessages[channel.id]) }));
 	$: mentionAlerts = $channels
 		.filter((channel) => channel.type !== 'dm' && channel.type !== 'group' && ($channelUnreadCounts[channel.id] || 0) > 0)
 		.map((channel) => ({ channel, message: [...($channelMessages[channel.id] || [])].reverse().find((message) => messageMentionsUser(message, $currentUser?.username)) }))

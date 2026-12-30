@@ -331,8 +331,8 @@
 	afterUpdate(() => {
 		const newest = messages.at(-1);
 		const nextKey = `${channelId}:${messages.length}:${newest?.id || ''}`;
-		// What this person sends is shown to them, also from further up.
-		if (nextKey !== lastMessageKey && lastMessageKey.startsWith(`${channelId}:`) && newest?.deliveryState && isOwnMessage(newest, $currentUser) && !$channelHasNewerHistory[historyKey]) followLatest = true;
+		// What this person sends is shown to them, also from further up. What was refused earlier only stays last.
+		if (nextKey !== lastMessageKey && lastMessageKey.startsWith(`${channelId}:`) && !lastMessageKey.endsWith(`:${newest?.id}`) && newest?.deliveryState && newest.deliveryState !== 'failed' && isOwnMessage(newest, $currentUser) && !$channelHasNewerHistory[historyKey]) followLatest = true;
 		// Also when nothing was added: an encrypted message gets its height when it is opened.
 		if (messages !== lastMessages && followLatest) void tick().then(() => { if (followLatest && messagesContainer) messagesContainer.scrollTop = messagesContainer.scrollHeight; });
 		lastMessages = messages;

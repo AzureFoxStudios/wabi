@@ -2,6 +2,7 @@ import { browser } from '$app/environment';
 import { derived, writable, type Readable } from 'svelte/store';
 import type { Channel, Message } from './socket-types';
 import { followingPreferences } from './following';
+import { isStoredRow } from './historyWindow';
 import { normalizeServerUrl } from './serverUrl';
 
 const FOLLOW_SNAPSHOTS_STORAGE_KEY = 'wabi.followingSnapshots.v1';
@@ -243,10 +244,11 @@ export function syncFollowedChannelSnapshot(
 	messages: Message[],
 	unreadCount = 0
 ): void {
-	const previewMessages = messages
+	const stored = messages.filter(isStoredRow);
+	const previewMessages = stored
 		.slice(-MAX_PREVIEW_MESSAGES)
 		.map((message) => toPreviewMessage(message));
-	const lastMessage = messages[messages.length - 1];
+	const lastMessage = stored.at(-1);
 
 	followSnapshots.update((state) =>
 		updateSnapshot(state, serverUrl, channel.id, (current) => ({

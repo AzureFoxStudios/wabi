@@ -23,6 +23,7 @@ import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, prepareIncomingE2eeMessa
 import { E2EE_OBSERVED, isE2eeRead, keepE2eeRead, rememberE2eeRead } from './e2eeEnvelope';
 import { shouldAttemptE2eeForChannelType } from './e2eeChannelPolicy';
 import { findRow, inRuns, roomOf, rowsAt, runsOf } from './historyRuns';
+import { unsentLast } from './historyWindow';
 import { showToast } from './toast';
 import { encryptionFailureText } from './e2eeSendFailure';
 
@@ -157,7 +158,8 @@ function updateOptimisticMessage(channelId: string, matcher: (message: Message) 
 			// The echo of an edit made here brings the envelope this device sealed: its words are known.
 			return keepE2eeRead(message, { ...message, ...patch });
 		});
-		return changed ? nextMessages : existing;
+		// One that is in the room now goes before those that still are not.
+		return changed ? unsentLast(nextMessages) : existing;
 	}));
 }
 

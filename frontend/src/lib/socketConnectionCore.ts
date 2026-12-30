@@ -37,7 +37,7 @@ import { editRefusalText, limitRefusalText, sendRefusalText } from './limitRefus
 import { messageDeliveries, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
 import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
-import { isLocalRow } from './historyWindow';
+import { isLocalRow, unsentLast } from './historyWindow';
 import { _askAboutUnanswered, _messageArrived, _messageRefused, _roomArrived } from './unsentMessages';
 import { _editRefused, _messageEdited, _messageWithEditGone, _roomOfEdits } from './messageEdits';
 import { inRuns, isRun, roomsInView, rowsAt, runsOf, withoutRooms } from './historyRuns';
@@ -134,7 +134,7 @@ export function mergeHistoryMessages(existing: Message[], incoming: Message[], a
 	}
 	const merged = above ? [...added, ...held] : [...held, ...added];
 	merged.sort((left, right) => (Number(left.timestamp) || 0) - (Number(right.timestamp) || 0));
-	return dedupeMessagesKeepOrder(merged);
+	return unsentLast(dedupeMessagesKeepOrder(merged));
 }
 
 /** Collapse list items that would crash Svelte keyed {#each} blocks. */
@@ -1189,9 +1189,9 @@ export class SocketManager {
 			channelMessages.update((state) => inRuns(state, runsOf(channelId), (rows, key) => {
 				const index = at(rows);
 				if (index < 0 && !_acceptsNewMessage(key)) return rows;
-				return dedupeMessagesKeepOrder(index >= 0
+				return unsentLast(dedupeMessagesKeepOrder(index >= 0
 					? rows.map((candidate, i) => (i === index ? mergeMessageRow(candidate, message) : candidate))
-					: [...rows, message]);
+					: [...rows, message]));
 			}));
 			// Also for a message of our own, which was drawn as it was written.
 			boundHistory(channelId);

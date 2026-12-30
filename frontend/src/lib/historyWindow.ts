@@ -26,6 +26,19 @@ export function isStoredRow(message: Message): boolean {
 	return Boolean(message.id) && !String(message.id).startsWith('optimistic:') && !message.localCard;
 }
 
+/** The latest message of the room itself: what was not sent yet stands behind it. */
+export const latestStored = (rows: Message[] = []): Message | undefined => rows.findLast(isStoredRow);
+
+/** Written here and not in the room yet: on its way, waiting, or refused. */
+const isUnsent = (message: Message): boolean => isLocalRow(message) && !message.localCard;
+
+/** What was not sent stands at the end, whatever comes in, until it is in the room or taken away: nobody has to look for it. */
+export function unsentLast(rows: Message[]): Message[] {
+	const first = rows.findIndex(isUnsent);
+	if (first < 0 || rows.slice(first).every(isUnsent)) return rows;
+	return [...rows.filter((row) => !isUnsent(row)), ...rows.filter(isUnsent)];
+}
+
 /**
  * Keep `max` stored rows from one end. `cut` says whether rows fell off the other end.
  * Rows of one moment stay together: a cursor between two of them could lose or repeat one.
