@@ -266,7 +266,7 @@
   // It cannot turn encryption on either, so it is not asked what that does to an AI.
   $: noKey = whyNoKeyHere($e2eeStatusRevision);
   $: noKeyError = noKey && (e2eeStatus?.enabled || e2eeStatus?.pendingDefault) ? dmEncryptionError('check', noKey) : null;
-  $: sendGate = noKey && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, noKey ? null : aiWords);
+  $: sendGate = $_ && (noKey && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, noKey ? null : aiWords));
   // Standing choices (dm/dmSendPreferences.ts) that settle a pause without a click: one attempt
   // per conversation state, and a failure leaves the gate and its button in place.
   const autoGateTried = new Set<string>();
@@ -1089,7 +1089,7 @@
   }
   .dm-header--phone .dm-header-a {
     flex: 1 1 auto;
-    height: 52px;
+    min-height: 52px;
   }
   .dm-header--phone .dm-header-name {
     font: 600 calc(20px * var(--w-fs)) / calc(26px * var(--w-fs)) var(--w-serif);
@@ -1099,8 +1099,21 @@
     width: 44px;
     height: 44px;
   }
+  /* The name over the seal chip: side by side, a phone has no room for both, and the chip's words are never cut. */
   .dm-header--phone .dm-header-lead {
-    gap: 8px;
+    display: grid;
+    grid-template: auto auto / auto minmax(0, 1fr);
+    align-content: center;
+    gap: 0 8px;
+  }
+  .dm-header--phone .dm-header-lead :global(.dm-header-avatar) {
+    grid-row: 1 / 3;
+  }
+  .dm-header--phone .dm-header-name,
+  .dm-header--phone .dm-header-lead :global(.dm-header-seal) {
+    grid-column: 2;
+    justify-self: start;
+    max-width: 100%;
   }
 
   /* Below a 640px stage the presence line gives way to the tools; the words stay in ⋯ on phones.
