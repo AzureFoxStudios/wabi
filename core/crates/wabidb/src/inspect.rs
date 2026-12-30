@@ -57,8 +57,8 @@ pub fn contents(data_dir: &Path) -> Result<Contents> {
     })
 }
 
-/// What is wrong with the database: every page and every index is looked at.
-/// Nothing in the list: it is sound.
+/// What is wrong with the database: every page and every index is looked at, and
+/// what a start needs to know. Nothing in the list: it is sound.
 pub fn problems(data_dir: &Path) -> Result<Vec<String>> {
     look(data_dir, wrong_in)
 }
@@ -69,28 +69,41 @@ pub fn problems_at_rest(data_dir: &Path) -> Result<Vec<String>> {
 }
 
 fn wrong_in(sql: &Connection) -> Result<Vec<String>> {
-    sql.prepare("PRAGMA integrity_check")
-        .and_then(|mut query| query.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>())
-        .map(|found| found.into_iter().filter(|line| line != "ok").collect())
-        .map_err(sql_error)
+    let mut found: Vec<String> = sql
+        .prepare("PRAGMA integrity_check")
+        .and_then(|mut query| query.query_map([], |row| row.get(0))?.collect())
+        .map_err(sql_error)?;
+    found.retain(|line| line != "ok");
+    if found.is_empty() {
+        found.extend(schema::read_seq(sql).err().map(|error| error.to_string()));
+    }
+    Ok(found)
 }
 
 /// Rows that this version cannot read, a line for each table that has any. The
 /// app leaves such a row out of its lists, or says that something went wrong
 /// where the row decides something.
 pub fn unreadable(data_dir: &Path) -> Result<Vec<String>> {
-    let mut found: BTreeMap<String, (u64, String)> = BTreeMap::new();
-    look(data_dir, |sql| {
-        store::each_row(sql, |table, key, value| {
-            if let Some(Err(error)) = record_of(table, key, value) {
-                let first = || (0, format!("{}: {error}", key.escape_ascii()));
-                found.entry(table.to_owned()).or_insert_with(first).0 += 1;
-            }
-            Ok(())
-        })
-    })?;
     let line = |(table, (rows, first))| format!("{table}: {rows} row(s) cannot be read. The first is {first}");
-    Ok(found.into_iter().map(line).collect())
+    Ok(look(data_dir, unreadable_in)?.into_iter().map(line).collect())
+}
+
+/// How many rows this version cannot read.
+pub(crate) fn count_unreadable(sql: &Connection) -> Result<i64> {
+    Ok(unreadable_in(sql)?.into_values().map(|(rows, _)| rows).sum())
+}
+
+/// How many of each table, and the first of them.
+fn unreadable_in(sql: &Connection) -> Result<BTreeMap<String, (i64, String)>> {
+    let mut found = BTreeMap::new();
+    store::each_row(sql, |table, key, value| {
+        if let Some(Err(error)) = record_of(table, key, value) {
+            let first = || (0, format!("{}: {error}", key.escape_ascii()));
+            found.entry(table.to_owned()).or_insert_with(first).0 += 1;
+        }
+        Ok(())
+    })?;
+    Ok(found)
 }
 
 /// Write the database as it is at this moment to `target`, a new file. Returns
@@ -310,6 +323,21 @@ mod tests {
         let told = contents(dir.path()).unwrap_err().to_string();
         assert!(told.contains("there is no wabi.sqlite3 in it"), "{told}");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "looking makes nothing");
+    }
+
+    /// Every page is as SQLite wrote it, and no server starts on it.
+    #[tokio::test]
+    async fn a_database_that_does_not_know_its_last_change_is_not_sound() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(open(dir.path()).await);
+        assert_eq!(problems_at_rest(dir.path()).unwrap(), Vec::<String>::new());
+        let sql = Connection::open(store::path_in(dir.path())).unwrap();
+        sql.execute("DELETE FROM about WHERE name = 'seq'", []).unwrap();
+        drop(sql);
+        for found in [problems(dir.path()), problems_at_rest(dir.path())] {
+            let found = found.unwrap();
+            assert!(found.len() == 1 && found[0].contains("the number of the last change"), "{found:?}");
+        }
     }
 
     #[tokio::test]

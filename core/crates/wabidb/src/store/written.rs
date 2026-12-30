@@ -3,7 +3,8 @@
 //!
 //! The log begins with 32 bytes about itself. Then come the pages, each with 24
 //! bytes in front that begin with its number. When everything is in the file,
-//! SQLite writes from the front again, and gives the log two new numbers for that.
+//! SQLite writes from the front again, and gives the log two new numbers for that,
+//! which are also in front of every page.
 
 use super::connection::log_of;
 use std::fs::File;
@@ -25,7 +26,8 @@ impl Written {
     }
 
     /// The pages since the last time. It has to be asked after every save, before
-    /// the log can begin again. `pages`: how many there are in it now.
+    /// the log can begin again. `pages`: how many there are in it now. After an error
+    /// nobody knows which pages were written; the next time it says the later ones.
     pub(super) fn since_the_last_time(&mut self, pages: u64) -> std::io::Result<Vec<u32>> {
         if pages == 0 {
             return Ok(Vec::new());
@@ -43,13 +45,16 @@ impl Written {
         }
         let page_size = u32::from_be_bytes([about[8], about[9], about[10], about[11]]);
         let mut written = Vec::new();
-        for page in self.told..pages {
-            let mut number = [0; 4];
+        for page in std::mem::replace(&mut self.told, pages)..pages {
+            let mut front = [0; 16];
             file.seek(SeekFrom::Start(32 + page * (24 + u64::from(page_size))))?;
-            file.read_exact(&mut number)?;
-            written.push(u32::from_be_bytes(number));
+            file.read_exact(&mut front)?;
+            let number = u32::from_be_bytes([front[0], front[1], front[2], front[3]]);
+            if number == 0 || front[8..] != self.which {
+                return Err(std::io::Error::other("a page of the write-ahead log is not one of this log"));
+            }
+            written.push(number);
         }
-        self.told = pages;
         Ok(written)
     }
 }

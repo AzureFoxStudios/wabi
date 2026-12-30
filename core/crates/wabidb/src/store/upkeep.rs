@@ -262,7 +262,14 @@ impl Thread<'_> {
     /// `false`: that were the last ones.
     fn look_at_some(&mut self, look: &mut Look) -> Result<bool> {
         if std::mem::take(&mut look.all) {
-            look.pages = Box::new(1..=gaps::pages(self.sql()?)?);
+            let pages = gaps::pages(self.sql()?)?;
+            if pages.is_none() {
+                tracing::warn!(
+                    "the database has 128 GB or was changed by another program, so old copies of rows that \
+                     SQLite leaves in it are not looked for"
+                );
+            }
+            look.pages = Box::new(1..=pages.unwrap_or(0));
         }
         let some: Vec<u32> = look.pages.by_ref().take(AT_ONCE).collect();
         let found = gaps::find(self.sql()?, &some)?;

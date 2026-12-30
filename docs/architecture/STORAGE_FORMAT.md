@@ -54,7 +54,7 @@ Use SQLite's own tools on the file only while no server runs, or `wabidb-cli`
 
 | Table | Key | What it holds |
 |---|---|---|
-| `about` | name | One row for each fact about the file: `seq` (the number of the last change), `mark` (16 random bytes, new with every new file), `root_key` (a name for the root key it belongs to, not the key), `latest_time`, after a move `imported_at`, `imported_log`, `older_files_put_away`, and after a full disk `tried`. |
+| `about` | name | One row for each fact about the file: `seq` (the number of the last change), `mark` (16 random bytes, new with every new file), `root_key` (a name for the root key it belongs to, not the key), `latest_time`, after a move `imported_at`, `imported_log`, `imported_unreadable` (how many rows could not be read then), `older_files_put_away`, and after a full disk `tried`. |
 | `messages` | room and message id | The latest version of each message. |
 | `message_versions` | room, time, number of the change, message id | The same messages in the order they were written. An edit or a delete replaces the row, so no old text stays. |
 | `channels` | room id | The room, as JSON. |

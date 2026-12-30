@@ -190,15 +190,20 @@ fn open_or_begin(path: &Path, may_begin: impl FnOnce() -> Result<()>) -> Result<
     }
     // A server that ended in the middle of something left its last changes in
     // the log, and with them rows as they were before.
-    let full = match connection::empty_log(&mut sql, Duration::ZERO) {
-        Ok(_) => false,
+    let (emptied, full) = match connection::empty_log(&mut sql, Duration::ZERO) {
+        Ok(emptied) => (emptied, false),
         // Everything is there and can be read. Changes are refused until there
         // is room.
-        Err(WabiError::Database { fault: DatabaseFault::Full, .. }) => true,
+        Err(WabiError::Database { fault: DatabaseFault::Full, .. }) => (false, true),
         Err(error) => return Err(error),
     };
     let shared = Shared::new(schema::read_seq(&sql)?);
     shared.note_disk(full);
+    if !emptied {
+        // Somebody reads it, or the disk is full. Then it is tried again and again.
+        shared.log_pages.store(1, Ordering::Relaxed);
+        shared.upkeep.log_has(1, true);
+    }
     shared.add_tables(schema::tables_in(&sql)?);
     let counted = Arc::clone(&shared);
     sql.wal_hook(Some(move |_: &mut _, pages: i32| {
