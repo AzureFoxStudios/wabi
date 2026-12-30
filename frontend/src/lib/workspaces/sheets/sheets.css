@@ -164,7 +164,7 @@
 /* ---------- notices and panels (in view, under the bars) ---------- */
 .sheet-notice {
 	flex: none;
-	padding: 10px 12px 0;
+	padding: 10px 12px;
 }
 .sheet-panel {
 	flex: none;

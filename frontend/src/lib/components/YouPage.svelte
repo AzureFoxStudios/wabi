@@ -17,6 +17,7 @@
 	import type { IconName } from '$lib/components/ui/icons';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import { currentUser } from '$lib/socket';
+	import { knownHandle, loadHandle, userHandles } from '$lib/userHandles';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { inkFor } from '$lib/theme/identity';
 	import { mediaUrl } from '$lib/mediaUrl';
@@ -58,10 +59,12 @@
 		const raw = (me?.username || '').trim();
 		return raw && !/^unknown( user)?$/i.test(raw) ? raw : 'Guest';
 	});
+	/** Only a real handle gets an @. Until it is known, and for guests, who have none, the line stays away. */
 	const handle = $derived.by(() => {
-		const raw = (me?.handle || '').trim();
-		return raw && raw.toLowerCase() !== 'unknown' ? raw : displayName;
+		const known = knownHandle(me, $userHandles);
+		return known.toLowerCase() === 'unknown' ? '' : known;
 	});
+	$effect(() => { void loadHandle(me); });
 	const initial = $derived((displayName.charAt(0) || 'G').toUpperCase());
 	const ink = $derived($inkFor(me?.color));
 	// The dot shows what everyone else sees (invisible reads as offline), like the sidebar foot.
@@ -147,7 +150,7 @@
 			</span>
 			<div class="you-id">
 				<p class="you-name"><ProfileName username={displayName} font={me?.usernameFont} /></p>
-				<p class="you-handle">@{handle}</p>
+				{#if handle}<p class="you-handle">@{handle}</p>{/if}
 				<Menu
 					class="you-presence"
 					label={presenceWord}

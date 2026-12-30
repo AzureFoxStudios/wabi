@@ -2624,11 +2624,15 @@ fn computer(updates: Value) -> Value {
     }})
 }
 
-/// `rooms()` with a second connection of the same member: the bridge on their computer.
+/// `rooms()` with the account of the same member's computer, and the bridge signed in to it.
 async fn with_bridge() -> (Rooms, String, String) {
     let r = rooms().await;
     let (id, bot) = r.w.server_connection_of("other").await;
     r.w.room_access(bot, &r.forum, true).await;
+    // The approved AI that a member's computer rests on.
+    let request = r.w.state.member_ais.ask(r.w.member, "member-ai", "").unwrap().ok().unwrap();
+    r.w.state.member_ais.decide(&request, Some(4_000_000), None, r.w.owner as i64).unwrap().ok().unwrap();
+    r.w.state.member_ais.add_computer(r.w.member, "member-computer", bot, false, &Default::default()).unwrap().ok().unwrap();
     let (_, tokens) = r.w.sign_in(&id).await;
     (r, id, tokens["access_token"].as_str().unwrap().to_owned())
 }
@@ -2708,6 +2712,18 @@ async fn an_order_needs_a_fresh_post_of_the_member_themself() {
 }
 
 #[tokio::test]
+async fn no_order_is_taken_while_the_owner_has_paused_every_ai_of_the_member() {
+    let (r, id, access) = with_bridge().await;
+    let post = asks(&r, r.w.member).await;
+    r.w.tool(&id, &access, "sync_computer", computer(json!([]))).await;
+    // A shared AI asks here. It works on; what the member's computer rests on does not.
+    assert!(matches!(r.w.state.member_ais.pause(4_000_000, true, true), Ok(Ok(()))));
+    assert!(r.refused("send_to_coding_session", &order(&r, &post)).await.contains("gets no new orders"));
+    assert!(matches!(r.w.state.member_ais.pause(4_000_000, true, false), Ok(Ok(()))));
+    assert_eq!(r.w.tool(&id, &access, "sync_computer", computer(json!([]))).await["requests"], json!([]), "nothing was kept for later");
+}
+
+#[tokio::test]
 async fn only_the_members_own_ais_and_screen_see_their_computer() {
     let (r, id, access) = with_bridge().await;
     r.w.tool(&id, &access, "sync_computer", computer(json!([]))).await;
@@ -2721,7 +2737,16 @@ async fn only_the_members_own_ais_and_screen_see_their_computer() {
         assert_eq!((status, seen["providers"].as_array().unwrap().len()), (StatusCode::OK, count));
     }
     // An AI cannot pass for the computer, and is not offered the bridge's call.
-    assert!(r.refused("sync_computer", &computer(json!([]))).await.contains("Only the bridge"));
+    assert!(r.refused("sync_computer", &computer(json!([]))).await.contains("own computer reports here"));
+    // The same for a program that the member connected in the same way under another account.
+    let (status, made) = r.w.proven(Method::POST, "/api/ai-connections/server", json!({"app": "other", "origin": ORIGIN, "name": "helper"})).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let other = made["id"].as_str().unwrap().to_owned();
+    assert_ne!(other, id);
+    let (_, tokens) = r.w.sign_in(&other).await;
+    let (_, answer) = r.w.rpc(&other, tokens["access_token"].as_str().unwrap(), "tools/call", json!({"name": "sync_computer", "arguments": computer(json!([]))})).await;
+    assert!(answer["result"]["isError"] == json!(true) && answer.to_string().contains("own computer reports here"), "{answer}");
+    assert_eq!(r.tool("list_coding_sessions", json!({})).await["computerConnected"], json!(true));
     assert!(!r.w.rpc(&id, &access, "tools/list", json!({})).await.1.to_string().contains("sync_computer"));
 }
 

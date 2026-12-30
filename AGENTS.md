@@ -190,7 +190,7 @@ From the owner, 27 December 2026. They hold for every AI that works on Wabi, wha
 ## Contribution / safety rules
 
 - Add regression tests for behavioral changes.
-- **A change people can notice brings a change note**: one small file in `changes/next/`, in the same branch (`changes/README.md`). It becomes What's new in the app, the post in Wabi Updates and the release text. Otherwise a commit message says `Nothing to tell: <why>`. CI asks for one of the two.
+- **A change people can notice brings a change note**: one small file in `changes/next/`, in the same branch (`changes/README.md`). It becomes What's new in the app, the post in Wabi Updates and the release text. If people can see the change, it brings its picture too: `node scripts/changes.mjs picture <note>`. Otherwise a commit message says `Nothing to tell: <why>`. CI asks for one of the two.
 - Do not commit live `data/` contents, generated secrets, or operator-private configuration.
 - Do not weaken auth/permission checks merely to make a failing client path work; fix the ownership/admission model.
 - Preserve old data before recovery/migration experiments.
