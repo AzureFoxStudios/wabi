@@ -36,6 +36,7 @@
 	import ProfileName from './ProfileName.svelte';
 	import ProfileMedia from './ProfileMedia.svelte';
 	import { livePresenceForUser } from '$lib/dmPresentation';
+	import { flowsAsWords } from '$lib/flow/fences';
 
 	const directoryKeys = directoryNavigation();
 	type ConversationAction = {
@@ -157,7 +158,7 @@
 		if (msgs.length === 0) return $_('dm.no_messages');
 		const last = msgs[msgs.length - 1];
 		const mine = Boolean(self && (last.userId === self.id || last.user === self.username));
-		const body = last.type === 'text' || !last.type ? (last.text || '').replace(/\s+/g, ' ').trim() : $_('dm.sent_a', { values: { type: last.type } });
+		const body = last.type === 'text' || !last.type ? flowsAsWords(last.text || '').replace(/\s+/g, ' ').trim() : $_('dm.sent_a', { values: { type: last.type } });
 		return mine ? $_('dm.you_prefix', { values: { body } }) : body;
 	}
 

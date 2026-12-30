@@ -20,7 +20,7 @@ import {
 export interface FlowMistake {
 	line: number;
 	/** Text key: `flow.mistake.<why>`. */
-	why: 'line' | 'word' | 'part' | 'dial' | 'link' | 'twice' | 'many' | 'long' | 'empty' | 'time' | 'short' | 'uneven' | 'late' | 'clock' | 'whole' | 'player' | 'share' | 'odds' | 'after' | 'fed' | 'place' | 'same';
+	why: 'line' | 'word' | 'part' | 'dial' | 'link' | 'twice' | 'many' | 'long' | 'empty' | 'time' | 'short' | 'uneven' | 'late' | 'full' | 'nobody' | 'clock' | 'whole' | 'player' | 'share' | 'odds' | 'after' | 'fed' | 'place' | 'same';
 	what: string;
 }
 export interface FlowReading {
@@ -70,8 +70,10 @@ function unique(names: string[]): string[] {
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 /** "12:30", "8 pm": only a map with a clock knows when that is. */
 const ON_THE_CLOCK = /\d:\d|\d\s*[ap]m\b/i;
-/** A name behind a time that is the rest of the time: "8:00 and 18:00", "9:00-12:00, 14:00-18:00". */
-const goesOn = (text: string) => !text.startsWith('"') && (ON_THE_CLOCK.test(text) || /^(?:[^\p{L}\p{N}("\p{Extended_Pictographic}]|(?:and|or|to|until|till|every|each|am|pm)\b)/iu.test(text));
+/** A name behind a time that is the rest of the time: "8:00 and 18", "9:00-12:00, 14:00-18:00", "8:00 every 2 h". "8:00 To school" is a name. */
+const goesOn = (text: string) =>
+	!text.startsWith('"') &&
+	(ON_THE_CLOCK.test(text) || /^(?:[\p{Pd},;+&/~:.\u2026<>=\u2192]|(?:am|pm)\b|(?:and|or|to|until|till|every|each) +(?:\d|(?:noon|midnight|other|two|three|second|third|day|night|morning|afternoon|evening|week|weekday|weekend|month|year|hour|half|minute|round|(?:mon|tues|wednes|thurs|fri|satur|sun)day)s?\b))/iu.test(text));
 /** "A --> B" and "A ->> B" are other arrows, not a part called "A -". */
 const ARROW_REST = /^[-=<>.]|[-=<>]$|\s[-=.~]+$/;
 /** "Purse -> Hat 20 coins", "source Rain 2 every 3 rounds": a long name, or a line without its colon? */
@@ -371,7 +373,7 @@ export function readFlowText(source: string): FlowReading {
 					if (amount !== undefined && isNew(key, prop)) part[key] = wholeOf(line, amount);
 					if (amount === 0 && key === 'limit') wrong(line, 'word', prop);
 					// It begins full.
-					if (typeof part.start === 'number' && typeof part.limit === 'number' && part.start > part.limit) wrong(line, 'word', `start ${part.start}`);
+					if (typeof part.start === 'number' && typeof part.limit === 'number' && part.start > part.limit) wrong(line, 'full', `start ${part.start}`);
 					continue;
 				}
 				if ((found = prop.match(/^(?:kinds\s+(\d+)|(\d+)\s+kinds)$/i))) {
@@ -727,6 +729,7 @@ export function readFlowText(source: string): FlowReading {
 	}
 	doc.parts = [...parts.values()].map(({ known: _known, ...part }) => part);
 	const find = (name: string) => parts.get(name.toLowerCase())?.id;
+	const meant = new Set(nameChecks.flatMap(({ names }) => names.map((name) => name.toLowerCase())));
 	for (const { line, names } of nameChecks)
 		names.forEach((name, i) => {
 			const id = find(name);
@@ -743,10 +746,11 @@ export function readFlowText(source: string): FlowReading {
 		});
 	// "while look and cook", "while not cook": nobody ever does that.
 	const done = new Set(doc.players.flatMap((player) => player.visits.flatMap((visit) => visit.does.map((one) => one.doing.toLowerCase()))));
-	for (const { line, names } of waits) for (const name of names) if (!done.has(name.toLowerCase())) wrong(line, 'word', name);
+	for (const { line, names } of waits) for (const name of names) if (!done.has(name.toLowerCase())) wrong(line, 'nobody', name);
 	// A real name stands on another line as well.
 	for (const { line, name } of unsaid) {
 		const part = parts.get(name.toLowerCase());
+		if (meant.has(name.toLowerCase())) continue;
 		// "store Barrel 12" beside a Barrel. "Level 2" alone is a name.
 		if (!NO_COLON.test(name) && !parts.has(name.replace(/\s\d+$/, '').toLowerCase())) continue;
 		if (part && !doc.links.some((link) => (link.from === part.id || link.to === part.id) && linesOf.get(link) !== line) && (!part.known || linesOf.get(part) === line)) wrong(line, 'word', name);

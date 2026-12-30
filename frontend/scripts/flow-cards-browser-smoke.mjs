@@ -335,21 +335,28 @@ try {
 		await picture(`phone-${name}`);
 	});
 
-	await page.context().close();
-	page = await open({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
-	await signIn();
-	await part('with less motion it waits until somebody presses play', async () => {
-		await go(rooms.chat);
-		const map = page.locator('.chat-container .flow-place').nth(0);
-		await map.scrollIntoViewIfNeeded();
-		await map.locator('.flow').waitFor();
-		const before = await clock(map);
-		await page.waitForTimeout(1500);
-		assert.equal(await clock(map), before);
-		await map.locator('.playbar button').first().click();
-		await page.waitForTimeout(2500);
-		assert.notEqual(await clock(map), before);
-	});
+	for (const [who, options] of [['the device', { reducedMotion: 'reduce' }], ['the switch in Wabi', {}]]) {
+		await page.context().close();
+		page = await open({ viewport: { width: 1280, height: 900 }, ...options });
+		await signIn();
+		if (who !== 'the device') {
+			await page.evaluate(() => localStorage.setItem('accessibilitySettings', JSON.stringify({ reducedMotion: true })));
+			await page.reload();
+			await waitForAppShell(page);
+		}
+		await part(`with less motion asked for by ${who} it waits until somebody presses play`, async () => {
+			await go(rooms.chat);
+			const map = page.locator('.chat-container .flow-place').nth(0);
+			await map.scrollIntoViewIfNeeded();
+			await map.locator('.flow').waitFor();
+			const before = await clock(map);
+			await page.waitForTimeout(1500);
+			assert.equal(await clock(map), before);
+			await map.locator('.playbar button').first().click();
+			await page.waitForTimeout(2500);
+			assert.notEqual(await clock(map), before);
+		});
+	}
 
 	assert.deepEqual(errors, [], 'no errors in the page');
 	assert.deepEqual(failed, [], 'every part passes');

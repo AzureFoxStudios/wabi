@@ -410,7 +410,7 @@ describe('what people type anyway', () => {
 		expect(['Full', 'Busy', 'Slow'].map((name) => [part(doc, name).rule!.than, !!part(doc, name).rule!.today])).toEqual([[5000, false], [1500, true], [12, true]]);
 		for (const says of ['gets 12 every week', 'gets 12 weekly', 'gets 12 / week', 'gets 12 every hour', 'gets 12 every 2 days', 'gets 12 twice a day', 'has a few', 'gets 2 a night'])
 			expect({ says, why: read(`round: 1 h\nWork -> Purse\nrule R: when Purse ${says}, stop Work`).mistakes.map(({ why }) => why) }).toEqual({ says, why: ['word'] });
-		for (const says of ['limit 12, limit 20', 'start 3, start 5', 'start 20, limit 12', 'limit 12 a day', 'limit 1M', 'limit 0']) expect({ says, why: read(`A -> B -> C\nstore B: ${says}`).mistakes.map(({ why }) => why) }).toEqual({ says, why: ['word'] });
+		for (const says of ['limit 12, limit 20', 'start 3, start 5', 'limit 12 a day', 'limit 1M', 'limit 0']) expect({ says, why: read(`A -> B -> C\nstore B: ${says}`).mistakes.map(({ why }) => why) }).toEqual({ says, why: ['word'] });
 		expect(read('A -> B -> C\nstore B: limit a few, start 5 to 10').mistakes.map(({ why }) => why)).toEqual(['word', 'word']);
 		expect(read('A -> B\ndial P: 5 thousand coins, 0-10').mistakes).toEqual([{ line: 2, why: 'word', what: '5 thousand coins' }]);
 	});
@@ -474,7 +474,20 @@ describe('what people type anyway', () => {
 	});
 	test('waiting for what nobody does is named', () => {
 		const why = (says: string) => read(`round: 10 min\nA -> B\nplayer Me: 8:00 = look 30, cook 30\nsource A: 1 every 1 h, while ${says}`).mistakes.map(({ why, what }) => `${why} ${what}`);
-		expect([why('look or cook'), why('look and cook'), why('not cook')]).toEqual([[], ['word look and cook'], ['word not cook']]);
+		expect([why('look or cook'), why('look and cook'), why('not cook')]).toEqual([[], ['nobody look and cook'], ['nobody not cook']]);
+		expect(read('A -> B -> C\nstore B: start 20, limit 12').mistakes.map(({ why, what }) => `${why} ${what}`)).toEqual(['full start 20']);
+	});
+	test('a name behind a time may start with any word', () => {
+		const map = (line: string) => read(`round: 10 min\nA -> B\ndoing walk: On the way\n${line}`);
+		for (const name of ['To school', 'To the beach', 'And a movie', 'Or a nap', 'Every child home', '\u00bfSiesta?', '\u00a1A comer!', '\u{1f1f9}\u{1f1ed} class', '#1 round']) {
+			const { doc, mistakes } = map(`player Ana: 8:00 ${name} = walk 30\nrow Bus: 7:00-8:00 ${name}; 17:00-18:00 Home`);
+			expect({ name, mistakes, visits: doc.players[0].visits.map((visit) => visit.name), bars: doc.rows[0]?.bars.map((bar) => bar.name) }).toEqual({ name, mistakes: [], visits: [name], bars: [name, 'Home'] });
+		}
+		for (const rest of ['and 18', 'to 9', 'to noon', '- 9', ', 14', 'every 2 h', 'every other day', 'each Monday', 'until 10', '\u2013 9', '& 9']) expect({ rest, why: map(`player Ana: 8:00 ${rest} = walk 30`).mistakes.map(({ why }) => why) }).toEqual({ rest, why: ['time'] });
+	});
+	test('a name with a number that stands on another line is a name', () => {
+		for (const line of ['number bikes: rounds to 1 Buy 2 bikes', 'chart P: Purse, marks Buy 2 bikes', 'rule R: when Buy 2 bikes has 3, stop Pay']) expect({ line, mistakes: read(`Pay -> Purse\nPurse -> Buy 2 bikes\n${line}`).mistakes }).toEqual({ line, mistakes: [] });
+		expect(read('Pay -> Purse\nPurse -> Buy 2 bikes').mistakes.map(({ why }) => why)).toEqual(['word']);
 	});
 	test('other arrows and a forgotten colon are no names', () => {
 		const why = (text: string) => read(text).mistakes.map(({ why }) => why);

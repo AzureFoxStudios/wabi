@@ -41,4 +41,9 @@ describe('long message Reader promotion', () => {
 		expect(stats.wordCount).toBe(4);
 		expect(stats.readMinutes).toBe(1);
 	});
+
+	test('the lines of a flow map are not words to read', () => {
+		const map = `\`\`\`flow\n${'Tap -> Bucket: 2 water\n'.repeat(200)}\`\`\``;
+		expect(getLongMessageStats(`Here is how our club works.\n\n${map}`)).toMatchObject({ wordCount: 6, readMinutes: 1 });
+	});
 });

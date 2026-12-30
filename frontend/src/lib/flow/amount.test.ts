@@ -80,7 +80,7 @@ describe('how many, and how often', () => {
 			expect({ text, wrong: !!readCarries(tidy(text), units).wrong }).toEqual({ text, wrong: true });
 		}
 		// Behind a number these are things like any other.
-		for (const text of ['3 parts', '2 pairs', '2 bits', '1 share', '1 visit', '5 little fish']) expect({ text, wrong: readCarries(text).wrong ?? source(text).wrong }).toEqual({ text, wrong: undefined });
+		for (const text of ['5 \u{1f44d}\u{1f3fd}', '20 \u{1f469}\u{1f3fd}\u200d\u{1f373}', '5 \u{1f1f9}\u{1f1ed} flags', '3 parts', '2 pairs', '2 bits', '1 share', '1 visit', '5 little fish']) expect({ text, wrong: readCarries(text).wrong ?? source(text).wrong }).toEqual({ text, wrong: undefined });
 		// Every round is every day on some maps, but nobody said so here.
 		for (const text of ['5 every day', '5 daily', '5 a night']) expect({ text, wrong: !!readCarries(tidy(text), units).wrong }).toEqual({ text, wrong: true });
 		for (const text of ['about 5', 'only 5']) expect([text, readSource(text).wrong, !!readSource(text, units, true).wrong]).toEqual([text, undefined, true]);

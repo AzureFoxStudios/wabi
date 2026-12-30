@@ -100,8 +100,6 @@ export interface FlowNet {
 	rounds: number;
 	seed: number;
 	usesToday: boolean;
-	/** After so many rounds, every order in which links can be first in line was tried. */
-	turns: number;
 	/** What it costs to go through everything once. */
 	weight: number;
 }
@@ -135,8 +133,10 @@ export interface FlowState {
 	today: Float64Array;
 	got: Float64Array;
 	grew: Int32Array;
-	/** For how many rounds in a row something wanted to move and nothing could. Every round somebody else is first in line. */
-	crowded: number;
+	/** For how many rounds in a row the same wanted to move and nothing could. Every round somebody else is first in line. */
+	still: number;
+	/** After so many of those, everybody was first in line once. 1 where nobody has to wait for a turn. */
+	turns: number;
 	/** What wanted to move in the last round. Something else, and every order has to be tried again. */
 	wanted: number;
 	/** Rules that are on. */
@@ -265,7 +265,6 @@ export function readyToRun(doc: FlowDoc, choices: FlowChoices = {}): FlowNet {
 		rounds: Math.max(1, Math.min(FLOW_LIMITS.rounds, Math.round(doc.length * cycle))),
 		seed: (choices.seed ?? doc.seed) | 0,
 		usesToday: false,
-		turns: 1,
 		weight: n + m
 	};
 
@@ -277,9 +276,6 @@ export function readyToRun(doc: FlowDoc, choices: FlowChoices = {}): FlowNet {
 	}
 	net.outs = outs.map((list) => Int32Array.from(list));
 	net.ins = ins.map((list) => Int32Array.from(list));
-	// Among five links, any two, three or four of them may still want something.
-	const both = (a: number, b: number): number => (b ? both(b, a % b) : a);
-	for (let n = Math.max(1, ...ins.map((list) => list.length), ...outs.map((list) => list.length)); n > 1; n--) net.turns = Math.min(5040, (net.turns / both(net.turns, n)) * n);
 
 	// Out of a chance, a link without a share is what the others leave.
 	parts.forEach((part, i) => {
@@ -399,7 +395,8 @@ export function startRun(net: FlowNet): FlowState {
 		today: new Float64Array(n),
 		got: new Float64Array(n),
 		grew: new Int32Array(n),
-		crowded: 0,
+		still: 0,
+		turns: 1,
 		wanted: 0,
 		on: new Uint8Array(n),
 		moved: new Float64Array(m),
@@ -422,6 +419,14 @@ function drawTime(net: FlowNet, i: number, from: number, to: number, round: numb
 // One round
 // ---------------------------------------------------------------------------
 
+/** Where it is up to the round who gets something, it goes round among so many. Several at once count together: 2 and 3 are 6. */
+let inTurn = 1;
+function takeTurns(among: number): void {
+	const both = (a: number, b: number): number => (b ? both(b, a % b) : a);
+	// More than any map has rounds.
+	inTurn = Math.min(1e9, (inTurn / both(inTurn, among)) * among);
+}
+
 /** Even whole shares of `available`; the odd ones go one each, starting at `turn`. */
 export function shareOut(available: number, wants: ArrayLike<number>, turn: number, given: Float64Array | number[] = new Array<number>(wants.length)): Float64Array | number[] {
 	const n = wants.length;
@@ -443,6 +448,7 @@ export function shareOut(available: number, wants: ArrayLike<number>, turn: numb
 		const each = Math.floor(left / open);
 		if (each === 0) {
 			// `turn` counts among those that still want something.
+			takeTurns(open);
 			let skip = turn % open;
 			for (let i = 0; left > 0; i = (i + 1) % n) {
 				if (given[i] >= wants[i]) continue;
@@ -567,6 +573,8 @@ export function playRound(net: FlowNet, s: FlowState): boolean {
 	readRules(net, s, speed);
 	if (net.cycle === 1) s.today.fill(0);
 	let bought = false;
+	// What a source gives now is gone in the next round, and a step that starts makes room.
+	let once = false;
 
 	for (let i = 0; i < n; i++) {
 		offer[i] = 0;
@@ -580,6 +588,7 @@ export function playRound(net: FlowNet, s: FlowState): boolean {
 			s.clock[i] -= s.need[i];
 			s.need[i] = drawTime(net, i, net.every[i], net.everyTo[i], t + 1);
 			if (net.odds[i] >= 100 || roll(net.seed, net.key[i], t, 3) * 100 < net.odds[i]) offer[i] = net.gives[i];
+			if (offer[i] > 0) once = true;
 			continue;
 		}
 		s.clock[i] = Math.min(100, s.clock[i] + speed[i]);
@@ -597,6 +606,7 @@ export function playRound(net: FlowNet, s: FlowState): boolean {
 				for (const l of list) s.held[l] -= price(net, l, s.worked[i]);
 				s.worked[i]++;
 				s.job[i] = s.long[i] = drawTime(net, i, net.takes[i], net.takesTo[i], t);
+				once = true;
 			}
 			if (s.job[i] > 0 && speed[i] > 0) {
 				if (s.job[i] !== STUCK) s.job[i] = Math.max(STUCK, s.job[i] - speed[i]);
@@ -618,10 +628,10 @@ export function playRound(net: FlowNet, s: FlowState): boolean {
 	}
 
 	let wanted = 0;
-	for (let i = 0; i < n; i++) wanted = Math.imul(wanted ^ (offer[i] * 4 + works[i] * 2 + ready[i]), 16_777_619) + i;
-	const crowded = wanted === s.wanted ? s.crowded : 0;
+	for (let i = 0; i < n; i++) wanted = Math.imul(wanted ^ (((kind[i] === CHOICE ? want[i] : offer[i]) * 4 + works[i] * 2 + ready[i]) | 0), 16_777_619) + i;
+	const again = !once && wanted === s.wanted;
 	s.wanted = wanted;
-	s.crowded = 0;
+	inTurn = again ? s.turns : 1;
 	if (!settle(net, s, x, true)) settle(net, s, x, false);
 
 	// Everything moves at once.
@@ -689,7 +699,8 @@ export function playRound(net: FlowNet, s: FlowState): boolean {
 		}
 	}
 	s.round = t + 1;
-	if (s.crowded && !any) s.crowded += crowded;
+	s.turns = any || once ? 1 : inTurn;
+	s.still = any || once ? 0 : again ? s.still + 1 : 1;
 	return any;
 }
 
@@ -800,9 +811,6 @@ function settle(net: FlowNet, s: FlowState, x: Scratch, reuseRoom: boolean): boo
 			for (let k = 0; k < list.length; k++) if (kind[i] === SOURCE || kind[to[list[k]]] !== CHOICE) flow[list[k]] = shares[k];
 		}
 
-		// Whether any of it finds room can be up to who is first in line.
-		if (pass === 0) for (let l = 0; l < m; l++) if (flow[l] > 0) s.crowded = 1;
-
 		const roomIn = (i: number): number => {
 			if (kind[i] === CHANCE) {
 				for (const l of outs[i]) if (s.wait[l] > (reuseRoom ? flow[l] : 0)) return 0;
@@ -829,9 +837,12 @@ function settle(net: FlowNet, s: FlowState, x: Scratch, reuseRoom: boolean): boo
 			const list = ins[i];
 			if (!list.length) continue;
 			let room = roomIn(i);
+			const some = room > 0 && room < Infinity;
+			let steps = 0;
 			for (let k = 0; k < list.length; k++) {
 				const l = list[(t + k) % list.length];
 				if (kind[from[l]] !== STEP || !works[from[l]]) continue;
+				if (some && ++steps === 2) takeTurns(list.length);
 				const fitsIn = (left: number) => (kind[i] === STEP ? roomOn(l) > 0 : kind[i] === CHOICE ? left > 0 : left >= net.amount[l]);
 				if (fitsIn(room)) room -= net.amount[l];
 				else {
@@ -883,7 +894,7 @@ function settle(net: FlowNet, s: FlowState, x: Scratch, reuseRoom: boolean): boo
 export function quietRounds(net: FlowNet, s: FlowState): number {
 	const { speed } = scratchOf(net);
 	const inCycle = s.round % net.cycle;
-	if ((s.crowded && s.crowded <= net.turns) || (inCycle === 0 && net.cycle > 1)) return 0;
+	if (s.still < s.turns || (inCycle === 0 && net.cycle > 1)) return 0;
 	// Something opens or closes right now.
 	if (net.day > 1 && s.round > 0 && net.until[(s.round - 1) % net.day] === 1) return 0;
 	if (readRules(net, s, speed)) return 0;
@@ -911,7 +922,7 @@ export function quietRounds(net: FlowNet, s: FlowState): number {
 export function passOver(net: FlowNet, s: FlowState, rounds: number): void {
 	const { speed } = scratchOf(net);
 	const { round } = s;
-	s.crowded = 0;
+	s.still = 0;
 	readRules(net, s, speed);
 	for (let i = 0; i < net.parts.length; i++) {
 		if (net.kind[i] === SOURCE) {

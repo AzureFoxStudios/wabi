@@ -62,7 +62,7 @@ Every part can also have `planned` (drawn dashed, and readers can leave it out),
 
 Things come whole: what a source gives, amounts, prices, starts and limits have no fractions, and a slider used for one of them goes in whole steps. Shares and the number in a rule may have them. `1,500`, `1 500` and `a dozen` are numbers, and `$5` as 5 $. How often can be said as `900 euros, once a month`, `2 pills twice a day`, `5 coins/day` or `1 every other hour`.
 
-Beside a number stands a plain name. Words and signs that could change the number are none: `5 or less`, `the rest`, `5 coins twice`, `1M gold` and `5 (small)` are named as mistakes, and the number that is there counts. A thing that is really called that goes in quotes: `2 "20-packs"`. This is on purpose, and new ways of saying a number should not be added: a map with a wrong number that nobody hears of is worse than a line that needs a second look.
+Beside a number stands a plain name. Words and signs that could change the number are none: `5 or less`, `the rest`, `5 coins twice`, `1M gold` and `5 (small)` are named as mistakes. A number that stands by itself still counts; with something stuck to it, as in `3M` or `~5`, it does not. A thing that is really called that goes in quotes: `2 "20-packs"`. This is on purpose, and new ways of saying a number should not be added: a map with a wrong number that nobody hears of is worse than a line that needs a second look.
 
 Nothing is quicker than a round, so `every 5 min` needs a round of 5 minutes or less. A step, a visit and a row take whole rounds, and one that would be more than a tenth off is named. Times of the day go to the nearest round.
 

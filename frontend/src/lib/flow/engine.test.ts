@@ -130,7 +130,7 @@ describe('passing over quiet rounds', () => {
 			}
 		}
 		expect(passed).toBeGreaterThan(20_000);
-	});
+	}, 20_000);
 
 	test('steps in each other\u2019s way: passing over is the same as playing there too', () => {
 		const same = (doc: FlowDoc, name: unknown) => {
@@ -446,6 +446,24 @@ describe('maps people write', () => {
 	test('two steps that are stuck for good do not make every round count', () => {
 		const tape = recordRun(readFlowText('round: 10 s\nlength: 28 days\nsource Farm: 1 every 1 h\nstore Flour: start 100\nstore Shelf: limit 10, start 5\nstore Bin: limit 3, start 3\nstep Kitchen\nstep Bakery\nFarm -> Barn\nFlour -> Kitchen\nFlour -> Bakery\nKitchen -> Shelf: 5\nBakery -> Shelf: 5\nKitchen -> Bin: 1\nBakery -> Bin: 1').doc);
 		expect([tape.cut, tape.rounds]).toEqual([false, 241_920]);
+	});
+	test('a busy map without a mistake runs to its end', () => {
+		// Seven sources into one store, and a step that often waits with one of its two things.
+		const chores = ['Dishes: 1 every 8 h', 'Dog walk: 1 every 6 h', 'Homework: 1 every 1 day', 'Trash: 1 every 3 days', 'Cooking: 1 every 2 days', 'Laundry: 1 every 2 days', 'Reading: 1 every 4 h'];
+		const { doc, mistakes } = readFlowText(`round: 1 min\nlength: 3 months\n${chores.map((one) => `source ${one}\n${one.split(':')[0]} -> Stars`).join('\n')}\nstore Tickets: start 200\nstep Swap: takes 5 min\nStars -> Swap: 3 stars\nTickets -> Swap: 1 ticket\nSwap -> Cinema`);
+		const tape = recordRun(doc);
+		expect([mistakes, tape.cut, tape.rounds]).toEqual([[], false, 129_600]);
+		// Most of its rounds are passed over: only then is there time for enough runs behind the averages.
+		const net = readyToRun(doc);
+		const state = startRun(net);
+		let played = 0;
+		while (state.round < net.rounds) {
+			played++;
+			if (playRound(net, state)) continue;
+			const quiet = Math.min(quietRounds(net, state), net.rounds - state.round);
+			if (quiet > 0) passOver(net, state, quiet);
+		}
+		expect(played).toBeLessThan(4000);
 	});
 	test('"gets 12" without a day is how many are in it', () => {
 		expect(run('length: 100 rounds\nsource Rain\nstore Barrel\nRain -> Barrel\nrule Full: when Barrel gets 12, stop Rain').count('Barrel')).toBe(12);

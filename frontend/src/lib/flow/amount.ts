@@ -6,8 +6,9 @@ import type { Num, Span, TimeUnit } from './types';
 //
 // Only these few forms are known. Whatever else stands beside a number has to be
 // a plain name, and a word that could change the number is none: "5 or less",
-// "the rest", "5 coins twice", "5 (monthly)". Such a piece is named below the map
-// and its number still counts. So when somebody writes it in a new way, please
+// "the rest", "5 coins twice", "5 (monthly)". Such a piece is named below the map.
+// A number that stands by itself still counts, one with something stuck to it
+// ("3M", "~5") does not. So when somebody writes it in a new way, please
 // don't teach it here: a wrong number that nobody hears of is the worst thing a
 // map can do, and every new way of saying it brought some of those.
 // ---------------------------------------------------------------------------
@@ -44,7 +45,7 @@ const VAGUE = wordList<boolean>(all('lot lots bit bits bunch pair little part pa
 const MEASURES = 'mg|g|kg|ml|mL|cl|dl|l|L|mm|cm|km|inch|ft|lb|lbs|oz|W|kW|KB|MB|GB';
 const MONEY = '$\u20ac\u00a3\u00a5\u0e3f\u20b9';
 /** Letters and pictures, with nothing in them that could be a sum, a range or a remark. */
-const PLAIN = /^[\p{L}\p{Sc}\p{Extended_Pictographic}][\p{L}\p{M}\p{Extended_Pictographic}\d\u200d\ufe0f'\u2019-]*[.!?]?$/u;
+const PLAIN = /^[\p{L}\p{Sc}\p{Extended_Pictographic}\p{RI}][\p{L}\p{M}\p{Extended_Pictographic}\p{Emoji_Modifier}\p{RI}\d\u200d\ufe0f'\u2019-]*[.!?]?$/u;
 
 export const NUMBER = String.raw`\d+(?:\.\d+)?`;
 export const VALUE = String.raw`(?:${NUMBER}|\{[^{}]+\})`;
