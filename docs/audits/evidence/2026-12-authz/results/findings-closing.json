@@ -1307,7 +1307,7 @@
    "severity": "info",
    "was": "unverified",
    "end": "closed",
-   "proof": "A copy that is only for looking never gets the sign-in key (owner, answer 43). The copy to a second server, which this was about first, was taken out on 30 December 2026.",
+   "proof": "The backup of a stopped server, unpacked only for looking, holds no sign-in key (owner, answer 43). A live backup keeps it, on purpose (answer 42). The copy to a second server, which this was about first, was taken out on 30 December 2026.",
    "test": [
     "mod.rs::inactive_restore_holds_no_signing_key"
    ],
@@ -1318,10 +1318,10 @@
    "id": "gap-consensus-recovery-transport#3",
    "severity": "info",
    "was": "unverified",
-   "end": "rule",
-   "proof": "The design trusts enrolled partners, who may fail but do not cheat: docs/architecture/CHECKPOINT_AVAILABILITY_PROPOSAL.md. Experimental, off by default.",
+   "end": "taken-out",
+   "proof": "The part of Wabi this was about, the copy to a second server, was taken out on 30 December 2026.",
    "test": [],
-   "commit": ""
+   "commit": "df84325f3"
   },
   {
    "id": "gap-socketio-outside-rate-limit#3",

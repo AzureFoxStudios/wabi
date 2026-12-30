@@ -91,8 +91,9 @@ enum Command {
         /// Keep the restored Authority inactive until the controlled fence receipt is checked.
         #[arg(long, conflicts_with = "inactive")]
         controlled_move: bool,
-        /// Only for looking at a backup: the copy holds no sign-in key and a
-        /// server refuses to start on it.
+        /// Only for looking at a backup: a server refuses to start on the copy.
+        /// From a stopped server's backup it leaves the sign-in key out. A live
+        /// backup keeps the key: keep that copy as safe as the server itself.
         #[arg(long)]
         inactive: bool,
         /// Maximum cumulative extracted file bytes (default 4 GiB).

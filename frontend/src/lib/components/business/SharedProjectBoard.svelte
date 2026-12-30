@@ -195,6 +195,14 @@
 		if (ref?.kind === 'project_card') handleCardClick({ id: ref.taskId });
 	}
 
+	// The history loads when the overview or the burndown comes up, however that happens, and then
+	// with every look at the board.
+	let historyOnScreen = false;
+	$: historyComesUp(overviewVisible || showBurn);
+	function historyComesUp(wanted: boolean): void {
+		if (wanted && !historyOnScreen && shown) void loadHistory();
+		historyOnScreen = wanted;
+	}
 	async function loadHistory(): Promise<void> {
 		const owner = tracker;
 		try {
@@ -335,16 +343,13 @@
 	function toggleOverview(): void {
 		if (view !== 'cards') {
 			tableOverview = !tableOverview;
-			if (tableOverview) void loadHistory();
 			return;
 		}
 		showOverview = !showOverview;
-		if (showOverview) void loadHistory();
 		try { localStorage.setItem('wabi:projectOverview', showOverview ? '1' : '0'); } catch { /* Session choice still works. */ }
 	}
 	function toggleBurndown(): void {
 		showBurn = !showBurn;
-		if (showBurn) void loadHistory();
 	}
 </script>
 

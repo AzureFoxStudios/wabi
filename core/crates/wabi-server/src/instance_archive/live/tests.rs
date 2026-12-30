@@ -657,6 +657,17 @@ fn legacy_runtime_exclusions_remain_readable_but_new_exports_require_current_pat
     assert!(validate_metadata(&metadata).is_err());
 }
 
+/// The check of the next test is part of every restore of a live backup.
+#[test]
+fn a_live_backup_with_a_damaged_projection_snapshot_is_not_restored() {
+    let fixture = Fixture::new();
+    let snapshot = fixture.data.join("wabidb/projections/snapshot.json");
+    fs::write(snapshot, br#"{"watermark":0,"indexes":[["a",[]],["a",[]]]}"#).unwrap();
+    fixture.export("damaged.age", fixture.metadata()).unwrap();
+    let refused = fixture.refuse_restore(&fixture.temp.path().join("damaged.age"));
+    assert_eq!(refused, "duplicate projection index name");
+}
+
 #[test]
 fn a_damaged_projection_snapshot_is_refused() {
     let dir = tempfile::tempdir().unwrap();

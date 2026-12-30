@@ -1,6 +1,6 @@
 //! Published upload expectations. Bytes remain outside WabiDB; this index
-//! records the immutable name, metadata, size and digest needed to verify a
-//! passive receiver's copy before treating an upload as recoverable.
+//! records the immutable name, metadata, size and digest, so that a copy of
+//! an upload can be checked.
 
 use crate::{
     engine::locks::ProjectionState,
