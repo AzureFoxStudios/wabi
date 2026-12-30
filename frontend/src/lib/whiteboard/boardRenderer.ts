@@ -169,10 +169,13 @@ const layerCanvasCache = new Map<string, LayerOffscreen>();
 // edges / shadows are never clipped by the bitmap boundary.
 const LAYER_MARGIN = 256;
 
-// Cap on simultaneously cached layer bitmaps; least-recently-used are evicted.
+// Cap on simultaneously cached layer bitmaps.
 const MAX_CACHED_LAYER_BITMAPS = 8;
 
 let layerCacheClock = 0;
+/** Where the clock was when the board was last drawn, and the time before that. */
+let drawnAt = 0;
+let drawnBefore = 0;
 
 function getLayerCanvas(
 	layerId: string,
@@ -221,13 +224,15 @@ function getLayerCanvas(
 	return entry;
 }
 
+/**
+ * The one that goes is no longer on screen, or it is the one drawn just before. The layers are drawn in the same order
+ * every time: with the oldest gone, each of them would be missing when its turn comes, and all be drawn anew.
+ */
 function enforceLayerCacheCap(): void {
 	if (layerCanvasCache.size <= MAX_CACHED_LAYER_BITMAPS) return;
-	const entries = [...layerCanvasCache.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed);
-	const toEvict = layerCanvasCache.size - MAX_CACHED_LAYER_BITMAPS;
-	for (let i = 0; i < toEvict && i < entries.length; i++) {
-		layerCanvasCache.delete(entries[i][0]);
-	}
+	const entries = [...layerCanvasCache].sort(([, a], [, b]) => a.lastUsed - b.lastUsed);
+	const [id] = entries[0][1].lastUsed <= drawnBefore ? entries[0] : entries[entries.length - 2];
+	layerCanvasCache.delete(id);
 }
 
 /**
@@ -395,6 +400,8 @@ export function renderLayersWithBlend(
 	/** The numbers of a running flow map. Without them its parts show how they start. */
 	flowFigures?: ReadonlyMap<string, string>
 ): void {
+	drawnBefore = drawnAt;
+	drawnAt = layerCacheClock;
 	const figures = flowFigures ?? restingFigures(elements);
 	// Before the layers are split up: the two parts of a link can be on different ones.
 	elements = placeFlowLinks(elements);
@@ -426,7 +433,7 @@ export function renderLayersWithBlend(
 		if (layer.visible === false) continue;
 		const els = byLayer.get(layer.id);
 		if (layer.mode === 'raster') {
-			// Raster-layer path is unchanged: drawn directly to the main context.
+			// Paint is drawn directly to the main context. A shape or a text on such a layer follows, over it.
 			ctx.globalAlpha = Math.max(0, Math.min(1, layer.opacity ?? 1));
 			ctx.globalCompositeOperation = (WHITEBOARD_BLEND_MODES.includes(layer.blendMode as (typeof WHITEBOARD_BLEND_MODES)[number])
 				? layer.blendMode
@@ -434,9 +441,8 @@ export function renderLayersWithBlend(
 			renderRasterLayer(ctx, layer.id, viewport);
 			ctx.globalAlpha = 1;
 			ctx.globalCompositeOperation = 'source-over';
-			continue;
 		}
-		// Empty vector layers allocate no offscreen bitmap.
+		// A layer without shapes allocates no offscreen bitmap.
 		if (!els || els.length === 0) continue;
 
 		const blendMode = WHITEBOARD_BLEND_MODES.includes(
