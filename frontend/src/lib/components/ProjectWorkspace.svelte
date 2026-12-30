@@ -153,13 +153,16 @@
 	/** `keep`: "More" stays if it is there. Taking it away for a moment closes it and takes the focus off it. */
 	async function refit(keep = false): Promise<void> {
 		const turn = ++fitting;
-		const focused = document.activeElement?.closest('.project-tabs .view-group');
+		const inStrip = () => document.activeElement?.closest('.project-tabs button');
+		let focused = inStrip();
 		// An earlier turn would measure what a later one has already changed.
 		const measured = async () => { await tick(); return turn === fitting; };
 		if (!keep) folded = false;
 		inMore = [];
 		if (!(await measured())) return;
 		if (!folded && tooTight(READABLE_NAME)) {
+			// A menu that has just closed gives the focus back to its button only now.
+			focused ??= inStrip();
 			folded = true;
 			if (!(await measured())) return;
 		}
@@ -186,10 +189,10 @@
 	});
 	// A menu wears the name of its open page, so another page can need more room or less.
 	$effect(() => { void here; untrack(() => void refit(true)); });
-	/** The same row with other letters: at once, or when the menu that is open in it closes. */
+	/** The same row with other letters: at once, or when the menu closes that measuring would take away. */
 	let measureLater = false;
 	function lettersChanged(): void {
-		measureLater = !!mast?.querySelector('[aria-expanded="true"]');
+		measureLater = !!strip?.querySelector('[aria-expanded="true"]');
 		if (!measureLater) void refit();
 	}
 	function menuMoved(open: boolean): void {

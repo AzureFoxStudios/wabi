@@ -146,6 +146,25 @@ try {
 			if (!seen.folded || seen.scrolls > 1 || seen.over.length || seen.outside.length) wrong.push(`1440 with large text: ${JSON.stringify(seen)}`);
 			await size('1');
 			await strip.getByRole('button', { name: 'Resources', exact: true }).waitFor();
+
+			// The same while the name's own menu is open: that one stays, and the row is measured all the same.
+			const nameMenu = page.locator('.project-name-row [aria-haspopup]');
+			await nameMenu.click();
+			await page.getByRole('menu').waitFor();
+			await size('1.6');
+			await strip.getByRole('button', { name: 'More', exact: true }).waitFor({ timeout: 3000 });
+			assert(await page.getByRole('menu').isVisible(), 'the menu at the name shuts when the row is measured');
+			await page.keyboard.press('Escape');
+			await size('1');
+
+			// A button that goes into "More" hands the keyboard on to it.
+			await strip.getByRole('button', { name: 'Resources', exact: true }).focus();
+			await size('1.6');
+			await strip.getByRole('button', { name: 'More', exact: true }).waitFor();
+			await page.waitForTimeout(300);
+			assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), 'More', 'the keyboard loses its place when the row folds');
+			await size('1');
+			await strip.getByRole('button', { name: 'Resources', exact: true }).waitFor();
 		}
 		if (phone) {
 			const strip = page.locator('.project-tabs');
