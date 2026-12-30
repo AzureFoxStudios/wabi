@@ -158,7 +158,7 @@
 				const arrivals = new Set(update.added);
 				if (tasks.some(task => arrivals.has(task.taskId) && !members.some(member => member.id === task.createdByUserId))) void loadMembers();
 			}
-			void loadHistory();
+			if (overviewVisible || showBurn) void loadHistory();
 			error = '';
 		} catch (cause) {
 			if (epoch !== requestEpoch || !currentVisit(owner)) return;
@@ -195,6 +195,14 @@
 		if (ref?.kind === 'project_card') handleCardClick({ id: ref.taskId });
 	}
 
+	// The history loads when the overview or the burndown comes up, however that happens, and then
+	// with every look at the board.
+	let historyOnScreen = false;
+	$: historyComesUp(overviewVisible || showBurn);
+	function historyComesUp(wanted: boolean): void {
+		if (wanted && !historyOnScreen && shown) void loadHistory();
+		historyOnScreen = wanted;
+	}
 	async function loadHistory(): Promise<void> {
 		const owner = tracker;
 		try {
@@ -342,7 +350,6 @@
 	}
 	function toggleBurndown(): void {
 		showBurn = !showBurn;
-		if (showBurn) void loadHistory();
 	}
 </script>
 

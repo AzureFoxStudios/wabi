@@ -11,7 +11,7 @@ A single client can save/switch among multiple independent Wabi servers. **That 
 Do not quietly change these product boundaries:
 
 - new DMs/groups in the Tim release branch begin encryption-pending, then use experimental encrypted messages once participant devices are ready; a server-readable fallback requires each sender's explicit choice (for a member's private chat with their own AI that choice is the Allow page), while older rooms keep their earlier policy. This is **not independently verified operator-blind E2EE**. "Experimental" here describes who has reviewed it and what a cheating operator could do, not unfinished code: the path is built, enforced by the server and tested. Read `docs/ENCRYPTION_STATUS.md` before changing or describing it;
-- WabiDB network replication/warm standby is experimental, **not production HA**;
+- one Authority holds the state of a community: no copy on another running server, no automatic take-over, **no HA**;
 - the legacy mesh addon is not the production topology;
 - CAD/model features are review/inspection surfaces, **not a CAD editor**;
 - open/draft PRs are not shipped features.
@@ -24,7 +24,7 @@ Single root Cargo workspace (`Cargo.toml`):
 |---|---|
 | `crates/wabi-core/` | Protocol types (`UserView`, `ChannelView`, …). `--features ts` runs ts-rs codegen → `packages/wabi-protocol/` |
 | `core/crates/wabi-server/` | Authority binary: Axum API, Socket.IO/WebSocket, auth, `WdbAdapter`, helpers/jobs |
-| `core/crates/wabidb/` | Embedded event-sourced engine: sequencer, projections, storage, recovery, experimental replication |
+| `core/crates/wabidb/` | Embedded event-sourced engine: sequencer, projections, storage, recovery |
 | `core/crates/wabi-tui/` | Terminal client |
 | `core/addons/` | Curated/compiled integrations; `mesh` material is legacy/compatibility, not current HA |
 | `frontend/` | SvelteKit app (adapter-static, Svelte 5 runes), workspace UI, browser clients |
@@ -68,9 +68,9 @@ TURN/SFU/media gateway/tunnel/Tailcat and other scoped helpers solve specific tr
 
 `WABI_SERVER_ROLE=anchor` is a stateless proxy to `WABI_AUTHORITY_URL`. It must not initialize its own community WabiDB. Current Anchor behavior is HTTP-oriented; native WebSocket forwarding is not a completed regional-realtime guarantee.
 
-### Replication / standby — experimental
+### No second server
 
-WabiDB peer replication is explicitly gated and does not yet prove live projection convergence, safe writer semantics, or failover. Warm standby export/import/promotion is not a production recovery path. Never describe either as HA without the acceptance gates in `docs/architecture/SERVER_MESH_PLAN.md` passing.
+Copying the database between running servers and electing a new Authority were experiments. They were taken out on 30 December 2026 and are kept under the git tag `takeover-code-2026-12-30`. Do not build them again without a decision of the owner. A dead computer is a case for a backup (`docs/deployment/BACKUP_AND_RECOVERY.md`). See `docs/architecture/SERVER_MESH_PLAN.md`.
 
 ## Build / test / run
 
@@ -116,7 +116,7 @@ These are repository invariants that have caused real regressions when ignored.
 
 10. **Multi-server client UX is not federation.** Keep credentials/offline state scoped by server/account. Do not add cross-server server-side state sharing as a convenience shortcut.
 
-11. **No fake HA.** A successful HTTP request between nodes is not proof of replication. A copied segment is not proof that live projections converged. A standby endpoint is not a backup unless restore/promotion is real and tested.
+11. **No fake HA.** Helpers and Anchors do not hold the state. Something is a backup only when a restore of it was tried.
 
 12. **CAD/model boundary: review, inspect, discuss.** DXF/DWG/3MF/STEP/IGES import paths converge into Wabi viewers/review tools. Do not grow a second renderer or editing format when the existing workspace can own the experience. Optional/proprietary conversion helpers must stay honest about licensing/deployment.
 

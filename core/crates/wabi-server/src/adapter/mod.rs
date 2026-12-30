@@ -174,7 +174,7 @@ impl WdbAdapter {
         Self::open_with_config_and_node_id(config, node_id).await
     }
 
-    /// Open the engine with a pre-built config (for production with replication).
+    /// Open the engine with a pre-built config.
     pub async fn open_with_config(config: WabiDbConfig) -> Result<Self> {
         Self::open_with_config_and_node_id(
             config,

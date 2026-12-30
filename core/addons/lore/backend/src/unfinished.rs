@@ -263,7 +263,7 @@ impl LoreService {
             note_cached_revision(&self.config.lore_data_dir, repo.channel_id, &revision);
             prune_revcache(&self.config.lore_data_dir, repo.channel_id, self.revcache_keep(), &revision);
         }
-        self.etag_cache.lock().unwrap().remove(&(repo.channel_id, change.path.clone()));
+        self.etag_cache.forget_file(repo.channel_id, &change.path);
         info!(channel_id = repo.channel_id, path = %change.path, author = change.author_id, %revision, "Finished a Lore change that was cut off");
         Ok(Some(revision))
     }

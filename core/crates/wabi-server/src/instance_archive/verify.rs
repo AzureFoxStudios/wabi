@@ -476,7 +476,7 @@ pub async fn verify_inactive_live(
     let key: [u8; 32] = hex::decode(root_hex)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("invalid bundle root key"))?;
-    if wabidb::replication::replica_fingerprint(&key) != metadata.bootstrap_fingerprint {
+    if wabidb::fingerprint::replica_fingerprint(&key) != metadata.bootstrap_fingerprint {
         bail!("active bundle database key differs");
     }
     let before = whole_tree(&root, &limits, deadline)?;

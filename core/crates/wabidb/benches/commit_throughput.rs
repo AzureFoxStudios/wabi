@@ -30,8 +30,6 @@ fn bench_run_command(c: &mut Criterion, payload_size: usize) {
                 bootstrap_source: BootstrapSource::Provided([0u8; 32]),
                 bootstrap_salt: None,
                 allow_init: true,
-                replication_config: None,
-                sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),

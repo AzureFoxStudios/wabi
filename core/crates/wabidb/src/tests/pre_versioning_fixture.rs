@@ -547,7 +547,7 @@ async fn inspect_receipt(
     let indexed =
         crate::commit_index::batcher::read_all_entries(&data.join("global/commit-index")).unwrap();
     let seq = indexed.iter().map(|entry| entry.commit_seq).max().unwrap();
-    let prefix = crate::replication::commit_prefix_fingerprint(&indexed, seq);
+    let prefix = crate::fingerprint::commit_prefix_fingerprint(&indexed, seq);
     inspect_frozen(data, &BOOTSTRAP, seq, &prefix, InspectionLimits::default())
         .await
         .map(|inspected| inspected.receipt)
