@@ -3579,6 +3579,8 @@ async fn a_direct_recording_waits_for_no_other_device() {
         let (recorder, other, peer) = if caller_records { (&mut calls, &mut takes, called) } else { (&mut takes, &mut calls, caller) };
         let record = |id: &str| json!({"active": true, "scope": "direct", "recordingId": format!("{id}-by-{peer}"), "peerId": format!("user-{peer}")});
         assert_eq!(recorder.asked("call-recording-set-active", record("one")).await["ok"], false, "the device in the call has not said it");
+        // Fetched, and still not answered.
+        other.barrier().await;
         other.events.clear();
         other.answers = true;
         let (answer, _) = tokio::join!(recorder.asked("call-recording-set-active", record("two")), other.event_within("call-recording-presence-changed", Duration::from_secs(3)));
