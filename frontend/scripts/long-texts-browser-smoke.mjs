@@ -68,7 +68,7 @@ try {
 	await c.route('**/api/workspace/artifacts/*/sync', (route) => (route.request().postDataJSON().update?.length ?? 0) > 16_000 * 4 / 3 ? route.fulfill({ status: 400, json: { error: 'Slide text is too long' } }) : route.continue());
 	await open(c, PRESENT, deck);
 	await holds(c, LIMIT);
-	await text(c).fill(LETTER.repeat(8000));
+	await text(c).fill('ข'.repeat(8000));
 	await everywhere(c, 'older-server', async (language) => { await c.locator('.workspace-notice').getByText(TOO_LONG[language]).waitFor(); await c.locator('.present-hint').first().waitFor(); });
 	await text(c).fill('สั้น');
 	await holds(a, 4);
