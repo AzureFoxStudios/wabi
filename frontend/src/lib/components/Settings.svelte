@@ -11,6 +11,7 @@
 	import { resolveServerUrl } from '$lib/serverUrl';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { confirmAction } from '$lib/confirm';
+	import { confirmSignOut } from '$lib/signOut';
 	import {
 		PRIVACY_LINK_HREF,
 		privacyPopoverBody,
@@ -230,12 +231,7 @@
 	}
 
 	async function handleSignOut(): Promise<void> {
-		const confirmed = await confirmAction({
-			title: 'Sign out?',
-			body: `This device will no longer be signed in to ${communityName}.`,
-			confirm: 'Sign out'
-		});
-		if (!confirmed) return;
+		if (!(await confirmSignOut(communityName))) return;
 		closeModal();
 		dispatch('logout');
 	}

@@ -204,28 +204,28 @@ export function removeChatAlias(id: string): void {
 	chatAliasesStore.update((current) => current.filter((entry) => entry.id !== id));
 }
 
-export function expandInputWithChatAlias(
-	input: string,
-	aliases: ChatAliasEntry[] = get(chatAliasesStore)
-): string {
-	const trimmed = input.trim();
-	if (!trimmed.startsWith('/')) return input;
+/** The shortcut a line begins with, if it is one of the person's own and switched on, and the words after it. */
+function aliasOf(input: string, aliases: ChatAliasEntry[]): { replacement: string; args: string } | null {
+	const line = input.trim();
+	const after = (trigger: string) => line.slice(trigger.length);
+	const [found] = aliases
+		.filter(({ enabled, trigger, replacement }) =>
+			enabled && replacement && line.slice(0, trigger.length).toLowerCase() === trigger && /^(\s|$)/.test(after(trigger)))
+		.sort((a, b) => b.trigger.length - a.trigger.length);
+	return found ? { replacement: found.replacement, args: after(found.trigger).trim() } : null;
+}
 
-	const [rawTrigger, ...argsParts] = trimmed.split(/\s+/);
-	const normalizedTrigger = normalizeAliasTrigger(rawTrigger);
-	const match = aliases.find(
-		(entry) => entry.enabled && normalizeAliasTrigger(entry.trigger) === normalizedTrigger
-	);
-	if (!match) return input;
+/** Whether the line begins with one of the person's own shortcuts. */
+export const isChatAlias = (input: string, aliases: ChatAliasEntry[] = get(chatAliasesStore)): boolean => aliasOf(input, aliases) !== null;
 
-	const args = argsParts.join(' ');
-	let output = match.replacement;
-	if (output.includes('{args}')) {
-		output = output.replace(/\{args\}/gi, args);
-	} else if (args) {
-		output = `${output} ${args}`.trim();
-	}
-	return output.trim();
+/** The line with the person's own shortcut filled in; any other line as it is. */
+export function expandInputWithChatAlias(input: string, aliases: ChatAliasEntry[] = get(chatAliasesStore)): string {
+	const found = aliasOf(input, aliases);
+	if (!found) return input;
+	const { replacement, args } = found;
+	// The words go in through a function, or "$&" in them would be read as a pattern.
+	const text = /\{args\}/i.test(replacement) ? replacement.replace(/\{args\}/gi, () => args) : `${replacement} ${args}`;
+	return text.trim();
 }
 
 export function setChatFilterSettings(next: Partial<ChatFilterSettings>): void {
@@ -286,7 +286,7 @@ export function applyChatFilter(
 	let filteredText = text;
 	for (const term of matchedTerms) {
 		const matcher = new RegExp(escapeRegExp(term), 'gi');
-		filteredText = filteredText.replace(matcher, settings.replacement);
+		filteredText = filteredText.replace(matcher, () => settings.replacement);
 	}
 
 	return {

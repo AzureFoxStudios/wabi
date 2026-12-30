@@ -14,7 +14,6 @@
 	import { afterUpdate, createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import { getAuthToken } from '$lib/authSession';
-	import { pushLocalDirectionsCard } from '$lib/directionsAssist';
 	import { _ } from '$lib/i18n';
 	import { cachedE2eeStatus, chooseServerReadable, prepareNewConversationEncryption, rekeyE2ee, turnOnE2ee } from '$lib/dm/dmE2eeState';
 	import { aiAccountsToLeaveOut, aiAccountsWithoutKey, peopleWaitedFor } from '$lib/dm/aiAccountsInEncryption';
@@ -23,7 +22,7 @@
 	import { getLineDmResolvedProfile, lineDmAddonStore } from '$lib/lineDmAddon';
 	import { openPreferredMapSurface } from '$lib/mapWorkspace';
 	import { paymentAccessStore } from '$lib/payments/paymentAccessStore';
-	import { channelMessagesStore, channelHasNewerHistory, channelMissedMessages, channels, currentUser, users, serverMembers, getSocket, joinChannel, loadHistory, loadLatestHistory, markChannelAsRead, sendMessage, updateChannelSettings, type Channel, type Message, type User } from '$lib/socket';
+	import { channelMessagesStore, channelHasNewerHistory, channelMissedMessages, channels, currentUser, users, serverMembers, getSocket, joinChannel, loadHistory, loadLatestHistory, markChannelAsRead, updateChannelSettings, type Channel, type Message, type User } from '$lib/socket';
 	import { missingDeviceParticipantLabel } from '$lib/dmPresentation';
 	import { showToast } from '$lib/toast';
 	import { isLiveRetention, normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
@@ -286,25 +285,6 @@
 		}
 	}
 
-	async function executeCommand(command: string): Promise<void> {
-		const [name, ...args] = command.slice(1).trim().split(/\s+/);
-		if (name === 'pay' || name === 'payment') {
-			if (!paymentButtonEnabled) throw new Error('Sign in with a registered account to create payments.');
-			openPaymentSheet({ amountInput: args[0] || '', description: args.slice(1).join(' ') });
-			return;
-		}
-		if (name === 'directions' || name === 'dir' || name === 'where') {
-			const target = args.join(' ').trim();
-			if (!target) throw new Error('Enter a place after /directions.');
-			if (!(await pushLocalDirectionsCard(channelId, target))) throw new Error(`Place "${target}" was not found.`);
-			return;
-		}
-		const result = await sendMessage(channelId, command, 'text');
-		if (result && typeof result === 'object' && 'ok' in result && !result.ok) {
-			throw new Error('Command was not sent. Try again.');
-		}
-	}
-
 	function handleReply(message: Message): void {
 		replyingTo = message;
 		chatComposer?.focus();
@@ -483,7 +463,6 @@
 						bind:replyingTo
 						bind:composerVisible
 						bind:isTextareaFocused
-						onExecuteCommand={executeCommand}
 						onOpenPaymentSheet={openPaymentSheet}
 					/>
 				{/key}

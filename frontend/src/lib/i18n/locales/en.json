@@ -6796,6 +6796,7 @@
     "send_cooldown": "Sending paused for a moment. Your message is still here.",
     "create_payment_request": "Create payment request",
     "empty_after_processing": "Message is empty after processing.",
+    "filter_blocked": "Not sent. Your chat filter blocks this: {words}",
     "command_not_sent": "Command was not sent. Try again.",
     "no_channel_selected": "No channel selected.",
     "unable_split": "Unable to split message into chunks.",
@@ -6851,6 +6852,17 @@
     "other_window": "Settings opens in the main window. Type this there.",
     "not_saved": "The change shows here, but it could not be saved to your account.",
     "failed": "That did not work. Nothing was sent. Try again."
+  },
+  "room_cmd": {
+    "near": "“/{typed}” is not a command. Did you mean /{name}?",
+    "no_words": "/{name} takes no words after it. Is this a message?",
+    "needs_words": "Write something after /{name}.",
+    "send_as_message": "Send as message",
+    "search_elsewhere": "Search works in the channel in the middle. Type it there.",
+    "main_window": "/{name} works in the main window. Type it there.",
+    "no_channel": "No channel is called “{name}”.",
+    "name_a_channel": "Only channels can be bookmarked. Name one after /{name}.",
+    "deletion_staff": "Only moderators and above can use deletion mode, and only in channels."
   },
   "dm_hub": {
     "and_more": " and {count} more",
@@ -10240,7 +10252,6 @@
     "launch_note": "Needs Steam on this computer. This is not an invitation to a session.",
     "disconnect": "Disconnect",
     "add": "Add",
-    "turn_on": "Turn on",
     "stay": "Stay",
     "new_album": "New album",
     "new_album_more": "New album…",
@@ -10250,8 +10261,6 @@
     "leave_recording": "Leave and stop the recording?",
     "leave_recording_body": "A call recording is in progress.",
     "leave_and_stop": "Leave and stop",
-    "deletion_mode": "Turn on deletion mode?",
-    "deletion_mode_body": "Deletion mode removes messages immediately for everyone.",
     "payments_sign_in": "Sign in with a registered account to create payments.",
     "import": "Import"
   },

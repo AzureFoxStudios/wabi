@@ -6796,6 +6796,7 @@
     "send_cooldown": "El envío se ha pausado un momento. Tu mensaje sigue aquí.",
     "create_payment_request": "Crear solicitud de pago",
     "empty_after_processing": "El mensaje está vacío después de procesarlo.",
+    "filter_blocked": "No se envió. Tu filtro del chat bloquea esto: {words}",
     "command_not_sent": "No se pudo enviar el comando. Inténtalo de nuevo.",
     "no_channel_selected": "No hay ningún canal seleccionado.",
     "unable_split": "No se pudo dividir el mensaje en partes.",
@@ -6851,6 +6852,17 @@
     "other_window": "Los ajustes se abren en la ventana principal. Escríbelo allí.",
     "not_saved": "El cambio se ve aquí, pero no se pudo guardar en tu cuenta.",
     "failed": "No funcionó. No se envió nada. Inténtalo de nuevo."
+  },
+  "room_cmd": {
+    "near": "“/{typed}” no es un comando. ¿Querías decir /{name}?",
+    "no_words": "/{name} no lleva palabras detrás. ¿Es un mensaje?",
+    "needs_words": "Escribe algo después de /{name}.",
+    "send_as_message": "Enviar como mensaje",
+    "search_elsewhere": "La búsqueda funciona en el canal del centro. Escríbelo allí.",
+    "main_window": "/{name} funciona en la ventana principal. Escríbelo allí.",
+    "no_channel": "Ningún canal se llama “{name}”.",
+    "name_a_channel": "Solo se pueden marcar canales. Escribe el nombre de uno después de /{name}.",
+    "deletion_staff": "Solo los moderadores y cargos superiores pueden usar el modo de eliminación, y solo en canales."
   },
   "dm_hub": {
     "and_more": " y {count} más",
@@ -10240,7 +10252,6 @@
     "launch_note": "Necesita Steam en este equipo. No es una invitación a una partida.",
     "disconnect": "Desconectar",
     "add": "Añadir",
-    "turn_on": "Activar",
     "stay": "Quedarse",
     "new_album": "Nuevo álbum",
     "new_album_more": "Nuevo álbum…",
@@ -10250,8 +10261,6 @@
     "leave_recording": "¿Salir y detener la grabación?",
     "leave_recording_body": "Hay una grabación de llamada en curso.",
     "leave_and_stop": "Salir y detener",
-    "deletion_mode": "¿Activar el modo de eliminación?",
-    "deletion_mode_body": "El modo de eliminación borra mensajes al instante para todos.",
     "payments_sign_in": "Inicia sesión con una cuenta registrada para crear pagos.",
     "import": "Importar"
   },

@@ -12,7 +12,6 @@ export interface Command {
 	choice?: string;
 	/** Picking this row runs it; without it the row is only filled in. */
 	runs?: boolean;
-	execute?: (args: string[], flags: Record<string, boolean | string>) => void;
 }
 
 export const COMMANDS: Command[] = [
@@ -23,178 +22,127 @@ export const COMMANDS: Command[] = [
 		aliases: ['h', '?']
 	},
 	{
-		name: 'resource',
-		description: 'Create a new resource in the Art Graph',
-		usage: '/resource <name> [-a] [-tag tagname]',
-		aliases: ['res', 'r'],
-		execute: (args, flags) => {
-			// Implementation in Chat component
-		}
+		name: 'me',
+		description: 'Say what you are doing, in italics',
+		usage: '/me <what you do>'
+	},
+	{
+		name: 'spoiler',
+		description: 'Send words that stay covered until somebody opens them',
+		usage: '/spoiler <words>'
 	},
 	{
 		name: 'search',
-		description: 'Search messages in current channel',
-		usage: '/search <term> [-by username] [-has image|video|file|link]',
-		aliases: ['s'],
-		execute: (args, flags) => {
-			// Implementation in Chat component
-		}
+		description: 'Search messages in this channel',
+		usage: '/search <words> [by:name] [has:image|video|file|link|gif]',
+		aliases: ['s']
+	},
+	{
+		name: 'dm',
+		description: 'Open your private chat with somebody',
+		usage: '/dm <name>',
+		aliases: ['message', 'msg']
+	},
+	{
+		name: 'pay',
+		description: 'Ask for money',
+		usage: '/pay [amount] [what for]',
+		aliases: ['payment']
+	},
+	{
+		name: 'directions',
+		description: 'Show yourself the way to a place',
+		usage: '/directions <@place|place-slug[/poi]>',
+		aliases: ['dir', 'where']
 	},
 	{
 		name: 'pin',
-		description: 'Pin a channel (or current channel if no name given)',
-		usage: '/pin [channelName]',
+		description: 'Bookmark a channel (this one if you name none)',
+		usage: '/pin [channel]',
 		aliases: ['p']
 	},
 	{
 		name: 'unpin',
-		description: 'Unpin a channel (or current channel if no name given)',
-		usage: '/unpin [channelName]',
+		description: 'Take a channel\'s bookmark away (this one\'s if you name none)',
+		usage: '/unpin [channel]',
 		aliases: ['up']
 	},
 	{
 		name: 'todo',
-		description: 'Show all todos (business hub data)',
-		usage: '/todo [-open]',
+		description: 'Open your tasks in My Planner',
+		usage: '/todo',
 		aliases: ['todos', 'tasks'],
-		execute: (args, flags) => {
-			// Implementation in Chat component
-		}
+		runs: true
 	},
 	{
 		name: 'calendar',
-		description: 'Show upcoming calendar events',
-		usage: '/calendar [-open]',
+		description: 'Open your calendar in My Planner',
+		usage: '/calendar',
 		aliases: ['cal', 'events'],
-		execute: (args, flags) => {
-			// Implementation in Chat component
-		}
+		runs: true
 	},
 	{
 		name: 'journal',
-		description: 'Show recent journal entries',
-		usage: '/journal [-open]',
+		description: 'Open your journal in My Planner',
+		usage: '/journal',
 		aliases: ['j', 'diary'],
-		execute: (args, flags) => {
-			// Implementation in Chat component
-		}
+		runs: true
 	},
 	{
 		name: 'projects',
-		description: 'Show all projects',
-		usage: '/projects [-open]',
-		aliases: ['proj', 'p'],
-		execute: (args, flags) => {
-			// Implementation in Chat component
-		}
-	},
-	{
-		name: 'art',
-		description: 'Navigate to the Art/Knowledge Graph portal',
-		usage: '/art',
-		aliases: ['a', 'graph', 'resources'],
-		execute: (args, flags) => {
-			// Implementation in Chat component
-		}
+		description: 'Open your own projects in My Planner',
+		usage: '/projects',
+		aliases: ['proj'],
+		runs: true
 	},
 	{
 		name: 'business',
-		description: 'Navigate to the Business Hub (Calendar, Journal, Projects)',
+		description: 'Open My Planner',
 		usage: '/business',
-		aliases: ['b', 'hub', 'tasks'],
-		execute: (args, flags) => {
-			// Implementation in Chat component
-		}
+		aliases: ['planner', 'b', 'hub'],
+		runs: true
 	},
 	{
 		name: 'mainchat',
 		description: `Return to the main ${brandName} Chat`,
 		usage: '/mainchat',
 		aliases: ['main', 'chat', 'home'],
-		execute: (args, flags) => {
-			// Implementation in Chat component
-		}
+		runs: true
 	},
 	{
 		name: 'read',
-		description: 'Open Reader Mode for long-form reading surfaces',
+		description: 'Open the Reader',
 		usage: '/read',
 		aliases: ['reader', 'book'],
-		execute: (args, flags) => {
-			// Implementation in Chat component
-		}
+		runs: true
 	},
 	{
 		name: '3d',
-		description: 'Open the full-screen 3D model viewer surface',
+		description: 'Open the 3D viewer',
 		usage: '/3d',
 		aliases: ['model', 'viewport'],
-		execute: (args, flags) => {
-			// Implementation in Chat component
-		}
+		runs: true
 	},
 	{
 		name: 'map',
-		description: 'Open the full-screen map surface',
+		description: 'Open the map',
 		usage: '/map',
 		aliases: ['maps'],
-		execute: (args, flags) => {
-			// Implementation in Chat component
-		}
-	},
-	{
-		name: 'dm',
-		description: 'Open a direct message with a user',
-		usage: '/dm <username>',
-		aliases: ['message', 'msg'],
-		execute: (args, flags) => {
-			// Implementation in Chat component
-		}
-	},
-	{
-		name: 'pay',
-		description: 'Open payment sheet with optional user/amount prefill',
-		usage: '/pay [@username] [amount] [-user username] [-amt 12.34]',
-		aliases: ['payment'],
-		execute: (args, flags) => {
-			// Implementation in Chat component
-		}
-	},
-	{
-		name: 'logout',
-		description: 'Log out of the chat and clear session data',
-		usage: '/logout',
-		aliases: ['signout', 'exit'],
-		execute: (args, flags) => {
-			// Implementation in Chat component
-		}
-	},
-	{
-		name: 'word',
-		description: 'Community dictionary tools (add/view/remove)',
-		usage: '/word add <term> | <definition> | [language]',
-		aliases: ['dict', 'dictionary'],
-		execute: (args, flags) => {
-			// Implementation in Chat component
-		}
-	},
-	{
-		name: 'directions',
-		description: 'Show a local-only directions card for a place or POI',
-		usage: '/directions <@place|place-slug[/poi]>',
-		aliases: ['dir', 'where'],
-		execute: (args, flags) => {
-			// Implementation in Chat component
-		}
+		runs: true
 	},
 	{
 		name: 'scratch',
 		description: 'Open the quick scratchpad (Ctrl/Cmd+Shift+N)',
 		usage: '/scratch',
 		aliases: ['scratchpad', 'pad'],
-		execute: () => {
-			void import('$lib/scratchpadPanel').then(({ openScratchpad }) => openScratchpad());
-		}
+		runs: true
+	},
+	{
+		name: 'logout',
+		description: 'Sign out of this server',
+		usage: '/logout',
+		aliases: ['signout', 'exit'],
+		runs: true
 	},
 	{
 		name: 'settings',
@@ -224,82 +172,6 @@ export const COMMANDS: Command[] = [
 	...Object.entries(QUICK_WORDS).map(([name, { about }]): Command => ({ name, description: about, usage: `/${name}`, runs: true }))
 ];
 
-export interface ParsedCommand {
-	command: Command | null;
-	args: string[];
-	flags: Record<string, boolean | string>;
-	raw: string;
-	error?: string;
-}
-
-export function parseCommand(input: string): ParsedCommand {
-	const trimmed = input.trim();
-
-	// Check if it starts with /
-	if (!trimmed.startsWith('/')) {
-		return {
-			command: null,
-			args: [],
-			flags: {},
-			raw: input,
-			error: 'Not a command'
-		};
-	}
-
-	// Remove leading /
-	const parts = trimmed.slice(1).split(/\s+/);
-	const commandName = parts[0].toLowerCase();
-	const restArgs = parts.slice(1);
-
-	// Find matching command by name or alias
-	let command = COMMANDS.find(c => c.name === commandName);
-	if (!command) {
-		command = COMMANDS.find(c => c.aliases?.includes(commandName));
-	}
-
-	if (!command) {
-		return {
-			command: null,
-			args: [],
-			flags: {},
-			raw: input,
-			error: `Unknown command: /${commandName}`
-		};
-	}
-
-	// Parse args and flags
-	const args: string[] = [];
-	const flags: Record<string, boolean | string> = {};
-
-	for (let i = 0; i < restArgs.length; i++) {
-		const arg = restArgs[i];
-
-		if (arg.startsWith('-')) {
-			// It's a flag
-			const flagName = arg.slice(1).toLowerCase();
-			const nextArg = restArgs[i + 1];
-
-			// Check if next arg is a value for this flag (doesn't start with -)
-			if (nextArg && !nextArg.startsWith('-')) {
-				flags[flagName] = nextArg;
-				i++; // Skip next arg since we used it as value
-			} else {
-				flags[flagName] = true;
-			}
-		} else {
-			// It's a regular argument
-			args.push(arg);
-		}
-	}
-
-	return {
-		command,
-		args,
-		flags,
-		raw: input
-	};
-}
-
 export function getMatchingCommands(input: string): Command[] {
 	if (!input.startsWith('/')) return [];
 
@@ -311,11 +183,4 @@ export function getMatchingCommands(input: string): Command[] {
 		const rank = matchRank(commandName, [command.name, ...command.aliases ?? []]);
 		return rank > 1 ? Infinity : rank * 2 + Number(Boolean(commandName) && command.name !== commandName);
 	});
-}
-
-export function formatCommandHelp(): string {
-	return COMMANDS.map(cmd => {
-		const aliases = cmd.aliases?.length ? ` (${cmd.aliases.join(', ')})` : '';
-		return `/${cmd.name}${aliases}\n  ${cmd.description}\n  Usage: ${cmd.usage}`;
-	}).join('\n\n');
 }

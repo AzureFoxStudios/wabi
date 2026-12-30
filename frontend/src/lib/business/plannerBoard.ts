@@ -29,6 +29,8 @@ export function plannerViewFrom(value: unknown): PlannerView | null {
 export interface PlannerNewRequest {
 	view: PlannerView;
 	seq: number;
+	/** Only show the view; nothing new is started. */
+	show?: boolean;
 }
 
 const newRequest = writable<PlannerNewRequest | null>(null);
@@ -41,6 +43,11 @@ let newRequestSeq = 0;
  */
 export function requestPlannerNew(view: PlannerView = 'board'): void {
 	newRequest.set({ view, seq: ++newRequestSeq });
+}
+
+/** Ask My Planner to show `view`, the same way: an open Planner switches, a closed one opens on it. */
+export function requestPlannerView(view: PlannerView): void {
+	newRequest.set({ view, seq: ++newRequestSeq, show: true });
 }
 
 /** The pending request, if any (the Planner consumes it). */

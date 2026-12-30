@@ -23,7 +23,7 @@
   import { selectedDmChannelId, dmOtherUser, isMobile } from '$lib/layoutStoreStates';
   import { followGrowth } from '$lib/actions/followGrowth';
   import { isOwnMessage } from '$lib/messageDelivery';
-  import { channelMessagesStore, channelHasNewerHistory, channelMissedMessages, currentUser, channels, users, serverMembers, connected, getSocket, joinChannel, loadHistory, loadLatestHistory, markChannelAsRead, sendMessage, socket, updateChannelSettings } from '$lib/socket';
+  import { channelMessagesStore, channelHasNewerHistory, channelMissedMessages, currentUser, channels, users, serverMembers, connected, getSocket, joinChannel, loadHistory, loadLatestHistory, markChannelAsRead, socket, updateChannelSettings } from '$lib/socket';
   import { isLiveRetention, normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
   import { brandName } from '$lib/branding';
   import { callMode, incomingCall, isInCall, outgoingCall } from '$lib/callingStateStores';
@@ -60,7 +60,6 @@
   import type { Channel, Message, User } from '$lib/socket-types';
   import { resolveDmOtherUser } from '$lib/dmConversations';
   import { groupRecipientSummary, livePresenceForUser, missingDeviceParticipantLabel } from '$lib/dmPresentation';
-  import { pushLocalDirectionsCard } from '$lib/directionsAssist';
   import { mediaUrl } from '$lib/mediaUrl';
   import ProfileMedia from './ProfileMedia.svelte';
   import { cachedE2eeStatus, chooseServerReadable, prepareNewConversationEncryption, rekeyE2ee, turnOnE2ee } from '$lib/dm/dmE2eeState';
@@ -385,19 +384,6 @@
   function handleReply(msg: Message) {
     replyingTo = msg;
     chatComposer?.focus();
-  }
-
-  async function executeCommand(command: string): Promise<void> {
-    if (!channelId) throw new Error($_('dmconv.no_conversation'));
-    const [name, ...args] = command.slice(1).trim().split(/\s+/);
-    if (name === 'directions' || name === 'dir' || name === 'where') {
-      const target = args.join(' ').trim();
-      if (!target) throw new Error($_('dmconv.enter_place'));
-      if (!(await pushLocalDirectionsCard(channelId, target))) throw new Error($_('dmconv.place_not_found', { values: { place: target } }));
-      return;
-    }
-    const result = await sendMessage(channelId, command, 'text');
-    if (!result.ok) throw new Error($_('dmconv.not_sent_retry'));
   }
 
   function markVisibleMessagesRead(): void {
@@ -839,7 +825,6 @@
       bind:replyingTo
       bind:composerVisible
       bind:isTextareaFocused
-      onExecuteCommand={executeCommand}
       onOpenPaymentSheet={() => {}}
     />
     {/key}

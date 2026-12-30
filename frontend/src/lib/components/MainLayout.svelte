@@ -100,6 +100,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { voiceTimeoutText } from '$lib/voiceTimeout';
 	import { showToast, toast, type ToastHandle } from '$lib/toast';
 	import { workspaceViewSelect, workspaceActivityBadge } from '$lib/workspaceViewBridge';
+	import { signOutOfShell } from '$lib/signOut';
 
 	// Phase 4 boot optimization: non-first-paint surfaces load on first
 	// activation. Only .svelte components go lazy; utility-module imports
@@ -807,6 +808,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		closeMobileYou();
 		dispatch('logout');
 	}
+	// "/logout" in a message field signs out the same way (commands/roomCommandRun.ts).
+	signOutOfShell.set(signOutFromYou);
+	onDestroy(() => signOutOfShell.set(null));
 
 	function handleWabiNavigate(event: Event): void {
 		const detail = (event as CustomEvent).detail || {};
@@ -1833,7 +1837,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 					{/if}
 				{:else}
 					<Chat
-						on:logout
 						on:openSettings={(event) => openSettings(event.detail?.paymentSurface ?? null)}
 					/>
 				{/if}

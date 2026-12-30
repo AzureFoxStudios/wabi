@@ -88,7 +88,8 @@
 		const stopRequests = plannerNewRequest.subscribe((request) => {
 			if (!request) return;
 			const taken = takePlannerNewRequest(request.seq);
-			if (taken) triggerNew(taken.view);
+			if (taken?.show) setActiveView(taken.view);
+			else if (taken) triggerNew(taken.view);
 		});
 		return stopRequests;
 	});
