@@ -9,7 +9,7 @@
 	import type { WhiteboardLayer } from '$lib/whiteboard/boardTypes';
 	import { renderPaperPattern } from '$lib/whiteboard/paperPattern';
 	import type { ToolType } from '$lib/whiteboard/boardStore';
-	import { renderElements, renderLayersWithBlend, renderSelectionBox, renderHandles, renderDrawPreview, renderSelectionRect, renderRemoteCursors, preloadImage } from '$lib/whiteboard/boardRenderer';
+	import { renderElements, renderLayersWithBlend, renderSelectionBox, renderHandles, renderDrawPreview, renderSelectionRect, renderGuides, renderRemoteCursors, preloadImage } from '$lib/whiteboard/boardRenderer';
 	import { angleOf, boardToScreen, frameOf, getSelectionBBox, getSelectionHandles, handleCursor, hitTestElement, hitTestHandle, middleOf, movableOf, pickElement, screenToBoard, turned } from '$lib/whiteboard/coords';
 	import { roundFine } from '$lib/whiteboard/penLine';
 	import type { BoardElement, CodeElement } from '$lib/whiteboard/elementTypes';
@@ -228,6 +228,8 @@
 			if (preview) renderDrawPreview(intCtx, preview, vp);
 			const selRect = currentInteraction.getSelectionRect();
 			if (selRect) renderSelectionRect(intCtx, selRect, vp);
+			const guides = currentInteraction.getGuides?.();
+			if (guides?.length) renderGuides(intCtx, guides, vp);
 		}
 		if (sel.size > 0) {
 			const currentLayers = get(layers);
@@ -698,8 +700,8 @@
 
 	function pasteTextAsElement(rawText: string): void {
 		const text = stripDangerousClipboardText(rawText);
-		const { plan, error } = planPaste(text);
-		if (error) { setImportError(error); return; }
+		const { plan, tooLarge } = planPaste(text);
+		if (tooLarge) { setImportError($_('wb.paste_too_large', { values: tooLarge })); return; }
 		if (!plan) return;
 		const state = get(boardStore);
 		const vp = state.viewport;

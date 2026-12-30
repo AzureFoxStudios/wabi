@@ -1,9 +1,8 @@
-import { fetchUpload } from '../fileLinks/fetchSigned';
 import { get, writable } from 'svelte/store';
 import { boardStore } from './boardStore';
 import type { WhiteboardLayer } from './boardTypes';
 import type { PaintedStep, Way } from './boardUndo';
-import { boardFile } from './boardFiles';
+import { boardFile, fetchBoardFile } from './boardFiles';
 import { holdsAfter, MAKER, picturesIn, saysWhatItHolds } from './layers';
 import { uploadWhiteboardImage } from './imageImports';
 
@@ -57,6 +56,7 @@ interface Stroke {
  */
 interface PaintLayer {
 	boardId: string;
+	layerId: string;
 	bitmap: HTMLCanvasElement;
 	/** The area of the stored picture together with every stroke since. */
 	used: Rect | null;
@@ -75,17 +75,20 @@ interface PaintLayer {
 }
 
 const paintLayers = new Map<string, PaintLayer>();
+/** A backup brings a layer to another board, and it keeps its id there. */
+const nameOf = (boardId: string, layerId: string): string => `${boardId}\n${layerId}`;
+const paintOf = (layerId: string, boardId = get(boardStore).boardId): PaintLayer | undefined => paintLayers.get(nameOf(boardId, layerId));
 boardStore.whilePainting(() => get(boardStore).layers.some(({ id }) => openStroke(id)));
 
 function paintLayer(boardId: string, layerId: string): PaintLayer {
-	let paint = paintLayers.get(layerId);
+	let paint = paintOf(layerId, boardId);
 	if (paint) return paint;
 	const bitmap = document.createElement('canvas');
 	bitmap.width = RASTER_WIDTH;
 	bitmap.height = RASTER_HEIGHT;
 	bitmap.dataset.whiteboardRasterLayer = layerId;
-	paint = { boardId, bitmap, used: null, strokes: [], brought: 0, without: null };
-	paintLayers.set(layerId, paint);
+	paint = { boardId, layerId, bitmap, used: null, strokes: [], brought: 0, without: null };
+	paintLayers.set(nameOf(boardId, layerId), paint);
 	return paint;
 }
 
@@ -95,8 +98,8 @@ function strokesIn(paint: PaintLayer, layer: WhiteboardLayer | undefined): numbe
 	return paint.strokes.findLastIndex((stroke) => stroke.pictures.some((one) => pictures.includes(one))) + 1;
 }
 /** Something is painted that the picture of the layer lacks. */
-const waits = (layerId: string, paint: PaintLayer): boolean => strokesIn(paint, boardStore.getLayer(paint.boardId, layerId)) < paint.strokes.length;
-const openStroke = (layerId: string): Stroke | undefined => paintLayers.get(layerId)?.strokes.find(({ under }) => under);
+const waits = (paint: PaintLayer): boolean => strokesIn(paint, boardStore.getLayer(paint.boardId, paint.layerId)) < paint.strokes.length;
+const openStroke = (layerId: string, boardId?: string): Stroke | undefined => paintOf(layerId, boardId)?.strokes.find(({ under }) => under);
 
 function grown(rect: Rect | null, more: Rect | null): Rect | null {
 	if (!more) return rect;
@@ -164,8 +167,8 @@ export function beginRasterStroke(layerId: string): void {
 	paint.strokes.push({ layerId, rect: null, dabs: [], under, pictures: [] });
 }
 
-function endStroke(layerId: string): void {
-	const stroke = openStroke(layerId), paint = paintLayers.get(layerId);
+function endStroke(layerId: string, boardId?: string): void {
+	const stroke = openStroke(layerId, boardId), paint = paintOf(layerId, boardId);
 	if (!stroke || !paint) return;
 	const under = stroke.under!, rect = stroke.rect;
 	stroke.under = undefined;
@@ -179,7 +182,7 @@ function endStroke(layerId: string): void {
 	stroke.after = pixels(wholeOf(paint), rect);
 	const unsaved = paint.strokes.slice(paint.brought).reduce((sum, one) => sum + pixelBytes(one) + one.dabs.length * DAB_BYTES, 0);
 	if (unsaved > MAX_STROKE_BYTES) joinStrokes(layerId, paint);
-	const step: PaintStep = { layerId, bytes: pixelBytes(stroke), run: (way) => takeBack(stroke, way), stroke };
+	const step: PaintStep = { layerId, bytes: pixelBytes(stroke), run: (way) => takeBack(stroke, way, paint.boardId), stroke };
 	const steps = boardStore.addPaintStep(paint.boardId, step);
 	// The pixels go when the stroke can no longer be taken back, unless one that is not saved takes it back.
 	const strokes = [...paintLayers.values()].filter(({ boardId }) => boardId === paint.boardId).flatMap((one) => one.strokes);
@@ -225,16 +228,16 @@ function exchange(ctx: CanvasRenderingContext2D, rect: Rect, from: ImageData | u
 }
 
 /** A stroke goes, or comes back. The locks of a layer are for painting, not for this. */
-function takeBack(stroke: Stroke, way: Way): boolean {
-	const { layerId } = stroke, rect = stroke.rect!, paint = paintLayers.get(layerId);
-	if (!paint || openStroke(layerId)) return false;
+function takeBack(stroke: Stroke, way: Way, boardId: string): boolean {
+	const { layerId } = stroke, rect = stroke.rect!, paint = paintOf(layerId, boardId);
+	if (!paint || openStroke(layerId, boardId)) return false;
 	const dab: Dab = (ctx) => way === 'undo' ? exchange(ctx, rect, stroke.after, stroke.before) : exchange(ctx, rect, stroke.before, stroke.after);
 	paint.without ??= copyOf(paint);
 	dab(paint.bitmap.getContext('2d')!);
 	paint.used = grown(paint.used, rect);
 	paint.strokes.push({ layerId, rect, dabs: [dab], of: stroke, pictures: [] });
 	boardStore.repaint();
-	void store(paint.boardId, layerId);
+	void store(boardId, layerId);
 	return true;
 }
 
@@ -244,7 +247,7 @@ function takeBack(stroke: Stroke, way: Way): boolean {
  */
 /** Where something is painted on this layer. An older app says the whole layer when it does not know. */
 export function paintedArea(layerId: string): { x: number; y: number; width: number; height: number } | null {
-	const rect = paintLayers.get(layerId)?.used;
+	const rect = paintOf(layerId)?.used;
 	return rect ? { x: rect.minX, y: rect.minY, width: rect.maxX - rect.minX, height: rect.maxY - rect.minY } : null;
 }
 
@@ -299,7 +302,7 @@ export function paintRasterDab(
 	// Cheap guard: skip dabs whose center falls outside the bitmap bounds.
 	if (x < 0 || y < 0 || x > RASTER_WIDTH || y > RASTER_HEIGHT) return;
 	if (!openStroke(layerId)) beginRasterStroke(layerId);
-	const paint = paintLayers.get(layerId)!, stroke = openStroke(layerId)!;
+	const paint = paintOf(layerId)!, stroke = openStroke(layerId)!;
 	const stamp = getStamp(effectiveSize, hardness, color);
 	const { lockAlpha } = layer;
 	const dab: Dab = (ctx) => {
@@ -344,7 +347,7 @@ export function renderRasterLayer(
 	layerId: string,
 	viewport: { x: number; y: number; zoom: number }
 ): boolean {
-	const bitmap = paintLayers.get(layerId)?.bitmap;
+	const bitmap = paintOf(layerId)?.bitmap;
 	if (!bitmap) return false;
 	ctx.save();
 	ctx.scale(viewport.zoom, viewport.zoom);
@@ -363,7 +366,7 @@ const loading = new Map<string, { url: string; done: Promise<void> }>();
 async function loadPicture(assetUrl: string): Promise<HTMLImageElement> {
 	const file = boardFile(assetUrl);
 	if (!file) throw new Error('The picture of this layer is not a file of this server');
-	const response = await fetchUpload(file.url, { headers: file.headers });
+	const response = await fetchBoardFile(file);
 	if (!response.ok) throw new Error(`Raster layer asset load failed (${response.status})`);
 	const objectUrl = URL.createObjectURL(await response.blob());
 	try {
@@ -381,11 +384,11 @@ async function loadPicture(assetUrl: string): Promise<HTMLImageElement> {
 
 /** The stored picture of a paint layer comes on screen, unless it is there already. */
 export function hydrateRasterLayer(boardId: string, layer: WhiteboardLayer): Promise<void> {
-	const { id, assetUrl: url } = layer;
-	const here = paintLayers.get(id);
+	const { id, assetUrl: url } = layer, name = nameOf(boardId, id);
+	const here = paintOf(id, boardId);
 	if (here?.assetUrl === url) {
 		// The layer was gone when this person's strokes were to be stored.
-		if (here && !here.failed && waits(id, here)) void store(boardId, id);
+		if (here && !here.failed && waits(here)) void store(boardId, id);
 		return Promise.resolve();
 	}
 	const show = (picture: HTMLImageElement | null) => {
@@ -395,22 +398,22 @@ export function hydrateRasterLayer(boardId: string, layer: WhiteboardLayer): Pro
 		const paint = paintLayer(boardId, id);
 		place(paint, now, picture);
 		boardStore.repaint();
-		if (waits(id, paint)) void store(boardId, id);
+		if (waits(paint)) void store(boardId, id);
 	};
 	if (!url) {
 		show(null);
 		return Promise.resolve();
 	}
-	const under = loading.get(id);
+	const under = loading.get(name);
 	if (under?.url === url) return under.done;
 	const done = loadPicture(url).then(show).catch((error) => {
-		const paint = paintLayers.get(id);
-		if (paint && waits(id, paint)) tell(paint, true);
+		const paint = paintOf(id, boardId);
+		if (paint && waits(paint)) tell(paint, true);
 		throw error;
 	}).finally(() => {
-		if (loading.get(id)?.url === url) loading.delete(id);
+		if (loading.get(name)?.url === url) loading.delete(name);
 	});
-	loading.set(id, { url, done });
+	loading.set(name, { url, done });
 	return done;
 }
 
@@ -451,8 +454,8 @@ function place(paint: PaintLayer, layer: WhiteboardLayer, picture: HTMLImageElem
 
 /** This person's strokes that are in the saved board are safe, and no longer kept. */
 export function confirmPaint(boardId: string): void {
-	for (const [layerId, paint] of paintLayers) {
-		const safe = paint.boardId === boardId ? strokesIn(paint, boardStore.getSavedLayer(boardId, layerId)) : 0;
+	for (const paint of paintLayers.values()) {
+		const safe = paint.boardId === boardId ? strokesIn(paint, boardStore.getSavedLayer(boardId, paint.layerId)) : 0;
 		if (!safe) continue;
 		const now = paint.strokes.slice(paint.brought, safe);
 		paint.strokes = paint.strokes.slice(safe);
@@ -473,36 +476,58 @@ const storing = new Map<string, Promise<void>>();
 
 /** The stroke is done: store the layer's picture. */
 export function commitRasterLayer(boardId: string, layerId: string): Promise<void> {
-	endStroke(layerId);
+	endStroke(layerId, boardId);
 	return store(boardId, layerId);
 }
 
 /** One upload at a time. What is painted meanwhile goes with the next. */
 function store(boardId: string, layerId: string): Promise<void> {
-	const task = (storing.get(layerId) ?? Promise.resolve()).then(() => storePicture(boardId, layerId)).catch((error) => {
-		const paint = paintLayers.get(layerId);
+	const name = nameOf(boardId, layerId);
+	const task = (storing.get(name) ?? Promise.resolve()).then(() => storePicture(boardId, layerId)).catch((error) => {
+		const paint = paintOf(layerId, boardId);
 		if (paint) tell(paint, true);
 		console.warn('[Whiteboard] A paint layer could not be stored:', error);
 	});
-	storing.set(layerId, task);
+	storing.set(name, task);
 	return task;
+}
+
+async function pngOf({ canvas }: Part): Promise<Blob> {
+	const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+	if (!blob) throw new Error('The picture could not be made');
+	return blob;
+}
+
+/** Whether the stored picture of this layer is on screen here. */
+export const isPaintHere = (boardId: string, { id, assetUrl }: WhiteboardLayer): boolean => paintOf(id, boardId)?.assetUrl === assetUrl;
+
+/** Whether this person painted something on it that is on no server. */
+export function lacksPaint(boardId: string, layerId: string): boolean {
+	const paint = paintOf(layerId, boardId);
+	return !!paint && waits(paint);
+}
+
+/** What this layer shows here as a picture, with the strokes that are not stored. Null: its stored picture has not loaded, or it is empty. */
+export async function pictureHere(boardId: string, layer: WhiteboardLayer): Promise<{ data: Blob; place: Partial<WhiteboardLayer> } | null> {
+	const paint = paintOf(layer.id, boardId);
+	if (!paint?.used || !isPaintHere(boardId, layer)) return null;
+	const picture = copyOf(paint), { canvas: { width, height }, rect } = picture;
+	return { data: await pngOf(picture), place: { pixelWidth: width, pixelHeight: height, assetOffsetX: rect!.minX, assetOffsetY: rect!.minY } };
 }
 
 async function storePicture(boardId: string, layerId: string): Promise<void> {
 	for (;;) {
-		const paint = paintLayers.get(layerId), layer = boardStore.getLayer(boardId, layerId);
-		if (!paint || !layer || !waits(layerId, paint) || openStroke(layerId)) return;
+		const paint = paintOf(layerId, boardId), layer = boardStore.getLayer(boardId, layerId);
+		if (!paint || !layer || !waits(paint) || openStroke(layerId, boardId)) return;
 		if (layer.assetUrl !== paint.assetUrl) {
 			// Without the stored picture under it this one would lack what that holds.
 			await hydrateRasterLayer(boardId, layer);
 			continue;
 		}
-		const picture = copyOf(paint), rect = picture.rect!, last = paint.strokes.at(-1)!;
-		const blob = await new Promise<Blob | null>((resolve) => picture.canvas.toBlob(resolve, 'image/png'));
-		if (!blob) throw new Error('The picture could not be made');
+		const picture = copyOf(paint), rect = picture.rect!, last = paint.strokes.at(-1)!, blob = await pngOf(picture);
 		const upload = await uploadWhiteboardImage(boardId, new File([blob], `${layerId}.png`, { type: 'image/png' }));
 		const now = boardStore.getLayer(boardId, layerId);
-		if (!now || paintLayers.get(layerId) !== paint) return;
+		if (!now || paintOf(layerId, boardId) !== paint) return;
 		// Somebody else's came meanwhile, and this one lacks what it holds.
 		if (now.assetUrl !== layer.assetUrl || paint.assetUrl !== layer.assetUrl) continue;
 		// The saved one is always named: others take no picture that does not go on from it.
@@ -526,16 +551,16 @@ async function storePicture(boardId: string, layerId: string): Promise<void> {
 
 /** Whether something was painted on this board that is not stored. */
 export function hasUnstoredPaint(boardId: string): boolean {
-	return [...paintLayers].some(([layerId, paint]) => paint.boardId === boardId && waits(layerId, paint) && !!boardStore.getLayer(boardId, layerId));
+	return [...paintLayers.values()].some((paint) => paint.boardId === boardId && waits(paint) && !!boardStore.getLayer(boardId, paint.layerId));
 }
 
 /** Store what waits on this board: the connection is back, or the person has `left` and goes on with no stroke. */
 export async function commitUnsentLayers(boardId: string, left = false): Promise<void> {
-	await Promise.all([...paintLayers].filter(([layerId, paint]) => paint.boardId === boardId && waits(layerId, paint))
-		.map(([layerId]) => left ? commitRasterLayer(boardId, layerId) : store(boardId, layerId)));
+	await Promise.all([...paintLayers.values()].filter((paint) => paint.boardId === boardId && waits(paint))
+		.map(({ layerId }) => left ? commitRasterLayer(boardId, layerId) : store(boardId, layerId)));
 }
 
 export function clearRasterLayerCache(boardId: string): void {
-	for (const [id, paint] of paintLayers) if (paint.boardId === boardId) paintLayers.delete(id);
+	for (const [name, paint] of paintLayers) if (paint.boardId === boardId) paintLayers.delete(name);
 	paintHeld.update((held) => held.filter((one) => one !== boardId));
 }

@@ -265,6 +265,12 @@ function fits(boardId: string, board: OpenBoard): boolean {
 	return !board.full;
 }
 
+/** So many bytes more this board can take. A guest's is on this page only. */
+export function roomOn(boardId: string): number {
+	const board = openBoards.get(boardId);
+	return board ? board.limit - boardStore.bytes(boardId) : Infinity;
+}
+
 /** Even if so much came on top there would be room. Then nothing is measured, for that takes time while many things move. */
 function plenty(board: OpenBoard, bytes: number): boolean {
 	if (board.full || board.size + bytes > board.limit) return false;

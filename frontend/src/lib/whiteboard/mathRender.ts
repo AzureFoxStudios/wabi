@@ -359,6 +359,13 @@ export function renderMathToCanvas(
 	ctx.globalAlpha = prevAlpha;
 }
 
+/** Whether a formula is drawn as one now, or never will be. Until then its text stands there. */
+export function mathReady(latex: string, fontSize: number, color: string): boolean {
+	const trimmed = (latex || '').trim();
+	if (!trimmed || fontSize <= 0 || !getRenderInfo(trimmed, fontSize) || getRenderInfo(trimmed, fontSize)!.hasError) return true;
+	return !!getImage(trimmed, fontSize, color)?.complete;
+}
+
 /**
  * Synchronous estimate of the rendered size of a math element at `fontSize`.
  * Uses the measured KaTeX output when available; otherwise falls back to a

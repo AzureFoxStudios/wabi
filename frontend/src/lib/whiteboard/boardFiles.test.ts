@@ -55,7 +55,7 @@ describe('a picture that goes to another board or into a file', () => {
 	});
 
 	test('of a board is only what is stored for it', () => {
-		for (const [address, is] of [[FILE, true], [`${SERVER}${FILE}`, true], [FILE.replace('%3Aa', '%3Ab'), false], ['/uploads/one.png', false], ...elsewhere.map((one) => [one, false])] as [string, boolean][]) expect([address, isFileOf('channel:a', address)]).toEqual([address, is]);
+		for (const [address, is] of [[FILE, true], [`${SERVER}${FILE}`, false], [`${FILE}/../b`, false], [`${FILE}?a`, false], [FILE.replace('%3Aa', '%3Ab'), false], ['/uploads/one.png', false], ...elsewhere.map((one) => [one, false])] as [string, boolean][]) expect([address, isFileOf('channel:a', address)]).toEqual([address, is]);
 	});
 
 	test('anything else is not passed on, and not even asked for', async () => {
@@ -97,6 +97,7 @@ describe('files a board names', () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(asked.filter(({ signIn }) => signIn)).toEqual([]);
 		preloadImage(FILE);
+		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(asked.at(-1)).toEqual({ address: `${SERVER}${FILE}`, signIn: 'Bearer the-token' });
 	});
 
@@ -119,5 +120,22 @@ test('a paste that only says it is from this board brings no address from elsewh
 	// One that is on the board already shows nobody anything new.
 	boardStore.addElement(picture('there', web));
 	expect(await pasted(picture('again', web))).toEqual([['again'], 0]);
+	// Cut out here, and put back: it was on the board.
+	putInClipboard(clipboard, 'channel:a', { elements: [picture('there', web)], layers: [], selection: new Set(['there']) });
+	boardStore.deleteElements(['there']);
+	expect(await pasted(picture('again', web))).toEqual([['again'], 0]);
+	expect(await pasted(picture('other', elsewhere[1]))).toEqual([[], 1]);
 	boardStore.forget('channel:a');
+});
+
+test('a busy server is asked again', async () => {
+	const before = globalThis.fetch;
+	let turns = 0;
+	globalThis.fetch = (async () => (turns += 1) < 2 ? new Response('', { status: 429 }) : new Response('GIF89a')) as never;
+	try {
+		expect((await fetchPicture(FILE))?.type).toBe('image/gif');
+	} finally {
+		globalThis.fetch = before;
+	}
+	expect(turns).toBe(2);
 });

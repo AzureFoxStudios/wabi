@@ -255,7 +255,8 @@ try {
 	await app.picture(phone, 'flow-view-only');
 
 	// The picture of the board has the map as it starts, not as it stands.
-	const [file] = await Promise.all([ann.waitForEvent('download'), ann.locator('.wb-bar').getByRole('button', { name: 'PNG' }).click()]);
+	await ann.locator('[data-wb-action=files]').click();
+	const [file] = await Promise.all([ann.waitForEvent('download'), ann.getByRole('menuitem', { name: /Picture of the board/ }).click()]);
 	if (process.env.WABI_SMOKE_SCREENSHOTS) await file.saveAs(`${process.env.WABI_SMOKE_SCREENSHOTS}/flow-export.png`);
 	console.log('PASS flow map');
 } catch (error) {

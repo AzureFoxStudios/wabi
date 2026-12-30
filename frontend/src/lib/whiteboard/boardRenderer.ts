@@ -2,15 +2,16 @@ import { replacementUrl, shownUrl, signedUploadUrl } from '../fileLinks/uploadLi
 import { isWaiting } from '../fileLinks/uploadLinks';
 import type { WhiteboardViewport } from './boardTypes';
 import type { BoardElement, Point, StrokeElement, MathElement } from './elementTypes';
+import type { Guide } from './boardSnap';
 import type { BBox, Frame, Handle } from './coords';
 import { angleOf, boardToScreen, getElementBBox, getSelectionHandles, middleOf, turned } from './coords';
 import type { WhiteboardLayer } from './boardTypes';
 import { sortWhiteboardLayers, WHITEBOARD_BLEND_MODES } from './layers';
-import { boardFile } from './boardFiles';
+import { boardFile, fetchBoardFile } from './boardFiles';
 import { strokeWidthAt } from './penLine';
 import { renderMathToCanvas } from './mathRender';
 import { getPictureEpoch, pictureLoaded } from './pictureEpoch';
-import { renderRasterLayer } from './rasterLayers';
+import { paintedArea, renderRasterLayer } from './rasterLayers';
 import { CODE_CARD_METRICS, CODE_FONT_STACK, TEXT_LINE_HEIGHT_FACTOR, codeFont, measureCodeCard, measureText } from './textMetrics';
 import { CODE_CARD_BG, CODE_CARD_BORDER, CODE_LANGUAGE_TAG_COLOR, highlightCodeLines, tokenColor, type HighlightedLine } from './codeHighlight';
 import { drawFlowElement, flowDrawKey, restingFigures } from './flowDraw';
@@ -23,6 +24,9 @@ import { ensureBoardFont, getActiveFontScope, getFontEpoch, resolveFontFamily } 
 
 const imageCache = new Map<string, HTMLImageElement>();
 const imageLoadCache = new Map<string, Promise<void>>();
+/** The files themselves, as they came. A backup need not fetch them again. */
+const imageFiles = new Map<string, Blob>();
+export const pictureFile = (address: string): Blob | undefined => imageFiles.get(address);
 
 /** A picture that was put on a board is a file of the board: only who is signed in and may open it gets it. */
 function protectedImage(src: string): ReturnType<typeof boardFile> {
@@ -30,12 +34,13 @@ function protectedImage(src: string): ReturnType<typeof boardFile> {
 	return file && /\/api\/whiteboard\/boards\/[^/]+\/files\/[^/]+$/.test(new URL(file.url).pathname) ? file : null;
 }
 
-async function loadProtectedImage(img: HTMLImageElement, { url, headers }: NonNullable<ReturnType<typeof boardFile>>): Promise<void> {
-	const response = await fetch(url, { method: 'GET', headers });
+async function loadProtectedImage(img: HTMLImageElement, src: string, file: NonNullable<ReturnType<typeof boardFile>>): Promise<void> {
+	const response = await fetchBoardFile(file);
 	if (!response.ok) {
 		throw new Error(`Failed to load protected whiteboard image (${response.status})`);
 	}
 	const blob = await response.blob();
+	imageFiles.set(src, blob);
 	const objectUrl = URL.createObjectURL(blob);
 	img.onload = () => {
 		URL.revokeObjectURL(objectUrl);
@@ -72,7 +77,7 @@ export function preloadImage(address: string): HTMLImageElement {
 	if (file) {
 		imageLoadCache.set(
 			src,
-			loadProtectedImage(img, file)
+			loadProtectedImage(img, src, file)
 				.catch((error) => {
 					console.warn('[Whiteboard] Failed to preload protected image:', error);
 				})
@@ -82,6 +87,16 @@ export function preloadImage(address: string): HTMLImageElement {
 		);
 	}
 	return img;
+}
+
+/** Whether this picture is here, still on its way, or not to be had. `preloadImage` asks for it. */
+export function pictureState(address: string): 'here' | 'coming' | 'gone' {
+	const img = imageCache.get(address);
+	if (!img || !address) return 'gone';
+	if (img.complete && img.naturalWidth > 0) return 'here';
+	if (imageLoadCache.has(address)) return 'coming';
+	if (!img.src) return protectedImage(address) ? 'gone' : 'coming';
+	return img.complete ? 'gone' : 'coming';
 }
 
 // ---------------------------------------------------------------------------
@@ -163,6 +178,12 @@ let drawnBefore = 0;
 const grown = (box: Box, x: number, y = x): Box => ({ minX: box.minX - x, minY: box.minY - y, maxX: box.maxX + x, maxY: box.maxY + y });
 const shared = (a: Box, b: Box): Box => ({ minX: Math.max(a.minX, b.minX), minY: Math.max(a.minY, b.minY), maxX: Math.min(a.maxX, b.maxX), maxY: Math.min(a.maxY, b.maxY) });
 const isEmpty = (box: Box): boolean => !(box.maxX > box.minX && box.maxY > box.minY);
+
+/** Gives back what the drawings of the layers take. They are made anew when the board is drawn next. */
+export function dropDrawings(): void {
+	for (const { canvas } of layerCanvasCache.values()) canvas.width = canvas.height = 0;
+	layerCanvasCache.clear();
+}
 
 /** Whether the drawing has all of this part of the board. Half a pixel may be missing: that is rounding. */
 function covers({ canvas, scale, left, top }: LayerDrawing, part: Box): boolean {
@@ -267,26 +288,30 @@ function uprightBox(el: BoardElement): Box {
 function drawnBox(el: BoardElement): Box {
 	const { minX, minY, maxX, maxY } = uprightBox(el), size = el.strokeWidth || 0;
 	const hardness = typeof el.hardness === 'number' ? Math.max(0, Math.min(1, el.hardness)) : 1;
-	const pad = size / 2 + (el.type === 'stroke' && hardness < 0.999 ? (1 - hardness) * size * 2 : 0);
+	// The head of an arrow is twice as wide as its line, and five wide at least.
+	const pad = el.type === 'arrow' ? Math.max(5, size * 2) : size / 2 + (el.type === 'stroke' && hardness < 0.999 ? (1 - hardness) * size * 2 : 0);
 	return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
 }
 
-function computeLayerBBox(els: BoardElement[]): Box {
-	let minX = Infinity;
-	let minY = Infinity;
-	let maxX = -Infinity;
-	let maxY = -Infinity;
-	for (const el of els) {
-		const b = drawnBox(el);
-		if (b.minX < minX) minX = b.minX;
-		if (b.minY < minY) minY = b.minY;
-		if (b.maxX > maxX) maxX = b.maxX;
-		if (b.maxY > maxY) maxY = b.maxY;
+/** The box around all of them, or null. */
+function around(boxes: Iterable<Box>): Box | null {
+	const all: Box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+	for (const { minX, minY, maxX, maxY } of boxes) {
+		if (minX < all.minX) all.minX = minX;
+		if (minY < all.minY) all.minY = minY;
+		if (maxX > all.maxX) all.maxX = maxX;
+		if (maxY > all.maxY) all.maxY = maxY;
 	}
-	if (!Number.isFinite(minX)) {
-		return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
-	}
-	return { minX, minY, maxX, maxY };
+	return Number.isFinite(all.minX) ? all : null;
+}
+
+/** The part of the board that has something to see, or null. */
+export function areaOf(elements: BoardElement[], layers: WhiteboardLayer[]): BBox | null {
+	const hidden = new Set(layers.filter(({ visible }) => visible === false).map(({ id }) => id));
+	const drawn = placeFlowLinks(elements).filter(({ layerId }) => !hidden.has(layerId)).map(drawnBox);
+	const painted = layers.filter(({ id, mode }) => mode === 'raster' && !hidden.has(id)).map(({ id }) => paintedArea(id)).filter((area) => area !== null);
+	const all = around([...drawn, ...painted.map(({ x, y, width, height }) => ({ minX: x, minY: y, maxX: x + width, maxY: y + height }))]);
+	return all && { x: all.minX, y: all.minY, width: all.maxX - all.minX, height: all.maxY - all.minY };
 }
 
 /**
@@ -367,7 +392,7 @@ export function renderLayersWithBlend(
 			? layer.blendMode
 			: 'source-over';
 
-		const box = grown(computeLayerBBox(els), LAYER_MARGIN), part = shared(screen, box);
+		const box = grown(around(els.map(drawnBox)) ?? screen, LAYER_MARGIN), part = shared(screen, box);
 		if (isEmpty(part)) continue;
 
 		// The font epoch folds in async custom-font loads: text elements' updatedAt
@@ -379,8 +404,8 @@ export function renderLayersWithBlend(
 
 		let drawing = layerCanvasCache.get(layer.id);
 		if (!drawing || drawing.contentKey !== contentKey || !(drawing.scale === scale || moving) || !covers(drawing, part)) {
-			const around = grown(screen, BEYOND * (screen.maxX - screen.minX), BEYOND * (screen.maxY - screen.minY));
-			drawing = drawLayer(layer.id, els, shared(around, box), scale, contentKey, figures);
+			const wide = grown(screen, BEYOND * (screen.maxX - screen.minX), BEYOND * (screen.maxY - screen.minY));
+			drawing = drawLayer(layer.id, els, shared(wide, box), scale, contentKey, figures);
 		}
 		drawing.lastUsed = ++layerCacheClock;
 
@@ -944,6 +969,21 @@ export function renderSelectionRect(ctx: CanvasRenderingContext2D, rect: BBox, v
 	ctx.lineWidth = 1;
 	ctx.fillRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
 	ctx.strokeRect(tl.x, tl.y, br.x - tl.x, br.y - tl.y);
+}
+
+/** Thin lines through everything that is in line with what is dragged. */
+export function renderGuides(ctx: CanvasRenderingContext2D, guides: Guide[], vp: WhiteboardViewport): void {
+	ctx.strokeStyle = '#db2777';
+	ctx.lineWidth = 1;
+	ctx.beginPath();
+	for (const { axis, at, from, to } of guides) {
+		const start = axis === 'x' ? boardToScreen(at, from, vp) : boardToScreen(from, at, vp), end = axis === 'x' ? boardToScreen(at, to, vp) : boardToScreen(to, at, vp);
+		// In the middle of a pixel, so that it is one pixel wide.
+		const aside = axis === 'x' ? [Math.round(start.x) + 0.5, 0] : [0, Math.round(start.y) + 0.5];
+		ctx.moveTo(aside[0] || start.x, aside[1] || start.y);
+		ctx.lineTo(aside[0] || end.x, aside[1] || end.y);
+	}
+	ctx.stroke();
 }
 
 // ---------------------------------------------------------------------------

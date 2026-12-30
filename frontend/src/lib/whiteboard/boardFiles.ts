@@ -44,22 +44,44 @@ export async function asPicture(data: Blob): Promise<File | null> {
 	return /^\s*</.test(words) && /<svg[\s>/]/.test(words) && !/<(!doctype )?html/i.test(words) ? new File([data], 'picture.svg', { type: 'image/svg+xml' }) : null;
 }
 
-/** Whether this is a file of this board. */
+/** Whether this is a file of this board, as the server writes it. It takes any other way to write one off a board. */
 export function isFileOf(board: string, address: string): boolean {
-	const file = boardFile(address), [, of] = /\/api\/whiteboard\/boards\/([^/]+)\/files\/[^/]+$/.exec(file ? new URL(file.url).pathname : '') ?? [];
-	return of === encodeURIComponent(board);
+	const file = boardFile(address), [, of] = /^\/api\/whiteboard\/boards\/([^/]+)\/files\/[^/]+$/.exec(address) ?? [];
+	return !!file && new URL(file.url).pathname === address && of === encodeURIComponent(board);
+}
+
+/** What a data address holds. By hand: a page may not fetch those (Caddyfile.example). */
+export function dataIn(address: string): Blob | null {
+	const comma = address.indexOf(','), type = /^data:(image\/[\w.+-]+);base64$/.exec(address.slice(0, comma))?.[1];
+	if (!type) return null;
+	try {
+		return new Blob([Uint8Array.from(atob(address.slice(comma + 1)), (sign) => sign.charCodeAt(0))], { type });
+	} catch {
+		return null;
+	}
+}
+
+/** The server takes some requests a second and refuses the rest. A board with many photos needs more than one go. */
+const BUSY_TRIES = 30;
+export async function fetchBoardFile({ url, headers }: { url: string; headers: Record<string, string> }): Promise<Response> {
+	for (let turn = 1; ; turn += 1) {
+		const answer = await fetchUpload(url, { headers });
+		if (answer.status !== 429 || turn === BUSY_TRIES) return answer;
+		await new Promise((resolve) => setTimeout(resolve, 500 + Math.random() * 1500));
+	}
 }
 
 /**
- * A picture of this server, to put it on another board or into a file. The address can come from anybody, and it is
+ * A picture of this server, or one that is in its address, to put it on another board or into a file. The address can come from anybody, and it is
  * fetched with the sign-in of this person: so nothing but an uploaded file is asked for, and nothing but a picture is
  * passed on.
  */
 export async function fetchPicture(address: string): Promise<File | null> {
-	const file = boardFile(address);
+	const data = dataIn(address), file = boardFile(address);
+	if (data) return asPicture(data);
 	if (!file) return null;
 	const server = new URL(getServerUrl()).pathname.replace(/\/$/, ''), { pathname } = new URL(file.url);
 	if (!pathname.startsWith(server) || !/^\/(api\/whiteboard\/boards\/[^/]+\/files|uploads)\/[^/]+$/.test(pathname.slice(server.length))) return null;
-	const answer = await fetchUpload(file.url, { headers: file.headers });
+	const answer = await fetchBoardFile(file);
 	return answer.ok ? asPicture(await answer.blob()) : null;
 }

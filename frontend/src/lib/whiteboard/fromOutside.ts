@@ -26,9 +26,11 @@ const NEEDS: Partial<Record<BoardElement['type'], string[]>> = {
 const ROLES: FlowRole[] = ['source', 'store', 'step', 'exit', 'goal'];
 /** Further out nobody ever finds it, and longer text is no label. */
 const FARTHEST = 1e7, LONGEST = 200_000, MOST_POINTS = 50_000;
+/** A picture can be in its address. No board holds a longer one. */
+const LONGEST_PICTURE = 3_000_000;
 
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= FARTHEST;
-const fits = (value: unknown, kind: Kind): boolean => kind === 'number' ? isNumber(value) : typeof value === 'string' && value.length <= LONGEST;
+const fits = (value: unknown, kind: Kind): boolean => kind === 'number' ? isNumber(value) : typeof value === 'string' && value.length <= (value.startsWith('data:image/') ? LONGEST_PICTURE : LONGEST);
 
 function readPoints(value: unknown): { x: number; y: number; pressure?: number }[] | null {
 	if (!Array.isArray(value) || !value.length || value.length > MOST_POINTS) return null;

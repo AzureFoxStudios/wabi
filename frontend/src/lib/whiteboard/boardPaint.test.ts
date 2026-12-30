@@ -306,6 +306,26 @@ describe('a paint layer two people paint on', () => {
 		expect(wrong(all, strokes)).toEqual([]);
 	});
 
+	test('a layer that a backup brought to another board has its own paint there', async () => {
+		const { all, people: [ann] } = await start(1, ['ann'], { message: 50, upload: 200 });
+		await all.pass();
+		await paint(ann, at(0, 300));
+		await settled(all);
+		const { id } = ann.paintLayer(), { app } = ann, saved = savedPaint(all).assetId;
+		ann.leave();
+		app.boardStore.setBoardId('other');
+		app.boardStore.addLayer({ id, name: 'Paint', mode: 'raster' });
+		await all.pass();
+		app.beginRasterStroke(id);
+		app.paintRasterDab(id, 500, 100, 2, '#ff0000', 1, 1, 1, false);
+		void app.commitRasterLayer('other', id);
+		await all.pass();
+		const there = app.boardStore.getLayer('other', id);
+		expect([...stored(all, there).keys()].every((point) => Math.abs(Math.floor(point / 8192) - 100) < 3)).toBe(true);
+		expect(stored(all, there).size).toBeGreaterThan(0);
+		expect([all.pictures.size, savedPaint(all).assetId]).toEqual([2, saved]);
+	});
+
 	test.each([
 		['', ['ann', 'ben'], { message: 300, upload: 2000 }, 150, []],
 		[', on slow lines', ['ann', 'ben'], { message: 8000, upload: 15_000 }, 100, [4284, 4696]],

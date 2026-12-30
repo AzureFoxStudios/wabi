@@ -8,6 +8,7 @@ import {
 	hitTestElement,
 	hitTestHandle,
 	getSelectionHandles,
+	getSelectionBBox,
 	getElementBBox,
 	angleOf,
 	frameOf,
@@ -19,6 +20,7 @@ import {
 	type HandlePosition,
 	type BBox
 } from './coords';
+import { canSnap, snapTo, type Guide } from './boardSnap';
 import { placeFlowLinks } from './flowMap';
 import { createFlowTool } from './flowTool';
 import { resolveWritableWhiteboardLayerId } from './layers';
@@ -49,6 +51,8 @@ export interface ToolInteraction {
 	onPointerUp(e: ToolPointerEvent): void;
 	getPreview(): BoardElement | null;
 	getSelectionRect(): BBox | null;
+	/** What is in line with something else right now. */
+	getGuides?(): Guide[];
 }
 
 export interface ToolHandler {
@@ -206,12 +210,26 @@ function createShapeTool(toolType: 'line' | 'rect' | 'ellipse' | 'arrow'): ToolH
 			const startX = e.boardX;
 			const startY = e.boardY;
 			const round = roundFor(state.viewport.zoom);
-			let preview: BoardElement = { ...base };
+			let preview: BoardElement = { ...base }, guides: Guide[] = [];
+			const snap = toolType === 'line' || toolType === 'arrow' ? null : snapTo(state.elements, state.layers, new Set(), state.viewport.zoom);
+			/** Less than this, on screen, is a click and not a drawing. */
+			const tiny = 3 / state.viewport.zoom;
+			/** The corner that is pulled. With Shift it is a square, and that stays one. */
+			const corner = (ev: ToolPointerEvent): { boardX: number; boardY: number } => {
+				guides = [];
+				if (!snap || ev.shiftKey || ev.ctrlKey) return ev;
+				const { dx, dy, guides: lines } = snap({ x: ev.boardX, y: ev.boardY, width: 0, height: 0 }, [0], [0]);
+				// It never snaps shut.
+				const wide = Math.abs(ev.boardX + dx - startX) >= tiny, high = Math.abs(ev.boardY + dy - startY) >= tiny;
+				guides = lines.filter(({ axis }) => axis === 'x' ? wide : high);
+				return { boardX: ev.boardX + (wide ? dx : 0), boardY: ev.boardY + (high ? dy : 0) };
+			};
 
 			return {
 				onPointerMove(ev) {
-					let w = ev.boardX - startX;
-					let h = ev.boardY - startY;
+					const { boardX, boardY } = corner(ev);
+					let w = boardX - startX;
+					let h = boardY - startY;
 					// Shift = constrain aspect ratio
 					if (ev.shiftKey) {
 						const size = Math.max(Math.abs(w), Math.abs(h));
@@ -226,23 +244,24 @@ function createShapeTool(toolType: 'line' | 'rect' | 'ellipse' | 'arrow'): ToolH
 					}
 				},
 				onPointerUp(ev) {
-					let w = ev.boardX - startX;
-					let h = ev.boardY - startY;
+					// Skip tiny accidental clicks
+					if (Math.abs(ev.boardX - startX) < tiny && Math.abs(ev.boardY - startY) < tiny) return;
+					const { boardX, boardY } = corner(ev);
+					let w = boardX - startX;
+					let h = boardY - startY;
 					if (ev.shiftKey) {
 						const size = Math.max(Math.abs(w), Math.abs(h));
 						w = size * Math.sign(w || 1);
 						h = size * Math.sign(h || 1);
 					}
-					// Skip tiny accidental clicks
-					if (Math.abs(w) < 3 && Math.abs(h) < 3) return;
-
 					const { x, y, width, height } = toolType === 'line' || toolType === 'arrow'
 						? { x: startX, y: startY, width: w, height: h }
 						: normalizeRect(startX, startY, w, h);
 					boardStore.addElement({ ...base, x: round(x), y: round(y), width: round(width), height: round(height) } as BoardElement);
 				},
 				getPreview() { return preview; },
-				getSelectionRect() { return null; }
+				getSelectionRect() { return null; },
+				getGuides: () => guides
 			};
 		}
 	};
@@ -486,13 +505,21 @@ function dragging(from: ToolPointerEvent, change: (e: ToolPointerEvent) => Batch
 }
 
 export function createMoveInteraction(startEvent: ToolPointerEvent): ToolInteraction {
-	const round = roundFor(get(boardStore).viewport.zoom);
-	let all: { id: string; move: Mover }[] | null = null;
-	return dragging(startEvent, (e) => {
-		const dx = round(e.boardX - startEvent.boardX), dy = round(e.boardY - startEvent.boardY);
-		all ??= selectedToMove().map((el) => ({ id: el.id, move: moverOf(el) }));
+	const { elements, layers, selection, viewport: { zoom } } = get(boardStore), round = roundFor(zoom);
+	const moved = selectedToMove(), all = moved.map((el) => ({ id: el.id, move: moverOf(el) }));
+	// With Ctrl it goes anywhere.
+	const box = moved.some(canSnap) ? getSelectionBBox(moved) : null, snap = box && snapTo(elements, layers, selection, zoom);
+	let guides: Guide[] = [];
+	const drag = dragging(startEvent, (e) => {
+		let dx = round(e.boardX - startEvent.boardX), dy = round(e.boardY - startEvent.boardY);
+		guides = [];
+		if (box && snap && !e.ctrlKey) {
+			const snapped = snap({ ...box, x: box.x + dx, y: box.y + dy });
+			[dx, dy, guides] = [dx + snapped.dx, dy + snapped.dy, snapped.guides];
+		}
 		return all.map(({ id, move }) => ({ id, partial: move(dx, dy) }));
 	});
+	return { ...drag, getGuides: () => guides };
 }
 
 /** Letters do not stretch. They get larger and smaller, with their box. */
@@ -510,10 +537,14 @@ function createResizeInteraction(selectedEls: BoardElement[], frame: Frame, hand
 	const asOne = (toX !== 0 && toY !== 0) || (selectedEls.length > 1 ? selectedEls.some((el) => angleOf(el)) : LETTERS.has(selectedEls[0].type));
 	const all = selectedEls.map((el) => ({ el, line: lineOf(el) }));
 	const legible = Math.max(0, ...selectedEls.filter(({ type }) => LETTERS.has(type)).map((el) => Math.min(1, LEAST_LETTERS / letterSize(el))));
+	const { elements, layers, selection, viewport: { zoom } } = get(boardStore);
+	const snap = angle || !selectedEls.some(canSnap) ? null : snapTo(elements, layers, selection, zoom);
+	let guides: Guide[] = [];
 
-	return dragging(startEvent, (e) => {
+	const drag = dragging(startEvent, (e) => {
 		// Along the sides of the frame, however it is turned.
 		const pulled = turned({ x: e.boardX - startEvent.boardX, y: e.boardY - startEvent.boardY }, none, -angle);
+		guides = [];
 		const least = (side: number) => Math.min(1, LEAST_SIZE / side);
 		let byX = toX && width ? Math.max(least(width), (width + toX * pulled.x) / width) : 1;
 		let byY = toY && height ? Math.max(least(height), (height + toY * pulled.y) / height) : 1;
@@ -521,6 +552,19 @@ function createResizeInteraction(selectedEls: BoardElement[], frame: Frame, hand
 			// Where the pointer is along the diagonal, or along the one side.
 			const along = !toX ? byY : !toY ? byX : (byX * width ** 2 + byY * height ** 2) / (width ** 2 + height ** 2) || 1;
 			byX = byY = Math.max(legible, along);
+		}
+		if (snap && !e.ctrlKey) {
+			const w = width * byX, h = height * byY, x = toX < 0 ? frame.x + width - w : frame.x, y = toY < 0 ? frame.y + height - h : frame.y;
+			const onX = toX && width ? snap({ x: toX > 0 ? x + w : x, y, width: 0, height: h }, [0], []) : null;
+			const onY = toY && height ? snap({ x, y: toY > 0 ? y + h : y, width: w, height: 0 }, [], [0]) : null;
+			// The side that is pulled snaps. Of a corner only the nearer one of its two does: the other follows.
+			const nearX = !!onX?.guides.length && !(onY?.guides.length && Math.abs(onY.dy) < Math.abs(onX.dx)), one = nearX ? onX : onY;
+			const by = !one?.guides.length ? 0 : nearX ? (w + toX * one.dx) / width : (h + toY * one.dy) / height;
+			if (one && by >= least(nearX ? width : height) && by >= legible) {
+				if (nearX || asOne || e.shiftKey) byX = by;
+				if (!nearX || asOne || e.shiftKey) byY = by;
+				guides = one.guides;
+			}
 		}
 		// The side across from the handle stays where it is.
 		const fixed = turned({ x: middle.x - toX * width / 2, y: middle.y - toY * height / 2 }, middle, angle);
@@ -541,6 +585,7 @@ function createResizeInteraction(selectedEls: BoardElement[], frame: Frame, hand
 			return { id: el.id, partial: partial as Partial<BoardElement> };
 		});
 	});
+	return { ...drag, getGuides: () => guides };
 }
 
 /** A line or an arrow whose two ends go somewhere else. */

@@ -154,6 +154,7 @@ export interface BoardDocument {
 	layers: WhiteboardLayer[];
 	activeLayerId: string;
 	viewport: { x: number; y: number; zoom: number };
+	canvasBgColor?: string;
 }
 
 export function buildBoardStateFromDocument(doc: BoardDocument) {
