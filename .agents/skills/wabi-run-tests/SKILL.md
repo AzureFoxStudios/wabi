@@ -38,6 +38,9 @@ runs the core browser smokes by name and every other browser check through
 `frontend/scripts/run-browser-checks.mjs`. Other workflows in
 `.github/workflows/` cover specific areas (voice, reader, Lore UI, Tauri, …).
 
+CodeQL runs on `main` and weekly, not on PRs: what it finds appears after the merge,
+in the Security tab, and turns nothing red.
+
 Toolchain: `rust-toolchain.toml` pins Rust 1.93; CI uses Node 22.23.4 and Bun
 1.4.4. Use the pinned toolchain, not a newer local one (AGENTS.md).
 
