@@ -32,6 +32,15 @@ function kindOf({ fileName, attachmentEncryption }: Partial<FileAttachment>): 'i
 	return type.startsWith('video/') || isVideo(fileName) ? 'video' : 'file';
 }
 
+/**
+ * Of a message in a channel followed on another server no more is known than its type and its text.
+ * One sent without words has a line of the app there, and that still tells what it is.
+ */
+function appLine({ type, text, fileUrl, files }: Told): RegExpExecArray | null {
+	if (type === 'gif') return /^Shared a GIF$/.exec(text ?? '');
+	return type === 'file' && !fileUrl && !files?.length ? /^Shared(?:: (.+)| (\d+) files| a file)$/.exec(text ?? '') : null;
+}
+
 function whatItIs(message: Told, named: 'emote' | 'sticker' | null, list: Emoji[], t: Translate): string {
 	// The same letters in every language.
 	if (message.type === 'gif') return 'GIF';
@@ -40,7 +49,9 @@ function whatItIs(message: Told, named: 'emote' | 'sticker' | null, list: Emoji[
 		const sticker = named === 'sticker' || Boolean(bundledSticker(name, message.emojiUrl)) || isSticker(name, list);
 		return t(sticker ? 'emoji_tab.type_sticker' : 'emoji_tab.type_emoji');
 	}
-	const files: Partial<FileAttachment>[] = message.files?.length ? message.files : message.fileUrl ? [message] : [];
+	const line = appLine(message);
+	if (line?.[2]) return t('lore_channel.files_many', { values: { count: Number(line[2]) } });
+	const files: Partial<FileAttachment>[] = message.files?.length ? message.files : message.fileUrl ? [message] : line ? [{ fileName: line[1] }] : [];
 	if (!files.length) {
 		const album = parseAlbumAnnouncement(message.text);
 		return album ? `${t('media_albums.album_label')}: ${album.name}` : t('messages.message');
@@ -57,7 +68,7 @@ function whatItIs(message: Told, named: 'emote' | 'sticker' | null, list: Emoji[
  * album: English for everybody, and the message itself does not show it either.
  */
 const typedWords = (message: Told): string =>
-	parseAlbumAnnouncement(message.text) ? '' : postWords(message as Message, message.text ?? '');
+	parseAlbumAnnouncement(message.text) || appLine(message) ? '' : postWords(message as Message, message.text ?? '');
 
 /**
  * `$inFewWords(message, channelId)`, with the channel it is in: a channel can cover everything.

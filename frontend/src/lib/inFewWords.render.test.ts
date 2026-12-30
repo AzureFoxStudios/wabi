@@ -22,6 +22,7 @@ const { E2EE_OBSERVED } = await import('$lib/e2eeEnvelope');
 const { NO_KEY_TEXT } = await import('$lib/e2eeUnreadable');
 const { inFewWords } = await import('$lib/inFewWords');
 const { channels, channelMessages, channelUnreadCounts, currentUser } = await import('$lib/socket');
+const { followSnapshots, syncFollowedChannelSnapshot } = await import('$lib/followingSnapshots');
 const { default: PinnedMessages } = await import('./components/PinnedMessages.svelte');
 const { default: PinnedMessagesModal } = await import('./components/PinnedMessagesModal.svelte');
 const { default: ReportMessageDialog } = await import('./components/ReportMessageDialog.svelte');
@@ -59,7 +60,7 @@ beforeAll(() => {
 		{ id: 'talk', name: 'Trip', type: 'group', createdAt: 1 }
 	] as any);
 });
-afterAll(() => { channels.set([]); channelMessages.set({}); channelUnreadCounts.set({}); currentUser.set(null); });
+afterAll(() => { channels.set([]); channelMessages.set({}); channelUnreadCounts.set({}); followSnapshots.set({}); currentUser.set(null); });
 
 for (const [place, show] of Object.entries(PLACES)) {
 	describe(place, () => {
@@ -112,6 +113,29 @@ test('files and albums are named by what they are, never by the English line the
 		words({ text: 'Opened album "Trip" for this channel. Add images from the Albums tab.' }),
 		words({ type: 'file', text: 'Our table', ...file('a.png') })
 	]).toEqual(['menu.pdf', 'menu.pdf', '2 files', 'Images', 'Album: Trip', 'Our table']);
+});
+
+test('of a channel followed on another server only type and text are known, and a picture there is still a picture', () => {
+	const row = (fields: Fields) => {
+		channelMessages.set({});
+		channelUnreadCounts.set({});
+		syncFollowedChannelSnapshot('https://club.example', 'Club', { id: 'news', name: 'news', type: 'text' }, [message(fields)], 1);
+		return seen(render(NotificationsCenter as any, { props: {} }).body);
+	};
+	for (const [fields, words] of [
+		[{ type: 'file', text: 'Shared: dog.png' }, 'Image'],
+		[{ type: 'file', text: 'Shared: menu.pdf' }, 'menu.pdf'],
+		[{ type: 'file', text: 'Shared 3 files' }, '3 files'],
+		[{ type: 'file' }, 'File'],
+		[{ type: 'gif' }, 'GIF'],
+		[{ type: 'file', text: 'Our table' }, 'Our table']
+	] as const) {
+		expect(row(fields)).toContain(words);
+		expect(row(fields)).not.toContain('Shared');
+	}
+	// Somebody's own words stay as they are.
+	expect(row({ text: 'Shared: my notes' })).toContain('Shared: my notes');
+	expect(row({ text: 'It was ||the butler||' })).toContain('It was •••');
 });
 
 test('a room that hides everything hides its pins too', () => {
