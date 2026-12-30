@@ -20,7 +20,7 @@ export const RUN = `node "${SELF}"`;
 const PART = 3500; // Wabi takes 4000 characters a message.
 const PARTS = 3; // Wabi takes 6 messages an hour without an answer.
 const ENDED = new Set(['completed', 'failed', 'cancelled', 'canceled', 'interrupted', 'stopped', 'rolled_back', 'idle']);
-const HELP = 'Write here and it goes to T3 Code; the answer comes back here.\n!new — start a fresh thread (you can put the first message behind it)\n!stop — stop what is running\n!status — what is going on\n!effort low, medium or high — how hard it thinks, from the next message on\n!limits — how much of each AI is left\nPermission requests are answered in T3 Code only.';
+const HELP = 'Write here and it goes to T3 Code; the answer comes back here.\n!new — start a fresh thread (you can put the first message behind it)\n!stop — stop what is running\n!status — what is going on\n!effort low, medium or high — how hard it thinks, from the next message on\n!limits — how much of each AI is left\n!chats — all your chats in T3 Code, those that wait for you first (a word behind it searches the names)\n!open 3 — read number 3 of that list; !open alone looks at it again\n!back — back to your own chat with me\nOther chats I can only show. Writing into them is not possible from here yet.\nPermission requests are answered in T3 Code only.';
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const log = (...words) => console.log(new Date().toISOString(), ...words);
 
@@ -143,6 +143,27 @@ export function split(text) {
 	return parts;
 }
 
+/** One question of several, with its options as numbers. */
+export function ask(questions, n) {
+	const { question, options = [], multiSelect } = questions[n];
+	return [questions.length > 1 && `Question ${n + 1} of ${questions.length}`, question, ...options.map((option, at) => `${at + 1}. ${option.label}`), multiSelect && options.length > 1 && 'You can pick several, like this: 1, 2'].filter(Boolean).join('\n').trim();
+}
+/** What was meant: a number or a name from the options, or own words. Null for a number that is not there. */
+export function pick({ options = [], multiSelect }, text) {
+	const value = (option) => option.value ?? option.label;
+	if (multiSelect && /^\d+(\s*[,\s]\s*\d+)*$/.test(text)) {
+		const several = [...new Set(text.match(/\d+/g))].map((number) => options[Number(number) - 1]);
+		if (several.every(Boolean)) return several.map(value);
+	}
+	const one = options[Number(text) - 1] ?? options.find((option) => option.label.toLowerCase() === text.toLowerCase());
+	if (!one && options.length && /^\d+(\s*[,\s]\s*\d+)*$/.test(text)) return null;
+	return one ? value(one) : text;
+}
+const plain = (title) => title.replace(/[[\]\\\n]/g, ' ');
+const RUNNING = new Set(['preparing', 'queued', 'starting', 'running']);
+/** T3 Code's word "waiting" is about work in the background, not about the person. */
+const doing = (thread) => thread.waitingForInput || thread.pendingRequestCount ? 'waits for you' : RUNNING.has(thread.status) ? 'working' : thread.status === 'waiting' ? 'waits for something in the background' : thread.status === 'failed' ? 'ended with an error' : 'finished';
+
 export class Bridge {
 	constructor(state, wabi = new Door('Wabi', state, 'wabi'), t3 = new Door('T3 Code', state, 't3')) {
 		Object.assign(this, { state, wabi, t3 });
@@ -212,8 +233,16 @@ export class Bridge {
 
 	async take(text) {
 		const { state } = this;
-		const [, command, rest = ''] = text.match(/^!(new|stop|status|limits|effort|help)\b\s*([\s\S]*)$/i) ?? [];
-		switch (command?.toLowerCase()) {
+		const [, command, rest = ''] = text.match(/^!(new|stop|status|limits|effort|help|chats|open|back)\b\s*([\s\S]*)$/i) ?? [];
+		const word = command?.toLowerCase();
+		// Nothing meant for another chat may end up in the person's own.
+		if (state.look && (!word || word === 'stop' || word === 'new' || (word === 'effort' && rest))) return this.say(`You are reading “${state.look.title}”. I can only show other chats for now, not write into them or change them, so I sent nothing. Do it in T3 Code, or send !back first if it was for your own chat with me.`);
+		switch (word) {
+			case 'chats': return this.chats(rest.trim());
+			case 'open': return this.open(rest.trim());
+			case 'back':
+				state.look = null; save(state);
+				return this.say('You are back in your own chat with me.');
 			case 'help': return this.say(HELP);
 			case 'limits': return this.say(limitsText(readLimits()));
 			case 'stop':
@@ -221,10 +250,11 @@ export class Bridge {
 				await this.t3.tool('t3_thread_interrupt', { threadId: state.thread });
 				return;
 			case 'status': {
+				if (state.look) this.say(`You are reading “${state.look.title}”. This is about your own chat with me:`);
 				const { level } = await this.effortIfKnown();
 				if (!state.thread) return this.say(`Project: ${state.project.title}. No thread yet; your next message starts one.${level ? `\nEffort: ${level}` : ''}`);
 				const { thread } = await this.t3.tool('t3_thread_read', { threadId: state.thread, limit: 1 });
-				return this.say(`Project: ${state.project.title}\nThread: [${thread.title.replace(/[[\]\\\n]/g, ' ')}](${webLink(thread.link, thread.threadId)})\nNow: ${thread.pendingRequestCount ? 'waiting for you in T3 Code' : thread.status}\nModel: ${thread.model}${level ? `\nEffort: ${level}` : ''}`);
+				return this.say(`Project: ${state.project.title}\nThread: [${plain(thread.title)}](${webLink(thread.link, thread.threadId)})\nNow: ${thread.pendingRequestCount ? 'waiting for you in T3 Code' : thread.status}\nModel: ${thread.model}${level ? `\nEffort: ${level}` : ''}`);
 			}
 			case 'effort': {
 				const { option, level } = await this.effort();
@@ -237,7 +267,7 @@ export class Bridge {
 			}
 			case 'new':
 				if (state.run) return this.say('The thread is still working. Send !stop first, or wait.');
-				Object.assign(state, { thread: null, asked: null }); save(state);
+				Object.assign(state, { thread: null, asked: null, form: null }); save(state);
 				if (!rest) return this.say('Your next message starts a new thread.');
 				text = rest;
 		}
@@ -274,16 +304,100 @@ export class Bridge {
 		return { selection, option, level: wanted ?? effortNow(selection, option) };
 	}
 
-	// A question of the agent, when this text can answer it. Never a permission request: T3 Code has no tool for that.
-	async answer(text) {
-		const threadId = this.state.thread;
+	/** Every chat on this computer that is not put away, those that wait for the person first. */
+	async chats(search) {
+		const { state } = this;
+		const all = [];
+		for (let cursor = 0; cursor != null && all.length < 500;) {
+			const page = await this.t3.tool('t3_thread_list', { allProjects: true, includeSubagents: false, limit: 100, cursor, ...(search ? { titleContains: search.slice(0, 200) } : {}) });
+			all.push(...page.threads);
+			cursor = page.nextCursor ?? null;
+		}
+		const rank = (thread) => thread.waitingForInput ? 0 : RUNNING.has(thread.status) || thread.status === 'waiting' ? 1 : 2;
+		const found = all.filter((thread) => thread.relationshipToParent !== 'subagent' && !thread.movedTo && (thread.waitingForInput || !(thread.settledAt || thread.snoozedUntil)))
+			.sort((a, b) => rank(a) - rank(b) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+		const shown = found.slice(0, 60);
+		if (!shown.length) return this.say(search ? `No chat has “${search.slice(0, 200)}” in its name.` : 'There is no chat in T3 Code that is still open.');
+		// The numbers stay those of this list until the next one is asked for.
+		state.list = shown.map((thread) => ({ id: thread.threadId, title: plain(thread.title) })); save(state);
+		const waiting = found.filter((thread) => thread.waitingForInput).length;
+		this.say(`${waiting ? `${waiting} ${waiting === 1 ? 'waits' : 'wait'} for you.` : 'None waits for you.'} Read one with !open and its number.\n\n${shown.map((thread, n) => `${n + 1}. ${plain(thread.title).slice(0, 90)} · ${doing(thread)}${thread.threadId === state.thread ? ' · your own chat with me' : ''}`).join('\n')}${found.length > shown.length ? `\nAnd ${found.length - shown.length} more. !chats with a word behind it searches the names.` : ''}`);
+	}
+
+	/** Shows one chat: what it was told last and its newest words. Reads only. */
+	async open(number) {
+		const { state } = this;
+		const wanted = number ? /^\d+$/.test(number) ? state.list?.[Number(number) - 1] : null : state.look ?? (state.thread && { id: state.thread });
+		if (!wanted) return this.say(state.list ? `Write !open and a number from 1 to ${state.list.length}. !chats shows the list.` : 'Send !chats first. Then !open and a number from that list.');
+		const threadId = wanted.id, own = threadId === state.thread;
+		// Before it is read: what is written next must not go to the person's own chat when this fails.
+		state.look = own ? null : wanted; save(state);
+		const { thread, items } = await this.t3.tool('t3_thread_read', { threadId, limit: 60, maxCharsPerItem: 20_000 });
+		const title = plain(thread.title);
+		const words = items.filter((item) => item.text?.trim()).sort((a, b) => a.position - b.position);
+		const told = words.filter((item) => item.type === 'user_message').at(-1);
+		const said = words.filter((item) => item.type === 'assistant_message').at(-1);
+		const short = (text) => text.length > 500 ? `${text.slice(0, 500).replace(/[\uD800-\uDBFF]$/, '')} …` : text;
+		const asks = thread.pendingRequestCount ? await this.asks(threadId) : null;
+		this.say([
+			`[${title}](${webLink(thread.link, threadId)})\n${own ? 'Your own chat with me' : 'Reading only'} · ${doing(thread)}`,
+			asks && `${asks}\n${own ? '' : 'Please answer in T3 Code.'}`.trim(),
+			told && `${own ? 'Last message to it' : told.createdBy === 'user' ? 'You wrote last' : 'Another chat or program wrote last'}:\n${short(told.text.trim())}`,
+			said ? `${told && said.position < told.position ? 'Its words before that' : 'Its newest words'}:\n${said.text.trim()}` : 'It has not written anything yet.',
+		].filter(Boolean).join('\n\n'));
+	}
+	async asks(threadId) {
 		const { requestIds } = await this.t3.tool('t3_pending_request', { action: 'list', threadId });
+		if (!requestIds.length) return 'It asks for permission to do something.';
+		const { questions } = await this.t3.tool('t3_pending_request', { action: 'read', threadId, requestId: requestIds[0] });
+		if (threadId === this.state.thread) return `It asks:\n${ask(questions, Math.max(0, questions.findIndex((question) => !Object.hasOwn(this.state.form?.answers ?? {}, question.id))))}`;
+		return `It asks:\n${questions.map((_, n) => ask(questions, n)).join('\n\n')}`;
+	}
+	/** News of the person's own chat, also while they read another one. */
+	own(text) { this.say(this.state.look ? `From your own chat with me, not the one you are reading (!back takes you there):\n\n${text}` : text); }
+	/** Answers were collected for a question that is gone. */
+	gone() {
+		const { sending } = this.state.form;
+		this.state.form = null; save(this.state);
+		this.own(sending ? 'Those questions are gone. I do not know if your answers arrived; T3 Code shows it.' : 'Those questions are gone: answered in T3 Code, or no longer needed. Your answers from here were not sent.');
+	}
+
+	// Questions of the agent, one after another; the answers go in together. Never a permission request: T3 Code has no tool for that.
+	async answer(text) {
+		const { state } = this;
+		const threadId = state.thread;
+		const { requestIds } = await this.t3.tool('t3_pending_request', { action: 'list', threadId });
+		if (state.form && !requestIds.includes(state.form.id)) { this.gone(); return true; }
 		if (!requestIds.length) return false;
-		const { questions } = requestIds.length === 1 ? await this.t3.tool('t3_pending_request', { action: 'read', threadId, requestId: requestIds[0] }) : {};
-		if (questions?.length !== 1) { this.say('It asks several things at once. Please answer those in T3 Code.'); return true; }
-		const [question] = questions;
-		const picked = question.options?.[Number(text) - 1] ?? question.options?.find((option) => option.label.toLowerCase() === text.toLowerCase());
-		await this.t3.tool('t3_pending_request', { action: 'respond', threadId, requestId: requestIds[0], answers: { [question.id]: picked ? picked.value ?? picked.label : text } });
+		const requestId = requestIds.includes(state.asked) ? state.asked : requestIds[0];
+		const { questions } = await this.t3.tool('t3_pending_request', { action: 'read', threadId, requestId });
+		if (!questions.length) { this.say('It asks something I cannot show. Please answer in T3 Code.'); return true; }
+		if (state.asked !== requestId) {
+			// Written before the question was seen here, so it is no answer to it.
+			Object.assign(state, { asked: requestId, form: null }); save(state);
+			this.say(`It has just asked something, so I did not pass that on. Please answer this first:\n\n${ask(questions, 0)}`);
+			return true;
+		}
+		const answers = { ...state.form?.answers };
+		const open = () => questions.findIndex((question) => !Object.hasOwn(answers, question.id));
+		const now = questions[open()];
+		if (state.outbox.some((part) => part.endsWith(ask(questions, open())))) {
+			// Still on its way here: whoever wrote this cannot have seen it.
+			this.say('You wrote that before you could see the question above, so I did not take it as the answer.');
+			return true;
+		}
+		const picked = pick(now, text);
+		if (picked === null) { this.say(`${text} is not one of the numbers above. If you mean the number itself, put a word with it.`); return true; }
+		answers[now.id] = picked;
+		if (open() >= 0) { state.form = { id: requestId, answers }; save(state); this.say(ask(questions, open())); return true; }
+		// Written down first: when no word comes back, nobody may say that they were not sent.
+		const before = state.form;
+		state.form = { id: requestId, answers: before?.answers ?? {}, sending: true }; save(state);
+		try { await this.t3.tool('t3_pending_request', { action: 'respond', threadId, requestId, answers }); } catch (error) {
+			if (error.refused) { state.form = before; save(state); }
+			throw error;
+		}
+		state.form = null; save(state);
 		return true;
 	}
 
@@ -294,14 +408,16 @@ export class Bridge {
 		const now = await this.t3.tool('t3_thread_wait', { threadId, runId: state.run, timeoutMs: 1000 });
 		if (now.timedOut || !ENDED.has(now.status)) {
 			const { thread } = await this.t3.tool('t3_thread_read', { threadId, limit: 1 });
-			if (!thread.pendingRequestCount) { if (state.asked) { state.asked = null; save(state); } return; }
+			if (!thread.pendingRequestCount) { if (state.form) this.gone(); if (state.asked) { state.asked = null; save(state); } return; }
 			const { requestIds } = await this.t3.tool('t3_pending_request', { action: 'list', threadId });
+			if (state.form && !requestIds.includes(state.form.id)) this.gone();
 			const key = requestIds[0] ?? 'permission';
-			if (state.asked === key) return;
-			state.asked = key;
-			if (!requestIds.length) return this.say('It asks for permission to do something. Please look in T3 Code and allow or refuse it there.');
+			if (state.asked === key || requestIds.includes(state.asked)) return;
+			if (!requestIds.length) { state.asked = key; return this.own('It asks for permission to do something. Please look in T3 Code and allow or refuse it there.'); }
 			const { questions } = await this.t3.tool('t3_pending_request', { action: 'read', threadId, requestId: key });
-			return this.say(questions.map((question) => [question.question, ...(question.options ?? []).map((option, n) => `${n + 1}. ${option.label}`)].join('\n')).join('\n\n'));
+			// Only now: a question that could not be read was not shown.
+			state.asked = key;
+			return this.own(questions.length ? ask(questions, 0) : 'It asks something I cannot show. Please answer in T3 Code.');
 		}
 		const answers = [];
 		let after = state.after;
@@ -312,13 +428,16 @@ export class Bridge {
 			if (!page.hasMore || page.nextPosition == null) break;
 		}
 		const ended = now.status === 'completed' || now.status === 'idle' ? '' : now.status.startsWith('interrupt') || now.status.startsWith('cancel') || now.status === 'stopped' ? 'Stopped.' : 'It ended with an error. T3 Code shows more.';
-		Object.assign(state, { run: null, after, asked: null });
-		this.say([answers.at(-1), ended].filter(Boolean).join('\n\n') || 'Done, without a written answer. T3 Code shows what it did.');
+		// Some questions stay open when the turn is over.
+		const { requestIds } = state.asked ? await this.t3.tool('t3_pending_request', { action: 'list', threadId }) : { requestIds: [] };
+		if (state.form && !requestIds.includes(state.form.id)) this.gone();
+		Object.assign(state, { run: null, after, ...(requestIds.includes(state.asked) ? {} : { asked: null, form: null }) });
+		this.own([answers.at(-1), ended].filter(Boolean).join('\n\n') || 'Done, without a written answer. T3 Code shows what it did.');
 	}
 
 	async round() {
 		await this.listen();
-		try { await this.follow(); } catch (error) { if (error.refused) { Object.assign(this.state, { run: null, asked: null }); this.say(`I lost track of that thread: ${error.message.slice(0, 300)}`); } else throw error; }
+		try { await this.follow(); } catch (error) { if (error.refused) { Object.assign(this.state, { run: null, asked: null, form: null }); this.own(`I lost track of that thread: ${error.message.slice(0, 300)}`); } else throw error; }
 		await this.desk?.round();
 		await this.deliver();
 	}
@@ -363,7 +482,7 @@ async function chooseProject(state, wanted, ask) {
 	const number = (await ask(usual ? `Which model? Number, or Enter for the project's own (${usual.model}): ` : 'Which model? Number: ')).trim();
 	const model = number ? models[Number(number) - 1]?.pick : null;
 	if (number ? !model : !usual) throw new Error('No such model.');
-	Object.assign(state, { model, project: { id: found.projectId ?? found.id, title: name(found) }, thread: null, run: null, asked: null });
+	Object.assign(state, { model, project: { id: found.projectId ?? found.id, title: name(found) }, thread: null, run: null, asked: null, form: null });
 	save(state);
 	console.log(`Messages from Wabi go to: ${state.project.title}`);
 }
@@ -400,7 +519,7 @@ async function main([command = 'help', ...rest]) {
 			if (given.trim() && !link) throw new Error('There is no Wabi address in that.');
 			// Before anything is asked in Wabi: without T3 Code there is nothing to connect.
 			const local = t3Address();
-			if (link) { const { t3, project, dispatch } = state; const wabi = await signIn(link, openPage); for (const key of Object.keys(state)) delete state[key]; Object.assign(state, { t3, project, ...(dispatch ? { dispatch } : {}), wabi }); save(state); console.log('Connected to Wabi.'); }
+			if (link) { const { t3, project, dispatch } = state; const wabi = await signIn(link, openPage); if (state.wabi?.url !== link) { for (const key of Object.keys(state)) delete state[key]; Object.assign(state, { t3, project, ...(dispatch ? { dispatch } : {}) }); } state.wabi = wabi; save(state); console.log('Connected to Wabi.'); }
 			if (!state.wabi) throw new Error('An address is needed.');
 			console.log('Now T3 Code. "Supervised" asks you before anything is changed. It cannot pass work to a session that has more rights than that; for those, choose "Auto".');
 			state.t3 = await signIn(local, openPage); save(state); console.log('Connected to T3 Code.');

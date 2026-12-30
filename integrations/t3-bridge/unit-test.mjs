@@ -88,3 +88,76 @@ test('a T3 Code that does not tell about effort stops neither the status nor a n
 	await bridge.take('!new Plant peas');
 	assert.deepEqual(t3.calls.find(([name]) => name === 't3_thread_launch')[1].modelSelection, model);
 });
+
+const said = (bridge) => { const all = []; bridge.say = (text) => all.push(text); return all; };
+test('several questions are asked one after another and answered together', async () => {
+	const questions = [{ id: 'a', question: 'Which?', options: [{ label: 'Peas' }, { label: 'Beans', value: 'b' }] }, { id: 'c', question: 'Where?', options: [{ label: 'Pot' }, { label: 'Bed' }, { label: 'Roof' }], multiSelect: true }, { id: 'd', question: 'When?' }];
+	let pending = ['q'], fail = true;
+	const t3 = door({ t3_thread_wait: () => ({ status: 'running', timedOut: true }), t3_thread_read: () => ({ thread: { pendingRequestCount: pending.length }, items: [] }), t3_pending_request: ({ action }) => { if (action === 'list') return { requestIds: pending }; if (action === 'read') return { questions }; if (fail) { fail = false; throw refused('not now'); } pending = []; return {}; } });
+	const bridge = new Bridge({ ...base(), thread: 't', run: 'r' }, door({}), t3), all = said(bridge);
+	const sent = () => t3.calls.filter(([, args]) => args.action === 'respond');
+	await bridge.follow(); assert.deepEqual(all, ['Question 1 of 3\nWhich?\n1. Peas\n2. Beans']);
+	await bridge.take('2'); assert.match(all.at(-1), /^Question 2 of 3\nWhere\?[\s\S]*several/);
+	await bridge.follow(); assert.equal(all.length, 2, 'nothing is asked twice');
+	await bridge.take('1, 9'); assert.match(all.at(-1), /not one of the numbers/); all.pop();
+	await bridge.take('1, 3'); assert.equal(all.at(-1), 'Question 3 of 3\nWhen?'); assert.equal(sent().length, 0);
+	await assert.rejects(bridge.take('Monday')); await bridge.take('Tuesday');
+	assert.deepEqual(sent().at(-1)[1].answers, { a: 'b', c: ['Pot', 'Roof'], d: 'Tuesday' }); assert.equal(bridge.state.form, null);
+});
+test('a message written before the question was seen is not taken as its answer; answers to a question that is gone are not sent on', async () => {
+	let pending = ['q'];
+	const t3 = door({ t3_pending_request: ({ action }) => action === 'list' ? { requestIds: pending } : { questions: [{ id: 'a', question: 'Delete it?' }, { id: 'b', question: 'Sure?' }] } });
+	const bridge = new Bridge({ ...base(), thread: 't', run: 'r' }, door({}), t3), all = said(bridge);
+	await bridge.take('yes, also water the peas'); assert.match(all[0], /did not pass that on[\s\S]*Delete it\?/); assert(!bridge.state.form);
+	await bridge.take('no'); pending = []; await bridge.take('yes'); assert.match(all.at(-1), /were not sent/);
+	assert(t3.calls.every(([name, args]) => name === 't3_pending_request' && args.action !== 'respond'));
+});
+const row = (threadId, more = {}) => ({ threadId, title: threadId, status: 'completed', updatedAt: '2026-12-30T10:00:00Z', settledAt: null, snoozedUntil: null, parentThreadId: null, ...more });
+test('all chats are listed, those that wait for the person first', async () => {
+	const pages = [[row('old', { parentThreadId: 'busy', relationshipToParent: 'fork', updatedAt: '2026-12-01T10:00:00Z' }), row('busy', { status: 'running' }), row('away', { settledAt: '2026-12-29T10:00:00Z' }), row('child', { parentThreadId: 'busy', relationshipToParent: 'subagent' }), row('later', { snoozedUntil: '2027-01-01T00:00:00Z' })], [row('background', { status: 'waiting', updatedAt: '2026-12-02T10:00:00Z' }), row('asks', { status: 'running', waitingForInput: true, updatedAt: '2026-11-01T10:00:00Z' }), row('new'), row('moved', { movedTo: {} })]];
+	const t3 = door({ t3_thread_list: ({ cursor }) => ({ threads: pages[cursor], nextCursor: cursor ? null : 1 }) });
+	const bridge = new Bridge({ ...base(), thread: 'new' }, door({}), t3), all = said(bridge);
+	await bridge.take('!open 1'); assert.match(all.at(-1), /!chats first/);
+	await bridge.take('!chats'); assert.deepEqual(bridge.state.list.map((chat) => chat.id), ['asks', 'busy', 'background', 'new', 'old']);
+	assert.match(all.at(-1), /^1 waits for you\.[\s\S]*1\. asks · waits for you\n2\. busy · working\n3\. background · waits for something in the background\n4\. new · finished · your own chat with me\n5\. old/);
+	await bridge.take('!open 9'); assert.match(all.at(-1), /1 to 5/);
+	pages.splice(0, 2, [], []); await bridge.take('!chats beans'); assert.match(all.at(-1), /No chat has “beans”/); assert.equal(t3.calls.at(-1)[1].titleContains, 'beans');
+});
+test('another chat is read and never written to', async () => {
+	const items = [{ position: 1, type: 'user_message', createdBy: 'user', text: 'Plant beans' }, { position: 2, type: 'assistant_message', text: 'Old words' }, { position: 3, type: 'assistant_message', text: 'Which beans?' }];
+	const t3 = door({ t3_thread_wait: () => ({ status: 'completed' }), t3_pending_request: ({ action }) => action === 'list' ? { requestIds: ['q'] } : { questions: [{ id: 'a', question: 'Red?', options: [{ label: 'Yes' }] }] },
+		t3_thread_read: ({ threadId, afterPosition }) => afterPosition === undefined ? { thread: { title: 'Garden', status: 'running', pendingRequestCount: 1, link: `[Garden](t3-thread://v2/env-1/${threadId})` }, items } : { items: [{ type: 'assistant_message', runId: 'r', text: 'Own work is done' }] } });
+	const bridge = new Bridge({ ...base(), thread: 'mine', run: 'r', after: 0, list: [{ id: 'x', title: 'X' }, { id: 'garden', title: 'Garden' }] }, door({}), t3), all = said(bridge);
+	await bridge.take('!open 2');
+	assert.equal(all.at(-1), '[Garden](https://app.t3.codes/threads/env-1/garden)\nReading only · waits for you\n\nIt asks:\nRed?\n1. Yes\nPlease answer in T3 Code.\n\nYou wrote last:\nPlant beans\n\nIts newest words:\nWhich beans?');
+	const before = t3.calls.length;
+	for (const text of ['1', 'Yes please', '!stop', '!new water them', '!effort high']) { await bridge.take(text); assert.match(all.at(-1), /reading “Garden”[\s\S]*sent nothing/); }
+	assert.equal(t3.calls.length, before, 'T3 Code hears nothing of it');
+	await bridge.follow(); assert.match(all.at(-1), /^From your own chat with me[\s\S]*Own work is done$/);
+	await bridge.take('!open'); assert.match(all.at(-1), /^\[Garden\]/);
+	await bridge.take('!back'); assert.equal(bridge.state.look, null);
+	assert(t3.calls.every(([name, args]) => ['t3_thread_wait', 't3_thread_read'].includes(name) || (name === 't3_pending_request' && args.action !== 'respond')));
+});
+test('two quick messages do not answer a question that was not shown yet', async () => {
+	const t3 = door({ t3_pending_request: ({ action }) => action === 'list' ? { requestIds: ['q'] } : { questions: [{ id: 'a', question: 'Red?' }, { id: 'b', question: 'Delete the rest?' }] } });
+	const bridge = new Bridge({ ...base(), thread: 't', run: 'r', asked: 'q' }, door({}), t3);
+	await bridge.take('yes'); await bridge.take('yes');
+	assert.deepEqual(bridge.state.form.answers, { a: 'yes' }); assert.match(bridge.state.outbox.at(-1), /did not take it/);
+	bridge.state.outbox = []; t3.calls.length = 0;
+	await bridge.take('no'); assert.deepEqual(t3.calls.at(-1)[1].answers, { a: 'yes', b: 'no' });
+});
+test('a question that could not be read counts as not shown, and a chat that could not be read is still not written past', async () => {
+	let broken = true;
+	const t3 = door({ t3_thread_wait: () => ({ status: 'running', timedOut: true }), t3_thread_read: () => { if (broken) throw new Error('lost'); return { thread: { pendingRequestCount: 1 }, items: [] }; }, t3_pending_request: ({ action }) => { if (action === 'list') return { requestIds: ['q'] }; if (broken) throw new Error('lost'); return { questions: [{ id: 'a', question: 'Delete it?' }] }; } });
+	const bridge = new Bridge({ ...base(), thread: 't', run: 'r', list: [{ id: 'x', title: 'X' }] }, door({}), t3), all = said(bridge);
+	broken = false; t3.tool = ((tool) => async function (name, args) { if (args.action === 'read' && !this.once) { this.once = true; throw new Error('lost'); } return tool.call(this, name, args); })(t3.tool);
+	await assert.rejects(bridge.follow()); assert(!bridge.state.asked);
+	await bridge.follow(); assert.deepEqual(all, ['Delete it?']);
+	broken = true; await assert.rejects(bridge.take('!open 1')); await bridge.take('yes'); assert.match(all.at(-1), /reading “X”/);
+});
+test('when no word comes back about answers, the person is not told that they were not sent', async () => {
+	let pending = ['q'];
+	const t3 = door({ t3_pending_request: ({ action }) => { if (action === 'list') return { requestIds: pending }; if (action === 'read') return { questions: [{ id: 'a', question: 'Red?' }] }; pending = []; throw new Error('connection lost'); } });
+	const bridge = new Bridge({ ...base(), thread: 't', run: 'r', asked: 'q' }, door({}), t3), all = said(bridge);
+	await assert.rejects(bridge.take('yes')); await bridge.take('hello'); assert.match(all.at(-1), /do not know if your answers arrived/);
+});

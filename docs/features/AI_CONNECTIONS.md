@@ -314,6 +314,12 @@ The member's AIs, their own and the shared ones they signed in to, then have the
   under that link.
 - In the private chat with the computer, `!effort high` sets it from the next message on, also for new threads. `!effort` alone
   shows it with the levels the model has, and `!status` shows it with the link. A new thread is announced there with its link.
+- In the same private chat, `!chats` lists every chat in T3 Code on that computer that is not put away, those that wait for you
+  first (`!chats beans` searches the names). `!open 3` shows number 3: what it was told last, its newest words and what it asks.
+  This covers all projects and all AIs, not only the approved ones, because you ask for it yourself. What is
+  shown becomes a message in that private chat: it stays there like any other, and whoever runs the server could read it. Other chats can only be read: while one is
+  open, nothing you write is sent anywhere, and `!back` returns to your own chat with the computer.
+- Several questions of the AI in your own chat are asked one after another, and the answers go to T3 Code together.
 - One computer per member at a time. An order nobody takes within 15 minutes is dropped.
 - The limits are those of the AIs on the computer. An AI that runs elsewhere, such as in ChatGPT, has its
   own allowance, which is not shown, and it can hand work out while the GPT sessions have nothing left.
