@@ -148,8 +148,7 @@ export type {
 	EffectiveAudioProcessingMode,
 	DspAudioPipeline,
 	LocalAudioCaptureSession,
-	SpeakingMonitor,
-	AudioAnalyzer
+	SpeakingMonitor
 } from './callingTypes';
 export {
 	activeCalls,

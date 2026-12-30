@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from './browser-check-setup.mjs';
 import { emptyServer } from './disposable-server.mjs';
 import { apiOf } from './signed-in-page.mjs';
@@ -51,8 +51,29 @@ async function serveOld(root) {
 	return { address, stop: async () => { child.kill(); await rm(cache, { recursive: true, force: true }); } };
 }
 
-/** `chromium` comes from the check itself: run-browser-checks.mjs finds the checks by that import. */
-export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {}) {
+/** A sound file with somebody who talks: words of three syllables with a breath between them, over and over. */
+async function talking(folder) {
+	const rate = 48_000, file = join(folder, 'talking.wav'), sound = Buffer.alloc(44 + rate * 22 / 10);
+	sound.write('RIFF', 0); sound.writeUInt32LE(sound.length - 8, 4); sound.write('WAVEfmt ', 8);
+	sound.writeUInt32LE(16, 16); sound.writeUInt16LE(1, 20); sound.writeUInt16LE(1, 22);
+	sound.writeUInt32LE(rate, 24); sound.writeUInt32LE(2 * rate, 28); sound.writeUInt16LE(2, 32); sound.writeUInt16LE(16, 34);
+	sound.write('data', 36); sound.writeUInt32LE(sound.length - 44, 40);
+	for (let at = 0; at < 0.75 * rate; at++) {
+		const part = (at / rate % 0.25) / 0.18;
+		if (part >= 1) continue;
+		let voice = 0;
+		for (let tone = 1; tone <= 12; tone++) voice += Math.sin(2 * Math.PI * 130 * tone * at / rate) / tone;
+		sound.writeInt16LE(Math.round(9000 * Math.sin(Math.PI * part) * voice), 44 + 2 * at);
+	}
+	await writeFile(file, sound);
+	return file;
+}
+
+/**
+ * `chromium` comes from the check itself: run-browser-checks.mjs finds the checks by that import.
+ * `talk`: everybody's microphone hears somebody who talks. The browser's own only ticks, twice a second for 20 ms.
+ */
+export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, talk = false } = {}) {
 	const server = await emptyServer({ env });
 	const api = apiOf(server.origin);
 	process.env.VITE_SOCKET_URL = server.origin;
@@ -60,9 +81,11 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 	const app = await serve();
 	const oldRoot = process.env.WABI_CALL_TEST_OLD_APP;
 	let oldApp, registering = Promise.resolve();
+	const sounds = talk ? await mkdtemp(join(tmpdir(), 'wabi-talking-')) : null;
 	const browser = await chromium.launch({
 		headless: false,
-		args: ['--use-fake-device-for-media-stream=device-count=2', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required'],
+		args: ['--use-fake-device-for-media-stream=device-count=2', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required',
+			...(sounds ? [`--use-file-for-fake-audio-capture=${await talking(sounds)}`] : [])],
 		executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined
 	});
 
@@ -289,7 +312,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 	}
 
 	return { server, api, browser, person, room, connect, ended,
-		stop: async () => { await browser.close(); await app.stop(); await oldApp?.stop(); await server.stop(); } };
+		stop: async () => { await browser.close(); await app.stop(); await oldApp?.stop(); await server.stop(); if (sounds) await rm(sounds, { recursive: true, force: true }); } };
 }
 
 /**

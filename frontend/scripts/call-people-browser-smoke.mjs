@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { callWalk, startCallLab, until } from './call-lab.mjs';
 
-const lab = await startCallLab(chromium, { mode: 'auto' });
+const lab = await startCallLab(chromium, { mode: 'auto', talk: true });
 const { step, person, ringing, decline, reconnects, end } = callWalk(lab, 'auto');
 
 try {
@@ -21,10 +21,11 @@ try {
 		return shown.speaking === true && !shown.muted;
 	});
 
-	/** The mark stays between two words: it neither comes nor goes with every one of them. */
+	/** The mark stays between two words. One gap of the machine's own is allowed: it goes and comes back. */
 	const steady = async (one, other) => {
 		const changes = await one.markChanges(other);
-		assert.ok(changes <= 4, `the mark on ${other.name} came or went ${changes} times in four seconds on ${one.name}'s screen`);
+		console.log(`        the mark on ${other.name} came or went ${changes} times in four seconds on ${one.name}'s screen`);
+		assert.ok(changes <= 2, `the mark on ${other.name} came or went ${changes} times in four seconds on ${one.name}'s screen`);
 	};
 
 	await step('a call of two: each sees the other, by name, and who speaks', async () => {
