@@ -2,7 +2,8 @@
      only; while it runs the same key stops it. On a phone Record is a row in More instead. -->
 <script lang="ts">
 	import { _ } from '$lib/i18n';
-	import { DOCK_MENU_GAP, recordMenuItems } from '$lib/callShell';
+	import { DOCK_MENU_GAP } from '$lib/callShell';
+	import { recordMenuItems } from '$lib/callRecordMenu';
 	import { callRecordingAbility, callRecordingState, pressRecord } from '$lib/callRecording';
 	import Icon from './ui/Icon.svelte';
 	import Menu from './ui/Menu.svelte';

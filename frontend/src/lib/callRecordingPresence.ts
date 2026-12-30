@@ -133,6 +133,18 @@ const naming = writable<readonly (readonly string[])[]>([]);
 /** The recorders something on the screen names. CallRecordingSign.svelte names the others. */
 export const namedRecorders: Readable<Set<string>> = derived(naming, (lists) => new Set(lists.flat()));
 
+const signs = writable(0);
+/** For CallRecordingSign.svelte while it is on the page. */
+export function signIsHere(): () => void {
+	signs.update((count) => count + 1);
+	return () => signs.update((count) => count - 1);
+}
+
+/** Once this page can show who records. The app behind the sign-in page may still be loading. */
+export const whenSignIsHere = (): Promise<void> => new Promise((here) => {
+	const stop = signs.subscribe((count) => { if (count > 0) { here(); queueMicrotask(() => stop()); } });
+});
+
 /** For an element that says who records: the ids of those it names. */
 export function namesRecorders(_node: HTMLElement, ids: readonly string[]): { update(next: readonly string[]): void; destroy(): void } {
 	let mine: readonly string[] | null = null;

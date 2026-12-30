@@ -31,7 +31,7 @@ import { groupMembership, captureGroupAccess } from './groupAccess';
 import { membershipRevision } from './groupMembership';
 import { cancelGroupOperations } from './groupOperations';
 import { removeConversationView, updateGroupPanels } from './groupClientState';
-import { applyRemoteRecordingPresence, keepRecorders } from './callRecordingPresence';
+import { applyRemoteRecordingPresence, keepRecorders, whenSignIsHere } from './callRecordingPresence';
 import { applyServerRoleUpdate, parseServerRoleUpdate } from './serverRoleUpdates';
 import { isCurrentUserProfile } from './profileIdentity';
 import { editRefusalText, limitRefusalText, sendRefusalText } from './limitRefusal';
@@ -1748,7 +1748,7 @@ export class SocketManager {
 				recorder: payload.recorder
 			});
 			// Nobody records before every page in the call has said this.
-			if (isUp) void tick().then(() => isUp(true));
+			if (isUp) void whenSignIsHere().then(tick).then(() => isUp(true));
 		});
 		on('call-recording-recorders', (payload: { channelId?: string; recorders?: string[] }) => {
 			if (payload?.channelId && Array.isArray(payload.recorders)) keepRecorders(payload.channelId, payload.recorders);

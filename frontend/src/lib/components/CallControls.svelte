@@ -21,7 +21,8 @@
 	import { onMount, tick } from 'svelte';
 	import type { PresenterOverlayTool } from '$lib/calling/presenterOverlay';
 	import { PRESENTER_OVERLAY_COLORS, PRESENTER_OVERLAY_WIDTHS } from '$lib/calling/presenterOverlay';
-	import { cornerBar, deviceIcon, dockBarControls, dockMoreItems, recordMenuItems, DOCK_MENU_GAP } from '$lib/callShell';
+	import { cornerBar, deviceIcon, dockBarControls, dockMoreItems, DOCK_MENU_GAP } from '$lib/callShell';
+	import { recordMenuItems } from '$lib/callRecordMenu';
 	import { callRecordingAbility, callRecordingState, pressRecord } from '$lib/callRecording';
 	import Icon from './ui/Icon.svelte';
 	import Menu from './ui/Menu.svelte';

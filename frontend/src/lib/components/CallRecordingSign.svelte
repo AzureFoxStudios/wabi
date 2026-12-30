@@ -3,12 +3,15 @@
 	page say it themselves, and this says it everywhere else, for the whole time.
 -->
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { callSessions } from '$lib/callSessionManager';
 	import { currentUser } from '$lib/presenceIdentity';
 	import {
-		directCallRecordingParticipants, groupCallRecordingParticipants, namedRecorders, recordersIn, voiceCallRecordingParticipants
+		directCallRecordingParticipants, groupCallRecordingParticipants, namedRecorders, recordersIn, signIsHere, voiceCallRecordingParticipants
 	} from '$lib/callRecordingPresence';
+
+	onMount(signIsHere);
 
 	const unnamed = $derived(
 		recordersIn($callSessions.values(), $directCallRecordingParticipants, $groupCallRecordingParticipants, $voiceCallRecordingParticipants)

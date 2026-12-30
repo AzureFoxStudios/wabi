@@ -283,7 +283,7 @@ export type DockMenuState = {
 	presenterOverlayAvailable: boolean;
 	captureAvailable: boolean;
 	captureBusy: boolean;
-	/** The rows of recordMenuItems; on a phone they stand at the top of More, on a computer behind Record on the bar. */
+	/** The rows of recordMenuItems (callRecordMenu.ts); on a phone they stand at the top of More, on a computer behind Record on the bar. */
 	recordItems: DockMenuEntry[];
 };
 
@@ -295,24 +295,6 @@ export type DockMenuActions = {
 	onOpenWhiteboard: () => void;
 	onOpenDevices: () => void;
 };
-
-/**
- * Record, wherever it stands: with pictures or sound only, or Stop while it runs. A device or a person
- * that can't record still gets the rows, with the reason under them.
- */
-export function recordMenuItems(
-	t: (key: string) => string,
-	state: { status: 'idle' | 'recording' | 'saving'; starting: boolean; why: string | null; whyNoPictures: string | null },
-	record: (mode?: 'video' | 'audio') => void
-): DockMenuEntry[] {
-	if (state.status === 'saving') return [{ id: 'record', label: t('recording.saving'), icon: 'record', disabled: true }];
-	if (state.status === 'recording' || state.starting) return [{ id: 'record', label: t('recording.stop'), icon: 'record', role: 'menuitemcheckbox', checked: true, onSelect: () => record() }];
-	const noPictures = state.why ?? state.whyNoPictures;
-	return [
-		{ id: 'record', label: t('recording.with_pictures'), icon: 'record', disabled: noPictures !== null, hint: noPictures ?? t('recording.with_pictures_hint'), onSelect: () => record('video') },
-		{ id: 'record-sound', label: t('recording.sound_only'), icon: 'voice', disabled: state.why !== null, hint: state.why ? undefined : t('recording.sound_only_hint'), onSelect: () => record('audio') }
-	];
-}
 
 /** The More menu: what is not on the bar, in one predictable order, every capability kept. */
 export function dockMoreItems(state: DockMenuState, actions: DockMenuActions): DockMenuEntry[] {

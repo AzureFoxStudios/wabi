@@ -15,21 +15,19 @@
 	import { connected } from '$lib/socketConnection';
 	import Icon from './ui/Icon.svelte';
 
-	let { loggedIn }: { loggedIn: boolean } = $props();
-
 	type Sending = { state: 'no' | 'going' | 'there' | 'failed' | 'changed'; room: RecordingsRoom | null };
 	let sending = $state.raw(new Map<string, Sending>());
 
 	/** Went through a share sheet. No phone says for sure what became of it there, so it doesn't count as saved. */
 	let offered = $state.raw(new Set<string>());
 
-	const recording = $derived(loggedIn ? ($finishedRecordings[0] ?? null) : null);
+	const recording = $derived($finishedRecordings[0] ?? null);
 	const main = $derived(recording?.files[0] ?? null);
 	const saved = $derived(recording?.files.every((file) => file.saved) ?? false);
 	const going = $derived(main ? sending.get(main.id) : undefined);
 
 	$effect(() => {
-		if (loggedIn && $currentUser) void findLeftRecordings();
+		if ($currentUser) void findLeftRecordings();
 	});
 
 	// Asked for each recording anew: the room and who can open it may have changed.

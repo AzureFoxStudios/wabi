@@ -10,7 +10,9 @@ import {
 	namesRecorders,
 	recordersIn,
 	removeDirectRecordingParticipant,
-	voiceCallRecordingParticipants
+	signIsHere,
+	voiceCallRecordingParticipants,
+	whenSignIsHere
 } from './callRecordingPresence';
 
 beforeEach(() => {
@@ -120,5 +122,20 @@ describe('the sign outside the call', () => {
 		expect([...get(namedRecorders)]).toEqual(['user-1']);
 		page.destroy();
 		expect(get(namedRecorders).size).toBe(0);
+	});
+
+	test('a page says the sign is up only once it can show one', async () => {
+		let up = false;
+		const said = whenSignIsHere().then(() => (up = true));
+		await new Promise((later) => setTimeout(later, 5));
+		expect(up).toBe(false);
+		const gone = signIsHere();
+		await said;
+		expect(up).toBe(true);
+		gone();
+		up = false;
+		void whenSignIsHere().then(() => (up = true));
+		await new Promise((later) => setTimeout(later, 5));
+		expect(up).toBe(false);
 	});
 });

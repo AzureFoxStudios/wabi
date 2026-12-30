@@ -10,13 +10,13 @@ import {
 	minimizedCallLabel,
 	peopleCountLabel,
 	recordingReadout,
-	recordMenuItems,
 	sessionConnectionState,
 	stampColumns,
 	visibleStamps,
 	voiceStateWord,
 	type DockMenuState
 } from './callShell';
+import { recordMenuItems } from './callRecordMenu';
 import { inEnglish } from './i18n/sourceEnglish';
 
 const here = dirname(fileURLToPath(import.meta.url));
