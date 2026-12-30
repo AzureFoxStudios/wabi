@@ -6,7 +6,7 @@ import * as Y from 'yjs';
 import { calculate } from './calculate';
 import { addChart } from './charts';
 import { codeOf, lookOfCode } from './excelCodes';
-import { leavesAs, nameStandsFor, writtenOut, type Names } from './excelFormulas';
+import { HARMLESS, leavesAs, nameStandsFor, writtenOut, type Names } from './excelFormulas';
 import { exportBook, importBook, type ImportedWorkbook } from './fileAdapter';
 import { fileBook, writeBook } from './fileSnapshot';
 import { cellKey, parseFormula } from './formula';
@@ -152,7 +152,7 @@ describe('a file and back', () => {
 	test('a function has the name each kind of file knows it by', () => {
 		const book = fresh();
 		for (const [typed, excel, open] of [['BAHTTEXT(5)', 'BAHTTEXT(5)', 'COM.MICROSOFT.BAHTTEXT(5)'], ['AGGREGATE(9,6,A1:A3)', '_xlfn.AGGREGATE(9,6,A1:A3)', 'COM.MICROSOFT.AGGREGATE(9,6,A1:A3)'], ['XOR(TRUE)', '_xlfn.XOR(TRUE)', 'XOR(TRUE)'], ['SUM(A1:A3)', 'SUM(A1:A3)', 'SUM(A1:A3)']]) {
-			const version = { id: 'v', cell: 'c', input: `=${typed}`, parents: [], expression: parseFormula(`=${typed}`, snapshot(book.data), book.id) };
+			const version = { id: 'v', cell: 'c', input: `=${typed}`, parents: [], expression: parseFormula(`=${typed}`, snapshot(book.data), book.id, undefined, HARMLESS) };
 			expect((['xlsx', 'ods'] as const).map((format) => (leavesAs(version, snapshot(book.data), book.id, format, false) as { formula: string }).formula)).toEqual([excel, open]);
 		}
 	});

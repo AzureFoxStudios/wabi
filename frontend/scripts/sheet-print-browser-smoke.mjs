@@ -124,7 +124,7 @@ try {
 
 	// ---- Not ours, and nothing there ----
 	await page.evaluate(() => { window.ours = null; addEventListener('keydown', (event) => { if (event.key === 'p') { window.ours = event.defaultPrevented; event.preventDefault(); } }); });
-	await page.getByRole('textbox', { name: 'Search people' }).focus(); await page.keyboard.press('Control+p');
+	await page.getByRole('textbox', { name: 'Document title' }).focus(); await page.keyboard.press('Control+p');
 	assert.equal(await page.evaluate(() => window.ours), false, 'Ctrl+P outside the sheet stays with the browser');
 	await open(page, 'sheets', await create(page, 'sheets', 'Empty'));
 	await page.locator('.sheet-grid').focus(); await page.keyboard.press('Control+p');
