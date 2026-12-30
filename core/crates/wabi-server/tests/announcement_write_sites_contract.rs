@@ -53,6 +53,7 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/albums.rs", "publish_gallery_image", Contribution, "adds or changes something others in the room see"),
     ("api/albums.rs", "reorder_items", Contribution, "changes the order others in the room see"),
     ("api/albums.rs", "set_item_spoiler", Contribution, "covers or uncovers a picture for everybody in the room"),
+    ("api/albums.rs", "set_item_words", Contribution, "changes the name and caption others in the room see"),
     ("api/bots.rs", "authorize_bot_post", CheckedAfter, "require_bot_poster follows in the same fn"),
     ("api/bots.rs", "require_still_welcome", CheckedAfter, "the member's half; require_announcement_poster follows in the same fn"),
     ("api/bots.rs", "require_still_welcome", CheckedAfter, "require_bot_poster follows in the same fn"),

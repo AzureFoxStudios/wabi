@@ -830,6 +830,7 @@ async fn rest_writes(app: &Router, credential: &str, channel: &str, own: &Own) -
         ("album item", Method::POST, format!("/albums/{}/items", own.album),
             json!({"attachmentUrl": "/uploads/a.png", "attachmentName": "a.png"})),
         ("album item spoiler", Method::PUT, format!("/albums/{}/items/{}/spoiler", own.album, own.item), json!({"spoiler": true})),
+        ("album item words", Method::PUT, format!("/albums/{}/items/{}/words", own.album, own.item), json!({"attachmentName": "changed", "caption": "changed"})),
         ("incident", Method::POST, format!("/incidents/{channel}"),
             json!({"title": "i", "description": "", "severity": "low"})),
         ("incident edit", Method::PUT, format!("/incidents/{channel}/{}", own.incident),

@@ -80,7 +80,8 @@ scan, not a claim that a fixture router is production-exposed.
 | `core/crates/wabi-server/src/api/albums.rs:121` | API | `/albums` | `/{id}/items/reorder` | PUT | `reorder_items` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/albums.rs:122` | API | `/albums` | `/{id}/items/{item_id}` | DELETE | `delete_item` | AuthUser bearer, channel_access module |
 | `core/crates/wabi-server/src/api/albums.rs:123` | API | `/albums` | `/{id}/items/{item_id}/spoiler` | PUT | `set_item_spoiler` | AuthUser bearer, channel_access module |
-| `core/crates/wabi-server/src/api/albums.rs:124` | API | `/albums` | `/{id}/featured` | PUT | `set_featured` | AuthUser bearer |
+| `core/crates/wabi-server/src/api/albums.rs:124` | API | `/albums` | `/{id}/items/{item_id}/words` | PUT | `set_item_words` | AuthUser bearer, channel_access module |
+| `core/crates/wabi-server/src/api/albums.rs:125` | API | `/albums` | `/{id}/featured` | PUT | `set_featured` | AuthUser bearer |
 | `core/crates/wabi-server/src/api/auth.rs:111` | API | `/auth` | `/register` | POST | `handle_register` | AuthUser (body), owner |
 | `core/crates/wabi-server/src/api/auth.rs:112` | API | `/auth` | `/login` | POST | `handle_login` | AuthUser (body), authentication helper |
 | `core/crates/wabi-server/src/api/auth.rs:113` | API | `/auth` | `/guest` | POST | `handle_guest` | AuthUser (body) |
