@@ -151,12 +151,13 @@ export function ask(questions, n) {
 /** What was meant: a number or a name from the options, or own words. Null for a number that is not there. */
 export function pick({ options = [], multiSelect }, text) {
 	const value = (option) => option.value ?? option.label;
-	if (multiSelect && /^\d+(\s*[,\s]\s*\d+)*$/.test(text)) {
+	const numbers = /^\d[\d,\s]*$/.test(text);
+	if (multiSelect && numbers) {
 		const several = [...new Set(text.match(/\d+/g))].map((number) => options[Number(number) - 1]);
 		if (several.every(Boolean)) return several.map(value);
 	}
 	const one = options[Number(text) - 1] ?? options.find((option) => option.label.toLowerCase() === text.toLowerCase());
-	if (!one && options.length && /^\d+(\s*[,\s]\s*\d+)*$/.test(text)) return null;
+	if (!one && options.length && numbers) return null;
 	return one ? value(one) : text;
 }
 const plain = (title) => title.replace(/[[\]\\\n]/g, ' ');
