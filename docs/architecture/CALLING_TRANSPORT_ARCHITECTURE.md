@@ -299,6 +299,9 @@ place; it is not built anew when a camera goes on or off. The rules are in
   descriptions on unread; its consent check is the same for all of them.
 - The lane of the camera stays open after the first use. Most changes are only
   a word.
+- A description also names the pictures that are on and held back for a weak line
+  (`heldBack`), and says when the words from the other side come in pieces
+  (`tooMuch`). See "The pictures of a direct call give way".
 - An app that does not send `keepsConnection` is an older one and never gets a
   word. If it answered the call, it gets a real offer for each change, for which
   it builds its connection anew. If it placed the call, it takes no offers and
@@ -345,14 +348,62 @@ In that half minute the one on the good line hears words 2.5 to 3 seconds late w
 it, too: they pile up before the voice gets smaller, and the browser that plays
 them keeps the longer reserve for a while.
 
-What this does not do:
+Whoever speaks decides: it is their browser that makes the voice smaller. Firefox
+153 and WebKit 26.5, which stands for Safari, pass over `adaptivePtime` (asked in
+the test box). Chrome, Edge, the desktop app on Windows and the Android app have it.
+For the others the app does it, see below.
 
-- Whoever speaks decides: it is their browser that makes the voice smaller. Firefox
-  153 and WebKit 26.5, which stands for Safari, pass over `adaptivePtime` (asked in
-  the test box). Chrome, Edge, the desktop app on Windows and the Android app have it.
-- A camera on that line takes the room of the voice. The browser makes the picture
-  smaller, but never gives it up: with both cameras on, voices came 3 to 4 seconds
-  late and with holes for as long as the line was weak.
+### The pictures of a direct call give way (2026-12-31)
+
+A browser makes a picture smaller when there is little room, but it never gives it
+up. On one bar what is left of it takes the room of the voice: with both cameras on,
+voices came 3 to 4 seconds late and with holes for as long as the line was weak. So
+each side holds back what it sends. `directLineWatch.ts` asks the browser every
+second how the connection does, and `directLine.ts` decides:
+
+- The words of the other one come in pieces, which means that the browser had to
+  make up more than half of what was heard since the last look: all pictures go at
+  once. That shows after one or two seconds, how much room there is only after 6 to
+  20. Which of the two lines is weak nobody can say then, so the other side is asked
+  to do the same (`tooMuch` in a description, see "Changing a running call").
+- Less than 70 kbit/s of room with a picture on, answers 0.7 seconds later than on
+  the quiet moments of this line, or 15 % lost, each for two seconds: first the
+  camera goes, then the shared screen.
+- They come back one after the other: ten seconds later when there is room for one,
+  otherwise after half a minute, and after up to five minutes when the last try did
+  not hold. While the browser makes the own voice smaller than usual nothing is
+  tried: a camera on one bar costs twenty seconds of words that are 2.5 to 3 seconds
+  late.
+- A browser that keeps its voice as it is gets a limit for it once the pictures are
+  gone: 16 kbit/s, then 32, then the whole voice again. Firefox obeys that. Whether
+  Safari does is not known.
+
+A camera that is only switched off goes on for up to forty seconds: the browser
+repeats what got lost of its last pictures. It stops when the description of the
+connection has no picture in it. So `holdPictures` (`callNegotiation.ts`) plays both
+parts of a negotiation without a word to the other side, and before the two really
+negotiate everything is put back. This works in Chromium and Firefox, also between
+the two and after a new path. WebKit gave no answer to it, so Safari only switches
+the camera off.
+
+`heldBack` in a description names the pictures that are on and held back. The other
+side takes the camera away and says why, and keeps the last picture of a screen. An
+older app passes that over and shows the last picture of the camera; it sends no
+`tooMuch`, so only what this side measures counts.
+
+One of the two on one bar of signal, the other on a good line, both cameras on, as
+they heard each other (`direct-line-browser-smoke.mjs`, Chromium 151; the way itself
+takes 0.3 s):
+
+| | before | now |
+|---|---|---|
+| Half a minute after the line got weak | 3 to 4 s late, with holes | 0.7 and 0.8 s late |
+| Another half a minute later | the same | 0.7 and 0.7 s late |
+| Voices only, from a browser that keeps its voice as it is | 3.7 s late | 1.5 s late |
+
+In the first half minute words are 2 to 3 seconds late: they pile up before anybody
+can know, and the browser that plays them keeps the longer reserve for a while.
+Nothing in the app can shorten that.
 
 ## Leaving pictures out (2026-12-30)
 
