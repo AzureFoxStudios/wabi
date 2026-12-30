@@ -10,6 +10,8 @@ const NOTES = 'recordings', PARTS = 'parts';
 export const KEEP_UNSAVED_MS = 7 * 24 * 60 * 60 * 1000;
 /** No piece for this long: the page that made it is gone. Only asked where the browser has no locks. */
 const SILENT_MS = 30_000;
+/** So much may wait for a storage that is full or too slow. Then the recording ends, before the page falls over. */
+const MOST_IN_MEMORY = 500 * 1024 * 1024;
 
 export interface KeptRecording {
 	id: string;
@@ -106,7 +108,7 @@ export class RecordingKeeper {
 	/** Pieces the storage did not take, by their number. */
 	private readonly memory = new Map<number, Blob>();
 	private count = 0;
-	private bytes = 0;
+	private inMemory = 0;
 	private work: Promise<unknown> = Promise.resolve();
 	private release: () => void = () => {};
 
@@ -125,20 +127,21 @@ export class RecordingKeeper {
 		return keeper;
 	}
 
-	get size(): number { return this.bytes; }
+	get full(): boolean { return this.inMemory > MOST_IN_MEMORY; }
 
 	/** The browser wrote down another kind than it was asked for, or the desktop app gave the file its name. */
 	correct(facts: Partial<Pick<KeptRecording, 'mimeType' | 'path' | 'fileName'>>): void { Object.assign(this.note, facts); }
 
 	add(piece: Blob): void {
 		const n = this.count++;
-		this.bytes += piece.size;
+		this.inMemory += piece.size;
 		this.memory.set(n, piece);
 		this.work = this.work.then(async () => {
 			if (!this.db) return;
 			Object.assign(this.note, { lastAt: Date.now(), parts: n + 1 });
 			await change('readwrite', (notes, parts) => { parts.put(piece, [this.note.id, n]); return notes.put(this.note); }, this.db);
 			this.memory.delete(n);
+			this.inMemory -= piece.size;
 		}).catch((error) => console.warn('[CallRecording] a piece stays in memory:', error));
 	}
 

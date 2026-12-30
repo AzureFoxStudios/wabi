@@ -168,6 +168,11 @@ pub fn wabidb_header_cache_snapshot(session_id: &str) -> Vec<Value> {
 // Call recording presence (per socket)
 // ---------------------------------------------------------------------------
 
+/// The people told of a recording, by stable-id room, for each recorded channel
+/// apart: who is in one of them learns nothing about another. A direct call has
+/// no channel and is under `""`.
+pub type RecordingTold = BTreeMap<String, BTreeSet<String>>;
+
 /// One socket's active call recording, for transparency broadcasts. The
 /// addressed channels are SERVER-derived (voice roster / group session) —
 /// client-supplied channel claims are never trusted for addressing.
@@ -180,9 +185,9 @@ pub struct RecordingPresenceEntry {
     /// group: the session channel; channel: every occupied voice channel;
     /// direct: empty.
     pub channel_ids: Vec<String>,
-    /// Stable-id rooms told this recording started (in memory only), so a
-    /// stop or scope change reaches everyone who saw the REC badge appear.
-    pub notified_rooms: Vec<String>,
+    /// Who was told this recording started (in memory only), so a stop or scope
+    /// change reaches everyone who saw the REC badge appear.
+    pub told: RecordingTold,
     /// The page's own name for this recording, so that it can take it up again
     /// over a new connection. Empty from an older page.
     pub recording_id: String,
@@ -222,16 +227,31 @@ pub fn recording_presence_upsert(
         .insert(socket_id.to_string(), entry)
 }
 
-/// Keep `rooms` among the rooms a socket's recording must tell when it
-/// stops (a re-announcement of the same recording must not forget the people
-/// told earlier).
-pub fn recording_presence_keep_notified(socket_id: &str, rooms: &[String]) {
+/// Keep `told` among the people a socket's recording must tell when it stops (a
+/// re-announcement of the same recording must not forget the people told
+/// earlier). Gives back what belongs to channels it is not in any more.
+pub fn recording_presence_keep_told(socket_id: &str, told: RecordingTold) -> RecordingTold {
     let mut map = recording_presence_map().write().expect("recording presence lock");
-    if let Some(entry) = map.get_mut(socket_id) {
-        entry.notified_rooms.extend(rooms.iter().cloned());
-        entry.notified_rooms.sort();
-        entry.notified_rooms.dedup();
+    let Some(entry) = map.get_mut(socket_id) else { return told; };
+    let mut gone = RecordingTold::new();
+    for (channel, people) in told {
+        let here = if entry.scope == "direct" { channel.is_empty() } else { entry.channel_ids.contains(&channel) };
+        if here { &mut entry.told } else { &mut gone }.entry(channel).or_default().extend(people);
     }
+    gone
+}
+
+/// Whether this person records the same call on another device as well, and who
+/// was told of that: for them the sign stays when one of the two stops.
+pub fn recording_presence_elsewhere(entry: &RecordingPresenceEntry, channel_id: &str) -> Option<BTreeSet<String>> {
+    let map = recording_presence_map().read().expect("recording presence lock");
+    let mut others = map.values()
+        .filter(|other| other.stable_id == entry.stable_id && other.scope == entry.scope
+            && (entry.scope == "direct" || other.channel_ids.iter().any(|id| id == channel_id)))
+        .map(|other| other.told.get(channel_id).cloned().unwrap_or_default())
+        .peekable();
+    others.peek()?;
+    Some(others.flatten().collect())
 }
 
 /// The recording a socket has announced.
@@ -250,19 +270,15 @@ pub fn recording_presence_take_over(socket_id: &str, stable_id: &str, recording_
     map.remove(&earlier)
 }
 
-/// The recordings running in `channel_id`, each named for that room only, for
-/// somebody who comes in as `stable_id`. Their stop will tell them too.
-pub fn recording_presence_enter(channel_id: &str, stable_id: &str) -> Vec<RecordingPresenceEntry> {
+/// Tell somebody who comes in as `stable_id` of the recordings running in
+/// `channel_id`, each named for that room only. Their stop will tell them too:
+/// `tell` runs under the lock, so a stop at this moment comes after it.
+pub fn recording_presence_enter(channel_id: &str, stable_id: &str, mut tell: impl FnMut(&RecordingPresenceEntry)) {
     let mut map = recording_presence_map().write().expect("recording presence lock");
-    map.values_mut()
-        .filter(|entry| entry.channel_ids.iter().any(|id| id == channel_id))
-        .map(|entry| {
-            if !entry.notified_rooms.iter().any(|room| room == stable_id) {
-                entry.notified_rooms.push(stable_id.to_string());
-            }
-            RecordingPresenceEntry { channel_ids: vec![channel_id.to_string()], ..entry.clone() }
-        })
-        .collect()
+    for entry in map.values_mut().filter(|entry| entry.channel_ids.iter().any(|id| id == channel_id)) {
+        entry.told.entry(channel_id.to_string()).or_default().insert(stable_id.to_string());
+        tell(entry);
+    }
 }
 
 /// Forget a socket's recording (explicit stop or disconnect). Returns the
@@ -274,18 +290,20 @@ pub fn recording_presence_remove(socket_id: &str) -> Option<RecordingPresenceEnt
         .remove(socket_id)
 }
 
-/// Stop addressing `channel_id` in a socket's channel-scope recording (its
-/// roster slot there was evicted). Returns the entry narrowed to that channel
+/// Stop addressing `channel_id` in a socket's recording (its slot in that room
+/// or group call is gone). Returns the entry narrowed to that channel
 /// so the caller can broadcast its deactivation; forgets the recording when
-/// no channel remains.
-pub fn recording_presence_drop_channel(socket_id: &str, channel_id: &str) -> Option<RecordingPresenceEntry> {
+/// no channel remains. A group recording is not a voice slot's to withdraw:
+/// `group_too` is for somebody who is in neither any more.
+pub fn recording_presence_drop_channel(socket_id: &str, channel_id: &str, group_too: bool) -> Option<RecordingPresenceEntry> {
     let mut map = recording_presence_map().write().expect("recording presence lock");
     let entry = map.get_mut(socket_id)?;
-    if entry.scope != "channel" || !entry.channel_ids.iter().any(|id| id == channel_id) {
+    if (entry.scope != "channel" && !group_too) || !entry.channel_ids.iter().any(|id| id == channel_id) {
         return None;
     }
     entry.channel_ids.retain(|id| id != channel_id);
-    let dropped = RecordingPresenceEntry { channel_ids: vec![channel_id.to_string()], ..entry.clone() };
+    let told = entry.told.remove_entry(channel_id).into_iter().collect();
+    let dropped = RecordingPresenceEntry { channel_ids: vec![channel_id.to_string()], told, ..entry.clone() };
     if entry.channel_ids.is_empty() {
         map.remove(socket_id);
     }
@@ -1092,7 +1110,7 @@ mod call_security_tests {
             username: "recorder".to_string(),
             scope: "channel".to_string(),
             channel_ids: vec!["ch-1".to_string()],
-            notified_rooms: vec![],
+            told: RecordingTold::new(),
             recording_id: String::new(),
         };
         assert!(recording_presence_upsert(socket, entry.clone()).is_none());
@@ -1103,7 +1121,7 @@ mod call_security_tests {
             username: "recorder".to_string(),
             scope: "direct".to_string(),
             channel_ids: vec![],
-            notified_rooms: vec![],
+            told: RecordingTold::new(),
             recording_id: String::new(),
         };
         assert_eq!(recording_presence_upsert(socket, next.clone()), Some(entry));
@@ -1119,19 +1137,20 @@ mod call_security_tests {
             username: "recorder".to_string(),
             scope: "channel".to_string(),
             channel_ids: vec!["ch-a".to_string(), "ch-b".to_string()],
-            notified_rooms: vec![],
+            told: RecordingTold::new(),
             recording_id: String::new(),
         };
         recording_presence_upsert(socket, entry.clone());
-        assert!(recording_presence_drop_channel(socket, "ch-c").is_none());
-        let dropped = recording_presence_drop_channel(socket, "ch-a").unwrap();
+        assert!(recording_presence_drop_channel(socket, "ch-c", false).is_none());
+        let dropped = recording_presence_drop_channel(socket, "ch-a", false).unwrap();
         assert_eq!(dropped.channel_ids, vec!["ch-a".to_string()]);
-        assert!(recording_presence_drop_channel(socket, "ch-a").is_none());
-        assert_eq!(recording_presence_drop_channel(socket, "ch-b").unwrap().channel_ids, vec!["ch-b".to_string()]);
+        assert!(recording_presence_drop_channel(socket, "ch-a", false).is_none());
+        assert_eq!(recording_presence_drop_channel(socket, "ch-b", false).unwrap().channel_ids, vec!["ch-b".to_string()]);
         assert!(recording_presence_remove(socket).is_none());
         // A group recording is not a voice roster slot's to withdraw.
         recording_presence_upsert(socket, RecordingPresenceEntry { scope: "group".to_string(), ..entry });
-        assert!(recording_presence_drop_channel(socket, "ch-a").is_none());
+        assert!(recording_presence_drop_channel(socket, "ch-a", false).is_none());
+        assert!(recording_presence_drop_channel(socket, "ch-a", true).is_some());
         assert!(recording_presence_remove(socket).is_some());
     }
 }

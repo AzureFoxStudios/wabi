@@ -19,7 +19,7 @@ export interface CallRecordingPresetConfig {
 }
 
 /** Why there is no recording, or why it ended by itself. The words are `recording.problem_<kind>`. */
-export type CallRecordingProblem = 'no-sign' | 'failed' | 'call-ended' | 'sign-refused' | 'broke-off';
+export type CallRecordingProblem = 'no-sign' | 'old-server' | 'failed' | 'call-ended' | 'sign-refused' | 'broke-off' | 'no-room';
 
 export interface CallRecordingState {
 	status: CallRecordingStatus;
@@ -47,6 +47,8 @@ export interface FinishedFile {
 
 /** What the card after a recording shows. */
 export interface FinishedRecording {
+	/** Server and account of the one who recorded it. */
+	owner: string;
 	/** The recording first, then the single voices if they were asked for. */
 	files: FinishedFile[];
 	/** Made by a page that was closed or crashed before it could save. */

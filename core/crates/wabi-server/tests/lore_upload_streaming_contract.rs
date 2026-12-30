@@ -122,6 +122,7 @@ struct Fixture {
     asset_channel: i64,
     member_token: String,
     outsider_token: String,
+    owner_token: String,
     /// Member of the Recordings channel with no Lore capability (Member role).
     viewer_token: String,
 }
@@ -252,6 +253,7 @@ async fn fixture_with_max_body(max_body_size: Option<usize>) -> Fixture {
     Fixture {
         member_token: jwt(&state, artist, "artist"),
         outsider_token: jwt(&state, outsider, "outsider"),
+        owner_token: jwt(&state, owner, "owner"),
         viewer_token: jwt(&state, viewer, "viewer"),
         _dir: dir,
         state,
@@ -632,6 +634,24 @@ async fn the_recordings_room_is_named_only_to_somebody_who_may_send_there() {
         assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
         assert!(refused.get("channelId").is_none() && refused.get("roles").is_none(), "{refused}");
     }
+
+    // The recording goes where the button said, or nowhere.
+    let put = |name: &str, seen: &Value, pulled: &Arc<AtomicUsize>| upload_request(Method::POST,
+        &format!("/addons/lore/recordings?filename={name}&asSeen={}", seen["asSeen"].as_str().unwrap()),
+        &f.member_token, counted_body(b"call".to_vec(), pulled.clone(), false));
+    let pulled = Arc::new(AtomicUsize::new(0));
+    let gate = Request::put(format!("/server-center/channel-gates/{}", room["channelId"].as_str().unwrap()))
+        .header("authorization", format!("Bearer {}", f.owner_token)).header("content-type", "application/json")
+        .body(Body::from(json!({"minRole": "member"}).to_string())).unwrap();
+    assert_eq!(send(&f.app, gate).await.0, StatusCode::OK);
+    let (status, refused) = send(&f.app, put("late.webm", &room, &pulled)).await;
+    assert_eq!((status, pulled.load(Ordering::SeqCst)), (StatusCode::CONFLICT, 0), "{refused}");
+    assert!(!f.recordings_tree.join("recordings/late.webm").exists());
+    let (_, now) = send(&f.app, ask(&f.member_token)).await;
+    assert_eq!(now["minRole"], "member", "{now}");
+    let (status, taken) = send(&f.app, put("now.webm", &now, &pulled)).await;
+    assert_eq!(status, StatusCode::OK, "{taken}");
+    assert!(f.recordings_tree.join("recordings/now.webm").exists());
 }
 
 /// The filename is a single path component: separators are refused with 400

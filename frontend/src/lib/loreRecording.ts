@@ -16,7 +16,12 @@ export interface RecordingsRoom {
 	minRole: string | null;
 	/** A hidden role has no name (null). */
 	roles: (string | null)[];
+	/** The server's mark for all of this, sent back with the recording. */
+	asSeen: string;
 }
+
+/** The room is another one by now, or others can open it. */
+export class RoomChanged extends Error {}
 
 const headers = () => ({ Authorization: `Bearer ${getAuthToken() ?? ''}` });
 
@@ -27,20 +32,21 @@ export async function recordingsRoom(): Promise<RecordingsRoom | null> {
 		const response = await fetchWithTimeout(loreUrl('/recordings'), { headers: headers() });
 		if (!response.ok) return null;
 		const room = (await response.json()) as Partial<RecordingsRoom>;
-		return room.channelId && room.name ? { channelId: room.channelId, name: room.name, minRole: room.minRole ?? null, roles: room.roles ?? [] } : null;
+		return room.channelId && room.name ? { channelId: room.channelId, name: room.name, minRole: room.minRole ?? null, roles: room.roles ?? [], asSeen: room.asSeen ?? '' } : null;
 	} catch {
 		return null;
 	}
 }
 
-/** Throws when it did not arrive. The file is read from the device while it goes out, not all at once. */
-export async function putIntoRecordings(blob: Blob, fileName: string): Promise<void> {
-	const about = new URLSearchParams({ filename: fileName, message: `Call recording ${fileName}` });
+/** Goes to the room the person saw, or nowhere. Throws when it did not arrive. The file is read from the device while it goes out, not all at once. */
+export async function putIntoRecordings(blob: Blob, fileName: string, room: RecordingsRoom): Promise<void> {
+	const about = new URLSearchParams({ filename: fileName, message: `Call recording ${fileName}`, asSeen: room.asSeen });
 	const response = await fetchWithTimeout(`${loreUrl('/recordings')}?${about}`, {
 		method: 'POST',
 		headers: { ...headers(), 'Content-Type': 'application/octet-stream' },
 		body: blob,
 		timeoutMs: uploadTimeoutMs(blob.size)
 	});
+	if (response.status === 409) throw new RoomChanged();
 	if (!response.ok) throw new Error(`The recordings room said ${response.status}`);
 }

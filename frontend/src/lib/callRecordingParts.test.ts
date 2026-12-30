@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { dateForFileName, extensionFromMimeType, recordingFileName } from './callRecordingUtils';
 import { mimeCandidates, PRESETS, type CallRecordingSnapshot } from './callRecordingTypes';
 import { KEEP_UNSAVED_MS, sortLeft, type KeptRecording } from './callRecordingKeep';
-import { whoIsInThePicture } from './callRecordingVideo';
-import { buildRenderTiles } from './callRenderModel';
+import { placeTiles, whoIsInThePicture } from './callRecordingVideo';
+import { buildRenderTiles, type RenderTile } from './callRenderModel';
 import { lengthSpotIn, roomForLength, withLength } from './webmLength';
 
 const at = new Date(2026, 11, 30, 16, 5).getTime();
@@ -79,6 +79,21 @@ describe('the picture', () => {
 		const bob = stream();
 		const call = { userId: 'user-2', username: 'Bob', stream: bob, isVideoEnabled: true, isAudioEnabled: true, isSpeaking: false };
 		expect(tiles({ activeCalls: [call] })).toEqual([['Ann', 'avatar', expect.anything()], ['Bob', 'video', bob]]);
+	});
+});
+
+describe('where everybody is in the picture', () => {
+	test('nobody is outside it or behind somebody else, however many they are', () => {
+		const people = (count: number, first = 0) => Array.from({ length: count }, (_, i) => ({ id: `${first + i}` }) as RenderTile);
+		for (const [width, height] of [[1280, 720], [1920, 1080]]) for (const heroes of [0, 1, 2]) for (const others of [0, 1, 3, 7, 8, 9, 15, 30]) {
+			if (heroes + others === 0) continue;
+			const places = placeTiles(people(heroes), people(others, 100), width, height);
+			expect(places.length).toBe(heroes + others);
+			places.forEach((a, i) => {
+				expect([a.x >= 0, a.y >= 0, a.x + a.width <= width, a.y + a.height <= height, a.width >= 80, a.height >= 40]).toEqual(Array(6).fill(true));
+				for (const b of places.slice(i + 1)) expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+			});
+		}
 	});
 });
 

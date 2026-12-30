@@ -10,6 +10,9 @@ import { roomForLength, withLength, type LengthSpot } from './webmLength';
 /** So much is lost at most when the page dies. */
 const PIECE_MS = 1000;
 
+/** The device takes no more, and memory is no place for an hour of pictures. */
+export class NoRoom extends Error {}
+
 export interface RecordingFileOptions {
 	id: string;
 	mode: CallRecordingMode;
@@ -95,7 +98,10 @@ export class RecordingFile {
 			RecordingKeeper.start({ id: `${this.id}-${crypto.randomUUID?.() ?? `${startedAt}-${Math.random()}`}`, owner, fileName: this.fileName, mimeType, startedAt }),
 			DesktopRecordingFile.start(this.fileName)
 		]);
-		if (this.desktop) this.keeper.correct({ path: this.desktop.path });
+		if (!this.desktop) return;
+		this.keeper.correct({ path: this.desktop.path });
+		// After a crash the next page goes by this: a file that lacks something is not the recording.
+		this.desktop.onfailure = () => this.keeper!.correct({ path: null });
 	}
 
 	/** One after the other, the first with room for the length. */
@@ -107,6 +113,7 @@ export class RecordingFile {
 			const whole = room ? new Blob([room.first], { type: piece.type }) : piece;
 			this.keeper!.add(whole);
 			this.desktop?.add(whole);
+			if (this.keeper!.full) this.breakOff(new NoRoom('The storage takes no more.'));
 		});
 	}
 

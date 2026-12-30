@@ -723,7 +723,7 @@ async fn on_call_cancel(socket: SocketRef, data: Value, state: SioState, io: Soc
                 )
                 .await;
         }
-        leave_wabidb_channel_room_if_unrostered(&socket, &state, &channel_id).await;
+        leave_wabidb_channel_room_if_unrostered(&io, &socket, &state, &channel_id).await;
     } else if let Some(target_id) = data
         .get("targetUserId")
         .and_then(|v| v.as_str())

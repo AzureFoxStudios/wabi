@@ -19,6 +19,8 @@ export interface RecordedCall {
 }
 
 export interface RecorderSession<Saved> {
+	/** The people in this call, in these rooms, see the sign now. Nobody else may be taken in. */
+	told(call: RecordedCall): void;
 	pause(): void;
 	resume(): void;
 	/** Stops taking anything in, at once. */
@@ -113,7 +115,7 @@ export function createCallRecorder<Options, Saved>(parts: RecorderParts<Options,
 		tell.phase('starting');
 		try {
 			await sign(call, it.id);
-			if (run !== it) throw new RecordingCancelled('Stopped before it began.');
+			if (run !== it || parts.call()?.key !== call.key) throw new RecordingCancelled('Stopped before it began.');
 			const session = await parts.open(options, call);
 			if (run !== it) { session.discard(); throw new RecordingCancelled('Stopped before it began.'); }
 			it.session = session;
@@ -150,6 +152,7 @@ export function createCallRecorder<Options, Saved>(parts: RecorderParts<Options,
 			it.asking = false;
 			if (run !== it) return;
 			it.call = call;
+			it.session?.told(call);
 			it.lostAt = it.backAt = null;
 			look(); // it may have changed again meanwhile
 			if (run === it && it.lostAt === null && sameRooms(it.call, parts.call())) goOn(it);

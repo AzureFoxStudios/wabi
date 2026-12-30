@@ -4,8 +4,8 @@ import type { CallRecordingMode, CallRecordingPreset, CallRecordingSnapshot, Fin
 import { buildMicStemInputs, buildMixedAudioInputs, buildParticipantStemInputs, buildRelayStemInputs, buildShareStemInputs, recordingFileName } from './callRecordingUtils';
 import { RecordingFile } from './callRecordingFile';
 import type { RecordingKeeper } from './callRecordingKeep';
-import type { RecorderSession } from './callRecorder';
-import { getCurrentSnapshot, recordingSources } from './callRecordingSnapshot';
+import type { RecordedCall, RecorderSession } from './callRecorder';
+import { getCurrentSnapshot, recordedCall, recordingSources } from './callRecordingSnapshot';
 
 const MAIN = 'mixed';
 
@@ -20,6 +20,8 @@ export interface SavedRecording {
 export interface RecordingWords { what: string; mic: string; others: string; myScreen: string; screenOf(name: string): string }
 
 export interface RecordingSessionOptions {
+	/** The call and the rooms whose people see the sign. */
+	call: RecordedCall;
 	mode: CallRecordingMode;
 	preset: CallRecordingPreset;
 	stemMode?: CallRecordingStemMode;
@@ -54,10 +56,13 @@ export class CallRecordingSession implements RecorderSession<SavedRecording> {
 	private paused = false;
 	private halted = false;
 	private due = false;
+	private call: RecordedCall;
 
 	constructor(private readonly options: RecordingSessionOptions) {
+		this.call = options.call;
 		this.stemMode = options.stemMode ?? getStoredCallRecordingStemMode();
-		const snapshot = getCurrentSnapshot();
+		const snapshot = this.look();
+		if (!snapshot) throw new Error('The call is over.');
 		this.add(MAIN, '', snapshot, buildMixedAudioInputs);
 		this.addStems(snapshot);
 		const listening = recordingSources.map((store) => (store.subscribe as (run: () => void) => () => void)(() => this.soon()));
@@ -71,7 +76,7 @@ export class CallRecordingSession implements RecorderSession<SavedRecording> {
 			mode: main ? this.options.mode : 'audio',
 			name: (extension) => recordingFileName(words.what, this.startedAt, extension, part),
 			compressorEnabled: main,
-			broken: main ? broken : (error) => console.warn('[CallRecording] one voice stopped:', error)
+			broken: main ? broken : (error) => { console.warn('[CallRecording] one voice stopped:', error); this.files.get(id)?.halt(); }
 		});
 		this.files.set(id, file);
 		if (this.paused) file.pause();
@@ -92,11 +97,19 @@ export class CallRecordingSession implements RecorderSession<SavedRecording> {
 		queueMicrotask(() => { this.due = false; this.refresh(); });
 	}
 
+	/** What may be taken in: the rooms that have been told, not one that was joined a moment ago. */
+	private look(): CallRecordingSnapshot | null {
+		const now = recordedCall();
+		return now?.key === this.call.key ? getCurrentSnapshot({ ...now, rooms: now.rooms.filter((room) => this.call.rooms.includes(room)) }) : null;
+	}
+
+	told(call: RecordedCall): void { this.call = call; }
+
 	refresh(): void {
 		if (this.halted) return;
-		const snapshot = getCurrentSnapshot();
+		const snapshot = this.look();
 		// While the call is on its way back the last picture stays.
-		if (!snapshot.isInCall) return;
+		if (!snapshot) return;
 		this.addStems(snapshot);
 		for (const file of this.files.values()) file.sync(snapshot);
 	}

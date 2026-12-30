@@ -57,7 +57,8 @@ export function getCurrentSnapshot(call = recordedCall()): CallRecordingSnapshot
 		}
 		for (const [source, stream] of get(wabidbLocalPreviewSessions).get(id) ?? []) localVideo.set(source, stream);
 	}
-	const onlyElsewhere = new Set([...sessions.keys()].filter((id) => !sessionIds.includes(id)).flatMap((id) => peopleOf(id).map((person) => person.userId)).filter((id) => !people.has(id)));
+	const joined = new Set([...sessions.keys(), ...(recordedCall()?.rooms ?? [])]);
+	const onlyElsewhere = new Set([...joined].filter((id) => !sessionIds.includes(id)).flatMap((id) => peopleOf(id).map((person) => person.userId)).filter((id) => !people.has(id)));
 	const shareOwner = get(localScreenShareSessionId);
 	const sharing = get(isSharing) && (shareOwner === null || sessionIds.includes(shareOwner));
 	return {

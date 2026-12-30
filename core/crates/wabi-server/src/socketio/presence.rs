@@ -747,15 +747,13 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
     // A lost connection does not end a recording at once: the page records on
     // for a minute while it looks for a new one, so the sign has to stay as
     // well. An older page cannot take its recording up again and is taken off
-    // now. The recorder's own stable-id room is always added, so this never
-    // becomes a namespace-wide emit (socketioxide treats an empty room list as
-    // "every socket").
+    // now.
     if let Some(entry) = recording_presence_get(&socket_id) {
-        let mut rooms = recording_presence_rooms(&state, &entry).await;
+        let mut audience = recording_presence_audience(&state, &entry).await;
         if entry.scope == "direct" && !account_still_connected {
-            rooms.extend(direct_call_peers.iter().cloned());
+            audience.entry(String::new()).or_default().extend(direct_call_peers.iter().cloned());
         }
-        recording_presence_keep_notified(&socket_id, &rooms);
+        recording_presence_keep_told(&socket_id, audience);
         if entry.recording_id.is_empty() {
             end_lost_recording(&io, &socket_id).await;
         } else {

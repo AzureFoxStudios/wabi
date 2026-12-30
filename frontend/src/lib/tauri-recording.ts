@@ -14,6 +14,8 @@ function base64(bytes: Uint8Array): string {
 export class DesktopRecordingFile {
 	private work: Promise<unknown> = Promise.resolve();
 	private failure: unknown = null;
+	/** From now on the file lacks something. */
+	onfailure: () => void = () => {};
 
 	private constructor(private readonly id: number, readonly path: string) {}
 
@@ -33,7 +35,7 @@ export class DesktopRecordingFile {
 		this.work = this.work.then(async () => {
 			if (this.failure) return;
 			await invoke('call_recording_append', { id: this.id, piece: base64(new Uint8Array(await piece.arrayBuffer())) });
-		}).catch((error) => { this.failure ??= error; });
+		}).catch((error) => { this.failure ??= error; this.onfailure(); });
 	}
 
 	/** Whether the whole recording is in the file. `fill` overwrites a few bytes near its start: its length, known only now. */

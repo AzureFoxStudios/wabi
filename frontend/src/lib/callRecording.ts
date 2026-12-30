@@ -16,6 +16,7 @@ import { isMobileTauri } from './tauri-platform';
 import { nativeVoiceEnabled } from './nativeVoice';
 import { createCallRecorder, RecordingCancelled, type RecordedCall, type RecorderEnd } from './callRecorder';
 import { CallRecordingSession, type SavedRecording } from './callRecordingSession';
+import { NoRoom } from './callRecordingFile';
 import { getCurrentSnapshot, recordedCall, recordedCallName, recordingSources } from './callRecordingSnapshot';
 import { getDefaultMode, getDefaultPreset, triggerBrowserDownload } from './callRecordingUtils';
 import { unlockAudioContext } from './callRecordingAudio';
@@ -27,13 +28,15 @@ export type { CallRecordingMode, CallRecordingPreset, CallRecordingStatus, CallR
 
 export const callRecordingState = writable<CallRecordingState>({ ...INITIAL_STATE });
 /** Recordings that are over and still to be looked after, the newest first. */
-export const finishedRecordings = writable<FinishedRecording[]>([]);
+const allFinished = writable<FinishedRecording[]>([]);
 
 const SIGN_ANSWER_MS = 10_000;
 const words = () => get(_);
 
 /** The server did not say that everybody in the call sees the sign. */
 class NoSign extends Error {}
+/** It takes the sign down when the line drops, and doesn't tell whoever comes in later. */
+class OldServer extends Error {}
 
 /** Everybody in the call sees who records. Counts only when the server has said so. */
 function sign(on: RecordedCall | null, recordingId: string): Promise<void> {
@@ -42,9 +45,10 @@ function sign(on: RecordedCall | null, recordingId: string): Promise<void> {
 		// Without a connection it would wait in line and go out at some later time.
 		if (!socket?.connected) return reject(new NoSign('no connection'));
 		const timer = setTimeout(() => reject(new NoSign('no answer')), SIGN_ANSWER_MS);
-		socket.emit('call-recording-set-active', on ? { active: true, scope: on.scope, channelId: on.channelId, recordingId } : { active: false, recordingId }, (answer?: { ok?: boolean; error?: string }) => {
+		socket.emit('call-recording-set-active', on ? { active: true, scope: on.scope, channelId: on.channelId, recordingId } : { active: false, recordingId }, (answer?: { ok?: boolean; error?: string; signLastsMs?: number }) => {
 			clearTimeout(timer);
-			if (answer?.ok) resolve(); else reject(new NoSign(answer?.error ?? 'refused'));
+			if (answer?.ok && on && !answer.signLastsMs) reject(new OldServer('an older server'));
+			else if (answer?.ok) resolve(); else reject(new NoSign(answer?.error ?? 'refused'));
 		});
 	});
 }
@@ -55,6 +59,9 @@ function owner(): string | null {
 	return me ? `${getServerUrl()} ${me.dbUserId || me.id}` : null;
 }
 
+/** Those of the person who is signed in now. */
+export const finishedRecordings: Readable<FinishedRecording[]> = derived([allFinished, currentUser], ([all]) => all.filter((one) => one.owner === owner()));
+
 const recorder = createCallRecorder<CallRecordingStartOptions, SavedRecording>({
 	call: recordedCall,
 	connected: () => getSocket()?.connected === true,
@@ -64,11 +71,12 @@ const recorder = createCallRecorder<CallRecordingStartOptions, SavedRecording>({
 	async open(options, call) {
 		const t = words(), mode = options.mode ?? getDefaultMode(getCurrentSnapshot());
 		const session = new CallRecordingSession({
+			call,
 			mode,
 			preset: options.preset ?? getDefaultPreset(mode),
 			stemMode: options.stemMode,
 			respectLocalMute: options.respectLocalMute ?? null,
-			owner: owner() ?? '',
+			owner: recordedBy = owner() ?? '',
 			words: {
 				what: recordedCallName(call, {
 					with: (name) => t('recording.file_with', { values: { name } }),
@@ -82,7 +90,7 @@ const recorder = createCallRecorder<CallRecordingStartOptions, SavedRecording>({
 			},
 			broken: (error) => {
 				console.warn('[CallRecording] the browser stopped recording:', error);
-				void stopAndKeep('broke-off').catch(() => undefined);
+				void stopAndKeep(error instanceof NoRoom ? 'no-room' : 'broke-off').catch(() => undefined);
 			}
 		});
 		running = session;
@@ -106,6 +114,7 @@ const recorder = createCallRecorder<CallRecordingStartOptions, SavedRecording>({
 });
 
 let running: CallRecordingSession | null = null;
+let recordedBy = '';
 
 const whyItEnded = (why: RecorderEnd): CallRecordingProblem => why;
 
@@ -117,15 +126,22 @@ function watch(): void {
 	stopWatching();
 	let due = false;
 	// After the change is through: a call that is put in the place of another is never looked at half way.
-	const soon = () => { if (!due) { due = true; setTimeout(() => { due = false; recorder.look(); }, 0); } };
-	watching = [connected, ...recordingSources].map((store) => (store.subscribe as (run: () => void) => () => void)(soon));
+	const soon = () => { if (!due) { due = true; setTimeout(() => { due = false; look(); }, 0); } };
+	watching = [connected, currentUser, ...recordingSources].map((store) => (store.subscribe as (run: () => void) => () => void)(soon));
 	const clock = setInterval(() => {
-		recorder.look();
+		look();
 		running?.refresh();
 		if (get(callRecordingState).status === 'recording') callRecordingState.update((state) => ({ ...state, elapsedMs: recorder.elapsedMs() }));
 	}, 1000);
 	window.addEventListener('pagehide', leavePage);
 	watching.push(() => clearInterval(clock), () => window.removeEventListener('pagehide', leavePage));
+}
+
+function look(): void {
+	// Another account on this page: what the first one recorded ends here, and stays theirs.
+	const me = owner();
+	if (running && me && me !== recordedBy) void stopAndKeep(null).catch(() => undefined);
+	else recorder.look();
 }
 
 function stopWatching(): void {
@@ -153,7 +169,7 @@ export async function startCallRecording(options: CallRecordingStartOptions = {}
 	} catch (error) {
 		if (!recorder.busy()) stopWatching();
 		if (!(error instanceof RecordingCancelled)) {
-			callRecordingState.set({ ...INITIAL_STATE, problem: error instanceof NoSign ? 'no-sign' : 'failed' });
+			callRecordingState.set({ ...INITIAL_STATE, problem: error instanceof OldServer ? 'old-server' : error instanceof NoSign ? 'no-sign' : 'failed' });
 			throw error;
 		}
 	}
@@ -172,6 +188,7 @@ function failed(error: unknown): void {
 
 /** Hands the files over as soon as they are whole, and puts up the card that says where they are. */
 async function keep(saving: Promise<SavedRecording | null>, problem: CallRecordingProblem | null): Promise<void> {
+	const by = recordedBy;
 	const saved = await saving;
 	if (!saved) return;
 	if (pageGone) await pageGone;
@@ -181,26 +198,35 @@ async function keep(saving: Promise<SavedRecording | null>, problem: CallRecordi
 		triggerBrowserDownload(file.blob, file.fileName);
 		file.saved = true;
 	}
-	saved.keepers.forEach((keeper, i) => { if (files[i].saved) void keeper.saved(files[i].path); keeper.close(); });
+	saved.keepers.forEach((keeper) => keeper.close());
+	for (const file of files) if (file.saved) handedOver(file.id, !file.path);
 	callRecordingState.set({ ...INITIAL_STATE, problem });
-	finishedRecordings.update((all) => [{ files, leftBehind: false, startedAt: saved.startedAt, problem }, ...all]);
+	allFinished.update((all) => [{ owner: by, files, leftBehind: false, startedAt: saved.startedAt, problem }, ...all]);
+}
+
+/** A download the browser has only begun is lost when the page closes now: until it is surely through, the next page offers the recording. */
+const DOWNLOAD_MS = 60_000;
+
+function handedOver(id: string, asDownload: boolean): void {
+	const mark = () => void markSaved(id).catch(() => undefined);
+	if (asDownload) setTimeout(mark, DOWNLOAD_MS); else mark();
 }
 
 /** Saved ones are only here for "save again" and for the recordings room. */
 function letGoOfSaved(): void {
-	for (const one of get(finishedRecordings)) if (one.files.every((file) => file.saved)) void forgetRecording(one);
+	for (const one of get(allFinished)) if (one.files.every((file) => file.saved)) void forgetRecording(one);
 }
 
 /** Takes it off the card and out of the browser's storage. A file that was saved stays where it is. */
 export async function forgetRecording(recording: FinishedRecording): Promise<void> {
-	finishedRecordings.update((all) => all.filter((one) => one !== recording));
+	allFinished.update((all) => all.filter((one) => one !== recording));
 	for (const file of recording.files) await dropKept(file.id).catch(() => undefined);
 }
 
 /** The person has the files now. */
-export function recordingHandedOver(recording: FinishedRecording): void {
-	for (const file of recording.files) void markSaved(file.id).catch(() => undefined);
-	finishedRecordings.update((all) => all.map((one) => (one === recording ? { ...one, files: one.files.map((file) => ({ ...file, saved: true })) } : one)));
+export function recordingHandedOver(recording: FinishedRecording, asDownload = false): void {
+	for (const file of recording.files) handedOver(file.id, asDownload);
+	allFinished.update((all) => all.map((one) => (one === recording ? { ...one, files: one.files.map((file) => ({ ...file, saved: true })) } : one)));
 }
 
 let askedFor: string | null = null;
@@ -216,13 +242,14 @@ export async function findLeftRecordings(): Promise<void> {
 	const me = owner();
 	if (!me || askedFor === me) return;
 	askedFor = me;
-	finishedRecordings.update((all) => all.filter((one) => !one.leftBehind));
+	allFinished.update((all) => all.filter((one) => !one.leftBehind));
 	try {
 		const found = await Promise.all((await leftRecordings(me)).map(async (note): Promise<FinishedRecording> => ({
+			owner: me,
 			files: [{ id: note.id, fileName: note.fileName, blob: await cutOff(note), path: note.path ?? null, saved: Boolean(note.path) }],
 			leftBehind: true, startedAt: note.startedAt, problem: null
 		})));
-		if (askedFor === me) finishedRecordings.update((all) => [...all, ...found]);
+		if (askedFor === me) allFinished.update((all) => [...all, ...found]);
 	} catch (error) {
 		console.warn('[CallRecording] left recordings could not be read:', error);
 	}
@@ -257,6 +284,7 @@ export async function pressRecord(mode?: CallRecordingMode): Promise<void> {
 	} catch (error) {
 		console.warn('[CallRecording]', error);
 		if (stopping) toast(t('recording.problem_failed'), { tone: 'error' });
+		else if (get(callRecordingState).problem === 'old-server') toast(t('recording.problem_old_server'), { tone: 'error' });
 		else toast(t(get(callRecordingState).problem === 'no-sign' ? 'recording.problem_no_sign' : 'recording.problem_start'), { tone: 'error', action: t('common.retry'), onAction: () => void pressRecord(mode) });
 	}
 }

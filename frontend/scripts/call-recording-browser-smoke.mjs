@@ -174,7 +174,7 @@ try {
 		const begun = await recorder(ann, 'startCallRecording', { mode: 'audio' }); void begun;
 		const path = await untilSaved(ann, bob, 'drop', async () => {
 			await reconnects(ann);
-			await until('the recording runs on', async () => { const now = await recording(ann); return (now.status === 'recording' && !now.paused) || now; });
+			await until('the recording runs on', async () => { const now = await recording(ann); return now.status === 'recording' && !now.paused; });
 			await pause(4000);
 			await until(`${bob.name} sees who records again`, async () => (await signs(bob)).join() === ann.name);
 			await recorder(ann, 'stopCallRecording');

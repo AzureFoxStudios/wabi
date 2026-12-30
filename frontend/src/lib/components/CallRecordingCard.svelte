@@ -8,7 +8,7 @@
 	import { confirmAction } from '$lib/confirm';
 	import { findLeftRecordings, finishedRecordings, forgetRecording, recordingHandedOver, type FinishedRecording } from '$lib/callRecording';
 	import { triggerBrowserDownload } from '$lib/callRecordingUtils';
-	import { recordingsRoom, putIntoRecordings, type RecordingsRoom } from '$lib/loreRecording';
+	import { recordingsRoom, putIntoRecordings, RoomChanged, type RecordingsRoom } from '$lib/loreRecording';
 	import { isMobileTauri } from '$lib/tauri-platform';
 	import { hasShareSheet, shareOut } from '$lib/share/shareOut';
 	import { currentUser } from '$lib/presenceIdentity';
@@ -17,7 +17,7 @@
 
 	let { loggedIn }: { loggedIn: boolean } = $props();
 
-	type Sending = { state: 'no' | 'going' | 'there' | 'failed'; room: RecordingsRoom | null };
+	type Sending = { state: 'no' | 'going' | 'there' | 'failed' | 'changed'; room: RecordingsRoom | null };
 	let sending = $state.raw(new Map<string, Sending>());
 
 	const recording = $derived(loggedIn ? ($finishedRecordings[0] ?? null) : null);
@@ -39,7 +39,7 @@
 	const say = (id: string, next: Sending) => { sending = new Map(sending).set(id, next); };
 
 	function whoOpens(room: RecordingsRoom): string {
-		const rank = $_(room.minRole === 'moderator' ? 'chset_model.gate_moderator' : room.minRole ? 'chset_model.gate_member' : 'chset_model.gate_all');
+		const rank = $_(room.minRole === 'admin' ? 'recording.who_admins' : room.minRole === 'moderator' ? 'chset_model.gate_moderator' : room.minRole ? 'chset_model.gate_member' : 'chset_model.gate_all');
 		const names = room.roles.map((name) => name ?? $_('recording.hidden_role'));
 		const who = names.length ? $_('recording.who_role', { values: { who: rank, roles: names.reduce((first, second) => $_('recording.or', { values: { first, second } })) } }) : rank;
 		return $_('recording.who', { values: { who } });
@@ -50,9 +50,10 @@
 		if (!room || !file) return;
 		say(file.id, { state: 'going', room });
 		try {
-			await putIntoRecordings(file.blob, file.fileName);
+			await putIntoRecordings(file.blob, file.fileName, room);
 			say(file.id, { state: 'there', room });
 		} catch (error) {
+			if (error instanceof RoomChanged) return say(file.id, { state: 'changed', room: await recordingsRoom() });
 			console.warn('[CallRecording] not in the recordings room:', error);
 			say(file.id, { state: 'failed', room });
 		}
@@ -74,7 +75,7 @@
 			return;
 		}
 		for (const file of one.files) triggerBrowserDownload(file.blob, file.fileName);
-		recordingHandedOver(one);
+		recordingHandedOver(one, true);
 	}
 
 	async function away(): Promise<void> {
@@ -99,7 +100,7 @@
 		<p class="recording-card__name">{main.fileName}{#if recording.files.length > 1}<span>, {$_('recording.more_files', { values: { count: recording.files.length - 1 } })}</span>{/if}</p>
 		<p>{$_(main.path ? 'recording.where_folder' : saved ? 'recording.where_downloads' : 'recording.where_here')}</p>
 		<div class="recording-card__keys">
-			{#if !main.path}
+			{#if !main.path || recording.leftBehind}
 				<button type="button" class={saved ? 'w-btn w-btn--sm' : 'w-btn w-btn--primary w-btn--sm'} onclick={save}>{$_(saved ? 'recording.save_again' : 'recording.save')}</button>
 			{/if}
 			{#if hasShareSheet() && !isMobileTauri()}
@@ -114,6 +115,7 @@
 					<p role="status">{$_('recording.put', { values: { room } })}</p>
 				{:else}
 					<button type="button" class="w-btn w-btn--sm" disabled={going.state === 'going'} data-recording-send onclick={putThere}>{$_(going.state === 'going' ? 'recording.putting' : 'recording.put_into', { values: { room } })}</button>
+					{#if going.state === 'changed'}<p role="alert">{$_('recording.put_changed')}</p>{/if}
 					{#if going.state === 'failed'}<p role="alert">{$_('recording.put_failed', { values: { room } })}</p>{/if}
 				{/if}
 				<p>{whoOpens(going.room)}</p>

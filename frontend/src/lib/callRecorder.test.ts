@@ -12,6 +12,8 @@ function world() {
 		running: null as string | null,
 		answers: true,
 		opened: [] as string[],
+		/** The rooms that may be recorded. */
+		told: [] as string[],
 		phases: [] as string[],
 		ended: [] as string[],
 		held: null as null | (() => void),
@@ -30,10 +32,12 @@ function world() {
 			if (on) w.signs.add(id); else w.signs.delete(id);
 			check();
 		},
-		async open({ file }) {
+		async open({ file }, call) {
 			w.opened.push(file);
+			w.told = call.rooms;
 			w.running = file; check();
 			return {
+				told: (now) => { w.told = now.rooms; },
 				pause: () => { w.running = null; }, resume: () => { w.running = file; check(); },
 				halt: () => { w.running = null; }, discard: () => { w.running = null; },
 				finish: async () => file
@@ -55,6 +59,30 @@ describe('nothing is recorded without the sign', () => {
 		expect(w.opened).toEqual([]);
 		expect(w.phases).toEqual(['starting', 'idle']);
 		expect(recorder.busy()).toBe(false);
+	});
+
+	test('another call took the place of this one while the server was asked: nothing is recorded', async () => {
+		const { w, recorder, settle, release } = world();
+		w.holding = true;
+		const start = recorder.start({ file: 'a' }).catch((error) => error);
+		await settle();
+		w.call = { key: 'direct:eve', scope: 'direct', rooms: [] };
+		await release();
+		expect(await start).toBeInstanceOf(RecordingCancelled);
+		await settle();
+		expect([w.opened, w.running, [...w.signs], recorder.busy()]).toEqual([[], null, [], false]);
+	});
+
+	test('a room joined later is taken in only after its people have been told', async () => {
+		const { w, recorder, settle, wait, release } = world();
+		w.call = { key: 'voice', scope: 'channel', rooms: ['a'] };
+		await recorder.start({ file: 'a' });
+		w.holding = true;
+		w.call = { key: 'voice', scope: 'channel', rooms: ['a', 'b'] };
+		await wait(3000);
+		expect([w.running, w.told]).toEqual([null, ['a']]);
+		await release(); await settle();
+		expect([w.running, w.told]).toEqual(['a', ['a', 'b']]);
 	});
 
 	test('Stop during the start: nothing is recorded and no sign stays behind', async () => {

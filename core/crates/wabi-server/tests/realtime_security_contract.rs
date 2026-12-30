@@ -3357,6 +3357,55 @@ async fn whoever_comes_in_is_told_who_records() {
     assert_eq!(speaker.event(CHANGED).await["active"], false);
 }
 
+/// Two rooms are recorded: the people in one learn nothing about the other. One of two devices of the
+/// same person stops: the sign stays. Leaving a room takes the sign there down, also without a Stop.
+#[tokio::test]
+async fn a_recording_sign_is_per_room_and_stays_for_a_second_device() {
+    let _alone = no_other_recordings().await;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let other = state.wdb.create_user("in the other room", None, "registered-test-hash").await.unwrap();
+    let mut rooms = Vec::new();
+    for name in ["first room", "second room"] {
+        let room = state.wdb.create_channel(name, ChannelKind::Voice, owner, false).await.unwrap();
+        for uid in [member, other] { state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap(); }
+        rooms.push(room);
+    }
+    let app = app(&state);
+    let token = jwt(&state, &claims(member, false));
+    let mut computer = SocketClient::connect(&app, &token).await;
+    let mut phone = SocketClient::connect(&app, &token).await;
+    let mut first = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    let mut second = SocketClient::connect(&app, &jwt(&state, &claims(other, false))).await;
+    const CHANGED: &str = "call-recording-presence-changed";
+    let record = |id: &str, active: bool| json!({"active": active, "scope": "channel", "recordingId": id});
+
+    for (client, how, room) in [(&mut first, "voice-channel-join", 0), (&mut second, "voice-channel-join", 1), (&mut phone, "voice-channel-subscribe", 0), (&mut computer, "voice-channel-join", 0), (&mut computer, "voice-channel-subscribe", 1)] {
+        client.emit(how, json!({"channelId": rooms[room]})).await;
+        client.event("voice-channel-admitted").await;
+    }
+    computer.emit("call-recording-set-active", record("computer", true)).await;
+    for (client, room) in [(&mut first, 0), (&mut second, 1)] {
+        let told = client.event(CHANGED).await;
+        assert_eq!((&told["active"], &told["channelIds"]), (&json!(true), &json!([rooms[room]])), "{told}");
+        client.barrier().await;
+        assert!(!client.events.iter().any(|event| event[0] == CHANGED), "told about the other room");
+    }
+
+    phone.emit("call-recording-set-active", record("phone", true)).await;
+    assert_eq!(first.event(CHANGED).await["active"], true);
+    computer.emit("call-recording-set-active", record("computer", false)).await;
+    assert_eq!(second.event(CHANGED).await["active"], false, "nobody records the second room any more");
+    computer.barrier().await;
+    first.barrier().await;
+    assert!(!first.events.iter().any(|event| event[0] == CHANGED), "the phone still records");
+
+    phone.emit("voice-channel-unsubscribe", json!({"channelId": rooms[0]})).await;
+    let ended = first.event(CHANGED).await;
+    assert_eq!((&ended["active"], &ended["channelIds"]), (&json!(false), &json!([rooms[0]])), "{ended}");
+}
+
 /// Which recordings run is remembered once per process, and every test server calls its first room
 /// `ch_a`: without this, one of these tests hears of another's, also of one that is over.
 async fn no_other_recordings() -> tokio::sync::MutexGuard<'static, ()> {

@@ -401,7 +401,7 @@ async fn on_voice_channel_unsubscribe(socket: SocketRef, data: Value, state: Sio
         // Round 5 hot-mic fix: a listen-only departure must also drop the
         // wabidb media room membership (guarded — a primary member sending a
         // stray unsubscribe keeps its room).
-        leave_wabidb_channel_room_if_unrostered(&socket, &state, &channel_id).await;
+        leave_wabidb_channel_room_if_unrostered(&io, &socket, &state, &channel_id).await;
     }
 }
 
@@ -456,7 +456,7 @@ async fn on_voice_channel_leave(socket: SocketRef, data: Value, state: SioState,
 
     // Round 5 hot-mic fix: drop the wabidb media room membership once no
     // roster slot remains — room membership is the relay's only authorization.
-    leave_wabidb_channel_room_if_unrostered(&socket, &state, &channel_id).await;
+    leave_wabidb_channel_room_if_unrostered(&io, &socket, &state, &channel_id).await;
 }
 
 #[allow(dead_code)]
@@ -725,7 +725,7 @@ async fn on_voice_channel_kick(socket: SocketRef, data: Value, state: SioState, 
             "userId":    target_user_id,
             "socketId":  p.socket_id,
         })).await;
-        withdraw_channel_recording(&io, &state.app, &channel_id, &p.socket_id).await;
+        withdraw_channel_recording(&io, &channel_id, &p.socket_id, false).await;
     }
     stop_shares_of(&io, &state.app, &channel_id, &target_user_id).await;
 
