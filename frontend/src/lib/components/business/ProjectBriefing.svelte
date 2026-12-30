@@ -6,7 +6,7 @@
 <script lang="ts">
 	import { activity, starts, preview, orderedQuestions, personalFirst } from '$lib/business/briefingView';
 	import { onMount } from 'svelte';
-	import { _, currentLocale } from '$lib/i18n';
+	import { _, dateLocale } from '$lib/i18n';
 	import { getStoredDbUserId } from '$lib/authSession';
 	import { isGuestAccount } from '$lib/guestAccount';
 	import { currentUser } from '$lib/presenceIdentity';
@@ -41,12 +41,12 @@
 	function when(micros: number): string {
 		const date = new Date(micros / 1000);
 		return date.toDateString() === new Date().toDateString()
-			? date.toLocaleTimeString($currentLocale, { hour: '2-digit', minute: '2-digit' })
-			: date.toLocaleDateString($currentLocale, { month: 'short', day: 'numeric' });
+			? date.toLocaleTimeString($dateLocale, { hour: '2-digit', minute: '2-digit' })
+			: date.toLocaleDateString($dateLocale, { month: 'short', day: 'numeric' });
 	}
-	const due = (millis: number) => new Date(millis).toLocaleDateString($currentLocale, { month: 'short', day: 'numeric' });
+	const due = (millis: number) => new Date(millis).toLocaleDateString($dateLocale, { month: 'short', day: 'numeric' });
 	const spans = $derived([
-		...(looked == null ? [] : [{ value: 'look', label: $_('pflow.since_look', { values: { when: new Date(looked).toLocaleString($currentLocale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) } }) }]),
+		...(looked == null ? [] : [{ value: 'look', label: $_('pflow.since_look', { values: { when: new Date(looked).toLocaleString($dateLocale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) } }) }]),
 		{ value: 'day', label: $_('pflow.past_day') }, { value: 'days3', label: $_('pflow.past_3_days') },
 		{ value: 'week', label: $_('pflow.past_week') }, { value: 'month', label: $_('pflow.past_month') }
 	]);
@@ -61,8 +61,8 @@
 	/** With nothing on one side, the other has the whole width. */
 	const oneSide = $derived(!data || !(waiting || feed.total) || !(data.blocked.total || ready.total || data.inProgress.total));
 	const mine = (card: CardLine) => account != null && card.assigneeUserId === account;
-	const day = (at: number) => new Date(at / 1000).toLocaleDateString($currentLocale, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-	const clock = (at: number) => new Date(at / 1000).toLocaleTimeString($currentLocale, { hour: '2-digit', minute: '2-digit' });
+	const day = (at: number) => new Date(at / 1000).toLocaleDateString($dateLocale, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+	const clock = (at: number) => new Date(at / 1000).toLocaleTimeString($dateLocale, { hour: '2-digit', minute: '2-digit' });
 	function jump(id: string) {
 		const target = document.getElementById(id);
 		target?.focus({ preventScroll: true });
@@ -237,8 +237,8 @@
 					</section>
 					{/if}
 					{#if data.inProgress.total}
-					<!-- What you have started yourself is in sight at once. -->
-					<details open={data.inProgress.items.some(mine)}>
+					<!-- What you have started yourself is in sight at once. After that it stays the way a person leaves it. -->
+					<details open={expanded.doing ?? data.inProgress.items.some(mine)} ontoggle={(event) => { expanded.doing = event.currentTarget.open; }}>
 						<summary>{$_('project_map.in_progress')} · {data.inProgress.total}</summary>
 						{#each personalFirst(data.inProgress.items, mine) as card (card.taskId)}
 							{@render cardRow(card, `${card.assigneeUserId == null ? $_('kan.opt_unassigned') : nameOf(card.assigneeUserId)} · ${$_('pflow.card_changed_at', { values: { when: when(card.updatedAtMicros) } })}`)}

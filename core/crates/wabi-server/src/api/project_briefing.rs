@@ -113,9 +113,10 @@ fn held(task: &ProjectTaskRecord, links: &Links) -> Option<Held> {
     }
 }
 
-/// The cards `me` could start now, the best one first: finish what is yours, then
-/// what is most urgent, holds up most others and is due soonest, then the oldest.
-/// The overview of a board has the same order (boardNext.ts).
+/// The cards `me` could start or go on with now, the best one first: finish what is
+/// yours, then what is most urgent, holds up most others and is due soonest, then the
+/// oldest. The overview of a board (boardNext.ts) has the same order, without putting
+/// started cards first.
 pub(crate) fn ready<'a>(tasks: &'a [ProjectTaskRecord], links: &Links, me: u64) -> Vec<&'a ProjectTaskRecord> {
     let mut cards: Vec<_> = tasks
         .iter()

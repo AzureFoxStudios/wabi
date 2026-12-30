@@ -195,8 +195,8 @@
 						{#if projects.length > 1 || topic}
 							<Menu
 								class="project-name__switch"
-								label={$_('pw.choose')}
-								heading={$_('pw.choose')}
+								label={projects.length > 1 ? $_('pw.choose') : selected.name}
+								heading={projects.length > 1 ? $_('pw.choose') : null}
 								items={projects.map((project) => ({ id: project.id, label: project.name, keepCase: true, icon: project.type === 'lore' ? 'box' as const : 'columns' as const, hint: project.id === selected.id ? topic : null, role: 'menuitemradio' as const, checked: project.id === selected.id, onSelect: () => choose(project.id) }))}
 							><span class="project-name__text">{selected.name}</span><Icon name={projects.length > 1 ? 'chevUpDown' : 'chevDown'} size={14} /></Menu>
 						{:else}<span class="project-name__text">{selected.name}</span>{/if}

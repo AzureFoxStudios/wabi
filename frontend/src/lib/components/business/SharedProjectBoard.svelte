@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { _ } from '$lib/i18n';
+	import { _, dateLocale } from '$lib/i18n';
 	import { onMount } from 'svelte';
 	import { getAuthToken, getStoredDbUserId, onAuthSessionCleared } from '$lib/authSession';
 	import { fetchChannel } from '$lib/api/channelAccess';
@@ -320,12 +320,12 @@
 		const member = roster.find(item => item.id === id);
 		return member ? `${member.name}${member.isBot ? $_('spb.bot_suffix') : ''}` : $_('project_schedule.member_id', { values: { id } });
 	}
-	function faceOf(id: string, cards = tasks) {
+	function faceOf(id: string, cards = tasks, locale = $dateLocale) {
 		const task = cards.find(item => item.taskId === id);
 		return task ? cardFace(task, {
 			blocked: $_('spb.card_blocked'), decision: $_('spb.card_decision'),
 			answerBy: (date) => $_('project_map.answer_by', { values: { date } })
-		}, document.documentElement.lang || undefined) : null;
+		}, locale) : null;
 	}
 	function readOverview(): boolean {
 		// On a phone the overview fills the screen before the first card, so there it opens on request.
@@ -400,7 +400,7 @@
 				colorOf={(todo) => ink(lens.mode, groupKey({ ...todo, assigneeUserId: todo.assignedTo ? Number(todo.assignedTo) : null }, lens.mode))} columns={visibleColumns} {sortedTodosByColumn} {dragOverColumn} {draggingId}
 				addLabel={$_('spb.add_card')}
 				formatEstimateHours={(minutes) => minutes == null ? '' : $_('kan.est_hours', { values: { hours: minutes / 60 } })}
-				estimateTitle={$_('spb.burn_note')} peopleFoot getFace={(todo) => faceOf(todo.id, tasks)}
+				estimateTitle={$_('spb.burn_note')} peopleFoot getFace={(todo) => faceOf(todo.id, tasks, $dateLocale)}
 				getAssigneeColor={(id) => (id && $plannerUserById.get(id)?.color) || ''}
 				getAssigneeAvatarUrl={(id) => (id ? $plannerUserById.get(id)?.profile_picture : undefined)}
 				{getAssigneeName} {claimTask} isReadOnly={saving}

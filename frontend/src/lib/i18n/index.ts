@@ -146,4 +146,14 @@ export async function setAppLocale(nextLocale: string): Promise<void> {
 }
 
 export const currentLocale = derived(appLocaleStore, (value) => value);
+
+/**
+ * How dates and times are written: in the language of Wabi, and the way this device's region writes that
+ * language if it has one (30 Dec, 14:05 for a British browser, Dec 30, 2:05 PM for an American one).
+ */
+export const dateLocale = derived(appLocaleStore, (code) => dateLocaleFor(code, browser ? navigator.languages : []));
+
+export function dateLocaleFor(code: string, device: readonly string[]): string {
+	return device.find((tag) => tag === code || tag.startsWith(`${code}-`)) ?? code;
+}
 export { _ };

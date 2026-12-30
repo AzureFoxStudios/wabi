@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { boardNext, isQueued } from '$lib/business/boardNext';
-	import { _, currentLocale } from '$lib/i18n';
+	import { _, dateLocale } from '$lib/i18n';
 	/**
 	 * The project at a glance: where the work is (the pipeline), what to pick up next, what needs a person,
 	 * and what moved lately. Everything is derived from the shared cards (status, priority, due date, updated time);
@@ -76,10 +76,10 @@
 	function when(micros: number): string {
 		const date = new Date(micros / 1000);
 		const sameDay = new Date(now).toDateString() === date.toDateString();
-		return sameDay ? date.toLocaleTimeString($currentLocale, { hour: '2-digit', minute: '2-digit' }) : date.toLocaleDateString($currentLocale, { month: 'short', day: 'numeric' });
+		return sameDay ? date.toLocaleTimeString($dateLocale, { hour: '2-digit', minute: '2-digit' }) : date.toLocaleDateString($dateLocale, { month: 'short', day: 'numeric' });
 	}
 	function due(millis: number): string {
-		return new Date(millis).toLocaleDateString($currentLocale, { month: 'short', day: 'numeric' });
+		return new Date(millis).toLocaleDateString($dateLocale, { month: 'short', day: 'numeric' });
 	}
 </script>
 

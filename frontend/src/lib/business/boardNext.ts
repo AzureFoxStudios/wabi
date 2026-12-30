@@ -13,7 +13,7 @@ export const isQueued = (card: Pick<Work, 'status' | 'isArchived'>) =>
 	!card.isArchived && (card.status === 'todo' || card.status === 'in_progress');
 
 /**
- * The card `me` should take next, in the order Catch up has too (`ready` in project_briefing.rs): what a jam
+ * The card `me` should take next, in the order of "Ready to start" on Catch up (`next_cards_for` in project_briefing.rs): what a jam
  * entry needs, your own, the most urgent, the one most others wait for, the first one due, the oldest.
  * Never one that somebody else holds, that is blocked or that waits.
  */

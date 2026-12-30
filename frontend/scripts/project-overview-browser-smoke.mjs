@@ -36,7 +36,7 @@ try {
 	page.on('pageerror', (error) => errors.push(error.message));
 	await open(page, 'Market stall');
 	const map = page.locator('.project-map'), part = (name) => map.locator('section').filter({ has: page.getByRole('heading', { name, exact: true }) });
-	await part('Next step').getByText('Nothing to start right now. Every open card is taken, blocked or waiting.').waitFor();
+	await part('Next step').getByText('Nothing to start right now. Every card in To do and In progress is taken, blocked or waiting.').waitFor();
 	const news = part('Changed recently').locator('.what').filter({ hasText: 'picked up by Otto-Sebastian' });
 	await news.waitFor();
 	assert(await news.evaluate((node) => {
@@ -63,12 +63,21 @@ try {
 	await view(page, 'Catch up');
 	await doing.waitFor();
 	assert.equal(await doing.evaluate((node) => node.open), false);
+	// Opened by hand it stays open, and folded by hand it stays folded, while the page refreshes itself.
+	const fold = async (open, title) => {
+		await doing.locator('summary').click();
+		await card(title, { status: 'ideas' });
+		await catchUp.locator('.event').getByText(title).waitFor();
+		assert.equal(await doing.evaluate((node) => node.open), open, `"In progress" does not stay ${open ? 'open' : 'folded'}`);
+	};
+	await fold(true, 'Free balloons');
 	await claim(lights, mina);
 	await view(page, 'Board');
 	await view(page, 'Catch up');
 	await doing.getByText('Hang the lights').waitFor();
 	assert.equal(await doing.locator('.row').first().locator('.name').innerText(), 'yoursHang the lights');
 	await app.picture(page, 'catch-up');
+	await fold(false, 'A raffle');
 
 	// A quiet day: she has just looked, and since then nothing moved.
 	const quiet = async (tab) => {
