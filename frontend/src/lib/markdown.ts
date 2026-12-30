@@ -16,7 +16,7 @@ import type { MessageEntity } from './socket-types';
 import { standardEmoji } from './emojiShortcodes';
 import { readableCodeReferences } from './codeReferences';
 import { readTable } from './messageTables';
-import { COVER, holdsPlace, mapPieces, placeOf, putBack, putPieces, tagsInPiece, takeChips, takeCode, takeMath, type Chip, type Formula, type TakenOut } from './hiddenWords';
+import { holdsPlace, mapPieces, placeOf, placeOfBlock, putBack, putPieces, tagsInPiece, takeChips, takeCode, takeMath, type Chip, type Formula, type TakenOut } from './hiddenWords';
 
 // Emote store (will be populated from server)
 export const emotes = new Map<string, {
@@ -106,6 +106,8 @@ const renderer = {
   code(token: any) {
     const code = token.text;
     let lang = token.lang;
+    // The block that holds the place of a hidden one is not there itself.
+    if (!code && holdsPlace(lang ?? '')) return escapeHtml(lang);
 
     // Map common aliases to full language names
     if (lang && languageAliases[lang.toLowerCase()]) {
@@ -232,21 +234,6 @@ const quoteRest: TokenizerAndRendererExtension = {
   }
 };
 
-/** A block of code between ||marks||. parseMessage gives it lines of its own, and covers every other hidden piece itself. */
-const hiddenCode: TokenizerAndRendererExtension = {
-  name: 'hiddenCode',
-  level: 'block',
-  start: (src: string) => endsParagraphAt(src, /\n {0,3}\|\|\s*```/),
-  tokenizer(src: string) {
-    const match = /^ {0,3}\|\|\s*(```[^\n]*\n[\s\S]*?```)\s*\|\|[ \t]*(?:\n|$)/.exec(src);
-    if (!match) return undefined;
-    return { type: 'hiddenCode', raw: match[0], tokens: this.lexer.blockTokens(match[1], []) };
-  },
-  renderer(token: Tokens.Generic) {
-    return `${COVER}${this.parser.parse(token.tokens ?? [])}</span>\n`;
-  }
-};
-
 /** The most table cells one chat message draws. A larger table is shown as it was written. */
 const CHAT_TABLE_CELLS = 3000;
 /** Set for one parse: how many cells may still be drawn. */
@@ -308,9 +295,9 @@ function renderEmoteText(this: Renderer, token: Tokens.Text | Tokens.Escape | To
 }
 
 export const documentMarked = new Marked({ breaks: true, gfm: true });
-documentMarked.use({ renderer: { ...renderer, text: renderEmoteText } }, { extensions: [subtext, timestamp, hiddenCode] });
+documentMarked.use({ renderer: { ...renderer, text: renderEmoteText } }, { extensions: [subtext, timestamp] });
 export const messageMarked = new Marked({ breaks: true, gfm: true });
-messageMarked.use({ renderer: { ...renderer, text: renderEmoteText } }, { renderer: chatTableRenderer, tokenizer: chatTable, extensions: [subtext, timestamp, underline, quoteRest, hiddenCode] });
+messageMarked.use({ renderer: { ...renderer, text: renderEmoteText } }, { renderer: chatTableRenderer, tokenizer: chatTable, extensions: [subtext, timestamp, underline, quoteRest] });
 
 /**
  * Parse markdown and replace emotes
@@ -382,30 +369,68 @@ function chipHtml({ entity, original }: Chip, reader?: string): string {
 /** What a quote or a list puts in front of a line. */
 const LINE_SIGNS = /^(?:[ \t]*(?:>|(?:[*+-]|\d{1,9}[.)])(?=[ \t])))*[ \t]*/;
 
+/** The block that `token` stands for, or none where somebody typed what only looks like one. */
+function blockOf(token: string, code: readonly TakenOut[]): string | undefined {
+	const block = code[Number(/^WABI_CODE_(\d+)\n_X$/.exec(token)?.[1])];
+	return block?.token === token ? putBack(block.original, code) : undefined;
+}
+
+/**
+ * The lines of a block of code, from ```js to ```, without the signs of the quote or list it stands in:
+ * `signs`, as far as they were typed there too. What is left in front of the code is its own.
+ */
+function blockLines(block: string, signs: string): string[] {
+	const [first, ...lines] = block.split('\n');
+	// The closing ``` stand on a line of their own, behind the code or, in a hidden block, nowhere.
+	const [, last, end] = /^([\s\S]*?)(`{3,})?$/.exec(lines.pop()!)!;
+	const alone = !/[^\s>]/.test(last);
+	let code = !alone ? [...lines, last] : end ? [...lines, `${last}\``] : lines;
+	const quoted = (line: string) => /^[ \t]*>/.test(line);
+	for (let depth = signs.split('>').length; depth > 1; depth--) {
+		if (!code.every((line) => !line.trim() || quoted(line)) && !(alone && quoted(last))) break;
+		code = code.map((line) => line.replace(/^[ \t]*>[ \t]?/, ''));
+	}
+	// The blank behind a > is part of the sign.
+	const room = signs.length - signs.lastIndexOf('>') - (signs.includes('>') ? 2 : 1);
+	if (room > 0) {
+		code = code.map((line) => line.replace(/^[ \t]+/, (blanks) => blanks.replace(/\t/g, '    ')));
+		const typed = code.reduce((least, line) => (line.trim() ? Math.min(least, line.search(/\S/)) : least), room);
+		code = code.map((line) => line.slice(typed));
+	}
+	if (alone && end) code.pop();
+	return [first, ...code, /^`+/.exec(first)![0]];
+}
+
 /**
  * Puts the blocks of code back, each on lines of its own as in Discord, and its closing ``` too. Words
- * beside a block go to another line, or Markdown takes them for code, and the code for words.
+ * beside a block go to another line, or Markdown takes them for code, and the code for words. Every line of
+ * a block gets the signs of the quote or list it stands in: a line without them would end that, and all that
+ * follows would be code. Of a hidden block only its place goes there: `hide` keeps the block and says which.
  */
-function putBlocksBack(text: string, code: readonly TakenOut[]): string {
+function putBlocksBack(text: string, code: readonly TakenOut[], chat: boolean, hide: (token: string, block: string) => number | undefined): string {
 	let out = '';
 	let next = '';
-	for (const part of text.split(/(\|\|WABI_CODE_\d+\n_X\|\||WABI_CODE_\d+\n_X)/)) {
-		const token = /WABI_CODE_(\d+)\n_X/.exec(part);
-		const block = token && code[Number(token[1])];
-		// Words, and what somebody typed that only looks like the place of a block.
-		if (!block || block.token !== token[0]) {
+	for (const part of text.split(/(WABI_CODE_\d+\n_X)/)) {
+		const block = blockOf(part, code);
+		if (block === undefined) {
+			// marked loses the line right below a quote in a quote that ends with a block.
+			if (/>.*>/.test(next) && /^\r?\n[ \t]*[^\s>]/.test(part)) out += '\n';
 			out += (/^.*\S/.test(part) ? next : '') + part;
 			next = '';
 			continue;
 		}
 		const line = out.slice(out.lastIndexOf('\n') + 1);
-		const [signs] = LINE_SIGNS.exec(line)!;
-		// The next line in the same quote or list. `>>> ` stands once for all of them.
-		next = `\n${signs.replace(/>>>[ \t]+/, '').replace(/[^\s>]/g, ' ')}`;
-		const { original } = block;
-		const closed = /^[ \t>]*```$/.test(original.slice(original.lastIndexOf('\n') + 1));
-		const whole = closed ? original : `${original.slice(0, -3)}${next}\`\`\``;
-		out += (line === signs ? '' : next) + (part.startsWith('||') ? `||${whole}||` : whole);
+		const [typed] = LINE_SIGNS.exec(line)!;
+		// The same place in the next line. In a message `>>> ` stands once for all of them.
+		const signs = (chat ? typed.replace(/>>>[ \t]+/, '') : typed).replace(/\t/g, (_tab, at: number) => ' '.repeat(4 - (at % 4))).replace(/[^\s>]/g, ' ');
+		next = `\n${signs}`;
+		const lines = blockLines(block, signs);
+		const piece = hide(part, lines.join('\n'));
+		if (piece !== undefined && line.includes('|')) {
+			// A row of a table is one line.
+			out += placeOf(piece);
+			next = '';
+		} else out += (line === typed ? '' : next) + (piece === undefined ? lines : placeOfBlock(piece)).join(next);
 	}
 	return out;
 }
@@ -509,15 +534,24 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 					`data-ref-label="#${escapeHtml(name)}">#${escapeHtml(name)}</span>`
 			);
 	// ||words|| can be clicked to reveal them. Each piece is drawn on its own and put in at the end, so that
-	// nothing in it takes the marks for its own, and nothing before it ends in it. Around a block of code
-	// the marks stay for `hiddenCode`.
+	// nothing in it takes the marks for its own, nothing before it ends in it, and no line around it uncovers it.
 	const pieces: string[] = [];
-	text = mapPieces(plain, ({ words, index, block }) => {
-		if (block) return `||${words}||`;
+	/** Which of them are blocks of code, by what stands in for the block. */
+	const hiddenBlocks = new Map<string, number>();
+	text = mapPieces(plain, ({ words, index, block, typed }) => {
+		if (block) {
+			if (blockOf(words, code) === undefined) return typed;
+			hiddenBlocks.set(words, index);
+			return words;
+		}
 		pieces[index] = putBack(linked(words), code);
 		return placeOf(index);
 	}, linked);
-	text = putBack(putBlocksBack(text, code), code);
+	text = putBack(putBlocksBack(text, code, !options.allowTables, (token, block) => {
+		const piece = hiddenBlocks.get(token);
+		if (piece !== undefined) pieces[piece] = block;
+		return piece;
+	}), code);
 
 	const parser = options.allowTables ? documentMarked : messageMarked;
 	/** Markdown to HTML that is safe to show: the message, or one hidden piece of it with fewer tags allowed. */
@@ -535,8 +569,9 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	};
 	cellsLeft = CHAT_TABLE_CELLS;
 	const around = draw(text);
+	const blocks = new Set(hiddenBlocks.values());
 	const clean = pieces.length === 0 ? around : putPieces(around, (piece, inLink) =>
-		(pieces[piece] === undefined ? undefined : draw(pieces[piece], tagsInPiece(inLink))));
+		(pieces[piece] === undefined ? undefined : draw(pieces[piece], blocks.has(piece) ? undefined : tagsInPiece(inLink))));
 
 	// Content kept on the device: on the parsed, sanitized DOM, anything that would fetch from
 	// another host becomes a link (a regex before sanitizing can be bypassed by the parser).

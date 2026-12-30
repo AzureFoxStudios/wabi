@@ -28,7 +28,29 @@ export function takeChips(text: string, entities: MessageEntity[] = []): { text:
 
 /** A command that hides a message puts marks around every line, those of a block of code too. */
 const withoutLineMarks = (code: string): string =>
-	(/^```[^\n]*\|\|\n(?:.*\n)*\|\|```$/.test(code) ? code.replace(/^\|\||\|\|$/gm, '') : code);
+	(/^`{3,}[^\n]*\|\|\n(?:.*\n)*\|\|`{3,}$/.test(code) ? code.replace(/^\|\||\|\|$/gm, '') : code);
+
+/** Where the blanks, and the > of a quote, in front of `at` begin. */
+function beforeBlanks(text: string, at: number): number {
+	let from = at;
+	while (/[\s>]/.test(text.charAt(from - 1))) from--;
+	return from;
+}
+
+/** Whether the ``` at `at` stand behind marks that begin something hidden. In "||a||" the second marks end it, and so do those behind a hidden block. */
+function isHidden(text: string, at: number): boolean {
+	const marks = beforeBlanks(text, at) - 2;
+	if (!text.startsWith('||', marks)) return false;
+	const before = beforeBlanks(text, marks);
+	if (text.endsWith('\n_X', before)) return !text.startsWith('||', beforeBlanks(text, text.lastIndexOf('WABI_CODE_', before)) - 2);
+	return text.slice(text.lastIndexOf('\n', marks - 1) + 1, marks).replace(/`[^`\n]+`/g, '').split('||').length % 2 === 1;
+}
+
+/** Whether the ``` at `at` end a block above them: its last line may end with ||, as in "if (a ||". */
+function endsBlock(text: string, at: number): boolean {
+	const line = text.slice(text.lastIndexOf('\n', beforeBlanks(text, at) - 1) + 1, at);
+	return /\p{L}.*\n/u.test(line) && text.slice(0, at).split('```').length % 2 === 0;
+}
 
 /** Blocks of code (``` ... ```) first, then `code` in a line, as they are drawn. */
 export function takeCode(text: string): { text: string; code: TakenOut[] } {
@@ -39,7 +61,27 @@ export function takeCode(text: string): { text: string; code: TakenOut[] } {
 		code.push({ token, original: withoutLineMarks(original) });
 		return token;
 	};
-	return { text: text.replace(/```[\s\S]*?```/g, take).replace(/`[^`\n]+`/g, take), code };
+	if (!text.includes('`')) return { text, code };
+	const out = text
+		// `` ``` `` in a line is somebody writing about blocks
+		.replace(/(?<!`)``(?!`)[^\n]*?[^`\n]``(?!`)/g, take)
+		// A block of ```` may hold the ``` of another one. First the hidden ones: a block above them that has no
+		// end would end where they begin, and leave them there to read.
+		.replace(/(?=````)(?<=\|\|[\s>]*)(`{4,})(?!`|[\s>]*\|\|)(?:(?:(?!\1)[\s\S])+\1`*|(?:(?!\1)[\s\S])+?`{3,})(?=[\s>]*\|\|)/g, (block: string, _signs: string, at: number, all: string) =>
+			(isHidden(all, at) ? take(block) : block))
+		.replace(/(?<!`)(`{4,})(?!`)(?:(?!\|\|[\s>]*WABI_CODE_\d+\n)[\s\S])*?\1`*/g, (block: string, _signs: string, at: number, all: string) =>
+			(isHidden(all, at) ? block : take(block)))
+		// the same with ```
+		.replace(/(?=```)(?<=\|\|[\s>]*)`{3,}(?!`|[\s>]*\|\|)(?:(?!```)[\s\S])+`{3,}(?=[\s>]*\|\|)/g, (block: string, at: number, all: string) =>
+			(isHidden(all, at) ? take(block) : block))
+		// A hidden one that nobody ended goes as far as its marks: the last ones, or with more code below the first that end a line.
+		.replace(/(?=```)(?<=\|\|[\s>]*)`{3,}(?!`|[\s>]*\|\|)(?:(?!```)[\s\S])+/g, (rest: string, at: number, all: string) => {
+			const end = at + rest.length < all.length ? rest.search(/\|\|[ \t\r]*$/m) : rest.lastIndexOf('||');
+			return end > 0 && isHidden(all, at) && !endsBlock(all, at) ? take(rest.slice(0, end)) + rest.slice(end) : rest;
+		})
+		.replace(/`{3,}(?:(?!\|\|[\s>]*WABI_CODE_\d+\n)[\s\S])*?`{3,}/g, take)
+		.replace(/`[^`\n]+`/g, take);
+	return { text: out, code };
 }
 
 /**
@@ -67,10 +109,10 @@ export function takeMath(text: string): { text: string; math: Formula[] } {
 
 /** The last one first, so that a token inside another one is found. */
 export const putBack = (text: string, taken: readonly TakenOut[]): string =>
-	taken.reduceRight((out, { token, original }) => out.split(token).join(original), text);
+	(text.includes('WABI') ? taken.reduceRight((out, { token, original }) => out.split(token).join(original), text) : text);
 
-/** One line of words, or a block of code alone between the marks. */
-const PIECE = /\|\|\s*(WABI_CODE_\d+\n_X)\s*\|\||\|\|(.+?)\|\|/g;
+/** One line of words, or a block of code alone between the marks. In a quote its > may stand between them. */
+const PIECE = /\|\|[\s>]*(WABI_CODE_\d+\n_X)[\s>]*\|\||\|\|(.+?)\|\|/g;
 
 /** `text` with code and formulas already taken out: each hidden piece through `hidden`, what stands around them through `shown`. `typed` is the piece with its marks. */
 export function mapPieces(
@@ -161,7 +203,7 @@ export function takePieces(text: string): { text: string; pieces: { words: strin
 	const pieces: { words: string; block: boolean }[] = [];
 	const around = mapPieces(plain, ({ words, index, block }) => {
 		// The closing ``` gets a line of its own.
-		pieces.push({ words: block ? asTyped(words).replace(/([^\n])```$/, '$1\n```') : asTyped(words), block });
+		pieces.push({ words: block ? asTyped(words).replace(/([^\n`])(`{3,})$/, '$1\n$2') : asTyped(words), block });
 		return block ? `\n\n${placeOf(index)}\n\n` : placeOf(index);
 	});
 	return { text: asTyped(around), pieces };
@@ -173,14 +215,16 @@ export const COVER = '<span class="spoiler" data-spoiler="true">';
 /** Where a hidden piece goes once what stands around it is drawn. A link ends in front of it, and no star reaches over it. */
 export const placeOf = (piece: number): string => `<wabi-hidden ${piece}>`;
 export const holdsPlace = (text: string): boolean => text.includes('<wabi-hidden ');
+/** The place of a block of code, as the lines of a block that says nothing else: it stands where the block would, and ends the same lines above it. */
+export const placeOfBlock = (piece: number): string[] => [`\`\`\`${placeOf(piece)}`, '```'];
 /**
  * What hidden words may hold: only what stands in a line, and no link in a link. The browser moves
  * anything else out of the paragraph or the link around it, and so out of its cover.
  */
 export const tagsInPiece = (inLink: boolean): string[] =>
 	['br', 'strong', 'em', 'u', 's', 'del', 'code', 'img', 'span', 'small', ...(inLink ? [] : ['a'])];
-/** A tag as a cleaned page writes it, or a place. */
-const TAG_OR_PLACE = /<\/?([a-z][^\s>]*)(?: [^\s=>]+="[^"]*")*>|&lt;wabi-hidden (\d+)&gt;/gi;
+/** A tag as a cleaned page writes it, or a place, with the ``` of `placeOfBlock` where Markdown took them for words. */
+const TAG_OR_PLACE = /<\/?([a-z][^\s>]*)(?: [^\s=>]+="[^"]*")*>|(```)?&lt;wabi-hidden (\d+)&gt;(\s*```)?/gi;
 
 /**
  * Puts each piece under its cover. `html` is drawn and cleaned, and `draw` draws and cleans a piece on
@@ -190,13 +234,20 @@ const TAG_OR_PLACE = /<\/?([a-z][^\s>]*)(?: [^\s=>]+="[^"]*")*>|&lt;wabi-hidden 
  */
 export function putPieces(html: string, draw: (piece: number, inLink: boolean) => string | undefined): string {
 	let inLink = false;
-	return html.replace(TAG_OR_PLACE, (found: string, tag?: string, piece?: string) => {
+	let inParagraph = false;
+	return html.replace(TAG_OR_PLACE, (found: string, tag?: string, before = '', piece?: string, behind = '') => {
 		if (tag) {
-			if (tag.toLowerCase() === 'a') inLink = !found.startsWith('</');
+			const begins = !found.startsWith('</');
+			if (/^a$/i.test(tag)) inLink = begins;
+			if (/^p$/i.test(tag)) inParagraph = begins;
 			return found.replace(/(?:<|&lt;)wabi-hidden \d+(?:>|&gt;)/g, '•••');
 		}
 		const words = draw(Number(piece), inLink);
-		return words === undefined ? found : `${COVER}${words}</span>`;
+		if (words === undefined) return found;
+		const covered = `${COVER}${words}</span>`;
+		if (!/^<p(?:re)?\b/i.test(words)) return before + covered + behind;
+		// A block ends the paragraph it begins in, and every cover that began there: this one has to begin after it.
+		return inParagraph ? `</p>${covered}<p>` : covered;
 	});
 }
 

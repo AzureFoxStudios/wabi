@@ -89,6 +89,18 @@ test('one press: a message covered as a whole, by its writer or its room, has on
 	}
 });
 
+test('a hidden block of code is one cover, wherever it begins, and keeps the card of a link in it', () => {
+	const code = `\`\`\`\nthe butler, see ${LINK}\n\`\`\``;
+	const texts = [`- **Rose**: ||${code}||\n- **Lamp**: walked on`, `> Rose: ||${code}||\n\nwalked on`, `| a | b |\n|---|---|\n| ||${code}|| | walked on |`, `<p>||${code}||</p>\n\nwalked on`, `||${code.slice(0, -4)}||\nwalked on`];
+	for (const text of texts) {
+		const { id, draw } = message(text);
+		const readable = draw().replace(/<span class="spoiler".*?<\/span>/gs, '');
+		expect({ text, covers: buttons(draw()), cards: cards(draw()), left: /butler|\|\||```|wabi-hidden/.exec(readable)?.[0], rest: readable.includes('walked on') }).toEqual({ text, covers: 1, cards: 0, left: undefined, rest: true });
+		uncover(`${id}/0`);
+		expect({ text, covers: buttons(draw()), open: draw().includes('class="spoiler revealed"') }).toEqual({ text, covers: 0, open: true });
+	}
+});
+
 test('somebody who hides everything for themselves still opens hidden words one by one', () => {
 	setServerSpoilAll(true);
 	const { id, draw } = message(`it ends ||like ${LINK} says||`);

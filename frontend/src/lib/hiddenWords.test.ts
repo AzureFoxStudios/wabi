@@ -37,6 +37,7 @@ test('a block of code can be hidden, on lines of its own, behind words, in a quo
 	const lines = parseMessage('||look||\n||```js||\n||boat||\n||```||\n||there||');
 	expect(lines.split(COVER)).toHaveLength(4);
 	expect(words(lines)).not.toContain('|');
+	expect(parseMessage('||```||\n||boat||\n||```||')).toContain(`${COVER}<pre><code>boat</code></pre></span>`);
 });
 
 test('a block of code holds its own lines and nothing that stands beside it', () => {
@@ -71,6 +72,13 @@ test('the words and the drawn message mean the same piece', () => {
 		['||```\nboat\n```|| ||two||', ['```\nboat\n```', 'two']],
 		['> ||two||\n> ||```\n> boat\n> ```||', ['two', '```\n> boat\n> ```']],
 		['||\nboat\n||', []],
+		['> ||\n> ```\n> boat\n> ```\n> ||', ['```\n> boat\n> ```']],
+		['||````\n```\nboat || 1\n```\n````|| ||two||', ['````\n```\nboat || 1\n```\n````', 'two']],
+		['```\nlake\n||```\nboat\n```||', ['```\nboat\n```']],
+		['||```\nboat || 1||\n\n```\na ||\nb\n``` ||two||', ['```\nboat || 1', 'two']],
+		['||```\nboat ||\nlake||\n\nafter', ['```\nboat ||\nlake']],
+		['||two||\n```\na ||\nb\n```', ['two']],
+		['||```\nboat\n```||\n\n```\na ||\nb\n```', ['```\nboat\n```']],
 		['a || b', []],
 		['<span class="spoiler" data-spoiler="true">typed</span> ||two||', null],
 		['![||two||](/a.png)', null]
@@ -94,9 +102,9 @@ function leftToRead(html: string): string {
 	const open: { tag: string; cover: boolean }[] = [];
 	let left = '';
 	for (const [whole, end, tag, said] of html.matchAll(/<(\/?)([a-z]\w*)(?:"[^"]*"|[^">])*>|([^<]+)/g)) {
-		const at = open.map((one) => one.tag).lastIndexOf(tag);
-		// A link in a link ends the one around it.
-		if (at >= 0 && (end || tag === 'a')) open.length = at;
+		const at = open.map((one) => one.tag).lastIndexOf(!end && /^(pre|p|ul|ol|blockquote|h[1-6]|hr|table)$/.test(tag) ? 'p' : tag);
+		// A link in a link ends the one around it, and a block the paragraph around it.
+		if (at >= 0 && (end || tag !== open[at].tag || /^[ap]$/.test(tag))) open.length = at;
 		if (!end && tag && !/^(br|img|hr)$/.test(tag)) open.push({ tag, cover: whole === COVER });
 		if (!open.some((one) => one.cover)) left += said ?? whole;
 	}
@@ -120,10 +128,99 @@ test('whatever stands around hidden words, all of them stay under the cover', ()
 	expect(words(parseMessage('<wabi-hidden 7> ||z||')).trim()).toBe('&lt;wabi-hidden 7&gt; z');
 });
 
-test('a message of very many hidden words holds nobody up', () => {
+/** Both ways to draw words: a message, and a page of the wiki, the forum or the journal. */
+const MODES = [{}, { allowTables: true }];
+const blocksIn = (html: string) => [...html.matchAll(/<pre[^>]*><code[^>]*>(.*?)<\/code><\/pre>/gs)].map((block) => words(block[1]));
+
+test('whatever stands around a hidden block of code, it stays under its cover and takes nothing with it', () => {
+	const ways = {
+		'behind a bullet': '- **Rose**: ||```\nBUTLER\n```||\n- **Lamp**: after',
+		'behind a number': '1. Rose: ||```\nBUTLER\n```||\n2. after',
+		'behind a bullet in a quote': '> - Rose: ||```\n> BUTLER\n> ```||\n> - after',
+		'behind a bullet in a quote, its lines without signs': '> - Rose: ||```\nBUTLER\n```||\n\nafter',
+		'with > on its first line alone': '> Rose: ||```\nBUTLER\n```||\n\nafter',
+		'with > on its first line and its last': '> Rose: ||```\nBUTLER\n> ```||\n\nafter',
+		'with its marks on lines of their own in a quote': '> ||\n> ```\n> BUTLER\n> ```\n> ||\n\nafter',
+		'in a long quote': '>>> ||```\nBUTLER\n```||\nafter',
+		'behind words in a long quote': '>>> Rose: ||```\nBUTLER\n```||\nafter',
+		'right below a bullet': '- Rose\n||```\nBUTLER\n```||\nafter',
+		'right below a quote': '> Rose\n||```\nBUTLER\n```||\nafter',
+		'right below a table': '| a | b |\n|---|---|\n| c | d |\n||```\nBUTLER\n```||\nafter',
+		'in a table': '| a | b |\n|---|---|\n| ||```\nBUTLER\n```|| | after |',
+		'in a line with a bar': 'a | b ||```\nBUTLER\n```||\nafter',
+		'behind four blanks': 'Rose\n\n    ||```\n    BUTLER\n    ```||\n\nafter',
+		'behind four blanks, right below words': 'Rose\n    ||```\n    BUTLER\n    ```||\n\nafter',
+		'in a title': '# Rose ||```\nBUTLER\n```||\nafter',
+		'in bold words': '**Rose ||```\nBUTLER\n```|| x**\n\nafter',
+		'in the words of a link': '[Rose ||```\nBUTLER\n```|| x](https://a.example)\n\nafter',
+		'behind what looks like the address of a link': '[Rose]: ||```\nBUTLER\n```||\nafter',
+		'in a tag': '<div>\n||```\nBUTLER\n```||\n</div>\n\nafter',
+		'in a tag of a paragraph': '<p>||```\nBUTLER\n```||</p>\n\nafter',
+		'in a tag of a table': '<table><tr><td>||```\nBUTLER\n```||</td></tr></table>\n\nafter',
+		'with four signs': '||````\nBUTLER\n````||\nafter',
+		'with four signs at the start and three at the end': '||````\nBUTLER\n```||\nafter',
+		'without an end': '||```\nBUTLER||\nafter',
+		'without an end, and words behind it': '||```\nBUTLER|| after',
+		'without an end, on the line below its marks': 'Rose: ||\n```\nBUTLER||\n\nafter',
+		'without an end, its marks on lines of their own': '> ||\n> ```\n> BUTLER\n> ||\n\nafter',
+		'without an end, and another block below': '||```\nBUTLER||\n\n```\nboat\n```\nafter',
+		'with its marks before its end': 'after\n||```\nBUTLER||```',
+		'below a block without an end': 'after\n```\nboat\n||```\nBUTLER\n```||',
+		'with four signs, below a block of four without an end': 'after\n````\nboat\n||````\nBUTLER\n````||',
+		'with four signs and three at its end, above a block of four': '||````\nBUTLER\n```||\n\n````\nboat\n````\nafter'
+	};
+	for (const options of MODES) for (const [way, text] of Object.entries(ways)) {
+		const html = parseMessage(text, [], options);
+		const left = leftToRead(html);
+		expect({ way, options, covers: coversIn(html), code: blocksIn(html.slice(html.indexOf(COVER)))[0], left: /BUTLER|wabi|data-spoiler|\|\||```/i.exec(left)?.[0], after: words(left.replace(/<pre.*?<\/pre>/gs, '')).includes('after') })
+			.toEqual({ way, options, covers: 1, code: 'BUTLER', left: undefined, after: true });
+	}
+});
+
+test('a hidden block of code stands where the same block stands without its marks', () => {
+	const ways = ['BLOCK', 'BLOCK\nafter', 'look: BLOCK nice', 'one\nBLOCK\ntwo', '# look BLOCK\nafter', '-# look BLOCK\nafter', 'BLOCK\n---\nafter',
+		'- look: BLOCK\n- after', '- look\n  BLOCK\n  nice\n- after', '1. look\nBLOCK\n2. after', '- - look: BLOCK nice\n- after', '> look: BLOCK\n> after', '> look\nBLOCK\nafter',
+		'> - look: BLOCK\n\nafter', '>>> look: BLOCK\nafter', '| a | b |\n|---|---|\n| c | d |\nBLOCK\nafter', '<p>look</p>\n\nBLOCK\n\nafter'];
+	for (const options of MODES) for (const way of ways) for (const block of ['```\nboat\n```', '```\nboat```', '````\n```\nboat\n```\n````']) {
+		const hidden = parseMessage(way.replace('BLOCK', `||${block}||`), [], options);
+		expect({ way, options, html: hidden.replace(`${COVER}<pre>`, '<pre>').replace('</pre></span>', '</pre>') }).toEqual({ way, options, html: parseMessage(way.replace('BLOCK', block), [], options) });
+	}
+});
+
+test('a block of code takes nothing else for code, whichever signs of a quote or list its lines have', () => {
+	const ways: Array<[text: string, code: string]> = [
+		['- **Rose**: ```\nboat\n```\n- **Lamp**: after', 'boat'],
+		['1. Rose: ```\nboat\n```\n2. after', 'boat'],
+		['- Rose: ```\n\nboat\n\nboat\n```\n- after', '\nboat\n\nboat'],
+		['- Rose: ```py\nfor one in all:\n    boat\n```\n- after', 'for one in all:\n    boat'],
+		['- Rose: ```py\n  for one in all:\n      boat\n  ```\n- after', 'for one in all:\n    boat'],
+		['-\tRose: ```\n\tboat\n\t\tboat\n\t```\n-\tafter', 'boat\n    boat'],
+		['> - Rose: ```\nboat\n```\n\nafter', 'boat'],
+		['> - Rose: ```\n>   boat\n>     boat```\n> - after', 'boat\n  boat'],
+		['> Rose: ```\nboat\n```\nafter', 'boat'],
+		['> Rose: ```\n> boat\n>\n> > boat\n> ```\nafter', 'boat\n\n&gt; boat'],
+		['Rose: ```\n> boat\n> boat```\nafter', '&gt; boat\n&gt; boat'],
+		['>>> ```\nboat\n```\nafter', 'boat'],
+		['````md\n```js\nboat\n```\n````\nafter', '```js\nboat\n```'],
+		['A block begins with `` ``` `` like this:\n```\nboat\n```\nand ends with `` ``` ``, after', 'boat'],
+		// how somebody shows others how to hide a block
+		['````\n||```\nboat\n```||\n````\nafter', '||```\nboat\n```||'],
+		['||two||\n````\n```\nboat\n```\n````\nafter', '```\nboat\n```'],
+		['```js\nif (boat ||\n```\nafter ||two||', 'if (boat ||']
+	];
+	for (const options of MODES) for (const [text, code] of ways) {
+		const html = parseMessage(text, [], options);
+		expect({ text, options, blocks: blocksIn(html), after: words(html.replace(/<pre.*?<\/pre>/gs, '')).includes('after') }).toEqual({ text, options, blocks: [code], after: true });
+	}
+	expect(parseMessage(ways[0][0])).toContain('<li><strong>Lamp</strong>: after</li>');
+});
+
+test('a message of very many hidden words or blocks of code holds nobody up', () => {
 	const start = performance.now();
 	expect(coversIn(parseMessage('||a|| '.repeat(3000)))).toBe(3000);
-	expect(performance.now() - start).toBeLessThan(3000);
+	expect(coversIn(parseMessage('- a: ||```\nb\n```||\n'.repeat(500)))).toBe(500);
+	for (const many of ['||```a ', '||```\na||\n', '```a|| ', '|| ```\n', 'a ||\n```\n', '`````a````', '``````````', '``a ', '>>>>>>>>```\n']) parseMessage(many.repeat(1500));
+	expect(performance.now() - start).toBeLessThan(6000);
 });
 
 test('a cover says which one it is, and only what can be pressed is a button', () => {
