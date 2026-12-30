@@ -14,6 +14,7 @@
 	import { afterUpdate, createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, prepareNewConversationEncryption, rekeyE2ee, timesToLook, turnOnE2ee, whyNoKeyHere, worthAnotherLook } from '$lib/dm/dmE2eeState';
+	import { canKeepKeys } from '$lib/canKeepKeys';
 	import { changeConversation, conversationsChanging } from '$lib/dm/dmE2eeBusy';
 	import { aiAccountsToLeaveOut, aiAccountsWithoutKey, peopleWaitedFor } from '$lib/dm/aiAccountsInEncryption';
 	import { confirmAction } from '$lib/confirm';
@@ -152,7 +153,7 @@
 
 	// Both flags are named here, so the buttons re-render when a request ends or fails.
 	$: gateActions = (sendGate?.actions ?? []).map((action) => dmGateActionView(action, { checking: e2eeChecking, busy: e2eeBusy }));
-	$: canEncrypt = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && (e2eeStatus.missingUserIds.length === 0 || aiToLeaveOut.length > 0) && (!e2eeStatus.serverReadableSelected || e2eeStatus.serverReadableAllowedByMe));
+	$: canEncrypt = Boolean(e2eeStatus && !noKey && canKeepKeys() && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && (e2eeStatus.missingUserIds.length === 0 || aiToLeaveOut.length > 0) && (!e2eeStatus.serverReadableSelected || e2eeStatus.serverReadableAllowedByMe));
 	$: waitingForDevices = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && !e2eeStatus.serverReadableSelected && e2eeStatus.missingUserIds.length > 0 && aiToLeaveOut.length === 0);
 	let toolItems: MenuEntry[] = [];
 	$: toolItems = [
