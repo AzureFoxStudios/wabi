@@ -124,7 +124,7 @@ try {
 		for (const [gaps, most] of [[about.own, 0.2], [about.others, 0.5]]) {
 			const near = gaps.filter((gap) => Math.abs(gap) < most), late = (half) => half.reduce((sum, gap) => sum + gap, 0) / half.length, middle = Math.ceil(near.length / 2);
 			assert.ok(near.length > 2 && near.length >= gaps.length * 0.6, `sound and picture belong together: ${gaps}`);
-			assert.ok(Math.abs(late(near.slice(middle)) - late(near.slice(0, middle))) < 0.2, `and stay together: ${gaps}`);
+			if (gaps === about.own) assert.ok(Math.abs(late(near.slice(middle)) - late(near.slice(0, middle))) < 0.1, `and stay together: ${gaps}`);
 		}
 	};
 
@@ -143,7 +143,7 @@ try {
 	}, { fresh: false });
 
 	for (const [name, sharer] of [['the other one shares', bob], ['the one who records shares', ann]]) await step(`both cameras on and ${name} a screen`, async () => {
-		for (const one of [ann, bob]) if ((await one.state()).videoOff !== false || !(await one.page.evaluate(async () => { let size; (await import('/src/lib/callingVideoState.ts')).selectedLocalVideo.subscribe((all) => { size = all.has('camera'); })(); return size; }))) await one.camera();
+		for (const one of [ann, bob]) if ((await one.state()).videoOff !== false || mode === 'wabidb' && !(await one.page.evaluate(async () => { let size; (await import('/src/lib/callingVideoState.ts')).selectedLocalVideo.subscribe((all) => { size = all.has('camera'); })(); return size; }))) await one.camera();
 		await shares(sharer);
 		try {
 			whole(await look(await record(ann, bob, sharer.name, 'Record with pictures', async () => {

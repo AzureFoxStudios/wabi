@@ -76,7 +76,7 @@ export async function markSaved(id: string, path: string | null = null): Promise
 }
 
 /**
- * What an earlier page left behind: recordings of this person that were cut off, oldest first. Throws
+ * What an earlier page left behind: recordings of this person that were cut off, the latest first. Throws
  * away what was saved, what is empty and what is too old. Recordings another tab is making are left alone.
  */
 export async function leftRecordings(owner: string, now = Date.now()): Promise<KeptRecording[]> {
@@ -91,7 +91,7 @@ export async function leftRecordings(owner: string, now = Date.now()): Promise<K
 export function sortLeft(all: KeptRecording[], owner: string, now: number, held: Set<string> | null): { offer: KeptRecording[]; drop: KeptRecording[] } {
 	const idle = all.filter((note) => (held ? !held.has(note.id) : now - note.lastAt > SILENT_MS));
 	const drop = idle.filter((note) => note.saved || note.parts === 0 || now - note.lastAt > KEEP_UNSAVED_MS);
-	return { offer: idle.filter((note) => note.owner === owner && !drop.includes(note)).sort((a, b) => a.startedAt - b.startedAt), drop };
+	return { offer: idle.filter((note) => note.owner === owner && !drop.includes(note)).sort((a, b) => b.startedAt - a.startedAt), drop };
 }
 
 const lockName = (id: string) => `wabi-recording-${id}`;
