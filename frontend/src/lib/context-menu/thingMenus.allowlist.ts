@@ -45,6 +45,8 @@ export const NO_MENU: { where: string; why: string }[] = [
 	{ where: 'lib/components/message/RemoteMediaGate.svelte: urls', why: outside },
 	{ where: 'lib/components/profile/ProfileBlock.svelte: links', why: outside },
 	{ where: 'lib/components/settings/SettingsParts.svelte: parts', why: goes },
+	{ where: 'lib/flow/FlowDay.svelte: visits', why: goes },
+	{ where: 'lib/flow/FlowMaker.svelte: mistakes.slice(0, 6)', why: goes },
 	{ where: 'lib/games/GamesWorkspace.svelte: draft', why: 'The row unfolds its own settings; the shelf on the profile has the menu.' },
 	{ where: 'lib/workspaces/ArtifactLibrary.svelte: local', why: later },
 	{ where: 'lib/workspaces/ArtifactLibrary.svelte: shared', why: later },

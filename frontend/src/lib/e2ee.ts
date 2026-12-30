@@ -208,7 +208,8 @@ async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Re
 		const token = getAuthToken(r.server) || getAuthToken();
 		if (!token) throw new Error('Your session expired. Sign in again before using E2EE.');
 		return fetch(`${r.server}${path}`, {
-			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+			// Safari before 16 has no such clock. There a request waits for as long as it takes.
+			signal: AbortSignal.timeout?.(REQUEST_TIMEOUT_MS),
 			...init,
 			credentials: 'include',
 			headers: { Authorization: `Bearer ${token}`, ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...(init.headers ?? {}) }
