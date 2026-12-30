@@ -57,6 +57,12 @@ describe('a formula with several values fills the cells below and beside it', ()
 		expect(two.area('A1', 'C5')).toEqual([[1, 2, 3], [null, null, null], [1, null, null], [2, 1, 2], [3, null, null]]);
 		expect(sheet({ A19: '=SEQUENCE(5)' }).at('A19')).toBe('#SPILL!');
 	});
+	test('who gets a cell two formulas want does not depend on which was stored first', () => {
+		const across = { D1: '=SEQUENCE(3,1,100)', C2: '=SEQUENCE(1,3,7)' }, turned = (cells: Record<string, string>) => Object.fromEntries(Object.entries(cells).reverse());
+		for (const cells of [across, turned(across)]) expect(sheet(cells).area('C1', 'E3')).toEqual([[null, 100, null], ['#SPILL!', 101, null], [null, 102, null]]);
+		const beside = { C1: '=SEQUENCE(2,1)', D1: '=SEQUENCE(2,1,50)', B2: '=SEQUENCE(1,2,70)', A1: '=SEQUENCE(3,1,90)', A3: '=SEQUENCE(1,2)' };
+		expect(sheet(turned(beside)).area('A1', 'D3')).toEqual(sheet(beside).area('A1', 'D3'));
+	});
 	test('a formula that reads where it writes is a circle', () => {
 		expect(sheet({ C1: '=UNIQUE(C1:C5)' }).at('C1')).toBe('#CYCLE!');
 		expect(sheet({ A1: '3', C1: '=A1:A3+SUM(C2:C5)' }).at('C1')).toBe('#CYCLE!');
@@ -73,6 +79,14 @@ describe('a formula with several values fills the cells below and beside it', ()
 		const { area, at } = sheet({ A1: '1', B1: '2', C1: '3', D1: '4', A2: 'x', B2: '', C2: 'z', A4: '=FILTER(A1:D1,A1:D1>2)', A5: '=SORTBY(A1:D1,A1:D1,-1)', A6: '=SEQUENCE(1,4,,2)', A7: '=SEQUENCE(,3)', A8: '=XLOOKUP("Eve",A2:C2,A1:C1,,0)', B8: '=XLOOKUP("z",A2:C2,A1:C1,,,)', A9: '=COUNTA(UNIQUE(A2:C2,TRUE))', B9: '=COUNTA(A2:C2)' });
 		expect(area('A4', 'D7')).toEqual([[3, 4, null, null], [4, 3, 2, 1], [1, 3, 5, 7], [1, 2, 3, null]]);
 		expect(['A8', 'B8', 'A9', 'B9'].map(at)).toEqual(['#N/A', 3, 3, 2]);
+	});
+	test('emptied cells are no cells, and worked-out lists are not mixed up', () => {
+		const { at } = sheet({ A1: '10', A2: '', A3: '20', A4: '30', A5: '40', B1: '=SUBTOTAL(3,A1:A3)', B2: '=SUBTOTAL(103,A1:A3)', B3: '=COUNTA(A1:A3)', B4: '=SUBTOTAL(9,FILTER(A1:A5,A1:A5>10))', C1: '=RANK(20,A3:A5*1)', C2: '=RANK(20,A3:A5*0.5)' });
+		expect(['B1', 'B2', 'B3', 'B4', 'C1', 'C2'].map(at)).toEqual([2, 2, 2, '#VALUE!', 3, 1]);
+	});
+	test('a list of conditions gives a list of answers', () => {
+		const { area } = sheet({ ...LIST, D1: '=UNIQUE(A1:A4)', E1: '=COUNTIFS(A1:A4,D1:D3)', F1: '=SUMIFS(B1:B4,A1:A4,D1:D3)', G1: '=IFS(B1:B4>600,"big",B1:B4>100,"middle",TRUE,"small")' });
+		expect(area('D1', 'G4')).toEqual([['Rent', 2, 1290, 'big'], ['Food', 1, 215, 'middle'], ['Fun', 1, 48, 'big'], [null, null, null, 'small']]);
 	});
 	test('a file from Excel says itself which formulas do this; the others never fill cells', () => {
 		expect(sheet({ A1: '1', A2: '2', C1: '=A1:A2*2' }, 20, 8, true).area('C1', 'C2')).toEqual([['#VALUE!'], [null]]);

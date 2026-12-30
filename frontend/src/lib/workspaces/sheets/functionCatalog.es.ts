@@ -117,7 +117,7 @@ export default {
 	SIGN: '1 si es positivo, -1 si es negativo, 0 si es cero.',
 	SIN: 'El seno de un ángulo en radianes.',
 	SMALL: 'El número que ocupa el lugar k entre los más pequeños.',
-	SORT: 'Las filas de un rango, ordenadas. Con −1 va primero lo más grande.',
+	SORT: 'Las filas de un rango, ordenadas. Con -1 va primero lo más grande.',
 	SORTBY: 'Las filas de un rango, ordenadas según otro rango.',
 	SQRT: 'La raíz cuadrada de un número.',
 	STDEV: 'La desviación estándar de una muestra.',

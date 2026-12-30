@@ -166,7 +166,7 @@ export function timeSeconds(text: string): number | null {
 	return hours * 3600 + Number(m[2]) * 60 + Number(m[3] ?? 0);
 }
 
-/** Text to number for VALUE: plain numbers, 1,234.5, $ amounts, percents, ISO dates and times. */
+/** Text to number for VALUE: plain numbers, 1,234.5, $ amounts, percents, ISO dates, times and both together. */
 export function parseNumberText(text: string): number | null {
 	const t = text.trim();
 	if (t === '') return null;
@@ -176,28 +176,43 @@ export function parseNumberText(text: string): number | null {
 		const n = Number(m[2].replaceAll(',', '') + (m[3] ?? ''));
 		return (m[1] === '-' ? -1 : 1) * (m[4] ? n / 100 : n);
 	}
-	const time = timeSeconds(t);
-	return time === null ? parseIsoDate(t) : time / 86400;
+	const [, day, clock = t] = /^(\d{4}-\d{1,2}-\d{1,2})(?:[ T]+(\S.*))?$/.exec(t) ?? [], date = day === undefined ? 0 : parseIsoDate(day);
+	const time = clock === day ? 0 : timeSeconds(clock);
+	return date === null || time === null || (day !== undefined && time >= 86400) ? null : date + time / 86400;
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-function formatNumber(n: number, format: string): string | null {
-	const signs = /^([$€£¥฿₹]\s?)?(.*?)(\s?[$€£¥฿₹])?$/.exec(format)!;
-	if (signs[1] || signs[3]) {
-		const amount = formatNumber(Math.abs(n), signs[2]);
-		return amount === null ? null : (n < 0 && /[1-9]/.test(amount) ? '-' : '') + (signs[1] ?? '') + amount + (signs[3] ?? '');
+const COLORS = /^\[(?:red|blue|green|black|white|yellow|magenta|cyan|color ?\d+)\]/i;
+/** What stands around the digits: signs as they are, "kg" without its quotes. Null for a letter without them. */
+function around(part: string): string | null {
+	let out = '';
+	for (const [all, quoted, escaped, wide, plain] of part.matchAll(/"([^"]*)"|\\(.)|_(.)|([$€£¥฿₹%()+\-\/:!&'~{}=<> ])|./gsu)) {
+		if (quoted === undefined && !escaped && !wide && !plain) return null;
+		out += quoted ?? escaped ?? (wide ? ' ' : (plain ?? all));
 	}
-	const m = /^(#,##0|0+)(?:\.(0+))?(%?)$/.exec(format);
-	if (!m) return null;
-	if (!(Math.abs(n) < 1e21)) return null;
-	const decimals = m[2]?.length ?? 0;
-	const rounded = roundTo(m[3] ? n * 100 : n, decimals, 'nearest');
-	let [whole, fraction = ''] = Math.abs(rounded).toFixed(decimals).split('.');
-	whole = whole.padStart(m[1] === '#,##0' ? 1 : m[1].length, '0');
-	if (m[1] === '#,##0') whole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-	return (n < 0 && rounded !== 0 ? '-' : '') + whole + (decimals ? `.${fraction}` : '') + m[3];
+	return out;
+}
+/** One part of a format: 0 always shows a digit, # only where there is one, and a comma at the end counts in thousands. */
+function formatPart(n: number, format: string, signed: boolean): string | null {
+	const m = /^((?:"[^"]*"|\\.|_.|[^0#."\\_])*)([0#][0#,]*)(?:\.([0#]*))?(,*)((?:"[^"]*"|\\.|_.|[^0#."\\_,])*)$/su.exec(format.replace(COLORS, ''));
+	const before = m && around(m[1]), behind = m && around(m[5]);
+	if (!m || before === null || behind === null || !(Math.abs(n) < 1e21)) return null;
+	const digits = m[2].replace(/,+$/, ''), thousands = m[2].length - digits.length + m[4].length, places = m[3] ?? '', percent = /%/.test((m[1] + m[5]).replace(/"[^"]*"|\\./gsu, ''));
+	const rounded = roundTo((percent ? n * 100 : n) / 1000 ** thousands, places.length, 'nearest');
+	let [whole, fraction = ''] = Math.abs(rounded).toFixed(places.length).split('.');
+	whole = (whole === '0' ? '' : whole).padStart(digits.replace(/[^0]/g, '').length, '0');
+	if (digits.includes(',')) whole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+	while (fraction.length > places.lastIndexOf('0') + 1 && fraction.endsWith('0')) fraction = fraction.slice(0, -1);
+	return (signed && rounded < 0 ? '-' : '') + before + whole + (m[3] === undefined ? '' : `.${fraction}`) + behind;
+}
+/** 0;(0);"none": one part for numbers above zero, one below it, which says itself that it is below, and one for zero. */
+function formatNumber(n: number, format: string): string | null {
+	const parts = format.match(/(?:"[^"]*"|\\.|[^;"\\])+|(?<=;|^)(?=;|$)/gsu) ?? [];
+	if (parts.length < 2) return formatPart(n, format, true);
+	const part = n > 0 || (n === 0 && parts.length < 3) ? parts[0] : n < 0 ? parts[1] : parts[2];
+	return /[0#]/.test(part.replace(/"[^"]*"|\\./gsu, '')) ? formatPart(Math.abs(n), part, false) : around(part.replace(COLORS, ''));
 }
 
 function formatDate(serial: number, format: string): string | null {
@@ -242,10 +257,10 @@ function formatDate(serial: number, format: string): string | null {
 }
 
 /**
- * TEXT for a number: 0, 0.00, #,##0, #,##0.00, 0%, 0.0% style codes (any count of zeros), these with a
- * currency sign before or behind them, General, and codes for days and times built from
+ * TEXT for a number: General; codes such as 0, 0.0#, #,##0.00 and 0% with signs or "words" around them, up to
+ * three parts behind ; for numbers above, below and at zero; and codes for days and times built from
  * yyyy yy mmmm mmm mm m dddd ddd dd d [h] hh h mm m ss s am/pm with - / , . : and space.
- * Anything else (sections, literals, colors) is null, which the caller reports as #VALUE!.
+ * Anything else is null, which the caller reports as #VALUE!.
  */
 export function formatText(n: number, format: string): string | null {
 	if (format.toLowerCase() === 'general') return numberText(n);

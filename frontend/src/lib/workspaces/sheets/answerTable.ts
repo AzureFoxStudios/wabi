@@ -3,7 +3,9 @@
  * LibreOffice work out the same ones and lists where it says something else. Excel's way is Wabi's way:
  * where LibreOffice is known to differ, `libreOffice` holds its answer and `because` the reason.
  *
- * Nobody here has Excel. Its side comes from Microsoft's descriptions of the functions: not tried.
+ * Nobody here has Excel. Its side comes from Microsoft's descriptions of the functions: not tried. XLOOKUP, FILTER,
+ * SORT, SORTBY, UNIQUE and SEQUENCE came to LibreOffice with 24.8; the one the tests run beside is older, so these
+ * were compared with nothing yet. scripts/sheet-answers.ts counts them.
  *
  * `cells` is what somebody types; the formulas stand in column Z of the same sheet.
  */
@@ -161,7 +163,8 @@ export const ANSWERS: Group[] = [
 			['=LEFT(A1,5)', 'Hello'], ['=RIGHT(A1,5)', 'World'], ['=MID(A1,7,3)', 'Wor'], ['=LEN(A1)', 11], ['=LEN(A3)', 7], ['=UPPER(A1)', 'HELLO WORLD'], ['=LOWER(A1)', 'hello world'], ['=PROPER("jOHN o\'neil-smith")', "John O'Neil-Smith"], ['=TRIM(A2)', 'too many'],
 			['=FIND("o",A1)', 5], ['=FIND("o",A1,6)', 8], ['=FIND("O",A1)', '#VALUE!'], ['=SEARCH("O",A1)', 5], ['=SEARCH("w*d",A1)', 7], ['=SUBSTITUTE(A1,"o","0")', 'Hell0 W0rld'], ['=SUBSTITUTE(A1,"o","0",2)', 'Hello W0rld'], ['=SUBSTITUTE("aaaa","aa","b",2)', 'aab'], ['=REPT("ab",3)', 'ababab'],
 			['=CONCAT(A1,"!",1,TRUE)', 'Hello World!1TRUE', 'Hello World!11', 'For LibreOffice a yes/no is a number'], ['=TEXTJOIN(", ",TRUE,"a","","b")', 'a, b'], ['=TEXTJOIN(", ",FALSE,"a","","b")', 'a, , b'],
-			['=TEXT(1234.5,"#,##0.00")', '1,234.50'], ['=TEXT(0.256,"0%")', '26%'], ['=TEXT(5,"000")', '005'], ['=TEXT(-1234.5,"#,##0")', '-1,235'], ['=TEXT(1.005,"0.00")', '1.01'], ['=TEXT(45292,"yyyy-mm-dd")', '2024-01-01'], ['=TEXT(45292,"dd/mm/yyyy")', '01/01/2024']
+			['=TEXT(1234.5,"#,##0.00")', '1,234.50'], ['=TEXT(0.256,"0%")', '26%'], ['=TEXT(5,"000")', '005'], ['=TEXT(2.5,"0.0#")', '2.5'], ['=TEXT(2.256,"0.0#")', '2.26'], ['=TEXT(7,"#")', '7'], ['=TEXT(0,"#")', ''], ['=TEXT(12,"0 ""kg""")', '12 kg'], ['=TEXT(-5,"0;(0)")', '(5)'], ['=TEXT(5,"0;(0)")', '5'], ['=TEXT(0,"0;(0);""none""")', 'none'],
+			['=TEXT(1234567,"#,##0,")', '1,235'], ['=TEXT(1234567,"0.0,,""M""")', '1.2M'], ['=TEXT(-1234.5,"#,##0.00;[Red]-#,##0.00")', '-1,234.50'], ['=TEXT(5,"0,000")', '0,005'], ['=TEXT(0.5,"#.##")', '.5'], ['=TEXT(-1234.5,"#,##0")', '-1,235'], ['=TEXT(1.005,"0.00")', '1.01'], ['=TEXT(45292,"yyyy-mm-dd")', '2024-01-01'], ['=TEXT(45292,"dd/mm/yyyy")', '01/01/2024']
 		)
 	},
 	{
@@ -195,7 +198,7 @@ export const ANSWERS: Group[] = [
 			['=DATEVALUE("2026-12-30")', 46386], ['=DAYS(DATE(2027,1,1),DATE(2026,12,30))', 2], ['=WEEKNUM(DATE(2026,12,30))', 53, 1, 'For LibreOffice these days are already in the first week of the next year'], ['=WEEKNUM(DATE(2026,1,4))', 2], ['=WEEKNUM(DATE(2026,1,4),2)', 1], ['=ISOWEEKNUM(DATE(2027,1,1))', 53], ['=ISOWEEKNUM(DATE(2026,12,28))', 53],
 			['=NETWORKDAYS(DATE(2026,12,1),DATE(2026,12,31))', 23], ['=NETWORKDAYS(DATE(2026,12,1),DATE(2026,12,31),A1:A1)', 22], ['=NETWORKDAYS(DATE(2026,12,31),DATE(2026,12,28))', -4], ['=WORKDAY(DATE(2026,12,30),3)', 46391], ['=WORKDAY(DATE(2026,12,30),1,A3)', 46388], ['=WORKDAY(DATE(2026,12,28),-1)', 46381],
 			['=ROUND(PMT(0.05/12,360,200000),2)', -1073.64], ['=ROUND(PMT(0.05/12,360,200000,0,1),2)', -1069.19], ['=PMT(0,10,1000)', -100], ['=ROUND(FV(0.04/12,120,-100),2)', 14724.98], ['=ROUND(PV(0.05,10,-100),2)', 772.17], ['=ROUND(NPER(0.01,-100,1000),4)', 10.5886], ['=ROUND(NPV(0.1,-100,60,60),4)', 3.7566],
-			['=TEXT(A2,"h:mm")', '18:00'], ['=TEXT(A2,"h:mm AM/PM")', '6:00 PM'], ['=TEXT(TIME(9,5,7),"hh:mm:ss")', '09:05:07'], ['=TEXT(A1,"d mmm yyyy")', '30 Dec 2026'], ['=TEXT(1.5,"[h]:mm")', '36:00'], ['=TEXT(1234.5,"$#,##0.00")', '$1,234.50'], ['=TEXT(-5,"$0.00")', '-$5.00']
+			['=HOUR("2026-12-30 14:45")', 14], ['=MINUTE("2026-12-30 14:45")', 45], ['=TEXT(A2,"h:mm")', '18:00'], ['=TEXT(A2,"h:mm AM/PM")', '6:00 PM'], ['=TEXT(TIME(9,5,7),"hh:mm:ss")', '09:05:07'], ['=TEXT(A1,"d mmm yyyy")', '30 Dec 2026'], ['=TEXT(1.5,"[h]:mm")', '36:00'], ['=TEXT(1234.5,"$#,##0.00")', '$1,234.50'], ['=TEXT(-5,"$0.00")', '-$5.00']
 		)
 	},
 	{
@@ -204,7 +207,7 @@ export const ANSWERS: Group[] = [
 		cells: { A1: 'Rent', A2: 'Food', A3: 'Rent', A4: 'Fun', B1: '640', B2: '215.4', B3: '650', B4: '48', C1: '1', C2: '2', C3: '1', C4: '3', D1: '46386', D2: '46387', D3: '46388', D4: '46400', E1: 'x', F2: '5' },
 		rows: rows(
 			['=SUMPRODUCT(B1:B4,C1:C4)', 1864.8], ['=SUMPRODUCT((A1:A4="rent")*B1:B4)', 1290], ['=SUMPRODUCT((A1:A4="Rent")*(B1:B4>645))', 1], ['=SUMPRODUCT(--(A1:A4="Rent"))', 2], ['=SUMPRODUCT((MONTH(D1:D4)=12)*B1:B4)', 855.4], ['=SUMPRODUCT(1/COUNTIF(A1:A4,A1:A4))', 3], ['=SUMPRODUCT(B1:B4,C1:C3)', '#VALUE!'], ['=SUMPRODUCT(B1:B4,A1:A4)', 0],
-			['=SUM(B1:B4*C1:C4)', 1864.8], ['=SUM(IF(A1:A4="Rent",B1:B4,0))', 1290], ['=MAX(IF(A1:A4="Rent",B1:B4))', 650], ['=SUM(LEN(A1:A4))', 15], ['=SUM(IFERROR(B1:B4/F1:F4,1))', 46.08], ['=INDEX(B1:B4*2,2)', 430.8], ['=SUM(ROW(A1:A4))', 10],
+			['=SUM(B1:B4*C1:C4)', 1864.8], ['=SUM(SUMIFS(B1:B4,A1:A4,A2:A3))', 1505.4], ['=SUM(COUNTIFS(A1:A4,A1:A2,C1:C4,"<3"))', 3], ['=SUM(IFS(C1:C4>2,100,TRUE,1))', 103], ['=MAX(MAXIFS(B1:B4,A1:A4,A1:A2))', 650], ['=SUM(IF(A1:A4="Rent",B1:B4,0))', 1290], ['=MAX(IF(A1:A4="Rent",B1:B4))', 650], ['=SUM(LEN(A1:A4))', 15], ['=SUM(IFERROR(B1:B4/F1:F4,1))', 46.08], ['=INDEX(B1:B4*2,2)', 430.8], ['=SUM(ROW(A1:A4))', 10],
 			['=COUNTA(UNIQUE(A1:A4))', 3], ['=INDEX(UNIQUE(A1:A4),2)', 'Food'], ['=COUNTA(UNIQUE(A1:A4,FALSE,TRUE))', 2], ['=SUM(FILTER(B1:B4,A1:A4="Rent"))', 1290], ['=FILTER(B1:B4,A1:A4="Car","none")', 'none'], ['=SUM(FILTER(B1:B4,A1:A4="Car"))', '#CALC!'],
 			['=INDEX(SORT(B1:B4),1)', 48], ['=INDEX(SORT(A1:B4,2,-1),1,1)', 'Rent'], ['=INDEX(SORT(A1:A4),1)', 'Food'], ['=INDEX(SORTBY(A1:A4,B1:B4,1),2)', 'Food'], ['=SUM(SEQUENCE(4))', 10], ['=INDEX(SEQUENCE(2,3,10,5),2,1)', 25], ['=INDEX(TRANSPOSE(A1:B4),2,3)', 650],
 			['=LOOKUP(2,C1:C2,A1:A2)', 'Food'], ['=SUM(OFFSET(B1,1,0,3,1))', 913.4], ['=OFFSET(A1,2,1)', 650], ['=OFFSET(A1,-1,0)', '#REF!', '#VALUE!', 'LibreOffice writes its own errors into the file as #VALUE!'], ['=TEXTJOIN(",",TRUE,UNIQUE(A1:A4))', 'Rent,Food,Fun'], ['=MATCH(1,(A1:A4="Rent")*(B1:B4=650),0)', 3]
