@@ -7,7 +7,7 @@
 	import { caseActionScopeKey, liftedMessage } from './timeoutScope';
 	import { caseControlsShown, caseOpenToViewer } from '$lib/reportHandling';
 	import OwnReportCase from './OwnReportCase.svelte';
-	import { onServerEvent } from '$lib/policySwitches';
+	import { onServerEvent } from '$lib/serverEvent';
 	import { caseActionChoices, flaggedKeys, reportRoomLabel, type CaseActionKind } from '$lib/moderationCase';
 
 	type ReportStatus = 'open' | 'reviewing' | 'resolved' | 'dismissed';

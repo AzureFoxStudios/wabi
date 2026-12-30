@@ -133,6 +133,7 @@
 		type Message
 	} from '$lib/socket';
 	import { NO_ROOM_YET } from '$lib/channelStore';
+	import { onServerEvent } from '$lib/serverEvent';
 	import { canPinIn } from '$lib/messagePinAccess';
 	import { showToast } from '$lib/toast';
 	import { communityRulesAvailable, communityRulesOpen } from '$lib/communityRulesUi';
@@ -263,22 +264,18 @@
 	});
 
 	onMount(() => {
-		const live = getSocket();
-		const onChannelUpdated = (payload: { channelId?: string; autoDeleteAfter?: unknown }) => {
-			if (payload?.channelId !== channelId || !('autoDeleteAfter' in payload)) return;
-			requestPrivacySummary(true);
-		};
-		const onPolicyUpdated = () => {
-			// Policy changes are not silent: refresh the visible contract now and say so.
-			requestPrivacySummary(true);
-			showToast($_('chat_header.policy_changed'), 'info');
-		};
-		live?.on('channel-updated', onChannelUpdated);
-		live?.on('privacy-policy-updated', onPolicyUpdated);
-		return () => {
-			live?.off('channel-updated', onChannelUpdated);
-			live?.off('privacy-policy-updated', onPolicyUpdated);
-		};
+		// Over every connection that comes: after a reconnect it is a new one. Nothing is asked again for that.
+		const stops = [
+			onServerEvent('channel-updated', (payload?: { channelId?: string; autoDeleteAfter?: unknown }) => {
+				if (payload?.channelId === channelId && 'autoDeleteAfter' in payload) requestPrivacySummary(true);
+			}),
+			onServerEvent('privacy-policy-updated', () => {
+				// Policy changes are not silent: refresh the visible contract now and say so.
+				requestPrivacySummary(true);
+				showToast($_('chat_header.policy_changed'), 'info');
+			})
+		];
+		return () => stops.forEach((stop) => stop());
 	});
 
 	// ---------------------------------------------------------------- display chips (words, no emoji)

@@ -566,10 +566,6 @@ export class SocketManager {
 	}
 
 	disconnect(): void {
-		if (this.state === 'connected' && Date.now() - this.lastConnected < 1500) {
-			// Prevent rapid disconnect right after successful init (HMR/auth timing)
-			return;
-		}
 		console.log('[SocketManager] Disconnect requested');
 		this.reconnect.cancelReconnect();
 		this.heartbeat.stop();
