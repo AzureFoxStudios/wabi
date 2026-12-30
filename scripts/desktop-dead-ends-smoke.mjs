@@ -365,15 +365,13 @@ const openRoom = () => waitFor(() => execute('const room = [...document.querySel
 try {
   await waitFor(async () => (await request('GET', '/status')).ready, 'WebKit driver');
   await start();
-  await waitFor(() => execute('return document.body.innerText.includes("My communities") && !document.getElementById("wabi-boot-shell")'), 'start page', 60_000);
-  await button('Host a community');
-  await waitFor(() => execute('document.querySelector(".mode-choice")?.click(); return Boolean(document.querySelector("#owner-name"))'), 'owner form');
+  await waitFor(() => execute('return Boolean(document.querySelector(".choice")) && !document.getElementById("wabi-boot-shell")'), 'start page', 60_000);
+  await waitFor(() => execute('if (!document.querySelector("#owner-name")) document.querySelector(".choice:not(:disabled)")?.click(); return Boolean(document.querySelector("#owner-name"))'), 'owner form');
   await execute('for (const [id, value] of Object.entries(arguments[0])) { const input = document.getElementById(id); input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); }',
-    { 'community-name': 'Dead ends', 'owner-name': 'dead_end_tester', 'owner-password': PASSWORD, 'owner-confirm': PASSWORD });
-  await button('Host Server');
+    { 'community-name': 'Dead ends', 'owner-name': 'dead_end_tester', 'owner-password': PASSWORD });
+  await button('Make it');
   await waitFor(() => execute('return document.body.innerText.includes("Invite a friend")'), 'community ready', 60_000);
-  await button('Open community');
-  await button('Skip set-up');
+  await button('I know, get on with it');
   await watch();
   await openRoom();
   ({ token, origin } = await execute('for (const store of [sessionStorage, localStorage]) for (const key of Object.keys(store)) if (key.startsWith("wabi_auth_token:")) return { token: store.getItem(key), origin: decodeURIComponent(key.slice(16)) }'));

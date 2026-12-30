@@ -41,11 +41,15 @@ const CHAT_ALIASES_KEY = 'wabi.chatEnhancements.aliases';
 const CHAT_FILTER_KEY = 'wabi.chatEnhancements.filter';
 const CUSTOM_QUOTE_KEY = 'wabi.chatEnhancements.quote';
 
+const FILTER_DOTS = '•••';
+/** The default until December 2026, stored on every device. Alone on a line it draws a rule through the chat. */
+const FILTER_STARS = '***';
+
 const DEFAULT_CHAT_FILTER: ChatFilterSettings = {
 	enabled: false,
 	mode: 'censor',
 	terms: [],
-	replacement: '***',
+	replacement: FILTER_DOTS,
 	applyToIncoming: true,
 	applyToOutgoing: true
 };
@@ -96,11 +100,12 @@ function sanitizeAliases(input: ChatAliasEntry[]): ChatAliasEntry[] {
 }
 
 function sanitizeFilter(input: ChatFilterSettings): ChatFilterSettings {
+	const replacement = (input.replacement || '').trim();
 	return {
 		enabled: input.enabled === true,
 		mode: input.mode === 'hide' ? 'hide' : 'censor',
 		terms: normalizeTerms(Array.isArray(input.terms) ? input.terms : []),
-		replacement: (input.replacement || '***').trim() || '***',
+		replacement: !replacement || replacement === FILTER_STARS ? FILTER_DOTS : replacement,
 		applyToIncoming: input.applyToIncoming !== false,
 		applyToOutgoing: input.applyToOutgoing !== false
 	};
@@ -204,28 +209,28 @@ export function removeChatAlias(id: string): void {
 	chatAliasesStore.update((current) => current.filter((entry) => entry.id !== id));
 }
 
-export function expandInputWithChatAlias(
-	input: string,
-	aliases: ChatAliasEntry[] = get(chatAliasesStore)
-): string {
-	const trimmed = input.trim();
-	if (!trimmed.startsWith('/')) return input;
+/** The shortcut a line begins with, if it is one of the person's own and switched on, and the words after it. */
+function aliasOf(input: string, aliases: ChatAliasEntry[]): { replacement: string; args: string } | null {
+	const line = input.trim();
+	const after = (trigger: string) => line.slice(trigger.length);
+	const [found] = aliases
+		.filter(({ enabled, trigger, replacement }) =>
+			enabled && replacement && line.slice(0, trigger.length).toLowerCase() === trigger && /^(\s|$)/.test(after(trigger)))
+		.sort((a, b) => b.trigger.length - a.trigger.length);
+	return found ? { replacement: found.replacement, args: after(found.trigger).trim() } : null;
+}
 
-	const [rawTrigger, ...argsParts] = trimmed.split(/\s+/);
-	const normalizedTrigger = normalizeAliasTrigger(rawTrigger);
-	const match = aliases.find(
-		(entry) => entry.enabled && normalizeAliasTrigger(entry.trigger) === normalizedTrigger
-	);
-	if (!match) return input;
+/** Whether the line is one of the person's own shortcuts, with nothing after it. */
+export const isLoneAlias = (input: string, aliases: ChatAliasEntry[] = get(chatAliasesStore)): boolean => aliasOf(input, aliases)?.args === '';
 
-	const args = argsParts.join(' ');
-	let output = match.replacement;
-	if (output.includes('{args}')) {
-		output = output.replace(/\{args\}/gi, args);
-	} else if (args) {
-		output = `${output} ${args}`.trim();
-	}
-	return output.trim();
+/** The line with the person's own shortcut filled in; any other line as it is. */
+export function expandInputWithChatAlias(input: string, aliases: ChatAliasEntry[] = get(chatAliasesStore)): string {
+	const found = aliasOf(input, aliases);
+	if (!found) return input;
+	const { replacement, args } = found;
+	// The words go in through a function, or "$&" in them would be read as a pattern.
+	const text = /\{args\}/i.test(replacement) ? replacement.replace(/\{args\}/gi, () => args) : `${replacement} ${args}`;
+	return text.trim();
 }
 
 export function setChatFilterSettings(next: Partial<ChatFilterSettings>): void {
@@ -235,6 +240,40 @@ export function setChatFilterSettings(next: Partial<ChatFilterSettings>): void {
 function escapeRegExp(value: string): string {
 	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+
+/** Code, links, names, rooms and emoji: cut a word out of one of these and it leads nowhere, or says something else. */
+const WHOLE = /```[^]*?```|`[^`\n]+`|\b(?:https?:\/\/|www\.)\S+|:[\w+-]+:|[@#^][\p{L}\p{M}\p{N}_.-]+/giu;
+
+/** The pieces of a message that stay whole. In "mira@example.org" no name begins, as the page reads it (markdown.ts). */
+const wholePieces = (text: string) => [...text.matchAll(WHOLE)]
+	.filter(({ 0: piece, index }) => !/^[@#^]/.test(piece) || /^[\s(*|]?$/.test(text.slice(index - 1, index)))
+	.map(({ 0: piece, index }) => ({ from: index, to: index + piece.length, isCode: piece.startsWith('`') }));
+
+/**
+ * A blocked word stays readable inside a piece that would break without it. "@kai", ":rumor:", "bad.example"
+ * or an address, blocked as such, covers itself and every piece it touches; in code it covers only itself.
+ */
+function coverOutgoing(text: string, terms: string[], replacement: string): string {
+	const pieces = wholePieces(text);
+	const covers = terms.flatMap((term) => [...text.matchAll(new RegExp(escapeRegExp(term), 'gi'))].flatMap(({ 0: found, index }) => {
+		const own = { from: index, to: index + found.length };
+		const touched = pieces.filter((piece) => piece.from < own.to && own.from < piece.to);
+		if (!/[^\p{L}\p{M}\p{N}\s]/u.test(found) && touched.some((piece) => piece.from <= own.from && own.to <= piece.to)) return [];
+		const all = [own, ...touched.filter((piece) => !piece.isCode)];
+		return [{ from: Math.min(...all.map(({ from }) => from)), to: Math.max(...all.map(({ to }) => to)) }];
+	})).sort((a, b) => a.from - b.from);
+	let covered = '';
+	let at = 0;
+	for (const { from, to } of covers) {
+		if (from >= at) covered += text.slice(at, from) + replacement;
+		at = Math.max(at, to);
+	}
+	return covered + text.slice(at);
+}
+
+/** What somebody else wrote: a word you blocked is covered wherever it stands, or "#word" would get past you. */
+const coverIncoming = (text: string, terms: string[], replacement: string): string =>
+	text.replace(new RegExp([...terms].sort((a, b) => b.length - a.length).map(escapeRegExp).join('|'), 'gi'), () => replacement);
 
 export function applyChatFilter(
 	text: string,
@@ -283,15 +322,9 @@ export function applyChatFilter(
 		};
 	}
 
-	let filteredText = text;
-	for (const term of matchedTerms) {
-		const matcher = new RegExp(escapeRegExp(term), 'gi');
-		filteredText = filteredText.replace(matcher, settings.replacement);
-	}
-
 	return {
 		hidden: false,
-		text: filteredText,
+		text: (direction === 'outgoing' ? coverOutgoing : coverIncoming)(text, matchedTerms, settings.replacement),
 		matchedTerms
 	};
 }
