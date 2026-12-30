@@ -34,6 +34,7 @@ import {
 import { directLinkLocalDevice, pinnedDeviceFingerprint, signDirectLinkPayload, verifyDirectLinkPayload } from '$lib/e2ee';
 import { getStunServers } from '$lib/turnConfig';
 import { hasPeerConnection } from '$lib/mediaCapabilities';
+import { gathered } from '$lib/peerConnectionReady';
 
 export type DirectDmPhase =
 	| 'idle'
@@ -90,7 +91,6 @@ export const directDm = writable<DirectDmView>(IDLE);
 export const DIRECT_MESSAGE_MAX_CHARS = 4000;
 const CHANNEL_LABEL = 'wabi-direct-v1';
 const MAX_FRAME_CHARS = 64_000;
-const GATHER_TIMEOUT_MS = 6000;
 const CONNECT_TIMEOUT_MS = 45_000;
 const SECURE_TIMEOUT_MS = 15_000;
 
@@ -169,20 +169,6 @@ export function endDirectDm(): void {
 	attempt += 1;
 	if (session) closeTransport(session);
 	directDm.set(IDLE);
-}
-
-async function gathered(pc: RTCPeerConnection): Promise<void> {
-	if (pc.iceGatheringState === 'complete') return;
-	await new Promise<void>((resolve) => {
-		const finish = () => {
-			clearTimeout(timer);
-			pc.removeEventListener('icegatheringstatechange', check);
-			resolve();
-		};
-		const check = () => { if (pc.iceGatheringState === 'complete') finish(); };
-		const timer = setTimeout(finish, GATHER_TIMEOUT_MS);
-		pc.addEventListener('icegatheringstatechange', check);
-	});
 }
 
 /** Everything that must hold before any code is made or read on this device. */

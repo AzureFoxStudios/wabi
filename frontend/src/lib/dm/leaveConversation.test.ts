@@ -1,0 +1,84 @@
+import { afterEach, expect, mock, test } from 'bun:test';
+import { get, writable } from 'svelte/store';
+import { addMessages } from 'svelte-i18n';
+import { setConfirmMount, type ConfirmDialogProps } from '$lib/confirm';
+import { initI18n } from '$lib/i18n';
+import en from '$lib/i18n/locales/en.json';
+import { centerDmChannelId, selectedDmChannelId } from '$lib/layoutStoreStates';
+import type { Channel } from '$lib/socket-types';
+import { toasts } from '$lib/toast';
+
+const sent: string[] = [];
+let answer: { ok: true; queued?: boolean } | { ok: false; error: string } = { ok: true };
+mock.module('$lib/pinDms', () => ({ setPinnedDm: (id: string, pinned: boolean) => sent.push(`${pinned ? 'pin' : 'unpin'} ${id}`) }));
+mock.module('$lib/layoutStore', () => ({ layoutStore: { closeRightDm: () => selectedDmChannelId.set(null), closeCenterDm: () => centerDmChannelId.set(null) } }));
+mock.module('$lib/socket', () => ({
+	users: writable([{ id: 'x', dbUserId: 9, username: 'soup-bot', isBot: true }]), serverMembers: writable([]),
+	deleteDM: async (id: string) => { sent.push(`delete ${id}`); return answer; },
+	leaveGroup: async (id: string) => { sent.push(`leave ${id}`); if (answer.ok === false) throw new Error(answer.error); }
+}));
+const { leaveConversation, leaveRow } = await import('./leaveConversation');
+initI18n(); addMessages('en', en);
+
+const kai = { id: 'dm-kai', type: 'dm', name: 'DM with kai', members: ['user-1', 'user-2'] } as unknown as Channel;
+const club = { id: 'club', type: 'group', name: 'Garden club', members: ['user-1', 'user-2'] } as unknown as Channel;
+
+/** Answers the next question, and gives back what was asked. */
+function say(yes: boolean): ConfirmDialogProps[] {
+	const asked: ConfirmDialogProps[] = [];
+	setConfirmMount((props) => { asked.push(props); queueMicrotask(() => (yes ? props.onConfirm() : props.onCancel())); return { destroy() {} }; });
+	return asked;
+}
+afterEach(() => { setConfirmMount(null); sent.length = 0; answer = { ok: true }; toasts.clear(); selectedDmChannelId.set(null); centerDmChannelId.set(null); });
+
+test('nothing goes without a yes, and a chat with a bot says that no copy stays anywhere', async () => {
+	const asked = say(false);
+	await leaveConversation(kai);
+	await leaveConversation({ ...kai, members: ['user-1', 'user-9'] } as Channel);
+	await leaveConversation(club);
+	expect(sent).toEqual([]);
+	expect(asked.map(({ title, variant }) => [title, variant])).toEqual([['Delete this conversation?', 'danger'], ['Delete this conversation?', 'danger'], ['Leave this group?', 'danger']]);
+	expect(asked[0].message).toContain('The other person keeps it');
+	expect(asked[1].message).toContain('a bot keeps no copy');
+	expect(asked[2].message).toContain('Garden club');
+});
+
+test('a refused one stays where it is and says why', async () => {
+	say(true);
+	centerDmChannelId.set('dm-kai');
+	answer = { ok: false, error: 'You are timed out in this conversation.' };
+	await leaveConversation(kai);
+	expect(toasts.snapshot().current?.message).toBe('You are timed out in this conversation.');
+	expect(get(centerDmChannelId)).toBe('dm-kai');
+	toasts.clear();
+	await leaveConversation(club);
+	expect(toasts.snapshot().current?.message).toBe('Could not leave the group. You are still a member.');
+	// Neither of them lost its pin.
+	expect(sent).toEqual(['delete dm-kai', 'leave club']);
+});
+
+test('one that went takes its pin along. The views of it wait for the word of the server', async () => {
+	say(true);
+	centerDmChannelId.set('dm-kai');
+	await leaveConversation(kai);
+	await leaveConversation(club);
+	expect(sent).toEqual(['delete dm-kai', 'unpin dm-kai', 'leave club', 'unpin club']);
+	expect(get(centerDmChannelId)).toBe('dm-kai');
+});
+
+test('without a connection it closes here, wherever it was open, and no other chat does', async () => {
+	say(true);
+	answer = { ok: true, queued: true };
+	selectedDmChannelId.set('dm-lena');
+	centerDmChannelId.set('dm-kai');
+	await leaveConversation(kai);
+	expect([get(selectedDmChannelId), get(centerDmChannelId)]).toEqual(['dm-lena', null]);
+});
+
+test('the row says what it does to this chat', () => {
+	const words = (key: string) => key;
+	expect([kai, club].map((chat) => leaveRow(chat, words))).toMatchObject([
+		{ id: 'remove', label: 'dm.delete_confirm', icon: 'trash', danger: true },
+		{ id: 'remove', label: 'dm.leave_group_confirm', icon: 'logout', danger: true }
+	]);
+});

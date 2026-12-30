@@ -44,6 +44,7 @@
 		searchFiles,
 		splitPath
 	} from '$lib/filesBrowse';
+	import { listIsAbout } from '$lib/fileSearch';
 	import { formatBytes } from '$lib/lore/workspacePresentation';
 	import { setStageHeader, clearStageHeader, type StageHeaderAction, type StageHeaderInput } from '$lib/stageHeader';
 	import { isMobile } from '$lib/layoutStoreStates';
@@ -99,10 +100,12 @@
 	let previewLoading = $state(false);
 	let previewError = $state<string | null>(null);
 	let globalSearchResults = $state<SearchResult[]>([]);
+	let globalSearchTotal = $state(0);
 	let globalSearchLoading = $state(false);
 	let globalSearchError = $state<string | null>(null);
 	let globalSearchWarning = $state<string | null>(null);
-	let globalSearchTouched = $state(false);
+	/** The text the matches from all spaces belong to; empty before a search. */
+	let searched = $state('');
 	let uploadJobs = $state<UploadJob[]>([]);
 
 	$effect(() => {
@@ -155,6 +158,9 @@
 			session.searchResults.subscribe((v) => {
 				globalSearchResults = v;
 			}),
+			session.searchTotal.subscribe((v) => {
+				globalSearchTotal = v;
+			}),
 			session.searchLoading.subscribe((v) => {
 				globalSearchLoading = v;
 			}),
@@ -172,6 +178,7 @@
 				// selection so the auto-pick effect re-resolves once spaces reload.
 				selectedChannelId = null;
 				folder = '';
+				searched = '';
 			})
 		];
 		return () => {
@@ -195,6 +202,7 @@
 	/** "All spaces" is a scope of the space picker; the selected space is kept for when you pick a result. */
 	let scopeAll = $state(false);
 	let query = $state('');
+	const searchedThis = $derived(listIsAbout(query, searched));
 	let isDragging = $state(false);
 	let fileInput = $state<HTMLInputElement | null>(null);
 	// Measured, like Notes: the stage can be narrower than the window (sidebar and dock). A guess
@@ -327,12 +335,12 @@
 
 	/** Cross-space file search (Enter to run). Partial results are kept with an honest warning. */
 	function searchAcrossSpaces(): void {
-		globalSearchTouched = true;
-		void session.searchSpaces(query, Object.values(spaces));
+		searched = query.trim();
+		void session.searchSpaces(searched, Object.values(spaces));
 	}
 
 	function clearGlobalSearch() {
-		globalSearchTouched = false;
+		searched = '';
 		void session.searchSpaces('', []);
 	}
 
@@ -457,7 +465,10 @@
 	}
 
 	const itemsLabel = (count: number) => $_(count === 1 ? 'files_ws.items_one' : 'files_ws.items_many', { values: { count } });
-	const matchesLabel = (count: number) => $_(count === 1 ? 'files_ws.matches_one' : 'files_ws.matches_many', { values: { count } });
+	const matchesLabel = (shown: number, total: number) =>
+		total > shown
+			? $_('files_ws.matches_capped', { values: { shown, total } })
+			: $_(total === 1 ? 'files_ws.matches_one' : 'files_ws.matches_many', { values: { count: total } });
 
 	const JOB_GLYPH: Record<UploadStatus, IconName> = {
 		pending: 'clock',
@@ -579,7 +590,9 @@
 
 					{#if scopeAll}
 						<div class="files-scroll">
-							{#if globalSearchLoading}
+							{#if !searchedThis}
+								<div class="files-pad"><EmptyState as="p" title={$_('files_ws.type_query')} /></div>
+							{:else if globalSearchLoading}
 								<div class="files-pad"><Skeleton variant="row" rows={6} label={$_('files_ws.searching_all')} /></div>
 							{:else if globalSearchError}
 								<div class="files-notices">
@@ -605,16 +618,9 @@
 									</div>
 								{/if}
 								{#if !globalSearchResults.length}
-									<div class="files-pad">
-										<EmptyState
-											as="p"
-											title={globalSearchTouched && query.trim()
-												? $_('files_ws.no_matches', { values: { query: query.trim() } })
-												: $_('files_ws.type_query')}
-										/>
-									</div>
+									<div class="files-pad"><EmptyState as="p" title={$_('files_ws.no_matches', { values: { query: searched } })} /></div>
 								{:else}
-									<p class="files-count" role="status">{matchesLabel(globalSearchResults.length)}</p>
+									<p class="files-count" role="status">{matchesLabel(globalSearchResults.length, globalSearchTotal)}</p>
 									<ul class="files-rows" role="list">
 										{#each globalSearchResults as result (result.channelId + ':' + result.path)}
 											{@render pathRow(
@@ -639,11 +645,7 @@
 									</EmptyState>
 								</div>
 							{:else}
-								<p class="files-count" role="status">
-									{found.total > found.items.length
-										? $_('files_ws.matches_capped', { values: { shown: found.items.length, total: found.total } })
-										: matchesLabel(found.total)}
-								</p>
+								<p class="files-count" role="status">{matchesLabel(found.items.length, found.total)}</p>
 								<ul class="files-rows" role="list">
 									{#each found.items as item (item.path)}
 										{@render pathRow(item, splitPath(item.path).dir, () => openFile(item.path), selectedChannelId)}

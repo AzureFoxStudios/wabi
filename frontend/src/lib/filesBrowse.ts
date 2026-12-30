@@ -8,15 +8,10 @@
  */
 import { buildLoreFileTree, type FileTreeNode } from './lore/fileTree';
 import { classifyPreviewKind } from './filesWorkspaceSession';
+import type { BrowseFile } from './fileSearch';
 import type { IconName } from './components/ui/icons';
 
-/** A search lists at most this many rows; the rest is reported as a count, never silently dropped. */
-export const SEARCH_RESULT_LIMIT = 300;
-
-export interface BrowseFile {
-	path: string;
-	size: number;
-}
+export { SEARCH_RESULT_LIMIT, searchFiles, type BrowseFile, type SearchOutcome } from './fileSearch';
 
 export interface Crumb {
 	name: string;
@@ -88,28 +83,6 @@ export function fileGlyph(path: string, isFolder = false): Extract<IconName, 'fo
 	if (kind === 'image') return 'image';
 	if (kind === 'text') return 'code';
 	return 'file';
-}
-
-export interface SearchOutcome<T extends BrowseFile> {
-	items: T[];
-	/** Matches before the limit, so the UI can say "showing 300 of 812". */
-	total: number;
-}
-
-/**
- * Case-insensitive search of one space's file list. Every whitespace-separated word must appear
- * somewhere in the path, so "docs readme" finds docs/design/README.md. Folders match through the
- * files inside them. An empty query matches nothing (the browser shows the folder instead).
- */
-export function searchFiles<T extends BrowseFile>(files: readonly T[], query: string, limit = SEARCH_RESULT_LIMIT): SearchOutcome<T> {
-	const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
-	if (!words.length) return { items: [], total: 0 };
-	const matches = files.filter((file) => {
-		const haystack = file.path.toLocaleLowerCase();
-		return words.every((word) => haystack.includes(word));
-	});
-	matches.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: 'base' }));
-	return { items: matches.slice(0, Math.max(0, limit)), total: matches.length };
 }
 
 /** 'docs/design/CONTRACT.md' → { name: 'CONTRACT.md', dir: 'docs/design' }. */

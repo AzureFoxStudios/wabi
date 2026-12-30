@@ -1955,16 +1955,16 @@ export class SocketManager {
 					senderId: payload.senderId!,
 					senderUsername: payload.senderUsername || 'User',
 					offer: payload.offer!,
-					fileName: payload.fileName || 'unknown',
+					fileName: payload.fileName || '',
 					fileSize: payload.fileSize || 0
 				})
 			).catch((error) => console.warn('[Socket] Failed to handle P2P offer:', error));
 		});
 
-		on('p2p-error', (payload: { transferId?: string; error?: string }) => {
+		on('p2p-error', (payload: { transferId?: string }) => {
 			if (!payload?.transferId) return;
 			void import('./p2pFileTransfer').then(({ handleP2PRefused }) =>
-				handleP2PRefused({ transferId: payload.transferId!, error: payload.error || 'The file offer was not sent.' })
+				handleP2PRefused({ transferId: payload.transferId! })
 			).catch((error) => console.warn('[Socket] Failed to handle P2P refusal:', error));
 		});
 

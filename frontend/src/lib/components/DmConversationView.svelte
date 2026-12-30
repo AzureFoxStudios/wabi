@@ -32,11 +32,13 @@
   import { hasBotMember } from '$lib/dm/botSwitch';
   import { createBotSwitch } from '$lib/dm/botWorkspaceToggle';
   import { startCall, startGroupCall, type GroupCallRingingTarget } from '$lib/calling';
+  import { activeTransfers, incomingFileOffers, showFullList, transferHistory } from '$lib/fileTransfers';
   import { getUserIdentityKey } from '$lib/localNicknames';
   import { showToast } from '$lib/toast';
   import { inkFor } from '$lib/theme/identity';
   import { automaticGateAction, automaticGateKey, dmAutoUpdateKeys, dmReadableByDefault } from '$lib/dm/dmSendPreferences';
   import { createRetentionPick } from '$lib/dm/retentionPick';
+  import { leaveRow } from '$lib/dm/leaveConversation';
   import { dmCallStartError, dmEncryptionError, dmGateActionView, dmRetentionChoice, dmRetentionControlLabel, dmRetentionOptions, dmRetentionPhrase, dmSendGate, type DmActionError, type DmEncryptionAction, type DmSendGateActionId } from '$lib/dm/dmConversationCopy';
   import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
   import Icon from '$lib/components/ui/Icon.svelte';
@@ -604,7 +606,12 @@
     ...(canEncrypt ? [{ id: 'encrypt', label: e2eeBusy ? $_('dmconv.turning_on') : $_('dmconv.turn_on_encryption'), icon: 'lock', seal: true, disabled: e2eeBusy, keepCase: true, onSelect: () => void chooseEncryption() } as MenuEntry] : []),
     ...(channelId && channel
       ? [{ id: 'kept', label: retentionWords, icon: 'clock', keepCase: true, hint: $_('login.auth.change_server_link'), onSelect: openKeptSheet } as MenuEntry]
-      : [])
+      : []),
+    // There is no row of side panels over a private chat on a phone, so this is the way back to a file somebody offered.
+    ...($incomingFileOffers.length || $activeTransfers.length || $transferHistory.length
+      ? [{ id: 'transfers', label: $_('places.transfers'), icon: 'transfers', hint: $incomingFileOffers.length ? $_('rstub.incoming', { values: { count: $incomingFileOffers.length } }) : undefined, onSelect: () => { showFullList(); layoutStore.openRightPanel('transfers'); } } as MenuEntry]
+      : []),
+    ...(channel ? [leaveRow(channel, $_)] : [])
   ];
 </script>
 

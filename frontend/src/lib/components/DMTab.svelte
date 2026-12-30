@@ -3,13 +3,12 @@
 	import { _ } from '$lib/i18n';
 	import { openGames } from '$lib/games/navigation';
 	import { createEventDispatcher } from 'svelte';
-	import { channels, channelMessages, channelUnreadCounts, currentUser, users, serverMembers, connected, createDM, deleteDM, leaveGroup, socket, joinChannel } from '$lib/socket';
+	import { channels, channelMessages, channelUnreadCounts, currentUser, users, serverMembers, connected, createDM, socket, joinChannel } from '$lib/socket';
 	import { callRefusalKey, dmRefusalKey, isGuestAccount } from '$lib/guestAccount';
 	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { layoutStore } from '$lib/layoutStore';
 	import { brandName } from '$lib/branding';
 	import { showToast } from '$lib/toast';
-	import { confirmAction } from '$lib/confirm';
 	import { NOTES_DM_ID } from '$lib/layoutStore';
 	import { activeCallSessionId, incomingCall, outgoingCall, startCall, startGroupCall, type GroupCallRingingTarget } from '$lib/calling';
 	import { longpress } from '$lib/actions/longpress';
@@ -26,10 +25,10 @@
 	import GroupSettingsPanel from './GroupSettingsPanel.svelte';
 	import CreateGroupModal from './CreateGroupModal.svelte';
 	import type { User, Channel, Message } from '$lib/socket';
-	import { pinnedDmIdsStore, setPinnedDm, togglePinnedDm } from '$lib/pinDms';
+	import { pinnedDmIdsStore, togglePinnedDm } from '$lib/pinDms';
 	import { getUserIdentityKey } from '$lib/localNicknames';
 	import { buildDmDirectoryUsers, getDmDirectoryKey } from '$lib/dmUserDirectory';
-	import { hasBotMember } from '$lib/dm/botSwitch';
+	import { leaveConversation } from '$lib/dm/leaveConversation';
 	import { buildDmPlaceholderChannel, findExistingDmChannel, getDmStableUserId, resolveDmOtherUser, sortConversations } from '$lib/dmConversations';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { inkFor } from '$lib/theme/identity';
@@ -288,44 +287,6 @@
 		showNewDM = true;
 	}
 
-	async function handleDeleteOrLeave(channel: Channel) {
-		if (channel.type === 'group') {
-			const leave = await confirmAction({
-				title: $_('dm.leave_group_title'),
-				body: $_('dm.leave_group_body', { values: { name: channel.name || $_('dm.this_group') } }),
-				confirm: $_('dm.leave_group_confirm'),
-				danger: true
-			});
-			if (!leave) return;
-			try {
-				await leaveGroup(channel.id);
-				setPinnedDm(channel.id, false);
-			} catch (error) {
-				console.error('[DMs] leaving the group failed', error);
-				showToast($_('dm.leave_group_failed'), 'error');
-			}
-			// group-removed owns the targeted surface cleanup, never this click.
-			return;
-		}
-		const remove = await confirmAction({
-			title: $_('dm.delete_title'),
-			body: $_(hasBotMember(channel.members ?? [], [...$serverMembers, ...$users]) ? 'dm.delete_body_bot' : 'dm.delete_body'),
-			confirm: $_('dm.delete_confirm'),
-			danger: true
-		});
-		if (!remove) return;
-		const wasSelected = selectedDmId === channel.id;
-		// A refused delete (for example a timed-out participant) keeps the DM
-		// open and says why; only an accepted or queued delete closes it.
-		const result = await deleteDM(channel.id);
-		if (result.ok === false) {
-			showToast(result.error, 'error');
-			return;
-		}
-		setPinnedDm(channel.id, false);
-		if (wasSelected) layoutStore.closeRightDm();
-	}
-
 	async function startDMQuickCall(user: User, withVideo: boolean) {
 		if (!$socket || !user) return;
 		try {
@@ -424,7 +385,7 @@
 			glyph: channel.type === 'group' ? 'logout' : 'trash',
 			danger: true,
 			showInline: true,
-			onSelect: () => handleDeleteOrLeave(channel)
+			onSelect: () => void leaveConversation(channel)
 		});
 
 		return actions;

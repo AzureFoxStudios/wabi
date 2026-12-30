@@ -92,7 +92,7 @@ export function composerNoFiles(
 	return !isPrivateConversationType(roomType) && isLiveRetention(autoDeleteAfter) ? 'chat_composer.live_no_files' : null;
 }
 
-const FILE_ROWS = new Set(['file', 'gallery', 'photo', 'audio']);
+const FILE_ROWS = new Set(['file', 'straight', 'gallery', 'photo', 'audio']);
 /** The attach menu where only words go, without a rule left over on top. */
 export function rowsWithoutFiles<Row extends { id: string; type?: string }>(rows: Row[]): Row[] {
 	const left = rows.filter((row) => !FILE_ROWS.has(row.id));
