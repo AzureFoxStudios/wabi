@@ -217,7 +217,7 @@ export async function messageDeliveryContract(controls: { socket: () => any; ins
     // from the old epoch must not go out on the new one either.
     {
       await drainOutboundQueue();
-      const clientId = `claim-aba-${crypto.randomUUID()}`;
+      const clientId = `optimistic:claim-aba-${crypto.randomUUID()}`;
       const storedId = await db.enqueue({ scopeId: 'corechat', type: 'send-message', payload: {
         channelId: 'general', clientMessageId: clientId, text: 'claim before logout', type: 'text' } }); ids.push(storedId);
       const originalClaim = db.claimMessage; const claimGate = gate();
@@ -255,7 +255,7 @@ export async function messageDeliveryContract(controls: { socket: () => any; ins
     // unclassified permanent failure which discards a later definite rejection.
     {
       await drainOutboundQueue();
-      const clientId = `prior-attempt-${crypto.randomUUID()}`;
+      const clientId = `optimistic:prior-attempt-${crypto.randomUUID()}`;
       const storedId = await db.enqueue({ scopeId: 'corechat', type: 'send-message', payload: {
         channelId: 'general', clientMessageId: clientId, text: 'previous attempt', type: 'text' } }); ids.push(storedId);
       assert(await db.claimMessage(storedId), 'prior-attempt fixture could not claim its own record');
@@ -278,7 +278,7 @@ export async function messageDeliveryContract(controls: { socket: () => any; ins
     // a separate Promise.finally callback would release its in-flight owner.
     {
       await drainOutboundQueue();
-      const clientId = `drain-tail-${crypto.randomUUID()}`;
+      const clientId = `optimistic:drain-tail-${crypto.randomUUID()}`;
       const storedId = await db.enqueue({ scopeId: 'corechat', type: 'send-message', payload: {
         channelId: 'general', clientMessageId: clientId, text: 'queued at drain tail', type: 'text' } }); ids.push(storedId);
       const originalList = db.listQueue;

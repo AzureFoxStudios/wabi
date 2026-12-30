@@ -36,7 +36,12 @@ const REASONS = new Set([
 ]);
 /** Nothing was decided about the message: the server could not look it up. */
 const COULD_NOT_CHECK = new Set(['authorization_unavailable', 'rules_unavailable', 'safety_unavailable']);
-const WHEN = { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' } as const;
+const CLOCK = { hour: 'numeric', minute: '2-digit' } as const;
+/** Today only the time, otherwise the day too. */
+function whenOver(end: number): string {
+	const today = new Date(end).toDateString() === new Date().toDateString();
+	return new Date(end).toLocaleString(get(locale) ?? undefined, today ? CLOCK : { month: 'short', day: 'numeric', ...CLOCK });
+}
 
 /** The reason alone, in the reader's language. Null where only the server's own sentence exists. */
 export function refusalReason(answer: unknown): string | null {
@@ -46,7 +51,7 @@ export function refusalReason(answer: unknown): string | null {
 	const end = typeof until === 'string' ? Date.parse(until) : NaN;
 	try {
 		return code === 'timed_out' && Number.isFinite(end)
-			? get(_)('delivery.why_timed_out_until', { values: { when: new Date(end).toLocaleString(get(locale) ?? undefined, WHEN) } })
+			? get(_)('delivery.why_timed_out_until', { values: { when: whenOver(end) } })
 			: get(_)(`delivery.why_${COULD_NOT_CHECK.has(code) ? 'could_not_check' : code}`);
 	} catch { return null; }
 }

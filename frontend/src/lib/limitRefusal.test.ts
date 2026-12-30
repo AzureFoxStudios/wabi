@@ -46,13 +46,14 @@ test('any other refusal keeps the server’s words', () => {
 });
 
 test('whoever may not write here reads why, in every language, and until when', () => {
-	const until = '2027-01-02T09:30:00Z';
+	const until = '2027-01-02T09:30:00Z', today = new Date(new Date().setHours(23, 59, 0, 0));
 	for (const code of Object.keys(locales)) {
 		locale.set(code);
 		const words = locales[code as keyof typeof locales].delivery;
 		expect(refusalReason({ code: 'muted', error: 'You are muted' })).toBe(words.why_muted);
 		expect(sendRefusalText({ code: 'timed_out' })).toBe(words.not_sent.replace('{reason}', words.why_timed_out));
-		expect(refusalReason({ code: 'timed_out', until })).toBe(words.why_timed_out_until.replace('{when}', new Date(until).toLocaleString(code, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })));
+		expect(refusalReason({ code: 'timed_out', until })).toBe(words.why_timed_out_until.replace('{when}', new Date(until).toLocaleString(code, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })));
+		expect(refusalReason({ code: 'timed_out', until: today.toISOString() })).toBe(words.why_timed_out_until.replace('{when}', today.toLocaleString(code, { hour: 'numeric', minute: '2-digit' })));
 		// It was not decided whether the person may: that is said, and not that they may not.
 		expect(refusalReason({ code: 'rules_unavailable' })).toBe(words.why_could_not_check);
 	}
