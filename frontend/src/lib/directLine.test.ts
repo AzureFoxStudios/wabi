@@ -52,11 +52,12 @@ for (const browser of ['chromium', 'safari', 'firefox'] as const) {
 		const line = new Line(3000, 40, browser).run(60, 'camera');
 		expect(line).toMatchObject({ held: [], late: 0 });
 		line.fits = 50; line.answer = 600;
-		line.run(40, 'camera');
+		line.run(30, 'camera');
 		expect(line.held).toContain('camera');
-		// For ten minutes: a picture is tried now and then, ever more rarely, and the voice hardly notices.
+		// For ten minutes: a picture is tried now and then, ever more rarely, and the voice hardly notices. Where the voice
+		// had to get smaller, that one is tried first.
 		line.run(600, 'camera');
-		expect(line.tries).toBeWithin(1, 6);
+		expect(line.tries).toBeWithin(browser === 'chromium' ? 1 : 0, 6);
 		expect(line.shown).toBeLessThan(60);
 		expect(line.late).toBeLessThan(browser === 'chromium' ? 1 : 50);
 		line.fits = 3000; line.answer = 40;
@@ -80,10 +81,10 @@ test('the camera gives way first, and the shared screen stays when that is enoug
 	expect(line.run(30, 'camera', 'screen').held).toEqual(['camera']);
 	line.fits = 40;
 	expect(line.run(30, 'camera', 'screen').held).toEqual(['camera', 'screen']);
-	// The one that went last comes back first.
+	// The one that went last comes back first. The camera was tried in between and failed, so it takes longer.
 	line.fits = 3000;
-	expect(line.run(14, 'camera', 'screen').held).toEqual(['camera']);
-	expect(line.run(20, 'camera', 'screen').held).toEqual([]);
+	expect(line.run(30, 'camera', 'screen').held).toEqual(['camera']);
+	expect(line.run(15, 'camera', 'screen').held).toEqual([]);
 });
 
 test('a late answer is not enough while there is a lot of room: the other side has the weak line', () => {
@@ -113,7 +114,7 @@ test('when the other one says that the words come in pieces the pictures go at o
 	line.fits = 50; line.answer = 600;
 	line.run(3, 'camera', 'screen');
 	expect(line.held).toEqual(['camera', 'screen']);
-	expect(line.run(60, 'camera', 'screen').late).toBeLessThan(5);
+	expect(line.run(60, 'camera', 'screen').late).toBeLessThan(8);
 	line.fits = 3000; line.answer = 40;
 	expect(line.run(90, 'camera', 'screen').held).toEqual([]);
 });

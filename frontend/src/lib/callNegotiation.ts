@@ -193,8 +193,9 @@ export async function holdPictures(pc: RTCPeerConnection, back: boolean): Promis
 	}
 	heldLanes.set(pc, agreed);
 	try {
-		await pc.setLocalDescription(await pc.createOffer());
-		await pc.setRemoteDescription({ type: 'answer', sdp: theirPart(theirs.sdp, mine.sdp, lanes.map(({ mid }) => mid), back) });
+		const offer = await pc.createOffer();
+		await pc.setLocalDescription(offer);
+		await pc.setRemoteDescription({ type: 'answer', sdp: theirPart(theirs.sdp, mine.sdp, offer.sdp ?? '', lanes.map(({ mid }) => mid), back) });
 		if (!back) agreed.clear();
 	} catch (error) {
 		// This browser does not take it. What it has agreed on really holds again.
@@ -206,12 +207,25 @@ export async function holdPictures(pc: RTCPeerConnection, back: boolean): Promis
 	}
 }
 
-/** What the other side would answer to an offer that sends no picture in these lanes, or sends them again. */
-function theirPart(theirs: string, mine: string, lanes: (string | null)[], back: boolean): string {
-	const role = /^a=setup:active/m.test(mine) ? 'passive' : 'active';
-	return theirs.replace(/^a=setup:actpass/gm, `a=setup:${role}`).split(/(?=^m=)/m).map((part) => {
-		if (!lanes.includes(/^a=mid:(\S+)/m.exec(part)?.[1] ?? '')) return part;
-		return part.replace(/^a=(sendrecv|sendonly|recvonly|inactive)/m, (_, was: string) => was.startsWith('send') ? `a=${back ? 'sendonly' : 'sendrecv'}` : `a=${back ? 'inactive' : 'recvonly'}`);
+const sections = (sdp: string) => sdp.split(/(?=^m=)/m);
+const midOf = (section: string) => /^a=mid:(\S+)/m.exec(section)?.[1] ?? '';
+const formatsOf = (section: string) => /^m=\S+ \S+ \S+ (.*?)\r?$/m.exec(section)?.[1].split(' ') ?? [];
+
+/**
+ * What the other side would answer to `offer`, which sends no picture in these lanes, or sends them again: what it said
+ * last, with the directions that fit. An answer may only name what the offer has, and it may have been an offer. The
+ * addresses are known already; to name them again would begin the search for a way anew.
+ */
+function theirPart(theirs: string, mine: string, offer: string, lanes: (string | null)[], back: boolean): string {
+	const role = /^a=setup:active/m.test(mine) ? 'passive' : 'active', offered = new Map(sections(offer).map((one) => [midOf(one), one]));
+	return sections(theirs).map((section) => {
+		const mid = midOf(section), has = offered.get(mid) ?? section, formats = formatsOf(has);
+		section = section.replace(/^a=setup:actpass/m, `a=setup:${role}`).replace(/^a=(candidate:.*|end-of-candidates)\r?\n/gm, '')
+			.replace(/^a=extmap:\S+ (\S+).*\r?\n/gm, (line, name: string) => has.includes(` ${name}`) ? line : '')
+			.replace(/^a=(?:rtpmap|fmtp|rtcp-fb):(\d+) .*\r?\n/gm, (line, format: string) => formats.includes(format) ? line : '')
+			.replace(/^(m=\S+ \S+ \S+) (.*?)(\r?)$/m, (_, start: string, all: string, end: string) => `${start} ${all.split(' ').filter((one) => formats.includes(one)).join(' ')}${end}`);
+		if (!lanes.includes(mid)) return section;
+		return section.replace(/^a=(sendrecv|sendonly|recvonly|inactive)/m, (_, was: string) => was.startsWith('send') ? `a=${back ? 'sendonly' : 'sendrecv'}` : `a=${back ? 'inactive' : 'recvonly'}`);
 	}).join('');
 }
 
