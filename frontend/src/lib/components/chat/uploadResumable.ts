@@ -206,7 +206,7 @@ export async function uploadFileResumable(
 						})
 					});
 					if (!refreshResponse.ok) {
-						throw new Error(`Upload token refresh failed (${refreshResponse.status})`);
+						throw await uploadRefusal(refreshResponse, `Upload token refresh failed (${refreshResponse.status})`);
 					}
 					const refresh = await refreshResponse.json();
 					assertCurrent();
@@ -246,7 +246,9 @@ export async function uploadFileResumable(
 				uploadedThisChunk = true;
 			} catch (error) {
 				assertCurrent();
-				if (attempt >= RESUMABLE_UPLOAD_MAX_RETRIES) {
+				// The server no longer lets this person upload here: asking again changes nothing.
+				const refused = (error as { status?: number }).status === 403;
+				if (refused || attempt >= RESUMABLE_UPLOAD_MAX_RETRIES) {
 					throw error;
 				}
 				await new Promise((resolve) => setTimeout(resolve, attempt * 400));

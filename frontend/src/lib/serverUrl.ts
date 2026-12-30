@@ -136,12 +136,8 @@ function resolveServerUrlInternal(): { url: string; source: string } {
 		return { url: 'http://localhost:3000', source: 'ssr_default' };
 	}
 
-	const origin = window.location.origin;
-	const hostname = window.location.hostname;
-	const port = window.location.port;
-	const protocol = window.location.protocol;
-	const hasTauriBridge =
-		typeof (window as any).__TAURI__ !== 'undefined' || typeof (window as any).__TAURI_INTERNALS__ !== 'undefined';
+	const { hostname, protocol } = window.location;
+	const hasTauriBridge = isInTauri();
 
 	const configured = getConfiguredServerUrl();
 	if (configured) {
@@ -169,6 +165,21 @@ function resolveServerUrlInternal(): { url: string; source: string } {
 			return { url: configured, source: 'user_configured' };
 		}
 	}
+	return unchosenServer();
+}
+
+function isInTauri(): boolean {
+	return typeof (window as any).__TAURI__ !== 'undefined' || typeof (window as any).__TAURI_INTERNALS__ !== 'undefined';
+}
+
+/** The server whose own address this page was opened at. Null where the page is no server's (desktop app, dev server). */
+export function serverOfPage(): string | null {
+	return browser && unchosenServer().url === window.location.origin ? window.location.origin : null;
+}
+
+/** The server a page talks to while nobody chose one. */
+function unchosenServer(): { url: string; source: string } {
+	const { origin, hostname, port, protocol } = window.location;
 
 	// 1. Explicit env override (baked at build time)
 	const envUrl = normalizeServerUrl(import.meta.env.VITE_SOCKET_URL || '');
@@ -190,7 +201,7 @@ function resolveServerUrlInternal(): { url: string; source: string } {
 	}
 
 	// 2. Tauri runtime (Windows often uses https://tauri.localhost, but runtime can vary by platform/build)
-	if (hasTauriBridge || hostname === 'tauri.localhost' || protocol === 'tauri:') {
+	if (isInTauri() || hostname === 'tauri.localhost' || protocol === 'tauri:') {
 		if (import.meta.env.DEV) {
 			return { url: `${protocol}//${hostname}:3000`, source: 'dev_tauri' };
 		}

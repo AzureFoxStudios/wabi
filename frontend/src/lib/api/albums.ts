@@ -131,6 +131,19 @@ export async function listMediaAlbums(
 	return Array.isArray((data as any)?.albums) ? (data as any).albums.map(normalizeAlbum) : [];
 }
 
+/** The room an album is in, or null when this account finds no such album. Throws when nobody could say. */
+export async function findAlbumRoom(token: string, albumId: string): Promise<string | null> {
+	const res = await fetchWithTimeout(`${getApiBase()}/api/albums/${encodeURIComponent(albumId)}`, {
+		headers: {
+			Authorization: `Bearer ${token}`
+		}
+	});
+	if (res.status === 403 || res.status === 404) return null;
+	if (!res.ok) throw new MediaAlbumApiError('Failed to find the media album', { status: res.status });
+	const album = normalizeAlbum((await res.json())?.album);
+	return album.scopeType === 'channel' && album.scopeId ? album.scopeId : null;
+}
+
 export async function createMediaAlbum(
 	token: string,
 	payload: { scopeType: MediaAlbumScopeType; scopeId: string; name: string }

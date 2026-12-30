@@ -461,11 +461,46 @@ if (process.env[GALLERY_FEEDBACK_FIXTURE] !== '1') {
 			expect(await session.remove('ch-a', 'work-a', 'feedback_1')).toBe(true);
 			early.resolve(Response.json({ feedback: [feedbackRow()] }));
 			await older;
-			await new Promise((resolve) => setTimeout(resolve, 0));
-			expect(reads).toBe(3);
+			expect(reads).toBe(2);
 			expect(get(session.feedbackItems)).toEqual([]);
 			expect(get(session.feedbackLoading)).toBe(false);
 			session.dispose();
+		});
+
+		test('a comment that was sent shows from the answer: no second reading, and an older list does not take it away', async () => {
+			const harness = makeHarness();
+			const early = deferred<Response>();
+			const sent = feedbackRow({ feedback_id: 'feedback_9', comment: 'Warmer sky' });
+			let reads = 0;
+			harness.handler(async (_channel, _url, options) => {
+				if (options?.method === 'POST') return Response.json({ feedbackId: 'feedback_9', feedback: [feedbackRow(), sent] });
+				reads += 1;
+				return reads === 2 ? early.promise : Response.json({ feedback: [feedbackRow()] });
+			});
+			const session = createGalleryFeedbackSession(harness.deps);
+			await session.load('ch-a', 'work-a');
+			const older = session.load('ch-a', 'work-a');
+			expect(await session.add('ch-a', 'work-a', 'Warmer sky', 10, 20)).toBe('feedback_9');
+			const ids = () => get(session.feedbackItems).map((f) => f.feedbackId);
+			expect(ids()).toEqual(['feedback_1', 'feedback_9']);
+			early.resolve(Response.json({ feedback: [feedbackRow()] }));
+			await older;
+			expect(ids()).toEqual(['feedback_1', 'feedback_9']);
+			expect(reads).toBe(2);
+			expect(get(session.feedbackLoading)).toBe(false);
+			session.dispose();
+		});
+
+		test('an answer without a list is a failure, and never reads as no comments', async () => {
+			for (const answer of [() => Response.json({ ok: true }), () => new Response('<!doctype html>', { status: 200 })]) {
+				const harness = makeHarness();
+				harness.handler(async () => answer());
+				const session = createGalleryFeedbackSession(harness.deps);
+				await session.load('ch-a', 'work-a');
+				expect(get(session.feedbackError)).toBe('load');
+				expect(get(session.feedbackLoading)).toBe(false);
+				session.dispose();
+			}
 		});
 
 		test('disposed sessions ignore late completions', async () => {

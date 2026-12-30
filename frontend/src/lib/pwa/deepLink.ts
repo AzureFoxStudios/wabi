@@ -2,9 +2,9 @@
  * Deep-link targets from push notifications / notification clicks.
  */
 import { galleryNavigation, loreLineRange, readShareLink, wikiNavigation } from '$lib/forumReferences';
-import { channels } from '$lib/channelStore';
+import { channels, currentChannel } from '$lib/channelStore';
 import { get } from 'svelte/store';
-import { getServerUrl } from '$lib/serverUrl';
+import { getServerUrl, serverOfPage } from '$lib/serverUrl';
 import { navigateToRef } from '$lib/navigateToRef';
 import { browser } from '$app/environment';
 import { layoutStore } from '$lib/layoutStore';
@@ -12,6 +12,8 @@ import { joinChannel } from '$lib/socket';
 import { openChannel } from '$lib/channelNavigation';
 import { noteAskedPlace, whenRoomsAreHere } from '$lib/askedPlace';
 import { consumePendingChannelNavigation } from '$lib/pendingServerNavigation';
+import { getPlaceById, loadPlaceRegistry, placeRegistryLoaded } from '$lib/placeRegistry';
+import { switchToSavedServer } from '$lib/savedServerActions';
 import { toast } from '$lib/toast';
 import { _ } from '$lib/i18n';
 
@@ -93,7 +95,7 @@ const isInsideRoom = (target: WabiNavTarget): target is InsideRoom => target.kin
 export function applyWabiNavTarget(target: WabiNavTarget): void {
 	if (!browser) return;
 	if (target.kind === 'place') {
-		void navigateToRef(target).catch(() => {});
+		void openPlace(target).catch(() => {});
 		return;
 	}
 	if (isInsideRoom(target)) {
@@ -149,6 +151,14 @@ export function applyWabiNavTarget(target: WabiNavTarget): void {
 	}
 }
 
+/** A place that is no longer there: the map would show another one in its stead. */
+async function openPlace(target: Extract<WabiNavTarget, { kind: 'place' }>): Promise<void> {
+	// It may be newer than the list that is here.
+	if (!getPlaceById(target.placeId)) await loadPlaceRegistry(get(placeRegistryLoaded));
+	if (get(placeRegistryLoaded) && !getPlaceById(target.placeId)) toast(get(_)('map.link_gone'));
+	else await navigateToRef(target);
+}
+
 let shellReady = false;
 let waiting: WabiNavTarget | null = null;
 
@@ -157,8 +167,25 @@ export function askForPlace(target: WabiNavTarget): void {
 	noteAskedPlace();
 	if (!shellReady) waiting = target;
 	// A message can come from a room so new that the list lacks it; what a link names is in a listed one.
-	else if (isInsideRoom(target) && !hasRoom(target)) toast(get(_)('messages.jump.no_room'));
+	else if (isInsideRoom(target) && !hasRoom(target)) void lookFurther(target);
 	else applyWabiNavTarget(target);
+}
+
+/** The room a link names is closed to this account, or shows no such things. */
+async function lookFurther(target: WabiNavTarget): Promise<void> {
+	if (target.kind === 'gallery_work') {
+		// An old link can name the room somebody came from, and not the one the work is in.
+		const from = get(currentChannel);
+		try {
+			const channelId = await (await import('$lib/galleryRef')).findWorkRoom(target.workId);
+			if (get(currentChannel) !== from) return; // they went on meanwhile
+			if (channelId && hasRoom({ ...target, channelId })) return applyWabiNavTarget({ ...target, channelId });
+		} catch {
+			toast(get(_)('gallery.link_failed'), { tone: 'error' });
+			return;
+		}
+	}
+	toast(get(_)('messages.jump.no_room'));
 }
 
 const shows = (channel: { id: string; type?: string }, target: InsideRoom): boolean =>
@@ -177,11 +204,8 @@ export function startAskedPlaces(): () => void {
 		const target = waiting;
 		waiting = null;
 		if (!target) return;
-		if (!hasRoom(target)) {
-			toast(get(_)('messages.jump.no_room'));
-			return;
-		}
-		applyWabiNavTarget(target);
+		if (hasRoom(target)) applyWabiNavTarget(target);
+		else void lookFurther(target);
 	});
 	document.addEventListener('click', openPressedLink);
 	return () => { stop(); document.removeEventListener('click', openPressedLink); shellReady = false; waiting = null; };
@@ -198,11 +222,23 @@ function openPressedLink(event: MouseEvent): void {
 	askForPlace(target);
 }
 
+/**
+ * A copied link names something of the server it was opened at, while another saved one may be in use
+ * here. Then this page goes over to its own server, which loads it again and reads the link there.
+ */
+function isForThisPagesServer(): boolean {
+	const own = serverOfPage();
+	if (!own || new URL(getServerUrl()).origin === own) return false;
+	switchToSavedServer(own);
+	return true;
+}
+
 export function consumeWabiNavFromLocation(): WabiNavTarget | null {
 	if (!browser) return null;
 	const shared = readShareLink(new URL(window.location.href));
 	const target = shared ?? parseWabiNavFromSearch(window.location.search);
 	if (!target) return null;
+	if ((shared || isInsideRoom(target)) && isForThisPagesServer()) return null;
 	try {
 		const url = new URL(window.location.href);
 		if (shared) {

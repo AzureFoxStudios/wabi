@@ -1,7 +1,8 @@
 import { writable, get } from 'svelte/store';
 import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
-import { uploadAlbumFile } from '$lib/components/media-albums/mediaAlbumUpload';
+import { uploadAlbumFile, type UploadedAlbumFile } from '$lib/components/media-albums/mediaAlbumUpload';
+import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
 import { serverMembers, users, type User } from '$lib/socket';
 import { groupMembership } from './groupAccess';
 import type { MembershipLease } from './groupMembership';
@@ -60,7 +61,7 @@ export interface GalleryUploadResult {
 	skipped: string[];
 	/** Files that belong in the gallery and are not in it, for another try. */
 	failed: File[];
-	/** The server said no to this person here, so another try would end the same way. */
+	/** The server said no to this person here. It is never about one file, so another try would end the same way. */
 	refused?: boolean;
 }
 
@@ -115,6 +116,11 @@ export function isGalleryFile(file: File): boolean {
 	return guessGalleryMediaKind(resolveGalleryMime(file), file.name) !== 'unknown';
 }
 
+/** The status a failed request ended with; undefined when no answer came. */
+const statusOf = (error: unknown): number | undefined => (error as { status?: number } | null)?.status;
+/** The server itself said no. Anything else may have been done all the same, and only the answer got lost. */
+const answered = (error: unknown): boolean => (statusOf(error) ?? 500) < 500;
+
 function tokenSubject(token: string | null): string | null {
 	if (!token) return null;
 	try {
@@ -134,6 +140,12 @@ function sessionCurrent(serverBefore: string, tokenBefore: string | null): boole
 	if (next === tokenBefore) return true;
 	const before = tokenSubject(tokenBefore);
 	return !!before && before === tokenSubject(next);
+}
+
+interface Arrived {
+	upload: UploadedAlbumFile;
+	/** The album that was asked to take it in. Its answer can get lost after it did. */
+	askedIn: number | null;
 }
 
 type MembershipHelper = {
@@ -194,11 +206,17 @@ export function createGalleryWorkspace() {
 	let loadRequestId = 0;
 	/** Taken out here. A list that was read before that and arrives after it must not bring them back. */
 	const takenOut = new Set<string>();
+	/** Counts the looks. What one up to `outdated` brings is older than what the page shows. */
+	let looks = 0;
+	let outdated = 0;
+	/** Files that are on the server but not in the gallery yet, for another try. */
+	let arrived = new WeakMap<File, Arrived>();
 
 	function clear() {
 		generation += 1;
 		loadRequestId += 1;
 		takenOut.clear();
+		arrived = new WeakMap();
 		galleryLeaving.set(new Set());
 		galleryItems.set([]);
 		galleryCreators.set([]);
@@ -336,10 +354,10 @@ export function createGalleryWorkspace() {
 	}
 
 	/** Every album's works in one list, newest first. */
-	function collectItems(albums: MediaAlbum[], results: PromiseSettledResult<{ items: MediaAlbumItem[] }>[]) {
+	function collectItems(albums: MediaAlbum[], results: PromiseSettledResult<{ album: MediaAlbum; items: MediaAlbumItem[] }>[]) {
 		const allItems: GalleryItem[] = [];
 		let failures = 0;
-		let itemsAtCap = false;
+		let cutShort = false;
 		for (let i = 0; i < results.length; i++) {
 			const result = results[i];
 			const album = albums[i];
@@ -348,17 +366,18 @@ export function createGalleryWorkspace() {
 				failures++;
 				continue;
 			}
-			if (result.value.items.length >= GALLERY_ALBUM_ITEM_LIMIT) itemsAtCap = true;
+			if (result.value.items.length < result.value.album.itemCount) cutShort = true;
 			for (const raw of result.value.items) {
 				const item = toGalleryItem(album, raw);
 				if (item && !takenOut.has(item.id)) allItems.push(item);
 			}
 		}
 		allItems.sort((a, b) => b.uploadedAt - a.uploadedAt);
-		return { allItems, failures, itemsAtCap };
+		return { allItems, failures, cutShort };
 	}
 
-	function warningText(albumCount: number, failures: number, itemsAtCap: boolean): string | null {
+	/** What is missing, for the console: the page says it in the person's own language. */
+	function warningText(albumCount: number, failures: number, cutShort: boolean): string | null {
 		const warnings: string[] = [];
 		if (failures > 0) {
 			warnings.push(
@@ -366,8 +385,8 @@ export function createGalleryWorkspace() {
 			);
 		}
 		if (albumCount >= GALLERY_ALBUM_LIMIT) warnings.push(`Showing the first ${GALLERY_ALBUM_LIMIT} albums.`);
-		if (itemsAtCap) warnings.push(`Some albums show the first ${GALLERY_ALBUM_ITEM_LIMIT} items.`);
-		return warnings.length > 0 ? `${warnings.join(' ')} Retry to reload.` : null;
+		if (cutShort) warnings.push('Some albums came without all of their items.');
+		return warnings.length > 0 ? warnings.join(' ') : null;
 	}
 
 	/**
@@ -380,16 +399,20 @@ export function createGalleryWorkspace() {
 		if (!token || !current()) return 'some';
 		if (get(galleryLoading)) return 'later';
 		const requestId = loadRequestId;
+		const mine = ++looks;
 		try {
 			const hasAccess = channelLease(channelId);
+			const counts = () => requestId === loadRequestId && mine > outdated && current() && hasAccess();
 			const albums = await listMediaAlbums(token, 'channel', channelId, GALLERY_ALBUM_LIMIT);
+			if (!counts()) return 'later'; // this sign-in must not be sent to a server chosen meanwhile
 			const results = await Promise.allSettled(
 				albums.map((album) => listMediaAlbumItems(token, album.id, GALLERY_ALBUM_ITEM_LIMIT))
 			);
-			if (requestId !== loadRequestId || !current() || !hasAccess()) return 'later';
-			const { allItems, failures, itemsAtCap } = collectItems(albums, results);
+			if (!counts()) return 'later';
+			const { allItems, failures, cutShort } = collectItems(albums, results);
 			if (failures > 0) return 'some';
-			const warning = warningText(albums.length, failures, itemsAtCap);
+			outdated = mine;
+			const warning = warningText(albums.length, failures, cutShort);
 			galleryError.set(null);
 			galleryWarning.set(warning);
 			const works = (items: GalleryItem[]) => JSON.stringify(items.map((item) => ({ ...item, creator: null })));
@@ -457,7 +480,7 @@ export function createGalleryWorkspace() {
 			if (requestId !== loadRequestId || !isCurrent()) return;
 			if (!hasAccess()) return;
 
-			const { allItems, failures, itemsAtCap } = collectItems(albums, itemResults);
+			const { allItems, failures, cutShort } = collectItems(albums, itemResults);
 
 			if (allItems.length === 0 && failures > 0) {
 				galleryError.set(
@@ -473,7 +496,7 @@ export function createGalleryWorkspace() {
 			galleryItems.set(allItems);
 			galleryCreators.set(creators);
 
-			galleryWarning.set(warningText(albums.length, failures, itemsAtCap));
+			galleryWarning.set(warningText(albums.length, failures, cutShort));
 		} catch (err) {
 			if (requestId !== loadRequestId || !isCurrent()) return;
 			galleryError.set(err instanceof Error ? err.message : 'Failed to load gallery');
@@ -482,6 +505,36 @@ export function createGalleryWorkspace() {
 		} finally {
 			if (requestId === loadRequestId && isCurrent()) galleryLoading.set(false);
 		}
+	}
+
+	/** Put a file into an album. A second try sends nothing the server has already, and adds it only once. */
+	async function putInAlbum(channelId: string, albums: MediaAlbum[], album: MediaAlbum, file: File, spoiler: boolean, isCurrent: () => boolean) {
+		const there: Arrived = arrived.get(file) ?? { upload: await uploadAlbumFile(channelId, file, isCurrent), askedIn: null };
+		arrived.set(file, there);
+		const token = getAuthToken();
+		if (!token || !isCurrent()) throw new Error(`Uploaded ${file.name} but the gallery changed; it was not added to the album`);
+		const address = plainUploadUrl(there.upload.fileUrl);
+		const isIn = async (albumId: number) =>
+			(await listMediaAlbumItems(token, albumId, GALLERY_ALBUM_ITEM_LIMIT)).items.some((item) => plainUploadUrl(item.attachmentUrl) === address);
+		if (albums.some((one) => one.id === there.askedIn) && (await isIn(there.askedIn!))) {
+			arrived.delete(file);
+			return;
+		}
+		if (!isCurrent()) throw new Error('Stopped: the gallery context changed during upload');
+		there.askedIn = album.id;
+		try {
+			await addMediaAlbumItem(token, album.id, {
+				attachmentUrl: there.upload.fileUrl,
+				attachmentName: there.upload.fileName,
+				attachmentSize: there.upload.fileSize,
+				attachmentMime: resolveGalleryMime(file),
+				...(spoiler ? { spoiler } : {})
+			}, { isCurrent });
+		} catch (error) {
+			// Look before saying that it failed.
+			if (answered(error) || !isCurrent() || !(await isIn(album.id).catch(() => false))) throw error;
+		}
+		arrived.delete(file);
 	}
 
 	async function uploadGalleryImages(
@@ -499,7 +552,7 @@ export function createGalleryWorkspace() {
 			failed: eligible
 		};
 		const noteRefusal = (error: unknown) => {
-			if ((error as { status?: number } | null)?.status === 403) result.refused = true;
+			if (statusOf(error) === 403) result.refused = true;
 		};
 		if (disposed) {
 			result.errors.push('Gallery is no longer open');
@@ -538,15 +591,14 @@ export function createGalleryWorkspace() {
 			return result;
 		}
 
-		const liveToken = () => getAuthToken();
+		const isCurrent = () => stillCurrent() && hasAccess();
 		try {
-			let stepToken = liveToken();
-			if (!stepToken || !stillCurrent()) {
+			if (!stillCurrent()) {
 				result.errors.push('Gallery context changed before the upload could start');
 				return result;
 			}
-			const albums = await listMediaAlbums(stepToken, 'channel', channelId, GALLERY_ALBUM_LIMIT);
-			if (!stillCurrent() || !hasAccess()) {
+			const albums = await listMediaAlbums(token, 'channel', channelId, GALLERY_ALBUM_LIMIT);
+			if (!isCurrent()) {
 				result.errors.push('Stopped: the gallery context changed during upload');
 				return result;
 			}
@@ -558,42 +610,24 @@ export function createGalleryWorkspace() {
 						)
 					: null;
 			if (!targetAlbum) {
-				targetAlbum = await createMediaAlbum(stepToken, {
+				targetAlbum = await createMediaAlbum(token, {
 					scopeType: 'channel',
 					scopeId: channelId,
 					name: channelName?.trim() ? channelName.trim() : 'Gallery'
 				});
-				if (!stillCurrent() || !hasAccess()) {
+				if (!isCurrent()) {
 					result.errors.push('Stopped: the gallery context changed during upload');
 					return result;
 				}
 			}
 
 			for (const file of eligible) {
-				if (!stillCurrent() || !hasAccess()) {
+				if (!isCurrent()) {
 					result.errors.push('Stopped: the gallery context changed during upload');
 					break;
 				}
-				stepToken = liveToken();
-				if (!stepToken) {
-					result.errors.push('Signed out during upload; stopped');
-					break;
-				}
 				try {
-					const uploaded = await uploadAlbumFile(channelId, file, () => stillCurrent() && hasAccess());
-					if (!stillCurrent() || !hasAccess()) {
-						result.errors.push(
-							`Uploaded ${file.name} but the gallery changed; it was not added to the album`
-						);
-						break;
-					}
-					await addMediaAlbumItem(stepToken, targetAlbum.id, {
-						attachmentUrl: uploaded.fileUrl,
-						attachmentName: uploaded.fileName,
-						attachmentSize: uploaded.fileSize,
-						attachmentMime: resolveGalleryMime(file),
-						...(spoiler ? { spoiler } : {})
-					});
+					await putInAlbum(channelId, albums, targetAlbum, file, spoiler, isCurrent);
 					result.uploaded++;
 					result.failed = result.failed.filter((other) => other !== file);
 				} catch (error) {
@@ -601,6 +635,7 @@ export function createGalleryWorkspace() {
 					const message = error instanceof Error ? error.message : `Failed to upload ${file.name}`;
 					result.perFileErrors.push({ fileName: file.name, message });
 					result.errors.push(`${file.name}: ${message}`);
+					if (result.refused) break;
 				}
 			}
 		} catch (error) {
@@ -608,7 +643,7 @@ export function createGalleryWorkspace() {
 			result.errors.push(error instanceof Error ? error.message : 'Failed to upload to gallery');
 		}
 
-		if (result.uploaded > 0 && stillCurrent() && hasAccess()) {
+		if (result.uploaded > 0 && isCurrent()) {
 			await loadGallery(channelId);
 		}
 
@@ -639,16 +674,21 @@ export function createGalleryWorkspace() {
 			const token = getAuthToken();
 			if (!token) return false;
 			galleryLeaving.update((works) => new Set(works).add(work.id));
-			await deleteMediaAlbumItem(token, work.albumId, work.itemId);
+			try {
+				await deleteMediaAlbumItem(token, work.albumId, work.itemId);
+			} catch (error) {
+				let gone = statusOf(error) === 404; // somebody else was quicker
+				if (!answered(error) && here()) {
+					await look(channelId);
+					gone = !listed() && !get(galleryError) && !get(galleryWarning);
+				}
+				if (!gone) throw error;
+			}
 			if (!here()) return true;
 			takenOut.add(work.id);
 			galleryItems.update((items) => items.filter((item) => item.id !== work.id));
 			refreshCreators();
 			return true;
-		} catch (error) {
-			// The answer may have been lost on the way, or somebody else was quicker: look before saying it failed.
-			if (here() && (await look(channelId)) === 'all' && !listed()) return true;
-			throw error;
 		} finally {
 			removals.delete(work.id);
 			galleryLeaving.update((works) => new Set([...works].filter((id) => id !== work.id)));
@@ -663,6 +703,7 @@ export function createGalleryWorkspace() {
 		const isCurrent = capture(channelId);
 		const saved = await setMediaAlbumItemSpoiler(token, work.albumId, work.itemId, spoiler);
 		if (!isCurrent()) return;
+		outdated = looks;
 		galleryItems.update((items) => items.map((item) => (item.id === work.id ? { ...item, spoiler: saved.spoiler } : item)));
 	}
 

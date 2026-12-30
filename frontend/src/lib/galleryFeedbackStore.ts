@@ -133,9 +133,10 @@ function normalizeFeedback(raw: Record<string, unknown>): GalleryFeedback {
 	};
 }
 
-function normalizeFeedbackList(data: unknown): GalleryFeedback[] {
-	const rows = Array.isArray(data) ? data : (data as { feedback?: unknown })?.feedback;
-	if (!Array.isArray(rows)) return [];
+/** The comments in an answer; null when it holds no list, which is not the same as an empty one. */
+function readFeedbackList(data: unknown): GalleryFeedback[] | null {
+	const rows = Array.isArray(data) ? data : (data as { feedback?: unknown } | null)?.feedback;
+	if (!Array.isArray(rows)) return null;
 	return rows
 		.filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null)
 		.map(normalizeFeedback);
@@ -169,6 +170,17 @@ export function createGalleryFeedbackSession(
 	let seq = 0;
 	let currentKey: string | null = null;
 	let loadedKey: string | null = null;
+	/** Deleted here. A list that was read before that and arrives after it must not bring them back. */
+	const deleted = new Set<string>();
+
+	/** The comments as the server just listed them. An older list that is still on its way counts no more. */
+	function show(key: string, rows: GalleryFeedback[]): void {
+		seq += 1;
+		loadedKey = key;
+		feedbackItems.set(rows.filter((row) => !deleted.has(row.feedbackId)));
+		feedbackError.set(null);
+		feedbackLoading.set(false);
+	}
 
 	function capture(channelId: string, workId: string): CapturedScope {
 		const server = deps.server();
@@ -210,6 +222,7 @@ export function createGalleryFeedbackSession(
 		ownedScope = null;
 		currentKey = null;
 		loadedKey = null;
+		deleted.clear();
 		feedbackItems.set([]);
 		feedbackError.set(reason);
 		feedbackLoading.set(false);
@@ -294,11 +307,11 @@ export function createGalleryFeedbackSession(
 			if (disposed || my !== seq || currentKey !== key) return;
 			if (!sessionAlive(scope)) return;
 			if (!res.ok) throw new Error(`Failed to load feedback (${res.status}).`);
-			const data = await res.json().catch(() => null);
+			const rows = readFeedbackList(await res.json().catch(() => null));
 			if (disposed || my !== seq || currentKey !== key) return;
 			if (!sessionAlive(scope)) return;
-			feedbackItems.set(normalizeFeedbackList(data));
-			loadedKey = key;
+			if (!rows) throw new Error('Failed to load feedback: the answer holds no list.');
+			show(key, rows);
 		} catch (err) {
 			if (disposed || my !== seq || currentKey !== key) return;
 			if (!sessionAlive(scope)) return;
@@ -340,9 +353,13 @@ export function createGalleryFeedbackSession(
 				((data as { feedbackId: string }).feedbackId.length > 0)
 					? (data as { feedbackId: string }).feedbackId
 					: null;
-			// The follow-up reload belongs to the saving view only. If the
+			// The answer brings the list along. It belongs to the saving view only: if the
 			// user navigated on, the new view's own load owns the list.
-			if (currentKey === key) await load(channelId, workId);
+			const rows = readFeedbackList(data);
+			if (currentKey === key) {
+				if (rows) show(key, rows);
+				else await load(channelId, workId);
+			}
 			return sessionAlive(scope) ? id : null;
 		} catch (err) {
 			if (!disposed && sessionAlive(scope) && (currentKey === null || currentKey === key)) {
@@ -370,11 +387,10 @@ export function createGalleryFeedbackSession(
 			if (disposed || !sessionAlive(scope)) return false;
 			// 404: it was deleted already, by an earlier press whose answer got lost or on another device.
 			if (!res.ok && res.status !== 404) throw new Error(`Failed to delete feedback (${res.status}).`);
+			deleted.add(feedbackId);
 			if (currentKey === key) {
 				feedbackItems.update((items) => items.filter((item) => item.feedbackId !== feedbackId));
 				if (get(feedbackError) === 'delete') feedbackError.set(null);
-				// A list that was asked for before this may still hold it.
-				if (get(feedbackLoading)) void load(channelId, workId);
 			}
 			return true;
 		} catch (err) {

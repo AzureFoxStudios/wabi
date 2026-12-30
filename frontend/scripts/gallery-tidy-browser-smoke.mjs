@@ -1,7 +1,8 @@
 // Tidying a gallery, in the real app against an empty server of its own, with made-up people:
 // a wrong upload is taken out and leaves everybody else's page too, a comment with a typo is deleted,
-// files a gallery cannot show and files that did not get through are named, a copied link opens the very
-// work it names (in a new tab, pressed in chat, in a Project), and nothing opens by itself afterwards.
+// files a gallery cannot show and files that did not get through are named, an answer that gets lost on
+// the way counts for what the server did, a copied link opens the very work it names (in a new tab, before
+// signing in, with another server in use, pressed in chat, in a Project), and nothing opens by itself afterwards.
 // Run from frontend, after a static build: node scripts/gallery-tidy-browser-smoke.mjs
 // WABI_SMOKE_SCREENSHOTS=<folder> keeps pictures of the screen there.
 import assert from 'node:assert/strict';
@@ -20,7 +21,8 @@ async function call(path, method = 'GET', body, person) {
 	assert.ok(response.ok, `${method} ${path}: ${response.status} ${text}`);
 	return text ? JSON.parse(text) : null;
 }
-const register = (username) => call('/auth/register', 'POST', { username, password: 'Disposable-Tidy-2026!' });
+const PASSWORD = 'Disposable-Tidy-2026!';
+const register = (username) => call('/auth/register', 'POST', { username, password: PASSWORD });
 async function room(name, channel_type, owner, ...others) {
 	const made = await call('/channels', 'POST', { name, channel_type }, owner);
 	const id = made.id ?? made.channel.id;
@@ -57,18 +59,22 @@ async function paint(count) {
 	await page.close();
 	return data.map((one) => Buffer.from(one, 'base64'));
 }
-/** A browser of its own for one person; every page of it is signed in. */
+/** A browser of its own for one person; every page of it is signed in. Without a person, nobody is. */
 async function device(person, more = {}) {
 	const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'], ...more });
 	context.setDefaultTimeout(20_000);
 	context.on('page', (page) => page.on('pageerror', (error) => errors.push(error.stack ?? error.message)));
 	await context.addInitScript(({ origin, person }) => {
 		if (location.origin !== origin) return;
+		localStorage.setItem('notificationsEnabled', 'false');
+		if (!person) return;
 		const scope = encodeURIComponent(origin);
 		sessionStorage.setItem(`wabi_auth_token:${scope}`, person.accessToken);
 		localStorage.setItem(`wabi_username:${scope}`, person.user.username);
 		localStorage.setItem(`wabi_db_user_id:${scope}`, String(person.user.id));
-		localStorage.setItem('notificationsEnabled', 'false');
+		if (!person.guest) return;
+		sessionStorage.setItem(`wabi_temp_guest:${scope}`, '1');
+		sessionStorage.setItem(`wabi_guest_stays_until:${scope}`, String(Date.now() + 3_600_000));
 	}, { origin, person });
 	return context;
 }
@@ -92,6 +98,17 @@ const rows = (page) => page.getByRole('menuitem').allTextContents().then((all) =
 const question = (page) => page.getByRole('alertdialog');
 const said = (page, text) => page.locator('.w-toast__msg', { hasText: text }).waitFor();
 const add = (page, files) => page.locator('.gallery-channel input[type=file]').setInputFiles(files.map(([name, buffer]) => ({ name, mimeType: name.endsWith('.png') ? 'image/png' : 'application/octet-stream', buffer })));
+/** Paste a picture, with nothing being written anywhere. */
+const paste = (page, name, buffer) => page.evaluate(({ name, data }) => {
+	const files = new DataTransfer();
+	files.items.add(new File([Uint8Array.from(atob(data), (sign) => sign.charCodeAt(0))], name, { type: 'image/png' }));
+	document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: files, bubbles: true, cancelable: true }));
+}, { name, data: buffer.toString('base64') });
+/** What can be pressed in there and is less than a finger wide or high. */
+const tooSmall = (page, inside) => page.evaluate((inside) => [...document.querySelectorAll(`${inside} :is(button:not([role="switch"]), label, a, textarea)`)].flatMap((node) => {
+	const { width, height } = node.getBoundingClientRect();
+	return width > 0 && (width < 44 || height < 44) ? [`${node.className} ${node.ariaLabel ?? node.textContent.trim()}: ${Math.round(width)} × ${Math.round(height)}`] : [];
+}), inside);
 const closeViewer = async (page) => {
 	await viewer(page).getByRole('button', { name: 'Close image viewer', exact: true }).click();
 	await viewer(page).waitFor({ state: 'detached' });
@@ -111,16 +128,19 @@ const step = async (name, run) => { await run(); console.log(`ok  ${name}`); };
 try {
 	const [mira, jonas] = [await register('mira'), await register('jonas')];
 	const lounge = await room('lounge', 'text', mira, jonas);
-	const art = await room('art', 'gallery', mira, jonas);
+	const art = await room('art', 'gallery', mira, jonas), attic = await room('attic', 'gallery', mira, jonas);
 	const mural = await room('mural', 'planning', mira, jonas);
 	const board = await room('board', 'forum', mira, jonas);
 	const paintings = await paint(9);
-	const works = async (id) => {
-		const names = [];
+	/** What the server has in a gallery, each with its album. */
+	const entries = async (id) => {
+		const all = [];
 		for (const album of (await call(`/albums?scopeType=channel&scopeId=${id}`, 'GET', undefined, mira)).albums)
-			names.push(...(await call(`/albums/${album.id}/items`, 'GET', undefined, mira)).items.map((item) => item.attachment_name));
-		return names.sort();
+			all.push(...(await call(`/albums/${album.id}/items`, 'GET', undefined, mira)).items.map((item) => ({ ...item, album: album.id })));
+		return all;
 	};
+	const works = async (id) => (await entries(id)).map((item) => item.attachment_name).sort();
+	const takeOut = async (id, name) => { for (const item of await entries(id)) if (item.attachment_name === name) await call(`/albums/${item.album}/items/${item.id}`, 'DELETE', undefined, mira); };
 
 	// One of the two has a profile picture, the other a letter.
 	const form = new FormData();
@@ -203,6 +223,86 @@ try {
 		await said(page, "Couldn't remove it. Check your connection and try again.");
 		assert.equal(await card(page, 'harbour.png').count(), 1);
 		await page.unroute('**/api/albums/**');
+	});
+
+	await step('an answer that gets lost on the way counts for what the server did, once', async () => {
+		const missed = page.locator('.gallery-missed');
+		let dark = false, sent = 0;
+		const count = (request) => { if (request.url().endsWith('/upload/resumable/init')) sent += 1; };
+		const lose = (andAfterwards) => async (route) => {
+			if (dark) return route.abort();
+			if (!['POST', 'DELETE'].includes(route.request().method())) return route.continue();
+			await route.fetch(); // the server hears it, and its answer never arrives
+			dark = andAfterwards;
+			return route.abort();
+		};
+		page.on('request', count);
+		await page.route('**/api/albums/**', lose(false));
+		await add(page, [['storm.png', paintings[3]]]);
+		await card(page, 'storm.png').waitFor();
+		assert.equal(await missed.count(), 0);
+		await dots(page, 'storm.png').click();
+		await row(page, 'Remove from gallery').click();
+		await question(page).getByRole('button', { name: 'Remove from gallery', exact: true }).click();
+		await card(page, 'storm.png').waitFor({ state: 'detached' });
+		assert.deepEqual(await works(art), ['cliff.png', 'harbour.png']);
+		await page.unroute('**/api/albums/**');
+		// The line stays away, so nobody can say whether it went in. Another try finds it there.
+		await page.route('**/api/albums/**', lose(true));
+		await add(page, [['dusk.png', paintings[4]]]);
+		await missed.getByText('dusk.png', { exact: true }).waitFor();
+		dark = false;
+		await page.unroute('**/api/albums/**');
+		await missed.getByRole('button', { name: 'Retry', exact: true }).click();
+		await missed.waitFor({ state: 'detached' });
+		await card(page, 'dusk.png').waitFor();
+		assert.deepEqual(await works(art), ['cliff.png', 'dusk.png', 'harbour.png']);
+		assert.equal(sent, 2, 'each picture was sent once');
+		page.off('request', count);
+		await takeOut(art, 'dusk.png');
+		await card(page, 'dusk.png').waitFor({ state: 'detached' });
+	});
+
+	await step('a picture is pasted into the gallery on top, and into no other', async () => {
+		await page.getByRole('button', { name: /\battic\b/ }).first().click({ modifiers: ['Alt'] });
+		const preview = page.locator('.glance-dialog .gallery-channel');
+		await preview.getByText('No works yet').waitFor();
+		await paste(page, 'pasted.png', paintings[4]);
+		await preview.locator('.gallery-card[aria-label="Open pasted.png"]').waitFor();
+		await page.keyboard.press('Escape');
+		await preview.waitFor({ state: 'detached' });
+		// An open picture is on top as well: behind it nobody would see what they add.
+		await card(page, 'cliff.png').click();
+		await viewer(page).waitFor();
+		await paste(page, 'unseen.png', paintings[4]);
+		await page.waitForTimeout(1500);
+		await closeViewer(page);
+		assert.deepEqual(await works(attic), ['pasted.png']);
+		assert.deepEqual(await works(art), ['cliff.png', 'harbour.png']);
+		await paste(page, 'seen.png', paintings[4]);
+		await card(page, 'seen.png').waitFor();
+		await takeOut(art, 'seen.png');
+		await card(page, 'seen.png').waitFor({ state: 'detached' });
+	});
+
+	await step('two quick presses send one comment', async () => {
+		let sent = 0;
+		await page.route('**/feedback', async (route) => {
+			if (route.request().method() === 'POST') { sent += 1; await new Promise((resolve) => setTimeout(resolve, 700)); }
+			await route.continue();
+		});
+		await card(page, 'harbour.png').click();
+		await viewer(page).locator('.picture__press').click({ position: { x: 90, y: 70 } });
+		const field = viewer(page).locator('.lightbox-feedback-input');
+		await field.fill('Once is enough');
+		await field.press('Enter');
+		await field.press('Enter');
+		assert.ok(await viewer(page).getByRole('button', { name: 'Send feedback', exact: true }).isDisabled());
+		await viewer(page).locator('.lightbox-feedback-comment', { hasText: 'Once is enough' }).waitFor();
+		await page.waitForTimeout(900);
+		assert.deepEqual([sent, await comments(page)], [1, ['Once is enough']]);
+		await page.unroute('**/feedback');
+		await closeViewer(page);
 	});
 
 	await step('a comment of one’s own can be deleted, somebody else’s cannot', async () => {
@@ -312,6 +412,76 @@ try {
 		}
 	});
 
+	await step('a link opened before signing in opens its work afterwards', async () => {
+		const context = await device(null), tab = await context.newPage();
+		await tab.goto(link);
+		await tab.locator('.login-auth-panel input[autocomplete="username"]').fill('jonas');
+		await tab.locator('.login-auth-panel input[type="password"]').fill(PASSWORD);
+		await tab.keyboard.press('Enter');
+		await viewer(tab).waitFor();
+		assert.equal(await viewer(tab).locator('.viewer__name').textContent(), 'harbour.png');
+		await context.close();
+	});
+
+	await step('an old link that names another room finds the work all the same', async () => {
+		// The link used to name the room somebody came from: a chat, or another gallery.
+		for (const wrong of [lounge, attic]) {
+			const tab = await open(theirs, link.replace(art, wrong));
+			await viewer(tab).waitFor();
+			assert.equal(await viewer(tab).locator('.viewer__name').textContent(), 'harbour.png');
+			await closeViewer(tab);
+			await card(tab, 'cliff.png').waitFor();
+			await tab.close();
+		}
+	});
+
+	await step('a link opens on its own server, whichever one was used here last', async () => {
+		const context = await device(jonas);
+		await context.addInitScript(() => {
+			if (location.protocol === 'about:' || localStorage.getItem('wabi.serverUrl')) return;
+			localStorage.setItem('wabi.serverUrl', 'http://127.0.0.1:9');
+			localStorage.setItem('wabi.serverUrlRemember', 'true');
+			localStorage.setItem('wabi.serverUrlCachedAt', String(Date.now()));
+		});
+		const tab = await context.newPage();
+		await tab.goto(link);
+		await viewer(tab).waitFor();
+		assert.equal(await viewer(tab).locator('.viewer__name').textContent(), 'harbour.png');
+		assert.equal(await tab.evaluate(() => localStorage.getItem('wabi.serverUrl')), origin);
+		await context.close();
+	});
+
+	await step('a covered document stays covered: its link leads to it and opens nothing', async () => {
+		const [{ album, attachment_url }] = await entries(art);
+		const hidden = await call(`/albums/${album}/items`, 'POST', { attachmentUrl: attachment_url, attachmentName: 'ending.pdf', attachmentMime: 'application/pdf', spoiler: true }, mira);
+		const id = `album-${album}-item-${hidden.item.id}`;
+		const tab = await open(theirs, `${origin}/c/${art}?ref=${encodeURIComponent(`gallery_work:${id}`)}`), windows = theirs.pages().length;
+		await tab.waitForFunction((id) => document.activeElement?.classList.contains('gallery-card') && document.activeElement.dataset.work === id, id);
+		assert.equal(await tab.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Spoiler. Click to show it');
+		await tab.waitForTimeout(500);
+		assert.deepEqual([theirs.pages().length, await viewer(tab).count(), await tab.getByText('ending', { exact: false }).count()], [windows, 0, 0]);
+		await picture(tab, 'link-covered');
+		await tab.close();
+		await takeOut(art, 'ending.pdf');
+	});
+
+	await step('a guest looks, and is not offered what the server would refuse', async () => {
+		await call('/admin/policies/auth_policy', 'POST', { mode: 'open', allowGuest: true, allowRegister: true, emailVerifyRequired: false }, mira);
+		const guest = await device({ ...(await call('/auth/guest', 'POST', { username: 'passer_by' })), guest: true });
+		const tab = await open(guest);
+		await openRoom(tab, 'art');
+		await card(tab, 'cliff.png').waitFor();
+		assert.equal(await tab.locator('.gallery-upload, .gallery-hide').count(), 0);
+		await dots(tab, 'cliff.png').click();
+		await row(tab, 'Copy link').waitFor();
+		assert.deepEqual(await rows(tab), ['Share to a channel', 'Copy link', 'Copy reference']);
+		await tab.keyboard.press('Escape');
+		await paste(tab, 'mine.png', paintings[4]);
+		await said(tab, "You're not allowed to add anything here.");
+		await picture(tab, 'guest');
+		await guest.close();
+	});
+
 	await step('the link works where the browser gives a page no clipboard', async () => {
 		const plain = await device(mira);
 		await plain.addInitScript(() => Object.defineProperty(Navigator.prototype, 'clipboard', { get: () => undefined }));
@@ -328,9 +498,10 @@ try {
 		await plain.close();
 	});
 
-	await step('pressed in chat, a copied link opens here; a post’s link opens the post', async () => {
+	await step('pressed in chat, a copied link opens here; a post’s link and a reply’s open their thread', async () => {
 		const started = await call(`/forum/${board}/threads`, 'POST', { title: 'Where to hang it', body: 'By the door?' }, mira);
 		const post = started.post_id;
+		await call(`/forum/${board}/threads/${started.thread_id}/posts`, 'POST', { body: 'Next to the window' }, jonas);
 		await openRoom(page, 'lounge');
 		const field = page.locator('.composer__input').first();
 		await field.fill(`look at this ${link}`);
@@ -344,6 +515,13 @@ try {
 		await closeViewer(page);
 		const tab = await open(theirs, `${origin}/c/${board}?ref=${encodeURIComponent(`forum_post:${post}`)}`);
 		await tab.getByText('By the door?').and(tab.locator(':visible')).first().waitFor();
+		const reply = tab.locator('.forum-reply', { hasText: 'Next to the window' });
+		await reply.getByRole('button', { name: 'Actions for jonas’s reply', exact: true }).click();
+		await row(tab, 'Copy link').click();
+		const replyLink = await tab.evaluate(() => navigator.clipboard.readText());
+		await tab.goto('about:blank');
+		await tab.goto(replyLink);
+		await reply.waitFor();
 		await tab.close();
 	});
 
@@ -388,45 +566,76 @@ try {
 		await tab.close();
 	});
 
-	await step('a link to a removed work, and one into a room that is closed to this person, say so', async () => {
-		const [id] = await call(`/albums?scopeType=channel&scopeId=${art}`, 'GET', undefined, mira).then(async ({ albums }) => {
-			const { items } = await call(`/albums/${albums[0].id}/items`, 'GET', undefined, mira);
-			const gone = items.find((item) => item.attachment_name === 'harbour.png');
-			await call(`/albums/${albums[0].id}/items/${gone.id}`, 'DELETE', undefined, mira);
-			return [gone.id];
-		});
-		assert.ok(link.includes(id));
+	await step('a link to a removed work or place, and one into a room that is closed to this person, say so', async () => {
+		const gone = (await entries(art)).find((item) => item.attachment_name === 'harbour.png');
+		assert.ok(link.includes(gone.id));
+		await takeOut(art, 'harbour.png');
 		const tab = await open(theirs, link);
 		await said(tab, "Couldn't find that work. It was probably removed.");
 		await card(tab, 'beach.png').waitFor();
 		assert.equal(await viewer(tab).count(), 0);
 		await picture(tab, 'link-gone');
 		await tab.close();
-		const closed = await open(theirs, link.replace(art, 'ch_zz'));
-		await said(closed, 'You cannot open the room this link points to.');
-		await closed.close();
+		// A room only admins may open: its link does not say what is in it, whichever room it names.
+		const vault = await room('vault', 'gallery', mira);
+		await call(`/server-center/channel-gates/${vault}`, 'PUT', { minRole: 'admin' }, mira);
+		const kept = (await call('/albums', 'POST', { scopeType: 'channel', scopeId: vault, name: 'vault' }, mira)).album.id;
+		const { item } = await call(`/albums/${kept}/items`, 'POST', { attachmentUrl: gone.attachment_url, attachmentName: 'kept.png', attachmentMime: 'image/png' }, mira);
+		const hiddenWork = encodeURIComponent(`gallery_work:album-${kept}-item-${item.id}`);
+		for (const [named, answer] of [[vault, 'You cannot open the room this link points to.'], [art, "Couldn't find that work. It was probably removed."]]) {
+			const closed = await open(theirs, `${origin}/c/${named}?ref=${hiddenWork}`);
+			await said(closed, answer);
+			assert.equal(await closed.getByText('kept.png').count(), 0);
+			await closed.close();
+		}
+		const place = await open(theirs, `${origin}/c/?ref=${encodeURIComponent('place:old-oak')}`);
+		await said(place, "That place isn't on the map any more.");
+		await place.close();
 		const lost = await theirs.newPage();
 		await lost.goto(`${origin}/c/${art}?ref=nothing-we-know`);
 		await lost.getByRole('heading', { name: 'This page wandered off.', exact: true }).waitFor();
 		await lost.close();
 	});
 
-	await step('on a phone the dots are big enough for a finger and nothing sticks out', async () => {
-		const phone = await open(await device(mira, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }));
-		await openRoom(phone, 'art');
-		await card(phone, 'beach.png').waitFor();
-		const size = await dots(phone, 'beach.png').boundingBox();
-		assert.ok(size.width >= 44 && size.height >= 44, JSON.stringify(size));
-		assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'nothing sticks out');
-		await picture(phone, 'phone');
-		await dots(phone, 'beach.png').tap();
-		await row(phone, 'Remove from gallery').waitFor();
-		await picture(phone, 'phone-menu');
-		await row(phone, 'Remove from gallery').tap();
-		await question(phone).getByRole('button', { name: 'Remove from gallery', exact: true }).tap();
-		await card(phone, 'beach.png').waitFor({ state: 'detached' });
-		await card(page, 'wall.png').waitFor();
-		assert.ok(!(await works(art)).includes('beach.png'));
+	await step('on a phone everything is big enough for a finger, in every language, and nothing sticks out', async () => {
+		// Enough works for the row of the newest ones above the others.
+		const [{ album, attachment_url }] = await entries(art);
+		for (const name of ['dune.png', 'fjord.png', 'grove.png']) await call(`/albums/${album}/items`, 'POST', { attachmentUrl: attachment_url, attachmentName: name, attachmentMime: 'image/png' }, mira);
+		for (const language of ['th', 'es', 'en']) {
+			const context = await device(mira, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+			await context.addInitScript(({ origin, language }) => { if (location.origin === origin) localStorage.setItem('wabi_locale', language); }, { origin, language });
+			const phone = await open(context);
+			await openRoom(phone, 'art');
+			await phone.locator('.gallery-recent .work__by').first().waitFor();
+			await phone.evaluate(() => Promise.all([...document.querySelectorAll('.gallery-content img')].map((image) => image.decode().catch(() => {}))));
+			await picture(phone, `phone-${language}`);
+			assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${language}: nothing sticks out`);
+			assert.deepEqual(await tooSmall(phone, '.gallery-channel'), [], language);
+			await phone.locator('.works .gallery-card[data-work]').last().tap();
+			await viewer(phone).waitFor();
+			await picture(phone, `phone-viewer-${language}`);
+			assert.deepEqual(await tooSmall(phone, '.viewer'), [], `${language}: the viewer`);
+			if (language !== 'en') { await context.close(); continue; }
+
+			await closeViewer(phone);
+			await card(phone, 'cliff.png').tap();
+			const dot = viewer(phone).locator('button.marker').first();
+			await dot.waitFor();
+			assert.ok(await dot.evaluate((node) => {
+				const { x, y, width, height } = node.getBoundingClientRect();
+				return [[-20, 0], [20, 0], [0, -20], [0, 20]].every(([right, down]) => document.elementFromPoint(x + width / 2 + right, y + height / 2 + down) === node);
+			}), 'a dot takes a finger that lands beside it');
+			await closeViewer(phone);
+			await dots(phone, 'beach.png').tap();
+			await row(phone, 'Remove from gallery').waitFor();
+			await picture(phone, 'phone-menu');
+			await row(phone, 'Remove from gallery').tap();
+			await question(phone).getByRole('button', { name: 'Remove from gallery', exact: true }).tap();
+			await card(phone, 'beach.png').waitFor({ state: 'detached' });
+			await card(page, 'wall.png').waitFor();
+			assert.ok(!(await works(art)).includes('beach.png'));
+			await context.close();
+		}
 	});
 
 	assert.deepEqual(errors, []);

@@ -53,13 +53,15 @@
 	import ProfileMedia from './ProfileMedia.svelte';
 	import { mayOfferItemRemoval } from './media-albums/albumItemRemoval';
 	import { MediaAlbumApiError } from '$lib/api/albums';
-	import { galleryRef } from '$lib/galleryRef';
+	import { findWorkRoom, galleryRef } from '$lib/galleryRef';
+	import { isGuestAccount } from '$lib/guestAccount';
 	import { coverAgain, isCovered, uncover } from '$lib/spoilers';
 	import { toast } from '$lib/toast';
 	import { initObjectRefRegistry, registerObjectRef } from '$lib/objectRefRegistry';
 	import { openShareModal } from '$lib/shareStore';
 	import { buildShareLink, buildShareRefText, copyToClipboard } from '$lib/shareToChannel';
 	import { pendingNav, takePendingNav, type NavRef } from '$lib/pendingNav';
+	import { navigateToRef } from '$lib/navigateToRef';
 	import { openModelAssetAt } from '$lib/modelOpenActions';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { openReaderDocument } from '$lib/readerWorkspace';
@@ -139,6 +141,7 @@
 		searchQuery = '';
 		activeTypeFilter = 'all';
 		activeCreatorFilter = null;
+		if (wanted?.room !== effectiveChannel) wanted = null;
 		isUploading = false;
 		uploadRun += 1;
 		skippedFiles = [];
@@ -244,10 +247,11 @@
 	$: roomCovered = $channels.find((channel) => channel.id === effectiveChannel)?.forceSpoiler === true;
 	$: coveredNow = (item: GalleryItem) => $isCovered(item.id, item.spoiler, roomCovered);
 
-	/** Who may take a work out may cover it. The server decides again. */
-	$: mayCover = (item: GalleryItem) => mayOfferItemRemoval(
-		item, item.albumOwner, $currentUser?.dbUserId ?? null, ['owner', 'admin', 'mod'].includes(($currentUser?.highestRole ?? '').toLowerCase())
-	);
+	/** Who may take a work out may cover it. */
+	$: mayCover = (item: GalleryItem) =>
+		mayOfferItemRemoval(item, item.albumOwner, $currentUser?.dbUserId ?? null, $currentUser?.highestRole, item.creator?.highestRole);
+	/** The server takes no files from visitors without an account. */
+	$: mayAdd = !isGuestAccount($currentUser);
 	async function markSpoiler(item: GalleryItem, spoiler: boolean) {
 		try {
 			await setSpoiler(item, spoiler);
@@ -321,7 +325,7 @@
 		? allCreators.find((c) => c.dbUserId === activeCreatorFilter.dbUserId) || null
 		: null;
 
-	/** The work a link or a preview asked for. Each request opens it once, never again by itself. */
+	/** The work a link or a preview asked for. Each request opens it once, and not at all once the person opened another. */
 	let wanted: { room: string; id: string } | null = null;
 	$: if (preview && previewWorkId && effectiveChannel) wanted = { room: effectiveChannel, id: previewWorkId };
 	$: if (!preview) takeLink($pendingNav, effectiveChannel);
@@ -343,11 +347,28 @@
 		let whole = !get(galleryErrorStore) && !get(galleryWarningStore);
 		if (!listed() && fresh && !whole) return; // The page says what did not load, and its Retry comes back here.
 		if (!listed() && !fresh) whole = (await look(asked.room)) === 'all';
+		let home: string | null = null;
+		if (!listed() && whole && !preview && waiting()) {
+			// An old link can name the room somebody came from, and not the one the work is in.
+			home = await findWorkRoom(asked.id).catch(() => { whole = false; return null; });
+		}
 		if (!waiting()) return;
 		wanted = null;
 		const works = get(galleryItemsStore);
-		if (listed()) openLightbox(works.findIndex((item) => item.id === asked.id), works);
+		const place = works.findIndex((item) => item.id === asked.id);
+		if (place >= 0) await openWanted(place, works);
+		else if (home && home !== asked.room && $channels.some((channel) => channel.id === home)) void navigateToRef({ kind: 'gallery_work', channelId: home, workId: asked.id });
 		else toast($_(whole ? 'gallery.link_gone' : 'gallery.link_failed'), { tone: whole ? 'info' : 'error' });
+	}
+	/** What a link names opens, but a spoiler is uncovered by hand. A document has no cover once it is open: its tile keeps it. */
+	async function openWanted(place: number, works: GalleryItem[]) {
+		const item = works[place];
+		if (!coveredNow(item) || (kindOf(item) !== 'document' && kindOf(item) !== 'model')) return openLightbox(place, works);
+		clearFilters();
+		await tick();
+		const tile = [...(contentEl?.querySelectorAll<HTMLElement>('.gallery-card') ?? [])].find((card) => card.dataset.work === item.id);
+		tile?.scrollIntoView({ block: 'center' });
+		tile?.focus({ preventScroll: true });
 	}
 
 	let observer: IntersectionObserver | null = null;
@@ -428,6 +449,7 @@
 
 	/** The first press uncovers a spoiler, the next one opens it. */
 	function pressWork(index: number, items: GalleryItem[]) {
+		wanted = null;
 		if (coveredNow(items[index])) uncover(items[index].id);
 		else openLightbox(index, items);
 	}
@@ -480,7 +502,7 @@
 	function handleDragEnter(event: DragEvent) {
 		event.preventDefault();
 		dragDepth++;
-		isDragOver = true;
+		isDragOver = mayAdd;
 	}
 
 	function handleDragOver(event: DragEvent) {
@@ -507,6 +529,9 @@
 	function handlePaste(event: ClipboardEvent) {
 		const target = event.target;
 		if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [contenteditable]'))) return;
+		// Under a window that lies on top (another gallery's preview, an open picture) nobody would see what they add here.
+		const onTop = [...document.querySelectorAll('[aria-modal="true"]')].filter((dialog) => dialog.getClientRects().length > 0).at(-1);
+		if (onTop && !onTop.contains(contentEl)) return;
 		const files = Array.from(event.clipboardData?.files || []);
 		if (files.length === 0) return;
 		event.preventDefault();
@@ -524,6 +549,10 @@
 	async function runGalleryUpload(files: File[], spoiler = uploadAsSpoiler) {
 		const room = effectiveChannel;
 		if (!room || isUploading || files.length === 0) return;
+		if (!mayAdd) {
+			toast($_('gallery.not_uploaded_refused'), { tone: 'error' });
+			return;
+		}
 		const run = ++uploadRun;
 		isUploading = true;
 		skippedFiles = [];
@@ -552,7 +581,6 @@
 	// What others add appears by itself; the filters, the search and an open picture stay.
 	let live: RoomWatch | undefined;
 	onMount(() => {
-		if (preview) return;
 		live = watchRoom({
 			kind: 'gallery',
 			channelId: () => effectiveChannel,
@@ -660,6 +688,10 @@
 	<label class="gallery-hide" title={$_('gallery.upload_spoiler_hint')}><Switch bind:checked={uploadAsSpoiler} label={$_('gallery.upload_spoiler')} disabled={isUploading} /><span>{$_('gallery.upload_spoiler')}</span></label>
 {/snippet}
 
+{#snippet addFirst()}
+	<button type="button" class="w-btn w-btn--primary" disabled={isUploading || !effectiveChannel} on:click={triggerUploadPicker}>{$_('gallery.upload')}</button>{@render spoilerChoice()}
+{/snippet}
+
 <div
 	class="gallery-channel"
 	role="group"
@@ -693,10 +725,12 @@
 				{/each}
 			</div>
 		{/if}
-		<div class="gallery-add">
-			{@render spoilerChoice()}
-			<button type="button" class="w-btn w-btn--primary gallery-upload" aria-busy={isUploading} disabled={isUploading || !effectiveChannel} on:click={triggerUploadPicker}><Icon name="upload" size={16} />{$_('gallery.upload')}</button>
-		</div>
+		{#if mayAdd}
+			<div class="gallery-add">
+				{@render spoilerChoice()}
+				<button type="button" class="w-btn w-btn--primary gallery-upload" aria-busy={isUploading} disabled={isUploading || !effectiveChannel} on:click={triggerUploadPicker}><Icon name="upload" size={16} />{$_('gallery.upload')}</button>
+			</div>
+		{/if}
 	</div>
 	{/if}
 
@@ -720,18 +754,16 @@
 
 	<div class="gallery-content" bind:this={contentEl}>
 		{#if uploadNoticeText}<p class="gallery-uploaded" role="status"><Icon name="check" size={16} />{uploadNoticeText}</p>{/if}
-		{#if warning}<Notice class="gallery-warning" tone="warn" title={warning} onretry={() => effectiveChannel && void load(effectiveChannel)} retryLabel={$_('common.retry')} />{/if}
+		{#if warning}<Notice class="gallery-warning" tone="warn" title={$_('gallery.partly_loaded')} error={warning} onretry={() => effectiveChannel && void load(effectiveChannel)} retryLabel={$_('common.retry')} />{/if}
 
 		{#if isLoading}
 			<div class="gallery-loading works" aria-hidden="true">
 				{#each [1.4, 0.8, 1.5, 1, 1.4, 0.7, 1.6, 1.2] as shape}<span class="work w-skel" style="--shape: {shape}"></span>{/each}
 			</div>
 		{:else if error}
-			<Notice class="gallery-error" title={error} onretry={() => effectiveChannel && void load(effectiveChannel)} retryLabel={$_('common.retry')} />
+			<Notice class="gallery-error" title={$_('gallery.not_loaded')} {error} onretry={() => effectiveChannel && void load(effectiveChannel)} retryLabel={$_('common.retry')} />
 		{:else if viewState === 'empty'}
-			<EmptyState icon="image" title={$_('gallery.empty_title')} text={$_('gallery.empty_text')}>
-				{#snippet actions()}<button type="button" class="w-btn w-btn--primary" disabled={isUploading || !effectiveChannel} on:click={triggerUploadPicker}>{$_('gallery.upload')}</button>{@render spoilerChoice()}{/snippet}
-			</EmptyState>
+			<EmptyState icon="image" title={$_('gallery.empty_title')} text={mayAdd ? $_('gallery.empty_text') : undefined} actions={mayAdd ? addFirst : undefined} />
 		{:else}
 			{#if activeCreatorFilter && creatorHeader}
 				<header class="gallery-person">
@@ -856,11 +888,15 @@
 	.work__line { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 6px; color: var(--w-mute); font: var(--w-t-small); }
 	/* Taller than its line, it reaches into the gaps above and below: the rows keep their height. */
 	.work__more { margin: -7px -4px -7px -4px; }
-	@media (pointer: coarse) { .work__more { margin: -13px -8px; } }
 	.work__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.work__by { min-width: 0; margin: 0; padding: 0; overflow: hidden; border: 0; background: none; color: inherit; font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 	.work__by:hover { color: var(--w-text); text-decoration: underline; text-underline-offset: 3px; }
 	.work__by:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
+	@media (pointer: coarse) {
+		.creator-chip { height: 44px; }
+		.work__more { margin: -13px -8px; }
+		.work__by { min-width: 44px; margin-block: -14px; padding-block: 14px; text-align: start; }
+	}
 	.work__line time { flex: none; margin-inline-start: auto; color: var(--w-faint); font: var(--w-t-micro); font-variant-numeric: tabular-nums; white-space: nowrap; }
 	/* Under a narrow work there is room for its name and the dots; the viewer says when it came. */
 	@container (max-width: 150px) {

@@ -53,7 +53,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 	const usersStore = writable<Array<{ dbUserId: number; username: string }>>([]);
 	const membersStore = writable<Array<{ dbUserId: number; username: string }>>([]);
 
-	type AlbumRow = { id: number; name: string; updatedAt: number };
+	type AlbumRow = { id: number; name: string; updatedAt: number; itemCount?: number };
 	type ItemRow = {
 		id: number;
 		albumId: number;
@@ -66,12 +66,14 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 		caption: string | null;
 		spoiler?: boolean;
 	};
-	let albumsResult: AlbumRow[] | Error = [];
+	let albumsResult: AlbumRow[] | Error | (() => Promise<AlbumRow[]>) = [];
 	let itemsImpl: (albumId: number) => Promise<{ album: AlbumRow; items: ItemRow[] }> = async () => {
 		throw new Error('itemsImpl not configured');
 	};
 	const spoilerCalls: unknown[][] = [];
 	let addedItems: Array<{ albumId: number; payload: Record<string, unknown> }> = [];
+	/** Stands in for the server when it does more than just say yes to a new entry. */
+	let addImpl: ((albumId: number, payload: Record<string, unknown>, wanted?: { isCurrent?: () => boolean }) => Promise<unknown>) | null = null;
 
 	type UploadBehavior = { status: number; body: unknown } | Error;
 	let uploadBehavior: UploadBehavior = {
@@ -101,7 +103,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 	mock.module('$lib/api', () => ({
 		listMediaAlbums: async () => {
 			if (albumsResult instanceof Error) throw albumsResult;
-			return albumsResult;
+			return typeof albumsResult === 'function' ? albumsResult() : albumsResult;
 		},
 		listMediaAlbumItems: (token: string, albumId: number, limit: number) => itemsImpl(albumId),
 		createMediaAlbum: async (token: string, payload: Record<string, unknown>) => ({
@@ -109,7 +111,8 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			name: payload['name'],
 			updatedAt: Date.now()
 		}),
-		addMediaAlbumItem: async (token: string, albumId: number, payload: Record<string, unknown>) => {
+		addMediaAlbumItem: async (token: string, albumId: number, payload: Record<string, unknown>, wanted?: { isCurrent?: () => boolean }) => {
+			if (addImpl) return addImpl(albumId, payload, wanted);
 			addedItems.push({ albumId, payload });
 			return { id: addedItems.length, albumId, ...payload, uploadedBy: 7, uploadedAt: Date.now() };
 		},
@@ -193,6 +196,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 		membershipDenied = false;
 		albumsResult = [];
 		addedItems = [];
+		addImpl = null;
 		uploadCalls.length = 0;
 		uploadBehavior = {
 			status: 200,
@@ -201,6 +205,22 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 		usersStore.set([]);
 		membersStore.set([]);
 	}
+
+	/** A server that takes every file. The list fills with the names of what it was sent. */
+	function takeFiles(): string[] {
+		const sent: string[] = [];
+		(globalThis as Record<string, unknown>).fetch = async (url: unknown, init?: RequestInit) => {
+			const step = String(url).split('/').pop()!.split('?')[0];
+			const asked = step === 'chunk' ? null : JSON.parse(String(init?.body));
+			if (step === 'init') sent.push(asked.fileName);
+			const body = step === 'init' ? { uploadId: asked.fileName, uploadToken: 't', uploadedBytes: 0 }
+				: step === 'chunk' ? { uploadedBytes: (init?.body as Blob).size }
+				: { fileUrl: `/uploads/${asked.uploadId}` };
+			return { ok: true, status: 200, json: async () => body };
+		};
+		return sent;
+	}
+	const LOST = () => new TypeError('Failed to fetch');
 
 	describe('gallery workspace lifecycle (GF02-GF05)', () => {
 		test('mounted workspaces own separate state', async () => {
@@ -434,6 +454,76 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			workspace.dispose();
 		});
 
+		test('a list from before a removal whose answer got lost does not bring the work back', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			let rows = [row(1, 1), row(1, 2)];
+			let held: Promise<void> | null = null;
+			itemsImpl = async (id) => { const items = rows; await held; return { album: album(id), items }; };
+			await workspace.loadGallery('channel-a');
+			let release!: () => void;
+			held = new Promise((resolve) => { release = resolve; });
+			const older = workspace.look('channel-a');
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			held = null;
+			deleteImpl = async () => { rows = [row(1, 1)]; throw LOST(); };
+			const ids = () => get(workspace.galleryItemsStore).map((item) => item.itemId);
+			expect(await workspace.removeWork(get(workspace.galleryItemsStore).find((item) => item.itemId === 2)!, async () => true)).toBe(true);
+			expect(ids()).toEqual([1]);
+			release();
+			expect(await older).toBe('later');
+			expect(ids()).toEqual([1]);
+			workspace.dispose();
+		});
+
+		test('somebody else was quicker: a work the server no longer has is gone here too', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			let reads = 0;
+			itemsImpl = async (id) => { reads += 1; return { album: album(id), items: [row(id, 1)] }; };
+			await workspace.loadGallery('channel-a');
+			deleteImpl = async () => { throw Object.assign(new Error('Album item not found'), { status: 404 }); };
+			expect(await workspace.removeWork(get(workspace.galleryItemsStore)[0]!, async () => true)).toBe(true);
+			expect(get(workspace.galleryItemsStore)).toEqual([]);
+			expect(reads).toBe(1);
+			workspace.dispose();
+		});
+
+		test('a look that is overtaken by a change of server sends it nothing of this sign-in', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			let asked = 0;
+			itemsImpl = async (id) => { asked += 1; return { album: album(id), items: [row(id, 1)] }; };
+			await workspace.loadGallery('channel-a');
+			let answer!: (rows: AlbumRow[]) => void;
+			albumsResult = () => new Promise((resolve) => { answer = resolve; });
+			const look = workspace.look('channel-a');
+			serverUrl = 'https://other.example';
+			answer([album(1)]);
+			expect(await look).toBe('later');
+			expect(asked).toBe(1);
+			workspace.dispose();
+		});
+
+		test('hundreds of works in one album count as all of them, unless the server sent fewer than it counts', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			let sent = 600;
+			itemsImpl = async (id) => ({ album: { ...album(id), itemCount: 600 }, items: Array.from({ length: sent }, (_, n) => row(id, n + 1)) });
+			await workspace.loadGallery('channel-a');
+			expect(get(workspace.galleryItemsStore)).toHaveLength(600);
+			expect(get(workspace.galleryWarningStore)).toBeNull();
+			expect(await workspace.look('channel-a')).toBe('all');
+			sent = 500;
+			expect(await workspace.look('channel-a')).toBe('some');
+			expect(get(workspace.galleryWarningStore)).not.toBeNull();
+			workspace.dispose();
+		});
+
 		test('a look says whether the whole gallery was read, a part of it, or whether it is still due', async () => {
 			resetDeps();
 			const workspace = createGalleryWorkspace();
@@ -624,6 +714,68 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			expect(cut.uploaded).toBe(0);
 			expect(cut.failed).toHaveLength(1);
 			expect(cut.refused).toBeUndefined();
+			workspace.dispose();
+		});
+
+		test('a no to one file ends the upload: the others would hear the same', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			const asked: string[] = [];
+			(globalThis as Record<string, unknown>).fetch = async (url: unknown) => { asked.push(String(url)); return { ok: false, status: 403, json: async () => ({ error: 'You cannot add files here' }) }; };
+			const result = await workspace.uploadGalleryImages('channel-a', ['a.png', 'b.png', 'c.png'].map((name) => file(name, 'image/png')));
+			expect(result).toMatchObject({ uploaded: 0, refused: true });
+			expect(result.failed.map((each) => each.name)).toEqual(['a.png', 'b.png', 'c.png']);
+			expect(asked).toHaveLength(1);
+			workspace.dispose();
+		});
+
+		test('a new entry whose answer got lost is looked up and counts, once', async () => {
+			resetDeps();
+			takeFiles();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			let rows: ItemRow[] = [];
+			itemsImpl = async (id) => ({ album: album(id), items: rows });
+			let wanted: { isCurrent?: () => boolean } | undefined;
+			addImpl = async (id, payload, options) => {
+				wanted = options;
+				rows = [...rows, row(id, rows.length + 1, String(payload.attachmentName))];
+				throw LOST();
+			};
+			await workspace.loadGallery('channel-a');
+			const result = await workspace.uploadGalleryImages('channel-a', [file('lake.png', 'image/png')]);
+			expect(result).toMatchObject({ uploaded: 1, failed: [], errors: [] });
+			expect(get(workspace.galleryItemsStore).map((item) => item.attachmentName)).toEqual(['lake.png']);
+			// While the server asks for time, leaving the gallery ends it.
+			expect(wanted!.isCurrent!()).toBe(true);
+			workspace.dispose();
+			expect(wanted!.isCurrent!()).toBe(false);
+		});
+
+		test('another try sends no file twice and adds no work twice', async () => {
+			resetDeps();
+			const sent = takeFiles();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			let rows: ItemRow[] = [];
+			let online = true, adds = 0;
+			itemsImpl = async (id) => { if (!online) throw LOST(); return { album: album(id), items: rows }; };
+			// The entry is made, and then the line is gone: nobody can say.
+			addImpl = async (id, payload) => { adds += 1; rows = [...rows, row(id, rows.length + 1, String(payload.attachmentName))]; online = false; throw LOST(); };
+			const first = await workspace.uploadGalleryImages('channel-a', [file('lake.png', 'image/png')]);
+			expect(first.failed.map((each) => each.name)).toEqual(['lake.png']);
+			online = true;
+			expect(await workspace.uploadGalleryImages('channel-a', first.failed)).toMatchObject({ uploaded: 1, failed: [] });
+			expect([sent, adds, rows.length]).toEqual([['lake.png'], 1, 1]);
+			// Here no entry was made: the next try makes it, with the file that is there already.
+			addImpl = async () => { throw Object.assign(new Error('Service unavailable'), { status: 503 }); };
+			const second = await workspace.uploadGalleryImages('channel-a', [file('hill.png', 'image/png')]);
+			expect(second.failed.map((each) => each.name)).toEqual(['hill.png']);
+			addImpl = null;
+			expect(await workspace.uploadGalleryImages('channel-a', second.failed)).toMatchObject({ uploaded: 1, failed: [] });
+			expect(sent).toEqual(['lake.png', 'hill.png']);
+			expect(addedItems.map((entry) => entry.payload['attachmentUrl'])).toEqual(['/uploads/hill.png']);
 			workspace.dispose();
 		});
 

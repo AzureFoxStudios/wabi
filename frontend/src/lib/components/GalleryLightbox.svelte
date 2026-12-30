@@ -91,6 +91,8 @@
 	$: feedbackList = $feedbackItemsStore;
 	$: feedbackLoading = $feedbackLoadingStore;
 	$: feedbackError = $feedbackErrorStore;
+	/** Before the list is here, or when it does not come, nobody knows how many there are. */
+	$: countKnown = feedbackList.length > 0 || !(feedbackLoading || feedbackError === 'load' || feedbackError === 'session' || feedbackError === 'context');
 
 	$: if (visible && channelId && activeWorkId) {
 		void feedbackSession.load(channelId, activeWorkId);
@@ -232,9 +234,12 @@
 		activeMarkerId = activeMarkerId === fb.feedbackId ? null : fb.feedbackId;
 	}
 
+	/** Works whose comment is on its way: a second press must not send it twice. */
+	let sending: ReadonlySet<string> = new Set();
+	$: isSending = !!feedbackKey && sending.has(feedbackKey);
 	async function handleSend() {
 		const text = composerText.trim();
-		if (!text || !channelId || !activeWorkId || !feedbackKey) return;
+		if (!text || !channelId || !activeWorkId || !feedbackKey || sending.has(feedbackKey)) return;
 		const spot = pendingMarker ?? (isClip ? { x: 50, y: 50 } : null);
 		if (!spot) return;
 		// Capture the saving scope and draft. Only a completion for this
@@ -246,7 +251,9 @@
 			marker: pendingMarker ? { x: pendingMarker.x, y: pendingMarker.y } : null,
 			text: composerText
 		};
+		sending = new Set(sending).add(saveKey);
 		const id = await feedbackSession.add(channelId, activeWorkId, text, spot.x, spot.y);
+		sending = new Set([...sending].filter((key) => key !== saveKey));
 		if (!id || saveGeneration !== draftGeneration) return;
 		const current = drafts.get(saveKey) ?? (saveKey === feedbackKey ? snapshotDraft() : null);
 		if (shouldClearFeedbackDraft(saved, current)) {
@@ -259,9 +266,9 @@
 	}
 
 	function handleComposerKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter' && !e.shiftKey) {
+		if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 			e.preventDefault();
-			handleSend();
+			void handleSend();
 		}
 	}
 </script>
@@ -347,12 +354,12 @@
 				<p class="quiet quiet--hidden">{$_('gallery.spoiler_hides')}</p>
 			{:else if feedbackMode}
 				<div class="feedback" tabindex="-1" bind:this={feedbackEl}>
-					<header><h3>{$_('gallery.feedback_count', { values: { count: feedbackList.length } })}</h3>{#if !isClip}<span>{pendingMarker ? $_('gallery.hint_type_send') : $_('gallery.hint_click_marker')}</span>{/if}</header>
+					<header><h3>{countKnown ? $_('gallery.feedback_count', { values: { count: feedbackList.length } }) : $_('gallery.feedback')}</h3>{#if !isClip}<span>{pendingMarker ? $_('gallery.hint_type_send') : $_('gallery.hint_click_marker')}</span>{/if}</header>
 					{#if feedbackError}<div class="fault"><Notice title={$_(FAULTS[feedbackError])} onretry={feedbackError === 'load' && channelId && activeWorkId ? () => void feedbackSession.load(channelId, activeWorkId) : undefined} retryLabel={$_('common.retry')} /></div>{/if}
 					<div class="notes">
 						{#if feedbackLoading && feedbackList.length === 0}
 							<p class="quiet">{$_('gallery.loading_feedback')}</p>
-						{:else if feedbackList.length === 0 && feedbackError === 'load'}
+						{:else if !countKnown}
 							<!-- Said above. Nobody knows yet whether there are any. -->
 						{:else if feedbackList.length === 0}
 							<p class="quiet">{isClip ? $_('gallery.empty_clip') : pendingMarker ? $_('gallery.empty_type_comment') : $_('gallery.empty_click_marker')}</p>
@@ -392,7 +399,7 @@
 							disabled={!pendingMarker && !isClip}
 							rows="2"
 						></textarea>
-						<button type="button" class="w-btn w-btn--primary" on:click={handleSend} disabled={!composerText.trim() || !(pendingMarker || isClip)} aria-label={$_('gallery.send_feedback')}><Icon name="send" size={16} /></button>
+						<button type="button" class="w-btn w-btn--primary" on:click={handleSend} aria-busy={isSending} disabled={isSending || !composerText.trim() || !(pendingMarker || isClip)} aria-label={$_('gallery.send_feedback')} title={$_('gallery.send_feedback')}><Icon name="send" size={16} /></button>
 					</div>
 				</div>
 			{/if}
@@ -415,6 +422,8 @@
 	/* The layer never takes a press meant for the picture; the saved markers on it do. */
 	.lightbox-markers { position: absolute; inset: 0; pointer-events: none; }
 	.marker { position: absolute; display: grid; place-items: center; box-sizing: border-box; width: 24px; height: 24px; margin: 0; padding: 0; border: 2px solid var(--w-bg); border-radius: var(--w-avr); background: var(--w-text); color: var(--w-bg); font: 600 calc(11px * var(--w-fs)) / 1 var(--w-mono); translate: -50% -50%; cursor: pointer; pointer-events: auto; }
+	/* Small enough to leave the picture visible; the finger gets more than it sees. */
+	@media (pointer: coarse) { .marker::after { content: ''; position: absolute; inset: -12px; } }
 	.marker.active { background: var(--w-accent); color: var(--w-on-accent); }
 	.marker:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 	.marker--new { border: 2px solid var(--w-accent); background: color-mix(in srgb, var(--w-bg) 60%, transparent); pointer-events: none; }
