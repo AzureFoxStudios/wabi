@@ -32,7 +32,7 @@ describe('Add to gallery: which attachments and files', () => {
 			fetchAttachment: async (entry) => (entry.fileName === 'a.png' ? new Blob(['x'], { type: 'image/png' }) : null),
 			upload: async (channelId, files) => {
 				sent.push(channelId, ...files.map((file) => file.name));
-				return { uploaded: files.length, errors: [], perFileErrors: [] };
+				return { uploaded: files.length, errors: [], perFileErrors: [], skipped: [], failed: [] };
 			}
 		});
 		expect(sent).toEqual(['g1', 'a.png']);
@@ -45,7 +45,7 @@ describe('Add to gallery: which attachments and files', () => {
 		for (const spoiler of [true, undefined]) {
 			await addAttachmentsToGallery({
 				galleryChannelId: 'g1', items: [item('a.png')], spoiler, fetchAttachment: async () => new Blob(['x']),
-				upload: async (_channel, _files, _name, covered) => { marks.push(covered); return { uploaded: 1, errors: [], perFileErrors: [] }; }
+				upload: async (_channel, _files, _name, covered) => { marks.push(covered); return { uploaded: 1, errors: [], perFileErrors: [], skipped: [], failed: [] }; }
 			});
 		}
 		expect(marks).toEqual([true, undefined]);
@@ -57,7 +57,7 @@ describe('Add to gallery: which attachments and files', () => {
 			galleryChannelId: 'g1',
 			items: [item('a.png')],
 			fetchAttachment: async () => { throw new Error('decrypt failed'); },
-			upload: async () => { called = true; return { uploaded: 0, errors: [], perFileErrors: [] }; }
+			upload: async () => { called = true; return { uploaded: 0, errors: [], perFileErrors: [], skipped: [], failed: [] }; }
 		});
 		expect(called).toBe(false);
 		expect(result.uploaded).toBe(0);
