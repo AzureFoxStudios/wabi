@@ -1868,7 +1868,12 @@
       "print_large": "Esta hoja tiene más de {count, number} celdas, demasiadas para imprimirlas de una vez. Muestra menos filas con el filtro o guárdala como archivo de Excel.",
       "print_busy": "Wabi todavía está calculando. Vuelve a imprimir en un momento.",
       "print_missing": "Esta aplicación no tiene ventana de impresión. Abre Wabi en un navegador para imprimir o guarda la hoja como archivo de Excel.",
-      "protected_formula": "Una fórmula protegida cuenta con estas celdas. Solo el propietario puede moverlas o eliminarlas."
+      "protected_formula": "Con esto cambiaría una fórmula protegida. Solo el propietario puede hacerlo.",
+      "move_apart": "Una fórmula suma estas celdas como un solo bloque. Con este orden o filtro quedarían separadas. Muestra primero la hoja en su propio orden.",
+      "order_too_large": "Habría que volver a escribir {count} fórmulas y la hoja de cálculo sería demasiado grande para compartirla. El orden se queda solo en tu vista.",
+      "order_apart_title": "¿Aplicar este orden para todos?",
+      "order_apart": "{count, plural, one {La fórmula de {cells} abarca filas que quedarán separadas. Después contará otras filas.} other {# fórmulas abarcan filas que quedarán separadas: {cells}. Después contarán otras filas.}}",
+      "order_apart_yes": "Aplicar el orden"
     },
     "present": {
       "private_notes": "Notas privadas · este dispositivo",

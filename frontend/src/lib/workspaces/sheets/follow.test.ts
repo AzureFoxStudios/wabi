@@ -24,18 +24,23 @@ function book(cells: Record<string, string>, more: Record<string, string> = {}) 
 		value: (name: string, on?: keyof typeof sheet) => { const place = at(name, on), found = calculate(snapshot(data)), key = `${place.sheet}/${cellKey(place.row, place.column)}`; return found.errors[key] ?? found.values[key]; },
 		/** Cut and paste of the plain contents, then what follows. */
 		move(from: string[], to: string[], on?: keyof typeof sheet) {
+			const before = snapshot(data);
 			const texts = from.map((name) => this.text(name)), sources = from.map((name) => at(name)), goals = to.map((name) => at(name, on));
 			from.forEach((name) => put(name, ''));
 			// As the grid does it: a formula that goes to another sheet names the one it came from.
 			to.forEach((name, i) => put(name, on ? fromSheet(texts[i], 'Sheet 1') : texts[i], on));
-			write(followMove(snapshot(data), sources[0].sheet, sources, goals));
+			const { formulas, apart } = followMove(snapshot(data), sources[0].sheet, sources, goals, before);
+			write(formulas);
+			return apart.length;
 		},
 		remove(kind: 'rows' | 'columns', name: string) { const place = at(name), id = kind === 'rows' ? place.row : place.column; write(followRemoval(snapshot(data), place.sheet, kind, id)); removeAxis(data, place.sheet, kind, id, {}); },
 		/** "Keep this order for everybody": the rows that are there now, by number, from top to bottom. */
 		order(...rows: number[]) {
 			const all = axes(orderedSheets(data)[0].value, 'rows').map(({ id }) => id), ids = [...rows.map((row) => all[row - 1]), ...all.slice(rows.length)];
-			write(followOrder(snapshot(data), first.id, ids));
+			const { formulas, apart } = followOrder(snapshot(data), first.id, ids);
+			write(formulas);
 			reorderRows(data, first.id, ids, {});
+			return apart.length;
 		}
 	};
 }
@@ -133,4 +138,55 @@ test('a running total adds up in the new order', () => {
 	one.order(3, 2, 1);
 	expect(['B2', 'B3'].map((name) => [one.text(name), one.value(name)])).toEqual([['=SUM(A$1:A2)', 6], ['=SUM(A$1:A3)', 7]]);
 	expect(one.value('B1')).toBe(4);
+});
+test('nothing falls out of a sum and nothing foreign gets in when its last or first cell moves', () => {
+	const gap = book({ B1: '1', B3: '4', B4: '8', C1: '=SUM(B1:B4)' });
+	gap.move(['B4'], ['B2']);
+	expect([gap.text('C1'), gap.value('C1')]).toEqual(['=SUM(B1:B4)', 13]);
+	const lists = book({ A1: '1', A2: '2', A3: '4', A6: '100', A7: '200', C1: '=SUM(A1:A3)', C6: '=SUM(A6:A7)' });
+	lists.move(['A3'], ['A8']);
+	expect([lists.value('C1'), lists.value('C6')]).toEqual([3, 300]);
+	const under = book({ B1: '1', B2: '2', B3: '4', B4: '=SUM(B1:B3)' });
+	under.move(['B3'], ['B6']);
+	expect([under.text('B4'), under.value('B4')]).toEqual(['=SUM(B1:B3)', 3]);
+	const pair = book({ ...numbers, C1: '=SUM(B1:B4)' });
+	pair.move(['B3', 'B4'], ['B4', 'B5']);
+	expect([pair.text('C1'), pair.value('C1')]).toEqual(['=SUM(B1:B5)', 15]);
+	const up = book({ B1: '1', B4: '8', C1: '=SUM(B1:B4)' });
+	up.move(['B4'], ['B2']);
+	expect([up.text('C1'), up.value('C1')]).toEqual(['=SUM(B1:B2)', 9]);
+});
+test('cells that move in a filtered or sorted view take the sum along only if they still lie together', () => {
+	const cut = book({ B1: '1', B2: '100', B3: '4', D5: '=SUM(B1:B3)' });
+	expect(cut.move(['B1', 'B3'], ['F1', 'F2'])).toBe(0);
+	expect([cut.text('D5'), cut.value('D5')]).toEqual(['=SUM(B1:B3)', 100]);
+	const hidden = book({ A1: '1', A2: '2', A3: '4', C2: '300', C4: '300', E1: '=SUM(A1:A3)' });
+	expect(hidden.move(['A1', 'A2', 'A3'], ['C1', 'C3', 'C5'])).toBe(1);
+	const sorted = book({ A1: '1', A2: '2', A3: '4', E1: '=SUM(A1:A3)' });
+	expect(sorted.move(['A1', 'A2', 'A3'], ['C2', 'C3', 'C1'])).toBe(0);
+	expect([sorted.text('E1'), sorted.value('E1')]).toEqual(['=SUM(C1:C3)', 7]);
+	const free = book({ A1: '1', A2: '2', A3: '4', E1: '=SUM(A1:A3)' });
+	expect(free.move(['A1', 'A2', 'A3'], ['C1', 'C3', 'C5'])).toBe(0);
+	expect([free.text('E1'), free.value('E1')]).toEqual(['=SUM(C1:C5)', 7]);
+	const other = book({ A1: '1', A2: '2', E1: '=SUM(A1:A2)' }, { B2: '50' });
+	expect(other.move(['A1', 'A2'], ['B1', 'B3'], 'Other')).toBe(1);
+});
+test('empty rows are no reason for a sum to lose its rows in a new order', () => {
+	const line = book({ A1: '10', A2: '30', A3: '20', A5: '=SUM(A1:A4)' });
+	expect(line.order(1, 3, 2, 5, 4)).toBe(0);
+	expect([line.text('A4'), line.value('A4')]).toEqual(['=SUM(A1:A3)', 60]);
+	const spare = book({ A1: '10', A2: '30', A3: '20', A6: '99', C9: '=SUM(A1:A4)' });
+	expect(spare.order(1, 3, 2, 6, 4, 5)).toBe(0);
+	expect([spare.text('C9'), spare.value('C9')]).toEqual(['=SUM(A1:A3)', 60]);
+	const room = book({ A1: '30', A2: '10', A3: '20', C9: '=SUM(A1:A6)' });
+	expect(room.order(2, 3, 1)).toBe(0);
+	expect(room.text('C9')).toBe('=SUM(A1:A6)');
+	const top = book({ A2: '10', A3: '20', A4: '7', C9: '=SUM(A1:A3)' });
+	expect(top.order(4, 1, 2, 3)).toBe(0);
+	expect([top.text('C9'), top.value('C9')]).toEqual(['=SUM(A2:A4)', 30]);
+});
+test('a sum whose rows will lie apart is named', () => {
+	const groups = book({ B1: '10', B2: '40', B3: '20', B4: '30', D1: '=SUM(B1:B2)', D3: '=SUM(B3:B4)', D9: '=SUM(B1:B4)' });
+	expect(groups.order(1, 3, 4, 2)).toBe(1);
+	expect([groups.value('D1'), groups.value('D2'), groups.value('D9')]).toEqual([30, 50, 100]);
 });

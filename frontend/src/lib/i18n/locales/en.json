@@ -1868,7 +1868,12 @@
       "print_large": "This sheet has more than {count, number} cells, too many to print at once. Show fewer rows with the filter, or save it as an Excel file.",
       "print_busy": "Wabi is still calculating. Print again in a moment.",
       "print_missing": "This app has no print window. Open Wabi in a browser to print, or save the sheet as an Excel file.",
-      "protected_formula": "A protected formula counts with these cells. Only the owner can move or delete them."
+      "protected_formula": "A protected formula would change with this. Only the owner can do it.",
+      "move_apart": "A formula adds up these cells as one block. In a sorted or filtered view they would land apart from each other. Show the sheet in its own order first.",
+      "order_too_large": "{count} formulas would have to be written again, and the spreadsheet would get too large to share. The order stays in your own view.",
+      "order_apart_title": "Apply this order to everyone?",
+      "order_apart": "{count, plural, one {The formula in {cells} covers rows that will lie apart. It will then count other rows.} other {# formulas cover rows that will lie apart: {cells}. They will then count other rows.}}",
+      "order_apart_yes": "Apply the order"
     },
     "present": {
       "private_notes": "Private notes · this device",
