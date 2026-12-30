@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -131,6 +132,30 @@ class Fixture(unittest.TestCase):
         r = run(self.root, "blocking")
         self.assertEqual(r["code"], 1)
         self.assertTrue(any(x["check"] == "actions_pinned" and x["fails"] for x in r["data"]["rows"]))
+
+    def test_only_a_workflow_of_this_repository_may_be_called_without_a_pin(self) -> None:
+        # Two programs look at the same lines, pin_actions.py and the gate, and both have to agree.
+        scripts = self.root / "scripts/security"
+        scripts.mkdir(parents=True)
+        for name in ("pin_actions.py", "action-pins.json"):
+            shutil.copy(SCRIPT.parent / name, scripts)
+        called = self.workflow.with_name("called.yml")
+        pinned = self.workflow.read_text()
+
+        def refused(uses: str, inside: str = pinned) -> list[bool]:
+            self.workflow.write_text(f"jobs:\n  page:\n    uses: {uses}\n")
+            called.write_text(inside)
+            pins = subprocess.run([sys.executable, str(scripts / "pin_actions.py"), "--check"],
+                                  capture_output=True, text=True, timeout=60)
+            rows = run(self.root, "blocking")["data"]["rows"]
+            return [pins.returncode != 0, any(x["check"] == "actions_pinned" and x["fails"] for x in rows)]
+
+        own = "./.github/workflows/called.yml"
+        self.assertEqual(refused(own), [False, False])
+        self.assertEqual(refused(own, pinned.replace("11d5960a326750d5838078e36cf38b85af677262", "v4")), [True, True])
+        for other in ("./.github/workflows/missing.yml", "./.github/workflows/../workflows/called.yml",
+                      "./.github/actions/setup", "someone/else/.github/workflows/called.yml@main"):
+            self.assertEqual(refused(other), [True, True], other)
 
     def test_eol_node_is_advisory_then_blocking(self) -> None:
         (self.root / "Dockerfile").write_text("FROM node:20-slim\nFROM oven/bun:1.4.4\n")

@@ -137,7 +137,7 @@
 						{/if}
 						<p class="w-srow__hint">
 							{$_('device_keys.dates', { values: { opened: lastSeenWords(device.lastSeenAt, undefined, $_), added: lastSeenWords(device.createdAt, undefined, $_) } })}
-							· <span class="device-keys__print" title={$_('device_keys.fingerprint')}>{device.fingerprint}</span>
+							{#if device.fingerprint}· <span class="device-keys__print" title={$_('device_keys.fingerprint')}>{device.fingerprint}</span>{/if}
 						</p>
 					</div>
 					<div class="w-srow__control">

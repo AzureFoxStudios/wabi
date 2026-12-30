@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import { get } from 'svelte/store';
+import { addMessages, init } from 'svelte-i18n';
 import { CallJoinOfflineError, createCallJoinTracker, joinFailureText } from './callJoinState';
+import en from './i18n/locales/en.json';
+import { NoMediaHereError } from './noMediaHere';
+
+addMessages('en', en as never);
+init({ fallbackLocale: 'en', initialLocale: 'en' });
 
 /**
  * Join / Listen pending and failure states (design contract §8.5, critique voice#15): a click that
@@ -66,6 +72,12 @@ describe('createCallJoinTracker', () => {
 		await tracker.run('lounge', 'join', () => Promise.reject(new DOMException('cancelled', 'AbortError')));
 		expect(get(tracker.attempts).lounge).toBeUndefined();
 		expect(logged).toEqual([]);
+	});
+
+	it('offers no Retry where the browser gives no microphone at all', async () => {
+		const tracker = createCallJoinTracker();
+		expect(await tracker.run('lounge', 'join', () => Promise.reject(new NoMediaHereError()))).toBe(false);
+		expect(get(tracker.attempts).lounge).toBeUndefined();
 	});
 
 	it('dismiss closes a failure, and a dismissed run never writes back', async () => {

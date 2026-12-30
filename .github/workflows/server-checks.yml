@@ -1,0 +1,234 @@
+name: Server checks
+
+on:
+  push:
+    branches: [main]
+  # A pull request that only touches the page does not start this: these jobs have next to nothing to find there.
+  # The page has its own checks (ci.yml, core-browser-smokes.yml), which run on every pull request.
+  # Every other file starts all of it, also one in a folder that nobody thought of.
+  # build.yml has the same list, and scripts/tests/test_ci_page_only.py tries it out.
+  pull_request:
+    branches: [main]
+    paths:
+      - '**'
+      - '!frontend/src/**'
+      - '!frontend/static/**'
+      - '!frontend/scripts/**'
+      - '!frontend/test/**'
+      - '!changes/**'
+      - '!docs/**'
+      # Read by the server's tests, the desktop build or the Docker image, so they count as code of those.
+      - 'docs/audits/**'
+      - 'frontend/src/app.html'
+      - 'frontend/scripts/build-tauri.mjs'
+      - 'frontend/scripts/fetch-openmoji.sh'
+      # They build the page. The server's tests look for the file names they give, and only the
+      # desktop build runs them on Windows.
+      - 'frontend/scripts/build.mjs'
+      - 'frontend/scripts/on-demand-assets.mjs'
+      - 'frontend/scripts/first-visit-build.ts'
+      - 'frontend/scripts/ui-size-css.ts'
+
+# A newer push to a pull request stops the older run of this workflow for it. Any other run
+# (main, a tag, the schedule, by hand) is alone in its group, so it is never stopped or skipped.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+# No job writes to the repository or calls the GitHub API.
+permissions:
+  contents: read
+
+env:
+  WABI_SOURCE_REVISION: ${{ github.sha }}
+
+jobs:
+  container-install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+      # A pull request builds the image without optimisation, which takes half
+      # the time: what it checks is the recipe and the install, not the speed.
+      - name: Build the source-only Authority image
+        env:
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ github.event_name == 'pull_request' && '0' || '3' }}
+        run: docker build --build-arg WABI_SOURCE_REVISION --build-arg CARGO_PROFILE_RELEASE_OPT_LEVEL -t wabi-candidate:ci -f core/crates/wabi-server/Dockerfile .
+      - name: Fresh Compose install and restart
+        run: node scripts/authority-compose-smoke.mjs --runtime docker --image wabi-candidate:ci
+
+  test:
+    runs-on: ubuntu-latest
+    # The test programs of the whole workspace, with debug details, no longer fit on
+    # the runner's disk: the backup inbox then rightly answers "Insufficient Storage"
+    # and its test fails. A failing test still names its file and line.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      # Nearly every server test writes and syncs data into a folder of its own. In
+      # memory they do not wait for the disk, which is a sixth of their time.
+      TMPDIR: /dev/shm
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # --- Rust toolchain ---
+      # Keep this version in sync with rust-toolchain.toml. The
+      # dtolnay/rust-toolchain action does not accept a toolchain-file input.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@633c1125191e55c620c8ae7d364073c0ead621c1 # 1.93 (branch)
+
+      # --- Node (for npm install in frontend) ---
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # --- Frontend: only what the server embeds. Its unit tests and type check
+      #     run in frontend-checks.yml, for the same commits ---
+      - name: Install frontend deps
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+      - name: npm audit (advisory grade of existing debt; blocks nothing here)
+        working-directory: frontend
+        run: npm audit --audit-level=high
+        continue-on-error: true
+
+      # wabi-server uses rust_embed for frontend/build, so the static SPA must
+      # exist before cargo test compiles the server crate.
+      - name: Build frontend assets for Rust embedding
+        working-directory: frontend
+        run: |
+          STATIC_BUILD=1 npm run build
+          test -f build/index.html
+
+      # --- Full Rust test suite (wabidb crash/power-loss/property tests run in
+      #     tempfile temp dirs — never touch real data/) ---
+      # `cargo test` runs one test program after the other, and there are over 200. nextest
+      # runs the same tests out of all programs side by side, each in a process of its own.
+      - name: Install cargo-nextest
+        env:
+          VERSION: 0.9.154
+          SHA256: 20e8811cceb5e48aadaec635b5f8429933d358ab701891f2eebb31a8e1c080a1
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/cargo-nextest.tar.gz"
+          curl --proto '=https' --tlsv1.2 --retry 3 -fsSL -o "$archive" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$VERSION/cargo-nextest-$VERSION-x86_64-unknown-linux-musl.tar.gz"
+          echo "$SHA256  $archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$HOME/.cargo/bin" cargo-nextest
+      - name: Rust tests
+        run: cargo nextest run --locked --workspace --no-fail-fast
+      - name: Examples in the Rust documentation (nextest leaves them out)
+        run: cargo test --locked --workspace --doc
+
+      # The tests above have already built this server; building it alone would compile it again.
+      - name: Disposable Authority backup and restore
+        run: node scripts/authority-backup-restore-smoke.mjs --binary target/debug/wabi-server
+
+      - name: Disposable Authority timed retention and restart
+        run: node scripts/authority-retention-smoke.mjs --binary target/debug/wabi-server
+
+      - name: A room shows the same messages after a restart
+        run: node scripts/authority-message-restart-smoke.mjs --binary target/debug/wabi-server
+
+      # ------------------------------------------------------------------
+      # Placeholder: future "deploy to a test box + smoke wabi.chat"
+      # Uncomment and adapt when you have a test target (e.g. dotZephyrus).
+      # This step intentionally does NOT run in the PR gate by default —
+      # it targets a faux-prod box with real credentials, separate from the
+      # compile+test gate above.
+      #
+      # - name: Deploy to test box + smoke
+      #   if: false  # flip to true when ready
+      #   env:
+      #     WABI_CHAT_HOST: ${{ secrets.WABI_CHAT_HOST }}
+      #     WABI_CHAT_TOKEN: ${{ secrets.WABI_CHAT_TOKEN }}
+      #   run: |
+      #     echo "Deploy + smoke step goes here"
+      #     # e.g. scp binary to test box, ssh in, restart, curl /health
+      # ------------------------------------------------------------------
+
+  # ------------------------------------------------------------------------
+  # Feature-gated code the default `test` job never compiles: the wabi-lore
+  # add-on (api/lore.rs and its tests) and the rest of the `full` bundle.
+  # ------------------------------------------------------------------------
+  features-full:
+    runs-on: ubuntu-latest
+    # A failing test still names its file and line.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # Keep this version in sync with rust-toolchain.toml. The
+      # dtolnay/rust-toolchain action does not accept a toolchain-file input.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@633c1125191e55c620c8ae7d364073c0ead621c1 # 1.93 (branch)
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.4
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend deps
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+
+      # wabi-server uses rust_embed for frontend/build, so the static SPA must
+      # exist before cargo check/test compile the server crate.
+      - name: Build frontend assets for Rust embedding
+        working-directory: frontend
+        run: |
+          STATIC_BUILD=1 npm run build
+          test -f build/index.html
+
+      - name: Cargo check (full feature bundle)
+        run: cargo check --locked -p wabi-server --features full
+
+      # The Lore integration tests are feature-gated (#![cfg(feature = "wabi-lore")]),
+      # so `cargo test --workspace` compiles them to nothing. Name each file here.
+      # test_ci_workflow_jobs.py fails when a file with such a test is missing.
+      # wabi_sync_contract.rs runs the wabi-sync client against the real router.
+      # One compile for all of them keeps the four cores busy: file by file, each
+      # waited for its own.
+      - name: Lore tests
+        run: |
+          tests=()
+          for file in core/crates/wabi-server/tests/lore_*.rs \
+            core/crates/wabi-server/tests/attack_closing_contract.rs \
+            core/crates/wabi-server/tests/ai_space_lore_contract.rs \
+            core/crates/wabi-server/tests/authz_default_deny_contract.rs \
+            core/crates/wabi-server/tests/bots_paused_contract.rs \
+            core/crates/wabi-server/tests/server_rules_contract.rs \
+            core/crates/wabi-server/tests/wabi_sync_contract.rs; do
+            tests+=(--test "$(basename "$file" .rs)")
+          done
+          cargo test --locked -p wabi-server --features wabi-lore --lib "${tests[@]}" --no-run
+          cargo test --locked -p wabi-server --features wabi-lore --lib -- lore
+          cargo test --locked -p wabi-server --features wabi-lore "${tests[@]}"
+
+  # ------------------------------------------------------------------------
+  # WabiDB crash-injection tests: #[ignore] + test-harness feature, so neither
+  # `cargo test --workspace` nor any other job runs them. The second step runs
+  # the non-ignored tests that exist only with test-harness.
+  # ------------------------------------------------------------------------
+  power-loss:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # Keep this version in sync with rust-toolchain.toml.
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@633c1125191e55c620c8ae7d364073c0ead621c1 # 1.93 (branch)
+
+      - name: Power-loss crash-injection tests
+        run: cargo test --locked -p wabidb --features test-harness --lib tests::power_loss -- --ignored
+
+      # The other test-harness tests (process-crash children, recovery codes)
+      # ran nowhere before this step, and one of them failed unnoticed.
+      - name: WabiDB test-harness tests
+        run: cargo test --locked -p wabidb --features test-harness --lib

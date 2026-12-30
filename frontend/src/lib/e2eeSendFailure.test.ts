@@ -3,7 +3,12 @@
  * error, never says "E2EE", and never makes a claim the contract forbids (§9.2).
  */
 import { expect, test } from 'bun:test';
+import { addMessages, init } from 'svelte-i18n';
 import { encryptionFailureText } from './e2eeSendFailure';
+import en from './i18n/locales/en.json';
+
+addMessages('en', en as never);
+init({ fallbackLocale: 'en', initialLocale: 'en' });
 
 // Every error e2ee.ts can throw on the send or edit path, word for word.
 const THROWN = [
@@ -37,6 +42,7 @@ test('no thrown message is ever shown as it is, and none says E2EE', () => {
 
 test('each cause gets its own plain sentence', () => {
 	const say = (raw: string) => encryptionFailureText(new Error(raw), 'message');
+	expect(say(THROWN[0])).toContain('the address starts with http');
 	expect(say(THROWN[1])).toContain('registered account');
 	expect(say(THROWN[4])).toContain('Your session ended');
 	expect(say(THROWN[3])).toContain('can’t keep encryption keys');
