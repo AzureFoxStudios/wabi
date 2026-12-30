@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import { carried, followMove } from './follow';
 import { cellKey, columnIndex, heads } from './formula';
-import { axes, initialize, orderedSheets, setCell, setCells, snapshot } from './model';
+import { axes, initialize, orderedSheets, removeAxis, setCell, setCells, snapshot } from './model';
+import { stillOther, toldOf } from './moves';
 import { otherResults } from './otherResults';
 
 /** Cuts and pastes as the grid does it, and gives the names of the formulas that show something else. */
@@ -38,8 +39,30 @@ test('nothing is said when everything still shows the same, wherever it stands n
 	expect(told(list, ['H1'], ['F9'])).toEqual([]);
 	expect(told(list, ['H2'], ['F9'])).toEqual([]);
 });
-test('where something is written over, only what lost a number is named', () => {
-	const list = { A1: '1', A2: '2', A3: '4', D1: 'old', D2: '5', D3: '6', H1: '=SUM(A1:A3)', H2: '=SUM(D2:D3)' };
-	expect(told(list, ['A3'], ['D1'])).toEqual(['H1']);
-	expect(told(list, ['A3'], ['D2'])).toEqual(['H1']);
+test('where something is written over, what follows from that alone is no news, and everything else is', () => {
+	const list = { A1: '1', A2: '2', A3: '4', D1: 'old', D2: '5', D3: '6', H1: '=SUM(A1:A3)', H2: '=SUM(D2:D3)', H3: '=H2*2', H4: '=H1*2' };
+	expect(told(list, ['A3'], ['D1'])).toEqual(['H1', 'H4']);
+	expect(told(list, ['A3'], ['D2'])).toEqual(['H1', 'H4']);
+	// A note in one of the cells changes nothing about a number that joins a sum.
+	expect(told({ A1: '10', B1: 'x', D1: '1', D2: '2', E3: 'note', H1: '=SUM(D1:D5)' }, ['A1', 'B1'], ['D3', 'E3'])).toEqual(['H1']);
+	// SUMIF adds up as many cells as it looks at, however few are named.
+	expect(told({ A1: 'Food', A2: 'Bus', A3: 'Rent', B1: '1', B2: '2', B3: '40', D9: 'note', H1: '=SUMIF(A1:A3,"Rent",B1)' }, ['B3'], ['D9'])).toEqual(['H1']);
+	expect(told({ A1: '1', A2: '2', A3: '3', A4: '9', H1: '=SUM(A1:A5)' }, ['A1', 'A2', 'A3'], ['A2', 'A3', 'A4'])).toEqual([]);
+});
+test('the notice goes with a formula, and ends when the move is undone or the formula is gone', () => {
+	const doc = new Y.Doc(), data = doc.getMap<unknown>('data'), origin = {}; initialize(data);
+	const [{ id: sheet, value }] = orderedSheets(data), rows = axes(value, 'rows'), columns = axes(value, 'columns'), undo = new Y.UndoManager(data, { trackedOrigins: new Set([origin]), captureTimeout: 0 });
+	const at = (r: number, c: number) => ({ sheet, row: rows[r].id, column: columns[c].id }), put = (place: ReturnType<typeof at>, input: string) => setCell(data, sheet, place.row, place.column, input, origin);
+	const number = at(0, 0), away = at(8, 3), formula = at(0, 7), later = at(8, 5);
+	put(number, '4'); put(formula, '=SUM(A1:A3)');
+	const step = (from: typeof number, to: typeof number, input: string) => { const before = snapshot(data); setCells(data, sheet, [{ ...from, input: '' }, { ...to, input }], origin); return toldOf({ before, after: snapshot(data), from: [from], to: [to] })!; };
+	const first = { ...step(number, away, '4'), places: [formula] };
+	expect(stillOther([first], snapshot(data))).toEqual([formula]);
+	const both = [first, step(formula, later, '=SUM(A1:A3)')];
+	expect(stillOther(both, snapshot(data))).toEqual([later]);
+	undo.undo(); expect(stillOther(both, snapshot(data))).toEqual([formula]);
+	put(formula, ''); expect(stillOther(both, snapshot(data))).toEqual([]);
+	undo.undo(); expect(stillOther(both, snapshot(data))).toEqual([formula]);
+	removeAxis(data, sheet, 'rows', formula.row, origin); expect(stillOther(both, snapshot(data))).toEqual([]);
+	undo.undo(); undo.undo(); expect(stillOther(both, snapshot(data))).toEqual([]);
 });
