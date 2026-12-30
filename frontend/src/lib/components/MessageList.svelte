@@ -12,6 +12,7 @@
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
 	import { canPinIn } from '$lib/messagePinAccess';
 	import { canLinkRolesToReactions, canReactToMessages } from '$lib/messagePermissions';
+	import { isLiveRoom } from '$lib/channelTypes';
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import MessageItem from './MessageItem.svelte';
 	import { announcementMenuLimits } from './chat/composerPrivacy';
@@ -1193,8 +1194,16 @@
 		handleAlbumAnnouncementActivate(meta, hasFiles, message);
 	}
 
+	/** Nothing said in a live room is saved, but the server would keep a file that goes into an album from there. */
+	function noFilesFromHere(): boolean {
+		if (!isLiveRoom(activeMessageChannel)) return false;
+		showToast(get(_)('chat_composer.live_no_files'), 'info');
+		return true;
+	}
+
 	function triggerAlbumAnnouncementUpload(meta: AlbumAnnouncementMeta, message?: Message): void {
 		if (blockedForServerReadable('album', message)) return;
+		if (noFilesFromHere()) return;
 		if (albumAnnouncementUploadName) return;
 		pendingAlbumUploadMeta = meta;
 		pendingAlbumUploadMessage = message ?? null;
@@ -1207,6 +1216,7 @@
 		message: Message | null = null
 	): Promise<void> {
 		if (blockedForServerReadable('album', message)) return;
+		if (noFilesFromHere()) return;
 		const token = getAuthToken();
 		if (!token) {
 			showToast(get(_)('msgl.login_upload_albums'), 'warning');

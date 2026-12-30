@@ -10,8 +10,9 @@ import {
 	type WhiteboardAckPayload,
 	type WhiteboardJoinedPayload
 } from './boardSocket';
-import { getChannelBoardId, type WhiteboardDocument, type WhiteboardErrorPayload } from './boardTypes';
-import { boardStore, isDirty, setPatchListener } from './boardStore';
+import { getChannelBoardId, type WhiteboardDocument } from './boardTypes';
+import { BOARD_BYTES, bytesOf, CHANGE_BYTES } from './boardSize';
+import { boardStore, isDirty, policy, setPatchListener } from './boardStore';
 import { clearRasterLayerCache, commitUnsentLayers, confirmPaint, hasUnstoredPaint } from './rasterLayers';
 import type { FlowRunMessage } from './flowPlayer';
 import { fromTransportElement, toTransportElement, type BoardElement } from './elementTypes';
@@ -23,7 +24,12 @@ import { getServerUrl } from '$lib/serverUrl';
 // ---------------------------------------------------------------------------
 
 export const boardSyncReady = writable<boolean>(false);
+/** Why the board on screen is not open, or only to look at: the server's code for it. */
 export const boardSyncError = writable<string | null>(null);
+/** Why the server does not take what this person drew: its code. It is on this page and nowhere else. */
+export const boardRefused = writable<string | null>(null);
+/** How full the board on screen is. Over 1 the server does not keep it, and what is too much is on this page only. */
+export const boardFill = writable<number>(0);
 /** This server passes on a flow map that somebody plays. An older one takes it for a forbidden change. */
 export const boardFlowRuns = writable<boolean>(false);
 
@@ -38,8 +44,8 @@ export const boardFlowRuns = writable<boolean>(false);
 // ---------------------------------------------------------------------------
 
 const PATCH_COALESCE_MS = 50;
-/** The server refuses a live event over 128 KB. */
-const PATCH_MAX_CHARS = 48_000;
+/** One event of many moved things is no larger than this. */
+const PATCH_BATCH_BYTES = 48_000;
 
 interface PendingUpdates {
 	changes: Map<string, Record<string, unknown>>;
@@ -48,9 +54,11 @@ interface PendingUpdates {
 
 const pendingUpdates = new Map<string, PendingUpdates>();
 
-function sendChange(boardId: string, patch: unknown): void {
+function sendChange(boardId: string, patch: unknown, bytes = bytesOf(patch)): void {
+	// A larger one would be refused. The others get it with the saved board.
+	if (bytes > CHANGE_BYTES) return;
 	const board = openBoards.get(boardId);
-	if (board) board.changes += 1;
+	if (board) board.live += 1;
 	sendWhiteboardPatch(boardId, patch);
 }
 
@@ -68,23 +76,25 @@ export function emitUpdatePatch(boardId: string, id: string, changes: Record<str
 }
 
 function flushPendingUpdates(boardId: string): void {
-	const pending = pendingUpdates.get(boardId);
+	const pending = pendingUpdates.get(boardId), board = openBoards.get(boardId);
 	if (!pending) return;
 	clearPendingUpdates(boardId);
+	const changes = [...pending.changes].map(([id, changes]) => ({ id, changes, bytes: bytesOf(changes) + id.length + 24 }));
+	const whole = changes.reduce((sum, { bytes }) => sum + bytes, 0);
+	if (board && !(board.joined && !board.refused && plenty(board, whole)) && !shared(boardId, board)) return;
 	let batch: Array<{ id: string; changes: Record<string, unknown> }> = [];
-	let chars = 0;
+	let bytes = 0;
 	const send = () => {
 		const [first, ...more] = batch;
 		// An older app moves the first one and gets the others with the saved board.
-		if (first) sendChange(boardId, { op: 'update', ...first, ...(more.length > 0 ? { more } : {}) });
+		if (first) sendChange(boardId, { op: 'update', ...first, ...(more.length > 0 ? { more } : {}) }, bytes + 24);
 		batch = [];
-		chars = 0;
+		bytes = 0;
 	};
-	for (const [id, changes] of pending.changes) {
-		const size = JSON.stringify(changes).length + id.length;
-		if (chars + size > PATCH_MAX_CHARS) send();
-		batch.push({ id, changes });
-		chars += size;
+	for (const one of changes) {
+		if (bytes + one.bytes > PATCH_BATCH_BYTES) send();
+		batch.push({ id: one.id, changes: one.changes });
+		bytes += one.bytes;
 	}
 	send();
 }
@@ -214,7 +224,9 @@ export function scheduleSnapshotSave(boardId: string): void {
 interface OpenBoard {
 	/** The server has given the board on this connection. Until then a save would be refused or lost. */
 	joined: boolean;
-	/** Give the board up. One left with something unsaved stays joined until the server has it. */
+	/** The person has gone elsewhere; only what is not saved keeps the board. */
+	left: boolean;
+	/** Give the board up. One left with something unsaved stays joined until the server has it, or does not take it. */
 	end: () => void;
 	/**
 	 * The last save the server has not confirmed. While `wait` runs its answer is awaited, and nothing else is saved.
@@ -222,18 +234,83 @@ interface OpenBoard {
 	 * sent, and the server takes one of them.
 	 */
 	sent: { document: WhiteboardDocument; through: number; before: number; again: boolean; wait?: ReturnType<typeof setTimeout> } | null;
+	/** How many live changes the server has not answered. An error says neither to which of them it belongs, nor whether to a save. */
+	live: number;
 	/** How often the server was asked for the board and has not answered. */
 	asked: number;
-	/** Live changes the server has not answered. */
-	changes: number;
+	/** The most bytes this server keeps of the board, as far as is known. */
+	limit: number;
+	/** How many bytes it has as it is here, or a few more. */
+	size: number;
+	/** That is more than the limit. */
+	full: boolean;
+	/** The server said that this person may draw. `checked`: since it last refused that, and nothing was saved after it. */
+	write: boolean;
+	checked: boolean;
+	/** The server does not take what this person drew, and gave this code for it. */
+	refused: string | null;
+	/** When it was joined again because somebody else had saved first. */
+	conflicts: number[];
 }
 
 const openBoards = new Map<string, OpenBoard>();
+
+/** Whether the server would keep the board as it is here now. What was too much for it is saved once there is room. */
+function fits(boardId: string, board: OpenBoard): boolean {
+	const wasFull = board.full;
+	board.size = boardStore.bytes(boardId);
+	board.full = board.size > board.limit;
+	if (!board.left) boardFill.set(board.size / board.limit);
+	if (wasFull && !board.full && boardStore.hasUnsaved(boardId)) scheduleSnapshotSave(boardId);
+	return !board.full;
+}
+
+/** Even if so much came on top there would be room. Then nothing is measured, for that takes time while many things move. */
+function plenty(board: OpenBoard, bytes: number): boolean {
+	if (board.full || board.size + bytes > board.limit) return false;
+	board.size += bytes;
+	return true;
+}
+
+/**
+ * Whether what somebody else just changed may stay on the board here. An older app shows others what the server does not
+ * keep, and two people can fill the last place at once. With that on this board too, this person could save nothing any
+ * more. Whatever the server does take comes with the saved board.
+ */
+function mayStay(boardId: string, board: OpenBoard): boolean {
+	const { size, full } = board;
+	if (fits(boardId, board) || board.size <= size) return true;
+	// It is this person's own drawing that is too much. The others go on.
+	return full && boardStore.bytesOfOthers(boardId) <= board.limit;
+}
+
+/** Others are shown what the server keeps. With something on their board that it does not take, nobody could save any more. */
+const shared = (boardId: string, board: OpenBoard): boolean => board.joined && !board.refused && fits(boardId, board);
+
+function refuse(board: OpenBoard, code: string | null): void {
+	board.refused = code;
+	if (!board.left) boardRefused.set(code);
+}
+
+/** This person wants it tried once more. */
+export function tryBoardAgain(boardId: string): void {
+	const board = openBoards.get(boardId);
+	if (!board) return;
+	refuse(board, null);
+	boardSyncError.set(null);
+	stopWaiting(board);
+	board.checked = false;
+	if (board.joined) flushSnapshotSave(boardId);
+	else rejoinWhiteboardBoard(boardId);
+}
+
 /** After this long without an answer to a save the server is asked for the board, which says whether the save is in it. */
 const SAVE_ANSWER_MS = 10_000;
+/** The bytes one bar of signal carries in a millisecond. A large board takes minutes there, and so does the answer. */
+const SLOW_LINE = 4;
 
 /** On a slow connection the question waits behind the save. So it is not put again and again, but each time after twice as long. */
-function awaitAnswer(boardId: string, board: OpenBoard, ms = SAVE_ANSWER_MS): void {
+function awaitAnswer(boardId: string, board: OpenBoard, ms = Math.max(SAVE_ANSWER_MS, boardStore.bytes(boardId) / SLOW_LINE)): void {
 	if (!board.sent) return;
 	board.sent.wait = setTimeout(() => {
 		awaitAnswer(boardId, board, ms * 2);
@@ -255,11 +332,13 @@ function stopWaiting({ sent }: OpenBoard): void {
 }
 
 export function flushSnapshotSave(boardId: string): void {
-	cancelSnapshotSave(boardId);
 	flushPendingUpdates(boardId);
-	const board = openBoards.get(boardId);
+	const board = openBoards.get(boardId), room = !board || fits(boardId, board);
+	cancelSnapshotSave(boardId);
 	if (!board?.joined || !boardStore.hasUnsaved(boardId)) return;
 	if (board.sent?.wait) return scheduleSnapshotSave(boardId);
+	// It would only be refused. For whoever may just look that stays so until the board is opened again.
+	if (!room || board.refused === 'READ_ONLY') return board.left ? board.end() : undefined;
 	const document = boardStore.getSnapshotDocument(boardId);
 	// An earlier save with this version may still arrive.
 	const again = board.sent?.document.version === document.version;
@@ -307,49 +386,16 @@ export interface SyncSession {
 // people draw on do not ask in a loop.
 const REJOIN_LIMIT = 3;
 const REJOIN_WINDOW_MS = 10000;
-let conflictRejoinAt: number[] = [];
 
-function rejoinAfterConflict(boardId: string): void {
+function rejoinAfterConflict(boardId: string, board: OpenBoard): void {
 	const now = Date.now();
-	conflictRejoinAt = conflictRejoinAt.filter((t) => now - t < REJOIN_WINDOW_MS);
-	if (conflictRejoinAt.length >= REJOIN_LIMIT) {
+	board.conflicts = board.conflicts.filter((t) => now - t < REJOIN_WINDOW_MS);
+	if (board.conflicts.length >= REJOIN_LIMIT) {
 		setTimeout(() => askForBoard(boardId), REJOIN_WINDOW_MS);
 		return;
 	}
-	conflictRejoinAt.push(now);
+	board.conflicts.push(now);
 	askForBoard(boardId);
-}
-
-function handleSyncError(
-	payload: WhiteboardErrorPayload,
-	channelId: string,
-	handlers: {
-		onError?: (payload: any) => void;
-	}
-): void {
-	const boardId = getChannelBoardId(channelId);
-	const code = payload.code;
-	switch (code) {
-		case 'VERSION_CONFLICT':
-			// Somebody else saved first. Theirs comes with the join, and this person's is saved on top.
-			clearPendingUpdates(boardId);
-			cancelSnapshotSave(boardId);
-			rejoinAfterConflict(boardId);
-			break;
-		case 'RATE_LIMITED':
-			// boardSocket.ts kept the board and saves it again.
-			return;
-		case 'DESKTOP_REQUIRED':
-			boardSyncError.set('This whiteboard is desktop-only. Open the desktop app to edit it.');
-			break;
-		case 'READ_ONLY':
-			boardSyncError.set('This whiteboard is read-only — you can view but not edit.');
-			break;
-		default:
-			boardSyncError.set(payload.message || 'Whiteboard error');
-			break;
-	}
-	handlers.onError?.(payload);
 }
 
 /** Whose unsaved changes a board holds: on another server the same room name is another board. */
@@ -363,6 +409,15 @@ function boardOwner(): string {
 function forgetBoard(boardId: string): void {
 	boardStore.forget(boardId);
 	clearRasterLayerCache();
+}
+
+const allSaved = (boardId: string): boolean => !boardStore.hasUnsaved(boardId) && !hasUnstoredPaint(boardId);
+
+/** Boards somebody left with something on them that the server does not take. It is there when they come back, and gone with the page. */
+const leftBehind = new Set<string>();
+
+function askForLeftBehind(event: BeforeUnloadEvent): void {
+	if ([...leftBehind].some((boardId) => boardStore.wouldLose(boardId) || hasUnstoredPaint(boardId))) event.preventDefault();
 }
 
 export function createSyncSession(
@@ -381,11 +436,14 @@ export function createSyncSession(
 	const owner = boardOwner();
 	const before = openBoards.get(boardId);
 	before?.end();
+	leftBehind.delete(boardId);
 	if (boardOwners.has(boardId) && boardOwners.get(boardId) !== owner) forgetBoard(boardId);
 	boardOwners.set(boardId, owner);
 	boardStore.setBoardId(boardId);
 	boardSyncReady.set(false);
 	boardSyncError.set(null);
+	boardRefused.set(null);
+	boardFill.set(0);
 	boardFlowRuns.set(false);
 	const localUser = get(currentUser);
 	let hasHydratedFromSnapshot = false;
@@ -407,34 +465,42 @@ export function createSyncSession(
 		};
 	}
 
-	const board: OpenBoard = { joined: false, sent: boardStore.hasUnsaved(boardId) ? before?.sent ?? null : null, asked: 0, changes: 0, end };
+	const board: OpenBoard = {
+		joined: false, left: false, end, sent: boardStore.hasUnsaved(boardId) ? before?.sent ?? null : null, live: 0, asked: 0,
+		limit: BOARD_BYTES, size: 0, full: false, write: true, checked: false, refused: null, conflicts: []
+	};
 	openBoards.set(boardId, board);
 	/** Nobody has seen what was done here since the server last gave the board. */
 	let away = true;
-	/** The person has gone elsewhere; only what is not saved keeps the board. */
-	let left = false;
-	const allSaved = () => !boardStore.hasUnsaved(boardId) && !hasUnstoredPaint(boardId);
 	/** The board as the server has it. */
 	const take = (document: WhiteboardDocument) => {
 		const both = boardStore.takeDocument(document, boardId, away);
+		if (!boardStore.hasUnsaved(boardId)) {
+			// What the server has it can keep. And nothing is left here that it does not take.
+			board.limit = Math.max(board.limit, boardStore.bytes(boardId));
+			refuse(board, null);
+		}
+		fits(boardId, board);
 		confirmPaint(boardId);
 		return both;
 	};
 	/** What was painted is stored first. Then it is on the board, which is saved like the rest. */
-	const savePaint = () => commitUnsentLayers(boardId, left).then(() => {
-		if (!left || !board.joined || openBoards.get(boardId) !== board) return;
-		if (allSaved()) end();
+	const savePaint = () => commitUnsentLayers(boardId, board.left).then(() => {
+		if (!board.left || !board.joined || openBoards.get(boardId) !== board) return;
+		if (allSaved(boardId)) end();
 		else flushSnapshotSave(boardId);
 	});
 
 	const onBoard = (payload: WhiteboardJoinedPayload) => {
 		if (payload.boardId !== boardId) return;
-		if (left && boardOwner() !== owner) {
+		if (board.left && boardOwner() !== owner) {
 			end();
 			forgetBoard(boardId);
 			return;
 		}
 		board.asked = Math.max(0, board.asked - 1);
+		// The server leaves out what moves too fast and does not say so. All that went out before this answer is done with.
+		board.live = 0;
 		// The board as it was before the last save. It brings nothing new, and what was changed back here since
 		// would be taken for saved. Asked for before that save, it does not even say that the server lacks it.
 		const earlier = board.sent?.document.version === payload.document.version;
@@ -445,13 +511,16 @@ export function createSyncSession(
 		const both = earlier ? 0 : take(payload.document);
 		const canWrite = typeof payload.capability !== 'object' || payload.capability.write;
 		board.joined = true;
-		board.changes = 0;
+		board.write = canWrite;
+		if (!canWrite) board.checked = false;
 		stopWaiting(board);
 		if (!earlier) board.sent = null;
 		away = false;
+		refuse(board, canWrite || !boardStore.wouldLose(boardId) ? null : 'READ_ONLY');
 		if (canWrite) flushSnapshotSave(boardId);
-		if (left) {
-			if (!canWrite || allSaved()) end();
+		if (openBoards.get(boardId) !== board) return;
+		if (board.left) {
+			if (!canWrite || allSaved(boardId)) end();
 			else void savePaint();
 			return;
 		}
@@ -462,7 +531,7 @@ export function createSyncSession(
 		}
 		boardFlowRuns.set(canWrite && typeof payload.capability === 'object' && payload.capability.flowRuns === true);
 		boardSyncReady.set(true);
-		boardSyncError.set(canWrite ? null : 'This board is read-only for your role or device.');
+		boardSyncError.set(canWrite ? null : 'READ_ONLY');
 		if (both > 0) handlers.onKeptBoth?.(both);
 	};
 
@@ -470,26 +539,30 @@ export function createSyncSession(
 	const unsubEvents = subscribeWhiteboardEvents({
 		onJoined: onBoard,
 		onLeft: (payload) => {
-			if (payload.boardId !== boardId || left) return;
+			if (payload.boardId !== boardId || board.left) return;
 			boardSyncReady.set(false);
 		},
 		onSnapshot: (payload) => {
 			if (payload.boardId !== boardId || !board.joined) return;
+			const rules = JSON.stringify(get(policy));
 			take(payload.document);
-			if (left) void savePaint();
+			if (board.left) void savePaint();
+			// Whoever could only look may be able to draw now. Only the server knows.
+			else if (!board.write && JSON.stringify(get(policy)) !== rules) askForBoard(boardId);
 		},
 		onPatch: (payload) => {
 			// After leaving, the store shows another board; the saved one brings what others draw.
-			if (payload.boardId !== boardId || left) return;
-			applyRemotePatch(payload);
-			handlers.onRemotePatch?.(payload);
+			if (payload.boardId !== boardId || board.left) return;
+			const moved = (payload.patch as { op?: string } | undefined)?.op === 'update' && plenty(board, bytesOf(payload.patch));
+			if (boardStore.tryOut(() => applyRemotePatch(payload), () => moved || mayStay(boardId, board))) handlers.onRemotePatch?.(payload);
+			else fits(boardId, board);
 		},
 		onCursor: (payload) => {
-			if (payload.boardId !== boardId || left) return;
+			if (payload.boardId !== boardId || board.left) return;
 			handlers.onRemoteCursor?.(payload);
 		},
 		onPresence: (payload) => {
-			if (payload.boardId !== boardId || left) return;
+			if (payload.boardId !== boardId || board.left) return;
 			handlers.onPresence?.(payload);
 		},
 		onAck: (payload: WhiteboardAckPayload) => {
@@ -497,13 +570,9 @@ export function createSyncSession(
 			if (typeof payload.version === 'number') {
 				boardStore.setVersion(payload.version, boardId);
 			}
-			// The answer to a save names no patch; that to a patch has at least an empty name.
-			if ((payload.patchId as string | null) !== null) {
-				board.changes = Math.max(0, board.changes - 1);
-				return;
-			}
-			// The server counts up by one with each save.
-			if (!board.sent || payload.version !== board.sent.document.version + 1) return;
+			if ((payload.patchId as string | null) !== null) board.live = Math.max(0, board.live - 1);
+			// The answer to a save names no patch; that to a patch has at least an empty name. The server counts up by one with each save.
+			if ((payload.patchId as string | null) !== null || !board.sent || payload.version !== board.sent.document.version + 1) return;
 			stopWaiting(board);
 			if (board.sent.again) {
 				// It does not say which of them it took. The board does.
@@ -514,7 +583,12 @@ export function createSyncSession(
 			boardStore.confirmSaved(boardId, board.sent.document, board.sent.through);
 			confirmPaint(boardId);
 			board.sent = null;
-			if (left) {
+			board.checked = false;
+			if (board.refused) {
+				refuse(board, null);
+				boardSyncError.set(null);
+			}
+			if (board.left) {
 				if (boardStore.hasUnsaved(boardId)) flushSnapshotSave(boardId);
 				else void savePaint();
 			} else if (boardStore.hasUnsaved(boardId) && !snapshotTimers.has(boardId)) {
@@ -522,18 +596,39 @@ export function createSyncSession(
 			}
 		},
 		onError: (payload) => {
-			if (payload.boardId && payload.boardId !== boardId) return;
-			const onlySaves = payload.code === 'RATE_LIMITED' || payload.code === 'VERSION_CONFLICT';
-			// Any other refusal does not say what it refuses. While live changes are unanswered it is taken for one of those.
-			if (!onlySaves && (board.changes > 0 || !payload.boardId)) {
-				board.changes = Math.max(0, board.changes - 1);
-				if (!left) handleSyncError(payload, channelId, handlers);
+			// An error without a board is that of a pointer. A save of which there were too many at once is made again by boardSocket.ts.
+			if (payload.boardId !== boardId || payload.code === 'RATE_LIMITED') return;
+			// The first two are about a save. Any other can be about a live change, and the save under way is still waited for.
+			if (board.live && !['VERSION_CONFLICT', 'PAYLOAD_TOO_LARGE'].includes(payload.code)) board.live -= 1;
+			else stopWaiting(board);
+			if (payload.code === 'VERSION_CONFLICT') {
+				// Somebody else saved first. Theirs comes with the join, and this person's is saved on top.
+				clearPendingUpdates(boardId);
+				cancelSnapshotSave(boardId);
+				rejoinAfterConflict(boardId, board);
+			} else if (payload.code === 'PAYLOAD_TOO_LARGE') {
+				// Only a save is ever that large, and this server keeps less than the app thought.
+				if (board.sent) board.limit = Math.min(board.limit, bytesOf(board.sent.document) - 1);
+				board.sent = null;
+				if (!fits(boardId, board) && board.left) return end();
+			} else if (payload.code === 'READ_ONLY' && board.joined && board.write && (!board.checked || board.asked)) {
+				// The server says this as well when the rules of the board have changed while a save was under way.
+				// So it is asked for the board, which says who may draw on it now.
+				clearPendingUpdates(boardId);
+				cancelSnapshotSave(boardId);
+				if (!board.checked) askForBoard(boardId);
+				board.checked = true;
 				return;
+			} else {
+				// Refused: a save, or a live change, and then a save is refused as well. It stays here and goes with the next change.
+				if (board.left) return end();
+				const unsaved = board.joined && boardStore.hasUnsaved(boardId);
+				// It just said that this person may draw, so it is something else.
+				const code = payload.code === 'READ_ONLY' && board.joined && board.write ? 'FAILED' : payload.code;
+				if (unsaved && boardStore.wouldLose(boardId)) refuse(board, code);
+				if (!unsaved || ['DESKTOP_REQUIRED', 'READ_ONLY'].includes(code)) boardSyncError.set(code);
 			}
-			// Refused: it stays unsaved here, and goes with the next change.
-			if (payload.code !== 'RATE_LIMITED') stopWaiting(board);
-			if (left && !onlySaves) return end();
-			handleSyncError(payload, channelId, left ? {} : handlers);
+			if (!board.left) handlers.onError?.(payload);
 		},
 		onDisconnect: () => {
 			// Until a fresh whiteboard:joined brings the board nothing is sent. What is drawn
@@ -543,9 +638,11 @@ export function createSyncSession(
 			board.joined = false;
 			stopWaiting(board);
 			board.sent = null;
-			board.asked = board.changes = 0;
+			board.live = board.asked = 0;
+			board.checked = false;
+			refuse(board, null);
 			away = true;
-			if (!left) boardSyncReady.set(false);
+			if (!board.left) boardSyncReady.set(false);
 		}
 	});
 
@@ -553,7 +650,13 @@ export function createSyncSession(
 	// Undo/redo ('replace') stays local-only — it is persisted via snapshot.
 	setPatchListener((type, payload) => {
 		scheduleSnapshotSave(boardId);
-		if (!board.joined) return;
+		passOn(type, payload);
+		// What was refused is erased again: there is nothing left to say about it.
+		if (board.refused && !boardStore.wouldLose(boardId)) refuse(board, null);
+	});
+	function passOn(type: string, payload: unknown): void {
+		// What moves is looked at once for all of it, when it is sent.
+		if (type === 'update' ? !board.joined : !shared(boardId, board)) return;
 		switch (type) {
 			case 'create':
 				emitCreatePatch(boardId, payload as BoardElement);
@@ -593,7 +696,7 @@ export function createSyncSession(
 				break;
 			}
 		}
-	});
+	}
 
 	// Debounced snapshot persistence on any local mutation.
 	const unsubDirty = isDirty.subscribe((dirty) => {
@@ -608,8 +711,8 @@ export function createSyncSession(
 		if (document.hidden) flushSnapshotSave(boardId);
 	};
 	const onBeforeUnload = (event: BeforeUnloadEvent) => {
-		// Without a connection, or behind a save that is still on its way, closing the page would lose it.
-		const held = !board.joined || !!board.sent?.wait;
+		// Without a connection, behind a save that is still on its way, or not taken by the server: closing the page would lose it.
+		const held = !board.joined || !!board.sent?.wait || !!board.refused || !fits(boardId, board);
 		flushSnapshotSave(boardId);
 		if ((held && boardStore.hasUnsaved(boardId)) || hasUnstoredPaint(boardId)) event.preventDefault();
 	};
@@ -624,9 +727,11 @@ export function createSyncSession(
 		clearPendingUpdates(boardId);
 		unsubEvents();
 		leaveWhiteboard(boardId);
-		if (!boardStore.hasUnsaved(boardId)) boardStore.forget(boardId, true);
 		document.removeEventListener('visibilitychange', onVisChange);
 		window.removeEventListener('beforeunload', onBeforeUnload);
+		if (allSaved(boardId)) return boardStore.forget(boardId, true);
+		leftBehind.add(boardId);
+		window.addEventListener('beforeunload', askForLeftBehind);
 	}
 
 	return {
@@ -636,8 +741,8 @@ export function createSyncSession(
 			flushSnapshotSave(boardId);
 			setPatchListener(null);
 			unsubDirty();
-			left = true;
-			if (allSaved()) end();
+			board.left = true;
+			if (allSaved(boardId)) end();
 			else {
 				// Whoever clears the board on screen after this does not clear what is still to be saved.
 				boardStore.setBoardId('');
@@ -645,6 +750,8 @@ export function createSyncSession(
 			}
 			boardSyncReady.set(false);
 			boardSyncError.set(null);
+			boardRefused.set(null);
+			boardFill.set(0);
 		}
 	};
 }

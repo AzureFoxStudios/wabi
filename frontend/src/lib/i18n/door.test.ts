@@ -19,6 +19,14 @@ describe('the text that comes with the sign-in page', () => {
 		}
 	});
 
+	test('an invitation brings all its words with it: its page does not wait for the whole file', async () => {
+		const files = ['routes/join/+page.svelte', 'lib/hosting/plainProblem.ts', 'lib/hosting/community.ts', 'lib/hosting/joining.ts', 'lib/components/ui/PasswordField.svelte'];
+		const text = (await Promise.all(files.map((file) => Bun.file(new URL(`../../${file}`, import.meta.url)).text()))).join('\n');
+		const named = [...text.matchAll(/'([a-z_]+)\.[a-z_.]+'/g)].map((match) => match[1]).filter((section) => section in en);
+		expect(new Set(named).size).toBeGreaterThan(2);
+		for (const section of named) expect(DOOR_SECTIONS as readonly string[]).toContain(section);
+	});
+
 	test('a language of our own has both forms and is known to be complete', () => {
 		for (const pack of listLanguagePacks()) {
 			expect(pack.complete).toBe(true);

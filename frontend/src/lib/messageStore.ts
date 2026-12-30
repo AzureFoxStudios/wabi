@@ -19,6 +19,7 @@ import { MESSAGE_QUEUE_OWNERSHIP_ERROR } from './wabidb/queue/groupPolicy';
 import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, prepareIncomingE2eeMessage } from './e2ee';
 import { E2EE_OBSERVED, E2EE_READ, isE2eeObserved, isE2eeRead, keepE2eeRead, rememberE2eeRead, sealedBesideWords } from './e2eeEnvelope';
 import { shouldAttemptE2eeForChannelType } from './e2eeChannelPolicy';
+import { isLiveRetention } from '../../../shared/messageRetention.js';
 import { findRow, inRuns, roomOf, rowsAt, runsOf } from './historyRuns';
 import { showToast } from './toast';
 import { _ } from './i18n';
@@ -174,6 +175,12 @@ async function shouldAttemptE2eeForChannel(channelId: string): Promise<boolean> 
 	}
 }
 
+/** "Nothing is saved" holds for this device too: what is said in a room set to Live never waits in its queue. */
+async function neverWaits(channelId: string): Promise<boolean> {
+	const { channels } = await import('./channelStore');
+	return isLiveRetention(get(channels).find((candidate) => candidate.id === channelId)?.autoDeleteAfter);
+}
+
 export function markMessagesAsRead(): void {
 	const sock = getSocket();
 	if (sock) sock.emit('mark-messages-as-read');
@@ -267,6 +274,7 @@ export async function sendMessage(
 			return { ok: false, reason: 'queue_failed', told: true };
 		}
 	}
+	const later = (await neverWaits(channelId)) ? null : db;
 	// Encryption can cross a reconnect, logout, or server switch. A stale socket
 	// must never receive a message prepared for another account or server.
 	if (normalizeServerUrl(getServerUrl()) !== server || authSessionGeneration(server) !== generation ||
@@ -276,7 +284,7 @@ export async function sendMessage(
 	if (!groupMembership.acceptsContent(channelId)) return { ok: false, reason: 'no_channel' };
 	const sock = getSocket();
 	const online = Boolean(sock && get(connected) && sock.connected !== false);
-	if (!online && !db) return { ok: false, reason: 'no_socket' };
+	if (!online && !later) return { ok: false, reason: 'no_socket' };
 
 	const clientMessageId = createClientMessageId(channelId);
 	const me = get(currentUser);
@@ -324,7 +332,7 @@ export async function sendMessage(
 	}
 	addOwnRow(channelId, optimisticMessage);
 
-	if (db && !online) {
+	if (later && !online) {
 		const groupRealm = groupMembership.realm();
 		const lease = groupMembership.tracks(channelId) ? groupMembership.capture(channelId) : null;
 		let sessionCurrent = true;
@@ -334,7 +342,7 @@ export async function sendMessage(
 		const canUpdate = () => sessionCurrent && authSessionGeneration(server) === generation && normalizeServerUrl(getServerUrl()) === server &&
 			groupMembership.realm() === groupRealm && getGuestSessionId() === guest && (!lease || groupMembership.current(lease));
 		try {
-			await db.enqueue({
+			await later.enqueue({
 				scopeId: 'corechat',
 				type: 'send-message',
 				payload: { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId }
@@ -442,7 +450,7 @@ export async function editMessage(channelId: string, messageId: string, newText:
 		return false;
 	};
 	const sock = getSocket();
-	if (!sock) return refused('edit_offline');
+	if (!sock || (!get(connected) && await neverWaits(channelId))) return refused('edit_offline');
 	messageId = presentId(channelId, messageId);
 	if (isUnsentRow({ id: messageId })) return refused('edit_too_early');
 	const matches = (m: Message) => m.id === messageId;
@@ -583,10 +591,11 @@ export function _incrementUnreadCount(channelId: string, messageId: string): voi
 export function _appendOptimisticMessage(channelId: string, message: Message): void { addOwnRow(channelId, message); }
 /** A row the server has given no id yet, or refused: no edit, reaction, reply or delete can reach it. */
 export const isUnsentRow = (message: { id?: string }): boolean => String(message.id ?? '').startsWith('optimistic:');
-/** Going out of a live room lets go of what was said there. What this person could not send stays, or their words would be lost. */
-export function leaveLiveRoom(channelId: string): void {
+/** Nobody here is inside this live room: what was said there goes. What this person could not send stays, or their words would be lost. */
+export function _letGoOfLiveRoom(channelId: string): void {
 	channelMessages.update((state) => {
-		const { [channelId]: rows = [], ...rest } = state;
+		if (!state[channelId]) return state;
+		const { [channelId]: rows, ...rest } = state;
 		const unsent = rows.filter(isUnsentRow);
 		return unsent.length ? { ...rest, [channelId]: unsent } : rest;
 	});

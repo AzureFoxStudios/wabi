@@ -17,7 +17,7 @@ mock.module('$app/environment', () => ({ browser: false, dev: false, building: f
 let line = true;
 const online = writable(true);
 mock.module('./socketConnection', () => ({ getSocket: () => (line ? socket : null), connected: online }));
-let keepForLater: null | (() => Promise<string>) = null;
+let keepForLater: null | ((...what: unknown[]) => Promise<string>) = null;
 mock.module('$lib/wabidb', () => ({ getWabiDB: () => keepForLater && { enqueue: keepForLater } }));
 const toasts: string[] = [];
 mock.module('./toast', () => ({ showToast: (text: string) => { toasts.push(text); } }));
@@ -32,7 +32,7 @@ mock.module('./e2ee', () => ({
 const channels = writable<any[]>([]);
 mock.module('./channelStore', () => ({ channels }));
 
-const { editMessage, channelMessages, rejectPendingEdit, settlePendingEdit, _updateOptimisticMessage } = await import('./messageStore');
+const { editMessage, sendMessage, channelMessages, rejectPendingEdit, settlePendingEdit, _updateOptimisticMessage } = await import('./messageStore');
 const { contentStaysOnDevice } = await import('./privacy/contentEgress');
 const { keepE2eeRead, markE2eeObserved, rememberE2eeRead } = await import('./e2eeEnvelope');
 const { currentUser } = await import('./presenceStore');
@@ -209,6 +209,24 @@ describe('a refused edit', () => {
 		expect((get(channelMessages).general[0] as any).text).toBe('accepted');
 		expect(toasts.length).toBe(before);
 	});
+});
+
+test('what is said in a live room never waits on this device: without a line it stays in its field', async () => {
+	const kept: unknown[] = [];
+	keepForLater = async (...what: unknown[]) => { kept.push(what); return 'a1'; };
+	online.set(false);
+	channels.set([{ id: 'tonight', type: 'text', autoDeleteAfter: 'live' }, { id: 'dm-9', type: 'dm', autoDeleteAfter: 'live' }, { id: 'general', type: 'text', autoDeleteAfter: '24h' }]);
+	channelMessages.set({ tonight: [{ ...base, id: 'live_1', text: 'here' } as any] });
+	for (const room of ['tonight', 'dm-9']) expect(await sendMessage(room, 'only for now')).toEqual({ ok: false, reason: 'no_socket' });
+	expect(await editMessage('tonight', 'live_1', 'only for now')).toBe(false);
+	expect(toasts).toEqual(['Not connected. The message was not changed.']);
+	expect(get(channelMessages)).toEqual({ tonight: [expect.objectContaining({ id: 'live_1', text: 'here' })] });
+	expect(kept).toEqual([]);
+
+	// Everywhere else it waits, as before.
+	expect(await sendMessage('general', 'later')).toMatchObject({ ok: true, queuedOffline: true });
+	expect(kept).toHaveLength(1);
+	expect(emitted).toEqual([]);
 });
 
 describe('a refused delete', () => {

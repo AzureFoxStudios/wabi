@@ -54,17 +54,18 @@ function getUploadAuthHeaders(includeJsonContentType = false): Record<string, st
 
 /** The server does not take the file and says why. `answer` also holds the code and the end of a mute or time-out. */
 export class UploadRefusedError extends Error {
+	readonly status = 403;
 	constructor(readonly answer: { error: string; code?: string; until?: string | null }) {
 		super(answer.error);
 		this.name = 'UploadRefusedError';
 	}
 }
 
-/** A refusal in the server's own words (guests, room rules); any other failure keeps its status. */
-async function uploadRefusal(response: Response, fallback: string): Promise<Error> {
-	if (response.status !== 403) return new Error(fallback);
-	const payload = await response.json().catch(() => null);
-	return typeof payload?.error === 'string' && payload.error.trim() ? new UploadRefusedError(payload) : new Error(fallback);
+/** A refusal in the server's own words (guests, room rules). Every failure keeps its status. */
+async function uploadRefusal(response: Response, fallback: string): Promise<Error & { status: number }> {
+	const payload = response.status === 403 ? await response.json().catch(() => null) : null;
+	return typeof payload?.error === 'string' && payload.error.trim() ? new UploadRefusedError(payload)
+		: Object.assign(new Error(fallback), { status: response.status });
 }
 
 function getResumeStorageKey(realm: string | null, channelId: string, file: File): string {
@@ -254,8 +255,9 @@ export async function uploadFileResumable(
 				uploadedThisChunk = true;
 			} catch (error) {
 				assertCurrent();
-				// Asked again, the server would say the same.
-				if (error instanceof UploadRefusedError || attempt >= RESUMABLE_UPLOAD_MAX_RETRIES) {
+				// The server no longer lets this person upload here: asking again changes nothing.
+				const refused = (error as { status?: number }).status === 403;
+				if (refused || attempt >= RESUMABLE_UPLOAD_MAX_RETRIES) {
 					throw error;
 				}
 				await new Promise((resolve) => setTimeout(resolve, attempt * 400));

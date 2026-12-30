@@ -3,14 +3,13 @@
  * Reconnection logic with exponential backoff and failover candidate rotation
  */
 
-import { normalizeServerUrl, getServerUrl, setConfiguredServerUrl, getConfiguredServerRememberPreference } from './serverUrl';
+import { normalizeServerUrl, getServerUrl, moveToServerAddress } from './serverUrl';
 import { authSessionGeneration, getAuthToken, getStoredDbUserId, getStoredUsername, setAuthToken, setStoredDbUserId, setStoredUsername } from './authSession';
 import { canCarrySessionTo, getPinnedCommunityRoster, refreshCommunityRoster } from './communityRoster';
 
 const defaultDependencies = {
 	getServerUrl,
-	setConfiguredServerUrl,
-	getConfiguredServerRememberPreference,
+	moveToServerAddress,
 	authSessionGeneration,
 	getAuthToken,
 	getStoredDbUserId,
@@ -168,7 +167,7 @@ export class SocketReconnectionManager {
 			this.dependencies.setAuthToken(token, nextUrl);
 			this.dependencies.setStoredUsername(this.dependencies.getStoredUsername(currentUrl), nextUrl);
 			this.dependencies.setStoredDbUserId(accountId, nextUrl);
-			this.dependencies.setConfiguredServerUrl(nextUrl, this.dependencies.getConfiguredServerRememberPreference());
+			this.dependencies.moveToServerAddress(nextUrl);
 			this.currentFailoverCandidateIndex = nextIndex;
 			console.warn(`[SocketReconnectionManager] Rotating backend endpoint: ${currentUrl} -> ${nextUrl}`);
 			return { rotated: true, nextUrl };

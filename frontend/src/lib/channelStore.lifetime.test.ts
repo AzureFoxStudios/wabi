@@ -58,7 +58,7 @@ test('when no answer comes the server is asked what holds now, and nobody guesse
 	for (const nothing of [gone, tired]) {
 		// It was saved, only the answer got lost.
 		await pickAnHour({ autoDeleteAfter: '7d' }, nothing, holds('1h'));
-		expect([row().autoDeleteAfter, said.length, sent.length]).toEqual(['1h', 0, 1]);
+		expect([row().autoDeleteAfter, said.length, sent.length]).toEqual(['1h', 0, 0]);
 
 		// It was not: the earlier time holds, here one that somebody else changed since.
 		await pickAnHour({ autoDeleteAfter: '7d' }, nothing, holds('forever'));
@@ -75,8 +75,63 @@ test('when no answer comes the server is asked what holds now, and nobody guesse
 			channels.update((list) => list.map((room) => ({ ...room, autoDeleteAfter: '1h' })));
 			return nothing();
 		}, nothing);
-		expect([row().autoDeleteAfter, said.length, sent.length]).toEqual(['1h', 0, 1]);
+		expect([row().autoDeleteAfter, said.length, sent.length]).toEqual(['1h', 0, 0]);
 	}
+});
+
+/** A change that stays on its way until the test lets the server answer. */
+function slowServer(): { asked: string[]; answers: ((response: Response) => void)[] } {
+	const asked: string[] = [];
+	const answers: ((response: Response) => void)[] = [];
+	globalThis.fetch = ((_url: string, init?: RequestInit) => {
+		asked.push(init?.method === 'PUT' ? JSON.parse(String(init.body)).retention : '?');
+		return new Promise<Response>((resolve) => { answers.push(resolve); });
+	}) as unknown as typeof fetch;
+	return { asked, answers };
+}
+const yes = () => new Response('{}');
+const turn = () => new Promise((done) => setTimeout(done, 0));
+
+test('of several quick picks only the last one counts, and an answer never undoes a later pick', async () => {
+	channels.set([{ id: 'dm-1', name: 'Kai', createdAt: 0, type: 'dm', autoDeleteAfter: '7d' } as any]);
+	const { asked, answers } = slowServer();
+	const picks = ['1h', '24h', 'forever'].map((time) => updateChannelSettings('dm-1', { autoDeleteAfter: time }));
+	await turn();
+	expect(asked).toEqual(['1h']);
+	answers[0](yes());
+	await turn();
+	expect(row().autoDeleteAfter).toBe('1h');
+	// Nobody needs the one in between any more.
+	expect(asked).toEqual(['1h', 'forever']);
+	answers[1](yes());
+	await Promise.all(picks);
+	expect(row().autoDeleteAfter).toBe('forever');
+	// The time is saved by then. Said a second time over the other connection it could undo a newer one.
+	expect([said, sent]).toEqual([[], []]);
+});
+
+test('what the live connection said meanwhile is newer than the answer', async () => {
+	channels.set([{ id: 'dm-1', name: 'Kai', createdAt: 0, type: 'dm', autoDeleteAfter: '7d' } as any]);
+	const { answers } = slowServer();
+	const pick = updateChannelSettings('dm-1', { autoDeleteAfter: '1h' });
+	await turn();
+	channels.update((list) => list.map((room) => ({ ...room, autoDeleteAfter: '30d' })));
+	answers[0](yes());
+	await pick;
+	expect(row().autoDeleteAfter).toBe('30d');
+	expect(said).toEqual([]);
+});
+
+test('the other settings of a room go along with a time, and the two numbers of a live room only with it', async () => {
+	channels.set([{ id: 'r1', name: 'hall', createdAt: 0, type: 'text', autoDeleteAfter: '7d' } as any]);
+	globalThis.fetch = (async () => yes()) as unknown as typeof fetch;
+	await updateChannelSettings('r1', { autoDeleteAfter: '1h', name: 'kitchen' });
+	await updateChannelSettings('r1', { autoDeleteAfter: 'live', liveTtlMs: 60_000 });
+	expect(sent).toEqual([
+		['update-channel-settings', { channelId: 'r1', settings: { name: 'kitchen' } }],
+		['update-channel-settings', { channelId: 'r1', settings: { autoDeleteAfter: 'live', liveTtlMs: 60_000 } }]
+	]);
+	expect(get(channels)[0]).toMatchObject({ name: 'kitchen', autoDeleteAfter: 'live' });
 });
 
 test('a room somebody just made knows its time when the server says it', async () => {

@@ -19,9 +19,11 @@ import { showToast } from './toast';
 import { _ } from './i18n';
 import { sharedReorderBatch } from './channelReorder';
 import { captureGroupAccess, groupMembership } from './groupAccess';
-import { isLiveRetention } from '../../../shared/messageRetention.js';
+import { holdsChat, isLiveRoom } from './channelTypes';
+import { insideRoom } from './historyRuns';
 import { parseRetentionTimeline } from './messageRetentionTimeline';
 import { roomRetention } from './retentionDisplay';
+import { noAnswer } from './signingIn';
 
 export const channels = writable<Channel[]>([]);
 export const pinnedChannels = writable<Channel[]>([]);
@@ -148,31 +150,39 @@ socket.subscribe((next) => {
 	policySocket?.on('voice-channel-admitted', onVoiceAdmitted);
 });
 
-export function joinChannel(channelId: string): void {
+/**
+ * Ask the server for a room: what was said there last, and what is said from now on. False when it did not let this
+ * person in; they have been told why. After a lost connection the rooms in view are asked for again by themselves.
+ * At the door of a live room nothing is asked: its words come once somebody goes in (liveVisit.ts).
+ */
+export async function joinChannel(channelId: string): Promise<boolean> {
 	const sock = getSocket();
-	if (!sock || !channelId) return;
+	if (!sock || !channelId) return true;
+	const room = getChannelById(channelId);
+	if (room && holdsChat(room) && isLiveRoom(room) && !insideRoom(channelId)) return true;
 	const socketId = sock.id;
 	let hasAccess: () => boolean;
 	try { hasAccess = captureGroupAccess(channelId); }
-	catch { showToast('You no longer have access to this group', 'error'); return; }
-	void ensureChannelMembership(channelId).then(() => {
+	catch { showToast('You no longer have access to this group', 'error'); return false; }
+	try {
+		await ensureChannelMembership(channelId);
 		if (hasAccess() && getSocket() === sock && (!socketId || sock.id === socketId)) sock.emit('join-channel', channelId);
-	}).catch((error: unknown) => {
-		if (getSocket() === sock && sock.id === socketId) showToast(error instanceof Error ? error.message : 'Could not open channel', 'error');
-	});
+		return true;
+	} catch (error) {
+		if (getSocket() !== sock || sock.id !== socketId) return true;
+		// The line went down on the way: the room says so itself, and is asked for again when it is back.
+		if (noAnswer(error) && sock.connected === false) return true;
+		showToast(noAnswer(error) ? get(_)('messages.room_no_answer') : error instanceof Error ? error.message : 'Could not open channel', 'error');
+		return false;
+	}
 }
 
 export function switchChannel(channelId: string): void {
 	if (!channelId) return;
 	if (!groupMembership.acceptsContent(channelId)) return;
 	persistLastChannel(channelId);
-	const currentChannelId = get(currentChannel);
-	if (currentChannelId !== channelId) {
-		const previousChannel = get(channels).find((channel) => channel.id === currentChannelId);
-		currentChannel.set(channelId);
-		if (isLiveRetention(previousChannel?.autoDeleteAfter)) void import('./messageStore').then(({ leaveLiveRoom }) => leaveLiveRoom(currentChannelId));
-	}
-	joinChannel(channelId);
+	if (get(currentChannel) !== channelId) currentChannel.set(channelId);
+	void joinChannel(channelId);
 }
 
 export type CreateableChannelType = 'text' | 'announcement' | 'voice' | 'forum' | 'gallery' | 'wiki' | 'stage' | 'lore' | 'planning' | 'reception' | 'category';
@@ -362,6 +372,44 @@ async function readRetentionChoice(channelId: string): Promise<string | null | u
 	}
 }
 
+/**
+ * Asks the server for another time and then shows what holds. False when that is not the new one; the
+ * person has been told. The live connection speaks in order, so what it said meanwhile is newer than an
+ * answer that comes now.
+ */
+async function changeLifetime(channelId: string, value: string | number | null): Promise<boolean> {
+	const context = voicePolicyKey(channelId);
+	const before = getChannelById(channelId)?.autoDeleteAfter;
+	let answer = await persistRetentionChoice(channelId, value);
+	if (answer !== 'not saved') {
+		let held = answer === 'saved' ? value : await readRetentionChoice(channelId);
+		if (context !== voicePolicyKey(channelId)) return false;
+		const told = getChannelById(channelId)?.autoDeleteAfter;
+		if (told !== before) held = told;
+		// With no answer at all the room shows no time until the server says one.
+		channels.update((list) => list.map((ch) => ch.id === channelId ? { ...ch, autoDeleteAfter: held as Channel['autoDeleteAfter'] } : ch));
+		if (answer === 'unknown' && held !== undefined) answer = roomRetention({ autoDeleteAfter: held }) === roomRetention({ autoDeleteAfter: value }) ? 'saved' : 'not saved';
+	}
+	if (answer !== 'saved') showToast(get(_)(answer === 'unknown' ? 'dmconv.lifetime_unknown' : 'file_offers.save_error'), 'error');
+	return answer === 'saved';
+}
+
+/** The newest pick of a time for each room. They go to the server one after the other, or an earlier one could win over a later one. */
+const lifetimePicks = new Map<string, { done: Promise<boolean> }>();
+function pickLifetime(channelId: string, value: string | number | null): Promise<boolean> {
+	const room = voicePolicyKey(channelId);
+	const earlier = lifetimePicks.get(room)?.done;
+	const mine = {} as { done: Promise<boolean> };
+	lifetimePicks.set(room, mine);
+	return (mine.done = (async () => {
+		await earlier;
+		// Another one was picked while this one waited: nobody needs it any more.
+		if (lifetimePicks.get(room) !== mine) return true;
+		try { return await changeLifetime(channelId, value); }
+		finally { if (lifetimePicks.get(room) === mine) lifetimePicks.delete(room); }
+	})());
+}
+
 async function persistVoicePolicy(channelId: string, value: NonNullable<Channel['voiceSettings']>): Promise<Channel['voiceSettings']> {
 	const token = getAuthToken();
 	if (!token) throw new Error('Sign in again before changing voice settings.');
@@ -386,30 +434,16 @@ export async function updateChannelSettings(channelId: string, settings: {
 	persistMessages?: boolean;
 	watchQueueEnabled?: boolean;
 	forceSpoiler?: boolean;
+	/** A live room: how long a message stays, and how many. */
+	liveTtlMs?: number;
+	liveCap?: number;
 }): Promise<void> {
 	const sock = getSocket();
 	if (!sock) return;
 	const context = voicePolicyKey(channelId);
 	const isCurrent = () => getSocket() === sock && context === voicePolicyKey(channelId);
 
-	if (settings.autoDeleteAfter !== undefined) {
-		const before = getChannelById(channelId)?.autoDeleteAfter;
-		let answer = await persistRetentionChoice(channelId, settings.autoDeleteAfter);
-		if (answer === 'unknown') {
-			let held = await readRetentionChoice(channelId);
-			if (context !== voicePolicyKey(channelId)) return;
-			// The live connection may have said it meanwhile.
-			const told = getChannelById(channelId)?.autoDeleteAfter;
-			if (held === undefined && told !== before) held = told;
-			// With no answer at all the room shows no time until the server says one.
-			channels.update((list) => list.map((ch) => ch.id === channelId ? { ...ch, autoDeleteAfter: held } : ch));
-			if (held !== undefined) answer = roomRetention({ autoDeleteAfter: held }) === roomRetention(settings) ? 'saved' : 'not saved';
-		}
-		if (answer !== 'saved') {
-			showToast(get(_)(answer === 'unknown' ? 'dmconv.lifetime_unknown' : 'file_offers.save_error'), 'error');
-			return;
-		}
-	}
+	if (settings.autoDeleteAfter !== undefined && !(await pickLifetime(channelId, settings.autoDeleteAfter))) return;
 
 	if (!isCurrent()) return;
 	if (settings.voiceSettings !== undefined) {
@@ -428,13 +462,15 @@ export async function updateChannelSettings(channelId: string, settings: {
 		...ch,
 		...(settings.name !== undefined ? { name: settings.name } : {}),
 		...(settings.description !== undefined ? { description: settings.description } : {}),
-		...(settings.autoDeleteAfter !== undefined ? { autoDeleteAfter: settings.autoDeleteAfter as any } : {}),
 		...(settings.persistMessages !== undefined ? { persistMessages: settings.persistMessages } : {}),
 		...(settings.watchQueueEnabled !== undefined ? { watchQueueEnabled: settings.watchQueueEnabled } : {}),
 		...(settings.forceSpoiler !== undefined ? { forceSpoiler: settings.forceSpoiler } : {}),
 		...(settings.voiceSettings !== undefined ? { voiceSettings: settings.voiceSettings } : {})
 	} : ch));
-	sock.emit('update-channel-settings', { channelId, settings });
+	// The time is saved already, and said twice it could undo a newer one. A live room's two numbers only count together with it.
+	const { autoDeleteAfter: _saved, ...others } = settings;
+	const rest = settings.liveTtlMs === undefined && settings.liveCap === undefined ? others : settings;
+	if (Object.keys(rest).length > 0) sock.emit('update-channel-settings', { channelId, settings: rest });
 }
 
 export function _updatePinnedChannels(): void { updatePinnedChannels(); }

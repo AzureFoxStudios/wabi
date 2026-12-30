@@ -19,6 +19,7 @@
 import { get } from 'svelte/store';
 import { addressIsToBlame, canKeepKeys } from '../canKeepKeys';
 import type { E2eeRoomStatus } from '../e2ee';
+import { E2eeUnansweredError } from '../e2eeSendFailure';
 import { _ } from '../i18n';
 import type { Translate } from '../i18n/translate';
 import { privacyWords, retentionFact, retentionLabel } from '../privacy/privacyState';
@@ -221,6 +222,8 @@ export function dmEncryptionError(action: DmEncryptionAction, error: unknown): D
 	if (message.includes('missing') && message.includes('device')) {
 		return { action, title: 'Some devices aren’t ready yet', text: `Everyone needs an updated Wabi on their device first. ${tail}` };
 	}
+	// The request may have gone through: nobody could say it afterwards.
+	if (action === 'enable' && error instanceof E2eeUnansweredError) return { action, title: "Couldn't check whether encryption is on now", text: 'The server did not answer. Try again.' };
 	return { action, title: FAILED[action], text: tail };
 }
 

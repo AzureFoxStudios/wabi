@@ -29,7 +29,8 @@
 	import { NO_ROOM_YET } from '$lib/channelStore';
 	import { followGrowth } from '$lib/actions/followGrowth';
 	import { isOwnMessage } from '$lib/messageDelivery';
-	import { channelFirstUnread, channelUnreadCounts, forgetFirstUnread, leaveLiveRoom } from '$lib/messageStore';
+	import { channelFirstUnread, channelUnreadCounts, forgetFirstUnread } from '$lib/messageStore';
+	import { goInto, goOutOf, visitOver } from '$lib/liveVisit';
 	import { layoutStore } from '$lib/layoutStore';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { callMode, isInCall } from '$lib/callingStateStores';
@@ -43,7 +44,7 @@
 	import { getSearchEngineProvider, openExternalSearch } from '$lib/searchEngineJump';
 	import { currentChatSurface } from '$lib/whiteboard/whiteboardSurface';
 	import { activeWorkspaceView } from '$lib/workspaceNavigationState';
-	import { isRoutedChannelType, isTextLikeChannelType } from '$lib/channelTypes';
+	import { isLiveRoom, isRoutedChannelType, isTextLikeChannelType } from '$lib/channelTypes';
 	import { isLiveRetention } from '../../../../shared/messageRetention.js';
 	import { liveRenderWindow } from '$lib/liveRenderWindow';
 	import Icon from './ui/Icon.svelte';
@@ -100,7 +101,7 @@
 	}
 
 	// Reading back: this view of the room has rows of its own and says where its reader is.
-	$: channelPages = channelUsesChatStream && !isLiveChannel;
+	$: channelPages = channelUsesChatStream && !isLiveRetention(currentChannelData?.autoDeleteAfter);
 	const historyReader = createHistoryReader({
 		center: surface !== 'companion',
 		container: () => chatContainer,
@@ -137,24 +138,36 @@
 	$: projectCards = discussionProjectId ? followProjectCards(discussionProjectId) : noProjectCards;
 	$: projectNews = discussionProjectId ? followProjectNews(discussionProjectId) : noProjectNews;
 	// A room set to Live has a door that says nothing is saved. Behind it is the ordinary chat.
-	$: isLiveChannel = channelUsesChatStream && isLiveRetention(currentChannelData?.autoDeleteAfter);
-	/** Whether this person went in, or in and out again. Another room starts at its own door. */
-	let liveVisit: { room: string; inside: boolean } | null = null;
-	$: if (liveVisit && liveVisit.room !== viewChannelId) liveVisit = null;
-	$: atLiveDoor = isLiveChannel && !liveVisit?.inside;
+	$: isLiveChannel = channelUsesChatStream && isLiveRoom(currentChannelData);
+	/** The live room this view is inside of. Another room starts at its own door. */
+	let insideOf = '';
+	$: if (insideOf && insideOf !== viewChannelId) { goOutOf(insideOf); insideOf = ''; }
+	else if (insideOf && currentChannelData && currentChannelData.autoDeleteAfter !== undefined && !isLiveRoom(currentChannelData)) { visitOver(insideOf); insideOf = ''; }
+	$: atLiveDoor = isLiveChannel && insideOf !== viewChannelId;
+	/** At the door nothing is asked for (channelStore.ts). A room that stops being live there is asked like any other. */
+	let doorOf = '';
+	$: if (atLiveDoor) doorOf = viewChannelId;
+	else if (doorOf) {
+		const room = doorOf;
+		doorOf = '';
+		if (room === viewChannelId && !insideOf && currentChannelData && !isLiveRoom(currentChannelData)) void joinChannel(room);
+	}
 	async function enterLive(): Promise<void> {
-		// What is said there came with the room. Only who went out before has to ask for it again.
-		if (liveVisit) joinChannel(viewChannelId);
-		liveVisit = { room: viewChannelId, inside: true };
+		const room = viewChannelId;
+		insideOf = room;
+		const admitted = goInto(room);
 		await scrollToBottom(true);
 		if (!$isMobile) chatComposer?.focus();
+		// Not let in: they have read why, and stand at the door again.
+		if (!(await admitted) && insideOf === room) await leaveLive();
 	}
 	async function leaveLive(): Promise<void> {
-		liveVisit = { room: viewChannelId, inside: false };
-		leaveLiveRoom(viewChannelId);
+		goOutOf(insideOf);
+		insideOf = '';
 		await tick();
 		chatContainer?.querySelector<HTMLElement>('.live-door button')?.focus();
 	}
+	onDestroy(() => { if (insideOf) goOutOf(insideOf); });
 	$: dmCallTargetUser = getDMOtherUser(currentChannelData, $currentUser, $userLookup);
 	$: paymentTargetLabel = (() => {
 		if (isDMChannel && dmCallTargetUser?.username) return $_('qrp.conv_with', { values: { name: dmCallTargetUser.username } });
@@ -205,8 +218,9 @@
 	let chatContainer: HTMLElement;
 	let followLatestMessages = true;
 	let scrollChannelId = '';
-	// The query lives in the masthead's search store (StageBar row A); read it here.
-	$: searchInput = companion ? '' : $chatSearch.query;
+	// The query lives in the masthead's search store (StageBar row A); read it here. A live room has no
+	// search field, so words left in it from the room before must not hide what is said.
+	$: searchInput = companion || isLiveChannel ? '' : $chatSearch.query;
 	let filteredMessages: Message[] = [];
 	const MESSAGE_WORKING_SET_LIMIT_EPHEMERAL = 600;
 	const MESSAGE_WORKING_SET_LIMIT_PERSISTENT_IDLE = 1200;
@@ -355,8 +369,8 @@
 	let companionJoinedId = '';
 	$: if (companion && viewChannelId && viewChannelId !== companionJoinedId) {
 		companionJoinedId = viewChannelId;
-		joinChannel(viewChannelId);
-		loadHistory(historyKey, { limit: 50 });
+		void joinChannel(viewChannelId);
+		if (!isLiveChannel) loadHistory(historyKey, { limit: 50 });
 	}
 	// Unread counts skip only the stage's channel, so a companion that is on screen and following
 	// the newest message marks its own channel read.
@@ -492,6 +506,7 @@
 				{searchBackfillBusy}
 				currentChannelPersistMessages={canGatherHistory}
 				historyKey={channelPages ? historyKey : ''}
+				arriving={isLiveChannel && $channelHasMoreHistory[viewChannelId] === undefined}
 				onShowResult={searchInput.trim() ? showResult : null}
 				{isFullHistorySearchRunning}
 				{fullHistorySearchPagesLoaded}

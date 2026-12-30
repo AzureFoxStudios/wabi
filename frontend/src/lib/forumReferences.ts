@@ -23,10 +23,35 @@ export function loreLineRange(raw: string | null | undefined): { lines?: { start
  return { lines: { start, end: Math.min(end, start + MAX_LINKED_LINES - 1) } };
 }
 
+const isId = (id: string | null | undefined): id is string => /^[a-zA-Z0-9_-]{1,128}$/.test(id ?? '');
+const isWorkId = (id: string | null): id is string => /^album-[a-zA-Z0-9_-]{1,128}-item-[a-zA-Z0-9_-]{1,128}$/.test(id ?? '');
+
 export function wikiNavigation(q: URLSearchParams) {
  const channelId = q.get('channelId'), pageId = q.get('pageId');
- if (q.get('wabiNav') !== 'wiki_page' || !channelId || !pageId || ![channelId, pageId].every(id => /^[a-zA-Z0-9_-]{1,128}$/.test(id))) return null;
+ if (q.get('wabiNav') !== 'wiki_page' || !isId(channelId) || !isId(pageId)) return null;
  return {kind: 'wiki_page' as const, channelId, pageId};
+}
+
+export function galleryNavigation(q: URLSearchParams) {
+ const channelId = q.get('channelId'), workId = q.get('workId');
+ if (q.get('wabiNav') !== 'gallery_work' || !isId(channelId) || !isWorkId(workId)) return null;
+ return {kind: 'gallery_work' as const, channelId, workId};
+}
+
+/**
+ * What a copied link (`/c/<room>?ref=<kind>:<id>`, from `buildShareLink`) names. Null when it is no such
+ * link, or names nothing this app could open.
+ */
+export function readShareLink(url: URL) {
+ if (!/^\/c(?:\/|$)/.test(url.pathname)) return null;
+ const ref = forumShareNavigation(url.href, url.origin);
+ if (ref?.kind === 'place') return /^[a-zA-Z0-9._-]{1,128}$/.test(ref.placeId ?? '') ? {kind: ref.kind, placeId: ref.placeId} : null;
+ if (!ref || !('channelId' in ref) || !isId(ref.channelId)) return null;
+ const {channelId} = ref;
+ if (ref.kind === 'gallery_work') return isWorkId(ref.workId) ? {kind: ref.kind, channelId, workId: ref.workId} : null;
+ if (ref.kind === 'forum_post') return isId(ref.postId) ? {kind: ref.kind, channelId, postId: ref.postId} : null;
+ if (ref.kind === 'wiki_page') return isId(ref.pageId) ? {kind: ref.kind, channelId, pageId: ref.pageId} : null;
+ return null;
 }
 
 export function forumShareNavigation(href: string, server: string): NavRef | null {
@@ -35,11 +60,11 @@ export function forumShareNavigation(href: string, server: string): NavRef | nul
   if (url.origin !== base.origin) return null;
   if (url.pathname === '/' && url.searchParams.get('wabiNav') === 'wiki_page') return wikiNavigation(url.searchParams);
   if (url.pathname === '/' && url.searchParams.get('wabiNav') === 'lore_file') { const channelId = url.searchParams.get('channelId'), filePath = url.searchParams.get('path'); return channelId && filePath && !filePath.split('/').includes('..') ? {kind: 'lore_file', channelId, filePath, ...loreLineRange(url.searchParams.get('lines'))} : null; }
-  if (!url.pathname.startsWith('/c/')) return null;
+  const room = /^\/c(?:\/(.*))?$/.exec(url.pathname); if (!room) return null; // a place needs no room: `/c/`, or `/c`
   const ref = url.searchParams.get('ref'); if (!ref) return null;
   const split = ref.indexOf(':'); if (split < 1) return null;
   const kind = ref.slice(0, split), id = ref.slice(split + 1); if (!id) return null;
-  const channelId = decodeURIComponent(url.pathname.slice(3));
+  const channelId = decodeURIComponent(room[1] ?? '');
   switch (kind) {
    case 'forum_post': return { kind, postId: id, channelId };
    case 'wiki_page': return { kind, pageId: id, channelId };
