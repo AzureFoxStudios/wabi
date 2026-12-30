@@ -743,7 +743,11 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			const refused = await workspace.uploadGalleryImages('channel-a', [file('a.png', 'image/png')]);
 			expect(refused).toMatchObject({ uploaded: 0, refused: true, errors: ['a.png: Guests cannot upload files'] });
 			(globalThis as Record<string, unknown>).fetch = async () => { throw new TypeError('Failed to fetch'); };
-			const cut = await workspace.uploadGalleryImages('channel-a', [file('a.png', 'image/png')]);
+			// An upload outlasts a short tunnel before it gives up. Its breaks go by a hundred times faster here.
+			const clock = globalThis.setTimeout;
+			(globalThis as Record<string, unknown>).setTimeout = (call: () => void, ms = 0) => clock(call, ms / 100);
+			const cut = await workspace.uploadGalleryImages('channel-a', [file('a.png', 'image/png')])
+				.finally(() => { globalThis.setTimeout = clock; });
 			expect(cut.uploaded).toBe(0);
 			expect(cut.failed).toHaveLength(1);
 			expect(cut.refused).toBeUndefined();

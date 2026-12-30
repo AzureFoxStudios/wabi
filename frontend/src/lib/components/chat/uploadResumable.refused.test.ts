@@ -7,6 +7,8 @@ mock.module('$lib/authSession', () => ({ getAuthToken: () => 'test-token', getGu
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => 'https://wabi.test' }));
 mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => 'realm' }));
 mock.module('$lib/groupAccess', () => ({ captureGroupAccess: () => () => true }));
+// The sign-in itself is fine, so there is nothing to renew.
+mock.module('$lib/api/authRefresh', () => ({ getRefreshToken: () => 'kept', tryRefresh: async () => false }));
 
 let asked: string[] = [];
 let renewals: Array<() => Response> = [];
