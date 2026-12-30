@@ -25,6 +25,7 @@ import type { Translate } from '../i18n/translate';
 import { privacyWords, retentionFact, retentionLabel } from '../privacy/privacyState';
 import { callRefusedOnPhone } from '../refusedOnPhone';
 import { roomRetention } from '../retentionDisplay';
+import { activeServerUrl } from '../serverUrl';
 import { MESSAGE_RETENTION_PRESETS } from '../../../../shared/messageRetention.js';
 
 // ---------------------------------------------------------------------------- sending paused
@@ -60,9 +61,10 @@ export interface DmSendGate {
 	actions: DmSendGateAction[];
 }
 
-const CHECK: DmSendGateAction = { id: 'check', label: 'Check again', busyLabel: 'Checking…' };
-const SEND_READABLE: DmSendGateAction = { id: 'server-readable', label: 'Send server-readable', busyLabel: 'Switching…' };
-const REKEY: DmSendGateAction = { id: 'rekey', label: 'Trust devices and update keys', busyLabel: 'Updating keys…' };
+const say = (key: string, values?: Record<string, string>): string => get(_)(`dmconv.${key}`, { values });
+const check = (): DmSendGateAction => ({ id: 'check', label: say('check_again'), busyLabel: say('checking_again') });
+const sendReadable = (): DmSendGateAction => ({ id: 'server-readable', label: say('no_crypto_send'), busyLabel: say('no_crypto_sending') });
+const rekey = (): DmSendGateAction => ({ id: 'rekey', label: say('rekey'), busyLabel: say('rekeying') });
 
 /**
  * The composer-replacement row for a conversation, or null when the composer may show.
@@ -75,16 +77,18 @@ const REKEY: DmSendGateAction = { id: 'rekey', label: 'Trust devices and update 
  * starts by itself, and the row says what encryption does to them before anybody presses it.
  * Without `encrypts` (a page on plain http) this device waits for nothing: an encrypted conversation
  * stays shut here, and a new one starts server-readable only when this member presses that.
+ * Where this server is reached over plain http, the others may be on such a page too: then the row says
+ * that waiting for their browser never ends.
  */
 export function dmSendGate(status: E2eeRoomStatus | null | undefined, missing = '', ai: DmAiChoiceWords | null = null, encrypts = canKeepKeys()): DmSendGate | null {
 	if (!encrypts && (status?.enabled || status?.pendingDefault)) {
 		return {
 			kind: 'no-encryption-here',
 			glyph: 'lock',
-			title: get(_)(status.enabled ? 'dmconv.no_crypto_locked_title' : 'dmconv.no_crypto_title'),
+			title: say(status.enabled ? 'no_crypto_locked_title' : 'no_crypto_title'),
 			text: get(_)(!addressIsToBlame() ? 'messages.no_crypto_browser' : status.enabled ? 'messages.no_crypto_locked_text' : 'dmconv.no_crypto_text'),
-			detail: status.enabled ? '' : get(_)(addressIsToBlame() ? 'dmconv.no_crypto_readable' : 'dmconv.no_crypto_readable_https'),
-			actions: status.enabled ? [] : [{ ...SEND_READABLE, label: get(_)('dmconv.no_crypto_send'), busyLabel: get(_)('dmconv.no_crypto_sending') }]
+			detail: status.enabled ? '' : say(addressIsToBlame() ? 'no_crypto_readable' : 'no_crypto_readable_https'),
+			actions: status.enabled ? [] : [sendReadable()]
 		};
 	}
 	if (status && !status.pendingDefault && !status.needsRekey && (!status.serverReadableSelected || status.serverReadableAllowedByMe)) {
@@ -94,14 +98,14 @@ export function dmSendGate(status: E2eeRoomStatus | null | undefined, missing = 
 		return {
 			kind: 'rekey',
 			glyph: 'lock',
-			title: 'Encryption keys need an update',
-			text: 'Membership or devices changed. Review the participant devices before you trust the new key.',
-			detail: 'Newly added devices may not open earlier encrypted messages.',
-			actions: [REKEY]
+			title: say('rekey_title'),
+			text: say('rekey_text'),
+			detail: say('rekey_detail'),
+			actions: [rekey()]
 		};
 	}
 	if (status?.pendingDefault) {
-		const words = privacyWords('encryption-pending', { conversation: true });
+		const words = privacyWords('encryption-pending', { conversation: true, t: get(_) });
 		if (ai) {
 			return {
 				kind: 'without-ai',
@@ -109,36 +113,38 @@ export function dmSendGate(status: E2eeRoomStatus | null | undefined, missing = 
 				title: words.word,
 				text: ai.before,
 				detail: ai.choose,
-				actions: [{ id: 'enable', label: ai.turnOn, busyLabel: ai.turningOn }, SEND_READABLE]
+				actions: [{ id: 'enable', label: ai.turnOn, busyLabel: ai.turningOn }, sendReadable()]
 			};
 		}
-		const waiting = status.missingUserIds?.length ?? 0;
+		const names = missing.trim();
+		const waitsFor = names ? say('waits_for', { names }) : say('waits_for_devices');
 		return {
 			kind: 'pending',
 			glyph: 'hourglass',
 			title: words.word,
 			text: words.sentence,
-			detail: waiting > 0 ? (missing.trim() ? `Waiting for ${missing.trim()}.` : 'Waiting for participant devices.') : "Everyone's devices are ready. Encryption is starting.",
-			actions: [CHECK, SEND_READABLE]
+			detail: !status.missingUserIds?.length ? say('devices_ready')
+				: get(activeServerUrl).startsWith('http:') ? `${waitsFor} ${say('waits_http')}` : waitsFor,
+			actions: [check(), sendReadable()]
 		};
 	}
 	if (status?.serverReadableSelected && !status.serverReadableAllowedByMe) {
 		return {
 			kind: 'confirm-readable',
 			glyph: 'lockOpen',
-			title: privacyWords('server-readable', { conversation: true }).word,
-			text: 'Another participant chose to send without encryption. Confirm it for your account before you send.',
-			detail: "You can turn encryption on later, once everyone's devices are ready.",
-			actions: [SEND_READABLE]
+			title: privacyWords('server-readable', { conversation: true, t: get(_) }).word,
+			text: say('other_chose_readable'),
+			detail: say('encrypt_later'),
+			actions: [sendReadable()]
 		};
 	}
 	return {
 		kind: 'checking',
 		glyph: 'hourglass',
-		title: privacyWords('checking').word,
-		text: 'Sending is paused until this device confirms who can read this conversation.',
+		title: privacyWords('checking', { t: get(_) }).word,
+		text: say('paused_until_known'),
 		detail: '',
-		actions: [CHECK]
+		actions: [check()]
 	};
 }
 
