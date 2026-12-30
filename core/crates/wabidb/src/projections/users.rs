@@ -627,7 +627,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
 
         let key = encode_key(1); // handler overrides user_id with commit_seq
-        let stored = state.get("users", &key).unwrap();
+        let stored = state.get("users", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.user_id, 1);
         assert_eq!(decoded.username, "alice");

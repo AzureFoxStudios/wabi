@@ -24,11 +24,11 @@ use crate::fingerprint::root_key_name;
 use crate::import;
 use crate::storage::fsync::fsync_dir;
 use crate::store::writer::{Job, Work};
-use crate::store::{self, schema, Opened, ProjectionState, Running, MAX_COMMIT_SEQ};
+use crate::store::{self, ProjectionState, Running, MAX_COMMIT_SEQ};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::{oneshot, RwLock};
+use tokio::sync::{oneshot, OwnedRwLockWriteGuard, RwLock};
 
 /// Files in the data folder that stop all writing to this copy of the data.
 /// Any of them does, also one that was only half written: a copy of a server
@@ -41,14 +41,14 @@ pub const LIVE_CHECKPOINT_MARKER: &str = "live-checkpoint-v1";
 #[derive(Clone)]
 pub struct WabiDbConfig {
     pub data_dir: PathBuf,
-    /// The secret that backups and a few stored values are sealed with. The
-    /// operator keeps it; it is in memory only and never written here.
+    /// The log of an older version can only be read with it (`import`), and
+    /// backups carry it. Nothing in the database needs it.
     pub root_key: [u8; 32],
     /// Whether the folder may be made when it does not exist.
     pub allow_init: bool,
-    /// Open data that belongs to another root key, and give it this one. Only
-    /// for an operator whose own key is lost for good. Without it such an open
-    /// is refused with [`WabiError::WrongRootKey`].
+    /// Bring over the data of an older version although its log cannot be read
+    /// with this root key. Only for an operator whose own key is lost for good.
+    /// Without it such a start is refused with [`WabiError::WrongRootKey`].
     pub accept_unmatched_root_key: bool,
     /// Account numbers that files outside the database name. An account has the
     /// number of the change that made it, so when only the database is put back
@@ -162,7 +162,6 @@ impl WabiDbEngine {
                 })?;
                 let opened = store::open(&config.data_dir)?;
                 import::note_the_end(&opened)?;
-                check_root_key(&opened, &root_key, config.accept_unmatched_root_key)?;
                 let saved = opened.readers.applied_commit_seq();
                 if !modules.is_empty() {
                     opened.change(saved, |state| domain_modules::bring_up_to_date(state, &modules))?;
@@ -341,6 +340,15 @@ impl WabiDbEngine {
         *self.fence.read().await
     }
 
+    /// Let every change wait until the value goes. Returns when the ones from
+    /// before are answered. Reading goes on. For a backup: what it copies beside
+    /// the database belongs to the same moment.
+    pub async fn hold_changes(&self) -> ChangesHeld {
+        // The writer looks at the fence before each group, and holds it until the
+        // group is answered.
+        ChangesHeld { _fence: Arc::clone(&self.fence).write_owned().await }
+    }
+
     /// Whether the fence is in its file, and not only up in this process
     /// because writing the file failed.
     pub fn durable_writer_fenced(&self) -> bool {
@@ -414,6 +422,13 @@ impl WabiDbEngine {
     pub fn close(&self) {
         self.database.close();
     }
+}
+
+/// See [`WabiDbEngine::hold_changes`].
+#[derive(Debug)]
+#[must_use = "changes are held only as long as this value is there"]
+pub struct ChangesHeld {
+    _fence: OwnedRwLockWriteGuard<bool>,
 }
 
 /// Where the copies of [`WabiDbEngine::temporary_copy`] are.
@@ -500,32 +515,6 @@ fn look_for_fences(data_dir: &Path) -> Result<(bool, bool)> {
         }
     }
     Ok((fenced, durable))
-}
-
-/// The database knows the name of its root key. With another key the server
-/// would run, but nothing that was made with the old one could be opened again:
-/// backups above all.
-fn check_root_key(opened: &Opened, root_key: &[u8; 32], accept: bool) -> Result<()> {
-    let name = root_key_name(root_key);
-    let known = opened.writer.read(|sql| schema::read_about::<String>(sql, "root_key"))?;
-    if known.as_deref() == Some(name.as_str()) {
-        return Ok(());
-    }
-    if known.is_some() {
-        if !accept {
-            tracing::error!("the root key is not the key of this data; nothing was changed");
-            return Err(WabiError::WrongRootKey {
-                explanation: "the root key is not the key of this data; nothing was changed".into(),
-            });
-        }
-        tracing::warn!(
-            "the root key is not the key of this data. This start was allowed all the same, and the data \
-             belongs to this key from now on. Older backups still need the old one"
-        );
-    }
-    opened.change(opened.readers.applied_commit_seq(), |state| {
-        state.write(|sql| schema::write_about(sql, "root_key", name).map_err(store::sql_error))
-    })
 }
 
 fn above_numbers_in_use(saved: u64, in_use: &[u64]) -> u64 {

@@ -1010,7 +1010,7 @@ fn golden_user_deleted() {
         &state,
         &channel_members::encode_key(&member.channel_id, member.user_id),
         &channel_members::encode_record(&member),
-    );
+    ).unwrap();
     assert_eq!(channel_members::ChannelMembersProjection::list_members(&state, "ch_general").unwrap().len(), 1);
     let event = DurableEvent {
         commit_seq: 2,

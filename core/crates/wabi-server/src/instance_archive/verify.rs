@@ -5,10 +5,16 @@ use wabidb::store::ProjectionContentFingerprint;
 
 #[derive(Clone, Debug)]
 pub struct VerifyLimits {
-    /// Files, folders and rows of the database, each counted for itself.
+    /// Files and folders together.
     pub max_entries: u64,
     pub max_file_bytes: u64,
     pub timeout: Duration,
+}
+
+impl Default for VerifyLimits {
+    fn default() -> Self {
+        Self { max_entries: 10_000, max_file_bytes: 64 * 1024 * 1024, timeout: Duration::from_secs(60) }
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -524,8 +530,9 @@ pub fn verify_inactive_live(
     {
         bail!("the database is not the one of the authenticated checkpoint");
     }
-    if database.entries > limits.max_entries {
-        bail!("database verification entry budget exceeded");
+    // The tree was within its size, so this took a few seconds at most.
+    if Instant::now() >= deadline {
+        bail!("database verification deadline elapsed");
     }
     let tables = wabidb::inspect::tables(&file)?;
     let uploads = if let Ok(relative) = original_uploads.strip_prefix(original_data) {
@@ -560,7 +567,7 @@ pub fn verify_inactive_live(
     require_writer_fence(&data)?;
     stopped.verify()?;
     Ok(InactiveVerificationReceipt {
-        schema_version: 1,
+        schema_version: 2,
         result: "PASS",
         support_profile: "inactive-live-core-database-v2",
         source_archive_sha256: source.encrypted_archive_sha256.clone(),

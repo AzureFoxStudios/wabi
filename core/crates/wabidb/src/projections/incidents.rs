@@ -226,7 +226,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("inc_{:x}", event.commit_seq);
         let key = encode_key("ch_inc", &expected_id);
-        let stored = state.get("incidents", &key).unwrap();
+        let stored = state.get("incidents", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.incident_id, expected_id);
         assert_eq!(decoded.severity, "high");
@@ -254,7 +254,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("inc_{:x}", event.commit_seq);
         let key = encode_key("ch_inc", &expected_id);
-        let stored = state.get("incidents", &key).unwrap();
+        let stored = state.get("incidents", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.status = "identified".into();
         stored_record.assigned_user_id = Some(42);
@@ -265,7 +265,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&update_event, &state).unwrap();
-        let decoded = decode_record(&state.get("incidents", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("incidents", &key).unwrap().unwrap()).unwrap();
         assert_eq!(decoded.status, "identified");
         assert_eq!(decoded.assigned_user_id, Some(42));
     }
@@ -293,7 +293,7 @@ mod tests {
         }
         // There's no dedicated delete event type; simulate via updated.
         let key = encode_key("ch_inc", &format!("inc_{:x}", 2));
-        let stored = state.get("incidents", &key).unwrap();
+        let stored = state.get("incidents", &key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_event(4, "incident_updated", &deleted), &state).unwrap();
@@ -365,7 +365,7 @@ mod tests {
             proj.apply(&make_event(seq, "incident_created", &r), &state).unwrap();
         }
         let key = encode_key("ch_inc", &format!("inc_{:x}", 2));
-        let stored = state.get("incidents", &key).unwrap();
+        let stored = state.get("incidents", &key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_event(3, "incident_updated", &deleted), &state).unwrap();

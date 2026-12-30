@@ -2,7 +2,7 @@
 //! channel members. The new database has the same tables, so SQLite copies the
 //! rows itself. The old file is opened for reading only.
 
-use crate::error::{Result, WabiError};
+use crate::error::Result;
 use crate::store::{at_rest, schema::MAX_COMMIT_SEQ, sql_error};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::{Path, PathBuf};

@@ -164,7 +164,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
 
         let key = encode_key("dm_01", "msg_01");
-        let stored = state.get("dm_messages", &key).unwrap();
+        let stored = state.get("dm_messages", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.message_id, "msg_01");
         assert_eq!(decoded.author_user_id, 100);

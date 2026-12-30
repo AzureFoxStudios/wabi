@@ -130,7 +130,7 @@ fn first_part() -> Vec<Vec<EventToWrite>> {
         vec![account(8, "tomo")],
         vec![account(9, "sanna")],
         vec![json_event("server_meta", "owner_claimed", json!({"owner_user_id": 7}))],
-        vec![event(&format!("channel_members:{GENERAL}"), 1, "channel_members_changed", everybody.encode())],
+        vec![event(&format!("channel_members:{GENERAL}"), 1, "channel_members_changed", serde_json::to_vec(&everybody).unwrap())],
         vec![event(
             &format!("channel_members:{SECOND}"),
             1,

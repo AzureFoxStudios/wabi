@@ -958,13 +958,7 @@ fn filter_since_and_limit(
 /// in-memory `messages` index use this.
 #[cfg(test)]
 pub(crate) fn stored_message_count(state: &ProjectionState) -> usize {
-    let mut rows = 0;
-    state.for_each_row(Table::Messages, |_, _| {
-            rows += 1;
-            Ok(())
-        })
-        .unwrap();
-    rows
+    state.read(|sql| rows::count(sql, Table::Messages)).unwrap() as usize
 }
 
 #[cfg(test)]
@@ -985,26 +979,31 @@ mod tests {
             other => panic!("not a messages index: {other}"),
         };
         let mut entries = Vec::new();
-        state.for_each_full_row(table, |columns| {
-                // key, channel_id, message_id, author_user_id, record: the
-                // columns themselves, so a wrong lookup column fails here.
-                let [key, channel_id, message_id, author, value] = columns else {
-                    panic!("unexpected columns");
-                };
-                let record = decode_record(value).unwrap();
-                assert_eq!(*channel_id, record.channel_id.as_bytes(), "channel column");
-                assert_eq!(*message_id, record.message_id.as_bytes(), "message id column");
-                let key = if index == "messages_by_author" {
-                    assert_eq!(*author, (record.author_user_id as i64).to_le_bytes(), "author column");
-                    let mut author_key = author.to_vec();
-                    author_key.extend_from_slice(&(message_id.len() as u64).to_le_bytes());
-                    author_key.extend_from_slice(message_id);
-                    author_key
-                } else {
-                    key.to_vec()
-                };
-                if key.starts_with(prefix) {
-                    entries.push((key, value.to_vec()));
+        state
+            .read(|sql| {
+                // The columns themselves, so a wrong lookup column fails here.
+                let author = if table == Table::Messages { "author_user_id" } else { "NULL" };
+                let query = format!("SELECT key, channel_id, message_id, {author}, record FROM {}", table.name());
+                let mut query = sql.prepare(&query).unwrap();
+                let mut rows = query.query([]).unwrap();
+                while let Some(row) = rows.next().unwrap() {
+                    let (key, value): (Vec<u8>, Vec<u8>) = (row.get(0).unwrap(), row.get(4).unwrap());
+                    let record = decode_record(&value).unwrap();
+                    assert_eq!(row.get::<_, String>(1).unwrap(), record.channel_id, "channel column");
+                    assert_eq!(row.get::<_, String>(2).unwrap(), record.message_id, "message id column");
+                    let author: Option<i64> = row.get(3).unwrap();
+                    assert!(author.is_none_or(|author| author == record.author_user_id as i64), "author column");
+                    let key = if index == "messages_by_author" {
+                        let mut author_key = record.author_user_id.to_le_bytes().to_vec();
+                        author_key.extend_from_slice(&(record.message_id.len() as u64).to_le_bytes());
+                        author_key.extend_from_slice(record.message_id.as_bytes());
+                        author_key
+                    } else {
+                        key
+                    };
+                    if key.starts_with(prefix) {
+                        entries.push((key, value));
+                    }
                 }
                 Ok(())
             })

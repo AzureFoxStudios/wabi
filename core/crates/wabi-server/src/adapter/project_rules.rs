@@ -61,7 +61,7 @@ impl WdbAdapter {
         Ok(ProjectRuleProjection::get(&self.engine.projection_state(), channel_id, id)?.filter(|rule| rule.state != RuleState::Deleted))
     }
 
-    pub fn project_rules_on(&self) -> Vec<ProjectRuleRecord> {
+    pub fn project_rules_on(&self) -> wabidb::error::Result<Vec<ProjectRuleRecord>> {
         ProjectRuleProjection::all_on(&self.engine.projection_state())
     }
 

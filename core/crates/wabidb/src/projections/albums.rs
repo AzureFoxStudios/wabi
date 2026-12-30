@@ -291,7 +291,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("alb_{:x}", event.commit_seq);
         let key = encode_key("channel", "ch_01", &expected_id);
-        let stored = state.get("albums", &key).unwrap();
+        let stored = state.get("albums", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.album_id, expected_id);
         assert_eq!(decoded.name, "Trip Photos");
@@ -321,7 +321,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("alb_{:x}", event.commit_seq);
         let key = encode_key("channel", "ch_01", &expected_id);
-        let stored = state.get("albums", &key).unwrap();
+        let stored = state.get("albums", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.name = "Updated Name".into();
         let update_event = DurableEvent {
@@ -331,7 +331,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&update_event, &state).unwrap();
-        let decoded = decode_record(&state.get("albums", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("albums", &key).unwrap().unwrap()).unwrap();
         assert_eq!(decoded.name, "Updated Name");
     }
 
@@ -344,7 +344,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("alb_{:x}", event.commit_seq);
         let key = encode_key("channel", "ch_01", &expected_id);
-        let stored = state.get("albums", &key).unwrap();
+        let stored = state.get("albums", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.is_deleted = true;
         let delete_event = DurableEvent {
@@ -354,7 +354,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&delete_event, &state).unwrap();
-        let decoded = decode_record(&state.get("albums", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("albums", &key).unwrap().unwrap()).unwrap();
         assert!(decoded.is_deleted);
     }
 
@@ -378,7 +378,7 @@ mod tests {
             proj.apply(&make_event(seq, "album_created", &r), &state).unwrap();
         }
         let key = encode_key("channel", "ch_01", &format!("alb_{:x}", 2));
-        let stored = state.get("albums", &key).unwrap();
+        let stored = state.get("albums", &key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_event(4, "album_deleted", &deleted), &state).unwrap();

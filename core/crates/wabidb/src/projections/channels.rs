@@ -335,7 +335,7 @@ mod tests {
     /// What `state.insert("channels", key, value, seq)` did before the read
     /// model: store the row as it is.
     fn insert(state: &ProjectionState, key: Vec<u8>, value: Vec<u8>, _commit_seq: u64) {
-        insert_raw_for_tests(state, std::str::from_utf8(&key).unwrap(), &value);
+        insert_raw_for_tests(state, std::str::from_utf8(&key).unwrap(), &value).unwrap();
     }
 
     /// What `state.get("channels", key)` returned before the read model.

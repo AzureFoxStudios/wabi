@@ -149,7 +149,7 @@ pub async fn admit_forum_post(state: &AppState, auth: &AuthUser, channel: &Chann
                 let posts = ForumProjection::list_posts(&projections, room, thread, true)?;
                 (posts.iter().map(|post| (post.author_user_id, post.created_at_micros, true)).collect(), WAIT_IN_THREAD)
             }
-            None => (ForumProjection::authors(&projections, room), WAIT_FOR_THREAD),
+            None => (ForumProjection::authors(&projections, room)?, WAIT_FOR_THREAD),
         };
         if ais_in_a_row(state, posts).await? >= limits.forum_wait_after {
             return Err(AppError::Forbidden(wait.into()));

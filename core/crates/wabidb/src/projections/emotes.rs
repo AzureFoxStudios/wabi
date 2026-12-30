@@ -105,7 +105,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
 
         let key = encode_key("emo_01");
-        let stored = state.get("emotes", &key).unwrap();
+        let stored = state.get("emotes", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.name, "blobwave");
     }

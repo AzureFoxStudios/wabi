@@ -78,7 +78,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
 
         let key = encode_key("channel:abc");
-        let stored = state.get("whiteboard_docs", &key).unwrap();
+        let stored = state.get("whiteboard_docs", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.doc_json, r#"{"boardId":"channel:abc","version":3}"#);
     }

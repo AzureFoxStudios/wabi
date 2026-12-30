@@ -277,6 +277,6 @@ mod tests {
             };
             assert!(preflight_command(&events, None, &state, 1).is_err());
         }
-        assert_eq!(messages::stored_message_count(&state).unwrap(), 0);
+        assert_eq!(messages::stored_message_count(&state), 0);
     }
 }

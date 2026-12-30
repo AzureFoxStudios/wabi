@@ -166,7 +166,7 @@ mod tests {
                 role: 0,
                 nick: None,
             };
-            insert_member(&state, &encode_member_key(channel, 42), &encode_member(&r));
+            insert_member(&state, &encode_member_key(channel, 42), &encode_member(&r)).unwrap();
         }
         // An unrelated member must survive.
         let keep = ChannelMemberRecord {
@@ -176,7 +176,7 @@ mod tests {
             role: 0,
             nick: None,
         };
-        insert_member(&state, &encode_member_key("ch_a", 7), &encode_member(&keep));
+        insert_member(&state, &encode_member_key("ch_a", 7), &encode_member(&keep)).unwrap();
 
         UserDeletionProjection
             .apply(&deletion_event(42), &state)

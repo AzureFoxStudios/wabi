@@ -132,7 +132,7 @@ impl WdbAdapter {
         // A legacy Owner role cannot create a second server owner or keep a
         // former owner privileged after the durable singleton changes.
         if workspace_id == "default-workspace" && role.as_deref() == Some("Owner")
-            && wabidb::projections::owner::OwnerProjection::get_owner(state) != Some(user_id) {
+            && wabidb::projections::owner::OwnerProjection::get_owner(state)? != Some(user_id) {
             return Ok(Some("Member".into()));
         }
         Ok(role)
@@ -376,8 +376,8 @@ impl WdbAdapter {
     }
 
     /// The rule a new account name meets, for a check before the write.
-    pub fn name_rule(&self) -> wabidb::projections::users::NameRule {
-        wabidb::projections::users::NameRule::current(&self.engine.projection_state())
+    pub fn name_rule(&self) -> Result<wabidb::projections::users::NameRule> {
+        wabidb::projections::users::NameRule::current(self.engine.projection_state())
     }
 
     /// Choose whether look-alike account names are refused; exact copies are
@@ -824,21 +824,6 @@ impl WabiStore for WdbAdapter {
         Ok(())
     }
 
-    async fn touch_user(&self, user_id: u64) -> Result<()> {
-        let payload = serde_json::json!({ "user_id": user_id });
-        self.run(
-            user_id,
-            "touch_user",
-            format!("user:{}", user_id),
-            "user_touched",
-            Self::payload_json(&payload)?,
-            false,
-            None,
-        )
-        .await?;
-        Ok(())
-    }
-
     async fn update_user(&self, user_id: u64, updates: wabidb::domain::UserUpdate) -> Result<()> {
         use wabidb::projections::users::{encode_record, UserRecord};
 
@@ -903,18 +888,6 @@ impl WabiStore for WdbAdapter {
     // ============================================================
     // Reads
     // ============================================================
-
-    async fn list_streams(&self) -> Result<Vec<String>> {
-        let state = self.engine.projection_state();
-        let mut out = Vec::new();
-        state.for_each("streams", |_key, _value| {
-            // The actual stream id isn't easily recoverable from raw bytes here;
-            // this is a placeholder. The wabi-server's adapter can build its
-            // own stream-id list from typed reads instead.
-            out.push(String::new());
-        })?;
-        Ok(out.into_iter().filter(|s| !s.is_empty()).collect())
-    }
 
     async fn get_message_typed(&self, message_id: &str) -> Result<Option<Message>> {
         wabidb::projections::message_lookup::get(&self.engine.projection_state(), message_id)
@@ -1014,8 +987,7 @@ impl WabiStore for WdbAdapter {
 
     async fn get_owner_user_id(&self) -> Result<Option<u64>> {
         use wabidb::projections::owner::OwnerProjection;
-        let state = self.engine.projection_state();
-        Ok(OwnerProjection::get_owner(&state))
+        OwnerProjection::get_owner(self.engine.projection_state())
     }
 
     async fn get_channel(&self, channel_id: &str) -> Result<Option<Channel>> {
@@ -1093,32 +1065,6 @@ impl WabiStore for WdbAdapter {
             .into_iter()
             .map(Reaction::from)
             .collect();
-        Ok(out)
-    }
-
-    async fn list_bans(&self, channel_id: &str) -> Result<Vec<Ban>> {
-        let state = self.engine.projection_state();
-        let mut out: Vec<Ban> = Vec::new();
-        state.for_each("bans", |_key, value| {
-            if let Ok(b) = Self::decode::<Ban>(value) {
-                if b.channel_id == channel_id {
-                    out.push(b);
-                }
-            }
-        })?;
-        Ok(out)
-    }
-
-    async fn list_role_definitions(&self, channel_id: &str) -> Result<Vec<RoleDefinition>> {
-        let state = self.engine.projection_state();
-        let mut out: Vec<RoleDefinition> = Vec::new();
-        state.for_each("role_definitions", |_key, value| {
-            if let Ok(r) = Self::decode::<RoleDefinition>(value) {
-                if r.channel_id == channel_id {
-                    out.push(r);
-                }
-            }
-        })?;
         Ok(out)
     }
 
@@ -2009,11 +1955,6 @@ impl WabiStore for WdbAdapter {
         let room_id =
             wabidb::projections::call_sessions::placement_room_id(&session_id, &channel_id)?;
         let precondition = self.room_owner_precondition(&room_id, "call_session_create")?;
-        let sequencer = self.engine.sequencer().ok_or_else(|| {
-            wabidb::error::WabiError::InternalInvariantViolated {
-                invariant: "sequencer not initialized".into(),
-            }
-        })?;
         call_session_create::create_call_session(
             session_id,
             channel_id,
@@ -2023,7 +1964,6 @@ impl WabiStore for WdbAdapter {
             transport,
             precondition,
             self.engine(),
-            sequencer,
         )
         .await
         .map(|o| o.commit_seq)
@@ -2040,11 +1980,6 @@ impl WabiStore for WdbAdapter {
         let precondition = self
             .call_room_owner_precondition(&session_id, "call_session_join")
             .await?;
-        let sequencer = self.engine.sequencer().ok_or_else(|| {
-            wabidb::error::WabiError::InternalInvariantViolated {
-                invariant: "sequencer not initialized".into(),
-            }
-        })?;
         call_session_join::join_call_session(
             session_id,
             user_id,
@@ -2052,7 +1987,6 @@ impl WabiStore for WdbAdapter {
             is_host,
             precondition,
             self.engine(),
-            sequencer,
         )
         .await
         .map(|o| o.commit_seq)
@@ -2063,17 +1997,11 @@ impl WabiStore for WdbAdapter {
         let precondition = self
             .call_room_owner_precondition(&session_id, "call_session_leave")
             .await?;
-        let sequencer = self.engine.sequencer().ok_or_else(|| {
-            wabidb::error::WabiError::InternalInvariantViolated {
-                invariant: "sequencer not initialized".into(),
-            }
-        })?;
         call_session_leave::leave_call_session(
             session_id,
             user_id,
             precondition,
             self.engine(),
-            sequencer,
         )
         .await
         .map(|o| o.commit_seq)
@@ -2084,17 +2012,11 @@ impl WabiStore for WdbAdapter {
         let precondition = self
             .call_room_owner_precondition(&session_id, "call_session_end")
             .await?;
-        let sequencer = self.engine.sequencer().ok_or_else(|| {
-            wabidb::error::WabiError::InternalInvariantViolated {
-                invariant: "sequencer not initialized".into(),
-            }
-        })?;
         call_session_end::end_call_session(
             session_id,
             actor_user_id,
             precondition,
             self.engine(),
-            sequencer,
         )
         .await
         .map(|o| o.commit_seq)
@@ -2113,11 +2035,6 @@ impl WabiStore for WdbAdapter {
         let precondition = self
             .call_room_owner_precondition(&session_id, "call_signal_emit")
             .await?;
-        let sequencer = self.engine.sequencer().ok_or_else(|| {
-            wabidb::error::WabiError::InternalInvariantViolated {
-                invariant: "sequencer not initialized".into(),
-            }
-        })?;
         call_signal_emit::emit_call_signal(
             session_id,
             from_user_id,
@@ -2127,7 +2044,6 @@ impl WabiStore for WdbAdapter {
             signal_id,
             precondition,
             self.engine(),
-            sequencer,
         )
         .await
         .map(|o| o.commit_seq)
@@ -2138,19 +2054,16 @@ impl WabiStore for WdbAdapter {
         channel_id: &str,
     ) -> Result<Vec<wabidb::domain::CallSession>> {
         use wabidb::projections::call_sessions;
-        let rows =
-            self.engine
-                .projection_state()
-                .with_index(call_sessions::INDEX_NAME, |index| {
-                    index
-                        .iter()
-                        .map(|entry| call_sessions::decode_value(entry.value()))
-                        .collect::<Result<Vec<_>>>()
-                })?;
-        Ok(rows
-            .into_iter()
-            .filter(|s| s.channel_id == channel_id)
-            .collect())
+        let mut found = Ok(Vec::new());
+        self.engine.projection_state().for_each(call_sessions::INDEX_NAME, |_, value| {
+            let Ok(sessions) = &mut found else { return };
+            match call_sessions::decode_value(value) {
+                Ok(session) if session.channel_id == channel_id => sessions.push(session),
+                Ok(_) => {}
+                Err(damaged) => found = Err(damaged),
+            }
+        })?;
+        found
     }
 
     async fn get_call_session(
@@ -3329,83 +3242,6 @@ impl WabiStore for WdbAdapter {
         Ok(())
     }
 
-    // ================================================================
-    // DM (Direct Messages)
-    // ================================================================
-
-    async fn get_dm_message(
-        &self,
-        dm_id: &str,
-        message_id: &str,
-    ) -> Result<Option<wabidb::domain::DmMessage>> {
-        use wabidb::projections::dm_messages;
-        let state = self.engine.projection_state();
-        match dm_messages::DmMessagesProjection::get_message(&state, dm_id, message_id)? {
-            Some(r) => Ok(Some(wabidb::domain::DmMessage::from(r))),
-            None => Ok(None),
-        }
-    }
-
-    async fn list_dm_messages(&self, dm_id: &str) -> Result<Vec<wabidb::domain::DmMessage>> {
-        use wabidb::projections::dm_messages;
-        let state = self.engine.projection_state();
-        let records = dm_messages::DmMessagesProjection::list_messages(&state, dm_id)?;
-        Ok(records
-            .into_iter()
-            .map(wabidb::domain::DmMessage::from)
-            .collect())
-    }
-
-    async fn list_dm_recipients(
-        &self,
-        dm_id: &str,
-        message_id: &str,
-    ) -> Result<Vec<wabidb::domain::DmRecipient>> {
-        use wabidb::projections::dm_message_recipients;
-        let state = self.engine.projection_state();
-        let records = dm_message_recipients::DmMessageRecipientsProjection::list_recipients(
-            &state, dm_id, message_id,
-        )?;
-        Ok(records
-            .into_iter()
-            .map(wabidb::domain::DmRecipient::from)
-            .collect())
-    }
-
-    async fn send_dm_message(
-        &self,
-        dm_id: &str,
-        author_user_id: u64,
-        content: &str,
-    ) -> Result<String> {
-        use wabidb::projections::dm_message_recipients::encode_record as encode_recipient;
-        use wabidb::projections::dm_messages::{encode_record, DmMessageRecord};
-        let now = now_micros();
-        let record = DmMessageRecord {
-            dm_id: dm_id.to_string(),
-            message_id: String::new(),
-            author_user_id,
-            author_device_id: "primary".into(),
-            created_at_micros: now,
-            encrypted_body_ref: content.to_string(),
-            idempotency_key: None,
-            edit_history: vec![],
-        };
-        let payload = encode_record(&record);
-        let seq = self
-            .run(
-                author_user_id,
-                "send_dm_message",
-                dm_id.to_string(),
-                "dm_message_created",
-                payload,
-                true,
-                None,
-            )
-            .await?;
-        Ok(format!("dm_msg_{:x}", seq))
-    }
-
     async fn lore_create_repo(
         &self,
         channel_id: i64,
@@ -4008,7 +3844,7 @@ impl WdbAdapter {
         let (state, now) = (self.engine.projection_state(), now_micros());
         Self::rooms_where(lineage, |room| {
             use wabidb::projections::voice_restrictions::{decode_mute, encode_key, is_muted, MUTES};
-            if Self::is_owner_account(state, user_id) {
+            if Self::is_owner_account(state, user_id)? {
                 let own = state.get(MUTES, &encode_key(room, user_id))?.and_then(|bytes| decode_mute(&bytes).ok());
                 if own.is_some_and(|row| Self::by_somebody_else(row.muted_by_user_id, user_id)) { return Ok(false); }
             }
@@ -4020,7 +3856,7 @@ impl WdbAdapter {
         let state = self.engine.projection_state();
         Self::rooms_where(lineage, |room| {
             use wabidb::projections::voice_restrictions::{decode_deafen, encode_key, is_deafened, DEAFENS};
-            if Self::is_owner_account(state, user_id) {
+            if Self::is_owner_account(state, user_id)? {
                 let own = state.get(DEAFENS, &encode_key(room, user_id))?.and_then(|bytes| decode_deafen(&bytes).ok());
                 if own.is_some_and(|row| Self::by_somebody_else(row.deafened_by_user_id, user_id)) { return Ok(false); }
             }
@@ -4036,8 +3872,8 @@ impl WdbAdapter {
     /// What somebody else put on the owner before they became the owner holds
     /// nothing. A record without a name, or a damaged one, still counts: the owner
     /// lifts it.
-    fn is_owner_account(state: &wabidb::store::ProjectionState, user_id: u64) -> bool {
-        wabidb::projections::owner::OwnerProjection::get_owner(state) == Some(user_id)
+    fn is_owner_account(state: &wabidb::store::ProjectionState, user_id: u64) -> Result<bool> {
+        Ok(wabidb::projections::owner::OwnerProjection::get_owner(state)? == Some(user_id))
     }
 
     fn rooms_where(lineage: &[String], holds: impl Fn(&str) -> Result<bool>) -> Result<Vec<String>> {

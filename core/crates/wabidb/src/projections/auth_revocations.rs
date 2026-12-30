@@ -709,7 +709,7 @@ mod tests {
         AuthRevocationsProjection.apply(&next, &state).unwrap();
         assert!(state.get(INDEX, &legacy_key(8)).unwrap().is_none());
         assert_eq!(
-            decode_value(b"user:8", &state.get(INDEX, b"user:8").unwrap()).unwrap(),
+            decode_value(b"user:8", &state.get(INDEX, b"user:8").unwrap().unwrap()).unwrap(),
             Value::User {
                 user_id: 8,
                 floor: 10,
@@ -957,7 +957,7 @@ mod tests {
         assert_eq!(
             decode_value(
                 b"user:8",
-                &reopened.projection_state().get(INDEX, b"user:8").unwrap()
+                &reopened.projection_state().get(INDEX, b"user:8").unwrap().unwrap()
             )
             .unwrap(),
             Value::User {
@@ -1066,7 +1066,7 @@ mod tests {
             "new-hash"
         );
         assert_eq!(
-            decode_value(b"user:2", &state.get(INDEX, b"user:2").unwrap()).unwrap(),
+            decode_value(b"user:2", &state.get(INDEX, b"user:2").unwrap().unwrap()).unwrap(),
             Value::User {
                 user_id: 2,
                 floor: 101,
@@ -1095,7 +1095,7 @@ mod tests {
         assert_eq!(
             decode_value(
                 b"user:8",
-                &engine.projection_state().get(INDEX, b"user:8").unwrap()
+                &engine.projection_state().get(INDEX, b"user:8").unwrap().unwrap()
             )
             .unwrap(),
             Value::User {

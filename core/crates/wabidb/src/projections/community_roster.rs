@@ -111,9 +111,9 @@ mod tests {
         projection.apply(&event(1, 4), &state).unwrap();
         assert!(projection.apply(&event(2, 6), &state).is_err());
         assert!(projection.apply(&event(3, 4), &state).is_err());
-        assert_eq!(decode(&state.get(INDEX, KEY).unwrap()).unwrap().version, 4);
+        assert_eq!(decode(&state.get(INDEX, KEY).unwrap().unwrap()).unwrap().version, 4);
 
         projection.apply(&event(4, 5), &state).unwrap();
-        assert_eq!(decode(&state.get(INDEX, KEY).unwrap()).unwrap().version, 5);
+        assert_eq!(decode(&state.get(INDEX, KEY).unwrap().unwrap()).unwrap().version, 5);
     }
 }

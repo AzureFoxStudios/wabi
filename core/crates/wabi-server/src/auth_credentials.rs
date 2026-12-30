@@ -1173,7 +1173,7 @@ mod tests {
                 .await
         );
         assert_eq!(
-            wabidb::projections::owner::OwnerProjection::get_owner(projection),
+            wabidb::projections::owner::OwnerProjection::get_owner(projection).unwrap(),
             Some(target as u64)
         );
         // A stale old-owner proof cannot transfer again after publication.

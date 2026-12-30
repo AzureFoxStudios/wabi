@@ -398,7 +398,7 @@ mod tests {
         assert!(projection.apply(&event(2, 3), &state).is_err());
         projection.apply(&event(2, 2), &state).unwrap();
         assert_eq!(
-            decode(&state.get(INDEX, b"ch_abc").unwrap()).unwrap().epoch,
+            decode(&state.get(INDEX, b"ch_abc").unwrap().unwrap()).unwrap().epoch,
             2
         );
     }
@@ -419,13 +419,13 @@ mod tests {
             .unwrap(),
         };
         assert!(projection.apply(&initial, &state).is_err());
-        crate::projections::channels::insert_raw_for_tests(&state, "ch_7", b"{}");
+        crate::projections::channels::insert_raw_for_tests(&state, "ch_7", b"{}").unwrap();
         initial.stream_id = "wrong".into();
         assert!(projection.apply(&initial, &state).is_err());
         initial.stream_id = INIT_STREAM.into();
         projection.apply(&initial, &state).unwrap();
         assert_eq!(
-            decode(&state.get(INDEX, b"ch_7").unwrap())
+            decode(&state.get(INDEX, b"ch_7").unwrap().unwrap())
                 .unwrap()
                 .owner_node_id,
             "site-a"

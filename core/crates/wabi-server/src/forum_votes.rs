@@ -91,14 +91,14 @@ pub(crate) fn person_behind(state: &AppState, bot: u64, owner: u64) -> Option<u6
     }
 }
 
-fn votes_on(state: &AppState, post: &ForumPost) -> Vec<ForumVoteRecord> {
+fn votes_on(state: &AppState, post: &ForumPost) -> Result<Vec<ForumVoteRecord>, AppError> {
     let projections = state.wdb.engine().projection_state();
-    ForumProjection::votes_on(&projections, &post.channel_id, &post.thread_id, &post.post_id)
+    Ok(ForumProjection::votes_on(&projections, &post.channel_id, &post.thread_id, &post.post_id)?)
 }
 
 /// The caller's own vote on a post, `up` or `down`.
-pub fn vote_of(state: &AppState, post: &ForumPost, account: u64) -> Option<String> {
-    votes_on(state, post).into_iter().find(|vote| vote.voter_user_id == account).map(|vote| vote.direction)
+pub fn vote_of(state: &AppState, post: &ForumPost, account: u64) -> Result<Option<String>, AppError> {
+    Ok(votes_on(state, post)?.into_iter().find(|vote| vote.voter_user_id == account).map(|vote| vote.direction))
 }
 
 /// Posts of one room as every forum route answers them.
@@ -108,7 +108,7 @@ pub async fn views(state: &AppState, auth: &AuthUser, channel_id: &str, posts: V
     let mut views = Vec::with_capacity(posts.len());
     for post in posts {
         let (mut people, mut ais, mut mine) = ((0, 0), Vec::new(), None);
-        for vote in votes_on(state, &post) {
+        for vote in votes_on(state, &post)? {
             let up = vote.direction == "up";
             if state.bot_registry.is_bot(vote.voter_user_id).await {
                 ais.push(AiVote { keeper: keeper_of(state, vote.voter_user_id, owner), up, commit_seq: vote.commit_seq });

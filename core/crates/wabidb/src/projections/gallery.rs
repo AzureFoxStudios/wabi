@@ -336,7 +336,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("work_{:x}", event.commit_seq);
         let key = encode_key("ch_gallery", &expected_id);
-        let stored = state.get("gallery_works", &key).unwrap();
+        let stored = state.get("gallery_works", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.work_id, expected_id);
         assert_eq!(decoded.title, "Sunset Landscape");
@@ -351,7 +351,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("work_{:x}", event.commit_seq);
         let key = encode_key("ch_gallery", &expected_id);
-        let stored = state.get("gallery_works", &key).unwrap();
+        let stored = state.get("gallery_works", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.title = "Updated Title".into();
         stored_record.caption = "Updated caption".into();
@@ -363,7 +363,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&edit_event, &state).unwrap();
-        let decoded = decode_record(&state.get("gallery_works", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("gallery_works", &key).unwrap().unwrap()).unwrap();
         assert_eq!(decoded.title, "Updated Title");
         assert_eq!(decoded.caption, "Updated caption");
         assert_eq!(decoded.category, "character");
@@ -378,7 +378,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("work_{:x}", event.commit_seq);
         let key = encode_key("ch_gallery", &expected_id);
-        let stored = state.get("gallery_works", &key).unwrap();
+        let stored = state.get("gallery_works", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.is_deleted = true;
         let delete_event = DurableEvent {
@@ -388,7 +388,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&delete_event, &state).unwrap();
-        let decoded = decode_record(&state.get("gallery_works", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("gallery_works", &key).unwrap().unwrap()).unwrap();
         assert!(decoded.is_deleted);
     }
 
@@ -427,7 +427,7 @@ mod tests {
         }
         // Delete work 2.
         let key = encode_key("ch_gallery", &format!("work_{:x}", 2));
-        let stored = state.get("gallery_works", &key).unwrap();
+        let stored = state.get("gallery_works", &key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_work_event(4, "gallery_work_deleted", &deleted), &state).unwrap();
@@ -450,7 +450,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("feedback_{:x}", event.commit_seq);
         let key = encode_feedback_key("ch_gallery", "work_01", &expected_id);
-        let stored = state.get("gallery_feedback", &key).unwrap();
+        let stored = state.get("gallery_feedback", &key).unwrap().unwrap();
         let decoded = decode_feedback_record(&stored).unwrap();
         assert_eq!(decoded.feedback_id, expected_id);
         assert_eq!(decoded.comment, "Great lighting!");
@@ -476,7 +476,7 @@ mod tests {
         }
         // Delete feedback 2.
         let key = encode_feedback_key("ch_gallery", "work_01", &format!("feedback_{:x}", 2));
-        let stored = state.get("gallery_feedback", &key).unwrap();
+        let stored = state.get("gallery_feedback", &key).unwrap().unwrap();
         let mut deleted = decode_feedback_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_feedback_event(4, "gallery_feedback_deleted", &deleted), &state).unwrap();

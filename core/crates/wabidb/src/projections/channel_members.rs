@@ -373,7 +373,7 @@ mod tests {
     #[test]
     fn corrupt_membership_list_fails_instead_of_choosing_a_different_owner() {
         let state = ProjectionState::new();
-        insert_raw_for_tests(&state, &encode_key("group-test", 9), &[255]);
+        insert_raw_for_tests(&state, &encode_key("group-test", 9), &[255]).unwrap();
         assert!(ChannelMembersProjection::list_members(&state, "group-test").is_err());
         assert!(ChannelMembersProjection::list_members(&state, "other")
             .unwrap()

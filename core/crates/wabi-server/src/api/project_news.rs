@@ -100,7 +100,7 @@ async fn posts(state: &AppState, auth: &AuthUser, channel_id: &str, cutoff: Opti
             thread.solved |= post.is_solution;
             thread.by.push((post.created_at_micros, post.author_user_id));
         }
-    });
+    })?;
     for thread in answers.values_mut() {
         thread.by.sort_unstable_by(|a, b| b.cmp(a));
     }
@@ -234,7 +234,7 @@ async fn pictures(state: &AppState, channel_id: &str, cutoff: Option<i64>, peopl
     let mut comments = HashMap::<String, Vec<(i64, f32, f32)>>::new();
     GalleryFeedbackProjection::each_live(&state.wdb.engine().projection_state(), channel_id, |comment| {
         comments.entry(comment.work_id).or_default().push((comment.created_at_micros, comment.x_percent, comment.y_percent));
-    });
+    })?;
     let mut out = Vec::with_capacity(items.len());
     for item in &items {
         // The id under which the gallery keeps what people say about it.

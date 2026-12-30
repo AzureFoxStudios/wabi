@@ -78,7 +78,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
 
         let key = encode_key(42);
-        let stored = state.get("user_layouts", &key).unwrap();
+        let stored = state.get("user_layouts", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.layout_json, r#"{"panels":[]}"#);
     }

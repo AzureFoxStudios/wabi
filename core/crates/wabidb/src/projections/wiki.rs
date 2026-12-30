@@ -338,7 +338,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("page_{:x}", event.commit_seq);
         let key = encode_key("ch_wiki", &expected_id);
-        let stored = state.get("wiki_pages", &key).unwrap();
+        let stored = state.get("wiki_pages", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.page_id, expected_id);
         assert_eq!(decoded.title, "Getting Started");
@@ -366,7 +366,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("page_{:x}", event.commit_seq);
         let key = encode_key("ch_wiki", &expected_id);
-        let stored = state.get("wiki_pages", &key).unwrap();
+        let stored = state.get("wiki_pages", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.title = "Updated Title".into();
         let edit_event = DurableEvent {
@@ -376,7 +376,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&edit_event, &state).unwrap();
-        let decoded = decode_record(&state.get("wiki_pages", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("wiki_pages", &key).unwrap().unwrap()).unwrap();
         assert_eq!(decoded.title, "Updated Title");
     }
 
@@ -389,7 +389,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("page_{:x}", event.commit_seq);
         let key = encode_key("ch_wiki", &expected_id);
-        let stored = state.get("wiki_pages", &key).unwrap();
+        let stored = state.get("wiki_pages", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.is_deleted = true;
         let delete_event = DurableEvent {
@@ -399,7 +399,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&delete_event, &state).unwrap();
-        let decoded = decode_record(&state.get("wiki_pages", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("wiki_pages", &key).unwrap().unwrap()).unwrap();
         assert!(decoded.is_deleted);
     }
 
@@ -461,7 +461,7 @@ mod tests {
         }
         // Delete page 2.
         let key = encode_key("ch_wiki", &format!("page_{:x}", 2));
-        let stored = state.get("wiki_pages", &key).unwrap();
+        let stored = state.get("wiki_pages", &key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_event(4, "wiki_page_deleted", &deleted), &state).unwrap();
@@ -579,7 +579,7 @@ mod tests {
             proj.apply(&make_event(seq, "wiki_page_created", &r), &state).unwrap();
         }
         let key = encode_key("ch_wiki", &format!("page_{:x}", 2));
-        let stored = state.get("wiki_pages", &key).unwrap();
+        let stored = state.get("wiki_pages", &key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_event(3, "wiki_page_deleted", &deleted), &state).unwrap();

@@ -433,7 +433,7 @@ mod tests {
             .unwrap(),
         };
         assert!(preflight_room_writes(&[end], Some(&condition), &state).is_ok());
-        crate::projections::channels::insert_raw_for_tests(&state, &room_id, &[]);
+        crate::projections::channels::insert_raw_for_tests(&state, &room_id, &[]).unwrap();
         assert!(preflight_room_writes(&events, Some(&condition), &state).is_err());
     }
 
@@ -542,7 +542,7 @@ mod tests {
             );
         }
         assert_eq!(
-            decode_value(&state.get(INDEX_NAME, b"s_1").unwrap()).unwrap(),
+            decode_value(&state.get(INDEX_NAME, b"s_1").unwrap().unwrap()).unwrap(),
             session
         );
     }

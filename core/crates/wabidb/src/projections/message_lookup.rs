@@ -47,8 +47,8 @@ pub(crate) mod tests {
     use crate::projections::{
         handler::{DurableEvent, Projection},
         messages::{encode_key, encode_record, MessagesProjection},
-        rows::Table,
     };
+    use crate::store::rows::{self, Table};
 
     pub(crate) fn record(room: &str, id: &str) -> MessageRecord {
         MessageRecord {

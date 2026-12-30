@@ -428,7 +428,7 @@ mod tests {
         assert_eq!(
             decode_value(
                 &code_key(&digest(1)),
-                &state.get(INDEX, &code_key(&digest(1))).unwrap()
+                &state.get(INDEX, &code_key(&digest(1))).unwrap().unwrap()
             )
             .unwrap(),
             Value::Code {
@@ -478,7 +478,7 @@ mod tests {
         assert_eq!(
             decode_value(
                 &code_key(&digest(1)),
-                &state.get(INDEX, &code_key(&digest(1))).unwrap()
+                &state.get(INDEX, &code_key(&digest(1))).unwrap().unwrap()
             )
             .unwrap(),
             Value::Code {
@@ -527,7 +527,7 @@ mod tests {
             assert_eq!(
                 decode_value(
                     &code_key(&digest(1)),
-                    &state.get(INDEX, &code_key(&digest(1))).unwrap()
+                    &state.get(INDEX, &code_key(&digest(1))).unwrap().unwrap()
                 )
                 .unwrap(),
                 Value::Code {
@@ -573,7 +573,7 @@ mod tests {
         assert_eq!(
             auth_revocations::decode_value(
                 b"global",
-                &state.get(auth_revocations::INDEX, b"global").unwrap()
+                &state.get(auth_revocations::INDEX, b"global").unwrap().unwrap()
             )
             .unwrap(),
             auth_revocations::Value::Global { epoch: 201 }
@@ -581,7 +581,7 @@ mod tests {
         assert_eq!(
             decode_value(
                 &code_key(&digest(1)),
-                &state.get(INDEX, &code_key(&digest(1))).unwrap()
+                &state.get(INDEX, &code_key(&digest(1))).unwrap().unwrap()
             )
             .unwrap(),
             Value::Code {

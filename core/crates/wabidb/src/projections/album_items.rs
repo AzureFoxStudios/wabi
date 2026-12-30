@@ -275,7 +275,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("item_{:x}", event.commit_seq);
         let key = encode_key("alb_01", &expected_id);
-        let stored = state.get("album_items", &key).unwrap();
+        let stored = state.get("album_items", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.item_id, expected_id);
         assert_eq!(decoded.name, "Sunset");
@@ -303,7 +303,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("item_{:x}", event.commit_seq);
         let key = encode_key("alb_01", &expected_id);
-        let stored = state.get("album_items", &key).unwrap();
+        let stored = state.get("album_items", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.caption = Some("Updated caption".into());
         let update_event = DurableEvent {
@@ -313,7 +313,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&update_event, &state).unwrap();
-        let decoded = decode_record(&state.get("album_items", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("album_items", &key).unwrap().unwrap()).unwrap();
         assert_eq!(decoded.caption, Some("Updated caption".into()));
     }
 
@@ -326,7 +326,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("item_{:x}", event.commit_seq);
         let key = encode_key("alb_01", &expected_id);
-        let stored = state.get("album_items", &key).unwrap();
+        let stored = state.get("album_items", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.is_deleted = true;
         let remove_event = DurableEvent {
@@ -336,7 +336,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&remove_event, &state).unwrap();
-        let decoded = decode_record(&state.get("album_items", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("album_items", &key).unwrap().unwrap()).unwrap();
         assert!(decoded.is_deleted);
     }
 
@@ -362,7 +362,7 @@ mod tests {
             proj.apply(&make_event(seq as u64, "album_item_added", &r), &state).unwrap();
         }
         let key = encode_key("alb_01", &format!("item_{:x}", 2));
-        let stored = state.get("album_items", &key).unwrap();
+        let stored = state.get("album_items", &key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_event(4, "album_item_removed", &deleted), &state).unwrap();
@@ -442,7 +442,7 @@ mod tests {
     #[test]
     fn the_spoiler_mark_comes_and_goes_without_touching_the_rest() {
         let state = ProjectionState::new();
-        let row = || state.get("album_items", &encode_key("alb_01", "item_1")).unwrap();
+        let row = || state.get("album_items", &encode_key("alb_01", "item_1")).unwrap().unwrap();
         for (adder, version) in [(None, 1), (Some(7), 2)] {
             let plain = AlbumItemRecord { added_by_user_id: adder, ..sample_item() };
             AlbumItemsProjection.apply(&make_event(1, "album_item_added", &plain), &state).unwrap();

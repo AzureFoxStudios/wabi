@@ -666,7 +666,7 @@ mod tests {
         let event = make_event(1, "lore_commit", &r);
         proj.apply(&event, &state).unwrap();
         let key = encode_key(r.channel_id, &r.commit_hash);
-        let stored = state.get("lore_commits", &key).unwrap();
+        let stored = state.get("lore_commits", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.commit_hash, r.commit_hash);
         assert_eq!(decoded.file_path, r.file_path);

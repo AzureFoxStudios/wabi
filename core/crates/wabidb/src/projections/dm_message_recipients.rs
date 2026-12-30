@@ -119,7 +119,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
 
         let key = encode_key("dm_01", "msg_01", 200);
-        let stored = state.get("dm_message_recipients", &key).unwrap();
+        let stored = state.get("dm_message_recipients", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.recipient_user_id, 200);
     }
@@ -147,7 +147,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
 
         let key = encode_key("dm_01", "msg_01", 200);
-        let stored = state.get("dm_message_recipients", &key).unwrap();
+        let stored = state.get("dm_message_recipients", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.delivered_at_micros, Some(5_000_000));
         assert_eq!(decoded.read_at_micros, None);

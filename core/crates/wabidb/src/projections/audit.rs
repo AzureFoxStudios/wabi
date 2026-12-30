@@ -201,13 +201,13 @@ mod tests {
     #[test]
     fn recent_is_bounded_and_orders_numeric_sequences_without_a_full_scan() {
         let state = ProjectionState::new();
-        assert_eq!(AuditProjection::count(&state), 0);
+        assert_eq!(AuditProjection::count(&state).unwrap(), 0);
         assert!(AuditProjection::recent(&state, 10).unwrap().is_empty());
         for seq in [1, 7, 8, 9, 15, 16, 17, 255, 256, 257, 4095, 4096] {
             AuditProjection.apply(&make_event(seq, "role_assigned", "rbac:default",
                 serde_json::json!({"user_id":42,"role":"Member"})), &state).unwrap();
         }
-        assert_eq!(AuditProjection::count(&state), 12);
+        assert_eq!(AuditProjection::count(&state).unwrap(), 12);
         // An older malformed row outside the selected tail must not be decoded.
         // This proves the query is bounded, not a full decode/sort/truncate pass.
         state.insert("audit_log", encode_audit_key(1), b"corrupt old row".to_vec()).unwrap();
@@ -216,7 +216,7 @@ mod tests {
             vec![4096, 4095, 257, 256, 255, 17, 16, 15, 9, 8]);
         assert!(AuditProjection::recent(&state, 0).unwrap().is_empty());
         assert!(AuditProjection::recent(&state, 12).is_err());
-        assert_eq!(AuditProjection::count(&state), 12);
+        assert_eq!(AuditProjection::count(&state).unwrap(), 12);
     }
 
     #[test]
@@ -247,7 +247,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
 
         let key = encode_audit_key(1);
-        let stored = state.get("audit_log", &key).unwrap();
+        let stored = state.get("audit_log", &key).unwrap().unwrap();
         let entry: AuditEntry = serde_json::from_slice(&stored).unwrap();
         assert_eq!(entry.commit_seq, 1);
         assert_eq!(entry.event_type, "role_assigned");

@@ -576,11 +576,11 @@ mod tests {
             let gone = ForumPostRecord { is_deleted: true, ..ForumProjection::get_post(&state, "ch_forum", thread, post).unwrap().unwrap() };
             forum.apply(&make_event(seq, "forum_post_deleted", &gone), &state).unwrap();
         }
-        let posts = ForumProjection::standing_posts(&state);
+        let posts = ForumProjection::standing_posts(&state).unwrap();
         let mut left: Vec<&str> = posts.iter().map(|post| post.post_id.as_str()).collect();
         left.sort_unstable();
         assert_eq!(left, ["post_1", "post_3"]);
-        let votes = ForumProjection::up_votes(&state);
+        let votes = ForumProjection::up_votes(&state).unwrap();
         assert_eq!(votes.len(), 3, "a vote down is not one up");
         let answer = posts.iter().find(|post| post.post_id == "post_3").unwrap();
         assert_eq!(votes.iter().filter(|(post, _)| *post == answer.key).map(|(_, voter)| *voter).collect::<Vec<_>>(), [7]);
@@ -603,7 +603,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("post_{:x}", event.commit_seq);
         let key = encode_key("ch_forum", &expected_id, &expected_id);
-        let stored = state.get("forum_posts", &key).unwrap();
+        let stored = state.get("forum_posts", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.post_id, expected_id);
         assert_eq!(decoded.thread_id, expected_id);
@@ -626,7 +626,7 @@ mod tests {
         proj.apply(&reply_event, &state).unwrap();
         let reply_id = format!("post_{:x}", reply_event.commit_seq);
         let key = encode_key("ch_forum", &thread_id, &reply_id);
-        let stored = state.get("forum_posts", &key).unwrap();
+        let stored = state.get("forum_posts", &key).unwrap().unwrap();
         let decoded = decode_record(&stored).unwrap();
         assert_eq!(decoded.body, "Reply");
         assert!(!decoded.is_thread_starter);
@@ -641,7 +641,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("post_{:x}", event.commit_seq);
         let key = encode_key("ch_forum", &expected_id, &expected_id);
-        let stored = state.get("forum_posts", &key).unwrap();
+        let stored = state.get("forum_posts", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.body = "Edited body".into();
         let edit_event = DurableEvent {
@@ -651,7 +651,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&edit_event, &state).unwrap();
-        let decoded = decode_record(&state.get("forum_posts", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("forum_posts", &key).unwrap().unwrap()).unwrap();
         assert_eq!(decoded.body, "Edited body");
     }
 
@@ -664,7 +664,7 @@ mod tests {
         proj.apply(&event, &state).unwrap();
         let expected_id = format!("post_{:x}", event.commit_seq);
         let key = encode_key("ch_forum", &expected_id, &expected_id);
-        let stored = state.get("forum_posts", &key).unwrap();
+        let stored = state.get("forum_posts", &key).unwrap().unwrap();
         let mut stored_record = decode_record(&stored).unwrap();
         stored_record.is_deleted = true;
         let delete_event = DurableEvent {
@@ -674,7 +674,7 @@ mod tests {
             payload: encode_record(&stored_record),
         };
         proj.apply(&delete_event, &state).unwrap();
-        let decoded = decode_record(&state.get("forum_posts", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("forum_posts", &key).unwrap().unwrap()).unwrap();
         assert!(decoded.is_deleted);
     }
 
@@ -726,7 +726,7 @@ mod tests {
         }
         // Delete reply 3.
         let reply3_key = encode_key("ch_forum", &thread_id, &format!("post_{:x}", 3));
-        let stored = state.get("forum_posts", &reply3_key).unwrap();
+        let stored = state.get("forum_posts", &reply3_key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_event(5, "forum_post_deleted", &deleted), &state).unwrap();
@@ -751,7 +751,7 @@ mod tests {
         }
         // Delete thread 2.
         let key = encode_key("ch_forum", &format!("post_{:x}", 2), &format!("post_{:x}", 2));
-        let stored = state.get("forum_posts", &key).unwrap();
+        let stored = state.get("forum_posts", &key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_event(4, "forum_post_deleted", &deleted), &state).unwrap();
@@ -790,11 +790,11 @@ mod tests {
         save("ch_forum", "t2", "t2", 1, 20, false, false);
         save("ch_other", "t1", "d", 5, 60, false, false);
 
-        let all = ForumProjection::replies_by_thread(&state, "ch_forum", |_| true);
+        let all = ForumProjection::replies_by_thread(&state, "ch_forum", |_| true).unwrap();
         assert_eq!(all.len(), 1, "a thread without replies has no row, and another room does not count");
         assert_eq!(all["t1"], ThreadReplies { count: 2, last_at_micros: 40, last_user_id: 2, has_solution: true });
 
-        let later = ForumProjection::replies_by_thread(&state, "ch_forum", |at| at >= 35);
+        let later = ForumProjection::replies_by_thread(&state, "ch_forum", |at| at >= 35).unwrap();
         assert_eq!(
             later["t1"],
             ThreadReplies { count: 1, last_at_micros: 40, last_user_id: 2, has_solution: false },
@@ -873,7 +873,7 @@ mod tests {
         };
         proj.apply(&vote_event, &state).unwrap();
 
-        let decoded = decode_record(&state.get("forum_posts", &key).unwrap()).unwrap();
+        let decoded = decode_record(&state.get("forum_posts", &key).unwrap().unwrap()).unwrap();
         assert_eq!(decoded.votes_up, 1);
         assert_eq!(decoded.votes_down, 0);
     }
@@ -930,12 +930,12 @@ mod tests {
 
         // Check reply1 is solution
         let key1 = encode_key("ch_forum", &thread_id, &reply1_id);
-        let decoded1 = decode_record(&state.get("forum_posts", &key1).unwrap()).unwrap();
+        let decoded1 = decode_record(&state.get("forum_posts", &key1).unwrap().unwrap()).unwrap();
         assert!(decoded1.is_solution);
 
         // Check reply2 is NOT solution
         let key2 = encode_key("ch_forum", &thread_id, &reply2_id);
-        let decoded2 = decode_record(&state.get("forum_posts", &key2).unwrap()).unwrap();
+        let decoded2 = decode_record(&state.get("forum_posts", &key2).unwrap().unwrap()).unwrap();
         assert!(!decoded2.is_solution);
 
         // Now mark reply2 as solution — reply1 should be cleared
@@ -953,10 +953,10 @@ mod tests {
         };
         proj.apply(&sol_event2, &state).unwrap();
 
-        let decoded1b = decode_record(&state.get("forum_posts", &key1).unwrap()).unwrap();
+        let decoded1b = decode_record(&state.get("forum_posts", &key1).unwrap().unwrap()).unwrap();
         assert!(!decoded1b.is_solution);
 
-        let decoded2b = decode_record(&state.get("forum_posts", &key2).unwrap()).unwrap();
+        let decoded2b = decode_record(&state.get("forum_posts", &key2).unwrap().unwrap()).unwrap();
         assert!(decoded2b.is_solution);
     }
 
@@ -1042,7 +1042,7 @@ mod tests {
             proj.apply(&make_event(seq, "forum_thread_created", &r), &state).unwrap();
         }
         let key = encode_key("ch_forum", &format!("post_{:x}", 2), &format!("post_{:x}", 2));
-        let stored = state.get("forum_posts", &key).unwrap();
+        let stored = state.get("forum_posts", &key).unwrap().unwrap();
         let mut deleted = decode_record(&stored).unwrap();
         deleted.is_deleted = true;
         proj.apply(&make_event(3, "forum_post_deleted", &deleted), &state).unwrap();
@@ -1107,7 +1107,7 @@ mod tests {
         assert_eq!(after(11, "down"), (1, 1));
         assert_eq!(after(11, "down"), (1, 1));
         assert_eq!(after(11, "sideways"), (1, 1));
-        let votes = ForumProjection::votes_on(&state, "ch_forum", "post_1", "post_1");
+        let votes = ForumProjection::votes_on(&state, "ch_forum", "post_1", "post_1").unwrap();
         assert_eq!(votes.iter().map(|vote| (vote.voter_user_id, vote.direction.as_str(), vote.commit_seq)).collect::<Vec<_>>(), [(11, "down", 5), (12, "up", 4)]);
     }
 

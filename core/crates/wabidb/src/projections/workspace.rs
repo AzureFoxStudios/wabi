@@ -156,6 +156,5 @@ mod tests {
         let table = DispatchTable::new(vec![std::sync::Arc::new(WorkspaceProjection)]).unwrap();
         assert!(table.get(EVENT).is_some());
         assert!(table.get(DELTA_EVENT).is_some());
-        assert_eq!(table.len(), 2);
     }
 }

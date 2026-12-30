@@ -6,13 +6,14 @@
 //! folders, and no permission to run it: a restored copy stays inactive.
 use std::{sync::Arc, time::Duration};
 use tokio::task::JoinHandle;
-use wabidb::engine::TemporaryCopy;
+use wabidb::engine::{ChangesHeld, TemporaryCopy};
 
 use crate::{instance_operations::Quiescent, state::AppState};
 
 pub struct InstanceCheckpointBoundary {
     database: TemporaryCopy,
     fingerprint: String,
+    _changes: ChangesHeld,
     _operations: Quiescent,
     state: Arc<AppState>,
 }
@@ -43,9 +44,9 @@ impl InstanceCheckpointBoundary {
 
     /// Must run outside ordinary request/callback admission. Application work
     /// drains first, and nothing new begins until this value goes: a file that
-    /// belongs to a change in the database is on the disk then. The database is
-    /// copied as it is at one moment, so whatever still writes to it past the
-    /// admission is not half in the copy.
+    /// belongs to a change in the database is on the disk then. The database
+    /// takes no changes meanwhile either, also not from work that goes past the
+    /// admission, so the files that are copied later belong to its last change.
     pub async fn prepare(state: Arc<AppState>) -> anyhow::Result<Self> {
         if !matches!(
             state.config.server_role,
@@ -55,6 +56,7 @@ impl InstanceCheckpointBoundary {
         }
         let operations = state.instance_operations.quiesce().await?;
         let engine = state.wdb.engine_handle();
+        let changes = engine.hold_changes().await;
         if !engine.is_healthy() {
             anyhow::bail!("the database does not take changes, so what is on the disk is not sure enough for a backup");
         }
@@ -66,7 +68,7 @@ impl InstanceCheckpointBoundary {
             Ok::<_, wabidb::error::WabiError>((database, fingerprint))
         })
         .await??;
-        Ok(Self { database, fingerprint, _operations: operations, state })
+        Ok(Self { database, fingerprint, _changes: changes, _operations: operations, state })
     }
 
     /// The number of the last change in the backup.

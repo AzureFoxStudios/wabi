@@ -14,7 +14,7 @@ struct Fixture {
     content: wabidb::store::ProjectionContentFingerprint,
 }
 
-/// A database with two changes in a file of its own.
+/// A database with two emotes in a file of its own.
 fn make_database(folder: &Path, root_key: [u8; 32], target: &Path) {
     use wabidb::command::{CommandCommit, EventToWrite};
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -23,7 +23,17 @@ fn make_database(folder: &Path, root_key: [u8; 32], target: &Path) {
         config.allow_init = true;
         let engine = std::sync::Arc::new(wabidb::engine::WabiDbEngine::open(config).await.unwrap());
         for name in ["one", "two"] {
-            let rule = serde_json::json!({ "schema_version": 1, "channel_id": name });
+            let emote = wabidb::domain::Emote {
+                emote_id: name.into(),
+                name: name.into(),
+                image_url: format!("/uploads/{name}.png"),
+                created_at_micros: 1_730_000_000_000_000,
+                created_by_user_id: 1,
+                display_name: String::new(),
+                artist: String::new(),
+                category: "custom".into(),
+                kind: "emoji".into(),
+            };
             engine
                 .run_command(CommandCommit {
                     caller_user_id: 1,
@@ -31,9 +41,9 @@ fn make_database(folder: &Path, root_key: [u8; 32], target: &Path) {
                     idempotency_key: None,
                     room_owner_precondition: None,
                     events: vec![EventToWrite {
-                        stream_id: "test".into(),
-                        event_type: "noop".into(),
-                        payload: serde_json::to_vec(&rule).unwrap(),
+                        stream_id: "emotes".into(),
+                        event_type: "emote_upserted".into(),
+                        payload: wabidb::projections::emotes::encode_record(&emote),
                     }],
                     essential: true,
                 })

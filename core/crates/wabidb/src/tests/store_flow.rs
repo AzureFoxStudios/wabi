@@ -410,26 +410,18 @@ async fn a_file_this_build_cannot_use_is_refused_and_not_touched() {
     assert!(error.contains("not a regular file"), "{error}");
 }
 
+/// Nothing in the database is locked with it: a server whose key is lost, or
+/// typed wrong, still has all its data.
 #[tokio::test]
-async fn another_root_key_is_refused_until_it_is_accepted() {
+async fn the_database_opens_with_any_root_key() {
     let dir = tempfile::tempdir().unwrap();
-    let engine = open(dir.path()).await;
-    engine.run_command(note(b"kept")).await.unwrap();
-    let name = engine.root_key_name();
-    drop(engine);
+    open(dir.path()).await.run_command(note(b"kept")).await.unwrap();
     let mut other = config(dir.path());
     other.root_key = [9; 32];
-    let error = WabiDbEngine::open(other.clone()).await.unwrap_err();
-    assert!(matches!(error, WabiError::WrongRootKey { .. }), "{error}");
-    assert_eq!(open(dir.path()).await.root_key_name(), name, "nothing was changed");
-    other.accept_unmatched_root_key = true;
-    let engine = WabiDbEngine::open(other.clone()).await.unwrap();
+    let engine = WabiDbEngine::open(other).await.unwrap();
     assert_eq!(noted(&engine, 1), Some(b"kept".to_vec()));
-    assert_ne!(engine.root_key_name(), name);
-    drop(engine);
-    other.accept_unmatched_root_key = false;
-    WabiDbEngine::open(other).await.unwrap();
-    assert!(WabiDbEngine::open(config(dir.path())).await.is_err(), "it belongs to the other key now");
+    assert_eq!(engine.root_key_name(), crate::fingerprint::root_key_name(&[9; 32]));
+    engine.run_command(note(b"goes on")).await.unwrap();
 }
 
 #[tokio::test]
@@ -450,6 +442,29 @@ async fn a_fence_stops_writing_for_good() {
     check(&engine).await;
     drop(engine);
     check(&open(dir.path()).await).await;
+}
+
+/// As a backup needs it: nothing is saved while its files are copied, and
+/// nothing is lost by the wait.
+#[tokio::test]
+async fn held_changes_wait_and_are_saved_afterwards() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Arc::new(open(dir.path()).await);
+    engine.run_command(note(b"before")).await.unwrap();
+    let held = engine.hold_changes().await;
+    let mut waiting = Box::pin(engine.run_command(note(b"waits")));
+    let mut work = Box::pin(engine.change_tables(|_| Ok(())));
+    for _ in 0..20 {
+        assert!(futures_poll(waiting.as_mut()).is_none() && futures_poll(work.as_mut()).is_none());
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(noted(&engine, 1), Some(b"before".to_vec()), "reading goes on");
+    let copy = engine.temporary_copy().await.unwrap();
+    assert_eq!((copy.newest_change(), engine.applied_commit_seq()), (1, 1));
+    drop(held);
+    assert_eq!(waiting.await.unwrap().commit_seq, 2);
+    work.await.unwrap();
+    assert!(!engine.local_writer_fenced().await, "it was no fence");
 }
 
 /// A copy that is made on another machine is fenced from its first file on.
