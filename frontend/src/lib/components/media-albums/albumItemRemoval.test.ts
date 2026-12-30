@@ -11,14 +11,31 @@ describe('taking an item out of an album', () => {
 		expect(normalizeAlbumItem({ uploaded_by: UPLOADER }).addedBy).toBeNull();
 	});
 
-	test('offered to who added it, who uploaded the file, the album owner and staff', () => {
-		for (const person of [ADDER, UPLOADER, ALBUM_OWNER]) expect(mayOfferItemRemoval(item, ALBUM_OWNER, person, false)).toBe(true);
-		expect(mayOfferItemRemoval(item, ALBUM_OWNER, OTHER, true)).toBe(true);
+	test('offered to who added it, who uploaded the file and the album owner', () => {
+		for (const person of [ADDER, UPLOADER, ALBUM_OWNER]) expect(mayOfferItemRemoval(item, ALBUM_OWNER, person, 'member', 'admin')).toBe(true);
+	});
+
+	test('offered to staff who stand above the uploader, and to nobody beside or below them', () => {
+		const may = (role: string | null, uploaderRole?: string) => mayOfferItemRemoval(item, ALBUM_OWNER, OTHER, role, uploaderRole);
+		expect(may('mod', 'member')).toBe(true);
+		expect(may('mod')).toBe(true); // somebody who left the server
+		expect(may('admin', 'mod')).toBe(true);
+		expect(may('owner', 'admin')).toBe(true);
+		expect(may('mod', 'mod')).toBe(false);
+		expect(may('admin', 'admin')).toBe(false);
+		expect(may('admin', 'owner')).toBe(false);
+		expect(may('member', 'member')).toBe(false);
+		expect(may(null, 'member')).toBe(false);
+	});
+
+	test('when nobody knows who uploaded it, staff are not offered it, and the server owner is', () => {
+		const unknown = { uploadedBy: 0, addedBy: null };
+		expect(mayOfferItemRemoval(unknown, ALBUM_OWNER, OTHER, 'admin', undefined)).toBe(false);
+		expect(mayOfferItemRemoval(unknown, ALBUM_OWNER, OTHER, 'owner', undefined)).toBe(true);
 	});
 
 	test('not offered to anyone else, nor to an unknown account', () => {
-		expect(mayOfferItemRemoval(item, ALBUM_OWNER, OTHER, false)).toBe(false);
-		expect(mayOfferItemRemoval({ ...item, addedBy: null }, ALBUM_OWNER, ADDER, false)).toBe(false);
-		expect(mayOfferItemRemoval({ ...item, addedBy: null }, null, null, false)).toBe(false);
+		expect(mayOfferItemRemoval({ ...item, addedBy: null }, ALBUM_OWNER, ADDER, 'member', 'member')).toBe(false);
+		expect(mayOfferItemRemoval({ ...item, addedBy: null }, null, null, 'owner', 'member')).toBe(false);
 	});
 });

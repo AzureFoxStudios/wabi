@@ -34,8 +34,15 @@ pub const FORMAT_VERSION: u16 = 1;
 /// Current header length in bytes. Records with a different value are rejected.
 pub const HEADER_LEN: u16 = 48;
 
-/// Maximum payload size in bytes (16 MiB). Records with a larger payload are rejected.
-pub const MAX_PAYLOAD_LEN: u32 = 16 * 1024 * 1024;
+/// Maximum payload size in bytes (256 MiB). Records with a larger payload are rejected,
+/// so the sequencer refuses to write one (`sequencer::longest_record_of`).
+///
+/// Until 30 December 2026 this was 16 MiB and nothing checked a write. The log keeps an
+/// event as JSON numbers, up to four characters for a byte, so one shared file of 3.7 MB
+/// was saved and confirmed, and after a power cut the server could not start any more.
+/// A server may still have such records: never lower this below what it could write then
+/// (a shared file of 24 MiB, about 96 MiB here).
+pub const MAX_PAYLOAD_LEN: u32 = 256 * 1024 * 1024;
 
 /// Record alignment. Records are padded to a multiple of this many bytes.
 pub const RECORD_ALIGNMENT: usize = 16;
