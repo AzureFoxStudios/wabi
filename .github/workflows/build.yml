@@ -449,13 +449,18 @@ jobs:
 
   # Rolling development channel: every push to main replaces the assets of the
   # `dev` pre-release, which installs set to "Get development builds" poll.
+  # GitHub often has no Mac. The Mac's part of build-tauri then ends as cancelled after 15 to 30
+  # minutes, and without `!cancelled()` this job was skipped with it, for every system.
+  # What is there is checked below.
   dev-channel:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/main' && !cancelled() && github.event_name == 'push'
     needs: [build-tauri]
     runs-on: ubuntu-latest
     concurrency:
       group: wabi-dev-channel
       cancel-in-progress: false
+      # Without this only one may wait, and an older run that comes later would push out a newer one.
+      queue: max
     permissions:
       contents: write
     steps:
@@ -473,10 +478,14 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          if ! find artifacts -name '*.sig' | grep -q .; then
-            echo '::notice::No updater signatures in this build (signing key not configured); development channel unchanged.'
-            exit 0
-          fi
+          # Linux and Windows go out together or not at all. Only the Mac may be missing. Each part
+          # of build-tauri uploads its files as its last step, so what is there has passed its checks.
+          for system in linux windows; do
+            if ! find "artifacts/wabi-desktop-$system" -name '*.sig' -print -quit | grep -q .; then
+              echo "::notice::No signed installers for $system in this build (its part failed, or the signing key is not configured); development channel unchanged."
+              exit 0
+            fi
+          done
           VERSION=$(node scripts/updater-version.mjs "$GITHUB_RUN_NUMBER")
           node scripts/write-updater-manifest.mjs --artifacts artifacts --output dist \
             --base-url "https://github.com/$GH_REPO/releases/download/dev" \
@@ -485,14 +494,25 @@ jobs:
             gh release create dev --prerelease --target "$GITHUB_SHA" --title 'Wabi development builds' \
               --notes 'Rolling build of main for testers. Replaced on every push; not a release.'
           fi
+          # A run that got a Mac ends up to 45 minutes later than one that got none, so a newer
+          # push may be out already. Its files stay. The same version again is a run started anew.
+          # The installers carry the version in their names. latest.json is not asked: an upload that
+          # broke off leaves it empty, and then no later build could get past it.
+          PUBLISHED=$(gh release view dev --json assets --jq '.assets[].name')
+          NEWEST=$({ echo "$VERSION"; grep -oP '[_-]\K\d+\.\d+\.\d+(?=[_-])' <<< "$PUBLISHED" || true; } | sort -V | tail -n 1)
+          if [[ "$NEWEST" != "$VERSION" ]]; then
+            echo "::notice::Version $NEWEST is published already, and this is $VERSION; development channel unchanged."
+            exit 0
+          fi
           # Installers first and the manifest last, so the manifest never
           # points at a file that is not there yet. Then drop superseded files.
           shopt -s extglob
           gh release upload dev dist/!(latest.json) --clobber
           gh release upload dev dist/latest.json --clobber
-          gh release view dev --json assets --jq '.assets[].name' | while read -r name; do
-            # The Android workflow publishes its APK here on its own schedule.
-            [[ "$name" == *.apk ]] && continue
-            [[ -e "dist/$name" ]] || gh release delete-asset dev "$name" --yes
-          done
-
+          while read -r name; do
+            # Two files are never dropped. The Android workflow publishes its APK here on its own
+            # schedule. The Mac app has the same file name in every build, so a new one is in place
+            # already, and without one the last download stays. latest.json does not name that one:
+            # an old file under a new version would make the Mac app update again and again.
+            [[ "$name" == *.apk || "$name" == *.app.tar.gz || -e "dist/$name" ]] || gh release delete-asset dev "$name" --yes
+          done <<< "$PUBLISHED"

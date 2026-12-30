@@ -50,7 +50,8 @@ Ronin switched the Mac off for pull requests on 28 December 2026. It is to be fi
 
 - **Why:** GitHub has too few Macs. In the 30 days before, 42 of 155 Mac builds on pull requests never got one, and each of those turned the whole run red. The builds that did run found no mistake that only a Mac has.
 - **What still runs:** `main`, release tags and runs started by hand build the Mac app as before.
-- **The catch:** a mistake that only a Mac has shows up after the merge. While the Mac build of `main` is red, the development channel gets no new build for any system.
+- **The catch:** a mistake that only a Mac has shows up after the merge.
+- **When `main` gets no Mac:** the development channel still gets the new Linux and Windows builds, as long as both are there. The last Mac file stays in the `dev` release for download, and `latest.json` leaves the Mac out until the next Mac build. Until then the update button of an installed Mac app says that it could not check.
 - **How to bring it back:** add `{"platform":"macos-latest","args":"","artifact-platform":"macos"}` to the pull request list of `build-tauri` in `.github/workflows/build.yml`, and to `scripts/tests/test_ci_desktop_pull_requests.py`. The steps for the Mac are still there. Worth a look first: a Mac of our own as a runner, or running it only when `src-tauri/` or `crates/wabi-voice/` changes.
 
 The RPM dependency list uses OpenSSL 3 shared-library capabilities rather than Debian's `libssl3` package name. This still requires a real installation check on the target RPM-based system.
