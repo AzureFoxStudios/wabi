@@ -10,7 +10,9 @@ import { tmpdir } from 'node:os';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from './browser-check-setup.mjs';
 import { emptyServer } from './disposable-server.mjs';
+import { TONES, hearTones, playTones } from './call-sound.mjs';
 import { apiOf } from './signed-in-page.mjs';
+import { slowLine } from './slow-line.mjs';
 import { waitForAppShell } from './smoke-shell.mjs';
 
 const here = fileURLToPath(new URL('../', import.meta.url));
@@ -80,6 +82,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, talk
 	process.env.VITE_WABI_LOCAL_MOCK = '0';
 	const app = await serve();
 	const oldRoot = process.env.WABI_CALL_TEST_OLD_APP;
+	const lines = [];
 	let oldApp, registering = Promise.resolve();
 	const sounds = talk ? await mkdtemp(join(tmpdir(), 'wabi-talking-')) : null;
 	const browser = await chromium.launch({
@@ -95,17 +98,24 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, talk
 		return { id: body.user.id, name: body.user.username, token: body.accessToken, refresh: body.refreshToken, origin: server.origin };
 	}
 
-	/** `direct: false`: an app that has no connections from browser to browser, as the Linux app. */
-	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false, direct = true } = {}) {
+	/** `direct: false`: an app that has no connections from browser to browser, as the Linux app.
+	 *  `line`: this person's own line, see slow-line.mjs; `me.line.change` makes it worse or better.
+	 *  `tones`: the microphone hears tones by the clock, for `me.listens`. See call-sound.mjs. */
+	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false, direct = true, line, tones = false } = {}) {
 		if (old) {
 			assert.ok(oldRoot, 'WABI_CALL_TEST_OLD_APP names no older copy of the app');
 			oldApp ??= await serveOld(oldRoot);
 		}
 		// One after another: a new server refuses two first accounts at the same moment.
 		account ??= await (registering = registering.catch(() => undefined).then(() => guest ? visitor(name) : api.register(name)));
+		const own = line && await slowLine(server.origin, line);
+		if (own) { lines.push(own); account = { ...account, origin: own.origin }; }
 		const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ['microphone', 'camera'] });
-		await context.addInitScript(({ account, route, guest, relayOnly, direct }) => {
+		if (own) await context.exposeFunction('__door', own.candidate);
+		if (tones) await context.addInitScript(playTones, TONES);
+		await context.addInitScript(({ account, route, guest, relayOnly, direct, through }) => {
 			const scope = encodeURIComponent(account.origin);
+			if (through) sessionStorage.setItem('wabi.serverUrlSession', through);
 			sessionStorage.setItem(`wabi_auth_token:${scope}`, account.token);
 			if (account.refresh) sessionStorage.setItem(`wabi_refresh_token:${scope}`, account.refresh);
 			if (guest) sessionStorage.setItem(`wabi_temp_guest:${scope}`, '1');
@@ -120,8 +130,31 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, talk
 				constructor(config, ...rest) { super(relayOnly ? { ...config, iceTransportPolicy: 'relay' } : config, ...rest); window.__peers.push(this); }
 				setConfiguration(config) { super.setConfiguration(relayOnly ? { ...config, iceTransportPolicy: 'relay' } : config); }
 			};
+			if (through) {
+				// A direct call goes over this person's line, too: neither side is told an address of the other that goes past it.
+				const bare = (description) => description && { type: description.type, sdp: description.sdp?.replace(/^a=(candidate|end-of-candidates).*\r\n/gm, '') };
+				const door = async (whose, one) => {
+					const candidate = await window.__door(whose, one.candidate);
+					return candidate && { candidate, sdpMid: one.sdpMid, sdpMLineIndex: one.sdpMLineIndex, usernameFragment: one.usernameFragment };
+				};
+				window.RTCPeerConnection = class extends window.RTCPeerConnection {
+					set onicecandidate(tell) {
+						super.onicecandidate = tell && (async (event) => {
+							const candidate = event.candidate && await door('mine', event.candidate);
+							if (candidate || !event.candidate) tell.call(this, { candidate });
+						});
+					}
+					async createOffer(...how) { return bare(await super.createOffer(...how)); }
+					async createAnswer(...how) { return bare(await super.createAnswer(...how)); }
+					setRemoteDescription(description) { return super.setRemoteDescription(bare(description)); }
+					async addIceCandidate(one) {
+						const candidate = one?.candidate ? await door('theirs', one) : one;
+						if (candidate !== '') await super.addIceCandidate(candidate);
+					}
+				};
+			}
 			if (!direct) delete window.RTCPeerConnection;
-		}, { account, route, guest, relayOnly, direct });
+		}, { account, route, guest, relayOnly, direct, through: own?.origin });
 		const page = await context.newPage();
 		page.setDefaultTimeout(30_000);
 		page.setDefaultNavigationTimeout(90_000);
@@ -130,7 +163,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, talk
 		page.on('pageerror', (error) => console.push(`pageerror: ${error.message}`));
 		const stable = `user-${account.id}`;
 		const me = {
-			name, account, stable, page, context, console,
+			name, account, stable, page, context, console, line: own,
 			async open() {
 				await page.goto(old ? oldApp.address : app.address, { waitUntil: 'domcontentloaded' });
 				await waitForAppShell(page, { timeout: 90_000 });
@@ -203,6 +236,8 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, talk
 			}, channelId),
 			enter: (room) => me.call('joinVoiceChannel', room),
 			leave: (room) => me.call('leaveVoiceChannel', room),
+			/** What comes out of this person's speakers for `ms`, when the other one was opened with `tones`: see hearTones. */
+			listens: (ms) => page.evaluate(hearTones, { ...TONES, ms }),
 			/** What stands on this person's call screen: its title, the number of people it names, and everybody there with whether
 			 *  a picture of them moves and whether they are marked as speaking or muted. */
 			screen: () => page.evaluate(async () => {
@@ -312,7 +347,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, talk
 	}
 
 	return { server, api, browser, person, room, connect, ended,
-		stop: async () => { await browser.close(); await app.stop(); await oldApp?.stop(); await server.stop(); if (sounds) await rm(sounds, { recursive: true, force: true }); } };
+		stop: async () => { await browser.close(); for (const line of lines) await line.stop(); await app.stop(); await oldApp?.stop(); await server.stop(); if (sounds) await rm(sounds, { recursive: true, force: true }); } };
 }
 
 /**
