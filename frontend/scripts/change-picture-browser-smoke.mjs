@@ -11,10 +11,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { PICTURE_LIMIT } from '../../scripts/changes.mjs';
-import { pageOf, photograph, watchLoading } from './pictures/camera.mjs';
+import { pageOf, photograph } from './pictures/camera.mjs';
+import { startEmpty, usedDevice } from './pictures/device.mjs';
 import { screensOf } from './pictures/screens.mjs';
 import { fillWorld } from './pictures/world.mjs';
-import { startApp } from './signed-in-page.mjs';
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 
@@ -72,13 +72,11 @@ try {
 } finally { await browser.close(); }
 
 // Between a phone and a computer the list of rooms is folded away, and the button for Settings with it.
-const app = await startApp(chromium, { WABI_RATE_LIMIT_RPS: '1000', WABI_RATE_LIMIT_BURST: '2000' }, ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream']);
+const app = await startEmpty(chromium);
 try {
 	const world = await fillWorld(app);
 	const visit = async (who, width) => {
-		const context = await app.device({ viewport: { width, height: 800 }, reducedMotion: 'reduce', locale: 'en-GB', permissions: ['microphone', 'camera'] });
-		watchLoading(context);
-		const tab = await app.tab(context, world.people[who]);
+		const tab = await app.tab(await usedDevice(app, { viewport: { width, height: 800 } }), world.people[who]);
 		tab.setDefaultTimeout(30_000); // as in one-version.mjs
 		return tab;
 	};

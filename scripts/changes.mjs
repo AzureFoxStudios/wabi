@@ -2,6 +2,7 @@
 // Wabi's change notes (changes/README.md says how to write one).
 //
 //   node scripts/changes.mjs picture crt-slider           takes the picture for that note, by the steps beside it
+//   node scripts/changes.mjs tour                         every main screen on one page, on a computer and on a phone
 //   node scripts/changes.mjs check [--base origin/main]   every note can be read; a change to the app has one
 //   node scripts/changes.mjs live 2026-12-28              the waiting notes go live: into a folder with that date
 //                                 [--title "Six new themes"]  what the post about them is called
@@ -129,8 +130,9 @@ function main() {
 	const [command, ...rest] = process.argv.slice(2);
 	const option = (name) => { const at = rest.indexOf(name); return at >= 0 ? rest[at + 1] : undefined; };
 	const named = rest[0] && !rest[0].startsWith('--') ? rest[0] : undefined;
-	// A program of its own, because it needs the packages of the app and a browser.
-	if (command === 'picture') return spawnSync(process.execPath, [join(root, 'frontend/scripts/pictures/take.mjs'), ...rest], { stdio: 'inherit' }).status ?? 1;
+	// Programs of their own, because they need the packages of the app and a browser.
+	const pictures = { picture: 'take.mjs', tour: 'tour.mjs' }[command];
+	if (pictures) return spawnSync(process.execPath, [join(root, 'frontend/scripts/pictures', pictures), ...rest], { stdio: 'inherit' }).status ?? 1;
 	if (command === 'check') {
 		const problems = findProblems(root), base = option('--base');
 		if (base) {
@@ -163,7 +165,7 @@ function main() {
 		if (pictures.length) console.error(`\nPictures to post with it, in this order and under these names:\n${pictures.map(({ file, as }) => `${join('changes', release.id, file)}  as  ${as}`).join('\n')}`);
 		return 0;
 	}
-	console.error(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 9).map((line) => line.replace(/^\/\/ ?/, '')).join('\n'));
+	console.error(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 10).map((line) => line.replace(/^\/\/ ?/, '')).join('\n'));
 	return 2;
 }
 
