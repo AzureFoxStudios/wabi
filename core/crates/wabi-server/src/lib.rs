@@ -42,6 +42,8 @@ pub mod error;
 pub mod event_budget;
 pub mod forum_extras;
 pub mod forum_votes;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub mod freed_memory;
 pub mod guest_departure;
 pub(crate) mod guest_visibility;
 pub mod helper_api;

@@ -716,6 +716,8 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     }
     let _storage_watch = spawn_storage_watch(&state);
     spawn_deleting_of_older_files(&state);
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    crate::freed_memory::spawn_handing_back();
     crate::project_rules::spawn(state.clone());
     // Lists the disk refused (it was full, for example) are saved once it takes them again.
     let lists = state.clone();
