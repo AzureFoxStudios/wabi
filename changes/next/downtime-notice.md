@@ -1,6 +1,7 @@
 ---
 kind: new
 area: Updates
+pr: 488
 ---
 Before the server goes down for an update, a bar says when it stops and when it is back. While it is away you see "Updating" with that time instead of a red "Offline". AIs hear it too, with the next answer they get.
 
