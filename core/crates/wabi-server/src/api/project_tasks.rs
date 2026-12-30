@@ -183,7 +183,7 @@ pub(crate) fn task_json(
 }
 /// `task_json` with what the card waits for now and which open cards wait for it.
 fn card_json(state: &AppState, task: ProjectTaskRecord, bot: bool) -> Result<Value> {
-    let all = state.wdb.list_project_tasks(&task.channel_id)?;
+    let all = state.wdb.list_project_task_steps(&task.channel_id)?;
     let mut value = task_json(task.clone(), bot);
     super::project_briefing::Links::of(&all).add_to(&mut value, &task);
     Ok(value)
@@ -248,7 +248,7 @@ pub(super) fn require_unblocked_for_bot(state: &AppState, task: &ProjectTaskReco
     if task.waits_on_task_ids.is_empty() {
         return Ok(());
     }
-    let all = state.wdb.list_project_tasks(&task.channel_id)?;
+    let all = state.wdb.list_project_task_steps(&task.channel_id)?;
     let open = super::project_briefing::Links::of(&all).still_waiting_on(task).iter().take(5).map(|other| format!("{} ({})", other.task_id, other.status)).collect::<Vec<_>>();
     if open.is_empty() {
         return Ok(());

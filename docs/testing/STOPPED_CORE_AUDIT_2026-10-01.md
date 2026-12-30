@@ -1,5 +1,7 @@
 # Bounded stopped-core audit and clean restore — 2026-10-01
 
+> Some records named here went with the take-over code on 30 December 2026. They are under the git tag `takeover-code-2026-12-30`.
+
 **Result:** 14 small audit tests and one real stopped V1 core restore rehearsal
 PASS. Candidate only; whole enabled-instance readiness and automatic recovery
 remain open.
@@ -72,7 +74,7 @@ node scripts/geographic-acceptance/stopped-core-rehearsal.mjs \
   /absolute/path/to/wabi-server /absolute/path/to/wabi-instance-snapshot
 ```
 
-The [small-test receipt](geographic-2026-10-01/stopped-audit-tests.json) records
+The small-test receipt records
 14 passing cases: unknown files/empty directories, exact runtime exclusions,
 preserved lock inode, active writer refusal, process-kill lock release, required
 inactive guards, symlink/FIFO/hardlink refusal, root safety, embedded/separate
@@ -80,7 +82,7 @@ uploads, budgets/deadline, strict projection schema/hex/duplicates, key material
 changed-file detection and private CLI failures. One initial mutation-test
 fixture changed an unread file rather than the open file; it was corrected.
 
-The [real rehearsal](geographic-2026-10-01/stopped-core-rehearsal.json) uses
+The real rehearsal uses
 existing local binaries; no Rust compilation or binary copy was needed. It
 creates two fixture accounts, a retained room/message, a completed attachment
 and a revoked session, cleanly stops the source, adds unknown stopped state,

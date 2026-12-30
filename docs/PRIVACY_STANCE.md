@@ -207,7 +207,6 @@ For public deployments:
 
 - expose Wabi through a properly configured TLS endpoint or encrypted private-access path;
 - keep loopback/operator-recovery interfaces private;
-- do not expose experimental sync/standby mutation surfaces as ordinary public APIs;
 - keep secrets/backups outside world-readable paths;
 - use `/livez` for process liveness and `/readyz` for application readiness;
 - treat plugins and optional helper services as additional attack surface.
@@ -237,7 +236,7 @@ The Authority stores each member's selected community role IDs to enforce access
 
 A privacy-respecting system that loses its encryption key or corrupts the only copy of community data is still a bad system.
 
-Operators should take protected backups of `data/wabi-server/`, uploads, and externally managed secrets and periodically prove those backups can be restored. Experimental replication/warm standby is **not** a replacement for backups today.
+Operators should take protected backups of `data/wabi-server/`, uploads, and externally managed secrets and periodically prove those backups can be restored.
 
 See [deployment/BACKUP_AND_RECOVERY.md](deployment/BACKUP_AND_RECOVERY.md).
 

@@ -39,7 +39,6 @@ tracing-appender = "0.2"
 
 # Wabi core protocol
 wabi-core = { path = "../../../crates/wabi-core", features = ["ts"] }
-wabi-consensus = { path = "../wabi-consensus" }
 
 # Tailcat private-access transport (runtime-gated)
 wabi-tailcat = { path = "../../addons/tailcat/backend" }
@@ -53,7 +52,6 @@ anyhow = "1"
 thiserror = "2"
 
 # Async utilities
-async-trait = "0.1"
 futures = "0.3"
 
 # HTTP middleware

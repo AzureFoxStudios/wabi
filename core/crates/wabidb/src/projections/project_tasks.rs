@@ -3,6 +3,7 @@ use crate::engine::locks::ProjectionState;
 use crate::error::{Result, WabiError};
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub const INDEX_NAME: &str = "project_tasks";
 
@@ -47,8 +48,112 @@ pub struct ProjectTaskRecord {
 impl ProjectTaskRecord {
     /// Finished, set aside or archived: nothing waits for it any more.
     pub fn is_closed(&self) -> bool {
-        self.is_archived || matches!(self.status.as_str(), "done" | "scrapped" | "archived")
+        closed(self.is_archived, &self.status)
     }
+}
+
+fn closed(is_archived: bool, status: &str) -> bool {
+    is_archived || matches!(status, "done" | "scrapped" | "archived")
+}
+
+/// One saved version of a card without its long texts: enough to say what moved,
+/// when and by whom. A busy Project has thousands of versions, and the texts are
+/// nearly all of their size.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectTaskStep {
+    pub task_id: String,
+    pub title: String,
+    pub status: String,
+    pub priority: String,
+    pub due_date_millis: Option<i64>,
+    pub assignee_user_id: Option<u64>,
+    pub updated_by_user_id: u64,
+    pub updated_at_micros: i64,
+    pub revision: u64,
+    pub is_archived: bool,
+    pub human_estimate_minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision: Option<TaskDecision>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waits_on_task_ids: Vec<String>,
+    /// The same number in two versions: the same description, notes and checklist.
+    #[serde(skip)]
+    pub texts: u64,
+    #[serde(skip)]
+    pub created_at_micros: i64,
+}
+
+impl ProjectTaskStep {
+    /// See [`ProjectTaskRecord::is_closed`].
+    pub fn is_closed(&self) -> bool {
+        closed(self.is_archived, &self.status)
+    }
+}
+
+impl From<ProjectTaskRecord> for ProjectTaskStep {
+    fn from(card: ProjectTaskRecord) -> Self {
+        let checklist: Vec<_> = card.checklist.iter().map(|item| ItemDigest { id: digest(&item.id), title: digest(&item.title), done: item.done }).collect();
+        Self {
+            texts: texts(digest(&card.description), digest(&card.notes), &checklist),
+            created_at_micros: card.created_at_micros,
+            task_id: card.task_id,
+            title: card.title,
+            status: card.status,
+            priority: card.priority,
+            due_date_millis: card.due_date_millis,
+            assignee_user_id: card.assignee_user_id,
+            updated_by_user_id: card.updated_by_user_id,
+            updated_at_micros: card.updated_at_micros,
+            revision: card.revision,
+            is_archived: card.is_archived,
+            human_estimate_minutes: card.human_estimate_minutes,
+            blocked_reason: card.blocked_reason,
+            decision: card.decision,
+            waits_on_task_ids: card.waits_on_task_ids,
+        }
+    }
+}
+
+/// A text that is only compared: read without keeping it.
+#[derive(Default, Hash)]
+struct TextDigest(u64);
+
+fn digest(text: &str) -> TextDigest {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    TextDigest(hasher.finish())
+}
+
+impl<'de> Deserialize<'de> for TextDigest {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct Text;
+        impl serde::de::Visitor<'_> for Text {
+            type Value = TextDigest;
+            fn expecting(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
+                out.write_str("a text")
+            }
+            fn visit_str<E>(self, text: &str) -> std::result::Result<TextDigest, E> {
+                Ok(digest(text))
+            }
+        }
+        deserializer.deserialize_str(Text)
+    }
+}
+
+#[derive(Deserialize, Hash)]
+struct ItemDigest {
+    id: TextDigest,
+    title: TextDigest,
+    done: bool,
+}
+
+fn texts(description: TextDigest, notes: TextDigest, checklist: &[ItemDigest]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    (description, notes, checklist).hash(&mut hasher);
+    hasher.finish()
 }
 
 /// "Needs your call": the question, what happens if nobody answers, and by when.
@@ -132,6 +237,57 @@ pub fn decode_record(bytes: &[u8]) -> Result<ProjectTaskRecord> {
     })
 }
 
+/// A stored version without its texts, which are passed over and not kept.
+pub fn decode_step(bytes: &[u8]) -> Result<ProjectTaskStep> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Row {
+        task_id: String,
+        title: String,
+        description: TextDigest,
+        status: String,
+        priority: String,
+        due_date_millis: Option<i64>,
+        assignee_user_id: Option<u64>,
+        updated_by_user_id: u64,
+        created_at_micros: i64,
+        updated_at_micros: i64,
+        revision: u64,
+        is_archived: bool,
+        notes: Option<TextDigest>,
+        #[serde(default)]
+        checklist: Vec<ItemDigest>,
+        human_estimate_minutes: Option<u32>,
+        blocked_reason: Option<String>,
+        decision: Option<TaskDecision>,
+        #[serde(default)]
+        waits_on_task_ids: Vec<String>,
+    }
+    let Some(json) = bytes.strip_prefix(V2) else { return decode_record(bytes).map(Into::into) };
+    let row: Row = serde_json::from_slice(json).map_err(|error| WabiError::Corrupt {
+        location: "project task projection".into(),
+        detail: error.to_string(),
+    })?;
+    Ok(ProjectTaskStep {
+        texts: texts(row.description, row.notes.unwrap_or_else(|| digest("")), &row.checklist),
+        created_at_micros: row.created_at_micros,
+        task_id: row.task_id,
+        title: row.title,
+        status: row.status,
+        priority: row.priority,
+        due_date_millis: row.due_date_millis,
+        assignee_user_id: row.assignee_user_id,
+        updated_by_user_id: row.updated_by_user_id,
+        updated_at_micros: row.updated_at_micros,
+        revision: row.revision,
+        is_archived: row.is_archived,
+        human_estimate_minutes: row.human_estimate_minutes,
+        blocked_reason: row.blocked_reason,
+        decision: row.decision,
+        waits_on_task_ids: row.waits_on_task_ids,
+    })
+}
+
 fn channel_prefix(channel_id: &str) -> Vec<u8> {
     let mut key = Vec::with_capacity(8 + channel_id.len());
     key.extend_from_slice(&(channel_id.len() as u64).to_le_bytes());
@@ -160,44 +316,46 @@ impl ProjectTaskProjection {
             .transpose()
     }
 
-    pub fn history(state: &ProjectionState, channel_id: &str) -> Result<Vec<ProjectTaskRecord>> {
-        let mut items = Vec::new();
+    /// Every saved version of every card, in the order they were saved.
+    pub fn history(state: &ProjectionState, channel_id: &str) -> Result<Vec<ProjectTaskStep>> {
+        let mut steps = Vec::new();
         let mut error = None;
         state.prefix_scan(
             "project_task_history",
             &channel_prefix(channel_id),
-            |_key, bytes| match decode_record(bytes) {
-                Ok(item) => items.push(item),
+            |_key, bytes| match decode_step(bytes) {
+                Ok(step) => steps.push(step),
                 Err(err) => error = Some(err),
             },
         );
         if let Some(err) = error {
             return Err(err);
         }
-        items.sort_by_key(|item| item.updated_at_micros);
-        Ok(items)
+        steps.sort_by_key(|step| step.updated_at_micros);
+        Ok(steps)
     }
 
     pub fn list_tasks(state: &ProjectionState, channel_id: &str) -> Result<Vec<ProjectTaskRecord>> {
-        let mut tasks = Vec::new();
-        let mut error = None;
-        state.prefix_scan(
-            INDEX_NAME,
-            &channel_prefix(channel_id),
-            |_key, value| match decode_record(value) {
-                Ok(task) => tasks.push(task),
-                Err(err) => error = Some(err),
-            },
-        );
-        if let Some(err) = error {
-            return Err(err);
-        }
-        tasks.sort_by(|a, b| {
-            a.created_at_micros
-                .cmp(&b.created_at_micros)
-                .then_with(|| a.task_id.cmp(&b.task_id))
-        });
+        let mut tasks = Self::cards(state, channel_id, decode_record)?;
+        tasks.sort_by(|a, b| (a.created_at_micros, &a.task_id).cmp(&(b.created_at_micros, &b.task_id)));
         Ok(tasks)
+    }
+
+    /// The same cards in the same order, without their texts.
+    pub fn list_steps(state: &ProjectionState, channel_id: &str) -> Result<Vec<ProjectTaskStep>> {
+        let mut tasks = Self::cards(state, channel_id, decode_step)?;
+        tasks.sort_by(|a, b| (a.created_at_micros, &a.task_id).cmp(&(b.created_at_micros, &b.task_id)));
+        Ok(tasks)
+    }
+
+    fn cards<T>(state: &ProjectionState, channel_id: &str, decode: fn(&[u8]) -> Result<T>) -> Result<Vec<T>> {
+        let mut cards = Ok(Vec::new());
+        state.prefix_scan(INDEX_NAME, &channel_prefix(channel_id), |_key, value| match (decode(value), &mut cards) {
+            (Ok(card), Ok(list)) => list.push(card),
+            (Err(error), _) => cards = Err(error),
+            _ => {}
+        });
+        cards
     }
 }
 
@@ -297,5 +455,47 @@ mod tests {
         record.waits_on_task_ids = vec!["other".into()];
         let back = decode_record(&encode_record(&record)).unwrap();
         assert_eq!(back, record);
+    }
+
+    #[test]
+    fn a_step_is_the_version_without_its_texts() {
+        let mut full = base();
+        full.description = "Seats for 40\nand a \"quiet\" driver".into();
+        full.notes = "Asked twice".into();
+        full.checklist = vec![ChecklistItem { id: "a".into(), title: "Call".into(), done: false }];
+        full.human_estimate_minutes = Some(90);
+        full.blocked_reason = Some("Rain".into());
+        full.decision = Some(TaskDecision { question: "Which one?".into(), fallback: String::new(), deadline_millis: None });
+        full.waits_on_task_ids = vec!["other".into()];
+        let step = decode_step(&encode_record(&full)).unwrap();
+        assert_eq!(step, ProjectTaskStep::from(full.clone()), "read from the row or made from the card: the same");
+        assert_eq!(step.created_at_micros, full.created_at_micros);
+        assert_eq!((step.title.as_str(), step.human_estimate_minutes, step.is_closed()), ("Book the coach", Some(90), false));
+        let sent = serde_json::to_string(&step).unwrap();
+        assert!(!sent.contains("Seats") && !sent.contains("Asked") && !sent.contains("texts"));
+
+        let same = |change: &dyn Fn(&mut ProjectTaskRecord)| {
+            let mut other = full.clone();
+            change(&mut other);
+            decode_step(&encode_record(&other)).unwrap().texts == step.texts
+        };
+        assert!(same(&|card| card.status = "done".into()));
+        assert!(!same(&|card| card.description.push('!')));
+        assert!(!same(&|card| card.notes.clear()));
+        assert!(!same(&|card| card.checklist[0].done = true));
+        // Text that moves from one field to the other is a change as well.
+        assert!(!same(&|card| std::mem::swap(&mut card.description, &mut card.notes)));
+    }
+
+    #[test]
+    fn a_step_of_a_row_from_before_v2_is_read_as_well() {
+        let card = base();
+        let old = LegacyProjectTaskRecord {
+            task_id: card.task_id.clone(), channel_id: card.channel_id.clone(), title: card.title.clone(), description: card.description.clone(),
+            status: card.status.clone(), priority: card.priority.clone(), due_date_millis: None, assignee_user_id: None, created_by_user_id: 1,
+            updated_by_user_id: 1, created_at_micros: 1, updated_at_micros: 2, revision: 1, is_archived: false,
+        };
+        assert_eq!(decode_step(&postcard::to_allocvec(&old).unwrap()).unwrap(), ProjectTaskStep::from(card));
+        assert!(decode_step(b"WPT2\0{\"taskId\":1}").is_err());
     }
 }

@@ -9,17 +9,10 @@ use crate::state::AppState;
 use super::{
     addons, admin, albums, auth, blobs, bots, cad, calls, channels, conversation_bots, conversation_notes, e2ee,
     community, emoji, field, file_offers, following, forum, friends, gallery, incidents, jobs, lan, media, messages, nodes,
-    operator, payments, places, preview, privacy, project_tasks, public, push, server_center, standby, steam, sync,
+    operator, payments, places, preview, privacy, project_tasks, public, push, server_center, steam,
     upload, user, voice_policy, wiki,
 };
 // lore is nested inside addons::routes (feature-gated there) — do not import here.
-
-fn experimental_replication_enabled() -> bool {
-    std::env::var("WABIDB_EXPERIMENTAL_REPLICATION")
-        .ok()
-        .map(|value| value.trim().to_ascii_lowercase())
-        .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "yes"))
-}
 
 /// Create the main API router with all routes
 pub fn create_api_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
@@ -117,22 +110,7 @@ pub fn create_api_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         // Media room routing (helper-node SFU assignment)
         .nest("/media", media::routes(state.clone()))
         // Job queue routes
-        .nest("/jobs", jobs::routes(state.clone()))
-        // Warm standby snapshot receive/status routes. Export/import/promotion
-        // fail closed until a deletion-safe WabiDB live-state path exists.
-        .nest("/standby", standby::routes(state.clone()));
-
-    // The current WabiDB sync worker is not a complete live-replication path.
-    // Do not expose its mutation endpoints merely because WABI_SYNC_TOKEN is
-    // configured. Developer testing must opt in explicitly.
-    let router = if experimental_replication_enabled() {
-        tracing::warn!(
-            "WABIDB_EXPERIMENTAL_REPLICATION is enabled; sync endpoints are experimental and do not provide HA"
-        );
-        router.nest("/sync", sync::routes(state.clone()))
-    } else {
-        router
-    };
+        .nest("/jobs", jobs::routes(state.clone()));
 
     // Routes of domain modules supplied by the host (none in the stock server).
     let router = crate::domain_modules::mount(router, &state);

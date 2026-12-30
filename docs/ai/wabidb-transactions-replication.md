@@ -1,4 +1,4 @@
-# WabiDB Transactions and Replication
+# WabiDB Transactions
 
 ## Transaction system
 
@@ -41,56 +41,7 @@
 
 ## Replication
 
-### Architecture
-
-Segment-shipping model: encrypted `.wseg` bytes transferred as base64, written to same path structure on replica.
-
-### SyncTransport trait
-
-```rust
-pub struct SyncRequest {
-    pub since_commit_seq: u64,
-}
-
-pub struct SyncResponse {
-    pub since_commit_seq: u64,
-    pub entries: Vec<CommitIndexEntry>,
-    pub latest_commit_seq: u64,
-}
-```
-
-### SyncWorker
-
-Periodic synchronization with a remote peer:
-- `new(peer_endpoint, sync_interval_micros)` — create worker
-- `run_once()` — single sync cycle
-- `run_forever()` — continuous sync loop
-
-### HTTP endpoints
-
-| Endpoint | Method | Purpose |
-|----------|--------|---------|
-| `/api/v1/sync/pull` | POST | Pull changes from remote |
-| `/api/v1/sync/push` | POST | Push changes to remote |
-| `/api/v1/sync/status` | GET | Sync status |
-
-### Protocol flow
-
-1. Client requests changes since `commit_seq=100`
-2. Server responds with entries 101-150 and `latest_commit_seq=150`
-3. Client merges entries into local state
-4. Client requests changes since `commit_seq=150`
-
-### Standby
-
-`/standby` REST group receives snapshots for warm-standby nodes.
-
-### Mesh
-
-`/mesh` multi-node coordination via `core/addons/mesh/backend` (workspace addon). Helper nodes via `/nodes`.
-
-### Key pitfalls
-
-- **Sequence number validation**: ensure sync responses contain only entries with `commit_seq > since_commit_seq`
-- **Idempotency**: handle duplicate entries gracefully
-- **Error handling**: properly handle network errors and invalid responses
+There is none. Copying the log between servers, `/api/sync`, `/api/standby` and
+the mesh add-on were taken out on 30 December 2026 (git tag
+`takeover-code-2026-12-30`). One Authority holds the state; for a dead computer
+there are backups (`docs/deployment/BACKUP_AND_RECOVERY.md`).

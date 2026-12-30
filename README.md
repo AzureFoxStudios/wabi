@@ -39,7 +39,6 @@ Wabi is under active development. See **[Project status](docs/PROJECT_STATUS.md)
 | Tailcat private access | 🔌 Optional, off by default |
 | Runtime plugin framework | 🚧 Opt-in/in progress; do not treat plugins as fully sandboxed untrusted code |
 | Regional Anchor role | 🧪 Experimental HTTP proxy path; native WebSocket forwarding is not complete |
-| WabiDB network replication / warm standby | 🧪 Experimental and fail-closed by default; **not production HA** |
 | Native mobile clients | 🚧 Active development; not a production release claim yet |
 
 ## Quick start
@@ -161,7 +160,7 @@ Important directories:
 | `plugins/` | Operator-installed runtime plugins when plugin mode is enabled |
 | `relay-node/`, `media-gateway/`, `turn-server/` | Optional networking/media helpers |
 
-A single client connecting to many Wabi servers is **not federation**. Inside one deployment, an Authority may use scoped helpers. Experimental Anchor/replication/standby work does **not** make Wabi active-active or automatically highly available. Read [Architecture overview](docs/architecture/overview.md) and [Server topology](docs/architecture/SERVER_MESH_PLAN.md) before attempting multi-node operation.
+A single client connecting to many Wabi servers is **not federation**. Inside one deployment, an Authority may use scoped helpers. An Anchor or a helper does **not** make Wabi active-active or automatically highly available. Read [Architecture overview](docs/architecture/overview.md) and [Server topology](docs/architecture/SERVER_MESH_PLAN.md) before attempting multi-node operation.
 
 ## Privacy, trust, and backups
 

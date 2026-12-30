@@ -40,7 +40,6 @@ WabiDB is embedded as a library crate (`wabidb`) and wrapped by an Axum HTTP ser
 | Commit index | `src/commit_index/` | `.widx` batcher with fsync durability |
 | Projections | `src/projections/` | Materialized views via `crossbeam-skiplist::SkipMap` |
 | Crypto | `src/crypto/` | Per-stream AES-256-GCM, double ratchet, X3DH |
-| Replication | `src/replication/` + `wabi-server/src/` | `SyncTransport` trait, HTTP push/pull |
 | WabiStore trait | `src/engine/wabi_store.rs` | Typed domain API (50+ methods) |
 | Benchmarks | `benches/projection_read.rs` | 24 benchmarks across get/list/compact |
 
@@ -152,14 +151,6 @@ Two implementations:
 
 Each benchmark populates 10k records across 100 groups. Run with `cargo bench -p wabidb -- projection_read`.
 
-### Replication
-
-- `SyncTransport` trait with `pull()`, `push()`, `latest_seq()` methods.
-- `ReqwestTransport` implementation using HTTP client.
-- Server endpoints: `POST /api/v1/sync/pull`, `POST /api/v1/sync/push`, `GET /api/v1/sync/status`.
-- Segment-shipping model: encrypted `.wseg` bytes transferred as base64, written to same path structure on replica.
-- Enabled via `WABIDB_PEER_ENDPOINT` env var at server startup.
-
 ## Key Files
 
 | Purpose | Path |
@@ -172,7 +163,6 @@ Each benchmark populates 10k records across 100 groups. Run with `cargo bench -p
 | Fuzz targets | `src/fuzz/mod.rs` |
 | Power-loss tests | `src/tests/power_loss.rs` |
 | Property tests | `src/tests/property_tests.rs` |
-| Replication trait + config | `src/replication/` |
 | WabiStore trait + LocalWabiStore | `src/engine/wabi_store.rs` |
 | WdbAdapter (server-side impl) | `wabi-server/src/adapter/mod.rs` |
 | HTTP server + sync endpoints | `wabi-server/src/` |

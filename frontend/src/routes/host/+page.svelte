@@ -112,10 +112,11 @@
 		await run('Starting your community', async () => {
 			host = await hostCommand<HostStatus>('host_start');
 			if (host.error) throw new Error(host.error);
-			if (open && host.ready && host.setupRequired === false && host.localUrl) openCommunity(host.localUrl);
+			if (open && host.ready && host.setupRequired === false && host.localUrl) await openCommunity(host.localUrl);
 			else if (host.setupRequired) view = 'host';
 		});
 	}
+	const enter = (server: string) => run($_('host_page.open_community'), () => openCommunity(server));
 	async function signIn() {
 		await run($_('host_page.busy_signing_in'), async () => {
 			// This window's own proof, so somebody guessing at the owner's name cannot make it wait.
@@ -135,7 +136,7 @@
 				const typed = join.trim();
 				const server = parseJoinAddress(!typed || /^https?:\/\//i.test(typed) ? typed : `${schemeFor(typed)}://${typed}`);
 				await checkCommunityForJoin(server);
-				openCommunity(server);
+				await openCommunity(server);
 			}
 		});
 	}
@@ -251,12 +252,12 @@
 			{#if !loaded}<p role="status">{$_('host_page.checking')}</p>
 			{:else if host?.hasCommunity}
 				<ul class="community-list"><li><div class="community-description"><strong>{host.communityName || $_('host_page.community_on_computer')}</strong><p class="small"><span class="host-state" data-state={stateLabel}>{stateLabel}</span> · {host.sharing === 'lan' ? $_('host_page.lan_enabled') : $_('host_page.local_only')}</p></div><div class="row">
-					<button class="w-btn w-btn--primary" disabled={!!busy || (host.running && !readyToOpen)} onclick={() => host?.running && host.localUrl ? openCommunity(host.localUrl) : start(true)}>{host.running ? $_('host_page.open_community') : $_('host_page.start_open')}</button>
+					<button class="w-btn w-btn--primary" disabled={!!busy || (host.running && !readyToOpen)} onclick={() => host?.running && host.localUrl ? enter(host.localUrl) : start(true)}>{host.running ? $_('host_page.open_community') : $_('host_page.start_open')}</button>
 					<button class="w-btn" onclick={() => { view = 'host'; settings = true; }}>{$_('host_page.open_hosting_settings')}</button>
 				</div></li></ul>
 			{/if}
 			{#if $savedServers.filter(server => server.url !== host?.localUrl).length}
-				<ul class="community-list">{#each $savedServers.filter(server => server.url !== host?.localUrl) as server (server.url)}<li><div class="community-description"><strong>{server.effectiveName}</strong><p class="small">{server.lastUsername ? `@${server.lastUsername} · ` : ''}{server.url}</p></div><button class="w-btn" disabled={!!busy} onclick={() => openCommunity(server.url)}>{$_('host_page.open_community')}</button></li>{/each}</ul>
+				<ul class="community-list">{#each $savedServers.filter(server => server.url !== host?.localUrl) as server (server.url)}<li><div class="community-description"><strong>{server.effectiveName}</strong><p class="small">{server.lastUsername ? `@${server.lastUsername} · ` : ''}{server.url}</p></div><button class="w-btn" disabled={!!busy} onclick={() => enter(server.url)}>{$_('host_page.open_community')}</button></li>{/each}</ul>
 			{:else if loaded && !host?.hasCommunity}<p>{$_('host_page.no_comm_1')} <strong>{$_('host_page.nav_host')}</strong> {$_('host_page.no_comm_2')} <strong>{$_('host_page.nav_join')}</strong> {$_('host_page.no_comm_3')}</p>{/if}
 		</section>
 	{:else}
@@ -293,7 +294,7 @@
 				{:else}
 					<p>{host.sharing === 'lan' ? $_('host_page.lan_enabled_desc') : $_('host_page.local_only_desc')}</p>
 					<div class="row actions">
-						{#if !host.running}<button class="w-btn w-btn--primary" disabled={!!busy} onclick={() => start(true)}>{$_('host_page.start_open')}</button>{:else}<button class="w-btn w-btn--primary" disabled={!!busy || !readyToOpen} onclick={() => host?.localUrl && openCommunity(host.localUrl)}>{$_('host_page.open_community')}</button>{/if}
+						{#if !host.running}<button class="w-btn w-btn--primary" disabled={!!busy} onclick={() => start(true)}>{$_('host_page.start_open')}</button>{:else}<button class="w-btn w-btn--primary" disabled={!!busy || !readyToOpen} onclick={() => host?.localUrl && enter(host.localUrl)}>{$_('host_page.open_community')}</button>{/if}
 						{#if settings}
 					<button class="w-btn" disabled={!!busy || !host.running} onclick={() => pending = 'stop'}>{$_('host_page.stop')}</button><button class="w-btn" disabled={!!busy || !host.running} onclick={() => pending = 'restart'}>{$_('host_page.restart')}</button>
 						<button class="w-btn" disabled={!!busy} onclick={() => pending = 'backup'}>{$_('host_page.backup')}</button>
