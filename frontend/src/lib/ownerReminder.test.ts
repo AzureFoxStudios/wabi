@@ -44,4 +44,7 @@ test('the place on this computer is only spoken of from somewhere else, and when
 	expect(ownPlaceShut(kept, host(), HERE)).toBeNull();
 	expect(ownPlaceShut(kept, host({ hasCommunity: false }), THERE)).toBeNull();
 	expect(ownPlaceShut(kept, host({ serverId: 'another' }), THERE)).toBeNull();
+	rememberSharedAddress(kept, host(), 'https://den.example');
+	expect(ownPlaceShut(kept, host({ running: true, ready: true, setupRequired: false }), THERE)).toBeNull();
+	expect(ownPlaceShut(kept, host(), THERE)).toBe('closed');
 });

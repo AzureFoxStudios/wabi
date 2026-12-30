@@ -25,6 +25,7 @@
 	/** The panel with the codes, while its window is open. */
 	let Panel = $state.raw<Component<{ heading?: boolean; ondirtychange?: (dirty: boolean) => void }> | null>(null);
 	let unsaved = $state(false);
+	let made = false;
 
 	$effect(() => {
 		const server = $activeServerUrl;
@@ -40,6 +41,7 @@
 	$effect(() => {
 		const server = $activeServerUrl, account = owner;
 		codes = false;
+		made = false;
 		if (!account || !$connected || !codesAreDue(localStorage, server, account)) return;
 		void (async () => {
 			await ensureFreshAccessToken(server).catch(() => undefined);
@@ -67,11 +69,11 @@
 		try { Panel = (await import('./admin/RecoveryCodesPanel.svelte')).default; }
 		catch { showToast($_('owner_reminder.not_loaded'), 'error'); }
 	}
-	/** Codes on the screen are never shown again, so only their own button puts them away. */
+	/** Codes on the screen are never shown again, so only their own button puts them away. Closed without any, the line stays. */
 	function closeCodes(): void {
 		if (unsaved) return;
 		Panel = null;
-		later();
+		if (made) codes = false;
 	}
 </script>
 
@@ -95,14 +97,15 @@
 	</div>
 {/if}
 <BaseModal isOpen={Panel !== null} onClose={closeCodes} title={$_('recovery_codes.title')} size="md" padded showCloseButton={!unsaved} closeLabel={$_('common.close')}>
-	{#if Panel}<Panel heading={false} ondirtychange={(dirty) => { unsaved = dirty; }} />{/if}
+	{#if Panel}<Panel heading={false} ondirtychange={(dirty) => { unsaved = dirty; if (dirty) made = true; }} />{/if}
 </BaseModal>
 
 <style>
 	.owner-reminder {
 		/* Over the stage it stands in: it covers neither the channel list nor the panel beside the room. */
 		position: absolute;
-		z-index: calc(var(--z-sticky, 100) + 1);
+		/* Under GuestClosingNotice.svelte (60), which has a time to keep. */
+		z-index: 59;
 		/* Under the masthead: two bars on a desktop, one on a phone. */
 		top: calc(env(safe-area-inset-top, 0px) + 104px);
 		left: 50%;

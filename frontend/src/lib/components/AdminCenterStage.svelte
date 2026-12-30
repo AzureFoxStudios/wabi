@@ -113,14 +113,16 @@
 	$effect.pre(() => {
 		if (!setupShown) { if ($ownerSetup === 'closed') setupFor = null; }
 		else if (setupFor === null) setupFor = setupRealm;
-		if (setupFor !== null && setupFor !== setupRealm) { setupFor = null; closeSetup(true); }
+		if (setupFor !== null && setupFor !== setupRealm) { setupFor = null; closeSetup('moved'); }
 	});
-	function closeSetup(moved = false): void {
+	/** `why`: finished or skipped, the phone's Back, or another server or account came. */
+	function closeSetup(why: 'done' | 'back' | 'moved'): void {
 		const first = $ownerSetup === 'first';
 		ownerSetup.set('closed');
-		if (moved) { layoutStore.setCenterPanelView('chat'); showToast($_('owner_setup.moved'), 'info', 10_000); }
+		if (why === 'moved') { layoutStore.setCenterPanelView('chat'); showToast($_('owner_setup.moved'), 'info', 10_000); }
 		else {
-			setupWaits.set(null);
+			// Back decides nothing: Admin goes on offering it.
+			if (why === 'done') setupWaits.set(null);
 			if (first) navigate('overview');
 		}
 	}
@@ -145,10 +147,10 @@
 	});
 </script>
 
-{#if $isMobile}<span hidden use:closeOnBack={() => (setupShown ? closeSetup() : void back())}></span>{/if}
+{#if $isMobile}<span hidden use:closeOnBack={() => (setupShown ? closeSetup('back') : void back())}></span>{/if}
 {#if setupShown}
 <div class="admin-center-stage">
-	<OwnerSetupWalkthrough {role} first={$ownerSetup === 'first'} onClose={() => closeSetup()} />
+	<OwnerSetupWalkthrough {role} first={$ownerSetup === 'first'} onClose={() => closeSetup('done')} />
 </div>
 {:else}
 <div class="admin-center-stage admin-workbench">

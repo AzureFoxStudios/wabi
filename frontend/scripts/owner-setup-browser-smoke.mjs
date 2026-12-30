@@ -435,6 +435,17 @@ try {
 	await planner.locator('.main-content .chat-surface').waitFor({ timeout: 60_000 });
 	await planner.waitForTimeout(2000);
 	assert.equal(await setup(planner).count(), 0, 'it comes once');
+
+	// ---- The phone's Back leaves the set-up without deciding anything: Admin still offers it -------------
+	const pocket = await signedIn(elsewhere, { width: 390, height: 844 }, other.origin);
+	await pocket.addInitScript((origin) => sessionStorage.setItem('wabi.serverUrlSession', origin), other.origin);
+	await pocket.goto(address, { waitUntil: 'domcontentloaded' });
+	await startAgain(pocket);
+	await setup(pocket).getByRole('tab').first().waitFor();
+	await pocket.goBack();
+	await setup(pocket).waitFor({ state: 'detached' });
+	await offer(pocket).waitFor();
+	await picture(pocket, 'phone-offered-in-admin');
 	console.log('First-time set-up: every part, keyboard, languages, phone width, failures and other people passed.');
 } finally {
 	await browser?.close();

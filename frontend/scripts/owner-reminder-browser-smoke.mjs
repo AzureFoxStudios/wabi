@@ -54,6 +54,10 @@ try {
 	await reminder(page).getByRole('button', { name: 'Make recovery codes' }).click();
 	const codes = page.getByRole('dialog', { name: 'Your recovery codes' });
 	await codes.getByText('You have no recovery codes.').waitFor();
+	// Looked and left: that is not "In a week".
+	await page.keyboard.press('Escape');
+	await codes.waitFor({ state: 'detached' });
+	await reminder(page).getByRole('button', { name: 'Make recovery codes' }).click();
 	await codes.getByRole('button', { name: 'Make recovery codes' }).click();
 	const password = page.locator('input[type=password]').filter({ visible: true });
 	await password.fill(app.password);

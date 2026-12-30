@@ -41,9 +41,11 @@ export type OwnPlace = 'closed' | 'alone';
 /**
  * The place on this computer, seen from somebody else's: `closed` while it does not run, `alone` while it
  * runs for this computer only. Null when friends can get in, and for a place nobody was ever let into.
+ * Also null for a running place whose friends come over https: that door is not Wabi's, and may be open.
  */
 export function ownPlaceShut(store: Store, host: HostStatus, activeServer: string, signedInThere = false): OwnPlace | null {
-	if (!hasOwnPlace(host, signedInThere) || host.localUrl === activeServer || !sharedAddress(store, host)) return null;
+	const address = sharedAddress(store, host);
+	if (!address || host.localUrl === activeServer || !hasOwnPlace(host, signedInThere)) return null;
 	if (!host.running) return 'closed';
-	return host.sharing === 'lan' ? null : 'alone';
+	return host.sharing === 'lan' || address.startsWith('https:') ? null : 'alone';
 }
