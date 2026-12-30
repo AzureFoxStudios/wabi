@@ -99,6 +99,7 @@ async fn group_snapshot(state: &SioState, id: &str) -> GroupResult<Value> {
     value["ownerId"] = json!(owner.map(|id| format!("user-{id}")));
     // Commit sequences are u64; a decimal string is lossless in browser JS.
     value["membershipRevision"] = json!(group_revision(state, id)?.to_string());
+    crate::api::channels::tell_retention(&state.app, &mut value).await;
     Ok(value)
 }
 

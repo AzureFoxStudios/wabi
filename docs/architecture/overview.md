@@ -61,6 +61,8 @@ or pipe mutation is implied. See [contracts, migration and limits](../features/S
 
 `init` payload keys: `channels`, `users` (**online-only** presence map), `serverMembers` (**all** registered users — from `state.app.wdb.list_users()` → `UsersProjection` with `UsersFilter::default()`), `emotes`, `emojis`, `roleDefinitions`, `voiceState`, `messagePurgeVersion`, `ringing` (the calls that still ring for this account, each as `call-incoming` said it; a list also when there are none, so that an app can tell an older server). The frontend renders `offlineUsers = serverMembers − online`; an empty `serverMembers` = the "Offline" section silently disappears.
 
+Each room in `channels` carries `autoDeleteAfter`, how long its chat keeps messages: a label (`"24h"`, `"live"`), or `null` where nothing is deleted by itself. The key is missing where the server does not know it, and for rooms without a chat (forum, wiki, gallery, folder, Welcome board). A missing key is never a time: an older server leaves it out everywhere, and an app that guesses 24 hours tells people something nobody chose. The room list of the API, the answer to whoever makes a room and every event that brings a room say it the same way (`told_retention` in `api/channels.rs`). It goes out with the room, so to nobody who may not see it.
+
 Handlers are wired in `socketio/wiring.rs` (e.g. `socket.on("message", on_message)` — the `#[allow(dead_code)]` is lint suppression only, it IS the live handler).
 
 Message success effects follow successful WabiStore completion: a failed durable

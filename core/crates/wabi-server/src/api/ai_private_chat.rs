@@ -103,10 +103,11 @@ async fn open(state: &Arc<AppState>, bot: &AuthUser, member: Member, chat: &str)
     if let Some(io) = state.socket_io() {
         // The shape of `on_create_dm`, for the member's devices only.
         let other = json!({"id": format!("user-{}", bot.user_id), "username": bot.username, "color": "#98D8C8", "status": "offline"});
-        let channel = json!({
+        let mut channel = json!({
             "id": chat, "name": name, "type": "dm", "createdAt": chrono::Utc::now().timestamp_millis(),
             "members": people, "otherUser": other, "minRole": "member",
         });
+        super::channels::tell_retention(state, &mut channel).await;
         let _ = io.to(format!("user-{}", member.id)).emit("dm-channel-added", &json!({"channelId": chat, "channel": channel, "otherUser": other})).await;
     }
     Ok(())
