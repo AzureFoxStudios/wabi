@@ -298,6 +298,7 @@ test('what waits is counted and can be read outside its room; one on its way doe
 	await lose();
 	await sendMessage('hall', 'one');
 	await sendMessage('attic', 'two', 'text', { replyTo: 'm0' });
+	await settle();
 	expect(get(waitingMessages)).toBe(2);
 	const [, , last] = get(unsentMessages);
 	expect(await unsentRow(last)).toMatchObject({ text: 'two', replyTo: 'm0', deliveryState: 'queued', userId: 'user-1' });
