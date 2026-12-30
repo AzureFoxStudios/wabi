@@ -258,10 +258,10 @@
 		{#if error}<Notice title={error} text={$_('office.sheets.nothing_changed')} error={errorDetail} />{/if}
 		{#if importData}
 			{#each importData.sheets as sheet}
+				{@const size = corner(sheet)}
 				<section class="sheet-import__sheet">
 					<h3 class="sheet-import__name">{sheet.name}</h3>
 					<p class="sheet-import__facts">{$_('office.sheets.import_facts', { values: { rows: sheet.rows, columns: sheet.columns, cells: sheet.cells.filter((cell) => cell.input !== '').length } })}</p>
-					{@const size = corner(sheet)}
 					{#if size.rows}<div class="sheet-import__preview">
 						<table><tbody>{#each { length: size.rows } as _row, r}<tr>{#each { length: size.columns } as _column, c}<td>{peek(sheet, r, c)}</td>{/each}</tr>{/each}</tbody></table>
 					</div>{/if}
