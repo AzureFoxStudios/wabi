@@ -262,4 +262,15 @@ describe('merged cells', () => {
 		at(book.data).type('B2', 'here');
 		expect(at(book.data).merges()).toEqual([]);
 	});
+	test('joining again replaces what lies there, also what is hidden', () => {
+		const book = fresh();
+		joinCells(book.data, book.id, book.corners('A1', 'B2'), by);
+		book.type('B2', 'here');
+		joinCells(book.data, book.id, book.corners('A1', 'B1'), by);
+		expect(book.merges()).toEqual([[0, 0, 0, 1]]);
+		book.type('B2', '');
+		expect(book.merges()).toEqual([[0, 0, 0, 1]]);
+		joinCells(book.data, book.id, book.corners('A3', 'B3'), by);
+		expect(book.merges()).toHaveLength(2);
+	});
 });

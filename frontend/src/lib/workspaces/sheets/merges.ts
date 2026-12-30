@@ -23,7 +23,9 @@ function mergesOf(sheet: Y.Map<unknown>): Merge[] {
 const isEmpty = (versions: CellVersion[] | undefined) => heads(versions ?? []).every((version) => !version.expression && !version.parseError && (version.literal !== undefined ? version.literal === null || version.literal === '' : literal(version.input) === null));
 /** The merges that can be shown: more than one cell, nothing in the covered ones, and none over another. */
 export function joinedCells(sheet: Y.Map<unknown>, rows: { id: string }[], columns: { id: string }[], cells: Record<string, CellVersion[]>): Joined[] {
-	const list = mergesOf(sheet), found: Joined[] = [], places = placesIn(sheet);
+	const list = mergesOf(sheet), found: Joined[] = [];
+	if (!list.length) return found;
+	const places = placesIn(sheet);
 	for (const merge of list) {
 		const covers = coveredBy(places, merge), span = (kind: 'rows' | 'columns', axis: { id: string }[]) => {
 			const from = axis.findIndex((one) => covers(kind, one.id));
@@ -52,8 +54,15 @@ export function joinCells(data: Y.Map<unknown>, sheetId: string, corners: Corner
 	admitMerge(data);
 	const has = (list: { id: string }[], id: string) => list.some((one) => one.id === id);
 	if (!has(rows, corners.r0) || !has(rows, corners.r1) || !has(columns, corners.c0) || !has(columns, corners.c1)) throw new Told('office.sheets.rule_gone');
-	if (mergesOf(sheet).length >= MOST_MERGES) throw new Told('office.sheets.most_merges', { count: MOST_MERGES });
-	data.doc!.transact(() => storeMerges(sheet, [corners]), origin);
+	// One that is hidden, because somebody wrote into its cells, would come back and stand in the way of the new one.
+	const covers = coveredBy(placesIn(sheet), corners), inside = (axis: { id: string }[], kind: 'rows' | 'columns') => axis.filter(({ id }) => covers(kind, id));
+	const mine = { rows: inside(rows, 'rows'), columns: inside(columns, 'columns') };
+	const old = mergesOf(sheet).filter((merge) => { const theirs = coveredBy(placesIn(sheet), merge); return mine.rows.some(({ id }) => theirs('rows', id)) && mine.columns.some(({ id }) => theirs('columns', id)); });
+	if (mergesOf(sheet).length - old.length >= MOST_MERGES) throw new Told('office.sheets.most_merges', { count: MOST_MERGES });
+	data.doc!.transact(() => {
+		for (const { id } of old) sheet.delete(PREFIX + id);
+		storeMerges(sheet, [corners]);
+	}, origin);
 }
 export function splitCells(data: Y.Map<unknown>, sheetId: string, ids: string[], origin: unknown): void {
 	const sheet = activeSheet(data, sheetId);

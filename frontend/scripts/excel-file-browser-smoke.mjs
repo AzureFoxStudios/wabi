@@ -68,6 +68,55 @@ try {
 	await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(400); await app.picture(page, 'old-result-narrow'); await page.setViewportSize({ width: 1280, height: 900 });
 	console.log('- after a change that result is marked as old');
 
+	// ---- Cells joined into one ----
+	const joined = page.locator('.sheet-joined'), at = async (name) => (await cell(page, name).boundingBox()), name = page.locator('.sheet-formula__name');
+	const covers = async () => {
+		const [box, first, last] = [await joined.boundingBox(), await at('A1'), await at('D1')];
+		assert(Math.abs(box.x - first.x) < 1.5 && Math.abs(box.y - first.y) < 1.5 && Math.abs(box.x + box.width - last.x - last.width) < 1.5 && Math.abs(box.height - first.height) < 1.5, `the joined cell lies over its cells: ${JSON.stringify([box, first, last])}`);
+	};
+	await covers();
+	const title = (await joined.innerText()).trim();
+	assert.notEqual(title, '');
+	const middle = await at('C1');
+	await page.mouse.click(middle.x + 20, middle.y + 10);
+	assert.equal(await name.inputValue(), 'A1', 'a click anywhere on it takes the whole');
+	await page.keyboard.press('ArrowRight'); assert.equal(await name.inputValue(), 'E1');
+	await page.keyboard.press('ArrowLeft'); assert.equal(await name.inputValue(), 'A1');
+	await page.keyboard.press('Tab'); assert.equal(await name.inputValue(), 'E1');
+	await page.mouse.dblclick(middle.x + 20, middle.y + 10);
+	const editor = page.locator('.sheet-cell-editor');
+	assert.equal(await editor.inputValue(), title);
+	assert((await editor.boundingBox()).width >= (await joined.boundingBox()).width - 2, 'the field is as wide as the joined cell');
+	await app.picture(page, 'joined-editing');
+	await page.keyboard.press('Escape');
+	const tools = async (entry) => { await page.getByRole('button', { name: 'More spreadsheet tools', exact: true }).click(); await page.getByRole('menuitem', { name: entry, exact: true }).click(); };
+	for (const language of LANGUAGES) {
+		await app.setLanguage(page, language);
+		await page.mouse.click(middle.x + 20, middle.y + 10, { button: 'right' });
+		await page.getByRole('menu').last().waitFor(); await page.waitForTimeout(300);
+		await app.picture(page, `joined-menu-${language}`);
+		await page.keyboard.press('Escape');
+	}
+	await app.setLanguage(page, 'en');
+	await tools('Unmerge cells');
+	await joined.waitFor({ state: 'detached' });
+	await choose(page, 'A1');
+	for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowRight');
+	await tools('Merge cells');
+	await joined.waitFor(); await covers();
+	await choose(page, 'A3'); await page.keyboard.press('Shift+ArrowRight');
+	await tools('Merge cells');
+	await page.getByText('Merged cells keep only what is in the first one.').waitFor();
+	assert.equal(await joined.count(), 1, 'nothing goes without a word');
+	await app.picture(page, 'joined-refused');
+	await page.locator('.sheet-notice').getByRole('button').last().click();
+	await page.getByRole('button', { name: /^Sort my view/ }).click(); await page.getByRole('menuitemradio', { name: 'Selected column: descending' }).click();
+	await joined.waitFor({ state: 'detached' });
+	await page.getByRole('button', { name: /^Sort my view/ }).click(); await page.getByRole('menuitemradio', { name: 'Original row order' }).click();
+	await joined.waitFor();
+	await choose(page, 'E7');
+	console.log('- joined cells are one cell for the eye, the mouse and the keyboard, and can be parted and joined');
+
 	// ---- Save it ----
 	await save(page, 'XLSX');
 	await dialog(page).getByRole('button', { name: 'Get the original file', exact: true }).waitFor({ timeout: 60_000 });
