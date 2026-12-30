@@ -1,129 +1,292 @@
+/**
+ * Spreadsheet files in and out: XLSX, ODS, CSV and TSV. The xlsx package reads and writes the archive,
+ * the cells and the number codes. What it passes over (looks, colour rules, names, tables) goes through
+ * excelLooks.ts and excelFormulas.ts, and what Wabi has no place for is named by losses.ts.
+ */
 import type { CellObject, WorkSheet } from 'xlsx';
 import { zipLimits } from '../zipLimits';
-import { calculate } from './calculate';
+import { calculate, type Calculation } from './calculate';
+import type { CfRule } from './conditional';
+import { codeOf, lookOfCode } from './excelCodes';
+import { functionsNamed, leavesAs, nameStandsFor, writtenOut, type Names } from './excelFormulas';
+import { LookSheet, ruleOut } from './excelLooks';
+import type { FileBook } from './fileSnapshot';
+import { columnName, cellKey, heads, parseFormula, renderFormula, literal, FORMULA_FUNCTIONS, FormulaError, type WorkbookSnapshot, type Scalar, type CellVersion } from './formula';
+import { partsOf, placesNamed, LOSSES, type FileParts, type Loss, type Zip } from './losses';
+import type { CellStyle } from './model';
+import { Told } from './told';
+import { isoText, timeText } from './typing';
 import { text } from './values';
-import { columnName, cellKey, heads, renderFormula, literal, FORMULA_FUNCTIONS, type Expr, type WorkbookSnapshot, type Scalar, type CellVersion } from './formula';
 
-export interface ImportedStyle { fill?: string; format?: 'number' | 'percent' | 'currency' | 'text' | 'date'; precision?: number; currency?: string; }
-export interface ImportedCell { r: number; c: number; input: string; literal?: Scalar; cached?: Scalar; style?: ImportedStyle; }
-export interface ImportedSheet { name: string; rows: number; columns: number; cells: ImportedCell[]; widths?: (number | undefined)[]; }
-export interface ImportedWorkbook { sheets: ImportedSheet[]; warnings: string[]; }
-const MB = 1024 * 1024;
+/** `several`: a formula the file marks as one that fills more than its own cell. */
+export interface ImportedCell { r: number; c: number; input: string; literal?: Scalar; cached?: Scalar; style?: CellStyle; several?: true }
+/** First row, first column, last row, last column. */
+export type Block = [number, number, number, number];
+export interface ImportedSheet { name: string; rows: number; columns: number; cells: ImportedCell[]; widths?: (number | undefined)[]; merges?: Block[]; rules?: { at: Block; rule: Omit<CfRule, 'id' | 'order' | 'r0' | 'r1' | 'c0' | 'c1'> }[] }
+export interface ImportedWorkbook { sheets: ImportedSheet[]; left: Loss[] }
+const MB = 1024 * 1024, MOST_CELLS = 50_000, MOST_RULES = 50, MOST_MERGES = 1000;
 
 // Re-exported for existing callers; the check itself is shared by all Office imports.
 export { zipLimits } from '../zipLimits';
 
-/** Light fills only: Wabi has no text colour, so a dark fill would hide the text. */
-function importedFill(style: unknown): string | undefined {
-    const s = style as { patternType?: string; fgColor?: { rgb?: string } } | undefined;
-    const rgb = s?.patternType === 'solid' ? s.fgColor?.rgb : undefined;
-    if (typeof rgb !== 'string' || !/^([0-9a-f]{2})?[0-9a-f]{6}$/i.test(rgb)) return undefined;
-    const hex = rgb.slice(-6), n = parseInt(hex, 16), lum = (0.2126 * (n >> 16) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
-    return lum >= 0.6 && lum < 0.999 ? '#' + hex.toLowerCase() : undefined;
+/* ---- In ---- */
+
+/**
+ * A column that holds nothing but numbers under its title can be added up. Everything else in a CSV file
+ * stays the text it is: 007, a telephone number or 3/4 mean something else as a number.
+ */
+function numberColumns(cells: ImportedCell[], comma: boolean): void {
+	const columns = new Map<number, ImportedCell[]>();
+	for (const cell of cells) if (cell.input !== '') (columns.get(cell.c) ?? columns.set(cell.c, []).get(cell.c)!).push(cell);
+	const point = /^-?(?:0|[1-9]\d{0,14})(?:\.\d{1,9})?$/, pattern = (sign: string) => (sign === '.' ? point : /^-?(?:0|[1-9]\d{0,14})(?:,\d{1,9})?$/);
+	for (const list of columns.values()) for (const sign of comma ? ['.', ','] : ['.']) {
+		const fits = (cell: ImportedCell) => pattern(sign).test(cell.input) && cell.input.replace(/\D/g, '').length <= 15;
+		const below = list.filter((cell) => cell.r > 0 || fits(cell));
+		if (!below.length || !below.every(fits)) continue;
+		const decimals = Math.max(...below.map(({ input }) => input.split(sign)[1]?.length ?? 0));
+		for (const cell of below) {
+			cell.input = cell.input.replace(',', '.');
+			cell.literal = Number(cell.input);
+			if (decimals) cell.style = { format: 'number', precision: decimals };
+		}
+		break;
+	}
 }
-/** The common Excel number formats that Wabi can display; anything else stays General. */
-export function importedFormat(code: unknown): Pick<ImportedStyle, 'format' | 'precision' | 'currency'> {
-    if (typeof code !== 'string' || !code || code.toLowerCase() === 'general') return {};
-    const decimals = (code.split(';')[0].match(/\.(0+)/)?.[1].length) ?? 0;
-    if (code === '@') return { format: 'text' };
-    if (code.includes('%')) return { format: 'percent', precision: Math.min(10, decimals) };
-    if (/y{2,4}/i.test(code) && /m/i.test(code)) return { format: 'date' };
-    if (/[$฿€£¥]/.test(code)) return { format: 'currency', precision: Math.min(10, decimals), currency: code.includes('฿') ? 'THB' : code.includes('€') ? 'EUR' : code.includes('£') ? 'GBP' : code.includes('¥') ? 'JPY' : 'USD' };
-    if (/^[#,0.]+$/.test(code.split(';')[0]) && /0/.test(code)) return { format: 'number', precision: Math.min(10, decimals) };
-    return {};
+const blockOf = (area: string): Block | null => {
+	const found = /^\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?$/.exec(area);
+	if (!found) return null;
+	const column = (letters: string) => [...letters].reduce((sum, letter) => sum * 26 + letter.charCodeAt(0) - 64, 0) - 1;
+	return [Number(found[2]) - 1, column(found[1]), Number(found[4] ?? found[2]) - 1, column(found[3] ?? found[1])];
+};
+function namesOf(parts: FileParts): Names {
+	const names: Names = { all: new Map(), local: new Map(), tables: parts.tables };
+	for (const { name, sheet, text: said } of parts.names) {
+		const stands = nameStandsFor(said);
+		if (!stands) continue;
+		if (sheet === null) names.all.set(name.toUpperCase(), stands);
+		else (names.local.get(sheet) ?? names.local.set(sheet, new Map()).get(sheet)!).set(name.toUpperCase(), stands);
+	}
+	return names;
 }
 export async function importBook(buffer: ArrayBuffer, name: string, delimiter?: string): Promise<ImportedWorkbook> {
-    if (buffer.byteLength > 12 * MB) throw new Error('Spreadsheet import is limited to 12 MB.');
-    const ext = name.split('.').pop()?.toLowerCase();
-    if (!['csv', 'tsv', 'xlsx', 'ods'].includes(ext || '')) throw new Error('Supported imports are CSV, TSV, XLSX, and ODS.');
-    if (ext === 'xlsx' || ext === 'ods') zipLimits(buffer);
-    const XLSX = await import('xlsx');
-    const text = ext === 'csv' || ext === 'tsv';
-    const book = XLSX.read(text ? new TextDecoder('utf-8', { fatal: true }).decode(buffer) : buffer, { type: text ? 'string' : 'array', raw: text, cellFormula: true, cellDates: false, cellNF: true, cellStyles: !text, sheetStubs: !text, bookVBA: false, bookFiles: false, FS: delimiter || (ext === 'tsv' ? '\t' : ','), sheetRows: 10001 });
-    if (!book.SheetNames.length || book.SheetNames.length > 20) throw new Error('This release supports 1–20 sheets.');
-    let count = 0;
-    const warnings = ['Imported copy: advanced formatting, external connections, macros, and embedded objects are not executed or preserved in the native model.', 'CSV/TSV uses UTF-8 and keeps every column as text, including formula-looking values and leading zeros.'];
-    const sheets: ImportedSheet[] = book.SheetNames.map(sheetName => {
-        const sheet = book.Sheets[sheetName];
-        const range = XLSX.utils.decode_range(sheet['!fullref'] || sheet['!ref'] || 'A1');
-        if (range.e.r >= 10000 || range.e.c >= 256) throw new Error(`${sheetName} exceeds the supported 10,000-row / 256-column grid.`);
-        const cells: ImportedCell[] = [];
-        for (const address of Object.keys(sheet)) {
-            if (address.startsWith('!')) continue;
-            const position = XLSX.utils.decode_cell(address), cell = sheet[address];
-            if (++count > 50000) throw new Error('Import is limited to 50,000 populated cells.');
-            const fill = text ? undefined : importedFill(cell.s), numberFormat = text ? {} : importedFormat(cell.z);
-            const style: ImportedStyle | undefined = fill || numberFormat.format ? { ...(fill ? { fill } : {}), ...numberFormat } : undefined;
-            const value: Scalar = typeof cell.v === 'number' || typeof cell.v === 'boolean' || typeof cell.v === 'string' ? cell.v : null;
-            // Delimited text never acquires executable formula semantics from a parser heuristic.
-            const formula = !text && typeof cell.f === 'string' ? cell.f : null;
-            const textValue = value === null ? null : String(value);
-            if (value === null && !formula && !style) continue;
-            cells.push({ r: position.r, c: position.c, input: formula ? '=' + formula : value === null ? '' : String(value), ...(formula ? { cached: value } : value === null ? {} : { literal: text ? textValue : value }), ...(style ? { style } : {}) });
-        }
-        if (sheet['!merges']?.length) warnings.push(`${sheetName}: merged-cell layout was not imported; values are retained.`);
-        const widths = text ? undefined : ((sheet['!cols'] || []) as { wpx?: number }[]).map(col => (typeof col?.wpx === 'number' ? Math.max(60, Math.min(600, Math.round(col.wpx))) : undefined));
-        return { name: sheetName, rows: Math.max(100, range.e.r + 1), columns: Math.max(20, range.e.c + 1), cells, ...(widths?.some(Boolean) ? { widths } : {}) };
-    });
-    return { sheets, warnings };
+	if (buffer.byteLength > 12 * MB) throw new Told('office.sheets.file_large', { size: 12 });
+	const ext = name.split('.').pop()?.toLowerCase();
+	if (!['csv', 'tsv', 'xlsx', 'ods'].includes(ext || '')) throw new Told('office.sheets.file_kind');
+	if (ext === 'xlsx' || ext === 'ods') zipLimits(buffer);
+	const XLSX = await import('xlsx'), delimited = ext === 'csv' || ext === 'tsv', separator = delimiter || (ext === 'tsv' ? '\t' : ',');
+	let written: string | ArrayBuffer = buffer;
+	if (delimited) try { written = new TextDecoder('utf-8', { fatal: true }).decode(buffer); } catch { throw new Told('office.sheets.file_utf8'); }
+	const book = XLSX.read(written, { type: delimited ? 'string' : 'array', raw: delimited, cellFormula: true, cellDates: false, cellNF: true, cellStyles: !delimited, sheetStubs: !delimited, bookVBA: false, bookFiles: false, FS: separator, sheetRows: 10001, xlfn: true });
+	const parts = ext === 'xlsx' ? partsOf(XLSX.CFB.read(new Uint8Array(buffer), { type: 'array' }) as Zip) : null, names = parts && namesOf(parts);
+	const sheetNames = book.SheetNames.filter((one) => (book.Sheets[one] as WorkSheet & { '!type'?: string })['!type'] !== 'chart');
+	if (!sheetNames.length || sheetNames.length > 20) throw new Told('office.sheets.file_sheets', { count: 20 });
+	const days = book.Workbook?.WBProps?.date1904 ? 1462 : 0;
+	let count = 0, blanks = 0;
+	const sheets: ImportedSheet[] = sheetNames.map((sheetName) => {
+		const sheet = book.Sheets[sheetName], part = parts?.sheets.find((one) => one.name === sheetName), full = XLSX.utils.decode_range(sheet['!fullref'] || sheet['!ref'] || 'A1');
+		const cells: ImportedCell[] = [];
+		let lastRow = 0, lastColumn = 0;
+		for (const address of Object.keys(sheet)) {
+			if (address.startsWith('!')) continue;
+			const { r, c } = XLSX.utils.decode_cell(address), cell = sheet[address] as CellObject & { F?: string };
+			const { code, ...shown } = delimited ? {} as CellStyle : lookOfCode(cell.z), look = part ? parts!.looks[part.numbers.get(address) ?? 0] : undefined;
+			const style: CellStyle = { ...look, ...shown, ...(code ? { code } : {}) };
+			let value: Scalar = cell.t === 'e' ? (cell.w ?? '#VALUE!') : typeof cell.v === 'number' || typeof cell.v === 'boolean' || typeof cell.v === 'string' ? cell.v : null;
+			if (days && typeof value === 'number' && ['date', 'datetime'].includes(shown.format ?? '')) value += days;
+			// Delimited text never acquires executable formula semantics from a parser heuristic.
+			let formula = !delimited && typeof cell.f === 'string' ? cell.f : null, several = false;
+			if (cell.F) {
+				// The cell a formula stands in, or one it fills: those come back by themselves if Wabi can work the formula out.
+				const source = formula ? cell : (sheet[cell.F.split(':')[0]] as CellObject | undefined), known = functionsNamed(String(source?.f ?? '?(')).every((one) => FORMULA_FUNCTIONS.has(one.replace(/^(?:_XLFN\.)?(?:_XLWS\.)?/, '')));
+				if (!formula && known) value = null;
+				else if (formula && known) several = true;
+				else if (cell.F.includes(':')) formula = null;
+			}
+			if (value === null && !formula) {
+				// Of an empty cell only what can be seen, or what tells how a number typed there will look.
+				if (!Object.keys(style).length || r >= 10000 || c >= 256 || ++blanks > MOST_CELLS) continue;
+				cells.push({ r, c, input: '', style });
+				continue;
+			}
+			if (r >= 10000 || c >= 256) throw new Told('office.sheets.file_grid', { sheet: sheetName, rows: 10000, columns: 256 });
+			if (++count > MOST_CELLS) throw new Told('office.sheets.file_cells', { count: MOST_CELLS });
+			lastRow = Math.max(lastRow, r); lastColumn = Math.max(lastColumn, c);
+			const input = formula ? `=${names ? writtenOut(formula, sheetName, r, names) : formula.replace(/_xlfn\.(?:_xlws\.)?/gi, '')}` : cell.t === 'e' && value === '#N/A' ? '=NA()' : text(value);
+			cells.push({ r, c, input, ...(input.startsWith('=') && (formula || cell.t === 'e') ? { cached: value } : { literal: delimited ? String(value) : value }), ...(several ? { several: true as const } : {}), ...(Object.keys(style).length ? { style } : {}) });
+		}
+		if (part ? part.beyond : full.e.r >= 10000) throw new Told('office.sheets.file_grid', { sheet: sheetName, rows: 10000, columns: 256 });
+		if (delimited) numberColumns(cells, separator === ';');
+		const widths = delimited ? undefined : ((sheet['!cols'] || []) as { wpx?: number }[]).slice(0, 256).map((column) => (typeof column?.wpx === 'number' ? Math.max(60, Math.min(600, Math.round(column.wpx))) : undefined));
+		const merges = (sheet['!merges'] ?? []).map(({ s, e }): Block => [s.r, s.c, e.r, e.c]).filter(([, , r, c]) => r < 10000 && c < 256).slice(0, MOST_MERGES);
+		for (const cell of cells) if (cell.input === '') { const inside = merges.find(([r0, c0, r1, c1]) => cell.r >= r0 && cell.r <= r1 && cell.c >= c0 && cell.c <= c1); if (inside || cell.style?.fill || cell.style?.border) { lastRow = Math.max(lastRow, cell.r); lastColumn = Math.max(lastColumn, cell.c); } }
+		const rows = Math.max(100, lastRow + 1, ...merges.map(([, , r]) => r + 1)), columns = Math.max(20, lastColumn + 1, ...merges.map(([, , , c]) => c + 1));
+		const rules = (part?.rules ?? []).flatMap(({ area, rule }) => {
+			const at = blockOf(area);
+			return at ? [{ at: [Math.min(at[0], rows - 1), Math.min(at[1], columns - 1), Math.min(at[2], rows - 1), Math.min(at[3], columns - 1)] as Block, rule }] : [];
+		}).slice(0, MOST_RULES);
+		return { name: sheetName, rows, columns, cells: cells.filter((cell) => cell.r < rows && cell.c < columns), ...(widths?.some(Boolean) ? { widths } : {}), ...(merges.length ? { merges } : {}), ...(rules.length ? { rules } : {}) };
+	});
+	const results = ext === 'xlsx' || ext === 'ods' ? notWorkedOut(sheets) : [];
+	const left: Loss[] = [...(parts?.left ?? (ext === 'ods' ? [{ what: 'looks' as const }] : [])), ...(results.length ? [{ what: 'results' as const, count: results.length, where: placesNamed(results) }] : [])];
+	return { sheets, left: inOrder(left) };
 }
+const ORDER = Object.keys(LOSSES);
+const inOrder = (left: Loss[]) => left.sort((a, b) => ORDER.indexOf(a.what) - ORDER.indexOf(b.what));
+/** The formulas that will show their last result, because Wabi doesn't know a part of them. */
+function notWorkedOut(sheets: ImportedSheet[]): string[] {
+	const axis = (count: number) => Array.from({ length: count }, (_, i) => ({ id: String(i), position: i }));
+	const book: WorkbookSnapshot = { sheets: sheets.map(({ name, rows, columns }, i) => ({ id: String(i), name, rows: axis(rows), columns: axis(columns), cells: {} })) };
+	return sheets.flatMap(({ name, cells }, i) => cells.filter(({ input, cached }) => {
+		if (cached === undefined) return false;
+		try { parseFormula(input, book, String(i)); return false; } catch { return true; }
+	}).map(({ r, c }) => `${sheets.length > 1 ? `${name}!` : ''}${columnName(c)}${r + 1}`));
+}
+
+/* ---- Out ---- */
 
 export function safeText(value: Scalar): string {
-    return typeof value === 'string' && /^[\s\u0000-\u001f]*[=+@\-]/u.test(value) ? "'" + value : text(value);
+	return typeof value === 'string' && /^[\s\u0000-\u001f]*[=+@\-]/u.test(value) ? "'" + value : text(value);
 }
+const ERRORS: Record<string, number> = { '#NULL!': 0x00, '#DIV/0!': 0x07, '#VALUE!': 0x0f, '#REF!': 0x17, '#NAME?': 0x1d, '#NUM!': 0x24, '#N/A': 0x2a };
+type OutCell = CellObject & { F?: string; D?: boolean };
+const typed = (value: Scalar): CellObject => ({ t: typeof value === 'number' ? 'n' : typeof value === 'boolean' ? 'b' : 's', v: value ?? '' });
 
-const OPERATORS = new Set(['=', '<>', '<', '>', '<=', '>=', '&', '+', '-', '*', '/', '^']);
-/**
- * Whether Wabi calculates every part of a formula itself. A shared spreadsheet or a backup from somebody
- * else can hold functions this app doesn't know, and one that reaches the internet would send your
- * numbers away as soon as Excel opens the file.
- */
-function ownFormula(expr: Expr): boolean {
-    switch (expr.type) {
-        case 'value': return expr.value === null || ['string', 'number', 'boolean'].includes(typeof expr.value);
-        case 'ref': case 'range': return true;
-        case 'unary': return ['+', '-'].includes(expr.op) && ownFormula(expr.value);
-        case 'binary': return OPERATORS.has(expr.op) && ownFormula(expr.left) && ownFormula(expr.right);
-        case 'call': return FORMULA_FUNCTIONS.has(expr.name) && expr.args.every(ownFormula);
-        default: return false;
-    }
+export interface Exported { type: string; bytes: ArrayBuffer; left: Loss[] }
+/** The file, and what it doesn't hold. `original`: the Excel file this spreadsheet came from. */
+export async function exportBook(source: FileBook, format: string, activeId: string, original?: ArrayBuffer): Promise<Exported> {
+	if (!['csv', 'tsv', 'xlsx', 'ods'].includes(format)) throw new Error('Unsupported export format');
+	const XLSX = await import('xlsx'), calculated = calculate(source), output = XLSX.utils.book_new(), flat = format === 'csv' || format === 'tsv';
+	// The names a file allows, given first: formulas have to use them too.
+	const taken = new Set<string>(), safeNames = source.sheets.map((sheet) => {
+		const name = sheet.name.replace(/[\\/?*[\]:]/g, ' ').replace(/^'+|'+$/g, '').slice(0, 31).trim() || 'Sheet';
+		let safe = name, number = 1;
+		while (taken.has(safe.toLowerCase())) safe = `${name.slice(0, 26)} ${number++}`;
+		taken.add(safe.toLowerCase());
+		return safe;
+	});
+	const book: FileBook = { ...source, sheets: source.sheets.map((sheet, i) => ({ ...sheet, name: safeNames[i] })) }, looks = new LookSheet(), numbers: Map<string, number>[] = [], rules: string[] = [];
+	const texts: string[] = [], results: string[] = [], fills = filledBlocks(calculated);
+	let left: Loss[] = [];
+	for (const sheet of book.sheets) {
+		if (flat && sheet.id !== activeId) continue;
+		const ws: WorkSheet = {}, own = new Map<string, number>(), place = (r: number, c: number) => `${book.sheets.length > 1 ? `${sheet.name}!` : ''}${columnName(c)}${r + 1}`;
+		let lastRow = 0, lastColumn = 0;
+		for (let r = 0; r < sheet.rows.length; r++) for (let c = 0; c < sheet.columns.length; c++) {
+			const key = cellKey(sheet.rows[r].id, sheet.columns[c].id), id = `${sheet.id}/${key}`, versions = heads(sheet.cells[key] || []), style = sheet.styles?.[key] ?? {};
+			if (versions.length > 1) throw new Told('office.sheets.export_conflict', { cell: `${sheet.name}, ${columnName(c)}${r + 1}` });
+			const version = versions[0], error = calculated.errors[id], value = calculated.values[id] ?? null, address = columnName(c) + (r + 1);
+			let cell: OutCell | undefined;
+			if (flat) {
+				if (version || value !== null) cell = { t: 's', v: error ? safeText(error) : typeof value === 'number' ? numberInText(value, style) : safeText(value) };
+			} else if (version || value !== null) {
+				const made = officeCell(version, book, sheet.id, value, error, format, !!source.moved);
+				cell = made.cell;
+				if (made.as === 'text') texts.push(place(r, c));
+				if (made.as === 'result') results.push(place(r, c));
+				if (cell.f && (fills.has(id) || made.ranges)) {
+					const [rows, columns] = fills.get(id)?.(sheet) ?? [1, 1];
+					cell.F = `${address}:${columnName(c + columns - 1)}${r + rows}`;
+					if (format === 'xlsx') cell.D = true;
+				}
+			}
+			const styled = !flat && Object.keys(style).length > 0;
+			if (!cell && !styled) continue;
+			if (!flat) {
+				const code = codeOf(style, value);
+				if (format === 'xlsx') {
+					const number = looks.number(style, value);
+					if (number) own.set(address, number);
+					cell ??= { t: 'z' };
+					cell.z = 'General';
+				} else if (code !== 'General') {
+					cell ??= { t: 's', v: '' };
+					cell.z = code;
+				}
+				if (!cell) continue;
+			}
+			ws[address] = cell;
+			if (cell.t !== 'z' || style.fill || style.border) { lastRow = Math.max(lastRow, r); lastColumn = Math.max(lastColumn, c); }
+		}
+		for (const joined of sheet.merges ?? []) { lastRow = Math.max(lastRow, joined.r1); lastColumn = Math.max(lastColumn, joined.c1); }
+		ws['!ref'] = `A1:${columnName(lastColumn)}${lastRow + 1}`;
+		if (!flat) {
+			for (const address of Object.keys(ws)) if (!address.startsWith('!')) { const { r, c } = XLSX.utils.decode_cell(address); if (r > lastRow || c > lastColumn) delete ws[address]; }
+			ws['!cols'] = sheet.columns.slice(0, lastColumn + 1).map((column) => ({ wpx: sheet.widths?.[column.id] ?? 100 }));
+			if (sheet.merges?.length) ws['!merges'] = sheet.merges.map(({ r0, c0, r1, c1 }) => ({ s: { r: r0, c: c0 }, e: { r: r1, c: c1 } }));
+			numbers.push(own);
+			rules.push((sheet.rules ?? []).map(({ rule, r0, c0, r1, c1 }, order) => {
+				const cell = `${columnName(c0)}${r0 + 1}`;
+				return ruleOut(rule, `${cell}:${columnName(c1)}${r1 + 1}`, cell, looks.rule(rule), order + 1);
+			}).join(''));
+		}
+		XLSX.utils.book_append_sheet(output, ws, sheet.name);
+	}
+	if (!output.SheetNames.length) throw new Told('office.sheets.sheet_gone');
+	if (flat) return { type: 'text/plain;charset=utf-8', bytes: new TextEncoder().encode(XLSX.utils.sheet_to_csv(output.Sheets[output.SheetNames[0]], { FS: format === 'tsv' ? '\t' : ',', blankrows: false })).buffer as ArrayBuffer, left: [] };
+	let bytes = XLSX.write(output, { type: 'array', bookType: format as 'xlsx' | 'ods', compression: true }) as ArrayBuffer;
+	if (format === 'xlsx') bytes = withLooks(XLSX.CFB, bytes, looks, numbers, rules);
+	if (original) try { left = partsOf(XLSX.CFB.read(new Uint8Array(original), { type: 'array' }) as Zip).left; } catch { /* Not a file with parts: nothing to name. */ }
+	const charts = source.sheets.reduce((sum, sheet) => sum + (sheet.charts ?? 0), 0), renamed = source.sheets.filter((sheet, i) => sheet.name !== safeNames[i]).map((sheet) => sheet.name);
+	const add = (what: Loss['what'], places: string[]) => { if (places.length) left.push({ what, count: places.length, where: placesNamed(places) }); };
+	add('texts', texts); add('ranges', results); add('sheetNames', renamed);
+	if (charts) left.push({ what: 'ownCharts', count: charts });
+	if (format === 'ods') {
+		const seen = source.sheets.flatMap((sheet) => Object.values(sheet.styles ?? {}));
+		if (seen.some((style) => style.bold || style.italic || style.underline || style.color || style.fill || style.border || style.align || style.wrap)) left.push({ what: 'looks' });
+		if (source.sheets.some((sheet) => sheet.rules?.length)) left.push({ what: 'rules' });
+	}
+	return { type: 'application/octet-stream', bytes, left: inOrder(left) };
 }
-/** Only a parsed, supported native expression may become an executable Office formula. */
-export function officeCell(version: CellVersion, book: WorkbookSnapshot, sheetId: string, value: Scalar, error?: string): CellObject {
-    if (version.literal !== undefined) {
-        const val = version.literal;
-        return { t: typeof val === 'number' ? 'n' : typeof val === 'boolean' ? 'b' : 's', v: val ?? '' };
-    }
-    if (version.expression) {
-        if (!ownFormula(version.expression)) return { t: 's', v: renderFormula(version.expression, book, sheetId) };
-        return { t: typeof value === 'string' ? 's' : typeof value === 'boolean' ? 'b' : 'n', f: renderFormula(version.expression, book, sheetId).slice(1), ...(!error && value !== null ? { v: value } : {}) };
-    }
-    // Unknown/external formulas stay recoverable strings, never executable code in a recipient's app.
-    if (version.parseError || version.input.startsWith('=')) return { t: 's', v: version.input };
-    const val = literal(version.input);
-    return { t: typeof val === 'number' ? 'n' : typeof val === 'boolean' ? 'b' : 's', v: val ?? '' };
+/** Days and times the way every program reads them; other numbers with the decimals they are shown with. */
+function numberInText(value: number, style: CellStyle): string {
+	if (style.format === 'date' || style.format === 'datetime') return isoText(value, style.format === 'datetime');
+	if (style.format === 'time') return timeText(value);
+	return style.format === 'number' && style.precision !== undefined && Math.abs(value) < 1e15 ? value.toFixed(style.precision) : text(value);
 }
-
-export async function exportBook(book: WorkbookSnapshot, format: string, activeId: string): Promise<{ type: string; bytes: ArrayBuffer }> {
-    if (!['csv', 'tsv', 'xlsx', 'ods'].includes(format)) throw new Error('Unsupported export format');
-    const XLSX = await import('xlsx'), calculated = calculate(book), output = XLSX.utils.book_new();
-    for (const sheet of book.sheets) {
-        if ((format === 'csv' || format === 'tsv') && sheet.id !== activeId) continue;
-        const ws: WorkSheet = {};
-        for (let r = 0; r < sheet.rows.length; r++) for (let c = 0; c < sheet.columns.length; c++) {
-            const id = cellKey(sheet.rows[r].id, sheet.columns[c].id), versions = heads(sheet.cells[id] || []);
-            if (!versions.length) continue;
-            if (versions.length > 1) throw new Error('Resolve conflicting cells before exporting a workbook.');
-            const version = versions[0], calcId = `${sheet.id}/${id}`, error = calculated.errors[calcId], value = calculated.values[calcId] ?? null, address = columnName(c) + (r + 1);
-            ws[address] = format === 'csv' || format === 'tsv' ? { t: 's', v: safeText(error || value) } : officeCell(version, book, sheet.id, value, error);
-        }
-        ws['!ref'] = `A1:${columnName(sheet.columns.length - 1)}${sheet.rows.length}`;
-        const name = sheet.name.replace(/[\\/?*\[\]:]/g, ' ').slice(0, 31) || 'Sheet';
-        let safe = name, suffix = 1;
-        while (output.SheetNames.includes(safe)) safe = name.slice(0, 26) + ' ' + suffix++;
-        XLSX.utils.book_append_sheet(output, ws, safe);
-    }
-    if (!output.SheetNames.length) throw new Error('The selected sheet is no longer available.');
-    if (format === 'csv' || format === 'tsv') return { type: 'text/plain;charset=utf-8', bytes: new TextEncoder().encode(XLSX.utils.sheet_to_csv(output.Sheets[output.SheetNames[0]], { FS: format === 'tsv' ? '\t' : ',', blankrows: false })).buffer as ArrayBuffer };
-    return { type: 'application/octet-stream', bytes: XLSX.write(output, { type: 'array', bookType: format as 'xlsx' | 'ods', compression: true }) as ArrayBuffer };
+/** Which formula fills how many rows and columns. */
+function filledBlocks(calculated: Calculation): Map<string, (sheet: FileBook['sheets'][number]) => [number, number]> {
+	const cells = new Map<string, string[]>();
+	for (const [cell, from] of Object.entries(calculated.filled ?? {})) (cells.get(from) ?? cells.set(from, []).get(from)!).push(cell);
+	return new Map([...cells].map(([from, list]) => [from, (sheet: FileBook['sheets'][number]): [number, number] => {
+		const rows = new Map(sheet.rows.map((row, i) => [row.id, i])), columns = new Map(sheet.columns.map((column, i) => [column.id, i]));
+		const at = (id: string) => { const [row, column] = id.slice(sheet.id.length + 1).split('|'); return [rows.get(row) ?? 0, columns.get(column) ?? 0]; }, [r, c] = at(from);
+		return [Math.max(...list.map((id) => at(id)[0])) - r + 1, Math.max(...list.map((id) => at(id)[1])) - c + 1];
+	}]));
+}
+interface Made { cell: OutCell; as: 'formula' | 'value' | 'result' | 'text'; ranges?: boolean }
+/** One cell for a file. Only a formula that merely calculates leaves as one. */
+export function officeCell(version: CellVersion | undefined, book: WorkbookSnapshot, sheetId: string, value: Scalar, error: string | undefined, format = 'xlsx', moved = false): Made {
+	const result = (): OutCell => {
+		if (!error) return typed(value);
+		// An error of Wabi's own means nothing to Excel, which works the formula out by itself. OpenDocument has no error cells.
+		return format === 'ods' ? { t: 's', v: error } : ERRORS[error] === undefined ? { t: 'z' } : { t: 'e', v: ERRORS[error] };
+	};
+	// A cell that another cell's formula fills.
+	if (!version) return { cell: result(), as: 'value' };
+	if (version.literal !== undefined) return { cell: typed(version.literal), as: 'value' };
+	if (!version.expression && !version.parseError && !version.input.startsWith('=')) return { cell: typed(literal(version.input)), as: 'value' };
+	const leaves = leavesAs(version, book, sheetId, format, moved);
+	if (leaves === 'text') return { cell: { t: 's', v: version.expression ? renderText(version, book, sheetId) : version.input }, as: 'text' };
+	if (leaves === 'result') return { cell: typed(version.cached ?? null), as: 'result' };
+	return { cell: { ...result(), f: leaves.formula }, as: 'formula', ranges: leaves.ranges };
+}
+const renderText = (version: CellVersion, book: WorkbookSnapshot, sheetId: string) => {
+	try { return renderFormula(version.expression!, book, sheetId); } catch (error) { if (error instanceof FormulaError) return version.input; throw error; }
+};
+/** Puts the looks and colour rules into the finished file. */
+function withLooks(CFB: { read(data: Uint8Array, options: object): unknown; write(zip: unknown, options: object): ArrayLike<number> }, file: ArrayBuffer, looks: LookSheet, numbers: Map<string, number>[], rules: string[]): ArrayBuffer {
+	const zip = CFB.read(new Uint8Array(file), { type: 'array' }) as Zip, root = zip.FullPaths[0];
+	const change = (path: string, edit: (xml: string) => string) => {
+		const entry = zip.FileIndex[zip.FullPaths.indexOf(root + path)], bytes = new TextEncoder().encode(edit(new TextDecoder().decode(Uint8Array.from(entry.content!))));
+		entry.content = bytes; entry.size = bytes.length;
+	};
+	numbers.forEach((own, i) => change(`xl/worksheets/sheet${i + 1}.xml`, (xml) => {
+		const cells = xml.replace(/<c r="([A-Z]+\d+)"(?: s="\d+")?/g, (_, address: string) => `<c r="${address}"${own.has(address) ? ` s="${own.get(address)}"` : ''}`);
+		if (!rules[i]) return cells;
+		// The order of the parts is fixed: colour rules come right after the merged cells, or after the cells.
+		const before = ['</mergeCells>', '</sheetData>', '<sheetData/>'].find((tag) => cells.includes(tag))!, at = cells.lastIndexOf(before) + before.length;
+		return cells.slice(0, at) + rules[i] + cells.slice(at);
+	}));
+	change('xl/styles.xml', () => String(looks));
+	return Uint8Array.from(CFB.write(zip, { fileType: 'zip', type: 'array', compression: true })).buffer as ArrayBuffer;
 }
