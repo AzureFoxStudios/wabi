@@ -143,7 +143,7 @@
 				const arrivals = new Set(update.added);
 				if (tasks.some(task => arrivals.has(task.taskId) && !members.some(member => member.id === task.createdByUserId))) void loadMembers();
 			}
-			void loadHistory();
+			if (showOverview || showBurn) void loadHistory();
 			error = '';
 		} catch (cause) {
 			if (epoch !== requestEpoch || !currentVisit(owner)) return;
@@ -315,6 +315,7 @@
 	}
 	function toggleOverview(): void {
 		showOverview = !showOverview;
+		if (showOverview) void loadHistory();
 		try { localStorage.setItem('wabi:projectOverview', showOverview ? '1' : '0'); } catch { /* Session choice still works. */ }
 	}
 	function toggleBurndown(): void {

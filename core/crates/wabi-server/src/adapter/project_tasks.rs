@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use wabidb::error::WabiError;
 use wabidb::projections::project_tasks::{
-    encode_record, ChecklistItem, ProjectTaskProjection, ProjectTaskRecord, TaskDecision,
+    encode_record, ChecklistItem, ProjectTaskProjection, ProjectTaskRecord, ProjectTaskStep, TaskDecision,
 };
 
 use super::{now_micros, WdbAdapter};
@@ -103,7 +103,7 @@ impl WdbAdapter {
     pub fn project_task_history(
         &self,
         channel_id: &str,
-    ) -> wabidb::error::Result<Vec<ProjectTaskRecord>> {
+    ) -> wabidb::error::Result<Vec<ProjectTaskStep>> {
         ProjectTaskProjection::history(&self.engine.projection_state(), channel_id)
     }
 

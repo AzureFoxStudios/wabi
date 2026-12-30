@@ -21,7 +21,7 @@ use wabidb::{
     projections::{
         project_decisions::{DecisionState, ProjectDecisionRecord},
         project_reviews::{ProjectReviewRecord, ReviewState},
-        project_tasks::ProjectTaskRecord,
+        project_tasks::{ProjectTaskRecord, ProjectTaskStep},
     },
 };
 
@@ -167,7 +167,7 @@ pub(crate) fn next_cards(tasks: &[ProjectTaskRecord], me: u64) -> (Vec<Value>, V
 
 /// What became of one card between two of its saved versions. Several edits that
 /// cancel each other out are no news.
-fn became(before: Option<&ProjectTaskRecord>, now: &ProjectTaskRecord) -> Vec<&'static str> {
+fn became(before: Option<&ProjectTaskStep>, now: &ProjectTaskStep) -> Vec<&'static str> {
     let mut news = vec![];
     let Some(before) = before else {
         news.push("created");
@@ -207,16 +207,16 @@ fn became(before: Option<&ProjectTaskRecord>, now: &ProjectTaskRecord) -> Vec<&'
         news.push("order_changed");
     }
     // A person's estimate is not told to an AI, and that it changed is not either.
-    let words = |task: &ProjectTaskRecord| (task.title.clone(), task.description.clone(), task.notes.clone(), task.checklist.clone(), task.due_date_millis, task.priority.clone());
-    if news.is_empty() && words(before) != words(now) {
+    let same = before.texts == now.texts && before.title == now.title && before.due_date_millis == now.due_date_millis && before.priority == now.priority;
+    if news.is_empty() && !same {
         news.push("edited");
     }
     news
 }
 
 /// One row for each card that changed after `since`, the latest first.
-fn changes(history: &[ProjectTaskRecord], since: i64) -> Vec<Value> {
-    let mut cards: BTreeMap<&str, (Option<&ProjectTaskRecord>, Option<&ProjectTaskRecord>, HashSet<u64>)> = BTreeMap::new();
+fn changes(history: &[ProjectTaskStep], since: i64) -> Vec<Value> {
+    let mut cards: BTreeMap<&str, (Option<&ProjectTaskStep>, Option<&ProjectTaskStep>, HashSet<u64>)> = BTreeMap::new();
     for version in history {
         let (before, now, people) = cards.entry(&version.task_id).or_default();
         let slot = if version.updated_at_micros > since {
@@ -439,10 +439,12 @@ mod tests {
             version("done", 1, 5, "in_progress"), version("done", 2, 70, "done"),
             version("new", 1, 80, "todo"),
             version("estimate", 1, 5, "todo"), estimated,
-        ];
+            version("words", 1, 5, "todo"), ProjectTaskRecord { notes: "Ring twice".into(), ..version("words", 2, 65, "todo") },
+        ].map(ProjectTaskStep::from);
         let rows = changes(&history, 40);
-        assert_eq!(ids(&rows), ["new", "done"]);
+        assert_eq!(ids(&rows), ["new", "done", "words"]);
         assert_eq!(rows[0]["news"], json!(["created"]));
         assert_eq!(rows[1]["news"], json!(["finished"]));
+        assert_eq!(rows[2]["news"], json!(["edited"]));
     }
 }
