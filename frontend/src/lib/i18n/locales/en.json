@@ -8166,6 +8166,7 @@
   "qrp": {
     "alert": "Scratchpad: {status}",
     "not_sent": "Not sent. Your message is still in the field.",
+    "command_elsewhere": "Commands work in the full conversation, not here.",
     "tray_aria": "Scratchpad tray",
     "tray_view": "Tray view",
     "conv_with": "Conversation with {name}",

@@ -205,6 +205,21 @@ test('when it cannot go once more either, it stays as it was', async () => {
 	expect(kept.size).toBe(1);
 });
 
+test('it can go back into another field than the message box, and waits on when that one has no room', async () => {
+	await openPage();
+	await lose();
+	await sendMessage('hall', 'hello');
+	await editUnsent('hall', rows()[0], () => false);
+	await settle();
+	expect(rows()).toMatchObject([{ text: 'hello', deliveryState: 'queued' }]);
+	expect(waiting()).toHaveLength(1);
+	const taken: string[] = [];
+	await editUnsent('hall', rows()[0], (_room, words) => Boolean(taken.push(words)));
+	expect(taken).toEqual(['hello']);
+	expect(rows()).toEqual([]);
+	expect(kept.size).toBe(0);
+});
+
 test('taken back into the message box with what it answered. Without a box that can take it, it stays', async () => {
 	await openPage([mine('m0', 'question')]);
 	await lose();

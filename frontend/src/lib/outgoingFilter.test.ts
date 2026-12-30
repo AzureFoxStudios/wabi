@@ -36,8 +36,8 @@ test('every place that sends words asks the filter, or says here why not', () =>
 		'components/chat/ChatComposer.svelte': 'asks',
 		'components/DirectDmDialog.svelte': 'asks',
 		'components/MessageList.svelte': 'asks',
-		'components/QuickResourcesPanel.svelte': 'asks',
 		'components/ShareToChannelModal.svelte': 'asks',
+		'components/TrayConversation.svelte': 'asks',
 		'components/live/LiveChannelView.svelte': 'asks',
 		'components/media-albums/MediaAlbumsTabImpl.svelte': 'no: the line that tells the chat about a new album is Wabi’s own',
 		'directDm/directDmSession.ts': 'no: DirectDmDialog hands it words that were asked about',
@@ -51,7 +51,7 @@ test('every place that sends words asks the filter, or says here why not', () =>
 	for (const file of new Glob('**/*.{ts,svelte}').scanSync(root)) {
 		if (/\.test\.ts$/.test(file)) continue;
 		const source = readFileSync(root + file, 'utf8');
-		if (/\b(sendMessage|sendChatMessage|sendDirectMessage|editMessage)\(|emit\('message'/.test(source)) found[file] = /\bfilterOutgoing\(/.test(source) ? 'asks' : 'no';
+		if (/\b(sendMessage|sendChatMessage|sendDirectMessage|editMessage)\(|emit\('message'/.test(source)) found[file] = /\b(filterOutgoing|outgoingWords)\(/.test(source) ? 'asks' : 'no';
 	}
 	expect(found).toEqual(Object.fromEntries(Object.entries(places).map(([file, answer]) => [file, answer.split(':')[0]])));
 });
@@ -64,8 +64,8 @@ test('and where words leave in several ways, each of them asks', () => {
 		return rest.slice(0, rest.search(/\n\t(async )?function /));
 	};
 	const composer = './components/chat/ChatComposer.svelte';
-	expect(part(composer, 'function outgoing(')).toContain('filterOutgoing(');
-	expect(part(composer, 'async function handleSubmit(')).toMatch(/filterOutgoing\([^]*editMessage\([^]*outgoing\(typed\)/);
-	for (const sends of ['async function handleGifSelect(', 'async function uploadDraft(']) expect(part(composer, sends)).toContain('outgoing(');
+	expect(part('./components/chat/outgoingWords.ts', 'export function outgoingWords(')).toContain('filterOutgoing(');
+	expect(part(composer, 'async function handleSubmit(')).toMatch(/filterOutgoing\([^]*editMessage\([^]*outgoingWords\(typed\)/);
+	for (const sends of ['async function handleGifSelect(', 'async function uploadDraft(']) expect(part(composer, sends)).toContain('outgoingWords(');
 	expect(part('./components/MessageList.svelte', 'async function saveEdit(')).toMatch(/filterOutgoing\([^]*editMessage\(/);
 });

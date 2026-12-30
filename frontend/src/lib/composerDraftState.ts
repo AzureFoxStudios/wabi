@@ -10,6 +10,10 @@ export type ComposerDraft = {
   files: File[]; spoiler: boolean; createAlbum: boolean; albumName: string;
   reply: Message | null; editing: Message | null;
 };
+/** A draft of nothing but words. */
+export const draftOf = (text: string): ComposerDraft => ({
+  text, gifCaption: '', entities: [], files: [], spoiler: false, createAlbum: false, albumName: '', reply: null, editing: null
+});
 export function composerDraftRealm(): string | null {
   const account = groupContext();
   if (account) return JSON.stringify([account.server, 'user', account.account]);

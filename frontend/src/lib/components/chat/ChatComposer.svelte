@@ -20,7 +20,7 @@ import { addQuickReactionCustomEmojiId } from '$lib/quickReactions';
 import type { MediaAlbum } from '$lib/api';
 	import { readSettingsCommand, settingsCommandIsComplete } from '$lib/commands/settingsCommands';
 	import { explainSettingsCommand, runSettingsCommand } from '$lib/commands/settingsCommandRun';
-	import { CommandRefusal, readRoomLine, readSaid, type RoomLine } from '$lib/commands/roomCommands';
+	import { CommandRefusal, readRoomLine, type RoomLine } from '$lib/commands/roomCommands';
 	import { prepareRoomCommand } from '$lib/commands/roomCommandRun';
 	import { expandInputWithChatAlias, isLoneAlias } from '$lib/chatEnhancements';
 	import { filterOutgoing } from '$lib/outgoingFilter';
@@ -40,6 +40,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { placeComposerPicker } from '$lib/suggestions/placement';
 	import { applyMentionToInput } from './mentionSuggestions';
 	import { checkSendBurst, detectMessageKind, processOutgoingText } from './messageSend';
+	import { outgoingWords } from './outgoingWords';
 	import { orchestrateUpload } from './uploadOrchestrator';
 	import { createArrivalRun } from '$lib/uploadArrival/run';
 	import { mayGetSmallCopy } from './smallCopy';
@@ -201,7 +202,6 @@ import type { MediaAlbum } from '$lib/api';
 	let composerCharCounterEnabled = $derived(composerSettings.charCounterEnabled);
 	let splitLargeMessagesEnabled = $derived(composerSettings.splitLargeMessagesEnabled);
 	let splitLargeMessagesChunkSize = $derived(composerSettings.splitLargeMessagesChunkSize);
-	let writeUpperCaseEnabled = $derived(composerSettings.writeUpperCaseEnabled);
 	// Long-form text can be sent intact when splitting is off; Reader owns the display after 2,000 chars.
 	let composerInputMaxLength = $derived(composerSettings.splitLargeMessagesInputMaxLength);
 	let gifCaptionerEnabled = $derived($gifCaptionerSettingsStore.enabled);
@@ -451,18 +451,6 @@ import type { MediaAlbum } from '$lib/api';
 		const text = e.clipboardData?.getData('text');
 		if (text && text.trim()) handleInput();
 	}
-	/**
-	 * Typed words as they go out, the same for a message and for words sent with a file or a GIF: "/me" and
-	 * "/spoiler" said that way, capitals and emoji as set in Settings, and the chat filter over all of it.
-	 * Null when the filter keeps them back; the person has been told then, and their words stay where they are.
-	 */
-	function outgoing(typed: string) {
-		const said = readSaid(typed);
-		const words = filterOutgoing(processOutgoingText(said?.words ?? typed.trim(), { writeUpperCaseEnabled, unicodeEmojisEnabled, emojis: $emojis as unknown as Emoji[] }));
-		if (words === null) return null;
-		const dress = said?.dress ?? ((text: string) => text);
-		return { words, dress, text: dress(words), spoiler: Boolean(said?.spoiler) };
-	}
 	function cancelEdit() { editingMessage = null; messageInput = ''; resetComposerEntityState(); if (textareaElement) textareaElement.style.height = 'auto'; }
 	function cancelReply() { replyingTo = null; }
 	function clearAfterSend() { messageInput = ''; resetComposerEntityState(); suggestions?.close(); showMediaMenu = false; sendCooldownMessage = ''; sendTyping(false, effectiveChannel); if (typingTimeout) clearTimeout(typingTimeout); if (textareaElement) textareaElement.style.height = 'auto'; textareaElement?.focus(); }
@@ -571,7 +559,7 @@ import type { MediaAlbum } from '$lib/api';
 			return;
 		}
 
-		const out = outgoing(typed);
+		const out = outgoingWords(typed);
 		if (!out) return;
 		if (!out.words) {
 			showToast($_('chat_composer.empty_after_processing'), 'warning');
@@ -688,7 +676,7 @@ import type { MediaAlbum } from '$lib/api';
 		const typed = dedicatedCaption ? gifCaptionInput : expandInputWithChatAlias(messageInput);
 		const captioned = gifCaptionerEnabled && typed.trim().length <= MAX_GIF_CAPTION_LENGTH
 			&& (dedicatedCaption || (!editingMessage && !forWabi(typed)));
-		const out = outgoing(captioned ? typed : '');
+		const out = outgoingWords(captioned ? typed : '');
 		if (!out) return;
 		const caption = out.text;
 		if (!effectiveChannel) {
@@ -832,7 +820,7 @@ import type { MediaAlbum } from '$lib/api';
 		if (submitted.createAlbum && !authToken) { showToast($_('chat_composer.album_sign_in'), 'warning'); return; }
 		if (submitted.createAlbum && !albumScope) { showToast($_('chat_composer.album_scope'), 'error'); return; }
 		// Before anything goes up. "submitted" keeps the words as typed: the field is emptied by comparing with them.
-		const caption = outgoing(expandInputWithChatAlias(submitted.text));
+		const caption = outgoingWords(expandInputWithChatAlias(submitted.text));
 		if (!caption) return;
 		isUploading = true;
 		uploadStatusLabel = get(_)('chat.upload.uploading');

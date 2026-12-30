@@ -2,7 +2,7 @@
 import { get } from 'svelte/store';
 import { _ } from './i18n';
 import { copyAndSay } from './clipboard';
-import { returnToComposer } from './composerHandoff';
+import { returnToComposer, type ReturnedMessage } from './composerHandoff';
 import { forgetRefusedEdit, putBackRefusedEdit, type RefusedEdit } from './messageEdits';
 import { showToast, toast } from './toast';
 import { canBeRead, sendAgain, takeUnsent } from './unsentMessages';
@@ -18,10 +18,12 @@ export interface UnsentActs {
 	/** For an edit: the message itself stays. */
 	discard?: () => void;
 }
+/** Puts the words of a message where they can be worked on again. False when nothing there can take them now. */
+export type TakeBack = (channelId: string, words: string, returned: ReturnedMessage) => boolean | Promise<boolean>;
 const say = (key: string) => get(_)(key);
 
-/** Null where nothing can be done: it is on its way, or it is a message like any other. */
-export function unsentActs(channelId: string, row: Message): UnsentActs | null {
+/** Null where nothing can be done: it is on its way, or it is a message like any other. `takeBack`: into another field than the room's message box. */
+export function unsentActs(channelId: string, row: Message, takeBack?: TakeBack): UnsentActs | null {
 	if (row.deliveryState !== 'queued' && row.deliveryState !== 'failed') return null;
 	const remove = () => void removeUnsent(channelId, row);
 	if (!canBeRead(row)) return { remove };
@@ -29,7 +31,7 @@ export function unsentActs(channelId: string, row: Message): UnsentActs | null {
 	const failed = row.deliveryState === 'failed';
 	return {
 		tryAgain: failed ? () => void tryAgain(channelId, row) : undefined,
-		edit: words && !row.gifUrl && !row.fileUrl && !row.files?.length ? () => void editUnsent(channelId, row) : undefined,
+		edit: words && !row.gifUrl && !row.fileUrl && !row.files?.length ? () => void editUnsent(channelId, row, takeBack) : undefined,
 		copy: failed && words ? () => void copyAndSay(row.text) : undefined,
 		remove
 	};
@@ -43,10 +45,10 @@ async function tryAgain(channelId: string, row: Message): Promise<void> {
 	if (result?.ok === false && !result.told) showToast(say(result.reason === 'files_stay' ? 'delivery.why_e2ee_attachment_invalid' : 'chat_composer.message_not_sent'), 'error');
 }
 
-export async function editUnsent(channelId: string, row: Message): Promise<void> {
+export async function editUnsent(channelId: string, row: Message, takeBack: TakeBack = returnToComposer): Promise<void> {
 	const putBack = await takeUnsent(channelId, row);
 	if (!putBack) { toast(say('delivery.on_its_way')); return; }
-	if (await returnToComposer(channelId, row.text, { replyTo: row.replyTo, entities: row.entities })) return;
+	if (await takeBack(channelId, row.text, { replyTo: row.replyTo, entities: row.entities })) return;
 	putBack();
 	showToast(say('delivery.box_closed'), 'error');
 }

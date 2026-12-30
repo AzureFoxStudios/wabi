@@ -8166,6 +8166,7 @@
   "qrp": {
     "alert": "Bloc de notas: {status}",
     "not_sent": "No enviado. Tu mensaje sigue en el campo.",
+    "command_elsewhere": "Los comandos funcionan en la conversación completa, no aquí.",
     "tray_aria": "Bandeja del bloc de notas",
     "tray_view": "Vista de la bandeja",
     "conv_with": "Conversación con {name}",

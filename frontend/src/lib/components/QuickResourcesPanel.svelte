@@ -12,14 +12,9 @@
 		selectedDmChannelId,
 		dmOtherUser
 	} from '$lib/layoutStoreStates';
-	import { channelMessages, channels, currentUser, sendMessage, joinChannel, type Message, type User } from '$lib/socket';
-	import { isOwnMessage as isOwnAccountMessage } from '$lib/userLookupStore';
-	import { filterOutgoing } from '$lib/outgoingFilter';
-	import { cachedE2eeStatus, refreshE2eeStatus } from '$lib/dm/dmE2eeState';
-	import type { E2eeRoomStatus } from '$lib/e2ee';
+	import { joinChannel, type User } from '$lib/socket';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
-	import PrivacyBadge from './PrivacyBadge.svelte';
 	import QuickScratchpad from './QuickScratchpad.svelte';
 	import { openNotesSurface } from '$lib/notesWorkspace';
 	import { floatScratchpad, scratchpadOut, stowScratchpad } from '$lib/scratchpadPanel';
@@ -29,7 +24,8 @@
 	 * same footer rule as the sidebar foot, the composer and the rail's "Add panels". Collapsed it
 	 * names the scratchpad and where it is kept; expanded it grows upward (280px by default) with
 	 * the editor above the band, so the chevron never moves. The top edge is a keyboard separator.
-	 * A conversation pinned to the tray (or the one open in the DMs companion) gets its own view.
+	 * A conversation pinned to the tray (or the one open in the DMs companion) gets its own view
+	 * (TrayConversation.svelte), loaded when somebody looks at it.
 	 */
 
 	let scratchpad: { openFull: () => void } | undefined;
@@ -88,8 +84,6 @@
 				? $dmOtherUser
 				: null
 	) as User | null;
-	$: microDmMessages = (microDmChannelId ? $channelMessages[microDmChannelId] || [] : []) as Message[];
-	$: recentDmMessages = microDmMessages.slice(-8);
 	$: dmLabel = microDmOther?.username || (microDmChannelId ? $_('chat.dm.badge') : null);
 	$: hasDm = Boolean(microDmChannelId && microDmOther);
 	// The conversation view exists only while there is a conversation to show.
@@ -99,68 +93,6 @@
 		{ value: 'notes' as const, label: $_('shell.scratchpad') },
 		{ value: 'dm' as const, label: dmLabel ?? $_('notif.conversation') }
 	];
-
-	let dmDraft = '';
-	let dmListEl: HTMLDivElement | null = null;
-
-	// Who can read this conversation, and whether it can take a message now: the same rules as the
-	// DMs companion's composer (DMMessageView), from the room's own E2EE status. Until that status
-	// is known the state is Checking and sending waits (fail closed).
-	let dmPolicy: E2eeRoomStatus | null = null;
-	let dmPolicyFor: string | null = null;
-	// Asked again each time the conversation view opens, so a room that became ready is not held.
-	$: if (collapsed || !showingDm) dmPolicyFor = null;
-	$: if (showingDm && !collapsed && microDmChannelId && dmPolicyFor !== microDmChannelId) void loadDmPolicy(microDmChannelId);
-	$: microDmChannelType = (microDmChannelId ? $channels.find((channel) => channel.id === microDmChannelId)?.type : null) || 'dm';
-	$: dmCanSend = Boolean(
-		dmPolicy && !dmPolicy.pendingDefault && !dmPolicy.needsRekey && (!dmPolicy.serverReadableSelected || dmPolicy.serverReadableAllowedByMe)
-	);
-
-	async function loadDmPolicy(channelId: string): Promise<void> {
-		dmPolicyFor = channelId;
-		dmPolicy = cachedE2eeStatus(channelId);
-		try {
-			const status = await refreshE2eeStatus(channelId);
-			if (dmPolicyFor === channelId) dmPolicy = status;
-		} catch (error) {
-			console.warn('[scratchpad] conversation status unavailable', error);
-		}
-	}
-
-	async function scrollDmToBottom(): Promise<void> {
-		await tick();
-		if (dmListEl) dmListEl.scrollTop = dmListEl.scrollHeight;
-	}
-
-	$: if (showingDm && !collapsed && recentDmMessages.length) {
-		void scrollDmToBottom();
-	}
-
-	let dmSendError = '';
-
-	async function sendMicroDm(): Promise<void> {
-		const typed = dmDraft.trim();
-		const channelId = microDmChannelId;
-		if (!typed || !channelId || !dmCanSend) return;
-		const text = filterOutgoing(typed);
-		if (text === null) return;
-		dmDraft = '';
-		dmSendError = '';
-		void scrollDmToBottom();
-		const result = await sendMessage(channelId, text, 'text');
-		// A message that did not leave keeps its words in the field.
-		if (result.ok === false && result.reason !== 'empty') {
-			if (!dmDraft) dmDraft = typed;
-			dmSendError = $_('qrp.not_sent');
-		}
-	}
-
-	function handleDmKeydown(event: KeyboardEvent): void {
-		if (event.key === 'Enter' && !event.shiftKey) {
-			event.preventDefault();
-			sendMicroDm();
-		}
-	}
 
 	function openFullNotes(): void {
 		if (scratchpad) scratchpad.openFull();
@@ -261,19 +193,6 @@
 		if (collapsed) expand();
 		else collapse();
 	}
-
-	function formatTime(ts: number | undefined): string {
-		if (!ts) return '';
-		try {
-			return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-		} catch {
-			return '';
-		}
-	}
-
-	function isOwnMessage(msg: Message): boolean {
-		return msg.senderStableId === $currentUser?.id || isOwnAccountMessage(msg, $currentUser);
-	}
 </script>
 
 <section
@@ -318,53 +237,12 @@
 				<QuickScratchpad bind:this={scratchpad} bind:status={scratchStatus} showFull={false} showStatus={false} embedded />
 			{/if}
 		</div>
-		{#if showingDm && microDmOther}
-			<section class="micro-dm" aria-label={$_('qrp.conv_with', { values: { name: microDmOther.username } })}>
-				<div class="micro-dm-list" bind:this={dmListEl}>
-					{#if recentDmMessages.length === 0}
-						<p class="micro-dm-empty">{$_('qrp.no_messages')}</p>
-					{:else}
-						{#each recentDmMessages as msg (msg.id || msg.clientMessageId)}
-							<div class="micro-dm-row" class:own={isOwnMessage(msg)}>
-								<span class="micro-dm-meta">{formatTime(msg.timestamp)}</span>
-								<span class="micro-dm-text">{msg.text}</span>
-							</div>
-						{/each}
-					{/if}
-				</div>
-				{#if dmCanSend}
-					<div class="micro-dm-compose">
-						<label class="w-field w-field--chrome micro-dm-field">
-							<input
-								type="text"
-								bind:value={dmDraft}
-								placeholder={$_('chat.compose.placeholder_dm', { values: { name: microDmOther.username } })}
-								aria-label={$_('chat.compose.placeholder_dm', { values: { name: microDmOther.username } })}
-								aria-describedby={dmSendError ? `${trayId}-dm-error` : undefined}
-								on:keydown={handleDmKeydown}
-							/>
-						</label>
-						<button
-							type="button"
-							class="w-ibtn w-ibtn--sm w-ibtn--edge micro-dm-send"
-							aria-label={$_('camera.send')}
-							aria-disabled={!dmDraft.trim()}
-							on:click={sendMicroDm}
-						>
-							<Icon name="send" size={16} />
-						</button>
-					</div>
-					{#if dmSendError}<p class="micro-dm-error" id={`${trayId}-dm-error`} role="alert">{dmSendError}</p>{/if}
-				{:else}
-					<div class="micro-dm-paused" role="status">
-						<p class="micro-dm-paused-text">{$_('qrp.paused')}</p>
-						<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={openFullDms}>{$_('qrp.open_in_dms')}</button>
-					</div>
-				{/if}
-				<div class="micro-dm-colophon">
-					<PrivacyBadge variant="colophon" input={{ channelType: microDmChannelType, policy: dmPolicy }} room={microDmOther.username} />
-				</div>
-			</section>
+		{#if showingDm && !collapsed && microDmChannelId && microDmOther}
+			{#key microDmChannelId}
+				{#await import('./TrayConversation.svelte') then { default: TrayConversation }}
+					<TrayConversation channelId={microDmChannelId} other={microDmOther} onopen={openFullDms} />
+				{/await}
+			{/key}
 		{/if}
 	</div>
 
@@ -545,107 +423,6 @@
 	.scratch-band .w-ibtn:focus-visible {
 		outline: 2px solid var(--w-accent);
 		outline-offset: 2px;
-	}
-
-	/* ---------- the conversation view ---------- */
-	.micro-dm {
-		display: flex;
-		flex: 1 1 auto;
-		flex-direction: column;
-		min-height: 0;
-	}
-	.micro-dm-list {
-		display: flex;
-		flex: 1 1 auto;
-		flex-direction: column;
-		gap: 6px;
-		min-height: 0;
-		overflow-y: auto;
-		padding: 8px 16px;
-	}
-	.micro-dm-empty {
-		margin: 0;
-		padding: 8px 0;
-		color: var(--w-mute);
-		font: var(--w-t-small);
-	}
-	.micro-dm-row {
-		display: flex;
-		flex-direction: column;
-		gap: 2px;
-		align-self: flex-start;
-		max-width: 92%;
-	}
-	.micro-dm-row.own {
-		align-self: flex-end;
-		text-align: end;
-	}
-	.micro-dm-meta {
-		color: var(--w-faint);
-		font: var(--w-t-micro);
-	}
-	.micro-dm-text {
-		color: var(--w-text);
-		font: var(--w-t-small);
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-	}
-	.micro-dm-compose {
-		display: flex;
-		flex: none;
-		align-items: center;
-		gap: 8px;
-		padding: 6px 12px 10px 16px;
-	}
-	.micro-dm-field {
-		flex: 1 1 auto;
-	}
-	:global(:root) .micro-dm-field > input[type='text'] {
-		min-height: 0;
-		height: 100%;
-		padding: 0;
-		border: 0;
-		border-radius: 0;
-		background: transparent;
-		box-shadow: none;
-		color: var(--w-text);
-		font: inherit;
-		outline: none;
-	}
-	.micro-dm-send[aria-disabled='true'] {
-		opacity: 0.45;
-		cursor: not-allowed;
-	}
-	.micro-dm-error {
-		margin: 0;
-		padding: 0 16px 4px;
-		color: var(--w-danger);
-		font: var(--w-t-small);
-	}
-	.micro-dm-paused {
-		display: flex;
-		flex: none;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 4px 8px;
-		padding: 6px 12px 6px 16px;
-	}
-	.micro-dm-paused-text {
-		flex: 1 1 160px;
-		margin: 0;
-		color: var(--w-mute);
-		font: var(--w-t-small);
-	}
-	.micro-dm-paused .w-btn:focus-visible {
-		outline: 2px solid var(--w-accent);
-		outline-offset: 2px;
-	}
-	/* Who can read this conversation: the composer's colophon (§7.20), under the field. */
-	.micro-dm-colophon {
-		flex: none;
-		min-width: 0;
-		padding: 0 12px 8px 16px;
 	}
 
 	@media (pointer: coarse) {
