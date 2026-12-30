@@ -186,8 +186,8 @@ export function followMove(book: WorkbookSnapshot, sheetId: string, from: { row:
 		}
 		return stay === both && foreign === both;
 	};
-	/** `slid`: only one edge went along. `went`: all of it. `lost`: it stays, though all or some of its filled cells have gone away. */
-	const follow = (range: Range, { home, within, paired, many, others }: Around): { range: Range; slid?: true; went?: true; lost?: 'all' | 'some' } => {
+	/** `slid`: only one edge went along. `went`: all of it. `lost`: it stays, though all or some of its filled cells have gone away. `stuck`: all of it wants to go and has no room there. */
+	const follow = (range: Range, { within, paired, many, others }: Around): { range: Range; slid?: true; went?: true; lost?: 'all' | 'some'; stuck?: true } => {
 		const box = boxOf(range);
 		if (!box || box.r0 > reach.r1 || box.r1 < reach.r0 || box.c0 > reach.c1 || box.c1 < reach.c0) return { range };
 		const first = target(range.from), last = target(range.to), whole = !!first && !!last;
@@ -238,8 +238,7 @@ export function followMove(book: WorkbookSnapshot, sheetId: string, from: { row:
 			const from = corner(range.from, false), to = corner(range.to, true);
 			return { range: same && from.row === range.from.row && from.column === range.from.column && to.row === range.to.row && to.column === range.to.column ? range : { ...range, from, to }, went: true };
 		}
-		if (whole && gone > 0 && gone === filled(box)) apart.push(home);
-		return stays;
+		return whole && gone > 0 && gone === filled(box) ? { ...stays, stuck: true } : stays;
 	};
 	const rowsOf = new Map([[goal.id, there.rows], [sheet.id, places.rows]]), rowsOn = (id: string) => {
 		if (!rowsOf.has(id)) rowsOf.set(id, at(book.sheets.find((one) => one.id === id) ?? { ...sheet, rows: [], columns: [] }).rows);
@@ -249,12 +248,12 @@ export function followMove(book: WorkbookSnapshot, sheetId: string, from: { row:
 	const leaving = (box: Box | null) => (box ? cells.reduce((sum, { r, c, filled: full }) => sum + Number(full && holds(box, r, c)), 0) : 0);
 	const { formulas, open } = through(book, {
 		ref,
-		range: (range, around) => follow(range, around).range,
+		range(range, around) { const found = follow(range, around); if (found.stuck) apart.push(around.home); return found.range; },
 		together(ranges, around) {
 			const boxes = ranges.map(boxOf), many = boxes.some((box) => box && meets(box, reach)) && boxes.reduce((sum, box) => sum + leaving(box), 0) > 1, found = ranges.map((range) => follow(range, { ...around, many }));
 			// One could go and the other can't, though some of it went too: their rows would no longer go with each other. A row
 			// that was taken out of a list leaves both where they are. A whole list that has no room there is not put down.
-			if (found.some(({ went }) => went) && found.some(({ lost }) => lost)) { if (!found.some(({ lost }) => lost === 'some')) apart.push(around.home); return ranges; }
+			if (found.some(({ stuck }) => stuck) || (found.some(({ went }) => went) && found.some(({ lost }) => lost))) { if (!found.some(({ lost }) => lost === 'some')) apart.push(around.home); return ranges; }
 			// Longer or shorter only together: the first row still has to go with the first one.
 			const even = !found.some(({ slid }) => slid) || new Set(ranges.map(high)).size === new Set(found.map(({ range }) => high(range))).size;
 			return found.map(({ range, slid }, i) => (slid && !even ? ranges[i] : range));

@@ -408,7 +408,7 @@ test('ten thousand pairs with a third sheet follow in a moment', () => {
 	const one = book({}), rows = axes(orderedSheets(one.data)[0].value, 'rows'), columns = axes(orderedSheets(one.data)[0].value, 'columns');
 	setCells(one.data, one.at('A1').sheet, rows.slice(0, 50).map(({ id }) => ({ row: id, column: columns[0].id, input: 'x' })), {});
 	addSheet(one.data, 'Many', 10000, 3);
-	const book3 = snapshot(one.data), many = book3.sheets[2], corner = (sheet: number, r: number, c: number) => ({ type: 'ref' as const, sheet: book3.sheets[sheet].id, row: book3.sheets[sheet].rows[r].id, column: book3.sheets[sheet].columns[c].id, absoluteRow: true });
+	const book3 = snapshot(one.data), many = book3.sheets[2], corner = (sheet: number, r: number, c: number) => ({ type: 'ref' as const, sheet: book3.sheets[sheet].id, row: book3.sheets[sheet].rows[r].id, column: book3.sheets[sheet].columns[c].id, absoluteRow: true, absoluteColumn: false });
 	const expression = { type: 'call' as const, name: 'SUMIF', args: [{ type: 'range' as const, from: corner(0, 0, 0), to: corner(0, 49, 0) }, { type: 'value' as const, value: 'x' }, { type: 'range' as const, from: corner(2, 0, 1), to: corner(2, 49, 1) }] };
 	many.rows.forEach(({ id }) => { const cell = cellKey(id, many.columns[0].id); many.cells[cell] = [{ id, cell, input: '=', parents: [], expression }]; });
 	const start = performance.now();
