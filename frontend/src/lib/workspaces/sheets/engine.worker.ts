@@ -1,5 +1,6 @@
 /// <reference lib="webworker" />
-import { calculate, type WorkbookSnapshot } from './formula';
+import { calculate } from './calculate';
+import type { WorkbookSnapshot } from './formula';
 import { importBook, exportBook } from './fileAdapter';
 export type { ImportedCell, ImportedSheet, ImportedWorkbook } from './fileAdapter';
 

@@ -1,6 +1,8 @@
 import * as Y from 'yjs';
-import {cellKey,heads,literal,parseFormula,renderFormula,shiftFormula,type Axis,type CellVersion,type Expr,type WorkbookSnapshot,type Scalar} from './formula';
+import {asImported,cellKey,heads,literal,parseFormula,renderFormula,shiftFormula,type Axis,type CellVersion,type Expr,type WorkbookSnapshot,type Scalar} from './formula';
 import {CF_MAX_RULES,validateCfRule,type CfRule} from './conditional';
+import {numberText} from './numbers';
+import {text} from './values';
 import {admitColorRule,admitFormula,admitStyle} from './sharedLimits';
 export interface CellStyle {
     bold?:boolean;italic?:boolean;underline?:boolean;format?:'general'|'number'|'percent'|'currency'|'text'|'date';
@@ -35,13 +37,14 @@ export function reorderSheet(data:Y.Map<unknown>,id:string,direction:-1|1,origin
 }
 export function removeSheet(data:Y.Map<unknown>,id:string,origin:unknown){const sheet=activeSheet(data,id);if(orderedSheets(data).length<2)throw new Error('Keep at least one sheet.');data.doc!.transact(()=>sheet.set('removed',true),origin);}
 export function restoreSheet(data:Y.Map<unknown>,id:string,origin:unknown){const sheet=sheets(data).get(id);if(!sheet)throw new Error('Retained sheet was not found.');data.doc!.transact(()=>sheet.set('removed',false),origin);}
+const current=(op:CellVersion,id:string):CellVersion=>op.expression?{...op,id,expression:asImported(op)}:{...op,id};
 export function snapshot(data:Y.Map<unknown>):WorkbookSnapshot {
     return{sheets:orderedSheets(data).map(({id,value})=>{
-        const cells:Record<string,CellVersion[]>={};for(const[opId,op]of map<CellVersion>(value,'ops'))(cells[op.cell]||=[]).push({...op,id:opId});
+        const cells:Record<string,CellVersion[]>={};for(const[opId,op]of map<CellVersion>(value,'ops'))(cells[op.cell]||=[]).push(current(op,opId));
         return{id,name:String(value.get('name')||'Sheet'),rows:axes(value,'rows'),columns:axes(value,'columns'),cells};
     })};
 }
-export function versions(sheet:YSheet,row:string,column:string){const cell=cellKey(row,column);return heads(Array.from(map<CellVersion>(sheet,'ops'),([id,value])=>({...value,id})).filter(value=>value.cell===cell));}
+export function versions(sheet:YSheet,row:string,column:string){const cell=cellKey(row,column);return heads(Array.from(map<CellVersion>(sheet,'ops'),([id,value])=>current(value,id)).filter(value=>value.cell===cell));}
 export function inputOf(version:CellVersion|undefined,book:WorkbookSnapshot,sheetId:string){return version?.expression?renderFormula(version.expression,book,sheetId):version?.input||'';}
 export function setCell(data:Y.Map<unknown>,sheetId:string,row:string,column:string,input:string,origin:unknown,prepared?:{expression?:Expr;literal?:Scalar;cached?:Scalar;imported?:boolean},expectedParents?:string[]){
     if(input.length>8192)throw new Error('A cell may contain at most 8,192 characters.');const sheet=activeSheet(data,sheetId);
@@ -135,7 +138,7 @@ export function fill(data:Y.Map<unknown>,sheetId:string,from:{r:number;c:number}
 export function cachedResultIsStale(data:Y.Map<unknown>){for(const{value}of orderedSheets(data)){if(map<string>(value,'structureEdits').size)return true;for(const op of map<CellVersion>(value,'ops').values())if(!op.imported)return true;}return false;}
 export function recoverRemoved(sheet:YSheet){const rows=new Set(axes(sheet,'rows').map(row=>row.id)),columns=new Set(axes(sheet,'columns').map(column=>column.id));return Array.from(map<CellVersion>(sheet,'ops').values()).filter(value=>{const[row,column]=value.cell.split('|');return !rows.has(row)||!columns.has(column);});}
 export function formatValue(value:Scalar,style:CellStyle){
-    if(value===null)return '';if(typeof value!=='number')return String(value);
+    if(typeof value!=='number')return text(value);
     const precision=style.precision===undefined?undefined:Math.max(0,Math.min(10,style.precision));
     const digits=precision===undefined?{}:{minimumFractionDigits:precision,maximumFractionDigits:precision};
     switch(style.format){
@@ -145,7 +148,7 @@ export function formatValue(value:Scalar,style:CellStyle){
         // Explicit native serial convention. Source-application date systems are
         // converted at import, never inferred from arbitrary text.
         case'date':{if(!Number.isFinite(value)||Math.abs(value)>2000000)return '#DATE!';const date=new Date(Date.UTC(1899,11,30)+Math.trunc(value)*86400000);return Number.isNaN(date.valueOf())?'#DATE!':date.toISOString().slice(0,10);}
-        default:return String(value);
+        default:return numberText(value);
     }
 }
 export {Y,cellKey,heads,literal};

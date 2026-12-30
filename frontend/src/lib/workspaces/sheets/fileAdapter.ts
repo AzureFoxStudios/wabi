@@ -1,6 +1,8 @@
 import type { CellObject, WorkSheet } from 'xlsx';
 import { zipLimits } from '../zipLimits';
-import { calculate, columnName, cellKey, heads, renderFormula, literal, FORMULA_FUNCTIONS, type Expr, type WorkbookSnapshot, type Scalar, type CellVersion } from './formula';
+import { calculate } from './calculate';
+import { text } from './values';
+import { columnName, cellKey, heads, renderFormula, literal, FORMULA_FUNCTIONS, type Expr, type WorkbookSnapshot, type Scalar, type CellVersion } from './formula';
 
 export interface ImportedStyle { fill?: string; format?: 'number' | 'percent' | 'currency' | 'text' | 'date'; precision?: number; currency?: string; }
 export interface ImportedCell { r: number; c: number; input: string; literal?: Scalar; cached?: Scalar; style?: ImportedStyle; }
@@ -67,9 +69,7 @@ export async function importBook(buffer: ArrayBuffer, name: string, delimiter?: 
 }
 
 export function safeText(value: Scalar): string {
-    if (value === null) return '';
-    const text = String(value);
-    return typeof value === 'string' && /^[\s\u0000-\u001f]*[=+@\-]/u.test(text) ? "'" + text : text;
+    return typeof value === 'string' && /^[\s\u0000-\u001f]*[=+@\-]/u.test(value) ? "'" + value : text(value);
 }
 
 const OPERATORS = new Set(['=', '<>', '<', '>', '<=', '>=', '&', '+', '-', '*', '/', '^']);

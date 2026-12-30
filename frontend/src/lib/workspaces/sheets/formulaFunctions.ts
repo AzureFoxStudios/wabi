@@ -3,9 +3,12 @@
  * wildcard matching and text-to-number parsing. Nothing here reads the workbook; failures return
  * null and the caller turns them into the explicit Excel error code.
  */
+import { numberText, roundTo } from './numbers';
 
-/** [min, max] argument counts for every function added beyond the original fifteen. */
+/** [min, max] argument counts of every function. */
 export const ARITY: Record<string, [number, number]> = {
+	SUM: [1, 128], AVERAGE: [1, 128], MIN: [1, 128], MAX: [1, 128], COUNT: [1, 128], COUNTA: [1, 128], IF: [2, 3], AND: [1, 128], OR: [1, 128],
+	ROUND: [1, 2], COUNTIF: [2, 2], SUMIF: [2, 3], ABS: [1, 1], NOT: [1, 1], CONCAT: [1, 128],
 	IFERROR: [2, 2], IFNA: [2, 2], IFS: [2, 128], SWITCH: [3, 128], XOR: [1, 128],
 	ISNUMBER: [1, 1], ISTEXT: [1, 1], ISBLANK: [1, 1], ISERROR: [1, 1], ISNA: [1, 1],
 	INT: [1, 1], MOD: [2, 2], POWER: [2, 2], SQRT: [1, 1], ROUNDUP: [2, 2], ROUNDDOWN: [2, 2],
@@ -142,19 +145,13 @@ export function parseNumberText(text: string): number | null {
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-function roundHalfAway(value: number, digits: number) {
-	const abs = Math.abs(value), text = String(abs);
-	if (text.includes('e')) return Number(abs.toFixed(digits));
-	return Number(Math.round(Number(`${text}e${digits}`)) + `e-${digits}`);
-}
-
 function formatNumber(n: number, format: string): string | null {
 	const m = /^(#,##0|0+)(?:\.(0+))?(%?)$/.exec(format);
 	if (!m) return null;
 	if (!(Math.abs(n) < 1e21)) return null;
 	const decimals = m[2]?.length ?? 0;
-	const rounded = roundHalfAway(m[3] ? n * 100 : n, decimals);
-	let [whole, fraction = ''] = rounded.toFixed(decimals).split('.');
+	const rounded = roundTo(m[3] ? n * 100 : n, decimals, 'nearest');
+	let [whole, fraction = ''] = Math.abs(rounded).toFixed(decimals).split('.');
 	whole = whole.padStart(m[1] === '#,##0' ? 1 : m[1].length, '0');
 	if (m[1] === '#,##0') whole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 	return (n < 0 && rounded !== 0 ? '-' : '') + whole + (decimals ? `.${fraction}` : '') + m[3];
@@ -197,7 +194,7 @@ function formatDate(serial: number, format: string): string | null {
  * Anything else (times, sections, literals, colors) is null, which the caller reports as #VALUE!.
  */
 export function formatText(n: number, format: string): string | null {
-	if (format.toLowerCase() === 'general') return String(n);
+	if (format.toLowerCase() === 'general') return numberText(n);
 	return formatNumber(n, format) ?? formatDate(n, format);
 }
 

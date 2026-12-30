@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
-import { calculate, cellKey, columnIndex, literal, parseFormula, FormulaError, FORMULA_FUNCTIONS, type CellVersion, type Scalar, type WorkbookSnapshot } from './formula';
+import { calculate } from './calculate';
+import { cellKey, columnIndex, literal, parseFormula, FormulaError, FORMULA_FUNCTIONS, type CellVersion, type Scalar, type WorkbookSnapshot } from './formula';
 import { FUNCTION_CATALOG } from './functionCatalog';
 import { dateToSerial, serialToDate, formatText, wildcardMatch } from './formulaFunctions';
 import { initialize, orderedSheets, axes, setCell, snapshot } from './model';

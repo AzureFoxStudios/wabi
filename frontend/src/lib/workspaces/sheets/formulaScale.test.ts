@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { calculate, parseFormula, type Axis, type SheetSnapshot, type WorkbookSnapshot } from './formula';
+import { calculate } from './calculate';
+import { parseFormula, type Axis, type SheetSnapshot, type WorkbookSnapshot } from './formula';
 import { createScaleFixture } from '../../../../scripts/office-scale-fixture';
 
 function summary(book: WorkbookSnapshot, inputs: string[]): SheetSnapshot {
