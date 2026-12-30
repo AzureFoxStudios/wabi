@@ -358,22 +358,36 @@ export async function sendMessage(
 
 	const outgoing = { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId };
 	const attemptedAt = Date.now();
-	// The connection broke before the answer came: it goes into the queue, and the queue sends it again.
-	_trackMessageDelivery(sock!, channelId, clientMessageId, undefined, db ? async () => {
-		await db.enqueue({ scopeId: 'corechat', type: 'send-message', payload: outgoing, attemptedAt });
+	// No answer came: it goes into the queue, and the queue sends it again.
+	_trackMessageDelivery(sock!, channelId, clientMessageId, undefined, db ? async (sentTo) => {
+		await db.enqueue({ scopeId: 'corechat', type: 'send-message', payload: outgoing, attemptedAt, sentTo });
 		if (get(connected)) await (await import('./wabidb/drain')).drainOutboundQueue();
 	} : undefined);
 	try {
 		sock!.emit('message', outgoing);
 	} catch {
 		messageDeliveries.unconfirm(sock!, { channelId, clientMessageId });
-		return { ok: false, reason: 'no_socket' };
+		// In the queue it goes out by itself. The text must not wait in the composer as well.
+		return db && serverKnowsRepeats(sock!) ? { ok: true, clientMessageId } : { ok: false, reason: 'no_socket' };
 	}
 	return { ok: true, clientMessageId };
 }
 
+/** No row on the screen says what became of this message, after a reload for instance. Then it is said like this. */
+export function _tellIfNoRow(channelId: string, clientMessageId: string, text: string): void {
+	const state = get(channelMessages);
+	if (!runsOf(channelId).some((run) => state[run]?.some((row) => row.clientMessageId === clientMessageId))) showToast(text, 'error');
+}
+
+/** Rows that still say "Queued". Another tab may have sent theirs. */
+export function _queuedRows(): Array<{ channelId: string; clientMessageId: string }> {
+	return Object.entries(get(channelMessages)).flatMap(([run, rows]) => rows.flatMap((row) =>
+		row.deliveryState === 'queued' && row.clientMessageId ? [{ channelId: roomOf(run), clientMessageId: row.clientMessageId }] : []));
+}
+
+/** `sendAgain` keeps the message for the next connection, when the server recognises one it already has. */
 export function _trackMessageDelivery(sock: object, channelId: string, clientMessageId: string,
-	onUnknown: () => void = () => {}, sendAgain?: () => Promise<unknown>): void {
+	onUnknown: () => void = () => {}, sendAgain?: (sentTo: string) => Promise<unknown>): void {
 	const realm = groupMembership.realm();
 	const lease = groupMembership.tracks(channelId) ? groupMembership.capture(channelId) : null;
 	const server = normalizeServerUrl(getServerUrl());
@@ -385,12 +399,13 @@ export function _trackMessageDelivery(sock: object, channelId: string, clientMes
 	const show = (from: Message['deliveryState'], patch: Partial<Message>) =>
 		updateOptimisticMessage(channelId, m => m.clientMessageId === clientMessageId && m.deliveryState === from, patch);
 	const unconfirmed: Partial<Message> = { deliveryState: 'failed', deliveryError: UNCONFIRMED_MESSAGE, deliveryOutcome: 'unknown' };
-	const patient = serverKnowsRepeats(sock);
-	const cancel = messageDeliveries.start(sock, { channelId, clientMessageId }, (connectionGone) => {
-		if (patient && connectionGone && sendAgain) {
+	const cancel = messageDeliveries.start(sock, { channelId, clientMessageId }, () => {
+		// Asked now: when it was sent, `init` may not have been there yet.
+		const sentTo = serverKnowsRepeats(sock);
+		if (sentTo && sendAgain) {
 			if (!stillHere()) return;
 			show('sending', { deliveryState: 'queued' });
-			sendAgain().catch((error) => {
+			sendAgain(sentTo).catch((error) => {
 				console.warn('[queue] Could not keep a message to send it again', error);
 				if (stillHere()) show('queued', unconfirmed);
 			});
@@ -398,7 +413,7 @@ export function _trackMessageDelivery(sock: object, channelId: string, clientMes
 		}
 		if (stillHere()) show('sending', unconfirmed);
 		onUnknown();
-	}, () => unsubscribe(), patient ? PATIENT_RECEIPT_MS : undefined);
+	}, () => unsubscribe(), serverKnowsRepeats(sock) ? PATIENT_RECEIPT_MS : undefined);
 	unsubscribe = onAuthSessionCleared(clearedServer => {
 		if (normalizeServerUrl(clearedServer) === server) { sessionCurrent = false; cancel(); }
 	});

@@ -6,11 +6,42 @@
 //! which `clientMessageId`. The same message gets the same id again, also after a restart and over
 //! the other way in (live connection or `POST /api/messages`). The text is part of it, because an app
 //! may use one `clientMessageId` for two different messages.
+//!
+//! A room that keeps nothing has no record to look at. For those `LiveSent` remembers for a quarter
+//! of an hour which messages there were, so that one that was deleted or cleared away stays away. It
+//! is gone after a restart, so an app sends such a message again only to the same run of the server
+//! (`announce`).
 
 use crate::state::AppState;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, VecDeque};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 use wabidb::engine::wabi_store::WabiStore;
+
+/// An app sends a message to such a room again for ten minutes (`messageDelivery.ts`).
+const REMEMBER_LIVE_FOR: Duration = Duration::from_secs(15 * 60);
+
+/// The messages of rooms that keep nothing: id and time, never what they say.
+#[derive(Default)]
+pub struct LiveSent(Mutex<(HashMap<String, i64>, VecDeque<(Instant, String)>)>);
+
+impl LiveSent {
+    pub(crate) fn remember(&self, message_id: &str, timestamp: i64) {
+        let mut kept = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (times, order) = &mut *kept;
+        while order.front().is_some_and(|(at, _)| at.elapsed() > REMEMBER_LIVE_FOR) {
+            if let Some((_, old)) = order.pop_front() { times.remove(&old); }
+        }
+        times.insert(message_id.to_owned(), timestamp);
+        order.push_back((Instant::now(), message_id.to_owned()));
+    }
+
+    fn time_of(&self, message_id: &str) -> Option<i64> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).0.get(message_id).copied()
+    }
+}
 
 /// What makes a message this one and no other.
 pub(crate) struct Sent<'a> {
@@ -55,14 +86,17 @@ impl Sent<'_> {
         let shown = state.session_messages.read().await.get(self.channel_id)
             .and_then(|rows| rows.iter().rev().find(|row| row["id"] == live.as_str()).and_then(|row| row["timestamp"].as_i64()));
         if let Some(timestamp) = shown { return Ok(Some(Known { message_id: live, timestamp, deleted: false })); }
+        if let Some(timestamp) = state.live_sent.time_of(&live) { return Ok(Some(Known { message_id: live, timestamp, deleted: true })); }
         let stored = state.wdb.get_message_typed(&self.message_id(false)).await?;
         Ok(stored.map(|message| Known { message_id: message.message_id, timestamp: message.created_at_micros / 1000, deleted: message.is_deleted }))
     }
 }
 
-/// Said in `init`: an app sends a message again by itself only to a server that says this.
+/// Said in `init`: an app sends a message again by itself only to a server that says this. The value
+/// is another one after each start, because what `LiveSent` knew is gone then.
 pub(crate) fn announce(init: &mut Value) {
-    init["knowsRepeats"] = Value::Bool(true);
+    static THIS_RUN: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().simple().to_string());
+    init["knowsRepeats"] = Value::String(THIS_RUN.clone());
 }
 
 #[cfg(test)]

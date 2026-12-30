@@ -1,5 +1,5 @@
-// GOOD TEST. Without the repair a message whose answer got lost says "Delivery not confirmed" and
-//   stays that way, and one that was lost itself is never sent.
+// GOOD TEST. Without the repair both say "Delivery not confirmed", and the one that was lost itself is
+//   never sent.
 // A message on a connection that breaks, in the real app against a server of its own: the answer gets
 // lost, or the message itself. Wabi sends it again without a word, and it is there once, for its
 // writer, for the others and on the server.
@@ -32,6 +32,14 @@ try {
 		assert.fail(`${what} never happened`);
 	};
 
+	// Also a doubt that is gone again a moment later is one that its writer has read.
+	await page.evaluate(() => {
+		window.__doubts = [];
+		new MutationObserver(() => {
+			const text = document.querySelector('.message-delivery-row.is-failed')?.textContent.trim();
+			if (text) window.__doubts.push(text);
+		}).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class'] });
+	});
 	for (const [text, lost] of [['the answer gets lost', 'answer'], ['the message gets lost', 'message']]) {
 		await runInPage(page, async (lost) => {
 			const { getSocket } = await import('/src/lib/socketConnection.ts');
@@ -51,6 +59,7 @@ try {
 		// A second copy would come about now, too.
 		await page.waitForTimeout(1500);
 		assert.equal(await rows(text).count(), 1, `${text}: on the screen once`);
+		assert.deepEqual(await page.evaluate(() => window.__doubts), [], `${text}: no doubt on the way`);
 		assert.equal(heard.filter((one) => one === text).length, 1, `${text}: the others heard it once`);
 		const { body } = await api(`/messages/${room.id}`, { token: owner.token });
 		assert.equal(body.messages.filter((one) => one.content === text).length, 1, `${text}: the server has it once`);

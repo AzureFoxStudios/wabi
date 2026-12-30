@@ -2247,12 +2247,18 @@ async fn a_message_sent_again_is_there_once_whichever_way_it_comes_and_after_a_r
     recipient.assert_no_delivery().await;
     assert!(tokio::time::timeout(Duration::from_millis(200), webhook.received.recv()).await.is_err());
 
-    // Two at the same moment, from the page that goes and the one that takes over.
-    let mut other = Client::connect(&app, &bearer).await;
-    let (_, _, http) = tokio::join!(sender.emit("message", message("c2", "both")), other.emit("message", message("c2", "both")),
-        post(&app, &bearer, &room, Some("c2"), "both"));
-    let (one, two) = (sender.event("message-accepted").await, other.event("message-accepted").await);
-    assert_eq!((&one["messageId"], &two["messageId"]), (&http["id"], &http["id"]));
+    // Two at the same moment, over both ways in: neither is stored yet when the second is looked at.
+    let held = state.retention_policy_lock.lock().await;
+    let http = tokio::spawn({
+        let (app, bearer, room) = (app.clone(), bearer.clone(), room.clone());
+        async move { post(&app, &bearer, &room, Some("c2"), "both").await }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    sender.emit("message", message("c2", "both")).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    drop(held);
+    let (http, one) = (http.await.unwrap(), sender.event("message-accepted").await);
+    assert_eq!((&one["messageId"], &one["timestamp"]), (&http["id"], &http["created_at"]));
 
     // The same words under another name, without a name, and other words under the same name are new messages.
     sender.emit("message", message("c3", "hello")).await;
@@ -2299,6 +2305,18 @@ async fn a_message_sent_again_is_there_once_in_a_room_that_keeps_nothing() {
     state.channel_auto_delete_label.write().await.insert(room.clone(), "live".into());
     let app = router(&state);
     let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
+    sender.join_channel(&room).await;
+    // Deleted meanwhile, it stays away here too, although nothing of it is stored.
+    let gone = json!({"channelId": room, "clientMessageId": "c0", "text": "never mind"});
+    sender.emit("message", gone.clone()).await;
+    let deleted = sender.event("message-accepted").await;
+    sender.emit("delete-message", json!({"channelId": room, "messageId": deleted["messageId"]})).await;
+    assert_eq!(sender.event("message-deleted").await["messageId"], deleted["messageId"]);
+    sender.emit("message", gone).await;
+    assert_eq!(sender.event("message-accepted").await, deleted);
+    assert_eq!(sender.event("message-deleted").await["messageId"], deleted["messageId"]);
+    assert!(state.session_messages.read().await[&room].is_empty());
+
     let message = json!({"channelId": room, "clientMessageId": "c1", "text": "only now"});
     sender.emit("message", message.clone()).await;
     let first = sender.event("message-accepted").await;

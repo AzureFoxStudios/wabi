@@ -621,6 +621,7 @@ impl WabiStore for WdbAdapter {
         let message_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
         self.send_message_with_extras(channel_id, user_id, content, is_spoiler, files, Default::default(), message_id)
             .await
+            .map(|(message_id, _)| message_id)
     }
 
     async fn create_user(

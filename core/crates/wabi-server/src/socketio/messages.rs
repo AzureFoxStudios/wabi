@@ -378,7 +378,7 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     let message_id;
     // Policy transitions and message commits share one ordering boundary.
     // Otherwise a message can select an old mode but land in a new epoch.
-    let timestamp = state.app.wdb.now_in(&channel_id) / 1000;
+    let mut timestamp = state.app.wdb.now_in(&channel_id) / 1000;
     let is_live = channel_is_live(&state.app, &channel_id).await;
     let requested_spoiler = cmd.get("isSpoiler").and_then(|v| v.as_bool()).unwrap_or(false);
     let channel_force_spoiler = state.app.wdb.get_channel(&channel_id).await.ok().flatten().map(|c| c.force_spoiler).unwrap_or(false);
@@ -424,7 +424,7 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         }
     } else {
         match state.app.wdb.send_message_with_extras(&channel_id, user_id_num as u64, &text, is_spoiler, &files, extras, sent.message_id(false)).await {
-            Ok(wdb_id) => message_id = wdb_id,
+            Ok((wdb_id, stored_at)) => { message_id = wdb_id; timestamp = stored_at / 1000; }
             Err(wabidb::error::WabiError::Validation { command, .. })
                 if command == "room_owner_precondition" => {
                     fail("room_not_local", "rejected", "This room changed owners before the message could be saved. Reconnect and try again.");
@@ -479,6 +479,7 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         let cap = if is_live { state.app.live_channel_cap.read().await.get(&channel_id).copied().unwrap_or(1000) } else { 1000 };
         if msgs.len() >= cap as usize { msgs.drain(0..msgs.len() - (cap as usize).saturating_sub(1)); }
         msgs.push(message_view.clone());
+        if is_live { state.app.live_sent.remember(&message_id, timestamp); }
     }
     drop(retention_guard);
 

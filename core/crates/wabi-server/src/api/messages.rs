@@ -313,7 +313,7 @@ async fn send_message(
         let message_type = if e2ee { "text".to_string() } else { req.message_type.unwrap_or_else(|| "text".into()) };
         // A retention epoch must not be inserted between selecting Live/durable
         // mode and assigning the durable message its database timestamp.
-        let created_at_micros = state.wdb.now_in(&req.channel_id);
+        let mut created_at_micros = state.wdb.now_in(&req.channel_id);
         let is_live = state.channel_auto_delete_label.read().await.get(&req.channel_id).map(|s| s == "live").unwrap_or(false);
         let channel_force_spoiler = state.wdb.get_channel(&req.channel_id).await.ok().flatten().map(|c| c.force_spoiler).unwrap_or(false);
         let is_spoiler = if e2ee { false } else { req.is_spoiler || channel_force_spoiler };
@@ -321,7 +321,9 @@ async fn send_message(
         let message_id = if is_live {
             sent.message_id(true)
         } else {
-            state.wdb.send_message_with_extras(&req.channel_id, sender_id, &req.content, is_spoiler, &[], Default::default(), sent.message_id(false)).await?
+            let (message_id, stored_at) = state.wdb.send_message_with_extras(&req.channel_id, sender_id, &req.content, is_spoiler, &[], Default::default(), sent.message_id(false)).await?;
+            created_at_micros = stored_at;
+            message_id
         };
 
         // As the apps get it over the live connection (`on_message`).
@@ -338,6 +340,7 @@ async fn send_message(
             let msgs = session.entry(req.channel_id.clone()).or_default();
             if msgs.len() >= cap as usize { msgs.drain(0..msgs.len() - (cap as usize).saturating_sub(1)); }
             msgs.push(view.clone());
+            state.live_sent.remember(&message_id, created_at_micros / 1000);
         }
         drop(retention_guard);
 

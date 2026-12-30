@@ -63,23 +63,24 @@ describe('message delivery receipts', () => {
     expect(() => tracker.start(socket, key, () => unknown += 10)).toThrow();
     expire(); expect(unknown).toBe(1);
   });
-  test('a broken connection is told apart from an answer that takes long', () => {
-    const { tracker, expire } = fixture(); const socket = {}; const gone: boolean[] = [];
-    tracker.start(socket, key, (connection) => gone.push(connection)); expire();
-    tracker.start(socket, key, (connection) => gone.push(connection)); tracker.unconfirm(socket, key);
-    tracker.start(socket, key, (connection) => gone.push(connection)); tracker.unconfirm(socket);
-    expect(gone).toEqual([false, false, true]);
+  test('after a sign-out nobody waits for an answer any more', () => {
+    const { tracker, expire } = fixture(); const socket = {}; let unknown = 0;
+    tracker.start(socket, key, () => unknown++); tracker.forget(socket);
+    tracker.unconfirm(socket); expire();
+    expect([unknown, tracker.has(socket, key)]).toEqual([0, false]);
   });
   test('only a server that said so gets a message again, and not for ever', () => {
     const socket = {}, hour = 3_600_000, now = 100 * hour;
     expect(serverKnowsRepeats(socket)).toBeUndefined();
-    expect(mayGoAgain(socket, now, false, now)).toBe(false);
-    noteKnowsRepeats(socket, true);
-    expect(mayGoAgain(socket, now - 23 * hour, false, now)).toBe(true);
-    expect(mayGoAgain(socket, now - 25 * hour, false, now)).toBe(false);
-    expect(mayGoAgain(socket, now - hour, true, now)).toBe(false);
-    expect(mayGoAgain(socket, now - 60_000, true, now)).toBe(true);
-    noteKnowsRepeats(socket, false);
-    expect(mayGoAgain(socket, now, false, now)).toBe(false);
+    const may = (ago: number, live = false, sentTo: string | undefined = 'this run') => mayGoAgain(socket, { attemptedAt: now - ago, sentTo }, live, now);
+    expect(may(0)).toBe(false);
+    noteKnowsRepeats(socket, 'this run');
+    expect([may(23 * hour), may(25 * hour)]).toEqual([true, false]);
+    expect([may(60_000, true), may(hour, true)]).toEqual([true, false]);
+    // After a restart the server still has what it stored, and nothing of a live room.
+    expect([may(60_000, false, 'an earlier run'), may(60_000, true, 'an earlier run')]).toEqual([true, false]);
+    // It went to a server that couldn't do this yet. That copy has another id.
+    expect(mayGoAgain(socket, { attemptedAt: now }, false, now)).toBe(false);
+    for (const older of [undefined, true, '']) { noteKnowsRepeats(socket, older); expect([serverKnowsRepeats(socket), may(0)]).toEqual([false, false]); }
   });
 });

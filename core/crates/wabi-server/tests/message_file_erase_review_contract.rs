@@ -123,7 +123,7 @@ async fn report_about_a_message_showing_the_file_as_gif() {
     let (room, other) = (community_room(&server, "a").await, community_room(&server, "b").await);
     let (name, message) = post(&server, server.anna, &room).await;
     let extras = wabidb::domain::MessageExtras { gif_url: Some(format!("/uploads/{name}")), ..Default::default() };
-    let shown = server.state.wdb.send_message_with_extras(&other, server.ben, "look", false, &[], extras, format!("msg_{}", uuid::Uuid::new_v4().simple())).await.unwrap();
+    let shown = server.state.wdb.send_message_with_extras(&other, server.ben, "look", false, &[], extras, format!("msg_{}", uuid::Uuid::new_v4().simple())).await.unwrap().0;
     report(&server, server.outsider, &other, &shown).await;
     deleted(&server, server.ben, &other, &shown).await;
     deleted(&server, server.anna, &room, &message).await;
