@@ -1,5 +1,6 @@
 // Cameras and screens during a direct call, with real connections between browser pages: who sees
-// what after each change. An empty server of its own and made-up people; never a server in use.
+// what after each change, and which way the app says the call goes. An empty server of its own and
+// made-up people; never a server in use.
 //   node scripts/dm-call-camera-browser-smoke.mjs
 // WABI_CALL_TEST_OLD_APP=<frontend folder of an older copy> puts that app on one side, then on the other.
 // WABI_CALL_TEST_THROUGH_RELAY=1 lets both connect only through a coturn started here.
@@ -37,6 +38,18 @@ async function crossing(people, act, speaking = people) {
 }
 const connections = ({ page }) => page.evaluate(() => window.__peers.filter((pc) => pc.connectionState !== 'closed').length);
 
+/** The way of the call as somebody finds it who looks it up: in the options of the call, and on the page they lead to. */
+const route = relayOnly ? 'Through the call helper' : direct ? 'Straight between you' : 'Through this server';
+async function looksUpRoute({ page }) {
+	await page.locator('.docked-bar').getByRole('button', { name: 'Open' }).click();
+	await page.locator('.call-head').getByRole('button', { name: 'Call options' }).click();
+	const details = page.getByRole('menuitem', { name: 'Connection details' });
+	const inOptions = await details.locator('.menu-hint').innerText();
+	await details.click();
+	await page.locator('.call-shell').waitFor({ state: 'hidden' }); // the call makes way for the page
+	return [inOptions, await page.locator('.calls-conn__facts dt', { hasText: 'Route' }).locator('xpath=following-sibling::dd[1]').innerText()];
+}
+
 async function cameras(caller, callee) {
 	await lab.connect(caller, callee);
 	const made = await caller.page.evaluate(() => window.__peers.length);
@@ -54,9 +67,11 @@ async function cameras(caller, callee) {
 	await sees(caller, callee, flowing, flowing, 'after the caller switched it on again');
 	for (const one of [caller, callee]) assert.equal(await connections(one), direct ? 1 : 0, `${one.name}: number of direct connections`);
 	assert.equal(await caller.page.evaluate(() => window.__peers.length), made, 'the same connection was used the whole call');
+	// The caller again at the end: by then the details are open already.
+	for (const one of [caller, callee, caller]) assert.deepEqual(await looksUpRoute(one), [route, route], `${one.name}: the way of the call, in its options and on the Calls page`);
 	await callee.hangUp();
 	await lab.ended(caller, callee);
-	done.push('camera on, off and on again, each side');
+	done.push('camera on, off and on again, each side', `both can look up which way the call goes: ${route}`);
 }
 
 async function bothAtOnce(caller, callee) {
