@@ -104,7 +104,7 @@ try {
 	await page.getByRole('menuitemradio', { name: 'Decisions', exact: true }).click();
 	await strip.getByRole('button', { name: 'Decisions', exact: true }).waitFor();
 	assert.equal(await strip.locator('[aria-current="page"]').count(), 1);
-	await page.setViewportSize({ width: 1600, height: 800 });
+	await page.setViewportSize({ width: 1920, height: 800 });
 	await strip.getByRole('button', { name: 'Resources', exact: true }).waitFor();
 	await strip.getByRole('button', { name: 'Decisions', exact: true }).waitFor();
 	assert.match(await page.locator('.project-name').getAttribute('title'), /^Stall website/);

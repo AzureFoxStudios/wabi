@@ -299,7 +299,7 @@
 	.project-mast--full > * { height: var(--w-head-a); }
 	.project-mast--full .project-nav-row { flex: 1 1 auto; }
 
-	.project-name-row { flex: 0 1000 auto; display: flex; align-items: center; min-width: 6.5rem; max-width: 40%; }
+	.project-name-row { flex: 0 1000 auto; display: flex; align-items: center; min-width: 8rem; max-width: 40%; }
 	.project-name { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; font: var(--w-t-title); letter-spacing: 0.005em; }
 	.project-name :global(.project-name__glyph) { flex: none; color: var(--w-sig); }
 	.project-name__text { min-width: 0; margin-block: -4px; padding-block: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
