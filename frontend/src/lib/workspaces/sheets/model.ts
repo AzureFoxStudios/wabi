@@ -56,6 +56,8 @@ export function setCell(data:Y.Map<unknown>,sheetId:string,row:string,column:str
     const id=uid(),version:CellVersion={id,cell:cellKey(row,column),input,parents:expectedParents??versions(sheet,row,column).map(value=>value.id),...(expression?{expression}:{}),...(parseError?{parseError}:{}),...(prepared||{})};
     data.doc!.transact(()=>ops.set(id,version),origin);
 }
+/** Cells that travel together. A big paste goes out in steps, because a weak line can't carry it in one piece. */
+const STEP=200;
 /** Preflight the whole batch: Yjs transactions do not roll back thrown errors. */
 export function setCells(data:Y.Map<unknown>,sheetId:string,changes:(CellTarget&{input:string})[],origin:unknown){
     const sheet=activeSheet(data,sheetId),ops=map<CellVersion>(sheet,'ops');
@@ -69,7 +71,7 @@ export function setCells(data:Y.Map<unknown>,sheetId:string,changes:(CellTarget&
         admitFormula(data,version.expression);prepared.push(version);
     }
     if(new Set(prepared.map(version=>version.cell)).size!==prepared.length)throw new Error('Batch contains duplicate target cells; nothing was changed.');
-    data.doc!.transact(()=>{for(const version of prepared)ops.set(version.id,version);},origin);
+    for(let from=0;from<prepared.length;from+=STEP)data.doc!.transact(()=>{for(const version of prepared.slice(from,from+STEP))ops.set(version.id,version);},origin);
 }
 export function paste(data:Y.Map<unknown>,sheetId:string,startRow:number,startColumn:number,values:string[][],origin:unknown){
     const sheet=activeSheet(data,sheetId),rows=axes(sheet,'rows'),columns=axes(sheet,'columns');
