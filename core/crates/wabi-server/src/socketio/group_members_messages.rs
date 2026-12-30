@@ -226,8 +226,8 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
 ///
 /// In a DM or group everyone in it may. In a community channel only the server
 /// owner or an admin, and only a message of their own or of an author they
-/// strictly outrank.
-async fn pin_refusal(state: &SioState, user_id: i64, channel_id: &str, message_id: &str) -> Option<Value> {
+/// strictly outrank, or may act on as a peer (`peer`).
+async fn pin_refusal(state: &SioState, user_id: i64, channel_id: &str, message_id: &str, peer: Option<crate::state::PeerAction>) -> Option<Value> {
     if !message_in_channel(state, user_id, channel_id, message_id).await {
         return Some(json!({"messageId": message_id, "error": "Message not found in channel"}));
     }
@@ -271,9 +271,11 @@ async fn pin_refusal(state: &SioState, user_id: i64, channel_id: &str, message_i
     if author.is_none() {
         if let Ok(Some(m)) = state.app.wdb.get_message_typed(message_id).await { author = Some(m.author_user_id as i64); }
     }
-    let allowed = match author {
-        Some(author) => author == user_id || state.app.outranks(user_id, author).await || (known_community && state.app.outranks_or_peer(crate::state::PeerAction::CommunityContent, user_id, author).await),
-        None => is_owner,
+    let allowed = match (author, peer) {
+        (Some(author), _) if author == user_id || state.app.outranks(user_id, author).await => true,
+        (Some(author), Some(action)) if known_community => state.app.outranks_or_peer(action, user_id, author).await,
+        (Some(_), _) => false,
+        (None, _) => is_owner,
     };
     (!allowed).then(|| json!({"messageId": message_id, "code": "rank", "error": "You can only pin messages of members of lower rank"}))
 }
@@ -298,7 +300,8 @@ async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: Sock
     // Asked before the wait, so that nobody waits in the queue of a room they may not
     // pin in, and again after it: a ban, a timeout or another rank may have come.
     let user_id = identity.user_id;
-    if let Some(refusal) = pin_refusal(&state, user_id, &channel_id, &message_id).await {
+    let peer = Some(crate::state::PeerAction::CommunityContent);
+    if let Some(refusal) = pin_refusal(&state, user_id, &channel_id, &message_id, peer).await {
         let _ = socket.emit("pin-error", &refusal);
         return;
     }
@@ -309,7 +312,7 @@ async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: Sock
     let _retention_guard = state.app.retention_policy_lock.read().await;
     let _turn = crate::channel_access::message_turn(&state.app, &channel_id).await;
     if require_socket_channel(&socket, &state, &channel_id, "pin-error").await.is_none() { return; }
-    if let Some(refusal) = pin_refusal(&state, user_id, &channel_id, &message_id).await {
+    if let Some(refusal) = pin_refusal(&state, user_id, &channel_id, &message_id, peer).await {
         let _ = socket.emit("pin-error", &refusal);
         return;
     }
