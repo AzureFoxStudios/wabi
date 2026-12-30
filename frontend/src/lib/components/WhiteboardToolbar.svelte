@@ -16,7 +16,6 @@
 	} from '$lib/whiteboard/boardStore';
 	import type { ToolType } from '$lib/whiteboard/boardStore';
 	import { onMathPlacement, buildMathElement, type MathPlacement } from '$lib/whiteboard/tools';
-	import { rasterCanRedo, rasterCanUndo, rasterRedo, rasterUndo } from '$lib/whiteboard/rasterLayers';
 	import { uploadWhiteboardFont, whiteboardFonts } from '$lib/whiteboard/fontAssets';
 	import Icon from './ui/Icon.svelte';
 	import Select from './ui/Select.svelte';
@@ -159,17 +158,19 @@
 			else if (mode === 'max') ref = Math.max(...els.map((e) => e.y + (e.height || 0)));
 			else ref = els.reduce((s, e) => s + e.y + (e.height || 0) / 2, 0) / els.length;
 		}
-		for (const el of els) {
-			if (axis === 'x') {
-				if (mode === 'min') boardStore.updateElement(el.id, { x: ref });
-				else if (mode === 'max') boardStore.updateElement(el.id, { x: ref - (el.width || 0) });
-				else boardStore.updateElement(el.id, { x: ref - (el.width || 0) / 2 });
-			} else {
-				if (mode === 'min') boardStore.updateElement(el.id, { y: ref });
-				else if (mode === 'max') boardStore.updateElement(el.id, { y: ref - (el.height || 0) });
-				else boardStore.updateElement(el.id, { y: ref - (el.height || 0) / 2 });
+		boardStore.asOneStep(() => {
+			for (const el of els) {
+				if (axis === 'x') {
+					if (mode === 'min') boardStore.updateElement(el.id, { x: ref });
+					else if (mode === 'max') boardStore.updateElement(el.id, { x: ref - (el.width || 0) });
+					else boardStore.updateElement(el.id, { x: ref - (el.width || 0) / 2 });
+				} else {
+					if (mode === 'min') boardStore.updateElement(el.id, { y: ref });
+					else if (mode === 'max') boardStore.updateElement(el.id, { y: ref - (el.height || 0) });
+					else boardStore.updateElement(el.id, { y: ref - (el.height || 0) / 2 });
+				}
 			}
-		}
+		});
 	}
 
 	const MATH_FONT_SIZE = 32;
@@ -327,8 +328,8 @@
 	{/each}
 	<span class="wb-rule" aria-hidden="true"></span>
 	<button type="button" class="w-ibtn" on:click={() => (optionsOpen = !optionsOpen)} disabled={!hasOptions} aria-expanded={hasOptions && optionsOpen} aria-controls="wb-options" title={$_('wb.tool_options')} aria-label={$_('wb.tool_options')}><Icon name="sliders" size={18} /></button>
-	<button type="button" class="w-ibtn" on:click={() => rasterUndo() || boardStore.undo()} disabled={readOnly || !($canUndo || $rasterCanUndo)} title={$_('wb.undo')} aria-label={$_('wb.undo')}><Icon name="undo" size={18} /></button>
-	<button type="button" class="w-ibtn" on:click={() => rasterRedo() || boardStore.redo()} disabled={readOnly || !($canRedo || $rasterCanRedo)} title={$_('wb.redo')} aria-label={$_('wb.redo')}><Icon name="redo" size={18} /></button>
+	<button type="button" class="w-ibtn" on:click={boardStore.undo} disabled={readOnly || !$canUndo} title={$_('wb.undo')} aria-label={$_('wb.undo')}><Icon name="undo" size={18} /></button>
+	<button type="button" class="w-ibtn" on:click={boardStore.redo} disabled={readOnly || !$canRedo} title={$_('wb.redo')} aria-label={$_('wb.redo')}><Icon name="redo" size={18} /></button>
 </div>
 
 {#if hasOptions && optionsOpen}
