@@ -253,7 +253,7 @@ export class PictureSender {
 		if (sure || maybe) this.newAt = now;
 		this.counted = count;
 		this.announced = false;
-		return sure || (maybe && 'maybe');
+		return sure || !maybe ? sure : 'maybe';
 	}
 
 	private take(now: number): void {

@@ -14,6 +14,8 @@ const TOO_MUCH = 600;
 /** As long as there are pictures on the line, something else can give way. */
 const TOO_MUCH_WITH_PICTURES = 1_500;
 const PICTURES_FOR_MS = 2_000;
+/** So late that nothing else can help in time: the line has just got weak. */
+const VERY_LATE_MS = 700;
 /** Only a weak line, or one half around the world, needs this long until the server has let somebody into the call. */
 const SLOW_MS = 500;
 /** Whether the line takes more again is tried as soon as words are on time. Each time that it does not, the next try waits
@@ -64,7 +66,7 @@ export class VoiceRoom {
 		this.stuck = this.full || silent > STUCK_MS;
 		this.late = late > LATE_MS;
 		this.strain = this.late ? this.strain + late * since / 1_000 : 0;
-		if (this.thin || this.strain <= (now - this.picturesAt < PICTURES_FOR_MS ? TOO_MUCH_WITH_PICTURES : TOO_MUCH)) return;
+		if (this.thin || (late <= VERY_LATE_MS && this.strain <= (now - this.picturesAt < PICTURES_FOR_MS ? TOO_MUCH_WITH_PICTURES : TOO_MUCH))) return;
 		this.thin = true;
 		if (now - this.fullAt < TRY_AFTER_MS) this.waitLonger(now); else this.trySoon();
 	}

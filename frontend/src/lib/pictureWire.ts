@@ -48,6 +48,8 @@ export interface WabidbMediaEnvelope {
   voice?: 'thin' | 'full';
   /** With the first piece of a voice: how many ms of it there are in each one, when they are not the usual 40. */
   pieceMs?: number;
+  /** Your pictures have come here up to the piece with this `at`. In a call of two only: with more people nobody waits for it. */
+  got?: number;
   /** This picture is smaller, or only one now and then, because a line is weak. */
   weak?: 'small' | 'still';
   /** Nothing new: sent once more for somebody who has none yet, and at first less sharp than what the others have. */
@@ -104,7 +106,8 @@ export function parseWabidbMediaEnvelope(raw: any): WabidbMediaEnvelope | null {
     ...(typeof raw.pieceMs === 'number' && raw.pieceMs >= 20 && raw.pieceMs <= 1_000 && { pieceMs: raw.pieceMs }),
     ...((raw.weak === 'small' || raw.weak === 'still') && { weak: raw.weak as 'small' | 'still' }),
     ...(raw.again === true && { again: true }),
-    ...(typeof raw.at === 'number' && { at: raw.at })
+    ...(typeof raw.at === 'number' && { at: raw.at }),
+    ...(typeof raw.got === 'number' && { got: raw.got })
   };
 }
 

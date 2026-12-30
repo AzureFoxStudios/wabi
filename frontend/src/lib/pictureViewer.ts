@@ -147,7 +147,7 @@ export class PictureViewer {
 				this.hold(now);
 				this.at = NONE;
 			}
-			this.tryAt = now; // when the voices have room again, there may be some for a picture at once
+			this.tryAt = now + HELD_UP_MS; // when the voices have had room for a while, there may be some for a picture
 			this.awayFor = AWAY_MS;
 		}
 		this.lineLateSince = (lineLate ?? 0) < LATE_MS ? null : this.lineLateSince ?? now;

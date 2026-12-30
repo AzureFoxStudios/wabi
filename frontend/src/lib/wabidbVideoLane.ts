@@ -7,7 +7,7 @@
  *    The voice never waits for a picture: a picture gets smaller, then it is one now and then, then none.
  *  - pictureReceiver.ts puts the pictures of one camera or screen of somebody else in order and paints them,
  *    pictureViewer.ts notices when they are more than this person's own line can take, and pictureWish.ts asks the
- *    server to leave some out.
+ *    server to leave some out. pictureArrival.ts notices at the other end that the line of whoever watches has just got weak.
  *  - thinVoice.ts notices when not even the voices have room as they are, and pieceDelay.ts how late the words of the others
  *    come. The lane also stands in a call without pictures: it is the one that knows the line and hears what the others say
  *    about theirs.
@@ -19,6 +19,7 @@ import { ensureVideoCodecGlDisplay } from './mediaCapabilities';
 import {
   Allowance, PIECE_WORDS, roomFor, roomNeeded, roomUsed, SCREEN_SOUND, shareOf, shareOfEach, stepFor, STEPS, weaknessOf, type PictureWeakness
 } from './pictureBrake';
+import { PictureArrival } from './pictureArrival';
 import { PictureReceiver } from './pictureReceiver';
 import { PictureSender, type PictureSenderHost } from './pictureSender';
 import { PictureViewer, PLENTY, type PictureOffer } from './pictureViewer';
@@ -193,6 +194,12 @@ const THEIRS_ON_TIME_MS = 200;
 /** By then they have said what their line has room for, if that is what is wrong. Otherwise it is only their way out. */
 const WAIT_FOR_THEM_MS = 5_000;
 const WAIT_AGAIN_MS = 60_000;
+/** Or their app does not say what has come: so late, and full voices are too much as well. */
+const OVERDUE_MS = 600;
+/** Whoever watches says at most so often what has come. */
+const GOT_EVERY_MS = 150;
+/** After a stop as long as this the pictures begin slowly again. */
+const STOPPED_MS = 500;
 const THEIR_LINE = 'their line';
 /** Every picture is small for a moment when it begins. Only when that lasts it is worth a word. */
 const SMALL_FOR_MS = 3_000;
@@ -269,6 +276,9 @@ export class WabidbVideoLane {
   private readonly words = new VoicesOnTheirWay();
   private waitsUntil = -Infinity;
   private waitedAt = -Infinity;
+  /** Which of the own pieces have come, in a call of two, and what of the other one's has come here. */
+  private readonly arrival = new PictureArrival();
+  private got = { at: 0, toldAt: -Infinity, told: 0 };
 
   private readonly reassembler = new WabidbVideoReassembler();
   private readonly receivers = new Map<string, PictureReceiver>();
@@ -330,6 +340,7 @@ export class WabidbVideoLane {
 
   /** Somebody came. An older app, or one that only listens, cannot ask for a full picture: they get one when they had time to connect. */
   somebodyCame(): void {
+    this.arrival.forget();
     setTimeout(() => { for (const sender of this.senders.values()) sender.askedForFull(NEWCOMER_MS - 500); }, NEWCOMER_MS);
   }
 
@@ -440,9 +451,10 @@ export class WabidbVideoLane {
     if (now - this.lookedAtOthers >= LOOK_AT_OTHERS_EVERY_MS) {
       this.lookedAtOthers = now;
       this.words.look(now, this.line.measured && this.line.late() < STRAINED_MS);
+      this.sayWhatCame(now);
       this.lookAtOthers(now);
-      this.lookAtVoices(now);
       this.lookAtTheirLine(now);
+      this.lookAtVoices(now);
       this.lookAtSound();
     }
     if (now - this.lookedAt >= LOOK_EVERY_MS) {
@@ -458,6 +470,7 @@ export class WabidbVideoLane {
     const sends = this.canSend();
     for (const sender of waiting) if (!sends || (this.line.tight && sender.waiting[0].payload.length > TOO_LARGE * this.host.pieceSize())) sender.drop();
     waiting = waiting.filter(sender => sender.waiting.length);
+    this.heed(now);
     if (this.limit === 0) return;
     const perSecond = Math.min(this.pace, (this.limitForPictures ?? Infinity) * 1.2);
     this.purse = Math.min(perSecond / 4, this.purse + perSecond * (now - this.purseAt) / 1000);
@@ -469,6 +482,7 @@ export class WabidbVideoLane {
       sender.waiting.shift();
       piece.at = Math.round(now);
       this.pictureAt = now;
+      if (this.shared) this.arrival.forget(); else this.arrival.went(piece.at);
       this.socket.emit('wabidb-media', piece);
       this.line.took(bytes);
       this.purse -= bytes;
@@ -550,15 +564,17 @@ export class WabidbVideoLane {
     this.limit = this.limitOf(this.activeSources, now);
     if (this.limit === 0 && before !== 0) this.stoppedAt = now;
     if (before !== 0 || this.limit === 0) return;
-    this.pace = FIRST_PACE;
+    if (now - this.stoppedAt > STOPPED_MS) this.pace = FIRST_PACE;
     if (now - this.stoppedAt > OLD_MS) for (const sender of this.senders.values()) sender.drop();
   }
 
   /** In a call of two: their words come late although nothing waits on this line, so theirs has got weak. What they say about it
    *  comes as late as their words. So the pictures wait until they are on time again, or had the time to say so. */
   private lookAtTheirLine(now: number): void {
+    if (this.shared) return;
+    if (this.arrival.overdue(now) > OVERDUE_MS) this.thinFor.set(THEIR_LINE, now + SAID_LASTS_MS);
     const late = this.line.measured && this.line.late() < STRAINED_MS ? this.words.late(now) : null;
-    if (late === null || this.shared) return;
+    if (late === null) return;
     if (late > THEIRS_LATE_MS && now - this.waitedAt > WAIT_AGAIN_MS) {
       this.waitedAt = now;
       this.waitsUntil = now + WAIT_FOR_THEM_MS;
@@ -589,7 +605,7 @@ export class WabidbVideoLane {
   }
 
   private limitOf(live: WabidbVideoSource[], now: number): number | null {
-    if (now < this.waitsUntil) return 0;
+    if (now < this.waitsUntil || (!this.shared && this.arrival.overdue(now))) return 0;
     let limit = Infinity;
     for (const [from, { room, until, without }] of this.said) {
       if (until < now) { this.said.delete(from); continue; }
@@ -628,6 +644,8 @@ export class WabidbVideoLane {
     // Overtaken by the word that this picture ends. What follows that word begins with a full one.
     if (!env.keyFrame && now - (this.endedAt.get(key) ?? -Infinity) < OVERTAKEN_MS) return;
     this.deaf = env.at === undefined;
+    this.got.at = env.at ?? 0;
+    this.sayWhatCame(now);
     this.viewer.piece(key, env.at, env.payload.length + PIECE_WORDS, now);
     this.cameAt.set(key, now);
     this.pictureAt = now;
@@ -645,7 +663,10 @@ export class WabidbVideoLane {
     this.line.heard(!!source);
     if (!this.stopListening) return;
     if (!source) {
-      if (at !== undefined) this.words.came(from, at, now);
+      if (at !== undefined) {
+        this.words.came(from, at, now);
+        this.arrival.knows(); // an app that says when also says what has come
+      }
       this.viewer.voice(bytes, now);
       return;
     }
@@ -667,8 +688,12 @@ export class WabidbVideoLane {
       tellTrouble(this, key, 'off');
       return;
     }
+    if (env.got !== undefined) this.arrival.came(env.got, now);
     if (env.ask) {
-      if (!this.known.has(from)) this.pace = FIRST_PACE;
+      if (!this.known.has(from)) {
+        this.pace = FIRST_PACE;
+        this.arrival.forget();
+      }
       this.known.add(from);
       for (const [source, sender] of this.senders) if (!env.of || env.of === videoStreamKey(this.userId, source)) sender.askedForFull();
     }
@@ -703,6 +728,14 @@ export class WabidbVideoLane {
       fail: this.fail
     }));
     return receiver;
+  }
+
+  /** In a call of two: which pieces have come here, so that the other end notices at once when none does. */
+  private sayWhatCame(now: number): void {
+    const { got } = this;
+    if (this.shared || got.at === got.told || now - got.toldAt < GOT_EVERY_MS) return;
+    this.got = { ...got, told: got.at, toldAt: now };
+    if (got.at) this.say({ got: got.at });
   }
 
   /** Asks for a full picture, at most once a second. */
