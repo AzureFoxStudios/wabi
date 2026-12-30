@@ -7,6 +7,7 @@ export const LONG = {
 	'direct-call-walk-browser-smoke.mjs': 310,
 	'private-history-browser-smoke.mjs': 190,
 	'model-engine-browser-smoke.mjs': 150,
+	'app-tour-browser-smoke.mjs': 150,
 	'signed-file-links-browser-smoke.mjs': 130,
 	'model-engine-trouble-browser-smoke.mjs': 120,
 	'workspace-browser-smoke.mjs': 110,
