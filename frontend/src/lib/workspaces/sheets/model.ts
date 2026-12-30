@@ -24,6 +24,16 @@ export function addSheet(data:Y.Map<unknown>,name:string,rows=100,columns=20){
     for(let i=0;i<columns;i++){const id=uid();map<Axis>(sheet,'columns').set(id,{id,position:i});}
     return{id,sheet};
 }
+/**
+ * Somebody else may have written in it by the time it is undone. So it is made first, hidden as a removed one is,
+ * and what Undo takes back is only that it shows. Rows and columns do the same.
+ */
+export function newSheet(data:Y.Map<unknown>,name:string,origin:unknown):string{
+    let made!:ReturnType<typeof addSheet>;
+    data.doc!.transact(()=>{made=addSheet(data,name);made.sheet.set('removed',true);});
+    data.doc!.transact(()=>made.sheet.set('removed',false),origin);
+    return made.id;
+}
 export function renameSheet(data:Y.Map<unknown>,id:string,name:string,origin:unknown){
     const sheet=activeSheet(data,id),title=name.trim().slice(0,100);if(!title)throw new Error('Sheet name cannot be empty.');
     if(orderedSheets(data).some(item=>item.id!==id&&String(item.value.get('name')).toLocaleLowerCase()===title.toLocaleLowerCase()))throw new Error('Choose a unique sheet name.');
@@ -82,7 +92,7 @@ export function insertAxis(data:Y.Map<unknown>,sheetId:string,kind:'rows'|'colum
     if(list.length>=(kind==='rows'?10000:256)||target.size>=(kind==='rows'?12000:512))throw new Error('Grid dimension or retained-axis limit reached.');
     const previous=list[index-1]?.position??((list[0]?.position||0)-2),next=list[index]?.position??previous+2,position=(previous+next)/2;
     if(!Number.isFinite(position)||position===previous||position===next)throw new Error('This insertion position is exhausted; export a normalized copy.');
-    const id=uid(),record=structure(sheet,'insert');data.doc!.transact(()=>{target.set(id,{id,position});record();},origin);return id;
+    const id=uid(),record=structure(sheet,'insert');data.doc!.transact(()=>target.set(id,{id,position,removed:true}));data.doc!.transact(()=>{target.set(id,{id,position});record();},origin);return id;
 }
 export function removeAxis(data:Y.Map<unknown>,sheetId:string,kind:'rows'|'columns',id:string,origin:unknown){
     const sheet=activeSheet(data,sheetId),target=map<Axis>(sheet,kind),before=target.get(id);if(!before||before.removed)return;
