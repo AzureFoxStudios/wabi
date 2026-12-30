@@ -15,8 +15,8 @@ use crate::processing::{Processor, FRAME, SAMPLE_RATE};
 /// Samples in one Opus packet (20 ms).
 const PACKET_SAMPLES: usize = 960;
 const PACKETS_PER_PAGE: usize = 2;
-/// A decoded sample above this counts as sound. The browser pages ask for more
-/// before they mark somebody as speaking (`loudAsSpeech` in `wabidbMediaRelay.ts`).
+/// A decoded sample above this counts as sound, the same threshold the
+/// browser client uses for its speaking indicator.
 const AUDIBLE: f32 = 0.01;
 /// Playout starts once this much is buffered, to ride out arrival jitter.
 const PREBUFFER_SAMPLES: usize = SAMPLE_RATE as usize * 60 / 1000;
