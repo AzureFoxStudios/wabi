@@ -40,6 +40,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { applyMentionToInput } from './mentionSuggestions';
 	import { checkSendBurst, detectMessageKind, processOutgoingText } from './messageSend';
 	import { orchestrateUpload } from './uploadOrchestrator';
+	import { uploadFailureText } from './uploadFailure';
 	import { createArrivalRun } from '$lib/uploadArrival/run';
 	import { mayGetSmallCopy } from './smallCopy';
 	import { sharedIntoRoom, takeSharedIntoRoom, type SharedIntoRoom } from '$lib/share/sharedIntoRoom';
@@ -865,7 +866,7 @@ import type { MediaAlbum } from '$lib/api';
 		} catch (error) {
 			if (!operationCurrent()) { /* the editor left: its upload ends without a word */ }
 			else if (stop.signal.aborted) { showToast($_('chat_composer.upload_stopped'), 'info'); if (!$isMobile) textareaElement?.focus(); }
-			else { console.error('Upload error:', error); showToast($_('chat_composer.upload_failed'), 'error'); }
+			else { console.error('Upload error:', error); showToast(uploadFailureText(error), 'error'); }
 		} finally { isUploading = false; goingUp = []; uploadStop = null; uploadStopState = 'none'; uploadStatusLabel = ''; uploadProgress = 0; arrival.over(); }
 	}
 	function stopUpload(): void { if (!uploadStop || uploadStopState !== 'ready') return; uploadStopState = 'stopping'; uploadStatusLabel = get(_)('chat.upload.stopping'); arrival.stopping(); uploadStop.abort(); }

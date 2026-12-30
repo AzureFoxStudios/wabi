@@ -10,6 +10,7 @@ import {
 	type UploadVideoCompressionMetadata
 } from './uploadResumable';
 import { addSmallCopy } from './smallCopy';
+import { FileNotSealedError, readableFileRefused } from './uploadFailure';
 import type { SmallCopyMeta } from '../../../../../packages/wabi-protocol/src';
 
 export type UploadedFileRecord = {
@@ -96,7 +97,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 		// For eligible conversations we remain fail-closed — an E2EE/status error
 		// aborts rather than quietly uploading plaintext.
 		if (e2eeEligible) {
-			const encrypted = await encryptAttachmentForChannel(channelId, file);
+			const encrypted = await encryptAttachmentForChannel(channelId, file).catch((error) => { throw new FileNotSealedError(error); });
 			if (encrypted) {
 				// Albums are server-side indexes containing attachment names/captions. Do
 				// not quietly punch a metadata hole through E2EE; encrypted albums can be a
@@ -125,7 +126,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 			videoCompression,
 			ctx.isCurrent,
 			ctx.signal
-		);
+		).catch((error) => { throw e2eeEligible && !attachmentEncryption ? readableFileRefused(error) : error; });
 		assertCurrent();
 		// Before the message goes, so that everybody gets the copy first.
 		const smallCopy = e2eeUpload && totalFiles > MOST_SEALED_COPIES ? undefined : await addSmallCopy({ file, fileUrl: result.fileUrl, channelId, encrypted: Boolean(attachmentEncryption), signal: ctx.signal });

@@ -52,11 +52,19 @@ function getUploadAuthHeaders(includeJsonContentType = false): Record<string, st
 	return headers;
 }
 
+/** The server does not take the file and says why. `answer` also holds the code and the end of a mute or time-out. */
+export class UploadRefusedError extends Error {
+	constructor(readonly answer: { error: string; code?: string; until?: string | null }) {
+		super(answer.error);
+		this.name = 'UploadRefusedError';
+	}
+}
+
 /** A refusal in the server's own words (guests, room rules); any other failure keeps its status. */
 async function uploadRefusal(response: Response, fallback: string): Promise<Error> {
 	if (response.status !== 403) return new Error(fallback);
 	const payload = await response.json().catch(() => null);
-	return new Error(typeof payload?.error === 'string' && payload.error.trim() ? payload.error : fallback);
+	return typeof payload?.error === 'string' && payload.error.trim() ? new UploadRefusedError(payload) : new Error(fallback);
 }
 
 function getResumeStorageKey(realm: string | null, channelId: string, file: File): string {
@@ -206,7 +214,7 @@ export async function uploadFileResumable(
 						})
 					});
 					if (!refreshResponse.ok) {
-						throw new Error(`Upload token refresh failed (${refreshResponse.status})`);
+						throw await uploadRefusal(refreshResponse, `Upload token refresh failed (${refreshResponse.status})`);
 					}
 					const refresh = await refreshResponse.json();
 					assertCurrent();
@@ -246,7 +254,8 @@ export async function uploadFileResumable(
 				uploadedThisChunk = true;
 			} catch (error) {
 				assertCurrent();
-				if (attempt >= RESUMABLE_UPLOAD_MAX_RETRIES) {
+				// Asked again, the server would say the same.
+				if (error instanceof UploadRefusedError || attempt >= RESUMABLE_UPLOAD_MAX_RETRIES) {
 					throw error;
 				}
 				await new Promise((resolve) => setTimeout(resolve, attempt * 400));
