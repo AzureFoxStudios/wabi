@@ -2,6 +2,7 @@
 // so in a few words. When the line is good again it all comes back by itself. With one bar of signal there is room for the voice
 // alone, made smaller. For calls that go through the server.
 //   node scripts/weak-line-browser-smoke.mjs
+// WABI_CALL_TEST_OLD_APP=<frontend folder of an older copy> puts that app on the other side, for a step of its own.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { callWalk, startCallLab, until } from './call-lab.mjs';
@@ -50,9 +51,33 @@ async function weakAndBack(one, other, weak, way, told) {
 	await until(`${one.name} has the whole picture again`, async () => { const seen = await one.picture(other); return (seen?.width === 640 && seen.perSecond > 12) || seen; }, 150_000);
 	await says(told, /^Weak connection/, 'hidden');
 	await other.camera();
+	await usualAgain(one);
 }
 
-try {
+/** 25 pieces a second. A line that got better is tried after a minute. */
+const usualAgain = (one) => until(`${one.name} hears the usual voice again`, async () => { const late = await one.voiceLate(3000); return late.pieces > 60 || late; }, 150_000);
+
+/** People do not update at the same moment. An older app knows nothing of a small voice: it plays one, and its own stays as it is. */
+async function withOlderApp() {
+	const ann = await walk.person('weak_ann', { line: { delay: 30 } }), old = await walk.person('weak_old', { old: true });
+	await walk.step('an older app hears the small voice and then the usual one again, and is heard itself', async () => {
+		await lab.connect(ann, old);
+		await ann.stampVoice(); await old.stampVoice();
+		const quick = await old.voiceLate(3000);
+		ann.line.change({ ...ONE_BAR, down: 300 });
+		for (const one of [old, ann]) await onTime(one, quick, `with an older app, ${one.name} listens`, ONE_BAR.delay - 30);
+		const { pieces } = await old.voiceLate(3000);
+		assert.ok(pieces < 40, `${pieces} pieces in three seconds are no small voice`);
+		await old.hearsInGroup(ann, true, 'made smaller');
+		ann.line.change({ up: 0, down: 0, delay: 30 });
+		await usualAgain(old);
+		await old.hearsInGroup(ann, true, 'as usual');
+		await ann.hearsInGroup(old, true, 'at the end');
+		await ann.hangUp();
+	}, { limit: 300 });
+}
+
+async function everybodyNew() {
 	const ann = await walk.person('weak_ann', { line: { delay: 30 } }), ben = await walk.person('weak_ben', { line: { delay: 30 } });
 	await walk.step('in a voice room, the line of whoever has the camera on', async () => {
 		const room = await lab.room(ann, ben);
@@ -83,5 +108,9 @@ try {
 		ann.line.change({ up: 0, down: 0, delay: 30 });
 		await ann.hangUp();
 	}, { limit: 300 });
+}
+
+try {
+	await (process.env.WABI_CALL_TEST_OLD_APP ? withOlderApp() : everybodyNew());
 	walk.end();
 } finally { await lab.stop(); }

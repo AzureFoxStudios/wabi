@@ -514,6 +514,7 @@ and then, then there is none, and it comes back by itself.
 | `pictureSender.ts`, `pictureClock.ts` | Take the pictures of a camera or screen and encode them |
 | `pictureReceiver.ts` | Puts the pictures of somebody else in order and paints them |
 | `pictureViewer.ts` | Notices that the pictures of the others are too much for this line |
+| `thinVoice.ts` | Notices that the voices are too much for this line (next section) |
 | `wabidbVideoLane.ts` | One lane for each call; puts all of this together |
 | `pictureWire.ts` | The messages |
 
@@ -546,6 +547,7 @@ passes over them; one from late December 2026 reads the last two as "switched of
 |---|---|
 | `ended: true`, no `source`, `ask: 'full'` | I have nothing to build on, send a full picture. `of` names one |
 | the same with `room` | So many bytes a second may your pictures take on my line, 0 is none for now |
+| the same with `voice: 'thin'` or `'full'` | There is room for a small voice only on my line, or for a usual one again |
 | `weak: 'small'` or `'still'` on a picture | Why it is not what it should be |
 | `again: true` on a picture | Nothing new in it, only for somebody who has none yet |
 | `ended: true` with `source` and `goesOn` | It goes on in another shape: a phone was turned |
@@ -563,6 +565,58 @@ although the camera is on. Every tile of a call shows it in a few words.
 Checks in real browser pages: `picture-holds-browser-smoke.mjs` and
 `weak-line-browser-smoke.mjs` in `frontend/scripts/`. `slow-line.mjs` gives one
 person a slow, long or dead line.
+
+## The voice on one bar of signal (2026-12-30)
+
+One bar of signal is about 50 kbit/s from a phone, 100 to it and 0.6 seconds there
+and back. The usual voice takes about 120 kbit/s in `wabidb-media`, so it does not
+fit, whatever the pictures do. There the voices are packed **thin**:
+
+| | usual | thin |
+|---|---|---|
+| Opus | the encoder's own choice, 20 ms frames | 13 kbit/s, for speech, 60 ms frames |
+| One packet | 40 ms | 120 ms |
+| With all its words on the line | about 15 kB a second | about 4 kB a second |
+
+`thinVoice.ts` decides that for a whole device, because all voices on its line wait
+in the same row: its own, and those of the others.
+
+- Words are late when the marks of `callLine.ts` come back 250 ms later than on a
+  quiet moment. A second late for 0.6 seconds is too much, or a third of a second
+  late for two. While there are pictures on the line these get more time, because
+  they give way first.
+- Then the own voice goes out thin, and the others are asked for thin ones
+  (`voice: 'thin'`), again every few seconds while it holds, because somebody may
+  have come later. Who hears that sends thin for 8 seconds from then on.
+- After a minute one larger mark tries whether the line takes more. When it comes
+  back about as fast as a small one, all voices are full again. When it does not,
+  the next try is twice as far away, 8 minutes at most.
+- When the own words do not get out for 1.5 seconds they are no longer kept, and the
+  call says "No signal right now". Whoever comes back is heard with what they say
+  then. What the others said meanwhile waits at the Authority (128 packets) and
+  comes first.
+
+The change happens in the middle of a word: the new encoder starts while the old one
+still sends, its first packet says `goesOn: true`, and the listener's decoder goes on
+with the same player. The numbers start at 0 again, and `pieceMs` in that packet says
+how long each one is. The player keeps a larger reserve for thin voices.
+
+An older app passes over `voice` and `pieceMs` and begins its player anew at the
+change, which is a short gap. Its own voice stays as it is.
+
+What this does not do:
+
+- With two voices to hear at the same time one bar is full. More of them come late.
+- One listener with a weak line makes the voices thin for everybody in the call. The
+  Authority would need two sizes of a voice to choose from.
+- It takes some seconds until the voices are thin. A call that begins on one bar
+  begins badly.
+- The Linux app's own sound engine (`WABI_NATIVE_VOICE=1`) sends the usual voice
+  only. It plays thin ones.
+- A call from browser to browser has its own ways (`callingDiagnostics.ts`).
+
+`weak-line-browser-smoke.mjs` holds a call of two on such a line, takes the signal
+away and gives it back.
 
 ## Socket replacement and group readmission (2026-09-08)
 
