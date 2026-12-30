@@ -43,7 +43,12 @@ export function mayWorkLater(error: unknown): boolean {
 	return error instanceof TypeError || (status !== undefined && (status >= 500 || status === 408 || status === 429));
 }
 
+/** The server takes no larger ones. */
+const LARGEST_PICTURE = 10 * 1024 * 1024;
+
 export async function uploadWhiteboardImage(boardId: string, file: File): Promise<UploadedWhiteboardImage> {
+	// Said at once, and not after ten megabytes went over a slow line.
+	if (file.size > LARGEST_PICTURE) throw Object.assign(new Error('File too large'), { status: 413 });
 	const formData = new FormData();
 	formData.append('file', file, file.name);
 	const response = await fetch(
@@ -95,6 +100,17 @@ export async function uploadWhiteboardImage(boardId: string, file: File): Promis
 		naturalWidth: dims.width,
 		naturalHeight: dims.height
 	};
+}
+
+type Box = Pick<ImageElement, 'x' | 'y' | 'width' | 'height'>;
+/** How far a picture sticks out from under another one, so that it is seen and can be taken. */
+const STEP = 32;
+
+/** Moves a new picture aside while one that is there already covers it. A new one lies behind the others. */
+export function stepAside(picture: Box, others: Box[]): void {
+	const covered = () => others.some(({ x, y, width, height }) => x <= picture.x && y <= picture.y &&
+		x + width > picture.x + picture.width - STEP && y + height > picture.y + picture.height - STEP);
+	for (let nth = 0; nth < 100 && covered(); nth++) { picture.x += STEP; picture.y += STEP; }
 }
 
 export function createWhiteboardImageElement(
