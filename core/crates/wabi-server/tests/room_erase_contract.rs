@@ -147,12 +147,12 @@ async fn a_word_from_a_deleted_room_is_nowhere_and_its_neighbour_is_whole() {
     assert_eq!(server.state.wdb.list_messages_typed(&stays, 50).await.unwrap().len() as u64, SAID);
 
     // Whoever was let in before the delete comes too late.
-    let store = &server.state.wdb;
-    assert!(store.send_message(&gone, server.anna, "late", false, &[]).await.is_err());
-    assert!(store.create_wiki_page(&gone, "late", "late", server.anna, "", "late", 0).await.is_err());
-    assert!(store.create_forum_thread(&gone, "late", server.anna, Some("late"), None, None).await.is_err());
-    assert!(store.put_whiteboard_doc(&format!("channel:{gone}"), "{}").await.is_err());
-    assert_eq!(places_with(&server, "late").await, Vec::<String>::new());
+    let (store, word) = (&server.state.wdb, "dunnartcomb");
+    assert!(store.send_message(&gone, server.anna, word, false, &[]).await.is_err());
+    assert!(store.create_wiki_page(&gone, word, word, server.anna, "", word, 0).await.is_err());
+    assert!(store.create_forum_thread(&gone, word, server.anna, Some(word), None, None).await.is_err());
+    assert!(store.put_whiteboard_doc(&format!("channel:{gone}"), &json!({"text": word}).to_string()).await.is_err());
+    assert_eq!(places_with(&server, word).await, Vec::<String>::new());
     // Its number is not given again: the next room begins empty.
     assert_ne!(room(&server, "three", ChannelKind::Text).await, gone);
 }
