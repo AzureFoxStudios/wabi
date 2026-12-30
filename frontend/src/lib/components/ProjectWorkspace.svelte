@@ -330,6 +330,7 @@
 	.project-mast--full .search-project span { display: none; }
 	@container stage (max-width: 920px) {
 		.project-mast--full { column-gap: 12px; }
+		.project-mast--full .project-name { font-size: 20px; }
 		.project-tabs { gap: 6px; }
 		.project-nav-row { gap: 4px; }
 		.search-project span { display: none; }

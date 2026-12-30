@@ -74,7 +74,7 @@ try {
 				if (seen.menus.length !== (seen.folded ? 1 : 2)) bad('the menus are not there');
 				if (phone) continue;
 				if (seen.scrolls > 1 || seen.over.length) bad('a page is cut off');
-				if (seen.name < Math.min(seen.whole, width < 1000 ? 100 : 200) - 1) bad('the name is hard to read');
+				if (seen.name < Math.min(seen.whole, width < 1000 ? 100 : seen.folded ? 160 : 200) - 1) bad('the name is hard to read');
 			}
 		}
 		await context.close();
