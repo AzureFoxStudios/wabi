@@ -79,6 +79,7 @@
 	import { mediaUrl } from '$lib/mediaUrl';
 	import VideoSink from './VideoSink.svelte';
 	import VoiceRestrictionLine from './VoiceRestrictionLine.svelte';
+	import WeakLineNote from './WeakLineNote.svelte';
 	import Icon from './ui/Icon.svelte';
 	import Notice from './ui/Notice.svelte';
 	import Menu from './ui/Menu.svelte';
@@ -517,6 +518,7 @@
 						</header>
 
 						{#if session.channelId}<VoiceRestrictionLine channelId={session.channelId} />{/if}
+						<WeakLineNote callId={session.id} />
 
 						{#if recorders.length > 0}
 							<p class="call-card__rec"><span class="w-dot w-dot--danger" aria-hidden="true"></span>Recording · {recorders.join(', ')}</p>

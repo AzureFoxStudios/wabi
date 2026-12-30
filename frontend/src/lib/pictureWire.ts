@@ -39,6 +39,11 @@ export interface WabidbMediaEnvelope {
   ask?: 'full';
   of?: string;
   room?: number;
+  /** With `room`: the server leaves these out for me, and nobody has to do without for my sake. So it means the others, and
+   *  they get only a little smaller. */
+  without?: WabidbVideoSource[];
+  /** Whoever says this has these on. For somebody who gets no pictures and would not know. */
+  shows?: WabidbVideoSource[];
   /** Like `room`, for the voices: the line of whoever says this is weak, so they come thin for a while (thinVoice.ts). */
   voice?: 'thin' | 'full';
   /** With the first piece of a voice: how many ms of it there are in each one, when they are not the usual 40. */
@@ -52,6 +57,7 @@ export interface WabidbMediaEnvelope {
 }
 
 export type WabidbVideoSource = 'camera' | 'screen';
+const sourcesIn = (some: unknown[]) => (['camera', 'screen'] as const).filter(one => some.includes(one));
 
 const VIDEO_CHUNK_RAW_BYTES = 16 * 1024; // 16 KiB raw → ~21 KiB base64
 const MOST_CHUNKS = 4096;
@@ -91,6 +97,8 @@ export function parseWabidbMediaEnvelope(raw: any): WabidbMediaEnvelope | null {
     ...(raw.ask === 'full' && { ask: 'full' as const }),
     ...(typeof raw.of === 'string' && { of: raw.of }),
     ...(typeof raw.room === 'number' && raw.room >= 0 && { room: raw.room }),
+    ...(Array.isArray(raw.without) && { without: sourcesIn(raw.without) }),
+    ...(Array.isArray(raw.shows) && { shows: sourcesIn(raw.shows) }),
     ...((raw.voice === 'thin' || raw.voice === 'full') && { voice: raw.voice as 'thin' | 'full' }),
     ...(typeof raw.pieceMs === 'number' && raw.pieceMs >= 20 && raw.pieceMs <= 1_000 && { pieceMs: raw.pieceMs }),
     ...((raw.weak === 'small' || raw.weak === 'still') && { weak: raw.weak as 'small' | 'still' }),

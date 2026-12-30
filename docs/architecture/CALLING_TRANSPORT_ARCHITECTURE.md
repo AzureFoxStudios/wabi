@@ -544,6 +544,7 @@ and then, then there is none, and it comes back by itself.
 | `pictureSender.ts`, `pictureClock.ts` | Take the pictures of a camera or screen and encode them |
 | `pictureReceiver.ts` | Puts the pictures of somebody else in order and paints them |
 | `pictureViewer.ts` | Notices that the pictures of the others are too much for this line |
+| `pictureWish.ts` | Asks the Authority to leave some out for this connection |
 | `thinVoice.ts` | Notices that the voices are too much for this line (next section) |
 | `wabidbVideoLane.ts` | One lane for each call; puts all of this together |
 | `pictureWire.ts` | The messages |
@@ -564,11 +565,20 @@ bytes a second. When the smallest picture has no room either, there is none for 
 seconds, then one more try, then none for twice as long, two minutes at most.
 
 In a call of two the picture gives way as far as it takes. In a voice room or
-group everybody gets the same picture, so there it stops at a floor: a camera of
-320x180 with 6 pictures a second, a shared screen with 4 in full size, because
-text has to stay readable for the others. Below that floor the voices of the
-weak one still come late; `wabidb-pictures` (an Authority that can leave pictures
-out for one connection) is there for that, and no page uses it yet.
+group everybody gets the same pictures. There the Authority leaves out what one
+line has no room for ("Leaving pictures out" above), the cameras first, then the
+screens. For the others a camera stays at 480x270 with 20 pictures a second at
+least, and a screen at 8 in full size. The app of the weak one says why there are
+no pictures, with a button to try it all the same (`WeakLineNote.svelte`). By
+itself it tries again after half a minute, and after each try that was too much
+it waits twice as long, 8 minutes at most. The screens come first, the cameras 20
+seconds later. While the line has no room for the usual voices either (next
+section) there are no pictures at all, unless the person asks for them.
+
+An older Authority never answers `wabidb-pictures`. There the pictures get smaller
+for everybody, down to a floor: a camera of 320x180 with 6 pictures a second, a
+screen with 4 in full size, because text has to stay readable for the others.
+Below that floor the voices of the weak one still come late.
 
 **Words in `wabidb-media`** that the Authority passes on as they are. An older app
 passes over them; one from late December 2026 reads the last two as "switched off":
@@ -577,6 +587,8 @@ passes over them; one from late December 2026 reads the last two as "switched of
 |---|---|
 | `ended: true`, no `source`, `ask: 'full'` | I have nothing to build on, send a full picture. `of` names one |
 | the same with `room` | So many bytes a second may your pictures take on my line, 0 is none for now |
+| the same with `room` and `without: [...]` | I do not get these at all, the Authority leaves them out: `room` is for the rest |
+| the same with `shows: [...]` | These pictures of mine are on. For somebody with a small voice, who may never have seen one |
 | the same with `voice: 'thin'` or `'full'` | There is room for a small voice only on my line, or for a usual one again |
 | `weak: 'small'` or `'still'` on a picture | Why it is not what it should be |
 | `again: true` on a picture | Nothing new in it, only for somebody who has none yet |
