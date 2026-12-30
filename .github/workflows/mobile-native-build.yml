@@ -9,6 +9,8 @@ on:
       - 'src-tauri/**'
       - 'package.json'
       - 'package-lock.json'
+      - 'scripts/make-android-key.sh'
+      - 'scripts/sign-android-apk.sh'
       - '.github/workflows/mobile-native-build.yml'
   pull_request:
     paths:
@@ -16,6 +18,8 @@ on:
       - 'src-tauri/**'
       - 'package.json'
       - 'package-lock.json'
+      - 'scripts/make-android-key.sh'
+      - 'scripts/sign-android-apk.sh'
       - '.github/workflows/mobile-native-build.yml'
   workflow_dispatch:
 
@@ -190,6 +194,7 @@ jobs:
           APK: ${{ steps.apk.outputs.path }}
         run: |
           set -euo pipefail
+          echo 'Only a trial, with a key that is thrown away again:'
           KEY="$RUNNER_TEMP/throw-away-key"
           scripts/make-android-key.sh --only-files "$KEY"
           export WABI_ANDROID_KEY="$(openssl base64 -A -in "$KEY/wabi-android.p12")" WABI_ANDROID_KEY_PASSWORD="$(cat "$KEY/password.txt")"
@@ -206,8 +211,9 @@ jobs:
           retention-days: 14
 
   # Keep one current APK at a fixed address on the rolling `dev` pre-release,
-  # next to the desktop development builds. It is signed with Wabi's own key as soon as GitHub
-  # has one (scripts/make-android-key.sh): then a new one installs over the old one.
+  # next to the desktop development builds. It is signed with the key that lasts as soon as GitHub
+  # has it (scripts/make-android-key.sh): then a new one installs over the old one. A run started by hand
+  # on main publishes too: right after the key was made, nobody has to wait for the next change.
   publish-dev-apk:
     if: github.ref == 'refs/heads/main'
     needs: [android-aarch64]

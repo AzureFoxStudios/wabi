@@ -63,10 +63,12 @@ Keep the platform-specific Android/iOS configuration files. Mobile build and dev
 
 **The key of the Android app.** Android installs a new version only over one that carries the same key. As long as Wabi has none of its own, GitHub makes one up for every build and forgets it, so each new file means removing the old Wabi first. The owner ends that once, on their own computer, with `scripts/make-android-key.sh`:
 
-- It keeps the key and its password in `~/wabi-android-key`, readable for the owner alone, and gives GitHub a copy in the environment `android-signing`, which lets only builds of `main` in. It shows neither. No AI runs it.
-- **Two copies are needed.** Without the key no update installs any more: everybody would have to remove the app. Whoever else gets it can make an app that installs over people's Wabi.
-- From then on the file in the `dev` release is signed with it (`publish-dev-apk`, `scripts/sign-android-apk.sh`). The run's summary says which key the file carries, and the run fails when it is another one than the repository variable `WABI_ANDROID_CERT_SHA256` names. By hand: `apksigner verify --print-certs FILE`.
-- Files of pull requests and branches never get it. They still install only after the old Wabi was removed.
+- It keeps the key and its password in `~/wabi-android-key`, where only the owner and the programs they start can read them, and gives GitHub a copy in the environment `android-signing`, which lets only builds of `main` in. It shows neither. No AI runs it. When it was cut off, or GitHub lost something, running it again goes on with the same key.
+- **Whoever may put something on `main` can get at the key.** Whoever has it can make an app that installs over people's Wabi, and it cannot be exchanged for another. So the owner decides who may put something there (a rule for `main` in GitHub's settings) before the key is made.
+- **Two copies are needed**, and GitHub's does not count: nobody gets it back from there. Without the key no update installs any more; everybody would have to remove the app.
+- From then on the file in the `dev` release carries it (`publish-dev-apk`, `scripts/sign-android-apk.sh`), and only that one. What a run keeps as an artifact, on `main` too, and the files of pull requests and branches install only after the old Wabi was removed.
+- Right after the key was made, start a new run on `main` by hand: like a push, it replaces the file in `dev`. Do not repeat an old run, it would put a file with a throw-away key there.
+- The run's summary says which key the file carries, and the run fails when it is another one than the repository variable `WABI_ANDROID_CERT_SHA256` names. By hand: `apksigner verify --print-certs FILE`. The fingerprint of the real key belongs here too, so that a change shows: not made yet.
 
 Removing the app takes with it, on that phone, the sign-in, the keys of encrypted chats, notes that were only kept there and messages that were not sent yet. So before the one last time: sign in on another device and look whether the encrypted chats open there. They stay readable there; the older messages in them no longer open on this phone ([why](../ENCRYPTION_STATUS.md#known-gaps-with-their-state)).
 

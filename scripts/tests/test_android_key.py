@@ -25,24 +25,28 @@ with (hub / 'calls').open('a') as calls: calls.write(' '.join(words) + '\n')
 def missing(): sys.exit('gh: Not Found (HTTP 404)')
 def after(word): return words[words.index(word) + 1]
 path = next((word for word in words if word.startswith('repos/')), '')
+if state['breaks_at'] in words: sys.exit('error connecting to api.github.com')
 if words[0] == 'auth': pass
-elif words[:2] == ['secret', 'set'] and after('--env') == 'android-signing':
-    if state['breaks_at'] == words[2]: sys.exit('error connecting to api.github.com')
-    state['secrets'][words[2]] = sys.stdin.read()
+elif words[:2] == ['secret', 'set'] and after('--env') == 'android-signing': state['secrets'][words[2]] = sys.stdin.read()
 elif words[:2] == ['variable', 'set']: state['variables'][words[2]] = after('--body')
 elif path.endswith('/deployment-branch-policies'):
-    if 'POST' in words: state['who_may'].append(next(word[5:] for word in words if word.startswith('name=')))
+    given = dict(word.split('=', 1) for word in words if '=' in word)
+    if 'POST' in words: state['who_may'].append(given['type'] + ' ' + given['name'])
     else: print('\n'.join(state['who_may']))
 elif path.endswith('/environments/android-signing/secrets'):
     if state['closed'] is None: missing()
     print('\n'.join(state['secrets']))
 elif path.endswith('/environments/android-signing') and 'PUT' in words: state['closed'] = json.load(sys.stdin)
+elif path.endswith('/environments/android-signing'):
+    if state['closed'] is None: missing()
+    print('true' if state['closed'].get('deployment_branch_policy', {}).get('custom_branch_policies') else 'null')
 elif '/actions/variables/' in path: print(state['variables'].get(path.split('/')[-1]) or missing())
 elif path.count('/') == 2: print('true')
 else: sys.exit('the stand-in for gh does not know: ' + ' '.join(words))
 (hub / 'state.json').write_text(json.dumps(state))
 '''
 NOTHING = {'closed': None, 'who_may': [], 'secrets': {}, 'variables': {}, 'breaks_at': ''}
+CLOSED = {'deployment_branch_policy': {'protected_branches': False, 'custom_branch_policies': True}}
 
 # Opens the key file as Android's own tool does, with that password and that name in it.
 APKSIGNER = r'''#!/usr/bin/env bash
@@ -126,16 +130,34 @@ class AndroidKey(unittest.TestCase):
         state, print_ = self.github(), (self.folder / 'fingerprint.txt').read_text().strip()
         self.assertEqual(state['secrets'], {'WABI_ANDROID_KEY': key, 'WABI_ANDROID_KEY_PASSWORD': password})
         self.assertEqual(state['variables'], {'WABI_ANDROID_CERT_SHA256': print_})
-        self.assertEqual((state['closed'], state['who_may']), ({'deployment_branch_policy': {'protected_branches': False, 'custom_branch_policies': True}}, ['main']))
+        self.assertEqual((state['closed'], state['who_may']), (CLOSED, ['branch main']))
         calls = self.calls()
         self.assertLess(calls.index('name=main'), calls.index('secret set'), 'closed for the others before the key goes in')
         for hidden in (password, key):
             self.assertNotIn(hidden, seen + calls)
-        self.assertIn('two copies', seen)
+        self.assertRegex(seen, r'(?m)^You need two copies')
         self.assertIn(print_, seen)
 
-        code, seen = self.by_hand('yes')
+        (self.hub / 'calls').unlink()
+        code, seen = self.by_hand('')
         self.assertEqual((code, self.github()), (0, state), seen)
+        self.assertIn('GitHub has this key already', seen)
+        for change in ('PUT', 'POST', ' set '):
+            self.assertNotIn(change, self.calls())
+
+        # Somebody deletes the environment, or opens it for every branch.
+        for lost in ({'closed': None, 'who_may': [], 'secrets': {}}, {'secrets': {'WABI_ANDROID_KEY': key}}, {'closed': {}, 'who_may': []}):
+            before = self.github(**{**state, **lost})
+            code, seen = self.by_hand('no')
+            self.assertEqual((code, self.github()), (1, before), seen)
+            code, seen = self.by_hand('yes')
+            self.assertEqual((code, self.github()), (0, state), seen)
+
+        # The second copy is for this.
+        (self.folder / 'wabi-android.p12').rename(self.home / 'gone')
+        code, seen = self.by_hand('yes')
+        self.assertEqual((code, self.github()), (1, state), seen)
+        self.assertIn('wabi-android.p12 is missing', seen)
 
     def test_without_a_yes_and_without_a_terminal_nothing_happens(self):
         for typed in ('', 'no', 'y'):
@@ -146,26 +168,55 @@ class AndroidKey(unittest.TestCase):
         self.assertEqual((alone.returncode, self.calls(), self.folder.exists()), (1, before, False), alone.stderr)
 
     def test_cut_off_in_the_middle_it_goes_on_with_the_same_key(self):
-        self.github(breaks_at='WABI_ANDROID_KEY_PASSWORD')
-        code, seen = self.by_hand('yes')
-        self.assertNotEqual(code, 0, seen)
-        self.assertEqual(self.github()['variables'], {}, 'it says so only when all of it is there')
-        password, key = self.secret(self.folder)
-        self.github(breaks_at='')
-        code, seen = self.by_hand('yes')
-        self.assertEqual(code, 0, seen)
-        self.assertEqual(self.github()['secrets'], {'WABI_ANDROID_KEY': key, 'WABI_ANDROID_KEY_PASSWORD': password})
+        made = None
+        for step in ('PUT', 'POST', 'WABI_ANDROID_KEY_PASSWORD', 'WABI_ANDROID_KEY', 'WABI_ANDROID_CERT_SHA256'):
+            self.github(**{**NOTHING, 'breaks_at': step})
+            code, seen = self.by_hand('yes')
+            self.assertNotEqual(code, 0, f'{step}: {seen}')
+            self.assertRegex(seen, r'(?m)^Not finished. The key is in \S+/wabi-android-key: keep that folder', step)
+            password, key = self.secret(self.folder)
+            made = made or key
+            self.assertEqual(key, made, step)
+            half = self.github(breaks_at='')
+            # Builds go on as before in between, and nobody gets an app that the finished key could not update.
+            build = self.sign(**half['secrets'], **half['variables'])
+            self.assertEqual((build.returncode, 'cd' * 32 in build.stdout), (0, True), f'{step}: {build.stdout}{build.stderr}')
+            code, seen = self.by_hand('yes')
+            self.assertEqual(code, 0, f'{step}: {seen}')
+            self.assertNotIn('Not finished', seen)
+            whole = self.github()
+            self.assertEqual((whole['secrets'], whole['who_may']), ({'WABI_ANDROID_KEY': key, 'WABI_ANDROID_KEY_PASSWORD': password}, ['branch main']), step)
 
     def test_there_is_never_a_second_key(self):
-        for held in ({'variables': {'WABI_ANDROID_CERT_SHA256': 'ab' * 32}}, {'closed': {}, 'secrets': {'WABI_ANDROID_KEY': 'of another computer'}}):
+        others = {'closed': CLOSED, 'who_may': ['branch main'], 'secrets': {'WABI_ANDROID_KEY': 'of another computer', 'WABI_ANDROID_KEY_PASSWORD': 'its password'}}
+        in_use = {'variables': {'WABI_ANDROID_CERT_SHA256': 'ab' * 32}}
+        for held in (in_use, others, {**others, **in_use}):
             before = self.github(**{**NOTHING, **held})
             code, seen = self.by_hand('yes')
             self.assertEqual((code, self.github(), self.folder.exists()), (1, before, False), seen)
 
-    def test_the_key_stays_here_while_others_than_main_could_use_it(self):
-        self.github(closed={}, who_may=['main', 'feature/*'])
+        # The same with a key on this computer that never got to GitHub.
+        self.github(**{**NOTHING, 'breaks_at': 'PUT'})
+        self.by_hand('yes')
+        before = self.github(**{**NOTHING, **others, **in_use})
         code, seen = self.by_hand('yes')
-        self.assertEqual((code, self.github()['secrets']), (1, {}), seen)
+        self.assertEqual((code, self.github()), (1, before), seen)
+        before = self.github(**{**NOTHING, **others})
+        code, seen = self.by_hand('no')
+        self.assertEqual((code, self.github()), (1, before), seen)
+        self.assertIn('A key lies there already', seen)
+
+    def test_a_key_made_for_a_check_never_becomes_the_real_one(self):
+        shutil.copytree(self.key, self.folder)
+        code, seen = self.by_hand('yes')
+        self.assertEqual((code, self.github()), (1, NOTHING), seen)
+
+    def test_the_key_stays_here_while_others_than_main_could_use_it(self):
+        for others in (['branch main', 'branch feature/*'], ['tag main']):
+            self.github(closed=CLOSED, who_may=others)
+            code, seen = self.by_hand('yes')
+            self.assertEqual((code, self.github()['secrets']), (1, {}), seen)
+            self.assertIn('Others than main could use the key', seen)
 
     def sign(self, **given):
         program(self.home / 'sdk' / 'build-tools' / '36.0.0' / 'apksigner', APKSIGNER)
@@ -183,7 +234,10 @@ class AndroidKey(unittest.TestCase):
         before_there_was_one = self.sign(WABI_ANDROID_KEY='', WABI_ANDROID_CERT_SHA256='')
         self.assertEqual(before_there_was_one.returncode, 0, before_there_was_one.stderr)
         self.assertIn('cd' * 32, before_there_was_one.stdout)
-        self.assertEqual(self.sign(WABI_ANDROID_KEY='', WABI_ANDROID_CERT_SHA256=print_).returncode, 1, 'the key got lost')
+        for got_lost in ({'WABI_ANDROID_KEY': ''}, {'WABI_ANDROID_KEY': key, 'WABI_ANDROID_KEY_PASSWORD': ''}):
+            build = self.sign(**got_lost, WABI_ANDROID_CERT_SHA256=print_)
+            self.assertEqual(build.returncode, 1)
+            self.assertIn('GitHub has lost the key', build.stdout)
         self.assertEqual(self.sign(WABI_ANDROID_KEY=key, WABI_ANDROID_KEY_PASSWORD=password, WABI_ANDROID_CERT_SHA256='ef' * 32).returncode, 1)
 
     def test_only_the_job_that_publishes_main_ever_sees_the_key(self):
@@ -194,6 +248,12 @@ class AndroidKey(unittest.TestCase):
         self.assertEqual([name for name, _ in seeing], ['mobile-native-build.yml'])
         self.assertIn("\n    if: github.ref == 'refs/heads/main'", seeing[0][1])
         self.assertIn('\n    environment: android-signing\n', seeing[0][1])
+
+    def test_a_change_of_these_scripts_is_tried_with_a_real_app(self):
+        push, pull_request = (WORKFLOWS / 'mobile-native-build.yml').read_text().split('\njobs:\n')[0].split('\n  pull_request:\n')
+        for start in (push, pull_request):
+            for script in (MAKE, SIGN):
+                self.assertIn(f"'scripts/{script.name}'", start)
 
 
 if __name__ == '__main__':
