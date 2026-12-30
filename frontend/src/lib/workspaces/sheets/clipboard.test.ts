@@ -18,7 +18,7 @@ test('tab-separated text parses, including quoted tabs, quotes and newlines', ()
 	expect(parseTsv('a\tb\nc\td\n')).toEqual([['a', 'b'], ['c', 'd']]);
 	expect(parseTsv('"a\tb"\t"say ""hi"""\n"line1\nline2"\tz')).toEqual([['a\tb', 'say "hi"'], ['line1\nline2', 'z']]);
 	expect(parseTsv('x\r\ny\r\n')).toEqual([['x'], ['y']]);
-	expect(() => parseTsv('"open')).toThrow('unclosed quote');
+	expect(() => parseTsv('"open')).toThrow('office.sheets.quote_open');
 });
 
 test('a well-formed Wabi payload is accepted', () => {

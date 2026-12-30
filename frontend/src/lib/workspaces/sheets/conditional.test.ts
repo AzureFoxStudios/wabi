@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { cfMatches, cfResolve, cfStyleAt, cfSummary, validateCfRule, type CfRule } from './conditional';
+import { cfMatches, cfResolve, cfStyleAt, validateCfRule, type CfRule } from './conditional';
 
 const rule = (patch: Partial<CfRule>): CfRule => ({ id: 'x', r0: 'r1', c0: 'c1', r1: 'r3', c1: 'c1', op: 'gt', a: '10', fill: '#ffc7ce', order: 0, ...patch });
 
@@ -60,18 +60,13 @@ describe('conditional formatting ranges and precedence', () => {
 
 describe('conditional formatting validation', () => {
     test('rejects incomplete or unsafe rules', () => {
-        expect(() => validateCfRule({ op: 'gt', a: 'abc', fill: '#ffc7ce' })).toThrow(/numeric/);
-        expect(() => validateCfRule({ op: 'between', a: '1', fill: '#ffc7ce' })).toThrow(/both/);
-        expect(() => validateCfRule({ op: 'contains', a: '', fill: '#ffc7ce' })).toThrow(/value/);
+        expect(() => validateCfRule({ op: 'gt', a: 'abc', fill: '#ffc7ce' })).toThrow('office.sheets.rule_needs_number');
+        expect(() => validateCfRule({ op: 'between', a: '1', fill: '#ffc7ce' })).toThrow('office.sheets.rule_needs_both');
+        expect(() => validateCfRule({ op: 'contains', a: '', fill: '#ffc7ce' })).toThrow('office.sheets.rule_needs_value');
         expect(() => validateCfRule({ op: 'empty', fill: 'red' })).toThrow(/hexadecimal/);
-        expect(() => validateCfRule({ op: 'empty' })).toThrow(/fill color/);
-        expect(() => validateCfRule({ op: 'bogus' as never, fill: '#ffc7ce' })).toThrow(/condition/);
+        expect(() => validateCfRule({ op: 'empty' })).toThrow('office.sheets.rule_needs_look');
+        expect(() => validateCfRule({ op: 'bogus' as never, fill: '#ffc7ce' })).toThrow('office.sheets.rule_needs_value');
         expect(() => validateCfRule({ op: 'gt', a: '1', color: '#9c0006' })).not.toThrow();
-    });
-    test('summaries read naturally', () => {
-        expect(cfSummary({ op: 'gt', a: '100' })).toBe('cell is greater than “100”');
-        expect(cfSummary({ op: 'between', a: '1', b: '5' })).toBe('cell is between 1 and 5');
-        expect(cfSummary({ op: 'empty' })).toBe('cell is empty');
     });
 });
 

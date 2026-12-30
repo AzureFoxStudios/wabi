@@ -6,6 +6,7 @@
  */
 import { numberText, sameNumber } from './numbers';
 import { coveredBy, type Places } from './sharedLimits';
+import { Told } from './told';
 
 export type CfOp = 'gt' | 'gte' | 'lt' | 'lte' | 'eq' | 'neq' | 'between' | 'contains' | 'notcontains' | 'begins' | 'ends' | 'empty' | 'notempty' | 'error';
 
@@ -18,21 +19,21 @@ export interface CfRule {
     order: number;
 }
 
-export const CF_OPS: { op: CfOp; label: string; args: 0 | 1 | 2; numeric?: boolean }[] = [
-    { op: 'gt', label: 'is greater than', args: 1, numeric: true },
-    { op: 'gte', label: 'is greater than or equal to', args: 1, numeric: true },
-    { op: 'lt', label: 'is less than', args: 1, numeric: true },
-    { op: 'lte', label: 'is less than or equal to', args: 1, numeric: true },
-    { op: 'eq', label: 'is equal to', args: 1 },
-    { op: 'neq', label: 'is not equal to', args: 1 },
-    { op: 'between', label: 'is between', args: 2, numeric: true },
-    { op: 'contains', label: 'contains text', args: 1 },
-    { op: 'notcontains', label: 'does not contain text', args: 1 },
-    { op: 'begins', label: 'starts with', args: 1 },
-    { op: 'ends', label: 'ends with', args: 1 },
-    { op: 'empty', label: 'is empty', args: 0 },
-    { op: 'notempty', label: 'is not empty', args: 0 },
-    { op: 'error', label: 'is an error', args: 0 },
+export const CF_OPS: { op: CfOp; key: string; args: 0 | 1 | 2; numeric?: boolean }[] = [
+    { op: 'gt', key: 'office.sheets.op_gt', args: 1, numeric: true },
+    { op: 'gte', key: 'office.sheets.op_gte', args: 1, numeric: true },
+    { op: 'lt', key: 'office.sheets.op_lt', args: 1, numeric: true },
+    { op: 'lte', key: 'office.sheets.op_lte', args: 1, numeric: true },
+    { op: 'eq', key: 'office.sheets.op_eq', args: 1 },
+    { op: 'neq', key: 'office.sheets.op_neq', args: 1 },
+    { op: 'between', key: 'office.sheets.op_between', args: 2, numeric: true },
+    { op: 'contains', key: 'office.sheets.op_contains', args: 1 },
+    { op: 'notcontains', key: 'office.sheets.op_notcontains', args: 1 },
+    { op: 'begins', key: 'office.sheets.op_begins', args: 1 },
+    { op: 'ends', key: 'office.sheets.op_ends', args: 1 },
+    { op: 'empty', key: 'office.sheets.op_empty', args: 0 },
+    { op: 'notempty', key: 'office.sheets.op_notempty', args: 0 },
+    { op: 'error', key: 'office.sheets.op_error', args: 0 },
 ];
 
 export const CF_MAX_RULES = 50;
@@ -47,13 +48,13 @@ const asNumber = (text: string | undefined): number | null => {
 /** Throws a readable message when a rule could not be stored or evaluated safely. */
 export function validateCfRule(rule: Pick<CfRule, 'op' | 'a' | 'b' | 'fill' | 'color' | 'bold'>): void {
     const spec = CF_OPS.find(item => item.op === rule.op);
-    if (!spec) throw new Error('Choose a condition.');
-    if (spec.args >= 1 && (rule.a === undefined || rule.a === '' || rule.a.length > 200)) throw new Error('Enter a value for the condition.');
-    if (spec.args === 2 && (rule.b === undefined || rule.b === '' || rule.b.length > 200)) throw new Error('Enter both values for a between rule.');
-    if (spec.numeric && (asNumber(rule.a) === null || (spec.args === 2 && asNumber(rule.b) === null))) throw new Error('This condition compares numbers - enter numeric values.');
+    if (!spec) throw new Told('office.sheets.rule_needs_value');
+    if (spec.args >= 1 && (rule.a === undefined || rule.a === '' || rule.a.length > 200)) throw new Told('office.sheets.rule_needs_value');
+    if (spec.args === 2 && (rule.b === undefined || rule.b === '' || rule.b.length > 200)) throw new Told('office.sheets.rule_needs_both');
+    if (spec.numeric && (asNumber(rule.a) === null || (spec.args === 2 && asNumber(rule.b) === null))) throw new Told('office.sheets.rule_needs_number');
     if (rule.fill && !HEX.test(rule.fill)) throw new Error('Use a six-digit hexadecimal fill color.');
     if (rule.color && !HEX.test(rule.color)) throw new Error('Use a six-digit hexadecimal text color.');
-    if (!rule.fill && !rule.color && !rule.bold) throw new Error('Pick a fill color, a text color or bold for matching cells.');
+    if (!rule.fill && !rule.color && !rule.bold) throw new Told('office.sheets.rule_needs_look');
 }
 
 /** Does `value` (a cell's calculated value) satisfy the rule? `error` marks a formula error. */
@@ -106,10 +107,4 @@ export function cfStyleAt(resolved: CfResolved[], row: string, column: string, v
         if (item.rule.bold && result.bold === undefined) result.bold = true;
     }
     return result;
-}
-
-export function cfSummary(rule: Pick<CfRule, 'op' | 'a' | 'b'>): string {
-    const spec = CF_OPS.find(item => item.op === rule.op);
-    if (!spec) return 'unknown condition';
-    return spec.args === 0 ? `cell ${spec.label}` : spec.args === 1 ? `cell ${spec.label} “${rule.a}”` : `cell ${spec.label} ${rule.a} and ${rule.b}`;
 }

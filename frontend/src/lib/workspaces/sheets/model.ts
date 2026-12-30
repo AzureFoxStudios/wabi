@@ -4,6 +4,7 @@ import {CF_MAX_RULES,validateCfRule,type CfRule} from './conditional';
 import {numberText} from './numbers';
 import {text} from './values';
 import {admitColorRule,admitFormula,admitStyle} from './sharedLimits';
+import {Told} from './told';
 export interface CellStyle {
     bold?:boolean;italic?:boolean;underline?:boolean;format?:'general'|'number'|'percent'|'currency'|'text'|'date';
     align?:'left'|'center'|'right';fill?:string;color?:string;wrap?:boolean;border?:boolean;precision?:number;currency?:string;
@@ -15,10 +16,10 @@ function map<T>(parent:Y.Map<unknown>,name:string):Y.Map<T>{const value=parent.g
 export function sheets(data:Y.Map<unknown>){return map<YSheet>(data,'sheets');}
 export function axes(sheet:YSheet,kind:'rows'|'columns'):Axis[]{return Array.from(map<Axis>(sheet,kind),([id,value])=>({...value,id})).filter(value=>!value.removed).sort((a,b)=>a.position-b.position||a.id.localeCompare(b.id));}
 export function orderedSheets(data:Y.Map<unknown>){return Array.from(sheets(data),([id,value])=>({id,value})).filter(item=>!item.value.get('removed')).sort((a,b)=>Number(a.value.get('position'))-Number(b.value.get('position'))||a.id.localeCompare(b.id));}
-function activeSheet(data:Y.Map<unknown>,id:string){const sheet=sheets(data).get(id);if(!sheet||sheet.get('removed'))throw new Error('Sheet was removed; its content is retained.');return sheet;}
+function activeSheet(data:Y.Map<unknown>,id:string){const sheet=sheets(data).get(id);if(!sheet||sheet.get('removed'))throw new Told('office.sheets.sheet_gone');return sheet;}
 export function initialize(data:Y.Map<unknown>){data.set('schema',1);data.set('sheets',new Y.Map<YSheet>());addSheet(data,'Sheet 1',100,20);}
 export function addSheet(data:Y.Map<unknown>,name:string,rows=100,columns=20){
-    const collection=sheets(data);if(collection.size>=20)throw new Error('This release supports up to 20 sheets including retained deleted sheets.');
+    const collection=sheets(data);if(collection.size>=20)throw new Told('office.sheets.most_sheets',{count:20});
     if(!Number.isInteger(rows)||!Number.isInteger(columns)||rows>10000||columns>256||rows<1||columns<1)throw new Error('Sheet exceeds supported grid dimensions.');
     const sheet=new Y.Map<unknown>(),id=uid();collection.set(id,sheet);sheet.set('name',name.trim().slice(0,100)||'Sheet');sheet.set('position',collection.size);
     for(const key of ['rows','columns','ops','styles','structureEdits'])sheet.set(key,new Y.Map());
@@ -27,15 +28,15 @@ export function addSheet(data:Y.Map<unknown>,name:string,rows=100,columns=20){
     return{id,sheet};
 }
 export function renameSheet(data:Y.Map<unknown>,id:string,name:string,origin:unknown){
-    const sheet=activeSheet(data,id),title=name.trim().slice(0,100);if(!title)throw new Error('Sheet name cannot be empty.');
-    if(orderedSheets(data).some(item=>item.id!==id&&String(item.value.get('name')).toLocaleLowerCase()===title.toLocaleLowerCase()))throw new Error('Choose a unique sheet name.');
+    const sheet=activeSheet(data,id),title=name.trim().slice(0,100);if(!title)throw new Told('office.sheets.sheet_needs_name');
+    if(orderedSheets(data).some(item=>item.id!==id&&String(item.value.get('name')).toLocaleLowerCase()===title.toLocaleLowerCase()))throw new Told('office.sheets.sheet_name_taken');
     data.doc!.transact(()=>sheet.set('name',title),origin);
 }
 export function reorderSheet(data:Y.Map<unknown>,id:string,direction:-1|1,origin:unknown){
     const list=orderedSheets(data),index=list.findIndex(item=>item.id===id),other=list[index+direction];if(index<0||!other)return;
     data.doc!.transact(()=>{[list[index],list[index+direction]]=[list[index+direction],list[index]];list.forEach((item,index)=>item.value.set('position',index));},origin);
 }
-export function removeSheet(data:Y.Map<unknown>,id:string,origin:unknown){const sheet=activeSheet(data,id);if(orderedSheets(data).length<2)throw new Error('Keep at least one sheet.');data.doc!.transact(()=>sheet.set('removed',true),origin);}
+export function removeSheet(data:Y.Map<unknown>,id:string,origin:unknown){const sheet=activeSheet(data,id);if(orderedSheets(data).length<2)throw new Told('office.sheets.last_sheet');data.doc!.transact(()=>sheet.set('removed',true),origin);}
 export function restoreSheet(data:Y.Map<unknown>,id:string,origin:unknown){const sheet=sheets(data).get(id);if(!sheet)throw new Error('Retained sheet was not found.');data.doc!.transact(()=>sheet.set('removed',false),origin);}
 const current=(op:CellVersion,id:string):CellVersion=>op.expression?{...op,id,expression:asImported(op)}:{...op,id};
 export function snapshot(data:Y.Map<unknown>):WorkbookSnapshot {
@@ -47,9 +48,9 @@ export function snapshot(data:Y.Map<unknown>):WorkbookSnapshot {
 export function versions(sheet:YSheet,row:string,column:string){const cell=cellKey(row,column);return heads(Array.from(map<CellVersion>(sheet,'ops'),([id,value])=>current(value,id)).filter(value=>value.cell===cell));}
 export function inputOf(version:CellVersion|undefined,book:WorkbookSnapshot,sheetId:string){return version?.expression?renderFormula(version.expression,book,sheetId):version?.input||'';}
 export function setCell(data:Y.Map<unknown>,sheetId:string,row:string,column:string,input:string,origin:unknown,prepared?:{expression?:Expr;literal?:Scalar;cached?:Scalar;imported?:boolean},expectedParents?:string[]){
-    if(input.length>8192)throw new Error('A cell may contain at most 8,192 characters.');const sheet=activeSheet(data,sheetId);
-    if(!axes(sheet,'rows').some(item=>item.id===row)||!axes(sheet,'columns').some(item=>item.id===column))throw new Error('The target row or column was removed. Your entry has not moved to another cell.');
-    const ops=map<CellVersion>(sheet,'ops');if(ops.size>=200000)throw new Error('Workbook edit history has reached its supported limit. Export a copy before continuing.');
+    if(input.length>8192)throw new Told('office.sheets.cell_long',{count:8192});const sheet=activeSheet(data,sheetId);
+    if(!axes(sheet,'rows').some(item=>item.id===row)||!axes(sheet,'columns').some(item=>item.id===column))throw new Told('office.sheets.cell_gone');
+    const ops=map<CellVersion>(sheet,'ops');if(ops.size>=200000)throw new Told('office.sheets.history_full');
     let expression=prepared?.expression,parseError:string|undefined;
     if(input.startsWith('=')&&!expression&&prepared?.literal===undefined){try{expression=parseFormula(input,snapshot(data),sheetId);}catch(error){parseError=error instanceof Error?error.message:'#UNSUPPORTED!';}}
     admitFormula(data,expression);
@@ -59,7 +60,7 @@ export function setCell(data:Y.Map<unknown>,sheetId:string,row:string,column:str
 /** Preflight the whole batch: Yjs transactions do not roll back thrown errors. */
 export function setCells(data:Y.Map<unknown>,sheetId:string,changes:(CellTarget&{input:string})[],origin:unknown){
     const sheet=activeSheet(data,sheetId),ops=map<CellVersion>(sheet,'ops');
-    if(changes.length>20000||ops.size+changes.length>200000)throw new Error('Batch exceeds the supported edit-history limit; nothing was changed.');
+    if(changes.length>20000||ops.size+changes.length>200000)throw new Told('office.sheets.history_full');
     const rows=new Set(axes(sheet,'rows').map(row=>row.id)),columns=new Set(axes(sheet,'columns').map(column=>column.id));
     const book=snapshot(data),current=book.sheets.find(sheet=>sheet.id===sheetId)!,prepared:CellVersion[]=[];
     for(const change of changes){
@@ -76,28 +77,28 @@ export function paste(data:Y.Map<unknown>,sheetId:string,startRow:number,startCo
     if(!Number.isInteger(startRow)||!Number.isInteger(startColumn)||startRow<0||startColumn<0||startRow+values.length>rows.length||values.some(row=>startColumn+row.length>columns.length))throw new Error('Add enough rows and columns before pasting; nothing was changed.');
     const changes=values.flatMap((row,r)=>row.map((input,c)=>({row:rows[startRow+r].id,column:columns[startColumn+c].id,input})));setCells(data,sheetId,changes,origin);
 }
-function structure(sheet:YSheet,operation:string){const history=map<string>(sheet,'structureEdits');if(history.size>=20000)throw new Error('Workbook structure history is full.');return()=>history.set(uid(),operation);}
+function structure(sheet:YSheet,operation:string){const history=map<string>(sheet,'structureEdits');if(history.size>=20000)throw new Told('office.sheets.history_full');return()=>history.set(uid(),operation);}
 export function insertAxis(data:Y.Map<unknown>,sheetId:string,kind:'rows'|'columns',index:number,origin:unknown){
     const sheet=activeSheet(data,sheetId),list=axes(sheet,kind),target=map<Axis>(sheet,kind);
     if(!Number.isInteger(index)||index<0||index>list.length)throw new Error('Invalid insertion position.');
-    if(list.length>=(kind==='rows'?10000:256)||target.size>=(kind==='rows'?12000:512))throw new Error('Grid dimension or retained-axis limit reached.');
+    if(list.length>=(kind==='rows'?10000:256)||target.size>=(kind==='rows'?12000:512))throw new Told('office.sheets.grid_full',{rows:10000,columns:256});
     const previous=list[index-1]?.position??((list[0]?.position||0)-2),next=list[index]?.position??previous+2,position=(previous+next)/2;
-    if(!Number.isFinite(position)||position===previous||position===next)throw new Error('This insertion position is exhausted; export a normalized copy.');
+    if(!Number.isFinite(position)||position===previous||position===next)throw new Told('office.sheets.history_full');
     const id=uid(),record=structure(sheet,'insert');data.doc!.transact(()=>{target.set(id,{id,position});record();},origin);return id;
 }
 export function removeAxis(data:Y.Map<unknown>,sheetId:string,kind:'rows'|'columns',id:string,origin:unknown){
     const sheet=activeSheet(data,sheetId),target=map<Axis>(sheet,kind),before=target.get(id);if(!before||before.removed)return;
-    if(axes(sheet,kind).length<=1)throw new Error('A sheet needs at least one row and column.');const record=structure(sheet,'remove');data.doc!.transact(()=>{target.set(id,{...before,removed:true});record();},origin);
+    if(axes(sheet,kind).length<=1)throw new Told('office.sheets.last_axis');const record=structure(sheet,'remove');data.doc!.transact(()=>{target.set(id,{...before,removed:true});record();},origin);
 }
 export function reorderRows(data:Y.Map<unknown>,sheetId:string,ids:string[],origin:unknown){
     const sheet=activeSheet(data,sheetId),list=axes(sheet,'rows');
-    if(ids.length!==list.length||new Set(ids).size!==ids.length||list.some(row=>!ids.includes(row.id)))throw new Error('Rows changed. Refresh the view before reordering.');
+    if(ids.length!==list.length||new Set(ids).size!==ids.length||list.some(row=>!ids.includes(row.id)))throw new Told('office.sheets.rows_changed');
     const rows=map<Axis>(sheet,'rows'),record=structure(sheet,'reorder');data.doc!.transact(()=>{ids.forEach((id,position)=>rows.set(id,{...rows.get(id)!,position}));record();},origin);
 }
 export function columnWidth(sheet:YSheet,id:string):number {const width=(map<Axis&{width?:number}>(sheet,'columns').get(id))?.width;return typeof width==='number'&&Number.isFinite(width)?Math.max(60,Math.min(600,width)):100;}
 export function setColumnWidth(data:Y.Map<unknown>,sheetId:string,id:string,width:number,origin:unknown){
     const sheet=activeSheet(data,sheetId),columns=map<Axis&{width?:number}>(sheet,'columns'),before=columns.get(id);
-    if(!before||before.removed||!Number.isInteger(width)||width<60||width>600)throw new Error('Column width must be 60–600 pixels.');data.doc!.transact(()=>columns.set(id,{...before,width}),origin);
+    if(!before||before.removed||!Number.isInteger(width)||width<60||width>600)throw new Told('office.sheets.width_range');data.doc!.transact(()=>columns.set(id,{...before,width}),origin);
 }
 export function styleOf(sheet:YSheet,row:string,column:string):CellStyle{return map<CellStyle>(sheet,'styles').get(cellKey(row,column))||{};}
 export function setStyle(data:Y.Map<unknown>,sheetId:string,cells:CellTarget[],patch:CellStyle,origin:unknown){
@@ -106,7 +107,7 @@ export function setStyle(data:Y.Map<unknown>,sheetId:string,cells:CellTarget[],p
     if(cells.some(cell=>!rows.has(cell.row)||!columns.has(cell.column)))throw new Error('A formatting target was removed.');
     if(patch.fill&&!/^#[0-9a-f]{6}$/i.test(patch.fill))throw new Error('Use a six-digit hexadecimal fill color.');
     if(patch.color&&!/^#[0-9a-f]{6}$/i.test(patch.color))throw new Error('Use a six-digit hexadecimal text color.');
-    if(patch.precision!==undefined&&(!Number.isInteger(patch.precision)||patch.precision<0||patch.precision>10))throw new Error('Decimal precision must be 0–10.');
+    if(patch.precision!==undefined&&(!Number.isInteger(patch.precision)||patch.precision<0||patch.precision>10))throw new Told('office.sheets.decimals_range');
     if(patch.currency!==undefined&&!/^[A-Z]{3}$/.test(patch.currency))throw new Error('Use a three-letter currency code.');
     const admitted=admitStyle(data,patch);
     data.doc!.transact(()=>{for(const cell of cells){const key=cellKey(cell.row,cell.column);styles.set(key,{...(styles.get(key)||{}),...admitted});}},origin);
@@ -120,8 +121,8 @@ export function cfRules(sheet:YSheet):CfRule[]{
 export function addCfRule(data:Y.Map<unknown>,sheetId:string,input:Omit<CfRule,'id'|'order'>,origin:unknown){
     const sheet=activeSheet(data,sheetId);validateCfRule(input);admitColorRule(data);
     const rows=new Set(axes(sheet,'rows').map(row=>row.id)),columns=new Set(axes(sheet,'columns').map(column=>column.id));
-    if(![input.r0,input.r1].every(id=>rows.has(id))||![input.c0,input.c1].every(id=>columns.has(id)))throw new Error('The range for this rule was removed.');
-    const existing=cfRules(sheet);if(existing.length>=CF_MAX_RULES)throw new Error(`A sheet can hold up to ${CF_MAX_RULES} conditional formatting rules.`);
+    if(![input.r0,input.r1].every(id=>rows.has(id))||![input.c0,input.c1].every(id=>columns.has(id)))throw new Told('office.sheets.rule_gone');
+    const existing=cfRules(sheet);if(existing.length>=CF_MAX_RULES)throw new Told('office.sheets.most_rules',{count:CF_MAX_RULES});
     const rule:CfRule={...input,id:uid(),order:existing.reduce((top,item)=>Math.max(top,item.order),-1)+1};
     data.doc!.transact(()=>sheet.set(CF_PREFIX+rule.id,rule),origin);return rule;
 }
@@ -131,7 +132,7 @@ export function removeCfRule(data:Y.Map<unknown>,sheetId:string,id:string,origin
 export function fill(data:Y.Map<unknown>,sheetId:string,from:{r:number;c:number},to:{r:number;c:number},origin:unknown){
     const book=snapshot(data),sheet=book.sheets.find(sheet=>sheet.id===sheetId);if(!sheet)throw new Error('Sheet unavailable.');
     if(!sheet.rows[from.r]||!sheet.columns[from.c]||!sheet.rows[to.r]||!sheet.columns[to.c])throw new Error('Fill target is outside the grid.');
-    const source=heads(sheet.cells[cellKey(sheet.rows[from.r].id,sheet.columns[from.c].id)]||[]);if(source.length!==1)throw new Error('Choose one non-conflicting source cell.');
+    const source=heads(sheet.cells[cellKey(sheet.rows[from.r].id,sheet.columns[from.c].id)]||[]);if(source.length!==1)throw new Told('office.sheets.conflict_first');
     const value=source[0],expression=value.expression?shiftFormula(value.expression,book,to.r-from.r,to.c-from.c):undefined;
     setCell(data,sheetId,sheet.rows[to.r].id,sheet.columns[to.c].id,expression?renderFormula(expression,book,sheetId):value.input,origin,expression?{expression}:value.literal!==undefined?{literal:value.literal}:undefined);
 }

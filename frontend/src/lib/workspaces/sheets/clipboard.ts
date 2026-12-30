@@ -8,6 +8,7 @@
  * validated before use, and anything that is not exactly this shape falls back to the plain text.
  */
 import { shiftFormulaText, type Limits } from './refText';
+import { Told } from './told';
 
 export const WABI_CELLS_MIME = 'application/x-wabi-cells+json';
 /** The most cells one copy, paste or clear touches. */
@@ -59,7 +60,7 @@ export function parseTsv(text: string): string[][] {
 	result.at(-1)!.push(field.replace(/\r$/, ''));
 	// Every spreadsheet ends its text with a newline; that is not another row.
 	if (result.length > 1 && result.at(-1)!.length === 1 && result.at(-1)![0] === '') result.pop();
-	if (quoted) throw new Error('Pasted table has an unclosed quote.');
+	if (quoted) throw new Told('office.sheets.quote_open');
 	return result;
 }
 

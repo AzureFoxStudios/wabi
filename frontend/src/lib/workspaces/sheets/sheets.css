@@ -160,6 +160,9 @@
 .sheet-formula__protected {
 	flex: none;
 }
+.sheet-formula__end + .sheet-formula__end {
+	margin-left: -4px;
+}
 
 /* ---------- notices and panels (in view, under the bars) ---------- */
 .sheet-notice {
@@ -231,7 +234,8 @@
 	outline: none;
 }
 .sheet-grid:focus-visible {
-	box-shadow: inset 0 0 0 2px var(--w-accent);
+	outline: 2px solid var(--w-accent);
+	outline-offset: -2px;
 }
 .sheet-grid table {
 	border-collapse: separate;
@@ -548,6 +552,19 @@
 	}
 	.sheet-footer {
 		height: 44px;
+	}
+	/* A thumb corrects a number here. Below 16px an iPhone zooms the page in. */
+	.sheet-formula {
+		height: 52px;
+		padding-right: 4px;
+	}
+	.sheet-formula__input {
+		height: 44px;
+	}
+	.sheet-formula__input,
+	.sheet-formula__name,
+	.sheet-grid td .sheet-cell-editor {
+		font-size: calc(16px * max(1, var(--w-fs)));
 	}
 }
 @media (prefers-reduced-motion: reduce) {

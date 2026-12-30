@@ -5,22 +5,22 @@
 import type { Pos } from './gridNav';
 
 const ERROR_HINTS: Record<string, string> = {
-	'#REF!': 'This formula points at a cell, row or column that no longer exists.',
-	'#CYCLE!': 'This formula refers to itself, directly or through other cells.',
-	'#DIV/0!': 'This formula divides by zero or by an empty cell.',
-	'#VALUE!': 'A value in this formula is the wrong kind, for example text where a number is needed.',
-	'#NAME?': 'This formula uses a name Wabi does not recognise, such as a function that does not exist.',
-	'#N/A': 'No matching value was found.',
-	'#NUM!': 'The result is not a usable number, or an argument is out of range.',
-	'#ARGS!': 'This function was given too many or too few arguments.',
-	'#PARSE!': 'This formula could not be read. Check the brackets, commas and quotes.',
-	'#UNSUPPORTED!': 'This formula uses something Wabi cannot calculate yet.',
-	'#LIMIT!': 'This calculation is larger than Wabi will run.',
-	'#CONFLICT!': 'Two people changed this cell at once. Type a new value to choose one.',
-	'#DATE!': 'This is not a date Wabi can show.'
+	'#REF!': 'office.sheets.error_ref',
+	'#CYCLE!': 'office.sheets.error_cycle',
+	'#DIV/0!': 'office.sheets.error_zero',
+	'#VALUE!': 'office.sheets.error_value',
+	'#NAME?': 'office.sheets.error_name',
+	'#N/A': 'office.sheets.error_na',
+	'#NUM!': 'office.sheets.error_num',
+	'#ARGS!': 'office.sheets.error_args',
+	'#PARSE!': 'office.sheets.error_parse',
+	'#UNSUPPORTED!': 'office.sheets.error_unsupported',
+	'#LIMIT!': 'office.sheets.error_limit',
+	'#CONFLICT!': 'office.sheets.error_conflict',
+	'#DATE!': 'office.sheets.error_date'
 };
 
-/** A sentence for an error value shown in a cell, or null when the text is not an error. */
+/** The name of the sentence that explains an error shown in a cell, or null when the text is not an error. */
 export function explainError(shown: string): string | null {
 	const code = shown.trim().split(/\s/)[0];
 	return ERROR_HINTS[code] ?? null;
