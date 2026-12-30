@@ -331,7 +331,7 @@ describe('wabidb video lane receiver display path', () => {
 		const told: any[] = [], sent: any[] = [], voices = { thin: false, stuck: false, look() {}, tryAgain() {} };
 		let silent = 0;
 		const laneFor = (shared: boolean) => {
-			const lane = new WabidbVideoLane({ sessionId: 'channel:c1', userId: '2', shared, voices: voices as any,
+			const lane = new WabidbVideoLane({ sessionId: 'channel:c1', userId: '2', shared: () => shared, voices: voices as any,
 				socket: { id: 'sock-self', emit: (_event: string, { voice }: any) => { if (voice) sent.push(voice); } },
 				onVoice: (shape, inAPause) => told.push(inAPause ? `${shape} in a pause` : shape), onVoiceStuck: (stuck) => told.push({ stuck }) });
 			Object.assign((lane as any).line, { silent: () => silent, heard: () => { silent = 0; } });
@@ -363,7 +363,7 @@ describe('wabidb video lane receiver display path', () => {
 		Object.assign(voices, { thin: false, stuck: false });
 		expect(look(18)).toEqual({ told: ['full', { stuck: false }], sent: ['full'] });
 		expect(look(20)).toEqual({ told: [], sent: [] });
-		for (const anything of [() => lane.voiceCame(''), () => say('full')]) {
+		for (const anything of [() => lane.voiceCame({ payload: '', userId: '3', source: undefined }), () => say('full')]) {
 			silent = 4_000;
 			look(21);
 			expect(trouble()).toBe('gone');
@@ -377,21 +377,18 @@ describe('wabidb video lane receiver display path', () => {
 		expect(trouble()).toBeUndefined();
 	});
 
-	test('the sound of the own screen stays as long as the whole screen has room, and always when more than one listens', async () => {
-		const quiet = async (shared: boolean, weak: 'own' | 'theirs', step: object | null) => {
-			let paused = false;
-			const lane = new WabidbVideoLane({ sessionId: 'channel:c1', userId: '2', shared, voices: { thin: weak === 'own', stuck: false, look() {}, tryAgain() {} } as any,
-				socket: { id: 'sock-self', emit() {} }, onScreenSound: (now) => { paused = now; } });
-			await lane.startLocalVideo('screen', { getTracks: () => [{ stop() {} }] } as any);
-			if (weak === 'theirs') lane.handleRemoteEnvelope({ sessionId: 'channel:c1', userId: '3', kind: 'video', seq: 0, payload: '', ended: true, voice: 'thin', senderSocket: 'peer' });
-			(lane as any).senders.get('screen').step = step;
-			(lane as any).lookAtVoices(performance.now());
-			lane.stopAll();
-			return paused;
+	test('the sound of the own screen goes on while there is room for it and a picture, and nobody else loses it for one weak line', async () => {
+		const lane = (shared: boolean) => {
+			const told: boolean[] = [];
+			const one = new WabidbVideoLane({ sessionId: 'channel:c1', userId: '2', shared: () => shared, socket: { id: 'sock-self', emit() {} }, onScreenSound: (paused) => told.push(paused) });
+			return { one, told, look(own: number, theirs: number | null) { Object.assign((one as any).room, { value: own }); (one as any).limit = theirs; (one as any).lookAtSound(); return told.at(-1); } };
 		};
-		const [whole, , small] = STEPS.screen;
-		expect([await quiet(false, 'own', whole), await quiet(false, 'own', small), await quiet(false, 'own', null)]).toEqual([false, true, true]);
-		expect([await quiet(false, 'theirs', small), await quiet(true, 'theirs', small), await quiet(true, 'theirs', null)]).toEqual([true, false, true]);
+		const two = lane(false), room = lane(true), sound = 'x'.repeat(620);
+		expect(two.look(10_000, null)).toBeUndefined(); // there is none yet
+		for (const { one } of [two, room]) one.soundWent(sound);
+		expect([two.look(60_000, null), two.look(10_000, null), two.look(60_000, null), two.look(60_000, 10_000)]).toEqual([undefined, true, false, true]);
+		expect([room.look(60_000, 10_000), room.look(10_000, null)]).toEqual([undefined, true]);
+		for (const { one } of [two, room]) one.stopAll();
 	});
 
 	test('stopAll tears the exposed stream back out of the store', async () => {
@@ -416,7 +413,7 @@ describe('a weak line in a voice room', () => {
 		clock = 10_000;
 		time();
 		const said: any[] = [], asked: string[] = [], voices = { thin: false, stuck: false, look() {}, trial: () => 0, tried() {} };
-		const lane = new WabidbVideoLane({ sessionId: 'channel:c1', userId: '2', shared: true, voices: voices as any, jitterBufferTargetMs: 0, socket: {
+		const lane = new WabidbVideoLane({ sessionId: 'channel:c1', userId: '2', shared: () => true, voices: voices as any, jitterBufferTargetMs: 0, socket: {
 			id: 'sock-self',
 			emit: (_event: string, words: any) => said.push(words),
 			timeout: () => ({ emit: (_event: string, { leaveOut }: any, answer: any) => {

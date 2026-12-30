@@ -239,6 +239,16 @@ test.each([0, 1])('something big comes in while she talks and %i others do: her 
 	expect(out.middle).toBeLessThan(200);
 });
 
+test('words that would get out only seconds later are not kept, until there is room for them again', () => {
+	const room = new VoiceRoom(), stuck: boolean[] = [];
+	// All that waits is on the way out, and then it is on the way in. Something comes from the server all the time.
+	for (const [i, out] of [0, 900, 1_800, 1_200, 600, 300, 1_200].entries()) {
+		room.look(i * 200, 2_000, 0, false, out);
+		stuck.push(room.stuck);
+	}
+	expect(stuck).toEqual([false, false, true, true, true, false, false]);
+});
+
 test('many voices at once fill the way in: the own one still gets out, so it is not held back', () => {
 	const { for: go, room, stop } = talk({ up: 20_000, down: 30_000, delay: 60, others: 3 });
 	go(20, () => expect(room.stuck).toBe(false));

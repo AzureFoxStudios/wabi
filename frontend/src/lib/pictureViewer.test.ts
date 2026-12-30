@@ -129,7 +129,8 @@ test('a line that is late for another reason does not keep the pictures away for
 const THREE: Picture[] = [2, 3, 4].map((user) => ({ key: `user-${user}:camera`, most: 84_000, least: 31_000 }));
 const SCREEN: Picture = { key: 'user-2:screen', most: 154_000, least: 36_000 };
 function room(carries: (now: number) => number, ms: number, before = (_viewer: PictureViewer, _now: number) => {}) {
-	const viewer = new PictureViewer(false);
+	const viewer = new PictureViewer();
+	viewer.stops = false;
 	viewer.offers = [{ need: 3 * 31_000 + 36_000, without: [] }, { need: 36_000, without: ['camera'] }];
 	return { viewer, ...call(carries, ms, { pictures: [...THREE, SCREEN], voices: 3, viewer, before: (now) => before(viewer, now) }) };
 }
@@ -153,7 +154,8 @@ test('with room for the voices alone every picture is left out but for a try now
 });
 
 test('while not even the voices have room as they are, no picture comes, unless the person wants to see one', () => {
-	const viewer = new PictureViewer(false);
+	const viewer = new PictureViewer();
+	viewer.stops = false;
 	viewer.offers = [{ need: 31_000, without: [] }];
 	const seen = call(() => 25_000, 60_000, { pictures: [THREE[0]], viewer, before: (now) => {
 		viewer.noRoom = now < 50_000;
