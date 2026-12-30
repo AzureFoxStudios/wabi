@@ -1230,6 +1230,8 @@
 		.dm-rowb :global(.w-ibtn) {
 			position: relative;
 			height: 32px;
+			/* The kit's 44px floor for touch fields would push the edge out of the band, where it is cut. */
+			min-height: 0;
 		}
 		.dm-rowb :global(.w-ibtn) {
 			width: 32px;
