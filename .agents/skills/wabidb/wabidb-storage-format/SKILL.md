@@ -69,7 +69,7 @@ Read through the STORAGE_FORMAT.md to understand its organization:
   - Flags: u16 (must be 0)
   - Commit sequence: u64 (monotonic per stream)
   - Stream ID hash: [u8; 16] (first 16 bytes of BLAKE3(stream_id))
-  - Payload length: u32 (max 16 MiB)
+  - Payload length: u32 (max 256 MiB)
   - Header CRC32C: covers bytes 0-39
   - Payload CRC32C: covers entire payload
 - Payload handling for each record type:

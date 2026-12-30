@@ -1,12 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { brotliCompress, constants } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { join, relative, sep } from 'node:path';
-import { lookAssets, onDemandAssets } from './on-demand-assets.mjs';
+import { changePictures, lookAssets, onDemandAssets } from './on-demand-assets.mjs';
 
 const forceStatic = process.argv.includes('--static');
 const env = { ...process.env };
@@ -67,16 +67,27 @@ if (env.STATIC_BUILD) {
 	const visitMarker = '/*__WABI_VISIT_FILES__*/null';
 	const visitPath = join(output, 'wabi-first-visit.json');
 	const visit = JSON.parse(await readFile(visitPath, 'utf8'));
-	visit.door = visit.door.filter((file) => !page.includes(file)); // the page names these itself
+	const named = files.filter((file) => page.includes(file)); // the page asks for these itself
+	const bytes = async (list) => (await Promise.all(list.map((file) => stat(join(output, file))))).reduce((sum, { size }) => sum + size, 0);
+	for (const part of ['door', 'join']) visit[part] = visit[part].filter((file) => !named.includes(file));
+	// For the lines that show how much is still missing.
+	visit.size = { door: await bytes(visit.door), join: await bytes([...named, ...visit.join]), app: await bytes(visit.app) };
+	for (const words of Object.values(visit.languages)) words.size = await bytes(words.app);
 	if (!page.includes(visitMarker)) throw new Error('[build] index.html has no place for the files of the first visit');
-	await writeFile(pagePath, page.replace(visitMarker, () => JSON.stringify(visit)));
+	// The start screen shows before the app's stylesheets are here (the script in src/app.html).
+	const sheet = /<link href="(\/_app\/immutable\/[^"]+\.css)" rel="stylesheet">/g;
+	if (!sheet.test(page)) throw new Error('[build] index.html names its stylesheets in another way now: they would keep the start screen empty');
+	await writeFile(pagePath, page
+		.replace(sheet, '<link href="$1" rel="preload" as="style"><link href="$1" rel="stylesheet" media="print" data-wabi-look>')
+		.replace(visitMarker, () => JSON.stringify(visit)));
 	await rm(visitPath);
 
 	// What the app opens with comes first in the offline copy, so it is there when somebody signs in.
 	// Every browser with a service worker reads woff2, so the older font formats stay out of the copy.
 	const first = [...visit.door, ...visit.app, ...visit.languages.en.app];
-	// The 3D engine and the pictures of the looks stay out as well: they are stored when somebody uses them.
-	const onDemand = new Set([...onDemandAssets(JSON.parse(await readFile(join(output, 'wabi-workspace-bundle.json'), 'utf8'))), ...lookAssets(files)]);
+	// The 3D engine, the pictures of the looks and those in What's new stay out as well: they are stored
+	// when somebody uses them.
+	const onDemand = new Set([...changePictures(files), ...onDemandAssets(JSON.parse(await readFile(join(output, 'wabi-workspace-bundle.json'), 'utf8'))), ...lookAssets(files)]);
 	const offline = [...first, ...files.filter((file) => !first.includes(file) && !onDemand.has(file) && !/\.(?:woff|ttf)$/.test(file))];
 	const swPath = join(output, 'sw.js');
 	const sw = await readFile(swPath, 'utf8');
@@ -87,7 +98,13 @@ if (env.STATIC_BUILD) {
 		throw new Error('[build] Service worker precache markers are missing');
 	}
 	const buildId = createHash('sha256').update(shell).update(JSON.stringify(files)).update(sw).digest('hex').slice(0, 16);
-	await writeFile(swPath, sw.replace(idMarker, `const BUILD_ID = '${buildId}';`).replace(assetsMarker, `const APP_PRECACHE_URLS = ${JSON.stringify(offline)};`));
+	// The page says which version it is, so that a worker never keeps the page of another one.
+	const built = shell.toString('utf8');
+	const breaks = /<meta name="wabi-breaks-older" content="(\d+)" ?\/?>/.exec(built);
+	const breaksMarker = 'const BREAKS_OLDER = 0;';
+	if (!breaks || !sw.includes(breaksMarker)) throw new Error('[build] The page or the service worker no longer says which older versions it breaks');
+	await writeFile(pagePath, built.replace(breaks[0], () => `${breaks[0]}\n\t\t<meta name="wabi-version" content="${buildId}" />`));
+	await writeFile(swPath, sw.replace(idMarker, `const BUILD_ID = '${buildId}';`).replace(breaksMarker, `const BREAKS_OLDER = ${breaks[1]};`).replace(assetsMarker, `const APP_PRECACHE_URLS = ${JSON.stringify(offline)};`));
 	await writeFile(join(output, 'precache-manifest.json'), JSON.stringify({ buildId, assets: offline, onDemand: files.filter((file) => onDemand.has(file)) }));
 	console.log(`[build] Prepared ${offline.length} immutable assets for offline use, ${onDemand.size} more on demand (${buildId})`);
 

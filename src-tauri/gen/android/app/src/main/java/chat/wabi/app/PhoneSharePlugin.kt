@@ -35,7 +35,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Sharing into Wabi, out of Wabi, and the phone's own photo picker. None of them needs a permission.
+ * Sharing into Wabi, out of Wabi, links to other sites, and the phone's own photo picker. None of
+ * them needs a permission.
  *
  * What comes in is from outside: it is copied into the app's cache under a number, never under the
  * name the other app gave it, and stays there until the page takes it (src/phone_share.rs,
@@ -295,6 +296,17 @@ class PhoneSharePlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve()
     } catch (error: Exception) {
       invoke.reject("The share sheet did not open", error)
+    }
+  }
+
+  /** An address for another app: the browser, the mail program, the dialler. src/shell_commands.rs has looked at its kind. */
+  @Command
+  fun visit(invoke: Invoke) {
+    try {
+      activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(invoke.getArgs().getString("url"))))
+      invoke.resolve()
+    } catch (error: Exception) {
+      invoke.reject("No app opened this address", error)
     }
   }
 

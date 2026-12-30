@@ -2,6 +2,7 @@
   import { onMount, onDestroy, createEventDispatcher } from 'svelte';
   import { get } from 'svelte/store';
   import { _ } from '$lib/i18n';
+  import { refusedOnPhone } from '$lib/refusedOnPhone';
   import BaseModal from './BaseModal.svelte';
   import Icon from './ui/Icon.svelte';
   import LoadLine from './ui/LoadLine.svelte';
@@ -61,7 +62,7 @@
       console.error('Camera access denied:', err);
       if (err instanceof Error) {
         if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
-          error = t('camera.errors.access_required');
+          error = refusedOnPhone('camera') ?? t('camera.errors.access_required');
           permissionDenied = true;
         } else if (err.name === 'NotFoundError') {
           error = t('camera.errors.not_found');

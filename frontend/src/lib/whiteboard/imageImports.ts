@@ -37,6 +37,12 @@ async function readImageDimensions(file: File): Promise<{ width: number; height:
 	});
 }
 
+/** The server was away or busy, and has not said no to this picture. */
+export function mayWorkLater(error: unknown): boolean {
+	const { status } = error as { status?: number };
+	return error instanceof TypeError || (status !== undefined && (status >= 500 || status === 408 || status === 429));
+}
+
 export async function uploadWhiteboardImage(boardId: string, file: File): Promise<UploadedWhiteboardImage> {
 	const formData = new FormData();
 	formData.append('file', file, file.name);
@@ -50,11 +56,11 @@ export async function uploadWhiteboardImage(boardId: string, file: File): Promis
 	);
 	const payload = await response.json().catch(() => ({}));
 	if (!response.ok) {
-		throw new Error(
+		throw Object.assign(new Error(
 			typeof payload?.error === 'string' && payload.error.trim().length > 0
 				? payload.error
 				: `Upload failed (${response.status})`
-		);
+		), { status: response.status });
 	}
 
 	const fileUrl =
