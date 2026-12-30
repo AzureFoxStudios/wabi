@@ -202,7 +202,8 @@
 		const freeze = await confirmAction({
 			title: $_('office.freeze.title'),
 			body: $_('office.freeze.body'),
-			confirm: $_('office.menu.freeze')
+			confirm: $_('office.menu.freeze'),
+			cancel: $_('common.cancel')
 		});
 		if (!freeze) return;
 		await session.sync();
@@ -310,7 +311,8 @@
 		const off = await confirmAction({
 			title: $_('office.off.title', { values: { tool: toolName } }),
 			body: $_('office.off.body', { values: { tool: toolName } }),
-			confirm: $_('office.off.confirm', { values: { tool: toolName } })
+			confirm: $_('office.off.confirm', { values: { tool: toolName } }),
+			cancel: $_('common.cancel')
 		});
 		if (!off) return;
 		await session.flush();
@@ -527,7 +529,7 @@
 <ArtifactHandoff bind:this={handoff} {session} anchor={selectionAnchor} />
 
 {#if moreAnchor}
-	<Menu items={menuItems} label={$_('office.frame.tool_options', { values: { tool: toolName } })} anchor={moreAnchor} bind:open={moreOpen} align="end" heading={title} subheading={[$sessionState.meta ? $_('office.frame.shared_as', { values: { role: roleWord($sessionState.meta.role) } }) : $_('office.frame.private_here'), ...($sessionState.meta ? [$_('privacy.state.server_readable')] : []), status()].join(' · ')} />
+	<Menu items={menuItems} label={$_('office.frame.tool_options', { values: { tool: toolName } })} anchor={moreAnchor} bind:open={moreOpen} align="end" heading={title} subheading={[...($isMobile && $sessionState.meta ? [$_('maturity.preview')] : []), $sessionState.meta ? $_('office.frame.shared_as', { values: { role: roleWord($sessionState.meta.role) } }) : $_('office.frame.private_here'), ...($sessionState.meta ? [$_('privacy.state.server_readable')] : []), status()].join(' · ')} />
 {/if}
 
 <BaseModal isOpen={helpOpen} onClose={() => { helpOpen = false; }} size="md" padded title={$_('office.menu.shortcuts')} ariaLabel={$_('office.menu.shortcuts')}>

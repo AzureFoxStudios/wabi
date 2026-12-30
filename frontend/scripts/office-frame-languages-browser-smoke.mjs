@@ -14,7 +14,7 @@ const SIZES = [['', { width: 1280, height: 900 }], ['-narrow', { width: 390, hei
 // Names people gave, and words that are the same everywhere.
 const SAME = /Budget|anna|ben|owner|general|Wabi|\.wabi\.json|XLSX|ODS|CSV|PDF|Ctrl|Shift|Alt|Enter|Tab|Esc|Home|End|Delete|Page(Up|Down)|F\d+|https?:\S+|[A-Z]\$?\d+(:[A-Z]\d+)?/g;
 /** English words a person would notice in a text that should be in another language. */
-const english = (text) => text.replace(SAME, '').match(/\b(the|this|with|your|share|copy|open|only|comment|people|and|file|nobody|everyone|saved|private|cells?)\b/gi) ?? [];
+const english = (text) => text.replace(SAME, '').match(/\b(the|this|with|your|share|copy|open|only|comment|people|and|file|nobody|everyone|saved|private|cancel|cells?)\b/gi) ?? [];
 const errors = [];
 try {
 	const owner = await app.api.register('owner');
@@ -58,6 +58,7 @@ try {
 			await page.keyboard.press('Escape');
 			await pick(language, 'office.menu.shortcuts'); await dialog.waitFor();
 			await looks('frame-keys', dialog, language, size);
+			assert.deepEqual(await dialog.locator('dt, dd').evaluateAll((all) => { const edge = all[0].closest('[role="dialog"]').getBoundingClientRect().right; return all.filter((one) => one.getBoundingClientRect().right > edge || one.scrollWidth > one.clientWidth + 1).map((one) => one.textContent); }), [], `shortcuts ${language}${size}: nothing is cut off`);
 			await gone();
 		}
 	}
@@ -90,6 +91,8 @@ try {
 			// What people wrote themselves stays as they wrote it.
 			for (const own of ['Is this with heating?', 'I think so']) assert.equal(await comments.getByText(own, { exact: true }).count(), 1);
 			await comments.scrollIntoViewIfNeeded();
+			// The name of the file and who can read it, whole, also on a phone.
+			assert.deepEqual(await page.locator('.oeh-title, .stage-a__lead .w-seal').evaluateAll((all) => all.filter((one) => one.scrollWidth > one.clientWidth + 1 || one.getBoundingClientRect().right > one.closest('.stage-a__lead').getBoundingClientRect().right + 1).map((one) => one.value ?? one.textContent)), [], `the file's name and its label ${language}${size}`);
 			const words = (await comments.innerText()).replace('Is this with heating?', '').replace('I think so', '');
 			assert.doesNotMatch(words, /office\.\w|\{\w+/);
 			if (language !== 'en') assert.deepEqual(english(words), [], `comments ${language}: ${words}`);
@@ -110,9 +113,9 @@ try {
 
 	// ---- Freezing ----
 	await app.setLanguage(page, 'th'); await page.setViewportSize(SIZES[0][1]);
-	await pick('th', 'office.menu.freeze'); await dialog.waitFor();
-	await looks('frame-freeze', dialog, 'th', '');
-	await dialog.getByRole('button', { name: say('th', 'office.menu.freeze'), exact: true }).click();
+	await pick('th', 'office.menu.freeze'); const question = page.getByRole('alertdialog'); await question.waitFor();
+	await looks('frame-freeze', question, 'th', '');
+	await question.getByRole('button', { name: say('th', 'office.menu.freeze'), exact: true }).click();
 	await page.getByText(say('th', 'office.freeze.done')).waitFor();
 	console.log('- freezing asks and answers in the language too');
 

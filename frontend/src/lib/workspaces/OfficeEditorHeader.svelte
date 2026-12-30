@@ -47,6 +47,8 @@
 	const sharedTitle = $derived(shared ? `${$_(`office.frame.${shared.mode}_hint`)} ${$_('office.frame.server_reads')}` : '');
 </script>
 
+<!-- One row; on a phone the name stands over the words about it. -->
+<span class="oeh-row">
 <button type="button" class="oeh-crumb" onclick={onlibrary} aria-label={$_('office.frame.tool_library', { values: { tool: name } })} title={$_('office.frame.back_to_library', { values: { tool: name } })}>
 	<Icon name={ICON[tool]} size={16} class="oeh-crumb__glyph" />
 	<span class="oeh-crumb__words">{name}</span>
@@ -76,12 +78,16 @@
 	<span class="w-tag oeh-chip oeh-scope" title={$_('office.frame.private_hint')}><span class="w-dot oeh-scope__dot" aria-hidden="true"></span><span class="oeh-scope__words">{$_('office.frame.private_here')}</span></span>
 {/if}
 <span class="oeh-status" role="status">{status}{#if selection}<span class="oeh-selection">{` · ${selection}`}</span>{/if}</span>
+</span>
 <!-- On a phone the modes are rows in ⋯ (ArtifactShell), so the title keeps row A. -->
 {#if modes && !$isMobile}
 	<Segmented class="oeh-modes" label={modes.label} options={modes.options} value={modes.value} onchange={modes.onchange} />
 {/if}
 
 <style>
+	.oeh-row {
+		display: contents;
+	}
 	.oeh-crumb {
 		flex: none;
 		display: inline-flex;
@@ -174,8 +180,8 @@
 		margin-inline-start: auto;
 	}
 
-	/* Phones: the title keeps the room. The chevron, the locality tag and the save state step out
-	   of row A; ⋯ repeats the locality and the save state in its heading. */
+	/* Phones: the name gets the whole width, and under it stands who can read it, or PREVIEW while the file is
+	   private. The chevron, the locality tag and the save state step out of row A; ⋯ has them all in its heading. */
 	@container stage (max-width: 599.98px) {
 		.oeh-crumb,
 		:global(.oeh-sep),
@@ -183,10 +189,38 @@
 		.oeh-status {
 			display: none;
 		}
-		.oeh-title {
+		.oeh-row {
 			flex: 1 1 auto;
-			width: auto;
-			min-width: 48px;
+			display: grid;
+			grid-template-columns: minmax(0, max-content);
+			align-content: center;
+			gap: 1px;
+			min-width: 0;
+		}
+		.oeh-title {
+			grid-row: 1;
+			min-width: 0;
+			max-width: 100%;
+			height: 28px;
+			padding: 0 2px;
+			font-size: calc(17px * var(--w-fs));
+		}
+		.oeh-chip {
+			grid-row: 2;
+			justify-self: start;
+			margin-inline-start: 2px;
+		}
+		.oeh-row:has(.w-seal) > .w-tag--mat {
+			display: none;
+		}
+		.w-seal.oeh-chip {
+			height: auto;
+			gap: 4px;
+			padding: 0;
+			border: 0;
+			background: none;
+			font: var(--w-t-caption);
+			font-size: calc(11px * var(--w-fs));
 		}
 	}
 
@@ -230,11 +264,13 @@
 		.oeh-scope__dot {
 			display: inline-block;
 		}
+	}
+	@container stage (min-width: 600px) and (max-width: 759.98px) {
 		.oeh-title {
 			max-width: 24ch;
 		}
 	}
-	@container stage (max-width: 759.98px) {
+	@container stage (min-width: 600px) and (max-width: 759.98px) {
 		@supports not (field-sizing: content) {
 			.oeh-title {
 				width: 14ch;
