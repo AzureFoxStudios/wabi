@@ -219,7 +219,7 @@ export class ArtifactSession {
                 this.accept(response,sending?ids:[]);
             }catch(error){this.failed(error,asked,sending?offer():null);throw error;}
             // It was away and is back, perhaps as a newer one that takes what the old one refused. One lost question isn't that.
-            if(this.refusal&&this.failures>2)this.refusal.next=this.refusal.again=0;
+            if(this.refusal&&this.failures>1)this.refusal.next=this.refusal.again=0;
             if(sending||!ready)this.refusal=null;
             this.problem=null;this.failures=0;await this.flush();this.show();
         };

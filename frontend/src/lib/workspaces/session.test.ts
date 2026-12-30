@@ -178,7 +178,7 @@ describe('work a server refuses', () => {
 		const tries = server.piles();
 		// It goes down for the update …
 		server.answers = -1;
-		await clock.pass(20_000);
+		await clock.pass(5000);
 		// … and the new one takes it.
 		Object.assign(server, { answers: 0, refuses: 0 });
 		await clock.pass(35_000);
