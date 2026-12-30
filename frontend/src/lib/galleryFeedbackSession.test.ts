@@ -612,6 +612,45 @@ if (process.env[GALLERY_FEEDBACK_FIXTURE] !== '1') {
 				session.dispose();
 			});
 
+			test('a slow answer to one’s own comment does not take away what others said since', async () => {
+				const harness = makeHarness();
+				harness.handler(async () => rows('one'));
+				const session = createGalleryFeedbackSession(harness.deps);
+				await session.load('ch-a', 'work-a');
+				const slow = deferred<Response>();
+				harness.handler(async (_room, _url, options) => options?.method === 'POST' ? slow.promise : rows('one', 'theirs'));
+				const adding = session.add('ch-a', 'work-a', 'Mine', 10, 20);
+				await session.look('ch-a', 'work-a');
+				harness.handler(async () => rows('one', 'mine', 'theirs'));
+				slow.resolve(Response.json({ feedbackId: 'mine', feedback: ['one', 'mine'].map((id) => feedbackRow({ feedback_id: id })) }));
+				expect(await adding).toBe('mine');
+				expect(ids(session)).toEqual(['one', 'theirs', 'mine']);
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				expect(ids(session)).toEqual(['one', 'mine', 'theirs']);
+				session.dispose();
+			});
+
+			for (const where of ['here', 'on another device']) test(`a slow answer does not bring back a comment that was deleted ${where} meanwhile`, async () => {
+				const harness = makeHarness();
+				harness.handler(async () => rows('one'));
+				const session = createGalleryFeedbackSession(harness.deps);
+				await session.load('ch-a', 'work-a');
+				const slow = deferred<Response>();
+				harness.handler(async (_room, _url, options) => {
+					if (options?.method === 'POST') return slow.promise;
+					return options?.method === 'DELETE' ? new Response(null, { status: 204 }) : rows('one', 'mine');
+				});
+				const adding = session.add('ch-a', 'work-a', 'Mine', 10, 20);
+				await session.look('ch-a', 'work-a');
+				if (where === 'here') expect(await session.remove('ch-a', 'work-a', 'mine')).toBe(true);
+				else { harness.handler(async () => rows('one')); await session.look('ch-a', 'work-a'); }
+				harness.handler(async () => { throw new TypeError('Failed to fetch'); });
+				slow.resolve(Response.json({ feedbackId: 'mine', feedback: ['one', 'mine'].map((id) => feedbackRow({ feedback_id: id })) }));
+				await adding;
+				expect(ids(session)).toEqual(['one']);
+				session.dispose();
+			});
+
 			test('it asks nothing while the list is on its way, or about another work', async () => {
 				const harness = makeHarness();
 				const first = deferred<Response>();

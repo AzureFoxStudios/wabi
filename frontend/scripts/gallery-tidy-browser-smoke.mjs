@@ -443,12 +443,41 @@ try {
 		await paste(page, 'behind.png', paintings[4]);
 		await page.waitForTimeout(1500);
 		await hide(false);
+		// Somebody who is in another gallery beside this one means that one.
+		await page.evaluate((data) => {
+			const other = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'gallery-channel', innerHTML: '<button>There</button>' }));
+			// On a button in there, and after a press on an empty spot, which leaves the focus on the page.
+			for (const at of [other.firstChild, document.body]) {
+				const files = new DataTransfer();
+				files.items.add(new File([Uint8Array.from(atob(data), (sign) => sign.charCodeAt(0))], 'beside.png', { type: 'image/png' }));
+				document.activeElement?.blur();
+				at.dispatchEvent(new ClipboardEvent('paste', { clipboardData: files, bubbles: true, cancelable: true }));
+				other.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+			}
+			other.remove();
+		}, paintings[4].toString('base64'));
+		await page.waitForTimeout(1500);
 		assert.deepEqual(await works(attic), ['pasted.png']);
 		assert.deepEqual(await works(art), ['cliff.png', 'harbour.png']);
 		await paste(page, 'seen.png', paintings[4]);
 		await card(page, 'seen.png').waitFor();
 		await takeOut(art, 'seen.png');
 		await card(page, 'seen.png').waitFor({ state: 'detached' });
+		// Pressed in the one beside it, then opened another room in the middle: that is where they are now.
+		await page.evaluate(() => {
+			const other = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'beside', className: 'gallery-channel', textContent: 'There' }));
+			other.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+		});
+		await page.getByRole('button', { name: /\battic\b/ }).first().click();
+		await card(page, 'pasted.png').waitFor();
+		await paste(page, 'moved.png', paintings[4]);
+		await card(page, 'moved.png').waitFor();
+		assert.deepEqual(await works(attic), ['moved.png', 'pasted.png']);
+		assert.deepEqual(await works(art), ['cliff.png', 'harbour.png']);
+		await page.evaluate(() => document.getElementById('beside').remove());
+		await takeOut(attic, 'moved.png');
+		await page.getByRole('button', { name: /\bart\b/ }).first().click();
+		await card(page, 'harbour.png').waitFor();
 	});
 
 	await step('two quick presses send one comment', async () => {
@@ -540,6 +569,8 @@ try {
 		await page.locator('.gallery-skipped').getByRole('button', { name: 'Close', exact: true }).click();
 		await zip.waitFor({ state: 'detached' });
 		await page.setViewportSize({ width: 1280, height: 800 });
+		// An upload without an answer keeps trying for a while before it is given up.
+		page.setDefaultTimeout(90_000);
 		let online = false;
 		await page.route('**/api/upload/resumable/init', (route) => (online || !route.request().postData().includes('beach.png') ? route.continue() : route.abort()));
 		await add(page, [['fields.png', paintings[5]], ['sources.zip', Buffer.from('PK')], ['beach.png', paintings[6]], ['song.mp3', Buffer.from('ID3')]]);
@@ -561,6 +592,70 @@ try {
 		assert.equal(await missed.getByRole('button', { name: 'Retry', exact: true }).count(), 0);
 		await missed.getByRole('button', { name: 'Close', exact: true }).click();
 		await page.unroute('**/api/upload/resumable/init');
+	});
+
+	await step('an upload goes on while somebody looks at something else, and says when it is done', async () => {
+		const before = await works(art), held = [];
+		let sent = 0;
+		await page.route('**/api/upload/resumable/init', async (route) => { sent += 1; await new Promise((go) => held.push(go)); await route.continue(); });
+		const next = async (count) => { while (held.length < count) await page.waitForTimeout(50); held[count - 1](); };
+		await add(page, [['far.png', paintings[5]], ['near.png', paintings[6]]]);
+		const going = page.locator('.gallery-sending');
+		await going.getByText('Uploading: 0 of 2 are in.', { exact: false }).waitFor();
+		await openRoom(page, 'lounge');
+		await page.locator('.gallery-channel').waitFor({ state: 'detached' });
+		await next(1);
+		while (held.length < 2) await page.waitForTimeout(50); // the second one is on its way
+		// Coming back shows how far it is, and the first one is there.
+		await openRoom(page, 'art');
+		await going.getByText('Uploading: 1 of 2 are in.', { exact: false }).waitFor();
+		await card(page, 'far.png').waitFor();
+		await picture(page, 'upload-going-on');
+		// More can come after them.
+		await add(page, [['last.png', paintings[4]]]);
+		await going.getByText('1 of 3', { exact: false }).waitFor();
+		await openRoom(page, 'lounge');
+		await page.locator('.gallery-channel').waitFor({ state: 'detached' });
+		await next(2); await next(3);
+		await said(page, 'All 3 files are in art now.');
+		await page.locator('.w-toast').getByRole('button', { name: 'Open', exact: true }).click();
+		for (const name of ['far.png', 'near.png', 'last.png']) await card(page, name).waitFor();
+		assert.equal(await page.locator('.gallery-uploaded').count(), 0, 'it was said already');
+		assert.equal(sent, 3, 'each file was sent once');
+		// What does not get through waits in its gallery.
+		await page.unroute('**/api/upload/resumable/init');
+		await page.route('**/api/upload/resumable/init', async (route) => { await page.waitForTimeout(500); await route.abort(); });
+		await add(page, [['lost.png', paintings[3]]]);
+		await openRoom(page, 'lounge');
+		await said(page, '0 of 1 files made it into art.');
+		await openRoom(page, 'art');
+		await page.unroute('**/api/upload/resumable/init');
+		await page.locator('.gallery-missed').getByText('lost.png', { exact: true }).waitFor();
+		await page.locator('.gallery-missed').getByRole('button', { name: 'Retry', exact: true }).click();
+		await card(page, 'lost.png').waitFor();
+		// Stop ends one that hangs. It keeps the cover it was meant to have, and a file nobody can add uses up no cover.
+		const cover = page.locator('.gallery-hide [role=switch]').first();
+		const on = (state) => page.locator(`.gallery-hide [role=switch][aria-checked=${state}]`).first().waitFor();
+		await cover.click();
+		await add(page, [['sources.zip', Buffer.from('PK')]]);
+		await page.locator('.gallery-skipped').getByText('sources.zip', { exact: true }).waitFor();
+		await on(true);
+		await page.route('**/api/upload/resumable/init', () => {});
+		await add(page, [['hanging.png', paintings[3]]]);
+		await on(false);
+		await going.getByRole('button', { name: 'Stop', exact: true }).click();
+		await going.waitFor({ state: 'detached' });
+		await page.locator('.gallery-missed').getByText('hanging.png', { exact: true }).waitFor();
+		await on(true);
+		await page.unroute('**/api/upload/resumable/init');
+		await page.locator('.gallery-missed').getByRole('button', { name: 'Retry', exact: true }).click();
+		await page.locator('.gallery-card[aria-label="Spoiler. Click to show it"]').first().waitFor();
+		await on(false);
+		await takeOut(art, 'hanging.png');
+		await page.locator('.gallery-card[aria-label="Spoiler. Click to show it"]').first().waitFor({ state: 'detached' });
+		for (const name of ['far.png', 'near.png', 'last.png', 'lost.png']) { await takeOut(art, name); await card(page, name).waitFor({ state: 'detached' }); }
+		assert.deepEqual(await works(art), before);
+		page.setDefaultTimeout(20_000);
 	});
 
 	let link = '';
@@ -741,6 +836,15 @@ try {
 		await tab.locator('.project-tabs button').first().click();
 		await tab.locator('.gallery-channel').waitFor({ state: 'detached' });
 		await tab.close();
+		// Hearing elsewhere that an upload is done leads back to the Gallery page, and not to the board.
+		await page.route('**/api/upload/resumable/init', async (route) => { await page.waitForTimeout(1500); await route.continue(); });
+		await add(page, [['frieze.png', paintings[4]]]);
+		await openRoom(page, 'lounge');
+		await page.locator('.gallery-channel').waitFor({ state: 'detached' });
+		await said(page, 'Your file is in mural now.');
+		await page.unroute('**/api/upload/resumable/init');
+		await page.locator('.w-toast').getByRole('button', { name: 'Open', exact: true }).click();
+		await card(page, 'frieze.png').waitFor();
 	});
 
 	await step('a link to a removed work or place, and one into a room that is closed to this person, say so', async () => {
@@ -796,7 +900,18 @@ try {
 			await viewer(phone).waitFor();
 			await picture(phone, `phone-viewer-${language}`);
 			assert.deepEqual(await tooSmall(phone, '.viewer'), [], `${language}: the viewer`);
-			if (language !== 'en') { await context.close(); continue; }
+			if (language !== 'en') {
+				await phone.locator('.viewer__acts button').last().tap();
+				await phone.route('**/api/upload/resumable/init', () => {});
+				await add(phone, [['far.png', paintings[5]], ['sources.zip', Buffer.from('PK')], ['near.png', paintings[6]]]);
+				await phone.locator('.gallery-sending').waitFor();
+				assert.ok(await phone.locator('.gallery-sending').evaluate((line) => { const { left, top } = line.getBoundingClientRect(); return line.contains(document.elementFromPoint(left + 4, top + 4)); }), 'also for somebody who scrolled down');
+				assert.deepEqual(await tooSmall(phone, '.gallery-told'), [], `${language}: Stop takes a thumb`);
+				await picture(phone, `phone-uploading-${language}`);
+				assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${language}: nor while it uploads`);
+				await context.close();
+				continue;
+			}
 
 			await closeViewer(phone);
 			await card(phone, 'cliff.png').tap();

@@ -28,10 +28,16 @@ mock.module('./groupAccess', () => ({ captureGroupAccess: () => () => true, grou
 let roomOfAlbum: () => Promise<string | null> = async () => null;
 let listedIn: string | undefined;
 let galleriesRead = 0;
+let untilListed: Promise<void> | undefined;
 mock.module('./galleryRef', () => ({ findWorkRoom: () => roomOfAlbum() }));
-mock.module('./referenceSources', () => ({ findReferenceRoom: async () => { galleriesRead += 1; return listedIn; } }));
+mock.module('./referenceSources', () => ({ findReferenceRoom: async () => { galleriesRead += 1; await untilListed; return listedIn; } }));
 const said: string[] = [];
-mock.module('./toast', () => ({ toast: (words: string) => void said.push(words) }));
+const servers = await import('./serverUrl');
+const toasts = await import('./toast');
+mock.module('./toast', () => ({ ...toasts, toast: (words: string) => void said.push(words) }));
+const activeWorkspaceView = writable('chat');
+mock.module('./workspaceNavigationState', () => ({ activeWorkspaceView }));
+mock.module('./serverUrl', () => ({ ...servers, getServerUrl: () => 'https://wabi.test' }));
 const texts = await import('./i18n');
 mock.module('./i18n', () => ({ ...texts, _: writable((key: string) => key) }));
 
@@ -43,6 +49,7 @@ target.addEventListener('wabi:navigate', (event) => events.push((event as Custom
 const { channels, currentChannel } = await import('./channelStore');
 const { openChannel } = await import('./channelNavigation');
 const { navigateToRef } = await import('./navigateToRef');
+const { nextLink } = await import('./linkTurn');
 const { peekPendingNav, clearPendingNav } = await import('./pendingNav');
 
 const ROOMS = [
@@ -155,24 +162,65 @@ describe('a link to a work that does not say its room', () => {
 		expect([get(currentChannel), galleriesRead, said]).toEqual(['ch_2', 1, []]);
 	});
 
-	test('without an answer the galleries this app knows may still have it', async () => {
-		const gone = async () => { throw new TypeError('Failed to fetch'); };
-		start(gone, 'ch_2');
+	test('without an answer it says so, and does not read every gallery over that line', async () => {
+		start(async () => { throw new TypeError('Failed to fetch'); }, 'ch_2');
 		await navigateToRef({ kind: 'gallery_work', workId: work });
-		expect([get(currentChannel), said]).toEqual(['ch_2', []]);
-		start(gone);
-		await navigateToRef({ kind: 'gallery_work', workId: work });
-		expect([get(currentChannel), said]).toEqual(['ch_1', ['messages.jump.work_failed']]);
+		expect([get(currentChannel), galleriesRead, said]).toEqual(['ch_1', 0, ['messages.jump.work_failed']]);
 	});
 
-	test('whoever went on meanwhile stays where they are', async () => {
+	test('a link pressed anywhere else meanwhile counts as the last one too', async () => {
 		let answer!: (room: string) => void;
 		start(() => new Promise((resolve) => { answer = resolve; }));
 		const going = navigateToRef({ kind: 'gallery_work', workId: work });
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		currentChannel.set('dm-1');
+		await soon();
+		nextLink();
 		answer('ch_2');
 		await going;
-		expect([get(currentChannel), peekPendingNav(), said]).toEqual(['dm-1', null, []]);
+		expect([get(currentChannel), peekPendingNav(), said]).toEqual(['ch_1', null, []]);
+	});
+
+	test('a post or a wiki page that is still looked for gives way to a newer link too', async () => {
+		for (const ref of [{ kind: 'forum_post', postId: 'p1' }, { kind: 'wiki_page', pageId: 'w1' }] as const) {
+			let found!: () => void;
+			start(async () => null, 'ch_2');
+			untilListed = new Promise((resolve) => { found = resolve; });
+			const going = navigateToRef(ref);
+			await soon();
+			nextLink();
+			found();
+			await going;
+			untilListed = undefined;
+			expect([get(currentChannel), peekPendingNav()]).toEqual(['ch_1', null]);
+		}
+	});
+
+	const soon = () => new Promise((resolve) => setTimeout(resolve, 20));
+	for (const [where, go] of [
+		['another room', () => currentChannel.set('ch_3')],
+		['a private chat', () => layoutStore.openCenterDm('dm-2')],
+		['a workspace', () => activeWorkspaceView.set('planner')]
+	] as const) test(`whoever opened ${where} meanwhile stays there`, async () => {
+		let answer!: (room: string) => void;
+		activeWorkspaceView.set('chat');
+		start(() => new Promise((resolve) => { answer = resolve; }));
+		const going = navigateToRef({ kind: 'gallery_work', workId: work });
+		await soon();
+		go();
+		answer('ch_2');
+		await going;
+		expect([get(currentChannel) === 'ch_2', peekPendingNav(), said, events]).toEqual([false, null, [], []]);
+	});
+
+	test('of two links the last one counts', async () => {
+		const answers: Array<(room: string) => void> = [];
+		start(() => new Promise((resolve) => { answers.push(resolve); }));
+		const first = navigateToRef({ kind: 'gallery_work', workId: work });
+		await soon();
+		const second = navigateToRef({ kind: 'gallery_work', workId: 'album-9-item-5' });
+		await soon();
+		answers[0]('ch_1'); await first;
+		expect(peekPendingNav()).toBeNull();
+		answers[1]('ch_2'); await second;
+		expect([get(currentChannel), peekPendingNav()]).toEqual(['ch_2', { kind: 'gallery_work', workId: 'album-9-item-5', channelId: 'ch_2' }]);
 	});
 });

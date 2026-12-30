@@ -179,6 +179,8 @@ export function createGalleryFeedbackSession(
 	let loadedKey: string | null = null;
 	/** Deleted here. A list that was read before that and arrives after it must not bring them back. */
 	const deleted = new Set<string>();
+	/** Stood in a list once. One of these that is not there any more was deleted, here or on another device. */
+	const seen = new Set<string>();
 
 	/**
 	 * The comments as the server just listed them. An older list that is still on its way counts no more.
@@ -187,6 +189,7 @@ export function createGalleryFeedbackSession(
 	function show(key: string, rows: GalleryFeedback[], quiet = false): void {
 		seq += 1;
 		listings += 1;
+		for (const row of rows) seen.add(row.feedbackId);
 		loadedKey = key;
 		feedbackListed.set(true);
 		feedbackItems.set(rows.filter((row) => !deleted.has(row.feedbackId)));
@@ -235,6 +238,7 @@ export function createGalleryFeedbackSession(
 		currentKey = null;
 		loadedKey = null;
 		deleted.clear();
+		seen.clear();
 		feedbackListed.set(false);
 		feedbackItems.set([]);
 		feedbackError.set(reason);
@@ -380,6 +384,7 @@ export function createGalleryFeedbackSession(
 		// The same words can stand there already, from an earlier time.
 		const known = loadedKey === key ? new Set(get(feedbackItems).map((row) => row.feedbackId)) : null;
 		let answered = false;
+		const listed = listings;
 		try {
 			const res = await requestFeedback(scope, {
 				method: 'POST',
@@ -399,8 +404,14 @@ export function createGalleryFeedbackSession(
 			// user navigated on, the new view's own load owns the list.
 			const rows = readFeedbackList(data);
 			if (currentKey === key) {
-				if (rows) show(key, rows);
-				else await load(channelId, workId);
+				if (rows && listings === listed) show(key, rows);
+				else if (rows) {
+					// A list that was read meanwhile can be newer than this one, and know what others said since.
+					const mine = rows.find((row) => row.feedbackId === id && !seen.has(row.feedbackId));
+					if (mine) feedbackItems.update((items) => [...items, mine]);
+					feedbackError.set(null);
+					void look(channelId, workId);
+				} else await load(channelId, workId);
 			}
 			return sessionAlive(scope) ? id : null;
 		} catch (err) {
