@@ -3,7 +3,7 @@
 	and what each person or AI said. An AI's approval reads as advice, never as approved.
 -->
 <script lang="ts">
-	import { _ } from '$lib/i18n';
+	import { _, dateLocale } from '$lib/i18n';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { openUploadAndTell } from '$lib/openUpload';
 	import { WorkflowError } from '$lib/business/projectWorkflow';
@@ -32,7 +32,7 @@
 	const DOT = { open: 'w-dot--warn', approved: 'w-dot--ok', changes_requested: 'w-dot--danger', withdrawn: 'w-dot--off' };
 	const MARK = { passed: 'check', failed: 'x', not_run: 'minus' } as const;
 	const who = (userId: number, ai: boolean) => (ai ? $_('pflow.name_ai', { values: { name: nameOf(userId) } }) : nameOf(userId));
-	const day = (micros: number) => new Date(micros / 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+	const day = (micros: number) => new Date(micros / 1000).toLocaleString($dateLocale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 	const said = (row: Verdict) => $_(`pflow.rv_${row.byAi ? 'ai_' : ''}said_${row.verdict}`, { values: { name: who(row.userId, row.byAi) } });
 	const roleName = (item: ReviewItem) => (item.role === 'reference' ? item.label : `${$_(`pflow.rv_role_${item.role}`)}: ${item.label}`);
 
