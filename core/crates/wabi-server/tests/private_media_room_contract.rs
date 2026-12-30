@@ -145,7 +145,7 @@ async fn an_unreadable_private_chat_keeps_its_media_room() {
     let s = Server::start().await;
     let group = chat(&s, "group", ChannelKind::GroupDm).await;
     let [room, gone] = [media_room(&s, &group).await, media_room(&s, "group-gone").await];
-    let path = wabidb::engine::locks::ProjectionState::read_model_path(&s.dir.path().join("wabidb"));
+    let path = wabidb::store::ProjectionState::read_model_path(&s.dir.path().join("wabidb"));
     let changed = rusqlite::Connection::open(path).unwrap()
         .execute("UPDATE channels SET record = ?1 WHERE key = ?2", rusqlite::params![b"corrupt".to_vec(), group.as_bytes()]).unwrap();
     assert_eq!(changed, 1);

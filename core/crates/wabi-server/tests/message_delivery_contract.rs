@@ -21,8 +21,7 @@ use wabi_server::{
 use wabidb::{
     domain::{ChannelKind, MemberRole},
     engine::wabi_store::WabiStore,
-    format::record::RecordKind,
-    sequencer::types::{CommandCommit, EventToWrite},
+    command::{CommandCommit, EventToWrite},
 };
 
 async fn server(path: &Path) -> Arc<AppState> {
@@ -286,27 +285,19 @@ async fn poison_writer(state: &AppState) {
     // Same real durable-then-projection failure as write_visibility_contract.
     // The engine stops writes, but previously applied auth/channel reads work.
     let engine = state.wdb.engine();
-    engine
-        .get_or_create_stream_key("delivery-fault")
-        .await
-        .unwrap();
     assert!(engine
         .run_command(CommandCommit {
             room_owner_precondition: None,
             caller_user_id: 1,
-            caller_device_id: "test".into(),
             command_name: "delivery-fault".into(),
             idempotency_key: None,
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
             events: vec![EventToWrite {
                 stream_id: "delivery-fault".into(),
-                stream_kind: 6,
                 // Malformed identity events are refused before durability. Use
                 // the audit projection to exercise durable application failure.
                 event_type: "role_assigned".into(),
-                record_kind: RecordKind::Event,
-                plaintext: vec![]
+                payload: vec![]
             }],
         })
         .await

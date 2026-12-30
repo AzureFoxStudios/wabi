@@ -311,22 +311,17 @@ async fn unique_voice_channel(state: &Arc<AppState>, name: &str, owner: u64) -> 
     let mut channel = wabidb::domain::Channel::new(&channel_id, name, owner);
     channel.channel_kind = ChannelKind::Voice;
     let engine = state.wdb.engine();
-    engine.get_or_create_stream_key(&channel_id).await.unwrap();
     engine
-        .run_command(wabidb::sequencer::types::CommandCommit {
+        .run_command(wabidb::command::CommandCommit {
             caller_user_id: owner,
-            caller_device_id: "fixture".into(),
             command_name: "unique_voice_channel_fixture".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
-            events: vec![wabidb::sequencer::types::EventToWrite {
+            events: vec![wabidb::command::EventToWrite {
                 stream_id: channel_id.clone(),
                 event_type: "channel_created".into(),
-                stream_kind: 6,
-                record_kind: wabidb::format::record::RecordKind::Event,
-                plaintext: serde_json::to_vec(&channel).unwrap(),
+                payload: serde_json::to_vec(&channel).unwrap(),
             }],
         })
         .await

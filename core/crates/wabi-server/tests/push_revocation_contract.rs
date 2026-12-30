@@ -375,8 +375,7 @@ async fn deactivated_account_gets_no_push() {
         "users",
         f.a.to_be_bytes().to_vec(),
         wabidb::projections::users::encode_record(&user),
-        f.state.wdb.engine().barrier().current(),
-    );
+    ).unwrap();
     assert!(deliverable(&f.state, f.a).await.is_empty(), "an inactive account still gets push");
     assert_eq!(stored(&f.state, f.a).await, ["a-phone"], "the record is kept, not deleted");
 }

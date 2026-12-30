@@ -492,7 +492,7 @@ async fn an_account_number_that_a_file_names_is_not_given_out_again() {
 #[tokio::test]
 async fn readyz_does_not_tell_strangers_the_words_of_a_storage_error() {
     let s = Server::start().await;
-    s.state.wdb.engine().projection_state().insert("users", b"junk".to_vec(), b"junk".to_vec(), 1);
+    s.state.wdb.engine().projection_state().insert("users", b"junk".to_vec(), b"junk".to_vec()).unwrap();
     let error = s.state.wdb.list_users().await.expect_err("the row is damaged").to_string();
     let mut request = Request::get("/readyz").body(Body::empty()).unwrap();
     request.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([127, 0, 0, 1], 3001))));

@@ -3,8 +3,7 @@ use wabi_server::adapter::WdbAdapter;
 use wabidb::{
     crypto::aes_gcm_record::decrypt_record,
     engine::wabi_store::WabiStore,
-    format::record::RecordKind,
-    sequencer::types::{CommandCommit, EventToWrite, ReplayEnvelope},
+    command::{CommandCommit, EventToWrite, ReplayEnvelope},
     stream_log::segment_reader::SegmentReader,
 };
 
@@ -416,18 +415,14 @@ async fn delayed_profile_event_cannot_restore_a_password_from_before_a_reset() {
         .engine()
         .run_command(CommandCommit {
             caller_user_id: uid,
-            caller_device_id: "fixture".into(),
             command_name: "delayed_profile_patch".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
             events: vec![EventToWrite {
                 stream_id: stream,
                 event_type: envelope.event_type,
-                stream_kind: 6,
-                record_kind: RecordKind::Event,
-                plaintext: envelope.payload,
+                payload: envelope.payload,
             }],
         })
         .await
@@ -526,8 +521,7 @@ async fn ambiguous_legacy_login_names_fail_closed_without_breaking_record_decode
         "users",
         record.user_id.to_be_bytes().to_vec(),
         wabidb::projections::users::encode_record(&record),
-        store.engine().barrier().current(),
-    );
+    ).unwrap();
     assert_eq!(store.list_users().await.unwrap().len(), 2);
     assert!(store.get_user_by_username("legacy").await.is_err());
 }

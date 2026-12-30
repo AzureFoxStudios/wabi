@@ -17,11 +17,10 @@ use wabi_server::{
 };
 use wabidb::{
     engine::wabi_store::WabiStore,
-    format::record::RecordKind,
     projections::recovery_codes::{
         code_key, Delta, Operation, Value as CodeValue, EVENT, INDEX, READY, STREAM,
     },
-    sequencer::types::{CommandCommit, EventToWrite},
+    command::{CommandCommit, EventToWrite},
 };
 
 fn config(path: &Path) -> ServerConfig {
@@ -137,7 +136,7 @@ fn code_value(state: &AppState, code: &str) -> CodeValue {
             .wdb
             .engine()
             .projection_state()
-            .get(INDEX, &key)
+            .get(INDEX, &key).unwrap()
             .unwrap(),
     )
     .unwrap()
@@ -171,7 +170,7 @@ async fn issued_and_consumed_codes_survive_replay_without_reimporting_a_stale_fi
         .wdb
         .engine()
         .projection_state()
-        .for_each(INDEX, |_, bytes| rows.extend_from_slice(bytes));
+        .for_each(INDEX, |_, bytes| rows.extend_from_slice(bytes)).unwrap();
     let stored = String::from_utf8(rows).unwrap();
     assert!(!stored.contains(&codes[0]));
     assert!(stored.contains(&digest(&codes[0])));
@@ -881,22 +880,17 @@ async fn interrupted_legacy_import_resumes_in_bounded_batches_without_publishing
     let original = serde_json::to_string(&legacy).unwrap();
     std::fs::write(&file, &original).unwrap();
     let db = WdbAdapter::open(&dir.path().join("wabidb")).await.unwrap();
-    db.engine().get_or_create_stream_key(STREAM).await.unwrap();
     db.engine()
         .run_command(CommandCommit {
             caller_user_id: 0,
-            caller_device_id: "partial-import".into(),
             command_name: "partial-import".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
             events: vec![EventToWrite {
                 stream_id: STREAM.into(),
                 event_type: EVENT.into(),
-                stream_kind: 6,
-                record_kind: RecordKind::Event,
-                plaintext: serde_json::to_vec(&Delta {
+                payload: serde_json::to_vec(&Delta {
                     schema_version: 1,
                     migration: true,
                     operations: vec![Operation::Issue {
@@ -909,7 +903,7 @@ async fn interrupted_legacy_import_resumes_in_bounded_batches_without_publishing
         })
         .await
         .unwrap();
-    assert!(db.engine().projection_state().get(INDEX, READY).is_none());
+    assert!(db.engine().projection_state().get(INDEX, READY).unwrap().is_none());
     drop(db);
     let state = reopen_server(dir.path()).await;
     assert_eq!(*state.recovery_codes.read().await, legacy);
@@ -917,7 +911,7 @@ async fn interrupted_legacy_import_resumes_in_bounded_batches_without_publishing
         .wdb
         .engine()
         .projection_state()
-        .get(INDEX, READY)
+        .get(INDEX, READY).unwrap()
         .is_some());
     assert_eq!(std::fs::read_to_string(file).unwrap(), original);
     assert!(state.consume_recovery_code("legacy-0", 8).await.unwrap());

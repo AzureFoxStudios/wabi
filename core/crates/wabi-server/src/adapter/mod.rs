@@ -25,13 +25,12 @@ use wabidb::domain::{
 use wabidb::engine::wabi_store::WabiStore;
 use wabidb::engine::{WabiDbConfig, WabiDbEngine};
 use wabidb::error::{Result, WabiError};
-use wabidb::format::record::RecordKind;
 use wabidb::projections::lore::LoreRepoRecord;
 use wabidb::projections::payments::{
     PaymentAccountLinkRecord, PaymentIntentRecord, PaymentUserBlockRecord,
 };
 use wabidb::projections::query::QueryableProjection;
-use wabidb::sequencer::types::{CommandCommit, EventToWrite, RoomOwnerPrecondition};
+use wabidb::command::{CommandCommit, EventToWrite, RoomOwnerPrecondition};
 
 pub(crate) mod friends;
 pub mod album_items;
@@ -227,16 +226,6 @@ impl WdbAdapter {
         })
     }
 
-    /// Open the engine with a passphrase-derived bootstrap key (production).
-    pub async fn open_with_passphrase(
-        data_dir: PathBuf,
-        passphrase: String,
-        salt: [u8; 16],
-    ) -> Result<Self> {
-        let config = WabiDbConfig::from_passphrase(data_dir, passphrase, salt);
-        Self::open_with_config(config).await
-    }
-
     pub fn roster_revision(&self) -> u64 {
         self.roster_revision.load(Ordering::Acquire)
     }
@@ -270,7 +259,7 @@ impl WdbAdapter {
         command: &str,
     ) -> Result<RoomOwnerPrecondition> {
         use wabidb::projections::room_placement::{decode, INDEX};
-        let Some(bytes) = self.engine.projection_state().get(INDEX, channel_id.as_bytes()) else {
+        let Some(bytes) = self.engine.projection_state().get(INDEX, channel_id.as_bytes())? else {
             return Ok(RoomOwnerPrecondition {
                 channel_id: channel_id.into(),
                 owner_node_id: self.engine.local_node_id().to_owned(),
@@ -346,7 +335,7 @@ impl WdbAdapter {
     /// deleted DM advances the old epoch instead of replaying epoch one.
     fn placement_event_for_created_id(&self, channel_id: &str) -> Result<EventToWrite> {
         use wabidb::projections::room_placement::{decode, stream_id, RoomPlacementRecord, EVENT, INDEX};
-        let epoch = match self.engine.projection_state().get(INDEX, channel_id.as_bytes()) {
+        let epoch = match self.engine.projection_state().get(INDEX, channel_id.as_bytes())? {
             Some(bytes) => {
                 let previous = decode(&bytes)?;
                 if previous.channel_id != channel_id || previous.owner_node_id != self.engine.local_node_id() {
@@ -365,9 +354,7 @@ impl WdbAdapter {
         Ok(EventToWrite {
             stream_id: stream_id(channel_id),
             event_type: EVENT.into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: Self::payload_json(&RoomPlacementRecord {
+            payload: Self::payload_json(&RoomPlacementRecord {
                 schema_version: 1,
                 channel_id: channel_id.into(),
                 epoch,
@@ -420,7 +407,7 @@ impl WdbAdapter {
                     true
                 }
             },
-        );
+        )?;
         result
     }
 
@@ -436,8 +423,7 @@ impl WdbAdapter {
         command_name: &str,
         stream_id: String,
         event_type: &str,
-        stream_kind: u8,
-        plaintext: Vec<u8>,
+        payload: Vec<u8>,
         essential: bool,
         idempotency_key: Option<String>,
     ) -> Result<u64> {
@@ -449,8 +435,7 @@ impl WdbAdapter {
             command_name,
             stream_id,
             event_type,
-            stream_kind,
-            plaintext,
+            payload,
             essential,
             idempotency_key,
             room_owner_precondition,
@@ -465,8 +450,7 @@ impl WdbAdapter {
         command_name: &str,
         stream_id: String,
         event_type: &str,
-        stream_kind: u8,
-        plaintext: Vec<u8>,
+        payload: Vec<u8>,
         essential: bool,
         idempotency_key: Option<String>,
     ) -> Result<u64> {
@@ -476,8 +460,7 @@ impl WdbAdapter {
             command_name,
             stream_id,
             event_type,
-            stream_kind,
-            plaintext,
+            payload,
             essential,
             idempotency_key,
             Some(precondition),
@@ -491,39 +474,23 @@ impl WdbAdapter {
         command_name: &str,
         stream_id: String,
         event_type: &str,
-        stream_kind: u8,
-        plaintext: Vec<u8>,
+        payload: Vec<u8>,
         essential: bool,
         idempotency_key: Option<String>,
         room_owner_precondition: Option<RoomOwnerPrecondition>,
     ) -> Result<u64> {
-        let event_type_owned = event_type.to_string();
         // The room, not the stream: an album's stream is not its room's id.
         let room_id = room_owner_precondition.as_ref().map(|room| room.channel_id.clone());
-        let stream_id_for_cmd = stream_id.clone();
-        let plaintext_for_cmd = plaintext;
         // Held until the write is saved, so a delete that is closing one of the
         // files named here sees this use.
-        let _names_upload = self.upload_writes.begin(event_type, &plaintext_for_cmd).await;
-        // Ensure the stream has an encryption key (derived from bootstrap key).
-        self.engine
-            .get_or_create_stream_key(&stream_id_for_cmd)
-            .await?;
+        let _names_upload = self.upload_writes.begin(event_type, &payload).await;
         let cmd = CommandCommit {
             room_owner_precondition,
             caller_user_id,
-            caller_device_id: "primary".into(),
             command_name: command_name.into(),
             idempotency_key,
-            events: vec![EventToWrite {
-                stream_id: stream_id_for_cmd,
-                event_type: event_type_owned.clone(),
-                stream_kind,
-                record_kind: RecordKind::Event,
-                plaintext: plaintext_for_cmd,
-            }],
+            events: vec![EventToWrite { stream_id, event_type: event_type.into(), payload }],
             essential,
-            response_tx: tokio::sync::oneshot::channel().0,
         };
         // Mark both sides of the commit. A roster build racing a write must
         // never cache a pre-commit view under the post-commit revision.
@@ -543,7 +510,7 @@ impl WdbAdapter {
     }
 
     /// Serialize a JSON-serializable value into bytes for use as the
-    /// `plaintext` payload of an `EventToWrite`.
+    /// payload of an `EventToWrite`.
     fn payload_json<T: serde::Serialize>(value: &T) -> Result<Vec<u8>> {
         serde_json::to_vec(value).map_err(|e| WabiError::Validation {
             command: "serialize".into(),
@@ -655,7 +622,6 @@ impl WabiStore for WdbAdapter {
                 "create_user",
                 "users".into(),
                 "user_registered",
-                6, // 6 = other
                 payload,
                 true,
                 None,
@@ -716,7 +682,6 @@ impl WabiStore for WdbAdapter {
             "update_channel",
             format!("channels:{}", channel_id),
             "channel_updated",
-            1,
             Self::payload_json(&payload)?,
             false,
             None,
@@ -745,7 +710,6 @@ impl WabiStore for WdbAdapter {
             "add_reaction",
             format!("reactions:{}", message_id),
             "reaction_added",
-            6,
             payload,
             false,
             None,
@@ -776,7 +740,6 @@ impl WabiStore for WdbAdapter {
             "add_channel_member",
             format!("channel_members:{}", channel_id),
             "channel_member_added",
-            1,
             payload,
             false,
             None,
@@ -801,7 +764,6 @@ impl WabiStore for WdbAdapter {
             "remove_channel_member",
             format!("channel_members:{}", channel_id),
             "channel_member_removed",
-            1,
             payload,
             false,
             None,
@@ -829,7 +791,6 @@ impl WabiStore for WdbAdapter {
             "ban_user",
             format!("bans:{}", channel_id),
             "ban_added",
-            1,
             Self::payload_json(&payload)?,
             false,
             None,
@@ -855,7 +816,6 @@ impl WabiStore for WdbAdapter {
             "unban_user",
             format!("bans:{}", channel_id),
             "ban_removed",
-            1,
             Self::payload_json(&payload)?,
             false,
             None,
@@ -871,7 +831,6 @@ impl WabiStore for WdbAdapter {
             "touch_user",
             format!("user:{}", user_id),
             "user_touched",
-            6,
             Self::payload_json(&payload)?,
             false,
             None,
@@ -913,7 +872,6 @@ impl WabiStore for WdbAdapter {
             "update_user",
             format!("user:{}", user_id),
             "user_updated",
-            6,
             payload,
             true,
             None,
@@ -934,7 +892,6 @@ impl WabiStore for WdbAdapter {
             "delete_user",
             "users".into(),
             "user_deleted",
-            6,
             payload,
             true,
             None,
@@ -955,7 +912,7 @@ impl WabiStore for WdbAdapter {
             // this is a placeholder. The wabi-server's adapter can build its
             // own stream-id list from typed reads instead.
             out.push(String::new());
-        });
+        })?;
         Ok(out.into_iter().filter(|s| !s.is_empty()).collect())
     }
 
@@ -994,7 +951,7 @@ impl WabiStore for WdbAdapter {
         use wabidb::projections::users::decode_record;
         let state = self.engine.projection_state();
         let key = user_id.to_be_bytes().to_vec();
-        match state.get("users", &key) {
+        match state.get("users", &key)? {
             Some(bytes) => {
                 let record = decode_record(&bytes)?;
                 Ok(Some(User::from(record)))
@@ -1047,7 +1004,6 @@ impl WabiStore for WdbAdapter {
             "set_owner",
             "server_meta".into(),
             "owner_claimed",
-            6,
             payload,
             true,
             None,
@@ -1149,7 +1105,7 @@ impl WabiStore for WdbAdapter {
                     out.push(b);
                 }
             }
-        });
+        })?;
         Ok(out)
     }
 
@@ -1162,7 +1118,7 @@ impl WabiStore for WdbAdapter {
                     out.push(r);
                 }
             }
-        });
+        })?;
         Ok(out)
     }
 
@@ -1199,7 +1155,6 @@ impl WabiStore for WdbAdapter {
             "delete_channel",
             format!("channels:{}", channel_id),
             "channel_deleted",
-            1, // 1 = channel
             Self::payload_json(&payload)?,
             true,
             None,
@@ -1347,7 +1302,6 @@ impl WabiStore for WdbAdapter {
             "clear_channel_messages",
             channel_id.to_string(),
             "channel_messages_cleared",
-            1,
             payload,
             true,
             None,
@@ -1374,7 +1328,6 @@ impl WabiStore for WdbAdapter {
                     "delete_message",
                     record.channel_id.clone(),
                     "message_deleted",
-                    1,
                     payload,
                     true,
                     None,
@@ -1414,7 +1367,6 @@ impl WabiStore for WdbAdapter {
                 "edit_message",
                 record.channel_id.clone(),
                 "message_edited",
-                1,
                 payload,
                 true,
                 None,
@@ -1444,7 +1396,6 @@ impl WabiStore for WdbAdapter {
             "remove_reaction",
             format!("reactions:{}:{}:removed", message_id, emote),
             "reaction_removed",
-            6,
             payload,
             false,
             None,
@@ -1478,7 +1429,6 @@ impl WabiStore for WdbAdapter {
             "mute_user",
             format!("mutes:{}:{}", channel_id, target_user_id),
             "user_muted",
-            1,
             Self::payload_json(&payload)?,
             true,
             None,
@@ -1503,7 +1453,6 @@ impl WabiStore for WdbAdapter {
             "unmute_user",
             format!("mutes:{}:{}", channel_id, target_user_id),
             "user_unmuted",
-            1,
             Self::payload_json(&payload)?,
             true,
             None,
@@ -1535,7 +1484,6 @@ impl WabiStore for WdbAdapter {
             "deafen_user",
             format!("deafens:{}:{}", channel_id, target_user_id),
             "user_deafened",
-            1,
             Self::payload_json(&payload)?,
             true,
             None,
@@ -1556,7 +1504,6 @@ impl WabiStore for WdbAdapter {
             "undeafen_user",
             format!("deafens:{}:{}", channel_id, target_user_id),
             "user_undeafened",
-            1,
             Self::payload_json(&serde_json::json!({
                 "channel_id": channel_id,
                 "target_user_id": target_user_id,
@@ -1585,7 +1532,7 @@ impl WabiStore for WdbAdapter {
             if let Ok(e) = decode_record(value) {
                 out.push(e);
             }
-        });
+        })?;
         Ok(out)
     }
 
@@ -1627,7 +1574,6 @@ impl WabiStore for WdbAdapter {
             "upsert_emote",
             "emotes".into(),
             "emote_upserted",
-            6,
             payload,
             false,
             None,
@@ -1642,7 +1588,6 @@ impl WabiStore for WdbAdapter {
             "delete_emote",
             "emotes".into(),
             "emote_deleted",
-            6,
             format!("emo_{}", name).into_bytes(),
             false,
             None,
@@ -1660,7 +1605,7 @@ impl WabiStore for WdbAdapter {
                     out.push(r);
                 }
             }
-        });
+        })?;
         Ok(out)
     }
 
@@ -1683,7 +1628,6 @@ impl WabiStore for WdbAdapter {
             "upsert_webhook",
             format!("webhooks:{}", channel_id),
             "webhook_upserted",
-            1,
             payload,
             false,
             None,
@@ -1702,7 +1646,7 @@ impl WabiStore for WdbAdapter {
                     out.push(w);
                 }
             }
-        });
+        })?;
         Ok(out)
     }
 
@@ -1711,7 +1655,7 @@ impl WabiStore for WdbAdapter {
         use wabidb::projections::layouts::encode_key;
         let state = self.engine.projection_state();
         let key = encode_key(user_id);
-        match state.get("user_layouts", &key) {
+        match state.get("user_layouts", &key)? {
             Some(bytes) => match decode_record(&bytes) {
                 Ok(layout) => Ok(Some(layout)),
                 Err(e) => Err(wabidb::error::WabiError::Validation {
@@ -1737,7 +1681,6 @@ impl WabiStore for WdbAdapter {
             "upsert_user_layout",
             format!("user_layouts:{}", user_id),
             "user_layout_upserted",
-            6,
             payload,
             false,
             None,
@@ -1750,7 +1693,7 @@ impl WabiStore for WdbAdapter {
         use wabidb::projections::whiteboard_docs::{decode_record, encode_key};
         let state = self.engine.projection_state();
         let key = encode_key(board_id);
-        match state.get("whiteboard_docs", &key) {
+        match state.get("whiteboard_docs", &key)? {
             Some(bytes) => match decode_record(&bytes) {
                 Ok(doc) => Ok(Some(doc.doc_json)),
                 Err(e) => Err(wabidb::error::WabiError::Validation {
@@ -1778,7 +1721,6 @@ impl WabiStore for WdbAdapter {
             "put_whiteboard_doc",
             format!("whiteboard_docs:{}", board_id),
             "whiteboard_doc_upserted",
-            6,
             payload,
             false,
             None,
@@ -1790,7 +1732,7 @@ impl WabiStore for WdbAdapter {
     async fn get_channel_retention(&self, channel_id: &str) -> Result<Option<RetentionPolicy>> {
         let state = self.engine.projection_state();
         let key = channel_id.as_bytes().to_vec();
-        match state.get("channel_retention", &key) {
+        match state.get("channel_retention", &key)? {
             Some(bytes) => Ok(Some(Self::decode::<RetentionPolicy>(&bytes)?)),
             None => Ok(None),
         }
@@ -1813,7 +1755,6 @@ impl WabiStore for WdbAdapter {
             "upsert_channel_retention",
             format!("channel_retention:{}", channel_id),
             "channel_retention_upserted",
-            1,
             Self::payload_json(&payload)?,
             false,
             None,
@@ -1839,7 +1780,6 @@ impl WabiStore for WdbAdapter {
             "upsert_member_role",
             format!("member_roles:{}", channel_id),
             "member_role_upserted",
-            6,
             Self::payload_json(&payload)?,
             false,
             None,
@@ -1887,7 +1827,6 @@ impl WabiStore for WdbAdapter {
                     "ingest_rbac_assign_role",
                     format!("rbac:{}", workspace_id),
                     "role_assigned",
-                    6,
                     Self::payload_json(&pl)?,
                     false,
                     None,
@@ -1914,7 +1853,6 @@ impl WabiStore for WdbAdapter {
                     "ingest_rbac_remove_role",
                     format!("rbac:{}", workspace_id),
                     "role_removed",
-                    6,
                     Self::payload_json(&pl)?,
                     false,
                     None,
@@ -1941,7 +1879,6 @@ impl WabiStore for WdbAdapter {
                     "ingest_badges_assign_badge",
                     format!("badges:user-{}", user_id),
                     "badge_assigned",
-                    6,
                     Self::payload_json(&pl)?,
                     false,
                     None,
@@ -1963,7 +1900,6 @@ impl WabiStore for WdbAdapter {
                     "ingest_badges_remove_badge",
                     format!("badges:user-{}", user_id),
                     "badge_removed",
-                    6,
                     Self::payload_json(&pl)?,
                     false,
                     None,
@@ -1982,7 +1918,6 @@ impl WabiStore for WdbAdapter {
                     "ingest_channel_update_settings",
                     format!("channel_settings:{}", channel_id),
                     "channel_settings_updated",
-                    1,
                     Self::payload_json(&pl)?,
                     false,
                     None,
@@ -2008,7 +1943,6 @@ impl WabiStore for WdbAdapter {
                     "ingest_channel_update",
                     format!("channels:{}", channel_id),
                     "channel_updated",
-                    1,
                     Self::payload_json(&pl)?,
                     false,
                     None,
@@ -2030,7 +1964,6 @@ impl WabiStore for WdbAdapter {
                     "ingest_payment_event",
                     "payments".into(),
                     &format!("payment_{}", op),
-                    6,
                     Self::payload_json(&pl)?,
                     false,
                     None,
@@ -2229,7 +2162,7 @@ impl WabiStore for WdbAdapter {
         match self
             .engine
             .projection_state()
-            .get(call_sessions::INDEX_NAME, &key)
+            .get(call_sessions::INDEX_NAME, &key)?
         {
             Some(bytes) => Ok(Some(call_sessions::decode_value(&bytes)?)),
             None => Ok(None),
@@ -2246,7 +2179,7 @@ impl WabiStore for WdbAdapter {
         let Some(keys_bytes) = self
             .engine
             .projection_state()
-            .get(call_participants::INDEX_NAME, &secondary_key)
+            .get(call_participants::INDEX_NAME, &secondary_key)?
         else {
             return Ok(participants);
         };
@@ -2261,7 +2194,7 @@ impl WabiStore for WdbAdapter {
             if let Some(bytes) = self
                 .engine
                 .projection_state()
-                .get(call_participants::INDEX_NAME, &pk)
+                .get(call_participants::INDEX_NAME, &pk)?
             {
                 participants.push(call_participants::decode_value(&bytes)?);
             }
@@ -2300,7 +2233,7 @@ impl WabiStore for WdbAdapter {
                     Err(e) => decode_error = Some(e),
                 }
             },
-        );
+        )?;
         signals.sort_by_key(|s| s.signal_id);
         if let Some(error) = decode_error {
             return Err(error);
@@ -2376,7 +2309,6 @@ impl WabiStore for WdbAdapter {
                 "create_album",
                 format!("albums:{}", scope_id),
                 "album_created",
-                6,
                 payload,
                 true,
                 None,
@@ -2412,7 +2344,6 @@ impl WabiStore for WdbAdapter {
                 "delete_album",
                 format!("albums:{}", scope_id),
                 "album_deleted",
-                6,
                 payload,
                 true,
                 None,
@@ -2461,7 +2392,6 @@ impl WabiStore for WdbAdapter {
                 "delete_item",
                 format!("album_items:{}", album_id),
                 "album_item_removed",
-                6,
                 payload,
                 true,
                 None,
@@ -2537,7 +2467,6 @@ impl WabiStore for WdbAdapter {
                 "create_wiki_page",
                 channel_id.to_string(),
                 "wiki_page_created",
-                6,
                 payload,
                 true,
                 None,
@@ -2584,7 +2513,6 @@ impl WabiStore for WdbAdapter {
                         "create_wiki_revision",
                         channel_id.to_string(),
                         "wiki_revision_created",
-                        6,
                         rev_payload,
                         true,
                         None,
@@ -2638,7 +2566,6 @@ impl WabiStore for WdbAdapter {
             "update_wiki_page",
             channel_id.to_string(),
             "wiki_page_edited",
-            6,
             payload,
             true,
             None,
@@ -2665,7 +2592,6 @@ impl WabiStore for WdbAdapter {
                 "delete_wiki_page",
                 channel_id.to_string(),
                 "wiki_page_deleted",
-                6,
                 payload,
                 true,
                 None,
@@ -2784,7 +2710,6 @@ impl WabiStore for WdbAdapter {
                 "create_forum_thread",
                 channel_id.to_string(),
                 "forum_thread_created",
-                6,
                 payload,
                 true,
                 None,
@@ -2828,7 +2753,6 @@ impl WabiStore for WdbAdapter {
                 "create_forum_post",
                 channel_id.to_string(),
                 "forum_post_created",
-                6,
                 payload,
                 true,
                 None,
@@ -2891,7 +2815,6 @@ impl WabiStore for WdbAdapter {
             "update_forum_post",
             channel_id.to_string(),
             "forum_post_edited",
-            6,
             payload,
             true,
             None,
@@ -2920,7 +2843,6 @@ impl WabiStore for WdbAdapter {
                 "delete_forum_post",
                 channel_id.to_string(),
                 "forum_post_deleted",
-                6,
                 payload,
                 true,
                 None,
@@ -2951,7 +2873,6 @@ impl WabiStore for WdbAdapter {
             "vote_forum_post",
             channel_id.to_string(),
             "forum_post_voted",
-            6,
             payload,
             true,
             None,
@@ -2979,7 +2900,6 @@ impl WabiStore for WdbAdapter {
             "mark_forum_solution",
             channel_id.to_string(),
             "forum_post_solution_set",
-            6,
             payload,
             true,
             None,
@@ -3012,7 +2932,6 @@ impl WabiStore for WdbAdapter {
                 "update_forum_thread_meta",
                 channel_id.to_string(),
                 "forum_thread_meta_updated",
-                6,
                 payload,
                 true,
                 None,
@@ -3082,7 +3001,6 @@ impl WabiStore for WdbAdapter {
                 "create_incident",
                 channel_id.to_string(),
                 "incident_created",
-                6,
                 payload,
                 true,
                 None,
@@ -3140,7 +3058,6 @@ impl WabiStore for WdbAdapter {
             "update_incident",
             channel_id.to_string(),
             "incident_updated",
-            6,
             payload,
             true,
             None,
@@ -3170,7 +3087,6 @@ impl WabiStore for WdbAdapter {
                 "resolve_incident",
                 channel_id.to_string(),
                 "incident_resolved",
-                6,
                 payload,
                 true,
                 None,
@@ -3199,7 +3115,6 @@ impl WabiStore for WdbAdapter {
             "upsert_payment_policy",
             "payments".to_string(),
             "payment_policy_upserted",
-            6,
             payload,
             true,
             None,
@@ -3231,7 +3146,6 @@ impl WabiStore for WdbAdapter {
             "upsert_payment_account_link",
             "payments".to_string(),
             "payment_account_link_upserted",
-            6,
             payload,
             true,
             None,
@@ -3253,7 +3167,6 @@ impl WabiStore for WdbAdapter {
             "delete_payment_account_link",
             "payments".to_string(),
             "payment_account_link_deleted",
-            6,
             payload,
             true,
             None,
@@ -3270,7 +3183,6 @@ impl WabiStore for WdbAdapter {
             "create_payment_intent",
             "payments".to_string(),
             "payment_intent_created",
-            6,
             payload,
             true,
             None,
@@ -3329,7 +3241,6 @@ impl WabiStore for WdbAdapter {
             "confirm_payment_intent",
             "payments".to_string(),
             "payment_intent_confirmed",
-            6,
             payload,
             true,
             None,
@@ -3364,7 +3275,6 @@ impl WabiStore for WdbAdapter {
             "reject_payment_intent",
             "payments".to_string(),
             "payment_intent_rejected",
-            6,
             payload,
             true,
             None,
@@ -3390,7 +3300,6 @@ impl WabiStore for WdbAdapter {
             "upsert_payment_user_block",
             "payments".to_string(),
             "payment_user_block_upserted",
-            6,
             payload,
             true,
             None,
@@ -3412,7 +3321,6 @@ impl WabiStore for WdbAdapter {
             "delete_payment_user_block",
             "payments".to_string(),
             "payment_user_block_deleted",
-            6,
             payload,
             true,
             None,
@@ -3490,7 +3398,6 @@ impl WabiStore for WdbAdapter {
                 "send_dm_message",
                 dm_id.to_string(),
                 "dm_message_created",
-                2,
                 payload,
                 true,
                 None,
@@ -3521,7 +3428,6 @@ impl WabiStore for WdbAdapter {
             "lore_create_repo",
             channel_id.to_string(),
             "lore_repo_registered",
-            6,
             payload,
             true,
             None,
@@ -3537,7 +3443,6 @@ impl WabiStore for WdbAdapter {
             "lore_delete_repo",
             channel_id.to_string(),
             "lore_repo_deleted",
-            6,
             payload,
             true,
             None,
@@ -3569,7 +3474,6 @@ impl WabiStore for WdbAdapter {
             "lore_set_binding",
             binding.channel_id.to_string(),
             "lore_binding_set",
-            6,
             payload,
             true,
             None,
@@ -3585,7 +3489,6 @@ impl WabiStore for WdbAdapter {
             "lore_remove_binding",
             channel_id.to_string(),
             "lore_binding_removed",
-            6,
             payload,
             true,
             None,
@@ -3622,7 +3525,6 @@ impl WabiStore for WdbAdapter {
             "lore_record_promote",
             record.channel_id.to_string(),
             "lore_promoted",
-            6,
             payload,
             true,
             None,
@@ -3675,7 +3577,6 @@ impl WabiStore for WdbAdapter {
             "lore_commit",
             channel_id.to_string(),
             "lore_commit",
-            6,
             payload,
             true,
             None,
@@ -3721,7 +3622,6 @@ impl WabiStore for WdbAdapter {
                 "lore_file_change",
                 channel_id.to_string(),
                 "lore_file_change",
-                6,
                 payload,
                 true,
                 None,
@@ -3763,7 +3663,6 @@ impl WabiStore for WdbAdapter {
             "lore_mint_token",
             channel_id.to_string(),
             "lore_token_minted",
-            6,
             payload,
             true,
             None,
@@ -3779,7 +3678,6 @@ impl WabiStore for WdbAdapter {
             "lore_revoke_token",
             "lore-tokens".to_string(),
             "lore_token_revoked",
-            6,
             payload,
             true,
             None,
@@ -3872,7 +3770,6 @@ impl WabiStore for WdbAdapter {
                 "upload_gallery_work",
                 channel_id.to_string(),
                 "gallery_work_uploaded",
-                6,
                 payload,
                 true,
                 None,
@@ -3929,7 +3826,6 @@ impl WabiStore for WdbAdapter {
             "edit_gallery_work",
             channel_id.to_string(),
             "gallery_work_edited",
-            6,
             payload,
             true,
             None,
@@ -3957,7 +3853,6 @@ impl WabiStore for WdbAdapter {
                 "delete_gallery_work",
                 channel_id.to_string(),
                 "gallery_work_deleted",
-                6,
                 payload,
                 true,
                 None,
@@ -4012,7 +3907,6 @@ impl WabiStore for WdbAdapter {
                 "add_gallery_feedback",
                 channel_id.to_string(),
                 "gallery_feedback_added",
-                6,
                 payload,
                 false,
                 None,
@@ -4042,7 +3936,6 @@ impl WabiStore for WdbAdapter {
                 "delete_gallery_feedback",
                 channel_id.to_string(),
                 "gallery_feedback_deleted",
-                6,
                 payload,
                 true,
                 None,
@@ -4116,7 +4009,7 @@ impl WdbAdapter {
         Self::rooms_where(lineage, |room| {
             use wabidb::projections::voice_restrictions::{decode_mute, encode_key, is_muted, MUTES};
             if Self::is_owner_account(state, user_id) {
-                let own = state.get(MUTES, &encode_key(room, user_id)).and_then(|bytes| decode_mute(&bytes).ok());
+                let own = state.get(MUTES, &encode_key(room, user_id))?.and_then(|bytes| decode_mute(&bytes).ok());
                 if own.is_some_and(|row| Self::by_somebody_else(row.muted_by_user_id, user_id)) { return Ok(false); }
             }
             is_muted(state, room, user_id, now)
@@ -4128,7 +4021,7 @@ impl WdbAdapter {
         Self::rooms_where(lineage, |room| {
             use wabidb::projections::voice_restrictions::{decode_deafen, encode_key, is_deafened, DEAFENS};
             if Self::is_owner_account(state, user_id) {
-                let own = state.get(DEAFENS, &encode_key(room, user_id)).and_then(|bytes| decode_deafen(&bytes).ok());
+                let own = state.get(DEAFENS, &encode_key(room, user_id))?.and_then(|bytes| decode_deafen(&bytes).ok());
                 if own.is_some_and(|row| Self::by_somebody_else(row.deafened_by_user_id, user_id)) { return Ok(false); }
             }
             is_deafened(state, room, user_id)
@@ -4143,7 +4036,7 @@ impl WdbAdapter {
     /// What somebody else put on the owner before they became the owner holds
     /// nothing. A record without a name, or a damaged one, still counts: the owner
     /// lifts it.
-    fn is_owner_account(state: &wabidb::engine::locks::ProjectionState, user_id: u64) -> bool {
+    fn is_owner_account(state: &wabidb::store::ProjectionState, user_id: u64) -> bool {
         wabidb::projections::owner::OwnerProjection::get_owner(state) == Some(user_id)
     }
 
@@ -4174,7 +4067,7 @@ impl WdbAdapter {
                 } else {
                     decode_deafen(bytes).map(|_| true)
                 };
-            });
+            })?;
         }
         live
     }
@@ -4225,16 +4118,12 @@ impl WdbAdapter {
                     EventToWrite {
                         stream_id: "channels".into(),
                         event_type: "channel_created".into(),
-                        stream_kind: 6,
-                        record_kind: RecordKind::Event,
-                        plaintext: Self::payload_json(&channel)?,
+                        payload: Self::payload_json(&channel)?,
                     },
                     EventToWrite {
                         stream_id: INIT_STREAM.into(),
                         event_type: INIT_EVENT.into(),
-                        stream_kind: 6,
-                        record_kind: RecordKind::Event,
-                        plaintext: Self::payload_json(&initial_placement)?,
+                        payload: Self::payload_json(&initial_placement)?,
                     },
                 ],
                 None,
@@ -4362,7 +4251,7 @@ mod breakout_channel_security_tests {
             "parent authority must be in the creation commit, not a later patch");
         assert_eq!(adapter.get_channel(&child).await.unwrap().unwrap().parent_id.as_deref(), Some(parent.as_str()));
         drop(adapter);
-        wabidb::engine::locks::ProjectionState::remove_saved_projections_for_tests(dir.path());
+        wabidb::store::ProjectionState::remove_saved_projections_for_tests(dir.path());
         // Dropping does not wait for the engine to stop: retry only on
         // `AlreadyRunning`, every 10 ms, up to 5 s.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);

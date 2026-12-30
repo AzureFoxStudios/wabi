@@ -541,7 +541,7 @@ async fn legacy_roster_imports_once_and_database_wins_over_stale_sidecar() {
         .wdb
         .engine()
         .projection_state()
-        .get(projection::INDEX, projection::KEY)
+        .get(projection::INDEX, projection::KEY).unwrap()
         .is_some());
     state
         .community_roster
@@ -876,7 +876,7 @@ async fn admin_upload_revocation_commits_before_success_response() {
         .wdb
         .engine()
         .projection_state()
-        .get(projection::INDEX, b"private.bin")
+        .get(projection::INDEX, b"private.bin").unwrap()
         .expect("revocation event applied before API acknowledgement");
     assert_eq!(projection::decode(&event).unwrap().filename, "private.bin");
 }
@@ -1562,7 +1562,7 @@ async fn encrypted_stopped_move_preserves_community_id_and_retires_original() {
         if let Ok(user) = wabidb::projections::users::decode_record(value) {
             after_move_user |= user.username == "after-move";
         }
-    });
+    }).unwrap();
     assert!(
         after_move_user,
         "the inactive copy lost the new Authority's write"
@@ -2095,7 +2095,7 @@ async fn new_names_may_hold_ordinary_emoji_but_not_a_hidden_twin() {
         named.username = "older_a".into();
         named.handle = None;
         named.password_hash = bcrypt::hash("named-password", 4).unwrap();
-        projections.insert("users", named.user_id.to_be_bytes().to_vec(), encode_record(&named), state.wdb.engine().barrier().current());
+        projections.insert("users", named.user_id.to_be_bytes().to_vec(), encode_record(&named)).unwrap();
     }
     for (typed, password, expected) in [
         ("older_a", "password123", StatusCode::UNAUTHORIZED),

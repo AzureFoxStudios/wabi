@@ -7,7 +7,7 @@ use wabidb::projections::game_profiles::{self,GameProfileRecord};
 pub(crate) static GAME_PROFILE_WRITES:tokio::sync::Mutex<()>=tokio::sync::Mutex::const_new(());
 impl WdbAdapter {
     pub fn get_game_profile(&self,user_id:u64)->ApiResult<GameProfileRecord> {
-        self.engine.projection_state().get(game_profiles::INDEX,&user_id.to_be_bytes())
+        self.engine.projection_state().get(game_profiles::INDEX,&user_id.to_be_bytes())?
             .map(|v|game_profiles::decode(&v)).transpose().map_err(AppError::from)
             .map(|r|r.unwrap_or_else(||GameProfileRecord::empty(user_id)))
     }
@@ -26,10 +26,9 @@ impl WdbAdapter {
         // A malformed/oversized durable event would stop the applied prefix.
         game_profiles::decode(&plaintext).map_err(|_|AppError::BadRequest("Game board exceeds the supported storage limits".into()))?;
         let stream_id=format!("game-profile:{user_id}");
-        self.engine.get_or_create_stream_key(&stream_id).await?;
-        let cmd=CommandCommit {room_owner_precondition: None,caller_user_id:user_id,caller_device_id:"primary".into(),command_name:"replace_game_profile_v1".into(),idempotency_key:None,
-            events:vec![EventToWrite {stream_id,event_type:game_profiles::EVENT.into(),stream_kind:6,record_kind:RecordKind::Event,plaintext}],
-            essential:true,response_tx:tokio::sync::oneshot::channel().0};
+        let cmd=CommandCommit {room_owner_precondition: None,caller_user_id:user_id,command_name:"replace_game_profile_v1".into(),idempotency_key:None,
+            events:vec![EventToWrite {stream_id,event_type:game_profiles::EVENT.into(),payload: plaintext}],
+            essential:true,};
         self.engine.run_command(cmd).await?;
         // The record contains a private account association.
         // API reads construct viewer-safe data. Event logs remain operator-readable.

@@ -667,7 +667,7 @@ async fn dashboard_is_admin_only_and_read_corruption_is_not_an_empty_server() {
         let channel_id = (index == "channels").then(|| String::from_utf8(key.clone()).unwrap());
         match &channel_id {
             Some(id) => insert_raw_for_tests(projection, id, b"CORRUPTION-CANARY"),
-            None => projection.insert(index, key.clone(), b"CORRUPTION-CANARY".to_vec(), before),
+            None => projection.insert(index, key.clone(), b"CORRUPTION-CANARY".to_vec()).unwrap(),
         }
         let (status, body) = dashboard(&app, Some(&token(&state, owner))).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{index}: {body}");
@@ -675,7 +675,7 @@ async fn dashboard_is_admin_only_and_read_corruption_is_not_an_empty_server() {
         assert!(!body.to_string().contains("CORRUPTION-CANARY"));
         match &channel_id {
             Some(id) => remove_raw_for_tests(projection, id),
-            None => { projection.remove(index, &key); }
+            None => { projection.remove(index, &key).unwrap(); }
         }
         assert_eq!(dashboard(&app, Some(&token(&state, owner))).await.0, StatusCode::OK);
     }
@@ -684,21 +684,20 @@ async fn dashboard_is_admin_only_and_read_corruption_is_not_an_empty_server() {
 
 #[tokio::test]
 async fn dashboard_reports_degraded_when_projection_failure_stops_writes_but_reads_work() {
-    use wabidb::{format::record::RecordKind, sequencer::types::{CommandCommit, EventToWrite}};
+    use wabidb::{format::record::RecordKind, command::{CommandCommit, EventToWrite}};
     let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
     let (owner, _, _) = seed(&state).await; let app = router(&state);
     let before = state.wdb.engine().projection_state().applied_commit_seq();
     let engine = state.wdb.engine();
-    engine.get_or_create_stream_key("dashboard-bad-event").await.unwrap();
     assert!(engine.run_command(CommandCommit {
         room_owner_precondition: None,
-        caller_user_id: owner, caller_device_id:"test".into(), command_name:"dashboard-test-invalid".into(),
-        idempotency_key:None, essential:true, response_tx:tokio::sync::oneshot::channel().0,
-        events:vec![EventToWrite { stream_id:"dashboard-bad-event".into(), stream_kind:6,
+        caller_user_id: owner, command_name:"dashboard-test-invalid".into(),
+        idempotency_key:None, essential:true,
+        events:vec![EventToWrite { stream_id:"dashboard-bad-event".into(),
             // Identity writes now reject invalid payloads before durability.
             // A malformed audit payload still reaches its projection so this
             // fixture exercises actual durable-but-unapplied engine failure.
-            event_type:"role_assigned".into(), record_kind:RecordKind::Event, plaintext:vec![] }],
+            event_type:"role_assigned".into(), payload:vec![] }],
     }).await.is_err());
     assert!(state.wdb.list_users().await.is_ok(), "serving old projections alone is not readiness");
     let (status, stats) = dashboard(&app, Some(&token(&state, owner))).await;
@@ -790,8 +789,7 @@ async fn badge_readback_failure_reports_uncertainty_without_empty_broadcast_or_s
     // Mutate only this temporary fixture's projection. An unrelated corrupt
     // badge row survives the requested write and makes its full readback fail.
     let corrupt_key = encode_key(member, "broken-fixture");
-    projection.insert("user_badges", corrupt_key.clone(), b"BADGE-CORRUPTION-CANARY".to_vec(),
-        projection.applied_commit_seq());
+    projection.insert("user_badges", corrupt_key.clone(), b"BADGE-CORRUPTION-CANARY".to_vec(),).unwrap();
     assert!(state.wdb.list_user_badges(member).await.is_err());
 
     for (event, assigned) in [("assign-badge", true), ("remove-badge", false)] {
@@ -821,7 +819,7 @@ async fn badge_readback_failure_reports_uncertainty_without_empty_broadcast_or_s
 
     // Removing only the injected row restores normal confirmed publication;
     // the real retained badge was never deleted as part of error handling.
-    projection.remove("user_badges", &corrupt_key);
+    projection.remove("user_badges", &corrupt_key).unwrap();
     admin.emit("assign-badge", json!({"targetUserId":member,"badgeId":"founder","requestId":"readback-recovered"})).await;
     assert_eq!(admin.event("assign-badge-success").await["requestId"], "readback-recovered");
     let update = observer.event("user-badges-updated").await;
@@ -946,8 +944,8 @@ async fn staff_rank_fails_closed_when_the_stored_role_does_not_decode() {
     key.extend_from_slice(workspace.as_bytes());
     key.extend_from_slice(&unreadable.to_le_bytes());
     let projection = state.wdb.engine().projection_state();
-    assert!(projection.get("rbac_roles", &key).is_some(), "the key layout matches the stored row");
-    projection.insert("rbac_roles", key, b"not a role record".to_vec(), 0);
+    assert!(projection.get("rbac_roles", &key).unwrap().is_some(), "the key layout matches the stored row");
+    projection.insert("rbac_roles", key, b"not a role record".to_vec()).unwrap();
 
     let (moderator, unreadable) = (moderator as i64, unreadable as i64);
     assert_eq!(state.staff_rank(unreadable).await, None, "an unreadable role is unknown, not member");
@@ -977,8 +975,8 @@ async fn the_owner_can_repair_an_account_whose_stored_role_does_not_decode() {
     key.extend_from_slice(workspace.as_bytes());
     key.extend_from_slice(&unreadable.to_le_bytes());
     let projection = state.wdb.engine().projection_state();
-    assert!(projection.get("rbac_roles", &key).is_some(), "the key layout matches the stored row");
-    projection.insert("rbac_roles", key, b"not a role record".to_vec(), 0);
+    assert!(projection.get("rbac_roles", &key).unwrap().is_some(), "the key layout matches the stored row");
+    projection.insert("rbac_roles", key, b"not a role record".to_vec()).unwrap();
 
     let (owner, moderator, admin, unreadable) = (owner as i64, moderator as i64, admin as i64, unreadable as i64);
     assert_eq!(state.staff_rank(unreadable).await, None);
@@ -1137,8 +1135,8 @@ async fn non_owner_admin_cannot_act_on_an_admin_whose_role_does_not_decode() {
     key.extend_from_slice(workspace.as_bytes());
     key.extend_from_slice(&victim.to_le_bytes());
     let projection = state.wdb.engine().projection_state();
-    assert!(projection.get("rbac_roles", &key).is_some(), "the key layout matches the stored row");
-    projection.insert("rbac_roles", key, b"not a role record".to_vec(), 0);
+    assert!(projection.get("rbac_roles", &key).unwrap().is_some(), "the key layout matches the stored row");
+    projection.insert("rbac_roles", key, b"not a role record".to_vec()).unwrap();
     assert!(!state.is_admin(victim as i64).await, "the corrupt row reads as no role here");
 
     let app = router(&state);

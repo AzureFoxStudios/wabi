@@ -257,7 +257,7 @@ pub(crate) fn closed_by_delete(state: &AppState, user_id: i64, board_id: &str) -
 pub(crate) async fn boards_in_use(state: &AppState, channel: &str) -> std::collections::BTreeSet<String> {
     let own = [format!("channel:{channel}"), channel.to_string()];
     let documents = state.wdb.engine().projection_state();
-    let stored = |id: &String| documents.get("whiteboard_docs", id.as_bytes()).is_some();
+    let stored = |id: &String| documents.get("whiteboard_docs", id.as_bytes())?.is_some();
     let uploads = state.upload_registry.by_channel(channel).await.iter()
         .any(|file| file.kind == crate::upload_registry::UploadKind::Whiteboard);
     let mut boards = std::collections::BTreeSet::new();
@@ -268,7 +268,7 @@ pub(crate) async fn boards_in_use(state: &AppState, channel: &str) -> std::colle
         if let Ok(id) = std::str::from_utf8(key) {
             boards.insert(id.to_owned());
         }
-    });
+    })?;
     boards
 }
 

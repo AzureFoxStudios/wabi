@@ -61,7 +61,7 @@ async fn saved_before_the_decision(delay: Duration, in_document: bool) -> bool {
     let state = server.state.wdb.engine().projection_state().clone();
     for n in 0..3000 {
         state.insert(wabidb::projections::workspace::INDEX, format!("filler:{n:05}").into_bytes(),
-            json!({"update": STANDARD.encode(vec![7u8; 30_000])}).to_string().into_bytes(), 1);
+            json!({"update": STANDARD.encode(vec![7u8; 30_000])}).to_string().into_bytes()).unwrap();
     }
     let (mine, id, gone) = (server.clone(), room.clone(), message.clone());
     let delete = tokio::spawn(async move { deleted(&mine, mine.anna, &id, &gone).await });

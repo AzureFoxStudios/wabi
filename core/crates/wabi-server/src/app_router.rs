@@ -104,7 +104,7 @@ async fn upload_response(
     let canonical_record = state.wdb.engine().projection_state().get(
         wabidb::projections::upload_assets::INDEX,
         filename.as_bytes(),
-    );
+    )?;
     let etag = if let Some(record) = canonical_record {
         let record = match wabidb::projections::upload_assets::decode(&record) {
             Ok(record) if record.filename == filename && record.size == metadata.len() => record,

@@ -7,12 +7,11 @@ use crate::{
 use std::sync::Arc;
 use wabidb::{
     engine::wabi_store::WabiStore,
-    format::record::RecordKind,
     projections::{
         auth_revocations::Operation,
         users::{encode_record, UserRecord},
     },
-    sequencer::types::EventToWrite,
+    command::EventToWrite,
 };
 
 /// Proof captured before password verification/hashing. Neither an account
@@ -63,9 +62,7 @@ pub(crate) fn password_event(current: wabidb::domain::User, password_hash: Strin
     EventToWrite {
         stream_id: format!("user:{}", current.user_id),
         event_type: "user_updated".into(),
-        stream_kind: 6,
-        record_kind: RecordKind::Event,
-        plaintext: encode_record(&UserRecord {
+        payload: encode_record(&UserRecord {
             user_id: current.user_id,
             username: String::new(),
             handle: current.handle,
@@ -327,14 +324,12 @@ impl AppState {
                 })
                 .map_err(|_| AppError::Internal("Owner record encoding failed".into()))?;
                 let mut events = vec![EventToWrite {
-                    stream_id: "server_meta".into(), event_type: "owner_claimed".into(),
-                    stream_kind: 6, record_kind: RecordKind::Event, plaintext: payload,
+                    stream_id: "server_meta".into(), event_type: "owner_claimed".into(), payload,
                 }];
                 if state.wdb.get_user_role("default-workspace", actor.user_id as u64).await?.as_deref() == Some("Owner") {
                     events.push(EventToWrite {
                         stream_id: "rbac:default-workspace".into(), event_type: "role_removed".into(),
-                        stream_kind: 6, record_kind: RecordKind::Event,
-                        plaintext: serde_json::json!({"user_id":actor.user_id as u64,
+                        payload: serde_json::json!({"user_id":actor.user_id as u64,
                             "workspace_id":"default-workspace", "role":"Owner", "assigned_by":actor.user_id as u64}).to_string().into_bytes(),
                     });
                 }
@@ -1118,8 +1113,7 @@ mod tests {
             "users",
             inactive.to_be_bytes().to_vec(),
             encode_record(&record),
-            state.wdb.engine().barrier().current(),
-        );
+        ).unwrap();
         let mut stepup_claims = JwtClaims {
             sub: actor.user_id.to_string(),
             username: actor.username.clone(),

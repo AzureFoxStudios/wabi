@@ -3523,8 +3523,7 @@ async fn exact_retention_overrides_stale_database_day_count() {
                 set_by_user_id: owner,
             })
             .unwrap(),
-            0,
-        );
+        ).unwrap();
         assert_eq!(
             state
                 .wdb

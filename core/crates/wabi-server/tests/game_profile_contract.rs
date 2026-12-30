@@ -137,7 +137,7 @@ async fn games_deleted_account_cannot_leave_a_live_profile() {
     let uid=state.wdb.create_user("delete-me",None,"hash").await.unwrap();
     state.wdb.mutate_game_profile(uid,"0",|row|{row.steam_id=Some("76561198000000000".into());Ok(())}).await.unwrap();
     state.wdb.delete_user(uid).await.unwrap();
-    assert!(state.wdb.engine().projection_state().get(wabidb::projections::game_profiles::INDEX,&uid.to_be_bytes()).is_none());
+    assert!(state.wdb.engine().projection_state().get(wabidb::projections::game_profiles::INDEX,&uid.to_be_bytes()).unwrap().is_none());
     assert!(state.wdb.mutate_game_profile(uid,"0",|_|Ok(())).await.is_err());
 }
 #[tokio::test]

@@ -537,8 +537,7 @@ async fn corrupt_storage_and_registry_fail_closed() {
         "service_access",
         b"v1".to_vec(),
         b"corruption".to_vec(),
-        p.applied_commit_seq(),
-    );
+    ).unwrap();
     assert_eq!(
         request(
             &app,

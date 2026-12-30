@@ -24,11 +24,6 @@ impl WdbAdapter {
         let room_owner_precondition = room_id
             .map(|id| self.room_owner_precondition(id, name))
             .transpose()?;
-        for event in &events {
-            self.engine
-                .get_or_create_stream_key(&event.stream_id)
-                .await?;
-        }
         let storing = events
             .iter()
             .any(|event| crate::room_news::concerns(&event.event_type))
@@ -39,12 +34,10 @@ impl WdbAdapter {
             .run_command(CommandCommit {
                 room_owner_precondition,
                 caller_user_id: actor,
-                caller_device_id: "primary".into(),
                 command_name: name.into(),
                 idempotency_key: None,
                 events,
                 essential: true,
-                response_tx: tokio::sync::oneshot::channel().0,
             })
             .await;
         drop(storing);
@@ -60,9 +53,7 @@ impl WdbAdapter {
         EventToWrite {
             stream_id: stream,
             event_type: kind.into(),
-            stream_kind: 1,
-            record_kind: RecordKind::Event,
-            plaintext: payload,
+            payload,
         }
     }
 
@@ -265,9 +256,7 @@ impl WdbAdapter {
                                 session.session_id, participant.user_id
                             ),
                             event_type: "call_participant_left".into(),
-                            stream_kind: 6,
-                            record_kind: RecordKind::Event,
-                            plaintext: Self::payload_json(&serde_json::json!({
+                            payload: Self::payload_json(&serde_json::json!({
                                 "session_id": session.session_id, "user_id": participant.user_id,
                                 "left_at_micros": now, "last_updated_at_micros": now,
                             }))?,
@@ -278,9 +267,7 @@ impl WdbAdapter {
                     events.push(EventToWrite {
                         stream_id: format!("call_session:{}", session.session_id),
                         event_type: "call_session_ended".into(),
-                        stream_kind: 6,
-                        record_kind: RecordKind::Event,
-                        plaintext: Self::payload_json(&serde_json::json!({
+                        payload: Self::payload_json(&serde_json::json!({
                             "session_id": session.session_id, "active": false,
                             "ended_at_micros": now, "last_updated_at_micros": now,
                         }))?,

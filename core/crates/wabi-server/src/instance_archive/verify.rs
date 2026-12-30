@@ -174,7 +174,7 @@ fn unique_registry_files<'de, D: serde::Deserializer<'de>>(
 fn verify_uploads(
     data: &Path,
     uploads: &Path,
-    state: &wabidb::engine::locks::ProjectionState,
+    state: &wabidb::store::ProjectionState,
     limits: &InspectionLimits,
     deadline: Instant,
 ) -> Result<(u64, u64)> {
@@ -201,13 +201,13 @@ fn verify_uploads(
             published.insert(record.filename.clone(), record);
         }
         _ => invalid = true,
-    });
+    })?;
     state.for_each(denials::INDEX, |key, value| match denials::decode(value) {
         Ok(record) if key == record.filename.as_bytes() => {
             revoked.insert(record.filename);
         }
         _ => invalid = true,
-    });
+    })?;
     if invalid || revoked != registry.revoked {
         bail!("upload denial state differs from canonical history");
     }

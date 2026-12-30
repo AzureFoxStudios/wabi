@@ -171,8 +171,7 @@ async fn corrupt_call_projection_prevents_a_partial_membership_revocation() {
         "call_sessions",
         b"bad".to_vec(),
         b"not a call row".to_vec(),
-        created,
-    );
+    ).unwrap();
     assert!(store
         .change_group_membership(9, id, None, Some(2), 9)
         .await
@@ -222,7 +221,7 @@ async fn group_creation_commits_owner_and_complete_membership_together() {
         &store
             .engine()
             .projection_state()
-            .get(PLACEMENT_INDEX, b"group-atomic")
+            .get(PLACEMENT_INDEX, b"group-atomic").unwrap()
             .unwrap(),
     )
     .unwrap();

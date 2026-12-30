@@ -392,8 +392,8 @@ fn corrupt_role_row(state: &AppState, uid: u64) {
     key.extend_from_slice(workspace.as_bytes());
     key.extend_from_slice(&uid.to_le_bytes());
     let projection = state.wdb.engine().projection_state();
-    assert!(projection.get("rbac_roles", &key).is_some(), "the key layout matches the stored row");
-    projection.insert("rbac_roles", key, b"not a role record".to_vec(), 0);
+    assert!(projection.get("rbac_roles", &key).unwrap().is_some(), "the key layout matches the stored row");
+    projection.insert("rbac_roles", key, b"not a role record".to_vec()).unwrap();
 }
 
 /// owner, stored admins A and B, moderators M and N, member U, an admin whose
@@ -781,22 +781,17 @@ async fn unique_voice_channel(state: &Arc<AppState>, name: &str, owner: u64) -> 
     let mut channel = wabidb::domain::Channel::new(&channel_id, name, owner);
     channel.channel_kind = ChannelKind::Voice;
     let engine = state.wdb.engine();
-    engine.get_or_create_stream_key(&channel_id).await.unwrap();
     engine
-        .run_command(wabidb::sequencer::types::CommandCommit {
+        .run_command(wabidb::command::CommandCommit {
             caller_user_id: owner,
-            caller_device_id: "fixture".into(),
             command_name: "unique_voice_channel_fixture".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
-            events: vec![wabidb::sequencer::types::EventToWrite {
+            events: vec![wabidb::command::EventToWrite {
                 stream_id: channel_id.clone(),
                 event_type: "channel_created".into(),
-                stream_kind: 6,
-                record_kind: wabidb::format::record::RecordKind::Event,
-                plaintext: serde_json::to_vec(&channel).unwrap(),
+                payload: serde_json::to_vec(&channel).unwrap(),
             }],
         })
         .await
@@ -1104,9 +1099,9 @@ async fn switch_on_peer_lift_only_for_non_owner_placed() {
     let ps = state.wdb.engine().projection_state();
     let seq = ps.applied_commit_seq();
     ps.insert(MUTES, encode_key(&room, admin_b), serde_json::to_vec(&json!({"channel_id": room, "user_id": admin_b,
-        "muted_by_user_id": 0, "until_micros": i64::MAX, "set_at_micros": 0})).unwrap(), seq);
+        "muted_by_user_id": 0, "until_micros": i64::MAX, "set_at_micros": 0})).unwrap()).unwrap();
     ps.insert(DEAFENS, encode_key(&room, admin_b), serde_json::to_vec(&json!({"channel_id": room, "user_id": admin_b,
-        "deafened_by_user_id": 0, "set_at_micros": 0})).unwrap(), seq);
+        "deafened_by_user_id": 0, "set_at_micros": 0})).unwrap()).unwrap();
     a_c.settle().await;
     a_c.events.clear();
     for (_, _, lift, error, _, _, unattributed) in cases {

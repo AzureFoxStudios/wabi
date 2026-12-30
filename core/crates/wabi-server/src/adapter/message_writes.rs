@@ -51,7 +51,6 @@ impl WdbAdapter {
             "send_message",
             channel_id.to_string(),
             "message_created",
-            1, // 1 = channel
             encode_record(&record),
             true,
             Some(idem),
@@ -81,7 +80,6 @@ impl WdbAdapter {
             "toggle_pin",
             record.channel_id.clone(),
             "message_edited",
-            1,
             encode_record(&record),
             true,
             None,

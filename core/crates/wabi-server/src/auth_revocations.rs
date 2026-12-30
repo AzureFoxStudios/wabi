@@ -5,9 +5,8 @@ use std::{collections::HashSet, path::Path};
 use wabidb::{
     engine::WabiDbEngine,
     error::Result,
-    format::record::RecordKind,
     projections::auth_revocations::{self as projection, Delta, Operation, Value},
-    sequencer::types::{CommandCommit, EventToWrite},
+    command::{CommandCommit, EventToWrite},
 };
 
 pub(crate) async fn commit(
@@ -40,22 +39,15 @@ pub(crate) async fn commit_with_events(
     events.push(EventToWrite {
         stream_id: projection::STREAM.into(),
         event_type: projection::EVENT.into(),
-        stream_kind: 6,
-        record_kind: RecordKind::Event,
-        plaintext: payload,
+        payload,
     });
-    for event in &events {
-        engine.get_or_create_stream_key(&event.stream_id).await?;
-    }
     engine
         .run_command(CommandCommit {
             caller_user_id: 0,
-            caller_device_id: "authority".into(),
             command_name: "auth_revocations".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
             events,
         })
         .await?;
@@ -101,7 +93,7 @@ fn newest_connect_token(engine: &WabiDbEngine) -> Option<u64> {
         if let Ok(token) = wabidb::projections::lore::decode_token_record(bytes) {
             newest = newest.max(crate::instance_archive::plausible_secs(token.created_at_micros));
         }
-    });
+    })?;
     newest
 }
 
@@ -259,7 +251,7 @@ pub(crate) fn read(engine: &WabiDbEngine) -> Result<RevocationStore> {
             Ok(Value::Initialized) => ready = true,
             Err(error) => failure = Some(error),
         },
-    );
+    )?;
     if let Some(error) = failure {
         return Err(error);
     }
@@ -275,7 +267,7 @@ pub(crate) fn read(engine: &WabiDbEngine) -> Result<RevocationStore> {
 pub(crate) async fn open(data_dir: &str, engine: &WabiDbEngine) -> anyhow::Result<RevocationStore> {
     if engine
         .projection_state()
-        .get(projection::INDEX, projection::READY)
+        .get(projection::INDEX, projection::READY)?
         .is_some()
     {
         return Ok(read(engine)?);

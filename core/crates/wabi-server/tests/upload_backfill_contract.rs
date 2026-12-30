@@ -74,7 +74,7 @@ async fn stopped_backfill_previews_commits_and_refuses_fenced_data() {
     assert!(adapter
         .engine()
         .projection_state()
-        .get(upload_assets::INDEX, b"legacy.bin")
+        .get(upload_assets::INDEX, b"legacy.bin").unwrap()
         .is_none());
     drop(adapter);
 
@@ -90,7 +90,7 @@ async fn stopped_backfill_previews_commits_and_refuses_fenced_data() {
     assert!(adapter
         .engine()
         .projection_state()
-        .get(upload_assets::INDEX, b"legacy.bin")
+        .get(upload_assets::INDEX, b"legacy.bin").unwrap()
         .is_some());
     drop(adapter);
 

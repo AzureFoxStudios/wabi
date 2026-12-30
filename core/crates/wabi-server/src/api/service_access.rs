@@ -21,9 +21,8 @@ use std::{collections::HashSet, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use wabidb::{
     engine::wabi_store::WabiStore,
-    format::record::RecordKind,
     projections::service_access::{self as model, ServiceAccess, ServiceRole, BUILTINS},
-    sequencer::types::{CommandCommit, EventToWrite},
+    command::{CommandCommit, EventToWrite},
 };
 type ApiResult<T> = Result<T, Response>;
 fn unavailable() -> Response {
@@ -115,7 +114,7 @@ fn load(state: &AppState) -> ApiResult<ServiceAccess> {
         .wdb
         .engine()
         .projection_state()
-        .get(model::INDEX, model::KEY)
+        .get(model::INDEX, model::KEY)?
         .map(|bytes| model::decode(&bytes).map_err(|_| unavailable()))
         .transpose()
         .map(|r| r.unwrap_or_default())
@@ -378,24 +377,16 @@ async fn admin_save(
     model::decode(&plaintext).map_err(|_| invalid("Role catalog exceeds storage limits"))?;
     let engine = state.wdb.engine();
     engine
-        .get_or_create_stream_key("service-access:v1")
-        .await
-        .map_err(|_| unavailable())?;
-    engine
         .run_command(CommandCommit {
             room_owner_precondition: None,
             caller_user_id: actor as u64,
-            caller_device_id: "primary".into(),
             command_name: model::EVENT.into(),
             idempotency_key: None,
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
             events: vec![EventToWrite {
                 stream_id: "service-access:v1".into(),
-                stream_kind: 6,
                 event_type: model::EVENT.into(),
-                record_kind: RecordKind::Event,
-                plaintext,
+                payload: plaintext,
             }],
         })
         .await

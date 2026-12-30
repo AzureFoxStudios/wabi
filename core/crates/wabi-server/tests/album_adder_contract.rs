@@ -229,7 +229,7 @@ async fn an_older_item_names_nobody_and_keeps_the_old_rule() {
     let state = server.state.wdb.engine().projection_state();
     let mut old = AlbumItemsProjection::get_item(&state, &album.id, &item).unwrap().unwrap();
     old.added_by_user_id = None;
-    state.insert("album_items", encode_key(&album.id, &item), encode_record(&old), state.applied_commit_seq());
+    state.insert("album_items", encode_key(&album.id, &item), encode_record(&old)).unwrap();
 
     let (_, listed) = server.get(&album.items(), server.ben).await;
     assert!(listed["items"][0].get("added_by").is_none(), "{listed}");
@@ -382,7 +382,7 @@ impl Album {
         let state = self.server.state.wdb.engine().projection_state();
         let mut old = AlbumItemsProjection::get_item(state, &self.id, item).unwrap().unwrap();
         old.added_by_user_id = None;
-        state.insert("album_items", encode_key(&self.id, item), encode_record(&old), state.applied_commit_seq());
+        state.insert("album_items", encode_key(&self.id, item), encode_record(&old)).unwrap();
     }
 }
 

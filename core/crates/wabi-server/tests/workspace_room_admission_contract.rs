@@ -6,9 +6,8 @@ use wabi_server::adapter::WdbAdapter;
 use wabidb::{
     domain::ChannelKind,
     engine::{locks::ProjectionState, wabi_store::WabiStore, WabiDbConfig},
-    format::record::RecordKind,
     projections::{forum::ForumProjection, incidents::IncidentProjection, room_placement},
-    sequencer::types::{CommandCommit, EventToWrite},
+    command::{CommandCommit, EventToWrite},
 };
 
 fn config(path: &std::path::Path) -> WabiDbConfig {
@@ -26,25 +25,16 @@ async fn place(store: &WdbAdapter, room: &str, owner: &str) {
     let stream = room_placement::stream_id(room);
     store
         .engine()
-        .get_or_create_stream_key(&stream)
-        .await
-        .unwrap();
-    store
-        .engine()
         .run_command(CommandCommit {
             caller_user_id: 0,
-            caller_device_id: "workspace-contract".into(),
             command_name: "test_placement".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
             events: vec![EventToWrite {
                 event_type: room_placement::EVENT.into(),
                 stream_id: stream,
-                stream_kind: 6,
-                record_kind: RecordKind::Event,
-                plaintext: serde_json::to_vec(&room_placement::RoomPlacementRecord {
+                payload: serde_json::to_vec(&room_placement::RoomPlacementRecord {
                     schema_version: 1,
                     channel_id: room.into(),
                     epoch,
@@ -63,7 +53,7 @@ fn rows(state: &ProjectionState) -> Vec<(String, Vec<u8>, Vec<u8>)> {
     for index in ["forum_posts", "incidents"] {
         state.for_each(index, |key, value| {
             result.push((index.into(), key.to_vec(), value.to_vec()))
-        });
+        }).unwrap();
     }
     result.sort();
     result

@@ -79,9 +79,9 @@ async fn a_use_inside_the_room_does_not_count_and_every_other_does() {
     // Without a room: somebody's picture, a settings file, a place nobody thought of.
     state.wdb.update_user(server.anna, wabidb::domain::UserUpdate { profile_picture: Some(address("face.png")), ..Default::default() }).await.unwrap();
     setting(&server, "frontend_app_metadata", json!({"iconUrl": address("icon.png")}));
-    state.wdb.engine().projection_state().insert("some_later_store", room.as_bytes().to_vec(), b"/uploads/later.png".to_vec(), 1);
+    state.wdb.engine().projection_state().insert("some_later_store", room.as_bytes().to_vec(), b"/uploads/later.png".to_vec()).unwrap();
     // A row that cannot be read.
-    state.wdb.engine().projection_state().insert("gallery_works", b"broken".to_vec(), b"\xff\xff/uploads/broken.png".to_vec(), 1);
+    state.wdb.engine().projection_state().insert("gallery_works", b"broken".to_vec(), b"\xff\xff/uploads/broken.png".to_vec()).unwrap();
     for name in ["face.png", "icon.png", "later.png", "broken.png"] {
         assert!(upload_in_use_outside_rooms(state, name, &gone).await, "{name}");
     }

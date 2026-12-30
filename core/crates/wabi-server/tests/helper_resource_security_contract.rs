@@ -718,13 +718,12 @@ async fn delayed_media_credentials_recheck_revocation_and_moderation() {
                     .unwrap();
                 let projection = state.wdb.engine().projection_state();
                 let mut key = None;
-                projection.for_each("mutes", |stored, _| key = Some(stored.to_vec()));
+                projection.for_each("mutes", |stored, _| key = Some(stored.to_vec())).unwrap();
                 projection.insert(
                     "mutes",
                     key.expect("real mute command created a row"),
                     b"corrupt".to_vec(),
-                    projection.applied_commit_seq(),
-                );
+                ).unwrap();
             }
             _ => {}
         }
@@ -1690,7 +1689,7 @@ async fn corrupt_durable_mute_queues_deny_all_for_an_active_livekit_participant(
             let projection = state.wdb.engine().projection_state();
             let key = voice_restrictions::encode_key(&channel, user);
             let bytes = projection
-                .get(voice_restrictions::MUTES, &key)
+                .get(voice_restrictions::MUTES, &key).unwrap()
                 .expect("durable mute projection row");
             let row = voice_restrictions::decode_mute(&bytes).unwrap();
             assert_eq!(row.channel_id, channel);
@@ -1700,8 +1699,7 @@ async fn corrupt_durable_mute_queues_deny_all_for_an_active_livekit_participant(
                 voice_restrictions::MUTES,
                 key,
                 b"corrupt".to_vec(),
-                projection.applied_commit_seq(),
-            );
+            ).unwrap();
             assert!(state.wdb.is_user_muted(&channel, user).await.is_err());
         }
         let before = state.job_queue.list_jobs(None).await;
@@ -2069,7 +2067,7 @@ async fn private_chat_media_room_list_fails_closed() {
         .channel_id;
     // Channel rows live in the SQLite read model, not the key-value
     // projection. Test-only corruption of G's row in place.
-    let read_model = wabidb::engine::locks::ProjectionState::read_model_path(
+    let read_model = wabidb::store::ProjectionState::read_model_path(
         &dir.path().join("wabidb"),
     );
     let changed = rusqlite::Connection::open(read_model)
@@ -2285,7 +2283,7 @@ async fn private_chat_media_rooms_cannot_be_placed_or_moved_by_staff_outside_the
         .await
         .unwrap()
         .channel_id;
-    let read_model = wabidb::engine::locks::ProjectionState::read_model_path(
+    let read_model = wabidb::store::ProjectionState::read_model_path(
         &dir.path().join("wabidb"),
     );
     let changed = rusqlite::Connection::open(read_model)

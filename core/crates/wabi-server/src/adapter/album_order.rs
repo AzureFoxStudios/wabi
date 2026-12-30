@@ -128,9 +128,7 @@ impl WdbAdapter {
             .map(|(at, plaintext)| EventToWrite {
                 stream_id: format!("album_item_order:{at}"),
                 event_type: "album_item_updated".into(),
-                stream_kind: 6,
-                record_kind: RecordKind::Event,
-                plaintext,
+                payload: plaintext,
             })
             .collect();
         self.commit_events(user_id, "arrange_album", events, Some(&room_id)).await?;

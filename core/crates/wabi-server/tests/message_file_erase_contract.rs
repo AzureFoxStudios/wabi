@@ -132,12 +132,12 @@ async fn a_file_used_twice_survives_the_removal_of_one_use() {
             "document" => {
                 use base64::{engine::general_purpose::STANDARD, Engine};
                 wdb.engine().projection_state().insert(wabidb::projections::workspace::INDEX, name.clone().into_bytes(),
-                    json!({"update": STANDARD.encode(format!("\u{1}text {address} "))}).to_string().into_bytes(), 1);
+                    json!({"update": STANDARD.encode(format!("\u{1}text {address} "))}).to_string().into_bytes()).unwrap();
             }
             "note" => { std::fs::write(server.file("conversation_notes.json"), json!({"notes": [{"content": address}]}).to_string()).unwrap(); }
             "avatar" => { wdb.update_user(server.ben, wabidb::domain::UserUpdate { profile_picture: Some(address), ..Default::default() }).await.unwrap(); }
             // Stickers and emoji, and the works of a gallery, by the name of their index.
-            "sticker" => wdb.engine().projection_state().insert("emotes", name.clone().into_bytes(), json!({"url": address}).to_string().into_bytes(), 1),
+            "sticker" => wdb.engine().projection_state().insert("emotes", name.clone().into_bytes(), json!({"url": address}).to_string().into_bytes()).unwrap(),
             "gallery" => { wdb.upload_gallery_work(&other, "w", "", &address, "image/png", "art", false, server.anna).await.unwrap(); }
             "icon" => setting(&server, "frontend_app_metadata", json!({"iconUrl": address})),
             "live message" => server.state.session_messages.write().await.entry(other.clone()).or_default().push(json!({"id": "live_other", "files": [{"file_url": address}]})),

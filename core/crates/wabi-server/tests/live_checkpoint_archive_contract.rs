@@ -175,7 +175,7 @@ async fn encrypted_live_archive_preserves_active_keys_security_retained_state_an
                 name,
                 name,
                 Some(channel.clone()),
-                Some(wabidb::sequencer::types::RoomOwnerPrecondition {
+                Some(wabidb::command::RoomOwnerPrecondition {
                     channel_id: channel.clone(),
                     owner_node_id: state.config.node_id.clone(),
                     expected_epoch: Some(1),

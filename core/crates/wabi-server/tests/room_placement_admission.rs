@@ -13,9 +13,8 @@ use wabi_server::upload_registry::{UploadKind, UploadRegistry};
 use wabidb::{
     domain::{ChannelKind, MemberRole},
     engine::{wabi_store::WabiStore, WabiDbConfig},
-    format::record::RecordKind,
     projections::room_placement::{decode, stream_id, RoomPlacementRecord, EVENT, INDEX},
-    sequencer::types::{CommandCommit, EventToWrite, RoomOwnerPrecondition},
+    command::{CommandCommit, EventToWrite, RoomOwnerPrecondition},
 };
 
 #[tokio::test]
@@ -90,7 +89,7 @@ async fn direct_calls_keep_separate_placement_and_reject_remote_and_stale_owners
         &store
             .engine()
             .projection_state()
-            .get(INDEX, room_id.as_bytes())
+            .get(INDEX, room_id.as_bytes()).unwrap()
             .unwrap(),
     )
     .unwrap();
@@ -164,7 +163,6 @@ async fn direct_calls_keep_separate_placement_and_reject_remote_and_stale_owners
         .unwrap()
         .into_owned();
     let stream = format!("call_session:{unplaced}");
-    engine.get_or_create_stream_key(&stream).await.unwrap();
     let (response_tx, _) = tokio::sync::oneshot::channel();
     assert!(engine
         .run_command(CommandCommit {
@@ -174,15 +172,12 @@ async fn direct_calls_keep_separate_placement_and_reject_remote_and_stale_owners
                 expected_epoch: None,
             }),
             caller_user_id: 1,
-            caller_device_id: "missing-direct-init-test".into(),
             command_name: "create_call_session".into(),
             idempotency_key: None,
             events: vec![EventToWrite {
                 stream_id: stream,
                 event_type: "call_session_created".into(),
-                stream_kind: 6,
-                record_kind: RecordKind::Event,
-                plaintext: serde_json::to_vec(&wabidb::domain::CallSession::new(
+                payload: serde_json::to_vec(&wabidb::domain::CallSession::new(
                     unplaced,
                     unplaced,
                     "audio-call",
@@ -193,7 +188,6 @@ async fn direct_calls_keep_separate_placement_and_reject_remote_and_stale_owners
                 .unwrap(),
             }],
             essential: true,
-            response_tx,
         })
         .await
         .is_err());
@@ -201,7 +195,7 @@ async fn direct_calls_keep_separate_placement_and_reject_remote_and_stale_owners
     assert!(store.get_call_session(unplaced).await.unwrap().is_none());
     assert!(engine
         .projection_state()
-        .get(INDEX, unplaced_room.as_bytes())
+        .get(INDEX, unplaced_room.as_bytes()).unwrap()
         .is_none());
     drop(store);
     let stopped = writer_drain::wait_for_stopped_engine(dir.path()).await;
@@ -219,7 +213,7 @@ async fn direct_calls_keep_separate_placement_and_reject_remote_and_stale_owners
             &store
                 .engine()
                 .projection_state()
-                .get(INDEX, room_id.as_bytes())
+                .get(INDEX, room_id.as_bytes()).unwrap()
                 .unwrap()
         )
         .unwrap()
@@ -244,7 +238,7 @@ async fn direct_calls_keep_separate_placement_and_reject_remote_and_stale_owners
         &store
             .engine()
             .projection_state()
-            .get(INDEX, room_id.as_bytes())
+            .get(INDEX, room_id.as_bytes()).unwrap()
             .unwrap(),
     )
     .unwrap();
@@ -461,17 +455,13 @@ async fn call_writes_follow_parent_room_and_recheck_stale_owner_at_commit() {
             .run_command(CommandCommit {
                 room_owner_precondition: None,
                 caller_user_id: 1,
-                caller_device_id: "unguarded-call-test".into(),
                 command_name: "unguarded_end".into(),
                 idempotency_key: None,
                 essential: true,
-                response_tx,
                 events: vec![EventToWrite {
                     stream_id: format!("call_session:{session}"),
                     event_type: "call_session_ended".into(),
-                    stream_kind: 6,
-                    record_kind: RecordKind::Event,
-                    plaintext: serde_json::to_vec(&serde_json::json!({"session_id": session,
+                    payload: serde_json::to_vec(&serde_json::json!({"session_id": session,
                 "active": false, "ended_at_micros": 1, "last_updated_at_micros": 1}))
                     .unwrap(),
                 }],
@@ -707,7 +697,7 @@ async fn direct_call_http_uses_pair_scope_without_a_chat_and_preserves_authoriza
             .wdb
             .engine()
             .projection_state()
-            .get(INDEX, room_id.as_bytes())
+            .get(INDEX, room_id.as_bytes()).unwrap()
             .unwrap(),
     )
     .unwrap();
@@ -789,7 +779,7 @@ async fn direct_call_http_uses_pair_scope_without_a_chat_and_preserves_authoriza
                 .wdb
                 .engine()
                 .projection_state()
-                .get(INDEX, room_id.as_bytes())
+                .get(INDEX, room_id.as_bytes()).unwrap()
                 .unwrap()
         )
         .unwrap()
@@ -1031,7 +1021,7 @@ async fn private_room_creation_and_dm_reopen_keep_numbered_placement() {
         &store
             .engine()
             .projection_state()
-            .get(INDEX, dm_id.as_bytes())
+            .get(INDEX, dm_id.as_bytes()).unwrap()
             .unwrap(),
     )
     .unwrap();
@@ -1047,7 +1037,7 @@ async fn private_room_creation_and_dm_reopen_keep_numbered_placement() {
         &store
             .engine()
             .projection_state()
-            .get(INDEX, dm_id.as_bytes())
+            .get(INDEX, dm_id.as_bytes()).unwrap()
             .unwrap(),
     )
     .unwrap();
@@ -1062,7 +1052,7 @@ async fn private_room_creation_and_dm_reopen_keep_numbered_placement() {
         &store
             .engine()
             .projection_state()
-            .get(INDEX, group_id.as_bytes())
+            .get(INDEX, group_id.as_bytes()).unwrap()
             .unwrap(),
     )
     .unwrap();
@@ -1090,7 +1080,7 @@ async fn recorded_remote_owner_blocks_core_chat_mutations_before_commit() {
         &store
             .engine()
             .projection_state()
-            .get(INDEX, remote_room.as_bytes())
+            .get(INDEX, remote_room.as_bytes()).unwrap()
             .unwrap(),
     )
     .unwrap();
@@ -1277,7 +1267,7 @@ async fn recorded_remote_owner_blocks_core_chat_mutations_before_commit() {
             &store
                 .engine()
                 .projection_state()
-                .get(INDEX, local_room.as_bytes())
+                .get(INDEX, local_room.as_bytes()).unwrap()
                 .unwrap()
         )
         .unwrap()
@@ -1376,7 +1366,7 @@ async fn recorded_remote_owner_blocks_core_chat_mutations_before_commit() {
         &reopened
             .engine()
             .projection_state()
-            .get(INDEX, remote_room.as_bytes())
+            .get(INDEX, remote_room.as_bytes()).unwrap()
             .unwrap(),
     )
     .unwrap();
@@ -1387,7 +1377,7 @@ async fn recorded_remote_owner_blocks_core_chat_mutations_before_commit() {
             &reopened
                 .engine()
                 .projection_state()
-                .get(INDEX, local_room.as_bytes())
+                .get(INDEX, local_room.as_bytes()).unwrap()
                 .unwrap()
         )
         .unwrap()

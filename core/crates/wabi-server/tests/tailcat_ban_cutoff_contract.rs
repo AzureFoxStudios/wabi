@@ -237,8 +237,7 @@ fn set_active(state: &AppState, user_id: i64, active: bool) {
         "users",
         key.to_vec(),
         wabidb::projections::users::encode_record(&record),
-        state.wdb.engine().barrier().current(),
-    );
+    ).unwrap();
 }
 
 async fn owner_access(state: &Arc<AppState>, viewer: i64) -> serde_json::Value {
@@ -802,14 +801,14 @@ async fn an_unreadable_row_cuts_off_the_member_but_never_the_owner() {
     let row = |id: i64| (id as u64).to_be_bytes().to_vec();
     let good_c = projection.get("users", &row(r.f.c)).unwrap();
     let damage = |id: i64| {
-        projection.insert("users", row(id), b"not a user record".to_vec(), state.wdb.engine().barrier().current())
+        projection.insert("users", row(id), b"not a user record".to_vec()).unwrap()
     };
     damage(r.f.c);
     blacklist.remove_user(r.f.c).await.unwrap();
     state.tailcat.recheck_key_owners().await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(on_list(&r.log), "1235", "an account that cannot be read is left off");
-    projection.insert("users", row(r.f.c), good_c.to_vec(), state.wdb.engine().barrier().current());
+    projection.insert("users", row(r.f.c), good_c.to_vec()).unwrap();
     wait_for_list(&r.log, "12345", "C comes back by itself once the row reads").await;
 
     damage(r.f.owner);
@@ -892,7 +891,7 @@ async fn an_account_shown_as_unknown_is_off_the_listener() {
     let r = running().await;
     let state = r.f.state.clone();
     state.wdb.engine().projection_state().insert("users", (r.f.c as u64).to_be_bytes().to_vec(),
-        b"not a user record".to_vec(), state.wdb.engine().barrier().current());
+        b"not a user record".to_vec()).unwrap();
     assert_eq!(access_of(&owner_access(&state, r.f.viewer).await, "c-key"), "unknown");
     wait_for_list(&r.log, "1235", "the unknown account's device leaves").await;
     r.stop().await;

@@ -10,9 +10,8 @@ use std::time::Duration;
 use wabidb::{
     domain::ChannelKind,
     engine::wabi_store::WabiStore,
-    format::record::RecordKind,
     projections::{forum, messages, room_placement},
-    sequencer::types::{CommandCommit, EventToWrite, RoomOwnerPrecondition},
+    command::{CommandCommit, EventToWrite, RoomOwnerPrecondition},
 };
 
 const FILE: &str = "ai_spaces.json";
@@ -20,7 +19,6 @@ const FILE: &str = "ai_spaces.json";
 /// Store something as if the server's clock had shown another time.
 async fn store_event(s: &Server, room: &str, event_type: &str, stream_kind: u8, plaintext: Vec<u8>) {
     let engine = s.state.wdb.engine();
-    engine.get_or_create_stream_key(room).await.unwrap();
     let placement = engine.projection_state().get(room_placement::INDEX, room.as_bytes()).unwrap();
     let placement = room_placement::decode(&placement).unwrap();
     engine.run_command(CommandCommit {
@@ -28,14 +26,12 @@ async fn store_event(s: &Server, room: &str, event_type: &str, stream_kind: u8, 
             channel_id: room.into(), owner_node_id: placement.owner_node_id, expected_epoch: Some(placement.epoch),
         }),
         caller_user_id: s.member,
-        caller_device_id: "primary".into(),
         command_name: "test".into(),
         idempotency_key: Some(uuid::Uuid::new_v4().to_string()),
         events: vec![EventToWrite {
-            stream_id: room.into(), event_type: event_type.into(), stream_kind, record_kind: RecordKind::Event, plaintext,
+            stream_id: room.into(), event_type: event_type.into(), payload: plaintext,
         }],
         essential: true,
-        response_tx: tokio::sync::oneshot::channel().0,
     }).await.unwrap();
 }
 

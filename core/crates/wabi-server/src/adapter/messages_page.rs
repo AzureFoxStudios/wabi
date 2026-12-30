@@ -120,7 +120,7 @@ mod tests {
             }
         };
         check(store).await;
-        wabidb::engine::locks::ProjectionState::remove_saved_projections_for_tests(folder.path());
+        wabidb::store::ProjectionState::remove_saved_projections_for_tests(folder.path());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let again = loop {
             match WdbAdapter::open(folder.path()).await {

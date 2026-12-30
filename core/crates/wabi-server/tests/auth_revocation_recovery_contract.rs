@@ -19,9 +19,8 @@ use wabi_server::{
 };
 use wabidb::{
     engine::wabi_store::WabiStore,
-    format::record::RecordKind,
     projections::auth_revocations::{Delta, Operation, EVENT, INDEX, READY, STREAM},
-    sequencer::types::{CommandCommit, EventToWrite},
+    command::{CommandCommit, EventToWrite},
 };
 
 fn config(path: &Path) -> ServerConfig {
@@ -244,22 +243,17 @@ async fn an_interrupted_batched_import_resumes_without_exposing_partial_denials(
     let db = WdbAdapter::open(&directory.path().join("wabidb"))
         .await
         .unwrap();
-    db.engine().get_or_create_stream_key(STREAM).await.unwrap();
     db.engine()
         .run_command(CommandCommit {
             caller_user_id: 0,
-            caller_device_id: "interrupted-import-fixture".into(),
             command_name: "partial_auth_import".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
             events: vec![EventToWrite {
                 stream_id: STREAM.into(),
                 event_type: EVENT.into(),
-                stream_kind: 6,
-                record_kind: RecordKind::Event,
-                plaintext: serde_json::to_vec(&Delta {
+                payload: serde_json::to_vec(&Delta {
                     schema_version: 1,
                     migration: true,
                     operations: vec![Operation::Token {
@@ -272,7 +266,7 @@ async fn an_interrupted_batched_import_resumes_without_exposing_partial_denials(
         })
         .await
         .unwrap();
-    assert!(db.engine().projection_state().get(INDEX, READY).is_none());
+    assert!(db.engine().projection_state().get(INDEX, READY).unwrap().is_none());
     drop(db);
     let state = writer_drain::app_state(&config(directory.path())).await.unwrap();
     assert_eq!(state.revocations.read().await.jtis.len(), 1100);
@@ -283,7 +277,7 @@ async fn an_interrupted_batched_import_resumes_without_exposing_partial_denials(
         .wdb
         .engine()
         .projection_state()
-        .get(INDEX, READY)
+        .get(INDEX, READY).unwrap()
         .is_some());
 }
 
@@ -335,7 +329,7 @@ async fn cancellation_after_admission_cannot_strand_a_committed_denial_outside_t
         .wdb
         .engine()
         .projection_state()
-        .get(INDEX, b"token:cancelled-caller")
+        .get(INDEX, b"token:cancelled-caller").unwrap()
         .is_some());
     drop(state);
     let reopened = writer_drain::app_state(&config(directory.path())).await.unwrap();

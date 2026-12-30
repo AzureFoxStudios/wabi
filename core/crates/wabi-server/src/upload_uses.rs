@@ -398,7 +398,7 @@ async fn used_in_database(state: &AppState, names: &[String], except: Except<'_>
 /// a workspace document. What lies in one of `gone_rooms` is no use; a document
 /// has an owner who still opens it, so it counts.
 fn row_uses(
-    projections: &wabidb::engine::locks::ProjectionState,
+    projections: &wabidb::store::ProjectionState,
     names: &Names,
     gone_rooms: &[String],
     used: &mut [bool],
@@ -442,7 +442,7 @@ fn row_uses(
         "wiki_revisions" => {
             let revision = wiki::decode_revision_record(value)?;
             there(&revision.channel_id) && projections
-                .get("wiki_pages", &wiki::encode_key(&revision.channel_id, &revision.page_id))
+                .get("wiki_pages", &wiki::encode_key(&revision.channel_id, &revision.page_id))?
                 .map(|page| wiki::decode_record(&page))
                 .transpose()?
                 .is_none_or(|page| !page.is_deleted)
@@ -519,7 +519,7 @@ async fn used_in_changed_documents(state: &AppState, names: &[String]) -> Found 
         let names = Names::new(names).map_err(|error| error.to_string())?;
         let mut used = vec![false; names.all().len()];
         for key in keys {
-            if let Some(value) = projections.get(INDEX, key.as_bytes()) {
+            if let Some(value) = projections.get(INDEX, key.as_bytes())? {
                 row_uses(&projections, &names, &[], &mut used, INDEX, key.as_bytes(), &value).map_err(|error| error.to_string())?;
             }
         }

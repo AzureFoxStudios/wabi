@@ -8,7 +8,7 @@ impl WdbAdapter {
     pub fn workspace_get(&self, key: &str) -> ApiResult<Option<WorkspaceRecord>> {
         self.engine
             .projection_state()
-            .get(workspace::INDEX, key.as_bytes())
+            .get(workspace::INDEX, key.as_bytes())?
             .map(|b| workspace::decode(&b))
             .transpose()
             .map_err(AppError::from)
@@ -24,7 +24,7 @@ impl WdbAdapter {
                 Ok(row) => rows.push(row),
                 Err(err) => error = Some(err),
             },
-        );
+        )?;
         if let Some(error) = error {
             return Err(error.into());
         }
@@ -41,11 +41,9 @@ impl WdbAdapter {
         // Held until the document is saved, so a delete that is closing a file looks at it again.
         let _changes_document = self.upload_writes.begin_document(key).await;
         let stream_id = format!("workspace:{key}");
-        self.engine.get_or_create_stream_key(&stream_id).await?;
         self.engine
             .run_command(CommandCommit {
                 caller_user_id: actor,
-                caller_device_id: "primary".into(),
                 command_name: event_type.into(),
                 idempotency_key: None,
                 // Artifacts have private object streams; channel association is ACL-only.
@@ -54,11 +52,8 @@ impl WdbAdapter {
                 events: vec![EventToWrite {
                     stream_id,
                     event_type: event_type.into(),
-                    stream_kind: 6,
-                    record_kind: RecordKind::Event,
-                    plaintext,
+                    payload: plaintext,
                 }],
-                response_tx: tokio::sync::oneshot::channel().0,
             })
             .await?;
         Ok(())

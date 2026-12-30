@@ -6,9 +6,8 @@ use wabi_server::adapter::WdbAdapter;
 use wabidb::{
     engine::{locks::ProjectionState, wabi_store::WabiStore},
     error::WabiError,
-    format::record::RecordKind,
     projections::voice_restrictions::{encode_key, DEAFENS, MUTES},
-    sequencer::types::{CommandCommit, EventToWrite},
+    command::{CommandCommit, EventToWrite},
 };
 
 #[tokio::test]
@@ -49,7 +48,7 @@ async fn actual_moderation_commands_survive_snapshot_and_full_replay() {
         let projected = store
             .engine()
             .projection_state()
-            .get(MUTES, &encode_key(&channel, target))
+            .get(MUTES, &encode_key(&channel, target)).unwrap()
             .unwrap();
         let projected = wabidb::projections::voice_restrictions::decode_mute(&projected).unwrap();
         assert_eq!(projected.muted_by_user_id, actor);
@@ -105,12 +104,12 @@ async fn actual_moderation_commands_survive_snapshot_and_full_replay() {
         assert!(store
             .engine()
             .projection_state()
-            .get(MUTES, &encode_key(&channel, target))
+            .get(MUTES, &encode_key(&channel, target)).unwrap()
             .is_none());
         assert!(store
             .engine()
             .projection_state()
-            .get(DEAFENS, &encode_key(&channel, target))
+            .get(DEAFENS, &encode_key(&channel, target)).unwrap()
             .is_none());
     }
 }
@@ -127,8 +126,7 @@ async fn corrupt_or_mismatched_restriction_records_are_errors() {
             index,
             encode_key("voice", 9),
             b"CORRUPT-RESTRICTION-FIXTURE".to_vec(),
-            0,
-        );
+        ).unwrap();
     }
     assert!(matches!(
         store.is_user_muted("voice", 9).await,
@@ -149,8 +147,7 @@ async fn corrupt_or_mismatched_restriction_records_are_errors() {
             set_at_micros: 1,
         })
         .unwrap(),
-        0,
-    );
+    ).unwrap();
     state.insert(
         DEAFENS,
         encode_key("voice", 9),
@@ -161,8 +158,7 @@ async fn corrupt_or_mismatched_restriction_records_are_errors() {
             set_at_micros: 1,
         })
         .unwrap(),
-        0,
-    );
+    ).unwrap();
     assert!(matches!(
         store.is_user_muted("voice", 9).await,
         Err(WabiError::Corrupt { .. })
@@ -187,26 +183,17 @@ async fn legacy_event(store: &WdbAdapter, event_type: &str, channel: &str, targe
     let payload = serde_json::to_vec(&payload).unwrap();
     store
         .engine()
-        .get_or_create_stream_key(&stream_id)
-        .await
-        .unwrap();
-    store
-        .engine()
         .run_command(CommandCommit {
             room_owner_precondition: None,
             caller_user_id: 9,
-            caller_device_id: "fixture".into(),
             command_name: event_type.into(),
             idempotency_key: None,
             events: vec![EventToWrite {
                 stream_id,
                 event_type: event_type.into(),
-                stream_kind: 1,
-                record_kind: RecordKind::Event,
-                plaintext: payload.clone(),
+                payload: payload.clone(),
             }],
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
         })
         .await
         .unwrap();
@@ -256,20 +243,19 @@ async fn old_ignored_events_are_rebuilt_before_admission_without_changing_other_
     // Reproduce the old dispatcher checkpoint with missing restriction rows
     // and its last unhandled payload per event type. Real committed history is
     // untouched; the next engine open must discover every affected pair.
-    state.compact_index(MUTES, |_, _| true);
-    state.compact_index(DEAFENS, |_, _| true);
+    state.compact_index(MUTES, |_, _| true).unwrap();
+    state.compact_index(DEAFENS, |_, _| true).unwrap();
     // The voice repair must not interpret the membership history between
     // these events or restore the removal. (Memberships live in the SQLite
     // read model and are never repaired from a snapshot.)
     for (event_type, payload) in markers {
-        state.insert("events", event_type.as_bytes().to_vec(), payload, watermark);
+        state.insert("events", event_type.as_bytes().to_vec(), payload).unwrap();
     }
     state.insert(
         "unrelated-fixture",
         b"keep".to_vec(),
         b"PRESERVED".to_vec(),
-        watermark,
-    );
+    ).unwrap();
     drop(store);
     let store = writer_drain::retry(
         || WdbAdapter::open(dir.path()),
@@ -292,7 +278,7 @@ async fn old_ignored_events_are_rebuilt_before_admission_without_changing_other_
         store
             .engine()
             .projection_state()
-            .get("unrelated-fixture", b"keep")
+            .get("unrelated-fixture", b"keep").unwrap()
             .as_deref(),
         Some(b"PRESERVED".as_slice())
     );
@@ -306,7 +292,7 @@ async fn old_ignored_events_are_rebuilt_before_admission_without_changing_other_
         assert!(store
             .engine()
             .projection_state()
-            .get("events", event_type.as_bytes())
+            .get("events", event_type.as_bytes()).unwrap()
             .is_none());
     }
     drop(store);
@@ -326,13 +312,12 @@ async fn legacy_repair_refuses_missing_indexed_history_and_preserves_snapshot() 
     let store = WdbAdapter::open(dir.path()).await.unwrap();
     let payload = legacy_event(&store, "user_muted", "voice-a", 2).await;
     let state = store.engine().projection_state();
-    state.compact_index(MUTES, |_, _| true);
+    state.compact_index(MUTES, |_, _| true).unwrap();
     state.insert(
         "events",
         b"user_muted".to_vec(),
         payload,
-        state.applied_commit_seq(),
-    );
+    ).unwrap();
     drop(store);
     let stopped = writer_drain::wait_for_stopped_engine(dir.path()).await;
     let snapshot = ProjectionState::snapshot_path(dir.path());

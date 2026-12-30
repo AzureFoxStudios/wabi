@@ -54,7 +54,7 @@ impl WdbAdapter {
 
     async fn write_album_item(&self, room_id: &str, user_id: u64, command: &str, event: &str, record: &AlbumItemRecord) -> Result<u64> {
         self.run_room(
-            room_id, user_id, command, format!("album_items:{}", record.album_id), event, 6, encode_record(record), true, None,
+            room_id, user_id, command, format!("album_items:{}", record.album_id), event, encode_record(record), true, None,
         )
         .await
     }

@@ -478,7 +478,7 @@ async fn namespace_admission_rejects_anonymous_scoped_revoked_and_inactive_crede
     let mut inactive_record = wabidb::projections::users::decode_record(
         &engine
             .projection_state()
-            .get("users", &member.to_be_bytes())
+            .get("users", &member.to_be_bytes()).unwrap()
             .unwrap(),
     )
     .unwrap();
@@ -486,20 +486,16 @@ async fn namespace_admission_rejects_anonymous_scoped_revoked_and_inactive_crede
     inactive_record.username = "inactive-member".into();
     inactive_record.is_active = false;
     let inactive = engine
-        .run_command(wabidb::sequencer::types::CommandCommit {
+        .run_command(wabidb::command::CommandCommit {
             caller_user_id: 0,
-            caller_device_id: "fixture".into(),
             command_name: "inactive_account_fixture".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
-            events: vec![wabidb::sequencer::types::EventToWrite {
+            events: vec![wabidb::command::EventToWrite {
                 stream_id: "users".into(),
                 event_type: "user_registered".into(),
-                stream_kind: 6,
-                record_kind: wabidb::format::record::RecordKind::Event,
-                plaintext: wabidb::projections::users::encode_record(&inactive_record),
+                payload: wabidb::projections::users::encode_record(&inactive_record),
             }],
         })
         .await
@@ -1650,7 +1646,7 @@ fn files_containing(root: &Path, needle: &[u8]) -> Vec<std::path::PathBuf> {
 /// decrypt fails the test rather than being skipped.
 async fn decoded_events(state: &AppState) -> Vec<(String, String, Vec<u8>)> {
     use wabidb::{
-        crypto::aes_gcm_record::decrypt_record, sequencer::types::ReplayEnvelope,
+        crypto::aes_gcm_record::decrypt_record, command::ReplayEnvelope,
         stream_log::segment_reader::SegmentReader,
     };
     let engine = state.wdb.engine();
@@ -1906,8 +1902,7 @@ async fn corrupt_voice_restrictions_refuse_admission_and_fanout_then_durable_pol
     observer.events.clear();
     for index in [MUTES, DEAFENS] {
         state.wdb.engine().projection_state().insert(index, encode_key(&channel, member),
-            b"CORRUPT-VOICE-RESTRICTION-FIXTURE".to_vec(),
-            state.wdb.engine().projection_state().applied_commit_seq());
+            b"CORRUPT-VOICE-RESTRICTION-FIXTURE".to_vec(),).unwrap();
         let request_id = format!("corrupt-{index}");
         sender.emit("voice-channel-join", json!({"channelId": channel, "requestId": request_id})).await;
         let error = sender.event("voice-channel-error").await;
@@ -1921,7 +1916,7 @@ async fn corrupt_voice_restrictions_refuse_admission_and_fanout_then_durable_pol
         observer.barrier().await;
         assert!(!sender.events.iter().any(|event| event[0] == "voice-channel-admitted"));
         assert!(!observer.events.iter().any(|event| event[0] == "voice-channel-joined"));
-        state.wdb.engine().projection_state().remove(index, &encode_key(&channel, member));
+        state.wdb.engine().projection_state().remove(index, &encode_key(&channel, member)).unwrap();
     }
     state.wdb.mute_user(&channel, owner, member, i64::MAX).await.unwrap();
     sender.emit("voice-channel-join", json!({"channelId": channel})).await;
@@ -2177,8 +2172,7 @@ async fn livekit_voice_moderation_queues_current_grants_and_denies_non_admins_an
         MUTES,
         key,
         b"CORRUPT-MUTE-FIXTURE".to_vec(),
-        projection.applied_commit_seq(),
-    );
+    ).unwrap();
     assert!(state.wdb.is_user_muted(&channel, member).await.is_err());
     let before = state.job_queue.list_jobs(None).await;
     admin
@@ -2380,22 +2374,17 @@ async fn unique_relay_channel(state: &Arc<AppState>, name: &str, owner: u64) -> 
     let mut channel = wabidb::domain::Channel::new(&channel_id, name, owner);
     channel.channel_kind = ChannelKind::Voice;
     let engine = state.wdb.engine();
-    engine.get_or_create_stream_key(&channel_id).await.unwrap();
     engine
-        .run_command(wabidb::sequencer::types::CommandCommit {
+        .run_command(wabidb::command::CommandCommit {
             caller_user_id: owner,
-            caller_device_id: "fixture".into(),
             command_name: "unique_relay_channel_fixture".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
-            events: vec![wabidb::sequencer::types::EventToWrite {
+            events: vec![wabidb::command::EventToWrite {
                 stream_id: channel_id.clone(),
                 event_type: "channel_created".into(),
-                stream_kind: 6,
-                record_kind: wabidb::format::record::RecordKind::Event,
-                plaintext: serde_json::to_vec(&channel).unwrap(),
+                payload: serde_json::to_vec(&channel).unwrap(),
             }],
         })
         .await
@@ -2726,8 +2715,7 @@ async fn live_relay_enforces_durable_mute_deafen_and_corrupt_policy_then_recover
         MUTES,
         key,
         b"CORRUPT-RELAY-MUTE".to_vec(),
-        projection.applied_commit_seq(),
-    );
+    ).unwrap();
     assert!(state.wdb.is_user_muted(&channel, publisher).await.is_err());
     publish(&sender, &session, 0, "corrupt-muted-publisher-drop").await;
     sender.barrier().await;
@@ -2761,8 +2749,7 @@ async fn live_relay_enforces_durable_mute_deafen_and_corrupt_policy_then_recover
         DEAFENS,
         key,
         b"CORRUPT-RELAY-DEAFEN".to_vec(),
-        projection.applied_commit_seq(),
-    );
+    ).unwrap();
     assert!(state.wdb.is_user_deafened(&channel, target).await.is_err());
     publish(&sender, &session, 1, "corrupt-deafened-receiver-drop").await;
     received(&mut healthy, "corrupt-deafened-receiver-drop").await;
@@ -3981,22 +3968,17 @@ async fn game_channel(state: &Arc<AppState>, app: &Router, owner: u64, member: u
     let mut record = wabidb::domain::Channel::new(&channel, "game participation", owner);
     record.channel_kind = ChannelKind::Text;
     let engine = state.wdb.engine();
-    engine.get_or_create_stream_key(&channel).await.unwrap();
     engine
-        .run_command(wabidb::sequencer::types::CommandCommit {
+        .run_command(wabidb::command::CommandCommit {
             caller_user_id: owner,
-            caller_device_id: "fixture".into(),
             command_name: "game_channel_fixture".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
-            events: vec![wabidb::sequencer::types::EventToWrite {
+            events: vec![wabidb::command::EventToWrite {
                 stream_id: channel.clone(),
                 event_type: "channel_created".into(),
-                stream_kind: 6,
-                record_kind: wabidb::format::record::RecordKind::Event,
-                plaintext: serde_json::to_vec(&record).unwrap(),
+                payload: serde_json::to_vec(&record).unwrap(),
             }],
         })
         .await
@@ -4768,9 +4750,9 @@ async fn owner_lifts_an_unattributed_voice_restriction_on_itself_and_an_admin_do
         state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap();
         let seq = ps.applied_commit_seq();
         ps.insert(MUTES, encode_key(&room, uid), serde_json::to_vec(&json!({"channel_id": room, "user_id": uid,
-            "muted_by_user_id": 0, "until_micros": i64::MAX, "set_at_micros": 0})).unwrap(), seq);
+            "muted_by_user_id": 0, "until_micros": i64::MAX, "set_at_micros": 0})).unwrap()).unwrap();
         ps.insert(DEAFENS, encode_key(&room, uid), serde_json::to_vec(&json!({"channel_id": room, "user_id": uid,
-            "deafened_by_user_id": 0, "set_at_micros": 0})).unwrap(), seq);
+            "deafened_by_user_id": 0, "set_at_micros": 0})).unwrap()).unwrap();
         assert!(state.wdb.is_user_muted(&room, uid).await.unwrap());
         assert!(state.wdb.is_user_deafened(&room, uid).await.unwrap());
     }

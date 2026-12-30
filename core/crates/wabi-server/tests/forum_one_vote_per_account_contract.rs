@@ -158,7 +158,7 @@ async fn votes_without_a_known_voter_stay_in_the_score_and_are_named() {
     let state = f.w.state.wdb.engine().projection_state();
     let mut stored = forum::ForumProjection::get_post(&state, &f.room, &f.thread, &f.thread).unwrap().unwrap();
     stored.votes_up = 3;
-    state.insert("forum_posts", forum::encode_key(&f.room, &f.thread, &f.thread), forum::encode_record(&stored), 0);
+    state.insert("forum_posts", forum::encode_key(&f.room, &f.thread, &f.thread), forum::encode_record(&stored)).unwrap();
     let milo = f.w.person(f.w.milo);
     f.vote(&milo, "up").await;
     let post = f.seen(&milo).await;

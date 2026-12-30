@@ -393,7 +393,7 @@ mod tests {
                 "scope" => record.scopes = "read".into(),
                 "hash" => record.token_hash = "00".repeat(32),
                 "missing" => {
-                    projections.remove("lore_tokens", original.token_hash.as_bytes());
+                    projections.remove("lore_tokens", original.token_hash.as_bytes()).unwrap();
                 }
                 _ => unreachable!(),
             }
@@ -402,8 +402,7 @@ mod tests {
                     "lore_tokens",
                     original.token_hash.as_bytes().to_vec(),
                     encode_token_record(&record),
-                    0,
-                );
+                ).unwrap();
             }
             assert!(
                 validate_current_capability(&state, &auth, original.channel_id, true)
@@ -420,8 +419,7 @@ mod tests {
                 "lore_tokens",
                 original.token_hash.as_bytes().to_vec(),
                 encode_token_record(&original),
-                0,
-            );
+            ).unwrap();
         }
         drop(admission);
         drop(membership);

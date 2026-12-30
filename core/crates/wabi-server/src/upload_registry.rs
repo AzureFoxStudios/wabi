@@ -20,9 +20,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::RwLock;
 use wabidb::{
     engine::WabiDbEngine,
-    format::record::RecordKind,
     projections::{upload_assets as asset_projection, upload_revocations as revocation_projection},
-    sequencer::types::{CommandCommit, EventToWrite, RoomOwnerPrecondition},
+    command::{CommandCommit, EventToWrite, RoomOwnerPrecondition},
 };
 
 /// Classification of an uploaded file.
@@ -454,7 +453,7 @@ impl UploadRegistry {
                         ))
                     }
                 },
-            );
+            )?;
         if let Some(error) = error {
             return Err(error);
         }
@@ -496,7 +495,7 @@ impl UploadRegistry {
                     Ok(record) if key == record.filename.as_bytes() => records.push(record),
                     _ => invalid = true,
                 },
-            );
+            )?;
         if invalid {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -631,7 +630,7 @@ impl UploadRegistry {
                     }
                     _ => invalid = true,
                 },
-            );
+            )?;
         if invalid {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -656,7 +655,7 @@ impl UploadRegistry {
             }
             if let Some(existing) = engine
                 .projection_state()
-                .get(asset_projection::INDEX, filename.as_bytes())
+                .get(asset_projection::INDEX, filename.as_bytes())?
             {
                 let record = asset_projection::decode(&existing).map_err(io::Error::other)?;
                 if record.filename != filename
@@ -759,7 +758,7 @@ impl UploadRegistry {
         asset_projection::decode(&payload).map_err(io::Error::other)?;
         if let Some(existing) = engine
             .projection_state()
-            .get(asset_projection::INDEX, filename.as_bytes())
+            .get(asset_projection::INDEX, filename.as_bytes())?
         {
             if asset_projection::decode(&existing).map_err(io::Error::other)? != record {
                 return Err(io::Error::new(
@@ -770,27 +769,19 @@ impl UploadRegistry {
             return Ok(());
         }
         engine
-            .get_or_create_stream_key(asset_projection::STREAM)
-            .await
-            .map_err(io::Error::other)?;
-        engine
             .run_command(CommandCommit {
                 room_owner_precondition,
                 caller_user_id: meta
                     .uploader_id
                     .and_then(|id| u64::try_from(id).ok())
                     .unwrap_or(0),
-                caller_device_id: "primary".into(),
                 command_name: asset_projection::EVENT.into(),
                 idempotency_key: None,
                 essential: true,
-                response_tx: tokio::sync::oneshot::channel().0,
                 events: vec![EventToWrite {
                     stream_id: asset_projection::STREAM.into(),
-                    stream_kind: 6,
                     event_type: asset_projection::EVENT.into(),
-                    record_kind: RecordKind::Event,
-                    plaintext: payload,
+                    payload,
                 }],
             })
             .await
@@ -931,16 +922,12 @@ pub async fn sha256_file(path: &Path) -> io::Result<String> {
 }
 
 fn revocation_is_saved(engine: &WabiDbEngine, filename: &str) -> bool {
-    engine.projection_state().get(revocation_projection::INDEX, filename.as_bytes()).is_some()
+    engine.projection_state().get(revocation_projection::INDEX, filename.as_bytes())?.is_some()
 }
 
 /// One command for each file: a command writes at most one event to a stream.
 /// Sent together, so the disk is waited for once for many of them.
 async fn commit_revocations(engine: &WabiDbEngine, filenames: &[&str], actor_user_id: u64) -> io::Result<()> {
-    engine
-        .get_or_create_stream_key(revocation_projection::STREAM)
-        .await
-        .map_err(io::Error::other)?;
     let results = futures::future::join_all(filenames.iter().map(|filename| async move {
         let payload = serde_json::to_vec(&revocation_projection::RevokedUploadRecord {
             schema_version: 1,
@@ -952,17 +939,13 @@ async fn commit_revocations(engine: &WabiDbEngine, filenames: &[&str], actor_use
             .run_command(CommandCommit {
                 room_owner_precondition: None,
                 caller_user_id: actor_user_id,
-                caller_device_id: "primary".into(),
                 command_name: revocation_projection::EVENT.into(),
                 idempotency_key: None,
                 essential: true,
-                response_tx: tokio::sync::oneshot::channel().0,
                 events: vec![EventToWrite {
                     stream_id: revocation_projection::STREAM.into(),
-                    stream_kind: 6,
                     event_type: revocation_projection::EVENT.into(),
-                    record_kind: RecordKind::Event,
-                    plaintext: payload,
+                    payload,
                 }],
             })
             .await
@@ -1252,7 +1235,7 @@ mod tests {
             .is_some());
         let projected = engine
             .projection_state()
-            .get(asset_projection::INDEX, b"new-file.bin")
+            .get(asset_projection::INDEX, b"new-file.bin").unwrap()
             .expect("upload expectation committed before publication");
         let projected = asset_projection::decode(&projected).unwrap();
         assert_eq!(projected.sha256, hex::encode(Sha256::digest(b"private")));
@@ -1400,7 +1383,7 @@ mod tests {
         assert_eq!(preview.committed, 0);
         assert!(engine
             .projection_state()
-            .get(asset_projection::INDEX, b"a.bin")
+            .get(asset_projection::INDEX, b"a.bin").unwrap()
             .is_none());
 
         let first = registry
@@ -1410,7 +1393,7 @@ mod tests {
         assert_eq!(first.committed, 1);
         assert!(engine
             .projection_state()
-            .get(asset_projection::INDEX, b"a.bin")
+            .get(asset_projection::INDEX, b"a.bin").unwrap()
             .is_some());
         let second = registry
             .backfill_legacy_assets(&uploads, &engine, 1, true)
@@ -1420,15 +1403,15 @@ mod tests {
         assert_eq!(second.committed, 1);
         assert!(engine
             .projection_state()
-            .get(asset_projection::INDEX, b"b.bin")
+            .get(asset_projection::INDEX, b"b.bin").unwrap()
             .is_some());
         assert!(engine
             .projection_state()
-            .get(asset_projection::INDEX, b"c.bin")
+            .get(asset_projection::INDEX, b"c.bin").unwrap()
             .is_none());
         assert!(engine
             .projection_state()
-            .get(asset_projection::INDEX, b"d.bin")
+            .get(asset_projection::INDEX, b"d.bin").unwrap()
             .is_none());
     }
 
@@ -1481,7 +1464,7 @@ mod tests {
         assert_eq!(report.committed, 0);
         assert!(engine
             .projection_state()
-            .get(asset_projection::INDEX, b"denied.bin")
+            .get(asset_projection::INDEX, b"denied.bin").unwrap()
             .is_none());
     }
 
@@ -1507,7 +1490,7 @@ mod tests {
             .is_err());
         assert!(engine
             .projection_state()
-            .get(asset_projection::INDEX, b"a.bin")
+            .get(asset_projection::INDEX, b"a.bin").unwrap()
             .is_none());
     }
 
@@ -1521,7 +1504,7 @@ mod tests {
         registry.reconcile_revocations(&engine).await.unwrap();
         assert!(engine
             .projection_state()
-            .get(revocation_projection::INDEX, b"legacy.png")
+            .get(revocation_projection::INDEX, b"legacy.png").unwrap()
             .is_some());
 
         assert!(registry
@@ -1565,7 +1548,7 @@ mod tests {
         assert!(registry.is_revoked("private.png").await);
         assert!(engine
             .projection_state()
-            .get(revocation_projection::INDEX, b"private.png")
+            .get(revocation_projection::INDEX, b"private.png").unwrap()
             .is_some());
 
         std::fs::remove_dir(&registry_path).unwrap();

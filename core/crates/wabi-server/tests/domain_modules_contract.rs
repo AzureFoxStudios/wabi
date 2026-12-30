@@ -37,7 +37,7 @@ impl DomainProjection for Totals {
             return Ok(());
         };
         let before = indexes
-            .get("totals", name.as_bytes())
+            .get("totals", name.as_bytes()).unwrap()
             .map_or(0, |bytes| u64::from_be_bytes(bytes.try_into().unwrap()));
         indexes.put("totals", name.as_bytes().to_vec(), (before + amount).to_be_bytes().to_vec());
         Ok(())

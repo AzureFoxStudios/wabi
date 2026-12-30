@@ -9,9 +9,8 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fs, net::IpAddr, path::PathBuf, sync::Mutex};
 use wabidb::{
     engine::WabiDbEngine,
-    format::record::RecordKind,
     projections::community_roster as projection,
-    sequencer::types::{CommandCommit, EventToWrite},
+    command::{CommandCommit, EventToWrite},
 };
 
 const KEY_CONTEXT: &[u8] = b"wabi/community-roster/p256/v1";
@@ -94,7 +93,7 @@ impl CommunityRosterStore {
     ) -> anyhow::Result<Self> {
         let has_canonical = engine
             .projection_state()
-            .get(projection::INDEX, projection::KEY)
+            .get(projection::INDEX, projection::KEY)?
             .is_some();
         let store = Self::open_legacy(data_dir, root_key, !has_canonical)?;
         store.attach_db(engine).await?;
@@ -203,7 +202,7 @@ impl CommunityRosterStore {
     fn load_db(&self, engine: &WabiDbEngine) -> anyhow::Result<bool> {
         let Some(bytes) = engine
             .projection_state()
-            .get(projection::INDEX, projection::KEY)
+            .get(projection::INDEX, projection::KEY)?
         else {
             return Ok(false);
         };
@@ -297,23 +296,16 @@ async fn commit_roster(
     let plaintext = serde_json::to_vec(roster)?;
     projection::decode(&plaintext)?;
     engine
-        .get_or_create_stream_key("community-roster:v1")
-        .await?;
-    engine
         .run_command(CommandCommit {
             room_owner_precondition: None,
             caller_user_id: actor_user_id,
-            caller_device_id: "primary".into(),
             command_name: projection::EVENT.into(),
             idempotency_key: None,
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
             events: vec![EventToWrite {
                 stream_id: "community-roster:v1".into(),
-                stream_kind: 6,
                 event_type: projection::EVENT.into(),
-                record_kind: RecordKind::Event,
-                plaintext,
+                payload: plaintext,
             }],
         })
         .await?;

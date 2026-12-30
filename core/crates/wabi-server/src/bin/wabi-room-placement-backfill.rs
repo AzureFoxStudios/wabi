@@ -9,12 +9,11 @@ use std::path::{Path, PathBuf};
 use wabi_server::{adapter::WdbAdapter, config::valid_node_id};
 use wabidb::{
     engine::wabi_store::WabiStore,
-    format::record::RecordKind,
     projections::{
         call_sessions,
         room_placement::{decode, stream_id, RoomPlacementRecord, EVENT, INDEX},
     },
-    sequencer::types::{CommandCommit, EventToWrite},
+    command::{CommandCommit, EventToWrite},
 };
 
 #[derive(Clone, Parser)]
@@ -119,7 +118,7 @@ async fn run(args: Args) -> Result<Report> {
         .projection_state()
         .for_each(call_sessions::INDEX_NAME, |key, bytes| {
             call_rows.push((key.to_vec(), call_sessions::decode_value(bytes)));
-        });
+        })?;
     let mut direct_scopes = BTreeSet::new();
     for (key, session) in call_rows {
         let session = session?;
@@ -149,7 +148,7 @@ async fn run(args: Args) -> Result<Report> {
         match adapter
             .engine()
             .projection_state()
-            .get(INDEX, room_id.as_bytes())
+            .get(INDEX, room_id.as_bytes())?
         {
             Some(bytes) => {
                 let placement = decode(&bytes)?;
@@ -181,13 +180,10 @@ async fn run(args: Args) -> Result<Report> {
         let mut events = Vec::with_capacity(selected);
         for (channel_id, payload) in missing.iter().take(selected) {
             let stream = stream_id(channel_id);
-            adapter.engine().get_or_create_stream_key(&stream).await?;
             events.push(EventToWrite {
                 stream_id: stream,
                 event_type: EVENT.into(),
-                stream_kind: 6,
-                record_kind: RecordKind::Event,
-                plaintext: payload.clone(),
+                payload: payload.clone(),
             });
         }
         let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
@@ -196,19 +192,17 @@ async fn run(args: Args) -> Result<Report> {
             .run_command(CommandCommit {
                 room_owner_precondition: None,
                 caller_user_id: 0,
-                caller_device_id: "offline-room-placement-backfill".into(),
                 command_name: "backfill_room_placements".into(),
                 idempotency_key: None,
                 events,
                 essential: true,
-                response_tx,
             })
             .await?;
         for (channel_id, _) in missing.iter().take(selected) {
             let bytes = adapter
                 .engine()
                 .projection_state()
-                .get(INDEX, channel_id.as_bytes())
+                .get(INDEX, channel_id.as_bytes())?
                 .with_context(|| format!("placement did not apply for {channel_id}"))?;
             let placement = decode(&bytes)?;
             ensure!(
@@ -357,7 +351,7 @@ mod tests {
                 &store
                     .engine()
                     .projection_state()
-                    .get(INDEX, id.as_bytes())
+                    .get(INDEX, id.as_bytes()).unwrap()
                     .unwrap(),
             )
             .unwrap();
@@ -403,7 +397,7 @@ mod tests {
             .await
             .is_err());
             let store = open_released(&dir.path().join("wabidb")).await;
-            assert_eq!(store.engine().projection_state().index_len(INDEX), 0);
+            assert_eq!(store.engine().projection_state().index_len(INDEX).unwrap(), 0);
             assert_eq!(store.engine().barrier().current(), 0);
         }
     }
@@ -439,8 +433,7 @@ mod tests {
                     call_sessions::INDEX_NAME,
                     b"wrong-key".to_vec(),
                     call_sessions::encode_value(&session).unwrap(),
-                    0,
-                );
+                ).unwrap();
             }
             drop(store);
             assert!(run(Args {
@@ -452,7 +445,7 @@ mod tests {
             .await
             .is_err());
             let store = open_released(&dir.path().join("wabidb")).await;
-            assert_eq!(store.engine().projection_state().index_len(INDEX), 0);
+            assert_eq!(store.engine().projection_state().index_len(INDEX).unwrap(), 0);
             assert_eq!(store.engine().barrier().current(), 0);
         }
     }
@@ -462,29 +455,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let wdb_dir = dir.path().join("wabidb");
         let store = open_released(&wdb_dir).await;
-        store
-            .engine()
-            .get_or_create_stream_key("channels")
-            .await
-            .unwrap();
         let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
         let outcome = store
             .engine()
             .run_command(CommandCommit {
                 room_owner_precondition: None,
                 caller_user_id: 1,
-                caller_device_id: "legacy-fixture".into(),
                 command_name: "legacy_create_channel".into(),
                 idempotency_key: None,
                 events: vec![EventToWrite {
                     stream_id: "channels".into(),
                     event_type: "channel_created".into(),
-                    stream_kind: 6,
-                    record_kind: RecordKind::Event,
-                    plaintext: serde_json::to_vec(&Channel::new("", "Legacy", 1)).unwrap(),
+                    payload: serde_json::to_vec(&Channel::new("", "Legacy", 1)).unwrap(),
                 }],
                 essential: true,
-                response_tx,
             })
             .await
             .unwrap();
@@ -492,7 +476,7 @@ mod tests {
         assert!(store
             .engine()
             .projection_state()
-            .get(INDEX, channel_id.as_bytes())
+            .get(INDEX, channel_id.as_bytes()).unwrap()
             .is_none());
         drop(store);
 
@@ -527,7 +511,7 @@ mod tests {
         let bytes = reopened
             .engine()
             .projection_state()
-            .get(INDEX, channel_id.as_bytes())
+            .get(INDEX, channel_id.as_bytes()).unwrap()
             .unwrap();
         let record = decode(&bytes).unwrap();
         assert_eq!(record.epoch, 1);

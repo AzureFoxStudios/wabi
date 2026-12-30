@@ -32,8 +32,8 @@ async fn missing_parent_reactions_fail_without_commits_or_projection_changes() {
         .await
         .is_err());
     assert_eq!(store.engine().barrier().current(), before);
-    assert_eq!(store.engine().projection_state().index_len("reactions"), 0);
-    assert_eq!(store.engine().projection_state().index_len("messages"), 0);
+    assert_eq!(store.engine().projection_state().index_len("reactions").unwrap(), 0);
+    assert_eq!(store.engine().projection_state().index_len("messages").unwrap(), 0);
     assert_eq!(
         wabidb::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
             .unwrap()
@@ -98,7 +98,7 @@ async fn adapter_id_lookup_tracks_edits_clear_and_event_replay() {
         reopened
             .engine()
             .projection_state()
-            .index_len(message_lookup::INDEX),
+            .index_len(message_lookup::INDEX).unwrap(),
         0,
         "the in-memory ID index no longer exists"
     );

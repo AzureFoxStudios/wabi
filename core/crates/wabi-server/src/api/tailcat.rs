@@ -563,16 +563,14 @@ mod tests {
             "users",
             key.to_vec(),
             wabidb::projections::users::encode_record(&record),
-            state.wdb.engine().barrier().current(),
-        );
+        ).unwrap();
         // A row that does not decode: a real failed read of that account.
         let broken = state.wdb.create_user("standing-broken", None, "hash").await.unwrap();
         projection.insert(
             "users",
             broken.to_be_bytes().to_vec(),
             b"not a user record".to_vec(),
-            state.wdb.engine().barrier().current(),
-        );
+        ).unwrap();
         for (id, expected) in [
             (0, Standing::NoAccount),
             (987_654, Standing::NoAccount),

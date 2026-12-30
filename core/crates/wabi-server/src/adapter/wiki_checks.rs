@@ -82,7 +82,7 @@ impl WdbAdapter {
         page.updated_at_micros = now_micros().max(page.updated_at_micros.saturating_add(1));
         self.run(
             actor_user_id, "delete_wiki_page", channel_id.to_owned(),
-            "wiki_page_deleted", 6, encode_record(&page), true, None,
+            "wiki_page_deleted", encode_record(&page), true, None,
         ).await?;
         Ok(())
     }

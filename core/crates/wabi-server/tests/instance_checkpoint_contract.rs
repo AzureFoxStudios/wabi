@@ -148,7 +148,7 @@ async fn coordinated_fixture_copy_preserves_matching_database_sidecars_uploads_a
                 name,
                 name,
                 Some(channel.clone()),
-                Some(wabidb::sequencer::types::RoomOwnerPrecondition {
+                Some(wabidb::command::RoomOwnerPrecondition {
                     channel_id: channel.clone(),
                     owner_node_id: state.config.node_id.clone(),
                     expected_epoch: Some(1),
@@ -340,7 +340,7 @@ async fn cancelling_a_started_copy_caller_keeps_both_guards_until_blocking_work_
         .exists());
     assert!(!copied.path().join("data/after-copy.json").exists());
     let (_, watermark) =
-        wabidb::engine::locks::ProjectionState::load_snapshot(&copied.path().join("data/wabidb"))
+        wabidb::store::ProjectionState::load_snapshot(&copied.path().join("data/wabidb"))
             .unwrap()
             .unwrap();
     assert_eq!(watermark, before);

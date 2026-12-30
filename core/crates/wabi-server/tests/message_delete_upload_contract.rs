@@ -206,10 +206,10 @@ async fn every_place_that_shows_a_file_counts_as_a_use() {
 
     // A row that cannot be read, in a place that is.
     unused("broken.png").await;
-    state.wdb.engine().projection_state().insert("album_items", b"broken".to_vec(), b"\xff\xff/uploads/broken.png".to_vec(), 1);
+    state.wdb.engine().projection_state().insert("album_items", b"broken".to_vec(), b"\xff\xff/uploads/broken.png".to_vec()).unwrap();
     used("broken.png").await;
     // A place no one thought of yet.
-    state.wdb.engine().projection_state().insert("some_later_store", b"k".to_vec(), b"/uploads/later.png".to_vec(), 1);
+    state.wdb.engine().projection_state().insert("some_later_store", b"k".to_vec(), b"/uploads/later.png".to_vec()).unwrap();
     used("later.png").await;
     let _ = page;
 }

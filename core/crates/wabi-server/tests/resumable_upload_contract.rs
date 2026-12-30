@@ -201,7 +201,7 @@ async fn resumable_upload_rejects_gaps_and_overrun_then_publishes_complete_bytes
         .get(
             wabidb::projections::upload_assets::INDEX,
             filename.as_bytes(),
-        )
+        ).unwrap()
         .expect("upload hash must be durable before successful completion");
     let record = wabidb::projections::upload_assets::decode(&record).unwrap();
     assert_eq!(record.size, 4);
