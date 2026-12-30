@@ -178,6 +178,13 @@
    "gate": "feature:wabi-lore"
   },
   {
+   "method": "POST",
+   "path": "/addons/lore/repos/{channel_id}/change-sets",
+   "handler": "change_set",
+   "source": "core/crates/wabi-server/src/api/lore.rs",
+   "gate": "feature:wabi-lore"
+  },
+  {
    "method": "GET",
    "path": "/addons/lore/repos/{channel_id}/changes",
    "handler": "repo_changes",
