@@ -3,6 +3,7 @@ import { getServerUrl } from '$lib/serverUrl';
 import { composerDraftRealm } from '$lib/composerDraftState';
 import { captureGroupAccess } from '$lib/groupAccess';
 import { whenServerHasTime } from '$lib/api/busyServer';
+import { withoutPlace } from '$lib/privacy/photoPlace';
 
 export type UploadVideoCompressionMetadata = {
 	scheme: 'wabi-video-compression-v1';
@@ -134,6 +135,7 @@ export async function uploadFileResumable(
 		return response;
 	}, signal);
 	assertCurrent();
+	file = await withoutPlace(file);
 	const resumeKey = getResumeStorageKey(realm, channelId, file);
 	const previousUploadId = allowPersistentResume ? localStorage.getItem(resumeKey) || undefined : undefined;
 

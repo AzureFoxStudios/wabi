@@ -1,4 +1,5 @@
 import { getServerUrl } from '$lib/serverUrl';
+import { withoutPlace } from '$lib/privacy/photoPlace';
 import { signIn } from './boardFiles';
 import type { WhiteboardViewport } from './boardTypes';
 import type { ImageElement } from './elementTypes';
@@ -44,6 +45,7 @@ export function mayWorkLater(error: unknown): boolean {
 }
 
 export async function uploadWhiteboardImage(boardId: string, file: File): Promise<UploadedWhiteboardImage> {
+	file = await withoutPlace(file);
 	const formData = new FormData();
 	formData.append('file', file, file.name);
 	const response = await fetch(
