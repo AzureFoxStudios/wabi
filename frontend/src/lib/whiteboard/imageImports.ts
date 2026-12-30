@@ -108,7 +108,7 @@ const STEP = 32;
 
 /** Moves a new picture aside while one that is there already covers it. A new one lies behind the others. */
 export function stepAside(picture: Box, others: Box[]): void {
-	const covered = () => others.some(({ x, y, width, height }) => x <= picture.x && y <= picture.y &&
+	const covered = () => others.some(({ x, y, width, height }) => x < picture.x + STEP && y < picture.y + STEP &&
 		x + width > picture.x + picture.width - STEP && y + height > picture.y + picture.height - STEP);
 	for (let nth = 0; nth < 100 && covered(); nth++) { picture.x += STEP; picture.y += STEP; }
 }
