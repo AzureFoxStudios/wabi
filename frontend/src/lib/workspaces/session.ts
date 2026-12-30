@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import { writable, get } from 'svelte/store';
 import { request, WorkspaceError, registerWorkspaceDisposer, type Scope, type ArtifactKind, type Meta, type Review } from './bridge';
-import { inPieces, load, room } from './pieces';
+import { inPieces, load, room, settled } from './pieces';
 import { noteWaiting, OFFICE_DATABASE, sendSoon, waitingFiles } from './waiting';
 
 export interface PrivateDraft {kind:'cell'|'review';text:string;context:Record<string,unknown>;updatedAt:number;}
@@ -94,12 +94,6 @@ export interface SessionState {tick:number;status:string;waiting:Waiting|null;tr
 interface SyncResponse {meta:Meta;delta:string;reviews:Review[];accepted?:boolean;/** What the server has, if asked for it. */state?:string;}
 /** Only the owner writes in a frozen file, and they decide when the others see it. */
 const mayWrite=(meta:Meta|null)=>!meta||meta.role==='owner'||meta.role==='editor'&&meta.mode==='live';
-/** What shows in a file, or the part of it a server in this state lacks. What waits in it for something that never came stays out: nobody sees it, and no server takes it. */
-export function settled(update:Uint8Array,state?:Uint8Array):Uint8Array{
-    const doc=new Y.Doc();
-    try {Y.applyUpdate(doc,update);doc.store.pendingStructs=null;doc.store.pendingDs=null;return Y.encodeStateAsUpdate(doc,state);}
-    finally {doc.destroy();}
-}
 /** One question to the server: what is new there? With `send`, changes go along. */
 async function converse(scope:Scope,record:LocalArtifact,vector:Uint8Array,send:{publish:boolean;update:Uint8Array}|null,signal?:AbortSignal):Promise<SyncResponse>{
     const meta=record.meta!,ask=(body:Record<string,unknown>)=>request<SyncResponse>(scope,`/artifacts/${record.id}/sync`,{vector:to64(vector),...body},undefined,signal);

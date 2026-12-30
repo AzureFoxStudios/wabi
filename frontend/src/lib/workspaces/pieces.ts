@@ -59,16 +59,26 @@ export function inPieces(update: Uint8Array): Uint8Array[] {
 		...values, index === pieces.length - 1 ? removed : nothingRemoved
 	]));
 }
-/** Everything the server doesn't have, as the file stands now: what was put in and taken out again travels empty. */
-function asItStands(whole: Uint8Array, pending: Uint8Array): Uint8Array {
+/** What shows in a file. What waits in it for something that never came stays out: nobody sees it, and no server takes it. */
+function shown<T>(update: Uint8Array, use: (doc: Y.Doc) => T): T {
 	const doc = new Y.Doc();
 	try {
-		Y.applyUpdate(doc, whole);
+		Y.applyUpdate(doc, update);
+		doc.store.pendingStructs = null;
+		doc.store.pendingDs = null;
+		return use(doc);
+	} finally { doc.destroy(); }
+}
+/** All that shows in a file, or what of it a server in this state lacks. */
+export const settled = (update: Uint8Array, state?: Uint8Array) => shown(update, (doc) => Y.encodeStateAsUpdate(doc, state));
+/** Everything the server doesn't have, as the file stands now: what was put in and taken out again travels empty. */
+function asItStands(whole: Uint8Array, pending: Uint8Array): Uint8Array {
+	return shown(whole, (doc) => {
 		const known = Y.decodeStateVector(Y.encodeStateVector(doc));
 		for (const [client, clock] of Y.parseUpdateMeta(pending).from) known.set(client, clock);
 		const update = Y.encodeStateAsUpdate(doc, Y.encodeStateVector(known));
 		return update.length < pending.length ? update : pending;
-	} finally { doc.destroy(); }
+	});
 }
 /**
  * The changes that go out next, in the order they were made. `together`: all of them, as far as one request

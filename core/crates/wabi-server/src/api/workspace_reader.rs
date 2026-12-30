@@ -197,3 +197,23 @@ impl Decoder for Reader<'_> {
         self.inner.read_to_end()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// An edit has a limit to its parts. A file has collected them over years, and it opens.
+    #[test]
+    fn only_a_new_edit_can_have_too_many_parts() {
+        let lists = |many: usize| {
+            let mut bytes = vec![1, many as u8 | 128, (many >> 7) as u8 | 128, (many >> 14) as u8, 9, 0];
+            for _ in 0..many {
+                bytes.extend(b"\x07\x01\x04data\x00");
+            }
+            bytes.push(0);
+            bytes
+        };
+        assert!(edit(&lists(MAX_TYPES)).is_some());
+        assert!(edit(&lists(MAX_TYPES + 1)).is_none());
+        assert!(update(&lists(MAX_TYPES + 1)).is_some());
+    }
+}
