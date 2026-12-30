@@ -397,8 +397,14 @@ try {
 	await inlineEdit.pressSequentially('art');
 	await inlineEdit.press('Tab');
 	assert.equal(await inlineEdit.inputValue(), 'Updated ❤️ ');
+	assert.equal(await page.locator('.message:has(.edit-textarea) .message-actions').count(), 0, 'no buttons over a message while it is changed');
+	const changed = await page.locator('.message:has(.edit-textarea)').boundingBox();
+	await page.mouse.move(changed.x + changed.width / 2, changed.y + changed.height - 8);
 	await inlineEdit.press('Enter');
 	await peer.getByText('Updated ❤️', { exact: true }).last().waitFor();
+	const under = page.locator('.message:hover', { hasText: 'Updated ❤️' }).locator('.message-actions');
+	await under.waitFor();
+	assert.notEqual(await under.evaluate((tools) => tools.style.getPropertyValue('--tool-x')), '', 'the buttons that come back look for their place, though the mouse never left');
 	ok('the in-row edit form accepts a suggestion and sends only on the following Enter');
 
 	await go(page, 'lounge');

@@ -6,7 +6,6 @@
 	import { currentUser, getDMOtherUser, userLookup } from '$lib/socket';
 	import type { Channel } from '$lib/socket-types';
 	import { composerEnhancementSettingsStore } from '$lib/composerEnhancements';
-	import { composerPostingBlocked } from '$lib/components/chat/composerPrivacy';
 	import { stagedFileKind, stagedFileMeta } from '$lib/components/chat/stagedFiles';
 	import { fileExtLabel } from '$lib/components/message/messageItemUtils';
 	import ChannelPickerDialog from '$lib/components/ChannelPickerDialog.svelte';
@@ -44,7 +43,7 @@
 	ready={Boolean(text.trim()) || rows.length > 0}
 	focusSearch={false}
 	{nameOf}
-	fits={(channel) => !NO_MESSAGE_BOX.has(channel.type ?? '') && !composerPostingBlocked(channel.type, $currentUser?.highestRole)}
+	fits={(channel) => !NO_MESSAGE_BOX.has(channel.type ?? '')}
 	onpick={(channelId) => onchoose(channelId, neverACommand(text.trim()), rows.map(({ file }) => file))}
 	onclose={oncancel}
 >

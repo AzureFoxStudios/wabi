@@ -69,6 +69,19 @@ function base64(piece: Blob): Promise<string> {
 	});
 }
 
+/** Android opens no window for an app that is not in front, and nobody hears of it. */
+function inFront(): Promise<void> {
+	if (typeof document === 'undefined' || document.visibilityState !== 'hidden') return Promise.resolve();
+	return new Promise((resolve) => {
+		const look = () => {
+			if (document.visibilityState === 'hidden') return;
+			document.removeEventListener('visibilitychange', look);
+			resolve();
+		};
+		document.addEventListener('visibilitychange', look);
+	});
+}
+
 /** Open the phone's share sheet. It does not tell whether an app was chosen. */
 export async function openAndroidShareSheet(what: { text?: string; files?: File[] }): Promise<void> {
 	const id = await (await tauri()).invoke<string>('phone_share_begin');
@@ -77,7 +90,9 @@ export async function openAndroidShareSheet(what: { text?: string; files?: File[
 		for (let offset = 0; offset === 0 || offset < file.size; offset += PIECE) {
 			await (await tauri()).invoke('phone_share_add', { id, index, data: await base64(file.slice(offset, offset + PIECE)) });
 		}
-		files.push({ name: file.name, mime: file.type });
+		// Android looks for apps by the bare kind: with "; charset=utf-8" behind it, some that take text are missing.
+		files.push({ name: file.name, mime: file.type.split(';')[0].trim() });
 	}
+	await inFront();
 	await (await tauri()).invoke('phone_share_open', { id, text: what.text ?? '', files });
 }

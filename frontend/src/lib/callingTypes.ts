@@ -16,7 +16,9 @@ export interface Call {
 	username: string;
 	stream: MediaStream;
 	isVideoEnabled: boolean;
+	/** Sound arrives over this connection. Whether Wabi plays it, or the server's copy of it, is another matter. */
 	isAudioEnabled: boolean;
+	/** Only LiveKit says it here. Everybody else who speaks is in `speakingUsers`. */
 	isSpeaking: boolean;
 	sfu?: boolean;
 }
@@ -106,6 +108,8 @@ export interface CallConnectionDiagnostics {
 	playbackGaps?: number | null;
 	/** Which transport produced this sample ('webrtc' | 'wabidb' | null). */
 	source?: 'webrtc' | 'wabidb' | null;
+	/** Direct connections only: whether a call helper (a TURN relay) carries them. Null while that is not known. */
+	throughHelper?: boolean | null;
 }
 
 export interface PeerConnectionState {
@@ -164,12 +168,6 @@ export interface SpeakingMonitor {
 	data: Uint8Array;
 }
 
-export interface AudioAnalyzer {
-	analyser: AnalyserNode;
-	source: MediaStreamAudioSourceNode;
-	data: Uint8Array;
-}
-
 // ============================================================================
 // Constants
 // ============================================================================
@@ -189,8 +187,8 @@ export const VIDEO_QUALITY_TIER_PARAMS: Record<VideoQualityTier, { maxBitrate: n
 
 export const SPEAKING_RMS_THRESHOLD = 0.045;
 export const SPEAKING_POLL_INTERVAL_MS = 120;
-export const SPEAKING_THRESHOLD = 25;
-export const SPEAKING_DEBOUNCE_MS = 300;
+/** How long somebody stays marked after the last sound of theirs. */
+export const SPEAKING_HOLD_MS = 700;
 
 export const PERFORMANCE_GUARD_SAMPLE_MS = 1000;
 export const PERFORMANCE_GUARD_LAG_THRESHOLD_MS = 220;
