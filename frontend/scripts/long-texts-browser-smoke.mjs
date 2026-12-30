@@ -75,6 +75,31 @@ try {
 	await c.locator('.workspace-notice').waitFor({ state: 'detached' });
 	console.log('- on an older server the notice names the slide, and a shorter text goes out by itself');
 
+	// ---- A slide that was undone after somebody else wrote on it ----
+	await c.close();
+	const FILM = '.present-film__hit', slides = (page) => page.locator(FILM);
+	const start = await slides(b).count();
+	await a.getByRole('button', { name: 'Add slide', exact: true }).click();
+	await b.waitForFunction(([selector, count]) => document.querySelectorAll(selector).length > count, [FILM, start], { timeout: 30_000 });
+	await slides(b).last().click();
+	await text(b).fill('Written by Ben');
+	await a.waitForFunction(() => document.querySelector('[aria-label="Slide text"]')?.value === 'Written by Ben', null, { timeout: 30_000 });
+	await slides(a).last().focus();
+	await a.keyboard.press('Control+z');
+	await b.waitForFunction(([selector, count]) => document.querySelectorAll(selector).length === count, [FILM, start], { timeout: 30_000 });
+	for (const [language, back] of [['th', 'นำ “New slide” กลับมา'], ['es', 'Recuperar «New slide»'], ['en', 'Bring back “New slide”']]) {
+		await app.setLanguage(b, language);
+		await slides(b).first().click({ button: 'right' });
+		const item = b.getByRole('menuitem', { name: back });
+		await item.waitFor();
+		await app.picture(b, `bring-back-${language}`);
+		if (language === 'en') await item.click(); else await b.keyboard.press('Escape');
+	}
+	await a.waitForFunction(([selector, count]) => document.querySelectorAll(selector).length > count, [FILM, start], { timeout: 30_000 });
+	await slides(a).last().click();
+	assert.equal(await text(a).inputValue(), 'Written by Ben');
+	console.log('- a slide that was undone can be brought back by the one who wrote on it');
+
 	assert.deepEqual(errors.filter((error) => !error.includes('ResizeObserver loop')), []);
 	console.log('long texts: passed');
 } catch (error) {

@@ -36,7 +36,7 @@
 	import type { OfficeHeaderModes } from '../OfficeEditorHeader.svelte';
 	import { ArtifactSession, createArtifact, openArtifact, editText, download, readPrivateNotes, savePrivateNote, from64, Y } from '../session';
 	import { captureScope, request, targets, openWorkspace, presentationLink, registerWorkspaceDisposer, WorkspaceError, type Scope, type AudienceState, type AudienceSlide } from '../bridge';
-	import { initialize, readSlides, collection, addSlide, newSlide as addShown, moveSlide, removeSlide, audienceSlides, validateNative, fromMarkdown, tooLong, type DeckSlide } from './model';
+	import { initialize, readSlides, collection, addSlide, newSlide as addShown, moveSlide, removeSlide, removedSlides, restoreSlide, audienceSlides, validateNative, fromMarkdown, tooLong, type DeckSlide } from './model';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -269,6 +269,14 @@
 		slideMenuAnchor = event.currentTarget as HTMLElement;
 		slideMenuOpen = true;
 	}
+	/** Somebody can undo a slide another person has already written on, so everybody can bring it back. */
+	const gone = $derived(active && slideMenuOpen && slides.length ? removedSlides(active.data).slice(-20) : []);
+	function bringBack(id: string) {
+		if (!active || !editable) return;
+		const session = active;
+		session.doc.transact(() => restoreSlide(session.data, id), session.origin);
+		select(id);
+	}
 	const slideMenuItems = $derived.by((): MenuEntry[] => {
 		const slide = slides.find((s) => s.id === slideMenuId);
 		if (!slide) return [];
@@ -282,7 +290,9 @@
 			{ id: 'end', label: 'Move to end', icon: 'chevDown', shortcut: 'Ctrl Shift ↓', disabled: !editable || index === slides.length - 1, onSelect: () => attempt(() => move(slides.length - 1 - index, slide.id), "Couldn't move the slide") },
 			{ id: 'hide', label: slide.hidden ? 'Show to audience' : 'Hide from audience', icon: slide.hidden ? 'eye' : 'eyeOff', disabled: !editable, onSelect: () => attempt(() => set('hidden', !slide.hidden, slide.id)) },
 			{ id: 'sep', type: 'separator', label: '' },
-			{ id: 'remove', label: 'Remove slide', icon: 'trash', danger: true, shortcut: 'Delete', disabled: !editable || slides.length <= 1, hint: slides.length <= 1 ? 'Keep at least one slide' : undefined, onSelect: () => attempt(() => remove(slide.id), "Couldn't remove the slide") }
+			{ id: 'remove', label: 'Remove slide', icon: 'trash', danger: true, shortcut: 'Delete', disabled: !editable || slides.length <= 1, hint: slides.length <= 1 ? 'Keep at least one slide' : undefined, onSelect: () => attempt(() => remove(slide.id), "Couldn't remove the slide") },
+			...(gone.length ? [{ id: 'k-gone', type: 'kicker', label: $_('office.present.removed') } satisfies MenuEntry] : []),
+			...gone.map(({ id, title }) => ({ id: `back-${id}`, label: $_('office.present.bring_back', { values: { title } }), keepCase: true, icon: 'undo', disabled: !editable, onSelect: () => bringBack(id) }) satisfies MenuEntry)
 		];
 	});
 
