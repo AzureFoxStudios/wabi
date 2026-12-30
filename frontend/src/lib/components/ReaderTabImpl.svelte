@@ -24,7 +24,8 @@
 	import { flowMaps } from '$lib/flow/show';
 	import { keptOf } from '$lib/readerDocuments';
 	import { forwardHint } from '$lib/privacy/contentEgress';
-	import { e2eeStatusRevision, roomContentKeepReason } from '$lib/dm/dmE2eeState';
+	import { keptNow } from '$lib/readerKept';
+	import { e2eeStatusRevision } from '$lib/dm/dmE2eeState';
 	import {
 		readerSelection, readerHistory, readerPreferences, readerProgressByDocument,
 		openReaderDocument, openReaderHistoryEntry, openTemporaryReaderFile, openReaderBook,
@@ -96,9 +97,7 @@
 	const post = $derived($readerSelection?.post);
 	// A map in a kept message is not sent on from here either, for the reason it has in its room right now.
 	const origin = $derived($readerSelection ? keptOf($readerSelection) : null);
-	const kept = $derived(!origin ? null
-		: origin.reason === 'encrypted-message' ? 'encrypted-message'
-			: roomContentKeepReason(origin.roomId, $channels.find((channel) => channel.id === origin.roomId)?.type, $e2eeStatusRevision));
+	const kept = $derived(keptNow(origin, $channels, $e2eeStatusRevision));
 	const page = $derived($readerSelection && post ? renderPost($readerSelection.content, post.pictures, $_('messages.media.click_enlarge'), { remoteMedia: $readerSelection.remoteMedia !== false }) : null);
 	const html = $derived(page ? page.body : $readerSelection && !isImageMode ? renderReaderHtml($readerSelection.content, $readerSelection.format, { remoteMedia: $readerSelection.remoteMedia !== false }) : '');
 	const theme = $derived(post ? $readerPreferences.postTheme : $readerPreferences.theme === 'auto' ? (systemDark ? 'night' : 'paper') : $readerPreferences.theme);
