@@ -11,6 +11,10 @@ const json = async (home, name, change) => {
 };
 const segments = async (home, room, kind = 'channel') => (await readdir(`${home}/data/wabidb/streams/${kind}/${room}`, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile() && entry.name.endsWith('.wseg')).map(entry => `${entry.parentPath}/${entry.name}`);
 const file = world => world.files.pdf.url.split('/').pop();
+// Beside the codes the table has one row that only says that it is in use; the server writes that one again.
+const isCode = ({ key }) => Buffer.from(key, 'hex').toString().startsWith('code:');
+/** Takes out the first of these entries. */
+const takeOut = (entries, wanted) => { const at = entries.findIndex(wanted); if (at < 0) throw new Error('nothing was spoiled'); entries.splice(at, 1); };
 
 export const SPOILERS = {
 	'old-message': async (home, world) => { await database(home, 'delete from messages where key = (select key from messages where channel_id = ? order by key limit 1)', world.rooms.long); return 'the oldest message of the long room, which no screen shows'; },
@@ -24,7 +28,7 @@ export const SPOILERS = {
 	'private-line': async (home, world) => { for (const name of ['messages', 'message_versions']) await database(home, `delete from ${name} where message_id = ?`, world.far.dm_readable[20]); return 'a line far back in a private chat'; },
 	'far-pin': async (home, world) => { await database(home, 'delete from messages where message_id = ?', world.far.long[8]); return 'a pinned message far back in the long room'; },
 	'one-device': async (home, world) => { await json(home, 'web_push.json', value => { delete value.subscriptions[world.ids.devices[0]]; }); return 'one phone of a person who has two devices'; },
-	'recovery-code': async home => { await table(home, 'recovery_codes_v1', entries => entries.pop()); return 'one recovery code'; },
+	'recovery-code': async home => { await table(home, 'recovery_codes_v1', entries => takeOut(entries, isCode)); return 'one recovery code'; },
 	'open-again': async (home, world) => { const name = world.files.withdrawn.url.split('/').pop(); await table(home, 'upload_revocations', entries => { const hex = Buffer.from(name).toString('hex'); const at = entries.findIndex(({ key, value }) => key.includes(hex) || value.includes(hex)); if (at < 0) throw new Error('nothing was spoiled'); entries.splice(at, 1); }); await json(home, 'upload_registry.json', value => { value.revoked = value.revoked.filter(entry => entry !== name); }); return 'that a file was withdrawn'; },
 	'mute': async home => { await table(home, 'mutes', entries => entries.pop()); return 'one staff mute'; },
 	'badge': async home => { await table(home, 'user_badges', entries => entries.pop()); return 'one badge'; },
@@ -51,7 +55,7 @@ export const SPOILERS = {
 /** Damage to what the new version stored, done after it was used (use-new.mjs). `base` is the data from before the update. */
 export const SPOILERS_AFTER = {
 	'voter': async home => { await table(home, 'forum_votes', entries => entries.pop()); return 'who gave one vote'; },
-	'vote-count': async (home, world, base) => { const old = await rowsOf(base, 'forum_posts'); const hex = Buffer.from(world.ids.votePosts[1]).toString('hex'); const before = old.find(({ key }) => key.endsWith(hex)); await table(home, 'forum_posts', entries => { entries.find(({ key }) => key === before.key).value = before.value; }); return 'one score, as it was before the update'; },
+	'vote-count': async (home, world, base) => { const old = await rowsOf(base, 'forum_posts'), hexes = world.ids.votePosts.map(id => Buffer.from(id).toString('hex')); await table(home, 'forum_posts', entries => { const other = ({ key, value }) => hexes.some(hex => key.endsWith(hex)) && old.some(before => before.key === key && before.value !== value); const now = entries.find(other); if (!now) throw new Error('nothing was spoiled'); now.value = old.find(({ key }) => key === now.key).value; }); return 'one score, as it was before the update'; },
 	'album-order': async (home, world, base) => { const old = await rowsOf(base, 'album_items'); const hex = Buffer.from(world.ids.items[1]).toString('hex'); const before = old.find(({ key }) => key.endsWith(hex)); await table(home, 'album_items', entries => { entries.find(({ key }) => key === before.key).value = before.value; }); return 'the place of one picture in an arranged album'; },
 	'closed-file': async (home, world) => { const name = world.files.use_once.url.split('/').pop(), hex = Buffer.from(name).toString('hex'); await table(home, 'upload_revocations', entries => { const at = entries.findIndex(({ key, value }) => key.includes(hex) || value.includes(hex)); if (at < 0) throw new Error('nothing was spoiled'); entries.splice(at, 1); }); await json(home, 'upload_registry.json', value => { value.revoked = value.revoked.filter(entry => entry !== name); }); return 'that the file of a deleted message is closed'; },
 	'still-used-file': async (home, world) => { await rm(`${home}/uploads/${world.files.use_album.url.split('/').pop()}`); return 'a file whose message is gone and whose album still shows it'; },
@@ -62,6 +66,6 @@ export const SPOILERS_AFTER = {
 
 /** Damage to who owns the server, done before the update (owner.mjs). */
 export const SPOILERS_OWNER = {
-	'code-lost': async home => { await table(home, 'recovery_codes_v1', entries => { const at = entries.findIndex(({ value }) => Buffer.from(value, 'hex').length > 1); entries.splice(at < 0 ? 0 : at, 1); }); return 'one unused recovery code'; },
+	'code-lost': async (home, world) => { await table(home, 'recovery_codes_v1', entries => takeOut(entries, entry => { if (!isCode(entry)) return false; const { userId, consumed } = JSON.parse(Buffer.from(entry.value, 'hex')); return userId === Number(world.second) && !consumed; })); return 'one unused recovery code'; },
 	'other-owner': async (home, world) => { await table(home, 'server_meta', entries => { const entry = entries.find(({ key }) => Buffer.from(key, 'hex').toString().includes('owner')); const [from, to] = [world.second, world.first].map(id => Buffer.from(String(id)).toString('hex')); if (!entry?.value.includes(from)) throw new Error(`nothing was spoiled: ${JSON.stringify(entry)}`); entry.value = entry.value.replace(from, to); }); return 'who owns the server'; }
 };
