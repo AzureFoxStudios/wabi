@@ -1386,6 +1386,8 @@
     "picture_off": "Conexión débil: sin imagen",
     "picture_gone": "No llega ninguna imagen",
     "picture_off_own": "Conexión débil: tu imagen está apagada para que pase la voz. Vuelve sola.",
+    "strip_label": "Imágenes de esta llamada",
+    "strip_open": "Abrir la llamada",
     "pictures_away": "Tu conexión es débil. No ves las imágenes, para que lleguen las voces.",
     "cameras_away": "Tu conexión es débil. No ves las cámaras, para que lleguen las voces. La pantalla compartida sigue.",
     "pictures_back": "Mostrarlas otra vez",

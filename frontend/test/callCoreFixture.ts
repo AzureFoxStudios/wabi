@@ -17,13 +17,16 @@ export class FixtureTrack {
 	contentHint = '';
 	id = crypto.randomUUID();
 	onended: (() => void) | null = null;
+	private ends = new Set<() => void>();
 	constructor(public kind: 'audio' | 'video') { tracks.push(this); }
 	stop() { this.readyState = 'ended'; }
+	/** The device is gone: the browser ends the track, and only then says so. */
+	unplug() { this.readyState = 'ended'; for (const run of this.ends) run(); }
 	clone() { return new FixtureTrack(this.kind); }
 	getSettings() { return {}; }
 	applyConstraints() { return Promise.resolve(); }
-	addEventListener() {}
-	removeEventListener() {}
+	addEventListener(event: string, run: () => void) { if (event === 'ended') this.ends.add(run); }
+	removeEventListener(_event: string, run: () => void) { this.ends.delete(run); }
 }
 /** Every track that was ever opened, a copy included. */
 export const tracks: FixtureTrack[] = [];

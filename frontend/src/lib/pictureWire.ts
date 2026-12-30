@@ -52,7 +52,8 @@ export interface WabidbMediaEnvelope {
   weak?: 'small' | 'still';
   /** Nothing new: sent once more for somebody who has none yet, and at first less sharp than what the others have. */
   again?: boolean;
-  /** The sender's own clock in ms when this piece went out: so the other end sees whether pieces take longer than before. */
+  /** The sender's own clock in ms when this piece of a picture or a voice went out: so the other end sees whether they take
+   *  longer than before (pieceDelay.ts). */
   at?: number;
 }
 

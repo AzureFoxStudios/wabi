@@ -8,8 +8,9 @@
  *  - pictureReceiver.ts puts the pictures of one camera or screen of somebody else in order and paints them,
  *    pictureViewer.ts notices when they are more than this person's own line can take, and pictureWish.ts asks the
  *    server to leave some out.
- *  - thinVoice.ts notices when not even the voices have room as they are. The lane also stands in a call without
- *    pictures: it is the one that knows the line and hears what the others say about theirs.
+ *  - thinVoice.ts notices when not even the voices have room as they are, and pieceDelay.ts how late the words of the others
+ *    come. The lane also stands in a call without pictures: it is the one that knows the line and hears what the others say
+ *    about theirs.
  */
 
 import { writable } from 'svelte/store';
@@ -26,6 +27,7 @@ import {
   type WabidbMediaEnvelope, type WabidbVideoSource
 } from './pictureWire';
 import { PictureWish, type LeftOut } from './pictureWish';
+import { VoicesOnTheirWay } from './pieceDelay';
 import type { VoiceShape } from './relayAudioCapture';
 import { voiceRoom, type VoiceRoom } from './thinVoice';
 
@@ -156,6 +158,9 @@ const LOOK_EVERY_MS = 500;
 const LOOK_AT_OTHERS_EVERY_MS = 190;
 /** Bytes a second that pictures begin with. If the line carries more, they have all they want a few seconds later. */
 const FIRST_ROOM = 40_000;
+/** They go out slower than that at first, and twice as fast every half a second: on a line that is too weak for them everybody
+ *  has to wait until what went out has come through. */
+const FIRST_PACE = 12_000;
 /** Without a picture for so long nobody knows any more how much there is room for. */
 const KNOWN_FOR_MS = 60_000;
 const LEAST_ROOM = 1_500;
@@ -182,6 +187,13 @@ const PICTURES_JUST_NOW_MS = 1_000;
 const TOO_LARGE = 3;
 /** Nothing has come for so long: worth a word. */
 const NO_SIGNAL_MS = 3_000;
+/** In a call of two: the other one's words come so late, and then on time again. */
+const THEIRS_LATE_MS = 600;
+const THEIRS_ON_TIME_MS = 200;
+/** By then they have said what their line has room for, if that is what is wrong. Otherwise it is only their way out. */
+const WAIT_FOR_THEM_MS = 5_000;
+const WAIT_AGAIN_MS = 60_000;
+const THEIR_LINE = 'their line';
 /** Every picture is small for a moment when it begins. Only when that lasts it is worth a word. */
 const SMALL_FOR_MS = 3_000;
 /** So long after the line was full it is still the reason why a picture is small. Otherwise it is this computer. */
@@ -238,7 +250,7 @@ export class WabidbVideoLane {
   /** Bytes a second for all own pictures together, as far as this line carries them. */
   private readonly room = new Allowance(FIRST_ROOM, LEAST_ROOM, FIRST_ROOM, 1.25);
   /** How fast they go out. Nobody knows yet what the line of a new viewer takes, so it begins slowly for each. */
-  private pace = FIRST_ROOM;
+  private pace = FIRST_PACE;
   private purse = 0;
   private purseAt = 0;
   private turn = 0;
@@ -253,6 +265,10 @@ export class WabidbVideoLane {
   private readonly known = new Set<string>();
   private limit: number | null = null;
   private stoppedAt = 0;
+  /** How late the words of the others come, and until when the pictures wait because of it. */
+  private readonly words = new VoicesOnTheirWay();
+  private waitsUntil = -Infinity;
+  private waitedAt = -Infinity;
 
   private readonly reassembler = new WabidbVideoReassembler();
   private readonly receivers = new Map<string, PictureReceiver>();
@@ -423,8 +439,10 @@ export class WabidbVideoLane {
     this.pump(now);
     if (now - this.lookedAtOthers >= LOOK_AT_OTHERS_EVERY_MS) {
       this.lookedAtOthers = now;
+      this.words.look(now, this.line.measured && this.line.late() < STRAINED_MS);
       this.lookAtOthers(now);
       this.lookAtVoices(now);
+      this.lookAtTheirLine(now);
       this.lookAtSound();
     }
     if (now - this.lookedAt >= LOOK_EVERY_MS) {
@@ -531,16 +549,33 @@ export class WabidbVideoLane {
     const before = this.limit;
     this.limit = this.limitOf(this.activeSources, now);
     if (this.limit === 0 && before !== 0) this.stoppedAt = now;
-    if (before === 0 && this.limit !== 0 && now - this.stoppedAt > OLD_MS) for (const sender of this.senders.values()) sender.drop();
+    if (before !== 0 || this.limit === 0) return;
+    this.pace = FIRST_PACE;
+    if (now - this.stoppedAt > OLD_MS) for (const sender of this.senders.values()) sender.drop();
+  }
+
+  /** In a call of two: their words come late although nothing waits on this line, so theirs has got weak. What they say about it
+   *  comes as late as their words. So the pictures wait until they are on time again, or had the time to say so. */
+  private lookAtTheirLine(now: number): void {
+    const late = this.line.measured && this.line.late() < STRAINED_MS ? this.words.late(now) : null;
+    if (late === null || this.shared) return;
+    if (late > THEIRS_LATE_MS && now - this.waitedAt > WAIT_AGAIN_MS) {
+      this.waitedAt = now;
+      this.waitsUntil = now + WAIT_FOR_THEM_MS;
+      this.thinFor.set(THEIR_LINE, now + SAID_LASTS_MS);
+      this.heed(now);
+    } else if (late < THEIRS_ON_TIME_MS) this.waitsUntil = -Infinity;
   }
 
   /** Whether the voices have room as they are, on this line and on those of the others. */
   private lookAtVoices(now: number): void {
-    const { voices, line } = this, silent = line.silent();
-    voices.look(now, line.measured ? line.voicesLate() : 0, silent, now - this.pictureAt < PICTURES_JUST_NOW_MS);
+    const { voices, line } = this, silent = line.silent(), theirs = this.words.late(now);
+    // An answer waits on the way out and on the way in, the words of the others only on the way in.
+    const out = line.measured && theirs !== null ? line.late() - theirs : 0;
+    voices.look(now, line.measured ? line.voicesLate() : 0, silent, now - this.pictureAt < PICTURES_JUST_NOW_MS, out);
 
     // The others hear it at once, and again and again while it holds, because somebody may have come later.
-    if (!voices.stuck && (voices.thin ? now - (this.askedThin ?? -Infinity) >= SAY_EVERY_MS : this.askedThin !== null)) {
+    if ((!voices.stuck || voices.full) && (voices.thin ? now - (this.askedThin ?? -Infinity) >= SAY_EVERY_MS : this.askedThin !== null)) {
       this.say({ voice: voices.thin ? 'thin' : 'full' });
       this.askedThin = voices.thin ? now : null;
     }
@@ -550,10 +585,11 @@ export class WabidbVideoLane {
     // On the own weak line every word counts, so it changes at once. For somebody else's it waits for a moment nobody hears.
     if (shape !== this.shape) this.cfg.onVoice?.(this.shape = shape, shape === 'thin' && !voices.thin);
     if (voices.stuck !== this.stuck) this.cfg.onVoiceStuck?.(this.stuck = voices.stuck);
-    tellTrouble(this, 'own:voice', silent > NO_SIGNAL_MS ? 'gone' : null);
+    tellTrouble(this, 'own:voice', silent > NO_SIGNAL_MS || voices.full ? 'gone' : null);
   }
 
   private limitOf(live: WabidbVideoSource[], now: number): number | null {
+    if (now < this.waitsUntil) return 0;
     let limit = Infinity;
     for (const [from, { room, until, without }] of this.said) {
       if (until < now) { this.said.delete(from); continue; }
@@ -602,12 +638,17 @@ export class WabidbVideoLane {
     this.keepPlaying();
   }
 
-  /** A piece of somebody's voice came, or of the sound of their screen. It needs its room on the line as well. */
-  voiceCame({ payload, source, userId }: Pick<WabidbMediaEnvelope, 'payload' | 'source' | 'userId'>): void {
+  /** A piece of somebody's voice came, or of the sound of their screen. It needs its room on the line as well.
+   *  `from`: their connection. */
+  voiceCame({ payload, source, userId, at }: Pick<WabidbMediaEnvelope, 'payload' | 'source' | 'userId' | 'at'>, from = userId): void {
     const now = performance.now(), bytes = payload.length + VOICE_WORDS;
     this.line.heard(!!source);
     if (!this.stopListening) return;
-    if (!source) { this.viewer.voice(bytes, now); return; }
+    if (!source) {
+      if (at !== undefined) this.words.came(from, at, now);
+      this.viewer.voice(bytes, now);
+      return;
+    }
     this.sounds.add(videoStreamKey(userId, source));
     this.pictureAt = now;
     this.viewer.sound(bytes, now);
@@ -627,7 +668,7 @@ export class WabidbVideoLane {
       return;
     }
     if (env.ask) {
-      if (!this.known.has(from)) this.pace = FIRST_ROOM;
+      if (!this.known.has(from)) this.pace = FIRST_PACE;
       this.known.add(from);
       for (const [source, sender] of this.senders) if (!env.of || env.of === videoStreamKey(this.userId, source)) sender.askedForFull();
     }

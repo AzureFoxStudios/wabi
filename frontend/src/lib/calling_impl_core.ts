@@ -510,9 +510,13 @@ async function resumeRoomCamera(channelId: string, wanted: () => boolean): Promi
 async function openCamera(): Promise<MediaStream> {
 	const stream = await requestCameraStream();
 	for (const track of stream.getVideoTracks()) track.addEventListener('ended', () => {
-		if (get(isVideoOff) || !get(localStream)?.getVideoTracks().includes(track)) return;
+		const mine = get(localStream);
+		if (get(isVideoOff) || !mine?.getVideoTracks().includes(track)) return;
 		showToast(get(_)('calls.camera_stopped'), 'warning');
-		void toggleVideo(getSocket() ?? undefined);
+		if (captureCallMediaScope()?.current()) { void toggleVideo(getSocket() ?? undefined); return; }
+		// A group call without a connection has nobody to tell. It comes back without a camera.
+		mine.removeTrack(track);
+		isVideoOff.set(true);
 	}, { once: true });
 	return stream;
 }

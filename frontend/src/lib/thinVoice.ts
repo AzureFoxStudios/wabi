@@ -3,8 +3,8 @@
  * (pictureBrake.ts, pictureViewer.ts). When words are still late, every voice on this line is packed thin: the own one, and
  * those of the others because this end asks for it. One decision for all of them, because they wait in the same row.
  *
- * A word that cannot get out at all is not kept: whoever comes back from a dead line says what they say now, and not what
- * they said a quarter of a minute ago. No clocks and no browser in here.
+ * A word that cannot get out, or only seconds later, is not kept: whoever comes back from a dead line says what they say now,
+ * and not what they said a quarter of a minute ago. No clocks and no browser in here.
  */
 
 /** Words may come this much later than on a quiet moment. A lost packet on a long way holds them up for half a second. */
@@ -25,6 +25,9 @@ const TRIAL_BYTES = 3_000;
 const TRIAL_LATE_MS = 150;
 /** Nothing at all has come from the server for so long, although an answer is due: then nothing gets out either. */
 const STUCK_MS = 1_500;
+/** Or it does get out, but waits so long for what is in front of it on the way out; and then no longer. */
+const FULL_MS = 1_500;
+const FREE_MS = 400;
 /** One look speaks for no longer than this: nobody knows how it was while the page slept, or between two calls. */
 const LOOK_FOR_MS = 400;
 
@@ -33,8 +36,9 @@ type Send = (bytes: number, back: (longer: number, now: number) => void) => void
 export class VoiceRoom {
 	/** The voices on this line are packed thin. */
 	thin = false;
-	/** The own words do not get out. */
+	/** The own words do not get out. `full`: they would, but much too late. */
 	stuck = false;
+	full = false;
 	private late = false;
 	private strain = 0;
 	private lookedAt = -Infinity;
@@ -51,12 +55,13 @@ export class VoiceRoom {
 	}
 
 	/** A few times a second. `late`: how much later than on a quiet moment the line answers. `silent`: for how long nothing
-	 *  has come at all. `pictures`: some went over the line. */
-	look(now: number, late: number, silent: number, pictures: boolean): void {
+	 *  has come at all. `pictures`: some went over the line. `out`: how much of `late` is the way out, as far as that is known. */
+	look(now: number, late: number, silent: number, pictures: boolean, out = 0): void {
 		const since = Math.min(LOOK_FOR_MS, now - this.lookedAt);
 		this.lookedAt = now;
 		if (pictures) this.picturesAt = now;
-		this.stuck = silent > STUCK_MS;
+		this.full = out > (this.full ? FREE_MS : FULL_MS);
+		this.stuck = this.full || silent > STUCK_MS;
 		this.late = late > LATE_MS;
 		this.strain = this.late ? this.strain + late * since / 1_000 : 0;
 		if (this.thin || this.strain <= (now - this.picturesAt < PICTURES_FOR_MS ? TOO_MUCH_WITH_PICTURES : TOO_MUCH)) return;

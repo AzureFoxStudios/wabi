@@ -12,6 +12,7 @@
  */
 import { Allowance, roomNeeded, STEPS } from './pictureBrake';
 import type { LeftOut } from './pictureWish';
+import { PieceDelay } from './pieceDelay';
 
 /** Nobody's pictures take more than this: there is no limit. */
 export const PLENTY = 260_000;
@@ -39,8 +40,6 @@ const TOO_SHORT_MS = 300;
 const DEAD_AFTER_MS = 300;
 /** What was asked for shows this much later, after it went there and the next picture came back. */
 const TAKES_EFFECT_MS = 500;
-/** The two clocks do not run at quite the same speed: the quickest slowly loses its value. */
-const DRIFT = 0.0003;
 /** The way may have become longer, but by no more than this: more is a line that is full. */
 const SLOWER_AT_MOST_MS = 1_000;
 /** Not every piece says when it was sent. Then the line itself has to be late for so long. */
@@ -55,43 +54,8 @@ const NO_PICTURES: readonly LeftOut[] = ['camera', 'screen', 'screen-sound'];
 /** Not even the last offer has room. */
 const NONE = Infinity;
 
-/** How long the pieces of one picture take, beyond the quickest. */
-class Delay {
-	private quickest = Infinity;
-	private noted = 0;
-	private least = Infinity;
-	private notBefore = -Infinity;
-	/** The next piece says anew how long the way is, up to this. */
-	private anew: number | null = null;
-
-	came(at: number, now: number): void {
-		const took = now - at;
-		if (at >= this.notBefore) {
-			if (this.anew !== null) this.quickest = Math.min(took, this.anew);
-			this.anew = null;
-			this.least = Math.min(this.least, took);
-		}
-		this.quickest = Math.min(took, this.quickest + (now - this.noted) * DRIFT);
-		this.noted = now;
-	}
-
-	/** The shortest delay since the last look: a burst after a short gap is no line that is full. Null when nothing came that says anything. */
-	look(): number | null {
-		const late = this.least - this.quickest;
-		this.least = Infinity;
-		return Number.isFinite(late) ? late : null;
-	}
-
-	/** Pieces that are on their way already say nothing about what is asked for now. `free`: nothing waits on the line. */
-	forget(now: number, free: boolean): void {
-		this.least = Infinity;
-		this.notBefore = now - this.quickest + TAKES_EFFECT_MS;
-		if (free) this.anew = this.quickest + SLOWER_AT_MOST_MS;
-	}
-}
-
 export class PictureViewer {
-	private readonly delays = new Map<string, Delay>();
+	private readonly delays = new Map<string, PieceDelay>();
 	/** What came in: over the last two seconds, or since the pictures were stopped. */
 	private came: { at: number; bytes: number; voice: boolean }[] = [];
 	/** Bytes a second of all voices and all pictures, as they come while nothing holds them up. */
@@ -142,7 +106,7 @@ export class PictureViewer {
 		this.cameAt = now;
 		if (at === undefined) return;
 		let delay = this.delays.get(key);
-		if (!delay) this.delays.set(key, delay = new Delay());
+		if (!delay) this.delays.set(key, delay = new PieceDelay());
 		delay.came(at, now);
 	}
 
@@ -250,7 +214,9 @@ export class PictureViewer {
 		this.room.least = this.offer.need;
 		this.room.atMost(left);
 		this.begins = true;
-		for (const delay of this.delays.values()) delay.forget(now, free);
+		// Pieces that are on their way already say nothing about what is asked for now. And when nothing waits on the line, the
+		// next one says how long the way is.
+		for (const delay of this.delays.values()) delay.forget(now, TAKES_EFFECT_MS, free ? SLOWER_AT_MOST_MS : undefined);
 	}
 
 	/** So much was too much, and the better one is tried again after a while, each time later. */

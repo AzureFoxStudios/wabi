@@ -165,8 +165,11 @@ class Way {
 	/** `rate`: bytes a second; `delay`: ms; `loss`: of so many packets one gets lost, and holds up everything behind it until it was sent again. */
 	constructor(private rate: number, readonly delay: number, private readonly loss: number, private readonly most = Infinity) {}
 
-	send(bytes: number, run: Run): void {
-		if (this.waiting.length < this.most && this.waiting.push({ bytes, run }) === 1) this.begin();
+	/** Whether it was kept. */
+	send(bytes: number, run: Run): boolean {
+		if (this.waiting.length >= this.most) return false;
+		if (this.waiting.push({ bytes, run }) === 1) this.begin();
+		return true;
 	}
 	change(kilobits: number): void {
 		if (this.waiting.length) this.waiting[0].bytes -= this.rate * (now - this.since) / 1000;
@@ -210,6 +213,8 @@ interface Choice extends Line {
 
 export class Person {
 	readonly heard: { at: number; from: number; late: number }[] = [];
+	/** What of somebody's voice never came: it did not get out, or the server had no room to keep it. In ms. */
+	readonly missed: { at: number; from: number; ms: number }[] = [];
 	readonly seen: { at: number; from: number; kind: WabidbVideoSource; width: number; old: number }[] = [];
 	readonly up: Way;
 	readonly down: Way;
@@ -263,19 +268,20 @@ export class Person {
 		if (this.gone) return;
 		const { bytes, ms } = VOICE[this.shape];
 		at(now + ms, () => this.speak());
-		if (this.stuck || this.choice.listens || (this.shape === 'thin' && this.choice.talks === false && this.quiet++ % ONE_IN)) return;
-		this.say(bytes);
+		if (this.choice.listens || (this.shape === 'thin' && this.choice.talks === false && this.quiet++ % ONE_IN)) return;
+		if (this.stuck) { for (const other of this.others) if (other !== this) other.missed.push({ at: now, from: this.id, ms }); return; }
+		this.say(bytes, ms);
 	}
 	private playSound(): void {
 		if (this.gone || this.sound === 'none') return;
 		at(now + VOICE.full.ms, () => this.playSound());
 		// The first pieces are the header and go out in any case: so the app knows that there is a sound.
-		if (this.sound === 'on' || !this.sounded) { this.say(VOICE.full.bytes, 'screen'); this.lane.soundWent('x'.repeat(VOICE.full.bytes - 200)); }
+		if (this.sound === 'on' || !this.sounded) { this.say(VOICE.full.bytes, VOICE.full.ms, 'screen'); this.lane.soundWent('x'.repeat(VOICE.full.bytes - 200)); }
 		this.sounded = true;
 	}
-	private say(bytes: number, source?: 'screen'): void {
+	private say(bytes: number, ms: number, source?: 'screen'): void {
 		const sent = now;
-		this.up.send(bytes, () => this.handOn({ kind: 'audio', source, sent, bytes }, bytes));
+		this.up.send(bytes, () => this.handOn({ kind: 'audio', source, sent, bytes, ms }, bytes));
 	}
 
 	private serve(event: string, data: any, answer?: (error: unknown, answer?: object) => void): void {
@@ -288,7 +294,11 @@ export class Person {
 	}
 	private handOn(data: any, bytes: number): void {
 		const what = data.kind === 'audio' ? data.source && 'screen-sound' : data.payload && (data.source ?? 'camera');
-		for (const other of this.others) if (other !== this && !other.leaveOut.includes(what)) other.down.send(bytes, () => other.does(() => other.gets(data, this)));
+		for (const other of this.others) {
+			if (other === this || other.leaveOut.includes(what)) continue;
+			const kept = other.down.send(bytes, () => other.does(() => other.gets(data, this)));
+			if (!kept && data.ms && !data.source) other.missed.push({ at: now, from: this.id, ms: data.ms });
+		}
 	}
 	private does(run: Run): void { whose = this; run(); }
 	private gets(data: any, from: Person): void {
@@ -296,7 +306,8 @@ export class Person {
 		if (data.kind !== 'audio') this.lane.handleRemoteEnvelope(data);
 		else {
 			if (!data.source) this.heard.push({ at: now, from: from.id, late: now - data.sent - from.up.delay - this.down.delay });
-			this.lane.voiceCame({ payload: 'x'.repeat(data.bytes - 200), source: data.source, userId: String(from.id) });
+			// Every device has a clock of its own, and an older app does not say when it was.
+			this.lane.voiceCame({ payload: 'x'.repeat(data.bytes - 200), source: data.source, userId: String(from.id), ...(!from.choice.older && { at: data.sent + from.id * 1e6 }) }, `socket-${from.id}`);
 		}
 	}
 
@@ -370,11 +381,13 @@ export function go(seconds: number) {
 	until(now + seconds * 1000);
 	const to = now;
 	return {
-		/** How many ms the words came later than on a free line: mostly, one in twenty even later, and at most. */
+		/** How many ms the words came later than on a free line: mostly, one in twenty even later, and at most. `missed`: seconds
+		 *  of what was said that never came. */
 		hears(who: Person, whom?: Person) {
 			const late = who.heard.filter((one) => one.at > from && one.at <= to && (!whom || one.from === whom.id)).map((one) => one.late).sort((a, b) => a - b);
 			const of = (part: number) => Math.round(late[Math.min(late.length - 1, Math.floor(late.length * part))] ?? Infinity);
-			return { mostly: of(0.5), oneInTwenty: of(0.95), most: of(1), pieces: late.length };
+			const missed = who.missed.filter((one) => one.at > from && one.at <= to && (!whom || one.from === whom.id)).reduce((sum, { ms }) => sum + ms, 0) / 1000;
+			return { mostly: of(0.5), oneInTwenty: of(0.95), most: of(1), pieces: late.length, missed: Math.round(missed * 10) / 10 };
 		},
 		/** The pictures of somebody: how many a second, how wide mostly, the longest time without a new one in ms, and how old they were. */
 		sees(who: Person, whom: Person, kind: WabidbVideoSource = 'camera') {

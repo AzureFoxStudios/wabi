@@ -1386,6 +1386,8 @@
     "picture_off": "Weak connection: no picture",
     "picture_gone": "No picture is coming",
     "picture_off_own": "Weak connection: your picture is off so that the voice gets through. It comes back by itself.",
+    "strip_label": "Pictures in this call",
+    "strip_open": "Open the call",
     "pictures_away": "Your connection is weak. The pictures are off for you, so that the voices get through.",
     "cameras_away": "Your connection is weak. The cameras are off for you, so that the voices get through. The shared screen stays.",
     "pictures_back": "Show them again",
