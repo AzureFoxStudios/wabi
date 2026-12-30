@@ -13,7 +13,8 @@
 const TOO_LATE_MS = 120;
 /** Below this there is room for more. */
 const EASY_MS = 60;
-const SMALLEST = 3_000;
+/** Bytes under way: on a line that is nearly full of voice alone, each of them waits for a long time. */
+const SMALLEST = 1_500;
 const LARGEST = 128_000;
 const FIRST = 6_000;
 /** A mark that goes out with less than this before it says how long the quiet line takes. */
@@ -28,6 +29,7 @@ const NO_ANSWER_MS = 6_000;
 /** So long after it was too much, a full line still says that it carries no more. */
 const TIGHT_FOR_MS = 5_000;
 const WHOLE_PIECE = 16 * 1024;
+const SMALLEST_PIECE = 1_000;
 
 interface Mark { id: number; at: number; handed: number; /** Bytes before it that were still under way. */ ahead: number }
 
@@ -64,7 +66,7 @@ export class CallLine {
 	private get clogged(): boolean { return (this.socket.io?.engine?.transport?.ws?.bufferedAmount ?? 0) > LARGEST / 2; }
 
 	/** The size of one piece of a picture: small on a weak line, because a word cannot go past a piece that is on its way. */
-	get piece(): number { return !this.listens || this.blind ? WHOLE_PIECE : Math.max(1_500, Math.min(WHOLE_PIECE, Math.floor(this.window / 4))); }
+	get piece(): number { return !this.listens || this.blind ? WHOLE_PIECE : Math.max(SMALLEST_PIECE, Math.min(WHOLE_PIECE, Math.floor(this.window / 4))); }
 
 	/** Whether another piece may go now. When nothing is under way, one always may. */
 	hasRoom(bytes: number): boolean {
@@ -88,8 +90,10 @@ export class CallLine {
 	late(): number {
 		if (!this.trips.length) return 0;
 		const oldest = this.marks.length ? this.now() - this.marks[0].at : 0;
-		return Math.max(0, Math.max(Math.min(...this.trips), oldest) - Math.min(this.quietNow, this.quietBefore));
+		return Math.max(0, Math.max(Math.min(...this.trips), oldest) - this.quiet);
 	}
+
+	private get quiet(): number { return Math.min(this.quietNow, this.quietBefore); }
 
 	/** Bytes of pictures a second that the line carries, when it is tight. */
 	get carries(): number | undefined { return this.rates.length ? Math.max(...this.rates) : undefined; }
@@ -134,14 +138,17 @@ export class CallLine {
 		const came = Math.max(0, mark.handed - this.arrived);
 		this.arrived += came;
 		this.trips = [...this.trips.slice(-2), trip];
-		this.rates = [...this.rates.slice(-4), mark.ahead * 1000 / trip];
+		const rate = mark.ahead * 1000 / trip;
+		this.rates = [...this.rates.slice(-4), rate];
 		this.noteQuiet(trip, mark.ahead <= QUIET, now);
 
 		const late = this.late();
 		if (late > TOO_LATE_MS) {
 			// One cut for each trip: what is under way already cannot be taken back.
 			if (now - this.cutAt > Math.max(MARK_EVERY_MS, trip)) {
-				this.window = Math.max(SMALLEST, this.window * 0.6);
+				// When it was full, what got through says how much may be under way without anybody waiting for it.
+				const fits = mark.ahead > this.window / 2 ? rate * (this.quiet + EASY_MS) / 1000 : Infinity;
+				this.window = Math.max(SMALLEST, Math.min(this.window * 0.6, fits));
 				this.cutAt = now;
 			}
 		} else if (this.full && late < EASY_MS) {
@@ -157,7 +164,7 @@ export class CallLine {
 			this.quietNow = Infinity;
 			this.quietSince = now;
 		}
-		if (quiet || trip < Math.min(this.quietNow, this.quietBefore)) this.quietNow = Math.min(this.quietNow, trip);
+		if (quiet || trip < this.quiet) this.quietNow = Math.min(this.quietNow, trip);
 	}
 
 	/** A new connection knows nothing of the one before. */

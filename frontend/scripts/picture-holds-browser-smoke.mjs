@@ -98,6 +98,7 @@ try {
 		await together(ann, ben);
 		await ben.camera();
 		await ann.moves(ben, 'camera', 'before the line dies');
+		await ann.press('openChannelCallPanel');
 		ben.line.change({ dead: true });
 		try { await ann.page.getByText('No picture is coming').first().waitFor({ timeout: 12_000 }); }
 		finally { ben.line.change({ dead: false }); }

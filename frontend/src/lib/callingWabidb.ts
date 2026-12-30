@@ -34,6 +34,8 @@ import { selectRelayAudio } from './peerAudioPlayback';
 import { captureGroupAccess, groupMembership } from './groupAccess';
 import { noteRelayCallLive } from './callingDiagnostics';
 import { untilAborted } from './apiRequest';
+import { _ } from './i18n';
+import { toast } from './toast';
 
 // WO-1/WO-2 smoke remediation: diagnostics for CallModal's Diag overlay.
 // The relay Map is double-indexed (channel key AND graph id) — dedupe by
@@ -110,6 +112,7 @@ import { WabidbVideoLane } from './wabidbVideoLane';
 // ============================================================================
 
 let wabidbCallState: WabiDbCallState | null = null;
+let toldPictureOffAt = -Infinity;
 // Lazily loaded media relays, indexed by legacy channel key and graph id.
 const wabidbMediaRelays = new Map<string, any>();
 // Direct calls have no voice-channel routing target. Their legacy map key
@@ -683,8 +686,14 @@ async function doConnectWabidbCall(
 				sessionId: newSessionId, userId: String(userId), socket,
 				viewSessionId: audioSessionId,
 				shared: !isDirectCall,
-				// A line that has no room for the screen has none for its sound either: the voice needs it.
-				onPaused: (source, paused) => { if (source === 'screen') relay.pauseScreenAudio(paused); },
+				onPaused: (source, paused) => {
+					// A line that has no room for the screen has none for its sound either: the voice needs it.
+					if (source === 'screen') relay.pauseScreenAudio(paused);
+					if (paused && Date.now() - toldPictureOffAt > 60_000) {
+						toldPictureOffAt = Date.now();
+						toast(get(_)('calls.picture_off_own'), { tone: 'warning' });
+					}
+				},
 				canSend: () => !signal?.aborted && access() &&
 					videoSessions.get(targetChannelId) === videoSession &&
 					socket.connected && relay.isRoomReady(),

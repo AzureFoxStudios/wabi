@@ -496,7 +496,7 @@ export async function resumeRelayCamera(destination: string, current: () => bool
 	if (started || !current()) return;
 	for (const track of camera) { stream?.removeTrack(track); track.stop(); }
 	isVideoOff.set(true);
-	pushVoiceChannelNotice(get(_)('calls.camera_no_relay'));
+	showToast(get(_)('calls.camera_no_relay'), 'warning');
 }
 
 /** The camera of the voice room this person is in, after its relay was built anew. */
@@ -510,7 +510,7 @@ async function openCamera(): Promise<MediaStream> {
 	const stream = await requestCameraStream();
 	for (const track of stream.getVideoTracks()) track.addEventListener('ended', () => {
 		if (get(isVideoOff) || !get(localStream)?.getVideoTracks().includes(track)) return;
-		pushVoiceChannelNotice(get(_)('calls.camera_stopped'));
+		showToast(get(_)('calls.camera_stopped'), 'warning');
 		void toggleVideo(getSocket() ?? undefined);
 	}, { once: true });
 	return stream;

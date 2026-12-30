@@ -1,0 +1,85 @@
+import { expect, test } from 'bun:test';
+import { CallLine } from './callLine';
+
+const VOICE = 620; // bytes of one piece, every 40 ms
+
+/** A made-up line, in made-up time: so many bytes a second and `delay` ms each way, everything in the order it came. */
+function world(line: { rate: number; delay: number; answers?: boolean }) {
+	let now = 0, free = 0;
+	const later: { at: number; run: () => void }[] = [];
+	const heard = new Map<string, (data?: unknown) => void>();
+	const at = (time: number, run: () => void) => { later.push({ at: time, run }); };
+	/** Says how long this will take to the other end. */
+	const send = (bytes: number, arrived = () => {}) => {
+		free = Math.max(free, now) + bytes * 1000 / line.rate;
+		at(free + line.delay, arrived);
+		return free + line.delay - now;
+	};
+	const socket = {
+		connected: true,
+		on: (event: string, run: (data?: unknown) => void) => heard.set(event, run),
+		off: (event: string) => heard.delete(event),
+		emit: (_event: string, data: unknown) => { send(60, () => { if (line.answers !== false) at(now + line.delay, () => heard.get('wabidb-pong')?.(data)); }); }
+	};
+	const calls = new CallLine(socket, () => now);
+	const stop = calls.listen(() => {});
+	return {
+		calls, line, stop, heard,
+		/** Somebody talks and there is always more of a picture: how late the voice came at worst, and the bytes of pictures a second. */
+		talk(ms: number, pictures = true) {
+			let late = 0, sent = 0;
+			for (const end = now + ms; now < end; now += 5) {
+				for (const one of later.filter((entry) => entry.at <= now).sort((a, b) => a.at - b.at)) { later.splice(later.indexOf(one), 1); one.run(); }
+				if (now % 40 === 0) late = Math.max(late, send(VOICE) - line.delay);
+				if (now % 200 === 0) calls.tick();
+				for (let i = 0; pictures && i < 4 && calls.hasRoom(calls.piece); i++) { const bytes = calls.piece; send(bytes); calls.took(bytes); sent += bytes; }
+			}
+			return { late: Math.round(late), perSecond: Math.round(sent * 1000 / ms) };
+		}
+	};
+}
+
+test.each([[300, 30], [300, 250], [150, 125], [1000, 125]])('on %i kbit/s a word waits briefly behind the pictures, which still use the line (%i ms away)', (kilobits, delay) => {
+	const { talk, stop } = world({ rate: kilobits * 125, delay });
+	talk(10_000);
+	const { late, perSecond } = talk(20_000);
+	stop();
+	expect(late).toBeLessThan(400);
+	expect(perSecond).toBeGreaterThan((kilobits * 125 - VOICE * 25) * 0.6);
+});
+
+test('a line that gets weak in the middle of a picture lets the voice through again', () => {
+	const { talk, line, stop } = world({ rate: 1_000_000, delay: 50 });
+	talk(10_000);
+	line.rate = 37_500;
+	talk(8_000); // what was under way already cannot be taken back
+	expect(talk(10_000).late).toBeLessThan(400);
+	stop();
+});
+
+test('a quick line that is far away carries everything', () => {
+	const { talk, stop } = world({ rate: 5_000_000, delay: 125 });
+	talk(4_000);
+	expect(talk(4_000).perSecond).toBeGreaterThan(270_000);
+	stop();
+});
+
+test('a dead line gets no more than one window of pictures, and a new connection starts anew', () => {
+	const { talk, line, calls, heard, stop } = world({ rate: 100_000, delay: 50 });
+	talk(5_000);
+	line.rate = 0.001;
+	talk(1_000);
+	expect(talk(5_000).perSecond).toBe(0);
+	line.rate = 100_000;
+	heard.get('disconnect')!();
+	expect(calls.hasRoom(calls.piece)).toBe(true);
+	stop();
+});
+
+test('a server from before the marks still gets the pictures', () => {
+	const { talk, calls, stop } = world({ rate: 5_000_000, delay: 50, answers: false });
+	talk(7_000);
+	expect(talk(1_000, false).perSecond).toBe(0);
+	expect([calls.measured, calls.tight, calls.hasRoom(100_000)]).toEqual([false, false, true]);
+	stop();
+});

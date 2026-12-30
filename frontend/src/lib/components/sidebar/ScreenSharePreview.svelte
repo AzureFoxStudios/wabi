@@ -1,7 +1,8 @@
 <script lang="ts">
  import { _ } from '$lib/i18n';
  import { screenShares, localScreenStream, localScreenShareSessionId } from '$lib/callingStateStores';
- import { wabidbRemoteVideoSessions } from '$lib/wabidbVideoLane';
+ import { wabidbPictureTrouble, wabidbRemoteVideoSessions } from '$lib/wabidbVideoLane';
+ import { nothingToSee, PICTURE_WORDS } from '$lib/callingVideoState';
  import { callSessions } from '$lib/callSessionManager';
  import { portal } from '$lib/actions/portal';
  import VideoSink from '../VideoSink.svelte';
@@ -16,6 +17,7 @@
  $: session = [...$callSessions.values()].find(session => session.channelId === channelId);
  $: sessionId = session?.id || channelId;
  $: stream = self && $localScreenShareSessionId === sessionId ? $localScreenStream : $wabidbRemoteVideoSessions.get(sessionId)?.get(`${userId}:screen`) || $screenShares.find(share => share.userId === userId && share.channelId === channelId)?.stream || null;
+ $: trouble = $wabidbPictureTrouble.get(sessionId)?.get(self ? 'own:screen' : `${userId}:screen`);
  $: live = announced || Boolean(stream);
  function show() {
   const rect = button.getBoundingClientRect();
@@ -29,7 +31,8 @@
 	{#if open}
 		<div use:portal class="preview" style:left={`${left}px`} style:top={`${top}px`} role="tooltip">
 			<strong>{$_('share_preview.title', { values: { name: username } })}</strong>
-			{#if stream}<div class="screen"><VideoSink {stream} /></div>{:else}<p>{$_('share_preview.join')}</p>{/if}
+			{#if stream && !nothingToSee(trouble)}<div class="screen"><VideoSink {stream} /></div>{:else if !trouble}<p>{$_('share_preview.join')}</p>{/if}
+			{#if trouble}<p>{$_(PICTURE_WORDS[trouble])}</p>{/if}
 			<small>{$_('share_preview.muted')}</small>
 		</div>
 	{/if}

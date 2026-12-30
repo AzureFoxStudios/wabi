@@ -39,7 +39,8 @@
 	import { voiceChannelMembers } from '$lib/presenceStore';
 	import { channels } from '$lib/channelStore';
 	import { users, serverMembers } from '$lib/socket';
-	import { wabidbRemoteVideoSessions } from '$lib/wabidbVideoLane';
+	import { wabidbPictureTrouble, wabidbRemoteVideoSessions } from '$lib/wabidbVideoLane';
+	import { nothingToSee, PICTURE_WORDS } from '$lib/callingVideoState';
 	import {
 		joinVoice,
 		dismissJoinFailure,
@@ -505,6 +506,7 @@
 					{@const faces = sessionFaces(session)}
 					{@const recorders = recordersIn(session, faces)}
 					{@const videos = sessionVideos(session)}
+					{@const troubles = $wabidbPictureTrouble.get(session.id)}
 					{@const room = displayName(session)}
 					<article
 						class="call-card"
@@ -529,16 +531,22 @@
 						{#if videos.length > 0 || ownScreen}
 							<div class="call-card__videos">
 								{#if ownScreen}
+									{@const trouble = troubles?.get('own:screen')}
 									<div class="call-tile call-tile--screen">
-										<VideoSink stream={ownScreen} />
-										<span class="call-tile__label"><Icon name="screen" size={12} />{$_('voice.your_screen')}</span>
+										{#if !nothingToSee(trouble)}<VideoSink stream={ownScreen} />{/if}
+										<span class="call-tile__label">
+											<Icon name="screen" size={12} /><span>{$_('voice.your_screen')}</span>
+											{#if trouble}<span class="call-tile__why">{$_(PICTURE_WORDS[trouble])}</span>{/if}
+										</span>
 									</div>
 								{/if}
 								{#each videos.slice(0, 4) as [key, stream] (key)}
+									{@const trouble = troubles?.get(key)}
 									<div class="call-tile" class:call-tile--screen={key.endsWith(':screen')}>
-										<VideoSink {stream} />
+										{#if !nothingToSee(trouble)}<VideoSink {stream} />{/if}
 										<span class="call-tile__label">
-											<Icon name={key.endsWith(':screen') ? 'screen' : 'video'} size={12} />{videoOwnerName(session, key)}
+											<Icon name={key.endsWith(':screen') ? 'screen' : 'video'} size={12} /><span>{videoOwnerName(session, key)}</span>
+											{#if trouble}<span class="call-tile__why">{$_(PICTURE_WORDS[trouble])}</span>{/if}
 										</span>
 									</div>
 								{/each}

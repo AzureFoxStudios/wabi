@@ -265,6 +265,10 @@ export class WabidbVideoLane {
       await pending;
       if (this.closed || this.senders.get(source) !== sender) throw new DOMException('Video sender superseded', 'AbortError');
       setLocalPreview(this, source, stream);
+      if (!sender.step) { // no room for it from the beginning
+        sender.askedForFull();
+        this.cfg.onPaused?.(source, true);
+      }
     } catch (error) {
       sender.stop();
       if (this.senders.get(source) === sender) this.senders.delete(source);
@@ -281,7 +285,7 @@ export class WabidbVideoLane {
     get userId() { return lane.userId; },
     canSend: () => lane.canSend(),
     // Small enough that a word behind it does not wait long, on this line and on that of the weakest viewer.
-    pieceSize: () => Math.max(1_500, Math.min(lane.line.piece, Math.floor((lane.limit || Infinity) / 10))),
+    pieceSize: () => Math.max(1_000, Math.min(lane.line.piece, Math.floor((lane.limit || Infinity) / 10))),
     lineIsFull: () => lane.line.tight,
     goOn: () => lane.goOn(),
     say: words => lane.say(words),
@@ -439,9 +443,12 @@ export class WabidbVideoLane {
   private hear(env: WabidbMediaEnvelope, from: string, now: number): void {
     if (env.source) {
       if (env.goesOn) return;
+      const key = videoStreamKey(env.userId, env.source);
       // Without this the last picture would stay on screen.
-      this.stopRemoteUser(env.userId, env.source);
-      if (env.why) tellTrouble(this, videoStreamKey(env.userId, env.source), 'off');
+      if (!env.why) { this.forgetPicture(key); return; }
+      // Only for now: it keeps its place, with a word in it.
+      this.rest(key);
+      tellTrouble(this, key, 'off');
       return;
     }
     if (env.ask) {
@@ -522,13 +529,19 @@ export class WabidbVideoLane {
   }
 
   private forgetPicture(key: string): void {
+    this.rest(key);
     this.receivers.get(key)?.close();
     this.receivers.delete(key);
+    setWabidbRemoteVideoStream(key, null, this, this.viewSessionId);
+    tellTrouble(this, key, null);
+  }
+
+  /** Nothing comes of this picture until a weak line has room for it again. */
+  private rest(key: string): void {
+    this.receivers.get(key)?.rest();
     this.cameAt.delete(key);
     this.viewer.forget(key);
     this.reassembler.clearStream(...splitStreamKey(key));
-    setWabidbRemoteVideoStream(key, null, this, this.viewSessionId);
-    tellTrouble(this, key, null);
   }
 
   stopAll(): void {

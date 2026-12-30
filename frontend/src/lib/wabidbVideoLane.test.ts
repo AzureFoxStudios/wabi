@@ -6,6 +6,7 @@ import {
 	wabidbRemoteVideoStreams,
 	wabidbRemoteVideoSessions,
 	wabidbLocalPreviewStreams,
+	wabidbPictureTrouble,
 	setWabidbRemoteVideoStream
 } from './wabidbVideoLane';
 
@@ -307,6 +308,22 @@ describe('wabidb video lane receiver display path', () => {
 		expect(get(wabidbRemoteVideoStreams).has('user-6:screen')).toBe(false);
 		expect(get(wabidbRemoteVideoStreams).has('user-7:screen')).toBe(true);
 		sender.stopAll(); lane.stopAll();
+	});
+
+	test('a picture that a weak line took away keeps its place with a word, until it is switched off', async () => {
+		const lane = makeLane(), key = 'user-6:screen';
+		const say = (words: object) => lane.handleRemoteEnvelope({ sessionId: 'channel:c1', userId: '6', kind: 'video', source: 'screen', seq: 0, payload: '', ended: true, ...words, senderSocket: 'sock-other' });
+		const word = () => get(wabidbPictureTrouble).get('channel:c1')?.get(key);
+		lane.handleRemoteEnvelope({ ...screenEnvelopeFrom('6', 0, new Uint8Array([1, 2]))[0], weak: 'small', senderSocket: 'sock-other' });
+		const stream = get(wabidbRemoteVideoStreams).get(key);
+		expect([Boolean(stream), word()]).toEqual([true, 'small']);
+		say({ goesOn: true }); // a word for older apps only
+		expect(get(wabidbRemoteVideoStreams).get(key)).toBe(stream);
+		say({ why: 'line' });
+		expect([get(wabidbRemoteVideoStreams).get(key), word()]).toEqual([stream, 'off']);
+		say({});
+		expect([get(wabidbRemoteVideoStreams).has(key), word()]).toEqual([false, undefined]);
+		lane.stopAll();
 	});
 
 	test('stopAll tears the exposed stream back out of the store', async () => {

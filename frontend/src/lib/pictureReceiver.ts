@@ -165,6 +165,12 @@ export class PictureReceiver {
 		if (this.stream && now - this.paintedAt > PAINT_AGAIN_MS) this.ctx?.drawImage(this.canvas!, 0, 0, 1, 1, 0, 0, 1, 1);
 	}
 
+	/** Nothing comes for a while. The next picture is a full one. */
+	rest(): void {
+		this.waiting = [];
+		this.last = null;
+	}
+
 	close(): void {
 		this.closed = true;
 		this.waiting = [];
