@@ -24,7 +24,7 @@ const web = (command, env) => ({ command, in: 'frontend', needs: 'frontend/node_
 /** Name: what it looks at, whether it is quick, and its commands (`command` is run without a shell). */
 const CHECKS = {
 	records: { about: 'documents, set-up scripts and records say what the code does', quick: true, steps: () => [{ command: ['python3', '-m', 'unittest', 'discover', '-s', 'scripts/tests', '-p', 'test_*.py'] }] },
-	changes: { about: 'every change to the app has a change note', quick: true, steps: () => [{ command: ['node', 'scripts/changes.mjs', 'check', '--base', 'origin/main'] }] },
+	changes: { about: 'every change to the app has a change note, and a picture when people can see it', quick: true, steps: () => [{ command: ['node', 'scripts/changes.mjs', 'check', '--base', 'origin/main'] }] },
 	scripts: { about: 'the helper programs in scripts/', quick: true, steps: () => [{ command: ['node', '--test', ...scriptTests()] }] },
 	private: { about: 'no private addresses, no data of a running server, no unpinned programs', quick: true, steps: () => [
 		{ command: ['python3', 'scripts/security/private_details_check.py'] },

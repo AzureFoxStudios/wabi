@@ -118,6 +118,8 @@ impl IntoResponse for AppError {
                         typed.to_string(),
                     ),
                     wabi_lore::LoreError::WaitsToBePublished => (StatusCode::LOCKED, "WaitsToBePublished", typed.to_string()),
+                    wabi_lore::LoreError::CannotRecord(_) => (StatusCode::UNPROCESSABLE_ENTITY, "CannotRecord", typed.to_string()),
+                    wabi_lore::LoreError::Stale(_) => (StatusCode::CONFLICT, "StaleEtag", typed.to_string()),
                 };
                 return (status, Json(json!({ "error": message, "type": error_type })))
                     .into_response();
