@@ -412,7 +412,7 @@ describe('a weak line in a call', () => {
 	function inTheRoom({ olderServer = false, shared = true } = {}) {
 		clock = 10_000;
 		time();
-		const said: any[] = [], asked: string[] = [], voices = { thin: false, stuck: false, look() {}, trial: () => 0, tried() {} };
+		const said: any[] = [], asked: string[] = [], voices = { thin: false, stuck: false, look() {}, tryAgain() {} };
 		const lane = new WabidbVideoLane({ sessionId: 'channel:c1', userId: '2', shared: () => shared, voices: voices as any, jitterBufferTargetMs: 0, socket: {
 			id: 'sock-self',
 			emit: (_event: string, words: any) => said.push(words),
@@ -503,10 +503,10 @@ describe('a weak line in a call', () => {
 		comes('3', 'camera', 540); comes('3', 'camera', 520);
 		during(1);
 		expect(got()).toEqual([500, 540]);
-		hears('3', { ask: 'full' }); // they were there before
+		hears('3', { ask: 'full' }); // their page was loaded again, and its clock begins anew
 		clock += 200;
-		comes('3', 'camera', 600);
-		expect(got()).toEqual([500, 540, 600]);
+		comes('3', 'camera', 40);
+		expect(got()).toEqual([500, 540, 40]);
 
 		const room = inTheRoom();
 		room.comes('3', 'camera');

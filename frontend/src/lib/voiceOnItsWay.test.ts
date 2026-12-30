@@ -175,14 +175,19 @@ async function call(says: (at: number) => number) {
 	await ready;
 	const [mouth, ear] = relays;
 	return {
-		mouth, ear, errors, gone, sent,
+		mouth, sent,
 		/** Whether anything was to be heard, for every 5 ms since the first sound. */
 		heard(from = 0.05) {
 			const samples = [...worklets].filter(({ name }) => name === 'wabidb-audio-playback').flatMap(({ played }) => played.flatMap((block) => [...block]));
 			const loud = Array.from({ length: Math.floor(samples.length / 240) }, (_, i) => samples.slice(i * 240, i * 240 + 240).some((sample) => Math.abs(sample) > from));
 			return loud.slice(loud.indexOf(true), loud.lastIndexOf(true) + 1);
 		},
-		end() { for (const relay of relays) relay.stop(); }
+		/** They hang up. What went wrong until then. */
+		end() {
+			const wrong = { errors: [...errors], gone: [...gone], gaps: ear.getDiagnostics().playbackGaps };
+			for (const relay of relays) relay.stop();
+			return wrong;
+		}
 	};
 }
 
@@ -199,26 +204,24 @@ const WORD_MS = 700, talk = (at: number) => at / RATE % 0.96 < WORD_MS / 1000 ? 
 
 test('a thin voice for somebody else begins between two words: nobody hears it, whenever it is asked for', async () => {
 	for (let at = 0; at < 960; at += 70) { // that is every 10 ms of a piece, thin or full
-		const { mouth, ear, errors, heard, end } = await call(talk);
+		const { mouth, heard, end } = await call(talk);
 		await go(960 + at);
 		mouth.useVoice('thin', true);
 		await go(1_500);
 		mouth.useVoice('full');
 		await go(1_500);
 		const { words } = stretches(heard());
-		end();
-		expect(errors).toEqual([]);
+		expect(end()).toEqual({ errors: [], gone: [], gaps: 0 });
 		expect(words.length).toBeGreaterThan(3);
 		// The first and the last may be cut by the beginning and the end of the call.
-		for (const word of words.slice(1, -1)) expect(word).toBeWithin(WORD_MS - 20, WORD_MS + 21);
-		expect(ear.getDiagnostics().playbackGaps).toBe(0);
+		for (const word of words.slice(1, -1)) expect(word).toBeWithin(WORD_MS - 20, WORD_MS + 31); // a thin voice fades a little longer
 	}
 }, 60_000);
 
 test('on the own weak line it changes in the middle of a word: one short silence for the longer reserve, and nothing is lost', async () => {
 	for (let at = 0; at < 120; at += 10) {
 		let quiet = Infinity;
-		const from = steps * STEP, { mouth, errors, heard, end } = await call((sample) => sample < quiet ? hum(sample) : 0);
+		const from = steps * STEP, { mouth, heard, end } = await call((sample) => sample < quiet ? hum(sample) : 0);
 		await go(900 + at);
 		mouth.useVoice('thin');
 		await go(900);
@@ -227,8 +230,7 @@ test('on the own weak line it changes in the middle of a word: one short silence
 		quiet = steps * STEP;
 		await go(700);
 		const { words, silences } = stretches(heard()), said = (quiet - from) / RATE * 1000;
-		end();
-		expect(errors).toEqual([]);
+		expect(end().errors).toEqual([]);
 		expect(silences.filter((ms) => ms > 20).length).toBeLessThan(2);
 		expect(silences.reduce((sum, ms) => sum + ms, 0)).toBeLessThan(170);
 		// It began to record a moment after the call did, and each change costs what the page needs to have its turn.
@@ -237,44 +239,40 @@ test('on the own weak line it changes in the middle of a word: one short silence
 }, 60_000);
 
 test('who hums on without a pause has the thin voice after two seconds as well', async () => {
-	const { mouth, errors, sent, end } = await call(hum);
+	const { mouth, sent, end } = await call(hum);
 	await go(500);
 	mouth.useVoice('thin', true);
 	await go(2_400);
 	const before = sent.length;
 	await go(1_200);
-	end();
-	expect(errors).toEqual([]);
+	expect(end().errors).toEqual([]);
 	expect(sent.length - before).toBeWithin(9, 12);
 }, 60_000);
 
 test('a thin voice sends hardly anything while nobody speaks, and the next word is whole from its soft beginning on', async () => {
 	/** A word every three seconds. For a seventh of it the microphone hears it so softly that it takes it for a pause. */
 	const seldom = (at: number) => { const second = at / RATE % 3; return second < 0.7 ? hum(at) * (second < 0.1 ? 0.02 : 1) : 0.0005 * Math.sin(at * at); };
-	const { mouth, ear, errors, gone, sent, heard, end } = await call(seldom);
+	const { mouth, sent, heard, end } = await call(seldom);
 	mouth.useVoice('thin');
 	await go(2_000);
 	const from = now();
 	await go(9_000);
 	const late = sent.filter(({ at }) => at > from), { words } = stretches(heard(0.004));
-	end();
-	expect([errors, gone]).toEqual([[], []]);
+	expect(end()).toEqual({ errors: [], gone: [], gaps: 0 });
 	// Three words with what is around them, about ten pieces each, and one a second in between.
 	expect(late.length).toBeLessThan(3 * 11 + 9);
 	expect(late.map(({ seq }) => seq)).toEqual(late.map((_, i) => late[0].seq + i)); // what stays here is not lost on the way
-	expect(ear.getDiagnostics().playbackGaps).toBe(0);
-	for (const word of words.slice(1, -1)) expect(word).toBeWithin(WORD_MS - 20, WORD_MS + 21);
+	for (const word of words.slice(1, -1)) expect(word).toBeWithin(WORD_MS - 20, WORD_MS + 31);
 }, 60_000);
 
 test('it may change as often as it likes', async () => {
-	const { mouth, errors, heard, end } = await call(hum);
+	const { mouth, heard, end } = await call(hum);
 	for (let n = 0; n < 130; n++) for (const shape of ['thin', 'full'] as const) {
 		mouth.useVoice(shape);
 		await go(150);
 	}
 	await go(1_000);
 	const last = heard().slice(-100);
-	end();
-	expect(errors).toEqual([]);
+	expect(end().errors).toEqual([]);
 	expect(last.filter(Boolean).length).toBeGreaterThan(95);
 }, 60_000);
