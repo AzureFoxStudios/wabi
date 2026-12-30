@@ -9,12 +9,20 @@
 import { heads, literal, FormulaError, type Expr, type Ref, type Scalar, type WorkbookSnapshot } from './formula';
 import { ARITY, MAX_TEXT, dateDif, dateToSerial, formatText, hasWildcard, parseIsoDate, parseNumberText, serialToDate, shiftMonths, weekday, wildcardFind } from './formulaFunctions';
 import { TINY, roundTo, sameNumber, seen } from './numbers';
-import { EXCEL_ERRORS, Fault, Sum, add, compare, condition, fail, finite, floor, holds, lookedFor, number, plain, power, remainder, sameKind, text, truth, type Item, type Wanted } from './values';
+import { EXCEL_ERRORS, Fault, Sum, add, compare, condition, fail, finite, floor, holds, lookedFor, number, plain, power, remainder, sameKind, text, truth, typedNumber, type Item, type Wanted } from './values';
 
-export interface Calculation { values: Record<string, Scalar>; errors: Record<string, string> }
+export interface Calculation {
+	/** What each cell shows. */
+	values: Record<string, Scalar>;
+	errors: Record<string, string>;
+	/** Cells that show a text and count as a number: "1,200". */
+	counts?: Record<string, number>;
+}
 
 /** Steps before a workbook gives up with #LIMIT!. About ten times a full sheet of running totals. */
 const MOST_WORK = 500_000_000;
+/** And milliseconds: the page waits 30 seconds, and on a slow phone the cells that are done should still arrive. */
+const LONGEST = 15_000;
 /** Nested steps before a cell is put on the list instead. */
 const DEEP = 300;
 
@@ -54,12 +62,20 @@ class Later {
 	constructor(readonly cell: number) {}
 }
 
+/**
+ * A CSV file came in with every column as text, so its numbers are texts too. An Excel file knows the difference:
+ * it has numbers of its own or formulas, and what is text in there is meant.
+ */
+const onlyText = (sheet: WorkbookSnapshot['sheets'][number]) =>
+	!Object.values(sheet.cells).some((versions) => versions.some(({ imported, literal: kept, input }) => imported && (typeof kept === 'number' || typeof kept === 'boolean' || (kept === undefined && input.startsWith('=')))));
 /** `now` only feeds TODAY and NOW and is read once, so one calculation never sees two dates. */
 export function calculate(book: WorkbookSnapshot, now?: Date): Calculation {
 	const pages = new Map<string, Page>();
 	const ids: string[] = [], homes: Page[] = [], rowOf: number[] = [], columnOf: number[] = [];
 	const formulas: (Expr | undefined)[] = [], results: Item[] = [], state: number[] = [];
-	const values: Calculation['values'] = {}, errors: Calculation['errors'] = {};
+	/** What a cell shows when it counts as a number: "1,200" and "2024-06-05" stay as they were typed. */
+	const shown: (string | undefined)[] = [];
+	const values: Calculation['values'] = {}, errors: Calculation['errors'] = {}, counts: Record<string, number> = {};
 
 	for (const sheet of book.sheets) {
 		const page: Page = {
@@ -68,6 +84,7 @@ export function calculate(book: WorkbookSnapshot, now?: Date): Calculation {
 			cells: [], found: []
 		};
 		pages.set(sheet.id, page);
+		const delimited = onlyText(sheet);
 		for (const [key, versions] of Object.entries(sheet.cells)) {
 			const split = key.indexOf('|'), row = page.rowAt.get(key.slice(0, split)), column = page.columnAt.get(key.slice(split + 1));
 			const id = `${sheet.id}/${key}`;
@@ -80,21 +97,32 @@ export function calculate(book: WorkbookSnapshot, now?: Date): Calculation {
 			const cell = ids.length, version = latest[0];
 			(page.cells[column] ??= new Int32Array(page.rows))[row] = cell + 1;
 			ids.push(id); homes.push(page); rowOf.push(row); columnOf.push(column);
-			let formula: Expr | undefined, result: Item = null;
+			let formula: Expr | undefined, result: Item = null, looks: string | undefined;
 			if (latest.length > 1) result = new Fault('#CONFLICT!');
 			else if (version.parseError) result = new Fault(version.parseError);
 			else if (version.expression) formula = version.expression;
 			else result = version.literal !== undefined ? version.literal : literal(version.input);
+			if (typeof result === 'string' && (version.literal === undefined ? !version.input.startsWith("'") : delimited)) {
+				const read = typedNumber(result);
+				if (read !== null) [looks, result] = [result, read];
+			}
 			if (typeof result === 'number' && !Number.isFinite(result)) result = new Fault('#NUM!');
-			formulas.push(formula); results.push(result);
+			formulas.push(formula); results.push(result); shown.push(looks);
 			state.push(formula ? NEW : result instanceof Fault ? FAILED : DONE);
 		}
 	}
 
-	let work = 0, depth = 0, current = -1, clock = now;
+	const started = Date.now();
+	let work = 0, nextLook = 0, late = false, depth = 0, current = -1, clock = now;
+	/** How the cell that `single` read last looks, if that differs from what it counts as. */
+	let looks: string | undefined;
 	const spend = (steps: number) => {
 		work += steps;
-		if (work > MOST_WORK) fail('#LIMIT!');
+		if (work > nextLook) {
+			nextLook = work + 1_000_000;
+			late ||= Date.now() - started > LONGEST;
+		}
+		if (late || work > MOST_WORK) fail('#LIMIT!');
 	};
 
 	/* ---- Cells ---- */
@@ -115,9 +143,12 @@ export function calculate(book: WorkbookSnapshot, now?: Date): Calculation {
 		state[cell] = BUSY;
 		current = cell;
 		try {
+			depth++;
 			const result = single(evaluate(formulas[cell]!));
+			if (typeof result === 'number') finite(result);
 			// A formula that points at an empty cell shows 0, and there is no such thing as minus zero.
 			results[cell] = result === null || result === 0 ? 0 : result;
+			shown[cell] = looks;
 			state[cell] = DONE;
 		} catch (error) {
 			if (error instanceof Later) {
@@ -191,14 +222,17 @@ export function calculate(book: WorkbookSnapshot, now?: Date): Calculation {
 		if (expr.type === 'unary') {
 			const operand = valueOf(expr.value);
 			result = expr.op === '-' ? -number(operand) : operand;
-		} else if (expr.type === 'binary') result = combine(expr.op, valueOf(expr.left), valueOf(expr.right));
+		} else if (expr.type === 'binary') {
+			const left = valueOf(expr.left), leftLooks = looks, right = valueOf(expr.right);
+			result = combine(expr.op, left, right, leftLooks, looks);
+		}
 		else result = call(expr.name, expr.args);
 		depth--;
 		return result;
 	}
-	function combine(op: string, a: Scalar, b: Scalar): Scalar {
+	function combine(op: string, a: Scalar, b: Scalar, aLooks?: string, bLooks?: string): Scalar {
 		switch (op) {
-			case '&': return short(text(a) + text(b));
+			case '&': return short((aLooks ?? text(a)) + (bLooks ?? text(b)));
 			case '+': return add(number(a), number(b));
 			case '-': return add(number(a), -number(b));
 			case '*': return finite(number(a) * number(b));
@@ -207,18 +241,23 @@ export function calculate(book: WorkbookSnapshot, now?: Date): Calculation {
 				return below === 0 ? fail('#DIV/0!') : finite(above / below);
 			}
 			case '^': return power(number(a), number(b));
-			default: return holds(op, compare(a, b));
+			// "1,200" in a cell equals the number 1200 and the text "1,200".
+			default: return holds(op, compare(typeof b === 'string' ? (aLooks ?? a) : a, typeof a === 'string' ? (bLooks ?? b) : b));
 		}
 	}
 	/** One value: a single cell stands for what is in it, more than one cell is #VALUE!. */
 	function single(found: Value): Scalar {
+		looks = undefined;
 		if (!(found instanceof Area)) return found;
-		return found.size === 1 ? value(item(found, 0, 0)) : fail('#VALUE!');
+		if (found.size !== 1) return fail('#VALUE!');
+		const cell = cellAt(found.page, found.top, found.left), one = cell < 0 ? null : value(itemOf(cell));
+		looks = shown[cell];
+		return one;
 	}
 	const valueOf = (expr: Expr) => single(evaluate(expr));
 	const numberOf = (expr: Expr) => number(valueOf(expr));
 	const wholeOf = (expr: Expr) => Math.trunc(numberOf(expr));
-	const textOf = (expr: Expr) => text(valueOf(expr));
+	const textOf = (expr: Expr) => { const found = valueOf(expr); return looks ?? text(found); };
 	const short = (result: string) => (result.length > MAX_TEXT ? fail('#VALUE!') : result);
 	function areaOf(expr: Expr): Area {
 		const found = evaluate(expr);
@@ -238,7 +277,8 @@ export function calculate(book: WorkbookSnapshot, now?: Date): Calculation {
 	/** The value of a branch, with an error in a single cell already thrown, so IFERROR sees it. */
 	function branch(expr: Expr): Value {
 		const found = evaluate(expr);
-		return found instanceof Area && found.size === 1 ? single(found) : found;
+		if (found instanceof Area && found.size === 1) single(found);
+		return found;
 	}
 
 	/* ---- What several functions share ---- */
@@ -286,7 +326,10 @@ export function calculate(book: WorkbookSnapshot, now?: Date): Calculation {
 		};
 		for (const arg of args) {
 			const found = evaluate(arg);
-			if (found instanceof Area) walk(found, (one) => take(value(one)), !skipEmpty);
+			if (found instanceof Area) walk(found, (one, position) => {
+				const cell = cellAt(found.page, found.top + Math.floor(position / found.columns), found.left + position % found.columns);
+				take(shown[cell] ?? value(one));
+			}, !skipEmpty);
 			else take(found);
 		}
 		return list;
@@ -305,7 +348,10 @@ export function calculate(book: WorkbookSnapshot, now?: Date): Calculation {
 				if (!number) return;
 				const cell = number - 1, one = results[cell];
 				if (formulas[cell] || one instanceof Fault) found.live.push(row);
-				else if (typeof one === 'number') note(found.values, seen(one), row);
+				else if (typeof one === 'number') {
+					note(found.values, seen(one), row);
+					if (shown[cell] !== undefined) note(found.values, plain(shown[cell]!), row);
+				}
 				else if (typeof one === 'string') {
 					note(found.values, plain(one), row);
 					const read = parseNumberText(one);
@@ -343,7 +389,9 @@ export function calculate(book: WorkbookSnapshot, now?: Date): Calculation {
 				if (!rows) return;
 				for (let i = from(rows, area.top); i < rows.length && rows[i] < end; i++) {
 					spend(1);
-					if (wanted.test(itemOf(cellAt(area.page, rows[i], area.left + c)))) list.push((rows[i] - area.top) * area.columns + c);
+					const cell = cellAt(area.page, rows[i], area.left + c);
+					// Somebody who looks for "1,200" finds the cell that says so.
+					if (wanted.test(itemOf(cell)) || (typeof target === 'string' && shown[cell] !== undefined && plain(shown[cell]!) === plain(target))) list.push((rows[i] - area.top) * area.columns + c);
 				}
 			};
 			for (const key of keys) {
@@ -352,7 +400,11 @@ export function calculate(book: WorkbookSnapshot, now?: Date): Calculation {
 			}
 			look(found.live);
 		}
-		return list.sort((a, b) => a - b);
+		if (list.some((position, i) => i > 0 && position < list[i - 1])) {
+			spend(list.length * 4);
+			list.sort((a, b) => a - b);
+		}
+		return list;
 	}
 	/** The positions where every pair of range and condition agrees. All ranges must have one shape. */
 	function allMatch(pairs: Expr[]) {
@@ -397,6 +449,29 @@ export function calculate(book: WorkbookSnapshot, now?: Date): Calculation {
 		const sum = new Sum();
 		for (const x of list) sum.add(x);
 		return sum;
+	}
+	const inOrder = new Map<string, number[]>();
+	/** The numbers of an area from small to large. A column of RANK asks for the same ones in every row. */
+	function ascending(area: Area) {
+		const key = [area.page.id, area.top, area.left, area.rows, area.columns].join('|');
+		let list = inOrder.get(key);
+		if (!list) {
+			const all: number[] = [];
+			walk(area, (one) => { if (typeof one === 'number') all.push(one); else if (one instanceof Fault) fail(one.code); });
+			spend(all.length * 16);
+			inOrder.set(key, list = all.sort((a, b) => a - b));
+		}
+		return list;
+	}
+	/** The first place where `is` holds, in a list where it holds from there on. */
+	function firstWhere(list: number[], is: (one: number) => boolean) {
+		let low = 0, high = list.length;
+		while (low < high) {
+			const middle = (low + high) >> 1;
+			if (is(list[middle])) high = middle;
+			else low = middle + 1;
+		}
+		return low;
 	}
 	const extreme = (list: number[], pick: (a: number, b: number) => number) => (list.length ? list.reduce((a, b) => pick(a, b)) : 0);
 
@@ -504,10 +579,10 @@ export function calculate(book: WorkbookSnapshot, now?: Date): Calculation {
 		SMALL: (args) => ranked(args, (a, b) => a - b),
 		RANK: (args) => {
 			const x = numberOf(args[0]);
-			areaOf(args[1]);
-			const list = numbers([args[1]]), upward = args[2] ? numberOf(args[2]) !== 0 : false;
-			if (!list.some((one) => sameNumber(one, x))) fail('#N/A');
-			return 1 + list.filter((one) => !sameNumber(one, x) && (upward ? one < x : one > x)).length;
+			const list = ascending(areaOf(args[1])), upward = args[2] ? numberOf(args[2]) !== 0 : false;
+			const below = firstWhere(list, (one) => one > x || sameNumber(one, x)), notAbove = firstWhere(list, (one) => one > x && !sameNumber(one, x));
+			if (below === notAbove) fail('#N/A');
+			return 1 + (upward ? below : list.length - notAbove);
 		},
 
 		COUNTIF: (args) => matches(areaOf(args[0]), condition(valueOf(args[1]))).length,
@@ -684,7 +759,10 @@ export function calculate(book: WorkbookSnapshot, now?: Date): Calculation {
 		if (state[cell] === NEW) settleAll(cell);
 		const result = results[cell];
 		if (result instanceof Fault) errors[ids[cell]] = result.code;
-		else values[ids[cell]] = result;
+		else if (shown[cell] !== undefined) {
+			values[ids[cell]] = shown[cell]!;
+			counts[ids[cell]] = result as number;
+		} else values[ids[cell]] = result;
 	}
-	return { values, errors };
+	return { values, errors, ...(Object.keys(counts).length ? { counts } : {}) };
 }

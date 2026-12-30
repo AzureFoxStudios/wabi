@@ -666,3 +666,34 @@ async fn an_unfinished_shared_file_is_gone_after_the_next_start() {
     assert_eq!(bytes_under(&receiving), 0);
     assert_eq!(std::fs::read(&kept).unwrap(), b"a stored file");
 }
+
+/// A shared presentation with a few pictures is larger than other JSON.
+#[tokio::test]
+async fn shared_office_work_has_a_budget_of_its_own() {
+    const OFFICE_LIMIT: usize = 17 * 1024 * 1024;
+    let directory = tempfile::tempdir().unwrap();
+    let state = Arc::new(AppState::new(config(directory.path(), None)).await.unwrap());
+    let app = build_app_router(state);
+    let work = "/api/workspace/artifacts";
+    let sync = "/api/workspace/artifacts/5f0c1c5e-6a3b-4f0e-9d5e-0a4d3f1b2c3d/sync";
+    let reviews = "/api/workspace/artifacts/5f0c1c5e-6a3b-4f0e-9d5e-0a4d3f1b2c3d/reviews";
+    let access = "/api/workspace/artifacts/5f0c1c5e-6a3b-4f0e-9d5e-0a4d3f1b2c3d/access";
+    for (path, declared, expected) in [
+        (work, JSON_LIMIT + 1, StatusCode::UNAUTHORIZED),
+        (sync, OFFICE_LIMIT, StatusCode::UNAUTHORIZED),
+        (reviews, JSON_LIMIT + 1, StatusCode::UNAUTHORIZED),
+        (work, OFFICE_LIMIT + 1, StatusCode::PAYLOAD_TOO_LARGE),
+        (sync, OFFICE_LIMIT + 1, StatusCode::PAYLOAD_TOO_LARGE),
+        (access, JSON_LIMIT + 1, StatusCode::PAYLOAD_TOO_LARGE),
+    ] {
+        // Whoever isn't signed in is refused before a single byte is read.
+        let (body, polled) = streamed(vec![b"unread"]);
+        let request = Request::post(path)
+            .header("content-type", "application/json")
+            .header("content-length", declared)
+            .extension(peer());
+        let response = app.clone().oneshot(request.body(body).unwrap()).await.unwrap();
+        assert_eq!(response.status(), expected, "{path} with {declared} bytes");
+        assert_eq!(polled.load(Ordering::SeqCst), 0, "{path} with {declared} bytes");
+    }
+}

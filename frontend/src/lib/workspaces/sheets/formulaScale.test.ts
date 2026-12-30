@@ -124,3 +124,27 @@ test('cycles and competing values still produce explicit diagnostics', () => {
     const conflict = calculate(book);
     expect(conflict.errors['data/r0|c0']).toBe('#CONFLICT!'); expect(conflict.errors['data/r0|c1']).toBe('#CONFLICT!');
 });
+
+/** `rows` cells where each one hands on the cell below it, first row first, and the last one holds 7. */
+function handedOn(formula: (n: number) => string, rows: number) {
+    const cells: SheetSnapshot['cells'] = {}, sheet: SheetSnapshot = { id: 'list', name: 'List', cells, rows: Array.from({ length: rows }, (_, i) => ({ id: `r${i}`, position: i })), columns: [{ id: 'a', position: 0 }, { id: 'b', position: 1 }] };
+    const book: WorkbookSnapshot = { sheets: [sheet] };
+    for (let row = 0; row < rows; row++) {
+        const key = `r${row}|a`, input = row === rows - 1 ? '7' : formula(row + 1);
+        cells[key] = [{ id: key, cell: key, input, parents: [], ...(input === '7' ? {} : { expression: parseFormula(input, book, 'list') }) }];
+    }
+    return calculate(book);
+}
+test('ten thousand cells that only hand on another one all arrive', () => {
+    for (const formula of [(n: number) => `=A${n + 1}`, (n: number) => `=IF(B1="",A${n + 1},B1)`, (n: number) => `=INDEX(A${n + 1}:B${n + 1},1)`]) {
+        const { values, errors } = handedOn(formula, 10000);
+        expect(errors).toEqual({});
+        expect(values['list/r0|a']).toBe(7);
+    }
+}, 30000);
+test('a column of RANK and one of COUNTIF over ten thousand rows', () => {
+    const result = calculate(running(10000, (n) => n % 2 ? `=RANK(A${n},A$1:A$10000)` : '=COUNTIF(A$1:A$10000,">5000")', 'down'));
+    expect(result.errors).toEqual({});
+    expect(result.values['list/r0|b']).toBe(10000);
+    expect(result.values['list/r1|b']).toBe(5000);
+}, 60000);
