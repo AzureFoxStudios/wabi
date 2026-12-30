@@ -572,7 +572,8 @@ stay that late, three moments one after the other,
 fewer bytes may be under way from then on. A lost packet holds everything up for one
 trip, and then it comes in one go: that is one moment, and it changes nothing. A
 line that is late now and then without any picture on it may be a little later
-than that. And when every answer takes longer for three seconds, with no picture in
+than that, as long as it has room for the usual voices (next section).
+And when every answer takes longer for three seconds, with no picture in
 the way, then the way itself has become longer: that is what counts as usual from
 then on, and the pictures grow quickly again. A picture of somebody else counts as in
 the way only when it was late itself. An Authority that never answers leaves

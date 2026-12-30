@@ -59,7 +59,7 @@ describe('a call over the server', () => {
 			const { mostly, oneInTwenty, most, missed } = call.hears(one);
 			expect(mostly).toBeLessThan(150);
 			expect(oneInTwenty).toBeLessThan(800);
-			expect(most).toBeLessThan(2_000);
+			expect(most).toBeLessThan(3_000); // when more pictures are tried than the line takes
 			expect(missed).toBe(0);
 		}
 		expect(['small', 'still', 'off']).toContain(ann.word('camera')!);
