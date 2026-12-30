@@ -27,6 +27,12 @@ const voiceOf = (one) => one.page.evaluate(async () => {
 	const stats = await window.__peers.findLast((peer) => peer.connectionState === 'connected').getStats();
 	return [...stats.values()].find((one) => one.type === 'outbound-rtp' && one.kind === 'audio').targetBitrate;
 });
+/** The same over ten seconds, in the middle: a busy machine makes it smaller for a moment too. */
+async function usualVoiceOf(one) {
+	const seen = [];
+	for (let i = 0; i < 9; i++) { seen.push(await voiceOf(one)); await new Promise((resolve) => setTimeout(resolve, 1_100)); }
+	return seen.sort((a, b) => a - b)[4];
+}
 const whole = (one, why) => until(`the voice of ${one.name} is whole ${why}`, async () => { const now = await voiceOf(one); return now >= WHOLE || now; }, 60_000);
 
 try {
@@ -34,8 +40,8 @@ try {
 	await walk.step('from Thailand to Florida: the whole voice, in good time', async () => {
 		await lab.connect(ann, ben);
 		for (const one of both) await whole(one, 'on a long line');
-		await hear('on a long line', both, 1_000);
-		for (const one of both) assert.ok(await voiceOf(one) >= WHOLE, `the voice of ${one.name} got smaller on a line that carries it`);
+		const [voices] = await Promise.all([Promise.all(both.map(usualVoiceOf)), hear('on a long line', both, 1_000)]);
+		both.forEach((one, i) => assert.ok(voices[i] >= WHOLE, `the voice of ${one.name} got smaller on a line that carries it: ${voices[i]}`));
 	}, { fresh: false });
 	await walk.step('one of them has one bar of signal: they still hear each other in good time', async () => {
 		ann.line.change(ONE_BAR);

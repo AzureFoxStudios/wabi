@@ -341,10 +341,9 @@ other (`direct-line-browser-smoke.mjs`, Chromium 151):
 
 What this does not do:
 
-- Firefox knows no `adaptivePtime` and passes over `maxBitrate` for a voice
-  ([1573726](https://bugzilla.mozilla.org/show_bug.cgi?id=1573726)). There the
-  voice stays as it is. Chrome, Edge, the desktop app on Windows and the Android
-  app have it. For Safari nobody has tried.
+- Firefox 153 and WebKit 26.5, which stands for Safari, pass over `adaptivePtime`
+  (asked in the test box). There the voice stays as it is. Chrome, Edge, the
+  desktop app on Windows and the Android app have it.
 - A camera on that line takes the room of the voice. The browser makes the picture
   smaller, but never gives it up.
 
