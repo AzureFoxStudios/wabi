@@ -651,6 +651,7 @@ async function resumeGroupCall(socket: Socket): Promise<void> {
 	const run: GroupCallRun = {
 		...previous, socket, socketId: socket.id, controller: new AbortController(),
 		access: captureGroupAccess(previous.channelId), suspended: false,
+		leftAt: new Map(), // a late sound of somebody who left came over the old connection
 		ready, prepared, rejectReady, entering: undefined,
 		disconnected: () => suspendGroupCall(socket)
 	};
@@ -1473,7 +1474,6 @@ function addRemoteCallStream(userId: string, username: string, stream: MediaStre
 	activeCalls.update(calls => {
 		const existingIndex = calls.findIndex(c => c.userId === userId);
 
-		// Check actual track enabled states (not just existence)
 		const videoTrack = stream.getVideoTracks()[0];
 		const audioTrack = stream.getAudioTracks()[0];
 
@@ -1482,7 +1482,7 @@ function addRemoteCallStream(userId: string, username: string, stream: MediaStre
 			username: username || 'Unknown',
 			stream,
 			isVideoEnabled: videoTrack ? videoTrack.enabled && !remoteCameraOff(userId) : false,
-			isAudioEnabled: audioTrack ? audioTrack.enabled : false,
+			isAudioEnabled: Boolean(audioTrack),
 			isSpeaking: false
 		};
 
@@ -1539,7 +1539,7 @@ function handleRemoteTrackEnded(targetId: string, key: string, track: MediaStrea
 					if (track.kind === 'video') {
 						return { ...call, isVideoEnabled: false };
 					} else if (track.kind === 'audio') {
-						return { ...call, isAudioEnabled: false, isSpeaking: false };
+						return { ...call, isAudioEnabled: false };
 					}
 				}
 				return call;
@@ -1583,8 +1583,7 @@ function updateRemoteTrackState(targetId: string, track: MediaStreamTrack, type:
 				if (track.kind === 'video') {
 					return { ...call, isVideoEnabled: !track.muted && track.enabled && !remoteCameraOff(targetId) };
 				} else if (track.kind === 'audio') {
-					const isAudioEnabled = !track.muted && track.enabled;
-					return { ...call, isAudioEnabled, isSpeaking: isAudioEnabled ? call.isSpeaking : false };
+					return { ...call, isAudioEnabled: !track.muted };
 				}
 			}
 			return call;

@@ -17,9 +17,11 @@ describe('who has a tile in a call', () => {
 		expect(buildRenderTiles(people, []).map((tile) => Boolean(tile.listed))).toEqual([false, false, true]);
 	});
 
-	test('who speaks over the server is marked too', () => {
+	test('who speaks is marked, whichever way the voice comes', () => {
 		const people = buildParticipants([connected], true, null, true, known);
-		expect(buildActiveSpeakerLevels(people, [connected], false, false, false, new Set(['user-3']))).toEqual({ local: 0, 'user-2': 0, 'user-3': 1 });
+		const marked = (...speaking: string[]) => buildActiveSpeakerLevels(people, [connected], false, false, false, new Set(speaking));
+		expect(marked('user-3')).toEqual({ local: 0, 'user-2': 0, 'user-3': 1 });
+		expect(marked('user-2')).toEqual({ local: 0, 'user-2': 1, 'user-3': 0 });
 	});
 });
 

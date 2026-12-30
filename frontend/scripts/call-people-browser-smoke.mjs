@@ -2,6 +2,7 @@
 // the server. Bob's app has no connections from browser to browser, as the Linux app: a call with him never goes another way.
 // Real browser pages, made-up cameras and microphones and an empty server of its own.
 //   node scripts/call-people-browser-smoke.mjs
+import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { callWalk, startCallLab, until } from './call-lab.mjs';
 
@@ -15,7 +16,10 @@ try {
 		const screen = await one.screen(), people = screen.people.filter((shown) => shown.name !== 'You' && shown.name !== one.name);
 		return (others.length === people.length && others.every((other) => people.some((shown) => shown.name === other.name)) && more(screen, people)) || screen;
 	});
-	const speaks = (one, other, why) => shows(one, [other], why, (_, people) => people[0].speaking === true);
+	const speaks = (one, other, why, others = [other]) => shows(one, others, why, (_, people) => {
+		const shown = people.find((person) => person.name === other.name);
+		return shown.speaking === true && !shown.muted;
+	});
 
 	await step('a call of two: each sees the other, by name, and who speaks', async () => {
 		await lab.connect(ann, bob);
@@ -31,10 +35,10 @@ try {
 		await shows(ann, [bob], 'after bob switched the camera off', (_, people) => !('moves' in people[0]));
 		await ann.hangUp(); await lab.ended(ann, bob);
 	}, { fresh: false });
+	const { channelId } = await ann.request('create-group', { groupName: 'People', userIds: [bob.stable, cat.stable] }, 'group-operation-result');
+	for (const one of [ann, bob, cat]) await until(`${one.name} has the group`, () => one.page.evaluate(async (id) => (await import('/src/lib/groupAccess.ts')).groupMembership.revision(id) !== null, channelId));
+	const start = (one) => one.call('startGroupCall', channelId, 'People', false, { invitees: [ann, bob, cat].filter((other) => other !== one).map((other) => ({ stableUserId: other.stable, username: other.name })) });
 	await step('a group call: who comes later sees also somebody who is muted and has just lost the connection', async () => {
-		const { channelId } = await ann.request('create-group', { groupName: 'People', userIds: [bob.stable, cat.stable] }, 'group-operation-result');
-		const start = (one) => one.call('startGroupCall', channelId, 'People', false, { invitees: [ann, bob, cat].filter((other) => other !== one).map((other) => ({ stableUserId: other.stable, username: other.name })) });
-		for (const one of [ann, bob, cat]) await until(`${one.name} has the group`, () => one.page.evaluate(async (id) => (await import('/src/lib/groupAccess.ts')).groupMembership.revision(id) !== null, channelId));
 		await start(ann);
 		for (const one of [bob, cat]) await ringing(one, ann);
 		await decline(cat); await bob.answer();
@@ -44,10 +48,32 @@ try {
 		await shows(bob, [ann], 'with a new connection');
 		await start(cat);
 		for (const [one, ...others] of [[ann, bob, cat], [bob, ann, cat], [cat, ann, bob]]) await shows(one, others, 'after cat came too', (screen) => screen.count === '3 people');
+	});
+	// Ann and Cat hear each other twice, over the server and from browser to browser, and only one of the two is played.
+	await step('who speaks in a group call is marked, and the mark does not flicker, also after they left and came back', async () => {
+		await cat.hangUp(); await shows(ann, [bob], 'after cat left');
+		await start(cat);
+		for (const [one, other] of [[ann, cat], [cat, ann]]) {
+			await speaks(one, other, 'after cat came back', [other, bob]);
+			const changes = await one.markChanges(other);
+			assert.ok(changes <= 4, `the mark on ${other.name} came or went ${changes} times in four seconds on ${one.name}'s screen`);
+		}
+	}, { fresh: false });
+	await step('two connections break, one right after the other: everybody is back on every screen', async () => {
+		await ann.page.evaluate(async ({ channelId, id }) => {
+			const { callSessions } = await import('/src/lib/callSessionManager.ts');
+			window.isGone = new Promise((resolve) => callSessions.subscribe((calls) => {
+				if (!calls.get(channelId)?.participants.some((one) => one.userId === id)) resolve();
+			}));
+		}, { channelId, id: bob.stable });
+		const bobIsBack = reconnects(bob);
+		await ann.page.evaluate(() => window.isGone);
+		await reconnects(ann); await bobIsBack;
+		for (const [one, ...others] of [[ann, bob, cat], [bob, ann, cat], [cat, ann, bob]]) await shows(one, others, 'with new connections');
 		await bob.hangUp();
 		for (const [one, other] of [[ann, cat], [cat, ann]]) await shows(one, [other], 'after bob left');
 		await cat.hangUp(); await ann.hangUp(); await lab.ended(ann, bob, cat);
-	});
+	}, { fresh: false });
 	await step('a voice room: who speaks is marked', async () => {
 		const room = await lab.room(ann, bob);
 		await ann.enter(room); await bob.enter(room);

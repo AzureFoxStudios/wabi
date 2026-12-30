@@ -59,6 +59,50 @@ fn voice_media_receive_allowed(participant: &VoiceParticipant, data: &Value) -> 
     }
 }
 
+/// What a listener can do without (`wabidb-pictures`): the words of the protocol,
+/// in the order of the answer. A voice is not among them.
+const CAN_BE_LEFT_OUT: [(&str, VoiceMediaSource); 3] = [
+    ("camera", VoiceMediaSource::Camera),
+    ("screen", VoiceMediaSource::ScreenVideo),
+    ("screen-sound", VoiceMediaSource::ScreenAudio),
+];
+
+/// Which of these a packet is, if any. An empty payload never is: that is how the
+/// app says things such as "the camera is off".
+fn optional_media(data: &Value) -> Option<VoiceMediaSource> {
+    let text = |field: &str| data.get(field).and_then(Value::as_str);
+    if text("payload").is_none_or(str::is_empty) { return None; }
+    match (text("kind") == Some("video"), text("source") == Some("screen")) {
+        (true, true) => Some(VoiceMediaSource::ScreenVideo),
+        (true, false) => Some(VoiceMediaSource::Camera),
+        (false, true) => Some(VoiceMediaSource::ScreenAudio),
+        (false, false) => None,
+    }
+}
+
+/// What one connection does without, per session. Only connections in the media room
+/// of a session are sent anything, and `on_join_wabidb_call`, the one way in, starts
+/// with everything: so nothing has to be cleared where a connection leaves.
+#[derive(Clone, Default)]
+struct MediaLeftOut(Arc<std::sync::Mutex<HashMap<String, Vec<VoiceMediaSource>>>>);
+
+fn in_media_room(socket: &SocketRef, session_id: &str) -> bool {
+    socket.rooms().iter().any(|room| room.strip_prefix("wabidb-call-") == Some(session_id))
+}
+
+/// Returns what was left out until now, or `None` outside the media room of that session.
+fn set_media_left_out(socket: &SocketRef, session_id: &str, parts: Vec<VoiceMediaSource>) -> Option<Vec<VoiceMediaSource>> {
+    let left_out = socket.extensions.get::<MediaLeftOut>()?;
+    let mut sessions = left_out.0.lock().expect("media left out lock");
+    sessions.retain(|session, _| in_media_room(socket, session));
+    in_media_room(socket, session_id).then(|| sessions.insert(session_id.to_owned(), parts).unwrap_or_default())
+}
+
+fn is_media_left_out(socket: &SocketRef, session_id: &str, part: VoiceMediaSource) -> bool {
+    socket.extensions.get::<MediaLeftOut>().is_some_and(|left_out|
+        left_out.0.lock().expect("media left out lock").get(session_id).is_some_and(|parts| parts.contains(&part)))
+}
+
 #[cfg(test)]
 mod voice_media_policy_tests {
     use super::*;
@@ -119,5 +163,21 @@ mod voice_media_policy_tests {
         let unknown = json!({"kind":"data", "payload":"x"});
         assert!(!voice_media_publish_allowed(&p, &unknown));
         assert!(!voice_media_receive_allowed(&p, &unknown));
+    }
+
+    #[test]
+    fn only_pictures_and_screen_sound_can_be_left_out() {
+        assert_eq!(optional_media(&mic()), None);
+        assert_eq!(optional_media(&camera()), Some(VoiceMediaSource::Camera));
+        assert_eq!(optional_media(&json!({"kind":"video", "payload":"x"})), Some(VoiceMediaSource::Camera));
+        assert_eq!(optional_media(&screen_video()), Some(VoiceMediaSource::ScreenVideo));
+        assert_eq!(optional_media(&screen_audio()), Some(VoiceMediaSource::ScreenAudio));
+        // Without a payload it is a word, not a picture or a sound.
+        for mut word in [camera(), screen_video(), screen_audio()] {
+            word["payload"] = json!("");
+            assert_eq!(optional_media(&word), None, "{word}");
+            word.as_object_mut().unwrap().remove("payload");
+            assert_eq!(optional_media(&word), None, "{word}");
+        }
     }
 }

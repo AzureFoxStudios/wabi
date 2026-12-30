@@ -118,7 +118,7 @@ Plugin HTTP routes are mounted under the plugin runtime API namespace described 
 
 ### Legacy `mesh` addon
 
-Do not use the old mesh addon to construct multi-node Wabi. The living topology is documented in [`architecture/SERVER_MESH_PLAN.md`](architecture/SERVER_MESH_PLAN.md): one Authority, scoped helpers, an experimental stateless Anchor path, and explicitly experimental WabiDB replication/standby work.
+Do not use the old mesh addon to construct multi-node Wabi. The living topology is documented in [`architecture/SERVER_MESH_PLAN.md`](architecture/SERVER_MESH_PLAN.md): one Authority, scoped helpers and an experimental stateless Anchor path.
 
 ### Runtime plugins as a security sandbox
 

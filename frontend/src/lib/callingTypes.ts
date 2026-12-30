@@ -16,7 +16,9 @@ export interface Call {
 	username: string;
 	stream: MediaStream;
 	isVideoEnabled: boolean;
+	/** Sound arrives over this connection. Whether Wabi plays it, or the server's copy of it, is another matter. */
 	isAudioEnabled: boolean;
+	/** Only LiveKit says it here. Everybody else who speaks is in `speakingUsers`. */
 	isSpeaking: boolean;
 	sfu?: boolean;
 }
@@ -189,6 +191,8 @@ export const VIDEO_QUALITY_TIER_PARAMS: Record<VideoQualityTier, { maxBitrate: n
 
 export const SPEAKING_RMS_THRESHOLD = 0.045;
 export const SPEAKING_POLL_INTERVAL_MS = 120;
+/** How long somebody stays marked after the last sound of theirs. */
+export const SPEAKING_HOLD_MS = 700;
 export const SPEAKING_THRESHOLD = 25;
 export const SPEAKING_DEBOUNCE_MS = 300;
 

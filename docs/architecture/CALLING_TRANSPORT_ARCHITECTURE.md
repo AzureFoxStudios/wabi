@@ -320,6 +320,56 @@ last picture.
 When one device answers or declines, the Authority sends `call-cancelled` to
 the account's other devices only. A group call refused as `busy` does not.
 
+## Leaving pictures out (2026-12-30)
+
+Voices, pictures and chat reach a listener over one Socket.IO connection, in
+order. On a weak line the pictures of others fill it and hold up their voices. So
+a connection can tell the Authority what it does without in a relayed call:
+
+- `wabidb-pictures` with `{ "sessionId": string, "leaveOut": string[] }`, sent
+  after `wabidb-call-joined`. The words are `camera`, `screen` and
+  `screen-sound`; any other is passed over. `[]` is everything again.
+- The answer is a Socket.IO ack: `{ "ok": true, "leaveOut": [...] }` with what
+  the Authority holds now, in the order above, or `{ "ok": false, "error": "..." }`
+  for a connection that is not signed in or not in the media room of that
+  session, or when `leaveOut` is not a list.
+- No answer is not a no. An older Authority never answers, but this one cannot
+  either while the queue of the connection is full (128 packets), and on a line
+  that is full of pictures it often is. What was left out stays away all the
+  same. So ask again; that does no harm.
+- One at a time: send the next one after the answer, or when none has come for a
+  while. Two that arrive in one burst may be done in either order.
+
+It holds for one connection in one session, `channel:...` or `dm:...`, and is
+kept in memory only. It ends with the connection and when the connection leaves
+the media room, and each `join-wabidb-call` starts with everything. Everybody
+else, and the other devices of the same person, still get all of it.
+
+From then on the relay does not send this connection the following (in a direct
+call one more packet can still come after the answer):
+
+- `camera`, `screen`: a `wabidb-media` packet of kind `video` with a payload.
+  One without a source is a camera.
+- `screen-sound`: a packet of any other kind with the source `screen`.
+
+Voices always go through, and so does every packet with an empty payload, such as
+the word that a camera is off. The list only takes receivers away: access, mute,
+deafen, timeout and listen-only are checked as before.
+
+What was sent before still comes first, and the voices behind it wait that long:
+up to 128 packets in the queue of the connection, and what the operating system
+holds.
+
+A picture that is wanted again starts with the sender's next full picture. On a
+screen where nothing moves that can take long, so the app has to ask the sender
+for one. A sound cannot be played without the first two packets of its
+stream, so when `screen-sound` is wanted again the Authority sends those once
+more, as it does on joining. When it cannot, because the queue is full or staff
+deafened the person, the sound stays left out, and the answer says so.
+
+This is for relayed media only. What two browsers send each other directly, and
+LiveKit, do not pass through it. Contract test: `call_pictures_contract.rs`.
+
 ## Microphone and screen sound
 
 `audioCapture.ts` owns the shared microphone and optional browser DSP graph.
@@ -435,10 +485,19 @@ somebody whose app crashed. A voice room has a list of its own from the server
 (`voiceChannelMembers`).
 
 Who speaks is heard on this device and said by nobody else. `speakingUsers` holds
-`user-<number>`, also for a voice from the relay, which names people by number.
+`user-<number>`, also for a voice from the relay, which names people by number. In a
+group one voice comes twice, over the relay and over a direct connection, and only
+one of the two is played. So each side says when it hears somebody and neither that
+it does not: the mark goes 0.7 seconds after the last sound (`heard` in
+`callingAudioMonitors.ts`). For the same reason "Muted" goes by what arrives over a
+direct connection (`Call.isAudioEnabled`), not by whether Wabi plays it.
 
-`frontend/scripts/call-people-browser-smoke.mjs` checks all of this in real
-browser pages. One of them has no `RTCPeerConnection`, as the Linux app.
+Two limits. The mark belongs to a person, not to a call: somebody who talks in a
+group call is also marked in a voice room where they only listen. And LiveKit keeps
+who speaks in `activeCalls`, which the call window reads and a voice room does not.
+
+`frontend/scripts/call-people-browser-smoke.mjs` checks this in real browser pages,
+without LiveKit. One of them has no `RTCPeerConnection`, as the Linux app.
 
 ## Pictures over the relay, and a weak line (2026-12-30)
 

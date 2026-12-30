@@ -1,4 +1,4 @@
-//! Canonical stream identity helpers shared with replication transports.
+//! Canonical stream identity helpers.
 //!
 //! The commit-index format stores the first 16 bytes of BLAKE3(stream_id).
 //! Keep external transports on that exact contract instead of approximating

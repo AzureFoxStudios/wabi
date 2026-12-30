@@ -94,7 +94,7 @@ pub struct ReplayEnvelope {
 ///
 /// This is the serializable record of what was actually persisted on disk.
 /// It can be serialized/deserialized for commit index entries, backup
-/// manifests, and cross-node replication.
+/// manifests, and moves between machines.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DurableEvent {
     /// The globally monotonic commit sequence number.

@@ -47,3 +47,17 @@ test('failed writes do not block deletion and independent servers stay independe
 	blocked.resolve(); await expect(write).rejects.toThrow('locked store'); await deletion;
 	expect(deleted).toBe(true);
 });
+
+test('waiting for a server\'s store neither starts nor retires anything, and outlives a failure', async () => {
+	const queue = new NativeAuthQueue();
+	const write = deferred<void>();
+	const calls: string[] = [];
+	void queue.run('server-a', async () => { await write.promise; calls.push('write'); });
+	const waited = queue.settled('server-a').then(() => calls.push('left the page'));
+	await queue.settled('server-b'); // nothing asked for there
+	expect(calls).toEqual([]);
+	write.resolve(); await waited;
+	expect(calls).toEqual(['write', 'left the page']);
+	void queue.run('server-a', async () => { throw new Error('locked store'); }).catch(() => {});
+	await queue.settled('server-a');
+});
