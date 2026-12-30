@@ -287,7 +287,7 @@ async fn encrypted_live_archive_preserves_active_keys_security_retained_state_an
     let whole = std::fs::read(&database).unwrap();
     let changed = rusqlite::Connection::open(&database)
         .unwrap()
-        .execute("UPDATE messages SET record = x'00' WHERE message_id = ?1", [&retained])
+        .execute("UPDATE messages SET body = 'changed' WHERE id = unhex(substr(?1, 5))", [&retained])
         .unwrap();
     assert_eq!(changed, 1);
     let refused = verify().err().expect("a changed message was accepted").to_string();
