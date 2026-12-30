@@ -69,13 +69,17 @@
 	async function load() {
 		const sequence = ++requestSequence;
 		const room = channelId;
-		try {
-			const [rows, mode] = await Promise.all([listSharedNotes(room), getE2eeRoomStatus(room).catch(() => null)]);
+		// Who can read them takes a while to find out when encryption is just being turned on. The notes don't wait for that.
+		void getE2eeRoomStatus(room).catch(() => null).then((mode) => {
 			if (sequence !== requestSequence || room !== channelId) return;
-			notes = rows;
 			privacyMode = mode?.enabled ? 'encrypted' : mode?.pendingDefault ? 'pending'
 				: mode?.serverReadableSelected && !mode?.serverReadableAllowedByMe ? 'unconfirmed'
 				: mode ? 'readable' : 'unknown';
+		});
+		try {
+			const rows = await listSharedNotes(room);
+			if (sequence !== requestSequence || room !== channelId) return;
+			notes = rows;
 			loading = false;
 			error = '';
 			const next = selectedId && selectedId !== 'new' ? rows.find((note) => note.id === selectedId) : null;
