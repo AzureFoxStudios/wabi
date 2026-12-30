@@ -17,6 +17,8 @@
 	import { viewsOf, type FlowRun } from './run.svelte';
 	import type { FlowViewName } from './types';
 	import { clockWords } from './words';
+	import { secondColor } from './look';
+	import { appliedTheme } from '$lib/theme/roles';
 
 	let { run, mode, actions, titled = true, view: chosen = $bindable() }: { run: FlowRun; mode: 'card' | 'page'; actions?: Snippet; titled?: boolean; view?: FlowViewName } = $props();
 
@@ -33,7 +35,7 @@
 	$effect(() => run.count());
 </script>
 
-<section class="flow flow--{mode}" aria-label={doc.title || $_('flow.map')}>
+<section class="flow flow--{mode}" class:flow--swap={secondColor($appliedTheme) === 'warn'} aria-label={doc.title || $_('flow.map')}>
 	{#if titled || actions}
 		<header>
 			<div>
@@ -76,9 +78,9 @@
 		--flow-fill: color-mix(in srgb, var(--w-text) 5%, var(--flow-paper));
 		--flow-line: color-mix(in srgb, var(--w-text) 52%, var(--flow-paper));
 		--flow-1: var(--w-accent);
-		--flow-2: color-mix(in srgb, var(--w-online) 84%, var(--w-text));
+		--flow-2: color-mix(in srgb, var(--flow-second, var(--w-online)) 84%, var(--w-text));
 		--flow-3: color-mix(in srgb, var(--w-seal) 84%, var(--w-text));
-		--flow-4: color-mix(in srgb, var(--w-warn) 84%, var(--w-text));
+		--flow-4: color-mix(in srgb, var(--flow-fourth, var(--w-warn)) 84%, var(--w-text));
 		--flow-alert: var(--w-warn);
 		container: flow / inline-size;
 		display: grid;
@@ -96,6 +98,10 @@
 		word-break: normal;
 		overflow-wrap: break-word;
 		hyphens: manual;
+	}
+	.flow--swap {
+		--flow-2: color-mix(in srgb, var(--flow-second, var(--w-warn)) 84%, var(--w-text));
+		--flow-4: color-mix(in srgb, var(--flow-fourth, var(--w-online)) 84%, var(--w-text));
 	}
 	.flow--card {
 		--flow-paper: var(--w-bg2);

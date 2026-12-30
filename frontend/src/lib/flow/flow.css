@@ -83,3 +83,12 @@
 	--w-seal: var(--flow-paper-seal);
 	break-inside: avoid;
 }
+/* Paper and Night have green for a first colour already, so the second thing that travels is amber there. */
+.reader-shell:not([data-reader-theme='sepia'], [data-reader-theme='wabi']) .flow-place {
+	--flow-second: var(--w-warn);
+	--flow-fourth: var(--w-online);
+}
+.reader-shell[data-reader-theme='sepia'] .flow-place {
+	--flow-second: var(--w-online);
+	--flow-fourth: var(--w-warn);
+}

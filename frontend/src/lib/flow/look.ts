@@ -1,6 +1,8 @@
 import type { Form, LabelSide, Shape, Wire } from './layout';
 import type { FlowNet } from './engine';
 import type { FlowDoc, Part } from './types';
+import { deriveRoles, hueGap } from '$lib/theme/roles';
+import type { Theme } from '$lib/theme/themeTypes';
 
 // ---------------------------------------------------------------------------
 // What the parts look like. One rule for all of them: the edge fills up, and
@@ -9,6 +11,14 @@ import type { FlowDoc, Part } from './types';
 // ---------------------------------------------------------------------------
 
 export const FORM_OF: Record<Part['kind'], Form> = { source: 'drop', store: 'round', step: 'hex', chance: 'diamond', choice: 'diamond', rule: 'box', exit: 'drain', goal: 'badge' };
+
+/** The colour of the second thing that travels: green, or amber where the first one, the accent, is green itself. */
+export function secondColor(theme: Theme | null): 'online' | 'warn' {
+	if (!theme) return 'online';
+	const roles = deriveRoles(theme);
+	const [green, amber] = ['--w-online', '--w-warn'].map((role) => hueGap(roles['--w-accent'], roles[role]));
+	return green < 45 && amber > green ? 'warn' : 'online';
+}
 
 const n = (value: number) => Math.round(value * 10) / 10;
 

@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { THEMES } from '$lib/theme/themes';
-import { contrastRatio, deriveRoles, mixHex, toHex } from '$lib/theme/roles';
+import { contrastRatio, deriveRoles, hueGap, mixHex, toHex } from '$lib/theme/roles';
+import { secondColor } from './look';
 
 // The Reader keeps its own paper under every theme, so a theme's signal colours are mixed with its ink there.
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -16,4 +17,13 @@ test('signal colours of a map can be seen on every paper of the Reader, with eve
 		const color = mixHex(ink, toHex(deriveRoles(theme)[`--w-${role}`])!, Number(share) / 100);
 		expect(contrastRatio(color, paper), `${theme.id} ${role} on ${paper}`).toBeGreaterThanOrEqual(3);
 	}
+});
+
+test('the first and the second thing that travels never have the same colour', () => {
+	for (const theme of Object.values(THEMES)) {
+		const roles = deriveRoles(theme);
+		expect(hueGap(roles['--w-accent'], roles[`--w-${secondColor(theme)}`]), theme.id).toBeGreaterThan(35);
+	}
+	expect(secondColor(THEMES.dark)).toBe('online');
+	expect(secondColor(THEMES.forest)).toBe('warn');
 });
