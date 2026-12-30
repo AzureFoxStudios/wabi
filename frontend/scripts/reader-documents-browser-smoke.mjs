@@ -170,7 +170,7 @@ try {
     await page.evaluate(()=>window.readerDocTest.openFrom('dm_1','# Letter\n\nFirst line.','kept-1','encrypted-message'));await staysHere('from before, opened again','kept_encrypted_message');await fromList(letter,'Letter');await staysHere('from before, and from the list','kept_encrypted_message');
     for(const [title,id,discarded] of [['Notice','open-1',false],['Poster','open-2',true]]){
         const open=await write('news',title,id);assert.equal(open.kept,null);await mayGo(`${title}, from a room everybody reads`,title);
-        await forget(open,discarded);await fromList(open,title);await staysHere(`${title}, from before`,'kept_unknown');
+        await fromList(open,title);await forget(open,discarded);await staysHere(`${title}, from before`,'kept_unknown');
         await page.evaluate(([title,id])=>window.readerDocTest.openFrom('news',`# ${title}\n\nFirst line.`,id),[title,id]);await mayGo(`${title}, opened again`,title);await fromList(open,title);await mayGo(`${title}, from the list after that`,title);
         await page.waitForFunction(()=>window.readerDocTest.state().save==='saved');assert.equal((await page.evaluate(()=>window.readerDocTest.state())).doc.kept,null,`${title}: written down`);
     }
