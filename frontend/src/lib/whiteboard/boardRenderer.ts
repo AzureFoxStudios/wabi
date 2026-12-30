@@ -846,61 +846,6 @@ function renderMath(ctx: CanvasRenderingContext2D, el: BoardElement): void {
 // Grid
 // ---------------------------------------------------------------------------
 
-export function renderGrid(ctx: CanvasRenderingContext2D, viewport: WhiteboardViewport, w: number, h: number, gridSize: number): void {
-	const effectiveGrid = gridSize * viewport.zoom;
-	if (effectiveGrid < 6) return;
-
-	const startX = -(viewport.x * viewport.zoom) % effectiveGrid;
-	const startY = -(viewport.y * viewport.zoom) % effectiveGrid;
-	const majorEvery = effectiveGrid * 5;
-	const majorOffsetX = -(viewport.x * viewport.zoom) % majorEvery;
-	const majorOffsetY = -(viewport.y * viewport.zoom) % majorEvery;
-
-	ctx.save();
-	ctx.lineWidth = 1;
-	// Two Path2D batches (minor + major) instead of hundreds of individual
-	// beginPath/stroke calls — same geometry, two strokes total.
-	const minor = new Path2D();
-	for (let x = startX; x < w; x += effectiveGrid) {
-		minor.moveTo(Math.round(x) + 0.5, 0);
-		minor.lineTo(Math.round(x) + 0.5, h);
-	}
-	for (let y = startY; y < h; y += effectiveGrid) {
-		minor.moveTo(0, Math.round(y) + 0.5);
-		minor.lineTo(w, Math.round(y) + 0.5);
-	}
-	ctx.strokeStyle = 'rgba(30, 41, 59, 0.10)';
-	ctx.stroke(minor);
-
-	const major = new Path2D();
-	for (let x = majorOffsetX; x < w; x += majorEvery) {
-		major.moveTo(Math.round(x) + 0.5, 0);
-		major.lineTo(Math.round(x) + 0.5, h);
-	}
-	for (let y = majorOffsetY; y < h; y += majorEvery) {
-		major.moveTo(0, Math.round(y) + 0.5);
-		major.lineTo(w, Math.round(y) + 0.5);
-	}
-	ctx.strokeStyle = 'rgba(30, 41, 59, 0.22)';
-	ctx.stroke(major);
-
-	if (effectiveGrid >= 10) {
-		ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
-		ctx.font = '10px ui-sans-serif, system-ui, sans-serif';
-		ctx.textBaseline = 'top';
-		for (let x = majorOffsetX; x < w; x += majorEvery) {
-			const boardX = Math.round(viewport.x + x / viewport.zoom);
-			ctx.fillText(String(boardX), Math.round(x) + 4, 4);
-		}
-		ctx.textBaseline = 'bottom';
-		for (let y = majorOffsetY; y < h; y += majorEvery) {
-			const boardY = Math.round(viewport.y + y / viewport.zoom);
-			ctx.fillText(String(boardY), 4, Math.round(y) - 2);
-		}
-	}
-	ctx.restore();
-}
-
 // ---------------------------------------------------------------------------
 // Selection overlays
 // ---------------------------------------------------------------------------
