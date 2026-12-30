@@ -1,7 +1,6 @@
 ---
 kind: new
 area: Everywhere
-headline: Right click works on things
 picture: right-click-everywhere.webp
 picture-text: The menu of a wiki page, from Open at the top to Delete page at the bottom
 ---
