@@ -52,11 +52,11 @@ function getUploadAuthHeaders(includeJsonContentType = false): Record<string, st
 	return headers;
 }
 
-/** A refusal in the server's own words (guests, room rules); any other failure keeps its status. */
-async function uploadRefusal(response: Response, fallback: string): Promise<Error> {
-	if (response.status !== 403) return new Error(fallback);
-	const payload = await response.json().catch(() => null);
-	return new Error(typeof payload?.error === 'string' && payload.error.trim() ? payload.error : fallback);
+/** A refusal in the server's own words (guests, room rules). Every failure keeps its status. */
+async function uploadRefusal(response: Response, fallback: string): Promise<Error & { status: number }> {
+	const payload = response.status === 403 ? await response.json().catch(() => null) : null;
+	const words = typeof payload?.error === 'string' && payload.error.trim() ? payload.error : fallback;
+	return Object.assign(new Error(words), { status: response.status });
 }
 
 function getResumeStorageKey(realm: string | null, channelId: string, file: File): string {

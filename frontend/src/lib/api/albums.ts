@@ -145,7 +145,7 @@ export async function createMediaAlbum(
 	});
 	if (!res.ok) {
 		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(error.error || 'Failed to create media album');
+		throw new MediaAlbumApiError(error.error || 'Failed to create media album', { status: res.status });
 	}
 	try {
 		const data = await res.json();
@@ -302,6 +302,6 @@ export async function deleteMediaAlbumItem(token: string, albumId: number, itemI
 	});
 	if (!res.ok) {
 		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(error.error || 'Failed to delete media album item');
+		throw new MediaAlbumApiError(error.error || 'Failed to delete media album item', { status: res.status });
 	}
 }

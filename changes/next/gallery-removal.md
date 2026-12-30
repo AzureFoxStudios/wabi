@@ -1,5 +1,7 @@
 ---
 kind: fixed
 area: Gallery
+picture: gallery-removal.webp
+picture-text: The menu under a picture, with Remove from gallery at the bottom
 ---
-Open More on a Gallery thumbnail or in the photo and video viewer to remove a work you manage. The original upload and entries in other albums stay in place.
+Uploaded the wrong picture? The three dots under it now have Remove from gallery, and it's gone for everyone. Right-click the picture for the same menu. The file itself stays on the server.

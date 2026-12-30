@@ -1,4 +1,4 @@
-import { writable, type Writable } from 'svelte/store';
+import { get, writable, type Writable } from 'svelte/store';
 import { getAuthToken, authSessionGeneration, onAuthSessionCleared, getStoredDbUserId } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
 import { fetchChannel } from './api/channelAccess';
@@ -17,6 +17,9 @@ export interface GalleryFeedback {
 	createdAtMicros: number;
 	isDeleted: boolean;
 }
+
+/** What went wrong, for the viewer to say in the person's own language. The cause goes to the console. */
+export type GalleryFeedbackFault = 'load' | 'add' | 'delete' | 'session' | 'context';
 
 /** A lightbox composer's unsent marker + text for one work. */
 export interface FeedbackDraftSnapshot {
@@ -56,7 +59,7 @@ export interface GalleryFeedbackDeps {
 export interface GalleryFeedbackSession {
 	feedbackItems: Writable<GalleryFeedback[]>;
 	feedbackLoading: Writable<boolean>;
-	feedbackError: Writable<string | null>;
+	feedbackError: Writable<GalleryFeedbackFault | null>;
 	onRetired: (listener: () => void) => () => void;
 	load: (channelId: string, workId: string) => Promise<void>;
 	add: (
@@ -157,7 +160,7 @@ export function createGalleryFeedbackSession(
 	const deps: GalleryFeedbackDeps = { ...defaultDeps(), ...overrides };
 	const feedbackItems = writable<GalleryFeedback[]>([]);
 	const feedbackLoading = writable<boolean>(false);
-	const feedbackError = writable<string | null>(null);
+	const feedbackError = writable<GalleryFeedbackFault | null>(null);
 
 	let disposed = false;
 	let retirement = 0;
@@ -201,7 +204,7 @@ export function createGalleryFeedbackSession(
 		return before !== null && after !== null && before === after;
 	}
 
-	function retire(reason: string): void {
+	function retire(reason: GalleryFeedbackFault | null): void {
 		retirement += 1;
 		seq += 1;
 		ownedScope = null;
@@ -214,17 +217,17 @@ export function createGalleryFeedbackSession(
 	}
 
 	const unsubscribeContext = deps.onContextChanged(() => {
-		if (!disposed) retire('Your context changed. Reload feedback.');
+		if (!disposed) retire('context');
 	});
 	const unsubscribeRevoked = deps.onRevoked((event) => {
 		if (!disposed && event.channelId === ownedScope?.channelId) {
-			retire('Channel access changed. Reload feedback.');
+			retire('context');
 		}
 	});
 	const unsubscribeSessionCleared = deps.onSessionCleared((clearedServer) => {
 		if (disposed) return;
 		if (clearedServer === (ownedScope?.server ?? deps.server())) {
-			retire('Your session changed. Sign in to load feedback.');
+			retire('session');
 		}
 	});
 
@@ -239,9 +242,11 @@ export function createGalleryFeedbackSession(
 		};
 	}
 
-	async function requestFeedback(scope: CapturedScope, init?: RequestInit): Promise<Response> {
+	/** Something about one work's comments; with `feedbackId`, about that one comment. */
+	async function requestFeedback(scope: CapturedScope, init?: RequestInit, feedbackId?: string): Promise<Response> {
 		if (!sessionAlive(scope)) throw new Error('Feedback session retired.');
-		const first = await deps.fetchChannel(scope.channelId, feedbackUrl(scope), {
+		const url = feedbackUrl(scope) + (feedbackId ? `/${encodeURIComponent(feedbackId)}` : '');
+		const first = await deps.fetchChannel(scope.channelId, url, {
 			...init,
 			headers: scopedHeaders(scope, scope.token)
 		});
@@ -257,7 +262,7 @@ export function createGalleryFeedbackSession(
 			refreshed = false;
 		}
 		if (!refreshed || disposed || !sessionAlive(scope)) return first;
-		return deps.fetchChannel(scope.channelId, feedbackUrl(scope), {
+		return deps.fetchChannel(scope.channelId, url, {
 			...init,
 			headers: scopedHeaders(scope, deps.token())
 		});
@@ -275,7 +280,7 @@ export function createGalleryFeedbackSession(
 			if (my !== seq || disposed) return;
 			loadedKey = null;
 			feedbackItems.set([]);
-			feedbackError.set('Sign in to load feedback.');
+			feedbackError.set('session');
 			feedbackLoading.set(false);
 			return;
 		}
@@ -297,7 +302,8 @@ export function createGalleryFeedbackSession(
 		} catch (err) {
 			if (disposed || my !== seq || currentKey !== key) return;
 			if (!sessionAlive(scope)) return;
-			feedbackError.set(err instanceof Error ? err.message : 'Failed to load feedback.');
+			console.error('[gallery] comments did not load', err);
+			feedbackError.set('load');
 		} finally {
 			if (!disposed && my === seq) feedbackLoading.set(false);
 		}
@@ -316,7 +322,7 @@ export function createGalleryFeedbackSession(
 		const key = scopeKey(scope);
 		if (!scope.token) {
 			if (currentKey === null || currentKey === key) {
-				feedbackError.set('Sign in to add feedback.');
+				feedbackError.set('session');
 			}
 			return null;
 		}
@@ -340,12 +346,14 @@ export function createGalleryFeedbackSession(
 			return sessionAlive(scope) ? id : null;
 		} catch (err) {
 			if (!disposed && sessionAlive(scope) && (currentKey === null || currentKey === key)) {
-				feedbackError.set(err instanceof Error ? err.message : 'Failed to add feedback.');
+				console.error('[gallery] a comment was not sent', err);
+				feedbackError.set('add');
 			}
 			return null;
 		}
 	}
 
+	/** Delete a comment. True when it is gone; it leaves the list at once, without reading that again. */
 	async function remove(channelId: string, workId: string, feedbackId: string): Promise<boolean> {
 		if (disposed || !channelId || !workId || !feedbackId) return false;
 		const scope = capture(channelId, workId);
@@ -353,23 +361,26 @@ export function createGalleryFeedbackSession(
 		const key = scopeKey(scope);
 		if (!scope.token) {
 			if (currentKey === null || currentKey === key) {
-				feedbackError.set('Sign in to delete feedback.');
+				feedbackError.set('session');
 			}
 			return false;
 		}
 		try {
-			const first = await deps.fetchChannel(
-				scope.channelId,
-				`${feedbackUrl(scope)}/${encodeURIComponent(feedbackId)}`,
-				{ method: 'DELETE', headers: scopedHeaders(scope, scope.token) }
-			);
+			const res = await requestFeedback(scope, { method: 'DELETE' }, feedbackId);
 			if (disposed || !sessionAlive(scope)) return false;
-			if (!first.ok) throw new Error(`Failed to delete feedback (${first.status}).`);
-			if (currentKey === key) await load(channelId, workId);
+			// 404: it was deleted already, by an earlier press whose answer got lost or on another device.
+			if (!res.ok && res.status !== 404) throw new Error(`Failed to delete feedback (${res.status}).`);
+			if (currentKey === key) {
+				feedbackItems.update((items) => items.filter((item) => item.feedbackId !== feedbackId));
+				if (get(feedbackError) === 'delete') feedbackError.set(null);
+				// A list that was asked for before this may still hold it.
+				if (get(feedbackLoading)) void load(channelId, workId);
+			}
 			return true;
 		} catch (err) {
 			if (!disposed && sessionAlive(scope) && (currentKey === null || currentKey === key)) {
-				feedbackError.set(err instanceof Error ? err.message : 'Failed to delete feedback.');
+				console.error('[gallery] a comment was not deleted', err);
+				feedbackError.set('delete');
 			}
 			return false;
 		}
@@ -377,7 +388,7 @@ export function createGalleryFeedbackSession(
 
 	function dispose(): void {
 		if (disposed) return;
-		retire('');
+		retire(null);
 		disposed = true;
 		retirementListeners.clear();
 		unsubscribeContext();

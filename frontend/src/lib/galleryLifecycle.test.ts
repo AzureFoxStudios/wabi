@@ -119,6 +119,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			return { id: itemId, albumId, spoiler };
 		}
 	}));
+	mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
 	mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => 'test-realm' }));
 	mock.module('./groupAccess', () => ({
 		captureGroupAccess: () => () => !membershipDenied,
@@ -163,6 +164,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 
 	const {
 		createGalleryWorkspace,
+		formatGalleryTime,
 		GALLERY_ALBUM_LIMIT
 	} = await import('./galleryStore');
 
@@ -317,6 +319,21 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			workspace.dispose();
 		});
 
+		test('times are said in the language of the app, and a date of another year says which', () => {
+			const ago = (minutes: number) => Date.now() - minutes * 60_000 - 1000;
+			expect(formatGalleryTime(ago(0), 'en')).toBe('now');
+			// A clock that runs behind the server's must not say "in 2 minutes".
+			expect(formatGalleryTime(Date.now() + 120_000, 'en')).toBe('now');
+			expect(formatGalleryTime(ago(5), 'en')).toMatch(/^5 ?m.* ago$/);
+			expect(formatGalleryTime(ago(5), 'es')).toMatch(/^hace 5/);
+			expect(formatGalleryTime(ago(5), 'th')).toContain('5');
+			expect(formatGalleryTime(ago(5), 'th')).not.toMatch(/ago/);
+			expect(formatGalleryTime(ago(26 * 60), 'en')).toBe('yesterday');
+			expect(formatGalleryTime(new Date(2019, 4, 3).getTime(), 'en')).toBe('May 3, 2019');
+			const lately = new Date(Date.now() - 9 * 86_400_000);
+			expect(/\d{4}/.test(formatGalleryTime(lately.getTime(), 'en'))).toBe(lately.getFullYear() !== new Date().getFullYear());
+		});
+
 		test('one work is covered for everybody, and the others stay as they are', async () => {
 			resetDeps();
 			const workspace = createGalleryWorkspace();
@@ -363,9 +380,74 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			expect(await workspace.removeWork(item, async () => true)).toBe(false);
 			expect(await first).toBe(true);
 			release();
-			expect(await stale).toBe(false);
+			// The list read before the removal still counts for everything else, without that work.
+			expect(await stale).toBe(true);
 			expect(calls).toEqual([[1, 4]]);
 			expect(get(workspace.galleryItemsStore).map((i) => i.albumId)).toEqual([2]);
+			workspace.dispose();
+		});
+
+		test('two removals run side by side, each shown as leaving, and the list is not read again for them', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			let reads = 0;
+			itemsImpl = async (id) => { reads += 1; return { album: album(id), items: [row(id, 1), row(id, 2), row(id, 3)] }; };
+			await workspace.loadGallery('channel-a');
+			const answers = new Map<number, () => void>();
+			deleteImpl = (_album, item) => new Promise((resolve) => { answers.set(item, resolve); });
+			const leaving = () => [...get(workspace.galleryLeavingStore)].sort();
+			const [third, second] = get(workspace.galleryItemsStore);
+			const removals = [workspace.removeWork(second, async () => true), workspace.removeWork(third, async () => true)];
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(leaving()).toEqual(['album-1-item-2', 'album-1-item-3']);
+			// Still on the page until the server has said yes.
+			expect(get(workspace.galleryItemsStore)).toHaveLength(3);
+			answers.get(2)!();
+			expect(await removals[0]).toBe(true);
+			expect(leaving()).toEqual(['album-1-item-3']);
+			answers.get(3)!();
+			expect(await removals[1]).toBe(true);
+			expect(leaving()).toEqual([]);
+			expect(get(workspace.galleryItemsStore).map((i) => i.itemId)).toEqual([1]);
+			expect(get(workspace.galleryCreatorsStore)[0].workCount).toBe(1);
+			expect(reads).toBe(1);
+			workspace.dispose();
+		});
+
+		test('a removal whose answer got lost counts as done when the work is gone, and as failed when nobody can tell', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			let rows = [row(1, 1), row(1, 2)];
+			itemsImpl = async (id) => ({ album: album(id), items: rows });
+			await workspace.loadGallery('channel-a');
+			const work = (id: number) => get(workspace.galleryItemsStore).find((i) => i.itemId === id)!;
+			deleteImpl = async () => { rows = [row(1, 1)]; throw new Error('Failed to fetch'); };
+			expect(await workspace.removeWork(work(2), async () => true)).toBe(true);
+			expect(get(workspace.galleryItemsStore).map((i) => i.itemId)).toEqual([1]);
+			// Now the list cannot be read either.
+			deleteImpl = async () => { albumsResult = new Error('offline'); throw new Error('Failed to fetch'); };
+			await expect(workspace.removeWork(work(1), async () => true)).rejects.toThrow('Failed to fetch');
+			expect(get(workspace.galleryItemsStore).map((i) => i.itemId)).toEqual([1]);
+			expect(get(workspace.galleryLeavingStore).size).toBe(0);
+			workspace.dispose();
+		});
+
+		test('a look says whether the whole gallery was read, a part of it, or whether it is still due', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1), album(2)];
+			itemsImpl = async (id) => ({ album: album(id), items: [row(id, 1)] });
+			await workspace.loadGallery('channel-a');
+			expect(await workspace.look('channel-a')).toBe('all');
+			itemsImpl = async (id) => { if (id === 2) throw new Error('album 2'); return { album: album(id), items: [] }; };
+			expect(await workspace.look('channel-a')).toBe('some');
+			expect(get(workspace.galleryItemsStore)).toHaveLength(2);
+			itemsImpl = async (id) => ({ album: album(id), items: [row(id, 1)] });
+			const loading = workspace.loadGallery('channel-a');
+			expect(await workspace.look('channel-a')).toBe('later');
+			await loading;
 			workspace.dispose();
 		});
 
@@ -493,6 +575,8 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			expect(result.uploaded).toBe(3);
 			expect(result.perFileErrors).toHaveLength(1);
 			expect(result.perFileErrors[0].fileName).toBe('bad-clip.mp4');
+			expect(result.failed.map((each) => each.name)).toEqual(['bad-clip.mp4']);
+			expect(result.skipped).toEqual([]);
 			expect(result.errors).toHaveLength(1);
 			const mimes = addedItems.map((entry) => entry.payload['attachmentMime']);
 			expect(mimes).toContain('image/png');
@@ -502,6 +586,44 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			// /api/upload route is for server branding and turns members away.
 			expect(inits.every((init) => init['channelId'] === 'channel-a' && init['forAlbum'] === true)).toBe(true);
 			expect(uploadCalls.some((url) => url.endsWith('/api/upload'))).toBe(false);
+			workspace.dispose();
+		});
+
+		test('files a gallery cannot show are named, and the others still go in', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			itemsImpl = async (albumId) => ({ album: album(albumId), items: [] });
+			(globalThis as Record<string, unknown>).fetch = async (url: unknown, init?: RequestInit) => ({
+				ok: true, status: 200,
+				json: async () => String(url).endsWith('/init') ? { uploadId: 'u', uploadToken: 't', uploadedBytes: 0 }
+					: String(url).includes('/chunk') ? { uploadedBytes: (init?.body as Blob).size } : { fileUrl: '/uploads/ok.png' }
+			});
+			const mixed = await workspace.uploadGalleryImages('channel-a', [file('sources.zip', 'application/zip'), file('lake.png', 'image/png'), file('song.mp3', 'audio/mpeg')]);
+			expect(mixed).toMatchObject({ uploaded: 1, skipped: ['sources.zip', 'song.mp3'], failed: [] });
+			const none = await workspace.uploadGalleryImages('channel-a', [file('sources.zip', 'application/zip')]);
+			expect(none).toMatchObject({ uploaded: 0, skipped: ['sources.zip'], failed: [] });
+			// The list cannot be read: nothing went in, and every picture is there for another try.
+			albumsResult = new Error('offline');
+			const cut = await workspace.uploadGalleryImages('channel-a', [file('a.png', 'image/png'), file('b.png', 'image/png')]);
+			expect(cut.uploaded).toBe(0);
+			expect(cut.failed.map((each) => each.name)).toEqual(['a.png', 'b.png']);
+			workspace.dispose();
+		});
+
+		test('a refusal is told apart from files that did not get through', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			itemsImpl = async (albumId) => ({ album: album(albumId), items: [] });
+			(globalThis as Record<string, unknown>).fetch = async () => ({ ok: false, status: 403, json: async () => ({ error: 'Guests cannot upload files' }) });
+			const refused = await workspace.uploadGalleryImages('channel-a', [file('a.png', 'image/png')]);
+			expect(refused).toMatchObject({ uploaded: 0, refused: true, errors: ['a.png: Guests cannot upload files'] });
+			(globalThis as Record<string, unknown>).fetch = async () => { throw new TypeError('Failed to fetch'); };
+			const cut = await workspace.uploadGalleryImages('channel-a', [file('a.png', 'image/png')]);
+			expect(cut.uploaded).toBe(0);
+			expect(cut.failed).toHaveLength(1);
+			expect(cut.refused).toBeUndefined();
 			workspace.dispose();
 		});
 
