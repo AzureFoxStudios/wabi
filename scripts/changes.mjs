@@ -1,19 +1,20 @@
 #!/usr/bin/env node
 // Wabi's change notes (changes/README.md says how to write one).
 //
+//   node scripts/changes.mjs picture crt-slider           takes the picture for that note, by the steps beside it
 //   node scripts/changes.mjs check [--base origin/main]   every note can be read; a change to the app has one
 //   node scripts/changes.mjs live 2026-12-28              the waiting notes go live: into a folder with that date
 //                                 [--title "Six new themes"]  what the post about them is called
 //   node scripts/changes.mjs print [folder] --for room    the post for the Wabi Updates room, with its pictures
 //   node scripts/changes.mjs print [folder] --for github  the text for a GitHub release
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CHANGE_KINDS, NEXT, groupChangeNotes, isChangeNotePath, noteProblems, readChangeNote, releaseDay } from '../shared/changeNotes.ts';
 
 const REPOSITORY = 'https://github.com/AzureFoxStudios/wabi';
-const PICTURE_LIMIT = 400 * 1024;
+export const PICTURE_LIMIT = 400 * 1024;
 const HEADLINE_LIMIT = 4;
 const COVER = /^cover\.(?:webp|png|jpg)$/;
 const TITLES = { new: 'New', better: 'Better', fixed: 'Fixed' };
@@ -128,6 +129,8 @@ function main() {
 	const [command, ...rest] = process.argv.slice(2);
 	const option = (name) => { const at = rest.indexOf(name); return at >= 0 ? rest[at + 1] : undefined; };
 	const named = rest[0] && !rest[0].startsWith('--') ? rest[0] : undefined;
+	// A program of its own, because it needs the packages of the app and a browser.
+	if (command === 'picture') return spawnSync(process.execPath, [join(root, 'frontend/scripts/pictures/take.mjs'), ...rest], { stdio: 'inherit' }).status ?? 1;
 	if (command === 'check') {
 		const problems = findProblems(root), base = option('--base');
 		if (base) {
@@ -160,7 +163,7 @@ function main() {
 		if (pictures.length) console.error(`\nPictures to post with it, in this order and under these names:\n${pictures.map(({ file, as }) => `${join('changes', release.id, file)}  as  ${as}`).join('\n')}`);
 		return 0;
 	}
-	console.error(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 8).map((line) => line.replace(/^\/\/ ?/, '')).join('\n'));
+	console.error(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 9).map((line) => line.replace(/^\/\/ ?/, '')).join('\n'));
 	return 2;
 }
 
