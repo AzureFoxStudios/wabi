@@ -11,19 +11,24 @@ import type { PictureKind } from './pictureBrake';
 export type CandidatePair = RTCStats & {
 	currentRoundTripTime?: number; availableOutgoingBitrate?: number; localCandidateId?: string; remoteCandidateId?: string;
 };
-type Voice = RTCStats & { kind?: string; fractionLost?: number; roundTripTime?: number; concealedSamples?: number; totalSamplesReceived?: number };
+type Voice = RTCStats & { kind?: string; fractionLost?: number; roundTripTime?: number; concealedSamples?: number; totalSamplesReceived?: number; targetBitrate?: number };
 
 interface Heard { made: number; all: number; well: boolean }
-const lines = new WeakMap<RTCPeerConnection, DirectLine>(), heard = new WeakMap<RTCPeerConnection, Heard>(), askedAt = new WeakMap<RTCPeerConnection, number>();
+const lines = new WeakMap<RTCPeerConnection, DirectLine>(), heard = new WeakMap<RTCPeerConnection, Heard>();
+/** When the words of the other one began to come in pieces, and when they were told so. */
+const piecesSince = new WeakMap<RTCPeerConnection, number>(), askedAt = new WeakMap<RTCPeerConnection, number>();
 /** What the other one was asked for takes a while to show. */
 const ASK_EVERY_MS = 6_000;
+/** With less than this of what it may take, the voice has been made smaller. */
+const WHOLE = 0.9;
 
 /** What the browser says about this line. `pair`: the addresses in use. */
 export function wayOf(pc: RTCPeerConnection, stats: RTCStatsReport, pair: CandidatePair | null, at: number): Way {
 	const all = [...(stats as unknown as Map<string, Voice>).values()].filter((one) => one.kind === 'audio');
-	const voice = all.find((one) => one.type === 'remote-inbound-rtp'), theirs = all.find((one) => one.type === 'inbound-rtp');
+	const [voice, theirs, own] = ['remote-inbound-rtp', 'inbound-rtp', 'outbound-rtp'].map((type) => all.find((one) => one.type === type));
 	const trip = pair?.currentRoundTripTime ?? voice?.roundTripTime, room = pair?.availableOutgoingBitrate;
-	return { at, pair: pair?.id ?? '', room: room === undefined ? null : room / 1000, trip: trip === undefined ? null : trip * 1000, lost: voice?.fractionLost ?? null, madeUp: madeUp(pc, theirs) };
+	return { at, pair: pair?.id ?? '', room: room === undefined ? null : room / 1000, trip: trip === undefined ? null : trip * 1000, lost: voice?.fractionLost ?? null, madeUp: madeUp(pc, theirs),
+		voiceSmall: (own?.targetBitrate ?? Infinity) < getMediaRuntimeConfig().audioMaxBitrate * WHOLE };
 }
 
 /** Since the last look. A connection that has only just begun says nothing: before the first words everything is made up. */
@@ -63,8 +68,11 @@ export async function lookAtLine(state: PeerConnectionState, way: Way, { screenO
 	const pictures = line.held.filter((one): one is PictureKind => one === 'camera' || one === 'screen');
 	const changed = pictures.join() !== (state.heldBack ?? []).join();
 	state.heldBack = pictures;
-	// Which of the two lines is weak nobody can say here. So the pictures stop on both sides.
-	if (inPieces(way) && getsPictures(state) && way.at - (askedAt.get(state.pc) ?? -Infinity) >= ASK_EVERY_MS) {
+	// Which of the two lines is weak nobody can say here. So the pictures stop on both sides; and when there are none and it lasts,
+	// a browser that does not do that by itself makes its voice smaller.
+	const since = inPieces(way) ? piecesSince.get(state.pc) ?? way.at : null;
+	if (since === null) piecesSince.delete(state.pc); else piecesSince.set(state.pc, since);
+	if (since !== null && (getsPictures(state) || way.at > since) && way.at - (askedAt.get(state.pc) ?? -Infinity) >= ASK_EVERY_MS) {
 		askedAt.set(state.pc, way.at);
 		state.tooMuchHere = true;
 	}

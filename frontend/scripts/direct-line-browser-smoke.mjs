@@ -79,7 +79,7 @@ try {
 		for (const one of both) await seesAll(one, 'on the good line', 40_000);
 		ann.line.change(ONE_BAR);
 		for (const one of old ? [ann] : both) await noPicture(one).waitFor({ timeout: 40_000 });
-		await ben.listens(15_000); // what waits in line has to come through
+		await ben.listens(25_000); // what waits in line has to come through, and the other end still keeps its longer reserve
 		for (const when of ['on one bar, with cameras', 'on one bar, with cameras, later']) await hear(when, listeners, ONE_BAR.delay, 1_800);
 		if (old) await ben.sees(ann, { camera: 'still' }, 'when nothing comes any more');
 	}, { fresh: false });
@@ -96,7 +96,7 @@ try {
 		await whole(cat, 'on the good line');
 		cat.line.change(ONE_BAR);
 		await until('the voice is small', async () => { const now = await voiceOf(cat); return now <= 16_000 || now; }, 30_000);
-		await ben.listens(15_000);
+		await ben.listens(25_000);
 		await hear('on one bar, made smaller by the app', [ben], ONE_BAR.delay, 1_800);
 		await cat.hangUp();
 	}, { fresh: false });

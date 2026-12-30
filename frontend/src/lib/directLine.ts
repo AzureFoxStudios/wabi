@@ -3,7 +3,8 @@
  *
  * The browser makes a picture smaller by itself, but it never gives it up: some 30 kilobits a second stay. On one bar
  * of signal that is what the voice needs, and both come seconds late. So the pictures are held back there, and now and
- * then one is let go again to see whether the line carries it.
+ * then one is let go again to see whether the line carries it. Not while the browser makes the voice smaller: a line that
+ * hardly carries that has no room for a picture, and each try would cost half a minute of late words.
  *
  * How much room there is shows too late: until then every second of pictures costs seconds of waiting. So when the words
  * of the other one arrive in pieces, or the other one says so of the words from here, the pictures go at once.
@@ -32,6 +33,8 @@ export interface Way {
 	madeUp?: number | null;
 	/** The other one hears the words from here only in pieces. */
 	tooMuch?: boolean;
+	/** The browser makes the own voice smaller than usual. */
+	voiceSmall?: boolean;
 }
 
 /** With so much made up, what the other one says comes in pieces. */
@@ -73,6 +76,8 @@ export class DirectLine {
 	private going: GivesWay[] = [];
 	private strainedSince = Infinity;
 	private calmSince = Infinity;
+	/** The voice has had all it wants since then. */
+	private wholeSince = Infinity;
 	private begunAt = -Infinity;
 	private heldAt = -Infinity;
 	private failed = false;
@@ -88,8 +93,9 @@ export class DirectLine {
 		const broken = way.tooMuch || inPieces(way), strained = this.isStrained(way, going) || broken, pictures = going.filter(isPicture);
 		this.strainedSince = strained ? Math.min(this.strainedSince, way.at) : Infinity;
 		this.calmSince = strained ? Infinity : Math.min(this.calmSince, way.at);
+		this.wholeSince = way.voiceSmall ? Infinity : Math.min(this.wholeSince, way.at);
 		if (broken && pictures.length) this.holdBack(way, pictures);
-		else if (way.at - this.strainedSince >= LASTS_MS && going.length && way.at - this.heldAt >= SHOWS_AFTER_MS) {
+		else if ((way.tooMuch || way.at - this.strainedSince >= LASTS_MS) && going.length && way.at - this.heldAt >= SHOWS_AFTER_MS) {
 			// The voice gets small at once and comes back in two steps.
 			this.holdBack(way, pictures.length ? pictures.slice(0, 1) : going);
 		} else if (way.at - this.calmSince >= LASTS_MS && this.held.length && this.mayTry(way)) this.letGo(way);
@@ -116,6 +122,7 @@ export class DirectLine {
 
 	private mayTry(way: Way): boolean {
 		const next = this.held[this.held.length - 1], since = way.at - Math.max(this.heldAt, this.begunAt);
+		if (isPicture(next) && way.at - this.wholeSince < SOON_MS) return false;
 		// The line carries what went last, so the next one may follow. When it does not, that one shows within these seconds.
 		const holds = this.begunAt > this.heldAt;
 		if (holds || (isPicture(next) && way.room !== null && way.room >= ENOUGH && !this.failed)) return since >= SOON_MS;

@@ -39,7 +39,8 @@ class Line {
 			if (wait > 1000) this.late++;
 			if (going.length) this.shown++;
 			const room = this.browser === 'firefox' ? null : going.length ? Math.max(least, 0.95 * this.fits) : this.browser === 'safari' ? voice : Math.min(140, 0.9 * this.fits);
-			const changed = this.line.look({ at: this.at, pair: 'a', room, trip: this.answer + wait + this.answersWait, lost: 0, madeUp: this.madeUp, tooMuch },
+			const voiceSmall = this.browser === 'chromium' && room! < 88;
+			const changed = this.line.look({ at: this.at, pair: 'a', room, trip: this.answer + wait + this.answersWait, lost: 0, madeUp: this.madeUp, tooMuch, voiceSmall },
 				[...pictures, ...(this.browser === 'chromium' ? [] : ['voice-32', 'voice-16'] as const)]);
 			if (changed && pictures.some((one) => !this.held.includes(one) && !going.includes(one))) this.tries++;
 		}
@@ -54,11 +55,9 @@ for (const browser of ['chromium', 'safari', 'firefox'] as const) {
 		line.fits = 50; line.answer = 600;
 		line.run(30, 'camera');
 		expect(line.held).toContain('camera');
-		// For ten minutes: a picture is tried now and then, ever more rarely, and the voice hardly notices. Where the voice
-		// had to get smaller, that one is tried first.
-		line.run(600, 'camera');
-		expect(line.tries).toBeWithin(browser === 'chromium' ? 1 : 0, 6);
-		expect(line.shown).toBeLessThan(60);
+		// For ten minutes no picture is tried where the browser says that the voice has less than it wants. Elsewhere the voice is
+		// made whole now and then, ever more rarely, and then small again.
+		expect(line.run(600, 'camera')).toMatchObject({ tries: 0, shown: 0 });
 		expect(line.late).toBeLessThan(browser === 'chromium' ? 1 : 50);
 		line.fits = 3000; line.answer = 40;
 		line.run(320, 'camera');
@@ -83,7 +82,7 @@ test('the camera gives way first, and the shared screen stays when that is enoug
 	expect(line.run(30, 'camera', 'screen').held).toEqual(['camera', 'screen']);
 	// The one that went last comes back first.
 	line.fits = 3000;
-	const back = [];
+	const back = [line.held.join()];
 	for (let seconds = 0; seconds < 60; seconds++) back.push(line.run(1, 'camera', 'screen').held.join());
 	expect([...new Set(back)]).toEqual(['camera,screen', 'camera', '']);
 });
@@ -118,6 +117,14 @@ test('when the other one says that the words come in pieces the pictures go at o
 	expect(line.run(60, 'camera', 'screen').late).toBeLessThan(8);
 	line.fits = 3000; line.answer = 40;
 	expect(line.run(90, 'camera', 'screen').held).toEqual([]);
+});
+
+test('a voice that no browser makes smaller gets small as soon as the other one says that the words come in pieces', () => {
+	const line = new Line(3000, 40, 'firefox').run(60);
+	line.says = true;
+	line.fits = 50; line.answer = 600;
+	expect(line.run(4).held).toEqual(['voice-32', 'voice-16']);
+	expect(line.run(20).late).toBeLessThan(8);
 });
 
 test('when the words of the other one come in pieces the own pictures go as well: they may be in the way', () => {
