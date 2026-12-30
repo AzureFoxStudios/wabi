@@ -22,21 +22,16 @@ async fn run() -> anyhow::Result<()> {
 ///
 /// The C library on Linux gives nearly every thread its own heap and seldom
 /// hands freed memory back. After one look into every room, more than half of
-/// the server's memory was such leftovers. Two shared heaps, and large blocks
-/// that go back at once, keep it small. A `MALLOC_*` variable set by whoever
-/// runs the server still wins.
+/// the server's memory was such leftovers. Two shared heaps keep it small.
+/// What whoever runs the server set in `MALLOC_ARENA_MAX` or `GLIBC_TUNABLES`
+/// still wins.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn hand_back_freed_memory() {
-    for (variable, setting, value) in [
-        ("MALLOC_ARENA_MAX", libc::M_ARENA_MAX, 2),
-        ("MALLOC_MMAP_THRESHOLD_", libc::M_MMAP_THRESHOLD, 256 * 1024),
-        ("MALLOC_TRIM_THRESHOLD_", libc::M_TRIM_THRESHOLD, 512 * 1024),
-    ] {
-        if std::env::var_os(variable).is_none() {
-            // SAFETY: only changes the allocator's own settings, and no other
-            // thread runs yet.
-            unsafe { libc::mallopt(setting, value) };
-        }
+    let set = |name: &str, part: &str| std::env::var(name).is_ok_and(|value| value.contains(part));
+    if !set("MALLOC_ARENA_MAX", "") && !set("GLIBC_TUNABLES", "glibc.malloc.arena_max") {
+        // SAFETY: only changes the allocator's own setting, and no other
+        // thread runs yet.
+        unsafe { libc::mallopt(libc::M_ARENA_MAX, 2) };
     }
 }
 

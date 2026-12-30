@@ -72,7 +72,7 @@ pub enum ProjectTaskWriteError {
 
 /// Whether `task_id` can wait for `waits`. The caller holds the write lock, so two
 /// people cannot each close one half of a circle.
-fn check_waits(tasks: &[ProjectTaskRecord], task_id: &str, waits: &[String]) -> Result<(), ProjectTaskWriteError> {
+fn check_waits(tasks: &[ProjectTaskStep], task_id: &str, waits: &[String]) -> Result<(), ProjectTaskWriteError> {
     if waits.iter().any(|id| id == task_id) {
         return Err(ProjectTaskWriteError::Waits("A card cannot wait for itself"));
     }
@@ -170,7 +170,7 @@ impl WdbAdapter {
         }
         let waits_on_task_ids = fields.waits_on_task_ids.unwrap_or_default();
         if !waits_on_task_ids.is_empty() {
-            check_waits(&self.list_project_tasks(channel_id)?, task_id, &waits_on_task_ids)?;
+            check_waits(&self.list_project_task_steps(channel_id)?, task_id, &waits_on_task_ids)?;
         }
         let now = now_micros();
         let record = ProjectTaskRecord {
@@ -236,7 +236,7 @@ impl WdbAdapter {
         }
         if let Some(waits) = fields.waits_on_task_ids {
             if waits != record.waits_on_task_ids {
-                check_waits(&self.list_project_tasks(channel_id)?, task_id, &waits)?;
+                check_waits(&self.list_project_task_steps(channel_id)?, task_id, &waits)?;
                 record.waits_on_task_ids = waits;
             }
         }

@@ -158,7 +158,7 @@
 				const arrivals = new Set(update.added);
 				if (tasks.some(task => arrivals.has(task.taskId) && !members.some(member => member.id === task.createdByUserId))) void loadMembers();
 			}
-			if (showOverview || showBurn) void loadHistory();
+			if (overviewVisible || showBurn) void loadHistory();
 			error = '';
 		} catch (cause) {
 			if (epoch !== requestEpoch || !currentVisit(owner)) return;
@@ -335,6 +335,7 @@
 	function toggleOverview(): void {
 		if (view !== 'cards') {
 			tableOverview = !tableOverview;
+			if (tableOverview) void loadHistory();
 			return;
 		}
 		showOverview = !showOverview;
