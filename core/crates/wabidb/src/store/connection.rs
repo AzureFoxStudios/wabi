@@ -150,6 +150,42 @@ pub(super) fn open_for_reading(path: &Path) -> Result<Connection> {
         .map_err(sql_error)
 }
 
+/// Reads a file that no server has open.
+pub(super) fn open_at_rest(path: &Path) -> Result<Connection> {
+    prepare_sqlite();
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI;
+    Connection::open_with_flags(at_rest(path)?, flags).map_err(sql_error)
+}
+
+/// The name under which SQLite opens a file that nobody uses, without changing it
+/// and without making files beside it. When a server was stopped by force, there
+/// is a write-ahead log that has to be read; SQLite then writes its index of that
+/// log (`-shm`), and nothing else.
+pub(crate) fn at_rest(path: &Path) -> Result<String> {
+    use std::fmt::Write as _;
+    let mut log = path.as_os_str().to_owned();
+    log.push("-wal");
+    let has_log = std::fs::metadata(log).is_ok_and(|log| log.len() > 0);
+    let text = path.to_str().ok_or_else(|| WabiError::Corrupt {
+        location: path.display().to_string(),
+        detail: "SQLite cannot open a file whose name is not UTF-8".into(),
+    })?;
+    let mut uri = String::from("file:");
+    // C:\data becomes file:/C:/data.
+    if cfg!(windows) && !text.starts_with(['/', '\\']) {
+        uri.push('/');
+    }
+    for byte in text.bytes() {
+        match byte {
+            b'\\' if cfg!(windows) => uri.push('/'),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => uri.push(byte as char),
+            other => write!(uri, "%{other:02X}").expect("a String takes everything"),
+        }
+    }
+    uri.push_str(if has_log { "?mode=ro" } else { "?immutable=1" });
+    Ok(uri)
+}
+
 /// A connection that only folds the log into the file.
 pub(super) fn open_for_upkeep(path: &Path) -> Result<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;

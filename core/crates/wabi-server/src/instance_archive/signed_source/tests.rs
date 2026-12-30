@@ -14,7 +14,7 @@ pub(crate) fn fixture(archive: &[u8]) -> SignedSourceContext {
         inventory_sha256: "ab".repeat(32),
         ciphertext_bytes: archive.len() as u64,
         applied_commit_seq: 16,
-        commit_prefix_fingerprint: "cd".repeat(32),
+        content_fingerprint: "cd".repeat(32),
         bootstrap_fingerprint: "ef".repeat(32),
         allocation: AllocationKnowledge::Unknown,
     };
@@ -63,7 +63,7 @@ fn foreign_community_wrong_node_and_changed_signed_claims_refuse() {
             2 => context.claims.applied_commit_seq += 1,
             3 => context.claims.bootstrap_fingerprint = "12".repeat(32),
             4 => context.claims.ciphertext_bytes += 1,
-            _ => context.claims.commit_prefix_fingerprint = "12".repeat(32),
+            _ => context.claims.content_fingerprint = "12".repeat(32),
         }
         assert_eq!(
             context.verify(&community, "node-1").unwrap_err(),

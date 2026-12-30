@@ -1,23 +1,27 @@
-//! Coordinated local application + engine boundary. No inventory certificate,
-//! writer promotion or distributed lease is provided here. The encrypted lane
-//! captures core roots/config only; external-store readiness remains unproven.
+//! A live backup: the server stands still for a moment, the database and the
+//! files beside it are copied as they are at that moment, and everything goes
+//! into one encrypted file.
+//!
+//! No proof that a copy is complete for things outside the data and uploads
+//! folders, and no permission to run it: a restored copy stays inactive.
 use std::{sync::Arc, time::Duration};
 use tokio::task::JoinHandle;
-use wabidb::engine::checkpoint::PausedEngine;
+use wabidb::engine::TemporaryCopy;
 
 use crate::{instance_operations::Quiescent, state::AppState};
 
 pub struct InstanceCheckpointBoundary {
-    database: PausedEngine,
+    database: TemporaryCopy,
+    fingerprint: String,
     _operations: Quiescent,
     state: Arc<AppState>,
 }
 
 impl InstanceCheckpointBoundary {
-    /// Set an async deadline for admission/engine drain before file I/O. On
-    /// timeout pending preparation and its guards are dropped. Synchronous
+    /// Set an async deadline for admission drain and the copy of the database.
+    /// On timeout pending preparation and its guards are dropped. Synchronous
     /// validation cannot be preempted; a late result is refused too. This is
-    /// not a deadline for a started blocking copy.
+    /// not a deadline for a started blocking copy of the files.
     pub async fn prepare_with_timeout(
         state: Arc<AppState>,
         timeout: Duration,
@@ -38,8 +42,10 @@ impl InstanceCheckpointBoundary {
     }
 
     /// Must run outside ordinary request/callback admission. Application work
-    /// drains first, then both database mutation paths are held. A paused engine
-    /// alone would not drain sidecar publication following a database commit.
+    /// drains first, and nothing new begins until this value goes: a file that
+    /// belongs to a change in the database is on the disk then. The database is
+    /// copied as it is at one moment, so whatever still writes to it past the
+    /// admission is not half in the copy.
     pub async fn prepare(state: Arc<AppState>) -> anyhow::Result<Self> {
         if !matches!(
             state.config.server_role,
@@ -48,35 +54,46 @@ impl InstanceCheckpointBoundary {
             anyhow::bail!("checkpoint boundary requires an Authority instance");
         }
         let operations = state.instance_operations.quiesce().await?;
-        let database = state.wdb.engine_handle().pause_for_checkpoint().await?;
-        Ok(Self {
-            database,
-            _operations: operations,
-            state,
+        let engine = state.wdb.engine_handle();
+        if !engine.is_healthy() {
+            anyhow::bail!("the database does not take changes, so what is on the disk is not sure enough for a backup");
+        }
+        let database = engine.temporary_copy().await?;
+        // Of the copy, which is what goes into the backup, and with a look at
+        // every page of it.
+        let (database, fingerprint) = tokio::task::spawn_blocking(move || {
+            let fingerprint = wabidb::inspect::fingerprint(database.path())?.blake3;
+            Ok::<_, wabidb::error::WabiError>((database, fingerprint))
         })
+        .await??;
+        Ok(Self { database, fingerprint, _operations: operations, state })
     }
 
+    /// The number of the last change in the backup.
     pub fn applied_seq(&self) -> u64 {
-        self.database.applied_seq()
+        self.database.newest_change()
     }
 
-    pub fn prefix_fingerprint(&self) -> &str {
-        self.database.prefix_fingerprint()
+    /// A number for everything the database in the backup holds.
+    pub fn content_fingerprint(&self) -> &str {
+        &self.fingerprint
     }
 
-    /// Read only, while both application and engine checkpoint guards remain
-    /// held. This applied prefix is not an encryption allocation high water.
+    /// Read only, while the application stands still. The number of the last
+    /// change is not the highest number any copy of this server ever gave.
     pub(crate) fn source_identity(
         &self,
     ) -> crate::instance_archive::source_context::FrozenSourceIdentity {
         crate::instance_archive::source_context::FrozenSourceIdentity::capture(
             &self.state,
             self.applied_seq(),
-            self.prefix_fingerprint(),
+            self.content_fingerprint(),
         )
     }
 
-    /// Stream a V2 encrypted core snapshot without a plaintext staging tree.
+    /// Stream an encrypted backup of the data and uploads folders. The only
+    /// thing that is written unencrypted on the way is the copy of the database,
+    /// beside the database itself; it is deleted at the end.
     /// Caller must be outside normal admission and provide resource limits.
     /// Restores remain inactive; this never certifies external state or HA.
     pub fn export_encrypted(
@@ -85,7 +102,7 @@ impl InstanceCheckpointBoundary {
         output: std::path::PathBuf,
         limits: crate::instance_archive::LiveExportLimits,
     ) -> JoinHandle<wabidb::error::Result<crate::instance_archive::LiveArchiveReceipt>> {
-        self.with_files(move |state, seq, prefix| {
+        self.with_files(move |state, database, seq, fingerprint| {
             let result = (|| -> anyhow::Result<_> {
                 let data = std::fs::canonicalize(&state.config.data_dir)?;
                 let uploads = std::fs::canonicalize(&state.config.uploads_dir)?;
@@ -136,38 +153,22 @@ impl InstanceCheckpointBoundary {
                         );
                     }
                 }
-                let metadata = crate::instance_archive::LiveCheckpointMetadata {
-                    schema_version: 1,
-                    captured_at_unix_ms: std::time::SystemTime::now()
+                let metadata = crate::instance_archive::LiveCheckpointMetadata::of_a_new_backup(
+                    std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)?
                         .as_millis()
                         .try_into()?,
-                    applied_commit_seq: seq,
-                    commit_prefix_fingerprint: prefix.to_owned(),
-                    bootstrap_fingerprint: state.wdb.engine().replica_fingerprint(),
-                    node_id: state.config.node_id.clone(),
-                    server_config: serde_json::to_value(&state.config)?,
-                    excluded_runtime_paths: [
-                        "data/.lock",
-                        "data/wabidb/.lock",
-                        "data/.wabi-secret-publication.lock",
-                        "data/wabidb/.wabi-secret-publication.lock",
-                        "data/tailcat/addr.txt",
-                    ]
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect(),
-                    active_key_substitutions: ["data/jwt_secret", "data/wabidb/root_key"]
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect(),
-                    external_state_verified: false,
-                    full_instance_ready: false,
-                };
+                    seq,
+                    fingerprint,
+                    state.wdb.engine().root_key_name(),
+                    state.config.node_id.clone(),
+                    serde_json::to_value(&state.config)?,
+                );
                 crate::instance_archive::export_frozen(
                     crate::instance_archive::FrozenExport {
                         data: std::path::Path::new(&state.config.data_dir),
                         uploads: std::path::Path::new(&state.config.uploads_dir),
+                        database,
                         jwt_secret: &state.config.jwt_secret,
                         root_key: state.wdb.engine().bootstrap_key(),
                         metadata,
@@ -184,21 +185,19 @@ impl InstanceCheckpointBoundary {
         })
     }
 
-    /// Own all guards inside blocking I/O, including the projection snapshot
-    /// writer lock held by with_projection_checkpoint. Cancelling the caller
-    /// or aborting a started blocking JoinHandle cannot resume writers early.
-    /// `copy` must perform synchronous file work, never call admitted handlers,
-    /// database writes or another snapshot. Its caller still owns the complete
-    /// path inventory, encryption, cleanup and restore acceptance contract.
+    /// Own all guards inside blocking I/O. Cancelling the caller or aborting a
+    /// started blocking JoinHandle cannot resume writers early. `copy` gets the
+    /// copy of the database, the number of its last change and its fingerprint.
+    /// It must perform synchronous file work, never call admitted handlers or
+    /// database writes. Its caller still owns the complete path inventory,
+    /// encryption, cleanup and restore acceptance contract.
     pub fn with_files<T, F>(self, copy: F) -> JoinHandle<wabidb::error::Result<T>>
     where
         T: Send + 'static,
-        F: FnOnce(&AppState, u64, &str) -> wabidb::error::Result<T> + Send + 'static,
+        F: FnOnce(&AppState, &std::path::Path, u64, &str) -> wabidb::error::Result<T> + Send + 'static,
     {
         tokio::task::spawn_blocking(move || {
-            self.database.with_projection_checkpoint(|| {
-                copy(&self.state, self.applied_seq(), self.prefix_fingerprint())
-            })
+            copy(&self.state, self.database.path(), self.applied_seq(), self.content_fingerprint())
         })
     }
 }

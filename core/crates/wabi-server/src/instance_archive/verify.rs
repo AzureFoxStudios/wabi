@@ -1,7 +1,15 @@
 //! Inactive live-core verification, not readiness certification or promotion.
 use super::*;
 use std::time::{Duration, Instant};
-use wabidb::engine::offline_inspect::{inspect_frozen_locked, InspectionLimits, InspectionReceipt};
+use wabidb::store::ProjectionContentFingerprint;
+
+#[derive(Clone, Debug)]
+pub struct VerifyLimits {
+    /// Files, folders and rows of the database, each counted for itself.
+    pub max_entries: u64,
+    pub max_file_bytes: u64,
+    pub timeout: Duration,
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -11,7 +19,10 @@ pub struct InactiveVerificationReceipt {
     pub support_profile: &'static str,
     pub source_archive_sha256: String,
     pub source_receipt_matched: bool,
-    pub database: InspectionReceipt,
+    /// Whether the backup held a log. Then a database was made of it, with every
+    /// check of a real move, and thrown away after this.
+    pub made_from_a_log: bool,
+    pub database: ProjectionContentFingerprint,
     pub file_count: u64,
     pub directory_count: u64,
     pub file_bytes: u64,
@@ -76,7 +87,7 @@ fn authenticated_metadata(
     archive: &Path,
     identity_file: &Path,
     source: &LiveArchiveReceipt,
-    limits: &InspectionLimits,
+    limits: &VerifyLimits,
     deadline: Instant,
 ) -> Result<LiveCheckpointMetadata> {
     let maximum = limits
@@ -175,7 +186,7 @@ fn verify_uploads(
     data: &Path,
     uploads: &Path,
     state: &wabidb::store::ProjectionState,
-    limits: &InspectionLimits,
+    limits: &VerifyLimits,
     deadline: Instant,
 ) -> Result<(u64, u64)> {
     use wabidb::projections::{upload_assets as assets, upload_revocations as denials};
@@ -277,7 +288,7 @@ fn verify_uploads(
     Ok((checked, revoked.len() as u64))
 }
 
-fn whole_tree(root: &Path, limits: &InspectionLimits, deadline: Instant) -> Result<WholeTree> {
+fn whole_tree(root: &Path, limits: &VerifyLimits, deadline: Instant) -> Result<WholeTree> {
     let mut pending = vec![(root.to_path_buf(), 0usize)];
     let mut records = std::collections::BTreeMap::new();
     let mut files = 0u64;
@@ -375,22 +386,44 @@ fn whole_tree(root: &Path, limits: &InspectionLimits, deadline: Instant) -> Resu
     })
 }
 
-/// Keeps the whole-instance writer lock across metadata, key, upload and full
-/// database replay checks. Every live guard remains intact. This is a bounded
-/// complete-history core support profile; enabled external state is refused.
-pub async fn verify_inactive_live(
+/// The database that a first start would make of the files of an older version,
+/// in a private folder beside the restored one. Gone with this value.
+struct MadeFromALog(PathBuf);
+
+impl MadeFromALog {
+    fn new(root: &Path, folder: &Path, key: &[u8; 32]) -> Result<Self> {
+        let beside = root.parent().context("the restored folder has no parent")?;
+        let made = Self(beside.join(format!(".wabi-verify-{}", uuid::Uuid::new_v4())));
+        private_new_dir(&made.0)?;
+        wabidb::inspect::database_from_older_files(folder, key, &made.file())?;
+        Ok(made)
+    }
+
+    fn file(&self) -> PathBuf {
+        self.0.join("wabi.sqlite3")
+    }
+}
+
+impl Drop for MadeFromALog {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Keeps the whole-instance writer lock across metadata, key, upload and
+/// database checks. Every live guard remains intact. This is a bounded core
+/// support profile; enabled external state is refused.
+pub fn verify_inactive_live(
     target: &Path,
     source: &LiveArchiveReceipt,
     source_archive: &Path,
     identity_file: &Path,
-    limits: InspectionLimits,
+    limits: VerifyLimits,
 ) -> Result<InactiveVerificationReceipt> {
     if limits.max_entries == 0
         || limits.max_entries > 100_000
         || limits.max_file_bytes == 0
         || limits.max_file_bytes > 256 * 1024 * 1024
-        || limits.max_snapshot_bytes == 0
-        || limits.max_snapshot_bytes > 16 * 1024 * 1024
         || limits.timeout.is_zero()
         || limits.timeout > Duration::from_secs(300)
     {
@@ -420,7 +453,7 @@ pub async fn verify_inactive_live(
         || !digest(&source.encrypted_archive_sha256)
         || !digest(&source.inventory_sha256)
         || source.applied_commit_seq != metadata.applied_commit_seq
-        || source.commit_prefix_fingerprint != metadata.commit_prefix_fingerprint
+        || source.content_fingerprint != metadata.content_fingerprint
     {
         bail!("source receipt differs from the restored checkpoint");
     }
@@ -476,29 +509,25 @@ pub async fn verify_inactive_live(
     let key: [u8; 32] = hex::decode(root_hex)?
         .try_into()
         .map_err(|_| anyhow::anyhow!("invalid bundle root key"))?;
-    if wabidb::fingerprint::replica_fingerprint(&key) != metadata.bootstrap_fingerprint {
+    if wabidb::fingerprint::root_key_name(&key) != metadata.bootstrap_fingerprint {
         bail!("active bundle database key differs");
     }
     let before = whole_tree(&root, &limits, deadline)?;
-    let mut remaining = limits.clone();
-    remaining.timeout = deadline.saturating_duration_since(Instant::now());
-    let inspected = inspect_frozen_locked(
-        &data.join("wabidb"),
-        &key,
-        metadata.applied_commit_seq,
-        &metadata.commit_prefix_fingerprint,
-        remaining,
-        &stopped.lock,
-    )
-    .await?;
-    // `persisted_projection_matches` covers the read model (messages) only
-    // when it was compared. A PASS must not stand for rows nobody looked at.
-    if inspected.receipt.read_model_present && !inspected.receipt.read_model_compared {
-        bail!(
-            "the projection read model exists and was not compared with the log: {}",
-            inspected.receipt.read_model_note.as_deref().unwrap_or("no reason recorded")
-        );
+    let folder = data.join("wabidb");
+    let made = (metadata.schema_version == live::WITH_A_LOG)
+        .then(|| MadeFromALog::new(&root, &folder, &key))
+        .transpose()?;
+    let file = made.as_ref().map_or_else(|| folder.join("wabi.sqlite3"), MadeFromALog::file);
+    let database = wabidb::inspect::fingerprint(&file)?;
+    if database.watermark != metadata.applied_commit_seq
+        || (made.is_none() && database.blake3 != metadata.content_fingerprint)
+    {
+        bail!("the database is not the one of the authenticated checkpoint");
     }
+    if database.entries > limits.max_entries {
+        bail!("database verification entry budget exceeded");
+    }
+    let tables = wabidb::inspect::tables(&file)?;
     let uploads = if let Ok(relative) = original_uploads.strip_prefix(original_data) {
         if relative.as_os_str().is_empty() {
             bail!("uploads and data roots overlap ambiguously");
@@ -510,7 +539,7 @@ pub async fn verify_inactive_live(
     let (published_uploads_checked, upload_denials_checked) = verify_uploads(
         &data,
         &uploads,
-        inspected.projection_state(),
+        &tables,
         &limits,
         deadline,
     )?;
@@ -533,10 +562,11 @@ pub async fn verify_inactive_live(
     Ok(InactiveVerificationReceipt {
         schema_version: 1,
         result: "PASS",
-        support_profile: "inactive-live-core-complete-history-v1",
+        support_profile: "inactive-live-core-database-v2",
         source_archive_sha256: source.encrypted_archive_sha256.clone(),
         source_receipt_matched: true,
-        database: inspected.receipt,
+        made_from_a_log: made.is_some(),
+        database,
         file_count: before.files,
         directory_count: before.directories,
         file_bytes: before.bytes,

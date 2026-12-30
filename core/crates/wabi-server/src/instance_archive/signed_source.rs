@@ -61,7 +61,9 @@ pub struct SourceClaims {
     pub inventory_sha256: String,
     pub ciphertext_bytes: u64,
     pub applied_commit_seq: u64,
-    pub commit_prefix_fingerprint: String,
+    /// `LiveCheckpointMetadata::content_fingerprint`.
+    #[serde(rename = "commitPrefixFingerprint")]
+    pub content_fingerprint: String,
     pub bootstrap_fingerprint: String,
     pub allocation: AllocationKnowledge,
 }
@@ -86,7 +88,7 @@ impl SourceClaims {
                 &self.community_id,
                 &self.archive_sha256,
                 &self.inventory_sha256,
-                &self.commit_prefix_fingerprint,
+                &self.content_fingerprint,
                 &self.bootstrap_fingerprint,
             ]
             .into_iter()

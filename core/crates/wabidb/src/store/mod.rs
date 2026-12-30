@@ -29,7 +29,7 @@ mod state;
 mod upkeep;
 pub(crate) mod writer;
 
-pub(crate) use connection::sql_error;
+pub(crate) use connection::{at_rest, sql_error};
 pub(crate) use schema::MAX_COMMIT_SEQ;
 pub use state::{ProjectionContentFingerprint, ProjectionState};
 #[cfg(test)]
@@ -185,9 +185,31 @@ pub(crate) fn make(path: &Path) -> Result<Opened> {
     Ok(Opened { path: path.to_path_buf(), writer, readers, shared })
 }
 
-/// What a database that is not open says about itself (`schema::read_about`).
-pub(crate) fn read_about_of<T: rusqlite::types::FromSql>(path: &Path, name: &str) -> Result<Option<T>> {
-    schema::read_about(&connection::open_for_reading(path)?, name)
+/// Look into a database that no server has open. A file that is not one of ours,
+/// or is still empty, is an error.
+pub(crate) fn look_at_rest<T>(path: &Path, look: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+    let sql = connection::open_at_rest(path)?;
+    not_empty(&sql, path)?;
+    look(&sql)
+}
+
+/// The tables of a file that nobody writes, such as a copy.
+pub(crate) fn read_only(path: &Path) -> Result<ProjectionState> {
+    let sql = connection::open_for_reading(path)?;
+    not_empty(&sql, path)?;
+    let shared = Shared::new(schema::read_seq(&sql)?);
+    shared.add_tables(schema::tables_in(&sql)?);
+    Ok(ProjectionState::readers(path.to_path_buf(), shared))
+}
+
+fn not_empty(sql: &Connection, path: &Path) -> Result<()> {
+    if schema::is_empty(sql, path)? {
+        return Err(WabiError::Corrupt {
+            location: path.display().to_string(),
+            detail: "the database is empty; a start that made it was cut off".into(),
+        });
+    }
+    Ok(())
 }
 
 impl Opened {
@@ -195,7 +217,7 @@ impl Opened {
     /// of the last change that the tables hold then.
     pub(crate) fn change(&self, seq: u64, work: impl FnOnce(&ProjectionState) -> Result<()>) -> Result<()> {
         self.writer.begin()?;
-        let done = work(&self.writer).and_then(|()| self.writer.save(seq));
+        let done = work(&self.writer).and_then(|()| self.writer.save(seq, None));
         if done.is_err() {
             self.writer.give_up();
         }
@@ -213,6 +235,7 @@ impl Opened {
         newest: u64,
     ) -> Result<Running> {
         let Self { path, writer, readers, shared } = self;
+        let time = writer.read(|sql| schema::read_about(sql, schema::LATEST_TIME))?;
         let readers = Arc::new(readers);
         let (jobs, waiting) = mpsc::channel(QUEUE);
         let writer = writer::Writer {
@@ -224,6 +247,7 @@ impl Opened {
             jobs: waiting,
             repeats: Default::default(),
             newest,
+            latest_time: writer::LatestTime::at_the_start(time, newest),
             process_lock,
             waited_in_vain: None,
         };

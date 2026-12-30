@@ -79,6 +79,10 @@ CREATE TABLE channel_membership_versions (
 ) WITHOUT ROWID;
 ";
 
+/// The row of `about` with the time of the newest changes
+/// (`writer::LatestTime`), in microseconds since 1970.
+pub(crate) const LATEST_TIME: &str = "latest_time";
+
 /// Names a projection cannot use for a table of its own.
 const OWN_TABLES: [&str; 7] = [
     "about",

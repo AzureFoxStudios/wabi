@@ -3,36 +3,58 @@
 use super::*;
 use std::time::{Duration, Instant};
 
+/// Of live backups. The header says what kind of data follows (`schema_version`).
 pub(super) const LIVE_MAGIC: &[u8] = b"WABI-INSTANCE-SNAPSHOT-V2\n";
 const MAX_HEADER_BYTES: usize = 1024 * 1024;
 const FOOTER_MAGIC: &[u8] = b"WABI-CHECKPOINT-INVENTORY-V1\n";
 pub(super) const LIVE_MARKER: &str = wabidb::engine::LIVE_CHECKPOINT_MARKER;
-const LEGACY_RUNTIME_PATHS: &[&str] = &["data/.lock", "data/wabidb/.lock", "data/tailcat/addr.txt"];
+/// The database in a data folder, and in an archive.
+const DATABASE: &str = "data/wabidb/wabi.sqlite3";
+/// Put into the archive as the running server uses them, not as they are on the
+/// disk.
+const ACTIVE_KEYS: [&str; 2] = ["data/jwt_secret", "data/wabidb/root_key"];
+
+/// What a live backup leaves out, and says so in its header.
+///
+/// The first five belong to a process that runs. `wabi.sqlite3-wal` and `-shm`
+/// are the working files of the open database, of which the archive has a copy
+/// that needs neither. `copies` is where that copy is. `before-sqlite` has the
+/// files from which the database was made; the server deletes them a week after
+/// the move, and with them what was deleted since. `wabi.sqlite3.new` is a move
+/// that was cut off.
 pub(crate) const LIVE_RUNTIME_PATHS: &[&str] = &[
     "data/.lock",
     "data/wabidb/.lock",
     "data/.wabi-secret-publication.lock",
     "data/wabidb/.wabi-secret-publication.lock",
     "data/tailcat/addr.txt",
+    "data/wabidb/wabi.sqlite3-wal",
+    "data/wabidb/wabi.sqlite3-shm",
+    "data/wabidb/wabi.sqlite3.new",
+    "data/wabidb/copies",
+    "data/wabidb/before-sqlite",
 ];
-const SKIPPED: &[&str] = &[
-    "data/.lock",
-    "data/wabidb/.lock",
-    "data/.wabi-secret-publication.lock",
-    "data/wabidb/.wabi-secret-publication.lock",
-    "data/tailcat/addr.txt",
-    "data/jwt_secret",
-    "data/wabidb/root_key",
-    // The SQLite read model is derived from the log. The paused engine still
-    // serves reads, so SQLite's write-ahead log and shared-memory file are in
-    // use during the copy, and a database file copied without them is not a
-    // state the engine wrote. None of the three is exported. A restored
-    // checkpoint has no read model; the engine builds one from the log,
-    // which a checkpoint holds whole, when it first opens.
-    "data/wabidb/projections/read-model.sqlite3",
-    "data/wabidb/projections/read-model.sqlite3-wal",
-    "data/wabidb/projections/read-model.sqlite3-shm",
+
+/// What the backups of older versions say. They hold their log and no database.
+const OLDER_RUNTIME_PATHS: [&[&str]; 2] = [
+    &["data/.lock", "data/wabidb/.lock", "data/tailcat/addr.txt"],
+    &[
+        "data/.lock",
+        "data/wabidb/.lock",
+        "data/.wabi-secret-publication.lock",
+        "data/wabidb/.wabi-secret-publication.lock",
+        "data/tailcat/addr.txt",
+    ],
 ];
+
+/// `LiveCheckpointMetadata::schema_version` of a backup with a log, and of one
+/// with a database.
+pub(super) const WITH_A_LOG: u8 = 1;
+pub(super) const WITH_A_DATABASE: u8 = 2;
+
+fn left_out(name: &str) -> bool {
+    LIVE_RUNTIME_PATHS.contains(&name) || ACTIVE_KEYS.contains(&name)
+}
 
 // Configuration includes secrets: never derive Debug or return this through
 // a diagnostic/status endpoint. It exists only in the encrypted archive and
@@ -43,7 +65,11 @@ pub struct LiveCheckpointMetadata {
     pub schema_version: u8,
     pub captured_at_unix_ms: u64,
     pub applied_commit_seq: u64,
-    pub commit_prefix_fingerprint: String,
+    /// `WITH_A_DATABASE`: the number for everything in the database
+    /// (`ProjectionContentFingerprint::blake3`). Before: one for the log. The
+    /// name in the file is from that time.
+    #[serde(rename = "commitPrefixFingerprint")]
+    pub content_fingerprint: String,
     pub bootstrap_fingerprint: String,
     pub node_id: String,
     pub server_config: serde_json::Value,
@@ -51,6 +77,32 @@ pub struct LiveCheckpointMetadata {
     pub active_key_substitutions: Vec<String>,
     pub external_state_verified: bool,
     pub full_instance_ready: bool,
+}
+
+impl LiveCheckpointMetadata {
+    pub(crate) fn of_a_new_backup(
+        captured_at_unix_ms: u64,
+        applied_commit_seq: u64,
+        content_fingerprint: &str,
+        root_key_name: String,
+        node_id: String,
+        server_config: serde_json::Value,
+    ) -> Self {
+        let owned = |paths: &[&str]| paths.iter().map(|path| (*path).to_owned()).collect();
+        Self {
+            schema_version: WITH_A_DATABASE,
+            captured_at_unix_ms,
+            applied_commit_seq,
+            content_fingerprint: content_fingerprint.to_owned(),
+            bootstrap_fingerprint: root_key_name,
+            node_id,
+            server_config,
+            excluded_runtime_paths: owned(LIVE_RUNTIME_PATHS),
+            active_key_substitutions: owned(&ACTIVE_KEYS),
+            external_state_verified: false,
+            full_instance_ready: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -66,7 +118,9 @@ pub struct LiveExportLimits {
 pub struct LiveArchiveReceipt {
     pub schema_version: u8,
     pub applied_commit_seq: u64,
-    pub commit_prefix_fingerprint: String,
+    /// `LiveCheckpointMetadata::content_fingerprint`.
+    #[serde(rename = "commitPrefixFingerprint")]
+    pub content_fingerprint: String,
     pub file_count: u64,
     pub directory_count: u64,
     pub plaintext_file_bytes: u64,
@@ -79,6 +133,8 @@ pub struct LiveArchiveReceipt {
 pub(crate) struct FrozenExport<'a> {
     pub data: &'a Path,
     pub uploads: &'a Path,
+    /// The copy of the database that goes into the archive as `wabi.sqlite3`.
+    pub database: &'a Path,
     pub jwt_secret: &'a str,
     pub root_key: &'a [u8; 32],
     pub metadata: LiveCheckpointMetadata,
@@ -194,7 +250,7 @@ impl Inventory {
     }
 }
 
-/// Reconstruct the exact V2 source inventory after inactive restore. Runtime
+/// Reconstruct the exact source inventory after inactive restore. Runtime
 /// files, the two new destination guards and root-level inspection metadata do
 /// not belong to the archived roots. Active keys retain their final export order.
 pub(super) fn verify_source_inventory(
@@ -205,7 +261,7 @@ pub(super) fn verify_source_inventory(
 ) -> Result<()> {
     let budget = Budget::new(limits)?;
     let mut inventory = Inventory::default();
-    for entry in collect(data, uploads, uploads.starts_with(data), &budget)? {
+    for entry in collect(data, uploads, None, uploads.starts_with(data), &budget)? {
         if matches!(entry.archive_path.as_str(),
             "data/wabidb/writer-fenced-v1" | "data/wabidb/live-checkpoint-v1") {
             continue;
@@ -234,7 +290,15 @@ pub(super) fn verify_source_inventory(
     Ok(())
 }
 
-fn collect(data: &Path, uploads: &Path, embedded: bool, budget: &Budget) -> Result<Vec<Entry>> {
+/// Everything that goes into the archive but the active keys. `database`: the
+/// file to take as `wabi.sqlite3`; `None` takes the one that is there.
+fn collect(
+    data: &Path,
+    uploads: &Path,
+    database: Option<&Path>,
+    embedded: bool,
+    budget: &Budget,
+) -> Result<Vec<Entry>> {
     let mut pending = vec![(data.to_owned(), "data".to_owned())];
     if !embedded {
         pending.push((uploads.to_owned(), "uploads".to_owned()));
@@ -252,9 +316,6 @@ fn collect(data: &Path, uploads: &Path, embedded: bool, budget: &Budget) -> Resu
     let mut file_bytes = 0u64;
     while let Some((path, name)) = pending.pop() {
         budget.check()?;
-        if SKIPPED.contains(&name.as_str()) {
-            continue;
-        }
         validate_relative(&name, !embedded)?;
         let metadata = fs::symlink_metadata(&path)?;
         if metadata.file_type().is_symlink() || (!metadata.is_dir() && !metadata.is_file()) {
@@ -283,7 +344,7 @@ fn collect(data: &Path, uploads: &Path, embedded: bool, budget: &Budget) -> Resu
                     .into_string()
                     .map_err(|_| anyhow::anyhow!("checkpoint path is not UTF-8"))?;
                 let child_name = format!("{name}/{file_name}");
-                if SKIPPED.contains(&child_name.as_str()) {
+                if left_out(&child_name) {
                     continue;
                 }
                 validate_relative(&child_name, !embedded)?;
@@ -298,7 +359,11 @@ fn collect(data: &Path, uploads: &Path, embedded: bool, budget: &Budget) -> Resu
                 if (entries.len() + pending.len() + 4) as u64 > budget.limits.max_entries {
                     bail!("live checkpoint entry budget exceeded");
                 }
-                pending.push((child.path(), child_name));
+                let path = match database {
+                    Some(copy) if child_name == DATABASE => copy.to_owned(),
+                    _ => child.path(),
+                };
+                pending.push((path, child_name));
             }
         }
         entries.push(Entry {
@@ -369,7 +434,7 @@ pub(crate) fn export_frozen(
     let budget = Budget::new(limits)?;
     validate_metadata(&input.metadata)?;
     anyhow::ensure!(
-        input.metadata.excluded_runtime_paths == LIVE_RUNTIME_PATHS,
+        input.metadata.schema_version == WITH_A_DATABASE,
         "new checkpoint metadata must declare current runtime exclusions"
     );
     if input.jwt_secret.is_empty()
@@ -379,7 +444,7 @@ pub(crate) fn export_frozen(
         bail!("active signing secret cannot round-trip the persisted resolver");
     }
     if input.metadata.bootstrap_fingerprint
-        != wabidb::fingerprint::replica_fingerprint(input.root_key)
+        != wabidb::fingerprint::root_key_name(input.root_key)
         || input
             .metadata
             .server_config
@@ -417,7 +482,10 @@ pub(crate) fn export_frozen(
     } else {
         String::new()
     };
-    let entries = collect(&data, &uploads, embedded, &budget)?;
+    let entries = collect(&data, &uploads, Some(input.database), embedded, &budget)?;
+    if !entries.iter().any(|entry| entry.archive_path == DATABASE) {
+        bail!("there is no database in the data directory");
+    }
     if entries.len() as u64 + 2 > budget.limits.max_entries {
         bail!("live checkpoint entry budget exceeded");
     }
@@ -427,8 +495,8 @@ pub(crate) fn export_frozen(
     }
     let root_bytes = format!("{}\n", hex::encode(input.root_key));
     let virtual_files = [
-        ("data/jwt_secret", input.jwt_secret.as_bytes()),
-        ("data/wabidb/root_key", root_bytes.as_bytes()),
+        (ACTIVE_KEYS[0], input.jwt_secret.as_bytes()),
+        (ACTIVE_KEYS[1], root_bytes.as_bytes()),
     ];
     let total_bytes = entries
         .iter()
@@ -501,7 +569,7 @@ pub(crate) fn export_frozen(
     file.sync_all()?;
     // Re-enumerate and hash every copied file before publishing. Changes to
     // excluded runtime files or stale key files do not affect this inventory.
-    if collect(&data, &uploads, embedded, &budget)? != entries {
+    if collect(&data, &uploads, Some(input.database), embedded, &budget)? != entries {
         bail!("source inventory changed during live checkpoint");
     }
     for (entry, sent) in entries.iter().zip(&transmitted) {
@@ -518,7 +586,7 @@ pub(crate) fn export_frozen(
     Ok(LiveArchiveReceipt {
         schema_version: 1,
         applied_commit_seq: input.metadata.applied_commit_seq,
-        commit_prefix_fingerprint: input.metadata.commit_prefix_fingerprint,
+        content_fingerprint: input.metadata.content_fingerprint,
         file_count: inventory.files,
         directory_count: inventory.directories,
         plaintext_file_bytes: inventory.bytes,
@@ -531,10 +599,15 @@ pub(crate) fn export_frozen(
 
 pub(super) fn validate_metadata(metadata: &LiveCheckpointMetadata) -> Result<()> {
     let digest = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
-    if metadata.schema_version != 1
+    let left_out = match metadata.schema_version {
+        WITH_A_DATABASE => metadata.excluded_runtime_paths == LIVE_RUNTIME_PATHS,
+        WITH_A_LOG => OLDER_RUNTIME_PATHS.iter().any(|paths| metadata.excluded_runtime_paths == *paths),
+        _ => false,
+    };
+    if !left_out
         || metadata.full_instance_ready
         || metadata.external_state_verified
-        || !digest(&metadata.commit_prefix_fingerprint)
+        || !digest(&metadata.content_fingerprint)
         || !digest(&metadata.bootstrap_fingerprint)
         || !wabidb::engine::node_identity::valid_node_id(&metadata.node_id)
         || metadata
@@ -547,9 +620,7 @@ pub(super) fn validate_metadata(metadata: &LiveCheckpointMetadata) -> Result<()>
             .get("server_role")
             .and_then(|v| v.as_str())
             != Some("authority")
-        || (metadata.excluded_runtime_paths != LIVE_RUNTIME_PATHS
-            && metadata.excluded_runtime_paths != LEGACY_RUNTIME_PATHS)
-        || metadata.active_key_substitutions != ["data/jwt_secret", "data/wabidb/root_key"]
+        || metadata.active_key_substitutions != ACTIVE_KEYS
     {
         bail!("invalid live checkpoint metadata or unsupported readiness claim");
     }
@@ -573,54 +644,37 @@ pub(super) fn read_metadata(reader: &mut impl Read) -> Result<LiveCheckpointMeta
     Ok(metadata)
 }
 
-/// The position of a restored projection snapshot, after a look at its shape:
-/// a plain file with a list of indexes, each of them there once.
-fn projection_watermark(path: &Path) -> Result<u64> {
-    let metadata = fs::symlink_metadata(path).context("projection snapshot is missing")?;
-    if !metadata.is_file() {
-        bail!("projection snapshot must be a regular file");
-    }
-    let record: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
-    let indexes = record
-        .get("indexes")
-        .and_then(|value| value.as_array())
-        .context("projection snapshot has no index list")?;
-    let mut names = HashSet::new();
-    for item in indexes {
-        let Some([name, entries]) = item.as_array().map(Vec::as_slice) else {
-            bail!("invalid projection index pair");
-        };
-        if !entries.is_array() {
-            bail!("invalid projection index entries");
+/// Whether the restored data is what the header says: up to the same change, and
+/// with a database also the same rows. A backup of an older version is checked
+/// row by row when its data moves into a database, at the first start or in
+/// `verify-inactive`.
+fn check_position(folder: &Path, metadata: &LiveCheckpointMetadata) -> Result<()> {
+    let position = if metadata.schema_version == WITH_A_DATABASE {
+        let found = wabidb::inspect::fingerprint(&folder.join("wabi.sqlite3"))?;
+        if found.blake3 != metadata.content_fingerprint {
+            bail!("restored live checkpoint content disagrees with metadata");
         }
-        if !names.insert(name.as_str().context("invalid projection index name")?) {
-            bail!("duplicate projection index name");
+        found.watermark
+    } else {
+        if wabidb::inspect::has_database(folder) {
+            bail!("a live checkpoint with a log must not have a database");
         }
+        wabidb::inspect::newest_change(folder)?
+    };
+    if position != metadata.applied_commit_seq {
+        bail!("restored live checkpoint position disagrees with metadata");
     }
-    record
-        .get("watermark")
-        .and_then(|value| value.as_u64())
-        .context("projection snapshot has no watermark")
+    Ok(())
 }
 
 pub(super) fn seal_inactive_restore(stage: &Path, metadata: &LiveCheckpointMetadata) -> Result<()> {
     let data = stage.join("data");
-    let entries =
-        wabidb::commit_index::batcher::read_all_entries(&data.join("wabidb/global/commit-index"))?;
-    let position = entries.last().map(|e| e.commit_seq).unwrap_or(0);
-    let watermark = projection_watermark(&data.join("wabidb/projections/snapshot.json"))?;
-    if position != metadata.applied_commit_seq
-        || watermark != position
-        || wabidb::fingerprint::commit_prefix_fingerprint(&entries, position)
-            != metadata.commit_prefix_fingerprint
-    {
-        bail!("restored live checkpoint position/prefix disagrees with metadata");
-    }
+    check_position(&data.join("wabidb"), metadata)?;
     let root = fs::read_to_string(data.join("wabidb/root_key"))?;
     let root: [u8; 32] = hex::decode(root.trim())?
         .try_into()
         .map_err(|_| anyhow::anyhow!("invalid restored root key"))?;
-    if wabidb::fingerprint::replica_fingerprint(&root) != metadata.bootstrap_fingerprint
+    if wabidb::fingerprint::root_key_name(&root) != metadata.bootstrap_fingerprint
         || metadata
             .server_config
             .get("jwt_secret")

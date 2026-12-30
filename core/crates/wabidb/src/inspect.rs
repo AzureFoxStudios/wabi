@@ -1,9 +1,12 @@
-//! Looking at a data folder from outside: is it sound, what takes the room, and
-//! a copy of it. All of this also works while a server runs on the folder; it
-//! only reads. `wabidb-cli` shows it to an operator.
+//! Looking at a data folder, or at a copy of the database, from outside.
+//!
+//! `contents`, `problems` and `copy` also work while a server runs on the folder;
+//! `wabidb-cli` shows them to an operator. The rest is for a folder at rest and
+//! for backups. All of it only reads.
 
 use crate::error::{Result, WabiError};
-use crate::store::{self, schema, sql_error};
+use crate::import;
+use crate::store::{self, schema, sql_error, ProjectionContentFingerprint, ProjectionState};
 use rusqlite::Connection;
 use std::path::Path;
 
@@ -55,18 +58,86 @@ pub fn contents(data_dir: &Path) -> Result<Contents> {
 /// What is wrong with the database: every page and every index is looked at.
 /// Nothing in the list: it is sound.
 pub fn problems(data_dir: &Path) -> Result<Vec<String>> {
-    look(data_dir, |sql| {
-        sql.prepare("PRAGMA integrity_check")
-            .and_then(|mut query| query.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>())
-            .map(|found| found.into_iter().filter(|line| line != "ok").collect())
-            .map_err(sql_error)
-    })
+    look(data_dir, wrong_in)
+}
+
+fn wrong_in(sql: &Connection) -> Result<Vec<String>> {
+    sql.prepare("PRAGMA integrity_check")
+        .and_then(|mut query| query.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>())
+        .map(|found| found.into_iter().filter(|line| line != "ok").collect())
+        .map_err(sql_error)
 }
 
 /// Write the database as it is at this moment to `target`, a new file. Returns
 /// the number of the last change in it.
 pub fn copy(data_dir: &Path, target: &Path) -> Result<u64> {
     store::copy(&there(data_dir)?, target)
+}
+
+// ---- Folders that no server uses, of this version or of an older one ------
+
+/// Whether the folder has a database of this version.
+pub fn has_database(data_dir: &Path) -> bool {
+    store::path_in(data_dir).is_file()
+}
+
+/// The number of the last change.
+pub fn newest_change(data_dir: &Path) -> Result<u64> {
+    if !has_database(data_dir) {
+        return import::newest_change(data_dir);
+    }
+    store::look_at_rest(&store::path_in(data_dir), schema::read_seq)
+}
+
+/// The latest time of a change, in microseconds since 1970. It goes by the last
+/// thousand changes and leaves out what no clock shows, so a clock that was wrong
+/// long ago says nothing. `None`: no change has a time.
+pub fn latest_change_time(data_dir: &Path) -> Result<Option<i64>> {
+    if !has_database(data_dir) {
+        return import::latest_time(data_dir);
+    }
+    store::look_at_rest(&store::path_in(data_dir), |sql| schema::read_about(sql, schema::LATEST_TIME))
+}
+
+/// Whether the data belongs to this root key. `None`: there is nothing that says
+/// it.
+pub fn root_key_fits(data_dir: &Path, root_key: &[u8; 32]) -> Result<Option<bool>> {
+    if !has_database(data_dir) {
+        return import::key_fits(data_dir, root_key);
+    }
+    let known: Option<String> =
+        store::look_at_rest(&store::path_in(data_dir), |sql| schema::read_about(sql, "root_key"))?;
+    Ok(known.map(|known| known == crate::fingerprint::root_key_name(root_key)))
+}
+
+/// Make a database from the files of an older version, as the first start does,
+/// but in a file somewhere else: the folder stays as it is. An error when they do
+/// not hold every change.
+pub fn database_from_older_files(data_dir: &Path, root_key: &[u8; 32], target: &Path) -> Result<()> {
+    if import::has_older_files(data_dir) {
+        return import::into(data_dir, root_key, target);
+    }
+    Err(WabiError::Corrupt {
+        location: data_dir.display().to_string(),
+        detail: "there are no files of an older version in it".into(),
+    })
+}
+
+// ---- One database file, such as a copy -------------------------------------
+
+/// The tables of a file that nobody writes.
+pub fn tables(file: &Path) -> Result<ProjectionState> {
+    store::read_only(file)
+}
+
+/// The number for everything a file holds, after a look at every page and every
+/// index of it.
+pub fn fingerprint(file: &Path) -> Result<ProjectionContentFingerprint> {
+    let wrong = store::at_one_moment(file, wrong_in)?;
+    if let Some(first) = wrong.into_iter().next() {
+        return Err(WabiError::Corrupt { location: file.display().to_string(), detail: first });
+    }
+    tables(file)?.content_fingerprint(u64::MAX, u64::MAX)
 }
 
 fn look<T>(data_dir: &Path, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
@@ -88,7 +159,7 @@ fn there(data_dir: &Path) -> Result<std::path::PathBuf> {
 mod tests {
     use super::*;
     use crate::projections::message_lookup::tests::record;
-    use crate::projections::messages::encode_record;
+    use crate::projections::messages::{encode_record, MessagesProjection};
     use crate::tests::{command, event, open};
 
     #[tokio::test]
@@ -112,6 +183,75 @@ mod tests {
         assert_eq!(copy(dir.path(), &target).unwrap(), 2);
         assert_eq!(contents(copies.path()).unwrap().newest_change, 2);
         copy(dir.path(), &target).expect_err("it never writes over a file");
+    }
+
+    /// Everything in a folder, with its length.
+    fn listing(folder: &Path) -> Vec<(std::ffi::OsString, u64)> {
+        let mut found: Vec<_> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .map(|entry| (entry.file_name(), entry.metadata().unwrap().len()))
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[tokio::test]
+    async fn a_folder_at_rest_says_what_it_holds_and_stays_as_it_is() {
+        let now = || std::time::UNIX_EPOCH.elapsed().unwrap().as_micros() as i64;
+        let dir = tempfile::tempdir().unwrap();
+        let engine = open(dir.path()).await;
+        let began = now();
+        for id in ["m-1", "m-2", "m-3"] {
+            let sent = event("message_created", "ch_a", encode_record(&record("ch_a", id)));
+            engine.run_command(command(vec![sent])).await.unwrap();
+        }
+        let content = engine.projection_state().content_fingerprint(u64::MAX, u64::MAX).unwrap();
+        drop(engine);
+        let before = listing(dir.path());
+
+        assert!(has_database(dir.path()));
+        assert_eq!(newest_change(dir.path()).unwrap(), 3);
+        let latest = latest_change_time(dir.path()).unwrap().unwrap();
+        assert!((began..=now()).contains(&latest), "{latest}");
+        assert_eq!(root_key_fits(dir.path(), &crate::tests::ROOT_KEY).unwrap(), Some(true));
+        assert_eq!(root_key_fits(dir.path(), &[7; 32]).unwrap(), Some(false));
+        assert_eq!(listing(dir.path()), before, "looking leaves no files behind");
+        assert_eq!(content.watermark, 3);
+        assert_eq!(fingerprint(&store::path_in(dir.path())).unwrap(), content);
+    }
+
+    #[tokio::test]
+    async fn a_copy_for_a_backup_is_private_and_goes_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = std::sync::Arc::new(open(dir.path()).await);
+        for id in ["m-1", "m-2"] {
+            let sent = event("message_created", "ch_a", encode_record(&record("ch_a", id)));
+            engine.run_command(command(vec![sent])).await.unwrap();
+        }
+        let copy = engine.temporary_copy().await.unwrap();
+        let path = copy.path().to_owned();
+        assert_eq!(copy.newest_change(), 2);
+        let content = engine.projection_state().content_fingerprint(u64::MAX, u64::MAX).unwrap();
+        assert_eq!(fingerprint(&path).unwrap(), content);
+        let found = tables(&path).unwrap();
+        assert_eq!(found.applied_commit_seq(), 2);
+        assert!(MessagesProjection::get_message(&found, "ch_a", "m-1").unwrap().is_some());
+        assert_eq!(listing(path.parent().unwrap()).len(), 1, "reading a copy makes no files beside it");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(std::fs::metadata(path.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        drop((copy, found));
+        assert!(!path.exists());
+
+        // One that was left behind when the server was killed.
+        std::fs::write(&path, b"half a copy").unwrap();
+        drop(engine);
+        drop(open(dir.path()).await);
+        assert!(!path.exists());
     }
 
     #[test]

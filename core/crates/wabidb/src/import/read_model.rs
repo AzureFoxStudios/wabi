@@ -3,7 +3,7 @@
 //! rows itself. The old file is opened for reading only.
 
 use crate::error::{Result, WabiError};
-use crate::store::{schema::MAX_COMMIT_SEQ, sql_error};
+use crate::store::{at_rest, schema::MAX_COMMIT_SEQ, sql_error};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::{Path, PathBuf};
 
@@ -42,7 +42,7 @@ pub(super) fn look(data_dir: &Path) -> Result<Found> {
     }
     let unusable = |newest, why: String| Ok(Found::Unusable { newest, why });
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
-    let sql = match Connection::open_with_flags(uri(&path)?, flags) {
+    let sql = match Connection::open_with_flags(at_rest(&path)?, flags) {
         Ok(sql) => sql,
         Err(error) => return unusable(0, error.to_string()),
     };
@@ -87,7 +87,7 @@ fn newest(sql: &Connection) -> rusqlite::Result<u64> {
 
 /// Runs `work` with the old file at hand as `old`.
 fn with_old<T>(new: &Connection, data_dir: &Path, work: impl FnOnce() -> rusqlite::Result<T>) -> Result<T> {
-    new.execute("ATTACH DATABASE ?1 AS old", [uri(&path(data_dir))?]).map_err(sql_error)?;
+    new.execute("ATTACH DATABASE ?1 AS old", [at_rest(&path(data_dir))?]).map_err(sql_error)?;
     let result = work().map_err(sql_error);
     new.execute_batch("DETACH DATABASE old").map_err(sql_error)?;
     result
@@ -135,33 +135,4 @@ pub(super) fn difference(new: &Connection, data_dir: &Path) -> Result<Option<Str
         }
         Ok(None)
     })
-}
-
-/// The name under which SQLite opens the old file without changing it. When the
-/// older version was stopped by force, there is a write-ahead log beside it that
-/// has to be read; SQLite then writes its index of that log (`-shm`), and
-/// nothing else.
-fn uri(path: &Path) -> Result<String> {
-    use std::fmt::Write as _;
-    let mut log = path.as_os_str().to_owned();
-    log.push("-wal");
-    let has_log = std::fs::metadata(log).is_ok_and(|log| log.len() > 0);
-    let text = path.to_str().ok_or_else(|| WabiError::Corrupt {
-        location: path.display().to_string(),
-        detail: "SQLite cannot open a file whose name is not UTF-8".into(),
-    })?;
-    let mut uri = String::from("file:");
-    // C:\data becomes file:/C:/data.
-    if cfg!(windows) && !text.starts_with(['/', '\\']) {
-        uri.push('/');
-    }
-    for byte in text.bytes() {
-        match byte {
-            b'\\' if cfg!(windows) => uri.push('/'),
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => uri.push(byte as char),
-            other => write!(uri, "%{other:02X}").expect("a String takes everything"),
-        }
-    }
-    uri.push_str(if has_log { "?mode=ro" } else { "?immutable=1" });
-    Ok(uri)
 }

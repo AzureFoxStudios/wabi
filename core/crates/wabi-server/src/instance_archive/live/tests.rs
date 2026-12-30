@@ -10,6 +10,38 @@ struct Fixture {
     identity: age::x25519::Identity,
     identity_path: PathBuf,
     root: [u8; 32],
+    database: PathBuf,
+    content: wabidb::store::ProjectionContentFingerprint,
+}
+
+/// A database with two changes in a file of its own.
+fn make_database(folder: &Path, root_key: [u8; 32], target: &Path) {
+    use wabidb::command::{CommandCommit, EventToWrite};
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    runtime.block_on(async {
+        let mut config = wabidb::engine::WabiDbConfig::new(folder.to_owned(), root_key);
+        config.allow_init = true;
+        let engine = std::sync::Arc::new(wabidb::engine::WabiDbEngine::open(config).await.unwrap());
+        for name in ["one", "two"] {
+            let rule = serde_json::json!({ "schema_version": 1, "channel_id": name });
+            engine
+                .run_command(CommandCommit {
+                    caller_user_id: 1,
+                    command_name: "test".into(),
+                    idempotency_key: None,
+                    room_owner_precondition: None,
+                    events: vec![EventToWrite {
+                        stream_id: "test".into(),
+                        event_type: "noop".into(),
+                        payload: serde_json::to_vec(&rule).unwrap(),
+                    }],
+                    essential: true,
+                })
+                .await
+                .unwrap();
+        }
+        engine.copy_to(target.to_owned()).await.unwrap();
+    });
 }
 
 impl Fixture {
@@ -17,17 +49,14 @@ impl Fixture {
         let temp = tempfile::tempdir().unwrap();
         let data = temp.path().join("source/data");
         let uploads = temp.path().join("source/uploads");
-        fs::create_dir_all(data.join("wabidb/global/commit-index")).unwrap();
-        fs::create_dir_all(data.join("wabidb/projections")).unwrap();
+        fs::create_dir_all(data.join("wabidb")).unwrap();
         fs::create_dir_all(&uploads).unwrap();
-        // Empty synthetic storage fixture for archive framing/key checks.
-        // Real engine restore/read acceptance lives in the AppState contract.
-        fs::write(data.join("wabidb/storage-manifest.json"), b"{}").unwrap();
-        fs::write(
-            data.join("wabidb/projections/snapshot.json"),
-            br#"{"watermark":0,"indexes":[]}"#,
-        )
-        .unwrap();
+        // The database of a running server; the archive takes a copy of it.
+        fs::write(data.join("wabidb/wabi.sqlite3"), b"in use").unwrap();
+        let root = [0x27; 32];
+        let database = temp.path().join("copy.sqlite3");
+        make_database(&temp.path().join("engine"), root, &database);
+        let content = wabidb::inspect::fingerprint(&database).unwrap();
         fs::write(uploads.join("test.bin"), b"test-payload-archiveonly").unwrap();
         let identity = age::x25519::Identity::generate();
         let identity_path = temp.path().join("identity.txt");
@@ -40,34 +69,25 @@ impl Fixture {
             recipient,
             identity,
             identity_path,
-            root: [0x27; 32],
+            root,
+            database,
+            content,
         }
     }
 
     fn metadata(&self) -> LiveCheckpointMetadata {
-        LiveCheckpointMetadata {
-            schema_version: 1,
-            captured_at_unix_ms: 1,
-            applied_commit_seq: 0,
-            commit_prefix_fingerprint: wabidb::fingerprint::commit_prefix_fingerprint(&[], 0),
-            bootstrap_fingerprint: wabidb::fingerprint::replica_fingerprint(&self.root),
-            node_id: "archive-unit-fixture".into(),
-            server_config: serde_json::json!({
+        LiveCheckpointMetadata::of_a_new_backup(
+            1,
+            self.content.watermark,
+            &self.content.blake3,
+            wabidb::fingerprint::root_key_name(&self.root),
+            "archive-unit-fixture".into(),
+            serde_json::json!({
                 "node_id": "archive-unit-fixture",
                 "server_role": "authority",
                 "jwt_secret": "fixture-active-key"
             }),
-            excluded_runtime_paths: LIVE_RUNTIME_PATHS
-                .iter()
-                .map(|path| (*path).to_owned())
-                .collect(),
-            active_key_substitutions: ["data/jwt_secret", "data/wabidb/root_key"]
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
-            external_state_verified: false,
-            full_instance_ready: false,
-        }
+        )
     }
 
     fn export(&self, name: &str, metadata: LiveCheckpointMetadata) -> Result<LiveArchiveReceipt> {
@@ -75,6 +95,7 @@ impl Fixture {
             FrozenExport {
                 data: &self.data,
                 uploads: &self.uploads,
+                database: &self.database,
                 jwt_secret: "fixture-active-key",
                 root_key: &self.root,
                 metadata,
@@ -179,7 +200,7 @@ fn live_restore_is_always_fenced_and_cannot_use_stopped_activation() {
     fixture.no_restore_temps();
 }
 
-/// Question 42 (adjudication record, choices subsection): a live (V2) restore
+/// Question 42 (adjudication record, choices subsection): a live restore
 /// stays inactive and fenced, so it keeps the checkpoint's sign-in key, which
 /// `seal_inactive_restore` and `verify_inactive_live` check against the
 /// metadata. The sign-out belongs to a future activation or promotion, which
@@ -230,14 +251,14 @@ fn export_refuses_metadata_for_different_active_keys_before_creating_output() {
 }
 
 #[test]
-fn restore_refuses_authenticated_position_prefix_and_key_header_mismatches() {
+fn restore_refuses_authenticated_position_content_and_key_header_mismatches() {
     let fixture = Fixture::new();
     fixture.export("original.age", fixture.metadata()).unwrap();
     let original = fixture.decrypt(&fixture.temp.path().join("original.age"));
-    for mismatch in ["position", "prefix", "root", "jwt"] {
+    for mismatch in ["position", "content", "root", "jwt"] {
         let rewritten = rewrite_header(&original, |metadata| match mismatch {
             "position" => metadata.applied_commit_seq = 1,
-            "prefix" => metadata.commit_prefix_fingerprint = "22".repeat(32),
+            "content" => metadata.content_fingerprint = "22".repeat(32),
             "root" => metadata.bootstrap_fingerprint = "22".repeat(32),
             "jwt" => metadata.server_config["jwt_secret"] = "different".into(),
             _ => unreachable!(),
@@ -401,7 +422,7 @@ fn inventory_footer_binds_path_type_content_size_and_totals() {
 fn file_revalidation_detects_changed_bytes_even_with_original_size_and_mtime() {
     let fixture = Fixture::new();
     let budget = Budget::new(limits()).unwrap();
-    let entries = collect(&fixture.data, &fixture.uploads, false, &budget).unwrap();
+    let entries = collect(&fixture.data, &fixture.uploads, None, false, &budget).unwrap();
     let entry = entries
         .iter()
         .find(|entry| entry.archive_path == "uploads/test.bin")
@@ -432,7 +453,7 @@ fn inventory_limits_refuse_before_unbounded_queue_growth() {
             _ => unreachable!(),
         }
         let budget = Budget::new(bounded).unwrap();
-        assert!(collect(&fixture.data, &fixture.uploads, false, &budget)
+        assert!(collect(&fixture.data, &fixture.uploads, None, false, &budget)
             .unwrap_err()
             .to_string()
             .contains("budget exceeded"));
@@ -552,148 +573,206 @@ fn exporter_refuses_existing_output_without_replacing_it() {
     assert_eq!(fs::read(output).unwrap(), b"keep existing");
 }
 
-/// A directory whose log is incomplete below some commit carries a record of
-/// that (`wabidb/global/incomplete-log.json`). The export leaves the read
-/// model out, so the record must travel: without it the restored copy would
-/// rebuild from the short log and drop what only the checkpoint held. With
-/// it, the copy's first start refuses (wabidb's
-/// `a_copy_without_the_read_model_keeps_the_record_and_refuses`).
+/// The running server has its database open, with SQLite's files beside it. The
+/// archive has the copy under the name of the database, and none of the rest.
 #[test]
-fn the_incomplete_log_record_is_exported() {
+fn the_copy_goes_into_the_archive_as_the_database() {
     let fixture = Fixture::new();
-    let record = br#"{"version":1,"incomplete_below":5}"#;
-    fs::write(fixture.data.join("wabidb/global/incomplete-log.json"), record).unwrap();
-    fixture.export("with-record.age", fixture.metadata()).unwrap();
-    let target = fixture.temp.path().join("restored-with-record");
-    restore(
-        &fixture.temp.path().join("with-record.age"),
-        &fixture.identity_path,
-        &target,
-        false,
-        false,
-    )
-    .unwrap();
-    assert_eq!(
-        fs::read(target.join("data/wabidb/global/incomplete-log.json")).unwrap(),
-        record
-    );
-}
-
-/// The SQLite read model is derived from the log and in use while the paused
-/// engine serves reads, so a live checkpoint leaves it and SQLite's side
-/// files out. The restored copy has none; the engine builds one from the log.
-#[test]
-fn the_derived_read_model_is_not_exported() {
-    let fixture = Fixture::new();
-    let projections = fixture.data.join("wabidb/projections");
-    for name in ["read-model.sqlite3", "read-model.sqlite3-wal", "read-model.sqlite3-shm"] {
-        fs::write(projections.join(name), b"derived rows the engine can rebuild").unwrap();
+    let folder = fixture.data.join("wabidb");
+    for name in ["wabi.sqlite3-wal", "wabi.sqlite3-shm", "wabi.sqlite3.new"] {
+        fs::write(folder.join(name), b"working-file").unwrap();
     }
-    fixture.export("no-read-model.age", fixture.metadata()).unwrap();
-    let plaintext = fixture.decrypt(&fixture.temp.path().join("no-read-model.age"));
-    assert!(!plaintext.windows(10).any(|window| window == b"read-model"));
-    let target = fixture.temp.path().join("restored-without-read-model");
-    restore(
-        &fixture.temp.path().join("no-read-model.age"),
-        &fixture.identity_path,
-        &target,
-        false,
-        false,
-    )
-    .unwrap();
-    let restored = target.join("data/wabidb/projections");
-    assert!(restored.join("snapshot.json").is_file());
-    for name in ["read-model.sqlite3", "read-model.sqlite3-wal", "read-model.sqlite3-shm"] {
-        assert!(!restored.join(name).exists(), "{name} was exported");
+    for name in ["copies", "before-sqlite/streams"] {
+        fs::create_dir_all(folder.join(name)).unwrap();
+        fs::write(folder.join(name).join("file"), b"working-file").unwrap();
     }
-}
-
-#[test]
-fn legacy_runtime_exclusions_remain_readable_but_new_exports_require_current_paths() {
-    let fixture = Fixture::new();
-    fs::write(fixture.data.join(".wabi-secret-publication.lock"), b"").unwrap();
-    fs::write(
-        fixture.data.join("wabidb/.wabi-secret-publication.lock"),
-        b"",
-    )
-    .unwrap();
-    fixture.export("current.age", fixture.metadata()).unwrap();
-    let plaintext = fixture.decrypt(&fixture.temp.path().join("current.age"));
-    let old_header = rewrite_header(&plaintext, |header| {
-        header.excluded_runtime_paths = LEGACY_RUNTIME_PATHS
-            .iter()
-            .map(|path| (*path).to_owned())
-            .collect();
-    });
-    let legacy_archive = fixture.encrypt("legacy-readable.age", &old_header);
-    let target = fixture.temp.path().join("legacy-inactive");
-    restore(
-        &legacy_archive,
-        &fixture.identity_path,
-        &target,
-        false,
-        false,
-    )
-    .unwrap();
-    assert!(target.join("data/wabidb").join(LIVE_MARKER).is_file());
-    assert!(!target.join("data/.wabi-secret-publication.lock").exists());
-    assert!(!target
-        .join("data/wabidb/.wabi-secret-publication.lock")
-        .exists());
-    let mut metadata = fixture.metadata();
-    validate_metadata(&metadata).unwrap();
-    metadata.excluded_runtime_paths = LEGACY_RUNTIME_PATHS
-        .iter()
-        .map(|path| (*path).to_owned())
+    fixture.export("archive.age", fixture.metadata()).unwrap();
+    let archive = fixture.temp.path().join("archive.age");
+    let plaintext = fixture.decrypt(&archive);
+    for text in ["working-file", "in use"] {
+        assert!(!plaintext.windows(text.len()).any(|window| window == text.as_bytes()), "{text}");
+    }
+    let target = fixture.temp.path().join("restored");
+    restore(&archive, &fixture.identity_path, &target, false, false).unwrap();
+    let mut names: Vec<_> = fs::read_dir(target.join("data/wabidb"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
-    validate_metadata(&metadata).unwrap();
-    assert!(fixture
-        .export("legacy-new-export.age", metadata.clone())
-        .is_err());
-    assert!(!fixture.temp.path().join("legacy-new-export.age").exists());
-    metadata
-        .excluded_runtime_paths
-        .push("data/arbitrary-secret".into());
-    assert!(validate_metadata(&metadata).is_err());
+    names.sort();
+    assert_eq!(names, [LIVE_MARKER, "root_key", "wabi.sqlite3", WRITER_FENCE_MARKER]);
+    let restored = target.join("data/wabidb/wabi.sqlite3");
+    assert_eq!(fs::read(&restored).unwrap(), fs::read(&fixture.database).unwrap());
+    assert_eq!(wabidb::inspect::fingerprint(&restored).unwrap(), fixture.content);
 }
 
-/// The check of the next test is part of every restore of a live backup.
 #[test]
-fn a_live_backup_with_a_damaged_projection_snapshot_is_not_restored() {
+fn a_folder_without_a_database_is_not_backed_up() {
     let fixture = Fixture::new();
-    let snapshot = fixture.data.join("wabidb/projections/snapshot.json");
-    fs::write(snapshot, br#"{"watermark":0,"indexes":[["a",[]],["a",[]]]}"#).unwrap();
-    fixture.export("damaged.age", fixture.metadata()).unwrap();
-    let refused = fixture.refuse_restore(&fixture.temp.path().join("damaged.age"));
-    assert_eq!(refused, "duplicate projection index name");
+    fs::remove_file(fixture.data.join("wabidb/wabi.sqlite3")).unwrap();
+    let error = fixture.export("nothing.age", fixture.metadata()).unwrap_err().to_string();
+    assert!(error.contains("there is no database"), "{error}");
+    assert!(!fixture.temp.path().join("nothing.age").exists());
 }
 
 #[test]
-fn a_damaged_projection_snapshot_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("snapshot.json");
-    let read = |text: &str| {
-        fs::write(&path, text).unwrap();
-        projection_watermark(&path).map_err(|error| error.to_string())
-    };
-    assert_eq!(read(r#"{"watermark":7,"indexes":[["a",[]],["b",[{"key":"00","value":"01"}]]]}"#), Ok(7));
-    for (text, why) in [
-        (r#"{"watermark":7}"#, "projection snapshot has no index list"),
-        (r#"{"watermark":7,"indexes":[["a"]]}"#, "invalid projection index pair"),
-        (r#"{"watermark":7,"indexes":[["a",{}]]}"#, "invalid projection index entries"),
-        (r#"{"watermark":7,"indexes":[[1,[]]]}"#, "invalid projection index name"),
-        (r#"{"watermark":7,"indexes":[["a",[]],["a",[]]]}"#, "duplicate projection index name"),
-        (r#"{"indexes":[]}"#, "projection snapshot has no watermark"),
-    ] {
-        assert_eq!(read(text), Err(why.to_string()), "{text}");
+fn a_damaged_database_is_not_restored() {
+    let fixture = Fixture::new();
+    let mut bytes = fs::read(&fixture.database).unwrap();
+    let last = bytes.len() - 4096;
+    bytes[last..].fill(0xa5);
+    fs::write(&fixture.database, bytes).unwrap();
+    fixture.export("damaged.age", fixture.metadata()).unwrap();
+    fixture.refuse_restore(&fixture.temp.path().join("damaged.age"));
+}
+
+/// A live backup from before the database, with the files of a real older
+/// server: `stopped` and `cut_off` in the engine's test folders.
+struct Older {
+    fixture: Fixture,
+    metadata: LiveCheckpointMetadata,
+    source: PathBuf,
+}
+
+impl Older {
+    fn new(kind: &str) -> Self {
+        let mut fixture = Fixture::new();
+        fixture.root = [0x42; 32];
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../wabidb/tests/fixtures/before_sqlite")
+            .join(kind);
+        let mut metadata = fixture.metadata();
+        metadata.schema_version = WITH_A_LOG;
+        metadata.applied_commit_seq = wabidb::inspect::newest_change(&source).unwrap();
+        // Those versions had a number for their log here.
+        metadata.content_fingerprint = "77".repeat(32);
+        metadata.excluded_runtime_paths =
+            OLDER_RUNTIME_PATHS[1].iter().map(|path| (*path).to_owned()).collect();
+        Self { fixture, metadata, source }
     }
-    fs::remove_file(&path).unwrap();
-    assert_eq!(projection_watermark(&path).unwrap_err().to_string(), "projection snapshot is missing");
-    #[cfg(unix)]
-    {
-        let elsewhere = dir.path().join("elsewhere.json");
-        fs::write(&elsewhere, r#"{"watermark":7,"indexes":[]}"#).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
-        assert_eq!(projection_watermark(&path).unwrap_err().to_string(), "projection snapshot must be a regular file");
+
+    /// As those versions wrote it: they left out the older SQLite file.
+    fn archive(&self, name: &str, metadata: &LiveCheckpointMetadata) -> (PathBuf, LiveArchiveReceipt) {
+        let data = self.fixture.temp.path().join(format!("{name}-data"));
+        fs::create_dir_all(&data).unwrap();
+        copy_folder(&self.source, &data.join("wabidb"));
+        for name in ["read-model.sqlite3", "read-model.sqlite3-wal", "read-model.sqlite3-shm"] {
+            let _ = fs::remove_file(data.join("wabidb/projections").join(name));
+        }
+        let budget = Budget::new(limits()).unwrap();
+        let entries = collect(&data, &self.fixture.uploads, None, false, &budget).unwrap();
+        let header = serde_json::to_vec(metadata).unwrap();
+        let mut bytes = LIVE_MAGIC.to_vec();
+        bytes.extend_from_slice(&(header.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&header);
+        write_string(&mut bytes, "").unwrap();
+        bytes.extend_from_slice(&(entries.len() as u64 + 2).to_le_bytes());
+        let mut inventory = Inventory::default();
+        let keys = [
+            ("data/jwt_secret", b"fixture-active-key".to_vec()),
+            ("data/wabidb/root_key", format!("{}\n", hex::encode(self.fixture.root)).into_bytes()),
+        ];
+        let files = entries.iter().map(|entry| {
+            let content = (!entry.is_dir).then(|| fs::read(&entry.source_path).unwrap());
+            (entry.archive_path.as_str(), content)
+        });
+        for (path, content) in files.chain(keys.into_iter().map(|(path, content)| (path, Some(content)))) {
+            bytes.push(u8::from(content.is_some()));
+            write_string(&mut bytes, path).unwrap();
+            let Some(content) = content else {
+                inventory.entry(path, true, 0, &[0; 32]);
+                continue;
+            };
+            let digest: [u8; 32] = Sha256::digest(&content).into();
+            bytes.extend_from_slice(&(content.len() as u64).to_le_bytes());
+            bytes.extend_from_slice(&content);
+            bytes.extend_from_slice(&digest);
+            inventory.entry(path, false, content.len() as u64, &digest);
+        }
+        bytes.extend_from_slice(&inventory.footer());
+        let archive = self.fixture.encrypt(name, &bytes);
+        let encrypted = fs::read(&archive).unwrap();
+        let receipt = LiveArchiveReceipt {
+            schema_version: 1,
+            applied_commit_seq: metadata.applied_commit_seq,
+            content_fingerprint: metadata.content_fingerprint.clone(),
+            file_count: inventory.files,
+            directory_count: inventory.directories,
+            plaintext_file_bytes: inventory.bytes,
+            ciphertext_bytes: encrypted.len() as u64,
+            inventory_sha256: hex::encode(inventory.hash.finalize()),
+            encrypted_archive_sha256: hex::encode(Sha256::digest(encrypted)),
+            full_instance_ready: false,
+        };
+        (archive, receipt)
     }
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// The restored copy holds what the older version wrote, and the first start on
+/// it (which an operator has to allow by hand) moves it into a database.
+#[test]
+fn a_live_backup_of_an_older_version_is_restored_and_moves() {
+    for kind in ["stopped", "cut_off"] {
+        let older = Older::new(kind);
+        let (archive, _) = older.archive("older.age", &older.metadata);
+        let target = older.fixture.temp.path().join("restored");
+        restore(&archive, &older.fixture.identity_path, &target, false, false).unwrap();
+        let folder = target.join("data/wabidb");
+        assert!(folder.join(LIVE_MARKER).is_file() && folder.join(WRITER_FENCE_MARKER).is_file());
+        assert!(folder.join("global/commit-index/00000000.widx").is_file());
+
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            let config = wabidb::engine::WabiDbConfig::new(folder.clone(), older.fixture.root);
+            let engine = wabidb::engine::WabiDbEngine::open(config).await.unwrap();
+            assert_eq!(engine.applied_commit_seq(), older.metadata.applied_commit_seq, "{kind}");
+            assert!(engine.local_writer_fenced().await, "the move takes no marker away");
+        });
+        assert!(folder.join("wabi.sqlite3").is_file(), "{kind}");
+    }
+}
+
+#[test]
+fn a_live_backup_of_an_older_version_with_another_position_is_refused() {
+    let older = Older::new("stopped");
+    let mut metadata = older.metadata.clone();
+    metadata.applied_commit_seq += 1;
+    let (archive, _) = older.archive("position.age", &metadata);
+    assert!(older.fixture.refuse_restore(&archive).contains("position disagrees"));
+}
+
+#[test]
+fn only_the_known_lists_of_what_was_left_out_are_read() {
+    let older = Older::new("stopped");
+    let fixture = &older.fixture;
+    validate_metadata(&fixture.metadata()).unwrap();
+    for paths in OLDER_RUNTIME_PATHS {
+        let paths: Vec<_> = paths.iter().map(|path| (*path).to_owned()).collect();
+        let mut metadata = older.metadata.clone();
+        metadata.excluded_runtime_paths = paths.clone();
+        validate_metadata(&metadata).unwrap();
+        metadata.excluded_runtime_paths.push("data/arbitrary-secret".into());
+        assert!(validate_metadata(&metadata).is_err());
+        // Each kind has its own lists.
+        let mut metadata = fixture.metadata();
+        metadata.excluded_runtime_paths = paths;
+        assert!(validate_metadata(&metadata).is_err());
+    }
+    let mut metadata = fixture.metadata();
+    metadata.schema_version = 3;
+    assert!(validate_metadata(&metadata).is_err());
+    assert!(fixture.export("older.age", older.metadata.clone()).is_err(), "nobody writes a new one of that kind");
+    assert!(!fixture.temp.path().join("older.age").exists());
 }

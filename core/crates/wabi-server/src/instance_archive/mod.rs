@@ -24,7 +24,7 @@ mod verify;
 pub(crate) use live::{export_frozen, FrozenExport};
 pub use live::{LiveArchiveReceipt, LiveCheckpointMetadata, LiveExportLimits};
 pub use restore_limits::RestoreLimits;
-pub use verify::{verify_inactive_live, InactiveVerificationReceipt};
+pub use verify::{verify_inactive_live, InactiveVerificationReceipt, VerifyLimits};
 
 const MAGIC: &[u8] = b"WABI-INSTANCE-SNAPSHOT-V1\n";
 const MAX_ENTRIES: u64 = 10_000_000;
@@ -47,9 +47,6 @@ const SIGN_OUT_MARKER_LINE: &str = "sign everyone out at the next start\n";
 /// 2020 to 2100. A time outside comes from a clock that is plainly wrong; it is
 /// ignored, because a sign-out time that far ahead would stop every sign-in.
 const PLAUSIBLE_TIMES: std::ops::RangeInclusive<u64> = 1_577_836_800..=4_102_444_800;
-/// Only the newest commits speak for the data's age: a wrong clock long ago may
-/// have left one with a date in the future.
-const RECENT_COMMITS: usize = 1000;
 /// The way out that needs no clock. The server takes WABI_JWT_KEY before
 /// JWT_SECRET and refuses a shorter key (`secrets.rs`).
 const NEW_KEY_ADVICE: &str = "If your server takes its sign-in key from .env, change the key your server uses (WABI_JWT_KEY if it is set, otherwise JWT_SECRET) to a new random value of at least 32 characters, for example the output of `openssl rand -hex 32`, before the first start: that ends every earlier sign-in whatever the clocks say. Give any helper nodes the same new value.";
@@ -109,14 +106,14 @@ enum Command {
         #[arg(long)]
         expected_sha256: Option<String>,
     },
-    /// Replay a stopped live V2 restore into memory without activating it.
+    /// Check a stopped live restore, its database and its uploads, without activating it.
     VerifyInactive {
         #[arg(long)]
         target_root: PathBuf,
         /// Receipt object obtained through the trusted source's authenticated channel.
         #[arg(long)]
         source_receipt: PathBuf,
-        /// Original encrypted V2 archive whose digest is in the trusted receipt.
+        /// Original encrypted live archive whose digest is in the trusted receipt.
         #[arg(long)]
         input: PathBuf,
         #[arg(long)]
@@ -125,8 +122,6 @@ enum Command {
         max_entries: u64,
         #[arg(long, default_value_t = 64 * 1024 * 1024)]
         max_bytes: u64,
-        #[arg(long, default_value_t = 4 * 1024 * 1024)]
-        max_snapshot_bytes: u64,
         #[arg(long, default_value_t = 60)]
         timeout_seconds: u64,
     },
@@ -214,27 +209,20 @@ pub fn run_cli() -> Result<()> {
             identity_file,
             max_entries,
             max_bytes,
-            max_snapshot_bytes,
             timeout_seconds,
         } => {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()?;
-            let result = runtime.block_on(async {
-                let source = verify::read_source_receipt(&source_receipt)?;
+            let result = verify::read_source_receipt(&source_receipt).and_then(|source| {
                 verify_inactive_live(
                     &target_root,
                     &source,
                     &input,
                     &identity_file,
-                    wabidb::engine::offline_inspect::InspectionLimits {
+                    VerifyLimits {
                         max_entries,
                         max_file_bytes: max_bytes,
-                        max_snapshot_bytes,
                         timeout: std::time::Duration::from_secs(timeout_seconds),
                     },
                 )
-                .await
             });
             // Public diagnostics must never render raw engine/serde errors:
             // private metadata includes configuration and signing secrets.
@@ -244,7 +232,7 @@ pub fn run_cli() -> Result<()> {
                     Ok(())
                 }
                 Err(_) => {
-                    println!("{{\"schemaVersion\":1,\"result\":\"REFUSED\",\"reason\":\"inactive_core_verification_failed\",\"fullInstanceReady\":false}}");
+                    println!("{{\"schemaVersion\":2,\"result\":\"REFUSED\",\"reason\":\"inactive_core_verification_failed\",\"fullInstanceReady\":false}}");
                     bail!("inactive core verification refused; preserve guards and review the protected source/restore")
                 }
             }
@@ -862,22 +850,6 @@ pub(crate) fn read_sign_out_marker_time(marker: &Path) -> std::io::Result<Option
     Ok(parse_sign_out_marker_time(&bytes))
 }
 
-/// The latest plausible time among the newest commits, in unix seconds.
-pub fn newest_recent_commit_secs(
-    entries: &[wabidb::commit_index::record::CommitIndexEntry],
-) -> Option<u64> {
-    let mut commits: Vec<(u64, i64)> = entries
-        .iter()
-        .map(|entry| (entry.commit_seq, entry.timestamp_micros))
-        .collect();
-    commits.sort_unstable_by_key(|(sequence, _)| std::cmp::Reverse(*sequence));
-    commits
-        .into_iter()
-        .take(RECENT_COMMITS)
-        .filter_map(|(_, micros)| plausible_secs(micros))
-        .max()
-}
-
 /// A stored time in unix seconds, unless a plainly wrong clock wrote it.
 pub(crate) fn plausible_secs(micros: i64) -> Option<u64> {
     u64::try_from(micros / 1_000_000)
@@ -885,12 +857,10 @@ pub(crate) fn plausible_secs(micros: i64) -> Option<u64> {
         .filter(|time| PLAUSIBLE_TIMES.contains(time))
 }
 
-/// `newest_recent_commit_secs` of a data directory. Reads only; it takes no lock
-/// and never touches the lock file.
+/// The time of the newest changes in a data directory that no server uses, in unix
+/// seconds. Reads only; it takes no lock and never touches the lock file.
 pub fn read_newest_recent_commit(data: &Path) -> Result<Option<u64>> {
-    let entries =
-        wabidb::commit_index::batcher::read_all_entries(&data.join("wabidb/global/commit-index"))?;
-    Ok(newest_recent_commit_secs(&entries))
+    Ok(wabidb::inspect::latest_change_time(&data.join("wabidb"))?.and_then(plausible_secs))
 }
 
 /// A unix time as a person reads it.
@@ -1109,17 +1079,32 @@ fn ensure_stopped(data: &Path) -> Result<StoppedAuthority> {
 }
 
 fn ensure_persisted_keys(data: &Path) -> Result<()> {
-    for name in [
-        "jwt_secret",
-        "wabidb/root_key",
-        "wabidb/storage-manifest.json",
-    ] {
-        if !data.join(name).is_file() {
-            bail!("required persisted state is missing: {}; this tool does not bundle external secret overrides", data.join(name).display());
+    let is_there = |name: &str| data.join(name).is_file();
+    let missing = |name: &str| -> Result<()> {
+        bail!("required persisted state is missing: {}; this tool does not bundle external secret overrides", data.join(name).display())
+    };
+    for name in ["jwt_secret", "wabidb/root_key"] {
+        if !is_there(name) {
+            return missing(name);
         }
+    }
+    // The manifest is what versions from before the database had.
+    if !is_there("wabidb/wabi.sqlite3") && !is_there("wabidb/storage-manifest.json") {
+        return missing("wabidb/wabi.sqlite3");
     }
     Ok(())
 }
+
+/// What a backup of a stopped server leaves out besides the locks: copies, a move
+/// that was cut off, SQLite's index of its log, and the files from which the
+/// database was made. The server deletes those a week after the move, and with
+/// them what was deleted since; a backup would keep it.
+const NOT_IN_A_BACKUP: [&str; 4] = [
+    "data/wabidb/before-sqlite",
+    "data/wabidb/copies",
+    "data/wabidb/wabi.sqlite3.new",
+    "data/wabidb/wabi.sqlite3-shm",
+];
 
 fn collect_instance(data: &Path, uploads: &Path, embedded: bool) -> Result<Vec<Entry>> {
     let mut entries = Vec::new();
@@ -1154,6 +1139,9 @@ fn collect_tree(path: &Path, archive_path: &str, entries: &mut Vec<Entry>) -> Re
     {
         // Process coordination inodes carry no community state. Their
         // diagnostic PID differs between otherwise identical copies.
+        return Ok(());
+    }
+    if NOT_IN_A_BACKUP.contains(&archive_path) {
         return Ok(());
     }
     entries.push(Entry {
@@ -1803,37 +1791,40 @@ mod tests {
         assert_eq!(parse_sign_out_marker_time(&[&[0xff, b'\n'][..], line("1800000000").as_bytes()].concat()), Some(1_800_000_000));
     }
 
-    fn commit(sequence: u64, seconds: i64) -> wabidb::commit_index::record::CommitIndexEntry {
-        wabidb::commit_index::record::CommitIndexEntry {
-            commit_seq: sequence,
-            timestamp_micros: seconds * 1_000_000 + 999_999,
-            caller_user_id: 0,
-            caller_device_id_hash: [0; 16],
-            command_name_hash: [0; 16],
-            has_idempotency_key: false,
-            idempotency_key_hash: None,
-            event_refs: Vec::new(),
-            payload_hashes: Vec::new(),
-        }
-    }
-
     #[test]
-    fn only_the_newest_commits_and_plausible_times_speak_for_the_data() {
-        let base = 1_800_000_000_i64;
-        assert_eq!(newest_recent_commit_secs(&[]), None);
-        let mut entries = vec![commit(1, 4_070_908_800)];
-        entries.extend((2..=1501).map(|sequence| commit(sequence, base + sequence as i64)));
-        assert_eq!(newest_recent_commit_secs(&entries), Some(base as u64 + 1501));
-        // The order in the files does not matter, and a small step back is no reason
-        // to forget the later time.
-        entries.reverse();
-        entries.push(commit(1502, base));
-        assert_eq!(newest_recent_commit_secs(&entries), Some(base as u64 + 1501));
-        for wild in [-5, 0, 1_577_836_799, 4_102_444_801, i64::MAX / 1_000_000 - 1] {
-            assert_eq!(newest_recent_commit_secs(&[commit(1, wild)]), None, "{wild}");
-        }
+    fn a_folder_without_data_has_no_newest_change() {
         let temp = tempfile::tempdir().unwrap();
         assert_eq!(read_newest_recent_commit(temp.path()).unwrap(), None);
+    }
+
+    /// The server deletes these files a week after the move, and SQLite makes the
+    /// others again. The log beside the database has to come along: a server
+    /// that was killed has its last changes in it.
+    #[test]
+    fn a_stopped_backup_leaves_out_what_does_not_belong_to_the_data() {
+        let (temp, data, uploads, recipient, identity) = fixture();
+        let folder = data.join("wabidb");
+        fs::remove_file(folder.join("storage-manifest.json")).unwrap();
+        let archive = temp.path().join("snapshot.age");
+        let error = export(&data, &uploads, &recipient, &archive).unwrap_err().to_string();
+        assert!(error.contains("wabi.sqlite3"), "{error}");
+        for name in ["wabi.sqlite3", "wabi.sqlite3-wal", "wabi.sqlite3-shm", "wabi.sqlite3.new"] {
+            fs::write(folder.join(name), name).unwrap();
+        }
+        for name in ["before-sqlite/projections", "copies"] {
+            fs::create_dir_all(folder.join(name)).unwrap();
+            fs::write(folder.join(name).join("file"), "text that somebody deleted since").unwrap();
+        }
+        let target = temp.path().join("restored");
+        export(&data, &uploads, &recipient, &archive).unwrap();
+        restore(&archive, &identity, &target, false, true).unwrap();
+        let mut names: Vec<_> = fs::read_dir(target.join("data/wabidb"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name != "streams")
+            .collect();
+        names.sort();
+        assert_eq!(names, ["root_key", "wabi.sqlite3", "wabi.sqlite3-wal", WRITER_FENCE_MARKER]);
     }
 
     #[test]

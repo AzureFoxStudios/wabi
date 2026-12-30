@@ -12,6 +12,7 @@
 
 use crate::error::{Result, WabiError};
 use crate::projections::handler::DurableEvent;
+use crate::store::writer::LatestTime;
 use crate::stream_identity::stream_id_hash;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
@@ -36,6 +37,8 @@ pub(super) struct Log {
 #[derive(Clone, Copy)]
 struct Commit {
     seq: u64,
+    /// When it was, in microseconds since 1970.
+    at: i64,
     first: usize,
     events: usize,
 }
@@ -69,8 +72,8 @@ impl Log {
     pub(super) fn open(data_dir: &Path, root_key: &[u8; 32]) -> Result<Self> {
         let (mut commits, mut places) = (Vec::new(), Vec::new());
         read_index(&data_dir.join("global").join("commit-index"), |entry| {
-            let (seq, named) = read_entry(entry)?;
-            commits.push(Commit { seq, first: places.len(), events: named.len() });
+            let (seq, at, named) = read_entry(entry)?;
+            commits.push(Commit { seq, at, first: places.len(), events: named.len() });
             places.extend(named);
             Ok(())
         })?;
@@ -101,11 +104,17 @@ impl Log {
         self.commits.last().map_or(0, |commit| commit.seq)
     }
 
+    /// The latest time among the last changes (`LatestTime`).
+    pub(super) fn latest_time(&self) -> Option<i64> {
+        let last = self.commits.iter().rev().take(LatestTime::CHANGES as usize);
+        last.map(|commit| commit.at).filter(|at| LatestTime::PLAUSIBLE.contains(at)).max()
+    }
+
     /// Every change, in order, with its number and its events. An event that is
     /// missing or damaged is an error.
     pub(super) fn each_commit(&mut self, mut each: impl FnMut(u64, Vec<DurableEvent>) -> Result<()>) -> Result<()> {
         for index in 0..self.commits.len() {
-            let Commit { seq, first, events: count } = self.commits[index];
+            let Commit { seq, first, events: count, .. } = self.commits[index];
             if self.left_out.contains(&seq) {
                 tracing::warn!("change {seq} is left out, as global/quarantine.json says");
                 continue;
@@ -426,15 +435,15 @@ fn has_empty_sector(data: &[u8], from: usize, to: usize) -> bool {
     })
 }
 
-/// The number of a change and the places of its events.
-fn read_entry(entry: &[u8]) -> Result<(u64, Vec<Place>)> {
+/// The number of a change, its time and the places of its events.
+fn read_entry(entry: &[u8]) -> Result<(u64, i64, Vec<Place>)> {
     read_entry_or_none(entry).ok_or_else(|| WabiError::Corrupt {
         location: "the index of the log".into(),
         detail: "an entry does not have the length it says".into(),
     })
 }
 
-fn read_entry_or_none(entry: &[u8]) -> Option<(u64, Vec<Place>)> {
+fn read_entry_or_none(entry: &[u8]) -> Option<(u64, i64, Vec<Place>)> {
     fn take<'a>(rest: &mut &'a [u8], length: usize) -> Option<&'a [u8]> {
         let (taken, left) = rest.split_at_checked(length)?;
         *rest = left;
@@ -445,8 +454,9 @@ fn read_entry_or_none(entry: &[u8]) -> Option<(u64, Vec<Place>)> {
     }
     let mut rest = entry;
     let seq = u64::from_le_bytes(field(take(&mut rest, 8)?, 0));
-    // When it was, who it was, on which device, and what was asked for.
-    take(&mut rest, 8 + 8 + 16 + 16)?;
+    let at = i64::from_le_bytes(field(take(&mut rest, 8)?, 0));
+    // Who it was, on which device, and what was asked for.
+    take(&mut rest, 8 + 16 + 16)?;
     if take(&mut rest, 1)? != [0] {
         take(&mut rest, 32)?;
     }
@@ -468,7 +478,7 @@ fn read_entry_or_none(entry: &[u8]) -> Option<(u64, Vec<Place>)> {
             place.hash = Some(hash);
         }
     }
-    rest.is_empty().then_some((seq, places))
+    rest.is_empty().then_some((seq, at, places))
 }
 
 /// `global/quarantine.json`: changes an operator told the server to leave out.

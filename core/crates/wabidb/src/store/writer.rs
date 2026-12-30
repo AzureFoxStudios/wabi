@@ -69,6 +69,7 @@ pub(crate) struct Writer {
     pub repeats: Repeats,
     /// The number of the last change.
     pub newest: u64,
+    pub latest_time: LatestTime,
     /// Held until the thread ends: no other server opens the file while the
     /// last change is being saved.
     pub process_lock: Arc<File>,
@@ -128,7 +129,7 @@ impl Writer {
         // before it is still on its way.
         let fence = Arc::clone(&self.fence);
         let fenced = fence.blocking_read();
-        let before = self.newest;
+        let before = (self.newest, self.latest_time);
         let began = Instant::now();
         let mut answers: Vec<Answer> = Vec::new();
         let mut open = false;
@@ -167,7 +168,7 @@ impl Writer {
             self.failed(before, answers, &why);
         } else if changed {
             crash_point("before_save");
-            match self.state.save(self.newest) {
+            match self.state.save(self.newest, self.latest_time.saved()) {
                 Ok(()) => {
                     crash_point("after_save");
                     self.saved(answers, empty_log);
@@ -229,6 +230,7 @@ impl Writer {
         });
         if result.is_ok() {
             self.newest = commit_seq;
+            self.latest_time.note(commit_seq, timestamp_micros);
             if let Some(name) = repeat {
                 self.repeats.add(name, commit_seq);
             }
@@ -318,10 +320,10 @@ impl Writer {
     }
 
     /// Nothing of the group happened. The numbers are given again.
-    fn failed(&mut self, before: u64, answers: Vec<Answer>, why: &WabiError) {
+    fn failed(&mut self, before: (u64, LatestTime), answers: Vec<Answer>, why: &WabiError) {
         self.state.give_up();
         self.repeats.give_up();
-        self.newest = before;
+        (self.newest, self.latest_time) = before;
         tracing::error!("{} changes could not be saved: {why}", answers.len());
         let fault = match why {
             WabiError::Database { fault, .. } => *fault,
@@ -338,6 +340,42 @@ impl Writer {
     }
 }
 
+/// The latest time among the last changes. When a copy of the data is put back,
+/// every sign-in up to then is ended, also when the clock of that computer is
+/// behind.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LatestTime {
+    micros: i64,
+    /// The change that had it.
+    seq: u64,
+}
+
+impl LatestTime {
+    /// So many changes speak for the age of the data. One that a wrong clock put
+    /// far ahead is forgotten after them.
+    pub(crate) const CHANGES: u64 = 1000;
+
+    /// 2020 to 2100, in microseconds since 1970. What is outside comes from a
+    /// clock that is plainly wrong.
+    pub(crate) const PLAUSIBLE: std::ops::RangeInclusive<i64> = 1_577_836_800_000_000..=4_102_444_800_000_000;
+
+    /// What the file says, when it is opened with `newest` as its last change.
+    pub(super) fn at_the_start(micros: Option<i64>, newest: u64) -> Self {
+        Self { micros: micros.unwrap_or(0), seq: newest }
+    }
+
+    fn note(&mut self, seq: u64, micros: i64) {
+        let old = seq > self.seq.saturating_add(Self::CHANGES);
+        if Self::PLAUSIBLE.contains(&micros) && (micros >= self.micros || old) {
+            *self = Self { micros, seq };
+        }
+    }
+
+    fn saved(self) -> Option<i64> {
+        (self.micros > 0).then_some(self.micros)
+    }
+}
+
 /// End the process here, as a power cut would, when a test asks for it
 /// (feature `test-harness`, `WABIDB_CRASH_AT`). Does nothing in a normal build.
 pub fn crash_point(name: &str) {
@@ -351,4 +389,33 @@ pub fn crash_point(name: &str) {
     }
     #[cfg(not(feature = "test-harness"))]
     let _ = name;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LatestTime;
+
+    #[test]
+    fn the_latest_time_is_the_highest_of_the_last_thousand_changes() {
+        let second = 1_000_000i64;
+        let today = 1_798_000_000 * second;
+        let mut latest = LatestTime::at_the_start(None, 5);
+        assert_eq!(latest.saved(), None);
+        latest.note(6, today);
+        // The clock was set back.
+        latest.note(7, today - 3600 * second);
+        assert_eq!(latest.saved(), Some(today));
+        // Before 2020 and after 2100: not a time that a clock shows.
+        for wrong in [0, 1_400_000_000 * second, 5_000_000_000 * second, i64::MAX] {
+            latest.note(8, wrong);
+            assert_eq!(latest.saved(), Some(today));
+        }
+        // A clock that was a year ahead for a moment does not count for ever.
+        let ahead = today + 365 * 86_400 * second;
+        latest.note(9, ahead);
+        latest.note(9 + LatestTime::CHANGES, today);
+        assert_eq!(latest.saved(), Some(ahead));
+        latest.note(10 + LatestTime::CHANGES, today + second);
+        assert_eq!(latest.saved(), Some(today + second));
+    }
 }

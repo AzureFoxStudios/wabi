@@ -469,10 +469,14 @@ impl ProjectionState {
     }
 
     /// Save the group: on the disk when this returns, and visible to every
-    /// reader. `seq` is the number of its last change.
-    pub(super) fn save(&self, seq: u64) -> Result<()> {
+    /// reader. `seq` is the number of its last change, `latest_time` see
+    /// `writer::LatestTime`.
+    pub(super) fn save(&self, seq: u64, latest_time: Option<i64>) -> Result<()> {
         self.write_with(|writing| {
             schema::write_seq(&writing.sql, seq)?;
+            if let Some(micros) = latest_time {
+                schema::write_about(&writing.sql, schema::LATEST_TIME, micros).map_err(sql_error)?;
+            }
             run(&writing.sql, "COMMIT")?;
             // Readers may ask for the new tables only when they are there.
             self.shared.add_tables(writing.made.drain(..));

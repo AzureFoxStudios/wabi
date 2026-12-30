@@ -14,6 +14,7 @@ use crate::domain_modules::{DomainIndexes, DomainProjection};
 use crate::engine::WabiDbEngine;
 use crate::projections::messages::MessagesProjection;
 use crate::projections::test_poison;
+use crate::store::writer::LatestTime;
 use crate::store::ROOM_FOR_PAGES;
 #[cfg(target_os = "linux")]
 use crate::tests::fake_disk::FakeDisk;
@@ -318,6 +319,40 @@ async fn the_older_files_stay_for_a_while() {
         drop(engine);
         assert_eq!(open(dir.path()).await.applied_commit_seq(), WRITTEN + 1);
     }
+}
+
+/// What a restore asks before the first start on an older folder.
+#[tokio::test]
+async fn a_folder_can_be_looked_at_without_moving_it() {
+    use crate::inspect;
+    for name in FOLDERS {
+        let dir = old(name);
+        let before = files(dir.path());
+        assert!(!inspect::has_database(dir.path()));
+        assert_eq!(inspect::newest_change(dir.path()).unwrap(), WRITTEN);
+        let latest = inspect::latest_change_time(dir.path()).unwrap().unwrap();
+        assert!(LatestTime::PLAUSIBLE.contains(&latest), "{latest}");
+        assert_eq!(inspect::root_key_fits(dir.path(), &ROOT_KEY).unwrap(), Some(true));
+        assert_eq!(inspect::root_key_fits(dir.path(), &[7; 32]).unwrap(), Some(false));
+
+        let elsewhere = tempfile::tempdir().unwrap();
+        let target = elsewhere.path().join("made.sqlite3");
+        inspect::database_from_older_files(dir.path(), &ROOT_KEY, &target).unwrap();
+        assert_same(&rows(&inspect::tables(&target).unwrap()), &expected(), name);
+        assert_eq!(files(dir.path()), before, "{name} stays as it was");
+
+        // After the move the database says the same.
+        drop(open(dir.path()).await);
+        assert!(inspect::has_database(dir.path()));
+        assert_eq!(inspect::newest_change(dir.path()).unwrap(), WRITTEN);
+        assert_eq!(inspect::latest_change_time(dir.path()).unwrap(), Some(latest));
+    }
+    let empty = tempfile::tempdir().unwrap();
+    assert_eq!(inspect::newest_change(empty.path()).unwrap(), 0);
+    assert_eq!(inspect::latest_change_time(empty.path()).unwrap(), None);
+    assert_eq!(inspect::root_key_fits(empty.path(), &ROOT_KEY).unwrap(), None);
+    inspect::database_from_older_files(empty.path(), &ROOT_KEY, &empty.path().join("new"))
+        .expect_err("there is nothing to make it from");
 }
 
 /// A new server has nothing to forget.

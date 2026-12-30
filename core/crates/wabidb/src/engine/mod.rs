@@ -152,6 +152,7 @@ impl WabiDbEngine {
         let (database, domain_modules) = tokio::task::spawn_blocking({
             let (fence, node_id) = (Arc::clone(&fence), local_node_id.clone());
             move || -> Result<(Running, Vec<DomainModule>)> {
+                delete_old_copies(&config.data_dir);
                 import::run(&import::Start {
                     data_dir: &config.data_dir,
                     root_key: &root_key,
@@ -380,6 +381,24 @@ impl WabiDbEngine {
         tokio::task::spawn_blocking(move || engine.database.copy_to(&target)).await?
     }
 
+    /// A copy in the data folder, for a backup that reads it like any other file.
+    /// It is deleted when the value goes, and one that a crash leaves behind at
+    /// the next start.
+    pub async fn temporary_copy(self: &Arc<Self>) -> Result<TemporaryCopy> {
+        let engine = Arc::clone(self);
+        // The value is made in there: when nobody waits any more, it goes with the
+        // answer.
+        tokio::task::spawn_blocking(move || {
+            let folder = engine.data_dir.join(COPIES);
+            make_private_folder(&folder)?;
+            let name = format!("{:032x}.sqlite3", rand::random::<u128>());
+            let mut copy = TemporaryCopy { path: folder.join(name), newest_change: 0 };
+            copy.newest_change = engine.database.copy_to(&copy.path)?;
+            Ok(copy)
+        })
+        .await?
+    }
+
     /// Delete the files of a version from before SQLite, when their data moved into
     /// the database longer ago than `after`. Returns whether that happened now.
     pub async fn forget_older_files(self: &Arc<Self>, after: std::time::Duration) -> Result<bool> {
@@ -394,6 +413,58 @@ impl WabiDbEngine {
     /// somebody reads the whole file.
     pub fn close(&self) {
         self.database.close();
+    }
+}
+
+/// Where the copies of [`WabiDbEngine::temporary_copy`] are.
+pub const COPIES: &str = "copies";
+
+/// See [`WabiDbEngine::temporary_copy`].
+#[derive(Debug)]
+pub struct TemporaryCopy {
+    path: PathBuf,
+    newest_change: u64,
+}
+
+impl TemporaryCopy {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The number of the last change in it.
+    pub fn newest_change(&self) -> u64 {
+        self.newest_change
+    }
+}
+
+impl Drop for TemporaryCopy {
+    fn drop(&mut self) {
+        match std::fs::remove_file(&self.path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                tracing::warn!("a copy of the database could not be deleted ({}): {error}", self.path.display());
+            }
+            _ => {}
+        }
+    }
+}
+
+fn make_private_folder(folder: &Path) -> Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    match builder.create(folder) {
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Copies that a server left when it was stopped in the middle of a backup.
+fn delete_old_copies(data_dir: &Path) {
+    match std::fs::remove_dir_all(data_dir.join(COPIES)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            tracing::warn!("copies of the database from an earlier backup could not be deleted: {error}");
+        }
+        _ => {}
     }
 }
 

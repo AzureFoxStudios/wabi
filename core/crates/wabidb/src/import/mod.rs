@@ -139,8 +139,9 @@ pub(crate) fn forget(data_dir: &Path, state: &ProjectionState, after: Duration) 
 /// from them, a start was cut off while it put them away.
 fn finish(start: &Start, database: &Path) -> Result<()> {
     let newest = Log::open(start.data_dir, start.root_key)?.newest();
-    let made_from = store::read_about_of::<i64>(database, IMPORTED_LOG)?;
-    let put_away = store::read_about_of::<i64>(database, PUT_AWAY)?;
+    let (made_from, put_away) = store::look_at_rest(database, |sql| {
+        Ok((schema::read_about::<i64>(sql, IMPORTED_LOG)?, schema::read_about::<i64>(sql, PUT_AWAY)?))
+    })?;
     let not_these = match made_from {
         None => format!("The database was not made from older files. These end with change {newest}"),
         Some(made_from) if made_from != newest as i64 => {
@@ -169,6 +170,41 @@ pub(crate) fn note_the_end(opened: &Opened) -> Result<()> {
     opened.change(opened.readers.applied_commit_seq(), |state| {
         state.write(|sql| schema::write_about(sql, PUT_AWAY, 1).map_err(sql_error))
     })
+}
+
+// ---- Looking at a folder of an older version, without moving it -----------
+
+/// Whether the folder has data of an older version.
+pub(crate) fn has_older_files(data_dir: &Path) -> bool {
+    folder::holds_data(&folder::old_files(data_dir))
+}
+
+/// The number of the last change in the log.
+pub(crate) fn newest_change(data_dir: &Path) -> Result<u64> {
+    // The key is only needed for what is in the changes.
+    Ok(Log::open(data_dir, &[0; 32])?.newest())
+}
+
+/// See `inspect::latest_change_time`.
+pub(crate) fn latest_time(data_dir: &Path) -> Result<Option<i64>> {
+    Ok(Log::open(data_dir, &[0; 32])?.latest_time())
+}
+
+/// `None`: there is nothing to try the key on.
+pub(crate) fn key_fits(data_dir: &Path, root_key: &[u8; 32]) -> Result<Option<bool>> {
+    Ok(match Log::open(data_dir, root_key)?.key_fits()? {
+        KeyFits::Yes => Some(true),
+        KeyFits::No => Some(false),
+        KeyFits::Unknown => None,
+    })
+}
+
+/// Make a database from the older files in a new file, with every check of the
+/// move, and leave the folder as it is.
+pub(crate) fn into(data_dir: &Path, root_key: &[u8; 32], target: &Path) -> Result<()> {
+    let handlers = crate::engine::handlers::all(&[])?;
+    let start = Start { data_dir, root_key, accept_unmatched_root_key: false, modules: &[], handlers: &handlers };
+    make(&start, target).map(drop)
 }
 
 fn refuse(data_dir: &Path, detail: String) -> WabiError {
@@ -326,6 +362,9 @@ fn make(start: &Start, unfinished: &Path) -> Result<String> {
             count_votes_again(state, &mut log)?;
         }
         state.write(|sql| {
+            if let Some(time) = log.latest_time() {
+                schema::write_about(sql, schema::LATEST_TIME, time).map_err(sql_error)?;
+            }
             schema::write_about(sql, IMPORTED_AT, now_micros())
                 .and_then(|()| schema::write_about(sql, IMPORTED_LOG, log.newest() as i64))
                 .map_err(sql_error)
