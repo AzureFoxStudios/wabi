@@ -43,6 +43,19 @@ describe('reading', () => {
 		expect(doc.links[0].from).toBe('Rain, wind: all of it');
 		expect(readFlowText(writeFlowText(doc)).doc).toEqual(doc);
 	});
+	test('a part may say its name first', () => {
+		const one = readFlowText('source Work: one every 1-3 h\nstore Coins: starts 5\nWork -> Coins');
+		const other = readFlowText('Work: source, one every 1-3 h\nCoins: store, starts 5\nWork -> Coins');
+		expect(other.mistakes).toEqual([]);
+		expect(other.doc).toEqual(one.doc);
+	});
+	test('no word is known just because every object has it', () => {
+		for (const word of ['constructor', 'toString', '__proto__']) {
+			const { doc, mistakes } = readFlowText(`${word} X: 5\nX: ${word}\nlength: 3 ${word}\nsource Y: 1 every 2 ${word}\nY -> Z`);
+			expect(mistakes.length).toBeGreaterThan(2);
+			expect(doc.parts.map((part) => part.kind)).toEqual(['source', 'goal']);
+		}
+	});
 	test('names are found whatever their capitals', () => {
 		const { doc } = readFlowText('store Coins\ntap -> coins\nCOINS -> Hat');
 		expect(doc.parts.map((one) => one.id)).toEqual(['Coins', 'tap', 'Hat']);

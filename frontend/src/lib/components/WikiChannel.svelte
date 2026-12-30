@@ -49,6 +49,7 @@
 	import type { MenuEntry } from './context-menu/ContextMenu.svelte';
 	import { initObjectRefRegistry, registerObjectRef, slugify } from '$lib/objectRefRegistry';
 	import { parseMessage } from '$lib/markdown';
+	import { flowMaps } from '$lib/flow/show';
 	import UserPopout from './UserPopout.svelte';
 	import { users as presenceUsers, currentUser as presenceCurrentUser } from '$lib/presenceIdentity';
 	import type { User } from '$lib/socket-types';
@@ -1096,7 +1097,7 @@
 							{/if}
 							{#if previewing}
 								<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-								<div class="w-prose wiki-prose wiki-preview" on:click={handlePreviewClick}>{#if newPageBody.trim()}{@html renderWikiBody(newPageBody)}{:else}<p class="wiki-preview-empty">{$_('wiki.nothing_to_preview')}</p>{/if}</div>
+								<div class="w-prose wiki-prose wiki-preview" use:flowMaps={{ html: newPageBody, mode: 'page' }} on:click={handlePreviewClick}>{#if newPageBody.trim()}{@html renderWikiBody(newPageBody)}{:else}<p class="wiki-preview-empty">{$_('wiki.nothing_to_preview')}</p>{/if}</div>
 							{:else}
 								{#key editorEpoch}
 									<WritingEditor bind:this={writer} value={newPageBody} onchange={(value) => { newPageBody = value; }} ariaLabel="Page text" placeholder={WRITING_PLACEHOLDER} readonly={creatingPage} hang={hangMarkers} onimage={() => imageInput?.click()} imageBusy={imageUploading} class="wiki-writer" />
@@ -1189,7 +1190,7 @@
 							{/if}
 							{#if previewing}
 								<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-								<div class="w-prose wiki-prose wiki-preview" on:click={handlePreviewClick}>{#if editBody.trim()}{@html renderWikiBody(editBody)}{:else}<p class="wiki-preview-empty">{$_('wiki.nothing_to_preview')}</p>{/if}</div>
+								<div class="w-prose wiki-prose wiki-preview" use:flowMaps={{ html: editBody, mode: 'page' }} on:click={handlePreviewClick}>{#if editBody.trim()}{@html renderWikiBody(editBody)}{:else}<p class="wiki-preview-empty">{$_('wiki.nothing_to_preview')}</p>{/if}</div>
 							{:else}
 								{#key editorEpoch}
 									<WritingEditor bind:this={writer} value={editBody} onchange={(value) => { editBody = value; }} ariaLabel="Page text" placeholder={WRITING_PLACEHOLDER} readonly={saveState === 'saving'} hang={hangMarkers} onimage={() => imageInput?.click()} imageBusy={imageUploading} class="wiki-writer" />
@@ -1251,7 +1252,7 @@
 								<WikiChanges before={viewRevision} after={versionAfter} label={$_('wiki.changed_by', {values: {name}})} />
 							{/if}
 							<!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
-							<div class="w-prose wiki-prose" bind:this={proseEl} on:click={handleBodyClick}>{@html renderedBody}</div>
+							<div class="w-prose wiki-prose" bind:this={proseEl} use:flowMaps={{ html: renderedBody, mode: 'page' }} on:click={handleBodyClick}>{@html renderedBody}</div>
 							{#if mentionOpen}<UserPopout user={mentionedUser} bind:isOpen={mentionOpen} anchorElement={mentionAnchor} isOwnProfile={mentionedUser?.dbUserId === $presenceCurrentUser?.dbUserId} />{/if}
 							<section class="wiki-sources" tabindex="-1" bind:this={sourceList} aria-label={$_('wiki.sources')}>
 								<h2>{$_('wiki.sources')} <span class="w-count">{sources.length}</span></h2>

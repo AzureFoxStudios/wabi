@@ -27,7 +27,8 @@ export function howLong(span: Span, { say, locale }: Words): string {
 	if (span.unit === 'round') return say('flow.rounds', { values: { n: varies ? `${amount(span.from, locale)}–${amount(span.to, locale)}` : span.from } });
 	const format = new Intl.NumberFormat(locale, { style: 'unit', unit: UNIT[span.unit], unitDisplay: 'long', maximumFractionDigits: 1 });
 	if (!varies) return format.format(span.from);
-	return 'formatRange' in format ? (format as Intl.NumberFormat & { formatRange: (a: number, b: number) => string }).formatRange(span.from, span.to) : `${amount(span.from, locale)}–${format.format(span.to)}`;
+	const { formatRange } = format as unknown as { formatRange?: (from: number, to: number) => string };
+	return formatRange ? formatRange.call(format, span.from, span.to) : `${amount(span.from, locale)}–${format.format(span.to)}`;
 }
 
 /** "9 minutes", and "3 hours" once minutes say little. */

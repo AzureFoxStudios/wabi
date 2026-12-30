@@ -28,10 +28,10 @@ export class FlowRun {
 	#seen = $state(false);
 	#leads = $state(false);
 	#calm: boolean;
-	tape: FlowTape = $derived(recordRun(this.doc, this.choices));
+	tape: FlowTape = $derived.by(() => recordRun(this.doc, this.choices));
 	round: number = $derived(Math.min(this.tape.rounds, roundAt(this.tape.pace, this.seconds)));
 	frame: number = $derived(frameAt(this.tape, this.round));
-	player: string = $derived(playerOf(this.doc, this.choices)?.name ?? '');
+	player: string = $derived.by(() => playerOf(this.doc, this.choices)?.name ?? '');
 	touched: boolean = $derived(Object.values(this.choices).some((value) => (typeof value === 'object' ? Object.keys(value).length > 0 : value !== undefined && value !== false)));
 	playing: boolean = $derived(this.#wanted && this.#seen && this.#leads);
 	#listeners = new Set<(seconds: number) => void>();
@@ -72,7 +72,8 @@ export class FlowRun {
 			if (leader === this) {
 				leader = null;
 				this.#leads = false;
-				[...waiting].at(-1)?.#lead();
+				const next = [...waiting].at(-1);
+				if (next) next.#lead();
 			}
 		}
 	}

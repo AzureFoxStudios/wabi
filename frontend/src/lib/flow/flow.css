@@ -1,0 +1,43 @@
+/* The small first picture of a flow map: its title and the longest way through it, drawn from the
+   text alone. It stands there until the player is loaded, at about the height the map will have. */
+.flow-place {
+	margin: 10px 0;
+	white-space: normal;
+}
+.flow-sketch {
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	padding: 14px 16px 16px;
+	border: var(--w-bw) solid var(--w-line);
+	border-radius: var(--radius-lg);
+	background: var(--w-bg2);
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.flow-sketch strong {
+	color: var(--w-text);
+	font: var(--w-t-subhead);
+}
+.flow-sketch__way {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	align-items: center;
+	padding: 24px 0 12px;
+}
+.flow-sketch__way span {
+	max-width: 100%;
+	padding: 6px 14px;
+	border: 1.5px solid color-mix(in srgb, var(--w-text) 40%, transparent);
+	border-radius: 999px;
+	color: var(--w-text);
+	text-align: center;
+	overflow-wrap: anywhere;
+}
+.flow-sketch__way i {
+	flex: 1;
+	width: 1.5px;
+	min-height: 20px;
+	background: color-mix(in srgb, var(--w-text) 40%, transparent);
+}

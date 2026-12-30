@@ -4,34 +4,61 @@
 // flow maps is loaded, and most people never load the rest.
 // ---------------------------------------------------------------------------
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*flow[ \t]*\n([\s\S]*?)(?:\n? {0,3}\1[ \t]*(?=\n|$(?![\s\S]))|$(?![\s\S]))/gim;
+const FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*flow(?:[ \t][^\n]*)?\n([\s\S]*?)(?:\n? {0,3}\1[ \t]*(?=\n|$(?![\s\S]))|$(?![\s\S]))/gim;
 
-export const hasFlow = (text: string): boolean => /(?:`{3}|~{3})[ \t]*flow[ \t]*(?:\n|$)/i.test(text);
+export const hasFlow = (text: string): boolean => /(?:`{3}|~{3})[ \t]*flow(?:\s|$)/i.test(text);
+
+const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/**
+ * For a Markdown renderer: the code block of a flow map, marked so that show.ts finds it. False for
+ * any other language.
+ */
+export const flowBlock = (lang: string | undefined, code: string): string | false =>
+	/^flow(?:\s|$)/i.test(lang ?? '') ? `<pre class="language-flow"><code>${escape(code)}</code></pre>` : false;
+
+/** For a page that allows no classes: takes away every one but the mark of a flow map. */
+export function onlyFlowClasses(root: ParentNode): void {
+	for (const node of root.querySelectorAll('[class]')) if (node.tagName !== 'PRE' || node.className !== 'language-flow') node.removeAttribute('class');
+}
 
 export interface FlowSketch {
 	title: string;
 	about: string;
-	/** The first way through the map, for the small picture that stands there until it plays. */
+	/** The longest way through the map, for the small picture that stands there until it plays. */
 	way: string[];
 }
 
 /** The little that can be told without reading the whole map. */
 export function sketchOf(source: string): FlowSketch {
 	const head = (word: string) => source.match(new RegExp(`^[ \\t]*${word}:[ \\t]*(.+)$`, 'im'))?.[1].trim() ?? '';
-	const next = new Map<string, string>();
-	const into = new Set<string>();
+	const next = new Map<string, Set<string>>();
 	let lines = 0;
 	for (const line of source.split('\n')) {
 		if (!line.includes('->') || /^\s*[-*]\s/.test(line) || ++lines > 200) continue;
-		const names = line.split(/:(?=(?:[^"]*"[^"]*")*[^"]*$)/)[0].split('->').map((name) => name.trim().replace(/^"(.*)"$/, '$1'));
-		for (let i = 0; i + 1 < names.length; i++) {
-			if (!names[i] || !names[i + 1]) continue;
-			if (!next.has(names[i])) next.set(names[i], names[i + 1]);
-			into.add(names[i + 1]);
-		}
+		const names = line.split(/:(?=(?:[^"]*"[^"]*")*[^"]*$)/)[0].split('->').map((name) => name.trim().replace(/^"(.*)"$/, '$1').slice(0, 40));
+		for (let i = 0; i + 1 < names.length; i++) if (names[i] && names[i + 1]) next.set(names[i], (next.get(names[i]) ?? new Set()).add(names[i + 1]));
 	}
-	const way: string[] = [];
-	for (let at = [...next.keys()].find((name) => !into.has(name)) ?? [...next.keys()][0]; at !== undefined && way.length < 5 && !way.includes(at); at = next.get(at)!) way.push(at.slice(0, 40));
+	// How far it goes on from each part. Back at one that is still being asked for is a circle: that adds nothing.
+	const on = new Map<string, string[]>();
+	const from = (name: string, deep: number): string[] => {
+		const known = on.get(name);
+		if (known) return known;
+		on.set(name, []);
+		let best: string[] = [];
+		if (deep < 40) for (const to of next.get(name) ?? []) {
+			const way = from(to, deep + 1);
+			if (way.length > best.length) best = way;
+		}
+		const way = [name, ...best].slice(0, 12);
+		on.set(name, way);
+		return way;
+	};
+	let way: string[] = [];
+	for (const name of next.keys()) {
+		const found = from(name, 0);
+		if (found.length > way.length) way = found;
+	}
 	return { title: head('title').slice(0, 120), about: head('about').slice(0, 300), way };
 }
 
@@ -40,7 +67,7 @@ export function flowsAsWords(text: string): string {
 	if (!hasFlow(text)) return text;
 	return text.replace(FENCE, (_, __, source: string) => {
 		const { title, way } = sketchOf(source);
-		return title || way.join(' → ') || 'Flow map';
+		return title || way.slice(0, 5).join(' → ') || 'Flow map';
 	});
 }
 

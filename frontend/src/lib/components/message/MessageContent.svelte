@@ -3,6 +3,7 @@
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { unreadableDetail } from '$lib/e2eeUnreadable';
 	import { parseMessage } from '$lib/markdown';
+	import { flowMaps } from '$lib/flow/show';
 	import { emojis } from '$lib/emoji-store';
 	import { isSticker, largeEmotes } from '$lib/emoteSize';
 	import { bundledSticker, namesPicture } from '$lib/stickers/catalog';
@@ -165,6 +166,8 @@
 			const root = getComputedStyle(document.documentElement);
 			const scale = Number.parseFloat(root.getPropertyValue('--w-fs')) || 1;
 			// A table is looked over at one glance, so it gets twice the room before it folds.
+			// A flow map is for looking at whole, and its player has its own way to open big.
+			if (body.querySelector('.flow-place')) { textCollapsible = false; return; }
 			const limit = (body.querySelector('.md-table') ? 44 : 22) * (Number.parseFloat(root.fontSize) || 16) * scale;
 			textCollapsible = body.scrollHeight > limit + 1;
 		};
@@ -443,7 +446,7 @@
 		{#if !albumAnnouncement && messageText && (message.files ? messageText !== `Shared ${message.files.length} files` : messageText !== `Shared: ${message.fileName}`)}
 			<!-- svelte-ignore a11y-click-events-have-key-events -->
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
-			<div class="markdown-content" on:click={onHandleMarkdownContentClick}>
+			<div class="markdown-content" use:flowMaps={{ html: messageText }} on:click={onHandleMarkdownContentClick}>
 				{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice })}{/if}
 			</div>
 		{/if}
@@ -475,7 +478,7 @@
 		<div class="message-text" class:is-clamped={textCollapsible && !textExpanded} use:measureLongText>
 			<!-- svelte-ignore a11y-click-events-have-key-events -->
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
-			<div class="markdown-content" data-emotes={largeEmotes(showTranslation ? (translatedText ?? '').replace(/</g, '&lt;') : body)} on:click={onHandleMarkdownContentClick}>
+			<div class="markdown-content" data-emotes={largeEmotes(showTranslation ? (translatedText ?? '').replace(/</g, '&lt;') : body)} use:flowMaps={{ html: body }} on:click={onHandleMarkdownContentClick}>
 				{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html body}{/if}
 			</div>
 		</div>

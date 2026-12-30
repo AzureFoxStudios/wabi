@@ -27,15 +27,17 @@ export interface FlowReading {
 	mistakes: FlowMistake[];
 }
 
-const KIND_WORDS: Record<string, PartKind> = {
+/** Nobody's word finds what every object has anyway, such as "constructor". */
+const wordList = <T>(words: Record<string, T>): Record<string, T | undefined> => Object.assign(Object.create(null), words);
+const KIND_WORDS = wordList<PartKind>({
 	...(Object.fromEntries(PART_KINDS.map((kind) => [kind, kind])) as Record<PartKind, PartKind>),
 	// What people who know other tools type anyway.
 	pool: 'store', converter: 'step', trader: 'step', gate: 'chance', drain: 'exit', end: 'goal'
-};
-const UNIT_WORDS: Record<string, TimeUnit> = {
+});
+const UNIT_WORDS = wordList<TimeUnit>({
 	s: 's', sec: 's', secs: 's', second: 's', seconds: 's', min: 'min', mins: 'min', minute: 'min', minutes: 'min',
 	h: 'h', hour: 'h', hours: 'h', day: 'day', days: 'day', round: 'round', rounds: 'round'
-};
+});
 const NUMBER = String.raw`\d+(?:\.\d+)?`;
 const VALUE = String.raw`(?:${NUMBER}|\{[^}]+\})`;
 
@@ -71,6 +73,10 @@ const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLow
 function num(text: string): Num {
 	return text.startsWith('{') ? bare(text.slice(1, -1)) : Number(text);
 }
+
+const DIGITS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+/** "one every minute" is how people say it. */
+const inDigits = (text: string) => text.replace(/^(one|two|three|four|five|six|seven|eight|nine|ten)\b/i, (word) => String(DIGITS.indexOf(word.toLowerCase()) + 1));
 
 /** "4 in 10", "1/12", "40%", "{Tips}%": in percent. */
 function percent(text: string): Num | null {
@@ -251,7 +257,8 @@ export function readFlowText(source: string): FlowReading {
 			rules.push({ line, part, text: rest });
 			return;
 		}
-		for (const prop of cut(rest, ',').filter(Boolean)) {
+		for (const raw of cut(rest, ',').filter(Boolean)) {
+			const prop = inDigits(raw);
 			if (common(part, prop)) continue;
 			let found: RegExpMatchArray | null;
 			if (kind === 'source') {
@@ -283,7 +290,7 @@ export function readFlowText(source: string): FlowReading {
 					continue;
 				}
 			} else if (kind === 'store') {
-				if ((found = prop.match(new RegExp(String.raw`^(?:start|starts with)\s+(${VALUE})(?:\s.*)?$`, 'i')))) {
+				if ((found = prop.match(new RegExp(String.raw`^starts?(?:\s+with|\s+at)?\s+(${VALUE})(?:\s.*)?$`, 'i')))) {
 					part.start = useOf(line, num(found[1]));
 					continue;
 				}
@@ -450,7 +457,13 @@ export function readFlowText(source: string): FlowReading {
 			doc.loop = { name, steps: [], links: [] };
 			loopOpen = true;
 		} else if (!rest && parts.has(bare(text).toLowerCase())) continue;
-		else wrong(line, 'line', text);
+		else {
+			// "Coins: store, starts 5" is the same thing the other way round.
+			const [turned = '', ...props] = cut(rest, ',');
+			const kind = KIND_WORDS[turned.toLowerCase()];
+			if (kind && kind !== 'rule' && bare(head)) readPart(line, kind, bare(head).slice(0, 80), props.join(', '));
+			else wrong(line, 'line', text);
+		}
 	}
 
 	// What is only known once every line was read.

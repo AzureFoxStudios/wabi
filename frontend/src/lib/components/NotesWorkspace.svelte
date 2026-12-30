@@ -39,6 +39,7 @@
 	import { markdownNotebook } from '$lib/notes/markdownImport';
 	import { noteSnippet } from '$lib/notes/snippet';
 	import { renderNote } from '$lib/notes/render';
+	import { flowMaps } from '$lib/flow/show';
 	import { parseNoteLinks } from '$lib/notes/links';
 	import { noteCompletionExtension } from '$lib/notes/completion';
 	import { NOTE_COLOR_NAMES, noteColorIndex, noteListDate, noteProblem, noteSaveWord } from '$lib/notes/notesView';
@@ -573,7 +574,7 @@
 										{/key}
 									</div>
 									{#if reading}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-									<article class="note-read w-prose" aria-label={$_('notebook.reading_view')} onclick={followRenderedLink}>{@html renderedNote}</article>{/if}
+									<article class="note-read w-prose" aria-label={$_('notebook.reading_view')} use:flowMaps={{ html: renderedNote, mode: 'page' }} onclick={followRenderedLink}>{@html renderedNote}</article>{/if}
 									{#if outgoing.length || incoming.length}
 									<div class="note-links-row">
 										{#if outgoing.length}<span class="note-links-hint">{$_('notebook.links')}</span>{/if}

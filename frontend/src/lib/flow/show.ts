@@ -1,4 +1,5 @@
-import { sketchOf } from './fences';
+import './flow.css';
+import { hasFlow, sketchOf } from './fences';
 
 // ---------------------------------------------------------------------------
 // The one door between a text and its flow maps. Every place that shows text
@@ -10,71 +11,87 @@ import { sketchOf } from './fences';
 // ---------------------------------------------------------------------------
 
 export interface FlowPlace {
-	/** What is inside the element. When it changes, the maps are looked for again. */
+	/** What stands in the element, as HTML or as the text it comes from. When it changes, the maps are looked for again. */
 	html: string;
 	/** card: one view at a time, for a conversation. page: everything below each other. */
-	mode?: 'card' | 'page';
+	mode?: Mode;
 }
+type Mode = 'card' | 'page';
 
 interface Shown {
+	/** The code block the map was written in. It stays, unseen, because {@html} owns it. */
 	pre: HTMLElement;
 	host: HTMLElement;
 	source: string;
 	stop: () => void;
 }
 
-const MARKS = 'pre.language-flow, pre > code.language-flow, pre[data-reader-language="flow"], pre > code[data-reader-language="flow"]';
+const MARKS = 'pre.language-flow, pre[data-reader-language="flow"]';
 /** How high a map was the last time, so that nothing jumps when it comes back. */
 const heights = new Map<string, number>();
 
-/** Is there a map in this rendered text? Cheap enough to ask for every message. */
-export const holdsFlow = (html: string): boolean => html.includes('language-flow') || html.includes('data-reader-language="flow"');
+/** Is there a map in this? Cheap enough to ask for every message. */
+export const holdsFlow = (html: string): boolean => html.includes('language-flow') || html.includes('data-reader-language="flow"') || hasFlow(html);
 
 export function flowMaps(node: HTMLElement, place: FlowPlace) {
 	let shown: Shown[] = [];
-	let mode = place.mode ?? 'card';
+	let mode: Mode = place.mode ?? 'card';
 	let html = place.html;
 	let gone = false;
 
 	const look = () => {
 		if (gone) return;
-		const found = new Set([...node.querySelectorAll<HTMLElement>(MARKS)].map((mark) => (mark.tagName === 'PRE' ? mark : mark.parentElement!)));
-		// {@html} throws its old elements away without a word; what belonged to them has to go too.
-		shown = shown.filter((one) => {
-			if (found.has(one.pre) && one.pre.textContent === one.source) return true;
-			one.stop();
-			return false;
+		const found = [...node.querySelectorAll<HTMLElement>(MARKS)].filter((pre) => !pre.closest('.flow-place'));
+		// {@html} throws its old elements away without a word. A map that is still in the new text moves
+		// over and plays on; the others have to go.
+		const lost = shown.filter((one) => !found.includes(one.pre) || one.pre.textContent !== one.source);
+		const kept = shown.filter((one) => !lost.includes(one));
+		shown = found.map((pre) => {
+			const same = kept.find((one) => one.pre === pre);
+			if (same) return same;
+			const at = lost.findIndex((one) => one.source === pre.textContent);
+			if (at < 0) return show(pre, mode);
+			const [moved] = lost.splice(at, 1);
+			moved.pre = pre;
+			pre.style.display = 'none';
+			pre.after(moved.host);
+			return moved;
 		});
-		for (const pre of found) if (!shown.some((one) => one.pre === pre)) shown.push(show(pre, mode));
+		for (const one of lost) one.stop();
+	};
+	const clear = () => {
+		for (const one of shown) one.stop();
+		shown = [];
 	};
 	if (holdsFlow(html)) look();
 	return {
 		update(next: FlowPlace) {
-			if (next.html === html && (next.mode ?? 'card') === mode) return;
+			const nextMode = next.mode ?? 'card';
+			if (next.html === html && nextMode === mode) return;
+			if (nextMode !== mode) clear();
 			html = next.html;
-			mode = next.mode ?? 'card';
+			mode = nextMode;
+			// After {@html} has put the new text in.
 			if (shown.length || holdsFlow(html)) queueMicrotask(look);
 		},
 		destroy() {
 			gone = true;
-			for (const one of shown) one.stop();
-			shown = [];
+			clear();
 		}
 	};
 }
 
-function show(pre: HTMLElement, mode: 'card' | 'page'): Shown {
+function show(pre: HTMLElement, mode: Mode): Shown {
 	const source = pre.textContent ?? '';
+	const { box, height } = sketch(source);
 	const host = document.createElement('div');
 	host.className = 'flow-place';
-	const key = () => `${mode} ${Math.round(host.clientWidth / 20)} ${source}`;
-	host.append(sketch(source));
-	pre.hidden = true;
+	host.append(box);
+	pre.style.display = 'none';
 	pre.after(host);
-	const known = heights.get(key());
-	if (known) host.style.minHeight = `${known}px`;
-	// A tap on the map is a tap on the map, not on the message around it, and holding a slider is no long press.
-	for (const kind of ['click', 'dblclick'] as const) host.addEventListener(kind, (event) => event.stopPropagation());
+	const key = () => `${mode} ${Math.round(host.clientWidth / 20)} ${source}`;
+	box.style.minHeight = `${heights.get(key()) ?? height}px`;
+	// Holding a slider is no long press on the message.
 	host.addEventListener('touchstart', (event) => (event.target as Element).closest('input') && event.stopPropagation(), { passive: true });
 
 	let stopped = false;
@@ -85,6 +102,7 @@ function show(pre: HTMLElement, mode: 'card' | 'page'): Shown {
 			const [{ mount, unmount }, { default: FlowCard }] = await Promise.all([import('svelte'), import('./FlowCard.svelte')]);
 			if (stopped) return;
 			const card = document.createElement('div');
+			host.style.minHeight = `${host.offsetHeight}px`;
 			const app = mount(FlowCard, { target: card, props: { source, mode } });
 			host.replaceChildren(card);
 			requestAnimationFrame(() => (host.style.minHeight = ''));
@@ -97,42 +115,44 @@ function show(pre: HTMLElement, mode: 'card' | 'page'): Shown {
 				void unmount(app);
 			};
 		} catch (error) {
-			// No line right now: the text itself is still there to read, and scrolling back tries again.
+			// No line right now. The sketch stays, and it tries again.
 			console.warn('[flow] the player did not load', error);
-			pre.hidden = false;
-			if (!stopped) setTimeout(() => !stopped && watch.observe(host), 5000);
+			setTimeout(() => !stopped && watch.observe(host), 5000);
 		}
 	};
 	const watch = new IntersectionObserver((entries) => entries.some((entry) => entry.isIntersecting) && void play(), { rootMargin: '240px 0px' });
 	watch.observe(host);
-	return {
+	const one: Shown = {
 		pre, host, source,
 		stop() {
 			stopped = true;
 			watch.disconnect();
 			off?.();
 			host.remove();
-			pre.hidden = false;
+			one.pre.style.display = '';
 		}
 	};
+	return one;
 }
 
-/** Title, a line about it and the first way through, drawn with nothing but what the page has already. */
-function sketch(source: string): HTMLElement {
+/** Title, a line about it and the longest way through, drawn with nothing but what the page has already. */
+function sketch(source: string): { box: HTMLElement; height: number } {
 	const { title, about, way } = sketchOf(source);
 	const box = document.createElement('div');
 	box.className = 'flow-sketch';
-	const add = (tag: string, text: string, name = '') => {
-		const el = document.createElement(tag);
-		el.textContent = text;
-		if (name) el.className = name;
-		return el;
+	const add = (to: HTMLElement, tag: string, text = '') => {
+		const element = document.createElement(tag);
+		element.textContent = text;
+		to.append(element);
+		return element;
 	};
-	if (title) box.append(add('strong', title));
-	if (about) box.append(add('p', about));
-	const path = document.createElement('div');
+	if (title) add(box, 'strong', title);
+	if (about) add(box, 'span', about);
+	const path = add(box, 'div');
 	path.className = 'flow-sketch__way';
-	way.forEach((name) => path.append(add('span', name)));
-	box.append(path);
-	return box;
+	way.forEach((name, i) => {
+		if (i) add(path, 'i');
+		add(path, 'span', name);
+	});
+	return { box, height: 300 + 95 * way.length };
 }
