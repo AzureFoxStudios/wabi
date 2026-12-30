@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { albumItemKind, formatBytes, formatTimestamp, isImageAlbumItem, isVideoAlbumItem, resolveAlbumAssetUrl } from './mediaAlbumHelpers';
+	import { albumItemKind, formatBytes, formatTimestamp, isImageAlbumItem, isVideoAlbumItem, listedAlbumPicture, resolveAlbumAssetUrl } from './mediaAlbumHelpers';
 	import { _, dateLocale } from '$lib/i18n';
 	import Icon from '../ui/Icon.svelte';
 	import SpoilerCover from '../ui/SpoilerCover.svelte';
@@ -48,7 +48,7 @@
 		>
 			<SpoilerCover on={covered} small>
 			{#if isImageAlbumItem(item)}
-				<img src={resolveAlbumAssetUrl(item.attachmentUrl)} alt={covered ? '' : item.attachmentName} loading="lazy" decoding="async" />
+				<img src={listedAlbumPicture(item)} alt={covered ? '' : item.attachmentName} loading="lazy" decoding="async" />
 			{:else}
 				<video muted playsinline preload="metadata"><source src={resolveAlbumAssetUrl(item.attachmentUrl)} type={item.attachmentMime || undefined} /></video>
 			{/if}

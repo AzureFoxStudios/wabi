@@ -88,6 +88,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 	mock.module('$lib/authSession', () => ({
 		getAuthToken: () => authToken,
 		getGuestSessionId: () => null,
+		sameSignIn: (a: string, b: string) => a === b,
 		authSessionGeneration: () => 0,
 		onAuthSessionCleared: (fn: (server: string) => void) => {
 			sessionClearListeners.add(fn);
@@ -124,6 +125,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 		},
 		setMediaAlbumItemWords: (_token: string, albumId: number, itemId: number, words: { name: string; caption: string | null }) => wordsImpl(albumId, itemId, words)
 	}));
+	mock.module('$lib/components/chat/smallCopy', () => ({ addSmallCopy: async () => undefined, makeSmallCopy: async () => null }));
 	mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
 	mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => 'test-realm' }));
 	mock.module('./groupAccess', () => ({
