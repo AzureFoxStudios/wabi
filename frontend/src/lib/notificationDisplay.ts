@@ -6,6 +6,9 @@
 import { browser } from '$app/environment';
 import { brandName } from '$lib/branding';
 import type { Message } from '$lib/socket-types';
+import { get } from 'svelte/store';
+import { _ } from '$lib/i18n';
+import { quotedWords, quoteState } from '$lib/messageQuote';
 import { isTauriRuntime } from '$lib/tauri-platform';
 import { sendTauriNotification } from '$lib/tauri-notifications';
 import {
@@ -60,7 +63,8 @@ export function messageMentionsUser(message: Message, username?: string | null):
 	}
 
 	if (!username) return false;
-	const userPattern = new RegExp(`(^|[\\s(])@${escapeRegExp(username)}\\b`, 'i');
+	// What may stand before and after a name: as the message draws it, and as the server reads it.
+	const userPattern = new RegExp(`(^|[\\s(*|])@${escapeRegExp(username)}(?![\\w-]|\\.[\\w-])`, 'i');
 	return userPattern.test(text);
 }
 
@@ -171,7 +175,11 @@ export function showNotification(
 		rawText.length >= 48 &&
 		!/[\s]/.test(rawText) &&
 		/^[A-Za-z0-9+/=_-]+$/.test(rawText);
-	const shouldHidePreview = Boolean(msg.encrypted || msg.iv || looksLikeCiphertext);
+	// It comes from a server that isn't open here, so nothing that was opened or switched here counts for it.
+	const state = quoteState(msg, (_id, marked) => marked);
+	const shouldHidePreview = Boolean(msg.encrypted || msg.iv || looksLikeCiphertext || state === 'sealed');
+	const preview = (words: string): string =>
+		!showMessagePreview || shouldHidePreview ? 'New message' : state === 'covered' ? get(_)('gallery.spoiler') : words;
 	const fallbackTitle = typeof (msg as unknown as { title?: string }).title === 'string'
 		? String((msg as unknown as { title?: string }).title).trim()
 		: '';
@@ -193,15 +201,15 @@ export function showNotification(
 	switch (msg.type) {
 		case 'text':
 			title = isMention ? `Mention from ${userPrefix}` : userPrefix;
-			body = showMessagePreview && !shouldHidePreview ? msg.text : 'New message';
+			body = preview(quotedWords(msg.text));
 			break;
 		case 'gif':
 			title = userPrefix;
-			body = showMessagePreview && !shouldHidePreview ? 'Sent a GIF' : 'New message';
+			body = preview('Sent a GIF');
 			break;
 		case 'file':
 			title = userPrefix;
-			body = showMessagePreview && !shouldHidePreview ? `Sent a file: ${msg.fileName}` : 'New message';
+			body = preview(`Sent a file: ${msg.fileName}`);
 			break;
 	}
 
