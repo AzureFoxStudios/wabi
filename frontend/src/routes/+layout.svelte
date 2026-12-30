@@ -35,6 +35,7 @@
 	import LocalVisualEffectsHost from '$lib/effects/LocalVisualEffectsHost.svelte';
 	import ConnectionBadge from '$lib/effects/ConnectionBadge.svelte';
 	import DowntimeNotice from '$lib/components/DowntimeNotice.svelte';
+	import { connected } from '$lib/socketConnectionState';
 	import { startSocketErrorToasts } from '$lib/socketErrorToasts';
 	import { toast } from '$lib/toast';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -301,10 +302,12 @@ function isLocalPreviewHost(): boolean {
 			});
 		});
 
-		// Shared documents somebody closed before everything in them had gone out.
-		scheduleNonCritical(() => {
-			void import('$lib/workspaces/waiting').then(({ installOutbox }) => { if (!gone) cleanupOutbox = installOutbox(); }, () => {});
+		// Shared documents somebody closed before everything in them had gone out. Not before somebody is signed in: the
+		// sign-in page has to be there quickly, and this brings a part of the app along.
+		const waitForSignIn = connected.subscribe((on) => {
+			if (on) void import('$lib/workspaces/waiting').then(({ installOutbox }) => { if (!gone && cleanupOutbox === waitForSignIn) { waitForSignIn(); cleanupOutbox = installOutbox(); } }, () => {});
 		});
+		cleanupOutbox = waitForSignIn;
 
 		// NOTE: Socket initialization is handled ONLY by +page.svelte
 		// This prevents duplicate connections when both layout and page mount
