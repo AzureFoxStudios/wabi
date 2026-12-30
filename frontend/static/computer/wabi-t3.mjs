@@ -166,6 +166,8 @@ export function pick({ options = [], multiSelect }, text) {
 }
 const plain = (title) => title.replace(/[[\]\\\n]/g, ' ');
 const RUNNING = new Set(['preparing', 'queued', 'starting', 'running']);
+/** T3 Code hands out a message while it is still being written, and marks it. */
+const written = (item) => !['pending', 'running', 'waiting'].includes(item.status);
 /** T3 Code's word "waiting" is about work in the background, not about the person. */
 const doing = (thread) => thread.waitingForInput || thread.pendingRequestCount ? 'waits for you' : RUNNING.has(thread.status) ? 'working' : thread.status === 'waiting' ? 'waits for something in the background' : thread.status === 'failed' ? 'ended with an error' : 'finished';
 
@@ -426,7 +428,7 @@ export class Bridge {
 		state.look = own ? null : wanted; save(state);
 		const { thread, items } = await this.t3.tool('t3_thread_read', { threadId, ...place, limit: 60, maxCharsPerItem: 20_000 });
 		const title = plain(thread.title);
-		const words = items.filter((item) => item.text?.trim()).sort((a, b) => a.position - b.position);
+		const words = items.filter((item) => item.text?.trim() && written(item)).sort((a, b) => a.position - b.position);
 		const told = words.filter((item) => item.type === 'user_message').at(-1);
 		const said = words.filter((item) => item.type === 'assistant_message').at(-1);
 		const short = (text) => text.length > 500 ? `${text.slice(0, 500).replace(/[\uD800-\uDBFF]$/, '')} …` : text;

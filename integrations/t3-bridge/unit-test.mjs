@@ -138,6 +138,15 @@ test('another chat is read and never written to', async () => {
 	await bridge.take('!back'); assert.equal(bridge.state.look, null);
 	assert(t3.calls.every(([name, args]) => ['t3_thread_wait', 't3_thread_read'].includes(name) || (name === 't3_pending_request' && args.action !== 'respond')));
 });
+test('a message that is still being written is not shown', async () => {
+	const items = [{ position: 1, type: 'user_message', createdBy: 'user', text: 'Plant beans' }, { position: 2, type: 'assistant_message', text: 'Whole words' }, { position: 3, type: 'assistant_message', status: 'running', text: 'Half a sent' }];
+	const t3 = door({ t3_thread_read: () => ({ thread: { title: 'Garden', status: 'running', link: '[Garden](t3-thread://v2/env-1/garden)' }, items }) });
+	const bridge = new Bridge({ ...base(), list: [{ id: 'garden', title: 'Garden' }] }, door({}), t3), all = said(bridge);
+	await bridge.take('!open 1'); assert.match(all.at(-1), /Whole words$/); assert.doesNotMatch(all.join(), /Half/);
+	items.splice(1, 1);
+	await bridge.take('!open 1'); assert.match(all.at(-1), /It has not written anything yet/); assert.doesNotMatch(all.join(), /Half/);
+});
+
 test('two quick messages do not answer a question that was not shown yet', async () => {
 	const t3 = door({ t3_pending_request: ({ action }) => action === 'list' ? { requestIds: ['q'] } : { questions: [{ id: 'a', question: 'Red?' }, { id: 'b', question: 'Delete the rest?' }] } });
 	const bridge = new Bridge({ ...base(), thread: 't', run: 'r', asked: 'q' }, door({}), t3);
