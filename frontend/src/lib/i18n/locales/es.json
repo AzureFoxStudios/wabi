@@ -1559,7 +1559,10 @@
       "formula_open": "Dos personas escribieron a la vez fórmulas distintas en {cell}. Elige primero cuál se queda.",
       "order_apart_title": "¿Aplicar este orden para todos?",
       "order_apart": "{count, plural, one {La fórmula de {cells} abarca filas que quedarán separadas. Después contará otras filas.} other {# fórmulas abarcan filas que quedarán separadas: {cells}. Después contarán otras filas.}}",
-      "order_apart_yes": "Aplicar el orden"
+      "order_apart_yes": "Aplicar el orden",
+      "move_twice": "La fórmula de {cell} usa las celdas que cortaste y también el lugar donde las pegas. Las contaría dos veces.",
+      "other_results": "{count, plural, one {{cells} muestra otro resultado desde que moviste estas celdas.} other {{cells} muestran otros resultados desde que moviste estas celdas.}}",
+      "other_results_text": "Una fórmula ya no cuenta todo lo que contaba antes. Deshacer devuelve las celdas a su sitio."
     },
     "present": {
       "private_notes": "Notas privadas · este dispositivo",

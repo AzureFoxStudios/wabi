@@ -287,7 +287,7 @@ test('a cut cell stays what it was', () => {
 });
 test('cells put down where they came from have not moved', () => {
 	const one = book({ ...numbers, C1: '=B1*2' }), place = one.at('B1');
-	expect(followMove(snapshot(one.data), place.sheet, [place], [place])).toEqual({ formulas: new Map(), apart: [], open: [] });
+	expect(followMove(snapshot(one.data), place.sheet, [place], [place])).toEqual({ formulas: new Map(), apart: [], open: [], twice: [] });
 });
 test('a formula two people wrote at once is named, never changed or passed over', () => {
 	const one = book({ B1: '1', B2: '2', B3: '50' }), place = one.at('D9');
@@ -348,4 +348,61 @@ test('a long change is one step for Undo and a small one is one piece for the ot
 	expect([one.text('A1'), pieces, undo.captureTimeout]).toEqual(['3', 1, 1]);
 	undo.undo();
 	expect(one.text('A1')).toBe('1');
+});
+/** The formulas that would count something twice, before anything is moved. */
+function twiceIn(cells: Record<string, string>, from: string[], to: string[]) {
+	const one = book(cells), places = from.map((name) => one.at(name));
+	return followMove(snapshot(one.data), places[0].sheet, places, to.map((name) => one.at(name))).twice.length;
+}
+test('cells that land where the same formula also looks are not counted twice', () => {
+	const list = { A1: '1', A2: '2', A3: '4' }, three = ['A1', 'A2', 'A3'];
+	for (const formula of ['=SUM(A1:A3,C1:C3)', '=SUM(A1:A3)+SUM(C1:C3)', '=SUM(A1:A3)+SUM(C1:C9)']) expect([formula, twiceIn({ ...list, H1: formula }, three, ['C1', 'C2', 'C3'])]).toEqual([formula, 1]);
+	expect(twiceIn({ A1: '10', H1: '=A1+D1' }, ['A1'], ['D1'])).toBe(1);
+	expect(twiceIn({ A1: '10', D1: '5', H1: '=A1+D1' }, ['A1'], ['D1'])).toBe(1);
+	expect(twiceIn({ A1: '10', A2: '5', H1: '=A1+A2' }, ['A1', 'A2'], ['A2', 'A3'])).toBe(0);
+	expect(twiceIn({ ...list, H1: '=A1/SUM(A1:A3)', H2: '=SUM(A1:A3)+E1' }, three, ['C1', 'C2', 'C3'])).toBe(0);
+	// Somebody's own sum over another list: that the number joins it is what they do.
+	expect(twiceIn({ A1: '10', D1: '1', D2: '2', H1: '=A1/SUM(D1:D5)' }, ['A1'], ['D3'])).toBe(0);
+});
+test('a sum still grows when the formula names the empty cells between, or counted the cell twice before', () => {
+	const between = book({ A1: '1', A2: '2', A3: '4', H1: '=SUM(A1:A3)+A5' });
+	between.move(['A3'], ['A6']);
+	expect([between.text('H1'), between.value('H1')]).toEqual(['=SUM(A1:A6)+A5', 7]);
+	const share = book({ A1: '1', A2: '2', A3: '4', A8: '7', H1: '=SUM(A1:A3)/SUM(A1:A9)' });
+	share.move(['A3'], ['A5']);
+	expect([share.text('H1'), share.value('H1')]).toEqual(['=SUM(A1:A5)/SUM(A1:A9)', 0.5]);
+	const other = book({ ...numbers, B7: '100', C1: '=SUM(B1:B4)+SUM(B6:B9)' });
+	other.move(['B4'], ['B6']);
+	expect([other.text('C1'), other.value('C1')]).toEqual(['=SUM(B1:B4)+SUM(B6:B9)', 115]);
+});
+test('ranges that belong together all go or none does', () => {
+	const table = { A1: 'Food', A2: 'Rent', B2: '20' }, from = ['A1', 'B1', 'A2', 'B2'], to = ['F1', 'G1', 'F2', 'G2'];
+	for (const formula of ['=SUMIF(A1:A5,"Rent",B1:B5)', '=INDEX(B1:B5,MATCH("Rent",A1:A5,0))']) {
+		const one = book({ ...table, H1: formula });
+		expect([formula, one.move(from, to), one.value('H1')]).toEqual([formula, 0, 20]);
+		expect(book({ ...table, B1: '10', G4: 'a note', H1: formula }).move(from, to)).toBe(1);
+	}
+	const empty = book({ A1: 'Food', A2: 'Rent', H1: '=SUMIF(A1:A5,"Rent",B1:B5)' });
+	expect([empty.move(from, to), empty.text('H1')]).toEqual([0, '=SUMIF(F1:F5,"Rent",G1:G5)']);
+	const half = book({ ...table, H1: '=SUMIF(A1:A5,"Rent",B1:B5)' });
+	expect([half.move(['A1', 'A2'], ['F1', 'F2']), half.text('H1'), half.value('H1')]).toEqual([0, '=SUMIF(F1:F5,"Rent",B1:B5)', 20]);
+});
+test('running totals are asked about when their heading would land among the numbers', () => {
+	const list = { A1: 'Amount', A2: '30', A3: '10', A4: '20', B2: '=SUM(A$2:A2)', B3: '=SUM(A$2:A3)', B4: '=SUM(A$2:A4)' };
+	expect(book(list).order(3, 4, 2, 1)).toBe(3);
+	const down = book(list);
+	expect([down.order(1, 2, 4, 3), ...['B2', 'B3', 'B4'].map((name) => down.value(name))]).toEqual([0, 30, 50, 60]);
+	const up = book({ A1: '1', A2: '2', A3: '4', A4: 'End', B1: '=SUM(A1:A$3)', B2: '=SUM(A2:A$3)', B3: '=SUM(A3:A$3)' });
+	expect(up.order(4, 1, 2, 3)).toBe(3);
+});
+test('ten thousand pairs with a third sheet follow in a moment', () => {
+	const one = book({}), rows = axes(orderedSheets(one.data)[0].value, 'rows'), columns = axes(orderedSheets(one.data)[0].value, 'columns');
+	setCells(one.data, one.at('A1').sheet, rows.slice(0, 50).map(({ id }) => ({ row: id, column: columns[0].id, input: 'x' })), {});
+	addSheet(one.data, 'Many', 10000, 3);
+	const book3 = snapshot(one.data), many = book3.sheets[2], corner = (sheet: number, r: number, c: number) => ({ type: 'ref' as const, sheet: book3.sheets[sheet].id, row: book3.sheets[sheet].rows[r].id, column: book3.sheets[sheet].columns[c].id, absoluteRow: true });
+	const expression = { type: 'call' as const, name: 'SUMIF', args: [{ type: 'range' as const, from: corner(0, 0, 0), to: corner(0, 49, 0) }, { type: 'value' as const, value: 'x' }, { type: 'range' as const, from: corner(2, 0, 1), to: corner(2, 49, 1) }] };
+	many.rows.forEach(({ id }) => { const cell = cellKey(id, many.columns[0].id); many.cells[cell] = [{ id, cell, input: '=', parents: [], expression }]; });
+	const start = performance.now();
+	followMove(book3, one.at('A50').sheet, [one.at('A50')], [one.at('A53')]);
+	expect(performance.now() - start).toBeLessThan(2500);
 });

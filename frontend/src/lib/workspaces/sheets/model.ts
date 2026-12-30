@@ -42,7 +42,7 @@ const neverUsed=(sheet:YSheet)=>[...sheet.keys()].every(key=>['name','position',
  * and what Undo takes back is only that it shows. Rows and columns do the same.
  */
 export function newSheet(data:Y.Map<unknown>,name:string,origin:unknown):string{
-    let made!:{id:string;sheet:YSheet};
+    let made!:{id:string;sheet:YSheet};admitRoom(data,Array(500).fill(name));
     data.doc!.transact(()=>{
         // An undone sheet still takes up a place. When all are taken, one nobody ever used is taken again.
         const spare=sheets(data).size>=20?[...sheets(data)].find(([,sheet])=>sheet.get('removed')===true&&neverUsed(sheet)):undefined;
@@ -115,7 +115,7 @@ export function insertAxis(data:Y.Map<unknown>,sheetId:string,kind:'rows'|'colum
     if(list.length>=(kind==='rows'?10000:256)||target.size>=(kind==='rows'?12000:512))throw new Error('Grid dimension or retained-axis limit reached.');
     const previous=list[index-1]?.position??((list[0]?.position||0)-2),next=list[index]?.position??previous+2,position=(previous+next)/2;
     if(!Number.isFinite(position)||position===previous||position===next)throw new Error('This insertion position is exhausted; export a normalized copy.');
-    const id=uid(),record=structure(sheet,'insert');data.doc!.transact(()=>target.set(id,{id,position,removed:true}));data.doc!.transact(()=>{target.set(id,{id,position});record();},origin);return id;
+    const id=uid(),record=structure(sheet,'insert');admitRoom(data,[id,position]);data.doc!.transact(()=>target.set(id,{id,position,removed:true}));data.doc!.transact(()=>{target.set(id,{id,position});record();},origin);return id;
 }
 export function removeAxis(data:Y.Map<unknown>,sheetId:string,kind:'rows'|'columns',id:string,origin:unknown){
     const sheet=activeSheet(data,sheetId),target=map<Axis>(sheet,kind),before=target.get(id);if(!before||before.removed)return;
@@ -139,7 +139,7 @@ export function reorderRows(data:Y.Map<unknown>,sheetId:string,ids:string[],orig
 export function columnWidth(sheet:YSheet,id:string):number {const width=(map<Axis&{width?:number}>(sheet,'columns').get(id))?.width;return typeof width==='number'&&Number.isFinite(width)?Math.max(60,Math.min(600,width)):100;}
 export function setColumnWidth(data:Y.Map<unknown>,sheetId:string,id:string,width:number,origin:unknown){
     const sheet=activeSheet(data,sheetId),columns=map<Axis&{width?:number}>(sheet,'columns'),before=columns.get(id);
-    if(!before||before.removed||!Number.isInteger(width)||width<60||width>600)throw new Error('Column width must be 60–600 pixels.');data.doc!.transact(()=>columns.set(id,{...before,width}),origin);
+    if(!before||before.removed||!Number.isInteger(width)||width<60||width>600)throw new Error('Column width must be 60–600 pixels.');admitRoom(data,before);data.doc!.transact(()=>columns.set(id,{...before,width}),origin);
 }
 export function styleOf(sheet:YSheet,row:string,column:string):CellStyle{return map<CellStyle>(sheet,'styles').get(cellKey(row,column))||{};}
 export function setStyle(data:Y.Map<unknown>,sheetId:string,cells:CellTarget[],patch:CellStyle,origin:unknown){
@@ -150,7 +150,7 @@ export function setStyle(data:Y.Map<unknown>,sheetId:string,cells:CellTarget[],p
     if(patch.color&&!/^#[0-9a-f]{6}$/i.test(patch.color))throw new Error('Use a six-digit hexadecimal text color.');
     if(patch.precision!==undefined&&(!Number.isInteger(patch.precision)||patch.precision<0||patch.precision>10))throw new Error('Decimal precision must be 0–10.');
     if(patch.currency!==undefined&&!/^[A-Z]{3}$/.test(patch.currency))throw new Error('Use a three-letter currency code.');
-    const admitted=admitStyle(data,patch);
+    const admitted=admitStyle(data,patch);admitRoom(data,cells.map(()=>admitted));
     data.doc!.transact(()=>{for(const cell of cells){const key=cellKey(cell.row,cell.column);styles.set(key,{...(styles.get(key)||{}),...admitted});}},origin);
 }
 /** Conditional-formatting rules live on the sheet map as flat `cf:<id>` keys (no nested map to race on). */
@@ -165,7 +165,7 @@ export function addCfRule(data:Y.Map<unknown>,sheetId:string,input:Omit<CfRule,'
     if(![input.r0,input.r1].every(id=>rows.has(id))||![input.c0,input.c1].every(id=>columns.has(id)))throw new Error('The range for this rule was removed.');
     const existing=cfRules(sheet);if(existing.length>=CF_MAX_RULES)throw new Error(`A sheet can hold up to ${CF_MAX_RULES} conditional formatting rules.`);
     const rule:CfRule={...input,id:uid(),order:existing.reduce((top,item)=>Math.max(top,item.order),-1)+1};
-    data.doc!.transact(()=>sheet.set(CF_PREFIX+rule.id,rule),origin);return rule;
+    admitRoom(data,rule);data.doc!.transact(()=>sheet.set(CF_PREFIX+rule.id,rule),origin);return rule;
 }
 export function removeCfRule(data:Y.Map<unknown>,sheetId:string,id:string,origin:unknown){
     const sheet=activeSheet(data,sheetId);if(!sheet.has(CF_PREFIX+id))return;data.doc!.transact(()=>sheet.delete(CF_PREFIX+id),origin);
