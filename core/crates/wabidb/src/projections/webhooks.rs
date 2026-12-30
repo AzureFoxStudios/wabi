@@ -1,6 +1,6 @@
 use crate::domain::Webhook;
 use crate::format::versioned::{self, RecordFormat};
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::projections::codec::RecordCodec;
 use crate::projections::handler::{DurableEvent, Projection};
@@ -48,7 +48,7 @@ impl Projection for WebhooksProjection {
         let record: Webhook = decode_record(&event.payload)?;
         let key = encode_key(&record.webhook_id);
         let value = encode_record(&record);
-        state.insert("webhooks", key, value, event.commit_seq);
+        state.insert("webhooks", key, value)?;
         Ok(())
     }
 }

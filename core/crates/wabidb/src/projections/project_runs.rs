@@ -1,6 +1,6 @@
 //! Versioned Project assistant conversations and bounded worker checkpoints.
 use crate::{
-    engine::locks::ProjectionState,
+    store::ProjectionState,
     error::{Result, WabiError},
     projections::handler::{DurableEvent, Projection},
 };
@@ -92,7 +92,7 @@ pub struct ProjectWorkerProjection;
 impl ProjectWorkerProjection {
     pub fn get(state: &ProjectionState, channel: &str, id: &str) -> Result<Option<ProjectWorker>> {
         state
-            .get(WORKER_INDEX, &key(channel, id))
+            .get(WORKER_INDEX, &key(channel, id))?
             .map(|b| decode_worker(&b))
             .transpose()
     }
@@ -106,7 +106,7 @@ impl ProjectWorkerProjection {
                 Ok(v) => values.push(v),
                 Err(e) => error = Some(e),
             },
-        );
+        )?;
         if let Some(e) = error {
             return Err(e);
         }
@@ -124,8 +124,7 @@ impl Projection for ProjectWorkerProjection {
             WORKER_INDEX,
             key(&worker.channel_id, &worker.worker_id),
             encode_worker(&worker),
-            event.commit_seq,
-        );
+        )?;
         Ok(())
     }
 }
@@ -159,7 +158,7 @@ pub struct ProjectRunProjection;
 impl ProjectRunProjection {
     pub fn get(state: &ProjectionState, channel: &str, id: &str) -> Result<Option<ProjectRun>> {
         state
-            .get(INDEX, &key(channel, id))
+            .get(INDEX, &key(channel, id))?
             .map(|b| decode(&b))
             .transpose()
     }
@@ -177,7 +176,7 @@ impl ProjectRunProjection {
         state.prefix_scan(INDEX, prefix, |_, bytes| match decode(bytes) {
             Ok(v) => values.push(v),
             Err(e) => error = Some(e),
-        });
+        })?;
         if let Some(e) = error {
             return Err(e);
         }
@@ -195,8 +194,7 @@ impl Projection for ProjectRunProjection {
             INDEX,
             key(&run.channel_id, &run.run_id),
             encode(&run),
-            event.commit_seq,
-        );
+        )?;
         Ok(())
     }
 }

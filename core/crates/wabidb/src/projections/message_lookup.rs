@@ -5,7 +5,7 @@
 //! be missing an entry or point at a row that is gone.
 
 use crate::{
-    engine::locks::ProjectionState,
+    store::ProjectionState,
     error::{Result, WabiError},
     projections::messages::{decode_record, MessageRecord},
     projections::read_model,
@@ -24,9 +24,7 @@ fn corrupt(detail: impl Into<String>) -> WabiError {
 
 pub fn get(state: &ProjectionState, message_id: &str) -> Result<Option<MessageRecord>> {
     // Two rows are enough to see the ambiguity.
-    let mut rows = state
-        .read_model()
-        .read(|conn| read_model::messages_by_id(conn, message_id))?;
+    let mut rows = state.read(|conn| rows::messages_by_id(conn, message_id))?;
     if rows.len() > 1 {
         return Err(corrupt(format!(
             "message ID {message_id} belongs to multiple rooms"
@@ -50,7 +48,7 @@ pub(crate) mod tests {
     use crate::projections::{
         handler::{DurableEvent, Projection},
         messages::{encode_key, encode_record, MessagesProjection},
-        read_model::Table,
+        rows::Table,
     };
 
     pub(crate) fn record(room: &str, id: &str) -> MessageRecord {
@@ -100,7 +98,7 @@ pub(crate) mod tests {
         row.erase_content();
         assert_eq!(get(&state, "msg_a").unwrap(), Some(row), "a deleted message keeps no content");
         assert_eq!(MessagesProjection::compact(&state), 2);
-        let rows = |table| state.read_model().read(|conn| read_model::count(conn, table)).unwrap();
+        let rows = |table| state.read(|conn| rows::count(conn, table)).unwrap();
         assert_eq!(rows(Table::Messages), 0);
         assert_eq!(rows(Table::MessageVersions), 0);
         assert_eq!(get(&state, "msg_a").unwrap(), None);
@@ -137,17 +135,17 @@ pub(crate) mod tests {
         let state = ProjectionState::new();
         let row = record("ch_a", "msg_a");
         for index in crate::engine::locks::LEGACY_MESSAGE_INDEXES {
-            state.insert(index, encode_key("ch_a", "msg_a"), encode_record(&row), 9);
+            state.insert(index, encode_key("ch_a", "msg_a"), encode_record(&row)).unwrap();
         }
-        state.insert("users", b"kept".to_vec(), b"row".to_vec(), 9);
+        state.insert("users", b"kept".to_vec(), b"row".to_vec()).unwrap();
         state.set_applied_commit_seq(9);
         state.save_snapshot(dir.path()).unwrap();
         let (restored, watermark) = ProjectionState::load_snapshot(dir.path()).unwrap().unwrap();
         assert_eq!(watermark, 9);
         for index in crate::engine::locks::LEGACY_MESSAGE_INDEXES {
-            assert_eq!(restored.index_len(index), 0, "{index}");
+            assert_eq!(restored.index_len(index).unwrap(), 0, "{index}");
         }
-        assert_eq!(restored.get("users", b"kept"), Some(b"row".to_vec()));
+        assert_eq!(restored.get("users", b"kept").unwrap(), Some(b"row".to_vec()));
         assert_eq!(get(&restored, "msg_a").unwrap(), None);
     }
 
@@ -156,10 +154,8 @@ pub(crate) mod tests {
         let state = ProjectionState::new();
         let row = record("ch_a", "msg_a");
         apply(&state, "message_created", &row, 1);
-        state
-            .read_model()
-            .write(|conn| {
-                read_model::put_message(
+        state.write(|conn| {
+                rows::put_message(
                     conn,
                     &encode_key("ch_b", "unrelated"),
                     "ch_b",

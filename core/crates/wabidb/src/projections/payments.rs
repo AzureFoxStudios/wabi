@@ -14,7 +14,7 @@
 //! Records are new postcard types (golden rule 5: never mutate existing
 //! postcard records; new ones are fine).
 
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::format::versioned::{self, RecordFormat};
 use crate::projections::codec::RecordCodec;
@@ -299,8 +299,7 @@ impl Projection for PaymentsProjection {
                     "payment_account_links",
                     key,
                     record.encode(),
-                    event.commit_seq,
-                );
+                )?;
                 Ok(())
             }
             "payment_account_link_deleted" => {
@@ -308,19 +307,19 @@ impl Projection for PaymentsProjection {
                 state.remove("payment_account_links", &encode_account_link_key(
                     key.user_id,
                     key.plugin_id.as_deref().unwrap_or(""),
-                ));
+                ))?;
                 Ok(())
             }
             "payment_intent_created" | "payment_intent_confirmed" | "payment_intent_rejected" => {
                 let record: PaymentIntentRecord = PaymentIntentRecord::decode(&event.payload)?;
                 let key = encode_intent_key(record.user_id, &record.id);
-                state.insert("payment_intents", key, record.encode(), event.commit_seq);
+                state.insert("payment_intents", key, record.encode())?;
                 Ok(())
             }
             "payment_policy_upserted" => {
                 let record: PaymentPolicyRecord = PaymentPolicyRecord::decode(&event.payload)?;
                 let key = encode_policy_key(&record.key);
-                state.insert("payment_policies", key, record.encode(), event.commit_seq);
+                state.insert("payment_policies", key, record.encode())?;
                 Ok(())
             }
             "payment_user_block_upserted" => {
@@ -330,8 +329,7 @@ impl Projection for PaymentsProjection {
                     "payment_user_blocks",
                     key,
                     record.encode(),
-                    event.commit_seq,
-                );
+                )?;
                 Ok(())
             }
             "payment_user_block_deleted" => {
@@ -339,7 +337,7 @@ impl Projection for PaymentsProjection {
                 state.remove(
                     "payment_user_blocks",
                     &encode_user_block_key(key.workspace_id.as_deref().unwrap_or(""), key.user_id),
-                );
+                )?;
                 Ok(())
             }
             _ => Ok(()),
@@ -363,7 +361,7 @@ impl PaymentsProjection {
             if let Ok(record) = PaymentAccountLinkRecord::decode(value) {
                 results.push(record);
             }
-        });
+        })?;
         results.sort_by(|a, b| b.linked_at.cmp(&a.linked_at));
         Ok(results)
     }
@@ -374,7 +372,7 @@ impl PaymentsProjection {
         plugin_id: &str,
     ) -> Result<Option<PaymentAccountLinkRecord>> {
         let key = encode_account_link_key(user_id, plugin_id);
-        match state.get("payment_account_links", &key) {
+        match state.get("payment_account_links", &key)? {
             None => Ok(None),
             Some(bytes) => PaymentAccountLinkRecord::decode(&bytes).map(Some),
         }
@@ -393,14 +391,14 @@ impl PaymentsProjection {
                 if let Ok(record) = PaymentIntentRecord::decode(value) {
                     results.push(record);
                 }
-            });
+            })?;
         } else {
             let prefix = decode_user_prefix(user_id);
             state.prefix_scan("payment_intents", &prefix, |_key, value| {
                 if let Ok(record) = PaymentIntentRecord::decode(value) {
                     results.push(record);
                 }
-            });
+            })?;
         }
         results.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         Ok(results)
@@ -422,14 +420,14 @@ impl PaymentsProjection {
                     found = Some(record);
                 }
             }
-        });
+        })?;
         Ok(found)
     }
 
     /// A single stored policy row (e.g. `policy:payments_access`).
     pub fn get_policy(state: &ProjectionState, key: &str) -> Result<Option<Value>> {
         let encoded = encode_policy_key(key);
-        match state.get("payment_policies", &encoded) {
+        match state.get("payment_policies", &encoded)? {
             None => Ok(None),
             Some(bytes) => {
                 let record = PaymentPolicyRecord::decode(&bytes)?;
@@ -448,7 +446,7 @@ impl PaymentsProjection {
             if let Ok(record) = PaymentUserBlockRecord::decode(value) {
                 results.push(record);
             }
-        });
+        })?;
         Ok(results)
     }
 
@@ -458,7 +456,7 @@ impl PaymentsProjection {
         user_id: i64,
     ) -> Result<Option<PaymentUserBlockRecord>> {
         let key = encode_user_block_key(workspace_id, user_id);
-        match state.get("payment_user_blocks", &key) {
+        match state.get("payment_user_blocks", &key)? {
             None => Ok(None),
             Some(bytes) => PaymentUserBlockRecord::decode(&bytes).map(Some),
         }

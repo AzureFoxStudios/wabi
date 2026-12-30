@@ -2,7 +2,7 @@ use crate::crypto::bootstrap::BootstrapSource;
 use crate::engine::{WabiDbConfig, WabiDbEngine};
 use crate::format::record::RecordKind;
 use crate::projections::lore::{self, LoreCommitProjection, LoreRepoProjection};
-use crate::sequencer::types::{CommandCommit, EventToWrite};
+use crate::command::{CommandCommit, EventToWrite};
 
 async fn setup_engine() -> (WabiDbEngine, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();

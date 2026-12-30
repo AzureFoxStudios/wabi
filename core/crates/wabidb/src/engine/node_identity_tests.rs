@@ -9,7 +9,7 @@ use crate::{
         call_sessions,
         room_placement::{self, RoomPlacementRecord},
     },
-    sequencer::types::{CommandCommit, EventToWrite, RoomOwnerPrecondition},
+    command::{CommandCommit, EventToWrite, RoomOwnerPrecondition},
 };
 
 fn config(path: &std::path::Path) -> WabiDbConfig {
@@ -134,7 +134,7 @@ async fn matching_remote_owner_and_epoch_cannot_impersonate_this_engine() {
     assert_eq!(entry_count(dir.path()), entries);
     assert!(engine
         .projection_state()
-        .get("events", b"node_identity_probe")
+        .get("events", b"node_identity_probe").unwrap()
         .is_none());
     let accepted = engine
         .run_command(probe(guard("ch_local", "site-a", Some(1))))
@@ -146,7 +146,7 @@ async fn matching_remote_owner_and_epoch_cannot_impersonate_this_engine() {
     assert_eq!(
         engine
             .projection_state()
-            .get("events", b"node_identity_probe"),
+            .get("events", b"node_identity_probe").unwrap(),
         Some(b"accepted".to_vec())
     );
 }
@@ -178,18 +178,18 @@ async fn direct_call_initialization_cannot_select_a_different_engine_identity() 
     assert_eq!(entry_count(dir.path()), 0);
     assert!(engine
         .projection_state()
-        .get(call_sessions::INDEX_NAME, scope.as_bytes())
+        .get(call_sessions::INDEX_NAME, scope.as_bytes()).unwrap()
         .is_none());
     assert!(engine
         .projection_state()
-        .get(room_placement::INDEX, room.as_bytes())
+        .get(room_placement::INDEX, room.as_bytes()).unwrap()
         .is_none());
     create("site-a").await.unwrap();
     assert_eq!(entry_count(dir.path()), 1);
     let placement = room_placement::decode(
         &engine
             .projection_state()
-            .get(room_placement::INDEX, room.as_bytes())
+            .get(room_placement::INDEX, room.as_bytes()).unwrap()
             .unwrap(),
     )
     .unwrap();
@@ -233,8 +233,8 @@ async fn all_call_builders_refuse_the_recorded_remote_owner_without_committing()
     .unwrap();
     let session_before = engine
         .projection_state()
-        .get(call_sessions::INDEX_NAME, scope.as_bytes());
-    let participants_before = engine.projection_state().index_len("call_participants");
+        .get(call_sessions::INDEX_NAME, scope.as_bytes()).unwrap();
+    let participants_before = engine.projection_state().index_len("call_participants").unwrap();
     place(&engine, &room, "site-b", 2).await;
     let before = engine.barrier().current();
     let entries = entry_count(dir.path());
@@ -309,14 +309,14 @@ async fn all_call_builders_refuse_the_recorded_remote_owner_without_committing()
     assert_eq!(
         engine
             .projection_state()
-            .get(call_sessions::INDEX_NAME, scope.as_bytes()),
+            .get(call_sessions::INDEX_NAME, scope.as_bytes()).unwrap(),
         session_before
     );
     assert_eq!(
-        engine.projection_state().index_len("call_participants"),
+        engine.projection_state().index_len("call_participants").unwrap(),
         participants_before
     );
-    assert_eq!(engine.projection_state().index_len("call_signals"), 0);
+    assert_eq!(engine.projection_state().index_len("call_signals").unwrap(), 0);
     assert!(engine.is_healthy());
 }
 
@@ -350,7 +350,7 @@ async fn replay_preserves_remote_placement_without_granting_remote_write_identit
         room_placement::decode(
             &reopened
                 .projection_state()
-                .get(room_placement::INDEX, b"ch_remote")
+                .get(room_placement::INDEX, b"ch_remote").unwrap()
                 .unwrap()
         )
         .unwrap()

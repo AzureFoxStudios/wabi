@@ -1,7 +1,7 @@
 //! Ordered one-use code state and atomic owner/session recovery. Only SHA-256
 //! digests enter this log. Consumed digests remain as reuse-prevention records.
 use crate::{
-    engine::locks::ProjectionState,
+    store::ProjectionState,
     error::{Result, WabiError},
     format::record::RecordKind,
     projections::{
@@ -9,7 +9,7 @@ use crate::{
         handler::{DurableEvent, Projection},
         owner, users,
     },
-    sequencer::types::EventToWrite,
+    command::EventToWrite,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -130,13 +130,13 @@ fn current(
         return Ok(Some(value.clone()));
     }
     state
-        .get(INDEX, key)
+        .get(INDEX, key)?
         .map(|bytes| decode_value(key, &bytes))
         .transpose()
 }
 fn require_user(state: &ProjectionState, user_id: i64) -> Result<()> {
     let bytes = state
-        .get("users", &users::encode_key(user_id as u64))
+        .get("users", &users::encode_key(user_id as u64))?
         .ok_or_else(|| bad("recovery account does not exist"))?;
     if users::decode_record(&bytes)?.user_id != user_id as u64 {
         return Err(bad("recovery account does not match its key"));
@@ -145,7 +145,7 @@ fn require_user(state: &ProjectionState, user_id: i64) -> Result<()> {
 }
 fn plan(delta: &Delta, state: &ProjectionState) -> Result<Writes> {
     let initialized = state
-        .get(INDEX, READY)
+        .get(INDEX, READY)?
         .map(|b| decode_value(READY, &b))
         .transpose()?
         .is_some();
@@ -309,7 +309,7 @@ impl Projection for RecoveryCodesProjection {
         }
         let writes = plan(&decode(&event.payload)?, state)?;
         for (index, key, value) in writes {
-            state.insert(index, key, value, event.commit_seq);
+            state.insert(index, key, value)?;
         }
         Ok(())
     }
@@ -318,7 +318,7 @@ impl Projection for RecoveryCodesProjection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sequencer::types::CommandCommit;
+    use crate::command::CommandCommit;
 
     fn digest(n: u64) -> String {
         format!("{n:064x}")
@@ -359,8 +359,7 @@ mod tests {
             "users",
             users::encode_key(1),
             users::encode_record(&user_record()),
-            1,
-        );
+        ).unwrap();
         auth_revocations::AuthRevocationsProjection
             .apply(
                 &DurableEvent {
@@ -384,8 +383,7 @@ mod tests {
             "server_meta",
             owner::OWNER_KEY.to_vec(),
             serde_json::to_vec(&owner::OwnerRecord { owner_user_id: 1 }).unwrap(),
-            3,
-        );
+        ).unwrap();
         state
     }
     fn issued(state: &ProjectionState, n: u64) {
@@ -503,8 +501,7 @@ mod tests {
             "server_meta",
             owner::OWNER_KEY.to_vec(),
             serde_json::to_vec(&owner::OwnerRecord { owner_user_id: 2 }).unwrap(),
-            3,
-        );
+        ).unwrap();
         state.insert(
             auth_revocations::INDEX,
             b"user:1".to_vec(),
@@ -514,8 +511,7 @@ mod tests {
                 exempt_jtis: vec!["old-exemption".into()],
             })
             .unwrap(),
-            3,
-        );
+        ).unwrap();
         for epoch in [0, 199, 200] {
             assert!(RecoveryCodesProjection
                 .apply(
@@ -531,7 +527,7 @@ mod tests {
                 )
                 .is_err());
             assert_eq!(owner::OwnerProjection::get_owner(&state), Some(2));
-            assert!(state.get(auth_revocations::INDEX, b"global").is_none());
+            assert!(state.get(auth_revocations::INDEX, b"global").unwrap().is_none());
             assert_eq!(
                 decode_value(
                     &code_key(&digest(1)),
@@ -545,7 +541,7 @@ mod tests {
                 }
             );
         }
-        state.remove("users", &users::encode_key(1));
+        state.remove("users", &users::encode_key(1)).unwrap();
         assert!(RecoveryCodesProjection
             .apply(
                 &event(
@@ -563,8 +559,7 @@ mod tests {
             "users",
             users::encode_key(1),
             users::encode_record(&user_record()),
-            1,
-        );
+        ).unwrap();
         RecoveryCodesProjection
             .apply(
                 &event(
@@ -613,7 +608,7 @@ mod tests {
                 .apply(&event(true, vec![issue.clone()]), &state)
                 .unwrap();
         }
-        assert!(state.get(INDEX, READY).is_none());
+        assert!(state.get(INDEX, READY).unwrap().is_none());
         assert!(RecoveryCodesProjection
             .apply(
                 &event(
@@ -837,7 +832,7 @@ mod tests {
                 b"global",
                 &reopened
                     .projection_state()
-                    .get(auth_revocations::INDEX, b"global")
+                    .get(auth_revocations::INDEX, b"global").unwrap()
                     .unwrap()
             )
             .unwrap(),
@@ -848,7 +843,7 @@ mod tests {
                 &code_key(&digest(1)),
                 &reopened
                     .projection_state()
-                    .get(INDEX, &code_key(&digest(1)))
+                    .get(INDEX, &code_key(&digest(1))).unwrap()
                     .unwrap()
             )
             .unwrap(),
@@ -926,7 +921,7 @@ mod tests {
         assert_eq!(engine.barrier().current(), accepted.commit_seq);
         assert!(engine
             .projection_state()
-            .get(INDEX, &code_key(&digest(9)))
+            .get(INDEX, &code_key(&digest(9))).unwrap()
             .is_none());
         assert_eq!(
             crate::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
@@ -1071,7 +1066,7 @@ mod tests {
             );
             assert_eq!(
                 state
-                    .get(auth_revocations::INDEX, b"global")
+                    .get(auth_revocations::INDEX, b"global").unwrap()
                     .map(|bytes| auth_revocations::decode_value(b"global", &bytes).unwrap()),
                 committed.then_some(auth_revocations::Value::Global { epoch: 100 }),
                 "{boundary}"

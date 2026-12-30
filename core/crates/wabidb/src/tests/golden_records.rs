@@ -1002,7 +1002,7 @@ fn golden_user_deleted() {
         user_deletion::decode_payload,
     );
     // Decoded by the handler, which removes the sample member (that user id).
-    use crate::engine::locks::ProjectionState;
+    use crate::store::ProjectionState;
     use crate::projections::handler::{DurableEvent, Projection};
     let state = ProjectionState::new();
     let member = channel_member();
@@ -1041,7 +1041,7 @@ fn golden_dm_prekey_consumed_payload() {
         dm_identities::decode_consumed,
     );
     // And the handler reads the legacy bytes.
-    use crate::engine::locks::ProjectionState;
+    use crate::store::ProjectionState;
     use crate::projections::handler::{DurableEvent, Projection};
     let state = ProjectionState::new();
     let identity = dm_identity();
@@ -1049,8 +1049,7 @@ fn golden_dm_prekey_consumed_payload() {
         "dm_identities",
         dm_identities::encode_key(identity.user_id, &identity.device_id),
         dm_identities::encode_record(&identity),
-        1,
-    );
+    ).unwrap();
     let event = DurableEvent {
         commit_seq: 2,
         stream_id: "dm_identities:9".into(),

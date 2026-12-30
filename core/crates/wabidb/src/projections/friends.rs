@@ -1,7 +1,7 @@
 //! Versioned, server-local friendship state. One row per unordered account pair.
 //! The event replaces a pair's state; removal is a durable tombstone event.
 use crate::{
-    engine::locks::ProjectionState,
+    store::ProjectionState,
     error::{Result, WabiError},
     projections::handler::{DurableEvent, Projection},
 };
@@ -94,7 +94,7 @@ pub fn decode(bytes: &[u8]) -> Result<FriendRelationship> {
 
 pub fn get(state: &ProjectionState, a: u64, b: u64) -> Result<Option<FriendRelationship>> {
     state
-        .get(INDEX, &key(a, b))
+        .get(INDEX, &key(a, b))?
         .map(|bytes| decode(&bytes))
         .transpose()
 }
@@ -106,7 +106,7 @@ pub fn list_for(state: &ProjectionState, user_id: u64) -> Result<Vec<FriendRelat
         if row.as_ref().is_ok_and(|row| row.contains(user_id)) || row.is_err() {
             rows.push(row);
         }
-    });
+    })?;
     rows.into_iter().collect()
 }
 
@@ -126,14 +126,13 @@ impl Projection for FriendsProjection {
         }
         let pair = key(row.low_user_id, row.high_user_id);
         if row.state == FriendState::Removed {
-            state.remove(INDEX, &pair);
+            state.remove(INDEX, &pair)?;
         } else {
             state.insert(
                 INDEX,
                 pair.to_vec(),
                 event.payload.clone(),
-                event.commit_seq,
-            );
+            )?;
         }
         Ok(())
     }

@@ -2,7 +2,7 @@ use crate::crypto::bootstrap::BootstrapSource;
 use crate::engine::{WabiDbConfig, WabiDbEngine};
 use crate::error::Result;
 use crate::format::record::{payload_crc32c, RecordHeader, RecordKind};
-use crate::sequencer::types::{CommandCommit, EventToWrite};
+use crate::command::{CommandCommit, EventToWrite};
 use crate::stream_log::segment_reader::SegmentReader;
 use crate::stream_log::segment_writer::SegmentWriter;
 use std::time::Duration;
@@ -631,7 +631,7 @@ fn crash_with_messages(boundary: &str, step: &str) -> tempfile::TempDir {
         engine.close_for_tests().await.unwrap();
     });
     assert_eq!(
-        crate::engine::locks::ProjectionState::read_snapshot_watermark(dir.path()).unwrap(),
+        crate::store::ProjectionState::read_snapshot_watermark(dir.path()).unwrap(),
         Some(5)
     );
     let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -688,7 +688,7 @@ fn expected_messages(through: u64) -> Vec<(String, String)> {
 #[test]
 #[ignore]
 fn crash_between_read_model_sync_and_snapshot() {
-    use crate::engine::locks::ProjectionState;
+    use crate::store::ProjectionState;
     let dir = crash_with_messages("crash_between_read_model_sync_and_snapshot", "checkpoint");
     assert_eq!(ProjectionState::read_snapshot_watermark(dir.path()).unwrap(), Some(5));
     let model = ProjectionState::read_model_path(dir.path());
@@ -858,7 +858,7 @@ fn crash_with_channels(boundary: &str, step: &str) -> tempfile::TempDir {
         engine.close_for_tests().await.unwrap();
     });
     assert_eq!(
-        crate::engine::locks::ProjectionState::read_snapshot_watermark(dir.path()).unwrap(),
+        crate::store::ProjectionState::read_snapshot_watermark(dir.path()).unwrap(),
         Some(3)
     );
     let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -879,7 +879,7 @@ fn crash_with_channels(boundary: &str, step: &str) -> tempfile::TempDir {
 /// (Opening the file recovers its write-ahead log, as the engine would.)
 #[cfg(feature = "test-harness")]
 fn channel_file_after_crash(data_dir: &std::path::Path) -> (Vec<String>, u64) {
-    let path = crate::engine::locks::ProjectionState::read_model_path(data_dir);
+    let path = crate::store::ProjectionState::read_model_path(data_dir);
     let conn = rusqlite::Connection::open(path).unwrap();
     conn.execute_batch("BEGIN").unwrap();
     let ids = conn
@@ -915,7 +915,7 @@ async fn channels_after_crash(data_dir: &std::path::Path) -> (u64, Vec<(String, 
         .collect();
     let mut placed = Vec::new();
     for id in ["ch_1", "ch_2", "ch_3", "ch_4", "ch_5", "ch_6", "ch_7"] {
-        if state.get(crate::projections::room_placement::INDEX, id.as_bytes()).is_some() {
+        if state.get(crate::projections::room_placement::INDEX, id.as_bytes()).unwrap().is_some() {
             placed.push(id.to_string());
         }
     }
@@ -965,7 +965,7 @@ fn crash_after_a_channel_commit_keeps_its_rows_and_watermark_together() {
 fn crash_between_read_model_sync_and_snapshot_keeps_channels() {
     let dir = crash_with_channels("crash_between_read_model_sync_and_snapshot", "checkpoint");
     assert_eq!(
-        crate::engine::locks::ProjectionState::read_snapshot_watermark(dir.path()).unwrap(),
+        crate::store::ProjectionState::read_snapshot_watermark(dir.path()).unwrap(),
         Some(3)
     );
     let (ids, applied) = channel_file_after_crash(dir.path());
@@ -1089,7 +1089,7 @@ fn crash_with_members(boundary: &str, step: &str) -> tempfile::TempDir {
         engine.close_for_tests().await.unwrap();
     });
     assert_eq!(
-        crate::engine::locks::ProjectionState::read_snapshot_watermark(dir.path()).unwrap(),
+        crate::store::ProjectionState::read_snapshot_watermark(dir.path()).unwrap(),
         Some(3)
     );
     let status = std::process::Command::new(std::env::current_exe().unwrap())
@@ -1111,7 +1111,7 @@ fn crash_with_members(boundary: &str, step: &str) -> tempfile::TempDir {
 /// its write-ahead log, as the engine would.)
 #[cfg(feature = "test-harness")]
 fn member_file_after_crash(data_dir: &std::path::Path) -> (Vec<(String, u64)>, u64) {
-    let path = crate::engine::locks::ProjectionState::read_model_path(data_dir);
+    let path = crate::store::ProjectionState::read_model_path(data_dir);
     let conn = rusqlite::Connection::open(path).unwrap();
     conn.execute_batch("BEGIN").unwrap();
     let rows = conn
@@ -1196,7 +1196,7 @@ fn crash_after_a_member_commit_keeps_its_rows_and_watermark_together() {
 fn crash_between_read_model_sync_and_snapshot_keeps_members() {
     let dir = crash_with_members("crash_between_read_model_sync_and_snapshot", "checkpoint");
     assert_eq!(
-        crate::engine::locks::ProjectionState::read_snapshot_watermark(dir.path()).unwrap(),
+        crate::store::ProjectionState::read_snapshot_watermark(dir.path()).unwrap(),
         Some(3)
     );
     let (rows, applied) = member_file_after_crash(dir.path());

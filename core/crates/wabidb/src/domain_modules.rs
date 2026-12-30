@@ -11,34 +11,35 @@
 //! - **Its own namespace.** Event types are `<id>.<name>`, stream ids start
 //!   with `<id>.`, and its indexes are stored as `domain.<id>.<index>`. A
 //!   module cannot name a core event type or index.
-//! - **Indexes that match the log.** The snapshot records which modules, at
-//!   which version, its indexes were built by. A module that is new to the
-//!   directory, was absent while its events were written, or changed its
-//!   `version` has its indexes dropped and rebuilt from the whole log at
-//!   open. Bump `version` whenever `apply` would produce different indexes
-//!   from the same events.
+//! - **Indexes that match its events.** Unlike the events of the server itself,
+//!   a module's events are kept (table `module_events`), and the database says
+//!   which version of the module built its indexes. A module that is new to the
+//!   folder or changed its `version` has its indexes dropped and built again
+//!   from all of its events when the engine opens. Bump `version` whenever
+//!   `apply` would produce different indexes from the same events.
 //! - **The same durability as core events.** A module's events go through
-//!   the single writer and are applied before the write returns.
+//!   the single writer; events and indexes are saved in one step, before the
+//!   write returns.
 //!
-//! What it does not have yet: SQL tables (indexes are ordered byte maps held
-//! in memory and saved in the snapshot), admission checks inside the writer,
-//! gap-free number series, and command ids that survive a restart.
+//! What it does not have yet: tables with columns (an index is an ordered map
+//! of bytes), admission checks inside the writer, gap-free number series, and
+//! command ids that survive a restart.
 //!
-//! An engine opened without a module still accepts and keeps that module's
-//! events already in the log; it simply does not project them.
+//! An engine opened without a module keeps that module's events and indexes.
 
-use crate::engine::locks::ProjectionState;
 use crate::error::{Result, WabiError};
 use crate::projections::handler::{DurableEvent, Projection};
-use std::collections::{BTreeMap, HashSet};
+use crate::store::{self, ProjectionState};
+use rusqlite::params;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// Prefix of every domain index name in the projection state.
 pub(crate) const INDEX_PREFIX: &str = "domain.";
 
-/// The projection of one domain module. Called once per event, in commit
-/// order, live and on replay alike; it must depend on nothing but the event
-/// and what it reads back through `indexes`.
+/// The projection of one domain module. Called once per event, in the order
+/// they were written, live and in a rebuild alike; it must depend on nothing
+/// but the event and what it reads back through `indexes`.
 pub trait DomainProjection: Send + Sync {
     fn apply(&self, event: &DurableEvent, indexes: &DomainIndexes<'_>) -> Result<()>;
 }
@@ -49,14 +50,13 @@ pub struct DomainModule {
     /// Lower-case identifier: a letter, then up to 31 letters, digits or `_`.
     pub id: &'static str,
     /// Version of the projection logic. A change rebuilds this module's
-    /// indexes from the log at the next open.
+    /// indexes from its events at the next open.
     pub version: u32,
     /// Every event type the module writes or has ever written, each starting
-    /// with `<id>.`. Only listed types reach `apply`, on replay and on a
-    /// rebuild too, so a type that is no longer written stays listed for as
-    /// long as its events are in a log: removing it leaves those events out
-    /// of the rebuilt indexes. (The events stay in the log; listing the type
-    /// again and changing `version` brings them back.)
+    /// with `<id>.`. Only listed types reach `apply`, in a rebuild too, so a
+    /// type that is no longer written stays listed: removing it leaves those
+    /// events out of the rebuilt indexes. (The events are kept; listing the
+    /// type again and changing `version` brings them back.)
     pub event_types: &'static [&'static str],
     pub projection: Arc<dyn DomainProjection>,
 }
@@ -128,18 +128,12 @@ fn index_name(id: &str, index: &str) -> String {
     format!("{INDEX_PREFIX}{id}.{index}")
 }
 
-/// The prefix of every stored index name of domain `id`.
-pub(crate) fn index_prefix_of(id: &str) -> String {
-    format!("{INDEX_PREFIX}{id}.")
-}
-
-/// A module's view of the projection state: its own indexes and nothing
-/// else. Index names are lower-case letters, digits and underscores; an
-/// invalid name panics, since it is a constant in the module's code.
+/// A module's view of the tables: its own indexes and nothing else. Index
+/// names are lower-case letters, digits and underscores; an invalid name
+/// panics, since it is a constant in the module's code.
 pub struct DomainIndexes<'a> {
     state: &'a ProjectionState,
     id: &'a str,
-    commit_seq: u64,
 }
 
 impl DomainIndexes<'_> {
@@ -151,30 +145,29 @@ impl DomainIndexes<'_> {
         index_name(self.id, index)
     }
 
-    pub fn put(&self, index: &str, key: Vec<u8>, value: Vec<u8>) {
-        self.state.insert(&self.name(index), key, value, self.commit_seq);
+    pub fn put(&self, index: &str, key: Vec<u8>, value: Vec<u8>) -> Result<()> {
+        self.state.insert(&self.name(index), key, value)
     }
 
     /// Returns whether the key was present.
-    pub fn delete(&self, index: &str, key: &[u8]) -> bool {
+    pub fn delete(&self, index: &str, key: &[u8]) -> Result<bool> {
         self.state.remove(&self.name(index), key)
     }
 
-    pub fn get(&self, index: &str, key: &[u8]) -> Option<Vec<u8>> {
+    pub fn get(&self, index: &str, key: &[u8]) -> Result<Option<Vec<u8>>> {
         self.state.get(&self.name(index), key)
     }
 
     /// Every entry whose key starts with `prefix`, in key order.
-    pub fn scan_prefix(&self, index: &str, prefix: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
+    pub fn scan_prefix(&self, index: &str, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         let mut out = Vec::new();
-        self.state.prefix_scan(&self.name(index), prefix, |k, v| out.push((k.to_vec(), v.to_vec())));
-        out
+        self.state.prefix_scan(&self.name(index), prefix, |k, v| out.push((k.to_vec(), v.to_vec())))?;
+        Ok(out)
     }
 }
 
 /// Read access to one module's indexes from outside the projection, for
-/// request handlers. A write made through [`DomainWriter`] is visible here
-/// as soon as the write returns.
+/// request handlers. A write is visible here as soon as it returns.
 #[derive(Clone)]
 pub struct DomainReader {
     pub(crate) state: Arc<ProjectionState>,
@@ -183,15 +176,15 @@ pub struct DomainReader {
 
 impl DomainReader {
     fn view(&self) -> DomainIndexes<'_> {
-        DomainIndexes { state: &self.state, id: self.id, commit_seq: 0 }
+        DomainIndexes { state: &self.state, id: self.id }
     }
 
-    pub fn get(&self, index: &str, key: &[u8]) -> Option<Vec<u8>> {
+    pub fn get(&self, index: &str, key: &[u8]) -> Result<Option<Vec<u8>>> {
         self.view().get(index, key)
     }
 
     /// Every entry whose key starts with `prefix`, in key order.
-    pub fn scan_prefix(&self, index: &str, prefix: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
+    pub fn scan_prefix(&self, index: &str, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
         self.view().scan_prefix(index, prefix)
     }
 }
@@ -204,7 +197,7 @@ pub struct DomainEvent {
     pub stream_id: String,
     /// One of the module's registered event types.
     pub event_type: String,
-    /// The event body. The engine encrypts it at rest and does not read it.
+    /// The event body. The engine keeps it and does not read it.
     pub payload: Vec<u8>,
 }
 
@@ -253,12 +246,96 @@ impl Projection for DomainHandler {
     }
 
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        let indexes = DomainIndexes { state, id: self.module.id, commit_seq: event.commit_seq };
-        self.module.projection.apply(event, &indexes)
+        state.write(|sql| {
+            sql.prepare_cached(
+                "INSERT INTO module_events (module, seq, stream, type, payload) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )
+            .and_then(|mut statement| {
+                statement.execute(params![
+                    self.module.id,
+                    event.commit_seq as i64,
+                    event.stream_id,
+                    event.event_type,
+                    event.payload
+                ])
+            })
+            .map(drop)
+            .map_err(store::sql_error)
+        })?;
+        self.module.projection.apply(event, &DomainIndexes { state, id: self.module.id })
     }
 }
 
-/// `id → version` of a set of modules, as recorded in the snapshot.
-pub(crate) fn versions(modules: &[DomainModule]) -> BTreeMap<String, u32> {
-    modules.iter().map(|m| (m.id.to_string(), m.version)).collect()
+/// The events of all modules, in the order they were written. Only a server
+/// with modules has the table.
+const EVENTS_TABLE: &str = "
+CREATE TABLE IF NOT EXISTS module_events (
+    id INTEGER PRIMARY KEY,
+    module TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    stream TEXT NOT NULL,
+    type TEXT NOT NULL,
+    payload BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS module_events_by_module ON module_events (module, id);
+";
+
+/// Build the indexes of every module again that the database holds at another
+/// version, or not at all. Runs before anybody else is let in, as one change.
+pub(crate) fn bring_up_to_date(state: &ProjectionState, modules: &[DomainModule]) -> Result<()> {
+    if modules.is_empty() {
+        return Ok(());
+    }
+    state.write(|sql| sql.execute_batch(EVENTS_TABLE).map_err(store::sql_error))?;
+    for module in modules {
+        let name = format!("module.{}", module.id);
+        let built_by = state.read(|sql| store::schema::read_about::<i64>(sql, &name))?;
+        if built_by == Some(i64::from(module.version)) {
+            continue;
+        }
+        for table in state.table_names() {
+            if table.starts_with(&index_name(module.id, "")) {
+                state.clear_table(&table)?;
+            }
+        }
+        let indexes = DomainIndexes { state, id: module.id };
+        let (mut last, mut events) = (0i64, 0u64);
+        while let Some((id, event)) = next_event(state, module.id, last)? {
+            last = id;
+            if module.event_types.contains(&event.event_type.as_str()) {
+                module.projection.apply(&event, &indexes)?;
+                events += 1;
+            }
+        }
+        state.write(|sql| {
+            store::schema::write_about(sql, &name, i64::from(module.version)).map_err(store::sql_error)
+        })?;
+        if events > 0 {
+            tracing::info!("domain module {:?} is at version {} now, from {events} events", module.id, module.version);
+        }
+    }
+    Ok(())
+}
+
+fn next_event(state: &ProjectionState, module: &str, after: i64) -> Result<Option<(i64, DurableEvent)>> {
+    use rusqlite::OptionalExtension;
+    state.read(|sql| {
+        sql.prepare_cached(
+            "SELECT id, seq, stream, type, payload FROM module_events WHERE module = ?1 AND id > ?2 ORDER BY id LIMIT 1",
+        )
+        .and_then(|mut statement| {
+            statement
+                .query_row(params![module, after], |row| {
+                    let event = DurableEvent {
+                        commit_seq: row.get::<_, i64>(1)? as u64,
+                        stream_id: row.get(2)?,
+                        event_type: row.get(3)?,
+                        payload: row.get(4)?,
+                    };
+                    Ok((row.get(0)?, event))
+                })
+                .optional()
+        })
+        .map_err(store::sql_error)
+    })
 }

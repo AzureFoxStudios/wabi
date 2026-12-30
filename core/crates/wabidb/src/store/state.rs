@@ -497,7 +497,7 @@ impl ProjectionState {
     /// Copy the write-ahead log into the file and empty it. `false`: somebody
     /// still reads from it, so it was not emptied.
     pub(super) fn empty_log(&self, patience: Duration) -> Result<bool> {
-        self.write(|sql| connection::empty_log(sql, patience))
+        self.write_with(|writing| connection::empty_log(&mut writing.sql, patience))
     }
 
     #[cfg(test)]

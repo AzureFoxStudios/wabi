@@ -1,4 +1,4 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
 use crate::projections::codec::RecordCodec;
@@ -154,7 +154,7 @@ impl AlbumItemsProjection {
     /// Look up a single album item by its ID.
     pub fn get_item(state: &ProjectionState, album_id: &str, item_id: &str) -> Result<Option<AlbumItemRecord>> {
         let key = encode_key(album_id, item_id);
-        match state.get("album_items", &key) {
+        match state.get("album_items", &key)? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -173,7 +173,7 @@ impl AlbumItemsProjection {
                     results.push(record);
                 }
             }
-        });
+        })?;
         results.sort_by_key(|r| r.sort_order);
         Ok(results)
     }
@@ -184,7 +184,7 @@ impl AlbumItemsProjection {
             decode_record(value)
                 .ok()
                 .map_or(false, |r| r.is_deleted)
-        })
+        })?
     }
 }
 
@@ -215,7 +215,7 @@ impl AlbumItemsProjection {
         record.item_id = format!("item_{:x}", event.commit_seq);
         let key = encode_key(&record.album_id, &record.item_id);
         let value = encode_record(&record);
-        state.insert("album_items", key, value, event.commit_seq);
+        state.insert("album_items", key, value)?;
         Ok(())
     }
 
@@ -223,7 +223,7 @@ impl AlbumItemsProjection {
         let record: AlbumItemRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.album_id, &record.item_id);
         let value = encode_record(&record);
-        state.insert("album_items", key, value, event.commit_seq);
+        state.insert("album_items", key, value)?;
         Ok(())
     }
 
@@ -231,7 +231,7 @@ impl AlbumItemsProjection {
         let record: AlbumItemRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.album_id, &record.item_id);
         let value = encode_record(&record);
-        state.insert("album_items", key, value, event.commit_seq);
+        state.insert("album_items", key, value)?;
         Ok(())
     }
 }
@@ -300,7 +300,7 @@ mod tests {
         handler.apply(&event, &state).unwrap();
         let expected_id = format!("item_{:x}", event.commit_seq);
         let key = encode_key("alb_01", &expected_id);
-        assert!(state.get("album_items", &key).is_some());
+        assert!(state.get("album_items", &key).unwrap().is_some());
     }
 
     #[test]

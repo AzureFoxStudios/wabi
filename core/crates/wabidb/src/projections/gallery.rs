@@ -1,4 +1,4 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
 use crate::projections::codec::RecordCodec;
@@ -59,7 +59,7 @@ impl GalleryWorkProjection {
     /// Look up a single gallery work.
     pub fn get_work(state: &ProjectionState, channel_id: &str, work_id: &str) -> Result<Option<GalleryWorkRecord>> {
         let key = encode_key(channel_id, work_id);
-        match state.get("gallery_works", &key) {
+        match state.get("gallery_works", &key)? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -78,7 +78,7 @@ impl GalleryWorkProjection {
                     results.push(record);
                 }
             }
-        });
+        })?;
         Ok(results)
     }
 
@@ -88,7 +88,7 @@ impl GalleryWorkProjection {
             decode_record(value)
                 .ok()
                 .map_or(false, |r| r.is_deleted)
-        })
+        })?
     }
 }
 
@@ -119,7 +119,7 @@ impl GalleryWorkProjection {
         record.work_id = format!("work_{:x}", event.commit_seq);
         let key = encode_key(&record.channel_id, &record.work_id);
         let value = encode_record(&record);
-        state.insert("gallery_works", key, value, event.commit_seq);
+        state.insert("gallery_works", key, value)?;
         Ok(())
     }
 
@@ -127,7 +127,7 @@ impl GalleryWorkProjection {
         let record: GalleryWorkRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.channel_id, &record.work_id);
         let value = encode_record(&record);
-        state.insert("gallery_works", key, value, event.commit_seq);
+        state.insert("gallery_works", key, value)?;
         Ok(())
     }
 
@@ -135,7 +135,7 @@ impl GalleryWorkProjection {
         let record: GalleryWorkRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.channel_id, &record.work_id);
         let value = encode_record(&record);
-        state.insert("gallery_works", key, value, event.commit_seq);
+        state.insert("gallery_works", key, value)?;
         Ok(())
     }
 }
@@ -200,7 +200,7 @@ impl GalleryFeedbackProjection {
                     visit(record);
                 }
             }
-        });
+        })?;
     }
 
     /// List feedback for a specific work. When `include_deleted` is false (the
@@ -218,7 +218,7 @@ impl GalleryFeedbackProjection {
                     results.push(record);
                 }
             }
-        });
+        })?;
         Ok(results)
     }
 }
@@ -249,7 +249,7 @@ impl GalleryFeedbackProjection {
         record.feedback_id = format!("feedback_{:x}", event.commit_seq);
         let key = encode_feedback_key(&record.channel_id, &record.work_id, &record.feedback_id);
         let value = encode_feedback_record(&record);
-        state.insert("gallery_feedback", key, value, event.commit_seq);
+        state.insert("gallery_feedback", key, value)?;
         Ok(())
     }
 
@@ -257,7 +257,7 @@ impl GalleryFeedbackProjection {
         let record: GalleryFeedbackRecord = decode_feedback_record(&event.payload)?;
         let key = encode_feedback_key(&record.channel_id, &record.work_id, &record.feedback_id);
         let value = encode_feedback_record(&record);
-        state.insert("gallery_feedback", key, value, event.commit_seq);
+        state.insert("gallery_feedback", key, value)?;
         Ok(())
     }
 }
@@ -565,7 +565,7 @@ mod tests {
         handler.apply(&event, &state).unwrap();
         let expected_id = format!("work_{:x}", event.commit_seq);
         let key = encode_key("ch_gallery", &expected_id);
-        assert!(state.get("gallery_works", &key).is_some());
+        assert!(state.get("gallery_works", &key).unwrap().is_some());
     }
 
     #[test]
@@ -578,6 +578,6 @@ mod tests {
         handler.apply(&event, &state).unwrap();
         let expected_id = format!("feedback_{:x}", event.commit_seq);
         let key = encode_feedback_key("ch_gallery", "work_01", &expected_id);
-        assert!(state.get("gallery_feedback", &key).is_some());
+        assert!(state.get("gallery_feedback", &key).unwrap().is_some());
     }
 }

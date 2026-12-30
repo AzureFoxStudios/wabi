@@ -3,7 +3,7 @@
 //! decisions across incremental catch-up.
 
 use crate::{
-    engine::locks::ProjectionState,
+    store::ProjectionState,
     error::{Result, WabiError},
     projections::handler::{DurableEvent, Projection},
 };
@@ -66,8 +66,7 @@ impl Projection for UploadRevocationsProjection {
             INDEX,
             record.filename.as_bytes().to_vec(),
             event.payload.clone(),
-            event.commit_seq,
-        );
+        )?;
         Ok(())
     }
 }
@@ -100,7 +99,7 @@ mod tests {
             payload: br#"{"schemaVersion":1,"filename":"file.jpg"}"#.to_vec(),
         };
         UploadRevocationsProjection.apply(&event, &state).unwrap();
-        assert!(state.get(INDEX, b"file.jpg").is_some());
-        assert!(state.get(INDEX, b"other.jpg").is_none());
+        assert!(state.get(INDEX, b"file.jpg").unwrap().is_some());
+        assert!(state.get(INDEX, b"other.jpg").unwrap().is_none());
     }
 }

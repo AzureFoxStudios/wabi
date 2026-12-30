@@ -15,14 +15,14 @@
 
 use super::read_model_messages::{close, commit, config, open, read_model_file};
 use crate::domain::Channel;
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::engine::WabiDbEngine;
 use crate::format::record::RecordKind;
 use crate::projections::channels::ChannelProjection;
 use crate::projections::query::{ChannelsFilter, QueryableProjection};
 use crate::projections::read_model::READ_MODEL_GENERATION;
 use crate::projections::{room_placement, test_poison};
-use crate::sequencer::types::EventToWrite;
+use crate::command::EventToWrite;
 use std::path::Path;
 
 fn event(kind: &str, stream: &str, stream_kind: u8, plaintext: Vec<u8>) -> EventToWrite {
@@ -169,7 +169,7 @@ fn all_channel_reads(state: &ProjectionState, ids: &[String]) -> String {
         let filter = ChannelsFilter { channel_id: Some(id.clone()), ..Default::default() };
         let got = ChannelProjection.query(state, &filter);
         writeln!(out, "get {id}: {got:?}").unwrap();
-        let placed = state.get(room_placement::INDEX, id.as_bytes()).map(|bytes| room_placement::decode(&bytes));
+        let placed = state.get(room_placement::INDEX, id.as_bytes()).unwrap().map(|bytes| room_placement::decode(&bytes));
         writeln!(out, "placement {id}: {placed:?}").unwrap();
     }
     out

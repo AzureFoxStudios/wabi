@@ -4,10 +4,10 @@
 //! `call_session_ended` events.
 
 use crate::domain::CallSession;
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::{Result, WabiError};
 use crate::projections::handler::{DurableEvent, Projection};
-use crate::sequencer::types::{EventToWrite, RoomOwnerPrecondition};
+use crate::command::{EventToWrite, RoomOwnerPrecondition};
 
 pub const INDEX_NAME: &str = "call_sessions";
 pub const DIRECT_PLACEMENT_PREFIX: &str = "call-dm-";
@@ -130,7 +130,7 @@ pub(crate) fn preflight_room_writes(
                     if let Some(bytes) = state.get(
                         crate::projections::call_participants::INDEX_NAME,
                         key.as_bytes(),
-                    ) {
+                    )? {
                         let participant =
                             crate::projections::call_participants::decode_value(&bytes)?;
                         if participant.session_id != session_id
@@ -152,7 +152,7 @@ pub(crate) fn preflight_room_writes(
             return Err(invalid("call write stream does not match its session"));
         }
         let existing = state
-            .get(INDEX_NAME, &encode_key(&session_id))
+            .get(INDEX_NAME, &encode_key(&session_id))?
             .map(|bytes| decode_value(&bytes))
             .transpose()?;
         if existing
@@ -275,13 +275,13 @@ impl Projection for CallSessionsProjection {
                     })?;
                 if event.event_type == "call_session_ended"
                     && patch.get("active").and_then(|v| v.as_bool()) == Some(false)
-                    && state.get(INDEX_NAME, &key).is_none()
+                    && state.get(INDEX_NAME, &key)?.is_none()
                 {
                     return Ok(());
                 }
                 let existing_bytes =
                     state
-                        .get(INDEX_NAME, &key)
+                        .get(INDEX_NAME, &key)?
                         .ok_or_else(|| WabiError::NotFound {
                             what: format!("call_session:{}", event.stream_id),
                         })?;
@@ -301,7 +301,7 @@ impl Projection for CallSessionsProjection {
 
         let key = encode_key(&session.session_id);
         let value = encode_value(&session)?;
-        state.insert(INDEX_NAME, key, value, event.commit_seq);
+        state.insert(INDEX_NAME, key, value)?;
         Ok(())
     }
 }
@@ -431,8 +431,7 @@ mod tests {
             INDEX_NAME,
             encode_key(scope),
             encode_value(&session).unwrap(),
-            1,
-        );
+        ).unwrap();
         let end = EventToWrite {
             stream_id: format!("call_session:{scope}"),
             event_type: "call_session_ended".into(),
@@ -459,15 +458,13 @@ mod tests {
             INDEX_NAME,
             encode_key("s_1"),
             encode_value(&session).unwrap(),
-            1,
-        );
+        ).unwrap();
         let participant = CallParticipant::new("s_1", 1, "stable-1", true);
         state.insert(
             crate::projections::call_participants::INDEX_NAME,
             b"s_1:1".to_vec(),
             crate::projections::call_participants::encode_value(&participant).unwrap(),
-            1,
-        );
+        ).unwrap();
         let signal = CallSignal {
             signal_id: 1,
             session_id: "s_1".into(),
@@ -592,7 +589,7 @@ mod tests {
         for _ in 0..2 {
             CallSessionsProjection.apply(&event, &state).unwrap();
         }
-        assert!(state.get(INDEX_NAME, b"absent").is_none());
+        assert!(state.get(INDEX_NAME, b"absent").unwrap().is_none());
         for invalid in [b"not json".to_vec(), b"{}".to_vec()] {
             event.payload = invalid;
             assert!(CallSessionsProjection.apply(&event, &state).is_err());

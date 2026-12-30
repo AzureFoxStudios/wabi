@@ -1,6 +1,6 @@
 //! Versioned, private curated-game aggregate. Never part of the public roster.
 use serde::{Deserialize, Serialize};
-use crate::{engine::locks::ProjectionState, error::{Result, WabiError}, projections::handler::{DurableEvent, Projection}};
+use crate::{store::ProjectionState, error::{Result, WabiError}, projections::handler::{DurableEvent, Projection}};
 
 pub const INDEX: &str = "game_profiles";
 pub const EVENT: &str = "game_profile_replaced_v1";
@@ -56,8 +56,8 @@ impl Projection for GameProfilesProjection {
         let row = decode(&event.payload)?;
         // A deletion may have committed between admission and this event. Do not
         // resurrect a deleted account or its private external association.
-        if state.get("users", &row.user_id.to_be_bytes()).is_none() { return Ok(()); }
-        state.insert(INDEX, row.user_id.to_be_bytes().to_vec(), event.payload.clone(), event.commit_seq);
+        if state.get("users", &row.user_id.to_be_bytes())?.is_none() { return Ok(()); }
+        state.insert(INDEX, row.user_id.to_be_bytes().to_vec(), event.payload.clone())?;
         Ok(())
     }
 }
@@ -75,6 +75,6 @@ impl Projection for GameProfilesProjection {
         let state = ProjectionState::new();
         let payload = serde_json::to_vec(&GameProfileRecord::empty(42)).unwrap();
         GameProfilesProjection.apply(&DurableEvent { commit_seq: 1, stream_id: "game-profile:42".into(), event_type: EVENT.into(), payload }, &state).unwrap();
-        assert!(state.get(INDEX, &42u64.to_be_bytes()).is_none());
+        assert!(state.get(INDEX, &42u64.to_be_bytes()).unwrap().is_none());
     }
 }

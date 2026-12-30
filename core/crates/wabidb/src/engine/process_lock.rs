@@ -1,0 +1,54 @@
+//! One process has the data folder open at a time.
+
+use crate::error::{Result, WabiError};
+use fs4::fs_std::FileExt;
+use std::fs::File;
+use std::io::Write;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// How long an opening engine waits for the one before it, which may still be
+/// saving its last changes.
+const HANDOVER: Duration = Duration::from_millis(100);
+
+/// The lock on a data folder, held until the returned file is closed by
+/// everybody who has it.
+pub(super) async fn take(path: &Path) -> Result<Arc<File>> {
+    let deadline = std::time::Instant::now() + HANDOVER;
+    loop {
+        if let Some(lock) = try_take(path)? {
+            return Ok(lock);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(WabiError::AlreadyRunning);
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// The lock belongs to the file itself, and the system gives it back when the
+/// process ends, also after a crash. What is written in the file is only for
+/// people. Never delete it: a new file at the same place would let a second
+/// writer in.
+pub(super) fn try_take(path: &Path) -> Result<Option<Arc<File>>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(found) if !found.is_file() => {
+            return Err(WabiError::Validation {
+                command: "open_engine".into(),
+                reason: "engine lock must be a regular file".into(),
+            });
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(WabiError::Io(error)),
+    }
+    let mut file = File::options().read(true).write(true).create(true).truncate(false).open(path)?;
+    if !FileExt::try_lock_exclusive(&file)? {
+        return Ok(None);
+    }
+    file.set_len(0)?;
+    write!(file, "{}", std::process::id())?;
+    file.sync_all()?;
+    Ok(Some(Arc::new(file)))
+}

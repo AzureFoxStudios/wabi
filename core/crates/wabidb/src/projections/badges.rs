@@ -18,7 +18,7 @@
 //! The index is keyed `(user_id, badge_id)`; removal deletes the key, so
 //! replay is idempotent and the live view always reflects current state.
 
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
@@ -96,7 +96,7 @@ impl Projection for BadgesProjection {
         }
         let key = encode_key(user_id, &badge_id);
         if event.event_type == "badge_removed" {
-            state.remove("user_badges", &key);
+            state.remove("user_badges", &key)?;
             return Ok(());
         }
         let record = UserBadgeRecord {
@@ -109,7 +109,7 @@ impl Projection for BadgesProjection {
                 event.commit_seq as i64
             },
         };
-        state.insert("user_badges", key, encode_record(&record), event.commit_seq);
+        state.insert("user_badges", key, encode_record(&record))?;
         Ok(())
     }
 }
@@ -130,7 +130,7 @@ impl BadgesProjection {
                     Err(error) => read_error = Some(error),
                 }
             }
-        });
+        })?;
         if let Some(error) = read_error {
             return Err(error);
         }
@@ -144,7 +144,7 @@ impl BadgesProjection {
         user_id: u64,
         badge_id: &str,
     ) -> Result<Option<UserBadgeRecord>> {
-        match state.get("user_badges", &encode_key(user_id, badge_id)) {
+        match state.get("user_badges", &encode_key(user_id, badge_id))? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -239,11 +239,11 @@ mod tests {
         let state = ProjectionState::new();
         BadgesProjection.apply(&make_event("badge_assigned", 7, "founder"), &state).unwrap();
         let key = encode_key(7, "broken");
-        state.insert("user_badges", key.clone(), b"CORRUPTION-CANARY".to_vec(), 1);
+        state.insert("user_badges", key.clone(), b"CORRUPTION-CANARY".to_vec()).unwrap();
         assert!(BadgesProjection::list_user_badges(&state, 7).is_err());
         assert!(BadgesProjection::get_user_badge(&state, 7, "broken").is_err());
         assert!(BadgesProjection::list_user_badges(&state, 8).unwrap().is_empty(), "only this user's prefix is read");
-        state.remove("user_badges", &key);
+        state.remove("user_badges", &key).unwrap();
         let recovered = BadgesProjection::list_user_badges(&state, 7).unwrap();
         assert_eq!(recovered.len(), 1);
         assert_eq!(recovered[0].badge_id, "founder");
@@ -253,7 +253,7 @@ mod tests {
     fn list_preserves_legacy_records_without_assignment_timestamp() {
         let state = ProjectionState::new();
         state.insert("user_badges", encode_key(7, "founder"),
-            br#"{"user_id":7,"badge_id":"founder","assigned_by":42}"#.to_vec(), 1);
+            br#"{"user_id":7,"badge_id":"founder","assigned_by":42}"#.to_vec()).unwrap();
         let badges = BadgesProjection::list_user_badges(&state, 7).unwrap();
         assert_eq!(badges.len(), 1);
         assert_eq!(badges[0].badge_id, "founder");

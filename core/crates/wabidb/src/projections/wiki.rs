@@ -1,4 +1,4 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
 use crate::projections::codec::RecordCodec;
@@ -107,7 +107,7 @@ impl WikiProjection {
     /// Look up a single wiki page.
     pub fn get_page(state: &ProjectionState, channel_id: &str, page_id: &str) -> Result<Option<WikiPageRecord>> {
         let key = encode_key(channel_id, page_id);
-        match state.get("wiki_pages", &key) {
+        match state.get("wiki_pages", &key)? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -126,7 +126,7 @@ impl WikiProjection {
                     results.push(record);
                 }
             }
-        });
+        })?;
         Ok(results)
     }
 
@@ -136,7 +136,7 @@ impl WikiProjection {
             decode_record(value)
                 .ok()
                 .map_or(false, |r| r.is_deleted)
-        })
+        })?
     }
 }
 
@@ -167,7 +167,7 @@ impl WikiProjection {
         record.page_id = format!("page_{:x}", event.commit_seq);
         let key = encode_key(&record.channel_id, &record.page_id);
         let value = encode_record(&record);
-        state.insert("wiki_pages", key, value, event.commit_seq);
+        state.insert("wiki_pages", key, value)?;
         Ok(())
     }
 
@@ -175,7 +175,7 @@ impl WikiProjection {
         let record: WikiPageRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.channel_id, &record.page_id);
         let value = encode_record(&record);
-        state.insert("wiki_pages", key, value, event.commit_seq);
+        state.insert("wiki_pages", key, value)?;
         Ok(())
     }
 
@@ -183,7 +183,7 @@ impl WikiProjection {
         let record: WikiPageRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.channel_id, &record.page_id);
         let value = encode_record(&record);
-        state.insert("wiki_pages", key, value, event.commit_seq);
+        state.insert("wiki_pages", key, value)?;
         Ok(())
     }
 }
@@ -204,7 +204,7 @@ impl WikiRevisionProjection {
             if let Ok(record) = decode_revision_record(value) {
                 results.push(record);
             }
-        });
+        })?;
         results.sort_by(|a, b| a.created_at_micros.cmp(&b.created_at_micros));
         Ok(results)
     }
@@ -216,7 +216,7 @@ impl WikiRevisionProjection {
         revision_id: &str,
     ) -> Result<Option<WikiRevisionRecord>> {
         let key = encode_revision_key(channel_id, page_id, revision_id);
-        match state.get("wiki_revisions", &key) {
+        match state.get("wiki_revisions", &key)? {
             None => Ok(None),
             Some(bytes) => decode_revision_record(&bytes).map(Some),
         }
@@ -248,7 +248,7 @@ impl WikiRevisionProjection {
         record.revision_id = format!("rev_{:x}", event.commit_seq);
         let key = encode_revision_key(&record.channel_id, &record.page_id, &record.revision_id);
         let value = encode_revision_record(&record);
-        state.insert("wiki_revisions", key, value, event.commit_seq);
+        state.insert("wiki_revisions", key, value)?;
         Ok(())
     }
 }
@@ -276,7 +276,7 @@ impl QueryableProjection for WikiProjection {
                         }
                         results.push(record);
                     }
-                });
+                })?;
             }
             None => {
                 state.for_each("wiki_pages", |_key, value| {
@@ -291,7 +291,7 @@ impl QueryableProjection for WikiProjection {
                         }
                         results.push(record);
                     }
-                });
+                })?;
             }
         }
         apply_limit(&mut results, filter.limit);
@@ -363,7 +363,7 @@ mod tests {
         handler.apply(&event, &state).unwrap();
         let expected_id = format!("page_{:x}", event.commit_seq);
         let key = encode_key("ch_wiki", &expected_id);
-        assert!(state.get("wiki_pages", &key).is_some());
+        assert!(state.get("wiki_pages", &key).unwrap().is_some());
     }
 
     #[test]

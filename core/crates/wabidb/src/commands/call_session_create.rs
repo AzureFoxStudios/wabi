@@ -8,7 +8,7 @@ use crate::error::{Result, WabiError};
 use crate::format::record::RecordKind;
 use crate::projections::{call_sessions, room_placement};
 use crate::sequencer::run_command::run_command;
-use crate::sequencer::types::{CommandCommit, CommandOutcome, EventToWrite, RoomOwnerPrecondition};
+use crate::command::{CommandCommit, CommandOutcome, EventToWrite, RoomOwnerPrecondition};
 
 /// Stream kind: "other" (see sequencer/mod.rs stream_kind_dir_name).
 const STREAM_KIND_OTHER: u8 = 6;
@@ -266,7 +266,7 @@ mod tests {
         let state = engine.projection_state();
         let placement = room_placement::decode(
             &state
-                .get(room_placement::INDEX, room_id.as_bytes())
+                .get(room_placement::INDEX, room_id.as_bytes()).unwrap()
                 .unwrap(),
         )
         .unwrap();
@@ -295,7 +295,7 @@ mod tests {
         let state = engine.projection_state();
         let replayed = call_sessions::decode_value(
             &state
-                .get(call_sessions::INDEX_NAME, scope.as_bytes())
+                .get(call_sessions::INDEX_NAME, scope.as_bytes()).unwrap()
                 .unwrap(),
         )
         .unwrap();
@@ -304,7 +304,7 @@ mod tests {
         assert_eq!(
             room_placement::decode(
                 &state
-                    .get(room_placement::INDEX, room_id.as_bytes())
+                    .get(room_placement::INDEX, room_id.as_bytes()).unwrap()
                     .unwrap()
             )
             .unwrap(),
@@ -330,7 +330,7 @@ mod tests {
         assert_eq!(
             room_placement::decode(
                 &state
-                    .get(room_placement::INDEX, room_id.as_bytes())
+                    .get(room_placement::INDEX, room_id.as_bytes()).unwrap()
                     .unwrap()
             )
             .unwrap(),

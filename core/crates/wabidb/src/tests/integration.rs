@@ -9,7 +9,7 @@ use crate::engine::{WabiDbConfig, WabiDbEngine};
 use crate::error::WabiError;
 use crate::format::record::RecordKind;
 use crate::projections::handler::{DispatchTable, DurableEvent, Projection};
-use crate::sequencer::types::{CommandCommit, EventToWrite};
+use crate::command::{CommandCommit, EventToWrite};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;

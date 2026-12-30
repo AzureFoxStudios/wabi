@@ -22,6 +22,7 @@
 mod connection;
 mod content;
 mod readers;
+mod repeats;
 pub(crate) mod rows;
 pub(crate) mod schema;
 mod state;
@@ -35,10 +36,16 @@ pub use state::{ProjectionContentFingerprint, ProjectionState};
 pub(crate) use connection::fill_disk_for_tests;
 
 use crate::error::{DatabaseFault, Result, WabiError};
+use crate::projections::handler::DispatchTable;
 use rusqlite::Connection;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::thread::JoinHandle;
+use std::time::Duration;
+use tokio::sync::mpsc;
+use writer::Job;
 
 /// The name of the database file in the engine's folder.
 pub const FILE_NAME: &str = "wabi.sqlite3";
@@ -130,8 +137,9 @@ impl Shared {
     }
 }
 
-/// An open database: the side of the writer and the side of everybody else.
+/// A database that nobody else has yet: the start can still change it.
 pub(crate) struct Opened {
+    path: PathBuf,
     pub writer: ProjectionState,
     pub readers: ProjectionState,
     pub shared: Arc<Shared>,
@@ -149,14 +157,139 @@ pub(crate) fn open_file(path: &Path) -> Result<Opened> {
     let shared = Shared::new(schema::read_seq(&sql)?);
     shared.add_tables(schema::tables_in(&sql)?);
     let counted = Arc::clone(&shared);
-    sql.wal_hook(Some(move |_: &mut rusqlite::hooks::Wal<'_>, pages: i32| {
+    sql.wal_hook(Some(move |_: &mut _, pages: i32| {
         counted.log_pages.store(pages.max(0) as u64, Ordering::Relaxed);
         Ok(())
     }))
     .map_err(sql_error)?;
     let writer = ProjectionState::writer(sql, Arc::clone(&shared));
     let readers = ProjectionState::readers(path.to_path_buf(), Arc::clone(&shared));
-    Ok(Opened { writer, readers, shared })
+    Ok(Opened { path: path.to_path_buf(), writer, readers, shared })
+}
+
+impl Opened {
+    /// A change of the start itself: all of it, or nothing. `seq` is the number
+    /// of the last change that the tables hold then.
+    pub(crate) fn change(&self, seq: u64, work: impl FnOnce(&ProjectionState) -> Result<()>) -> Result<()> {
+        self.writer.begin()?;
+        let done = work(&self.writer).and_then(|()| self.writer.save(seq));
+        if done.is_err() {
+            self.writer.give_up();
+        }
+        done
+    }
+
+    /// Let everybody in: from here on only the writer's thread changes
+    /// something. `newest`: the next change gets the number after this one.
+    pub(crate) fn run(
+        self,
+        handlers: Arc<DispatchTable>,
+        node_id: String,
+        fence: Arc<tokio::sync::RwLock<bool>>,
+        process_lock: Arc<File>,
+        newest: u64,
+    ) -> Result<Running> {
+        let Self { path, writer, readers, shared } = self;
+        let readers = Arc::new(readers);
+        let (jobs, waiting) = mpsc::channel(QUEUE);
+        let writer = writer::Writer {
+            state: writer,
+            shared: Arc::clone(&shared),
+            handlers,
+            node_id,
+            fence,
+            jobs: waiting,
+            repeats: Default::default(),
+            newest,
+            process_lock,
+            waited_in_vain: None,
+        };
+        let upkeep = {
+            let (shared, readers, jobs) = (Arc::clone(&shared), Arc::downgrade(&readers), jobs.downgrade());
+            let path = path.clone();
+            move || shared.upkeep.run(path, readers, jobs)
+        };
+        let mut running =
+            Running { path, readers, shared, jobs: Mutex::new(Some(jobs)), writing: None, upkeep: None };
+        running.upkeep = Some(std::thread::Builder::new().name("wabi-db-upkeep".into()).spawn(upkeep)?);
+        running.writing = Some(std::thread::Builder::new().name("wabi-db-write".into()).spawn(move || writer.run())?);
+        Ok(running)
+    }
+}
+
+/// Changes that wait for the writer. Whoever comes after these waits for a
+/// place first, or is refused.
+const QUEUE: usize = 1024;
+
+/// A database in use.
+pub(crate) struct Running {
+    path: PathBuf,
+    /// What everybody but the writer reads.
+    pub readers: Arc<ProjectionState>,
+    pub shared: Arc<Shared>,
+    /// `None`: closed.
+    jobs: Mutex<Option<mpsc::Sender<Job>>>,
+    writing: Option<JoinHandle<()>>,
+    upkeep: Option<JoinHandle<()>>,
+}
+
+impl Running {
+    /// The way to the writer. `None`: the database is closed.
+    pub(crate) fn jobs(&self) -> Option<mpsc::Sender<Job>> {
+        lock(&self.jobs).clone()
+    }
+
+    /// Whether the writer still takes changes.
+    pub(crate) fn is_writing(&self) -> bool {
+        lock(&self.jobs).is_some() && self.writing.as_ref().is_some_and(|thread| !thread.is_finished())
+    }
+
+    /// Take no more changes, save the ones that are waiting, and fold the
+    /// write-ahead log into the file. Reading still works. Returns when it is
+    /// done; the second time it has nothing to do.
+    pub(crate) fn close(&self) {
+        drop(lock(&self.jobs).take());
+        self.shared.upkeep.stop();
+        // The threads can only be joined by their owner (`drop`), so this waits
+        // for them to end.
+        for thread in [&self.upkeep, &self.writing].into_iter().flatten() {
+            while !thread.is_finished() {
+                std::thread::sleep(Duration::from_micros(200));
+            }
+        }
+    }
+
+    /// Write a copy of the database as it is at this moment to `target`, which
+    /// must not exist yet. Reading and writing go on meanwhile. Returns the
+    /// number of the last change in the copy.
+    pub(crate) fn copy_to(&self, target: &Path) -> Result<u64> {
+        copy(&self.path, target)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.close();
+        for thread in [self.upkeep.take(), self.writing.take()].into_iter().flatten() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// See [`Running::copy_to`]. The copy is one file, without a write-ahead log and
+/// without the space of deleted rows, and on the disk when this returns.
+pub(crate) fn copy(path: &Path, target: &Path) -> Result<u64> {
+    connection::make_new_private(target)?;
+    let sql = connection::open_for_reading(path)?;
+    sql.prepare("VACUUM INTO ?1")
+        .and_then(|mut statement| statement.execute([target.to_str().ok_or_else(|| {
+            rusqlite::Error::InvalidPath(target.to_path_buf())
+        })?]))
+        .map_err(sql_error)?;
+    drop(sql);
+    let seq = schema::read_seq(&connection::open_for_reading(target)?)?;
+    File::options().write(true).open(target)?.sync_all()?;
+    Ok(seq)
 }
 
 /// Runs `work` on a connection of its own that sees one moment of the

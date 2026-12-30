@@ -1,6 +1,6 @@
 use crate::domain::UserLayout;
 use crate::format::versioned::{self, RecordFormat};
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::projections::codec::RecordCodec;
 use crate::projections::handler::{DurableEvent, Projection};
@@ -45,7 +45,7 @@ impl Projection for LayoutsProjection {
         let record: UserLayout = decode_record(&event.payload)?;
         let key = encode_key(record.user_id);
         let value = encode_record(&record);
-        state.insert("user_layouts", key, value, event.commit_seq);
+        state.insert("user_layouts", key, value)?;
         Ok(())
     }
 }

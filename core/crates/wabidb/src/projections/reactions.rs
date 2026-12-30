@@ -24,7 +24,7 @@
 //! (each projection is a separate index in `ProjectionState`).
 
 use crate::format::versioned::{self, RecordFormat};
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::projections::codec::RecordCodec;
 use crate::projections::handler::{DurableEvent, Projection};
@@ -86,7 +86,7 @@ impl ReactionsProjection {
     /// Look up a single reaction by its composite key.
     pub fn get_reaction(state: &ProjectionState, message_id: &str, user_id: u64, reaction_type: &str) -> Result<Option<Reaction>> {
         let key = composite_key(message_id, user_id, reaction_type);
-        match state.get("reactions", &key) {
+        match state.get("reactions", &key)? {
             None => Ok(None),
             Some(bytes) => decode_reaction(&bytes).map(Some),
         }
@@ -101,7 +101,7 @@ impl ReactionsProjection {
             if let Ok(reaction) = decode_reaction(value) {
                 results.push(reaction);
             }
-        });
+        })?;
         Ok(results)
     }
 }
@@ -121,10 +121,10 @@ impl Projection for ReactionsProjection {
         let key = composite_key(&reaction.message_id, reaction.user_id, &reaction.reaction_type);
         if event.event_type == "reaction_removed" {
             // Removing an absent reaction is a no-op, so replay is idempotent.
-            state.remove("reactions", &key);
+            state.remove("reactions", &key)?;
         } else {
             let value = event.payload.clone();
-            state.insert("reactions", key, value, event.commit_seq);
+            state.insert("reactions", key, value)?;
         }
         Ok(())
     }
@@ -150,7 +150,7 @@ impl QueryableProjection for ReactionsProjection {
                         }
                         results.push(reaction);
                     }
-                });
+                })?;
             }
             None => {
                 state.for_each("reactions", |_key, value| {
@@ -162,7 +162,7 @@ impl QueryableProjection for ReactionsProjection {
                         }
                         results.push(reaction);
                     }
-                });
+                })?;
             }
         }
         apply_limit(&mut results, filter.limit);
@@ -306,7 +306,7 @@ mod tests {
         handler.apply(&event, &state).unwrap();
 
         let key = composite_key(&r.message_id, r.user_id, &r.reaction_type);
-        let stored = state.get("reactions", &key);
+        let stored = state.get("reactions", &key).unwrap();
         assert_eq!(stored, Some(bytes));
     }
 
@@ -364,10 +364,10 @@ mod tests {
         p.apply(&event2, &state).unwrap();
         // Only one entry exists for the key.
         let key = composite_key("msg_01H", 42, "👍");
-        assert!(state.get("reactions", &key).is_some());
+        assert!(state.get("reactions", &key).unwrap().is_some());
         // The for_each loop confirms exactly one.
         let mut count = 0;
-        state.for_each("reactions", |_, _| count += 1);
+        state.for_each("reactions", |_, _| count += 1).unwrap();
         assert_eq!(count, 1);
     }
 

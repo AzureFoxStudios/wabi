@@ -6,14 +6,14 @@
 //! `channel_members` and `channel_membership_versions` tables (ADR-0001), not
 //! in `projections/snapshot.json`. The user deletion projection, which stays
 //! in memory, removes a deleted user's rows here
-//! ([`remove_user_while_applying`]).
+//! ([`remove_user`]).
 
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
 use crate::projections::codec::RecordCodec;
 use crate::projections::handler::{DurableEvent, Projection};
-use crate::projections::read_model::{self, Table};
+use crate::store::rows::{self, Table};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -127,22 +127,19 @@ fn channel_prefix(channel_id: &str) -> Vec<u8> {
 }
 
 impl ChannelMembersProjection {
-    /// Look up a single channel member, as of the last committed commit.
+    /// Look up a single channel member.
     pub fn get_member(
         state: &ProjectionState,
         channel_id: &str,
         user_id: u64,
     ) -> Result<Option<ChannelMemberRecord>> {
         let key = encode_key(channel_id, user_id);
-        state
-            .read_model()
-            .read(|conn| read_model::get(conn, Table::ChannelMembers, &key))?
+        state.read(|conn| rows::get(conn, Table::ChannelMembers, &key))?
             .map(|bytes| decode_record(&bytes))
             .transpose()
     }
 
-    /// List all members of a channel (in key order), as of the last committed
-    /// commit.
+    /// List all members of a channel (in key order).
     pub fn list_members(
         state: &ProjectionState,
         channel_id: &str,
@@ -150,8 +147,8 @@ impl ChannelMembersProjection {
         let prefix = channel_prefix(channel_id);
         let upper = crate::projections::messages::prefix_successor(&prefix);
         let mut results = Vec::new();
-        state.read_model().read(|conn| {
-            read_model::scan(conn, Table::ChannelMembers, &prefix, Some(&upper), false, |_key, value| {
+        state.read(|conn| {
+            rows::scan(conn, Table::ChannelMembers, &prefix, Some(&upper), false, |_key, value| {
                 results.push(decode_record(value)?);
                 Ok(true)
             })
@@ -159,13 +156,12 @@ impl ChannelMembersProjection {
         Ok(results)
     }
 
-    /// The ids of the channels `user_id` is a member of, in key order, as of
-    /// the last committed commit. Rows that do not decode are left out. One
+    /// The ids of the channels `user_id` is a member of, in key order. Rows that do not decode are left out. One
     /// indexed lookup (the `user_id` column), not a scan of every membership.
     pub fn channel_ids_of_user(state: &ProjectionState, user_id: u64) -> Result<Vec<String>> {
         let mut channels = Vec::new();
-        state.read_model().read(|conn| {
-            read_model::scan_members_of_user(conn, user_id, |_key, value| {
+        state.read(|conn| {
+            rows::scan_members_of_user(conn, user_id, |_key, value| {
                 if let Ok(record) = decode_record(value) {
                     if record.user_id == user_id {
                         channels.push(record.channel_id);
@@ -180,10 +176,8 @@ impl ChannelMembersProjection {
     /// Zero is the legacy-checkpoint baseline; the first subsequent membership
     /// event establishes a durable revision. Never use process-local counters.
     pub fn revision(state: &ProjectionState, channel_id: &str) -> Result<u64> {
-        state
-            .read_model()
-            .read(|conn| {
-                read_model::get(conn, Table::ChannelMembershipVersions, channel_id.as_bytes())
+        state.read(|conn| {
+                rows::get(conn, Table::ChannelMembershipVersions, channel_id.as_bytes())
             })?
             .map_or(Ok(0), |bytes| {
                 <[u8; 8]>::try_from(bytes.as_slice()).map(u64::from_le_bytes).map_err(|_| {
@@ -199,18 +193,16 @@ impl ChannelMembersProjection {
 /// The `user_deleted` cascade: remove every membership of `user_id`, and set
 /// the revision of each channel a row was removed from to `commit_seq`, as a
 /// membership event does (consumers compare it to notice that membership
-/// changed). For the user deletion handler while it applies a commit; it sees
-/// the rows that commit has written so far, and during startup replay
-/// everything replay has written. Rows that do not decode are left alone.
-pub(crate) fn remove_user_while_applying(
+/// changed). Rows that do not decode are left alone.
+pub(crate) fn remove_user(
     state: &ProjectionState,
     user_id: u64,
     commit_seq: u64,
 ) -> Result<()> {
     let revision = commit_seq.to_le_bytes();
-    state.read_model().write(|conn| {
+    state.write(|conn| {
         let mut rows = Vec::new();
-        read_model::scan_members_of_user(conn, user_id, |key, value| {
+        rows::scan_members_of_user(conn, user_id, |key, value| {
             if let Ok(record) = decode_record(value) {
                 if record.user_id == user_id {
                     rows.push((key.to_vec(), record.channel_id));
@@ -219,23 +211,20 @@ pub(crate) fn remove_user_while_applying(
             Ok(true)
         })?;
         for (key, channel_id) in rows {
-            read_model::delete_channel_member(conn, &key)?;
-            read_model::put_membership_version(conn, channel_id.as_bytes(), &revision)?;
+            rows::delete_channel_member(conn, &key)?;
+            rows::put_membership_version(conn, channel_id.as_bytes(), &revision)?;
         }
         Ok(())
     })
 }
 
-/// Test support: store a member row as it is, bypassing the log (legacy and
-/// corrupt rows no current event produces). `key` must end with the user id,
-/// as [`encode_key`] writes it. The row is committed at once. The engine must
-/// not be applying a commit; nothing here checks that.
+/// Test support: store a member row as it is, also one that no event makes any
+/// more. `key` must end with the user id, as [`encode_key`] writes it. It needs
+/// the writer's side: `WabiDbEngine::change_tables`.
 #[doc(hidden)]
-pub fn insert_raw_for_tests(state: &ProjectionState, key: &[u8], record: &[u8]) {
+pub fn insert_raw_for_tests(state: &ProjectionState, key: &[u8], record: &[u8]) -> Result<()> {
     let user_id = u64::from_le_bytes(key[key.len() - 8..].try_into().unwrap());
-    let model = state.read_model();
-    model.write(|conn| read_model::put_channel_member(conn, key, user_id, record)).unwrap();
-    model.finish_commit(state.applied_commit_seq()).unwrap();
+    state.write(|conn| rows::put_channel_member(conn, key, user_id, record))
 }
 
 pub struct ChannelMembersProjection;
@@ -253,17 +242,7 @@ impl Projection for ChannelMembersProjection {
         ]
     }
 
-    fn stores_in_read_model(&self) -> bool {
-        true
-    }
-
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        // Startup replay begins at the snapshot of the in-memory projections.
-        // The read model may already hold later commits; its own
-        // `applied_commit_seq` says which.
-        if event.commit_seq <= state.read_model().replay_floor() {
-            return Ok(());
-        }
         let revision = event.commit_seq.to_le_bytes();
         if event.event_type == "channel_members_changed" {
             // Validate the entire delta before mutating any row.
@@ -274,19 +253,19 @@ impl Projection for ChannelMembersProjection {
                     reason: "membership stream mismatch".into(),
                 });
             }
-            return state.read_model().write(|conn| {
+            return state.write(|conn| {
                 for id in &change.removals {
-                    read_model::delete_channel_member(conn, &encode_key(&change.channel_id, *id))?;
+                    rows::delete_channel_member(conn, &encode_key(&change.channel_id, *id))?;
                 }
                 for record in &change.upserts {
-                    read_model::put_channel_member(
+                    rows::put_channel_member(
                         conn,
                         &encode_key(&change.channel_id, record.user_id),
                         record.user_id,
                         &encode_record(record),
                     )?;
                 }
-                read_model::put_membership_version(conn, change.channel_id.as_bytes(), &revision)
+                rows::put_membership_version(conn, change.channel_id.as_bytes(), &revision)
             });
         }
         let record: ChannelMemberRecord = decode_record(&event.payload)?;
@@ -303,13 +282,13 @@ impl Projection for ChannelMembersProjection {
                 })
             }
         };
-        state.read_model().write(|conn| {
+        state.write(|conn| {
             if added {
-                read_model::put_channel_member(conn, &key, record.user_id, &encode_record(&record))?;
+                rows::put_channel_member(conn, &key, record.user_id, &encode_record(&record))?;
             } else {
-                read_model::delete_channel_member(conn, &key)?;
+                rows::delete_channel_member(conn, &key)?;
             }
-            read_model::put_membership_version(conn, record.channel_id.as_bytes(), &revision)
+            rows::put_membership_version(conn, record.channel_id.as_bytes(), &revision)
         })
     }
 }
@@ -317,91 +296,6 @@ impl Projection for ChannelMembersProjection {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Tripwire for `READ_MODEL_GENERATION`, as for the messages and the
-    /// channels. The hash covers every row this projection stores, in both
-    /// tables, for a fixed set of events that reaches every branch of the
-    /// handler, the `user_deleted` cascade included. If it changes, replay
-    /// now writes something else, and a read model written by the previous
-    /// build would disagree with the log.
-    ///
-    /// When this fails: bump `READ_MODEL_GENERATION`, then update both values
-    /// here together. Never update the hash alone.
-    #[test]
-    fn stored_rows_are_pinned_to_the_read_model_generation() {
-        use crate::projections::user_deletion::{encode_payload, UserDeletionProjection};
-        let state = ProjectionState::new();
-        let member = |channel: &str, user_id, role, nick: Option<&str>| ChannelMemberRecord {
-            channel_id: channel.into(),
-            user_id,
-            joined_at_micros: 10 + user_id as i64,
-            role,
-            nick: nick.map(Into::into),
-        };
-        let apply = |commit_seq, event_type: &str, channel: &str, payload: Vec<u8>| {
-            ChannelMembersProjection
-                .apply(
-                    &DurableEvent {
-                        commit_seq,
-                        stream_id: format!("channel_members:{channel}"),
-                        event_type: event_type.into(),
-                        payload,
-                    },
-                    &state,
-                )
-                .unwrap()
-        };
-        let change = |upserts, removals| {
-            serde_json::to_vec(&ChannelMembersChanged { channel_id: "group-g".into(), upserts, removals }).unwrap()
-        };
-        apply(1, "channel_member_added", "ch_a", encode_record(&member("ch_a", 1, 3, Some("owner"))));
-        apply(2, "channel_member_added", "ch_a", encode_record(&member("ch_a", 2, 0, None)));
-        apply(3, "channel_member_removed", "ch_a", encode_record(&member("ch_a", 9, 0, None)));
-        apply(4, "channel_member_added", "ch_a", encode_record(&member("ch_a", 2, 2, None)));
-        apply(5, "channel_members_changed", "group-g",
-            change(vec![member("group-g", 1, 3, None), member("group-g", 2, 0, None), member("group-g", 3, 0, None)], vec![]));
-        apply(6, "channel_members_changed", "group-g", change(vec![member("group-g", 3, 1, None)], vec![2]));
-        apply(7, "channel_member_added", "ch_b", encode_record(&member("ch_b", 3, 0, None)));
-        UserDeletionProjection
-            .apply(
-                &DurableEvent {
-                    commit_seq: 8,
-                    stream_id: "users".into(),
-                    event_type: "user_deleted".into(),
-                    payload: encode_payload(&crate::domain::UserDeleted { user_id: 3 }),
-                },
-                &state,
-            )
-            .unwrap();
-
-        let mut hash = blake3::Hasher::new();
-        let mut rows = 0;
-        for table in [Table::ChannelMembers, Table::ChannelMembershipVersions] {
-            hash.update(table.name().as_bytes());
-            state
-                .read_model()
-                .for_each_row(table, |key, record| {
-                    rows += 1;
-                    for bytes in [key, record] {
-                        hash.update(&(bytes.len() as u64).to_le_bytes());
-                        hash.update(bytes);
-                    }
-                    Ok(())
-                })
-                .unwrap();
-        }
-        // Generation 4: the user_deleted cascade at commit 8 sets the
-        // revision of group-g and ch_b, the channels it removed user 3 from,
-        // to 8 (generation 3 left them at 6 and 7).
-        assert_eq!(rows, 6, "ch_a 1 and 2, group-g 1; revisions of ch_a (4), group-g (8) and ch_b (8)");
-        let stored = hash.finalize().to_hex().to_string();
-        println!("generation {} rows {stored}", read_model::READ_MODEL_GENERATION);
-        assert_eq!(
-            (read_model::READ_MODEL_GENERATION, stored.as_str()),
-            (6, "5ed6f22241e188c9111e0c98d0a4afd0db8139948b80b97e58a5663e6f8f7205"),
-            "replay stores different rows: bump READ_MODEL_GENERATION and update this pin with it"
-        );
-    }
 
     #[test]
     fn batch_validates_before_mutation_and_legacy_events_advance_revision() {

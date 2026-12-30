@@ -3,7 +3,7 @@
 
 use crate::{
     domain::{DeafenRecord, MuteRecord},
-    engine::locks::ProjectionState,
+    store::ProjectionState,
     error::{Result, WabiError},
     projections::handler::{DurableEvent, Projection},
 };
@@ -100,7 +100,7 @@ pub fn is_muted(
     user_id: u64,
     now_micros: i64,
 ) -> Result<bool> {
-    let Some(bytes) = state.get(MUTES, &encode_key(channel_id, user_id)) else {
+    let Some(bytes) = state.get(MUTES, &encode_key(channel_id, user_id))? else {
         return Ok(false);
     };
     let row = decode_mute(&bytes)?;
@@ -111,7 +111,7 @@ pub fn is_muted(
 }
 
 pub fn is_deafened(state: &ProjectionState, channel_id: &str, user_id: u64) -> Result<bool> {
-    let Some(bytes) = state.get(DEAFENS, &encode_key(channel_id, user_id)) else {
+    let Some(bytes) = state.get(DEAFENS, &encode_key(channel_id, user_id))? else {
         return Ok(false);
     };
     let row = decode_deafen(&bytes)?;
@@ -157,12 +157,12 @@ impl Projection for VoiceRestrictionsProjection {
                 set_at_micros: row.set_at_micros,
             }),
             _ => {
-                state.remove(index, &key);
+                state.remove(index, &key)?;
                 return Ok(());
             }
         }
         .map_err(|_| corrupt("moderation record serialization failed"))?;
-        state.insert(index, key, value, event.commit_seq);
+        state.insert(index, key, value)?;
         Ok(())
     }
 }
@@ -182,7 +182,7 @@ impl LegacyVoiceRepair {
     pub(crate) fn from_snapshot(state: &ProjectionState) -> Result<Option<Self>> {
         let mut markers = HashMap::new();
         for event_type in EVENTS {
-            if let Some(bytes) = state.get("events", event_type.as_bytes()) {
+            if let Some(bytes) = state.get("events", event_type.as_bytes())? {
                 decode_event(event_type, &bytes)?;
                 markers.insert((*event_type).to_owned(), bytes);
             }
@@ -220,18 +220,17 @@ impl LegacyVoiceRepair {
             ));
         }
         for index in [MUTES, DEAFENS] {
-            state.compact_index(index, |_, _| true);
+            state.compact_index(index, |_, _| true)?;
             self.rebuilt.for_each(index, |key, value| {
                 state.insert(
                     index,
                     key.to_vec(),
                     value.to_vec(),
-                    state.applied_commit_seq(),
-                );
-            });
+                )?;
+            })?;
         }
         for event_type in EVENTS {
-            state.remove("events", event_type.as_bytes());
+            state.remove("events", event_type.as_bytes())?;
         }
         Ok(())
     }

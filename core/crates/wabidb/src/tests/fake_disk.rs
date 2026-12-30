@@ -39,7 +39,7 @@ use crate::engine::{WabiDbConfig, WabiDbEngine};
 use crate::error::Result;
 use crate::format::record::RecordKind;
 use crate::projections::messages::{encode_record, MessageRecord, MessagesProjection};
-use crate::sequencer::types::{CommandCommit, EventToWrite};
+use crate::command::{CommandCommit, EventToWrite};
 
 /// The number the file system gives a file or a folder. It stays the same when
 /// the name changes, so it shows which file a renamed name leads to.

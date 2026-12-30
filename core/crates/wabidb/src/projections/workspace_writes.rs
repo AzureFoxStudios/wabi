@@ -2,14 +2,14 @@
 //! Historical events continue through their existing replay handlers.
 
 use crate::{
-    engine::locks::ProjectionState,
+    store::ProjectionState,
     error::{Result, WabiError},
     format::record::RecordKind,
     projections::{
         forum, gallery, incidents, project_decisions, project_handovers, project_reviews, project_rules, project_runs, project_tasks,
         room_placement, room_writes, wiki,
     },
-    sequencer::types::{EventToWrite, RoomOwnerPrecondition},
+    command::{EventToWrite, RoomOwnerPrecondition},
 };
 
 /// Shared by the adapter and sequencer. These events use their payload's
@@ -433,8 +433,7 @@ pub(crate) mod tests {
             room_placement::INDEX,
             b"ch_actual".to_vec(),
             placed.plaintext,
-            1,
-        );
+        ).unwrap();
         for event in events("ch_actual")
             .into_iter()
             .chain(legacy_task_events("ch_actual"))

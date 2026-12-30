@@ -2,8 +2,8 @@
 
 use crate::error::{DatabaseFault, Result, WabiError};
 use rusqlite::{Connection, ErrorCode, OpenFlags};
-use std::cell::Cell;
 use std::path::Path;
+use std::sync::Once;
 use std::time::{Duration, Instant};
 
 /// How long a statement waits for a lock of another connection. Readers never
@@ -38,8 +38,25 @@ pub(crate) fn sql_error(error: rusqlite::Error) -> WabiError {
     WabiError::Database { fault, detail: error.to_string() }
 }
 
+/// Settings for all of SQLite in this process, made before its first use.
+fn prepare_sqlite() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // Every change of a group can be taken back alone. What SQLite notes for
+        // that stays in memory: written to a temporary file, as it would be from
+        // 64 KiB on, deleted text could lie on the disk outside the database.
+        // Safety: the option takes one int, and nothing uses SQLite yet. If
+        // something does, SQLite says so and changes nothing.
+        let answer = unsafe {
+            rusqlite::ffi::sqlite3_config(rusqlite::ffi::SQLITE_CONFIG_STMTJRNL_SPILL, -1 as std::ffi::c_int)
+        };
+        debug_assert_eq!(answer, rusqlite::ffi::SQLITE_OK, "SQLite was used before its settings were made");
+    });
+}
+
 /// The one connection that writes. Creates the file, for its owner only.
 pub(super) fn open_for_writing(path: &Path) -> Result<Connection> {
+    prepare_sqlite();
     make_private(path)?;
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let sql = Connection::open_with_flags(path, flags).map_err(sql_error)?;
@@ -61,6 +78,7 @@ pub(super) fn open_for_writing(path: &Path) -> Result<Connection> {
 
 /// A database that is only in memory, for a single test or a comparison.
 pub(super) fn open_in_memory() -> Connection {
+    prepare_sqlite();
     let sql = Connection::open_in_memory().expect("SQLite opens a database in memory");
     prepare_writer(&sql).expect("SQLite takes its settings");
     sql
@@ -81,6 +99,7 @@ fn prepare_writer(sql: &Connection) -> rusqlite::Result<()> {
 }
 
 pub(super) fn open_for_reading(path: &Path) -> Result<Connection> {
+    prepare_sqlite();
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     Connection::open_with_flags(path, flags)
         .and_then(|sql| {
@@ -108,20 +127,17 @@ pub(super) fn open_for_upkeep(path: &Path) -> Result<Connection> {
 
 /// Copy the write-ahead log into the file and empty it. Waits for readers of
 /// the log at most `patience`; `false`: they are not done yet.
-pub(super) fn empty_log(sql: &Connection, patience: Duration) -> Result<bool> {
+pub(super) fn empty_log(sql: &mut Connection, patience: Duration) -> Result<bool> {
     // Readers are done within microseconds. SQLite's own way to wait sleeps for
     // a millisecond first.
-    thread_local! {
-        static GIVE_UP_AT: Cell<Option<Instant>> = const { Cell::new(None) };
-    }
-    fn wait(_times: i32) -> bool {
-        let time_left = GIVE_UP_AT.get().is_some_and(|at| Instant::now() < at);
+    let until = Instant::now() + patience;
+    let wait = move |_times| {
+        let time_left = Instant::now() < until;
         if time_left {
             std::thread::sleep(Duration::from_micros(50));
         }
         time_left
-    }
-    GIVE_UP_AT.set(Some(Instant::now() + patience));
+    };
     let emptied = sql
         .busy_handler(Some(wait))
         .and_then(|()| sql.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get::<_, i64>(0)));
@@ -141,6 +157,9 @@ pub(super) fn fold_log(sql: &Connection) -> Result<()> {
 
 /// The file is readable and writable by its owner only. SQLite gives its `-wal`
 /// and `-shm` files the same mode.
+///
+/// Only for a file that this process does not have open as a database yet:
+/// closing it here would let go of SQLite's locks on it.
 fn make_private(path: &Path) -> Result<()> {
     match std::fs::symlink_metadata(path) {
         Ok(found) if !found.is_file() => {
@@ -166,6 +185,16 @@ fn make_private(path: &Path) -> Result<()> {
     }
     #[cfg(not(unix))]
     drop(options.open(path)?);
+    Ok(())
+}
+
+/// An empty file for a copy, readable by its owner only. It must not exist.
+pub(super) fn make_new_private(path: &Path) -> Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?;
     Ok(())
 }
 

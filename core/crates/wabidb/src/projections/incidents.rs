@@ -1,4 +1,4 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
 use crate::projections::codec::RecordCodec;
@@ -60,7 +60,7 @@ impl IncidentProjection {
     /// Look up a single incident.
     pub fn get_incident(state: &ProjectionState, channel_id: &str, incident_id: &str) -> Result<Option<IncidentRecord>> {
         let key = encode_key(channel_id, incident_id);
-        match state.get("incidents", &key) {
+        match state.get("incidents", &key)? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -79,7 +79,7 @@ impl IncidentProjection {
                     results.push(record);
                 }
             }
-        });
+        })?;
         Ok(results)
     }
 
@@ -89,7 +89,7 @@ impl IncidentProjection {
             decode_record(value)
                 .ok()
                 .map_or(false, |r| r.is_deleted)
-        })
+        })?
     }
 }
 
@@ -120,7 +120,7 @@ impl IncidentProjection {
         record.incident_id = format!("inc_{:x}", event.commit_seq);
         let key = encode_key(&record.channel_id, &record.incident_id);
         let value = encode_record(&record);
-        state.insert("incidents", key, value, event.commit_seq);
+        state.insert("incidents", key, value)?;
         Ok(())
     }
 
@@ -128,7 +128,7 @@ impl IncidentProjection {
         let record: IncidentRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.channel_id, &record.incident_id);
         let value = encode_record(&record);
-        state.insert("incidents", key, value, event.commit_seq);
+        state.insert("incidents", key, value)?;
         Ok(())
     }
 
@@ -136,7 +136,7 @@ impl IncidentProjection {
         let record: IncidentRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.channel_id, &record.incident_id);
         let value = encode_record(&record);
-        state.insert("incidents", key, value, event.commit_seq);
+        state.insert("incidents", key, value)?;
         Ok(())
     }
 }
@@ -164,7 +164,7 @@ impl QueryableProjection for IncidentProjection {
                         }
                         results.push(record);
                     }
-                });
+                })?;
             }
             None => {
                 state.for_each("incidents", |_key, value| {
@@ -179,7 +179,7 @@ impl QueryableProjection for IncidentProjection {
                         }
                         results.push(record);
                     }
-                });
+                })?;
             }
         }
         apply_limit(&mut results, filter.limit);
@@ -251,7 +251,7 @@ mod tests {
         handler.apply(&event, &state).unwrap();
         let expected_id = format!("inc_{:x}", event.commit_seq);
         let key = encode_key("ch_inc", &expected_id);
-        assert!(state.get("incidents", &key).is_some());
+        assert!(state.get("incidents", &key).unwrap().is_some());
     }
 
     #[test]

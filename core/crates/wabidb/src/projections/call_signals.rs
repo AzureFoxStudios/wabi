@@ -6,7 +6,7 @@
 //! for a session where signal_id > since.
 
 use crate::domain::CallSignal;
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::{Result, WabiError};
 use crate::projections::handler::{DurableEvent, Projection};
 
@@ -47,7 +47,7 @@ impl Projection for CallSignalsProjection {
 
         let key = encode_key(&signal.session_id, signal.signal_id);
         let value = encode_value(&signal)?;
-        state.insert(INDEX_NAME, key, value, event.commit_seq);
+        state.insert(INDEX_NAME, key, value)?;
         Ok(())
     }
 }

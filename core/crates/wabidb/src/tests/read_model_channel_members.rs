@@ -17,7 +17,7 @@
 
 use super::read_model_messages::{close, commit, config, open, read_model_file};
 use crate::domain::UserDeleted;
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::engine::WabiDbEngine;
 use crate::format::record::RecordKind;
 use crate::projections::channel_members::{
@@ -27,7 +27,7 @@ use crate::projections::channels::ChannelProjection;
 use crate::projections::query::{ChannelsFilter, QueryableProjection};
 use crate::projections::read_model::READ_MODEL_GENERATION;
 use crate::projections::{test_poison, user_deletion};
-use crate::sequencer::types::EventToWrite;
+use crate::command::EventToWrite;
 use std::path::Path;
 
 const CHANNELS: [&str; 5] = ["group-a", "group-b", "group-g", "group-c", "group-absent"];
@@ -473,8 +473,8 @@ async fn channel_ids_of_user_agrees_with_a_full_scan() {
     fn full_scan(state: &ProjectionState, user_id: u64) -> Vec<String> {
         let mut channels = Vec::new();
         state
-            .read_model()
-            .for_each_row(crate::projections::read_model::Table::ChannelMembers, |_key, record| {
+            
+            .for_each_row(crate::projections::rows::Table::ChannelMembers, |_key, record| {
                 let record = crate::projections::channel_members::decode_record(record)?;
                 if record.user_id == user_id {
                     channels.push(record.channel_id);

@@ -1,6 +1,6 @@
 use crate::domain::Emote;
 use crate::format::versioned::{self, RecordFormat};
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::projections::codec::RecordCodec;
 use crate::projections::handler::{DurableEvent, Projection};
@@ -54,7 +54,7 @@ impl Projection for EmotesProjection {
                 let record: Emote = decode_record(&event.payload)?;
                 let key = encode_key(&record.emote_id);
                 let value = encode_record(&record);
-                state.insert("emotes", key, value, event.commit_seq);
+                state.insert("emotes", key, value)?;
             }
             "emote_deleted" => {
                 let emote_id = std::str::from_utf8(&event.payload)
@@ -63,7 +63,7 @@ impl Projection for EmotesProjection {
                         detail: format!("invalid emote_id utf8 in delete payload: {e}"),
                     })?;
                 let key = encode_key(emote_id);
-                state.remove("emotes", &key);
+                state.remove("emotes", &key)?;
             }
             _ => {}
         }

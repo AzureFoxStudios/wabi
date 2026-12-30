@@ -1,6 +1,6 @@
 //! Versioned JSON records. These events must never enter the public chat fan-out.
 use crate::{
-    engine::locks::ProjectionState,
+    store::ProjectionState,
     error::{Result, WabiError},
     projections::handler::{DurableEvent, Projection},
 };
@@ -98,7 +98,7 @@ impl Projection for WorkspaceProjection {
                 let change: WorkspaceDelta =
                     serde_json::from_slice(&record.payload).map_err(|_| invalid())?;
                 let bytes = state
-                    .get(INDEX, change.key.as_bytes())
+                    .get(INDEX, change.key.as_bytes())?
                     .ok_or_else(invalid)?;
                 apply_delta(decode(&bytes)?, &change)?
             }
@@ -106,7 +106,7 @@ impl Projection for WorkspaceProjection {
             _ => return Err(invalid()),
         };
         let bytes = serde_json::to_vec(&row).map_err(|_| invalid())?;
-        state.insert(INDEX, row.key.as_bytes().to_vec(), bytes, record.commit_seq);
+        state.insert(INDEX, row.key.as_bytes().to_vec(), bytes)?;
         Ok(())
     }
 }

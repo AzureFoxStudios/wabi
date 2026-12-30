@@ -1,4 +1,4 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
 use crate::projections::codec::RecordCodec;
@@ -141,7 +141,7 @@ impl ForumProjection {
     /// Look up a single forum post.
     pub fn get_post(state: &ProjectionState, channel_id: &str, thread_id: &str, post_id: &str) -> Result<Option<ForumPostRecord>> {
         let key = encode_key(channel_id, thread_id, post_id);
-        match state.get("forum_posts", &key) {
+        match state.get("forum_posts", &key)? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -162,7 +162,7 @@ impl ForumProjection {
                     results.push(record);
                 }
             }
-        });
+        })?;
         Ok(results)
     }
 
@@ -179,7 +179,7 @@ impl ForumProjection {
                     results.push(record);
                 }
             }
-        });
+        })?;
         Ok(results)
     }
 
@@ -207,7 +207,7 @@ impl ForumProjection {
                 replies.last_at_micros = post.created_at_micros;
                 replies.last_user_id = post.author_user_id;
             }
-        });
+        })?;
         threads
     }
 
@@ -220,7 +220,7 @@ impl ForumProjection {
             if let Ok(record) = decode_record(value) {
                 authors.push((record.author_user_id, record.created_at_micros, record.is_thread_starter));
             }
-        });
+        })?;
         authors
     }
 
@@ -243,7 +243,7 @@ impl ForumProjection {
                     });
                 }
             }
-        });
+        })?;
         let threads: std::collections::HashSet<(String, String)> = posts.iter()
             .filter(|post| post.is_thread_starter)
             .map(|post| (post.channel_id.clone(), post.thread_id.clone()))
@@ -261,7 +261,7 @@ impl ForumProjection {
                     votes.push((key[..post].to_vec(), vote.voter_user_id));
                 }
             }
-        });
+        })?;
         votes
     }
 
@@ -276,7 +276,7 @@ impl ForumProjection {
                     newest = newest.max(Some(record.created_at_micros));
                 }
             }
-        });
+        })?;
         newest
     }
 
@@ -290,14 +290,14 @@ impl ForumProjection {
                     visit(record);
                 }
             }
-        });
+        })?;
     }
 
     /// Whether there is any post whose votes could be counted another way. A
     /// saved score of 0 says nothing: an older build let an edit that was
     /// written beside a vote put the score back.
     pub(crate) fn holds_posts(state: &ProjectionState) -> bool {
-        state.index_len("forum_posts") > 0
+        state.index_len("forum_posts")? > 0
     }
 
     /// Whether posts rebuilt from the log are the saved ones, but for their
@@ -315,7 +315,7 @@ impl ForumProjection {
                 return;
             }
             let ours = decode_record(value);
-            let theirs = rebuilt.get("forum_posts", key).map(|value| decode_record(&value));
+            let theirs = rebuilt.get("forum_posts", key)?.map(|value| decode_record(&value));
             let (Ok(ours), Some(Ok(theirs))) = (ours, theirs) else {
                 problem = Some("a saved post is not in the log, or cannot be read".to_string());
                 return;
@@ -327,8 +327,8 @@ impl ForumProjection {
             } else if (ForumPostRecord { votes_up: ours.votes_up, votes_down: ours.votes_down, ..theirs }) != ours {
                 problem = Some(format!("{} is not the same in the log", ours.post_id));
             }
-        });
-        if problem.is_none() && found != rebuilt.index_len("forum_posts") {
+        })?;
+        if problem.is_none() && found != rebuilt.index_len("forum_posts")? {
             problem = Some("the log holds posts that were not saved".to_string());
         }
         problem.map_or(Ok(()), Err)
@@ -340,7 +340,7 @@ impl ForumProjection {
         let mut votes = Vec::new();
         state.prefix_scan("forum_votes", &encode_key(channel_id, thread_id, post_id), |_key, value| {
             votes.extend(decode_voter(value).ok());
-        });
+        })?;
         votes
     }
 
@@ -352,15 +352,15 @@ impl ForumProjection {
             if decode_record(value).is_ok_and(|post| post.is_deleted) {
                 removed.push(key.to_vec());
             }
-        });
+        })?;
         for post in removed {
-            state.compact_index("forum_votes", |key, _value| key.starts_with(&post));
+            state.compact_index("forum_votes", |key, _value| key.starts_with(&post))?;
         }
         state.compact_index("forum_posts", |_key, value| {
             decode_record(value)
                 .ok()
                 .map_or(false, |r| r.is_deleted)
-        })
+        })?
     }
 }
 
@@ -427,7 +427,7 @@ impl ForumProjection {
         record.is_thread_starter = true;
         let key = encode_key(&record.channel_id, &record.thread_id, &record.post_id);
         let value = encode_record(&record);
-        state.insert("forum_posts", key, value, event.commit_seq);
+        state.insert("forum_posts", key, value)?;
         Ok(())
     }
 
@@ -437,7 +437,7 @@ impl ForumProjection {
         record.is_thread_starter = false;
         let key = encode_key(&record.channel_id, &record.thread_id, &record.post_id);
         let value = encode_record(&record);
-        state.insert("forum_posts", key, value, event.commit_seq);
+        state.insert("forum_posts", key, value)?;
         Ok(())
     }
 
@@ -447,10 +447,10 @@ impl ForumProjection {
     fn apply_whole_post(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let mut record: ForumPostRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.channel_id, &record.thread_id, &record.post_id);
-        if let Some(Ok(stored)) = state.get("forum_posts", &key).map(|bytes| decode_record(&bytes)) {
+        if let Some(Ok(stored)) = state.get("forum_posts", &key)?.map(|bytes| decode_record(&bytes)) {
             (record.votes_up, record.votes_down) = (stored.votes_up, stored.votes_down);
         }
-        state.insert("forum_posts", key, encode_record(&record), event.commit_seq);
+        state.insert("forum_posts", key, encode_record(&record))?;
         Ok(())
     }
 
@@ -463,13 +463,13 @@ impl ForumProjection {
             return Ok(());
         }
         let key = encode_key(&v.channel_id, &v.thread_id, &v.post_id);
-        let Some(Ok(mut record)) = state.get("forum_posts", &key).map(|bytes| decode_record(&bytes)) else {
+        let Some(Ok(mut record)) = state.get("forum_posts", &key)?.map(|bytes| decode_record(&bytes)) else {
             return Ok(());
         };
         let voter_key = voter_key(&key, v.actor_user_id);
         // A row this build cannot read (a newer build's) is counted anew; the
         // recount of that start puts it right (`engine::core_projections`).
-        let before = state.get("forum_votes", &voter_key).and_then(|bytes| decode_voter(&bytes).ok());
+        let before = state.get("forum_votes", &voter_key)?.and_then(|bytes| decode_voter(&bytes).ok());
         match before.as_ref().map(|vote| vote.direction.as_str()) {
             Some(same) if same == v.direction => return Ok(()),
             Some("up") => record.votes_up = record.votes_up.saturating_sub(1),
@@ -483,8 +483,8 @@ impl ForumProjection {
             direction: v.direction,
             commit_seq: event.commit_seq,
         };
-        state.insert("forum_posts", key, encode_record(&record), event.commit_seq);
-        state.insert("forum_votes", voter_key, encode_voter(&vote), event.commit_seq);
+        state.insert("forum_posts", key, encode_record(&record))?;
+        state.insert("forum_votes", voter_key, encode_voter(&vote))?;
         Ok(())
     }
 
@@ -505,18 +505,18 @@ impl ForumProjection {
                     updates.push((key.to_vec(), encode_record(&record)));
                 }
             }
-        });
+        })?;
         for (k, v) in updates {
-            state.insert("forum_posts", k, v, event.commit_seq);
+            state.insert("forum_posts", k, v)?;
         }
 
         // Set solution on the target post
         let key = encode_key(&s.channel_id, &s.thread_id, &s.post_id);
-        if let Some(bytes) = state.get("forum_posts", &key) {
+        if let Some(bytes) = state.get("forum_posts", &key)? {
             if let Ok(mut record) = decode_record(&bytes) {
                 record.is_solution = true;
                 let value = encode_record(&record);
-                state.insert("forum_posts", key, value, event.commit_seq);
+                state.insert("forum_posts", key, value)?;
             }
         }
         Ok(())
@@ -549,7 +549,7 @@ impl QueryableProjection for ForumProjection {
                         }
                         results.push(record);
                     }
-                });
+                })?;
             }
             None => {
                 state.for_each("forum_posts", |_key, value| {
@@ -567,7 +567,7 @@ impl QueryableProjection for ForumProjection {
                         }
                         results.push(record);
                     }
-                });
+                })?;
             }
         }
         apply_limit(&mut results, filter.limit);
@@ -831,7 +831,7 @@ mod tests {
                 is_thread_starter: thread == post,
                 ..thread_starter()
             };
-            state.insert("forum_posts", encode_key(channel, thread, post), encode_record(&record), 1);
+            state.insert("forum_posts", encode_key(channel, thread, post), encode_record(&record)).unwrap();
         };
         save("ch_forum", "t1", "t1", 1, 10, false, false);
         // Saved out of order: the newest one counts, not the last one read.
@@ -1208,10 +1208,10 @@ mod tests {
         cast(&proj, &state, 3, 11, "up");
         cast(&proj, &state, 4, 12, "down");
         assert_eq!(ForumProjection::compact(&state), 0);
-        assert_eq!(state.index_len("forum_votes"), 2);
+        assert_eq!(state.index_len("forum_votes").unwrap(), 2);
         let removed = ForumPostRecord { is_deleted: true, ..stored(&state) };
         proj.apply(&make_event(5, "forum_post_deleted", &removed), &state).unwrap();
         assert_eq!(ForumProjection::compact(&state), 1);
-        assert_eq!((state.index_len("forum_votes"), state.index_len("forum_posts")), (0, 1));
+        assert_eq!((state.index_len("forum_votes").unwrap(), state.index_len("forum_posts").unwrap()), (0, 1));
     }
 }

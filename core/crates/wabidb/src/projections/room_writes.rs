@@ -3,11 +3,11 @@
 //! compatibility path; a placed room cannot accept an unguarded mutation.
 
 use crate::{
-    engine::locks::ProjectionState,
+    store::ProjectionState,
     error::{Result, WabiError},
     format::record::RecordKind,
     projections::{message_lookup, messages, reactions, room_placement},
-    sequencer::types::{EventToWrite, RoomOwnerPrecondition},
+    command::{EventToWrite, RoomOwnerPrecondition},
 };
 use std::collections::HashMap;
 
@@ -30,7 +30,7 @@ pub(crate) fn bind(
         Some(condition) if condition.channel_id != room => Err(invalid(
             "write owner condition does not match the actual parent room",
         )),
-        None if state.get(room_placement::INDEX, room.as_bytes()).is_some() => {
+        None if state.get(room_placement::INDEX, room.as_bytes())?.is_some() => {
             Err(invalid("placed room write lacks an owner condition"))
         }
         _ => Ok(()),
@@ -187,8 +187,7 @@ mod tests {
                 replica_node_ids: vec![],
             })
             .unwrap(),
-            2,
-        );
+        ).unwrap();
         let condition = RoomOwnerPrecondition {
             channel_id: "ch_actual".into(),
             owner_node_id: "site-a".into(),

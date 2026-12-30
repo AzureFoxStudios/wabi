@@ -80,8 +80,10 @@ CREATE TABLE channel_membership_versions (
 ";
 
 /// Names a projection cannot use for a table of its own.
-const OWN_TABLES: [&str; 6] = [
+const OWN_TABLES: [&str; 7] = [
     "about",
+    // `domain_modules`
+    "module_events",
     "messages",
     "message_versions",
     "channels",

@@ -1,133 +1,58 @@
-//! Projection handler trait and dispatch table.
-//!
-//! Per the kanban card body (wabidb-23):
-//! - A `Projection` trait: handles a `DurableEvent`, mutates projection state.
-//! - One impl per event_type.
-//! - Dispatch table at startup.
-//!
-//! ## Architecture
-//!
-//! The projection engine consumes `DispatchItem`s from the
-//! `ProjectionDispatcher` (engine::locks). For each `DispatchItem`, the
-//! engine looks up the handler in a `DispatchTable` keyed by `event_type`,
-//! and invokes it with the event payload. The handler mutates the
-//! `ProjectionState` (which holds the per-index `SkipMap`s).
-//!
-//! Handlers are sync (no async). The dispatcher awaits on the mpsc receive,
-//! then runs the handler synchronously, then sends the next watermark
-//! update. This is per the lock-ordering rule "no holding projection locks
-//! across .await points" in engine::locks.
-//!
-//! ## What this card does NOT do
-//!
-//! - The specific event handlers (messages, reactions, dm_messages, etc.)
-//!   are added in later cards (wabidb-24 through wabidb-29).
-//! - The full event payload format (DurableEvent schema) is defined by
-//!   the sequencer (wabidb-15 / wabidb-16).
-//! - Idempotency, retries, or DLQ behavior on handler failure is the
-//!   dispatcher's concern, not the trait's.
+//! What a projection is, and which one takes which events.
 
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::Result;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// A `DurableEvent` is a single event that the sequencer has committed
-/// to the commit log and the dispatcher has pulled from the dispatch
-/// channel. The `Projection` trait consumes these.
-///
-/// The payload is the post-encryption wire format. Handlers are expected
-/// to decrypt it using the `StreamKeyRegistry` before applying. (Decryption
-/// may happen here, or in a preceding handler stage — for v1, handlers
-/// decrypt inline.)
+/// One event of a change, on its way into the tables.
 pub struct DurableEvent {
-    /// The `commit_seq` of this event.
+    /// The number of the change it belongs to.
     pub commit_seq: u64,
-    /// The stream id (e.g. `"ch_01H..."`).
+    /// What it is about, such as `ch_01H…`.
     pub stream_id: String,
-    /// The event type (e.g. `"message_created"`, `"channel_member_added"`).
-    /// Used as the dispatch key.
+    /// Such as `message_created`.
     pub event_type: String,
-    /// The encrypted payload. Handlers decrypt this with the stream's key.
     pub payload: Vec<u8>,
 }
 
-/// A projection handler applies a `DurableEvent` to the projection state.
+/// Turns events of some types into rows.
 ///
-/// Handlers are sync because the projection state is in-memory; an async
-/// handler would need a separate task per event, which defeats the
-/// batching the dispatcher does. If a handler truly needs async work
-/// (e.g., to fetch something from a remote service), it should spawn a
-/// task and return immediately — the projection state update happens
-/// synchronously, the async work is fire-and-forget.
+/// It runs on the thread that writes, inside the transaction of the change. An
+/// error takes back the whole change, so a projection that finds something
+/// wrong says so instead of storing half of it.
 pub trait Projection: Send + Sync {
-    /// The event type this handler matches. Used by the `DispatchTable`
-    /// to route events to handlers. Must be unique across all handlers
-    /// in a given engine.
+    /// The type of the events it takes. No two projections take the same one.
     fn event_type(&self) -> &str;
 
-    /// All event types this handler matches. Defaults to `[event_type()]`.
-    /// Override to handle multiple related events from the same domain.
+    /// All types it takes, when it is more than one.
     fn event_types(&self) -> Vec<&str> {
         vec![self.event_type()]
     }
 
-    /// Whether this handler's rows live in the SQLite read model (and not in
-    /// the in-memory projections). A rebuild of the read model from the log
-    /// applies only these handlers to the commits the snapshot already covers.
-    /// Such a handler must read nothing but the read model while it applies.
-    fn stores_in_read_model(&self) -> bool {
-        false
-    }
-
-    /// The part of [`Self::apply`] that writes the read model, for a rebuild
-    /// of the read model over a commit the snapshot already covers (the
-    /// in-memory projections hold that commit already and must not see it
-    /// again). By default the whole `apply` for a handler whose rows live in
-    /// the read model, and nothing otherwise. A handler that keeps its own
-    /// rows in memory but also writes rows of the read model overrides it.
-    fn apply_to_read_model(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        if self.stores_in_read_model() {
-            self.apply(event, state)
-        } else {
-            Ok(())
-        }
-    }
-
-    /// Apply the event to the projection state. Called by the dispatcher
-    /// after the event is durable.
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()>;
 }
 
-/// A dispatch table that routes events to their handlers.
-///
-/// The table is built at startup from a list of handlers (typically one
-/// per event type). At runtime, the dispatcher looks up the handler by
-/// `event_type` and invokes it.
+/// Finds the projection for a type of event.
 pub struct DispatchTable {
     handlers: HashMap<String, Arc<dyn Projection>>,
 }
 
 impl std::fmt::Debug for DispatchTable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DispatchTable")
-            .field("handlers", &self.event_types())
-            .finish()
+        f.debug_struct("DispatchTable").field("event_types", &self.handlers.keys()).finish()
     }
 }
 
 impl DispatchTable {
-    /// Build a dispatch table from a list of handlers. The constructor
-    /// enforces that all event_types are unique across all handlers — a duplicate
-    /// is a configuration error and is caught at startup, not at runtime.
+    /// Fails when two projections want the same type.
     pub fn new(handlers: Vec<Arc<dyn Projection>>) -> Result<Self> {
         let mut map = HashMap::new();
-        for h in handlers {
-            for key in h.event_types() {
-                let key = key.to_string();
-                if map.insert(key.clone(), h.clone()).is_some() {
+        for handler in handlers {
+            for event_type in handler.event_types() {
+                if map.insert(event_type.to_owned(), Arc::clone(&handler)).is_some() {
                     return Err(crate::error::WabiError::InternalInvariantViolated {
-                        invariant: format!("duplicate projection handler for {key}"),
+                        invariant: format!("duplicate projection handler for {event_type}"),
                     });
                 }
             }
@@ -135,29 +60,8 @@ impl DispatchTable {
         Ok(Self { handlers: map })
     }
 
-    /// Look up the handler for a given event type. Returns `None` if no
-    /// handler is registered. The dispatcher can choose to ignore unknown
-    /// events (forward-compatible) or fail; the convention here is to
-    /// return `None` and let the caller decide.
     pub fn get(&self, event_type: &str) -> Option<&Arc<dyn Projection>> {
         self.handlers.get(event_type)
-    }
-
-    /// Number of registered handlers.
-    pub fn len(&self) -> usize {
-        self.handlers.len()
-    }
-
-    /// Whether the table has no registered handlers.
-    pub fn is_empty(&self) -> bool {
-        self.handlers.is_empty()
-    }
-
-    /// All registered event types. Useful for diagnostics.
-    pub fn event_types(&self) -> Vec<String> {
-        let mut v: Vec<String> = self.handlers.keys().cloned().collect();
-        v.sort();
-        v
     }
 }
 

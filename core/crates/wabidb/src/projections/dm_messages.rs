@@ -1,4 +1,4 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
 use crate::projections::codec::RecordCodec;
@@ -56,7 +56,7 @@ impl DmMessagesProjection {
     /// Look up a single DM message.
     pub fn get_message(state: &ProjectionState, dm_id: &str, message_id: &str) -> Result<Option<DmMessageRecord>> {
         let key = encode_key(dm_id, message_id);
-        match state.get("dm_messages", &key) {
+        match state.get("dm_messages", &key)? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -72,7 +72,7 @@ impl DmMessagesProjection {
             if let Ok(record) = decode_record(value) {
                 results.push(record);
             }
-        });
+        })?;
         Ok(results)
     }
 }
@@ -88,7 +88,7 @@ impl Projection for DmMessagesProjection {
         let record: DmMessageRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.dm_id, &record.message_id);
         let value = encode_record(&record);
-        state.insert("dm_messages", key, value, event.commit_seq);
+        state.insert("dm_messages", key, value)?;
         Ok(())
     }
 }
@@ -114,7 +114,7 @@ impl QueryableProjection for DmMessagesProjection {
                         }
                         results.push(record);
                     }
-                });
+                })?;
             }
             None => {
                 state.for_each("dm_messages", |_key, value| {
@@ -126,7 +126,7 @@ impl QueryableProjection for DmMessagesProjection {
                         }
                         results.push(record);
                     }
-                });
+                })?;
             }
         }
         apply_limit(&mut results, filter.limit);

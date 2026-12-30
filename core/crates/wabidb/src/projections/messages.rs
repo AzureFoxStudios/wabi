@@ -1,10 +1,10 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::format::versioned::{self, RecordFormat};
 use crate::projections::codec::RecordCodec;
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::projections::query::{apply_limit, MessagesFilter, QueryableProjection};
-use crate::projections::read_model::{self, Table};
+use crate::store::rows::{self, Table};
 use serde::{Deserialize, Serialize};
 
 pub use crate::domain::MessageExtras;
@@ -451,8 +451,8 @@ fn replace_versions(state: &ProjectionState, mut record: MessageRecord, commit_s
     if record.is_deleted {
         record.erase_content();
     }
-    state.read_model().erase(|conn| {
-        read_model::delete_versions(conn, &record.channel_id, &record.message_id)
+    state.erase(|conn| {
+        rows::delete_versions(conn, &record.channel_id, &record.message_id)
     })?;
     store_version(state, &record, commit_seq)
 }
@@ -469,8 +469,8 @@ fn store_version(state: &ProjectionState, record: &MessageRecord, commit_seq: u6
         commit_seq,
         &record.message_id,
     );
-    state.read_model().write(|conn| {
-        read_model::put_message(
+    state.write(|conn| {
+        rows::put_message(
             conn,
             &key,
             &record.channel_id,
@@ -478,7 +478,7 @@ fn store_version(state: &ProjectionState, record: &MessageRecord, commit_seq: u6
             record.author_user_id,
             &value,
         )?;
-        read_model::put_version(conn, &version, &record.channel_id, &record.message_id, &value)
+        rows::put_version(conn, &version, &record.channel_id, &record.message_id, &value)
     })
 }
 
@@ -496,17 +496,7 @@ impl Projection for MessagesProjection {
         ]
     }
 
-    fn stores_in_read_model(&self) -> bool {
-        true
-    }
-
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        // Startup replay begins at the snapshot of the in-memory projections.
-        // The read model may already hold later commits; its own
-        // `applied_commit_seq` says which.
-        if event.commit_seq <= state.read_model().replay_floor() {
-            return Ok(());
-        }
         match event.event_type.as_str() {
             "message_created" => self.apply_created(event, state),
             "message_edited" => self.apply_edited(event, state),
@@ -525,9 +515,7 @@ impl MessagesProjection {
         message_id: &str,
     ) -> Result<Option<MessageRecord>> {
         let key = encode_key(channel_id, message_id);
-        state
-            .read_model()
-            .read(|conn| read_model::get(conn, Table::Messages, &key))?
+        state.read(|conn| rows::get(conn, Table::Messages, &key))?
             .map(|bytes| decode_record(&bytes))
             .transpose()
     }
@@ -542,8 +530,8 @@ impl MessagesProjection {
         let prefix = channel_prefix(channel_id);
         let upper = prefix_successor(&prefix);
         let mut results = Vec::new();
-        state.read_model().read(|conn| {
-            read_model::scan(conn, Table::Messages, &prefix, Some(&upper), false, |_key, value| {
+        state.read(|conn| {
+            rows::scan(conn, Table::Messages, &prefix, Some(&upper), false, |_key, value| {
                 if let Ok(record) = decode_record(value) {
                     if include_deleted || !record.is_deleted {
                         results.push(record);
@@ -577,8 +565,8 @@ impl MessagesProjection {
 
         let mut results_rev: Vec<MessageRecord> = Vec::new();
         let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
-        state.read_model().read(|conn| {
-            read_model::scan(conn, Table::MessageVersions, &prefix, Some(&upper), true, |_key, value| {
+        state.read(|conn| {
+            rows::scan(conn, Table::MessageVersions, &prefix, Some(&upper), true, |_key, value| {
                 if results_rev.len() >= limit {
                     return Ok(false); // window full — early exit
                 }
@@ -649,8 +637,8 @@ impl MessagesProjection {
             bucket: std::collections::BTreeMap::new(),
             messages: Vec::new(),
         };
-        state.read_model().read(|conn| {
-            read_model::scan(conn, Table::MessageVersions, &lower, Some(&upper), !after, |_key, value| {
+        state.read(|conn| {
+            rows::scan(conn, Table::MessageVersions, &lower, Some(&upper), !after, |_key, value| {
                 page.visit(value)
             })
         })?;
@@ -663,8 +651,8 @@ impl MessagesProjection {
         let prefix = channel_prefix(channel_id);
         let upper = prefix_successor(&prefix);
         let mut ids = Vec::new();
-        state.read_model().read(|conn| {
-            read_model::scan(conn, Table::Messages, &prefix, Some(&upper), false, |_key, value| {
+        state.read(|conn| {
+            rows::scan(conn, Table::Messages, &prefix, Some(&upper), false, |_key, value| {
                 if let Ok(record) = decode_record(value) {
                     if record.extras.is_pinned && !record.is_deleted {
                         ids.push(record.message_id);
@@ -709,8 +697,8 @@ impl MessagesProjection {
         upper.extend_from_slice(&(through_micros as u64 + 1).to_be_bytes());
         let mut seen = std::collections::HashSet::new();
         let mut records = Vec::with_capacity(limit.min(1000));
-        state.read_model().read(|conn| {
-            read_model::scan(conn, Table::MessageVersions, &lower, Some(&upper), true, |_key, value| {
+        state.read(|conn| {
+            rows::scan(conn, Table::MessageVersions, &lower, Some(&upper), true, |_key, value| {
                 let record = decode_record(value)?;
                 // Edits and deletes add versions at the same original
                 // timestamp. Resolve the latest version before applying the limit.
@@ -750,8 +738,8 @@ impl MessagesProjection {
         except_rooms: &[String],
     ) -> Result<Vec<bool>> {
         let mut used = vec![false; names.all().len()];
-        state.read_model().read(|conn| {
-            read_model::scan(conn, Table::Messages, &[], None, false, |_key, value| {
+        state.read(|conn| {
+            rows::scan(conn, Table::Messages, &[], None, false, |_key, value| {
                 // Almost every row ends here, without being decoded.
                 let mut found = names.found_in(value);
                 found.retain(|&at| !used[at]);
@@ -775,44 +763,6 @@ impl MessagesProjection {
             })
         })?;
         Ok(used)
-    }
-
-    /// Remove all soft-deleted messages: their latest row and every stored
-    /// version, so an older live version cannot reappear. Returns the number
-    /// of rows removed (one latest row plus one row per event of each removed
-    /// message).
-    ///
-    /// Nothing in the server calls this. Compaction is not an event, so a
-    /// read model rebuilt from the log holds the removed rows again.
-    pub fn compact(state: &ProjectionState) -> usize {
-        let model = state.read_model();
-        let removed = model.write(|conn| {
-            let mut deleted = Vec::new();
-            read_model::scan(conn, Table::Messages, &[], None, false, |key, value| {
-                if let Ok(record) = decode_record_lenient(value) {
-                    if record.is_deleted {
-                        deleted.push((key.to_vec(), record.channel_id, record.message_id));
-                    }
-                }
-                Ok(true)
-            })?;
-            let mut removed = 0;
-            for (key, channel_id, message_id) in deleted {
-                removed += read_model::delete_message(conn, &key)?;
-                removed += read_model::delete_versions(conn, &channel_id, &message_id)?;
-            }
-            Ok(removed)
-        });
-        match removed.and_then(|removed| {
-            model.finish_commit(model.messages_applied_seq()).map(|()| removed)
-        }) {
-            Ok(removed) => removed,
-            Err(error) => {
-                model.rollback();
-                tracing::error!("messages compaction failed: {error}");
-                0
-            }
-        }
     }
 
     fn apply_created(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
@@ -854,10 +804,8 @@ impl MessagesProjection {
         let prefix = channel_prefix(&clear.channel_id);
         let upper = prefix_successor(&prefix);
         let mut records = Vec::new();
-        // Read inside this commit's transaction, so messages created by
-        // earlier events of the same command are cleared too.
-        state.read_model().write(|conn| {
-            read_model::scan(conn, Table::Messages, &prefix, Some(&upper), false, |_key, value| {
+        state.read(|conn| {
+            rows::scan(conn, Table::Messages, &prefix, Some(&upper), false, |_key, value| {
                 let record = decode_record(value)?;
                 if !record.is_deleted {
                     records.push(record);
@@ -899,8 +847,8 @@ impl QueryableProjection for MessagesProjection {
                 // collapsed to their latest version.
                 let mut seen_ids: std::collections::HashSet<String> =
                     std::collections::HashSet::new();
-                state.read_model().read(|conn| {
-                    read_model::scan(conn, Table::MessageVersions, &prefix, Some(&upper), true, |_key, value| {
+                state.read(|conn| {
+                    rows::scan(conn, Table::MessageVersions, &prefix, Some(&upper), true, |_key, value| {
                         if results.len() >= limit {
                             return Ok(false); // early exit — window is full
                         }
@@ -942,8 +890,8 @@ impl QueryableProjection for MessagesProjection {
             // Author-scoped queries (no channel) use the author index.
             (None, Some(author_id)) => {
                 let mut results = Vec::new();
-                state.read_model().read(|conn| {
-                    read_model::messages_by_author(conn, *author_id, |value| {
+                state.read(|conn| {
+                    rows::messages_by_author(conn, *author_id, |value| {
                         if let Ok(record) = decode_record(value) {
                             if filter.include_deleted || !record.is_deleted {
                                 results.push(record);
@@ -956,8 +904,8 @@ impl QueryableProjection for MessagesProjection {
             // No indexed dimension: scan every latest row.
             (None, None) => {
                 let mut results = Vec::new();
-                state.read_model().read(|conn| {
-                    read_model::scan(conn, Table::Messages, &[], None, false, |_key, value| {
+                state.read(|conn| {
+                    rows::scan(conn, Table::Messages, &[], None, false, |_key, value| {
                         if let Ok(record) = decode_record(value) {
                             if filter.include_deleted || !record.is_deleted {
                                 results.push(record);
@@ -1011,9 +959,7 @@ fn filter_since_and_limit(
 #[cfg(test)]
 pub(crate) fn stored_message_count(state: &ProjectionState) -> usize {
     let mut rows = 0;
-    state
-        .read_model()
-        .for_each_row(Table::Messages, |_, _| {
+    state.for_each_row(Table::Messages, |_, _| {
             rows += 1;
             Ok(())
         })
@@ -1039,9 +985,7 @@ mod tests {
             other => panic!("not a messages index: {other}"),
         };
         let mut entries = Vec::new();
-        state
-            .read_model()
-            .for_each_full_row(table, |columns| {
+        state.for_each_full_row(table, |columns| {
                 // key, channel_id, message_id, author_user_id, record: the
                 // columns themselves, so a wrong lookup column fails here.
                 let [key, channel_id, message_id, author, value] = columns else {
@@ -1234,10 +1178,8 @@ mod tests {
         let mut visited = 0usize;
         let mut keys: Vec<String> = Vec::new();
         let upper = prefix_successor(&prefix);
-        state
-            .read_model()
-            .read(|conn| {
-                read_model::scan(conn, Table::Messages, &prefix, Some(&upper), true, |k, _v| {
+        state.read(|conn| {
+                rows::scan(conn, Table::Messages, &prefix, Some(&upper), true, |k, _v| {
                     visited += 1;
                     keys.push(String::from_utf8_lossy(k).to_string());
                     Ok(visited < 2) // early exit after 2
@@ -2133,73 +2075,6 @@ mod tests {
         assert_eq!(results[0].encrypted_body_ref, "edited");
     }
 
-    /// Tripwire for `READ_MODEL_GENERATION`. The hash covers every row this
-    /// projection stores for a fixed set of events. If it changes, replay now
-    /// writes something else (a record version was bumped, or a handler
-    /// stores other keys or values), and a read model written by the previous
-    /// build would disagree with the log.
-    ///
-    /// When this fails: bump `READ_MODEL_GENERATION`, then update both values
-    /// here together. Never update the hash alone.
-    #[test]
-    fn stored_rows_are_pinned_to_the_read_model_generation() {
-        let state = ProjectionState::new();
-        let proj = MessagesProjection;
-        let mut own_id = uuid_message();
-        proj.apply(&make_event(1, "message_created", &own_id), &state).unwrap();
-        let mut assigned_id = base_record("", "ch_01", 2_000_000);
-        assigned_id.files = vec![FileAttachmentRecord {
-            file_url: "/uploads/a".into(),
-            file_name: "a.png".into(),
-            file_size: 3,
-        }];
-        proj.apply(&make_event(2, "message_created", &assigned_id), &state).unwrap();
-        own_id.encrypted_body_ref = "edited".into();
-        own_id.edited_at_micros = Some(3_000_000);
-        proj.apply(&make_event(3, "message_edited", &own_id), &state).unwrap();
-        proj.apply(&make_event(4, "message_created", &base_record("other", "ch_02", 4_000_000)), &state)
-            .unwrap();
-        let mut deleted = base_record("other", "ch_02", 4_000_000);
-        deleted.is_deleted = true;
-        proj.apply(&make_event(5, "message_deleted", &deleted), &state).unwrap();
-        let clear = ChannelMessagesCleared { channel_id: "ch_01".into(), cleared_at_micros: 6_000_000 };
-        proj.apply(
-            &DurableEvent {
-                commit_seq: 6,
-                stream_id: "ch_01".into(),
-                event_type: "channel_messages_cleared".into(),
-                payload: serde_json::to_vec(&clear).unwrap(),
-            },
-            &state,
-        )
-        .unwrap();
-
-        let mut hash = blake3::Hasher::new();
-        let mut rows = 0;
-        for table in [Table::Messages, Table::MessageVersions] {
-            hash.update(table.name().as_bytes());
-            state
-                .read_model()
-                .for_each_row(table, |key, record| {
-                    rows += 1;
-                    for bytes in [key, record] {
-                        hash.update(&(bytes.len() as u64).to_le_bytes());
-                        hash.update(bytes);
-                    }
-                    Ok(())
-                })
-                .unwrap();
-        }
-        assert_eq!(rows, 3 + 3, "three messages, one version of each");
-        let stored = hash.finalize().to_hex().to_string();
-        println!("generation {} rows {stored}", read_model::READ_MODEL_GENERATION);
-        assert_eq!(
-            (read_model::READ_MODEL_GENERATION, stored.as_str()),
-            (6, "ce28b191502a68b24311965df688c109f72b1fe8821172d9b01d48ff355ecc28"),
-            "replay stores different rows: bump READ_MODEL_GENERATION and update this pin with it"
-        );
-    }
-
     // GOOD TEST. Caught: a message that names extra-b.png counted as still using b.png. Fixed in
     //   3cf351e12.
     #[test]
@@ -2275,8 +2150,8 @@ mod tests {
     #[test]
     fn a_row_that_names_the_file_and_cannot_be_read_is_an_error() {
         let state = ProjectionState::new();
-        state.read_model().write(|conn| {
-            read_model::put_message(conn, b"key", "room", "broken", 1, b"\xffnot a record /uploads/a.png")
+        state.write(|conn| {
+            rows::put_message(conn, b"key", "room", "broken", 1, b"\xffnot a record /uploads/a.png")
         }).unwrap();
         assert!(MessagesProjection::live_messages_naming_uploads(&state, &names("a.png"), "").is_err());
         assert!(!MessagesProjection::live_messages_naming_uploads(&state, &names("b.png"), "").unwrap()[0]);

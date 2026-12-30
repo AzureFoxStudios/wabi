@@ -1,11 +1,11 @@
 //! Ordered account/session denial state. New commands validate the whole
 //! bounded delta before encryption; replay applies the same transition rules.
 use crate::{
-    engine::locks::ProjectionState,
+    store::ProjectionState,
     error::{Result, WabiError},
     format::record::RecordKind,
     projections::handler::{DurableEvent, Projection},
-    sequencer::types::EventToWrite,
+    command::EventToWrite,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -157,7 +157,7 @@ fn current(state: &ProjectionState, changes: &Changes, key: &[u8]) -> Result<Opt
         return Ok(value.clone());
     }
     state
-        .get(INDEX, key)
+        .get(INDEX, key)?
         .map(|bytes| decode_value(key, &bytes))
         .transpose()
 }
@@ -168,7 +168,7 @@ fn put(changes: &mut Changes, value: Value) {
 fn plan(delta: &Delta, state: &ProjectionState, now: Option<u64>) -> Result<Changes> {
     let mut changes = Changes::new();
     let initialized = state
-        .get(INDEX, READY)
+        .get(INDEX, READY)?
         .map(|b| decode_value(READY, &b))
         .transpose()?
         .is_some();
@@ -294,7 +294,7 @@ pub(crate) fn validate_global_floor(state: &ProjectionState, epoch: u64) -> Resu
         }
         Err(error) => failure = Some(error),
         _ => {}
-    });
+    })?;
     failure.map_or(Ok(()), Err)
 }
 
@@ -328,7 +328,7 @@ pub(crate) fn validate_password_only_update(
 ) -> Result<()> {
     let record = super::users::decode_record(&event.plaintext)?;
     let current = state
-        .get("users", &super::users::encode_key(user_id as u64))
+        .get("users", &super::users::encode_key(user_id as u64))?
         .map(|bytes| super::users::decode_record(&bytes))
         .transpose()?
         .ok_or_else(|| bad("credential account no longer exists"))?;
@@ -393,7 +393,7 @@ fn validate_credential_command(
         }
         "owner_claimed" if matches!(events.len(), 2 | 3) => {
             let owner_bytes = state
-                .get("server_meta", super::owner::OWNER_KEY)
+                .get("server_meta", super::owner::OWNER_KEY)?
                 .ok_or_else(|| bad("ownership transfer requires a current owner"))?;
             let previous: super::owner::OwnerRecord = serde_json::from_slice(&owner_bytes)
                 .map_err(|_| bad("invalid current owner state"))?;
@@ -464,10 +464,9 @@ impl Projection for AuthRevocationsProjection {
                     INDEX,
                     key,
                     serde_json::to_vec(&value).map_err(|_| bad("revocation encoding failed"))?,
-                    event.commit_seq,
-                ),
+                )?,
                 None => {
-                    state.remove(INDEX, &key);
+                    state.remove(INDEX, &key)?;
                 }
             }
         }
@@ -598,16 +597,14 @@ mod tests {
             "users",
             super::super::users::encode_key(8),
             super::super::users::encode_record(&user(8, "old-owner", "old-hash")),
-            1,
-        );
+        ).unwrap();
         state.insert(
             "server_meta",
             super::super::owner::OWNER_KEY.to_vec(),
             serde_json::json!({"owner_user_id":8})
                 .to_string()
                 .into_bytes(),
-            1,
-        );
+        ).unwrap();
         let password = password_command(8, "new-hash", 100);
         preflight(&password, &state, 10_000).unwrap();
         let transfer = owner_command(8, 9, 101);
@@ -722,7 +719,7 @@ mod tests {
             }],
         );
         AuthRevocationsProjection.apply(&next, &state).unwrap();
-        assert!(state.get(INDEX, &legacy_key(8)).is_none());
+        assert!(state.get(INDEX, &legacy_key(8)).unwrap().is_none());
         assert_eq!(
             decode_value(b"user:8", &state.get(INDEX, b"user:8").unwrap()).unwrap(),
             Value::User {
@@ -759,7 +756,7 @@ mod tests {
         );
         assert!(preflight_event(&delta, &state, 10_000).is_err());
         assert!(AuthRevocationsProjection.apply(&delta, &state).is_err());
-        assert!(state.get(INDEX, &token_key("must-not-appear")).is_none());
+        assert!(state.get(INDEX, &token_key("must-not-appear")).unwrap().is_none());
     }
 
     #[test]
@@ -797,10 +794,10 @@ mod tests {
             }],
         );
         AuthRevocationsProjection.apply(&stale, &state).unwrap();
-        assert!(state.get(INDEX, &token_key("stolen")).is_some());
+        assert!(state.get(INDEX, &token_key("stolen")).unwrap().is_some());
         preflight_event(&early, &state, 13_600).unwrap();
         AuthRevocationsProjection.apply(&early, &state).unwrap();
-        assert!(state.get(INDEX, &token_key("stolen")).is_none());
+        assert!(state.get(INDEX, &token_key("stolen")).unwrap().is_none());
     }
 
     #[test]
@@ -913,8 +910,8 @@ mod tests {
     fn command(
         migration: bool,
         operations: Vec<Operation>,
-    ) -> crate::sequencer::types::CommandCommit {
-        crate::sequencer::types::CommandCommit {
+    ) -> crate::command::CommandCommit {
+        crate::command::CommandCommit {
             caller_user_id: 0,
             caller_device_id: "auth-revocation-test".into(),
             command_name: "auth_revocations_test".into(),
@@ -984,7 +981,7 @@ mod tests {
         assert_eq!(engine.barrier().current(), accepted.commit_seq);
         assert!(engine
             .projection_state()
-            .get(INDEX, &token_key("partial"))
+            .get(INDEX, &token_key("partial")).unwrap()
             .is_none());
         assert_eq!(
             crate::commit_index::batcher::read_all_entries(
@@ -1027,7 +1024,7 @@ mod tests {
         );
         assert!(reopened
             .projection_state()
-            .get(INDEX, &token_key("partial"))
+            .get(INDEX, &token_key("partial")).unwrap()
             .is_none());
     }
 
@@ -1110,7 +1107,7 @@ mod tests {
         let record = super::super::users::decode_record(
             &engine
                 .projection_state()
-                .get("users", &super::super::users::encode_key(2))
+                .get("users", &super::super::users::encode_key(2)).unwrap()
                 .unwrap(),
         )
         .unwrap();
@@ -1139,7 +1136,7 @@ mod tests {
         assert_eq!(
             super::super::users::decode_record(
                 &state
-                    .get("users", &super::super::users::encode_key(2))
+                    .get("users", &super::super::users::encode_key(2)).unwrap()
                     .unwrap()
             )
             .unwrap()

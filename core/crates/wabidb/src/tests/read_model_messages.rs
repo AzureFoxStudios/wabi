@@ -8,7 +8,7 @@
 //! replay leaves nothing behind, and either store may be the older one.
 
 use crate::crypto::bootstrap::BootstrapSource;
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::engine::{WabiDbConfig, WabiDbEngine};
 use crate::error::Result;
 use crate::format::record::RecordKind;
@@ -19,7 +19,7 @@ use crate::projections::messages::{
 use crate::projections::query::{MessagesFilter, QueryableProjection};
 use crate::projections::read_model::READ_MODEL_GENERATION;
 use crate::projections::test_poison;
-use crate::sequencer::types::{CommandCommit, CommandOutcome, EventToWrite};
+use crate::command::{CommandCommit, CommandOutcome, EventToWrite};
 use std::path::Path;
 
 pub(super) fn config(path: &Path) -> WabiDbConfig {
@@ -311,7 +311,7 @@ async fn deleting_the_read_model_file_changes_no_read() {
     assert_eq!(all_reads(&state), live);
     // The projection that stayed in memory was rebuilt with it.
     assert_eq!(
-        state.get(test_poison::INDEX, &last.to_be_bytes()),
+        state.get(test_poison::INDEX, &last.to_be_bytes()).unwrap(),
         Some(b"not a message".to_vec())
     );
     close(engine, dir.path()).await;
@@ -362,7 +362,7 @@ fn the_same_message_id_in_two_rooms_reads_the_same_after_the_file_is_reopened() 
                 state,
             )
             .unwrap();
-        state.read_model().finish_commit(seq).unwrap();
+        state.finish_commit(seq).unwrap();
     };
     let reads = |state: &ProjectionState| {
         format!(
@@ -572,7 +572,7 @@ async fn a_read_model_ahead_of_the_snapshot_is_kept_and_replay_skips_its_events(
     assert_eq!(state.applied_commit_seq(), last);
     assert_eq!(all_reads(&state), live);
     assert_eq!(
-        state.get(test_poison::INDEX, &last.to_be_bytes()),
+        state.get(test_poison::INDEX, &last.to_be_bytes()).unwrap(),
         Some(b"not a message".to_vec()),
         "the in-memory projection replayed the commits after its snapshot"
     );
@@ -608,7 +608,7 @@ async fn a_read_model_behind_the_snapshot_is_rebuilt_from_the_log() {
     assert_eq!(state.applied_commit_seq(), last);
     assert_eq!(all_reads(&state), live);
     assert_eq!(
-        state.get(test_poison::INDEX, &last.to_be_bytes()),
+        state.get(test_poison::INDEX, &last.to_be_bytes()).unwrap(),
         Some(b"not a message".to_vec())
     );
     close(engine, dir.path()).await;
@@ -1894,7 +1894,7 @@ async fn a_rebuild_keeps_the_snapshots_other_projections_and_rebuilds_the_messag
         let engine = open(dir.path()).await;
         let state = engine.projection_state();
         for kind in ["note_one", "note_two", "note_three", "note_four", "stale_row"] {
-            assert!(state.get("events", kind.as_bytes()).is_some(), "lose={lose}: {kind}");
+            assert!(state.get("events", kind.as_bytes()).unwrap().is_some(), "lose={lose}: {kind}");
         }
         close(engine, dir.path()).await;
         // Nothing but the incomplete-log bookkeeping differs in the snapshot.
@@ -1937,7 +1937,7 @@ async fn a_rebuild_takes_the_messages_from_the_log_whatever_the_snapshot_covers(
     std::fs::write(ProjectionState::snapshot_path(dir.path()), part_way).unwrap();
     lose_the_read_model(dir.path());
     let engine = open(dir.path()).await;
-    assert!(engine.projection_state().get("events", b"note_two").is_some());
+    assert!(engine.projection_state().get("events", b"note_two").unwrap().is_some());
     assert_eq!(engine.projection_state().applied_commit_seq(), engine.barrier().current());
     close(engine, dir.path()).await;
     assert_eq!(file_contents(dir.path()), before);

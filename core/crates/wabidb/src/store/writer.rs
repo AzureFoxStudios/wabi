@@ -15,12 +15,13 @@
 //!   exception is said in its answer: when the disk fails in the moment of
 //!   saving, nobody can know, and nothing more is written until the next start.
 
+use super::repeats::Repeats;
 use super::state::{ProjectionState, Undo};
 use super::{Shared, MAX_COMMIT_SEQ};
+use crate::command::{CommandCommit, CommandOutcome};
 use crate::error::{DatabaseFault, Result, WabiError};
 use crate::projections::admission;
 use crate::projections::handler::DispatchTable;
-use crate::sequencer::types::{CommandCommit, CommandOutcome};
 use std::fs::File;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
@@ -49,13 +50,11 @@ const TOO_MANY_PAGES: u64 = 8_000;
 pub(crate) type Work = Box<dyn FnOnce(&ProjectionState) -> Result<()> + Send>;
 
 pub(crate) enum Job {
-    Command(CommandCommit),
+    Command(CommandCommit, oneshot::Sender<Result<CommandOutcome>>),
     /// Saved like a change, but without a number of its own.
     Run(Work, oneshot::Sender<Result<()>>),
     /// The write-ahead log should not get older (`upkeep`).
     EmptyLog,
-    /// Save what came before, and end.
-    Stop,
 }
 
 pub(crate) struct Writer {
@@ -65,12 +64,14 @@ pub(crate) struct Writer {
     pub node_id: String,
     /// `true`: this copy of the data must not be written any more.
     pub fence: Arc<RwLock<bool>>,
+    /// The thread ends when this is closed and empty.
     pub jobs: mpsc::Receiver<Job>,
+    pub repeats: Repeats,
     /// The number of the last change.
     pub newest: u64,
     /// Held until the thread ends: no other server opens the file while the
     /// last change is being saved.
-    pub process_lock: Option<Arc<File>>,
+    pub process_lock: Arc<File>,
     /// Since when the write-ahead log could not be emptied.
     pub waited_in_vain: Option<Instant>,
 }
@@ -110,18 +111,19 @@ impl Answer {
 impl Writer {
     pub(super) fn run(mut self) {
         while let Some(job) = self.jobs.blocking_recv() {
-            if !self.group(job) {
-                break;
-            }
+            self.group(job);
         }
         // Then the file alone holds everything, and a plain copy of it is whole.
         if let Err(error) = self.state.empty_log(Duration::from_secs(1)) {
             tracing::warn!("the write-ahead log stays beside the database file: {error}");
         }
+        // SQLite first, then the lock on the folder.
+        drop(self.state);
+        drop(self.process_lock);
     }
 
-    /// Apply what is waiting, save it, answer. `false`: time to end.
-    fn group(&mut self, first: Job) -> bool {
+    /// Apply what is waiting, save it, answer.
+    fn group(&mut self, first: Job) {
         // Held until everybody is answered: when a fence is up, no change from
         // before it is still on its way.
         let fence = Arc::clone(&self.fence);
@@ -130,25 +132,26 @@ impl Writer {
         let began = Instant::now();
         let mut answers: Vec<Answer> = Vec::new();
         let mut open = false;
+        let mut changed = false;
         let mut empty_log = false;
-        let mut going = true;
         let mut lost = None;
         let mut next = Some(first);
         while let Some(job) = next.take() {
             match job {
-                Job::Stop => {
-                    going = false;
-                    break;
-                }
                 Job::EmptyLog => empty_log = true,
-                Job::Command(command) => match self.refusal(*fenced) {
-                    Some(refusal) => drop(command.response_tx.send(Err(refusal))),
-                    None => answers.push(self.command(command, &mut open, &mut lost)),
+                Job::Command(command, to) => match self.refusal(*fenced) {
+                    Some(refusal) => drop(to.send(Err(refusal))),
+                    None => {
+                        let (result, after_emptying) = self.command(command, &mut open, &mut lost);
+                        changed |= result.is_ok();
+                        answers.push(Answer { to: To::Command(to, result), after_emptying });
+                    }
                 },
                 Job::Run(work, to) => match self.refusal(*fenced) {
                     Some(refusal) => drop(to.send(Err(refusal))),
                     None => {
                         let (result, after_emptying) = self.one(&mut open, &mut lost, work);
+                        changed |= result.is_ok();
                         answers.push(Answer { to: To::Work(to, result), after_emptying });
                     }
                 },
@@ -162,7 +165,7 @@ impl Writer {
         }
         if let Some(why) = lost {
             self.failed(before, answers, &why);
-        } else if open {
+        } else if changed {
             crash_point("before_save");
             match self.state.save(self.newest) {
                 Ok(()) => {
@@ -183,9 +186,12 @@ impl Writer {
                 }
             }
         } else {
+            // Nothing to save, so nobody has to wait for the disk.
+            if open {
+                self.state.give_up();
+            }
             self.saved(answers, empty_log);
         }
-        going
     }
 
     /// Why nothing is written now.
@@ -198,27 +204,36 @@ impl Writer {
         })
     }
 
-    fn command(&mut self, command: CommandCommit, open: &mut bool, lost: &mut Option<WabiError>) -> Answer {
-        let seq = self.newest + 1;
+    fn command(
+        &mut self,
+        command: CommandCommit,
+        open: &mut bool,
+        lost: &mut Option<WabiError>,
+    ) -> (Result<CommandOutcome>, bool) {
+        let CommandCommit { caller_user_id, command_name, idempotency_key, events, .. } = command;
+        let owner = command.room_owner_precondition.as_ref();
+        let repeat = idempotency_key.map(|key| Repeats::name(caller_user_id, &key));
+        if let Some(commit_seq) = repeat.and_then(|name| self.repeats.find(name)) {
+            return (Err(WabiError::IdempotentReplay { commit_seq }), false);
+        }
+        let commit_seq = self.newest + 1;
+        if commit_seq > MAX_COMMIT_SEQ {
+            let invariant = "the number of the next change would be above 2^62; nothing was written".into();
+            return (Err(WabiError::InternalInvariantViolated { invariant }), false);
+        }
         let timestamp_micros =
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros() as i64;
-        let CommandCommit { response_tx, events, room_owner_precondition, command_name, .. } = command;
-        let (result, after_emptying) = if seq > MAX_COMMIT_SEQ {
-            let invariant = "the number of the next change would be above 2^62; nothing was written".into();
-            (Err(WabiError::InternalInvariantViolated { invariant }), false)
-        } else {
-            let (handlers, node_id) = (&self.handlers, &self.node_id);
-            self.one(open, lost, |state| {
-                let condition = room_owner_precondition.as_ref();
-                admission::check(&command_name, &events, condition, seq, timestamp_micros, state, node_id)?;
-                admission::apply(events, seq, state, handlers)
-            })
-        };
+        let (result, erased) = self.one(open, lost, |state| {
+            admission::check(&command_name, &events, owner, commit_seq, timestamp_micros, state, &self.node_id)?;
+            admission::apply(events, commit_seq, state, &self.handlers)
+        });
         if result.is_ok() {
-            self.newest = seq;
+            self.newest = commit_seq;
+            if let Some(name) = repeat {
+                self.repeats.add(name, commit_seq);
+            }
         }
-        let result = result.map(|()| CommandOutcome { commit_seq: seq, timestamp_micros });
-        Answer { to: To::Command(response_tx, result), after_emptying }
+        (result.map(|()| CommandOutcome { commit_seq, timestamp_micros }), erased)
     }
 
     /// One change of the group: all of it, or nothing. The second value says
@@ -278,6 +293,7 @@ impl Writer {
     }
 
     fn saved(&mut self, answers: Vec<Answer>, empty_log: bool) {
+        self.repeats.keep();
         let (later, now): (Vec<_>, Vec<_>) = answers.into_iter().partition(|answer| answer.after_emptying);
         now.into_iter().for_each(Answer::send);
         let mut pages = self.shared.log_pages();
@@ -304,6 +320,7 @@ impl Writer {
     /// Nothing of the group happened. The numbers are given again.
     fn failed(&mut self, before: u64, answers: Vec<Answer>, why: &WabiError) {
         self.state.give_up();
+        self.repeats.give_up();
         self.newest = before;
         tracing::error!("{} changes could not be saved: {why}", answers.len());
         let fault = match why {

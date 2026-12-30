@@ -3,7 +3,7 @@ use crate::engine::{WabiDbConfig, WabiDbEngine};
 use crate::error::WabiError;
 use crate::format::record::RecordKind;
 use crate::projections::messages::{encode_record, MessageRecord};
-use crate::sequencer::types::{CommandCommit, EventToWrite};
+use crate::command::{CommandCommit, EventToWrite};
 
 fn message_payload(channel: &str, author: u64, device: &str, body: &str) -> Vec<u8> {
     encode_record(&MessageRecord {
@@ -135,7 +135,7 @@ async fn projection_state_is_empty_for_fresh_engine() {
     let state = engine.projection_state();
 
     let mut count = 0;
-    state.for_each("users", |_, _| count += 1);
+    state.for_each("users", |_, _| count += 1).unwrap();
     assert_eq!(count, 0, "fresh engine should have 0 users in projection");
 
     use crate::projections::query::QueryableProjection;

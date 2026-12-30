@@ -1,5 +1,5 @@
 use crate::domain::UserDeleted;
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::format::versioned::{self, RecordFormat};
 use crate::projections::handler::{DurableEvent, Projection};
@@ -13,13 +13,9 @@ use crate::projections::users::{decode_record as decode_user, encode_key as enco
 ///
 /// - `users` — the account row itself, and with it `game_profiles` and
 ///   `user_layouts` (theme, layout, profile banner and overlay).
-/// - `channel_members` — memberships in every channel, in the SQLite read
-///   model (scan + targeted remove; the key is `[len][channel_id][user_id LE]`
-///   so it cannot be prefix-scanned by user), and the revision of each
-///   channel it removed a row from, set to this commit as a membership event
-///   sets it. Startup replay skips this part
-///   for commits the read model already holds, and a rebuild of the read
-///   model applies only this part ([`Projection::apply_to_read_model`]).
+/// - `channel_members` — memberships in every channel, and the revision of
+///   each channel it removed a row from, set to this commit as a membership
+///   event sets it.
 /// - `dm_identities` — all per-device identity/prekey bundles (keyed
 ///   `[user_id BE][len][device_id]`, so a BE-user prefix scan finds them).
 ///
@@ -37,39 +33,29 @@ impl Projection for UserDeletionProjection {
         let user_id = decode_payload(&event.payload)?.user_id;
 
         // 1. The account row.
-        state.remove("users", &encode_user_key(user_id));
+        state.remove("users", &encode_user_key(user_id))?;
 
-        state.remove(crate::projections::game_profiles::INDEX, &user_id.to_be_bytes());
+        state.remove(crate::projections::game_profiles::INDEX, &user_id.to_be_bytes())?;
 
         // The saved layout, which also holds the profile banner and overlay.
-        state.remove("user_layouts", &crate::projections::layouts::encode_key(user_id));
+        state.remove("user_layouts", &crate::projections::layouts::encode_key(user_id))?;
 
-        // 2. Channel memberships across all channels. They live in the read
-        // model; during startup replay it may already hold this commit.
-        if event.commit_seq > state.read_model().replay_floor() {
-            crate::projections::channel_members::remove_user_while_applying(state, user_id, event.commit_seq)?;
-        }
+        // 2. Channel memberships across all channels.
+        crate::projections::channel_members::remove_user(state, user_id, event.commit_seq)?;
 
         // 3. DM identities: every device bundle under the BE user prefix.
         let prefix = user_id.to_be_bytes().to_vec();
         let mut identity_keys: Vec<Vec<u8>> = Vec::new();
         state.prefix_scan("dm_identities", &prefix, |key, _value| {
             identity_keys.push(key.to_vec());
-        });
+        })?;
         for key in &identity_keys {
-            state.remove("dm_identities", key);
+            state.remove("dm_identities", key)?;
         }
 
         Ok(())
     }
 
-    /// A rebuild of the read model over a commit the snapshot covers: only
-    /// the memberships, which live there. The account row and the identities
-    /// are in memory and already reflect the commit.
-    fn apply_to_read_model(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        let user_id = decode_payload(&event.payload)?.user_id;
-        crate::projections::channel_members::remove_user_while_applying(state, user_id, event.commit_seq)
-    }
 }
 
 /// Versioned durable layout of the `user_deleted` payload; see
@@ -91,7 +77,7 @@ pub fn decode_payload(buf: &[u8]) -> Result<UserDeleted> {
 /// took effect without reaching into projection internals.
 pub fn user_exists(state: &ProjectionState, user_id: u64) -> bool {
     state
-        .get("users", &encode_user_key(user_id))
+        .get("users", &encode_user_key(user_id))?
         .and_then(|bytes| decode_user(&bytes).ok())
         .is_some()
 }
@@ -125,11 +111,11 @@ mod tests {
         let state = ProjectionState::new();
         for user_id in [7, 8] {
             seed_user(&state, user_id, &format!("Guest_{user_id}"));
-            state.insert("user_layouts", layouts::encode_key(user_id), b"a banner".to_vec(), 1);
+            state.insert("user_layouts", layouts::encode_key(user_id), b"a banner".to_vec()).unwrap();
         }
         UserDeletionProjection.apply(&deletion_event(7), &state).unwrap();
-        assert!(state.get("user_layouts", &layouts::encode_key(7)).is_none(), "the banner went with the guest");
-        assert!(state.get("user_layouts", &layouts::encode_key(8)).is_some(), "nobody else lost theirs");
+        assert!(state.get("user_layouts", &layouts::encode_key(7)).unwrap().is_none(), "the banner went with the guest");
+        assert!(state.get("user_layouts", &layouts::encode_key(8)).unwrap().is_some(), "nobody else lost theirs");
     }
 
     fn seed_user(state: &ProjectionState, user_id: u64, username: &str) {
@@ -153,8 +139,7 @@ mod tests {
             "users",
             encode_user_key(user_id),
             encode_user(&record),
-            1,
-        );
+        ).unwrap();
     }
 
     #[test]
@@ -244,32 +229,6 @@ mod tests {
         assert_eq!(Members::revision(&state, "ch_c").unwrap(), 4, "an unaffected channel changed");
     }
 
-    /// A rebuild of the read model over a commit the snapshot covers removes
-    /// the memberships, which live in the read model, and leaves the
-    /// in-memory rows alone: the snapshot already reflects the commit.
-    #[test]
-    fn a_read_model_rebuild_applies_only_the_membership_cascade() {
-        let state = ProjectionState::new();
-        seed_user(&state, 42, "Guest_abc");
-        let r = ChannelMemberRecord {
-            channel_id: "ch_a".into(),
-            user_id: 42,
-            joined_at_micros: 1_000_000,
-            role: 0,
-            nick: None,
-        };
-        insert_member(&state, &encode_member_key("ch_a", 42), &encode_member(&r));
-
-        UserDeletionProjection
-            .apply_to_read_model(&deletion_event(42), &state)
-            .unwrap();
-
-        assert!(Members::get_member(&state, "ch_a", 42).unwrap().is_none());
-        assert_eq!(Members::revision(&state, "ch_a").unwrap(), 100, "the rebuild sets the revision as live does");
-        assert_eq!(Members::revision(&state, "ch_b").unwrap(), 0, "a channel the user was not in changed");
-        assert!(user_exists(&state, 42), "the in-memory account row was touched");
-    }
-
     #[test]
     fn cascades_dm_identities_for_all_devices() {
         let state = ProjectionState::new();
@@ -289,8 +248,7 @@ mod tests {
                 "dm_identities",
                 encode_identity_key(42, device),
                 encode_identity(&r),
-                5,
-            );
+            ).unwrap();
         }
         // Another user's identity must survive.
         let keep = DmIdentityRecord {
@@ -307,16 +265,15 @@ mod tests {
             "dm_identities",
             encode_identity_key(9, "dev_a"),
             encode_identity(&keep),
-            6,
-        );
+        ).unwrap();
 
         UserDeletionProjection
             .apply(&deletion_event(42), &state)
             .unwrap();
 
-        assert!(state.get("dm_identities", &encode_identity_key(42, "dev_a")).is_none());
-        assert!(state.get("dm_identities", &encode_identity_key(42, "dev_b")).is_none());
-        assert!(state.get("dm_identities", &encode_identity_key(9, "dev_a")).is_some());
+        assert!(state.get("dm_identities", &encode_identity_key(42, "dev_a")).unwrap().is_none());
+        assert!(state.get("dm_identities", &encode_identity_key(42, "dev_b")).unwrap().is_none());
+        assert!(state.get("dm_identities", &encode_identity_key(9, "dev_a")).unwrap().is_some());
     }
 
     #[test]

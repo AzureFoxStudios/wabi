@@ -1,8 +1,6 @@
-//! Test-only projection whose handler fails or panics on a chosen payload
-//! (Task 3.2). Compiled only under `cfg(test)`; never registered in a build
-//! that ships.
+//! For tests: a projection that fails or panics on a chosen payload.
 
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::{Result, WabiError};
 use crate::projections::handler::{DurableEvent, Projection};
 
@@ -13,8 +11,8 @@ pub(crate) const FAIL: &[u8] = b"fail";
 /// The handler panics on this payload.
 pub(crate) const PANIC: &[u8] = b"panic";
 
-/// The handler's write to the read model meets a full disk while
-/// [`DISK_FULL`] is set, and works otherwise.
+/// The handler meets a full disk while [`DISK_FULL`] is set, and works
+/// otherwise.
 pub(crate) const NEEDS_SPACE: &[u8] = b"needs space";
 pub(crate) static DISK_FULL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -37,14 +35,13 @@ impl Projection for PoisonProjection {
             panic!("test handler panics on this payload");
         }
         if event.payload == NEEDS_SPACE && DISK_FULL.load(std::sync::atomic::Ordering::SeqCst) {
-            state.read_model().write(crate::projections::read_model::fill_disk_for_tests)?;
+            state.write(crate::store::fill_disk_for_tests)?;
         }
         state.insert(
             INDEX,
             event.commit_seq.to_be_bytes().to_vec(),
             event.payload.clone(),
-            event.commit_seq,
-        );
+        )?;
         Ok(())
     }
 }

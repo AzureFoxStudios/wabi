@@ -1,8 +1,3 @@
-//! Cryptographic primitives: per-stream encryption, key registry, identity keys.
+//! Where the root key comes from.
 
-pub mod aes_gcm_record;
 pub mod bootstrap;
-pub mod identity;
-pub mod stream_key_registry;
-pub mod helper_revocation;
-pub mod version_skew;

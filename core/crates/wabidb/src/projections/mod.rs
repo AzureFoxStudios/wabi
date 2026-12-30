@@ -1,18 +1,18 @@
-//! Projection engine: barrier (linearizability), handlers, indexes.
+//! What each kind of event does to the tables, and how the tables are read.
 
+pub(crate) mod admission;
 pub mod album_items;
 pub mod albums;
 pub mod audit;
 pub mod auth_revocations;
 pub mod badges;
-pub mod barrier;
 pub mod call_participants;
 pub mod call_sessions;
 pub mod call_signals;
 pub mod channel_members;
 pub mod channels;
-pub mod community_roster;
 pub mod codec;
+pub mod community_roster;
 pub mod dm_identities;
 pub mod dm_message_recipients;
 pub mod dm_messages;
@@ -25,8 +25,8 @@ pub mod handler;
 pub mod incidents;
 pub mod layouts;
 pub mod lore;
-pub mod messages;
 pub mod message_lookup;
+pub mod messages;
 pub mod noop;
 pub mod owner;
 pub mod payments;
@@ -34,29 +34,24 @@ pub mod project_decisions;
 pub mod project_handovers;
 pub mod project_reviews;
 pub mod project_rules;
-pub mod project_tasks;
 pub mod project_runs;
+pub mod project_tasks;
 pub mod query;
 pub mod reactions;
-pub mod read_model;
 pub mod recovery_codes;
-pub mod rebuild_auth;
-pub mod registry;
 pub mod room_placement;
 pub mod room_writes;
-pub mod secondary_index;
 pub mod service_access;
-pub mod user_deletion;
-pub mod users;
-pub mod voice_restrictions;
 pub mod upload_assets;
 pub mod upload_revocations;
 pub mod upload_uses;
+pub mod user_deletion;
+pub mod users;
+pub mod voice_restrictions;
 pub mod webhooks;
-#[cfg(test)]
-pub(crate) mod test_poison;
 pub mod whiteboard_docs;
 pub mod wiki;
-pub mod workspace_writes;
-
 pub mod workspace;
+pub mod workspace_writes;
+#[cfg(test)]
+pub(crate) mod test_poison;

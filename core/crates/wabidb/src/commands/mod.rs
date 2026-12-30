@@ -1,15 +1,8 @@
-//! commands module — implemented by its own kanban card.
+//! Commands around calls. The others are made by the server (`wabi-server`,
+//! `adapter`).
 
 pub mod call_session_create;
 pub mod call_session_end;
 pub mod call_session_join;
 pub mod call_session_leave;
 pub mod call_signal_emit;
-pub mod channel_send_auth;
-pub mod config;
-pub mod dm_auth;
-pub mod dm_send_auth;
-pub mod idempotency;
-pub mod metrics;
-pub mod namespace;
-pub mod rate_limit;

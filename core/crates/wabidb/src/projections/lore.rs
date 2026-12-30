@@ -1,4 +1,4 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
 use crate::projections::codec::RecordCodec;
@@ -51,7 +51,7 @@ impl LoreRepoProjection {
     /// Look up a Lore repo by channel_id.
     pub fn get_repo(state: &ProjectionState, channel_id: i64) -> Result<Option<LoreRepoRecord>> {
         let key = encode_repo_key(channel_id);
-        match state.get("lore_repos", &key) {
+        match state.get("lore_repos", &key)? {
             None => Ok(None),
             Some(bytes) => decode_repo_record(&bytes).map(Some),
         }
@@ -64,7 +64,7 @@ impl LoreRepoProjection {
             if let Ok(record) = decode_repo_record(value) {
                 results.push(record);
             }
-        });
+        })?;
         Ok(results)
     }
 }
@@ -94,7 +94,7 @@ impl LoreRepoProjection {
         let record: LoreRepoRecord = decode_repo_record(&event.payload)?;
         let key = encode_repo_key(record.channel_id);
         let value = encode_repo_record(&record);
-        state.insert("lore_repos", key, value, event.commit_seq);
+        state.insert("lore_repos", key, value)?;
         Ok(())
     }
 
@@ -107,7 +107,7 @@ impl LoreRepoProjection {
         })?;
         let channel_id = i64::from_le_bytes(channel_id_bytes);
         let key = encode_repo_key(channel_id);
-        state.remove("lore_repos", &key);
+        state.remove("lore_repos", &key)?;
         Ok(())
     }
 }
@@ -163,7 +163,7 @@ pub fn encode_key(channel_id: i64, commit_hash: &str) -> Vec<u8> {
 impl LoreCommitProjection {
     pub fn get_commit(state: &ProjectionState, channel_id: i64, commit_hash: &str) -> Result<Option<LoreCommitRecord>> {
         let key = encode_key(channel_id, commit_hash);
-        match state.get("lore_commits", &key) {
+        match state.get("lore_commits", &key)? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -177,7 +177,7 @@ impl LoreCommitProjection {
             if let Ok(record) = decode_record(value) {
                 results.push(record);
             }
-        });
+        })?;
         Ok(results)
     }
 }
@@ -206,7 +206,7 @@ impl LoreCommitProjection {
         let record: LoreCommitRecord = decode_record(&event.payload)?;
         let key = encode_key(record.channel_id, &record.commit_hash);
         let value = encode_record(&record);
-        state.insert("lore_commits", key, value, event.commit_seq);
+        state.insert("lore_commits", key, value)?;
         Ok(())
     }
 }
@@ -284,7 +284,7 @@ impl Projection for LoreFileChangeProjection {
         record.seq = event.commit_seq;
         let key = encode_change_key(record.channel_id, record.seq);
         let value = encode_change_record(&record);
-        state.insert("lore_file_changes", key, value, event.commit_seq);
+        state.insert("lore_file_changes", key, value)?;
         Ok(())
     }
 }
@@ -309,7 +309,7 @@ impl LoreFileChangeProjection {
                     results.push(record);
                 }
             }
-        });
+        })?;
         Ok(results)
     }
 }
@@ -378,13 +378,13 @@ impl Projection for LoreTokenProjection {
                 let record: LoreTokenRecord = decode_token_record(&event.payload)?;
                 let key = encode_token_key(&record.token_hash);
                 let value = encode_token_record(&record);
-                state.insert("lore_tokens", key, value, event.commit_seq);
+                state.insert("lore_tokens", key, value)?;
                 Ok(())
             }
             "lore_token_revoked" => {
                 let token_hash = String::from_utf8_lossy(&event.payload).to_string();
                 let key = encode_token_key(&token_hash);
-                state.remove("lore_tokens", &key);
+                state.remove("lore_tokens", &key)?;
                 Ok(())
             }
             _ => Ok(()),
@@ -395,7 +395,7 @@ impl Projection for LoreTokenProjection {
 impl LoreTokenProjection {
     pub fn get_token(state: &ProjectionState, token_hash: &str) -> Result<Option<LoreTokenRecord>> {
         let key = encode_token_key(token_hash);
-        match state.get("lore_tokens", &key) {
+        match state.get("lore_tokens", &key)? {
             None => Ok(None),
             Some(bytes) => decode_token_record(&bytes).map(Some),
         }
@@ -410,7 +410,7 @@ impl LoreTokenProjection {
                     results.push(record);
                 }
             }
-        });
+        })?;
         Ok(results)
     }
 }
@@ -465,7 +465,7 @@ impl LoreBindingProjection {
     /// Look up a channel's Lore binding.
     pub fn get_binding(state: &ProjectionState, channel_id: i64) -> Result<Option<LoreBindingRecord>> {
         let key = channel_id.to_le_bytes().to_vec();
-        match state.get("lore_bindings", &key) {
+        match state.get("lore_bindings", &key)? {
             None => Ok(None),
             Some(bytes) => decode_binding_record(&bytes).map(Some),
         }
@@ -478,7 +478,7 @@ impl LoreBindingProjection {
             if let Ok(record) = decode_binding_record(value) {
                 results.push(record);
             }
-        });
+        })?;
         Ok(results)
     }
 }
@@ -503,8 +503,7 @@ impl Projection for LoreBindingProjection {
                     "lore_bindings",
                     key,
                     encode_binding_record(&record),
-                    event.commit_seq,
-                );
+                )?;
                 Ok(())
             }
             "lore_binding_removed" => {
@@ -515,7 +514,7 @@ impl Projection for LoreBindingProjection {
                     }
                 })?;
                 let key = i64::from_le_bytes(channel_id_bytes).to_le_bytes().to_vec();
-                state.remove("lore_bindings", &key);
+                state.remove("lore_bindings", &key)?;
                 Ok(())
             }
             _ => Ok(()),
@@ -596,7 +595,7 @@ impl LorePromoteProjection {
                     results.push(record);
                 }
             }
-        });
+        })?;
         Ok(results)
     }
 
@@ -608,7 +607,7 @@ impl LorePromoteProjection {
             if let Ok(record) = decode_promote_record(value) {
                 results.push(record);
             }
-        });
+        })?;
         Ok(results)
     }
 }
@@ -627,7 +626,7 @@ impl Projection for LorePromoteProjection {
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let record: LorePromoteRecord = decode_promote_record(&event.payload)?;
         let key = encode_promote_key(record.channel_id, &record.message_id, &record.file_url);
-        state.insert("lore_promotes", key, encode_promote_record(&record), event.commit_seq);
+        state.insert("lore_promotes", key, encode_promote_record(&record))?;
         Ok(())
     }
 }
@@ -682,7 +681,7 @@ mod tests {
         let handler = table.get("lore_commit").unwrap();
         handler.apply(&event, &state).unwrap();
         let key = encode_key(r.channel_id, &r.commit_hash);
-        assert!(state.get("lore_commits", &key).is_some());
+        assert!(state.get("lore_commits", &key).unwrap().is_some());
     }
 
     #[test]

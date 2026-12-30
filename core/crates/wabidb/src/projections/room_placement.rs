@@ -2,11 +2,11 @@
 //! writer lease: routing and admission must enforce it before multi-owner use.
 
 use crate::{
-    engine::locks::ProjectionState,
+    store::ProjectionState,
     error::{Result, WabiError},
     format::record::RecordKind,
     projections::handler::{DurableEvent, Projection},
-    sequencer::types::{EventToWrite, RoomOwnerPrecondition},
+    command::{EventToWrite, RoomOwnerPrecondition},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -170,7 +170,7 @@ pub(crate) fn preflight_command(
                 "duplicate placement for one room in a command",
             ));
         }
-        let next_epoch = match state.get(INDEX, record.channel_id.as_bytes()) {
+        let next_epoch = match state.get(INDEX, record.channel_id.as_bytes())? {
             Some(existing) => decode(&existing)?.epoch.checked_add(1),
             None => Some(1),
         };
@@ -214,7 +214,7 @@ pub(crate) fn preflight_room_owner(
             reason: "write owner does not match this engine's local node identity".into(),
         });
     }
-    let current = state.get(INDEX, precondition.channel_id.as_bytes());
+    let current = state.get(INDEX, precondition.channel_id.as_bytes())?;
     let matches = match (current, precondition.expected_epoch) {
         (None, None) => true,
         (Some(bytes), Some(epoch)) => {
@@ -255,16 +255,8 @@ impl Projection for RoomPlacementProjection {
             }
             let init = decode_initialization(&event.payload)?;
             let channel_id = format!("ch_{:x}", event.commit_seq);
-            // The channel row comes from the same commit, applied just before
-            // this event. During a startup replay that skips what the read
-            // model already holds (at or below its replay floor), the channels
-            // table holds a later state, in which the channel may be deleted:
-            // there is nothing to check against. Such a commit passed this
-            // check when it was first applied: the read model keeps a commit
-            // only once every handler of it succeeded.
-            if event.commit_seq > state.read_model().replay_floor()
-                && super::channels::stored_while_applying(state, &channel_id)?.is_none()
-            {
+            // The channel comes from the same command, just before this event.
+            if super::channels::ChannelProjection::stored_record(state, &channel_id)?.is_none() {
                 return Err(WabiError::Corrupt {
                     location: INDEX.into(),
                     detail: "room placement initialization has no created channel".into(),
@@ -292,7 +284,7 @@ impl Projection for RoomPlacementProjection {
             }
             (placement, event.payload.clone())
         };
-        let next_epoch = match state.get(INDEX, placement.channel_id.as_bytes()) {
+        let next_epoch = match state.get(INDEX, placement.channel_id.as_bytes())? {
             Some(existing) => decode(&existing)?.epoch.checked_add(1),
             None => Some(1),
         };
@@ -306,8 +298,7 @@ impl Projection for RoomPlacementProjection {
             INDEX,
             placement.channel_id.into_bytes(),
             value,
-            event.commit_seq,
-        );
+        )?;
         Ok(())
     }
 }

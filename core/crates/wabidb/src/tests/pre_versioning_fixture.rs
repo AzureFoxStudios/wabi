@@ -23,7 +23,7 @@
 use super::golden_records as sample;
 use crate::crypto::bootstrap::BootstrapSource;
 use crate::engine::WabiDbConfig;
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::engine::WabiDbEngine;
 use crate::format::record::RecordKind;
 use crate::projections::codec::RecordCodec;
@@ -32,7 +32,7 @@ use crate::projections::{
     emotes, forum, gallery, incidents, layouts, lore, messages, payments, reactions, users,
     webhooks, whiteboard_docs, wiki,
 };
-use crate::sequencer::types::{CommandCommit, EventToWrite};
+use crate::command::{CommandCommit, EventToWrite};
 use std::path::{Path, PathBuf};
 
 const BOOTSTRAP: [u8; 32] = [0x31; 32];
@@ -134,9 +134,9 @@ fn describe_state(state: &ProjectionState) -> String {
 /// The read model's message rows as lines of the five in-memory indexes that
 /// held them before Task 3.5, with the keys those indexes used.
 fn describe_messages(state: &ProjectionState) -> Vec<String> {
-    use crate::projections::read_model::Table;
+    use crate::projections::rows::Table;
     let mut lines = Vec::new();
-    let model = state.read_model();
+    let model = state;
     let mut found = Vec::new();
     // The lookup lines come from the lookup columns the engine's SQL indexes
     // are built on, not from the record, and from the indexed queries.
@@ -182,11 +182,11 @@ fn describe_messages(state: &ProjectionState) -> Vec<String> {
 /// The read model's membership rows as lines of the two in-memory indexes
 /// that held them before Task 3.5.3, which used the same keys.
 fn describe_members(state: &ProjectionState) -> Vec<String> {
-    use crate::projections::read_model::Table;
+    use crate::projections::rows::Table;
     let mut lines = Vec::new();
     for table in [Table::ChannelMembers, Table::ChannelMembershipVersions] {
         state
-            .read_model()
+            
             .for_each_full_row(table, |columns| {
                 let name = table.name();
                 // The record is the last column (the members table also has the user id).

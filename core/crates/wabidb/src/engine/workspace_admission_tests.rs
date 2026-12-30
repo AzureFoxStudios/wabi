@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     format::record::RecordKind,
     projections::workspace_writes::tests::{copy, events, guard, legacy_task_events, placement},
-    sequencer::types::{CommandCommit, CommandOutcome, EventToWrite, RoomOwnerPrecondition},
+    command::{CommandCommit, CommandOutcome, EventToWrite, RoomOwnerPrecondition},
 };
 use tokio::sync::oneshot;
 
@@ -73,7 +73,7 @@ fn rows(state: &ProjectionState) -> Vec<(String, Vec<u8>, Vec<u8>)> {
     for index in INDEXES {
         state.for_each(index, |key, value| {
             rows.push((index.into(), key.to_vec(), value.to_vec()))
-        });
+        }).unwrap();
     }
     rows.sort();
     rows
@@ -174,7 +174,7 @@ async fn all_workspace_events_accept_local_and_legacy_writes_and_replay_same_sta
     let expected = rows(&engine.projection_state());
     assert_eq!(entries(dir.path()), 59); // One placement plus 2 × (27 events + 2 legacy task encodings).
     for index in INDEXES {
-        assert!(engine.projection_state().index_len(index) >= 2, "{index}");
+        assert!(engine.projection_state().index_len(index).unwrap() >= 2, "{index}");
     }
     assert!(engine.is_healthy());
     drop(engine);
@@ -221,7 +221,7 @@ async fn queued_workspace_writes_recheck_the_earlier_applied_placement() {
         .await
         .unwrap();
     assert_eq!(entries(dir.path()), 4);
-    assert_eq!(engine.projection_state().index_len("wiki_pages"), 1);
+    assert_eq!(engine.projection_state().index_len("wiki_pages").unwrap(), 1);
     assert!(engine.is_healthy());
 }
 
@@ -266,6 +266,6 @@ async fn mixed_placement_and_workspace_writes_are_refused_as_whole_commands() {
     assert_eq!(entries(dir.path()), 0);
     assert_eq!(engine.barrier().current(), 0);
     assert!(rows(&engine.projection_state()).is_empty());
-    assert_eq!(engine.projection_state().index_len("room_placements"), 0);
+    assert_eq!(engine.projection_state().index_len("room_placements").unwrap(), 0);
     assert!(engine.is_healthy());
 }

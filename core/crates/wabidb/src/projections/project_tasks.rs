@@ -1,5 +1,5 @@
 //! Durable, channel-scoped Project Kanban cards.
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::{Result, WabiError};
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
@@ -311,7 +311,7 @@ impl ProjectTaskProjection {
         task_id: &str,
     ) -> Result<Option<ProjectTaskRecord>> {
         state
-            .get(INDEX_NAME, &encode_key(channel_id, task_id))
+            .get(INDEX_NAME, &encode_key(channel_id, task_id))?
             .map(|bytes| decode_record(&bytes))
             .transpose()
     }
@@ -327,7 +327,7 @@ impl ProjectTaskProjection {
                 Ok(step) => steps.push(step),
                 Err(err) => error = Some(err),
             },
-        );
+        )?;
         if let Some(err) = error {
             return Err(err);
         }
@@ -354,7 +354,7 @@ impl ProjectTaskProjection {
             (Ok(card), Ok(list)) => list.push(card),
             (Err(error), _) => cards = Err(error),
             _ => {}
-        });
+        })?;
         cards
     }
 }
@@ -365,8 +365,8 @@ pub(super) fn store(state: &ProjectionState, record: &ProjectTaskRecord, commit_
     let key = encode_key(&record.channel_id, &record.task_id);
     let mut history_key = key.clone();
     history_key.extend(record.revision.to_be_bytes());
-    state.insert(INDEX_NAME, key, encode_record(record), commit_seq);
-    state.insert("project_task_history", history_key, encode_record(record), commit_seq);
+    state.insert(INDEX_NAME, key, encode_record(record))?;
+    state.insert("project_task_history", history_key, encode_record(record))?;
 }
 
 impl Projection for ProjectTaskProjection {

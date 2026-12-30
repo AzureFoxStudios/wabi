@@ -1,4 +1,4 @@
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::format::versioned::{self, RecordFormat};
 use crate::error::Result;
 use crate::projections::codec::RecordCodec;
@@ -53,7 +53,7 @@ impl DmMessageRecipientsProjection {
     /// Look up a single DM recipient record.
     pub fn get_recipient(state: &ProjectionState, dm_id: &str, message_id: &str, user_id: u64) -> Result<Option<DmRecipientRecord>> {
         let key = encode_key(dm_id, message_id, user_id);
-        match state.get("dm_message_recipients", &key) {
+        match state.get("dm_message_recipients", &key)? {
             None => Ok(None),
             Some(bytes) => decode_record(&bytes).map(Some),
         }
@@ -71,7 +71,7 @@ impl DmMessageRecipientsProjection {
             if let Ok(record) = decode_record(value) {
                 results.push(record);
             }
-        });
+        })?;
         Ok(results)
     }
 }
@@ -87,7 +87,7 @@ impl Projection for DmMessageRecipientsProjection {
         let record: DmRecipientRecord = decode_record(&event.payload)?;
         let key = encode_key(&record.dm_id, &record.message_id, record.recipient_user_id);
         let value = encode_record(&record);
-        state.insert("dm_message_recipients", key, value, event.commit_seq);
+        state.insert("dm_message_recipients", key, value)?;
         Ok(())
     }
 }

@@ -29,8 +29,8 @@ async fn setup_engine() -> (tempfile::TempDir, WabiDbEngine) {
     (dir, engine)
 }
 
-fn room_precondition() -> Option<crate::sequencer::types::RoomOwnerPrecondition> {
-    Some(crate::sequencer::types::RoomOwnerPrecondition {
+fn room_precondition() -> Option<crate::command::RoomOwnerPrecondition> {
+    Some(crate::command::RoomOwnerPrecondition {
         channel_id: "ch_test".into(),
         owner_node_id: "node-1".into(),
         expected_epoch: None,
@@ -51,7 +51,7 @@ async fn create_call_session_round_trip() {
     // commands/call_session_create.rs and adapter/mod.rs).
     use crate::domain::CallSession;
     use crate::format::record::RecordKind;
-    use crate::sequencer::types::{CommandCommit, EventToWrite};
+    use crate::command::{CommandCommit, EventToWrite};
     let session = CallSession::new(
         "test-session".to_string(),
         "ch_test".to_string(),
@@ -98,7 +98,7 @@ async fn create_call_session_round_trip() {
     let key = call_sessions::encode_key("test-session");
     let bytes = engine
         .projection_state()
-        .get(call_sessions::INDEX_NAME, &key)
+        .get(call_sessions::INDEX_NAME, &key).unwrap()
         .expect("projection should have the session");
 
     let read_back = call_sessions::decode_value(&bytes).expect("decode should succeed");
@@ -122,7 +122,7 @@ async fn end_call_session_updates_projection() {
         .unwrap();
 
     use crate::format::record::RecordKind;
-    use crate::sequencer::types::{CommandCommit, EventToWrite};
+    use crate::command::{CommandCommit, EventToWrite};
 
     // Create first.
     let create_payload = serde_json::json!({
@@ -197,7 +197,7 @@ async fn end_call_session_updates_projection() {
     let key = call_sessions::encode_key("test-end");
     let bytes = engine
         .projection_state()
-        .get(call_sessions::INDEX_NAME, &key)
+        .get(call_sessions::INDEX_NAME, &key).unwrap()
         .expect("projection should still have the session after end");
 
     let read_back = call_sessions::decode_value(&bytes).unwrap();
@@ -229,7 +229,7 @@ async fn call_signal_round_trip() {
 
     use crate::domain::CallSignal;
     use crate::format::record::RecordKind;
-    use crate::sequencer::types::{CommandCommit, EventToWrite};
+    use crate::command::{CommandCommit, EventToWrite};
 
     let signal = CallSignal {
         signal_id: 1,
@@ -270,7 +270,7 @@ async fn call_signal_round_trip() {
     let key = call_signals::encode_key("test-sig", 1);
     let bytes = engine
         .projection_state()
-        .get(call_signals::INDEX_NAME, &key)
+        .get(call_signals::INDEX_NAME, &key).unwrap()
         .expect("projection should have the signal");
 
     let read_back = call_signals::decode_value(&bytes).unwrap();

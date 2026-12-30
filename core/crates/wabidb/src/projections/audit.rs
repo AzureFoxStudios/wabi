@@ -18,7 +18,7 @@
 //! Payment events (`payment_*`) are stored in the generic `"events"` index
 //! by the dispatcher's fallback path (no dedicated audit handler needed).
 
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::projections::handler::{DurableEvent, Projection};
 use serde::{Deserialize, Serialize};
@@ -82,7 +82,7 @@ impl Projection for AuditProjection {
             reason: "failed to serialize audit entry".into(),
         })?;
         let key = encode_audit_key(event.commit_seq);
-        state.insert("audit_log", key, value, event.commit_seq);
+        state.insert("audit_log", key, value)?;
 
         // Maintain the live `rbac_roles` index for authorization lookups.
         if event.event_type == "role_assigned" || event.event_type == "role_removed" {
@@ -109,7 +109,7 @@ impl Projection for AuditProjection {
                     role,
                 };
                 if let Ok(bytes) = serde_json::to_vec(&cur) {
-                    state.insert("rbac_roles", rbac_key, bytes, event.commit_seq);
+                    state.insert("rbac_roles", rbac_key, bytes)?;
                 }
             }
         }
@@ -128,7 +128,7 @@ fn encode_rbac_key(workspace_id: &str, user_id: u64) -> Vec<u8> {
 impl AuditProjection {
     /// Count recorded role/channel-setting events without decoding their payloads.
     pub fn count(state: &ProjectionState) -> usize {
-        state.index_len("audit_log")
+        state.index_len("audit_log")?
     }
 
     /// Read the newest recorded entries in commit order, visiting at most `limit`
@@ -152,7 +152,7 @@ impl AuditProjection {
                 }
             }
             entries.len() < limit
-        });
+        })?;
         if let Some(error) = failure {
             return Err(error);
         }
@@ -172,7 +172,7 @@ impl AuditProjection {
         user_id: u64,
     ) -> Result<Option<String>> {
         let key = encode_rbac_key(workspace_id, user_id);
-        let Some(bytes) = state.get("rbac_roles", &key) else {
+        let Some(bytes) = state.get("rbac_roles", &key)? else {
             return Ok(None);
         };
         serde_json::from_slice::<CurrentRole>(&bytes)
@@ -187,7 +187,7 @@ impl AuditProjection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::locks::ProjectionState;
+    use crate::store::ProjectionState;
 
     fn make_event(seq: u64, event_type: &str, stream_id: &str, payload: serde_json::Value) -> DurableEvent {
         DurableEvent {
@@ -210,7 +210,7 @@ mod tests {
         assert_eq!(AuditProjection::count(&state), 12);
         // An older malformed row outside the selected tail must not be decoded.
         // This proves the query is bounded, not a full decode/sort/truncate pass.
-        state.insert("audit_log", encode_audit_key(1), b"corrupt old row".to_vec(), 1);
+        state.insert("audit_log", encode_audit_key(1), b"corrupt old row".to_vec()).unwrap();
         let entries = AuditProjection::recent(&state, 10).unwrap();
         assert_eq!(entries.iter().map(|entry| entry.commit_seq).collect::<Vec<_>>(),
             vec![4096, 4095, 257, 256, 255, 17, 16, 15, 9, 8]);
@@ -228,7 +228,7 @@ mod tests {
                 payload:serde_json::json!({}) }).unwrap()),
         ] {
             let state = ProjectionState::new();
-            state.insert("audit_log", key, value, 2);
+            state.insert("audit_log", key, value).unwrap();
             assert!(matches!(AuditProjection::recent(&state, 10), Err(crate::error::WabiError::Corrupt { .. })));
         }
     }

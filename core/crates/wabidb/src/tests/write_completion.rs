@@ -13,7 +13,7 @@ use crate::error::{Result, WabiError};
 use crate::format::record::RecordKind;
 use crate::projections::barrier::LinearizabilityBarrier;
 use crate::projections::handler::{DispatchTable, DurableEvent, Projection};
-use crate::sequencer::types::{CommandCommit, EventToWrite};
+use crate::command::{CommandCommit, EventToWrite};
 
 fn config_at(path: &std::path::Path) -> WabiDbConfig {
     WabiDbConfig {
@@ -153,8 +153,7 @@ impl Projection for Probe {
             "probe",
             event.stream_id.as_bytes().to_vec(),
             event.payload.clone(),
-            event.commit_seq,
-        );
+        ).unwrap();
         Ok(())
     }
 }
@@ -190,8 +189,8 @@ async fn multi_event_commit_has_one_application_and_checkpoint_boundary() {
         .await
         .unwrap();
 
-    assert!(state.get("probe", b"first").is_some());
-    assert!(state.get("probe", b"last").is_none());
+    assert!(state.get("probe", b"first").unwrap().is_some());
+    assert!(state.get("probe", b"last").unwrap().is_none());
     assert_eq!(barrier.current(), 0);
     assert!(matches!(
         ack.try_recv(),
@@ -223,13 +222,13 @@ async fn multi_event_commit_has_one_application_and_checkpoint_boundary() {
     ack.await.unwrap().unwrap();
     wait.await.unwrap();
     snapshot.await.unwrap().unwrap();
-    assert!(state.get("probe", b"last").is_some());
+    assert!(state.get("probe", b"last").unwrap().is_some());
     drop(dispatcher.sender);
     dispatcher.handle.unwrap().await.unwrap();
     let (snapshot, seq) = ProjectionState::load_snapshot(dir.path()).unwrap().unwrap();
     assert_eq!(seq, 1);
-    assert!(snapshot.get("probe", b"first").is_some());
-    assert!(snapshot.get("probe", b"last").is_some());
+    assert!(snapshot.get("probe", b"first").unwrap().is_some());
+    assert!(snapshot.get("probe", b"last").unwrap().is_some());
 }
 
 #[tokio::test]
@@ -268,11 +267,11 @@ async fn failed_apply_stops_the_prefix_and_preserves_the_last_good_checkpoint() 
     dispatcher.handle.unwrap().await.unwrap();
     assert_eq!(state.applied_commit_seq(), 1);
     assert!(!state.is_healthy());
-    assert!(state.get("probe", b"later").is_none());
+    assert!(state.get("probe", b"later").unwrap().is_none());
     assert!(state.save_snapshot(dir.path()).is_err());
     let (snapshot, seq) = ProjectionState::load_snapshot(dir.path()).unwrap().unwrap();
     assert_eq!(seq, 1);
-    assert!(snapshot.get("probe", b"partial").is_none());
+    assert!(snapshot.get("probe", b"partial").unwrap().is_none());
 }
 
 #[tokio::test]
@@ -294,7 +293,7 @@ async fn lost_caller_and_empty_commit_do_not_lose_durable_work() {
     dispatcher.sender.send(empty).await.unwrap();
     ack.await.unwrap().unwrap();
     assert_eq!(barrier.current(), 2);
-    assert_eq!(state.get("events", b"probe"), Some(b"retained".to_vec()));
+    assert_eq!(state.get("events", b"probe").unwrap(), Some(b"retained".to_vec()));
 }
 
 #[tokio::test]
@@ -369,7 +368,7 @@ async fn restart_preserves_event_order_within_a_multi_stream_commit() {
             .await
             .unwrap();
         assert_eq!(
-            engine.projection_state().get("events", b"probe"),
+            engine.projection_state().get("events", b"probe").unwrap(),
             Some(b"after".to_vec())
         );
     }
@@ -379,7 +378,7 @@ async fn restart_preserves_event_order_within_a_multi_stream_commit() {
     drop(stopped);
     let reopened = reopen_after_drop(dir.path()).await;
     assert_eq!(
-        reopened.projection_state().get("events", b"probe"),
+        reopened.projection_state().get("events", b"probe").unwrap(),
         Some(b"after".to_vec())
     );
 }
@@ -487,7 +486,7 @@ async fn restart_accepts_shared_streams_used_by_different_workspace_surfaces() {
     drop(stopped);
     let reopened = reopen_after_drop(dir.path()).await;
     assert_eq!(
-        reopened.projection_state().get("events", b"probe"),
+        reopened.projection_state().get("events", b"probe").unwrap(),
         Some(b"workspace".to_vec())
     );
     assert_eq!(reopened.barrier().current(), 2);
@@ -538,7 +537,7 @@ async fn first_uncommitted_write_is_not_resurrected_and_its_nonce_is_not_reused(
     .is_empty());
     drop(engine);
     let reopened = reopen_after_drop(dir.path()).await;
-    assert_eq!(reopened.projection_state().get("events", b"probe"), None);
+    assert_eq!(reopened.projection_state().get("events", b"probe").unwrap(), None);
     assert_eq!(reopened.barrier().current(), 0);
     reopened.get_or_create_stream_key("a").await.unwrap();
     let good = reopened
@@ -598,7 +597,7 @@ async fn process_crashes_recover_only_complete_indexed_commands() {
         // Open must reclaim the dead child's engine lock without manual removal.
         let engine = WabiDbEngine::open(config_at(dir.path())).await.unwrap();
         assert_eq!(
-            engine.projection_state().get("events", b"probe"),
+            engine.projection_state().get("events", b"probe").unwrap(),
             committed.then(|| b"last".to_vec()),
             "{boundary}"
         );

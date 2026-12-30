@@ -7,7 +7,7 @@ use crate::{
         reactions::{self, Reaction},
         room_placement::{self, RoomPlacementRecord},
     },
-    sequencer::types::{CommandCommit, CommandOutcome, EventToWrite, RoomOwnerPrecondition},
+    command::{CommandCommit, CommandOutcome, EventToWrite, RoomOwnerPrecondition},
 };
 use tokio::sync::oneshot;
 
@@ -101,14 +101,12 @@ async fn open_ignores_legacy_snapshot_message_indexes_and_rebuilds_from_the_log(
         "messages",
         crate::projections::messages::encode_key("ch_a", "msg_a"),
         encode_record(&stale),
-        watermark,
-    );
+    ).unwrap();
     legacy.insert(
         message_lookup::INDEX,
         b"msg_a".to_vec(),
         b"wrong-target".to_vec(),
-        watermark,
-    );
+    ).unwrap();
     legacy.save_snapshot(dir.path()).unwrap();
     crate::projections::read_model::ReadModel::remove_files(dir.path()).unwrap();
     drop(stopped);
@@ -237,7 +235,7 @@ async fn failed_preparation_does_not_admit_a_queued_reaction() {
         crate::projections::messages::stored_message_count(&engine.projection_state()),
         0
     );
-    assert_eq!(engine.projection_state().index_len("reactions"), 0);
+    assert_eq!(engine.projection_state().index_len("reactions").unwrap(), 0);
     assert_eq!(
         crate::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
             .unwrap()
@@ -388,7 +386,7 @@ async fn durable_message_writes_cannot_omit_or_substitute_an_actual_room_guard()
         message_lookup::get(&engine.projection_state(), "msg_new").unwrap(),
         None
     );
-    assert_eq!(engine.projection_state().index_len("reactions"), 0);
+    assert_eq!(engine.projection_state().index_len("reactions").unwrap(), 0);
     assert_eq!(
         message_lookup::get(&engine.projection_state(), "msg_other").unwrap(),
         None

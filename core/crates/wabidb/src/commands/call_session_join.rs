@@ -7,7 +7,7 @@ use crate::domain::CallParticipant;
 use crate::error::{Result, WabiError};
 use crate::format::record::RecordKind;
 use crate::sequencer::run_command::run_command;
-use crate::sequencer::types::{CommandCommit, CommandOutcome, EventToWrite, RoomOwnerPrecondition};
+use crate::command::{CommandCommit, CommandOutcome, EventToWrite, RoomOwnerPrecondition};
 
 const STREAM_KIND_OTHER: u8 = 6;
 

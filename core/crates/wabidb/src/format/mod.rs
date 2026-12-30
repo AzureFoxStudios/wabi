@@ -1,5 +1,3 @@
-//! On-disk format primitives for WabiDB.
+//! How records are written.
 
-pub mod record;
-pub mod message_body;
 pub mod versioned;

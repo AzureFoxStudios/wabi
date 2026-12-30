@@ -11,7 +11,7 @@
 //! typed filter can lean on the helpers here. Projections with secondary
 //! indexes override the relevant branches to use `ProjectionState::with_index`.
 
-use crate::engine::locks::ProjectionState;
+use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::projections::handler::Projection;
 
