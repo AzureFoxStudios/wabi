@@ -103,6 +103,14 @@ try {
       const body=route.request().postDataJSON();assert.equal(body.inviteToken,'ab'.repeat(32));
       return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({...account,user:{id:73,username:'fixture-member'}})});
     }
+    if(url.origin==='https://joined.example'){
+      const asked=route.request().method()+' '+url.pathname, answer={
+        'GET /api/public/launch-page':{brandName:'Joined friends',logoUrl:'/uploads/face.webp'},'GET /uploads/face.webp':{},
+        'GET /api/server-center/reception':{roles:[],rooms:[],waitingForRole:false},'GET /api/server-center/rules':{rules:{text:''}},'GET /api/public/frontend-app-metadata':{},
+        'GET /api/channels':{channels:[{id:'talk',name:'general',channel_type:'text',position:0}]},'POST /api/server-center/reception/complete':{ok:true}
+      }[asked];
+      if(answer)return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(answer)});
+    }
     throw new Error('Unexpected external request '+url.origin+url.pathname);
   });
   await check('Fresh chooser and switching to Join never start hosting',async()=>{
@@ -112,7 +120,7 @@ try {
     await page.getByRole('button',{name:'Join a community',exact:true}).click();
     await page.getByLabel('Invitation link or server address').fill('https://joined.example');
     joinSetup=true;await page.getByRole('button',{name:'Continue to community'}).click();
-    await page.getByRole('alert').filter({hasText:'host must finish'}).waitFor();
+    await page.getByRole('alert').filter({hasText:'hasn\'t finished setting it up'}).waitFor();
     assert.equal(calls('host_start'),0);assert.equal(await page.evaluate(()=>localStorage.getItem('wabi.serverUrl')),null);
     await shot('01-join-unconfigured');
   });
@@ -218,9 +226,11 @@ try {
     await page.getByRole('button',{name:'Create invitation',exact:true}).click();await page.locator('.confirmation').getByRole('button',{name:'Enable LAN sharing',exact:true}).waitFor();await page.getByRole('button',{name:'Cancel',exact:true}).click();
   });
   await check('Invite join clears fragment, creates only remote member, preserves local account scope',async()=>{
-    joinSetup=true;const starts=calls('host_start'),accounts=calls('host_account');await page.goto(origin+`/join#ticket=${encodeURIComponent(`https://joined.example/join#invite=${'ab'.repeat(32)}`)}`);await page.getByLabel('Display name',{exact:true}).waitFor();assert.equal(new URL(page.url()).hash,'');
-    await page.getByRole('button',{name:'Already a member? Sign in',exact:true}).click();await page.getByRole('alert').filter({hasText:'host must finish'}).waitFor();assert.equal(new URL(page.url()).pathname,'/join');assert.equal(await page.evaluate(()=>localStorage.getItem('wabi.serverUrl')),host.localUrl);joinSetup=false;
-    await page.getByLabel('Display name',{exact:true}).fill('Fixture member');assert.equal(await page.getByLabel('Permanent handle',{exact:true}).inputValue(),'fixturemember');await page.getByLabel('Password',{exact:true}).fill('member-password');await page.getByLabel('Repeat password',{exact:true}).fill('member-password');await page.getByRole('button',{name:'Accept invitation & create account',exact:true}).click();await page.getByRole('heading',{name:'Community opened'}).waitFor();
+    joinSetup=true;const starts=calls('host_start'),accounts=calls('host_account');await page.goto(origin+`/join#ticket=${encodeURIComponent(`https://joined.example/join#invite=${'ab'.repeat(32)}`)}`);await page.getByLabel('Your name',{exact:true}).waitFor();assert.equal(new URL(page.url()).hash,'');
+    await page.getByRole('heading',{name:'Joined friends',exact:true}).waitFor();await page.getByText('joined.example',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.getByRole('alert').filter({hasText:"hasn't finished setting it up"}).waitFor();assert.equal(new URL(page.url()).pathname,'/join');assert.equal(await page.evaluate(()=>localStorage.getItem('wabi.serverUrl')),host.localUrl);joinSetup=false;
+    await page.getByLabel('Your name',{exact:true}).fill('Fixture member');await page.getByText("You'll be @fixturemember here.",{exact:false}).waitFor();await page.getByLabel('Password',{exact:true}).fill('member-password');await page.getByRole('button',{name:'Join',exact:true}).click();await page.getByRole('heading',{name:'Community opened'}).waitFor();
+    assert.equal(await page.evaluate(()=>JSON.parse(sessionStorage.getItem('wabi.pendingChannelNavigation.v1')).channelId),'talk','an empty Welcome page is left out');
     assert.equal(calls('host_start'),starts);assert.equal(calls('host_account'),accounts);
     const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('wabi.savedServers.v1')));
     assert.equal(saved.entries.length,2);assert.equal(saved.entries.find(x=>x.url===host.localUrl).lastDbUserId,42);assert.equal(saved.entries.find(x=>x.url==='https://joined.example').lastDbUserId,73);

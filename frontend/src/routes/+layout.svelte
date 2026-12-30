@@ -65,7 +65,7 @@
 	// after they mount, including navigation away from a pending workspace.
 	afterNavigate(() => {
 		if ($page.route.id !== '/' || $page.error) {
-			window.dispatchEvent(new CustomEvent('wabi:boot-hide'));
+			window.dispatchEvent(new CustomEvent('wabi:boot-hide', { detail: { failed: Boolean($page.error) } }));
 		}
 	});
 
