@@ -32,10 +32,16 @@ export function limitTo(data: Y.Map<unknown>, takes: Takes): void { shared.set(d
 export function limitLike(data: Y.Map<unknown>, other: Y.Map<unknown>): void { if (shared.has(other)) shared.set(data, shared.get(other)!); }
 /** The server takes 12 MB and 300,000 values, the history included (`walk` in workspace_crdt.rs). Some room is left to go on writing. */
 const MOST_VALUES = 295_000, MOST_BYTES = 11 * 1024 * 1024;
+const roomy = new WeakSet<Y.Map<unknown>>();
+/**
+ * For a change that was tried out on a copy. The copy weighs what the server gets. The workbook on this device weighs
+ * more, with everything Undo and Redo hold on to, and asking it again could stop the change halfway.
+ */
+export function withRoom(data: Y.Map<unknown>, change: () => void): void { roomy.add(data); try { change(); } finally { roomy.delete(data); } }
 /** Asked before anything is written into a shared spreadsheet; `more`: what is about to go in. */
 export function admitRoom(data: Y.Map<unknown>, more: unknown = null): void {
-    if (!shared.has(data)) return;
-    let count = 0, letters = 0;
+    if (!shared.has(data) || roomy.has(data)) return;
+    let count = 0, letters = 0, traces = 0;
     const walk = (value: unknown): void => {
         count++;
         if (typeof value === 'string') letters += value.length;
@@ -43,8 +49,10 @@ export function admitRoom(data: Y.Map<unknown>, more: unknown = null): void {
     };
     walk(more);
     walk(data.toJSON());
+    // What was changed or taken back leaves a trace each time, and an order kept for everybody one for every row.
+    for (const pieces of data.doc!.store.clients.values()) traces += pieces.length;
     // A letter takes up to three bytes, and every value its name. Only near the end is it worth writing the file to weigh it.
-    if (count > MOST_VALUES || (letters * 3 + count * 24 > MOST_BYTES && Y.encodeStateAsUpdate(data.doc!).byteLength + JSON.stringify(more).length > MOST_BYTES)) throw new NotTaken('full', true);
+    if (count > MOST_VALUES || (letters * 3 + count * 24 + traces * 16 > MOST_BYTES && Y.encodeStateAsUpdate(data.doc!).byteLength + JSON.stringify(more).length > MOST_BYTES)) throw new NotTaken('full', true);
 }
 
 function need(data: Y.Map<unknown>, rule: Exclude<SheetRule, 'codes'>, name = ''): void {

@@ -7,7 +7,7 @@ import * as Y from 'yjs';
 import type { Scalar } from './formula';
 import { Told } from './told';
 import { activeSheet, axes } from './model';
-import { admitChart } from './sharedLimits';
+import { admitChart, admitRoom } from './sharedLimits';
 
 export const CHART_KINDS = ['bar', 'line', 'pie'] as const;
 export type ChartKind = (typeof CHART_KINDS)[number];
@@ -31,6 +31,7 @@ export function addChart(data: Y.Map<unknown>, sheetId: string, input: Omit<Shee
 	if (!has('rows', input.r0) || !has('rows', input.r1) || !has('columns', input.c0) || !has('columns', input.c1)) throw new Told('office.sheets.rule_gone');
 	if (there.length >= MOST_CHARTS) throw new Told('office.sheets.most_charts', { count: MOST_CHARTS });
 	const { kind, r0, c0, r1, c1, turned } = input, chart: SheetChart = { id: crypto.randomUUID(), kind, r0, c0, r1, c1, ...(turned === undefined ? {} : { turned }), order: there.reduce((top, one) => Math.max(top, one.order), -1) + 1 };
+	admitRoom(data, chart);
 	data.doc!.transact(() => sheet.set(PREFIX + chart.id, chart), origin);
 	return chart;
 }

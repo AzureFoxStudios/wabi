@@ -6,7 +6,7 @@
 import * as Y from 'yjs';
 import { LARGEST_MERGE, MOST_MERGES, cellKey, heads, literal, type CellVersion } from './formula';
 import { activeSheet, axes } from './model';
-import { admitMerge, coveredBy, placesIn, type Corners } from './sharedLimits';
+import { admitMerge, admitRoom, coveredBy, placesIn, type Corners } from './sharedLimits';
 import { Told } from './told';
 
 export interface Merge extends Corners { id: string }
@@ -77,6 +77,7 @@ export function joinCells(data: Y.Map<unknown>, sheetId: string, corners: Corner
 	if (mine.rows.length * mine.columns.length > LARGEST_MERGE) throw new Told('office.sheets.largest_merge', { count: LARGEST_MERGE });
 	const old = mergesOf(sheet).filter((merge) => { const theirs = coveredBy(placesIn(sheet), merge); return mine.rows.some(({ id }) => theirs('rows', id)) && mine.columns.some(({ id }) => theirs('columns', id)); });
 	if (mergesOf(sheet).length - old.length >= MOST_MERGES) throw new Told('office.sheets.most_merges', { count: MOST_MERGES });
+	admitRoom(data, corners);
 	data.doc!.transact(() => {
 		for (const { id } of old) sheet.delete(PREFIX + id);
 		storeMerges(sheet, [corners]);

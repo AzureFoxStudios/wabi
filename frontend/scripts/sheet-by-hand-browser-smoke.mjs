@@ -118,6 +118,35 @@ try {
 	await empties(page, 'B2');
 	console.log('- a cell with two entries is not cut before one is chosen');
 
+	// ---- A number pulled out of a sum: said, not found out by chance ----
+	await file('Pulled out', { A1: '1', A2: '2', A3: '4', C1: '=SUM(A1:A3)', C2: '=C1*2', E1: '=A1+D1' });
+	await shows(page, 'C2', '14');
+	const told = page.locator('.sheet-notice').filter({ hasText: 'C1, C2 show other results' });
+	await choose(page, 'A3'); await page.keyboard.press('Control+x');
+	await choose(page, 'D9'); await page.keyboard.press('Control+v');
+	await told.waitFor();
+	await shows(page, 'C1', '3');
+	await app.picture(page, 'other-results');
+	const wide = page.viewportSize(); await page.setViewportSize({ width: 390, height: 844 });
+	await app.picture(page, 'other-results-narrow');
+	await page.setViewportSize(wide);
+	await page.keyboard.press('Control+z');
+	await shows(page, 'C2', '14');
+	await told.waitFor({ state: 'detached' });
+	// A whole list that goes with its sum is no news.
+	await drag(page, 'A1', 'A3'); await page.keyboard.press('Control+x');
+	await choose(page, 'F1'); await page.keyboard.press('Control+v');
+	await shows(page, 'F3', '4'); await shows(page, 'C1', '7');
+	await page.waitForTimeout(1000);
+	assert.equal(await page.locator('.sheet-notice').count(), 0);
+	await page.keyboard.press('Control+z'); await shows(page, 'A3', '4');
+	await choose(page, 'A1'); await page.keyboard.press('Control+x');
+	await choose(page, 'D1'); await page.keyboard.press('Control+v');
+	await page.getByText('The formula in E1 uses the cells you cut and also the place').waitFor();
+	await app.picture(page, 'counted-twice');
+	await shows(page, 'A1', '1');
+	console.log('- a formula that shows something else after a move is named');
+
 	// ---- Cut and put down in the same place ----
 	await file('Same place', { A1: '7', B1: '=A1+1', C1: '=B1*2' });
 	await choose(page, 'A3'); await page.keyboard.type('5'); await page.keyboard.press('Enter');

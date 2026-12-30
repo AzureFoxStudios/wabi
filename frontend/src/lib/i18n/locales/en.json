@@ -1891,7 +1891,10 @@
       "formula_open": "Two people wrote different formulas in {cell} at once. Choose which one stays there first.",
       "order_apart_title": "Apply this order to everyone?",
       "order_apart": "{count, plural, one {The formula in {cells} covers rows that will lie apart. It will then count other rows.} other {# formulas cover rows that will lie apart: {cells}. They will then count other rows.}}",
-      "order_apart_yes": "Apply the order"
+      "order_apart_yes": "Apply the order",
+      "move_twice": "The formula in {cell} uses the cells you cut and also the place you are pasting into. It would count them twice.",
+      "other_results": "{count, plural, one {{cells} shows another result since you moved these cells.} other {{cells} show other results since you moved these cells.}}",
+      "other_results_text": "A formula no longer counts everything it counted before. Undo puts the cells back."
     },
     "present": {
       "private_notes": "Private notes · this device",

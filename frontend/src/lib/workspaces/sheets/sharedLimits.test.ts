@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import type { CellVersion, Expr } from './formula';
-import { addCfRule, addSheet, axes, cellKey, initialize, orderedSheets, removeAxis, removeSheet, setCell, setCells, setStyle, styleOf, type CellStyle } from './model';
+import { addCfRule, addSheet, axes, cellKey, initialize, orderedSheets, removeAxis, removeSheet, reorderRows, setCell, setCells, setStyle, styleOf, versions, type CellStyle } from './model';
 import { addChart } from './charts';
-import { dropIdleStyles, fitsShared, limitTo, NotTaken, placesIn, protectedUnder, refusedIn, takesTimes, whatIsLeft, type Places, type Takes } from './sharedLimits';
+import { asOneStep } from './rehearsal';
+import { admitRoom, dropIdleStyles, fitsShared, limitTo, NotTaken, placesIn, protectedUnder, refusedIn, takesTimes, whatIsLeft, type Places, type Takes } from './sharedLimits';
 
 const NEWEST: Takes = new Set(['functions', 'underline', 'color', 'colorRules', 'times', 'whole', 'charts']), OLDER: Takes = new Set(), SILENT: Takes = null;
 function workbook(...takes: [] | [Takes]) {
@@ -151,3 +152,20 @@ describe('a colour rule over a protected range belongs to the owner', () => {
 		expect(protectedUnder(placesIn(book.sheet), rule(7, 9), whatIsLeft(book.sheet, wide))).toBe('');
 	});
 });
+test('the traces of many kept orders count, and a change that was tried out is not stopped by what Undo holds on to', () => {
+	const doc = new Y.Doc(), data = doc.getMap<unknown>('data');
+	initialize(data);
+	const sheet = addSheet(data, 'Long', 10000, 2).id;
+	limitTo(data, null);
+	const ids = axes(orderedSheets(data).find(({ id }) => id === sheet)!.value, 'rows').map(({ id }) => id), size = () => Y.encodeStateAsUpdate(doc).byteLength;
+	let orders = 0;
+	expect(() => { for (; orders < 200; orders++) { ids.reverse(); reorderRows(data, sheet, ids, {}); admitRoom(data); } }).toThrow('full');
+	expect(size()).toBeLessThan(12_000_000);
+	expect(orders).toBeGreaterThan(20);
+	const origin = {}, undo = new Y.UndoManager(data, { trackedOrigins: new Set([origin]) }), [first] = orderedSheets(data), place = { row: axes(first.value, 'rows')[0].id, column: axes(first.value, 'columns')[0].id };
+	const twice = (book: Y.Map<unknown>) => { for (const input of ['1', '2']) setCells(book, first.id, [{ ...place, input }], origin); };
+	expect(() => asOneStep(data, undo, origin, 2, twice)).toThrow('full');
+	asOneStep(data, undo, origin, 2, twice, true);
+	expect(versions(first.value, place.row, place.column).map(({ input }) => input)).toEqual(['2']);
+	expect(() => admitRoom(data)).toThrow('full');
+}, 60_000);
