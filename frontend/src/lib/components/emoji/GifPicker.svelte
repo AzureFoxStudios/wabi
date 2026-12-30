@@ -14,6 +14,13 @@
 		return new GiphyFetch(key);
 	});
 	let words = '';
+	let field: HTMLInputElement;
+
+	function clear(): void {
+		words = '';
+		field.focus();
+		if (key) void feed.ask('');
+	}
 
 	onMount(() => { if (key) void feed.ask(''); });
 	onDestroy(feed.stop);
@@ -26,9 +33,13 @@
 			type="search"
 			placeholder={$_('gif_picker.placeholder')}
 			aria-label={$_('gif_picker.label')}
+			bind:this={field}
 			bind:value={words}
 			on:input={(event) => { if (key) feed.typed(event.currentTarget.value); }}
 		/>
+		{#if words}
+			<button type="button" class="w-ibtn w-ibtn--sm" on:click={clear} aria-label={$_('wiki.clear_search')}><Icon name="x" size={14} /></button>
+		{/if}
 	</div>
 	<div class="gif-grid" class:loading={$feed.state === 'loading' && $feed.gifs.length > 0}>
 		{#if !key}
@@ -62,6 +73,13 @@
 		flex: none;
 		width: auto;
 		margin: 12px 16px;
+	}
+	/* As in the emoji search beside it: the button does what the browser's own mark does. */
+	.gif-search input::-webkit-search-cancel-button {
+		display: none;
+	}
+	.gif-search .w-ibtn {
+		margin-right: -4px;
 	}
 
 	.gif-grid {
