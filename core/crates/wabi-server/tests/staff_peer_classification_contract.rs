@@ -50,6 +50,7 @@ const TOKENS: &[&str] = &[
     "member_timeout_lift_check(",
     "staff_refusal_or_peer(",
     "take_out_as_staff(",
+    "pin_refusal(",
 ];
 
 /// (file relative to src, enclosing fn, token, class). One row per call.
@@ -171,8 +172,12 @@ const TABLE: &[(&str, &str, &str, Class)] = &[
     ("socketio/breakout_ops.rs", "voice_relocation_allowed", "voice_moderator_outranks(", Wrapper),
     ("socketio/breakout_ops.rs", "voice_relocation_allowed", "voice_relocation_allowed(", Def),
     ("socketio/group_members_messages.rs", "on_edit_message", ".outranks(", Strict),
-    ("socketio/group_members_messages.rs", "on_toggle_pin", ".outranks(", Peer("CommunityContent")),
-    ("socketio/group_members_messages.rs", "on_toggle_pin", ".outranks_or_peer(", Peer("CommunityContent")),
+    // Asked before the wait for the room's turn and once more after it.
+    ("socketio/group_members_messages.rs", "on_toggle_pin", "pin_refusal(", Peer("CommunityContent")),
+    ("socketio/group_members_messages.rs", "on_toggle_pin", "pin_refusal(", Peer("CommunityContent")),
+    ("socketio/group_members_messages.rs", "pin_refusal", ".outranks(", Wrapper),
+    ("socketio/group_members_messages.rs", "pin_refusal", ".outranks_or_peer(", Wrapper),
+    ("socketio/group_members_messages.rs", "pin_refusal", "pin_refusal(", Def),
     ("socketio/messages.rs", "on_delete_message", ".outranks(", Peer("CommunityContent")),
     ("socketio/messages.rs", "on_delete_message", ".outranks_or_peer(", Peer("CommunityContent")),
     ("socketio/messages.rs", "may_erase_files", ".outranks(", Strict),
@@ -216,6 +221,7 @@ const PEER_WRAPPERS: &[&str] = &[
     "member_timeout_lift_check",
     "staff_refusal_or_peer",
     "take_out_as_staff",
+    "pin_refusal",
 ];
 
 /// The rank primitives in state.rs, which take no `peer` argument.
@@ -415,7 +421,8 @@ fn strict_wrapper_call_problems(rel: &str, name: &str, body: &[String], peer_wra
 
 /// Callers of a Peer fn other than the socket dispatcher or another fn the
 /// table classifies as Peer or Wrapper: such a caller would reach the switch
-/// without being classified and without naming `PeerAction` itself.
+/// without being classified and without naming `PeerAction` itself. A test may
+/// call one as the dispatcher does; it is in no server.
 fn untracked_peer_callers(sources: &[Source], per_fn: &BTreeMap<(&str, &str), Class>) -> Vec<String> {
     let mut problems = Vec::new();
     for ((_, name), class) in per_fn {
@@ -426,12 +433,18 @@ fn untracked_peer_callers(sources: &[Source], per_fn: &BTreeMap<(&str, &str), Cl
         let def = format!("fn {name}(");
         for source in sources {
             let mut current = String::from("<file>");
+            let (mut marked, mut in_a_test) = (false, false);
             for line in &source.lines {
                 if is_comment(line) {
                     continue;
                 }
+                marked |= line.trim_start().starts_with("#[test]") || line.trim_start().starts_with("#[tokio::test");
                 if let Some(n) = fn_name(line) {
                     current = n;
+                    in_a_test = std::mem::take(&mut marked);
+                }
+                if in_a_test {
+                    continue;
                 }
                 let bytes = line.as_bytes();
                 let hits = line
@@ -521,6 +534,12 @@ fn the_table_checks_catch_a_peer_call_hidden_from_classification() {
         ],
     };
     assert!(!untracked_peer_callers(&[helper, ban], &per_fn).is_empty());
+    // ...also when it stands below a test, which may call it.
+    let mut lines = ["#[tokio::test]", "async fn a_test() {", "    peer_ok(&s, a, t).await;", "}"].map(str::to_string).to_vec();
+    let test = |lines: &[String]| Source { rel: "api/x.rs".to_string(), lines: lines.to_vec() };
+    assert!(untracked_peer_callers(&[test(&lines)], &per_fn).is_empty());
+    lines.extend(["async fn not_a_test() {", "    peer_ok(&s, a, t).await;", "}"].map(str::to_string));
+    assert_eq!(untracked_peer_callers(&[test(&lines)], &per_fn).len(), 1);
     // ...while the socket dispatcher and the definition itself are not callers to report.
     let helper = Source {
         rel: "api/x.rs".to_string(),

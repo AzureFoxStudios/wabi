@@ -1,9 +1,10 @@
 import { fetchUpload } from '../fileLinks/fetchSigned';
-import { derived, get, writable } from 'svelte/store';
-import { activeLayerId, boardStore } from './boardStore';
+import { get, writable } from 'svelte/store';
+import { boardStore } from './boardStore';
 import type { WhiteboardLayer } from './boardTypes';
+import type { PaintedStep, Way } from './boardUndo';
 import { boardFile } from './boardFiles';
-import { holdsAfter, picturesIn, saysWhatItHolds } from './layers';
+import { holdsAfter, MAKER, picturesIn, saysWhatItHolds } from './layers';
 import { uploadWhiteboardImage } from './imageImports';
 
 // Bitmap ceiling for a raster (Paint) layer, in device px.
@@ -74,9 +75,7 @@ interface PaintLayer {
 }
 
 const paintLayers = new Map<string, PaintLayer>();
-
-/** Who makes the pictures of this page. The strokes that are looked for in them live no longer than it. */
-const MAKER = Math.random().toString(36).slice(2, 10);
+boardStore.whilePainting(() => get(boardStore).layers.some(({ id }) => openStroke(id)));
 
 function paintLayer(boardId: string, layerId: string): PaintLayer {
 	let paint = paintLayers.get(layerId);
@@ -143,21 +142,18 @@ function pixels(from: Part, rect: Rect): ImageData {
 // ---------------------------------------------------------------------------
 // Strokes, and taking them back
 //
-// A parallel, independent stack (the vector element stack in boardUndo.ts is
-// untouched). One entry per stroke: the pixels in the stroke's area before it
-// and after it.
+// Each is one of the steps of the board (boardUndo.ts). It keeps the pixels in the
+// stroke's area before it and after it.
 // ---------------------------------------------------------------------------
 
-const MAX_RASTER_UNDO_ENTRIES = 30;
-const MAX_RASTER_UNDO_BYTES = 32 * 1024 * 1024;
-/** So much is kept of the strokes of one layer that are not saved: what can be taken back, and some 50,000 dabs. */
-const MAX_STROKE_BYTES = MAX_RASTER_UNDO_BYTES + 10_000_000;
+/** So much is kept of the strokes of one layer that are not saved: their pixels, and some 50,000 dabs. */
+const MAX_STROKE_BYTES = 32 * 1024 * 1024 + 10_000_000;
 const DAB_BYTES = 200;
 const pixelBytes = ({ before }: Stroke): number => 2 * (before?.data.byteLength ?? 0);
 
-const rasterSteps = writable<{ undo: Stroke[]; redo: Stroke[] }>({ undo: [], redo: [] });
-export const rasterCanUndo = derived([activeLayerId, rasterSteps], ([id, { undo }]) => undo.some(({ layerId }) => layerId === id));
-export const rasterCanRedo = derived([activeLayerId, rasterSteps], ([id, { redo }]) => redo.some(({ layerId }) => layerId === id));
+interface PaintStep extends PaintedStep {
+	stroke: Stroke;
+}
 
 /** Call before the stroke's first dab. */
 export function beginRasterStroke(layerId: string): void {
@@ -183,17 +179,12 @@ function endStroke(layerId: string): void {
 	stroke.after = pixels(wholeOf(paint), rect);
 	const unsaved = paint.strokes.slice(paint.brought).reduce((sum, one) => sum + pixelBytes(one) + one.dabs.length * DAB_BYTES, 0);
 	if (unsaved > MAX_STROKE_BYTES) joinStrokes(layerId, paint);
-	const needed = new Set([...paintLayers.values()].flatMap(({ strokes }) => strokes.map((one) => one.of)));
-	rasterSteps.update(({ undo, redo }) => {
-		const kept = [...undo, stroke];
-		let total = kept.reduce((sum, one) => sum + pixelBytes(one), 0);
-		while (kept.length > MAX_RASTER_UNDO_ENTRIES || (total > MAX_RASTER_UNDO_BYTES && kept.length > 1)) {
-			const gone = kept.shift()!;
-			total -= pixelBytes(gone);
-			if (!needed.has(gone)) gone.before = gone.after = undefined;
-		}
-		return { undo: kept, redo: redo.filter((one) => one.layerId !== layerId) };
-	});
+	const step: PaintStep = { layerId, bytes: pixelBytes(stroke), run: (way) => takeBack(stroke, way), stroke };
+	const steps = boardStore.addPaintStep(paint.boardId, step);
+	// The pixels go when the stroke can no longer be taken back, unless one that is not saved takes it back.
+	const strokes = [...paintLayers.values()].filter(({ boardId }) => boardId === paint.boardId).flatMap((one) => one.strokes);
+	const needed = new Set([...steps.map((one) => (one as Partial<PaintStep>).stroke), ...strokes.map((one) => one.of)]);
+	for (const one of strokes) if (!one.under && !needed.has(one)) one.before = one.after = undefined;
 }
 
 /** Nothing to see, and yet a colour: no point of a canvas is that. */
@@ -233,26 +224,19 @@ function exchange(ctx: CanvasRenderingContext2D, rect: Rect, from: ImageData | u
 	ctx.putImageData(now, rect.minX, rect.minY);
 }
 
-/** One step on the paint layer that is chosen. False when there is none, so that the drawing takes one. */
-function step(kind: 'undo' | 'redo'): boolean {
-	const { boardId, activeLayerId: layerId, layers } = get(boardStore);
-	const stroke = get(rasterSteps)[kind].findLast((one) => one.layerId === layerId), paint = paintLayers.get(layerId);
-	const layer = layers.find((candidate) => candidate.id === layerId), rect = stroke?.rect;
-	if (!rect || !paint || layer?.locked || layer?.lockPixels || layer?.lockAlpha) return false;
-	if (openStroke(layerId)) return true;
-	const other = kind === 'undo' ? 'redo' : 'undo';
-	rasterSteps.update((steps) => ({ ...steps, [kind]: steps[kind].filter((one) => one !== stroke), [other]: [...steps[other], stroke] }));
-	const dab: Dab = (ctx) => kind === 'undo' ? exchange(ctx, rect, stroke.after, stroke.before) : exchange(ctx, rect, stroke.before, stroke.after);
+/** A stroke goes, or comes back. The locks of a layer are for painting, not for this. */
+function takeBack(stroke: Stroke, way: Way): boolean {
+	const { layerId } = stroke, rect = stroke.rect!, paint = paintLayers.get(layerId);
+	if (!paint || openStroke(layerId)) return false;
+	const dab: Dab = (ctx) => way === 'undo' ? exchange(ctx, rect, stroke.after, stroke.before) : exchange(ctx, rect, stroke.before, stroke.after);
 	paint.without ??= copyOf(paint);
 	dab(paint.bitmap.getContext('2d')!);
+	paint.used = grown(paint.used, rect);
 	paint.strokes.push({ layerId, rect, dabs: [dab], of: stroke, pictures: [] });
 	boardStore.repaint();
-	void store(boardId, layerId);
+	void store(paint.boardId, layerId);
 	return true;
 }
-
-export const rasterUndo = (): boolean => step('undo');
-export const rasterRedo = (): boolean => step('redo');
 
 /**
  * The area of the stroke being painted (board space), or null. The renderer uses this
@@ -392,7 +376,12 @@ async function loadPicture(assetUrl: string): Promise<HTMLImageElement> {
 /** The stored picture of a paint layer comes on screen, unless it is there already. */
 export function hydrateRasterLayer(boardId: string, layer: WhiteboardLayer): Promise<void> {
 	const { id, assetUrl: url } = layer;
-	if (paintLayers.get(id)?.assetUrl === url) return Promise.resolve();
+	const here = paintLayers.get(id);
+	if (here?.assetUrl === url) {
+		// The layer was gone when this person's strokes were to be stored.
+		if (here && !here.failed && waits(id, here)) void store(boardId, id);
+		return Promise.resolve();
+	}
 	const show = (picture: HTMLImageElement | null) => {
 		// Another one can have come meanwhile.
 		const now = boardStore.getLayer(boardId, id);
@@ -540,8 +529,7 @@ export async function commitUnsentLayers(boardId: string, left = false): Promise
 		.map(([layerId]) => left ? commitRasterLayer(boardId, layerId) : store(boardId, layerId)));
 }
 
-export function clearRasterLayerCache(): void {
-	paintLayers.clear();
-	rasterSteps.set({ undo: [], redo: [] });
-	paintHeld.set([]);
+export function clearRasterLayerCache(boardId: string): void {
+	for (const [id, paint] of paintLayers) if (paint.boardId === boardId) paintLayers.delete(id);
+	paintHeld.update((held) => held.filter((one) => one !== boardId));
 }
