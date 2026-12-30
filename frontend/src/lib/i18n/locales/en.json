@@ -1538,6 +1538,7 @@
       "share_long": "A formula in {cell} is or was too long for a shared spreadsheet. Shorten it, download the spreadsheet as XLSX, open that file here and share that one.",
       "rule_protected": "Part of this range is protected. Only the owner can color it.",
       "order_protected": "This order would move protected cells into or out of a colored range. Only the owner can apply it.",
+      "order_filled": "A formula here fills the rows below it, and its results would end up beside the wrong rows. You can still sort your own view.",
       "restore_protected": "This sheet has protected cells. Only the owner can bring it back.",
       "rows_apart": "In the sheet’s own order these rows lie too far apart for one formula. Show the sheet in its own order, then pick them.",
       "removed_range": "removed rows or columns",
@@ -1774,6 +1775,7 @@
       "filled_by": "Filled by {cell}",
       "filled_help": "A formula in another cell filled this one. To change it, change that formula.",
       "chart_change": "Another kind of chart",
+      "chart_turn": "Swap rows and columns",
       "chart_own": "only you see this chart",
       "chart_left": "{count, plural, one {# more row doesn’t fit} other {# more rows don’t fit}}",
       "chart_left_columns": "{count, plural, one {# more column doesn’t fit} other {# more columns don’t fit}}",
@@ -1865,7 +1867,9 @@
     },
     "present": {
       "private_notes": "Private notes · this device",
-      "only_you_marks": "Only you see these marks"
+      "only_you_marks": "Only you see these marks",
+      "removed": "Removed slides",
+      "bring_back": "Bring back “{title}”"
     },
     "share": {
       "add_people": "Add people by name",

@@ -5,7 +5,7 @@
     import Icon from '$lib/components/ui/Icon.svelte';
     import Menu from '$lib/components/ui/Menu.svelte';
     import SheetChart from './SheetChart.svelte';
-    import {addChart,changeChart,chartsOf,drawn,removeChart,CHART_KINDS,type ChartKind,type SheetChart as Chart} from './charts';
+    import {addChart,changeChart,chartsOf,drawn,placesOf,removeChart,CHART_KINDS,type ChartKind,type SheetChart as Chart} from './charts';
     import Notice from '$lib/components/ui/Notice.svelte';
     import Tooltip from '$lib/components/ui/Tooltip.svelte';
     import type {IconName} from '$lib/components/ui/icons';
@@ -16,7 +16,7 @@
     import {download,Y,type ArtifactSession,type PrivateDraft} from '../session';
     import {request,WorkspaceError,type Meta,type ProtectedRange} from '../bridge';
     import {parseAnchor,rangeAnchor} from '../anchors';
-    import {axes,orderedSheets,snapshot,sheets,setCell,setCells,setStyle,styleOf,cfRules,addCfRule,removeCfRule,formatValue,newSheet as addSheet,renameSheet,reorderSheet,removeSheet,restoreSheet,insertAxis,removeAxis,reorderRows,columnWidth,hasWidth,numberWidth,setColumnWidth,fill,recoverRemoved,cachedResultIsStale,cellKey,heads,inputOf,type CellStyle,type CellTarget,type Change} from './model';
+    import {axes,orderedSheets,snapshot,sheets,setCell,setCells,setStyle,styleOf,cfRules,addCfRule,removeCfRule,formatValue,newSheet as addSheet,renameSheet,reorderSheet,removeSheet,restoreSheet,insertAxis,removeAxis,cornersAfter,reorderRows,columnWidth,hasWidth,numberWidth,setColumnWidth,fill,recoverRemoved,cachedResultIsStale,cellKey,heads,inputOf,type CellStyle,type CellTarget,type Change} from './model';
     import {CF_OPS,cfResolve,cfStyleAt,type CfOp,type CfRule} from './conditional';
     import {columnName,literal,parseFormula,type CellVersion,type Scalar} from './formula';
     import {editInput,isoText,resultFormat,understand,wayOf} from './typing';
@@ -80,7 +80,7 @@
     const removedSheets=$derived.by(()=>{
         dataEpoch;
         const entries=Array.from(sheets(session.data),([id,sheet])=>({id,name:String(sheet.get('name')),removed:sheet.get('removed')}));
-        return entries.filter(sheet=>sheet.removed);
+        const shown=new Set(orderedSheets(session.data).map(({id})=>id));return entries.filter(sheet=>sheet.removed&&!shown.has(sheet.id));
     });
     // Rows are 28px (40 on touch screens, so a finger can pick one).
     const baseRow=typeof window!=='undefined'&&window.matchMedia?.('(pointer: coarse)').matches?40:28;
@@ -435,7 +435,7 @@
         if(!preview||!b||!current)return;
         attempt(()=>{
             const sheet=current!,limits={rows:sheet.rows.length,columns:sheet.columns.length},placements:Placement[]=[];
-            const input=(r:number,c:number)=>cellInputText(rows[r].id,sheet.columns[c].id),look=(r:number,c:number)=>ysheet?styleOf(ysheet,rows[r].id,sheet.columns[c].id):{};
+            const held=copier(rows.slice(b.r0,b.r1+1).map(row=>row.id),sheet.columns.slice(b.c0,b.c1+1).map(column=>column.id)),input=(r:number,c:number)=>held.input(rows[r].id,sheet.columns[c].id),look=(r:number,c:number)=>held.look(rows[r].id,sheet.columns[c].id);
             if(preview.direction==='down'){
                 for(let c=b.c0;c<=b.c1;c++){
                     const source:string[]=[];for(let r=b.r0;r<=b.r1;r++)source.push(input(r,c));
@@ -556,12 +556,13 @@
     const roomy=$derived.by(()=>{
         const widths=new Map<string,number>();if(!current||!ysheet)return widths;
         const open=new Set(current.columns.filter(({id})=>!hasWidth(ysheet!,id)).map(({id})=>id));let left=5000;
-        for(const[cell,versions]of Object.entries(current.cells)){
-            const[row,column]=cell.split('|');if(!open.has(column))continue;
-            const number=calculations.values[`${current.id}/${cell}`]??typed(heads(versions)[0]);if(typeof number!=='number')continue;
-            const look=styleOf(ysheet,row,column);if((!look.format||look.format==='general')&&String(number).length<10)continue;
-            widths.set(column,Math.max(widths.get(column)??0,numberWidth(formatValue(number,look,$dateLocale),letters)));if(!--left)break;
-        }
+        const see=(cell:string,number:unknown)=>{
+            const[row,column]=cell.split('|');if(typeof number!=='number'||!open.has(column))return;
+            const look=lookAt(row,column);if((!look.format||look.format==='general')&&String(number).length<10)return;
+            widths.set(column,Math.max(widths.get(column)??0,numberWidth(formatValue(number,look,$dateLocale),letters)));left--;
+        };
+        for(const[cell,versions]of Object.entries(current.cells)){if(left<=0)break;see(cell,calculations.values[`${current.id}/${cell}`]??typed(heads(versions)[0]));}
+        for(const id of Object.keys(calculations.filled??{})){if(left<=0)break;if(id.startsWith(current.id+'/'))see(id.slice(current.id.length+1),calculations.values[id]);}
         return widths;
     });
     const widthOf=(id:string)=>liveWidth?.id===id?liveWidth.width:Math.max(ysheet?columnWidth(ysheet,id):100,roomy.get(id)??0);
@@ -667,6 +668,15 @@
         const number=raw(row,column),format=lookAt(row,column).format;
         return typeof number==='number'&&(format==='date'||format==='datetime')&&number>60?isoText(number,format==='datetime'):value(row,column);
     }
+    /**
+     * What goes along when these cells are copied or dragged on. What a formula filled goes as its value and looks as it
+     * does now, unless the formula itself is among them: that fills the cells again.
+     */
+    function copier(rowIds:string[],columnIds:string[]){
+        const own=(row:string,column:string)=>{const[from,at]=filledBy(row,column).split('|');return!at||rowIds.includes(from)&&columnIds.includes(at);};
+        const written=(found:unknown)=>found===null||found===undefined?'':typeof found==='string'&&(found===''||literal(found)!==found||found.startsWith('='))?`'${found}`:String(found).toUpperCase()==='TRUE'||typeof found==='boolean'?String(found).toUpperCase():String(found);
+        return{input:(row:string,column:string)=>own(row,column)?cellInputText(row,column):written(raw(row,column)),look:(row:string,column:string):CellStyle=>!own(row,column)?lookAt(row,column):ysheet?styleOf(ysheet,row,column):{}};
+    }
     /** Copy and cut come from the browser's own events, so Ctrl+C, Ctrl+X and the Edit menu all land here. */
     function copyEvent(event:ClipboardEvent,cut=false){
         if(inEditor(event)||!current||!event.clipboardData)return;
@@ -676,9 +686,8 @@
         if(rowIds.length*columnIds.length>MAX_CLIP_CELLS){error=$_('office.sheets.most_cells',{values:{count:MAX_CLIP_CELLS}});return;}
         error='';
         const tsv=valuesToTsv(rowIds.map(row=>columnIds.map(column=>({text:forOthers(row,column),numeric:typeof raw(row,column)==='number'}))));
-        // What a formula filled goes along as its value, unless the formula itself is copied: that fills the cells again.
-        const asCopied=(row:string,column:string)=>{const[from,at]=filledBy(row,column).split('|');if(!at||rowIds.includes(from)&&columnIds.includes(at))return cellInputText(row,column);const found=raw(row,column);return found===null||found===undefined?'':typeof found==='string'&&(found===''||literal(found)!==found||found.startsWith('='))?`'${found}`:String(found).toUpperCase()==='TRUE'||typeof found==='boolean'?String(found).toUpperCase():String(found);};
-        const clip:CellClip={v:1,rows:rowIds.length,columns:columnIds.length,cells:rowIds.map(row=>columnIds.map(column=>asCopied(row,column))),looks:rowIds.map(row=>columnIds.map(column=>ysheet?styleOf(ysheet,row,column):{})),origin:{r:sheetRow.get(rowIds[0])??0,c:colIndex.get(columnIds[0])??0},from:rowIds.map(row=>sheetRow.get(row)??0),cut};
+        const held=copier(rowIds,columnIds);
+        const clip:CellClip={v:1,rows:rowIds.length,columns:columnIds.length,cells:rowIds.map(row=>columnIds.map(column=>held.input(row,column))),looks:rowIds.map(row=>columnIds.map(column=>held.look(row,column))),origin:{r:sheetRow.get(rowIds[0])??0,c:colIndex.get(columnIds[0])??0},from:rowIds.map(row=>sheetRow.get(row)??0),cut};
         event.clipboardData.setData('text/plain',tsv);event.clipboardData.setData(WABI_CELLS_MIME,JSON.stringify(clip));
         lastClip={clip,tsv,sheet:current.id,cells:selection.map(cell=>({...cell}))};
         copied=new Set(selection.map(cell=>cellKey(cell.row,cell.column)));
@@ -780,7 +789,9 @@
         if(!current||!bounds)return;
         attempt(()=>{
             const b=bounds,sheet=current!,limits={rows:sheet.rows.length,columns:sheet.columns.length},placements:Placement[]=[];
-            const input=(r:number,c:number)=>cellInputText(rows[r].id,sheet.columns[c].id),look=(r:number,c:number)=>ysheet?styleOf(ysheet,rows[r].id,sheet.columns[c].id):{};
+            // The first row or column alone goes on, or the one before a single cell.
+            const down=direction==='down',r0=down&&b.r0===b.r1?b.r0-1:b.r0,c0=!down&&b.c0===b.c1?b.c0-1:b.c0;
+            const held=copier(rows.slice(Math.max(0,r0),(down?r0:b.r1)+1).map(row=>row.id),sheet.columns.slice(Math.max(0,c0),(down?b.c1:c0)+1).map(column=>column.id)),input=(r:number,c:number)=>held.input(rows[r].id,sheet.columns[c].id),look=(r:number,c:number)=>held.look(rows[r].id,sheet.columns[c].id);
             if(direction==='down'){
                 const single=b.r1===b.r0,from=single?b.r0-1:b.r0;
                 if(from<0)throw new Told('office.sheets.nothing_above');
@@ -826,24 +837,36 @@
     function makeChart(kind:ChartKind){
         attempt(()=>{
             if(!commit()||!current)return;const corners=chartCorners();if(!corners)throw new Told('office.sheets.select_first');
-            if(keepsCharts())addChart(session.data,current.id,{kind,...corners},session.origin);
-            else ownChart={sheet:current.id,chart:{id:'own',kind,...corners,order:Infinity}};
+            const{series,turned}=drawing(corners),made={kind,...corners,...(series.length?{turned}:{})};
+            if(keepsCharts())addChart(session.data,current.id,made,session.origin);
+            else ownChart={sheet:current.id,chart:{id:'own',...made,order:Infinity}};
             void tick().then(()=>chartList?.lastElementChild?.scrollIntoView({block:'nearest'}));
         });
     }
     let chartList=$state<HTMLDivElement|null>(null);
     const mayChange=(chart:Chart)=>chart.id==='own'||editable;
-    function turnChart(chart:Chart,kind:ChartKind){attempt(()=>{if(chart.id==='own')ownChart={sheet:current!.id,chart:{...chart,kind}};else changeChart(session.data,current!.id,chart.id,{kind},session.origin);});}
+    function alterChart(chart:Chart,patch:Partial<Pick<Chart,'kind'|'turned'>>){attempt(()=>{if(chart.id==='own')ownChart={sheet:current!.id,chart:{...chart,...patch}};else changeChart(session.data,current!.id,chart.id,patch,session.origin);});}
     function dropChart(chart:Chart){attempt(()=>{if(chart.id==='own')ownChart=null;else removeChart(session.data,current!.id,chart.id,session.origin);});}
-    /** The rows between the corners in the sheet's own order, whatever somebody sorts or filters. */
+    /** The rows and columns between the corners in the sheet's own order, whatever somebody sorts or filters. */
+    function charted(corners:Corners){const covers=coveredBy(cfPlaces,corners);return{rs:current!.rows.filter(row=>covers('rows',row.id)),cs:current!.columns.filter(column=>covers('columns',column.id))};}
+    /** A day from a bank's file is a text that counts as a number: 2026-12-30 names a row, it is no amount of 46,386. */
+    const isDay=(row:string,column:string)=>['date','datetime'].includes(lookAt(row,column).format??'')||calculations.counts?.[`${current!.id}/${cellKey(row,column)}`]!==undefined&&/^\s*\d{4}-\d{1,2}-\d{1,2}(?!\d)/.test(value(row,column));
+    function drawing(corners:Corners,turn?:boolean){
+        const{rs,cs}=charted(corners);return drawn(rs.length,cs.length,(r,c)=>raw(rs[r].id,cs[c].id) as Scalar|undefined,(r,c)=>value(rs[r].id,cs[c].id),(r,c)=>isDay(rs[r].id,cs[c].id),turn);
+    }
     function chartOf(chart:Chart){
-        const covers=coveredBy(cfPlaces,chart),rs=current!.rows.filter(row=>covers('rows',row.id)),cs=current!.columns.filter(column=>covers('columns',column.id));
+        const{rs,cs}=charted(chart),data=drawing(chart,chart.turned);
         const lookOf=(r:number,c:number)=>lookAt(rs[r].id,cs[c].id),told=(style:CellStyle)=>style.format&&style.format!=='general'&&style.format!=='text';
-        const data=drawn(rs.length,cs.length,(r,c)=>raw(rs[r].id,cs[c].id) as Scalar|undefined,(r,c)=>value(rs[r].id,cs[c].id),(r,c)=>['date','datetime'].includes(lookOf(r,c).format??''));
         // Money is money and a share a share, side by side too. The numbers along the side belong to all of them.
         const looks=data.series.map(({at})=>(data.turned?cs.map((_,c)=>lookOf(at,c)):rs.map((_,r)=>lookOf(r,at))).find(told)??{}),same=looks.every(look=>look.format===looks[0].format&&look.currency===looks[0].currency);
-        const format=(number:number,which?:number)=>{const look=(which===undefined?same&&looks[0]:looks[which])||{};return formatValue(number,look.format==='currency'&&Number.isInteger(number)?{...look,precision:0}:look,$dateLocale);};
-        return{data,format,range:cfRangeLabel(chart)};
+        const whole=(number:number,look:CellStyle)=>look.format==='currency'&&Number.isInteger(number)?{...look,precision:0}:look;
+        const format=(number:number,which:number)=>formatValue(number,whole(number,looks[which]??{}),$dateLocale);
+        // As many decimals as tell the lines apart, whatever the cells show: 0, 0.5, 1 and not 0, 1, 1.
+        const side=(number:number,step:number)=>{
+            const look=same&&looks[0]||{},places=placesOf(look.format==='percent'?step*100:step);
+            return formatValue(number,!look.format||look.format==='general'?{}:{...look,precision:look.format==='currency'&&places?Math.max(2,places):places},$dateLocale);
+        };
+        return{data,format,side,range:cfRangeLabel(chart)};
     }
 
     // ---- the editor's chrome (design contract §8.8 Sheets) ----
@@ -1001,9 +1024,14 @@
     function applyOrder(){
         attempt(()=>{
             if(!commit()||!current||!ysheet)return;
-            const before=placesIn(ysheet),after:Places=(kind,id)=>(kind==='rows'?rowIndex.get(id):undefined)??before(kind,id);
-            if(cfList.some(rule=>underRule(rule,before)!==underRule(rule,after)))throw new Told('office.sheets.order_protected');
-            reorderRows(session.data,current.id,rows.map(row=>row.id),session.origin);sort='none';
+            const before=placesIn(ysheet),after:Places=(kind,id)=>(kind==='rows'?rowIndex.get(id):undefined)??before(kind,id),ids=rows.map(row=>row.id);
+            // Only the owner may give a rule over a protected cell other corners, or other cells.
+            const changed=(rule:typeof selectionCorners)=>{const then=cornersAfter(ysheet!,ids,rule),was=underRule(rule,before),is=underRule(then,after);return was!==is||(is!==''&&(then.r0!==rule.r0||then.r1!==rule.r1));};
+            if(cfList.some(changed))throw new Told('office.sheets.order_protected');
+            // What a formula fills into the rows below it starts again wherever the formula ends up, beside other rows than now.
+            if(Object.entries(calculations.filled??{}).some(([to,from])=>to.startsWith(current!.id+'/')&&to.split('|')[0]!==from.split('|')[0]))throw new Told('office.sheets.order_filled');
+            if(ownChart?.sheet===current.id)ownChart={...ownChart,chart:{...ownChart.chart,...cornersAfter(ysheet,ids,ownChart.chart)}};
+            reorderRows(session.data,current.id,ids,session.origin);sort='none';
         });
     }
     /** 30/12/2026, 5 % and 1,5 mean the same in a rule as in a cell. The rules about letters keep what was typed. */
@@ -1266,8 +1294,8 @@
     {#if current&&charts.length}
         <!-- The charts: collapsible cards below the grid, in the palette's series colours. -->
         <div class="sheet-charts" bind:this={chartList}>
-            {#each charts as chart (chart.id)}{@const {data,format,range}=chartOf(chart)}
-                <SheetChart kind={chart.kind} {data} {format} {range} colors={PIE} note={chart.id==='own'?$_('office.sheets.chart_own'):''} mine={mayChange(chart)} onkind={kind=>turnChart(chart,kind)} onremove={()=>dropChart(chart)} />
+            {#each charts as chart (chart.id)}{@const {data,format,side,range}=chartOf(chart)}
+                <SheetChart kind={chart.kind} {data} {format} {side} {range} colors={PIE} note={chart.id==='own'?$_('office.sheets.chart_own'):''} mine={mayChange(chart)} onkind={kind=>alterChart(chart,{kind})} onturn={()=>alterChart(chart,{turned:!data.turned})} onremove={()=>dropChart(chart)} />
             {/each}
         </div>
     {/if}

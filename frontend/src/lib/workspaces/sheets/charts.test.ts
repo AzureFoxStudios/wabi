@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
-import { addChart, changeChart, chartsOf, drawn, MOST_CHARTS, removeChart, ticks } from './charts';
-import { axes, initialize, insertAxis, orderedSheets, removeAxis } from './model';
+import { addChart, changeChart, chartsOf, drawn, MOST_CHARTS, placesOf, removeChart, ticks } from './charts';
+import { axes, initialize, insertAxis, orderedSheets, removeAxis, reorderRows } from './model';
 import { coveredBy, placesIn } from './sharedLimits';
 import type { Scalar } from './formula';
 
@@ -35,6 +35,14 @@ test('a chart follows its cells, and undo takes it back', () => {
 	expect(covered()).toBe(3);
 	undo.undo();
 	expect(chartsOf(book.sheet)).toEqual([]);
+});
+test('a chart keeps all its rows when somebody keeps a sort order for everybody', () => {
+	const book = workbook(), ids = book.rows.map((row) => row.id), { id } = addChart(book.data, book.id, { kind: 'bar', ...book.corners, r1: ids[4] }, 'me');
+	// The first and the last row end up side by side in the middle.
+	reorderRows(book.data, book.id, [1, 0, 4, 2, 3].map((row) => ids[row]).concat(ids.slice(5)), 'me');
+	const chart = chartsOf(book.sheet)[0], covers = coveredBy(placesIn(book.sheet), chart);
+	expect(chart.id).toBe(id);
+	expect(axes(book.sheet, 'rows').flatMap((row, i) => (covers('rows', row.id) ? [i] : []))).toEqual([0, 1, 2, 3, 4]);
 });
 test('no more than fit, and none over cells that are gone', () => {
 	const book = workbook();
@@ -76,6 +84,33 @@ describe('what a chart draws', () => {
 		expect(dated([['Rent', DAY, 640], ['Food', DAY + 1, 215]]).series).toEqual([{ at: 2, name: '', values: [640, 215] }]);
 		expect(dated([['', DAY, DAY + 1], ['Rent', 640, 650], ['Food', 215, 230]]).series.map(({ name }) => name)).toEqual([String(DAY), String(DAY + 1)]);
 		expect(dated([[DAY, 640], [DAY + 1, 215]]).labels).toEqual([String(DAY), String(DAY + 1)]);
+	});
+	test('years in any order, a single one, and weeks on top are names when the corner is empty', () => {
+		for (const top of [[2026, 2025], [2020, 2025], [1, 2]]) expect(draw([['', ...top], ['Rent', 640, 650], ['Food', 215, 230]])).toEqual({ ...fit, labels: ['Rent', 'Food'], series: [{ at: 1, name: String(top[0]), values: [640, 215] }, { at: 2, name: String(top[1]), values: [650, 230] }] });
+		expect(draw([['', 2026], ['Rent', 640], ['Food', 215]]).series).toEqual([{ at: 1, name: '2026', values: [640, 215] }]);
+		expect(draw([['Item', 2026, 2025], ['Rent', 640, 650], ['Food', 215, 230]]).labels).toEqual(['Rent', 'Food']);
+		// Without a name for any row there is nothing the numbers on top could be told from.
+		expect(draw([[null, 3], [null, 4]]).series[0].values).toEqual([3, 4]);
+	});
+	test('a dash, a word or an error in the first month is a gap and no heading', () => {
+		for (const first of ['–', 'n/a', '#DIV/0!', 'none yet']) expect(draw([['Month', 'Growth'], ['Jan', first], ['Feb', 0.05], ['Mar', 0.02]])).toEqual({ ...fit, labels: ['Jan', 'Feb', 'Mar'], series: [{ at: 1, name: 'Growth', values: [null, 0.05, 0.02] }] });
+		expect(draw([['', 'Growth'], ['Jan', '–'], ['Feb', 0.05], ['Mar', 2]]).series[0]).toEqual({ at: 1, name: 'Growth', values: [null, 0.05, 2] });
+		expect(draw([['Jan', '–'], ['Feb', 5], ['Mar', 2]])).toEqual({ ...fit, labels: ['Jan', 'Feb', 'Mar'], series: [{ at: 1, name: '', values: [null, 5, 2] }] });
+		// Titles stay out of it, also one that stands above a single column of numbers.
+		expect(draw([['Our year', null, null], ['Month', 'In', 'Out'], ['Jan', '–', '–'], ['Feb', 7, 1], ['Mar', 8, 2]]).series.map(({ name, values }) => [name, ...values])).toEqual([['In', null, 7, 8], ['Out', null, 1, 2]]);
+		expect(draw([['', 'Our year'], ['Month', 'In'], ['Jan', 5], ['Feb', 7]]).series).toEqual([{ at: 1, name: 'In', values: [5, 7] }]);
+	});
+	test('a chart that knows its direction keeps it when a row comes along', () => {
+		const table = [['Month', 'In', 'Out', 'Saved'], ['Jan', 5, 3, 2], ['Feb', 7, 4, 3], ['Mar', 8, 4, 4], ['Apr', 9, 4, 5]], read = (rows: number, turn?: boolean) => drawn(rows, 4, (r, c) => table[r][c], (r, c) => String(table[r][c]), () => false, turn);
+		expect([read(3).turned, read(5).turned, read(5, true).turned, read(3, false).turned]).toEqual([true, false, true, false]);
+		expect(read(5, true).labels).toEqual(['In', 'Out', 'Saved']);
+		expect(read(5, true).series.map(({ name }) => name)).toEqual(['Jan', 'Feb', 'Mar', 'Apr']);
+		const book = workbook();
+		addChart(book.data, book.id, { kind: 'bar', ...book.corners, turned: true }, 'me');
+		expect(chartsOf(book.sheet)[0].turned).toBe(true);
+	});
+	test('the numbers along the side have the decimals they need', () => {
+		expect([200, 1, 0.5, 0.25, 0.1, 2.5, 0.0025, 1e-7].map(placesOf)).toEqual([0, 0, 1, 2, 1, 1, 4, 7]);
 	});
 	test('round numbers along the side, with 0 among them', () => {
 		expect(ticks(0, 650)).toEqual([0, 200, 400, 600, 800]);

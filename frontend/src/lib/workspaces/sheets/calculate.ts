@@ -98,7 +98,8 @@ type Value = Scalar | Area;
  * lengths. The list says for which arguments, and `ALL` for every one.
  */
 const ALL: number[] = Array.from({ length: 128 }, (_, i) => i);
-export const EACH: Record<string, number[]> = { COUNTIF: [1], SUMIF: [1], AVERAGEIF: [1], VLOOKUP: [0], HLOOKUP: [0], XLOOKUP: [0], MATCH: [0], LOOKUP: [0], LARGE: [1], SMALL: [1], RANK: [0], 'RANK.EQ': [0], IF: [0], IFERROR: [0], IFNA: [0], SWITCH: [0] };
+export const PAIRS = (first: number) => ALL.filter((i) => i >= first && (i - first) % 2 === 0);
+const EACH: Record<string, number[]> = { COUNTIFS: PAIRS(1), SUMIFS: PAIRS(2), AVERAGEIFS: PAIRS(2), MAXIFS: PAIRS(2), MINIFS: PAIRS(2), IFS: ALL, COUNTIF: [1], SUMIF: [1], AVERAGEIF: [1], VLOOKUP: [0], HLOOKUP: [0], XLOOKUP: [0], MATCH: [0], LOOKUP: [0], LARGE: [1], SMALL: [1], RANK: [0], 'RANK.EQ': [0], IF: [0], IFERROR: [0], IFNA: [0], SWITCH: [0] };
 for (const name of `NOT ISNUMBER ISTEXT ISBLANK ISERROR ISERR ISNA ISLOGICAL ISNONTEXT N T ABS SIGN INT MOD POWER SQRT EXP LN LOG LOG10 SIN COS TAN RADIANS DEGREES
 	ROUND ROUNDUP ROUNDDOWN TRUNC CEILING FLOOR MROUND EVEN ODD ISEVEN ISODD FACT CONCATENATE LEFT RIGHT MID LEN TRIM UPPER LOWER PROPER SUBSTITUTE REPLACE CLEAN CHAR CODE UNICHAR FIND SEARCH
 	TEXT VALUE REPT EXACT DATE YEAR MONTH DAY WEEKDAY WEEKNUM ISOWEEKNUM EDATE EOMONTH DATEDIF DAYS TIME HOUR MINUTE SECOND DATEVALUE TIMEVALUE`.split(/\s+/)) EACH[name] = ALL;
@@ -666,12 +667,14 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 	/** The numbers of an area from small to large. A column of RANK asks for the same ones in every row. */
 	function ascending(area: Area) {
 		const key = [area.page.id, area.top, area.left, area.rows, area.columns].join('|');
-		let list = inOrder.get(key);
+		// Worked-out lists have no name to remember them by.
+		let list = area.page.made ? undefined : inOrder.get(key);
 		if (!list) {
 			const all: number[] = [];
 			walk(area, (one) => { if (typeof one === 'number') all.push(one); else if (one instanceof Fault) fail(one.code); });
 			spend(all.length * 16);
-			inOrder.set(key, list = all.sort((a, b) => a - b));
+			list = all.sort((a, b) => a - b);
+			if (!area.page.made) inOrder.set(key, list);
 		}
 		return list;
 	}
@@ -814,11 +817,16 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 			const which = wholeOf(args[0]), name = SUBTOTALS[(which > 100 ? which - 100 : which) - 1] ?? fail('#VALUE!'), list: Item[] = [];
 			for (const arg of args.slice(1)) {
 				const area = areaOf(arg);
+				// It looks at the cells themselves, to leave other subtotals out. A list that stands nowhere has none.
+				if (area.page.made) fail('#VALUE!');
 				ready(area);
 				spend(area.size);
 				for (let r = 0; r < area.rows; r++) for (let c = 0; c < area.columns; c++) {
 					const cell = cellAt(area.page, area.top + r, area.left + c);
-					if (cell >= 0 && !(formulas[cell] && calls(formulas[cell]!, 'SUBTOTAL'))) list.push(itemOf(cell));
+					if (cell < 0 || (formulas[cell] && calls(formulas[cell]!, 'SUBTOTAL'))) continue;
+					const one = itemOf(cell);
+					// An emptied cell is as good as one nobody ever typed in.
+					if (one !== null) list.push(one);
 				}
 			}
 			return functions[name]([known(made(list.length, 1, list))]);
@@ -1224,11 +1232,13 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 		if ('value' in size && size.value.some((one) => one > 1)) homes[cell].wide.push({ cell, rows: size.value[0], columns: size.value[1], read: [] });
 	}
 	for (const page of pages.values()) {
+		page.wide.sort((a, b) => rowOf[a.cell] - rowOf[b.cell] || columnOf[a.cell] - columnOf[b.cell]);
 		const places = new Map<number, Wide[]>();
 		for (const one of page.wide) { const list = places.get(columnOf[one.cell]); if (list) list.push(one); else places.set(columnOf[one.cell], [one]); }
-		for (const [column, list] of places) page.wideIn.push({ column, rows: list.reduce((most, one) => Math.max(most, one.rows), 1), columns: list.reduce((most, one) => Math.max(most, one.columns), 1), list: list.sort((a, b) => rowOf[a.cell] - rowOf[b.cell]) });
+		for (const [column, list] of places) page.wideIn.push({ column, rows: list.reduce((most, one) => Math.max(most, one.rows), 1), columns: list.reduce((most, one) => Math.max(most, one.columns), 1), list });
 	}
-	// These first: whoever reads an empty cell has to know what will stand there.
+	// These first: whoever reads an empty cell has to know what will stand there. Where two want the same cell, the
+	// upper one gets it, then the one further left, and not the one that happens to be stored first on this device.
 	for (const page of pages.values()) for (const { cell } of page.wide) if (state[cell] === NEW) settleAll(cell);
 	for (let cell = 0; cell < ids.length; cell++) {
 		if (state[cell] === NEW) settleAll(cell);

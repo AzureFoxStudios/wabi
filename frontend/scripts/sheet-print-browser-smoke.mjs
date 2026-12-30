@@ -123,10 +123,11 @@ try {
 	console.log('- many columns go side by side over two pages');
 
 	// ---- Not ours, and nothing there ----
-	await page.evaluate(() => { window.ours = null; addEventListener('keydown', (event) => { if (event.key === 'p') { window.ours = event.defaultPrevented; event.preventDefault(); } }); });
+	await page.evaluate(() => { window.ours = null; addEventListener('keydown', (event) => { if (event.key === 'p' && window.ours === null) { window.ours = event.defaultPrevented; event.preventDefault(); } }); });
 	await page.getByRole('textbox', { name: 'Document title' }).focus(); await page.keyboard.press('Control+p');
 	assert.equal(await page.evaluate(() => window.ours), false, 'Ctrl+P outside the sheet stays with the browser');
 	await open(page, 'sheets', await create(page, 'sheets', 'Empty'));
+	await choose(page, 'A1');
 	await page.locator('.sheet-grid').focus(); await page.keyboard.press('Control+p');
 	await page.getByText('There is nothing on this sheet to print yet.').waitFor();
 	assert.equal(await page.locator('.sheet-print').count(), 0, 'nothing of the last one stays behind');

@@ -5,11 +5,13 @@
     import Menu from '$lib/components/ui/Menu.svelte';
     import {ticks,type ChartKind,type Drawn} from './charts';
 
-    let {kind,data,range,colors,format,note='',mine=false,onkind,onremove}:{
-        kind:ChartKind;data:Drawn;range:string;colors:string[];/** `which`: of which series; without it, for the numbers along the side. */
-        format:(value:number,which?:number)=>string;note?:string;
+    let {kind,data,range,colors,format,side,note='',mine=false,onkind,onturn,onremove}:{
+        kind:ChartKind;data:Drawn;range:string;colors:string[];/** `which`: of which series. */
+        format:(value:number,which:number)=>string;
+        /** The numbers along the side, `step` apart. */
+        side:(value:number,step:number)=>string;note?:string;
         /** Whether this person may change or remove it. */
-        mine?:boolean;onkind:(kind:ChartKind)=>void;onremove:()=>void;
+        mine?:boolean;onkind:(kind:ChartKind)=>void;/** Swap what lies along the bottom with the lines or bars. */ onturn:()=>void;onremove:()=>void;
     }=$props();
     const KINDS:{value:ChartKind;key:string}[]=[{value:'bar',key:'office.sheets.chart_bar'},{value:'line',key:'office.sheets.chart_line'},{value:'pie',key:'office.sheets.chart_pie'}];
     const HEIGHT=200,TOP=10,BOTTOM=24;
@@ -17,7 +19,8 @@
     const name=$derived($_(KINDS.find(item=>item.value===kind)!.key));
     const values=$derived(data.series.flatMap(one=>one.values).filter(value=>value!==null));
     const lines=$derived(ticks(Math.min(0,...values),Math.max(0,...values)));
-    const left=$derived(Math.min(110,14+7*Math.max(0,...lines.map(line=>format(line).length))));
+    const along=(line:number)=>side(line,lines[1]-lines[0]);
+    const left=$derived(Math.min(110,14+7*Math.max(0,...lines.map(line=>along(line).length))));
     const y=(value:number)=>TOP+(lines[lines.length-1]-value)/(lines[lines.length-1]-lines[0])*(HEIGHT-TOP-BOTTOM);
     const step=$derived((width-left-8)/Math.max(1,data.labels.length));
     /** Only as many names as fit side by side. */
@@ -40,7 +43,7 @@
         <button type="button" class="w-btn w-btn--quiet w-btn--sm sheet-chart__toggle" aria-expanded={open} onclick={()=>(open=!open)}><Icon name={open?'chevDown':'chevRight'} size={16} />{name}</button>
         <span class="sheet-chart__note">{range}{#if note} · {note}{/if}{#if data.left.rows} · {$_('office.sheets.chart_left',{values:{count:data.left.rows}})}{/if}{#if data.left.columns} · {$_('office.sheets.chart_left_columns',{values:{count:data.left.columns}})}{/if}{#if kind==='pie'&&data.series.length>1} · {$_('office.sheets.chart_pie_first')}{/if}</span>
         {#if mine}
-            <Menu class="w-ibtn w-ibtn--sm" items={KINDS.map(item=>({id:item.value,label:$_(item.key),role:'menuitemradio' as const,checked:item.value===kind,onSelect:()=>onkind(item.value)}))} label={$_('office.sheets.chart_change')} triggerLabel={$_('office.sheets.chart_change')}><Icon name="chart" /></Menu>
+            <Menu class="w-ibtn w-ibtn--sm" items={[...KINDS.map(item=>({id:item.value,label:$_(item.key),role:'menuitemradio' as const,checked:item.value===kind,onSelect:()=>onkind(item.value)})),{id:'turn',label:$_('office.sheets.chart_turn'),onSelect:onturn}]} label={$_('office.sheets.chart_change')} triggerLabel={$_('office.sheets.chart_change')}><Icon name="chart" /></Menu>
             <button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('office.sheets.chart_remove')} onclick={onremove}><Icon name="x" /></button>
         {/if}
     </div>
@@ -57,7 +60,7 @@
             <div class="sheet-chart__body" bind:clientWidth={null,(seen:number)=>{if(seen)width=seen;}}>
                 {#if data.series.length>1||data.series[0].name}<ul class="sheet-chart__names">{#each data.series as one,index}<li><span class="sheet-chart__key" style:background-color={colors[index%colors.length]}></span>{one.name||index+1}</li>{/each}</ul>{/if}
                 <svg class="sheet-chart__drawing" viewBox={`0 0 ${width} ${HEIGHT}`} width={width} height={HEIGHT} role="img" aria-label={summary}>
-                    {#each lines as line}<line x1={left} x2={width-8} y1={y(line)} y2={y(line)} class="sheet-chart__axis" class:zero={line===0}/><text x={left-8} y={y(line)+4} text-anchor="end">{format(line)}</text>{/each}
+                    {#each lines as line}<line x1={left} x2={width-8} y1={y(line)} y2={y(line)} class="sheet-chart__axis" class:zero={line===0}/><text x={left-8} y={y(line)+4} text-anchor="end">{along(line)}</text>{/each}
                     {#each data.labels as label,index}{#if index%every===0}<text x={middle(index)} y={HEIGHT-6} text-anchor="middle">{cut(label)}</text>{/if}{/each}
                     {#if kind==='bar'}
                         {@const wide=Math.max(1,step*.72/data.series.length)}
