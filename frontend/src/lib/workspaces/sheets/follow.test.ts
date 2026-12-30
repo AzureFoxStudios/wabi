@@ -1,0 +1,92 @@
+import { expect, test } from 'bun:test';
+import * as Y from 'yjs';
+import { calculate } from './calculate';
+import { followMove, followRemoval, type Followed } from './follow';
+import { cellKey, columnIndex } from './formula';
+import { addSheet, axes, initialize, inputOf, orderedSheets, removeAxis, setCell, setCells, snapshot, versions } from './model';
+
+function book(cells: Record<string, string>, more: Record<string, string> = {}) {
+	const doc = new Y.Doc(), data = doc.getMap<unknown>('data');
+	initialize(data);
+	const first = orderedSheets(data)[0], second = addSheet(data, 'Other', 20, 5);
+	const sheet = { 'Sheet 1': first.id, Other: second.id }, at = (name: string, on: keyof typeof sheet = 'Sheet 1') => {
+		const [, letters, row] = /^([A-Z]+)(\d+)$/.exec(name)!, own = orderedSheets(data).find(({ id }) => id === sheet[on])!.value;
+		return { sheet: sheet[on], row: axes(own, 'rows')[Number(row) - 1].id, column: axes(own, 'columns')[columnIndex(letters)].id };
+	};
+	const put = (name: string, input: string, on?: keyof typeof sheet) => { const place = at(name, on); setCell(data, place.sheet, place.row, place.column, input, {}); };
+	for (const [name, input] of Object.entries(cells)) put(name, input);
+	for (const [name, input] of Object.entries(more)) put(name, input, 'Other');
+	const write = (followed: Followed) => { for (const [id, list] of followed) setCells(data, id, list, {}); };
+	return {
+		data, at, put, write,
+		text: (name: string, on?: keyof typeof sheet) => { const place = at(name, on); return inputOf(versions(orderedSheets(data).find(({ id }) => id === place.sheet)!.value, place.row, place.column)[0], snapshot(data), place.sheet); },
+		value: (name: string, on?: keyof typeof sheet) => { const place = at(name, on), found = calculate(snapshot(data)), key = `${place.sheet}/${cellKey(place.row, place.column)}`; return found.errors[key] ?? found.values[key]; },
+		/** Cut and paste of the plain contents, then what follows. */
+		move(from: string[], to: string[], on?: keyof typeof sheet) {
+			const texts = from.map((name) => this.text(name)), sources = from.map((name) => at(name)), goals = to.map((name) => at(name, on));
+			from.forEach((name) => put(name, ''));
+			to.forEach((name, i) => put(name, texts[i], on));
+			write(followMove(snapshot(data), sources[0].sheet, sources, goals));
+		},
+		remove(kind: 'rows' | 'columns', name: string) { const place = at(name), id = kind === 'rows' ? place.row : place.column; write(followRemoval(snapshot(data), place.sheet, kind, id)); removeAxis(data, place.sheet, kind, id, {}); }
+	};
+}
+const numbers = { B1: '1', B2: '2', B3: '4', B4: '8' };
+
+test('a formula follows the cell that was cut and pasted', () => {
+	const one = book({ ...numbers, C1: '=B1*10', C2: '=$B$1+B2' }, { A1: "='Sheet 1'!B1" });
+	one.move(['B1'], ['E7']);
+	expect([one.text('C1'), one.text('C2'), one.text('A1', 'Other')]).toEqual(['=E7*10', '=$E$7+B2', "='Sheet 1'!E7"]);
+	expect([one.value('C1'), one.value('C2'), one.value('A1', 'Other')]).toEqual([10, 3, 1]);
+});
+test('also onto another sheet, together with the formulas that moved', () => {
+	const one = book({ ...numbers, C1: '=B1*10', D1: '=C1+B2' });
+	one.move(['B1', 'C1'], ['A3', 'B3'], 'Other');
+	expect(one.text('D1')).toBe("='Other'!B3+B2");
+	expect(one.text('B3', 'Other')).toBe('=A3*10');
+	expect(one.value('D1')).toBe(12);
+});
+test('a range moves as a whole, grows with an edge that is pulled on, and otherwise stays', () => {
+	const whole = book({ ...numbers, C1: '=SUM(B1:B4)' });
+	whole.move(['B1', 'B2', 'B3', 'B4'], ['D2', 'D3', 'D4', 'D5']);
+	expect([whole.text('C1'), whole.value('C1')]).toEqual(['=SUM(D2:D5)', 15]);
+	const last = book({ ...numbers, C1: '=SUM(B1:B4)' });
+	last.move(['B4'], ['B6']);
+	expect([last.text('C1'), last.value('C1')]).toEqual(['=SUM(B1:B6)', 15]);
+	const away = book({ ...numbers, C1: '=SUM(B1:B4)' });
+	away.move(['B4'], ['D9']);
+	expect([away.text('C1'), away.value('C1')]).toEqual(['=SUM(B1:B4)', 7]);
+	const middle = book({ ...numbers, C1: '=SUM(B1:B4)' });
+	middle.move(['B2'], ['D9']);
+	expect([middle.text('C1'), middle.value('C1')]).toEqual(['=SUM(B1:B4)', 13]);
+	const over = book({ ...numbers, C1: '=SUM(B2:B3)' });
+	over.move(['B3'], ['B1']);
+	expect(over.text('C1')).toBe('=SUM(B2:B3)');
+	const half = book({ ...numbers, C1: '3', D1: '=SUM(B1:C4)' });
+	half.move(['B4'], ['B6']);
+	expect(half.text('D1')).toBe('=SUM(B1:C4)');
+});
+test('a sum gets one shorter when its first or last row goes, and what counts with that very cell says so', () => {
+	const one = book({ ...numbers, C5: '=SUM(B1:B4)', C6: '=SUM(B2:B4)', C7: '=B4', C8: '=SUM(B4:B1)', C9: '=SUM(4:4)' });
+	one.remove('rows', 'A4');
+	expect([one.text('C4'), one.text('C5'), one.value('C4'), one.value('C5'), one.value('C6'), one.text('C7')]).toEqual(['=SUM(B1:B3)', '=SUM(B2:B3)', 7, 6, '#REF!', '=SUM(B3:B1)']);
+	one.remove('rows', 'A1');
+	expect([one.text('C3'), one.value('C3'), one.text('C4')]).toEqual(['=SUM(B1:B2)', 6, '=SUM(B1:B2)']);
+	const wide = book({ A1: '1', B1: '2', C1: '4', E2: '=SUM(A1:C1)', E3: '=SUM(A:C)' });
+	wide.remove('columns', 'C1');
+	expect([wide.text('D2'), wide.value('D2'), wide.text('D3'), wide.value('D3')]).toEqual(['=SUM(A1:B1)', 3, '=SUM(A:B)', 3]);
+	const single = book({ B1: '1', C2: '=SUM(B1:B1)' });
+	single.remove('rows', 'A1');
+	expect(single.value('C1')).toBe('#REF!');
+});
+test('a last result from a file goes along, and formulas nobody touches are left alone', () => {
+	const one = book({ ...numbers, C2: '=SUM(B2:B3)' }), place = one.at('C1'), data = one.data;
+	const made = book({ C1: '=ROMAN(B1)' });
+	const expression = versions(orderedSheets(one.data)[0].value, one.at('C2').row, one.at('C2').column)[0].expression!;
+	expect(made.text('C1')).toBe('=ROMAN(B1)');
+	setCell(data, place.sheet, place.row, place.column, '=ROMAN(SUM(B2:B3))', {}, { expression: { type: 'call', name: 'ROMAN', args: [expression] }, cached: 'VI', imported: true });
+	one.put('C3', '=B1');
+	const followed = followRemoval(snapshot(data), place.sheet, 'rows', one.at('B3').row).get(place.sheet)!;
+	expect(followed.map(({ input }) => input).sort()).toEqual(['=ROMAN(SUM(B2:B2))', '=SUM(B2:B2)']);
+	expect(followed.find(({ input }) => input.includes('ROMAN'))!.keep).toMatchObject({ cached: 'VI', imported: true });
+});

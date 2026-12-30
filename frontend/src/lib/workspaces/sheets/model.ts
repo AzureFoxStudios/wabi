@@ -61,7 +61,7 @@ export function setCell(data:Y.Map<unknown>,sheetId:string,row:string,column:str
     data.doc!.transact(()=>{ops.set(id,version);if(style)map<CellStyle>(sheet,'styles').set(version.cell,style);},origin);
 }
 /** `look`: how the cell looks from now on, all of it; without it the cell keeps its look. */
-export interface Change extends CellTarget{input:string;look?:CellStyle;}
+export interface Change extends CellTarget{input:string;look?:CellStyle;/** A formula that is known already, with what it carries along; `input` is its text. */keep?:Pick<CellVersion,'expression'|'cached'|'imported'>;}
 /** Cells that travel together. A big paste goes out in steps, because a weak line can't carry it in one piece. */
 const STEP=200;
 /** Preflight the whole batch: Yjs transactions do not roll back thrown errors. */
@@ -73,7 +73,8 @@ export function setCells(data:Y.Map<unknown>,sheetId:string,changes:Change[],ori
     for(const change of changes){
         if(!rows.has(change.row)||!columns.has(change.column)||change.input.length>8192)throw new Error('A target or value is invalid; nothing was changed.');
         const id=uid(),cell=cellKey(change.row,change.column),version:CellVersion={id,cell,input:change.input,parents:heads(current.cells[cell]||[]).map(item=>item.id)};
-        if(change.input.startsWith('=')){try{version.expression=parseFormula(change.input,book,sheetId);}catch(e){version.parseError=e instanceof Error?e.message:'#UNSUPPORTED!';}}
+        if(change.keep)Object.assign(version,change.keep);
+        else if(change.input.startsWith('=')){try{version.expression=parseFormula(change.input,book,sheetId);}catch(e){version.parseError=e instanceof Error?e.message:'#UNSUPPORTED!';}}
         admitFormula(data,version.expression);prepared.push(version);
         if(change.look)looks.set(cell,checkStyle(data,change.look));
     }

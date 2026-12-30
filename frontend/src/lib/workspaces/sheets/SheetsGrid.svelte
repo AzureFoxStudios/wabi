@@ -29,6 +29,7 @@
     import {arrowAction,canPoint,liveSpan,pointInsert,type EditMode,type PointSpan} from './pointMode';
     import {fromSheet,cycleAbsolute,shiftFormulaText} from './refText';
     import {fillValues} from './fillSeries';
+    import {followMove,followRemoval,type Followed} from './follow';
     import {findCells,replaceInput,stepHit,type FindCell,type FindOptions} from './sheetFind';
     import {autoSumRange,excelSerial,explainError} from './cellHelpers';
     import {coveredBy,limitTo,NotTaken,placesIn,protectedUnder,takesCharts,takesTimes,whatIsLeft,THINGS,type Corners,type Places} from './sharedLimits';
@@ -120,6 +121,13 @@
     $effect(()=>{if(!editing){resetPoint();suggestHidden=false;suggestionList?.reset();}});
     function isProtected(row:string,column:string){return $sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===current?.id&&range.rows.includes(row)&&range.columns.includes(column));}
     function permitted(cells:CellTarget[]){if(!editable)throw new Told('office.sheets.read_only');if(cells.some(cell=>isProtected(cell.row,cell.column)))throw new Told('office.sheets.cells_protected');}
+    /** Formulas that change along with what somebody does. All of them or none: a protected one can't stay behind and count something else. */
+    function maySend(followed:Followed){
+        if($sessionState.meta&&$sessionState.meta.role!=='owner'&&[...followed].some(([sheet,cells])=>cells.some(({row,column})=>protections.some(range=>range.sheetId===sheet&&range.rows.includes(row)&&range.columns.includes(column)))))throw new Told('office.sheets.protected_formula');
+        if([...followed.values()].some(cells=>cells.length>20000))throw new Told('office.sheets.history_full');
+        return followed;
+    }
+    const sendAlong=(followed:Followed)=>{for(const[sheet,cells]of followed)setCells(session.data,sheet,cells,session.origin);};
     function attempt(fn:()=>void){error='';try{fn();}catch(e){error=say(e);}}
     // ---- a shared spreadsheet holds only what its server takes (see sharedLimits.ts) ----
     let asking=false;
@@ -682,8 +690,13 @@
             const moving=!!clip&&!!lastClip&&lastClip.clip.cut&&lastClip.tsv===plain&&lastClip.sheet===sheet.id;
             if(moving)for(const cell of lastClip!.cells)changes.set(cellKey(cell.row,cell.column),{...cell,input:'',look:{}});
             for(const place of placements){const row=rows[place.r].id,column=columns[place.c].id;changes.set(cellKey(row,column),{row,column,...(foreign?understood(place.input,sheet.id,row,column):{input:place.input,look:place.look})});}
-            const list=[...changes.values()];permitted(list);setCells(session.data,sheet.id,list,session.origin);
+            const list=[...changes.values()];permitted(list);
+            const wentTo=moving||cutFrom?placements.slice(0,lastClip!.cells.length).map(place=>({sheet:sheet.id,row:rows[place.r].id,column:columns[place.c].id})):[];
+            const follow=()=>followMove(snapshot(session.data),lastClip!.sheet,lastClip!.cells,wentTo);
+            if(wentTo.length)maySend(follow());
+            setCells(session.data,sheet.id,list,session.origin);
             if(cutFrom){const left=cutFrom;setCells(session.data,left.id,lastClip!.cells.filter(cell=>left.cells[cellKey(cell.row,cell.column)]).map(cell=>({...cell,input:''})),session.origin);}
+            if(wentTo.length)sendAlong(follow());
             if(moving||cutFrom)lastClip=null;
             copied=new Set();
             // The pasted block becomes the selection, as in Excel (one cell over a selection keeps that selection).
@@ -739,7 +752,7 @@
     function axis(kind:'rows'|'columns',remove=false){if(!current)return;attempt(()=>{
         if(!commit())throw new Told('office.sheets.finish_cell');permitted([]);const id=kind==='rows'?selectedRow:selectedColumn;
         if(remove&&$sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===current!.id&&(kind==='rows'?range.rows:range.columns).includes(id)))throw new Told('office.sheets.axis_protected');
-        if(remove)removeAxis(session.data,current!.id,kind,id,session.origin);else insertAxis(session.data,current!.id,kind,(kind==='rows'?current!.rows:current!.columns).findIndex(item=>item.id===id)+1,session.origin);
+        if(remove){const followed=maySend(followRemoval(book,current!.id,kind,id));if(axes(sheets(session.data).get(current!.id)!,kind).length>1)sendAlong(followed);removeAxis(session.data,current!.id,kind,id,session.origin);}else insertAxis(session.data,current!.id,kind,(kind==='rows'?current!.rows:current!.columns).findIndex(item=>item.id===id)+1,session.origin);
     });}
     /** Ctrl+D and Ctrl+R: copy the top row (or left column) of the selection across the rest; one cell copies from the cell above (or left). */
     function fillBlock(direction:'down'|'right'){

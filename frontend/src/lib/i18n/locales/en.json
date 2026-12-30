@@ -1852,7 +1852,8 @@
       "print_empty": "There is nothing on this sheet to print yet.",
       "print_large": "This sheet has more than {count, number} cells, too many to print at once. Show fewer rows with the filter, or save it as an Excel file.",
       "print_busy": "Wabi is still calculating. Print again in a moment.",
-      "print_missing": "This app has no print window. Open Wabi in a browser to print, or save the sheet as an Excel file."
+      "print_missing": "This app has no print window. Open Wabi in a browser to print, or save the sheet as an Excel file.",
+      "protected_formula": "A protected formula counts with these cells. Only the owner can move or delete them."
     },
     "present": {
       "private_notes": "Private notes · this device",
