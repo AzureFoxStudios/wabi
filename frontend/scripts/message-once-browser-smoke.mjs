@@ -61,7 +61,7 @@ try {
 		assert.equal(await rows(text).count(), 1, `${text}: on the screen once`);
 		assert.deepEqual(await page.evaluate(() => window.__doubts), [], `${text}: no doubt on the way`);
 		assert.equal(heard.filter((one) => one === text).length, 1, `${text}: the others heard it once`);
-		const { body } = await api(`/messages/${room.id}`, { token: owner.token });
+		const { body } = await api(`/messages/${room.id}`, { token: owner.token, method: 'GET' });
 		assert.equal(body.messages.filter((one) => one.content === text).length, 1, `${text}: the server has it once`);
 		console.log(`PASS ${text}`);
 	}
