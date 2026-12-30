@@ -1531,7 +1531,7 @@
       "rule_protected": "Parte de este rango está protegida. Solo el propietario puede darle color.",
       "order_protected": "Este orden metería celdas protegidas en un rango con color o las sacaría de él. Solo el propietario puede aplicarlo.",
       "restore_protected": "Esta hoja tiene celdas protegidas. Solo el propietario puede recuperarla.",
-      "rows_apart": "Estas filas están demasiado separadas para una sola fórmula. Ordena o filtra para que queden juntas y vuelve a elegirlas.",
+      "rows_apart": "En el orden propio de la hoja, estas filas están demasiado separadas para una sola fórmula. Muestra la hoja en su propio orden y vuelve a elegirlas.",
       "removed_range": "filas o columnas eliminadas",
       "empty_cell": "Vacía",
       "rule_rows_apart": "Con este orden o filtro, las filas elegidas están separadas en la hoja y también se colorearían filas que no elegiste. Muestra primero la hoja en su propio orden.",
