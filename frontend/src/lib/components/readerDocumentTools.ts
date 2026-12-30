@@ -6,6 +6,7 @@ import {
 	readerCodePreview
 } from '$lib/readerCode';
 import type { ReaderDocumentFormat } from '$lib/readerWorkspace';
+import { CLOSED, readableText } from './message/spoilerClick';
 
 export interface ReaderAnchor {
 	block: number;
@@ -68,7 +69,7 @@ export function prepareReaderDocument(root: HTMLElement): ReaderHeading[] {
 			el.id = id;
 			used.add(id);
 		}
-		return { id: el.id, label: el.textContent?.trim() || 'Untitled section', level: Number(el.tagName[1]), ...(Number(el.dataset.count) ? { count: Number(el.dataset.count) } : {}) };
+		return { id: el.id, label: readableText(el).trim() || 'Untitled section', level: Number(el.tagName[1]), ...(Number(el.dataset.count) ? { count: Number(el.dataset.count) } : {}) };
 	});
 	root.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((link) => {
 		if (!link.getAttribute('href')?.startsWith('#')) {
@@ -167,7 +168,7 @@ export function prepareReaderCodeBlocks(
 		header.append(meta, actions);
 		pre.prepend(header);
 
-		codeBlocks.push({ id, language, label, lineCount, preview: readerCodePreview(text) });
+		codeBlocks.push({ id, language, label, lineCount, preview: pre.closest(CLOSED) ? '•••' : readerCodePreview(text) });
 	});
 
 	return codeBlocks;
@@ -264,13 +265,13 @@ export function clearReaderSearch(root: HTMLElement): void {
 	root.normalize();
 }
 
-/** Highlight text nodes, never HTML strings. Inline formatting and code remain intact. */
+/** Highlight text nodes, never HTML strings. Inline formatting and code remain intact, and hidden words are not found. */
 export function highlightReaderSearch(root: HTMLElement, query: string): HTMLElement[][] {
 	clearReaderSearch(root);
 	if (!query.trim()) return [];
 	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
 		acceptNode(node) {
-			return node.parentElement?.closest('button,script,style,.reader-code-header') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+			return node.parentElement?.closest(`button,script,style,.reader-code-header,${CLOSED}`) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
 		}
 	});
 	const nodes: { node: Text; start: number; end: number }[] = [];

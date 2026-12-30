@@ -4,9 +4,10 @@
  * Every piece of the author's text goes through the Reader's own renderer, which cleans it; what is
  * put around the pieces is written here. The styles are in styles/components/reader-post.css.
  */
-import { escapeReaderHtml, renderReaderHtml, type ReaderRenderOptions } from '$lib/components/readerTabHelpers';
+import { escapeReaderHtml, renderReaderHtml, renderReaderLine, type ReaderRenderOptions } from '$lib/components/readerTabHelpers';
 import type { ReaderPost } from '$lib/readerWorkspace';
 import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
+import { putPieces, tagsInPiece, takePieces } from '$lib/hiddenWords';
 import { countEntries, groupEntries, placePictures, readPost, type PostBlock, type PostEntry } from './postParts';
 
 type Picture = ReaderPost['pictures'][number];
@@ -18,7 +19,9 @@ export interface PostPage {
 }
 
 export function renderPost(content: string, pictures: readonly Picture[], openLabel: string, options: ReaderRenderOptions = {}): PostPage {
-	const post = readPost(content);
+	// Hidden words come last, each under its cover, so that no heading, label or row can show them.
+	const { text, pieces } = takePieces(content);
+	const post = readPost(text);
 	const placed = placePictures(post, pictures);
 	const words = (text: string) => renderReaderHtml(text, 'markdown', { ...options, breaks: true });
 	const size = (picture: Picture) => (picture.width && picture.height ? ` width="${Number(picture.width)}" height="${Number(picture.height)}"` : '');
@@ -46,5 +49,10 @@ export function renderPost(content: string, pictures: readonly Picture[], openLa
 		}),
 		placed.rest.length ? `<div class="post-strip">${placed.rest.map((picture) => drawn(picture, picture.alt)).join('')}</div>` : ''
 	].join('');
-	return { cover: placed.cover ? drawn(placed.cover, placed.cover.alt) : '', body };
+	// A block of code would close the paragraph around it, and leave its cover there.
+	const covered = putPieces(body.replace(/<p>(&lt;wabi-hidden (\d+)&gt;)<\/p>/g, (alone, place, piece) => (pieces[piece]?.block ? place : alone)), (piece, inLink) => {
+		const hidden = pieces[piece];
+		return hidden && (hidden.block ? words(hidden.words) : renderReaderLine(hidden.words, tagsInPiece(inLink), options));
+	});
+	return { cover: placed.cover ? drawn(placed.cover, placed.cover.alt) : '', body: covered };
 }

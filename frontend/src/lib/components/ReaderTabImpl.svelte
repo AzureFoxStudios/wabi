@@ -14,6 +14,7 @@
 	import { openMessage } from '$lib/messageLinks';
 	import { renderPost } from '$lib/posts/postHtml';
 	import { getLongMessageStats } from './message/longMessagePreview';
+	import { opensHidden, readableText } from './message/spoilerClick';
 	import { countWords, formatSourceLabel, renderReaderHtml } from './readerTabHelpers';
 	import {
 		captureReaderAnchor, restoreReaderAnchor, readerBlocks, prepareReaderDocument,
@@ -366,7 +367,7 @@
 		const existing = bookmarks.find((mark) => mark.anchor.block === anchor.block && Math.abs(mark.anchor.offset - anchor.offset) < 0.05);
 		if (existing) removeReaderBookmark($readerSelection.docKey, existing.id);
 		else {
-			const label = isImageMode ? $_(isPrinted ? 'rti.page_n' : 'rann.image_n', { values: { n: currentPage } }) : (blocks[anchor.block]?.textContent?.trim().slice(0, 100) || displayTitle);
+			const label = isImageMode ? $_(isPrinted ? 'rti.page_n' : 'rann.image_n', { values: { n: currentPage } }) : ((blocks[anchor.block] && readableText(blocks[anchor.block]).trim().slice(0, 100)) || displayTitle);
 			addReaderBookmark($readerSelection.docKey, label, anchor);
 		}
 	}
@@ -600,7 +601,7 @@
 							</header>
 							<!-- The delegated handler only enhances real links and real code action buttons. -->
 							<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events (Delegated clicks originate from native links and buttons, which already support keyboard activation.) -->
-							<div class="reader-document-body" bind:this={body} onclick={handleArticleClick}>{@html html}</div>
+							<div class="reader-document-body" bind:this={body} use:opensHidden={{ label: $_('gallery.show_spoiler') }} onclick={handleArticleClick}>{@html html}</div>
 						</article>
 						{#if post && outline.length > 1 && textLayout === 'scroll' && !sidebarOpen}
 							<nav class="post-margin" aria-label={$_('rti.toc_aria')}>{#each outline as heading (heading.id)}<button type="button" class:active={activeHeading === heading.id} aria-current={activeHeading === heading.id ? 'true' : undefined} onclick={() => goToHeading(heading.id)}>{heading.label}{#if heading.count}<span>{heading.count}</span>{/if}</button>{/each}</nav>

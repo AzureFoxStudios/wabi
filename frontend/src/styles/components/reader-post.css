@@ -46,6 +46,10 @@
 .reader-prose :is(.post-rows dd, .post-story) > :last-child, .reader-prose .post-story p:last-child { margin-bottom: 0; }
 .reader-prose .post-rows dd > * { margin-bottom: 0.55em; }
 
+/* Hidden words, in the colors of the paper they are on. */
+.reader-prose .spoiler:not(img, video, .revealed) { background: color-mix(in srgb, var(--reader-ink) 26%, var(--reader-paper)); }
+.reader-prose .spoiler.revealed { background: color-mix(in srgb, var(--reader-ink) 8%, transparent); }
+
 /* The sections beside the text, when there is room. */
 .post-margin { display: none; }
 @container reader (min-width: 900px) {

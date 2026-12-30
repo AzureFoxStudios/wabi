@@ -64,6 +64,13 @@ export function renderReaderHtml(content: string, format: ReaderDocumentFormat, 
 	return options.remoteMedia === false ? neutralizeRemoteMediaHtml(clean, { noAudioVideo: true }) : clean;
 }
 
+/** Hidden words of a post, which stand in a line, with the `tags` they may hold (hiddenWords.ts). */
+export function renderReaderLine(words: string, tags: string[], options: ReaderRenderOptions = {}): string {
+	if (typeof DOMPurify.sanitize !== 'function') return escapeReaderHtml(words);
+	const clean = DOMPurify.sanitize(postMarkdown.parseInline(words, { async: false }), { ALLOWED_TAGS: tags, ALLOWED_ATTR: ['href', 'src', 'alt', 'title'], ALLOW_DATA_ATTR: false });
+	return options.remoteMedia === false ? neutralizeRemoteMediaHtml(clean, { noAudioVideo: true }) : clean;
+}
+
 export function countWords(value: string): number {
 	return value.trim().split(/\s+/).filter(Boolean).length;
 }

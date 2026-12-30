@@ -32,7 +32,7 @@ try {
 		'src/lib/components/readerDocumentTools.ts', 'src/lib/components/readerCode.css',
 		'src/lib/readerWorkspace.ts', 'src/lib/readerLibrary.ts', 'src/lib/readerCode.ts',
 		'src/lib/prism.ts', 'src/lib/prismGrammars.ts', 'src/lib/privacy/remoteMedia.ts', 'src/styles/components/reader-tab.css', 'src/styles/components/reader-post.css',
-		'src/lib/posts/postParts.ts', 'src/lib/posts/postHtml.ts', 'src/lib/components/message/longMessagePreview.ts', 'src/lib/messageTables.ts', 'src/lib/messageQuote.ts', 'src/lib/hiddenWords.ts', 'src/lib/e2eeEnvelope.ts',
+		'src/lib/posts/postParts.ts', 'src/lib/posts/postHtml.ts', 'src/lib/components/message/longMessagePreview.ts', 'src/lib/components/message/spoilerClick.ts', 'src/lib/messageTables.ts', 'src/lib/messageQuote.ts', 'src/lib/hiddenWords.ts', 'src/lib/e2eeEnvelope.ts',
 		// The Reader says its words through the catalog, so the fixture carries the real i18n module.
 		'src/lib/i18n/index.ts', 'src/lib/i18n/packs.ts', 'src/lib/i18n/door/en.ts', 'src/lib/i18n/door/es.ts', 'src/lib/i18n/door/th.ts', 'src/lib/i18n/locales/en.json', 'src/lib/i18n/locales/es.json', 'src/lib/i18n/locales/th.json'
 	]) {
