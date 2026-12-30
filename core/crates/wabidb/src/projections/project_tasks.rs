@@ -82,6 +82,8 @@ pub struct ProjectTaskStep {
     /// The same number in two versions: the same description, notes and checklist.
     #[serde(skip)]
     pub texts: u64,
+    #[serde(skip)]
+    pub created_at_micros: i64,
 }
 
 impl ProjectTaskStep {
@@ -96,6 +98,7 @@ impl From<ProjectTaskRecord> for ProjectTaskStep {
         let checklist: Vec<_> = card.checklist.iter().map(|item| ItemDigest { id: digest(&item.id), title: digest(&item.title), done: item.done }).collect();
         Self {
             texts: texts(digest(&card.description), digest(&card.notes), &checklist),
+            created_at_micros: card.created_at_micros,
             task_id: card.task_id,
             title: card.title,
             status: card.status,
@@ -247,6 +250,7 @@ pub fn decode_step(bytes: &[u8]) -> Result<ProjectTaskStep> {
         due_date_millis: Option<i64>,
         assignee_user_id: Option<u64>,
         updated_by_user_id: u64,
+        created_at_micros: i64,
         updated_at_micros: i64,
         revision: u64,
         is_archived: bool,
@@ -266,6 +270,7 @@ pub fn decode_step(bytes: &[u8]) -> Result<ProjectTaskStep> {
     })?;
     Ok(ProjectTaskStep {
         texts: texts(row.description, row.notes.unwrap_or_else(|| digest("")), &row.checklist),
+        created_at_micros: row.created_at_micros,
         task_id: row.task_id,
         title: row.title,
         status: row.status,
@@ -331,25 +336,26 @@ impl ProjectTaskProjection {
     }
 
     pub fn list_tasks(state: &ProjectionState, channel_id: &str) -> Result<Vec<ProjectTaskRecord>> {
-        let mut tasks = Vec::new();
-        let mut error = None;
-        state.prefix_scan(
-            INDEX_NAME,
-            &channel_prefix(channel_id),
-            |_key, value| match decode_record(value) {
-                Ok(task) => tasks.push(task),
-                Err(err) => error = Some(err),
-            },
-        );
-        if let Some(err) = error {
-            return Err(err);
-        }
-        tasks.sort_by(|a, b| {
-            a.created_at_micros
-                .cmp(&b.created_at_micros)
-                .then_with(|| a.task_id.cmp(&b.task_id))
-        });
+        let mut tasks = Self::cards(state, channel_id, decode_record)?;
+        tasks.sort_by(|a, b| (a.created_at_micros, &a.task_id).cmp(&(b.created_at_micros, &b.task_id)));
         Ok(tasks)
+    }
+
+    /// The same cards in the same order, without their texts.
+    pub fn list_steps(state: &ProjectionState, channel_id: &str) -> Result<Vec<ProjectTaskStep>> {
+        let mut tasks = Self::cards(state, channel_id, decode_step)?;
+        tasks.sort_by(|a, b| (a.created_at_micros, &a.task_id).cmp(&(b.created_at_micros, &b.task_id)));
+        Ok(tasks)
+    }
+
+    fn cards<T>(state: &ProjectionState, channel_id: &str, decode: fn(&[u8]) -> Result<T>) -> Result<Vec<T>> {
+        let mut cards = Ok(Vec::new());
+        state.prefix_scan(INDEX_NAME, &channel_prefix(channel_id), |_key, value| match (decode(value), &mut cards) {
+            (Ok(card), Ok(list)) => list.push(card),
+            (Err(error), _) => cards = Err(error),
+            _ => {}
+        });
+        cards
     }
 }
 
@@ -463,6 +469,7 @@ mod tests {
         full.waits_on_task_ids = vec!["other".into()];
         let step = decode_step(&encode_record(&full)).unwrap();
         assert_eq!(step, ProjectTaskStep::from(full.clone()), "read from the row or made from the card: the same");
+        assert_eq!(step.created_at_micros, full.created_at_micros);
         assert_eq!((step.title.as_str(), step.human_estimate_minutes, step.is_closed()), ("Book the coach", Some(90), false));
         let sent = serde_json::to_string(&step).unwrap();
         assert!(!sent.contains("Seats") && !sent.contains("Asked") && !sent.contains("texts"));

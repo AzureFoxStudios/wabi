@@ -42,27 +42,45 @@ pub fn routes() -> Router<Arc<AppState>> {
     Router::new().route("/{channel_id}/briefing", get(briefing))
 }
 
+/// What the waiting of one card for another needs to know of a card: whole cards
+/// have it, and cards read without their texts.
+pub(crate) trait Waits {
+    fn id(&self) -> &str;
+    fn closed(&self) -> bool;
+    fn waits_on(&self) -> &[String];
+}
+impl Waits for ProjectTaskRecord {
+    fn id(&self) -> &str { &self.task_id }
+    fn closed(&self) -> bool { self.is_closed() }
+    fn waits_on(&self) -> &[String] { &self.waits_on_task_ids }
+}
+impl Waits for ProjectTaskStep {
+    fn id(&self) -> &str { &self.task_id }
+    fn closed(&self) -> bool { self.is_closed() }
+    fn waits_on(&self) -> &[String] { &self.waits_on_task_ids }
+}
+
 /// The cards of a Project and what each waits for.
-pub(crate) struct Links<'a> {
-    by_id: HashMap<&'a str, &'a ProjectTaskRecord>,
+pub(crate) struct Links<'a, C = ProjectTaskRecord> {
+    by_id: HashMap<&'a str, &'a C>,
     waiting: HashMap<&'a str, Vec<&'a str>>,
 }
 
-impl<'a> Links<'a> {
-    pub(crate) fn of(tasks: &'a [ProjectTaskRecord]) -> Self {
-        let by_id: HashMap<_, _> = tasks.iter().map(|task| (task.task_id.as_str(), task)).collect();
+impl<'a, C: Waits> Links<'a, C> {
+    pub(crate) fn of(tasks: &'a [C]) -> Self {
+        let by_id: HashMap<_, _> = tasks.iter().map(|task| (task.id(), task)).collect();
         let mut waiting: HashMap<&str, Vec<&str>> = HashMap::new();
-        for task in tasks.iter().filter(|task| !task.is_closed()) {
-            for id in &task.waits_on_task_ids {
-                waiting.entry(id).or_default().push(&task.task_id);
+        for task in tasks.iter().filter(|task| !task.closed()) {
+            for id in task.waits_on() {
+                waiting.entry(id).or_default().push(task.id());
             }
         }
         Self { by_id, waiting }
     }
 
     /// What `task` still waits for. A card that is gone holds nobody up.
-    pub(crate) fn still_waiting_on(&self, task: &ProjectTaskRecord) -> Vec<&'a ProjectTaskRecord> {
-        task.waits_on_task_ids.iter().filter_map(|id| self.by_id.get(id.as_str()).copied()).filter(|other| !other.is_closed()).collect()
+    pub(crate) fn still_waiting_on(&self, task: &ProjectTaskRecord) -> Vec<&'a C> {
+        task.waits_on_task_ids.iter().filter_map(|id| self.by_id.get(id.as_str()).copied()).filter(|other| !other.closed()).collect()
     }
 
     /// The open cards that wait for `task`.
@@ -73,7 +91,7 @@ impl<'a> Links<'a> {
     /// The same two as fields of a card that is sent out.
     pub(crate) fn add_to(&self, value: &mut Value, task: &ProjectTaskRecord) {
         value["waitsOnTaskIds"] = json!(task.waits_on_task_ids);
-        value["stillWaitingOn"] = json!(self.still_waiting_on(task).iter().map(|other| &other.task_id).collect::<Vec<_>>());
+        value["stillWaitingOn"] = json!(self.still_waiting_on(task).iter().map(|other| other.id()).collect::<Vec<_>>());
         value["waitedForBy"] = json!(self.waited_for_by(task));
     }
 }

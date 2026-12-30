@@ -122,6 +122,11 @@ impl WdbAdapter {
         ProjectTaskProjection::list_tasks(&self.engine.projection_state(), channel_id)
     }
 
+    /// The cards without their texts, in the same order.
+    pub fn list_project_task_steps(&self, channel_id: &str) -> wabidb::error::Result<Vec<ProjectTaskStep>> {
+        ProjectTaskProjection::list_steps(&self.engine.projection_state(), channel_id)
+    }
+
     pub async fn create_project_task(
         &self,
         channel_id: &str,
