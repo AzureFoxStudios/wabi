@@ -1534,7 +1534,8 @@
       "rows_apart": "Estas filas están demasiado separadas para una sola fórmula. Ordena o filtra para que queden juntas y vuelve a elegirlas.",
       "removed_range": "filas o columnas eliminadas",
       "empty_cell": "Vacía",
-      "rule_rows_apart": "Con este orden o filtro, las filas elegidas están separadas en la hoja y también se colorearían filas que no elegiste. Muestra primero la hoja en su propio orden."
+      "rule_rows_apart": "Con este orden o filtro, las filas elegidas están separadas en la hoja y también se colorearían filas que no elegiste. Muestra primero la hoja en su propio orden.",
+      "cut_protected": "Estas celdas vienen de un rango protegido. Solo el propietario puede moverlas."
     },
     "present": {
       "private_notes": "Notas privadas · este dispositivo",

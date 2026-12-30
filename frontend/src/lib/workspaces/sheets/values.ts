@@ -81,6 +81,11 @@ export function number(value: Scalar): number {
 	return read === null || !Number.isFinite(read) ? fail('#VALUE!') : read;
 }
 
+/** "1,200", "50%", "$5" and "2024-06-05" are numbers, as in Excel. "00123" is a code, and a card or parcel has more digits than a number keeps. */
+export function typedNumber(typed: string): number | null {
+	return /^\s*[+-]?0\d/.test(typed) || typed.replace(/\D/g, '').length > 15 ? null : parseNumberText(typed);
+}
+
 export const text = (value: Scalar) =>
 	typeof value === 'string' ? value : value === null ? '' : typeof value === 'number' ? numberText(value) : value ? 'TRUE' : 'FALSE';
 

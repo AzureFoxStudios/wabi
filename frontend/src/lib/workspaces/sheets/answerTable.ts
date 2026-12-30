@@ -39,6 +39,20 @@ export const ANSWERS: Group[] = [
 		)
 	},
 	{
+		name: 'Numbers the way people write them',
+		cells: {
+			A1: '1,200.00', A2: '800', A3: '1,000', B1: '50%', B2: '.5', B3: '$5', C1: '2024-02-01', C2: '2024-06-05', D1: '10', D2: '20',
+			E1: '00123', E2: "'640", E3: '4000 1234 5678 9010', E4: 'Room 5'
+		},
+		rows: rows(
+			['=SUM(A1:A3)', 3000], ['=COUNTIF(A1:A3,">500")', 3], ['=SUMIF(A1:A3,">900")', 2200], ['=A1>5000', false], ['=A1>A2', true], ['=MAX(A1:A3)', 1200],
+			['=A1=1200', true], ['=MATCH(1000,A1:A3,0)', 3], ['=RANK(A3,A1:A3)', 2], ['=ISNUMBER(A1)', true],
+			['=B1=B2', true], ['=IF(B1>0.6,"over","fine")', 'fine'], ['=B1*D2', 10], ['=B3+1', 6], ['=SUM(B1:B3)', 6],
+			['=IF(C1<TODAY(),"overdue","ok")', 'overdue'], ['=C2-C1', 125], ['=SUMIF(C1:C2,">=2024-03-01",D1:D2)', 20], ['=COUNTIF(C1:C2,"<2024-03-01")', 1], ['=MONTH(C2)', 6],
+			['=ISTEXT(E1)', true], ['=LEN(E1)', 5], ['=ISTEXT(E2)', true], ['=E2>1000', true], ['=ISTEXT(E3)', true], ['=SUM(E1:E4)', 0]
+		)
+	},
+	{
 		name: 'Comparing',
 		cells: { A1: 'Apple', A2: 'apple', A3: 'Banana', A4: '10', A5: '9', A6: 'TRUE', A7: 'ไทย', A8: 'ไทย' },
 		rows: rows(

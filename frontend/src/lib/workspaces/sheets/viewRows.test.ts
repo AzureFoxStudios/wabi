@@ -12,6 +12,11 @@ test('rows picked in a sorted or filtered view are written with the numbers of t
 
 test('several ranges only where a function takes any number of them', () => {
 	const at = (text: string) => takesSeveral(text, text.length);
+	expect(at('=SUM(2*')).toBe(false);
+	expect(at('=SUM(A1-')).toBe(false);
+	expect(at('=SUM(A1, ')).toBe(true);
+	expect(takesSeveral('=SUM(A1*2)', 5, 7)).toBe(false);
+	expect(takesSeveral('=SUM(A1)', 5, 7)).toBe(true);
 	expect(at('=SUM(')).toBe(true);
 	expect(at('=IF(A1>1,SUM(')).toBe(true);
 	expect(at('=TEXTJOIN(", ",TRUE,')).toBe(true);
