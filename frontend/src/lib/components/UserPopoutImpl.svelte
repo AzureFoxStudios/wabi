@@ -712,7 +712,7 @@
 		</p>
 		<p class="pop-presence">
 			<span class="pop-presence__dot" data-presence={presence} aria-hidden="true"></span>
-			<span class="pop-presence__text">{presenceWord}{#if liveUser?.statusMessage} · {liveUser.statusMessage}{/if}</span>
+			<span class="pop-presence__text">{[presenceWord, liveUser?.statusMessage].filter(Boolean).join(' · ')}</span>
 		</p>
 		{#if localNickname}
 			<p class="pop-aside">{$_('upop.nickname_here')} · {liveUser?.username ?? ''}</p>

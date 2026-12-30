@@ -116,7 +116,7 @@
 							<span class="follow-row__stamp" aria-hidden="true"><Icon name="hash" size={14} /></span>
 							<span class="follow-row__text">
 								<span class="follow-row__name">{entry.channel.name}</span>
-								<span class="follow-row__meta">{summarizeChannel(entry.channel)}{#if entry.previewCount} · {$_('following.recent_count', { values: { count: entry.previewCount } })}{/if}</span>
+								<span class="follow-row__meta">{[summarizeChannel(entry.channel), entry.previewCount && $_('following.recent_count', { values: { count: entry.previewCount } })].filter(Boolean).join(' · ')}</span>
 							</span>
 							{#if entry.unreadCount > 0}<span class="w-badge w-badge--sm follow-row__count" aria-label={$_('following.unread_count', { values: { count: entry.unreadCount } })}>{entry.unreadCount}</span>{/if}
 							<span class="follow-row__actions">
