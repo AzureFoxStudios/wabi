@@ -61,7 +61,7 @@ mock.module('../src/lib/e2ee', () => ({
 		return message;
 	}
 }));
-mock.module('../src/lib/toast', () => ({ showToast: () => {} }));
+mock.module('../src/lib/toast', () => ({ showToast: () => {}, toast: () => {} }));
 mock.module('../src/lib/fileLinks/uploadLinkStore', () => ({ signUploadUrl: (url: string) => url }));
 
 const channels = writable<any[]>([]);
