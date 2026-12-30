@@ -11,7 +11,7 @@
 	import { showToast } from '$lib/toast';
 	import { confirmAction } from '$lib/confirm';
 	import { NOTES_DM_ID } from '$lib/layoutStore';
-	import { startCall, startGroupCall, type GroupCallRingingTarget } from '$lib/calling';
+	import { activeCallSessionId, incomingCall, outgoingCall, startCall, startGroupCall, type GroupCallRingingTarget } from '$lib/calling';
 	import { longpress } from '$lib/actions/longpress';
 	import ContextMenu, { type MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import type { ContextMenuIcon } from '$lib/context-menu/types';
@@ -279,11 +279,12 @@
 			return;
 		}
 
+		// Plain words; the server's own text goes to the log, never the screen.
 		const serverError = result.ok ? '' : (result as { ok: false; error: string }).error;
-		const refusal = dmRefusalKey(serverError);
+		if (serverError) console.warn('[DMs] Could not start a conversation:', serverError);
 		createDmError = result.ok
-			? 'The conversation was created, but the server did not send it back yet. Try opening it again in a moment.'
-			: refusal ? $_(refusal) : serverError;
+			? $_('dm.created_pending')
+			: $_(dmRefusalKey(serverError) ?? 'dm_hub.pending_failed');
 		showNewDM = true;
 	}
 
@@ -330,7 +331,10 @@
 		try {
 			await startCall($socket, getUserIdentityKey(user), withVideo, { scope: 'dm', displayName: user.username });
 		} catch (error) {
+			// Every other failure was already said by startCall itself.
 			console.warn(`[Call] DM quick ${withVideo ? 'video' : 'voice'} call failed to start:`, error);
+			const refused = callRefusalKey(error);
+			if (refused) showToast($_(refused), 'error');
 		}
 	}
 
@@ -344,7 +348,7 @@
 				if (memberId.startsWith('user-')) {
 					const dbUserId = Number.parseInt(memberId.substring(5), 10);
 					const member = [...$users, ...$serverMembers].find((u) => u.dbUserId === dbUserId);
-					invitees.set(memberId, { stableUserId: memberId, username: member?.username || 'Member' });
+					invitees.set(memberId, { stableUserId: memberId, username: member?.username || $_('upop.role_member') });
 					continue;
 				}
 				const member = [...$users, ...$serverMembers].find((u) => u.id === memberId);
@@ -354,8 +358,8 @@
 				}
 			}
 
-			await startGroupCall($socket, channel.id, channel.name || 'Group', withVideo, {
-				localDisplayName: $currentUser?.username || `${brandName} User`,
+			await startGroupCall($socket, channel.id, channel.name || $_('channel_type.group'), withVideo, {
+				localDisplayName: $currentUser?.username || $_('dmconv.user_suffix', { values: { brand: brandName } }),
 				invitees: Array.from(invitees.values())
 			});
 		} catch (error) {
@@ -434,6 +438,8 @@
 		togglePinnedDm(channelId);
 	}
 
+	/** Why nobody can be called right now: the same rule as startCall, which would refuse. A voice room does not count. */
+	$: callBlockedWord = $activeCallSessionId || $outgoingCall || $incomingCall ? $_('dmconv.another_call') : '';
 	$: headerActions = selectedDmChannel ? getInlineActions(selectedDmChannel, dmOther, viewerIsGuest, $_) : [];
 	$: headerCallActions = headerActions.filter((action) => action.id === 'voice' || action.id === 'video');
 	$: headerRemoveAction = headerActions.find((action) => action.id === 'remove');
@@ -485,7 +491,7 @@
 		layoutStore.closeRightDm();
 	}
 
-	$: contextMenuItems = buildContextMenuItems(contextMenuChannel, contextMenuUser, pinnedDmSet, viewerIsGuest, $_);
+	$: contextMenuItems = buildContextMenuItems(contextMenuChannel, contextMenuUser, pinnedDmSet, callBlockedWord, viewerIsGuest, $_);
 	$: headerActionMenuItems = buildHeaderActionMenuItems({ headerRemoveAction, activeGroup, selectedDmId, isKeepNotesSelected, showGroupSettings, t: $_ });
 	$: filterMenuItems = [
 		{ id: 'k-show', type: 'kicker', label: $_('panels.show') },
@@ -511,7 +517,7 @@
 		conversationFilter = 'all';
 	}
 
-	function buildContextMenuItems(contextMenuChannel: Channel | null, contextMenuUser: User | null, pinned: Set<string>, guest: boolean, t: Translate): MenuEntry[] {
+	function buildContextMenuItems(contextMenuChannel: Channel | null, contextMenuUser: User | null, pinned: Set<string>, blocked: string, guest: boolean, t: Translate): MenuEntry[] {
 		if (!contextMenuChannel) return [];
 		const channel = contextMenuChannel;
 		const actions = buildConversationActions(channel, contextMenuUser, guest, t);
@@ -536,6 +542,8 @@
 				label: action.label,
 				icon: action.glyph,
 				danger: action.danger,
+				disabled: !action.danger && Boolean(blocked),
+				hint: action.danger ? undefined : blocked || undefined,
 				onSelect: action.onSelect
 			});
 		}
@@ -592,7 +600,7 @@
 					<span class="w-tag dm-head-tag">{$_('locality.only_you_device')}</span>
 				{/if}
 				{#each headerCallActions as action (action.id)}
-					<button type="button" class="w-ibtn w-ibtn--sm" on:click={action.onSelect} title={action.title} aria-label={action.title}>
+					<button type="button" class="w-ibtn w-ibtn--sm" on:click={action.onSelect} disabled={Boolean(callBlockedWord)} title={callBlockedWord ? `${action.title} · ${callBlockedWord}` : action.title} aria-label={action.title}>
 						<Icon name={action.glyph} size={16} />
 					</button>
 				{/each}
@@ -751,7 +759,7 @@
 						</button>
 						<span class="dm-row-tray">
 							{#each row.actions.filter((action) => !action.danger) as action (action.id)}
-								<button type="button" class="w-ibtn w-ibtn--sm" title={action.title} aria-label={action.title} on:click|stopPropagation={action.onSelect}>
+								<button type="button" class="w-ibtn w-ibtn--sm" disabled={Boolean(callBlockedWord)} title={callBlockedWord ? `${action.title} · ${callBlockedWord}` : action.title} aria-label={action.title} on:click|stopPropagation={action.onSelect}>
 									<Icon name={action.glyph} size={16} />
 								</button>
 							{/each}

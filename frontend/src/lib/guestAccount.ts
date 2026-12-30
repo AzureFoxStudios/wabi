@@ -15,10 +15,13 @@ export function dmRefusalKey(serverError: string): string | null {
 }
 
 /**
- * The words for a call the server refused because a guest asked for it, or null for any other
- * failure. A guest may answer a call and join one that is running; it never rings anybody.
+ * The words for a call that was refused on purpose, or null for any other failure. A guest may
+ * answer a call and join one that is running; it never rings anybody. And nobody starts a call
+ * while another one is on or ringing: starting it (calling_impl_core.ts) throws that without
+ * telling the person, so whoever starts a call says it.
  */
 export function callRefusalKey(error: unknown): string | null {
 	const message = error instanceof Error ? error.message : '';
+	if (message.endsWith('call is already active or ringing')) return 'dmconv.another_call';
 	return message === 'Guests cannot call people' ? 'dm_hub.refused_guest_call' : null;
 }

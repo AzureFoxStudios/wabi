@@ -45,6 +45,11 @@ describe('guests and private conversations', () => {
 		expect(callRefusalKey(null)).toBeNull();
 	});
 
+	test('a call that is already on is named, for one person and for a group', () => {
+		expect(callRefusalKey(new Error('A call is already active or ringing'))).toBe('dmconv.another_call');
+		expect(callRefusalKey(new Error('A group call is already active or ringing'))).toBe('dmconv.another_call');
+	});
+
 	test('a refusal is explained; a failure still says to try again', () => {
 		expect(dmRefusalKey('Guests cannot create DMs')).toBe('dm_hub.refused_guest');
 		expect(dmRefusalKey('Target must be an active registered user')).toBe('dm_hub.refused_target');
