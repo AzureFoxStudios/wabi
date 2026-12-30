@@ -23,14 +23,21 @@ Nothing is recorded while the others can't see who records.
 - The page asks the server to put the sign up (`call-recording-set-active`) and starts to record only
   when the server has confirmed it. No answer in ten seconds: no recording, and it says so.
 - The server tells everybody in the call, and whoever comes in later as they come in. The recorder has
-  to be in that call; the page can't choose who is told.
+  to be in that call; the page can't choose who is told. Somebody hears only of the rooms they are in
+  themselves.
+- Whoever reads a chat meanwhile sees the sign at the top of the screen (`CallRecordingSign.svelte`).
+- It names people, not devices: if two devices of one person record, it stays until the second stops.
 - The sign comes down after the recorder has stopped, never before.
 - **A dropped connection.** The server leaves the sign up for 90 seconds after the recorder's connection
   is lost, and the recording goes on for 60. Back in time, the page confirms the sign again. After 60
   seconds it pauses, and goes on when the sign is confirmed again. If the call itself doesn't come back
-  it ends, and what was recorded is saved.
+  it ends, and what was recorded is saved. A direct call ends for the other person as soon as the server
+  notices the loss, so from then on nothing of them is recorded.
+- Leaving a room or a group call takes the sign there down, whatever the page says.
+- A server from before this can't keep the sign up or tell people who come in later. There the page
+  records nothing and says why (it goes by `signLastsMs` in the server's answer).
 - Somebody in a voice room who joins a second one while recording: the recording pauses until the people
-  in the second room see the sign too.
+  in the second room see the sign too, and takes nothing from there before.
 - A call that is only heard beside the recorded one isn't in the file: its people see no sign.
 
 An older page in the same call shows the sign as well. An older page that records has no name for its
@@ -45,7 +52,7 @@ recording, so its sign comes down at once when its connection drops.
 | `callRecordingAudio.ts` | The mix. Taken before volume and deafen: turning somebody down for yourself leaves them in the file |
 | `callRecordingVideo.ts` | Draws the tiles, on a worker's clock because a page in the background gets a slow one |
 | `callRecordingFile.ts` | One `MediaRecorder` and where its pieces go |
-| `callRecordingKeep.ts` | Every second one piece goes into IndexedDB; the desktop app also writes it into the file. After a crash the next page offers what there was, for seven days, to the same account only |
+| `callRecordingKeep.ts` | Every second one piece goes into IndexedDB; the desktop app also writes it into the file. After a crash the next page offers what there was, for seven days, to the same account only. If the storage takes no more, up to 500 MB wait in memory; then the recording ends and is saved |
 | `webmLength.ts` | A browser leaves the length out of a .webm. This writes it in |
 | `callRecording.ts` | Puts these together, and is what the rest of the app uses |
 

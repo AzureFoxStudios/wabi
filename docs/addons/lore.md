@@ -529,8 +529,8 @@ token whose holder is no longer a member of that repository's channel gets 403
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/api/addons/lore/recordings` | Which room a recording would go to, and who can open it: `{ channelId, name, minRole, roles }`. Only somebody whose upload would be taken gets an answer; `minRole` is null and `roles` empty when everybody can open the room, and a hidden role is `null` in `roles` (test: `core/crates/wabi-server/tests/lore_upload_streaming_contract.rs::the_recordings_room_is_named_only_to_somebody_who_may_send_there`). |
-| `POST` | `/api/addons/lore/recordings` | Upload a finished call recording to the configured **Recordings** Asset Storage channel. |
+| `GET` | `/api/addons/lore/recordings` | Which room a recording would go to, and who can open it: `{ channelId, name, minRole, roles, asSeen }`. Only somebody whose upload would be taken gets an answer; `minRole` is null and `roles` empty when everybody can open the room, and a hidden role is `null` in `roles` (test: `core/crates/wabi-server/tests/lore_upload_streaming_contract.rs::the_recordings_room_is_named_only_to_somebody_who_may_send_there`). |
+| `POST` | `/api/addons/lore/recordings` | Upload a finished call recording to the configured **Recordings** Asset Storage channel. With `asSeen` from the answer above, a room that has changed since, or that others can open now, is refused with 409 before anything is sent. |
 
 These two are the **only** Lore endpoints that do **not** take a `channel_id` in the
 path. For the upload:
