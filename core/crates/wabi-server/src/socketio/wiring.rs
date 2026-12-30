@@ -36,6 +36,9 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
         .with_state(state)
         // Who opens a connection and does not sign in is cut off after this.
         .connect_timeout(std::time::Duration::from_secs(20))
+        // The app is told this one too, and splits what waits accordingly. Who may send
+        // how much is decided in `live_request_size`.
+        .max_payload(MEMBER_REQUEST_BYTES)
         .build_layer();
 
     // Layers run outermost first: authorize_socket_connect, then the

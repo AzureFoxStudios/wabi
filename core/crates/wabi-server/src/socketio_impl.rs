@@ -26,4 +26,5 @@ include!("socketio/message_ops.rs");
 include!("socketio/breakout_ops.rs");
 include!("socketio/whiteboard_ops.rs");
 include!("socketio/game_ops.rs");
+include!("socketio/request_size.rs");
 include!("socketio/wiring.rs");
