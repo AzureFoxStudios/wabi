@@ -19,11 +19,23 @@ const usual = { askEveryTime: true, autoAcceptTrusted: false, autoAcceptUsers: [
 
 describe('files that come without a question', () => {
 	test('from nobody, from the people on the list, or from everybody', () => {
-		const from = (change: object) => ['user-2', 'user-3'].filter((person) => acceptsWithoutAsking({ ...usual, ...change }, person));
+		const from = (change: object, size = 5) => ['user-2', 'user-3'].filter((person) => acceptsWithoutAsking({ ...usual, ...change }, person, size));
 		expect(from({})).toEqual([]);
 		expect(from({ autoAcceptUsers: ['user-2'] })).toEqual([]);
 		expect(from({ autoAcceptUsers: ['user-2'], autoAcceptTrusted: true })).toEqual(['user-2']);
 		expect(from({ askEveryTime: false })).toEqual(['user-2', 'user-3']);
+		// Above 500 MB always with a question, whoever it is and whatever was chosen.
+		const big = 500 * 1024 * 1024;
+		expect([from({ askEveryTime: false }, big), from({ askEveryTime: false }, big + 1), from({ autoAcceptUsers: ['user-2'], autoAcceptTrusted: true }, big + 1)]).toEqual([['user-2', 'user-3'], [], []]);
+	});
+
+	test('one more person does not bring back the others from a list that was switched off', () => {
+		alwaysAcceptFrom('user-2');
+		alwaysAcceptFrom('user-3');
+		expect(get(transferSettings).autoAcceptUsers).toEqual(['user-2', 'user-3']);
+		changeTransferSettings({ autoAcceptTrusted: false });
+		alwaysAcceptFrom('user-4');
+		expect(get(transferSettings)).toMatchObject({ autoAcceptTrusted: true, autoAcceptUsers: ['user-4'] });
 	});
 
 	test('what somebody chose belongs to them, on this server', () => {

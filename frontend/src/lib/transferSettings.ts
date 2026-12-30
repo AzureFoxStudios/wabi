@@ -53,13 +53,18 @@ if (typeof window !== 'undefined') {
 	window.addEventListener('storage', ({ key }) => { if (!key || key.startsWith(KEY)) latest.set(undefined); });
 }
 
-/** Whether a file from this person comes without a question. */
-export function acceptsWithoutAsking(settings: TransferSettings, personId: string): boolean {
-	return !settings.askEveryTime || (settings.autoAcceptTrusted && settings.autoAcceptUsers.includes(personId));
+/** The page holds a file until it is saved. A bigger one than this can take a phone down, so somebody says yes to it first. */
+export const ALWAYS_ASKED_ABOVE = 500 * 1024 * 1024;
+
+/** Whether a file of this size from this person comes without a question. */
+export function acceptsWithoutAsking(settings: TransferSettings, personId: string, size: number): boolean {
+	return size <= ALWAYS_ASKED_ABOVE && (!settings.askEveryTime || (settings.autoAcceptTrusted && settings.autoAcceptUsers.includes(personId)));
 }
 
+/** From now on. Who stands on a list that was switched off is asked about as before. */
 export function alwaysAcceptFrom(personId: string): void {
-	changeTransferSettings({ autoAcceptTrusted: true, autoAcceptUsers: [...new Set([...get(transferSettings).autoAcceptUsers, personId])] });
+	const { autoAcceptTrusted, autoAcceptUsers } = get(transferSettings);
+	changeTransferSettings({ autoAcceptTrusted: true, autoAcceptUsers: [...new Set([...(autoAcceptTrusted ? autoAcceptUsers : []), personId])] });
 }
 
 export function askAgainAbout(personId: string): void {

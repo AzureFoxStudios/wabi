@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
-	import { activeTransfers, incomingFileOffers, isTerminalStatus, transferHistory, transfersTab, transferSize, type TransferPerson } from '$lib/fileTransfers';
+	import { activeTransfers, incomingFileOffers, isOpen, transferHistory, transfersTab, transferSize, type IncomingFileOffer } from '$lib/fileTransfers';
 	import { getUserIdentityKey } from '$lib/localNicknames';
 	import {
 		acceptFileTransfer,
@@ -8,9 +8,11 @@
 		cancelTransfer,
 		pauseTransfer,
 		resumeTransfer,
-		restartTransfer
+		restartTransfer,
+		saveTransfer,
+		removeTransfer
 	} from '$lib/p2pFileTransfer';
-	import { alwaysAcceptFrom, askAgainAbout, atOnce, changeTransferSettings, transferSettings } from '$lib/transferSettings';
+	import { acceptsWithoutAsking, alwaysAcceptFrom, askAgainAbout, atOnce, changeTransferSettings, transferSettings } from '$lib/transferSettings';
 	import TransferCard from './TransferCard.svelte';
 	import Icon from './ui/Icon.svelte';
 	import Switch from './ui/Switch.svelte';
@@ -32,8 +34,8 @@
 	}
 	$: tabs = [
 		{ id: 'incoming', label: $_('transfer_center.incoming'), count: incomingCount },
-		{ id: 'active', label: $_('transfer_center.active'), count: arriving.filter((t) => !isTerminalStatus(t.status)).length },
-		{ id: 'outgoing', label: $_('transfer_center.outgoing'), count: outgoing.filter((t) => !isTerminalStatus(t.status)).length },
+		{ id: 'active', label: $_('transfer_center.active'), count: arriving.filter(isOpen).length },
+		{ id: 'outgoing', label: $_('transfer_center.outgoing'), count: outgoing.filter(isOpen).length },
 		{ id: 'history', label: $_('transfer_center.history'), count: 0 }
 	] as const;
 	$: shown = $transfersTab === 'active' ? arriving : $transfersTab === 'outgoing' ? outgoing : [];
@@ -44,10 +46,10 @@
 		if (!$incomingFileOffers.length) $transfersTab = 'active';
 	}
 
-	/** What they have on the list already, and everything after it. */
-	function acceptAlways({ id }: TransferPerson) {
-		alwaysAcceptFrom(id);
-		for (const offer of incoming) if (offer.person.id === id) accept(offer.id);
+	/** This one, what else they have on the list, and everything after it. What is always asked about still is. */
+	function acceptAlways({ id, person }: IncomingFileOffer) {
+		alwaysAcceptFrom(person.id);
+		for (const offer of incoming) if (offer.id === id || (offer.person.id === person.id && acceptsWithoutAsking($transferSettings, person.id, offer.fileSize))) accept(offer.id);
 	}
 
 	/** The field shows what holds, also after a number that is none. */
@@ -86,20 +88,20 @@
 						<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => rejectFileTransfer(offer.id)} title={$_('transfer_center.decline_title')}>{$_('transfer_center.reject')}</button>
 						<button type="button" class="w-btn w-btn--sm" on:click={() => accept(offer.id)} title={$_('transfer_center.accept_title')}>{$_('transfer_center.download')}</button>
 					</div>
-					<button type="button" class="w-btn w-btn--quiet w-btn--sm always" on:click={() => acceptAlways(offer.person)}>{$_('transfer_center.always_from', { values: { name: offer.person.name } })}</button>
+					<button type="button" class="w-btn w-btn--quiet w-btn--sm always" on:click={() => acceptAlways(offer)}>{$_('transfer_center.always_from', { values: { name: offer.person.name } })}</button>
 				</article>
 			{:else}
 				<p class="none">{$_('transfer_center.no_offers')}</p>
 			{/each}
 		{:else if $transfersTab === 'active' || $transfersTab === 'outgoing'}
 			{#each shown as transfer (transfer.id)}
-				<TransferCard {transfer} on:cancel={() => cancelTransfer(transfer.id)} on:pause={() => pauseTransfer(transfer.id)} on:resume={() => resumeTransfer(transfer.id)} on:restart={() => restartTransfer(transfer.id)} />
+				<TransferCard {transfer} on:cancel={() => cancelTransfer(transfer.id)} on:pause={() => pauseTransfer(transfer.id)} on:resume={() => resumeTransfer(transfer.id)} on:restart={() => restartTransfer(transfer.id)} on:save={() => saveTransfer(transfer.id)} on:remove={() => removeTransfer(transfer.id)} />
 			{:else}
 				<p class="none">{$transfersTab === 'active' ? $_('transfer_center.no_active') : $_('transfer_center.no_outgoing')}</p>
 			{/each}
 		{:else if $transfersTab === 'history'}
 			{#each history as entry (entry.transfer.id + entry.completedAt)}
-				<TransferCard transfer={entry.transfer} on:restart={() => restartTransfer(entry.transfer.id)} />
+				<TransferCard transfer={entry.transfer} on:restart={() => restartTransfer(entry.transfer.id)} on:save={() => saveTransfer(entry.transfer.id)} on:remove={() => removeTransfer(entry.transfer.id)} />
 			{:else}
 				<p class="none">{$_('transfer_center.no_history')}</p>
 			{/each}
@@ -113,7 +115,7 @@
 				<span id="transfer-trusted">{$_('transfer_center.auto_trusted')}</span>
 				<Switch labelledby="transfer-trusted" checked={settings.autoAcceptTrusted} disabled={!settings.askEveryTime} onchange={(autoAcceptTrusted) => changeTransferSettings({ autoAcceptTrusted })} />
 			</div>
-			<p class="none">{$_('transfer.ip_note')}</p>
+			<p class="none">{$_('transfer_center.big_ask')} {$_('transfer.ip_note')}</p>
 			<label class="setting">
 				<span>{$_('transfer_center.max_downloads')}</span>
 				<input class="w-field" type="number" min="1" max="10" value={settings.maxSimultaneousDownloads} on:change={(e) => setAtOnce('maxSimultaneousDownloads', e.currentTarget)} />

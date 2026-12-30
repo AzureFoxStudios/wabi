@@ -9,6 +9,8 @@
  * this device is known: the server drops what overtakes an offer, and the other person takes their time.
  * Once the two are connected the server is not needed any more, so everything after that is said there.
  * The one who offered the file speaks first, and the other one only answers (see `attach`).
+ *
+ * A file that has arrived stays with its row (`kept`) until it is safe on this device.
  */
 import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
@@ -18,7 +20,9 @@ import { livePresenceForUser } from './dmPresentation';
 import {
 	activeTransfers,
 	incomingFileOffers,
+	isOpen,
 	isTerminalStatus,
+	sameNetworkOnly,
 	transferHistory,
 	transfersTab,
 	transferSize,
@@ -28,16 +32,18 @@ import {
 	type TransferPerson,
 	type TransferStatus
 } from './fileTransfers';
-import { openRightPanel } from './layoutStoreRightPanel';
+import { addStub, openRightPanel } from './layoutStoreRightPanel';
 import { hasPeerConnection } from './mediaCapabilities';
 import { gathered } from './peerConnectionReady';
 import { users } from './presenceIdentity';
+import { activeServerUrl, normalizeServerUrl } from './serverUrl';
+import { isAndroidApp, openAndroidShareSheet } from './share/androidShare';
 import type { User } from './socket-types';
 import { connected, socket } from './socketConnectionState';
 import { expressionScope } from './stickers/preferences';
 import { toast, type ToastHandle } from './toast';
 import { acceptsWithoutAsking, transferSettings } from './transferSettings';
-import { buildRTCConfig, prefetchTurnCredentials } from './turnConfig';
+import { buildRTCConfig, getStunServers, getTurnConfig, prefetchTurnCredentials } from './turnConfig';
 import { saveToComputer } from './workspaces/fileExport';
 import { exportFileName } from './workspaces/fileExportCore';
 
@@ -57,14 +63,25 @@ const GONE_MS = 30_000;
 const ENDED_STAYS_MS = 10_000;
 /** What the server is told instead of a name it should not see. */
 const NAMELESS = 'file';
+/** Somebody can send more than a person can look at, by hand or by a program. This page stays usable all the same. */
+const MOST_AT_ONCE = 100;
+const MOST_FROM_ONE = 50;
+const LONGEST_NAME = 255;
+const LONGEST_SDP = 64 * 1024;
+/** Ways to reach somebody that wait for their description, and how long one of them may be. */
+const MOST_WAYS = 50;
+const LONGEST_WAY = 4 * 1024;
+/** Files a browser was asked to save stay for a second try, but no more of them than this. */
+const KEPT_AT_MOST = 1024 ** 3;
 
-const UNREACHABLE: TransferNote = { key: 'direct_dm.problem.connect_failed' };
 const NOT_WHOLE: TransferNote = { key: 'transfer.why_not_whole' };
 
 /** What travels where the server expects an answer. `by` tells the devices of one person apart. */
 type Answer =
 	| { type: 'answer'; sdp: string; by?: string }
 	| { type: 'declined'; by?: string }
+	/** The one who was asked could not connect, or took the sender for gone. Nobody said no. */
+	| { type: 'unreachable'; by?: string }
 	/** The sender took it back, or has not waited any longer. */
 	| { type: 'withdrawn' }
 	/** The person has answered on the device `by`: the offer is gone from their others. */
@@ -82,9 +99,11 @@ interface Run {
 	file?: File;
 	pc: RTCPeerConnection | null;
 	dc: RTCDataChannel | null;
+	/** There is neither STUN nor a relay: it works in one network only. */
+	near: boolean;
 	/** Bytes that left or arrived. */
 	moved: number;
-	/** The offer or the answer has left this device. */
+	/** The offer has left this device, or the answer is ready to. */
 	out: boolean;
 	/** The device that answered. */
 	by?: string;
@@ -110,27 +129,37 @@ interface Run {
 }
 
 const runs = new Map<string, Run>();
-/** The line on screen that says an offer has come. It goes when the offer goes. */
+/** The line on screen that says an offer has come, or a file that is not saved yet. It goes when that does. */
 const announced = new Map<string, ToastHandle>();
 /** Offers made on this device, also those that are over. */
 const mine = new Set<string>();
-/** Offers this device said no to: one that is said again gets the same answer. */
-const refused = new Set<string>();
 
 const named = (key: string, person: TransferPerson): TransferNote => ({ key, values: { name: person.name } });
+/** The end of a long name says what kind of file it is. */
+const nameHere = (name: string): string => exportFileName(name.slice(-LONGEST_NAME));
+const full = (list: { person: TransferPerson }[], { id }: TransferPerson): boolean => list.length >= MOST_AT_ONCE || list.filter(({ person }) => person.id === id).length >= MOST_FROM_ONE;
 
 function change(id: string, now: Partial<FileTransfer>): void {
 	activeTransfers.update((rows) => rows.map((row) => (row.id === id ? { ...row, ...now } : row)));
 }
+const rowOf = (id: string): FileTransfer | undefined => get(activeTransfers).find((row) => row.id === id) ?? get(transferHistory).find(({ transfer }) => transfer.id === id)?.transfer;
+/** "plan.txt: It did not arrive whole …" */
+const about = ({ fileName, note }: Pick<FileTransfer, 'fileName' | 'note'>): string => `${fileName || get(_)('messages.file')}: ${get(_)(note!.key, { values: note!.values })}`;
+function hush(id: string): void {
+	announced.get(id)?.dismiss();
+	announced.delete(id);
+}
 
 function begin(what: Pick<Run, 'id' | 'way' | 'person' | 'name' | 'size' | 'file' | 'by'>, row: Pick<FileTransfer, 'status' | 'source'>): Run {
 	const run: Run = {
-		...what, scope: get(expressionScope), pc: null, dc: null, moved: 0, out: false, answered: false,
+		...what, scope: get(expressionScope), pc: null, dc: null, near: false, moved: 0, out: false, answered: false,
 		open: false, ready: what.way === 'receive', placed: false, waiting: false, paused: false, sent: false, over: false, late: [], chunks: [], blocks: [], speed: []
 	};
 	const { id, way, person, name, size } = run;
+	// The row of a try before this one goes.
+	removeTransfer(id);
 	runs.set(id, run);
-	activeTransfers.update((rows) => [...rows.filter((other) => other.id !== id), {
+	activeTransfers.update((rows) => [...rows, {
 		id, fileName: name, fileSize: size, transferredBytes: 0, person, direction: way, progress: 0,
 		totalChunks: Math.ceil(size / CHUNK_SIZE), completedChunks: 0, ...row
 	}]);
@@ -146,6 +175,15 @@ function say(to: { id: string; person: TransferPerson; scope: string }, event: '
 }
 const reply = (to: Parameters<typeof say>[0], answer: Answer): boolean => say(to, 'p2p-answer', { answer });
 
+/** How it ended here, as long as the sender may still wait to hear it. */
+const lastWords = new Map<string, Parameters<typeof say>[0] & { answer: Answer; at: number }>();
+/** The last word about an offer. It can get lost with the line, so it is said again on the next one until they confirm it. */
+function sayLast({ id, person, scope }: Parameters<typeof say>[0], answer: Answer): void {
+	lastWords.set(id, { id, person, scope, answer, at: Date.now() });
+	for (const [old, { at }] of lastWords) if (Date.now() - at >= ANSWER_LIMIT_MS || lastWords.size > MOST_AT_ONCE) lastWords.delete(old);
+	reply({ id, person, scope }, answer);
+}
+
 /** To the other side directly. False when the two are not connected. */
 function tell(run: Run, action: 'here' | 'ready' | 'wait' | 'pause' | 'resume' | 'cancel' | 'received' | 'broken'): boolean {
 	if (!run.open || run.dc?.readyState !== 'open') return false;
@@ -154,13 +192,20 @@ function tell(run: Run, action: 'here' | 'ready' | 'wait' | 'pause' | 'resume' |
 }
 
 /** Nobody waits for ever. */
-function limit(run: Run, ms: number, note: TransferNote): void {
+function limit(run: Run, ms: number, over: () => void): void {
 	clearTimeout(run.limit);
-	run.limit = setTimeout(() => giveUp(run, note), ms);
+	run.limit = setTimeout(over, ms);
 }
+/** They did not answer. */
 function giveUp(run: Run, note: TransferNote): void {
-	if (run.way === 'send' && !run.answered) reply(run, { type: 'withdrawn' });
+	reply(run, { type: 'withdrawn' });
 	finish(run, 'failed', note);
+}
+/** The two devices do not find each other. The sender would go on waiting for the answer, so they hear it. */
+function noWay(run: Run): void {
+	if (run.over) return;
+	if (run.way === 'receive') sayLast(run, { type: 'unreachable', by: run.by });
+	finish(run, 'failed', run.near ? named(run.way === 'send' ? 'transfer.no_way_upload' : 'transfer.no_way', run.person) : { key: 'direct_dm.problem.connect_failed' });
 }
 
 // ---- who is there while somebody has to answer
@@ -203,13 +248,20 @@ users.subscribe(() => {
 	}
 });
 
-/** A new line to the server. An answer may have got lost with the old one, and a server that was restarted knows no offer any more. */
+/** A new line to the server. What was said last may have got lost with the old one, and a server that was restarted knows no offer any more. */
 let heard: unknown;
+/** The server that line goes to. Another tab can change which one is chosen, for this one too, and the line stays. */
+let here: string | null = null;
 socket.subscribe((next) => {
 	if (next === heard) return;
 	heard = next;
+	if (next) here = normalizeServerUrl(get(activeServerUrl));
 	// Its first word once it knows this device: said earlier, an offer would have no name on it.
-	next?.on?.('init', () => { for (const wait of waits.values()) wait.again?.(); });
+	next?.on?.('init', () => {
+		for (const wait of waits.values()) wait.again?.();
+		for (const run of runs.values()) if (run.way === 'receive' && run.out && !run.open) sayYes(run);
+		for (const last of lastWords.values()) if (Date.now() - last.at < ANSWER_LIMIT_MS) reply(last, last.answer);
+	});
 });
 
 /** On another server, or as somebody else, there is nobody to answer. What is connected goes on. */
@@ -264,13 +316,25 @@ function finish(run: Run, status: Extract<TransferStatus, 'complete' | 'failed' 
 
 /** Into the history, and out of the running ones a little later. */
 function fileAway(transfer: FileTransfer): void {
-	const { id, note } = transfer;
+	const { id } = transfer;
 	transferHistory.update((entries) => [{ transfer, completedAt: Date.now() }, ...entries].slice(0, 200));
-	setTimeout(() => activeTransfers.update((rows) => rows.filter((row) => row.id !== id || !isTerminalStatus(row.status))), ENDED_STAYS_MS);
+	setTimeout(() => activeTransfers.update((rows) => rows.filter((row) => row.id !== id || isOpen(row))), ENDED_STAYS_MS);
+	announce(transfer);
+}
+
+/** Says what the row says, if there is something to say. What can still be saved can be saved from there. */
+function announce(row: FileTransfer): void {
+	const { id, note, status, kept } = row;
 	if (!note) return;
 	whenSeen(
-		() => get(transferHistory).some((entry) => entry.transfer === transfer),
-		() => toast(`${transfer.fileName || get(_)('messages.file')}: ${get(_)(note.key, { values: note.values })}`, { tone: transfer.status === 'failed' ? 'warning' : 'info' })
+		() => rowOf(id)?.note === note,
+		() => {
+			const said = toast(about(row), {
+				tone: status === 'failed' ? 'warning' : 'info',
+				...(kept ? { action: get(_)('common.save'), onAction: () => saveTransfer(id), timeout: 30_000 } : {})
+			});
+			if (kept) announced.set(id, said);
+		}
 	);
 }
 
@@ -282,7 +346,8 @@ function whenSeen(stillTrue: () => boolean, speak: () => void): void {
 
 /** The connection went away before the end. */
 function lost(run: Run): void {
-	finish(run, 'failed', run.open ? named('transfer.why_lost', run.person) : UNREACHABLE);
+	if (run.open) finish(run, 'failed', named('transfer.why_lost', run.person));
+	else noWay(run);
 }
 
 /** What is here is not what was offered. */
@@ -297,6 +362,8 @@ async function connect(run: Run, greet: (pc: RTCPeerConnection) => Promise<void>
 	try {
 		await prefetchTurnCredentials();
 		if (run.over) return;
+		run.near = !getStunServers().length && !getTurnConfig();
+		sameNetworkOnly.set(run.near ? run.scope : '');
 		const pc = (run.pc = new RTCPeerConnection(buildRTCConfig()));
 		// Those found in time are in the offer or the answer already.
 		pc.onicecandidate = ({ candidate }) => { if (candidate && run.out) say(run, 'p2p-ice-candidate', { candidate: candidate.toJSON() }); };
@@ -306,13 +373,18 @@ async function connect(run: Run, greet: (pc: RTCPeerConnection) => Promise<void>
 	} catch (error) {
 		if (run.over) return;
 		console.warn('[P2P] No connection:', error);
-		finish(run, 'failed', UNREACHABLE);
+		noWay(run);
 	}
+}
+
+/** One more way to reach the other side, for later. */
+function keepWay(late: RTCIceCandidateInit[], way: RTCIceCandidateInit): void {
+	if (late.length < MOST_WAYS && JSON.stringify(way ?? '').length <= LONGEST_WAY) late.push(way);
 }
 
 /** Another way to reach the other side. It waits for their description, which it belongs to. */
 function reach(run: Run, ...ways: RTCIceCandidateInit[]): void {
-	run.late.push(...ways);
+	for (const way of ways) keepWay(run.late, way);
 	if (!run.pc?.remoteDescription) return;
 	for (const way of run.late.splice(0)) run.pc.addIceCandidate(way).catch((error) => console.warn('[P2P] Unusable candidate:', error));
 }
@@ -390,11 +462,11 @@ function hear(run: Run, text: string): void {
 		case 'file-meta':
 			if (run.way !== 'receive') break;
 			// The offered name is the one they accepted; only where none was offered does it come from here.
-			run.name ||= exportFileName(String(said?.fileName ?? ''));
+			run.name ||= nameHere(String(said?.fileName ?? ''));
 			change(run.id, { status: 'transferring', fileName: run.name });
 			break;
 		case 'file-complete':
-			if (run.way === 'receive') void arrived(run);
+			if (run.way === 'receive') arrived(run);
 			break;
 		case 'received':
 			if (run.sent) finish(run, 'complete');
@@ -453,7 +525,7 @@ async function stream(run: Run, file: File): Promise<void> {
 }
 
 function take(run: Run, chunk: ArrayBuffer): void {
-	if (run.way !== 'receive') return;
+	if (run.way !== 'receive' || !chunk.byteLength) return;
 	run.moved += chunk.byteLength;
 	if (run.moved > run.size) return broken(run, NOT_WHOLE);
 	run.chunks.push(chunk);
@@ -461,14 +533,79 @@ function take(run: Run, chunk: ArrayBuffer): void {
 	progress(run);
 }
 
-/** The sender says that was all. They hear that it is here before this device saves it: a save window can take a while. */
-async function arrived(run: Run): Promise<void> {
+/** The sender says that was all. They hear that it is here; what this device does with it can take a while, and is not their business. */
+function arrived(run: Run): void {
 	if (run.moved !== run.size) return broken(run, NOT_WHOLE);
-	hangUp(run, tell(run, 'received'));
-	change(run.id, { ...moved(run), status: 'verifying', speedBytesPerSec: undefined });
-	const saved = await saveToComputer(run.name, new Blob([...run.blocks, ...run.chunks]));
-	if (saved === 'error') finish(run, 'failed', { key: 'transfer.why_not_saved' });
-	else finish(run, saved === 'cancelled' ? 'cancelled' : 'complete');
+	change(run.id, { ...moved(run), speedBytesPerSec: undefined, kept: new File([...run.blocks, ...run.chunks], run.name) });
+	end(run, tell(run, 'received'));
+	makeRoom();
+	// The Android app has no downloads, only the share sheet, and that one does not open by itself.
+	if (isAndroidApp()) notSaved(run.id, 'unsaved');
+	else saveTransfer(run.id);
+}
+
+/** Files a browser was asked to save go, the oldest first, when too much is kept. One that nobody has saved stays. */
+function makeRoom(): void {
+	const asked = get(transferHistory).map(({ transfer }) => transfer);
+	let all = [...asked, ...get(activeTransfers).filter(isOpen)].reduce((sum, { kept }) => sum + (kept?.size ?? 0), 0);
+	for (const { id, kept } of asked.reverse()) {
+		if (all <= KEPT_AT_MOST) return;
+		if (!kept) continue;
+		all -= kept.size;
+		changeEverywhere(id, { kept: undefined });
+	}
+}
+
+/** One that is over stands in the history, and for a moment also in the list it ran in. */
+function changeEverywhere(id: string, now: Partial<FileTransfer>): void {
+	change(id, now);
+	transferHistory.update((entries) => entries.map((entry) => (entry.transfer.id === id ? { ...entry, transfer: { ...entry.transfer, ...now } } : entry)));
+}
+
+/** It is here, and stays until somebody saves it or takes it away. */
+function notSaved(id: string, status: 'unsaved' | 'failed'): void {
+	hush(id);
+	change(id, { status, note: { key: status === 'failed' ? 'transfer.why_not_saved' : 'transfer.not_saved_yet' } });
+	const row = rowOf(id);
+	if (row) announce(row);
+}
+
+/** One after the other: the app has one save window, and refuses a second one while it is open. */
+let saves: Promise<void> = Promise.resolve();
+const inLine = new Set<string>();
+export function saveTransfer(id: string): void {
+	const row = rowOf(id);
+	if (!row?.kept || inLine.has(id)) return;
+	inLine.add(id);
+	if (row.status !== 'complete') change(id, { status: 'saving' });
+	saves = saves.then(() => save(id)).catch((error) => console.warn('[P2P] Not saved:', error)).finally(() => inLine.delete(id));
+}
+
+/** What became of it: 'saved' is certain, 'download-requested' is only asked for. */
+async function handOver(file: File): ReturnType<typeof saveToComputer> {
+	if (!isAndroidApp()) return saveToComputer(file.name, file);
+	await openAndroidShareSheet({ files: [file] });
+	return 'download-requested';
+}
+
+async function save(id: string): Promise<void> {
+	const file = rowOf(id)?.kept;
+	// Taken away while another one was being saved.
+	if (!file) return;
+	const answer = await handOver(file).catch((error) => {
+		console.warn('[P2P] Not saved:', error);
+		return 'error' as const;
+	});
+	const row = rowOf(id);
+	if (!row) return;
+	const again = row.status === 'complete';
+	if (answer === 'saved' || answer === 'download-requested') {
+		hush(id);
+		// Only asked for: a browser may have asked the person first and got a no. So it can be had again.
+		changeEverywhere(id, { status: 'complete', note: undefined, kept: answer === 'saved' ? undefined : file });
+		if (!again) fileAway(rowOf(id)!);
+	} else if (!again) notSaved(id, answer === 'cancelled' ? 'unsaved' : 'failed');
+	else if (answer !== 'cancelled') toast(about({ ...row, note: { key: 'transfer.why_not_saved' } }), { tone: 'warning' });
 }
 
 /** Either side can pause it, and either can let it go on. Its place is free meanwhile; when it goes on, it goes on at once. */
@@ -497,14 +634,17 @@ export async function sendFileP2P(person: TransferPerson, file: File, { nameless
 		run.out = offer();
 		if (!run.out) return finish(run, 'failed', { key: 'wb.away' });
 		change(id, { status: 'requesting', note: named('transfer.waiting_for', person) });
-		limit(run, ANSWER_LIMIT_MS, named('transfer.why_no_answer', person));
+		limit(run, ANSWER_LIMIT_MS, () => giveUp(run, named('transfer.why_no_answer', person)));
 		waitFor(id, { person, left: () => giveUp(run, named('transfer.why_offline', person)), again: offer });
 	});
 	return id;
 }
 
-/** Also when they offer it once more after this: then it got lost. */
-const sayYes = (run: Run): boolean => reply(run, { type: 'answer', sdp: run.pc?.localDescription?.sdp ?? '', by: run.by });
+/** Also when they offer it once more after this, and on a new line: then it may have got lost. */
+function sayYes(run: Run): void {
+	limit(run, CONNECT_LIMIT_MS, () => noWay(run));
+	reply(run, { type: 'answer', sdp: run.pc?.localDescription?.sdp ?? '', by: run.by });
+}
 
 /** Why nothing can be accepted here right now. */
 const cannotAccept = (): string | null => (!hasPeerConnection() ? 'direct_dm.problem.no_webrtc' : !get(socket)?.connected ? 'wb.away' : null);
@@ -524,24 +664,30 @@ export async function acceptFileTransfer(id: string): Promise<void> {
 		await pc.setLocalDescription(await pc.createAnswer());
 		await gathered(pc);
 		if (run.over) return;
-		run.out = sayYes(run);
-		if (!run.out) return finish(run, 'failed', { key: 'wb.away' });
-		limit(run, CONNECT_LIMIT_MS, UNREACHABLE);
+		// When the line is gone at this moment, it goes with the next one.
+		run.out = true;
+		sayYes(run);
 	});
 }
 
 export function rejectFileTransfer(id: string): void {
 	const offer = unlist(id);
-	if (!offer) return;
-	refused.add(id);
-	reply(offer, { type: 'declined' });
+	if (offer) sayLast(offer, { type: 'declined' });
+}
+
+/** Takes the row away, and with it a file that nobody saved. */
+export function removeTransfer(id: string): void {
+	hush(id);
+	activeTransfers.update((rows) => rows.filter((row) => row.id !== id));
+	transferHistory.update((entries) => entries.filter(({ transfer }) => transfer.id !== id));
 }
 
 export function cancelTransfer(id: string): void {
 	const run = runs.get(id);
-	if (!run) return;
+	// It is here already and waits for its save window.
+	if (!run) return removeTransfer(id);
 	const told = tell(run, 'cancel');
-	if (!told && run.way === 'receive') reply(run, { type: 'declined', by: run.by });
+	if (!told && run.way === 'receive') sayLast(run, { type: 'declined', by: run.by });
 	else if (!told && run.out) reply(run, { type: 'withdrawn' });
 	finish(run, 'cancelled', undefined, told);
 }
@@ -558,21 +704,23 @@ export function resumeTransfer(id: string): void {
 
 /** The same file to the same person, as a new offer. The row of the last try goes. On another server that number is somebody else. */
 export function restartTransfer(id: string): void {
-	const row = [...get(activeTransfers), ...get(transferHistory).map(({ transfer }) => transfer)].find((transfer) => transfer.id === id);
+	const row = rowOf(id);
 	if (!row?.source || row.source.scope !== get(expressionScope) || !isTerminalStatus(row.status)) return;
-	activeTransfers.update((rows) => rows.filter((transfer) => transfer.id !== id));
-	transferHistory.update((entries) => entries.filter(({ transfer }) => transfer.id !== id));
+	removeTransfer(id);
 	transfersTab.set('outgoing');
 	void sendFileP2P(row.person, row.source.file, { nameless: row.source.nameless });
 }
 
 /** Names of files and people are not for the next person on this device, and nothing goes on without them. */
-onAuthSessionCleared(() => {
+onAuthSessionCleared((server) => {
+	// Another tab can sign out of another server, and that is heard here too.
+	if (here && server !== here) return;
 	// Newest first: no place that gets free is given to one that is over in a moment.
 	for (const id of [...runs.keys()].reverse()) cancelTransfer(id);
 	for (const { id } of get(incomingFileOffers)) unlist(id);
-	activeTransfers.set([]);
+	for (const { id } of get(activeTransfers)) removeTransfer(id);
 	transferHistory.set([]);
+	lastWords.clear();
 });
 
 // ---- what the server passes on
@@ -580,14 +728,13 @@ onAuthSessionCleared(() => {
 function unlist(id: string): IncomingFileOffer | undefined {
 	const offer = get(incomingFileOffers).find((listed) => listed.id === id);
 	if (offer) incomingFileOffers.update((offers) => offers.filter((listed) => listed.id !== id));
-	announced.get(id)?.dismiss();
-	announced.delete(id);
+	hush(id);
 	waitNoMore(id);
 	return offer;
 }
 
 /** An offer nobody can accept any more: it is said, and stays to be read in the history. */
-function offerGone(id: string, why: string): void {
+function offerGone(id: string, why: string): IncomingFileOffer | undefined {
 	const offer = unlist(id);
 	if (!offer) return;
 	const { person, fileName, fileSize } = offer;
@@ -595,6 +742,7 @@ function offerGone(id: string, why: string): void {
 		id, person, fileName, fileSize, transferredBytes: 0, direction: 'receive', progress: 0, status: 'cancelled',
 		totalChunks: 0, completedChunks: 0, note: named(why, person)
 	});
+	return offer;
 }
 
 export function handleP2PIncomingOffer(data: { transferId: string; senderId: string; senderUsername: string; offer: RTCSessionDescriptionInit; fileName: string; fileSize: number }): void {
@@ -605,27 +753,39 @@ export function handleP2PIncomingOffer(data: { transferId: string; senderId: str
 	const run = runs.get(id);
 	if (run?.way === 'receive' && run.person.id === data.senderId && run.out && !run.open) return void sayYes(run);
 	// My own offer comes back when it goes to another device of mine; nobody else may use a number that is taken.
-	if (mine.has(id) || run || (known && known.person.id !== data.senderId)) return;
+	if (mine.has(id) || run || rowOf(id)?.kept || (known && known.person.id !== data.senderId)) return;
+	const sdp = data.offer?.sdp;
+	if (typeof sdp !== 'string' || sdp.length > LONGEST_SDP) return;
 	// Said again it is still the one that is listed, with every way to reach them that came since.
 	const offer: IncomingFileOffer = known ?? {
 		id,
 		person: { id: data.senderId, name: data.senderUsername },
-		fileName: !data.fileName || data.fileName === NAMELESS ? '' : exportFileName(data.fileName),
+		fileName: !data.fileName || data.fileName === NAMELESS ? '' : nameHere(data.fileName),
 		fileSize: Number.isSafeInteger(data.fileSize) && data.fileSize > 0 ? data.fileSize : 0,
-		offer: data.offer,
+		offer: { type: 'offer', sdp },
 		late: [],
 		scope: get(expressionScope)
 	};
-	if (refused.has(id)) return void reply(offer, { type: 'declined' });
+	// They still wait: a no is said again. Where this device gave up, it can try again.
+	const last = lastWords.get(id);
+	if (last?.person.id === data.senderId && last.answer.type === 'declined') return void reply(offer, last.answer);
+	if (!known && full(get(incomingFileOffers), offer.person)) return void reply(offer, { type: 'declined' });
+	lastWords.delete(id);
 	waitFor(id, {
 		person: offer.person,
-		left: () => offerGone(id, 'transfer.why_offline'),
+		left: () => {
+			const gone = offerGone(id, 'transfer.why_offline');
+			// They may only be invisible, and wait.
+			if (gone) sayLast(gone, { type: 'unreachable' });
+		},
 		// They do not wait any longer than this; that it is over may not have been heard here.
 		timer: setTimeout(() => offerGone(id, 'transfer.why_withdrawn'), ANSWER_LIMIT_MS + GONE_MS)
 	});
 	if (known) return;
 	incomingFileOffers.update((offers) => [...offers, offer]);
-	const unasked = acceptsWithoutAsking(get(transferSettings), offer.person.id) && !cannotAccept();
+	// Whoever does not catch the line below finds it on the rail.
+	addStub('transfers');
+	const unasked = acceptsWithoutAsking(get(transferSettings), offer.person.id, offer.fileSize) && !cannotAccept() && !full([...runs.values()].filter(({ way }) => way === 'receive'), offer.person);
 	if (unasked) void acceptFileTransfer(id);
 	whenSeen(
 		() => (unasked ? runs.has(id) : get(incomingFileOffers).some((listed) => listed.id === id)),
@@ -650,9 +810,11 @@ export function handleP2PRefused({ transferId }: { transferId: string }): void {
 }
 
 export async function handleP2PAnswer({ transferId: id, senderId, answer }: { transferId: string; senderId: string; answer: Answer | RTCSessionDescriptionInit }): Promise<void> {
-	const word = answer as Answer;
+	const word = (answer ?? {}) as Answer;
 	const offer = get(incomingFileOffers).find((listed) => listed.id === id);
 	const run = runs.get(id);
+	// They know how it ended here.
+	if ((word.type === 'settled' || word.type === 'withdrawn') && lastWords.get(id)?.person.id === senderId) lastWords.delete(id);
 	if ((offer ?? run)?.person.id !== senderId) {
 		// A yes to an offer that is over here: they hear it, or they wait for a connection that never comes.
 		if (!run && word.type === 'answer' && mine.has(id)) reply({ id, person: { id: senderId, name: '' }, scope: get(expressionScope) }, { type: 'withdrawn' });
@@ -671,19 +833,24 @@ export async function handleP2PAnswer({ transferId: id, senderId, answer }: { tr
 	} else if (run && word.type === 'declined' && (!run.answered || word.by === run.by)) {
 		if (!run.answered) reply(run, { type: 'settled' });
 		finish(run, 'cancelled', named(run.answered ? 'transfer.why_stopped' : 'transfer.why_declined', run.person));
+	} else if (run && word.type === 'unreachable') {
+		// Said before the two found each other after all, or by a device that did not get it: it goes on.
+		if (run.open || (run.answered && word.by !== run.by)) return;
+		if (!run.answered) reply(run, { type: 'settled' });
+		noWay(run);
 	} else if (run?.pc && word.type === 'answer' && !run.answered) {
 		waitNoMore(id);
 		run.answered = true;
 		run.by = word.by;
 		reply(run, { type: 'settled', by: word.by });
 		change(id, { status: 'connecting', note: undefined });
-		limit(run, CONNECT_LIMIT_MS, UNREACHABLE);
+		limit(run, CONNECT_LIMIT_MS, () => noWay(run));
 		try {
 			await run.pc.setRemoteDescription({ type: 'answer', sdp: word.sdp });
 			reach(run);
 		} catch (error) {
 			console.warn('[P2P] Unusable answer:', error);
-			finish(run, 'failed', UNREACHABLE);
+			noWay(run);
 		}
 	}
 }
@@ -695,5 +862,5 @@ export function handleP2PIceCandidate({ transferId: id, senderId, candidate }: {
 		return;
 	}
 	const offer = get(incomingFileOffers).find((listed) => listed.id === id);
-	if (offer?.person.id === senderId && offer.late.length < 50) offer.late.push(candidate);
+	if (offer?.person.id === senderId) keepWay(offer.late, candidate);
 }

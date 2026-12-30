@@ -2,7 +2,7 @@
  * Files on their way straight from one device to another: the lists the rail and the panel show.
  * What makes the connection is p2pFileTransfer.ts, which loads when the first one starts.
  */
-import { writable } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 
 export type TransferStatus =
 	/** Waits until another one is done. */
@@ -15,6 +15,10 @@ export type TransferStatus =
 	| 'paused'
 	/** All of it has left; the other side has not said yet that it is there. */
 	| 'verifying'
+	/** It has arrived. The save window is open for it, or for one before it. */
+	| 'saving'
+	/** It has arrived, and nobody has saved it yet. */
+	| 'unsaved'
 	| 'complete'
 	| 'failed'
 	| 'cancelled';
@@ -48,6 +52,8 @@ export interface FileTransfer {
 	note?: TransferNote;
 	/** What is being sent, for as long as it can be sent again: from the server and account it was sent from. */
 	source?: { file: File; nameless: boolean; scope: string };
+	/** What has arrived. It goes with the row, or once it is safe on this device. */
+	kept?: File;
 }
 
 export interface IncomingFileOffer {
@@ -75,9 +81,26 @@ export const transferHistory = writable<TransferHistoryEntry[]>([]);
 /** Which list the panel shows. What a person starts brings its own list forward. */
 export const transfersTab = writable<'incoming' | 'active' | 'outgoing' | 'history' | 'settings'>('incoming');
 
-/** It is over, one way or another: nothing changes it any more. */
+/**
+ * The server and account for which the last look found neither STUN nor a relay: there two devices
+ * only find each other in the same network. Empty before the first look, which comes with the first file or call.
+ */
+export const sameNetworkOnly = writable('');
+
+/** Brings the list forward that has something in it. What waits for an answer goes first. */
+export function showFullList(): void {
+	const rows = get(activeTransfers);
+	transfersTab.set(get(incomingFileOffers).length ? 'incoming' : rows.some(({ direction }) => direction === 'receive') ? 'active' : rows.length ? 'outgoing' : 'history');
+}
+
+/** It is over, one way or another: nothing moves any more. */
 export function isTerminalStatus(status: TransferStatus): boolean {
-	return status === 'complete' || status === 'failed' || status === 'cancelled';
+	return status === 'complete' || status === 'failed' || status === 'cancelled' || status === 'unsaved';
+}
+
+/** Something still has to happen: it moves or waits, or a file is here that somebody has to save or take away. */
+export function isOpen({ status, kept }: FileTransfer): boolean {
+	return !isTerminalStatus(status) || (Boolean(kept) && status !== 'complete');
 }
 
 export function transferSize(bytes: number): string {

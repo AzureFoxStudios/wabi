@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher } from 'svelte';
-	import { isTerminalStatus, transferSize, type FileTransfer } from '$lib/fileTransfers';
+	import { isTerminalStatus, sameNetworkOnly, transferSize, type FileTransfer } from '$lib/fileTransfers';
 	import { expressionScope } from '$lib/stickers/preferences';
 	import Icon from './ui/Icon.svelte';
 
@@ -12,6 +12,8 @@
 		pause: void;
 		resume: void;
 		restart: void;
+		save: void;
+		remove: void;
 	}>();
 
 	function formatSpeed(bytesPerSec?: number): string {
@@ -27,6 +29,8 @@
 		transferring: $_('transfer.status_transferring'),
 		paused: $_('transfer.status_paused'),
 		verifying: $_('transfer.status_verifying'),
+		saving: $_('transfer.status_saving'),
+		unsaved: $_('transfer.status_unsaved'),
 		complete: $_('transfer.status_complete'),
 		failed: $_('transfer.status_failed'),
 		cancelled: $_('transfer.status_cancelled')
@@ -35,19 +39,22 @@
 	$: person = { values: { name: transfer.person.name } };
 	$: note = [
 		transfer.note && $_(transfer.note.key, { values: transfer.note.values }),
-		// What did not arrive can only come from them again.
-		transfer.direction === 'receive' && transfer.status === 'failed' && $_('transfer.ask_again', person)
+		transfer.status === 'requesting' && $sameNetworkOnly && $sameNetworkOnly === transfer.source?.scope && $_('transfer.same_network'),
+		// What did not arrive can only come from them again, unless there is no way at all.
+		transfer.direction === 'receive' && transfer.status === 'failed' && !transfer.kept && transfer.note?.key !== 'transfer.no_way' && $_('transfer.ask_again', person)
 	].filter(Boolean).join(' ');
+	$: remove = $_('common.remove_named', { values: { name } });
 
 	$: done = Math.min(100, Math.round(transfer.progress * 100));
 	/** While it moves, how far it is stands in the place of the state: the lines of a side panel are short. */
 	$: running = transfer.status === 'transferring';
 	$: ended = isTerminalStatus(transfer.status);
+	$: held = ended && Boolean(transfer.kept);
 	$: figures = transfer.status === 'complete' ? transferSize(transfer.fileSize) : `${transferSize(transfer.transferredBytes)} / ${transferSize(transfer.fileSize)}`;
 	$: speed = running ? formatSpeed(transfer.speedBytesPerSec) : '';
 </script>
 
-<article class="transfer" data-status={transfer.status}>
+<article class="transfer" class:held data-status={transfer.status}>
 	<span class="way" title={transfer.direction === 'send' ? $_('transfer.outgoing') : $_('transfer.incoming')}><Icon name={transfer.direction === 'send' ? 'upload' : 'download'} size={16} /></span>
 	<strong title={name}>{name}</strong>
 	<div class="about">
@@ -59,6 +66,10 @@
 		{#if running}<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => dispatch('pause')} title={$_('transfer.pause_title')} aria-label={$_('transfer.pause_title')}><Icon name="pause" size={16} /></button>{/if}
 		{#if transfer.status === 'paused'}<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => dispatch('resume')} title={$_('transfer.resume_title')} aria-label={$_('transfer.resume_title')}><Icon name="play" size={16} /></button>{/if}
 		{#if ended && transfer.source?.scope === $expressionScope}<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => dispatch('restart')} title={$_('transfer.retry_title')} aria-label={$_('transfer.retry_title')}><Icon name="refresh" size={16} /></button>{/if}
+		{#if held}
+			<button type="button" class="w-btn w-btn--sm" class:w-btn--quiet={transfer.status === 'complete'} on:click={() => dispatch('save')}>{$_('common.save')}</button>
+			<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => dispatch('remove')} title={remove} aria-label={remove}><Icon name="x" size={16} /></button>
+		{/if}
 		{#if !ended}<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => dispatch('cancel')} title={$_('transfer.cancel_title')} aria-label={$_('transfer.cancel_title')}><Icon name="x" size={16} /></button>{/if}
 	</div>
 	{#if note}<p class="note" role={transfer.status === 'failed' ? 'alert' : undefined}>{note}</p>{/if}
@@ -131,6 +142,16 @@
 		align-items: center;
 		height: calc(20px * var(--w-fs));
 		margin-right: -6px;
+	}
+	/* A word needs more room than a sign: it stands beside the size, and the name keeps its line. */
+	.held .about {
+		grid-column: 2;
+	}
+	.held .acts {
+		grid-area: 2 / 3 / auto / -1;
+		gap: 6px;
+		justify-self: end;
+		height: auto;
 	}
 	.note {
 		grid-column: 2 / -1;
