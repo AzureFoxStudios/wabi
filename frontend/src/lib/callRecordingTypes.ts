@@ -66,6 +66,8 @@ export interface CallRecordingSnapshot {
 	isMuted: boolean;
 	isVideoOff: boolean;
 	isLocalSpeaking: boolean;
+	/** Who of the others is heard right now. */
+	speaking: ReadonlySet<string>;
 	localStream: MediaStream | null;
 	localScreenStream: MediaStream | null;
 	/** The calls that are recorded, by the ids their sound and their pictures go by. */

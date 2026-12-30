@@ -7,7 +7,6 @@ import {
 	buildActiveSpeakerLevels,
 	buildParticipants,
 	buildRenderTiles,
-	buildRosterParticipants,
 	buildWabidbAwareParticipants,
 	getInitial,
 	mergeScreenShareEntries,
@@ -21,8 +20,7 @@ import { colorFromLabel } from './callRecordingUtils';
 
 /** Everybody in the call with their camera, and every shared screen, whichever way they come in. */
 export function whoIsInThePicture(snapshot: CallRecordingSnapshot): { participants: ParticipantMedia[]; shares: ShareMedia[] } {
-	const direct = buildParticipants(snapshot.activeCalls, snapshot.isInCall, snapshot.localStream, snapshot.isVideoOff);
-	const everybody = [...direct, ...buildRosterParticipants(snapshot.people, new Set(direct.map((one) => one.id)))];
+	const everybody = buildParticipants(snapshot.activeCalls, snapshot.isInCall, snapshot.localStream, snapshot.isVideoOff, snapshot.people);
 	const camera = snapshot.localVideo.get('camera') ?? null, screen = snapshot.localVideo.get('screen') ?? (snapshot.isSharing ? snapshot.localScreenStream : null);
 	const names = Object.fromEntries(everybody.filter((one) => !one.isLocal).map((one) => [one.id, one.label]));
 	const named = (label: string, screenOf = false) => (snapshot.myName ? `${snapshot.myName}${screenOf ? "'s Screen" : ''}` : label);
@@ -92,7 +90,8 @@ export class RecordingVideoComposer {
 			snapshot.activeCalls,
 			snapshot.isLocalSpeaking,
 			snapshot.isMuted,
-			false
+			false,
+			snapshot.speaking
 		);
 		const layoutResult = computeCallLayout({
 			participants: participants.map((participant) => ({

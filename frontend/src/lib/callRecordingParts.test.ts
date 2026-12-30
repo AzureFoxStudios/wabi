@@ -71,7 +71,7 @@ test('the next recording only clears what is surely in a file', () => {
 describe('the picture', () => {
 	const stream = (kind = 'video') => ({ getVideoTracks: () => (kind === 'video' ? [{}] : []), getAudioTracks: () => [] }) as unknown as MediaStream;
 	const snapshot = (over: Partial<CallRecordingSnapshot>): CallRecordingSnapshot => ({
-		activeCalls: [], screenShares: [], isInCall: true, isSharing: false, isMuted: false, isVideoOff: true, isLocalSpeaking: false, localStream: stream('audio'), localScreenStream: null,
+		activeCalls: [], screenShares: [], isInCall: true, isSharing: false, isMuted: false, isVideoOff: true, isLocalSpeaking: false, speaking: new Set(), localStream: stream('audio'), localScreenStream: null,
 		sessionIds: ['direct:user-2'], people: [{ userId: 'user-2', username: 'Bob' }], myName: 'Ann', remoteVideo: new Map(), localVideo: new Map(), ...over
 	});
 	const tiles = (over: Partial<CallRecordingSnapshot>) => { const { participants, shares } = whoIsInThePicture(snapshot(over)); return buildRenderTiles(participants, shares).map((tile) => [tile.label, tile.kind, tile.stream]); };

@@ -2,7 +2,7 @@
 import { get } from 'svelte/store';
 import {
 	activeCalls, activeCallSessionId, activeGroupCall, activeVoiceChannel, callMode, isInCall, isLocalSpeaking, isMuted, isSharing,
-	isVideoOff, listeningVoiceChannels, localScreenShareSessionId, localScreenStream, localStream, screenShares
+	isVideoOff, listeningVoiceChannels, localScreenShareSessionId, localScreenStream, localStream, screenShares, speakingUsers
 } from './callingStateStores';
 import { callSessions } from './callSessionManager';
 import { currentUser } from './presenceIdentity';
@@ -69,6 +69,7 @@ export function getCurrentSnapshot(call = recordedCall()): CallRecordingSnapshot
 		isMuted: get(isMuted),
 		isVideoOff: get(isVideoOff),
 		isLocalSpeaking: get(isLocalSpeaking),
+		speaking: get(speakingUsers),
 		localStream: get(localStream),
 		localScreenStream: sharing ? get(localScreenStream) : null,
 		sessionIds,

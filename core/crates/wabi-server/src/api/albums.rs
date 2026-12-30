@@ -121,6 +121,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/{id}/items/reorder", put(reorder_items))
         .route("/{id}/items/{item_id}", delete(delete_item))
         .route("/{id}/items/{item_id}/spoiler", put(set_item_spoiler))
+        .route("/{id}/items/{item_id}/words", put(set_item_words))
         .route("/{id}/featured", put(set_featured))
         .with_state(state)
 }
@@ -172,6 +173,15 @@ pub(super) struct AddItemPayload {
 #[derive(Debug, Deserialize)]
 struct ItemSpoilerPayload {
     spoiler: bool,
+}
+
+/// Both at once: a caption that is left out or empty is taken away.
+#[derive(Debug, Deserialize)]
+struct ItemWordsPayload {
+    #[serde(alias = "attachmentName")]
+    attachment_name: String,
+    #[serde(default)]
+    caption: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -506,6 +516,48 @@ async fn set_item_spoiler(
             require_item_right(&state, &auth, &album, &item).await?;
             crate::bot_surface_limits::admit_write(&state, &auth, &album.scope_id).await?;
             if !state.wdb.set_album_item_spoiler(&album_id, &item_id, payload.spoiler, auth.user_id as u64).await? {
+                return Err(gone());
+            }
+            let item = find_item(&state, &album_id, &item_id).await?.ok_or_else(gone)?;
+            Ok(Json(json!({ "item": item_json_with_people(&state, &item).await })))
+        })
+        .await
+}
+
+/// Change the name and the caption of one item. They are the words of whoever put it in: staff and
+/// the album's owner may take it out or cover it, and rewrite nothing. An item from before the adder
+/// was recorded belongs to whoever uploaded its file, and to nobody when that is unknown.
+async fn set_item_words(
+    auth: AuthUser,
+    State(state): State<Arc<AppState>>,
+    Path((album_id, item_id)): Path<(String, String)>,
+    Json(payload): Json<ItemWordsPayload>,
+) -> Result<Json<Value>> {
+    let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
+    let operation_state = state.clone();
+    admission
+        .run(&operation_state, async move {
+            let album = authorized_album(&state, &auth, &album_id).await?;
+            let channel = crate::api::conversation_bots::require_contribution_write(&state, auth.user_id, auth.is_bot, &album.scope_id, "album_item_words").await?;
+            // New words, so an encrypted chat refuses them like a new item.
+            let _encryption_policy = crate::api::e2ee::admit_album_write(&state, &channel, auth.user_id).await?;
+            let gone = || AppError::NotFound("Album item not found".into());
+            let item = find_item(&state, &album_id, &item_id).await?.ok_or_else(gone)?;
+            let author = match (item.added_by_user_id, upload_name(&item.url)) {
+                (Some(adder), _) => Some(adder),
+                (None, Some(name)) => state.upload_registry.get(name).await.and_then(|meta| meta.uploader_id).map(|id| id as u64),
+                (None, None) => None,
+            };
+            if author != Some(auth.user_id as u64) {
+                return Err(AppError::Forbidden("Only who added it can change its name and caption".into()));
+            }
+            let name = payload.attachment_name.trim();
+            if name.is_empty() {
+                return Err(AppError::BadRequest("It needs a name".into()));
+            }
+            let caption = payload.caption.as_deref().map(str::trim).filter(|caption| !caption.is_empty());
+            crate::bot_surface_limits::admit_write(&state, &auth, &album.scope_id).await?;
+            if !state.wdb.set_album_item_words(&album_id, &item_id, name, caption, auth.user_id as u64).await? {
                 return Err(gone());
             }
             let item = find_item(&state, &album_id, &item_id).await?.ok_or_else(gone)?;

@@ -1041,7 +1041,7 @@ async fn set_channel_gate(
     let before = crate::socketio::note_rooms(&state, &io, None, &rooms).await;
     let _membership = state.membership_gate.write().await;
     let before = crate::socketio::confirm_note(before, &state, &io, &rooms).await;
-    let _message_commit = state.retention_policy_lock.lock().await;
+    let _message_commit = state.retention_policy_lock.write().await;
     let mut told_to_all = false;
     let (role_ids, revision) = {
         let mut guard = store.write().await;
@@ -1420,7 +1420,7 @@ async fn put_ai_space(
     // a role gate. The rank is checked again: it may have changed meanwhile.
     let membership = state.membership_gate.write().await;
     let seen = crate::socketio::confirm_note(seen, &state, &io, &rooms).await;
-    let message_commit = state.retention_policy_lock.lock().await;
+    let message_commit = state.retention_policy_lock.write().await;
     if let Some(refusal) = ai_space_marking_refusal(&state, actor).await { return refusal; }
     let channels = match state.wdb.list_channels(None).await {
         Ok(channels) => channels,
@@ -1454,7 +1454,7 @@ async fn put_ai_spaces_default(
     let actor = match crate::api::admin::admin_auth(&headers, &state).await { Ok(id) => id, Err(resp) => return resp };
     if !state.is_owner(actor).await { return json_error(StatusCode::FORBIDDEN, "Only the server owner can change this setting"); }
     let membership = state.membership_gate.write().await;
-    let message_commit = state.retention_policy_lock.lock().await;
+    let message_commit = state.retention_policy_lock.write().await;
     if !state.is_owner(actor).await { return json_error(StatusCode::FORBIDDEN, "Only the server owner can change this setting"); }
     let channels = match state.wdb.list_channels(None).await {
         Ok(channels) => channels,
@@ -1481,7 +1481,7 @@ async fn reset_ai_spaces(State(state): State<Arc<AppState>>, headers: HeaderMap)
     let actor = match crate::api::admin::admin_auth(&headers, &state).await { Ok(id) => id, Err(resp) => return resp };
     if !state.is_owner(actor).await { return json_error(StatusCode::FORBIDDEN, "Only the server owner can reset room AI settings"); }
     let membership = state.membership_gate.write().await;
-    let message_commit = state.retention_policy_lock.lock().await;
+    let message_commit = state.retention_policy_lock.write().await;
     if !state.is_owner(actor).await { return json_error(StatusCode::FORBIDDEN, "Only the server owner can reset room AI settings"); }
     let channels = match state.wdb.list_channels(None).await {
         Ok(channels) => channels,
@@ -1632,7 +1632,7 @@ async fn put_community_roles(
     let seen = crate::socketio::note_rooms(&state, &io, None, &rooms).await;
     let _membership = state.membership_gate.write().await;
     let seen = crate::socketio::confirm_note(seen, &state, &io, &rooms).await;
-    let _message_commit = state.retention_policy_lock.lock().await;
+    let _message_commit = state.retention_policy_lock.write().await;
     let mut guard = store.write().await;
     if guard.data.community_roles_revision != input.expected_revision {
         return json_error(StatusCode::CONFLICT, "Roles changed; reload before saving");
@@ -1911,7 +1911,7 @@ async fn commit_member_roles(
         }
     }
     let seen = crate::socketio::confirm_note(seen, state, &io, &[]).await;
-    let _message_commit = state.retention_policy_lock.lock().await;
+    let _message_commit = state.retention_policy_lock.write().await;
     let mut guard = state.server_center.write().await;
     let held = guard.data.member_community_roles.get(&user_id).cloned().unwrap_or_default();
     let next = decide(&guard.data, &held)?;
