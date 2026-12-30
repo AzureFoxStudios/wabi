@@ -33,6 +33,7 @@
 	import { mediaUrl } from '$lib/mediaUrl';
 	import WhiteboardCanvas from './WhiteboardCanvas.svelte';
 	import WhiteboardToolbar from './WhiteboardToolbar.svelte';
+	import WhiteboardZoomBar from './WhiteboardZoomBar.svelte';
 	import WhiteboardFlowBar from './WhiteboardFlowBar.svelte';
 	import WhiteboardMathRecognize from './WhiteboardMathRecognize.svelte';
 	import WhiteboardBoardSettings from './WhiteboardBoardSettings.svelte';
@@ -493,6 +494,7 @@
 					{readOnly}
 					flow={$player}
 				/>
+				<WhiteboardZoomBar />
 				<WhiteboardToolbar {boardId} {readOnly} />
 				<!-- Over the board: in the bar it would push the board away under the finger that selects. -->
 				{#if selectedStrokeCount > 0 && !readOnly}
@@ -668,12 +670,12 @@
 		justify-items: center;
 		pointer-events: none;
 	}
-	/* Said while somebody draws: it leaves the tool's options free. */
+	/* Said while somebody draws: it leaves the tool's options and the zoom free. */
 	.wb-notice--drawing {
-		inset-block: auto 12px;
+		inset-block: auto 64px;
 	}
 	.has-flow .wb-notice--drawing {
-		inset-block-end: 68px;
+		inset-block-end: 120px;
 	}
 	.wb-notice > :global(*) {
 		background-color: var(--w-bg);

@@ -242,6 +242,12 @@ function takeBack(stroke: Stroke, way: Way): boolean {
  * The area of the stroke being painted (board space), or null. The renderer uses this
  * to clip recomposites to just the region the in-flight stroke touched.
  */
+/** Where something is painted on this layer. An older app says the whole layer when it does not know. */
+export function paintedArea(layerId: string): { x: number; y: number; width: number; height: number } | null {
+	const rect = paintLayers.get(layerId)?.used;
+	return rect ? { x: rect.minX, y: rect.minY, width: rect.maxX - rect.minX, height: rect.maxY - rect.minY } : null;
+}
+
 export function getRasterStrokeDirtyBounds(layerId: string): Rect | null {
 	return openStroke(layerId)?.rect ?? null;
 }

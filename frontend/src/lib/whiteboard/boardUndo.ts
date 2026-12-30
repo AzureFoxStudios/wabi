@@ -106,7 +106,7 @@ export function takeStep({ changes, layerId: before }: DrawnStep, board: Board &
 		if (!was) elements.delete(id);
 		// Erased by somebody else, or there again.
 		if (!was || !now === !!is) continue;
-		const alone = (field: string) => BY_THEMSELVES.includes(field) || (now?.type !== 'stroke' && (field === 'x' || field === 'y'));
+		const alone = (field: string) => BY_THEMSELVES.includes(field) || (now?.type !== 'stroke' && ['x', 'y', 'angle'].includes(field));
 		const next = now ? back(now, was, is!, alone) : was as unknown as BoardElement;
 		// The layer it was on can be gone.
 		if (next !== now) elements.set(id, layers.has(next.layerId) ? next : { ...next, layerId: now?.layerId ?? layerToDrawOn([...layers.values()], '') } as BoardElement);

@@ -1,6 +1,6 @@
 import type { WhiteboardLayer } from './boardTypes';
 
-const transforms = new Set(['x', 'y', 'width', 'height', 'rotation', 'points', 'layerId']);
+const transforms = new Set(['x', 'y', 'width', 'height', 'rotation', 'angle', 'points', 'layerId']);
 /** Local editing aids. Remote authoritative state must still be applied. */
 export function layerAllowsUpdate(layer: WhiteboardLayer | undefined, changes: Record<string, unknown>): boolean {
  if (layer?.locked) return false;

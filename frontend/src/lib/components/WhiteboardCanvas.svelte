@@ -3,11 +3,15 @@
 	import { onMount, onDestroy } from 'svelte';
 	import { get } from 'svelte/store';
 	import { boardStore, elements, layers, viewport, activeTool, selection, canUndo, canRedo, policy } from '$lib/whiteboard/boardStore';
-	import { HANDLE_CURSORS, hitTestHandle } from '$lib/whiteboard/coords';
+	import { mayErase } from '$lib/whiteboard/boardElements';
+	import { boardOpened, forThisBoard, notForBoard, pressedAt } from '$lib/whiteboard/boardKeys';
+	import { forBoard, putInClipboard, takeFromClipboard, type Carried } from '$lib/whiteboard/boardClipboard';
+	import type { WhiteboardLayer } from '$lib/whiteboard/boardTypes';
 	import { renderPaperPattern } from '$lib/whiteboard/paperPattern';
 	import type { ToolType } from '$lib/whiteboard/boardStore';
 	import { renderElements, renderLayersWithBlend, renderSelectionBox, renderHandles, renderDrawPreview, renderSelectionRect, renderRemoteCursors, preloadImage } from '$lib/whiteboard/boardRenderer';
-	import { screenToBoard, getSelectionBBox, getSelectionHandles, movableOf, pickElement } from '$lib/whiteboard/coords';
+	import { angleOf, boardToScreen, frameOf, getSelectionBBox, getSelectionHandles, handleCursor, hitTestElement, hitTestHandle, middleOf, movableOf, pickElement, screenToBoard, turned } from '$lib/whiteboard/coords';
+	import { roundFine } from '$lib/whiteboard/penLine';
 	import type { BoardElement, CodeElement } from '$lib/whiteboard/elementTypes';
 	import { generateElementId } from '$lib/whiteboard/elementTypes';
 	import { drawFlowDots, drawFlowHandle, drawFlowHints, drawFlowLinkSelected, flowFigures, FLOW_COLORS, type FlowHint } from '$lib/whiteboard/flowDraw';
@@ -15,7 +19,7 @@
 	import { pilingUp } from '$lib/whiteboard/flowSim';
 	import { FLOW_TRAVEL_MS, type FlowView } from '$lib/whiteboard/flowPlayer';
 	import { flowHandleParts, flowNameWanted, setFlowNames } from '$lib/whiteboard/flowTool';
-	import { getToolHandler, onTextPlacement, type ToolPointerEvent, type ToolInteraction, type TextPlacement } from '$lib/whiteboard/tools';
+	import { getToolHandler, nudgeSelection, onTextPlacement, type ToolPointerEvent, type ToolInteraction, type TextPlacement } from '$lib/whiteboard/tools';
 	import { broadcastCursor } from '$lib/whiteboard/boardSync';
 	import { getRasterStrokeDirtyBounds } from '$lib/whiteboard/rasterLayers';
 	import { dequeueWhiteboardImport, queueWhiteboardImport, whiteboardPendingImports, type PendingWhiteboardImport } from '$lib/whiteboard/whiteboardSurface';
@@ -70,6 +74,7 @@
 	let textEditing = false;
 	let textEditX = 0;
 	let textEditY = 0;
+	let textEditAngle = 0;
 	let textEditValue = '';
 	let textEditPlacement: TextPlacement | null = null;
 	// Non-null while re-editing an existing element (double-click): commit
@@ -81,6 +86,8 @@
 	let textEditColor = '#111111';
 	let textEditFontFamily = 'sans-serif';
 	let pasteCount = 0;
+	/** Where things were pasted last, and how often there. */
+	let pastedAt: { x: number; y: number; times: number } | null = null;
 	let resizeObserver: ResizeObserver;
 	/** The board is no longer on screen here. What is still under way does nothing more. */
 	let closed = false;
@@ -225,11 +232,11 @@
 		if (sel.size > 0) {
 			const currentLayers = get(layers);
 			const selectedEls = els.filter((e) => sel.has(e.id) && currentLayers.find((layer) => layer.id === e.layerId)?.visible !== false);
-			const bbox = getSelectionBBox(movableOf(selectedEls));
-			if (bbox) {
-				renderSelectionBox(intCtx, bbox, vp);
+			const frame = frameOf(movableOf(selectedEls));
+			if (frame) {
+				renderSelectionBox(intCtx, frame, vp);
 				// The flow tool does not size or turn; its own handles are there instead.
-				if (get(activeTool) !== 'flow' && !readOnly) renderHandles(intCtx, getSelectionHandles(bbox, vp, 12));
+				if (get(activeTool) !== 'flow' && !readOnly) renderHandles(intCtx, getSelectionHandles(frame, vp));
 			}
 		}
 		renderFlowOverlay(intCtx, els, sel, vp);
@@ -360,11 +367,15 @@
 		// so mouse strokes render at full width instead of 70%.
 		const isMouse = e.pointerType === 'mouse';
 		const pressure = isMouse ? 1 : (e.pressure || 0.5);
-		return { boardX: board.x, boardY: board.y, screenX: sx, screenY: sy, pressure, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey || e.metaKey, altKey: e.altKey, button: e.button };
+		return { boardX: board.x, boardY: board.y, screenX: sx, screenY: sy, pressure, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey || e.metaKey, altKey: e.altKey, button: e.button, touch: e.pointerType === 'touch' };
 	}
+	const whyNotOn = ({ name, visible, locked }: WhiteboardLayer): string =>
+		$_(visible === false ? 'wb.layer_is_hidden' : locked ? 'wb.layer_is_locked' : 'wb.layer_content_is_locked', { values: { name } });
 	function handlePointerDown(e: PointerEvent) {
 		if (textEditing) return;
 		containerEl?.focus();
+		// Words marked elsewhere would stay so, and be what Ctrl+C takes.
+		window.getSelection()?.removeAllRanges();
 		if (e.button === 1) {
 			e.preventDefault();
 			const panHandler = getToolHandler('pan');
@@ -377,13 +388,12 @@
 		if (readOnly && (drawingTools.has(toolType) || toolType === 'eraser')) return;
 		const editingLayer = get(boardStore).layers.find(layer => layer.id === get(boardStore).activeLayerId);
 		if ((drawingTools.has(toolType) || toolType === 'eraser') && editingLayer) {
-			const { name, visible, locked, lockPixels, mode } = editingLayer;
+			const { visible, locked, lockPixels, mode } = editingLayer;
 			// Shapes are erased on every layer that shows, and flow parts find one for themselves.
 			const all = get(boardStore).layers, flowLayer = toolType === 'flow' && all.find(({ id }) => id === resolveFlowLayerId(all, editingLayer.id));
 			const hidden = visible === false && !(flowLayer && layerAllowsNewContent(flowLayer)) && (toolType !== 'eraser' || mode === 'raster');
-			const why = hidden ? 'wb.layer_is_hidden' : locked ? 'wb.layer_is_locked' : lockPixels ? 'wb.layer_content_is_locked' : '';
 			// The pen says why nothing comes out of it.
-			if (why) return setImportError($_(why, { values: { name } }));
+			if (hidden || locked || lockPixels) return setImportError(whyNotOn(hidden ? editingLayer : { ...editingLayer, visible: true }));
 		}
 		const handler = getToolHandler(toolType);
 		currentInteraction = handler.onPointerDown(makeToolEvent(e));
@@ -517,9 +527,16 @@
 	}
 	function handleKeyDown(e: KeyboardEvent) {
 		if (textEditing) { if (e.key === 'Escape') commitTextEdit(); return; }
-		const tag = (e.target as HTMLElement)?.tagName;
-		if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement)?.isContentEditable || document.querySelector('[role=dialog]')) return;
+		if (notForBoard(e)) return;
 		const ctrl = e.ctrlKey || e.metaKey;
+		const way = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[e.key];
+		if (way && !ctrl && !e.altKey) {
+			if (readOnly || !forThisBoard(e)) return;
+			// One dot of the board, or one on screen when that is more: a step one cannot see is none.
+			const step = (e.shiftKey ? 10 : 1) * Math.max(1, 1 / get(viewport).zoom);
+			if (nudgeSelection(way[0] * step, way[1] * step, e.repeat)) e.preventDefault();
+			return;
+		}
 		if (!ctrl && !e.altKey) {
 			const toolMap: Record<string, ToolType> = { v: 'select', s: 'select', p: 'pen', d: 'pen', e: 'eraser', l: 'line', r: 'rect', o: 'ellipse', a: 'arrow', t: 'text', f: 'flow' };
 			const key = e.key.toLowerCase();
@@ -548,7 +565,7 @@
 	const unsubTextPlacement = onTextPlacement((placement) => {
 		const vp = get(viewport);
 		const screen = { x: (placement.x - vp.x) * vp.zoom, y: (placement.y - vp.y) * vp.zoom };
-		textEditing = true; textEditX = screen.x; textEditY = screen.y; textEditValue = '';
+		textEditing = true; textEditX = screen.x; textEditY = screen.y; textEditValue = ''; textEditAngle = 0;
 		textEditPlacement = placement; textEditExistingId = null; textEditIsCode = false;
 		textEditFontSize = placement.style.fontSize || 16;
 		textEditColor = placement.style.strokeColor || '#111111';
@@ -578,10 +595,10 @@
 			const layer = state.layers.find((candidate) => candidate.id === el.layerId);
 			if (layer && layer.visible === false) continue;
 			if (el.locked) continue;
-			if (board.x < el.x - tolerance || board.x > el.x + el.width + tolerance) continue;
-			if (board.y < el.y - tolerance || board.y > el.y + el.height + tolerance) continue;
-			const screenPos = { x: (el.x - vp.x) * vp.zoom, y: (el.y - vp.y) * vp.zoom };
-			textEditing = true; textEditX = screenPos.x; textEditY = screenPos.y;
+			if (!hitTestElement(el, board.x, board.y, tolerance)) continue;
+			// Its first letter stays where it is, also when it is turned.
+			const screenPos = boardToScreen(...cornerOf(el), vp);
+			textEditing = true; textEditX = screenPos.x; textEditY = screenPos.y; textEditAngle = angleOf(el);
 			textEditExistingId = el.id;
 			textEditIsCode = el.type === 'code';
 			textEditPlacement = null;
@@ -601,6 +618,18 @@
 		}
 	}
 
+	/** Where the first letter is. */
+	function cornerOf(el: BoardElement): [number, number] {
+		const { x, y } = turned(el, middleOf(el), angleOf(el));
+		return [x, y];
+	}
+	/** A thing turns around its middle, and that moves when the text gets longer. So the thing moves to keep its first letter where it is. */
+	function keepsCorner(el: BoardElement | undefined, { width, height }: { width: number; height: number }): { x?: number; y?: number } {
+		if (!el || !angleOf(el)) return {};
+		const [x, y] = cornerOf(el), middle = turned({ x: x + width / 2, y: y + height / 2 }, { x, y }, angleOf(el));
+		return { x: roundFine(middle.x - width / 2), y: roundFine(middle.y - height / 2) };
+	}
+
 	function commitTextEdit() {
 		const value = textEditValue;
 		if (textEditExistingId) {
@@ -610,6 +639,7 @@
 					const measures = buildCodeElement({ id, x: 0, y: 0, zIndex: 0, layerId: '', code: value, language: '', fontSize: textEditFontSize });
 					const existing = get(boardStore).elements.find((el) => el.id === id) as CodeElement | undefined;
 					boardStore.updateElement(id, {
+						...keepsCorner(existing, measures),
 						code: value,
 						fontSize: textEditFontSize,
 						width: measures.width,
@@ -618,7 +648,8 @@
 					});
 				} else {
 					const measures = buildTextElement({ id, x: 0, y: 0, zIndex: 0, layerId: '', text: value, fontSize: textEditFontSize, fontFamily: textEditFontFamily, strokeColor: '#111111', strokeWidth: 1, fillColor: 'transparent' });
-					boardStore.updateElement(id, { text: value, width: measures.width, height: measures.height });
+					const existing = get(boardStore).elements.find((el) => el.id === id);
+					boardStore.updateElement(id, { ...keepsCorner(existing, measures), text: value, width: measures.width, height: measures.height });
 				}
 			} else {
 				boardStore.deleteElements([id]);
@@ -705,10 +736,55 @@
 		});
 	}
 
+	/** Whoever marks words somewhere on the page wants those, and next to the board there can be a chat. */
+	function handleCopy(e: ClipboardEvent, cut = false) {
+		if (!e.clipboardData || textEditing || !forThisBoard(e) || window.getSelection()?.toString()) return;
+		let state = get(boardStore);
+		if (cut && !readOnly) {
+			// What stays on the board because of a lock is not cut out, and would be there twice after pasting.
+			const goes = mayErase(state, state.selection), held = !goes.length && state.elements.find(({ id }) => state.selection.has(id));
+			const layer = held && state.layers.find(({ id }) => id === held.layerId);
+			if (layer) { e.preventDefault(); return setImportError(whyNotOn({ ...layer, visible: true })); }
+			state = { ...state, selection: new Set(goes) };
+		}
+		const taken = putInClipboard(e.clipboardData, boardId, state);
+		if (!taken.length) return;
+		e.preventDefault();
+		if (cut && !readOnly) boardStore.deleteElements(taken);
+	}
+
+	/** Where the pointer is over the board, or else the middle of it. Pasted there again, it lies a bit aside. */
+	function pasteSpot(): { x: number; y: number } {
+		const over = lastPointerX > 0 && lastPointerY > 0 && lastPointerX < canvasWidth && lastPointerY < canvasHeight;
+		const vp = get(viewport), spot = screenToBoard(over ? lastPointerX : canvasWidth / 2, over ? lastPointerY : canvasHeight / 2, vp);
+		pastedAt = pastedAt && pastedAt.x === spot.x && pastedAt.y === spot.y ? { ...spot, times: pastedAt.times + 1 } : { ...spot, times: 0 };
+		return { x: spot.x + pastedAt.times * 20 / vp.zoom, y: spot.y + pastedAt.times * 20 / vp.zoom };
+	}
+
+	async function pasteThings(carried: Carried): Promise<void> {
+		const { layers, activeLayerId } = get(boardStore), layer = layers.find(({ id }) => id === activeLayerId);
+		if (layer && !layerAllowsNewContent(layer)) return setImportError(whyNotOn(layer));
+		const forThis = boardId;
+		let spot = pasteSpot();
+		const { elements: things, missing } = await forBoard(carried, forThis);
+		if (closed || boardId !== forThis || readOnly) return;
+		const box = getSelectionBBox(movableOf(things));
+		// A copy that covers what it was made of looks as if nothing had happened.
+		if (box && things.some(({ id }) => get(boardStore).elements.some((one) => one.id === id)) && Math.hypot(spot.x - box.x - box.width / 2, spot.y - box.y - box.height / 2) < 5) spot = pasteSpot();
+		if (box) boardStore.pasteElements(things, spot.x - box.x - box.width / 2, spot.y - box.y - box.height / 2);
+		if (box) boardStore.setTool('select');
+		if (missing) setImportError($_('wb.paste_missing', { values: { count: missing } }));
+	}
+
 	async function handlePaste(e: ClipboardEvent) {
-		if (textEditing || readOnly) return;
+		if (readOnly || textEditing || !forThisBoard(e)) return;
 		const items = e.clipboardData?.items;
 		if (!items) return;
+		const carried = takeFromClipboard(e.clipboardData!);
+		if (carried) {
+			e.preventDefault();
+			return void pasteThings(carried);
+		}
 		for (const item of items) {
 			if (item.type.startsWith('image/')) {
 				e.preventDefault();
@@ -735,13 +811,13 @@
 		if ($activeTool === 'select' && $selection.size > 0 && !readOnly) {
 			// Check if pointer is over a resize/rotate handle
 			const selEls = movableOf($elements.filter((e) => $selection.has(e.id)));
-			const bbox = getSelectionBBox(selEls);
-			if (bbox) {
-				const handles = getSelectionHandles(bbox, $viewport, 12);
+			const frame = frameOf(selEls);
+			if (frame) {
+				const handles = getSelectionHandles(frame, $viewport);
 				const hit = hitTestHandle(handles, lastPointerX, lastPointerY, 22);
 				if (hit) {
 					if (hit.position === 'rotate') return 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'16\' height=\'16\'%3E%3Ccircle cx=\'8\' cy=\'8\' r=\'6\' fill=\'none\' stroke=\'%236366f1\' stroke-width=\'1.5\'/%3E%3Cpath d=\'M8 2 L8 4 M8 12 L8 14 M2 8 L4 8 M12 8 L14 8\' stroke=\'%236366f1\' stroke-width=\'1.5\' fill=\'none\'/%3E%3C/svg%3E") 8 8, auto';
-					return HANDLE_CURSORS[hit.position];
+					return handleCursor(hit.position, frame.angle);
 				}
 			}
 		}
@@ -755,7 +831,7 @@
 		if (boardId) { setActiveFontScope(boardId); void loadFontsForBoard(boardId); }
 	});
 	const unsubFontsLoaded = onFontsLoaded(() => requestRender());
-	$: if (boardId) { setActiveFontScope(boardId); void loadFontsForBoard(boardId); }
+	$: if (boardId) { setActiveFontScope(boardId); void loadFontsForBoard(boardId); boardOpened(); }
 	onDestroy(() => {
 		closed = true;
 		resizeObserver?.disconnect();
@@ -774,14 +850,14 @@
 	}
 </script>
 
-<svelte:window on:keydown={handleKeyDown} on:keyup={handleKeyUp} />
+<svelte:window on:pointerdown|capture={(event) => pressedAt(event.target)} on:keydown={handleKeyDown} on:keyup={handleKeyUp} on:copy={handleCopy} on:cut={(event) => handleCopy(event, true)} on:paste={handlePaste} />
 
-<div class="whiteboard-canvas-container" bind:this={containerEl} role="region" aria-label={$_('wb.canvas_label')} on:paste={handlePaste} on:dragenter={handleDragEnter} on:dragover={handleDragOver} on:dragleave={handleDragLeave} on:drop={handleDrop} tabindex="-1">
+<div class="whiteboard-canvas-container" bind:this={containerEl} role="region" aria-label={$_('wb.canvas_label')} on:dragenter={handleDragEnter} on:dragover={handleDragOver} on:dragleave={handleDragLeave} on:drop={handleDrop} tabindex="-1">
 	<canvas bind:this={baseCanvas} class="whiteboard-layer base-layer"></canvas>
 	<canvas bind:this={interactionCanvas} class="whiteboard-layer interaction-layer" style="cursor: {cursorStyle}" on:pointerdown={handlePointerDown} on:pointermove={handlePointerMove} on:pointerup={handlePointerUp} on:pointercancel={handlePointerCancel} on:wheel|preventDefault={handleWheel} on:dblclick={handleDoubleClick} on:contextmenu|preventDefault></canvas>
 
 	{#if textEditing}
-		<textarea bind:this={textOverlay} class="text-edit-overlay" class:is-code={textEditIsCode} style="left: {textEditX}px; top: {textEditY}px; font-size: {Math.max(11, textEditFontSize * get(viewport).zoom)}px;{textEditIsCode ? '' : ` color: ${textEditColor};`}" bind:value={textEditValue} on:blur={commitTextEdit} on:keydown={handleTextKeydown}></textarea>
+		<textarea bind:this={textOverlay} class="text-edit-overlay" class:is-code={textEditIsCode} style="left: {textEditX}px; top: {textEditY}px; transform: rotate({textEditAngle}rad); transform-origin: 0 0; font-size: {Math.max(11, textEditFontSize * get(viewport).zoom)}px;{textEditIsCode ? '' : ` color: ${textEditColor};`}" bind:value={textEditValue} on:blur={commitTextEdit} on:keydown={handleTextKeydown}></textarea>
 	{/if}
 
 	{#if importPreviewCards.length > 0 || importError || isDragHover}

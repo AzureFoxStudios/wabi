@@ -1,6 +1,6 @@
 import type { BoardDocument } from './boardStore';
 import type { BoardElement, StrokeElement } from './elementTypes';
-import { getSelectionBBox } from './coords';
+import { angleOf, getSelectionBBox, middleOf } from './coords';
 import { preloadImage, renderLayersWithBlend } from './boardRenderer';
 import { flowElementToSvg, restingFigures } from './flowDraw';
 import { placeFlowLinks } from './flowMap';
@@ -159,6 +159,8 @@ function elementToSvg(el: BoardElement, ctx: SvgContext): string {
 	if (el.opacity !== undefined && el.opacity < 0.999) {
 		attrs.push(`opacity="${fmtNum(el.opacity)}"`);
 	}
+	const angle = angleOf(el), middle = middleOf(el);
+	if (angle) attrs.push(`transform="rotate(${fmtNum((angle * 180) / Math.PI)} ${fmtNum(dx(middle.x))} ${fmtNum(dy(middle.y))})"`);
 	const gOpen = attrs.length > 0 ? `<g ${attrs.join(' ')}>` : '';
 	const gClose = attrs.length > 0 ? '</g>' : '';
 

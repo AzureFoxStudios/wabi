@@ -2,8 +2,8 @@ import { replacementUrl, shownUrl, signedUploadUrl } from '../fileLinks/uploadLi
 import { isWaiting } from '../fileLinks/uploadLinks';
 import type { WhiteboardViewport } from './boardTypes';
 import type { BoardElement, Point, StrokeElement, MathElement } from './elementTypes';
-import type { BBox, Handle } from './coords';
-import { boardToScreen } from './coords';
+import type { BBox, Frame, Handle } from './coords';
+import { angleOf, boardToScreen, getElementBBox, getSelectionHandles, middleOf, turned } from './coords';
 import type { WhiteboardLayer } from './boardTypes';
 import { sortWhiteboardLayers, WHITEBOARD_BLEND_MODES } from './layers';
 import { boardFile } from './boardFiles';
@@ -118,19 +118,7 @@ export function renderElements(
 		const layer = visibleLayers.get(el.layerId || '') || null;
 		if (layer && layer.visible === false) continue;
 		ctx.globalAlpha = Math.max(0, Math.min(1, el.opacity * (layer ? layerOpacity.get(layer.id) ?? 1 : 1)));
-		switch (el.type) {
-			case 'stroke': renderStroke(ctx, el); break;
-			case 'line': renderLine(ctx, el); break;
-			case 'rect': renderRect(ctx, el); break;
-			case 'ellipse': renderEllipse(ctx, el); break;
-			case 'arrow': renderArrow(ctx, el); break;
-			case 'text': renderText(ctx, el); break;
-			case 'code': renderCode(ctx, el); break;
-			case 'image': renderImage(ctx, el); break;
-			case 'math': renderMath(ctx, el); break;
-			case 'flow-node':
-			case 'flow-link': drawFlowElement(ctx, el, figures); break;
-		}
+		drawElement(ctx, el, figures);
 	}
 	ctx.globalAlpha = 1;
 	ctx.restore();
@@ -194,7 +182,7 @@ function drawLayer(layerId: string, els: BoardElement[], part: Box, scale: numbe
 	ctx.save();
 	ctx.translate(-left, -top);
 	ctx.scale(scale, scale);
-	drawSortedElements(ctx, els.filter((el) => !isEmpty(shared(grown(getElementBBox(el), LAYER_MARGIN), part))), figures);
+	drawSortedElements(ctx, els.filter((el) => !isEmpty(shared(grown(drawnBox(el), LAYER_MARGIN), part))), figures);
 	ctx.restore();
 	const drawing = { canvas, ctx, scale, left, top, contentKey, lastUsed: ++layerCacheClock };
 	layerCanvasCache.set(layerId, drawing);
@@ -222,34 +210,8 @@ function drawSortedElements(ctx: CanvasRenderingContext2D, els: BoardElement[], 
 	const sorted = [...els].sort((a, b) => a.zIndex - b.zIndex);
 	for (const el of sorted) {
 		ctx.globalAlpha = Math.max(0, Math.min(1, el.opacity ?? 1));
-		// Locked element indicator: diagonal strike-through
-		if (el.locked) {
-			ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-			ctx.lineWidth = 1;
-			ctx.setLineDash([3, 3]);
-			ctx.beginPath();
-			ctx.moveTo(el.x + 2, el.y + 2);
-			ctx.lineTo(el.x + (el.width || 0) - 2, el.y + (el.height || 0) - 2);
-			ctx.stroke();
-			ctx.beginPath();
-			ctx.moveTo(el.x + (el.width || 0) - 2, el.y + 2);
-			ctx.lineTo(el.x + 2, el.y + (el.height || 0) - 2);
-			ctx.stroke();
-			ctx.setLineDash([]);
-		}
-		switch (el.type) {
-			case 'stroke': renderStroke(ctx, el); break;
-			case 'line': renderLine(ctx, el); break;
-			case 'rect': renderRect(ctx, el); break;
-			case 'ellipse': renderEllipse(ctx, el); break;
-			case 'arrow': renderArrow(ctx, el); break;
-			case 'text': renderText(ctx, el); break;
-			case 'code': renderCode(ctx, el); break;
-			case 'image': renderImage(ctx, el); break;
-			case 'math': renderMath(ctx, el); break;
-			case 'flow-node':
-			case 'flow-link': drawFlowElement(ctx, el, figures); break;
-		}
+		if (el.locked) drawTurned(ctx, el, () => strikeThrough(ctx, el));
+		drawElement(ctx, el, figures);
 	}
 	ctx.globalAlpha = 1;
 }
@@ -274,47 +236,6 @@ function drawElementsToCtx(
 	ctx.restore();
 }
 
-/**
- * Compute the board-space bounding box of a single element. Strokes use their
- * point cloud; all other element types use their x/y/width/height rect (which
- * may have negative extents, e.g. ellipses). A small pad guards stroke width
- * and soft-edge shadow bleed; the layer-level LAYER_MARGIN provides the bulk of
- * the safety margin.
- */
-function getElementBBox(el: BoardElement): Box {
-	if (el.type === 'stroke') {
-		const pts = (el as StrokeElement).points;
-		if (pts.length === 0) {
-			return { minX: el.x, minY: el.y, maxX: el.x + (el.width || 0), maxY: el.y + (el.height || 0) };
-		}
-		let minX = Infinity;
-		let minY = Infinity;
-		let maxX = -Infinity;
-		let maxY = -Infinity;
-		for (const p of pts) {
-			if (p.x < minX) minX = p.x;
-			if (p.y < minY) minY = p.y;
-			if (p.x > maxX) maxX = p.x;
-			if (p.y > maxY) maxY = p.y;
-		}
-		const size = el.strokeWidth || 1;
-		const hardness = typeof el.hardness === 'number' ? Math.max(0, Math.min(1, el.hardness)) : 1;
-		const soft = hardness < 0.999 ? (1 - hardness) * size * 2 : 0;
-		const pad = size / 2 + soft;
-		return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
-	}
-	const x = el.x;
-	const y = el.y;
-	const w = el.width || 0;
-	const h = el.height || 0;
-	const minX = Math.min(x, x + w);
-	const maxX = Math.max(x, x + w);
-	const minY = Math.min(y, y + h);
-	const maxY = Math.max(y, y + h);
-	const pad = (el.type === 'line' || el.type === 'arrow') ? (el.strokeWidth || 1) / 2 : 0;
-	return withLetters(el, { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad });
-}
-
 const lettersCache = new WeakMap<BoardElement, { font: string; box: Box }>();
 
 /** `box` with the letters that stand out of it: whoever pulls at a text makes its box smaller, not the letters. */
@@ -331,13 +252,32 @@ function withLetters(el: BoardElement, box: Box): Box {
 	return all;
 }
 
+/** The upright box around a thing and its letters, as it is on the board. */
+function uprightBox(el: BoardElement): Box {
+	const own = getElementBBox(el.type === 'text' || el.type === 'code' ? { ...el, angle: 0 } : el);
+	const box = withLetters(el, { minX: own.x, minY: own.y, maxX: own.x + own.width, maxY: own.y + own.height });
+	const angle = el.type === 'text' || el.type === 'code' ? angleOf(el) : 0;
+	if (!angle) return box;
+	const middle = middleOf(own), corners = [[box.minX, box.minY], [box.maxX, box.minY], [box.minX, box.maxY], [box.maxX, box.maxY]].map(([x, y]) => turned({ x, y }, middle, angle));
+	const xs = corners.map(({ x }) => x), ys = corners.map(({ y }) => y);
+	return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
+}
+
+/** The part of the board a thing is drawn on, with the width of its line and its soft edge. */
+function drawnBox(el: BoardElement): Box {
+	const { minX, minY, maxX, maxY } = uprightBox(el), size = el.strokeWidth || 0;
+	const hardness = typeof el.hardness === 'number' ? Math.max(0, Math.min(1, el.hardness)) : 1;
+	const pad = size / 2 + (el.type === 'stroke' && hardness < 0.999 ? (1 - hardness) * size * 2 : 0);
+	return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
+}
+
 function computeLayerBBox(els: BoardElement[]): Box {
 	let minX = Infinity;
 	let minY = Infinity;
 	let maxX = -Infinity;
 	let maxY = -Infinity;
 	for (const el of els) {
-		const b = getElementBBox(el);
+		const b = drawnBox(el);
 		if (b.minX < minX) minX = b.minX;
 		if (b.minY < minY) minY = b.minY;
 		if (b.maxX > maxX) maxX = b.maxX;
@@ -479,6 +419,51 @@ export function renderLayersWithBlend(
 // ---------------------------------------------------------------------------
 // Element renderers
 // ---------------------------------------------------------------------------
+
+/** Everything `draw` puts on the canvas is turned as far as the thing is. */
+function drawTurned(ctx: CanvasRenderingContext2D, el: BoardElement, draw: () => void): void {
+	const angle = angleOf(el);
+	if (!angle) return draw();
+	const { x, y } = middleOf(el);
+	ctx.save();
+	ctx.translate(x, y);
+	ctx.rotate(angle);
+	ctx.translate(-x, -y);
+	draw();
+	ctx.restore();
+}
+
+function drawElement(ctx: CanvasRenderingContext2D, el: BoardElement, figures: ReadonlyMap<string, string>): void {
+	drawTurned(ctx, el, () => {
+		switch (el.type) {
+			case 'stroke': renderStroke(ctx, el); break;
+			case 'line': renderLine(ctx, el); break;
+			case 'rect': renderRect(ctx, el); break;
+			case 'ellipse': renderEllipse(ctx, el); break;
+			case 'arrow': renderArrow(ctx, el); break;
+			case 'text': renderText(ctx, el); break;
+			case 'code': renderCode(ctx, el); break;
+			case 'image': renderImage(ctx, el); break;
+			case 'math': renderMath(ctx, el); break;
+			case 'flow-node':
+			case 'flow-link': drawFlowElement(ctx, el, figures); break;
+		}
+	});
+}
+
+/** Something locked has a faint cross through it. */
+function strikeThrough(ctx: CanvasRenderingContext2D, { x, y, width = 0, height = 0 }: BoardElement): void {
+	ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+	ctx.lineWidth = 1;
+	ctx.setLineDash([3, 3]);
+	ctx.beginPath();
+	ctx.moveTo(x + 2, y + 2);
+	ctx.lineTo(x + width - 2, y + height - 2);
+	ctx.moveTo(x + width - 2, y + 2);
+	ctx.lineTo(x + 2, y + height - 2);
+	ctx.stroke();
+	ctx.setLineDash([]);
+}
 
 function renderStroke(ctx: CanvasRenderingContext2D, el: StrokeElement): void {
 	const pts = el.points;
@@ -895,24 +880,31 @@ export function renderGrid(ctx: CanvasRenderingContext2D, viewport: WhiteboardVi
 // Selection overlays
 // ---------------------------------------------------------------------------
 
-export function renderSelectionBox(ctx: CanvasRenderingContext2D, bbox: BBox, viewport: WhiteboardViewport): void {
-	const tl = boardToScreen(bbox.x, bbox.y, viewport);
-	const br = boardToScreen(bbox.x + bbox.width, bbox.y + bbox.height, viewport);
-	const sw = br.x - tl.x;
-	const sh = br.y - tl.y;
-
+export function renderSelectionBox(ctx: CanvasRenderingContext2D, frame: Frame, viewport: WhiteboardViewport): void {
+	const corners = getSelectionHandles(frame, viewport).filter(({ position }) => position.length === 2);
 	ctx.strokeStyle = '#6366f1';
 	ctx.lineWidth = 1.5;
 	ctx.setLineDash([6, 3]);
-	ctx.strokeRect(tl.x, tl.y, sw, sh);
+	ctx.beginPath();
+	for (const { x, y } of corners) ctx.lineTo(x, y);
+	ctx.closePath();
+	ctx.stroke();
 	ctx.setLineDash([]);
 }
 
 export function renderHandles(ctx: CanvasRenderingContext2D, handles: Handle[]): void {
 	const size = 12;
+	const [top, turn] = ['n', 'rotate'].map((position) => handles.find((h) => h.position === position));
+	if (top && turn) {
+		ctx.strokeStyle = '#6366f1';
+		ctx.lineWidth = 1;
+		ctx.beginPath();
+		ctx.moveTo(top.x, top.y);
+		ctx.lineTo(turn.x, turn.y);
+		ctx.stroke();
+	}
 	for (const h of handles) {
 		if (h.position === 'rotate') {
-			// Rotate handle: circle with crosshair
 			ctx.fillStyle = '#ffffff';
 			ctx.strokeStyle = '#6366f1';
 			ctx.lineWidth = 1.5;
@@ -920,15 +912,6 @@ export function renderHandles(ctx: CanvasRenderingContext2D, handles: Handle[]):
 			ctx.arc(h.x, h.y, size / 2 + 2, 0, Math.PI * 2);
 			ctx.fill();
 			ctx.stroke();
-			// Line from bbox center to rotate handle
-			ctx.strokeStyle = 'rgba(99,102,241,0.4)';
-			ctx.lineWidth = 1;
-			ctx.setLineDash([3, 3]);
-			ctx.beginPath();
-			ctx.moveTo(h.x, h.y);
-			ctx.lineTo(h.x, h.y + 6);
-			ctx.stroke();
-			ctx.setLineDash([]);
 		} else {
 			ctx.fillStyle = '#ffffff';
 			ctx.strokeStyle = '#6366f1';
@@ -948,19 +931,8 @@ export function renderDrawPreview(
 	ctx.scale(viewport.zoom, viewport.zoom);
 	ctx.translate(-viewport.x, -viewport.y);
 	ctx.globalAlpha = previewEl.opacity;
-	switch (previewEl.type) {
-		case 'stroke': renderStroke(ctx, previewEl); break;
-		case 'line': renderLine(ctx, previewEl); break;
-		case 'rect': renderRect(ctx, previewEl); break;
-		case 'ellipse': renderEllipse(ctx, previewEl); break;
-		case 'arrow': renderArrow(ctx, previewEl); break;
-		case 'text': renderText(ctx, previewEl); break;
-		case 'code': renderCode(ctx, previewEl); break;
-		case 'image': renderImage(ctx, previewEl); break;
-		case 'math': renderMath(ctx, previewEl); break;
-		case 'flow-node':
-		case 'flow-link': drawFlowElement(ctx, previewEl, restingFigures([previewEl])); break;
-	}
+	drawElement(ctx, previewEl, restingFigures([previewEl]));
+
 	ctx.restore();
 }
 

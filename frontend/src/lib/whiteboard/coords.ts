@@ -1,6 +1,7 @@
 import type { WhiteboardViewport } from './boardTypes';
 import type { WhiteboardLayer } from './boardTypes';
 import type { BoardElement, Point } from './elementTypes';
+import { sortWhiteboardLayers } from './layers';
 import { distToFlowCurve, flowCurveOf, flowCurvePoint, flowLinkLabelHalfWidth, isFlowLink, placeFlowLinks } from './flowMap';
 
 // ---------------------------------------------------------------------------
@@ -26,7 +27,21 @@ export interface BBox {
 	height: number;
 }
 
-export function getElementBBox(el: BoardElement): BBox {
+type Spot = { x: number; y: number };
+
+const TURNS: ReadonlySet<string> = new Set(['rect', 'ellipse', 'text', 'code', 'image', 'math']);
+/** How far it is drawn turned around its middle. */
+export const angleOf = (el: BoardElement): number => TURNS.has(el.type) && Number.isFinite(el.angle) ? el.angle! : 0;
+export const middleOf = ({ x, y, width, height }: BBox): Spot => ({ x: x + width / 2, y: y + height / 2 });
+
+/** Where a place goes when everything turns around `middle`. */
+export function turned({ x, y }: Spot, middle: Spot, angle: number): Spot {
+	const cos = Math.cos(angle), sin = Math.sin(angle), dx = x - middle.x, dy = y - middle.y;
+	return { x: middle.x + dx * cos - dy * sin, y: middle.y + dx * sin + dy * cos };
+}
+
+/** The box a thing fills before it is turned. A line can go up or to the left, its box does not. */
+function boxOf(el: BoardElement): BBox {
 	if (el.type === 'stroke' && el.points.length > 0) {
 		let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
 		for (const p of el.points) {
@@ -37,7 +52,16 @@ export function getElementBBox(el: BoardElement): BBox {
 		}
 		return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 	}
-	return { x: el.x, y: el.y, width: el.width, height: el.height };
+	return normalizeRect(el.x, el.y, el.width || 0, el.height || 0);
+}
+
+/** The upright box around a thing, as it is on the board. */
+export function getElementBBox(el: BoardElement): BBox {
+	const box = boxOf(el), angle = angleOf(el);
+	if (!angle) return box;
+	const cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle)), middle = middleOf(box);
+	const width = box.width * cos + box.height * sin, height = box.width * sin + box.height * cos;
+	return { x: middle.x - width / 2, y: middle.y - height / 2, width, height };
 }
 
 export function getSelectionBBox(elements: BoardElement[]): BBox | null {
@@ -97,8 +121,9 @@ export function hitTestElement(el: BoardElement, px: number, py: number, toleran
 		return distToFlowCurve(curve, px, py) <= tolerance;
 	}
 
-	// For shapes with fill, test bbox
-	const bbox = getElementBBox(el);
+	// For shapes with fill, test their box
+	const bbox = boxOf(el), angle = angleOf(el);
+	if (angle) ({ x: px, y: py } = turned({ x: px, y: py }, middleOf(bbox), -angle));
 	const pad = tolerance;
 	return (
 		px >= bbox.x - pad &&
@@ -116,13 +141,16 @@ export function pickElement(
 	layers: WhiteboardLayer[] = []
 ): BoardElement | null {
 	let best: BoardElement | null = null;
-	let bestZ = -Infinity;
+	let bestLayer = -1, bestZ = -Infinity;
+	const sorted = sortWhiteboardLayers(layers);
 	for (const el of placeFlowLinks(elements)) {
 		if (el.locked) continue;
-		const layer = layers.find((candidate) => candidate.id === el.layerId);
+		const at = sorted.findIndex((candidate) => candidate.id === el.layerId), layer = sorted[at];
 		if (layer && (layer.visible === false || layer.lockPosition || layer.lockPixels || layer.locked)) continue;
-		if (hitTestElement(el, px, py, tolerance) && el.zIndex > bestZ) {
+		// What lies on top is what one sees there: first the layer counts, then the place in it.
+		if ((at > bestLayer || (at === bestLayer && el.zIndex > bestZ)) && hitTestElement(el, px, py, tolerance)) {
 			best = el;
+			bestLayer = at;
 			bestZ = el.zIndex;
 		}
 	}
@@ -144,41 +172,46 @@ export interface Handle {
 	y: number;
 }
 
-export function getSelectionHandles(bbox: BBox, vp: WhiteboardViewport, size: number): Handle[] {
-	const tl = boardToScreen(bbox.x, bbox.y, vp);
-	const br = boardToScreen(bbox.x + bbox.width, bbox.y + bbox.height, vp);
-	const mx = (tl.x + br.x) / 2;
-	const my = (tl.y + br.y) / 2;
-	const cx = (tl.x + br.x) / 2;
-	const cy = (tl.y + br.y) / 2;
-	const rotDist = Math.max(40, Math.hypot(br.x - tl.x, br.y - tl.y) / 2 + 16);
-	const rotX = cx;
-	const rotY = cy - rotDist;
+/** The frame around what is selected. One thing alone has it turned the way it is turned itself. */
+export interface Frame extends BBox {
+	angle?: number;
+}
+
+export function frameOf(selected: BoardElement[]): Frame | null {
+	const [only, ...others] = selected;
+	return only && !others.length && angleOf(only) ? { ...boxOf(only), angle: angleOf(only) } : getSelectionBBox(selected);
+}
+
+/** A handle is caught this far from its middle. */
+const REACH = 11;
+/** Between the handles of a small thing there has to be room to take hold of the thing itself. */
+const LEAST_SIDE = 2 * REACH + 16;
+
+export function getSelectionHandles(frame: Frame, vp: WhiteboardViewport): Handle[] {
+	const { zoom } = vp, { angle = 0 } = frame, middle = boardToScreen(frame.x + frame.width / 2, frame.y + frame.height / 2, vp);
+	const w = Math.max(LEAST_SIDE, frame.width * zoom) / 2, h = Math.max(LEAST_SIDE, frame.height * zoom) / 2;
+	const at = (position: HandlePosition, x: number, y: number): Handle => ({ position, ...turned({ x: middle.x + x, y: middle.y + y }, middle, angle) });
 	return [
-		{ position: 'nw', x: tl.x, y: tl.y },
-		{ position: 'n', x: mx, y: tl.y },
-		{ position: 'ne', x: br.x, y: tl.y },
-		{ position: 'e', x: br.x, y: my },
-		{ position: 'se', x: br.x, y: br.y },
-		{ position: 's', x: mx, y: br.y },
-		{ position: 'sw', x: tl.x, y: br.y },
-		{ position: 'w', x: tl.x, y: my },
-		{ position: 'rotate', x: rotX, y: rotY }
+		at('nw', -w, -h), at('n', 0, -h), at('ne', w, -h), at('e', w, 0), at('se', w, h), at('s', 0, h), at('sw', -w, h), at('w', -w, 0),
+		at('rotate', 0, -h - 30)
 	];
 }
 
-/** The arrow over a handle points the way it is pulled. Only the one that turns has none of its own. */
-export const HANDLE_CURSORS: Record<Exclude<HandlePosition, 'rotate'>, string> = {
-	nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize',
-	n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize'
-};
+const AROUND: HandlePosition[] = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'];
+const ARROWS = ['ns-resize', 'nesw-resize', 'ew-resize', 'nwse-resize'];
+/** The arrow over a handle points the way it is pulled, also on something that is turned. The one that turns has none of its own. */
+export const handleCursor = (position: Exclude<HandlePosition, 'rotate'>, angle = 0): string =>
+	ARROWS[(((AROUND.indexOf(position) + Math.round(angle / (Math.PI / 4))) % 4) + 4) % 4];
 
 export function hitTestHandle(handles: Handle[], sx: number, sy: number, size: number): Handle | null {
 	let best: Handle | null = null;
 	let bestDist = Infinity;
-	const radius = Math.max(10, size / 2);
+	const [a, b] = [handles.find(({ position }) => position === 'nw'), handles.find(({ position }) => position === 'se')];
 	for (const h of handles) {
 		const dist = Math.hypot(sx - h.x, sy - h.y);
+		// A finger catches it from further away, but not so far that a small thing itself can no longer be taken hold of.
+		const toMiddle = a && b ? Math.hypot(h.x - (a.x + b.x) / 2, h.y - (a.y + b.y) / 2) : Infinity;
+		const radius = Math.max(REACH, Math.min(size / 2, toMiddle / 2));
 		if (dist <= radius && dist < bestDist) {
 			best = h;
 			bestDist = dist;
@@ -200,6 +233,9 @@ export function normalizeRect(x: number, y: number, w: number, h: number): BBox 
 	};
 }
 
+/** Small enough for things that lie 40,000 apart to be on one screen. */
+export const LEAST_ZOOM = 0.02;
+
 export function clampZoom(zoom: number): number {
-	return Math.max(0.1, Math.min(10, zoom));
+	return Math.max(LEAST_ZOOM, Math.min(10, zoom));
 }

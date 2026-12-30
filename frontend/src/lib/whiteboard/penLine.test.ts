@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import { get } from 'svelte/store';
 import { renderElements } from './boardRenderer';
 import { boardStore } from './boardStore';
-import { getSelectionBBox, getSelectionHandles, hitTestElement } from './coords';
+import { frameOf, getSelectionHandles, hitTestElement } from './coords';
 import type { BoardElement, Point, StrokeElement } from './elementTypes';
 import { goAlong, handwriting, NOTE, type Device, type Sample } from './handwriting.fixture';
 import { matchSymbol } from './mathRecognition';
@@ -351,7 +351,7 @@ describe('a stored line', () => {
 		expect(strokes()[0].points).not.toEqual(line.points);
 		expect(short(strokes()[0])).toBe(true);
 		const sized = strokes()[0].points;
-		const turn = getSelectionHandles(getSelectionBBox(strokes())!, get(boardStore).viewport, 12).find(({ position }) => position === 'rotate')!;
+		const turn = getSelectionHandles(frameOf(strokes())!, get(boardStore).viewport).find(({ position }) => position === 'rotate')!;
 		use('select', [turn, { x: turn.x + 40, y: turn.y + 5 }]);
 		expect(strokes()[0].points).not.toEqual(sized);
 		expect(short(strokes()[0])).toBe(true);

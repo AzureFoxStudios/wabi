@@ -398,6 +398,10 @@ function duplicateElements(ids: string[]): void {
 	change((s) => fromState(s, elemOps.duplicateElements(toState(s), ids, notifyPatch)));
 }
 
+function pasteElements(from: BoardElement[], dx: number, dy: number): void {
+	change((s) => fromState(s, elemOps.pasteElements(toState(s), from, dx, dy, notifyPatch)));
+}
+
 /** A change that came from somebody else. */
 function fromOthers(s: BoardState, partial: Partial<BoardState>): BoardState {
 	const next = fromState(s, partial);
@@ -567,7 +571,9 @@ function tellStep(changes: Difference[]): void {
 	for (const { was, is } of inLayers) if (!was) notifyPatch('layer:create', is);
 	if (gone.length) notifyPatch('delete', { ids: gone.map(({ id }) => id) });
 	for (const { was, is } of inElements) if (!was) notifyPatch('create', is);
-	for (const one of inElements) if (one.was && one.is) notifyPatch('update', { id: one.id, changes: fields(one) });
+	// What it did not have before has to be said as well: left out, the others would keep it.
+	const said = (changes: Thing) => Object.fromEntries(Object.entries(changes).map(([field, value]) => [field, value ?? (field === 'angle' ? 0 : null)]));
+	for (const one of inElements) if (one.was && one.is) notifyPatch('update', { id: one.id, changes: said(fields(one)) });
 	for (const one of inLayers) if (one.was && one.is) notifyPatch('layer:update', { id: one.id, changes: fields(one) });
 	for (const { id, is } of inLayers) if (!is) notifyPatch('layer:delete', { id });
 	notifyPatch('replace', { document: null });
@@ -763,6 +769,7 @@ export const boardStore = {
 	deleteElements,
 	reorderElement,
 	duplicateElements,
+	pasteElements,
 	addElementSilent,
 	updateElementSilent,
 	deleteElementsSilent,
