@@ -4,7 +4,7 @@
 	import type { Message, Emoji, User } from '$lib/socket';
 	import { _ } from '$lib/i18n';
 	import { reactionPresentation } from './reactionPresentation';
-	import { people } from './streamPeople';
+	import { userLookup } from '$lib/userLookupStore';
 	import { reactionEntries, reactionRoleMessages } from '$lib/reactionRoles';
 	import { listedRoles } from '$lib/serverRoles';
 
@@ -40,7 +40,7 @@
 	$: reactions = reactionEntries(message.reactions, $reactionRoleMessages[message.id]?.rules, $listedRoles)
 		.map(({ emojiId, userIds, roleName }) => {
 			const emoji = emojis.find((candidate) => candidate.id === emojiId);
-			const presentation = reactionPresentation(userIds, $people, currentUser, $_('messages.unknown_user'));
+			const presentation = reactionPresentation(userIds, $userLookup, currentUser, $_('messages.unknown_user'));
 			const name = emoji?.displayName || emoji?.name || emojiId;
 			const roleHint = roleName
 				? $_(presentation.userReacted ? 'reaction_roles.chip_leave' : 'reaction_roles.chip_get', { values: { role: roleName } })

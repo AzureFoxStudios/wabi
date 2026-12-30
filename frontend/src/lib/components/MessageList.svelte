@@ -57,8 +57,8 @@
 	import { spoilerKeepsClick } from './message/spoilerClick';
 	import { saveAttachment, saveBlob } from './message/attachmentDownload';
 	import { copyOrShow } from './message/copyOrShow';
-	import { authorOf, people } from './message/streamPeople';
-	import { getUserByUsername } from '$lib/userLookupStore';
+	import { authorOf } from './message/streamPeople';
+	import { getUserByUsername, userLookup } from '$lib/userLookupStore';
 	import { coverAgain, isCovered, uncover } from '$lib/spoilers';
 	import { quotedWords, quoteState } from '$lib/messageQuote';
 	import { longpress } from '$lib/actions/longpress';
@@ -501,7 +501,7 @@
 
 	function resolveLocalNicknameForMessage(message: Message, author?: User): string {
 		if (!$displayEnhancementSettingsStore.localNicknamesEnabled) return '';
-		const resolvedUser = author || authorOf(message, $people);
+		const resolvedUser = author || authorOf(message, $userLookup);
 		if (resolvedUser) {
 			const key = getUserIdentityKey(resolvedUser);
 			return key ? $localNicknamesStore[key] || '' : '';
@@ -512,7 +512,7 @@
 
 	function getMessageDisplayUsername(message: Message, author?: User): string {
 		const fallback = (message.user || '').trim();
-		const resolved = author || authorOf(message, $people);
+		const resolved = author || authorOf(message, $userLookup);
 		const baseName = $displayEnhancementSettingsStore.removeNicknamesEnabled
 			? resolved?.username || fallback || get(_)('messages.unknown_user')
 			: fallback || resolved?.username || get(_)('messages.unknown_user');
@@ -537,7 +537,7 @@
 	function handleUsernameClick(event: MouseEvent, message: Message, resolvedUser?: User): void {
 		const target = event.currentTarget as HTMLElement | null;
 		if (!target || !$displayEnhancementSettingsStore.clickableMentionsEnabled) return;
-		const user = resolvedUser || authorOf(message, $people);
+		const user = resolvedUser || authorOf(message, $userLookup);
 		if (!user) return;
 		openUserPopoutForUser(user, target);
 	}
@@ -549,7 +549,7 @@
 		event.stopPropagation();
 		const target = event.currentTarget as HTMLElement | null;
 		if (!target) return;
-		const user = resolvedUser || authorOf(message, $people);
+		const user = resolvedUser || authorOf(message, $userLookup);
 		if (!user) return;
 		openUserPopoutForUser(user, target);
 	}
@@ -558,7 +558,7 @@
 	function openMentioned(mention: HTMLElement): void {
 		const name = (mention.dataset.refId || mention.textContent || '').trim().replace(/^@/, '');
 		const everybody = mentionsEverybody(name);
-		const user = everybody ? undefined : getUserByUsername(name, $people);
+		const user = everybody ? undefined : getUserByUsername(name, $userLookup);
 		if (user) openUserPopoutForUser(user, mention);
 		else showToast(get(_)(everybody ? 'msgl.mention_everyone' : 'msgl.mention_nobody', { values: { name: everybody ? `@${name}` : name } }), 'info');
 	}
@@ -1988,7 +1988,7 @@
 {#if entriesBefore[0]?.above.length}<StreamEntries entries={entriesBefore[0].above} cards={projectCards} news={projectNews} channelId={activeChannelId} />{/if}
 {#each visibleMessages as message, localIndex (rowKeys[localIndex])}
 	{@const mark = streamMarks[localIndex]}
-	{@const author = authorOf(message, $people)}
+	{@const author = authorOf(message, $userLookup)}
 	{@const displayUsername = getMessageDisplayUsername(message, author)}
 	{@const replyToMsg = getReplyToMessage(message.replyTo)}
 	{@const groupedWithPrevious = mark?.groupedWithPrevious ?? false}
