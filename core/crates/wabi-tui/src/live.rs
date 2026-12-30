@@ -21,12 +21,13 @@ use rust_socketio::{ClientBuilder, Event, Payload};
 use serde_json::{json, Value};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
 use tokio::sync::mpsc;
 
 use crate::app::{BgMsg, Message};
+use crate::room::Change;
 
 /// Outbound commands sent to the emitter thread (which owns the Client).
 pub(crate) enum LiveCmd {
@@ -40,8 +41,6 @@ pub(crate) enum LiveCmd {
 #[derive(Debug, Default)]
 pub struct LiveHealth {
     connected: AtomicBool,
-    /// Last inbound live event, ms since epoch (staleness guard for polling).
-    pub last_event_ms: AtomicU64,
 }
 
 impl LiveHealth {
@@ -50,9 +49,6 @@ impl LiveHealth {
     }
     fn set_connected(&self, v: bool) {
         self.connected.store(v, Ordering::Relaxed);
-    }
-    pub fn mark_event(&self, now_ms: u64) {
-        self.last_event_ms.store(now_ms, Ordering::Relaxed);
     }
 }
 
@@ -110,7 +106,6 @@ impl LiveClient {
                 let health = health.clone();
                 move |_payload: Payload, client: rust_socketio::RawClient| {
                     health.set_connected(true);
-                    health.mark_event(now_ms());
                     // Safe here: callbacks run on the client's own thread.
                     // Presence join, then the requested channel room.
                     // join-channel takes a bare string payload.
@@ -162,11 +157,9 @@ impl LiveClient {
             })
             .on("message", {
                 let tx = tx.clone();
-                let health = health.clone();
                 move |payload: Payload, _client: rust_socketio::RawClient| {
                     if let Some(v) = payload_value(&payload) {
                         if let Some((ch, msg)) = parse_inbound_message(&v) {
-                            health.mark_event(now_ms());
                             if tx
                                 .blocking_send(BgMsg::LiveMessage {
                                     channel_id: ch,
@@ -180,16 +173,19 @@ impl LiveClient {
                     }
                 }
             })
+            .on("message-deleted", on_change(&tx, |v| Some(Change::Gone(text_of(v, "messageId")?))))
+            .on("message-edited", on_change(&tx, |v| {
+                Some(Change::Edited { id: text_of(v, "messageId")?, text: text_of(v, "newText")? })
+            }))
+            .on("channel-messages-cleared", on_change(&tx, |_| Some(Change::Cleared)))
             .on("typing", {
                 let tx = tx.clone();
-                let health = health.clone();
                 move |payload: Payload, _client: rust_socketio::RawClient| {
                     if let Some(v) = payload_value(&payload) {
                         let ch = v.get("channelId").and_then(|x| x.as_str()).unwrap_or("");
                         if let Some(u) = v.get("usernames").and_then(|x| x.as_array()) {
                             if let Some(name) = u.first().and_then(|x| x.as_str()) {
                                 if !name.is_empty() && !ch.is_empty() {
-                                    health.mark_event(now_ms());
                                     if tx
                                         .blocking_send(BgMsg::LiveTyping {
                                             channel_id: ch.to_string(),
@@ -349,6 +345,27 @@ fn parse_inbound_message(v: &Value) -> Option<(String, Message)> {
     ))
 }
 
+fn text_of(v: &Value, field: &str) -> Option<String> {
+    v.get(field)?.as_str().map(str::to_string)
+}
+
+fn room_change(v: &Value, read: fn(&Value) -> Option<Change>) -> Option<BgMsg> {
+    Some(BgMsg::LiveChange { channel_id: text_of(v, "channelId")?, change: read(v)? })
+}
+
+fn on_change(
+    tx: &mpsc::Sender<BgMsg>,
+    read: fn(&Value) -> Option<Change>,
+) -> impl FnMut(Payload, rust_socketio::RawClient) + Send + Sync + 'static {
+    let tx = tx.clone();
+    move |payload, _client| {
+        let Some(change) = payload_value(&payload).and_then(|v| room_change(&v, read)) else { return };
+        if tx.blocking_send(change).is_err() {
+            tracing::warn!("bg channel closed; live event dropped");
+        }
+    }
+}
+
 /// Server sends `userId` as `"user-123"` (stable id) or occasionally a raw
 /// number string. Pull the numeric part; guests resolve to 0.
 fn parse_user_num(s: &str) -> Option<i64> {
@@ -358,13 +375,6 @@ fn parse_user_num(s: &str) -> Option<i64> {
         .parse::<i64>()
         .ok()
         .or(Some(0))
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -431,6 +441,15 @@ mod tests {
         assert_eq!(msg.timestamp, 1_800);
         assert_eq!(msg.message_type, "text");
         assert!(msg.encrypted);
+    }
+
+    #[test]
+    fn a_change_without_its_room_or_message_is_ignored() {
+        let gone = |v: &Value| Some(Change::Gone(text_of(v, "messageId")?));
+        let read = room_change(&json!({ "channelId": "ch_1", "messageId": "m1" }), gone);
+        assert!(matches!(read, Some(BgMsg::LiveChange { channel_id, change: Change::Gone(id) }) if channel_id == "ch_1" && id == "m1"));
+        assert!(room_change(&json!({ "channelId": "ch_1" }), gone).is_none());
+        assert!(room_change(&json!({ "messageId": "m1" }), gone).is_none());
     }
 
     #[test]

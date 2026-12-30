@@ -17,11 +17,13 @@
 		stickerMode?: boolean;
 		favoriteIds?: string[];
 		editFavorites?: boolean;
+		/** Skin tones wait behind their sign: which signs have some, whose stand open right now, and which ones those are. */
+		tones?: { behind: (emoji: Emoji) => boolean; open: string; shown: ReadonlySet<string>; toggle: (emoji: Emoji) => void };
 		emptyTitle?: string;
 		emptyHint?: string;
 		search?: HTMLInputElement;
 	}
-	let { emojis, groups = [], groupTools, onsection, stickerMode = false, favoriteIds = [], editFavorites = false, emptyTitle = '', emptyHint = '', search }: Props = $props();
+	let { emojis, groups = [], groupTools, onsection, stickerMode = false, favoriteIds = [], editFavorites = false, tones, emptyTitle = '', emptyHint = '', search }: Props = $props();
 	const dispatch = createEventDispatcher<{ select: { emoji: Emoji }; favorite: { emoji: Emoji } }>();
 	const id = $props.id();
 	let grid: HTMLDivElement;
@@ -69,6 +71,30 @@
 			grid.scrollTop = start + (next - top) * pitch;
 			scroll = grid.scrollTop;
 		}
+	}
+
+	/** Tones come and go right behind their sign: the chosen emoji and the focus go along with what they stand on. */
+	async function toggleTones(emoji: Emoji) {
+		if (!tones) return;
+		const chosen = emojis[selected], inGrid = grid.contains(document.activeElement);
+		const row = gridRow(sections, emojis.indexOf(emoji), columns), start = scroll;
+		tones.toggle(emoji);
+		await tick();
+		const at = emojis.indexOf(emoji);
+		selected = chosen ? emojis.indexOf(chosen) : -1;
+		if (chosen && selected < 0) selected = at; // it was one of the tones
+		// Tones of an earlier sign that close would pull this one away from the finger.
+		const moved = gridRow(sections, at, columns) - row;
+		if (moved) {
+			grid.scrollTop = start + moved * pitch;
+			scroll = grid.scrollTop;
+			await tick();
+		}
+		if (inGrid) grid.querySelector<HTMLButtonElement>('[data-tones="' + at + '"]')?.focus({ preventScroll: true });
+	}
+	export function closeTones() {
+		const emoji = emojis.find((one) => one.id === tones?.open);
+		if (emoji) void toggleTones(emoji);
 	}
 
 	function choose(index: number) {
@@ -141,7 +167,8 @@
 		{@const name = emoji.displayName?.trim() || emoji.name.replace(/[_-]+/g, ' ')}
 		{@const starred = stars.has(emoji.id)}
 		{@const sound = stickerMode && bundledSticker(emoji.name, emoji.url)?.track}
-		<div class="emoji-cell" style:height={pitch - gap + 'px'}>
+		{@const isTone = tones?.shown.has(emoji.id)}
+		<div class="emoji-cell" class:tone={isTone} style:height={pitch - gap + 'px'}>
 			<button type="button" class="emoji-btn" class:active={selected === at} data-index={at} id={id + '-' + at}
 				tabindex={at === tabIndex ? 0 : -1}
 				onclick={() => choose(at)} onkeydown={event => handleKey(event, at)}
@@ -167,6 +194,16 @@
 				aria-label={$_('emoji_ui.favorite_toggle', { values: { name } })}
 				title={$_(starred ? 'emoji_ui.unfavorite' : 'emoji_ui.favorite')}>
 				<Icon name="star" size={stickerMode ? 15 : 12} />
+			</button>
+			{/if}
+			{#if tones && !editFavorites && !isTone && tones.behind(emoji)}
+			<button type="button" class="tones-btn" aria-expanded={emoji.id === tones.open} data-tones={at}
+				tabindex={at === tabIndex ? 0 : -1}
+				onclick={event => { event.stopPropagation(); void toggleTones(emoji); }}
+				onkeydown={event => { if (/^(?:Arrow|Page|Home|End)/.test(event.key)) handleKey(event, at); }}
+				aria-label={$_('emoji_ui.skin_tones_of', { values: { name } })}
+				title={$_('emoji_ui.skin_tones')}>
+				<Icon name="chevRight" size={12} />
 			</button>
 			{/if}
 		</div>
@@ -242,6 +279,24 @@
 	.favorite-btn:hover { color: var(--w-text); background: var(--w-raise); }
 	.favorite-btn[aria-pressed='true'] { color: var(--w-sig); }
 	.favorite-btn[aria-pressed='true'] :global(path) { fill: currentColor; }
+	.tones-btn {
+		position: absolute;
+		right: 0;
+		bottom: 0;
+		display: grid;
+		place-items: center;
+		width: 20px;
+		height: 20px;
+		padding: 0;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: none;
+		color: var(--w-mute);
+		cursor: pointer;
+	}
+	.tones-btn:hover, .tones-btn[aria-expanded='true'] { color: var(--w-text); background: var(--w-raise); }
+	.tones-btn[aria-expanded='true'] :global(svg) { transform: rotate(180deg); }
+	.emoji-cell.tone { border-radius: var(--radius-md); background: color-mix(in srgb, var(--w-raise) 55%, transparent); }
 	.emoji-empty { grid-column: 1 / -1; padding: 18px 8px; }
 	.mark { position: absolute; top: 2px; right: 2px; display: none; }
 	.mark.editing { display: block; }
@@ -249,6 +304,8 @@
 	.mark.starred :global(path) { fill: currentColor; }
 	@media (pointer: coarse), (max-width: 599px) {
 		.mark { display: block; }
+		/* Below and beside the middle of the 48 px cell: a tap there takes the emoji. */
+		.tones-btn { width: 22px; height: 22px; place-items: end; padding: 3px; }
 		.emoji-grid:not(.sticker-grid) .favorite-btn { display: none; }
 		.favorite-btn { opacity: 1; }
 		.sticker-grid .favorite-btn { width: 44px; height: 44px; place-items: start end; padding: 6px; }

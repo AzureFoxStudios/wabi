@@ -159,6 +159,57 @@ export function searchEmojiLibrary(catalog: readonly Emoji[], query: string): Em
 	return results.sort((a, b) => a.rank - b.rank || compareLibrary(a.item, b.item)).map(row => row.item);
 }
 
+const TONE = /-1F3F[B-F]/gi;
+/** Two people in two tones are written as two people with a sign between them. The sign for both of them has an id of its own. */
+const PAIRS = new Map([
+	['1F468-200D-1F91D-200D-1F468', '1F46C'], // men holding hands
+	['1F469-200D-1F91D-200D-1F468', '1F46B'], // woman and man holding hands
+	['1F469-200D-1F91D-200D-1F469', '1F46D'], // women holding hands
+	['1F9D1-200D-2764-200D-1F48B-200D-1F9D1', '1F48F'], // kiss
+	['1F9D1-200D-2764-200D-1F9D1', '1F491'], // couple with heart
+	['1FAF1-200D-1FAF2', '1F91D'] // handshake
+]);
+const isStandard = (emoji: Emoji): boolean => !emoji.isCustom && emoji.source !== 'custom' && (emoji.type || 'emoji') === 'emoji';
+const isToned = (emoji: Emoji): boolean => isStandard(emoji) && emoji.id.search(TONE) > 0;
+/** One hand in five skin tones is one emoji: this is the same for all of them. */
+function signOf(emoji: Emoji): string {
+	const plain = emoji.id.toUpperCase().replace(TONE, '').replace(/-FE0F/g, '');
+	return isToned(emoji) ? PAIRS.get(plain) ?? plain : plain;
+}
+
+/** The skin tones of a catalog by their sign, and the signs it has without a tone. */
+const signs = new WeakMap<readonly Emoji[], { plain: Set<string>; tones: Map<string, Emoji[]> }>();
+function signsOf(catalog: readonly Emoji[]) {
+	let known = signs.get(catalog);
+	if (known) return known;
+	known = { plain: new Set(), tones: new Map() };
+	for (const emoji of catalog) {
+		if (!isStandard(emoji)) continue;
+		const sign = signOf(emoji);
+		if (!isToned(emoji)) known.plain.add(sign);
+		else if (!known.tones.get(sign)?.push(emoji)) known.tones.set(sign, [emoji]);
+	}
+	for (const list of known.tones.values()) list.sort((a, b) => a.id.length - b.id.length || a.id.localeCompare(b.id));
+	signs.set(catalog, known);
+	return known;
+}
+
+/** The other skin tones of an emoji, or nothing. */
+export type ToneLookup = (emoji: Emoji) => Emoji[];
+export function skinTones(catalog: readonly Emoji[]): ToneLookup {
+	const { tones } = signsOf(catalog);
+	return (emoji) => isStandard(emoji) ? (tones.get(signOf(emoji)) ?? []).filter((other) => other.id !== emoji.id) : [];
+}
+
+export const asksForTone = (query: string): boolean => /tone|\bskin\b|\b(?:light|medium|dark)\b/i.test(query.replace(/_/g, ' '));
+
+/** Who types a skin tone gets it. Anybody else gets each sign once, and only when the sign itself was found: "ark" is no search for "dark". */
+function onceEach(found: Emoji[], catalog: readonly Emoji[], query: string): Emoji[] {
+	if (asksForTone(query)) return found;
+	const { plain } = signsOf(catalog);
+	return found.filter((emoji) => !isToned(emoji) || !plain.has(signOf(emoji)));
+}
+
 export function isEssentialEmoji(emoji: Emoji): boolean {
 	return !emoji.isCustom && (emoji.type || 'emoji') === 'emoji' && ESSENTIAL_RANK.has(emoji.id);
 }
@@ -237,7 +288,7 @@ export function filterEmojiLibrary(catalog: Emoji[], filter: EmojiLibraryFilter)
 	const query = filter.query?.trim() || '';
 
 	if (query) {
-		return searchEmojiLibrary(modeEntries, query);
+		return onceEach(searchEmojiLibrary(modeEntries, query), catalog, query);
 	}
 
 	let entries: Emoji[];

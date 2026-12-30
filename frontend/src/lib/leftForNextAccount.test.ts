@@ -103,9 +103,9 @@ test('a theme that was asked for before a sign-out does not dress the next perso
 });
 
 /** The real service worker with caches that remember, and a server that can go away. */
-function serviceWorker(old: Record<string, Response> = {}) {
+function serviceWorker(old: Record<string, Response> = {}, own: Record<string, Response> = {}) {
 	const handlers = new Map<string, (event: unknown) => void>();
-	const stores = new Map<string, Map<string, Response>>([['shell-cache-old', new Map(Object.entries(old))]]);
+	const stores = new Map<string, Map<string, Response>>([['shell-cache-old', new Map(Object.entries(old))], ['shell-cache-unversioned', new Map(Object.entries(own))]]);
 	const key = (request: string | { url: string }) => (typeof request === 'string' ? request : new URL(request.url).pathname);
 	const open = async (name: string) => {
 		if (!stores.has(name)) stores.set(name, new Map());
@@ -122,8 +122,8 @@ function serviceWorker(old: Record<string, Response> = {}) {
 	};
 	const pages = new Map<string, Response>();
 	vm.runInNewContext(readFileSync(new URL('../../static/sw.js', import.meta.url), 'utf8'), {
-		self: { location: { origin: 'https://wabi.test' }, clients: { claim: async () => {} }, addEventListener: (name: string, handler: (event: unknown) => void) => handlers.set(name, handler) },
-		URL, Response, Request, Promise, console,
+		self: { location: { origin: 'https://wabi.test' }, clients: { claim: async () => {}, matchAll: async () => [] }, addEventListener: (name: string, handler: (event: unknown) => void) => handlers.set(name, handler) },
+		URL, Response, Request, Promise, console, setTimeout: () => 0,
 		fetch: async (request: { url: string }) => {
 			const page = pages.get(new URL(request.url).pathname);
 			if (!page) throw new TypeError('no connection');
@@ -152,7 +152,7 @@ function serviceWorker(old: Record<string, Response> = {}) {
 const html = (text: string) => new Response(text, { headers: { 'content-type': 'text/html; charset=utf-8' } });
 
 test('the service worker keeps the app as the start page, never a file or an answer opened in a tab', async () => {
-	const sw = serviceWorker();
+	const sw = serviceWorker({}, { '/': html('the app') });
 	sw.pages.set('/', html('the app'));
 	expect(await sw.visit('/')).toBe('the app');
 	sw.pages.set('/uploads/a.png', new Response('private picture', { headers: { 'content-type': 'image/png' } }));
@@ -160,7 +160,7 @@ test('the service worker keeps the app as the start page, never a file or an ans
 	sw.pages.set('/api/user/export', html('private answer'));
 	sw.pages.set('/logo.svg', new Response('drawing', { headers: { 'content-type': 'image/svg+xml' } }));
 	for (const path of ['/uploads/a.png?lk=1&ls=signed', '/uploads/a.html', '/api/user/export', '/logo.svg']) await sw.visit(path);
-	const shell = [...sw.stores.entries()].find(([name]) => name.startsWith('shell-cache-') && name !== 'shell-cache-old')![1];
+	const shell = [...sw.stores.entries()].find(([name]) => name === 'shell-cache-unversioned')![1];
 	expect(await shell.get('/')!.clone().text()).toBe('the app');
 	expect([...shell.keys()]).toEqual(['/']);
 	// Without a connection the start page is the app, and a file does not pretend to be it.

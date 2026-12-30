@@ -27,7 +27,7 @@ unicode-width = "=0.2.0"
 tokio = { version = "1", features = ["full"] }
 
 # HTTP client
-reqwest = { version = "0.13", features = ["json"] }
+reqwest = { version = "0.13", features = ["json", "gzip"] }
 
 # Socket.IO live feed (matches server socketioxide 0.16.x / EIO4)
 rust_socketio = ">=0.6,<0.7"
