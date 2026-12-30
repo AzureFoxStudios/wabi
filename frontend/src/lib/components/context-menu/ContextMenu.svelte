@@ -304,6 +304,7 @@
 	/** Read when the menu opens, so a menu opened over a fullscreen element portals into it. */
 	let portalTarget: HTMLElement | undefined;
 	let inTopLayer = false;
+	const popovers = typeof HTMLElement !== 'undefined' && 'showPopover' in HTMLElement.prototype;
 	/** Bumped on every open, so a focus attempt left over from an earlier open does nothing. */
 	let openToken = 0;
 
@@ -327,7 +328,8 @@
 		if (typeof window === 'undefined') return;
 		if (isOpen) {
 			opener = returnFocus ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-			const above = over?.closest<HTMLElement>('[popover]:popover-open, dialog[open]') ?? null;
+			// A browser without popovers takes the selector for a mistake.
+			const above = over?.closest<HTMLElement>(popovers ? '[popover]:popover-open, dialog[open]' : 'dialog[open]') ?? null;
 			inTopLayer = !!above;
 			portalTarget = above ?? (document.fullscreenElement as HTMLElement | null) ?? document.body;
 			mediaQuery = window.matchMedia(SHEET_QUERY);
@@ -595,7 +597,7 @@
 
 	/** The top layer lies over every z-index, so a menu for something in there has to be in it too. */
 	function lift(node: HTMLElement, needed: boolean) {
-		if (!needed) return;
+		if (!needed || !popovers) return;
 		node.setAttribute('popover', 'manual');
 		node.showPopover();
 	}

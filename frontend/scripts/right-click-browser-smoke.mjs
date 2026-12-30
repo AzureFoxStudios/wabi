@@ -210,6 +210,23 @@ try {
 		await page.context().close();
 	});
 
+	// An older iPhone has no popovers, and its `closest` throws at a selector it doesn't know.
+	await right('a browser without popovers', async () => {
+		const context = await app.device({ deviceScaleFactor: 1 });
+		await context.addInitScript(() => {
+			delete HTMLElement.prototype.showPopover;
+			const closest = Element.prototype.closest;
+			Element.prototype.closest = function (selector) {
+				if (selector.includes(':popover-open')) throw new SyntaxError(`${selector} is not a valid selector`);
+				return closest.call(this, selector);
+			};
+		});
+		const page = await open(context);
+		await (await show(page, 'link')).click({ button: 'right' });
+		assert.deepEqual(await menu(page), MENUS.link);
+		await context.close();
+	});
+
 	const phone = await open(await app.device({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true }));
 	const touch = await phone.context().newCDPSession(phone);
 	const hold = async (x, y) => {

@@ -8,6 +8,7 @@ import { closedToOthers } from '$lib/tunnelDoor';
 import { addressForBrowser } from '$lib/tailcatConnection';
 import { hasShareSheet, shareOutAndSay } from '$lib/share/shareOut';
 import { copyToClipboard } from '$lib/shareToChannel';
+import { fileName } from './fileName';
 import type { Act, ThingWorld } from './thingItems';
 
 const say = (key: string): void => void toast(get(_)(key), { tone: 'error' });
@@ -21,15 +22,6 @@ export async function copyWords(what: string | (() => string | Promise<string>),
 		console.warn('[thing] copy failed', error);
 		say('thing_menu.copy_failed');
 	}
-}
-
-const ENDINGS: Record<string, string> = {
-	'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif', 'image/svg+xml': 'svg'
-};
-/** A title as a file name: without the characters Windows refuses, and with an ending for a picture that has none. */
-export function fileName(title: string, type = ''): string {
-	const name = title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().replace(/^\.+|[. ]+$/g, '') || 'file';
-	return ENDINGS[type] && !/\.[a-z0-9]{2,5}$/i.test(name) ? `${name}.${ENDINGS[type]}` : name;
 }
 
 /** A picture that is kept in the page itself. */
@@ -73,7 +65,7 @@ export async function storedFile(url: string, sealed?: { channelId: string; encr
 export async function downloadStored(name: string, url: string, sealed?: Parameters<typeof storedFile>[1]): Promise<unknown> {
 	if (sealed || /^(?:data|blob):/.test(url)) return downloadThing(name, () => storedFile(url, sealed));
 	try {
-		return await (await import('$lib/fileLinks/takeFile')).downloadFile(url, fileName(name));
+		return await (await import('$lib/fileLinks/takeFile')).downloadFile(url, fileName(name, '', url));
 	} catch (error) {
 		console.warn('[thing] download failed', error);
 		say('thing_menu.download_failed');
