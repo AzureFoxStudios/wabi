@@ -48,7 +48,8 @@ else: sys.exit('the stand-in for gh does not know: ' + ' '.join(words))
 NOTHING = {'closed': None, 'who_may': [], 'secrets': {}, 'variables': {}, 'breaks_at': ''}
 CLOSED = {'deployment_branch_policy': {'protected_branches': False, 'custom_branch_policies': True}}
 
-# Opens the key file as Android's own tool does, with that password and that name in it.
+# Opens the key file as Android's own tool does, with that password and that name in it. What it signs says so in
+# the words of build tools 37, one line for each way it is signed; the unsigned app below has those of older tools.
 APKSIGNER = r'''#!/usr/bin/env bash
 set -euo pipefail
 if [ "$1" = verify ]; then cat "${@: -1}"; exit; fi
@@ -56,7 +57,7 @@ if [ "$1" = verify ]; then cat "${@: -1}"; exit; fi
 openssl pkcs12 -in "$3" -passin "$9" -nokeys -clcerts 2> /dev/null > "${11}.pem"
 grep -q "friendlyName: $7" "${11}.pem"
 print=$(openssl x509 -in "${11}.pem" -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr A-F a-f)
-echo "Signer #1 certificate SHA-256 digest: $print" > "${11}"
+for way in V2 V3.0; do echo "$way Signer: certificate SHA-256 digest: $print"; done > "${11}"
 '''
 
 
@@ -178,9 +179,10 @@ class AndroidKey(unittest.TestCase):
             made = made or key
             self.assertEqual(key, made, step)
             half = self.github(breaks_at='')
-            # Builds go on as before in between, and nobody gets an app that the finished key could not update.
+            # Without the key a build signs as before in between. With the key alone it makes no file: that one could be any key.
             build = self.sign(**half['secrets'], **half['variables'])
-            self.assertEqual((build.returncode, 'cd' * 32 in build.stdout), (0, True), f'{step}: {build.stdout}{build.stderr}')
+            signs = 'WABI_ANDROID_KEY' not in half['secrets']
+            self.assertEqual((build.returncode, 'cd' * 32 in build.stdout), (0, True) if signs else (1, False), f'{step}: {build.stdout}{build.stderr}')
             code, seen = self.by_hand('yes')
             self.assertEqual(code, 0, f'{step}: {seen}')
             self.assertNotIn('Not finished', seen)
@@ -234,10 +236,11 @@ class AndroidKey(unittest.TestCase):
         before_there_was_one = self.sign(WABI_ANDROID_KEY='', WABI_ANDROID_CERT_SHA256='')
         self.assertEqual(before_there_was_one.returncode, 0, before_there_was_one.stderr)
         self.assertIn('cd' * 32, before_there_was_one.stdout)
-        for got_lost in ({'WABI_ANDROID_KEY': ''}, {'WABI_ANDROID_KEY': key, 'WABI_ANDROID_KEY_PASSWORD': ''}):
-            build = self.sign(**got_lost, WABI_ANDROID_CERT_SHA256=print_)
-            self.assertEqual(build.returncode, 1)
-            self.assertIn('GitHub has lost the key', build.stdout)
+        whole = {'WABI_ANDROID_KEY': key, 'WABI_ANDROID_KEY_PASSWORD': password, 'WABI_ANDROID_CERT_SHA256': print_}
+        for got_lost in whole:
+            build = self.sign(**{**whole, got_lost: ''})
+            self.assertEqual(build.returncode, 1, got_lost)
+            self.assertIn('GitHub has only a part', build.stdout)
         self.assertEqual(self.sign(WABI_ANDROID_KEY=key, WABI_ANDROID_KEY_PASSWORD=password, WABI_ANDROID_CERT_SHA256='ef' * 32).returncode, 1)
 
     def test_only_the_job_that_publishes_main_ever_sees_the_key(self):

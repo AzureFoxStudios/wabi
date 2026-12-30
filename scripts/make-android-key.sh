@@ -67,6 +67,7 @@ who_may() {
 two_copies() {
 	say '' "You need two copies of the key: put the whole folder $folder on a stick or into your password manager now." \
 		'The one at GitHub does not count, nobody gets it back from there.' \
+		"Show it to nobody: with that folder anybody can make an app that installs over people's Wabi." \
 		'Without the key no new Wabi installs over an old one any more. Everybody would have to remove the app, and with it their sign-in and the keys of their private chats.'
 }
 
