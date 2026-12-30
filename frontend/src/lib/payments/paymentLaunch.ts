@@ -50,19 +50,17 @@ export function doesConversationPaymentLaunchMatch(
 const LAUNCH_LASTS_MS = 60_000;
 
 /**
- * What the private chat on screen does about "Request payment" from the People list: open the sheet
- * for this person, wait until the server has said who may ask for money, refuse with a word, or drop
- * a request that is too old.
+ * "Request payment" from the People list, taken up once by the private chat with that person. True where
+ * the form should open now. A request that is too old is dropped, whichever chat finds it.
  */
-export function paymentLaunchStep(
+export function takeConversationPaymentLaunch(
 	launch: PendingConversationPaymentLaunch | null,
 	user: { id: string; dbUserId?: number | null } | null | undefined,
-	access: { loaded: boolean; canCreate: boolean },
 	now = Date.now()
-): 'none' | 'wait' | 'open' | 'refuse' | 'drop' {
-	if (!launch) return 'none';
-	if (now - launch.requestedAt > LAUNCH_LASTS_MS) return 'drop';
-	if (!doesConversationPaymentLaunchMatch(launch, user)) return 'none';
-	if (!access.loaded) return 'wait';
-	return access.canCreate ? 'open' : 'refuse';
+): boolean {
+	if (!launch) return false;
+	const tooOld = now - launch.requestedAt > LAUNCH_LASTS_MS;
+	if (!tooOld && !doesConversationPaymentLaunchMatch(launch, user)) return false;
+	clearConversationPaymentLaunch();
+	return !tooOld;
 }

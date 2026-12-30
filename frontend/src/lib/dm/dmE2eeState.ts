@@ -167,17 +167,18 @@ export async function refreshE2eeStatus(channelId: string): Promise<E2eeRoomStat
  */
 export async function prepareNewConversationEncryption(channelId: string): Promise<E2eeRoomStatus> {
 	await ensureE2eeDeviceRegistered();
-	let status = await refreshE2eeStatus(channelId);
-	if (status.enabled || status.serverReadableSelected || status.missingUserIds.length) return status;
+	const found = await getE2eeRoomStatus(channelId, false);
+	if (found.enabled || found.serverReadableSelected || found.missingUserIds.length) return remember(channelId, found);
 	try {
-		status = remember(channelId, await enableE2eeRoom(channelId));
+		// Nobody hears of a status that ends here: a message field would open for it, server-readable.
+		return remember(channelId, await enableE2eeRoom(channelId));
 	} catch (error) {
 		// Another participant may have enabled encryption or explicitly chosen
 		// server-readable mode while this device wrapped the room key.
-		status = await refreshE2eeStatus(channelId);
+		const status = await refreshE2eeStatus(channelId);
 		if (!status.enabled && !status.serverReadableSelected) throw error;
+		return status;
 	}
-	return status;
 }
 
 export async function chooseServerReadable(channelId: string): Promise<E2eeRoomStatus> {

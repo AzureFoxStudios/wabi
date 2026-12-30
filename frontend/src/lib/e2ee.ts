@@ -184,12 +184,19 @@ function safeLocalSet(key: string, value: string): void {
 	try { localStorage.setItem(key, value); } catch { throw new Error('This client cannot persist E2EE key material locally.'); }
 }
 
+/**
+ * A request that gets no answer has to end, because the button that sent it waits for it in every view.
+ * Long enough for a weak line to come back after a hole.
+ */
+const REQUEST_TIMEOUT_MS = 30_000;
+
 async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Response> {
 	const r = realm();
 	const request = async (): Promise<Response> => {
 		const token = getAuthToken(r.server) || getAuthToken();
 		if (!token) throw new Error('Your session expired. Sign in again before using E2EE.');
 		return fetch(`${r.server}${path}`, {
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 			...init,
 			credentials: 'include',
 			headers: { Authorization: `Bearer ${token}`, ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...(init.headers ?? {}) }
