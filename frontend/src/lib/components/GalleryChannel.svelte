@@ -358,7 +358,7 @@
 		const place = works.findIndex((item) => item.id === asked.id);
 		if (place >= 0) await openWanted(place, works);
 		else if (home && home !== asked.room && $channels.some((channel) => channel.id === home)) void navigateToRef({ kind: 'gallery_work', channelId: home, workId: asked.id });
-		else toast($_(whole ? 'gallery.link_gone' : 'gallery.link_failed'), { tone: whole ? 'info' : 'error' });
+		else toast($_(whole ? 'gallery.link_gone' : 'messages.jump.work_failed'), { tone: whole ? 'info' : 'error' });
 	}
 	/** What a link names opens, but a spoiler is uncovered by hand. A document has no cover once it is open: its tile keeps it. */
 	async function openWanted(place: number, works: GalleryItem[]) {

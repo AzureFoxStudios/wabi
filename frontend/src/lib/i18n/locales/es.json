@@ -535,6 +535,8 @@
       "gone": "Ese mensaje ya no está aquí.",
       "failed": "No se cargó el mensaje.",
       "no_room": "No puedes abrir la sala a la que lleva este enlace.",
+      "work_failed": "Esa obra no se cargó. Comprueba tu conexión e inténtalo de nuevo.",
+      "place_gone": "Ese lugar ya no está en el mapa.",
       "show_in_room": "Mostrar en la conversación",
       "quoted": "Mensaje citado. Pulsa para verlo.",
       "hidden": "Ese mensaje no se muestra: acaba de caducar o tu filtro de palabras lo oculta."
@@ -1625,7 +1627,6 @@
     "remove_refused": "No tienes permiso para quitar esta obra.",
     "removed_meanwhile": "Acaban de quitar esa obra de la galería.",
     "link_gone": "No se encontró esa obra. Seguramente la quitaron.",
-    "link_failed": "Esa obra no se cargó. Comprueba tu conexión e inténtalo de nuevo.",
     "spoiler_failed": "No se cambió la marca de spoiler"
   },
   "notebook": {
@@ -3997,7 +3998,6 @@
     "err_load": "No se pudieron cargar los lugares del mapa",
     "err_focus": "No se pudo enfocar el lugar del mapa",
     "err_open_place": "No se pudo abrir el lugar seleccionado",
-    "link_gone": "Ese lugar ya no está en el mapa.",
     "err_save": "No se pudo guardar el lugar",
     "confirm_delete": "¿Eliminar {name}? Esto quita el lugar y su mapa personalizado subido.",
     "err_delete": "No se pudo eliminar el lugar",

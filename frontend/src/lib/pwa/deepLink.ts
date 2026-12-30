@@ -157,7 +157,7 @@ async function openPlace(target: Extract<WabiNavTarget, { kind: 'place' }>): Pro
 	// It may be newer than the list that is here.
 	if (!getPlaceById(target.placeId)) await loadPlaceRegistry(get(placeRegistryLoaded));
 	if (asks !== ask || getServerUrl() !== server) return;
-	if (get(placeRegistryLoaded) && !getPlaceById(target.placeId)) toast(get(_)('map.link_gone'));
+	if (get(placeRegistryLoaded) && !getPlaceById(target.placeId)) toast(get(_)('messages.jump.place_gone'));
 	else await navigateToRef(target);
 }
 
@@ -189,7 +189,7 @@ async function lookFurther(target: WabiNavTarget): Promise<void> {
 			if (channelId && hasRoom({ ...target, channelId })) return applyWabiNavTarget({ ...target, channelId });
 		} catch {
 			if (wentOn()) return;
-			toast(get(_)('gallery.link_failed'), { tone: 'error' });
+			toast(get(_)('messages.jump.work_failed'), { tone: 'error' });
 			return;
 		}
 	}

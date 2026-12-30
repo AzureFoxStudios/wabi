@@ -187,7 +187,7 @@ test('a gallery link that names another room finds the one the work is in', asyn
 	findWorkRoom = async () => { throw new TypeError('Failed to fetch'); };
 	askForPlace(work('general'));
 	await soon();
-	expect(said.at(-1)).toBe('gallery.link_failed');
+	expect(said.at(-1)).toBe('messages.jump.work_failed');
 	expect(went).toHaveLength(1);
 	stop();
 });
@@ -235,7 +235,7 @@ test('a place that was taken off the map says so, and one that was added since o
 	await go('gate');
 	expect([went, said, mapReads]).toEqual([[{ kind: 'place', placeId: 'gate' }], [], 1]);
 	await go('old-oak');
-	expect(said).toEqual(['map.link_gone']);
+	expect(said).toEqual(['messages.jump.place_gone']);
 	expect(went).toHaveLength(1);
 	onMap = ['gate', 'pier'];
 	await go('pier');
