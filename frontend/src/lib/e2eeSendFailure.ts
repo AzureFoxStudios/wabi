@@ -1,3 +1,7 @@
+import { get } from 'svelte/store';
+import { addressIsToBlame } from './canKeepKeys';
+import { _ } from './i18n';
+
 /**
  * A send or edit that could not be encrypted, in plain words for a toast. The raw error is
  * logged by the caller and never shown (design contract §7.16): it repeats internal terms such
@@ -5,18 +9,35 @@
  * own copy (dm/dmConversationCopy.ts dmEncryptionError), so a toast and a notice agree.
  */
 export function encryptionFailureText(error: unknown, what: 'message' | 'edit'): string {
-	const raw = (error instanceof Error ? error.message : typeof error === 'string' ? error : '').toLowerCase();
+	const raw = rawWords(error);
 	const nothing = what === 'message' ? 'Nothing was sent.' : 'The message was not changed.';
 	if (raw.includes('registered account') || raw.includes('sign in with')) return `This account can’t use encryption. Sign in with a registered account. ${nothing}`;
 	if (raw.includes('session expired') || raw.includes('sign in again')) return `Your session ended. Sign in again, then try once more. ${nothing}`;
+	if (raw.includes('webcrypto') && addressIsToBlame()) return get(_)(what === 'message' ? 'messages.no_crypto_send' : 'messages.no_crypto_edit');
 	if (raw.includes('webcrypto') || raw.includes('persist') || raw.includes('key material')) return `This browser can’t keep encryption keys. Try another browser, or leave private browsing. ${nothing}`;
 	if (raw.includes('missing') && raw.includes('device')) return `Some devices aren’t ready yet: everyone needs an updated Wabi first. ${nothing}`;
+	if (raw.includes('active devices')) return `This device has no key yet: eight other devices of your account already have one, and that is the most. Remove one you no longer use in Settings › Privacy & security. ${nothing}`;
 	if (raw.includes('pending')) return `Encryption pending: waiting for everyone's devices. ${nothing} You can choose to send server-readable instead.`;
 	if (raw.includes('confirm server-readable')) return `Confirm server-readable for your account first. ${nothing}`;
 	if (raw.includes('changed identity keys') || raw.includes('require verification') || raw.includes('needs verification')) {
 		return `A device in this conversation changed. ${nothing} Review the participant devices, then update the keys.`;
 	}
+	// No answer from the server, or one that is of no use.
+	if (/request failed|does not say whether|failed to fetch|networkerror|load failed|timed out|json/.test(raw)) return `Couldn’t check who can read this conversation. ${nothing} Try again.`;
 	return what === 'message'
 		? `This message couldn’t be sent with experimental encryption. ${nothing}`
 		: `This edit couldn’t be saved with experimental encryption. ${nothing}`;
+}
+
+function rawWords(error: unknown): string {
+	return (error instanceof Error ? error.message : typeof error === 'string' ? error : '').toLowerCase();
+}
+
+/**
+ * This device has no key, and asking again changes nothing: the account has as many devices as it may,
+ * or this browser keeps no keys. A line that dropped is not that.
+ */
+export function deviceGetsNoKey(error: unknown): boolean {
+	const raw = rawWords(error);
+	return ['active devices', 'webcrypto', 'persist', 'key material'].some((words) => raw.includes(words));
 }

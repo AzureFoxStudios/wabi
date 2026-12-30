@@ -23,8 +23,9 @@ export function apiOf(origin) {
 	};
 	const account = (answer) => ({ id: answer.user.id, name: answer.user.username, token: answer.accessToken, refresh: answer.refreshToken, origin });
 	return Object.assign(api, {
-		register: async (username) => {
-			const { status, body } = await api('/auth/register', { body: { username, password: PASSWORD } });
+		/** `more`: what else a new account may carry, like its `handle`. */
+		register: async (username, more = {}) => {
+			const { status, body } = await api('/auth/register', { body: { username, password: PASSWORD, ...more } });
 			assert.equal(status, 200, `register ${username}`);
 			return account(body);
 		},
@@ -41,13 +42,16 @@ export function apiOf(origin) {
 	});
 }
 
-/** `chromium` comes from the check itself: run-browser-checks.mjs finds the checks by that import. `env`: for the server; `args`: for the browser. */
-export async function startApp(chromium, env = {}, args = []) {
+/**
+ * `chromium` comes from the check itself: run-browser-checks.mjs finds the checks by that import. `env`: for the server; `args`: for the browser.
+ * `app`: the frontend folder to serve. Another one than this only in a process that runs in it, because SvelteKit takes the working folder.
+ */
+export async function startApp(chromium, env = {}, args = [], app = root) {
 	const server = await emptyServer({ env });
 	const api = apiOf(server.origin);
 	process.env.VITE_SOCKET_URL = server.origin;
 	process.env.VITE_WABI_LOCAL_MOCK = '0';
-	const vite = await createServer({ root, server: { host: '127.0.0.1', port: 0, open: false } });
+	const vite = await createServer({ root: app, server: { host: '127.0.0.1', port: 0, open: false } });
 	await vite.listen();
 	const address = `http://127.0.0.1:${vite.httpServer.address().port}`;
 	const browser = await chromium.launch({ executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined, args });

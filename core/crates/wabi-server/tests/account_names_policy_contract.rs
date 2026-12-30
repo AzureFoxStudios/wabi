@@ -7,6 +7,7 @@ mod fixture;
 use axum::http::{Method, StatusCode};
 use fixture::Server;
 use serde_json::{json, Value};
+use wabi_server::api::bots::HERMES_BOT_USERNAME;
 use wabidb::engine::wabi_store::WabiStore;
 
 const PATH: &str = "/admin/policies/account_names";
@@ -98,17 +99,23 @@ async fn a_damaged_setting_is_strict_and_is_never_overwritten() {
 #[tokio::test]
 async fn relaxed_never_gives_out_the_owners_or_the_service_bots_name() {
     let s = Server::relaxed().await;
-    wabi_server::api::bots::ensure_hermes_bot(&s.state).await.unwrap();
-    for name in [
-        "r0nin", "RONlN", "RON1N", "Ron1n", "roni\u{0307}n", "Ro\u{0274}in", "R\u{043e}NIN", "RON\u{0406}N", "\u{ff32}onin", "ronin",
-        "hermes-b0t", "herm\u{0435}s-bot", "Hermes-Bot", "hermes\u{2010}bot",
-    ] {
-        s.refuses(name).await;
-        let (status, body) = s.rename(s.member, name).await;
-        assert!(status.is_client_error(), "{name:?} was given to a member: {body}");
-        let (status, body) = s.register(name).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(body["error"], "Username already taken", "{name:?} says which rule it met");
+    // Only servers from before December 2026 have the bot's account. Its name is as closed without it.
+    for bot_exists in [false, true] {
+        if bot_exists {
+            let bot = s.state.wdb.create_user(HERMES_BOT_USERNAME, Some(HERMES_BOT_USERNAME), "no password").await.unwrap();
+            s.state.bot_registry.create(bot).await.unwrap();
+        }
+        for name in [
+            "r0nin", "RONlN", "RON1N", "Ron1n", "roni\u{0307}n", "Ro\u{0274}in", "R\u{043e}NIN", "RON\u{0406}N", "\u{ff32}onin", "ronin",
+            "hermes-b0t", "herm\u{0435}s-bot", "Hermes-Bot", "hermes\u{2010}bot", "\u{ff48}ermes-bot",
+        ] {
+            s.refuses(name).await;
+            let (status, body) = s.rename(s.member, name).await;
+            assert!(status.is_client_error(), "{name:?} was given to a member: {body}");
+            let (status, body) = s.register(name).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(body["error"], "Username already taken", "{name:?} says which rule it met");
+        }
     }
     // Guests and the owner's own bots meet the same rule.
     std::fs::write(s.policies(), r#"{"account_names":{"refuseLookAlikes":false},"auth_policy":{"mode":"open","allowGuest":true}}"#).unwrap();
@@ -208,7 +215,7 @@ async fn existing_lookalikes_stay_and_only_the_owner_lists_them() {
 fn every_name_write_reads_the_setting_first() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for (file, writes) in [
-        ("api/auth.rs", 2), ("api/bots.rs", 2), ("api/ai_connect.rs", 1), ("api/user.rs", 1), ("socketio/presence.rs", 1),
+        ("api/auth.rs", 2), ("api/bots.rs", 1), ("api/ai_connect.rs", 1), ("api/user.rs", 1), ("socketio/presence.rs", 1),
     ] {
         let text = std::fs::read_to_string(src.join(file)).unwrap();
         let text = text.split("#[cfg(test)]").next().unwrap();

@@ -67,12 +67,10 @@ class Context {
 			if (x >= left && y >= top && x < left + width && y < top + height) this.canvas.points.delete(at);
 		}
 	}
-	createRadialGradient() {
-		const gradient = { colour: 0, addColorStop(_: number, colour: string) { if (colour !== 'transparent') gradient.colour = 0xff000000 + parseInt(colour.slice(1), 16); } };
-		return gradient;
-	}
+	createRadialGradient() { return { addColorStop() {} }; }
 	fillRect(left: number, top: number, width: number, height: number) {
-		for (let y = top; y < top + height; y++) for (let x = left; x < left + width; x++) this.#put(x, y, this.fillStyle.colour);
+		const colour = 0xff000000 + (typeof this.fillStyle === 'string' ? parseInt(this.fillStyle.slice(1), 16) : 0);
+		for (let y = top; y < top + height; y++) for (let x = left; x < left + width; x++) this.#put(x, y, colour);
 	}
 	getImageData(left: number, top: number, width: number, height: number) {
 		const all = new Uint32Array(width * height);
@@ -113,7 +111,11 @@ export interface Lines {
 	refused?: number;
 	/** How many of the saves are dropped without a word. */
 	dropped?: number;
+	/** The most bytes a board may have. A live change may have 128 KB, as on the server. */
+	largest?: number;
 }
+
+const bytes = (value: Any): number => new TextEncoder().encode(JSON.stringify(value)).length;
 
 export class BoardPeople {
 	now = 1_000_000;
@@ -124,6 +126,8 @@ export class BoardPeople {
 	board: Any = null;
 	pictures = new Map<string, Any>();
 	people: Person[] = [];
+	/** Why the server takes no save at all, if it does not. */
+	refuses = '';
 
 	constructor(seed: number, readonly lines: Lines) { this.#seed = seed * 7919 + 1; }
 
@@ -176,11 +180,14 @@ export class BoardPeople {
 			from.say('whiteboard:left', {});
 		} else if (event === 'whiteboard:patch') {
 			if (this.chance() < (this.lines.refused ?? 0)) return;
+			if (bytes(patch) > 128 * 1024) return from.say('whiteboard:error', { code: 'PAYLOAD_TOO_LARGE' });
 			toOthers(event, { patch });
 			from.say('whiteboard:ack', { patchId: '', version: board.version });
 		} else if (event === 'whiteboard:snapshot') {
 			if (this.chance() < (this.lines.dropped ?? 0)) return;
 			if (this.chance() < (this.lines.refused ?? 0)) return from.say('whiteboard:error', { code: 'RATE_LIMITED' });
+			if (bytes(document) > (this.lines.largest ?? Infinity)) return from.say('whiteboard:error', { code: 'PAYLOAD_TOO_LARGE' });
+			if (this.refuses) return from.say('whiteboard:error', { code: this.refuses });
 			if (document.version !== board.version) return from.say('whiteboard:error', { code: 'VERSION_CONFLICT' });
 			this.board = { ...document, version: board.version + 1 };
 			toOthers(event, { document: this.board });
@@ -195,7 +202,7 @@ class Line {
 	broken = false;
 	#heard = new Map<string, Set<(payload: Any) => void>>();
 	#last = { up: 0, down: 0 };
-	constructor(readonly all: BoardPeople) {}
+	constructor(readonly all: BoardPeople, readonly sent: Person['sent']) {}
 	on(event: string, run: (payload: Any) => void) { this.#heard.set(event, (this.#heard.get(event) ?? new Set()).add(run)); }
 	off(event: string, run: (payload: Any) => void) { this.#heard.get(event)?.delete(run); }
 	#send(way: 'up' | 'down', run: () => void) {
@@ -204,6 +211,7 @@ class Line {
 	}
 	emit(event: string, payload: Any) {
 		const sent = JSON.parse(JSON.stringify(payload));
+		this.sent.push({ event, payload: sent, bytes: bytes(payload) });
 		if (!this.broken) this.#send('up', () => { if (!this.broken || this.all.chance() < 0.5) this.all.hear(this, event, sent); });
 	}
 	say(event: string, payload: Any) {
@@ -228,6 +236,10 @@ export class Person {
 	#env: Any;
 	#session: Any = null;
 	#uploads = 0;
+	/** What the page wants to know before it is closed. */
+	#closing = new Set<(event: Any) => void>();
+	/** Everything this person's app sent: what it was, and how many bytes. */
+	sent: Array<{ event: string; payload: Any; bytes: number }> = [];
 	/** The page that is open. What an earlier one still had under way does not happen. */
 	#page: Any;
 
@@ -235,7 +247,7 @@ export class Person {
 
 	/** The page is loaded: nothing of what it held before is left. */
 	#start() {
-		const { all, name, id } = this, page = this.#page = {};
+		const { all, name, id } = this, page = this.#page = {}, closing = this.#closing = new Set();
 		const later = (run: () => void, ms = 0) => all.after(ms, () => { if (this.#page === page) run(); });
 		const slow = (run: () => Any) => new Promise((resolve, reject) => {
 			later(() => { if (this.files) resolve(run()); else reject(new Error('no connection')); }, all.chance() * all.lines.upload);
@@ -253,7 +265,10 @@ export class Person {
 		const globals = {
 			env: this.#env,
 			document: { hidden: false, addEventListener() {}, removeEventListener() {}, createElement: () => new Canvas() },
-			window: { addEventListener() {}, removeEventListener() {} },
+			window: {
+				addEventListener: (event: string, run: (event: Any) => void) => { if (event === 'beforeunload') closing.add(run); },
+				removeEventListener: (_: string, run: (event: Any) => void) => { closing.delete(run); }
+			},
 			setTimeout: later,
 			clearTimeout: (event: Any) => all.cancel(event),
 			Date: { now: () => all.now },
@@ -276,7 +291,7 @@ export class Person {
 	async connect() {
 		this.files = true;
 		if (this.line) return;
-		this.line = new Line(this.all);
+		this.line = new Line(this.all, this.sent);
 		this.#env.socket.set(this.line);
 		this.#env.connected.set(true);
 	}
@@ -310,6 +325,23 @@ export class Person {
 		this.#session?.destroy();
 		this.#session = null;
 		this.app.boardStore.reset();
+	}
+
+	/** Somebody else signs in on this page. */
+	becomes(id: number) { this.#env.currentUser.set({ id: `s${id}`, dbUserId: id }); }
+
+	/** Whether the browser asks before it closes this page. */
+	asksBeforeClosing(): boolean {
+		let asked = false;
+		for (const run of [...this.#closing]) run({ preventDefault() { asked = true; } });
+		return asked;
+	}
+
+	/** Where this person looks, the layer they draw on, and what they have selected. */
+	place(): Any {
+		let now: Any;
+		this.app.boardStore.subscribe((state: Any) => { now = state; })();
+		return { viewport: now.viewport, layer: now.activeLayerId, selected: [...now.selection].sort() };
 	}
 
 	board(): Any { return this.app.boardStore.getSnapshotDocument(this.#session ? undefined : BOARD); }

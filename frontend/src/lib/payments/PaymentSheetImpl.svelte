@@ -580,6 +580,7 @@
 	onClose={handleClose}
 	{overlayZIndex}
 	{defaultTargetLabel}
+	privateTarget={defaultTargetKind === 'dm' || defaultTargetKind === 'group'}
 	bind:channelId
 	{loadingProviders}
 	{providersLoaded}

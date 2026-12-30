@@ -125,6 +125,14 @@ pub(crate) struct RepoDir {
     dir: Dir,
 }
 
+/// A file as [`RepoDir::tree_files`] found it. `path` is relative, with `/`.
+pub(crate) struct TreeFile {
+    pub(crate) path: String,
+    pub(crate) size: u64,
+    /// Since 1970; zero when the time is missing or older.
+    pub(crate) mtime_nanos: u128,
+}
+
 impl RepoDir {
     pub(crate) fn open(root: &Path) -> io::Result<Self> {
         if root == Path::new(".") || root == Path::new("/") {
@@ -340,6 +348,40 @@ impl RepoDir {
         Ok(files)
     }
 
+    /// Every regular file below this directory, with the size and time its
+    /// directory entry gives. No file is opened and no link is followed.
+    /// `skip_dir` leaves out a directory with everything in it. A directory
+    /// that cannot be read adds nothing.
+    pub(crate) fn tree_files(&self, skip_dir: &dyn Fn(&str) -> bool) -> Vec<TreeFile> {
+        fn walk(dir: &RepoDir, prefix: &str, skip_dir: &dyn Fn(&str) -> bool, files: &mut Vec<TreeFile>) {
+            let Ok(entries) = dir.dir.entries() else { return };
+            for entry in entries {
+                // A listing that breaks off keeps what it had, as before.
+                let Ok(entry) = entry else { return };
+                let name = entry.file_name();
+                let Some(name_str) = name.to_str() else { continue };
+                if prefix.is_empty() && matches!(name_str, ".lore" | ".wabi-repo.json" | ".wabiignore" | ".loreignore" | ".mirror-cache") {
+                    continue;
+                }
+                let Ok(metadata) = dir.dir.symlink_metadata(&name) else { continue };
+                let path = if prefix.is_empty() { name_str.to_owned() } else { format!("{prefix}/{name_str}") };
+                if metadata.is_dir() {
+                    if !skip_dir(&path) {
+                        if let Ok(child) = dir.child(&name, false) { walk(&child, &path, skip_dir, files); }
+                    }
+                } else if metadata.is_file() {
+                    let mtime_nanos = metadata.modified().ok()
+                        .and_then(|time| time.into_std().duration_since(std::time::UNIX_EPOCH).ok())
+                        .map_or(0, |time| time.as_nanos());
+                    files.push(TreeFile { path, size: metadata.len(), mtime_nanos });
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(self, "", skip_dir, &mut files);
+        files
+    }
+
     /// Check a cloned tree before a CLI can consume repository-controlled
     /// furniture. Git's own top-level .git directory is the sole exception.
     pub(crate) fn validate_import(&self) -> io::Result<()> {
@@ -378,25 +420,32 @@ impl RepoDir {
             // The mirror cache is validated by `validate_mirror_cache`; its
             // clone legitimately holds symlinks. The working tree proper is
             // still validated strictly.
-            let metadata = self.dir.symlink_metadata(&name)?;
+            // The kind comes with the directory entry. This runs before every
+            // Lore command, so it asks for nothing more about each file.
+            let mut kind = entry.file_type()?;
+            if !(kind.is_dir() || kind.is_file() || kind.is_symlink()) {
+                // Some disks (older XFS, some network folders) do not put the
+                // kind into the listing. Ask for the file itself then.
+                kind = self.dir.symlink_metadata(&name)?.file_type();
+            }
             // Only a real directory is exempt: a symlink or file of that name
             // falls through to the checks below.
-            if !importing && root && metadata.is_dir() && name == OsStr::new(".mirror-cache") {
+            if !importing && root && kind.is_dir() && name == OsStr::new(".mirror-cache") {
                 continue;
             }
-            if metadata.file_type().is_symlink() {
+            if kind.is_symlink() {
                 return Err(denied("repository symlinks are not supported"));
             }
             if importing && reserved(&name) {
-                if root && name == OsStr::new(".git") && metadata.is_dir() {
+                if root && name == OsStr::new(".git") && kind.is_dir() {
                     // git clone created this, and import removes it before Lore.
                     continue;
                 }
                 return Err(denied("import contains reserved repository metadata"));
             }
-            if metadata.is_dir() {
+            if kind.is_dir() {
                 self.child(&name, false)?.validate_tree(importing, false)?;
-            } else if !metadata.is_file() {
+            } else if !kind.is_file() {
                 return Err(denied("repository contains a non-regular file"));
             }
         }

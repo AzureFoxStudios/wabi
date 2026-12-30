@@ -56,6 +56,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { cachedE2eeStatus, refreshE2eeStatus } from '$lib/dm/dmE2eeState';
 	import { isPrivateConversationType, privacyStateFor, type PrivacyPolicy } from '$lib/privacy/privacyState';
 	import { userHasModeratorTools } from '$lib/moderationDeleteMode';
+	import { askPaymentAccess } from '$lib/payments/paymentAccessStore';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { getSocket } from '$lib/socket';
 	import { composerAiSpaceWords, composerChannelType, composerFieldLabel, composerPostingBlocked, composerPrivacyInput, composerReadsRoomStatus, composerRetention, composerRoomFact, holdComposerColophon } from './composerPrivacy';
@@ -283,6 +284,13 @@ import type { MediaAlbum } from '$lib/api';
 	// will do ("Upload 3 files") instead of the message it would otherwise send. An edit goes first.
 	const sendLabel = $derived(editingMessage && messageInput.trim() ? $_('common.save') : selectedFiles.length === 1 ? $_('chat.upload.upload_files_one', { values: { count: 1 } }) : selectedFiles.length > 1 ? $_('chat.upload.upload_files_many', { values: { count: selectedFiles.length } }) : $_('chat.compose.send_message'));
 	const canCapture = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
+	// Whether this account may ask for money is asked for when somebody goes for the menu, not while a chat
+	// opens. An open menu keeps its rows: an answer that comes late counts from the next time.
+	let offersPayment = $state(false);
+	$effect(() => { if (!showMediaMenu) offersPayment = paymentButtonEnabled; });
+	function askAboutPayments(): void {
+		if (!paymentButtonEnabled && $currentUser?.dbUserId) void askPaymentAccess();
+	}
 	const attachItems = $derived.by<MenuEntry[]>(() => {
 		const items: MenuEntry[] = [{ id: 'file', label: $_('chat.compose.upload_file'), icon: 'upload', onSelect: () => fileInput?.click() }];
 		// On a phone, pictures and videos first, in the phone's own picker: a grid, several at once, no permission.
@@ -294,7 +302,7 @@ import type { MediaAlbum } from '$lib/api';
 		// Phones have no emoji key in the field (the keyboard has emoji); the picker's GIFs stay here.
 		// Opened after the click that chose it, so the outside-click close does not catch that click.
 		if ($isMobile) items.push({ id: 'emoji', label: $_('chat.compose.add_emoji'), icon: 'smile', onSelect: () => { setTimeout(openEmojiPicker, 0); } });
-		if (paymentButtonEnabled) {
+		if (offersPayment) {
 			items.push({ id: 'payment-sep', type: 'separator' });
 			items.push({ id: 'payment', label: $_('chat_composer.create_payment_request'), icon: 'transfers', onSelect: () => onOpenPaymentSheet() });
 		}
@@ -499,7 +507,7 @@ import type { MediaAlbum } from '$lib/api';
 		}
 		commandBusy = true;
 		try {
-			const act = await prepareRoomCommand(line, { channelId: draftChannel, openPaymentSheet: paymentButtonEnabled ? onOpenPaymentSheet : null });
+			const act = await prepareRoomCommand(line, { channelId: draftChannel, openPaymentSheet: onOpenPaymentSheet });
 			if (!operationCurrent()) return;
 			// The field first, so that what opens keeps the focus it takes.
 			if (messageInput === inputAtSubmit) await emptyField();
@@ -1026,7 +1034,8 @@ import type { MediaAlbum } from '$lib/api';
 						align="end"
 						heading={$isMobile ? $_('chat.compose.add_media') : null}
 						bind:open={showMediaMenu}
-						onopenchange={(open) => { if (open) showEmojiPicker = false; }}
+						onpointerenter={askAboutPayments}
+						onopenchange={(open) => { if (open) { showEmojiPicker = false; askAboutPayments(); } }}
 					>
 						<Icon name="clip" />
 					</Menu>

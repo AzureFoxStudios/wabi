@@ -1,6 +1,6 @@
 import type { WhiteboardLayer } from './boardTypes';
 import type { BoardElement } from './elementTypes';
-import { cloneWhiteboardLayers, createDefaultWhiteboardLayer, normalizeWhiteboardLayer, normalizeWhiteboardLayers, resolveWhiteboardLayerId, sortWhiteboardLayers } from './layers';
+import { cloneWhiteboardLayers, createDefaultWhiteboardLayer, layerToDrawOn, normalizeWhiteboardLayer, normalizeWhiteboardLayers, resolveWhiteboardLayerId, sortWhiteboardLayers } from './layers';
 
 const MAX_UNDO = 50;
 const MAX_UNDO_BYTES = 4 * 1024 * 1024;
@@ -119,7 +119,7 @@ export function carryOthersChanges(stack: UndoEntry[], before: Pick<UndoEntry, '
 	if (!stack.length) return stack;
 	return stack.map((entry) => {
 		const elements = carried(entry.elements, before.elements, after.elements), layers = carried(entry.layers, before.layers, after.layers);
-		return { elements, layers, activeLayerId: resolveWhiteboardLayerId(layers, entry.activeLayerId), estimatedBytes: estimateBytes(elements) + estimateLayerBytes(layers) };
+		return { elements, layers, activeLayerId: layerToDrawOn(layers, entry.activeLayerId), estimatedBytes: estimateBytes(elements) + estimateLayerBytes(layers) };
 	});
 }
 

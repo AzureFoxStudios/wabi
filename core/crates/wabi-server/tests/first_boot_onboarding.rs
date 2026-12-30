@@ -1522,7 +1522,7 @@ async fn encrypted_stopped_move_preserves_community_id_and_retires_original() {
         .arg(&identity)
         .arg("--target-root")
         .arg(&rejoined_root)
-        .arg("--passive-replica")
+        .arg("--inactive")
         .output()
         .unwrap();
     assert!(
@@ -1543,29 +1543,29 @@ async fn encrypted_stopped_move_preserves_community_id_and_retires_original() {
     };
     assert!(old_boot.to_string().contains("writer-fenced"));
     let rejoined_boot = match AppState::new(test_config(&rejoined_data)).await {
-        Ok(_) => panic!("reseeded passive tree started as an Authority"),
+        Ok(_) => panic!("an inactive copy started as an Authority"),
         Err(error) => error,
     };
     assert!(rejoined_boot.to_string().contains("writer-fenced"));
 
     let key_hex = std::fs::read_to_string(rejoined_data.join("wabidb/root_key")).unwrap();
     let key: [u8; 32] = hex::decode(key_hex.trim()).unwrap().try_into().unwrap();
-    let passive = wabidb::engine::WabiDbEngine::open(wabidb::engine::WabiDbConfig::new(
+    let inactive = wabidb::engine::WabiDbEngine::open(wabidb::engine::WabiDbConfig::new(
         rejoined_data.join("wabidb"),
         wabidb::crypto::bootstrap::BootstrapSource::Provided(key),
     ))
     .await
     .unwrap();
-    assert!(passive.durable_writer_fenced());
+    assert!(inactive.durable_writer_fenced());
     let mut after_move_user = false;
-    passive.projection_state().for_each("users", |_, value| {
+    inactive.projection_state().for_each("users", |_, value| {
         if let Ok(user) = wabidb::projections::users::decode_record(value) {
             after_move_user |= user.username == "after-move";
         }
     });
     assert!(
         after_move_user,
-        "reseeded passive tree lost the new Authority's write"
+        "the inactive copy lost the new Authority's write"
     );
 }
 

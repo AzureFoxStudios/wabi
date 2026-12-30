@@ -398,41 +398,116 @@ pub async fn file_etag(path: &std::path::Path) -> anyhow::Result<String> {
 }
 
 async fn file_etag_open(file: std::fs::File) -> anyhow::Result<String> {
-    use sha2::{Digest, Sha256};
-    use tokio::io::{AsyncReadExt, AsyncSeekExt};
-    let mut file = tokio::fs::File::from_std(file);
-    let meta = file.metadata().await?;
-    if meta.len() <= ETAG_FULL_HASH_MAX_BYTES {
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).await?;
-        return Ok(etag_for_bytes(&bytes));
-    }
-    let mtime = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::SystemTime::UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    Ok(tokio::task::spawn_blocking(move || file_etag_blocking(file)).await??)
+}
 
-    let mut head = vec![0u8; ETAG_SAMPLE_BYTES as usize];
-    let head_len = file.read(&mut head).await?;
-    head.truncate(head_len);
-    file.seek(std::io::SeekFrom::End(-(ETAG_SAMPLE_BYTES.min(meta.len()) as i64)))
-        .await?;
-    let mut tail = vec![0u8; ETAG_SAMPLE_BYTES as usize];
-    let tail_len = file.read(&mut tail).await?;
-    tail.truncate(tail_len);
+fn file_etag_blocking(mut file: std::fs::File) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Seek};
+    let meta = file.metadata()?;
     let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; ETAG_SAMPLE_BYTES as usize];
+    if meta.len() <= ETAG_FULL_HASH_MAX_BYTES {
+        loop {
+            match file.read(&mut buffer) {
+                Ok(0) => return Ok(hex::encode(hasher.finalize())),
+                Ok(count) => hasher.update(&buffer[..count]),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
     hasher.update(meta.len().to_le_bytes());
-    hasher.update(mtime.to_le_bytes());
-    hasher.update(&head);
-    hasher.update(&tail);
+    hasher.update(mtime_nanos(&meta).to_le_bytes());
+    let head = file.read(&mut buffer)?;
+    hasher.update(&buffer[..head]);
+    file.seek(std::io::SeekFrom::End(-(ETAG_SAMPLE_BYTES.min(meta.len()) as i64)))?;
+    let tail = file.read(&mut buffer)?;
+    hasher.update(&buffer[..tail]);
     Ok(format!("q-{}", hex::encode(hasher.finalize())))
 }
 
-/// Cached (size, mtime) → etag so `list_files` doesn't re-hash unchanged
-/// files on every call.
-type EtagCache = std::sync::Mutex<HashMap<(i64, String), (u64, u128, String)>>;
+/// Since 1970; zero when the time is missing or older.
+fn mtime_nanos(meta: &std::fs::Metadata) -> u128 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::SystemTime::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos())
+}
+
+/// The etag of every file as it was at a size and time, per repo, so that
+/// `list_files` reads no file that did not change.
+#[derive(Default)]
+struct EtagCache(std::sync::Mutex<HashMap<i64, HashMap<String, (u64, u128, String)>>>);
+
+impl EtagCache {
+    fn get(&self, channel_id: i64, path: &str, size: u64, mtime: u128) -> Option<String> {
+        let cache = self.0.lock().unwrap();
+        let (seen_size, seen_mtime, etag) = cache.get(&channel_id)?.get(path)?;
+        (*seen_size == size && *seen_mtime == mtime).then(|| etag.clone())
+    }
+
+    /// The etag of an open file, from the cache if size and time are the same.
+    fn of(&self, channel_id: i64, path: &str, file: std::fs::File) -> Option<String> {
+        let meta = file.metadata().ok()?;
+        let (size, mtime) = (meta.len(), mtime_nanos(&meta));
+        if let Some(etag) = self.get(channel_id, path, size, mtime) {
+            return Some(etag);
+        }
+        let etag = file_etag_blocking(file).ok()?;
+        self.0.lock().unwrap().entry(channel_id).or_default()
+            .insert(path.to_string(), (size, mtime, etag.clone()));
+        Some(etag)
+    }
+
+    fn forget_repo(&self, channel_id: i64) {
+        self.0.lock().unwrap().remove(&channel_id);
+    }
+
+    fn forget_file(&self, channel_id: i64, path: &str) {
+        if let Some(files) = self.0.lock().unwrap().get_mut(&channel_id) {
+            files.remove(path);
+        }
+    }
+
+    /// Files that are gone need no etag. `files` is the whole repo, in order.
+    fn keep_only(&self, channel_id: i64, files: &[LoreFileInfo]) {
+        if let Some(known) = self.0.lock().unwrap().get_mut(&channel_id) {
+            if known.len() > files.len() {
+                known.retain(|path, _| files.binary_search_by(|file| file.path.as_str().cmp(path)).is_ok());
+            }
+        }
+    }
+}
+
+/// Size, status and etag of the files a tree walk found. Only a file without
+/// a cached etag is opened; one that cannot be opened is left out.
+fn describe_files(
+    etags: &EtagCache,
+    channel_id: i64,
+    root: &RepoDir,
+    found: Vec<confined_fs::TreeFile>,
+    mut status: HashMap<String, String>,
+) -> Vec<LoreFileInfo> {
+    let mut files = Vec::with_capacity(found.len());
+    for file in found {
+        let (size, etag) = match etags.get(channel_id, &file.path, file.size, file.mtime_nanos) {
+            Some(etag) => (file.size, Some(etag)),
+            None => match root.open_file(&file.path) {
+                Ok(opened) => {
+                    // Size and etag of the same open file, also when somebody
+                    // replaced it since the walk.
+                    let size = opened.metadata().map_or(file.size, |meta| meta.len());
+                    (size, etags.of(channel_id, &file.path, opened))
+                }
+                Err(_) => continue,
+            },
+        };
+        let status = status.remove(&file.path).unwrap_or_else(|| "clean".to_string());
+        files.push(LoreFileInfo { path: file.path, size, status, etag });
+    }
+    files
+}
 
 /// What identifies the bytes behind a cached download ETag. The path alone is
 /// not enough for head reads (the file is replaced on upload), so the entry
@@ -548,35 +623,6 @@ impl DownloadContent {
 struct CopyTestHook {
     started: tokio::sync::oneshot::Sender<()>,
     resume: std::sync::mpsc::Receiver<()>,
-}
-
-async fn etag_cached(
-    cache: &EtagCache,
-    channel_id: i64,
-    path: &str,
-    file: std::fs::File,
-) -> Option<String> {
-    let meta = file.metadata().ok()?;
-    let mtime = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::SystemTime::UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    {
-        let cache = cache.lock().unwrap();
-        if let Some((size, seen_mtime, etag)) = cache.get(&(channel_id, path.to_string())) {
-            if *size == meta.len() && *seen_mtime == mtime {
-                return Some(etag.clone());
-            }
-        }
-    }
-    let etag = file_etag_open(file).await.ok()?;
-    cache
-        .lock()
-        .unwrap()
-        .insert((channel_id, path.to_string()), (meta.len(), mtime, etag.clone()));
-    Some(etag)
 }
 
 /// Path of a cached file version:
@@ -798,7 +844,7 @@ pub struct LoreService {
     /// Ignore filters per channel (lazy-loaded, mtime-checked)
     ignore_filters: std::sync::RwLock<HashMap<i64, Arc<ignore::LazyRepoFilter>>>,
     /// (size, mtime) → etag memo so listings don't re-hash unchanged files
-    etag_cache: EtagCache,
+    etag_cache: Arc<EtagCache>,
     /// Serialize tree replacement, branch/CLI writes, and open/copy operations.
     /// Never held while HTTP upload bodies are being received.
     io_gate: Arc<tokio::sync::Mutex<()>>,
@@ -820,7 +866,7 @@ impl LoreService {
             config,
             repos: RwLock::new(HashMap::new()),
             ignore_filters: std::sync::RwLock::new(HashMap::new()),
-            etag_cache: std::sync::Mutex::new(HashMap::new()),
+            etag_cache: Arc::default(),
             io_gate: Arc::new(tokio::sync::Mutex::new(())),
             revcache_keep: std::sync::atomic::AtomicUsize::new(
                 std::env::var("WABI_LORE_REVCACHE_KEEP")
@@ -1212,7 +1258,7 @@ impl LoreService {
             Err(error) => return Err(error.into()),
         }
         self.forget_git_backup(channel_id)?;
-        self.etag_cache.lock().unwrap().retain(|(id, _), _| *id != channel_id);
+        self.etag_cache.forget_repo(channel_id);
         self.ignore_filters.write().unwrap().remove(&channel_id);
 
         self.forget_changes(channel_id);
@@ -1293,7 +1339,7 @@ impl LoreService {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        self.etag_cache.lock().unwrap().retain(|(id, _), _| *id != channel_id);
+        self.etag_cache.forget_repo(channel_id);
         self.ignore_filters.write().unwrap().remove(&channel_id);
         info!(channel_id, "Mirror cache invalidated; next read will re-fetch");
         Ok(())
@@ -1330,7 +1376,7 @@ impl LoreService {
                 root.remove_child_tree(std::ffi::OsStr::new(".mirror-cache"))?;
             }
             let cache_dir = root.child(std::ffi::OsStr::new(".mirror-cache"), true)?;
-            self.etag_cache.lock().unwrap().retain(|(id, _), _| *id != repo.channel_id);
+            self.etag_cache.forget_repo(repo.channel_id);
             self.ignore_filters.write().unwrap().remove(&repo.channel_id);
             let output = git_remote::clone_into(&upstream, &cache).await?;
             if !output.status.success() {
@@ -1360,7 +1406,7 @@ impl LoreService {
         channel_id: i64,
         path_prefix: Option<&str>,
     ) -> anyhow::Result<Vec<LoreFileInfo>> {
-        let _io = self.io_gate.lock().await;
+        let gate = self.io_gate.clone().lock_owned().await;
         let repo = self
             .get_repo(channel_id)
             .await
@@ -1369,7 +1415,7 @@ impl LoreService {
         // Mirror repos are read-only pointers: serve listings from the lazily
         // fetched git cache instead of a Lore working tree.
         if repo.read_only() {
-            return self.mirror_list_files(&repo, path_prefix).await;
+            return self.mirror_list_files(&repo, path_prefix, gate).await;
         }
 
         // `lore status --scan` reports only UNCOMMITTED changes — a committed
@@ -1391,44 +1437,28 @@ impl LoreService {
 
         // Filter out ignored paths (node_modules, target, .env, etc.)
         let filter = self.get_ignore_filter(channel_id, &repo.working_tree);
-
-        let mut paths: Vec<String> = walk_working_tree_files(&repo.working_tree).await;
-        paths.retain(|p| sanitize_repo_path(p).is_ok() && !filter.is_ignored(p));
-        paths.sort();
-
-        let mut files: Vec<LoreFileInfo> = paths
-            .into_iter()
-            .map(|path| {
-                let status = status_map
-                    .get(&path)
-                    .cloned()
-                    .unwrap_or_else(|| "clean".to_string());
-                LoreFileInfo {
-                    path,
-                    size: 0,
-                    status,
-                    etag: None,
-                }
-            })
-            .collect();
-
-        // Filter by prefix if requested
-        if let Some(prefix) = path_prefix {
-            files.retain(|f| f.path.starts_with(prefix));
-        }
-
-        // Enrich with file sizes and etags from the filesystem
-        let root = RepoDir::open(&repo.working_tree)?;
-        let mut regular_files = Vec::new();
-        for mut file in files {
-            let Ok(opened) = root.open_file(&file.path) else { continue; };
-            file.size = opened.metadata()?.len();
-            file.etag = etag_cached(&self.etag_cache, channel_id, &file.path, opened).await;
-            regular_files.push(file);
-        }
-        let files = regular_files;
-
-        Ok(files)
+        let etags = self.etag_cache.clone();
+        let prefix = path_prefix.map(str::to_owned);
+        tokio::task::spawn_blocking(move || {
+            // Held to the end, also when nobody waits for the list any more: a
+            // writer in between could change a file while it is hashed.
+            let _gate = gate;
+            let filter = filter.now();
+            let root = RepoDir::open(&repo.working_tree)?;
+            let mut found = root.tree_files(&|dir| filter.hides_directory(dir));
+            found.retain(|file| {
+                prefix.as_deref().is_none_or(|prefix| file.path.starts_with(prefix))
+                    && sanitize_repo_path(&file.path).is_ok()
+                    && !filter.is_ignored(&file.path)
+            });
+            found.sort_by(|a, b| a.path.cmp(&b.path));
+            let files = describe_files(&etags, channel_id, &root, found, status_map);
+            if prefix.is_none() {
+                etags.keep_only(channel_id, &files);
+            }
+            Ok(files)
+        })
+        .await?
     }
 
     /// Serve a file listing from a mirror repo's fetch cache
@@ -1437,12 +1467,15 @@ impl LoreService {
         &self,
         repo: &LoreRepo,
         path_prefix: Option<&str>,
+        gate: tokio::sync::OwnedMutexGuard<()>,
     ) -> anyhow::Result<Vec<LoreFileInfo>> {
         let cache = self.ensure_mirror_cache(repo).await?;
 
+        // `-z`: names as they are. Without it git writes "caf\303\251.txt" for
+        // café.txt, and such a file was missing from the list.
         let output = Command::new("git")
             .current_dir(&cache)
-            .args(["ls-files"])
+            .args(["ls-files", "-z"])
             .output()
             .await
                 .map_err(|e| spawn_error("git", std::path::Path::new("git"), e))?;
@@ -1453,36 +1486,27 @@ impl LoreService {
             );
         }
 
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let mut files: Vec<LoreFileInfo> = stdout
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|path| LoreFileInfo {
-                path: path.to_string(),
-                size: 0,
-                status: "clean".to_string(),
-                etag: None,
-            })
-            .collect();
-
-        if let Some(prefix) = path_prefix {
-            files.retain(|f| f.path.starts_with(prefix));
-        }
-
         let filter = self.get_ignore_filter(repo.channel_id, &cache);
-        files.retain(|f| sanitize_repo_path(&f.path).is_ok() && !filter.is_ignored(&f.path));
-
-        let root = RepoDir::open(&repo.working_tree)?.child(std::ffi::OsStr::new(".mirror-cache"), false)?;
-        let mut regular_files = Vec::new();
-        for mut file in files {
-            let Ok(opened) = root.open_file(&file.path) else { continue; };
-            file.size = opened.metadata()?.len();
-            file.etag = etag_cached(&self.etag_cache, repo.channel_id, &file.path, opened).await;
-            regular_files.push(file);
-        }
-        let files = regular_files;
-
-        Ok(files)
+        let etags = self.etag_cache.clone();
+        let prefix = path_prefix.map(str::to_owned);
+        let (channel_id, tree) = (repo.channel_id, repo.working_tree.clone());
+        tokio::task::spawn_blocking(move || {
+            let _gate = gate;
+            let tracked: std::collections::HashSet<&str> =
+                output.stdout.split(|byte| *byte == 0).filter_map(|name| std::str::from_utf8(name).ok()).collect();
+            let filter = filter.now();
+            let root = RepoDir::open(&tree)?.child(std::ffi::OsStr::new(".mirror-cache"), false)?;
+            let mut found = root.tree_files(&|dir| dir == ".git" || filter.hides_directory(dir));
+            found.retain(|file| {
+                tracked.contains(file.path.as_str())
+                    && prefix.as_deref().is_none_or(|prefix| file.path.starts_with(prefix))
+                    && sanitize_repo_path(&file.path).is_ok()
+                    && !filter.is_ignored(&file.path)
+            });
+            found.sort_by(|a, b| a.path.cmp(&b.path));
+            Ok(describe_files(&etags, channel_id, &root, found, HashMap::new()))
+        })
+        .await?
     }
 
     /// Current head etag of a single file (None = file does not exist).
@@ -1713,7 +1737,7 @@ impl LoreService {
 
         // Mainline has changed again; no branch-specific etag can be retained
         // under the channel/path cache key.
-        self.etag_cache.lock().unwrap().remove(&(channel_id, repo_path.to_string()));
+        self.etag_cache.forget_file(channel_id, repo_path);
 
         info!(
             channel_id,
@@ -1859,7 +1883,7 @@ impl LoreService {
         local_path: &str,
         repo_path: &str,
     ) -> anyhow::Result<LoreFileInfo> {
-        let _io = self.io_gate.lock().await;
+        let gate = self.io_gate.clone().lock_owned().await;
         let repo = self.resolve_writable_target(channel_id, repo_path).await?;
 
         // Write through held directory descriptors; imported links cannot
@@ -1878,7 +1902,12 @@ impl LoreService {
 
         let opened = root.open_file(repo_path)?;
         let size = opened.metadata()?.len();
-        let etag = etag_cached(&self.etag_cache, channel_id, repo_path, opened).await;
+        let (etags, path) = (self.etag_cache.clone(), repo_path.to_string());
+        let etag = tokio::task::spawn_blocking(move || {
+            let _gate = gate;
+            etags.of(channel_id, &path, opened)
+        })
+        .await?;
 
         info!(
             channel_id,
@@ -3245,42 +3274,15 @@ pub fn slugify_repo_name(input: &str) -> String {
 /// Wabi sidecar, ignore seeds, and the mirror cache stay hidden from
 /// listings; symlinks are skipped so the walk can never escape the tree.
 async fn walk_working_tree_files(root: &std::path::Path) -> Vec<String> {
-    fn walk<'a>(
-        root: &'a std::path::Path,
-        dir: &'a std::path::Path,
-        out: &'a mut Vec<String>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
-        Box::pin(async move {
-            let mut entries = match tokio::fs::read_dir(dir).await {
-                Ok(e) => e,
-                Err(_) => return,
-            };
-            while let Ok(Some(entry)) = entries.next_entry().await {
-                if dir == root {
-                    match entry.file_name().to_string_lossy().as_ref() {
-                        ".lore" | ".wabi-repo.json" | ".wabiignore" | ".loreignore"
-                        | ".mirror-cache" => continue,
-                        _ => {}
-                    }
-                }
-                let path = entry.path();
-                // symlink_metadata: never follow links out of the tree.
-                let Ok(meta) = tokio::fs::symlink_metadata(&path).await else {
-                    continue;
-                };
-                if meta.is_dir() {
-                    walk(root, &path, out).await;
-                } else if meta.is_file() {
-                    if let Ok(rel) = path.strip_prefix(root) {
-                        out.push(rel.to_string_lossy().replace('\\', "/"));
-                    }
-                }
-            }
-        })
-    }
-    let mut out = Vec::new();
-    walk(root, root, &mut out).await;
-    out
+    let root = root.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        RepoDir::open(&root).map_or_else(|_| Vec::new(), |root| root.tree_files(&|_| false))
+    })
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .map(|file| file.path)
+    .collect()
 }
 
 /// True unless `dir` is known to hold nothing: it is missing, or it is a
@@ -4776,6 +4778,114 @@ Date      : Sat, 8 Aug 2026 03:05:43 +0000
                 "src/hello.rs".to_string(),
             ]
         );
+    }
+
+    /// The list used to open every file on every call. Only a file that
+    /// changed may cost anything: here one that nobody can open any more is
+    /// still listed, because its size and time are known.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_file_list_opens_only_files_that_changed() {
+        use std::os::unix::fs::PermissionsExt;
+        let data = tempfile::tempdir().unwrap();
+        let (service, _) = stub_service(data.path(), "exit 0").await;
+        let repo = service.create_repo(42, 1, "r").await.unwrap();
+        let tree = repo.working_tree;
+        std::fs::create_dir_all(tree.join("b/deep")).unwrap();
+        for (name, held) in [("a.txt", "one"), ("b/deep/c.txt", "two"), ("z.txt", "three")] {
+            std::fs::write(tree.join(name), held).unwrap();
+        }
+        let listed = |files: Vec<LoreFileInfo>| files.into_iter().map(|file| (file.path, file.size, file.etag.unwrap())).collect::<Vec<_>>();
+        let row = |path: &str, held: &str| (path.to_string(), held.len() as u64, etag_for_bytes(held.as_bytes()));
+        let first = listed(service.list_files(42, None).await.unwrap());
+        assert_eq!(first, [row("a.txt", "one"), row("b/deep/c.txt", "two"), row("z.txt", "three")]);
+
+        std::fs::set_permissions(tree.join("a.txt"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(listed(service.list_files(42, None).await.unwrap()), first, "an unchanged file was opened again");
+
+        std::fs::write(tree.join("z.txt"), "three and more").unwrap();
+        std::fs::remove_file(tree.join("b/deep/c.txt")).unwrap();
+        assert_eq!(listed(service.list_files(42, None).await.unwrap()), [row("a.txt", "one"), row("z.txt", "three and more")]);
+        assert_eq!(service.etag_cache.0.lock().unwrap()[&42].len(), 2, "a deleted file stayed in memory");
+
+        // Asking for one folder must not make the server forget the others.
+        assert_eq!(listed(service.list_files(42, Some("z")).await.unwrap()), [row("z.txt", "three and more")]);
+        assert_eq!(service.etag_cache.0.lock().unwrap()[&42].len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_file_list_skips_ignored_folders_but_finds_what_a_pattern_brings_back() {
+        let data = tempfile::tempdir().unwrap();
+        let (service, _) = stub_service(data.path(), "exit 0").await;
+        let tree = service.create_repo(42, 1, "r").await.unwrap().working_tree;
+        for name in ["src/main.rs", "node_modules/a/index.js", "logs/deep/old.log", "logs/deep/keep.log"] {
+            std::fs::create_dir_all(tree.join(name).parent().unwrap()).unwrap();
+            std::fs::write(tree.join(name), "x").unwrap();
+        }
+        let names = |files: Vec<LoreFileInfo>| files.into_iter().map(|file| file.path).collect::<Vec<_>>();
+
+        std::fs::write(tree.join(".wabiignore"), "node_modules/\nlogs/\n").unwrap();
+        assert_eq!(names(service.list_files(42, None).await.unwrap()), ["src/main.rs"]);
+
+        // The filter tells versions of its file apart by whole seconds, so a new one has to look.
+        service.ignore_filters.write().unwrap().clear();
+        std::fs::write(tree.join(".wabiignore"), "node_modules/\n*.log\n!keep.log\n").unwrap();
+        assert_eq!(names(service.list_files(42, None).await.unwrap()), ["logs/deep/keep.log", "src/main.rs"]);
+    }
+
+    #[tokio::test]
+    async fn a_mirror_lists_files_with_any_name() {
+        let data = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        for name in ["caf\u{e9}.txt", "two words.txt", "say \"hi\".txt", "sub/\u{65e5}\u{672c}.md"] {
+            std::fs::create_dir_all(source.path().join(name).parent().unwrap()).unwrap();
+            std::fs::write(source.path().join(name), name).unwrap();
+        }
+        fixture_git_repo(source.path()).await;
+        let service = LoreService::new(LoreConfig { lore_data_dir: data.path().to_path_buf(), ..LoreConfig::default() });
+        let repo = service.register_external_mirror(42, 1, "Source", source.path().to_str().unwrap()).await.unwrap();
+        let files = service.list_files(42, None).await.unwrap();
+        // Nobody committed this one, so it is not part of the project.
+        std::fs::write(repo.working_tree.join(".mirror-cache/stray.txt"), "x").unwrap();
+        let again = service.list_files(42, None).await.unwrap();
+        for files in [files, again] {
+            assert_eq!(
+                files.iter().map(|file| (file.path.as_str(), file.etag.clone().unwrap())).collect::<Vec<_>>(),
+                ["caf\u{e9}.txt", "say \"hi\".txt", "sub/\u{65e5}\u{672c}.md", "two words.txt"].map(|name| (name, etag_for_bytes(name.as_bytes())))
+            );
+        }
+    }
+
+    /// Somebody closes the page while the server makes the list. The next
+    /// upload has to wait for the worker, or it changes a file under its hands.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_list_nobody_waits_for_keeps_writers_out_until_it_is_done() {
+        let data = tempfile::tempdir().unwrap();
+        let (service, _) = stub_service(data.path(), "exit 0").await;
+        let tree = service.create_repo(42, 1, "r").await.unwrap().working_tree;
+        std::fs::write(tree.join("a.txt"), "one").unwrap();
+        // Holding the etags stops the worker in the middle of its work.
+        let service = Arc::new(service);
+        let etags = service.etag_cache.clone();
+        let (locked, is_locked) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let _held = etags.0.lock().unwrap();
+            locked.send(()).unwrap();
+            released.recv().unwrap();
+        });
+        is_locked.recv().unwrap();
+        let asking = service.clone();
+        let request = tokio::spawn(async move { asking.list_files(42, None).await });
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        assert!(service.io_gate.try_lock().is_err(), "the gate opened while the worker was still at it");
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        drop(tokio::time::timeout(std::time::Duration::from_secs(5), service.io_gate.lock()).await.unwrap());
     }
 
     #[tokio::test]

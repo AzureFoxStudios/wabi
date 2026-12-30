@@ -111,7 +111,8 @@ def check_actions(root: pathlib.Path, rep: Report) -> None:
             if line.lstrip().startswith("#"):
                 continue
             m = re.search(r"\buses:\s*([^\s#]+)", line)
-            if not m:
+            # A workflow of this repository comes from the caller's own commit, and is one of `files`.
+            if not m or root / m.group(1) in files and m.group(1).startswith("./"):
                 continue
             total += 1
             ref = m.group(1).rsplit("@", 1)[-1]

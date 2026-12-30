@@ -588,7 +588,11 @@
     "new_kicker": "New",
     "sending": "Sending…",
     "download_file": "Download {name}",
-    "opening_encrypted": "Opening this message"
+    "opening_encrypted": "Opening this message",
+    "no_crypto_send": "This browser can't encrypt here, because the address starts with http. Nothing was sent.",
+    "no_crypto_edit": "This browser can't encrypt here, because the address starts with http. The message was not changed.",
+    "no_crypto_locked_text": "It has experimental encryption, and that doesn't work on an address that starts with http. Use a device you've read it on before: a new one only opens what is sent after it was added.",
+    "no_crypto_browser": "This browser doesn't have what experimental encryption needs. Use another browser, or the Wabi app on a computer."
   },
   "context_menu": {
     "aria_label": "Message actions",
@@ -1373,7 +1377,9 @@
     "route_server": "Through this server",
     "route_direct": "Direct (peer-to-peer)",
     "empty_title": "Not in a call",
-    "empty_body": "Join a voice room from the sidebar or from the list below."
+    "empty_body": "Join a voice room from the sidebar or from the list below.",
+    "no_mic_http": "No calls here: a browser only gives the microphone to an https address, and this one starts with http. The Wabi app on a computer can call.",
+    "no_mic_browser": "This browser gives Wabi no microphone and no camera. Try another browser, or the Wabi app on a computer."
   },
   "activity": {
     "all": "All",
@@ -1509,7 +1515,19 @@
       "export_xlsx": "XLSX · supported subset",
       "export_ods": "ODS · supported subset",
       "export_csv": "CSV · active sheet",
-      "export_tsv": "TSV · active sheet"
+      "export_tsv": "TSV · active sheet",
+      "unchanged": "Your spreadsheet is unchanged.",
+      "server_older": "This server runs an older Wabi that doesn’t know {what} yet. Ask whoever runs it to update Wabi.",
+      "server_silent": "Wabi hasn’t been able to ask this server yet whether it knows {what}. Try again once you’re connected.",
+      "formula_long": "This formula is too long for a shared spreadsheet. Split it over two cells, or add up a range, like =SUM(A1:A50).",
+      "thing_underline": "underlined text",
+      "thing_color": "text colors",
+      "thing_color_rules": "conditional formatting",
+      "share_older": "This server runs an older Wabi that doesn’t know everything in this spreadsheet yet: {things}. Ask whoever runs it to update Wabi, then share it.",
+      "share_long": "A formula in {cell} is or was too long for a shared spreadsheet. Shorten it, download the spreadsheet as XLSX, open that file here and share that one.",
+      "rule_protected": "Part of this range is protected. Only the owner can color it.",
+      "order_protected": "This order would move protected cells into or out of a colored range. Only the owner can apply it.",
+      "restore_protected": "This sheet has protected cells. Only the owner can bring it back."
     },
     "present": {
       "private_notes": "Private notes · this device",
@@ -1525,6 +1543,45 @@
     },
     "gate": {
       "turn_on": "Turn on {tool}"
+    },
+    "trouble": {
+      "document": "this document",
+      "sheets": "this spreadsheet",
+      "present": "this presentation",
+      "kept": "Your work is still here on this device.",
+      "export": "Export recovery",
+      "refused": {
+        "title": "This server won’t take something in {file}",
+        "text": "Until it does, what you change stays on this device and nobody else sees it. Undoing your last steps may help."
+      },
+      "protected": {
+        "title": "You changed something in a protected range",
+        "text": "Undo it, or ask the owner to remove the protection. Until then, what you change stays on this device and nobody else sees it."
+      },
+      "readonly": {
+        "title": "You can’t change {file} right now",
+        "text": "What you changed stays on this device and nobody else sees it."
+      },
+      "later": {
+        "title": "Wabi can’t reach the server right now",
+        "text": "Keep going. Your changes are saved on this device and go out as soon as it answers."
+      },
+      "signin": {
+        "title": "You’re signed out",
+        "text": "Sign in again. Until then your changes stay on this device."
+      },
+      "gone": {
+        "title": "You no longer have access to {file}",
+        "text": "The copy on this device stays, with everything you changed."
+      },
+      "changed": {
+        "title": "Your last changes came too late",
+        "text": "The owner froze {file} or published a newer version. Your changes are still on this device. Make a private copy to keep them."
+      },
+      "device": {
+        "title": "This device couldn’t save your last changes",
+        "text": "Keep this window open. Export recovery gives you a file with everything in it."
+      }
     }
   },
   "rail": {
@@ -1740,6 +1797,7 @@
     "add_layer": "Add layer",
     "add_vector": "+ Vector",
     "add_paint": "+ Paint",
+    "no_more_layers": "A board can have {count} layers. Delete one to add another.",
     "selected_layer": "Selected layer",
     "layer_opacity_percent": "Layer opacity percent",
     "blend": "Blend",
@@ -5204,7 +5262,8 @@
     "intro_default": "Create a non-custodial payment request. {brand} does not store cards or bank credentials and does not move the money itself.",
     "loading": "Loading payment providers...",
     "cannot_create": "Your account cannot create payments on this server.",
-    "not_loaded": "The payment form didn't load. Try again.",
+    "access_unknown": "Couldn't ask the server whether you may request payments. Try again.",
+    "not_loaded": "The payment form didn't load. Reload the page and try again.",
     "no_rails": "No payment rails are enabled on this server yet.",
     "creating_qr": "Creating QR...",
     "creating": "Creating...",
@@ -5219,9 +5278,10 @@
     "reference": "Payment reference",
     "reference_ph": "Thai mobile number or PromptPay ID",
     "privacy_note": "Privacy: the payer's banking app will show your PromptPay-registered name when they scan. {brand} itself never sees the payment.",
-    "note_private": "Add a private note to this request",
+    "note_private": "Add a note to this request",
     "note": "Add a note",
     "note_label": "Note",
+    "operator_reads": "The server operator can read this request and its note, also in a conversation with experimental encryption.",
     "optional": "Optional",
     "thai_ref_needed": "Thai PromptPay requests need your own PromptPay number before {brand} can build the QR. Save it in Saved Payment References or enter it as a one-off number.",
     "refresh_providers": "Refresh providers"
@@ -8782,7 +8842,14 @@
     "latest": "Latest",
     "tools": "Conversation tools",
     "open_map": "Open map",
-    "wallpaper": "Chat wallpaper"
+    "wallpaper": "Chat wallpaper",
+    "no_crypto_title": "This browser can't encrypt here",
+    "no_crypto_text": "This address starts with http. Experimental encryption needs https, or the Wabi app on a computer.",
+    "no_crypto_readable": "Or send server-readable: then whoever runs this server can read it, and others in this Wi-Fi could too.",
+    "no_crypto_readable_https": "Or send server-readable: then whoever runs this server can read it.",
+    "no_crypto_send": "Send server-readable",
+    "no_crypto_sending": "Switching…",
+    "no_crypto_locked_title": "This browser can't open this conversation"
   },
   "project_tree": {
     "collapse_named": "Collapse {name}",
@@ -10434,7 +10501,7 @@
     "intro_admins": "Admins help you run the server. Only you make somebody an admin, so you can also decide this later.",
     "intro_moderators": "Moderators look after the rooms day to day and rank below admins.",
     "intro_guests": "Guests are visitors without an account. Whether they may come in at all is under {place}.",
-    "intro_bots": "Bots are accounts for programs. A new server has one, hermes-bot, which does nothing until you connect a program to it.",
+    "intro_bots": "Bots are accounts for programs. A new server has none until you add one.",
     "about_staff_peer_actions": "Off: an admin cannot mute another admin, time them out or take their role away; only you can. On: they can do it to each other, never to you.",
     "about_channel_deletion": "Deleting a channel takes it and its messages away for everyone, and the app cannot bring it back.",
     "about_word_filters_for_admins": "Word filters act on messages with words you list under {place}. A new server has none, so this matters once you add some.",

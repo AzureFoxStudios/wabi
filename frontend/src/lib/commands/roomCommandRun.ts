@@ -19,6 +19,8 @@ import { isMobile } from '$lib/layoutStoreStates';
 import { openFullMapTab } from '$lib/mapWorkspace';
 import { openModelViewportSurface } from '$lib/modelViewportTab';
 import { deletionModeChannel, userHasModeratorTools } from '$lib/moderationDeleteMode';
+import { loadPaymentSheet } from '$lib/payments/loadSheet';
+import { askPaymentAccess, paymentRefusalKey } from '$lib/payments/paymentAccessStore';
 import { openPlannerSurface } from '$lib/plannerWorkspace';
 import { isPrivateConversationType } from '$lib/privacy/privacyState';
 import { openReaderSurface } from '$lib/readerWorkspace';
@@ -31,8 +33,7 @@ import { CommandRefusal, readPayWords, readSearchWords, type RoomCommand, type R
 export interface RoomCommandHost {
 	/** The room of the field the line was typed in. */
 	channelId: string;
-	/** Null where this person cannot ask for money. */
-	openPaymentSheet: ((prefill: { amountInput: string; description: string }) => void) | null;
+	openPaymentSheet: (prefill: { amountInput: string; description: string }) => void;
 }
 
 /** These open on the center stage or belong to the shell, and a window of its own has neither. */
@@ -100,6 +101,20 @@ function toggleDeletionMode(channelId: string): Step {
 	};
 }
 
+/** The form has to be here before the line leaves the field, or a dropped line takes the amount with it. */
+async function askForMoney(rest: string, host: RoomCommandHost): Promise<Step> {
+	if (!get(currentUser)?.dbUserId) refuse('ask.payments_sign_in');
+	const refusal = paymentRefusalKey(await askPaymentAccess());
+	if (refusal) refuse(refusal);
+	try {
+		await loadPaymentSheet();
+	} catch (error) {
+		console.warn('[Command] The payment form did not load:', error);
+		refuse('payment_sheet.not_loaded');
+	}
+	return () => host.openPaymentSheet(readPayWords(rest));
+}
+
 function leave(): Step {
 	const signOut = get(signOutOfShell);
 	if (!signOut) refuse('room_cmd.main_window', { name: 'logout' });
@@ -111,11 +126,7 @@ export async function prepareRoomCommand({ name, rest }: RoomCommand, host: Room
 	switch (name) {
 		case 'search': return search(rest, host.channelId);
 		case 'dm': return openDm(rest);
-		case 'pay': {
-			const { openPaymentSheet } = host;
-			if (!openPaymentSheet) refuse(get(currentUser)?.dbUserId ? 'payment_sheet.cannot_create' : 'ask.payments_sign_in');
-			return () => openPaymentSheet(readPayWords(rest));
-		}
+		case 'pay': return askForMoney(rest, host);
 		case 'directions':
 			if (!rest) refuse('dmconv.enter_place');
 			// The places come with it, and hardly any chat needs them.

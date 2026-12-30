@@ -98,6 +98,7 @@ Browser check: `frontend/scripts/ai-in-encrypted-group-browser-smoke.mjs`. No ou
 | No post-quantum key exchange: someone who records traffic or keeps wrapped room keys could open them with a future quantum computer. P-256 is as exposed to that as RSA is. Wabi uses no RSA | Decided 2026-12-03: a hybrid ML-KEM ciphersuite is a requirement of stage 2 (ADR-0002 §10, answer 10; background in [the 2026-12-01 research](research/2026-12-01-encryption-baseline-rsa-signal-matrix.md)). The direct DM for server outages already adds ML-KEM-768 when both browsers support it. |
 | Retention and deletion rules for ciphertext, keys and attachments are not defined | Open. Required before stage 3. What is built so far, in `main` since 24 December 2026: the files of a deleted message stop opening, and with an owner's rule that is off at first the scrambled copy is erased from the server's disk too ([what that covers](SECURITY-MODEL.md#erasing-the-files-of-a-deleted-message)). It says nothing about keys, ciphertext of messages, backups or people's devices. |
 | The terminal client cannot read or send encrypted messages | Open. Arrives with the shared MLS library, stage 2. |
+| A payment request made from a private conversation is not a message: amount, payee reference and note reach the server readable, and its admins can list them. It does not name the conversation | As designed for payments. The payment form says so when it is opened from a private chat or a group (`payment_sheet.operator_reads`). |
 
 ## Reviews so far
 

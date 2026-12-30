@@ -43,6 +43,7 @@ mock.module('../src/lib/serverUrl', () => ({
 }));
 mock.module('../src/lib/messageDelivery', () => ({
 	UNCONFIRMED_MESSAGE: 'unconfirmed',
+	isOwnMessage: () => false,
 	messageDeliveries: {
 		start: () => () => {},
 		has: () => false,

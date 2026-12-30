@@ -14,7 +14,7 @@
 	import { afterUpdate, createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
-	import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, prepareNewConversationEncryption, rekeyE2ee, turnOnE2ee } from '$lib/dm/dmE2eeState';
+	import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, prepareNewConversationEncryption, rekeyE2ee, timesToLook, turnOnE2ee, whyNoKeyHere, worthAnotherLook } from '$lib/dm/dmE2eeState';
 	import { changeConversation, conversationsChanging } from '$lib/dm/dmE2eeBusy';
 	import { aiAccountsToLeaveOut, aiAccountsWithoutKey, peopleWaitedFor } from '$lib/dm/aiAccountsInEncryption';
 	import { confirmAction } from '$lib/confirm';
@@ -23,8 +23,8 @@
 	import { openPreferredMapSurface } from '$lib/mapWorkspace';
 	import { followGrowth } from '$lib/actions/followGrowth';
 	import { isOwnMessage } from '$lib/messageDelivery';
-	import { paymentAccessStore, refreshPaymentAccess } from '$lib/payments/paymentAccessStore';
-	import { channelMessagesStore, channelHasNewerHistory, channelMissedMessages, channels, currentUser, users, serverMembers, getSocket, joinChannel, loadHistory, loadLatestHistory, markChannelAsRead, updateChannelSettings, type Channel, type Message, type User } from '$lib/socket';
+	import { askPaymentAccess, paymentAccessStore } from '$lib/payments/paymentAccessStore';
+	import { channelMessagesStore, channelHasNewerHistory, channelMissedMessages, channels, connected, currentUser, users, serverMembers, getSocket, joinChannel, loadHistory, loadLatestHistory, markChannelAsRead, updateChannelSettings, type Channel, type Message, type User } from '$lib/socket';
 	import { missingDeviceParticipantLabel } from '$lib/dmPresentation';
 	import { showToast } from '$lib/toast';
 	import { isLiveRetention, normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
@@ -74,6 +74,8 @@
 	let e2eeStatus: E2eeRoomStatus | null = null;
 	$: e2eeBusy = $conversationsChanging.includes(channelId);
 	let e2eeChecking = false;
+	const looks = timesToLook();
+	$: if ($connected) looks.again();
 	let e2eeError: DmActionError | null = null;
 	let mounted = true;
 	let followLatest = true;
@@ -116,32 +118,33 @@
 		keepCase: true,
 		onSelect: () => void setRetention(option.value)
 	}) as MenuEntry);
-	$: sendGate = dmSendGate(e2eeStatus, missingDeviceLabel, aiWords);
+	// A device that was refused a key: what needs one stays shut here and says why, everything else is open.
+	// It cannot turn encryption on either, so it is not asked what that does to an AI.
+	$: noKey = whyNoKeyHere($e2eeStatusRevision);
+	$: noKeyError = noKey && (e2eeStatus?.enabled || e2eeStatus?.pendingDefault) ? dmEncryptionError('check', noKey) : null;
+	$: sendGate = noKey && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, noKey ? null : aiWords);
 	// The pause itself says that the check failed, so there is no second notice for it.
-	$: checkFailed = sendGate?.kind === 'checking' && e2eeError?.action === 'check' ? e2eeError : null;
+	$: checkFailed = noKeyError ?? (e2eeError?.action === 'check' && sendGate?.kind === 'checking' ? e2eeError : null);
 	// Standing choices (dm/dmSendPreferences.ts) that settle a pause without a click: one attempt
 	// per conversation state, and a failure leaves the gate and its button in place.
 	const autoGateTried = new Set<string>();
 	function settleGateAutomatically(status: E2eeRoomStatus | null, busy: boolean, autoUpdateKeys: boolean, readableByDefault: boolean): void {
 		if (!status || !channelId || busy) return;
 		const action = automaticGateAction(status, { autoUpdateKeys, readableByDefault });
-		if (!action) return;
+		if (!action || (action === 'rekey' && whyNoKeyHere())) return;
 		const key = automaticGateKey(channelId, action, status);
 		if (autoGateTried.has(key)) return;
 		autoGateTried.add(key);
 		if (action === 'rekey') {
-			void updateEncryptionKeys().then((ran) => { if (ran && !e2eeError) showToast($_('dmconv.keys_updated'), 'info'); });
+			void updateEncryptionKeys().then((updated) => { if (updated) showToast($_('dmconv.keys_updated'), 'info'); });
 		} else {
 			void useServerReadable();
 		}
 	}
-	// The middle can show this conversation too: what it learned or changed counts here as well.
+	// The middle can show this conversation too: what it changed counts here as well. The first word is this
+	// view's own check (see DmConversationView).
 	$: sharedStatus = channelId && statusChannelId === channelId && $e2eeStatusRevision ? cachedE2eeStatus(channelId) : null;
-	$: if (sharedStatus) e2eeStatus = sharedStatus;
-	$: forgetFailedCheck(sharedStatus);
-	function forgetFailedCheck(known: E2eeRoomStatus | null): void {
-		if (known && e2eeError?.action === 'check') e2eeError = null;
-	}
+	$: if (sharedStatus && e2eeStatus && e2eeStatus !== sharedStatus) e2eeStatus = sharedStatus;
 	$: settleGateAutomatically(statusChannelId === channelId ? e2eeStatus : null, e2eeBusy, $dmAutoUpdateKeys, $dmReadableByDefault);
 
 	// Both flags are named here, so the buttons re-render when a request ends or fails.
@@ -152,7 +155,7 @@
 	$: toolItems = [
 		...(pinnedMessages.length ? [{ id: 'pins', label: $_('pinned.summary.title'), icon: 'pin', hint: String(pinnedMessages.length), onSelect: () => { showPins = true; } } as MenuEntry] : []),
 		{ id: 'map', label: $_('dmconv.open_map'), icon: 'map', onSelect: () => void openPreferredMapSurface() },
-		...(paymentButtonEnabled ? [{ id: 'pay', label: $_('ulist.menu_request_payment'), icon: 'send', onSelect: () => openPaymentSheet() } as MenuEntry] : []),
+		...(offersPayment ? [{ id: 'pay', label: $_('ulist.menu_request_payment'), icon: 'send', onSelect: () => openPaymentSheet() } as MenuEntry] : []),
 		// Only somebody who once set a wallpaper has one; it is drawn behind every private chat in this panel.
 		...(lineDmProfile.wallpaperUrl ? [{ id: 'wallpaper', label: $_('dmconv.wallpaper'), icon: 'image', role: 'menuitemcheckbox', checked: $lineDmAddonStore.enabled, onSelect: () => setLineDmAddonEnabled(!$lineDmAddonStore.enabled) } as MenuEntry] : []),
 		...(canEncrypt
@@ -170,12 +173,15 @@
 		if (id === 'rekey') void updateEncryptionKeys();
 		else if (id === 'server-readable') void useServerReadable();
 		else if (id === 'enable') void enableE2ee(aiToLeaveOut);
-		else void loadE2eeStatus(channelId, { reportFailure: true });
+		else { looks.again(); void loadE2eeStatus(channelId, { reportFailure: true }); }
 	}
 
 	$: paymentButtonEnabled = Boolean($currentUser?.dbUserId) && $paymentAccessStore.canCreate;
-	// Asked at most once a session: a channel has usually asked already.
-	$: if ($currentUser?.dbUserId && !$paymentAccessStore.loaded) void refreshPaymentAccess();
+	// As in the message box: asked for when somebody goes for the menu, and an open menu keeps its rows.
+	let toolsOpen = false;
+	let offersPayment = false;
+	$: if (!toolsOpen) offersPayment = paymentButtonEnabled;
+	const askAboutPayments = () => { if (!paymentButtonEnabled && $currentUser?.dbUserId) void askPaymentAccess(); };
 	const openPaymentSheet = (prefill: PaymentPrefill = {}) => void paymentSheet?.show(prefill);
 	$: lineDmProfile = getLineDmResolvedProfile(channelId, $lineDmAddonStore);
 	$: missingDeviceLabel = missingDeviceParticipantLabel(peopleWaitedFor(e2eeStatus), [...$serverMembers, ...$users]);
@@ -204,6 +210,7 @@
 		const requestedChannelId = channelId;
 		statusChannelId = requestedChannelId;
 		e2eeStatus = cachedE2eeStatus(requestedChannelId);
+		looks.again();
 		e2eeError = null;
 		void loadE2eeStatus(requestedChannelId);
 	}
@@ -215,7 +222,11 @@
 			const status = await prepareNewConversationEncryption(targetChannelId);
 			if (mounted && channelId === targetChannelId) { e2eeStatus = status; e2eeError = null; }
 		} catch (error) {
-			if (mounted && channelId === targetChannelId && (reportFailure || !e2eeStatus)) e2eeError = failed('check', error);
+			if (!mounted || channelId !== targetChannelId) return;
+			const wasKnown = Boolean(e2eeStatus);
+			e2eeStatus ??= cachedE2eeStatus(targetChannelId);
+			if (!e2eeStatus || (reportFailure && wasKnown)) e2eeError = failed('check', error);
+			else if (!wasKnown) e2eeError = null;
 		} finally {
 			if (mounted && channelId === targetChannelId) e2eeChecking = false;
 		}
@@ -233,18 +244,21 @@
 		});
 	}
 
+	/** Says whether the conversation on screen has new keys now. */
 	async function updateEncryptionKeys(): Promise<boolean> {
-		return changeConversation(channelId, async (targetChannelId) => {
+		let updated = false;
+		await changeConversation(channelId, async (targetChannelId) => {
 			e2eeError = null;
 			try {
 				const status = await rekeyE2ee(targetChannelId);
 				if (!mounted || channelId !== targetChannelId) return;
-				if (status) e2eeStatus = status;
+				if (status) { e2eeStatus = status; updated = true; }
 				else e2eeError = failed('rekey', null);
 			} catch (error) {
 				if (mounted && channelId === targetChannelId) e2eeError = failed('rekey', error);
 			}
 		});
+		return updated;
 	}
 
 	async function setRetention(value: string): Promise<void> {
@@ -342,12 +356,12 @@
 			observedSocket?.on('e2ee-room-updated', onEncryptionUpdate);
 			if (next && channelId) void loadE2eeStatus(channelId);
 		};
-		const onFocus = () => { if (channelId) void loadE2eeStatus(channelId); };
+		const onFocus = () => { looks.again(); if (channelId) void loadE2eeStatus(channelId); };
 		window.addEventListener('focus', onFocus);
 		bindSocket();
 		const poll = window.setInterval(() => {
 			bindSocket();
-			if (channelId && e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.serverReadableSelected && !e2eeChecking && !e2eeBusy) void loadE2eeStatus(channelId);
+			if (channelId && worthAnotherLook(e2eeStatus, noKey) && !e2eeChecking && !e2eeBusy && looks.due()) void loadE2eeStatus(channelId);
 		}, 5000);
 		return () => {
 			document.removeEventListener('visibilitychange', markVisibleMessagesRead);
@@ -384,7 +398,7 @@
 				<button type="button" class="w-btn w-btn--quiet w-btn--sm dm-tool-notes" aria-pressed={showNotes} on:click={toggleSharedNotes}>
 					<Icon name="note" size={14} />{$_('shared_notes.title')}
 				</button>
-				<Menu items={toolItems} label={$_('dmconv.tools')} triggerLabel={$_('dmconv.tools')} class="w-ibtn w-ibtn--sm" align="end" heading={displayName}>
+				<Menu items={toolItems} label={$_('dmconv.tools')} triggerLabel={$_('dmconv.tools')} class="w-ibtn w-ibtn--sm" align="end" heading={displayName} bind:open={toolsOpen} onpointerenter={askAboutPayments} onopenchange={(open) => { if (open) askAboutPayments(); }}>
 					<Icon name="more" size={16} />
 				</Menu>
 			</div>

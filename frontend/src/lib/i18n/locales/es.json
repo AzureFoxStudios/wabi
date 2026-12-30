@@ -588,7 +588,11 @@
     "new_kicker": "Nuevos",
     "sending": "Enviando…",
     "download_file": "Descargar {name}",
-    "opening_encrypted": "Abriendo este mensaje"
+    "opening_encrypted": "Abriendo este mensaje",
+    "no_crypto_send": "Este navegador no puede cifrar aquí, porque la dirección empieza por http. No se ha enviado nada.",
+    "no_crypto_edit": "Este navegador no puede cifrar aquí, porque la dirección empieza por http. El mensaje no ha cambiado.",
+    "no_crypto_locked_text": "Tiene cifrado experimental, y eso no funciona en una dirección que empieza por http. Usa un dispositivo en el que ya la hayas leído: uno nuevo solo abre lo que se envíe después de añadirlo.",
+    "no_crypto_browser": "A este navegador le falta lo que necesita el cifrado experimental. Usa otro navegador o la app de Wabi en un ordenador."
   },
   "context_menu": {
     "aria_label": "Acciones del mensaje",
@@ -1373,7 +1377,9 @@
     "route_server": "A través de este servidor",
     "route_direct": "Directa (entre pares)",
     "empty_title": "No estás en una llamada",
-    "empty_body": "Únete a una sala de voz desde la barra lateral o desde la lista de abajo."
+    "empty_body": "Únete a una sala de voz desde la barra lateral o desde la lista de abajo.",
+    "no_mic_http": "Aquí no hay llamadas: un navegador solo da el micrófono a una dirección https, y esta empieza por http. La app de Wabi en un ordenador sí puede llamar.",
+    "no_mic_browser": "Este navegador no le da a Wabi ni micrófono ni cámara. Prueba otro navegador o la app de Wabi en un ordenador."
   },
   "activity": {
     "all": "Todo",
@@ -1509,7 +1515,19 @@
       "export_xlsx": "XLSX · subconjunto compatible",
       "export_ods": "ODS · subconjunto compatible",
       "export_csv": "CSV · hoja activa",
-      "export_tsv": "TSV · hoja activa"
+      "export_tsv": "TSV · hoja activa",
+      "unchanged": "Tu hoja de cálculo no cambió.",
+      "server_older": "Este servidor usa una versión anterior de Wabi que aún no conoce {what}. Pide a quien lo administra que actualice Wabi.",
+      "server_silent": "Wabi aún no ha podido preguntar a este servidor si conoce {what}. Inténtalo de nuevo cuando haya conexión.",
+      "formula_long": "Esta fórmula es demasiado larga para una hoja de cálculo compartida. Repártela en dos celdas o suma un rango, como =SUM(A1:A50).",
+      "thing_underline": "el texto subrayado",
+      "thing_color": "los colores de texto",
+      "thing_color_rules": "el formato condicional",
+      "share_older": "Este servidor usa una versión anterior de Wabi que aún no conoce todo lo que hay en esta hoja de cálculo: {things}. Pide a quien lo administra que actualice Wabi y luego compártela.",
+      "share_long": "Una fórmula de {cell} es o fue demasiado larga para una hoja de cálculo compartida. Acórtala, descarga la hoja de cálculo como XLSX, abre ese archivo aquí y comparte esa.",
+      "rule_protected": "Parte de este rango está protegida. Solo el propietario puede darle color.",
+      "order_protected": "Este orden metería celdas protegidas en un rango con color o las sacaría de él. Solo el propietario puede aplicarlo.",
+      "restore_protected": "Esta hoja tiene celdas protegidas. Solo el propietario puede recuperarla."
     },
     "present": {
       "private_notes": "Notas privadas · este dispositivo",
@@ -1525,6 +1543,45 @@
     },
     "gate": {
       "turn_on": "Activar {tool}"
+    },
+    "trouble": {
+      "document": "este documento",
+      "sheets": "esta hoja de cálculo",
+      "present": "esta presentación",
+      "kept": "Tu trabajo sigue aquí, en este dispositivo.",
+      "export": "Exportar recuperación",
+      "refused": {
+        "title": "Este servidor no acepta algo de {file}",
+        "text": "Mientras tanto, lo que cambies se queda en este dispositivo y nadie más lo ve. Deshacer tus últimos pasos puede ayudar."
+      },
+      "protected": {
+        "title": "Cambiaste algo en un rango protegido",
+        "text": "Deshazlo o pide al propietario que quite la protección. Hasta entonces, lo que cambies se queda en este dispositivo y nadie más lo ve."
+      },
+      "readonly": {
+        "title": "Ahora no puedes cambiar {file}",
+        "text": "Lo que cambiaste se queda en este dispositivo y nadie más lo ve."
+      },
+      "later": {
+        "title": "Wabi no puede conectar con el servidor ahora",
+        "text": "Sigue trabajando. Tus cambios están guardados en este dispositivo y saldrán en cuanto el servidor responda."
+      },
+      "signin": {
+        "title": "Tu sesión está cerrada",
+        "text": "Vuelve a iniciar sesión. Hasta entonces, tus cambios se quedan en este dispositivo."
+      },
+      "gone": {
+        "title": "Ya no tienes acceso a {file}",
+        "text": "La copia de este dispositivo se queda, con todo lo que cambiaste."
+      },
+      "changed": {
+        "title": "Tus últimos cambios llegaron tarde",
+        "text": "El propietario congeló {file} o publicó una versión más nueva. Tus cambios siguen en este dispositivo. Haz una copia privada para conservarlos."
+      },
+      "device": {
+        "title": "Este dispositivo no pudo guardar tus últimos cambios",
+        "text": "No cierres esta ventana. Exportar recuperación te da un archivo con todo."
+      }
     }
   },
   "rail": {
@@ -1740,6 +1797,7 @@
     "add_layer": "Añadir capa",
     "add_vector": "+ Vectorial",
     "add_paint": "+ Pintura",
+    "no_more_layers": "Una pizarra puede tener {count} capas. Elimina una para añadir otra.",
     "selected_layer": "Capa seleccionada",
     "layer_opacity_percent": "Opacidad de la capa (%)",
     "blend": "Mezcla",
@@ -5204,7 +5262,8 @@
     "intro_default": "Crea una solicitud de pago no custodial. {brand} no almacena tarjetas ni credenciales bancarias y no mueve el dinero por sí mismo.",
     "loading": "Cargando proveedores de pago...",
     "cannot_create": "Tu cuenta no puede crear pagos en este servidor.",
-    "not_loaded": "El formulario de pago no se cargó. Inténtalo de nuevo.",
+    "access_unknown": "No se pudo preguntar al servidor si puedes solicitar pagos. Inténtalo de nuevo.",
+    "not_loaded": "El formulario de pago no se cargó. Recarga la página e inténtalo de nuevo.",
     "no_rails": "Aún no hay vías de pago habilitadas en este servidor.",
     "creating_qr": "Creando QR...",
     "creating": "Creando...",
@@ -5219,9 +5278,10 @@
     "reference": "Referencia de pago",
     "reference_ph": "Número de móvil tailandés o ID PromptPay",
     "privacy_note": "Privacidad: la app bancaria del pagador mostrará tu nombre registrado en PromptPay cuando escanee. {brand} en sí mismo nunca ve el pago.",
-    "note_private": "Añadir una nota privada a esta solicitud",
+    "note_private": "Añadir una nota a esta solicitud",
     "note": "Añadir una nota",
     "note_label": "Nota",
+    "operator_reads": "El operador del servidor puede leer esta solicitud y su nota, también en una conversación con cifrado experimental.",
     "optional": "Opcional",
     "thai_ref_needed": "Las solicitudes PromptPay tailandesas necesitan tu propio número PromptPay antes de que {brand} pueda crear el código QR. Guárdalo en Referencias de pago guardadas o introdúcelo como número de un solo uso.",
     "refresh_providers": "Actualizar proveedores"
@@ -8782,7 +8842,14 @@
     "latest": "Último",
     "tools": "Herramientas de la conversación",
     "open_map": "Abrir mapa",
-    "wallpaper": "Fondo de la conversación"
+    "wallpaper": "Fondo de la conversación",
+    "no_crypto_title": "Este navegador no puede cifrar aquí",
+    "no_crypto_text": "Esta dirección empieza por http. El cifrado experimental necesita https o la app de Wabi en un ordenador.",
+    "no_crypto_readable": "O envía mensajes legibles por el servidor: entonces puede leerlos quien lleva este servidor, y quizá también otros en esta Wi-Fi.",
+    "no_crypto_readable_https": "O envía mensajes legibles por el servidor: entonces puede leerlos quien lleva este servidor.",
+    "no_crypto_send": "Enviar legible por el servidor",
+    "no_crypto_sending": "Cambiando…",
+    "no_crypto_locked_title": "Este navegador no puede abrir esta conversación"
   },
   "project_tree": {
     "collapse_named": "Contraer {name}",
@@ -10434,7 +10501,7 @@
     "intro_admins": "Los administradores te ayudan a llevar el servidor. Solo tú nombras a un administrador, así que también puedes decidir esto más tarde.",
     "intro_moderators": "Los moderadores cuidan las salas en el día a día y están por debajo de los administradores.",
     "intro_guests": "Los invitados son visitantes sin cuenta. Si pueden entrar o no se decide en {place}.",
-    "intro_bots": "Los bots son cuentas para programas. Un servidor nuevo tiene uno, hermes-bot, que no hace nada hasta que le conectes un programa.",
+    "intro_bots": "Los bots son cuentas para programas. Un servidor nuevo no tiene ninguno hasta que añadas uno.",
     "about_staff_peer_actions": "Desactivado: un administrador no puede silenciar ni suspender a otro administrador ni quitarle el rol; solo tú puedes. Activado: pueden hacérselo entre ellos, nunca a ti.",
     "about_channel_deletion": "Eliminar un canal lo quita, con sus mensajes, para todos, y la aplicación no puede recuperarlo.",
     "about_word_filters_for_admins": "Los filtros de palabras actúan sobre mensajes con palabras que apuntas en {place}. Un servidor nuevo no tiene ninguno, así que esto importa cuando añadas alguno.",
