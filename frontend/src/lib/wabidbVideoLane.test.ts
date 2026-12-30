@@ -327,6 +327,38 @@ describe('wabidb video lane receiver display path', () => {
 		lane.stopAll();
 	});
 
+	test('the sound of the own screen goes on while there is room for it and a picture, and nobody else loses it for one weak line', async () => {
+		const lane = (shared: boolean) => {
+			const told: boolean[] = [];
+			const one = new WabidbVideoLane({ sessionId: 'channel:c1', userId: '2', shared: () => shared, socket: { id: 'sock-self', emit() {} }, onScreenSound: (paused) => told.push(paused) });
+			return { one, told, look(own: number, theirs: number | null) { Object.assign((one as any).room, { value: own }); (one as any).limit = theirs; (one as any).lookAtSound(); return told.at(-1); } };
+		};
+		const two = lane(false), room = lane(true), sound = 'x'.repeat(620);
+		expect(two.look(10_000, null)).toBeUndefined(); // there is none yet
+		for (const { one } of [two, room]) one.soundWent(sound);
+		expect([two.look(60_000, null), two.look(10_000, null), two.look(60_000, null), two.look(60_000, 10_000)]).toEqual([undefined, true, false, true]);
+		expect([room.look(60_000, 10_000), room.look(10_000, null)]).toEqual([undefined, true]);
+		for (const { one } of [two, room]) one.stopAll();
+	});
+
+	test('stopAll tears the exposed stream back out of the store', async () => {
+		const lane = makeLane();
+		const envelopes = screenEnvelopeFrom('4', 0, new Uint8Array([7, 8, 9]));
+		lane.handleRemoteEnvelope({ ...envelopes[0], senderSocket: 'sock-other' });
+		await flush();
+		expect(get(wabidbRemoteVideoStreams).has('user-4:screen')).toBe(true);
+		lane.stopAll();
+		expect(get(wabidbRemoteVideoStreams).has('user-4:screen')).toBe(false);
+	});
+});
+
+/** A call, seen from the one connection of user 2, whose server leaves pictures out for whoever asks. Its clock is this one. */
+describe('a weak line in a call', () => {
+	let clock = 0;
+	const lanes: WabidbVideoLane[] = [];
+	const time = () => spyOn(performance, 'now').mockImplementation(() => clock);
+	afterEach(() => { for (const lane of lanes.splice(0)) lane.stopAll(); (performance.now as any).mockRestore?.(); });
+
 	test('voices go out thin for whoever asked, and this end asks for thin ones when its own line is weak', async () => {
 		const told: any[] = [], sent: any[] = [], voices = { thin: false, stuck: false, look() {}, tryAgain() {} };
 		let silent = 0, voice = 'full', held = false; // it is said again and again, only a change counts
@@ -336,10 +368,12 @@ describe('wabidb video lane receiver display path', () => {
 				onVoice: (shape, inAPause) => { if (shape !== voice) told.push(inAPause ? `${shape} in a pause` : shape); voice = shape; },
 				onVoiceStuck: (stuck) => { if (stuck !== held) told.push({ stuck }); held = stuck; } });
 			Object.assign((lane as any).line, { silent: () => silent, heard: () => { silent = 0; } });
+			lanes.push(lane);
 			return lane;
 		};
-		const lane = laneFor(false), begun = performance.now();
-		const look = (seconds: number) => { told.length = sent.length = 0; (lane as any).lookAtVoices(begun + seconds * 1000); return { told: [...told], sent: [...sent] }; };
+		time();
+		const lane = laneFor(false);
+		const look = (seconds: number) => { clock = 10_000 + seconds * 1000; told.length = sent.length = 0; (lane as any).lookAtVoices(clock); return { told: [...told], sent: [...sent] }; };
 		const say = (voice: string) => lane.handleRemoteEnvelope({ sessionId: 'channel:c1', userId: '3', kind: 'video', seq: 0, payload: '', ended: true, voice, senderSocket: 'peer' });
 		expect(look(0)).toEqual({ told: [], sent: [] });
 		say('thin');
@@ -381,38 +415,6 @@ describe('wabidb video lane receiver display path', () => {
 		lane.stopAll();
 		expect(trouble()).toBeUndefined();
 	});
-
-	test('the sound of the own screen goes on while there is room for it and a picture, and nobody else loses it for one weak line', async () => {
-		const lane = (shared: boolean) => {
-			const told: boolean[] = [];
-			const one = new WabidbVideoLane({ sessionId: 'channel:c1', userId: '2', shared: () => shared, socket: { id: 'sock-self', emit() {} }, onScreenSound: (paused) => told.push(paused) });
-			return { one, told, look(own: number, theirs: number | null) { Object.assign((one as any).room, { value: own }); (one as any).limit = theirs; (one as any).lookAtSound(); return told.at(-1); } };
-		};
-		const two = lane(false), room = lane(true), sound = 'x'.repeat(620);
-		expect(two.look(10_000, null)).toBeUndefined(); // there is none yet
-		for (const { one } of [two, room]) one.soundWent(sound);
-		expect([two.look(60_000, null), two.look(10_000, null), two.look(60_000, null), two.look(60_000, 10_000)]).toEqual([undefined, true, false, true]);
-		expect([room.look(60_000, 10_000), room.look(10_000, null)]).toEqual([undefined, true]);
-		for (const { one } of [two, room]) one.stopAll();
-	});
-
-	test('stopAll tears the exposed stream back out of the store', async () => {
-		const lane = makeLane();
-		const envelopes = screenEnvelopeFrom('4', 0, new Uint8Array([7, 8, 9]));
-		lane.handleRemoteEnvelope({ ...envelopes[0], senderSocket: 'sock-other' });
-		await flush();
-		expect(get(wabidbRemoteVideoStreams).has('user-4:screen')).toBe(true);
-		lane.stopAll();
-		expect(get(wabidbRemoteVideoStreams).has('user-4:screen')).toBe(false);
-	});
-});
-
-/** A call, seen from the one connection of user 2, whose server leaves pictures out for whoever asks. Its clock is this one. */
-describe('a weak line in a call', () => {
-	let clock = 0;
-	const lanes: WabidbVideoLane[] = [];
-	const time = () => spyOn(performance, 'now').mockImplementation(() => clock);
-	afterEach(() => { for (const lane of lanes.splice(0)) lane.stopAll(); (performance.now as any).mockRestore?.(); });
 
 	/** `answers`: whether the server knows how to leave pictures out. Otherwise `waited` is what happens after a while. */
 	function inTheRoom({ answers = true, shared = true, begun = true, listens = false } = {}) {

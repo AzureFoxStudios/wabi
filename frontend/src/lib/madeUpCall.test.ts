@@ -245,8 +245,8 @@ describe('a call over the server', () => {
 		expect(missed).toBe(0);
 	});
 
-	test('nothing gets through for a second while a film with its sound is shared: the sound goes on', async () => {
-		const { ann } = callOf({ ann: { delay: 60 }, ben: {} });
+	test('nothing gets through for a second while a film with its sound is shared in a room: the sound goes on', async () => {
+		const { ann } = callOf({ ann: { delay: 60 }, ben: {}, cat: {} });
 		await ann.shows('screen', { sound: true });
 		go(20);
 		for (let i = 0; i < 8; i++) {
