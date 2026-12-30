@@ -237,7 +237,10 @@
       "password_mismatch": "Passwords do not match",
       "registration_failed": "Couldn’t create the account",
       "username_password_required": "Username and password required",
-      "login_failed": "Couldn’t sign in"
+      "login_failed": "Couldn’t sign in",
+      "no_answer": "The server didn’t answer in time. The signal may be weak: just try again.",
+      "no_answer_account": "The server didn’t answer in time. Your account may already be there: press the button again and Wabi checks.",
+      "no_answer_guest": "The server didn’t answer in time. The signal may be weak: try again. If your name is taken now, it was you a moment ago: pick another one."
     },
     "qr": {
       "open_modal": "Join with a QR code",
@@ -8609,6 +8612,9 @@
   },
   "app_page": {
     "setting_up": "Setting up Wabi",
+    "app_coming": "You’re signed in. Wabi is on its way.",
+    "app_coming_reload": "Load again",
+    "app_coming_slow": "On a weak signal the first time can take two minutes.",
     "bundle_failed": "Wabi could not load everything it needs. It keeps trying, and opens by itself once the connection is back.",
     "import_profile_1": "Import your display name and profile picture from {source}?",
     "import_profile_2": "If the display name is unavailable on this server, {brand} will still try the picture.",

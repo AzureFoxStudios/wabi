@@ -237,7 +237,10 @@
       "password_mismatch": "Las contraseñas no coinciden",
       "registration_failed": "No se pudo crear la cuenta",
       "username_password_required": "Usuario y contraseña son obligatorios",
-      "login_failed": "No se pudo iniciar sesión"
+      "login_failed": "No se pudo iniciar sesión",
+      "no_answer": "El servidor no respondió a tiempo. Puede que la señal sea débil: inténtalo otra vez.",
+      "no_answer_account": "El servidor no respondió a tiempo. Puede que tu cuenta ya exista: pulsa el botón otra vez y Wabi lo comprueba.",
+      "no_answer_guest": "El servidor no respondió a tiempo. Puede que la señal sea débil: inténtalo otra vez. Si tu nombre ya está ocupado, fuiste tú hace un momento: elige otro."
     },
     "qr": {
       "open_modal": "Unirse con código QR",
@@ -8609,6 +8612,9 @@
   },
   "app_page": {
     "setting_up": "Configurando Wabi",
+    "app_coming": "Ya has entrado. Wabi está en camino.",
+    "app_coming_reload": "Cargar otra vez",
+    "app_coming_slow": "Con poca señal, la primera vez puede tardar dos minutos.",
     "bundle_failed": "Wabi no pudo cargar todo lo que necesita. Lo sigue intentando y se abrirá solo cuando vuelva la conexión.",
     "import_profile_1": "¿Importar tu nombre para mostrar y tu foto de perfil desde {source}?",
     "import_profile_2": "Si el nombre para mostrar no está disponible en este servidor, {brand} intentará igualmente importar la foto.",
