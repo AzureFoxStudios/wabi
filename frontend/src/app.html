@@ -143,18 +143,19 @@
 					}
 					return file.here;
 				};
+				// The app itself, or a copied link into it (forumReferences.ts), or an invitation.
+				const page = /^\/(?:c\/.*)?$/.test(location.pathname) ? files.door : /^\/join\/?$/.test(location.pathname) ? files.join : null;
 				window.__wabiFetchText = () => Promise.all(words().app.map(bring));
 				// The sign-in page and an invitation call this when somebody starts to type there. `tell` hears
 				// how many of the bytes have arrived.
 				window.__wabiFetchApp = (tell) => {
-					const text = words(), more = location.pathname !== '/';
+					const text = words(), more = page !== files.door;
 					const wanted = [...(more ? files.door : []), ...files.app, ...text.app];
 					const all = (more ? files.size.door : 0) + files.size.app + text.size;
 					const hear = () => tell && tell(wanted.reduce((sum, href) => sum + (coming.get(href)?.bytes || 0), 0), all);
 					listening.add(hear);
 					return Promise.all(wanted.map(bring)).finally(() => listening.delete(hear));
 				};
-				const page = { '/': files.door, '/join': files.join }[location.pathname.replace(/(.)\/$/, '$1')];
 				if (!page) return;
 				window.__wabiStartSize = files.size.join; // for the line on the start screen of an invitation
 				// The door first: it opens the live connection while the others are still arriving.

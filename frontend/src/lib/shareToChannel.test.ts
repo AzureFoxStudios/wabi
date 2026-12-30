@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { buildSharePayload } from './shareToChannel';
+import { buildShareLink, buildSharePayload, copyToClipboard } from './shareToChannel';
+import { readShareLink } from './forumReferences';
 import { closeShareModal, openShareModal, setShareMount } from './shareStore';
 import type { ObjectRefRecord } from './objectRefRegistry';
 
@@ -38,4 +39,48 @@ describe('share to channel', () => {
 		}
 		expect(buildSharePayload(record, ' For the shelf ').text.startsWith('For the shelf ^g/')).toBe(true);
 	});
+});
+
+describe('copying', () => {
+	const real = { navigator: Object.getOwnPropertyDescriptor(globalThis, 'navigator'), document: Object.getOwnPropertyDescriptor(globalThis, 'document'), element: Object.getOwnPropertyDescriptor(globalThis, 'HTMLElement') };
+	const put = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+	afterEach(() => {
+		for (const [name, was] of [['navigator', real.navigator], ['document', real.document], ['HTMLElement', real.element]] as const) {
+			if (was) Object.defineProperty(globalThis, name, was);
+			else delete (globalThis as Record<string, unknown>)[name];
+		}
+	});
+	/** A page as a server on plain http has it: no clipboard, only the old command, which may refuse. */
+	function plainPage(works: boolean) {
+		const copied: string[] = [];
+		const field = { value: '', readOnly: false, style: { cssText: '' }, chosen: '', select() { this.chosen = this.value; }, setSelectionRange(from: number, to: number) { this.chosen = this.value.slice(from, to); }, remove() {} };
+		put('HTMLElement', class {});
+		put('navigator', {});
+		put('document', { activeElement: null, body: { append() {} }, createElement: () => field, execCommand: () => { if (works) copied.push(field.chosen); return works; } });
+		return copied;
+	}
+
+	test('the clipboard of the browser is used when there is one', async () => {
+		const copied = plainPage(true);
+		const written: string[] = [];
+		put('navigator', { clipboard: { writeText: async (text: string) => { written.push(text); } } });
+		await copyToClipboard('https://wabi.test/c/ch_1');
+		expect(written).toEqual(['https://wabi.test/c/ch_1']);
+		expect(copied).toEqual([]);
+	});
+
+	test('a server on plain http copies the old way, and nobody hears "copied" when nothing was', async () => {
+		const copied = plainPage(true);
+		await copyToClipboard('https://wabi.test/c/ch_1');
+		expect(copied).toEqual(['https://wabi.test/c/ch_1']);
+		plainPage(false);
+		await expect(copyToClipboard('https://wabi.test/c/ch_1')).rejects.toThrow();
+	});
+});
+
+test('the app can read every link it copies', () => {
+	const read = (part: Partial<ObjectRefRecord>) => readShareLink(new URL(buildShareLink({ ...record, ...part } as ObjectRefRecord, 'https://wabi.test')));
+	expect(read({ id: 'album-alb_17-item-item_1e' })).toEqual({ kind: 'gallery_work', channelId: 'ch_1', workId: 'album-alb_17-item-item_1e' });
+	expect(read({ kind: 'forum_post', id: 'post_4' })).toEqual({ kind: 'forum_post', channelId: 'ch_1', postId: 'post_4' });
+	expect(read({ kind: 'place', id: 'shed', channelId: undefined })).toEqual({ kind: 'place', placeId: 'shed' });
 });
