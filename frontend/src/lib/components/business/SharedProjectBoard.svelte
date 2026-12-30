@@ -81,11 +81,17 @@
 	$: listed = showScrapped ? visibleTasks : trackedTasks;
 	/** Made anew with the list of people: cards that came first would keep "Member #6" otherwise. */
 	$: nameOf = (id: Parameters<typeof getAssigneeName>[0]) => getAssigneeName(id, members);
-	// A new function when the names arrive, and they can come after the cards. One written in the markup stays the same, and so did its words.
+	// New functions when the names, the colours or the language change, and those can come after the cards. One written in the markup
+	// stays the same, and so did what the cards say.
 	$: workingLabel = (todo: Pick<Todo, 'id'>): string => {
 		const task = tasks.find((item) => item.taskId === todo.id);
 		return task?.assigneeUserId != null && task.status === 'in_progress' ? $_('spb.is_working', { values: { name: nameOf(task.assigneeUserId) } }) : '';
 	};
+	$: assigneeColor = (id: number | undefined): string => (id && $plannerUserById.get(id)?.color) || '';
+	$: assigneePicture = (id: number | undefined): string | undefined => (id ? $plannerUserById.get(id)?.profile_picture : undefined);
+	$: claimLabel = (todo: Todo): string => todo.assignedTo ? $_('spb.start_working') : $_('spb.claim_task');
+	$: hoursOf = (minutes: number | null | undefined): string => minutes == null ? '' : $_('kan.est_hours', { values: { hours: minutes / 60 } });
+	$: faceFor = (todo: Pick<Todo, 'id'>) => faceOf(todo.id, tasks, $dateLocale);
 	$: rows = tableRows(listed, lens, query, card => card.assigneeUserId == null ? $_('kan.opt_unassigned') : getAssigneeName(card.assigneeUserId, members));
 	$: scrappedCount = visibleTasks.filter(task => task.status === 'scrapped').length;
 	$: completionPercent = trackedTasks.length ? Math.round(doneCount / trackedTasks.length * 100) : 0;
@@ -413,13 +419,13 @@
 			<KanbanBoardColumns layout="grid"
 				colorOf={(todo) => ink(lens.mode, groupKey({ ...todo, assigneeUserId: todo.assignedTo ? Number(todo.assignedTo) : null }, lens.mode))} columns={visibleColumns} {sortedTodosByColumn} {dragOverColumn} {draggingId}
 				addLabel={$_('spb.add_card')}
-				formatEstimateHours={(minutes) => minutes == null ? '' : $_('kan.est_hours', { values: { hours: minutes / 60 } })}
-				estimateTitle={$_('spb.burn_note')} peopleFoot getFace={(todo) => faceOf(todo.id, tasks, $dateLocale)}
-				getAssigneeColor={(id) => (id && $plannerUserById.get(id)?.color) || ''}
-				getAssigneeAvatarUrl={(id) => (id ? $plannerUserById.get(id)?.profile_picture : undefined)}
+				formatEstimateHours={hoursOf}
+				estimateTitle={$_('spb.burn_note')} peopleFoot getFace={faceFor}
+				getAssigneeColor={assigneeColor}
+				getAssigneeAvatarUrl={assigneePicture}
 				getAssigneeName={nameOf} {claimTask} isReadOnly={saving}
 				canClaim={(todo) => claimAllowed(currentUserId, todo.assignedTo ? Number(todo.assignedTo) : null, todo.status)}
-				getClaimLabel={(todo) => todo.assignedTo ? $_('spb.start_working') : $_('spb.claim_task')}
+				getClaimLabel={claimLabel}
 				getWorkingLabel={workingLabel}
 				getProjectColor={() => ''} getProjectName={() => ''}
 				{openAddModal} {handleDragOver} {handleDragLeave} {handleDrop} {handleDragStart} {handleDragEnd} {handleCardClick}

@@ -64,7 +64,7 @@ async function open(name, viewport, theme = 'wabi-ink', late = false) {
 	const context = await browser.newContext({ viewport, hasTouch: viewport === phone, isMobile: viewport === phone, reducedMotion: 'reduce', permissions: ['clipboard-read', 'clipboard-write'] });
 	const page = await context.newPage();
 	page.setDefaultTimeout(15_000);
-	if (late) await page.route('**/api/projects/*/members', async (route) => { await new Promise((resolve) => setTimeout(resolve, 1500)); await route.continue().catch(() => {}); });
+	if (late) await page.route(/\/api\/(projects\/[^/]+\/members|users)$/, async (route) => { await new Promise((resolve) => setTimeout(resolve, 1500)); await route.continue().catch(() => {}); });
 	page.on('pageerror', (error) => errors.push(`${name}: ${error.message}`));
 	// The cards, not the overview above them.
 	await page.addInitScript(() => localStorage.setItem('wabi:projectOverview', '0'));
@@ -120,6 +120,7 @@ try {
 		page = await open('Mina', desktop, 'wabi-ink', true);
 		const words = async (title) => (await face(page, title).innerText()).replace(/\s+/g, ' ');
 		await face(page, 'Print the new price list').getByText('Mina').first().waitFor(); // the names come after the cards
+		await face(page, 'Print the new price list').locator('.planner-avatar[style*="--disc"]').waitFor(); // and so do the colours of the faces
 		const list = await words('Print the new price list');
 		for (const said of ['Blocked Waiting for the final soup prices', 'Overdue', 'Urgent', 'Mina']) assert(list.includes(said), `${said}: ${list}`);
 		const sign = await words('Paint the sign for the stall');
