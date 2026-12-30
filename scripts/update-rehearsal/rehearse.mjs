@@ -21,7 +21,7 @@ import { argument, copyHome, fingerprints, killHard, newSecret, open, sha256, st
 import { SPOILERS } from './spoil.mjs';
 import { rehearseEncrypted } from './encrypted.mjs';
 import { block, rehearseRestore } from './restore.mjs';
-import { filesDifferences, goBackToTheLog, inOneFile, notStored, rowsFromTheLog, rowsWrittenBy, settle, storedDifferences, wrongEnds } from './stored.mjs';
+import { filesDifferences, goBackToTheLog, inOneFile, MOVED_FILES, notStored, rememberedFiles, rowsFromTheLog, rowsWrittenBy, settle, storedDifferences, wrongEnds } from './stored.mjs';
 import { useNewVersion } from './use-new.mjs';
 import { doorsNotTried, look, missingFromPicture } from './view.mjs';
 import { load, save } from './world.mjs';
@@ -334,18 +334,25 @@ if (wanted.includes('back')) {
 	}
 
 	async function goBack(title, home, who, seen, { accepted } = {}) {
-		const more = Boolean(accepted), files = await fingerprints(`${home}/data`);
+		// What the new version left, before anything else opens it.
+		const more = Boolean(accepted), files = await fingerprints(`${home}/data`), left = await copyHome(home, `${home}-as-left`);
 		// The old version must leave alone what it cannot read.
 		const asItIs = await open(older, home);
 		expect(`back ${title}: the old version does not start on the one file`, Boolean(asItIs.refusal), 'it starts');
 		if (asItIs.origin) await stop(asItIs);
 		const touched = Object.entries(await fingerprints(`${home}/data`)).filter(([name, print]) => files[name] !== print && name !== 'wabidb/.lock').map(([name]) => name);
-		expect(`back ${title}: and changes nothing`, !touched.length, touched.join());
+		// Every start notes which files it saw, and whoever opens the database first after a hard stop
+		// brings what lies in the journal beside it into the file. Neither changes what is stored.
+		const theSame = {
+			'seen_files.json': async () => await rememberedFiles(left) === await rememberedFiles(home),
+			'wabidb/wabi.sqlite3': async () => more && !Object.keys(storedDifferences(await rowsWrittenBy(newer, left), await rowsWrittenBy(newer, home))).length
+		};
+		const changed = [];
+		for (const name of touched) if (!await theSame[name]?.()) changed.push(name);
+		expect(`back ${title}: and changes nothing`, !changed.length, changed.join());
 		report.back[title] = { asItIs: asItIs.refusal?.slice(-400) };
 		console.log(`    on the one file the old version says: ${short(asItIs.refusal)}`);
 
-		// What the new version left, before anything is written for the old one.
-		const left = await copyHome(home, `${home}-as-left`);
 		seen ??= (await picture_(newer, home, 'before-going-back', who)).seen;
 		const began = performance.now();
 		await goBackToTheLog(newer, home);
@@ -441,7 +448,7 @@ if (wanted.includes('files')) {
 // ---------------------------------------------------------------- the same files, cut off in the middle
 if (wanted.includes('damaged')) {
 	// docs/deployment/BACKUP_AND_RECOVERY.md, "A damaged small file": these stop the start.
-	const STOPS = ['bots.json', 'server_center.json', 'channel_retention.json', 'node_registry.json', 'ai_connections.json', 'upload_registry.json', 'blacklist.txt', 'wabidb/root_key'];
+	const STOPS = ['bots.json', 'server_center.json', ...MOVED_FILES, 'node_registry.json', 'ai_connections.json', 'upload_registry.json', 'blacklist.txt', 'wabidb/root_key'];
 	const names = [...(await readdir(`${base('full')}/data`)).filter(name => /\.jsonl?$/.test(name)), 'blacklist.txt', 'jwt_secret', 'wabidb/root_key'].sort();
 	for (const name of names) {
 		const home = await copyHome(base('full'), join(root, `damaged-${name.replace('/', '-')}`)), path = `${home}/data/${name}`;
@@ -459,11 +466,12 @@ if (wanted.includes('damaged')) {
 			told = JSON.stringify(seen);
 			await stop(server);
 		}
-		// What is left of it is all that a person can still save something from.
+		// What is left of it is all that a person can still save something from. Not of
+		// the list of files that were there: the server makes that one anew.
 		const around = await readdir(path.slice(0, path.lastIndexOf('/')));
 		const copies = await Promise.all(around.filter(file => file.startsWith(name.split('/').pop())).map(file => readFile(join(path, '..', file))));
 		const kept_ = copies.some(copy => copy.subarray(0, half.length).equals(half));
-		expect(`the damaged ${name} is kept`, kept_, around.filter(file => file.startsWith(name)).join());
+		if (name !== 'seen_files.json') expect(`the damaged ${name} is kept`, kept_, around.filter(file => file.startsWith(name)).join());
 		report.files[`${name}, cut in half`] = { starts: Boolean(server.origin), told, kept: kept_ };
 		console.log(`    ${name} cut in half: ${server.origin ? 'starts' : 'does not start'}: ${told}`);
 		await throwAway(home);
