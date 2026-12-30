@@ -8,6 +8,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CI = ROOT / '.github' / 'workflows' / 'ci.yml'
+SERVER = CI.with_name('server-checks.yml')
 
 CONNECTOR = CI.with_name('project-plugin-checks.yml')
 CODEQL = CI.with_name('codeql.yml')
@@ -18,9 +19,9 @@ RUST = 'dtolnay/rust-toolchain@633c1125191e55c620c8ae7d364073c0ead621c1'
 NODE = 'actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020'
 
 
-def job_blocks():
-    """Split ci.yml into {job_name: text} without needing a YAML parser."""
-    text = CI.read_text()
+def job_blocks(workflow):
+    """Split a workflow into {job_name: text} without needing a YAML parser."""
+    text = workflow.read_text()
     _, _, jobs = text.partition('\njobs:\n')
     blocks, name, lines = {}, None, []
     for line in jobs.splitlines():
@@ -55,8 +56,8 @@ class CiWorkflowJobsTest(unittest.TestCase):
 
     # GOOD TEST. Caught: no job ran a new Lore test file. Fixed in a583f348d.
     def test_features_full_job_compiles_lore_and_full_feature_set(self):
-        block = job_blocks().get('features-full')
-        self.assertIsNotNone(block, 'ci.yml has no features-full job')
+        block = job_blocks(SERVER).get('features-full')
+        self.assertIsNotNone(block, 'server-checks.yml has no features-full job')
         self.assertPinnedLikeTestJob(block)
         build = block.index('STATIC_BUILD=1 npm run build')
         check = 'cargo check --locked -p wabi-server --features full'
@@ -79,8 +80,8 @@ class CiWorkflowJobsTest(unittest.TestCase):
         self.assertLess(build, block.index(test))
 
     def test_power_loss_job_runs_ignored_crash_injection_tests(self):
-        block = job_blocks().get('power-loss')
-        self.assertIsNotNone(block, 'ci.yml has no power-loss job')
+        block = job_blocks(SERVER).get('power-loss')
+        self.assertIsNotNone(block, 'server-checks.yml has no power-loss job')
         self.assertPinnedLikeTestJob(block, (CHECKOUT, RUST))  # wabidb needs no Node
         self.assertIn(
             'cargo test --locked -p wabidb --features test-harness --lib tests::power_loss -- --ignored',
@@ -91,7 +92,7 @@ class CiWorkflowJobsTest(unittest.TestCase):
         # Without PowerShell the tests of setup-forWindows.ps1 are skipped, and
         # the step would still pass. An empty WABI_TEST_PWSH counts as not set.
         tests = "python3 -m unittest discover -s scripts/tests -p 'test_*.py'"
-        script = step_script(job_blocks()['scripts'], tests)
+        script = step_script(job_blocks(CI)['scripts'], tests)
         for has_pwsh in (True, False):
             with self.subTest(has_pwsh=has_pwsh), tempfile.TemporaryDirectory() as tmp:
                 tools = pathlib.Path(tmp)
@@ -112,7 +113,8 @@ class CiWorkflowJobsTest(unittest.TestCase):
                     self.assertNotIn('tests run', done.stdout)
 
     def test_existing_jobs_still_present(self):
-        self.assertTrue({'container-install', 'scripts', 'test', 'supply-chain'} <= set(job_blocks()))
+        self.assertTrue({'scripts', 'supply-chain', 'change-note', 'frontend-checks'} <= set(job_blocks(CI)))
+        self.assertTrue({'container-install', 'test'} <= set(job_blocks(SERVER)))
 
     def test_browser_checks_get_the_tools_and_the_server_they_need(self):
         workflow = CI.with_name('core-browser-smokes.yml').read_text()
