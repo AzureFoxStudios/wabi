@@ -85,6 +85,11 @@ export interface FileParts {
 
 /** The archive inside an Office file, as the xlsx package opens it. */
 export interface Zip { FullPaths: string[]; FileIndex: { content?: ArrayLike<number>; size: number }[] }
+/** Where the first row starts that Wabi has no room for, whatever its number; -1 if all of them fit. */
+function beyondRows(xml: string): number {
+	for (const found of xml.matchAll(/<(?:\w+:)?row\s[^>]*?\br="(\d+)"/g)) if (Number(found[1]) > MOST_ROWS) return found.index;
+	return -1;
+}
 /** Reads what the xlsx package passes over. */
 export function partsOf(zip: Zip): FileParts {
 	const root = zip.FullPaths[0], paths = zip.FullPaths.map((path) => path.slice(root.length));
@@ -107,7 +112,7 @@ export function partsOf(zip: Zip): FileParts {
 	const arrays: string[] = [];
 	let choices = 0, links = 0, colors = 0, tiny = 0, unmerged = 0, groups = false, view = false, formats = false, widths = false, hidden = listed.some((sheet) => sheet.hidden), heights = false, panes = false, filters = false, locks = /<(?:\w+:)?workbookProtection\s/.test(book), print = false, rich = false, fonts = false, lines = false, other = false;
 	for (const { name, path } of listed) {
-		const all = read(path), cut = all.search(new RegExp(`<(?:\\w+:)?row\\s[^>]*?\\br="${MOST_ROWS + 1}"`)), numbers = numbersOfLooks(cut < 0 ? all : all.slice(0, cut)), found: (SheetPart['rules'][number] & { priority: number })[] = [];
+		const all = read(path), cut = beyondRows(all), numbers = numbersOfLooks(cut < 0 ? all : all.slice(0, cut)), found: (SheetPart['rules'][number] & { priority: number })[] = [];
 		const rows = all.slice(0, all.indexOf('</sheetData>') + 1 || undefined), rest = all.replace(/<(?:\w+:)?sheetData[\s>][\s\S]*<\/(?:\w+:)?sheetData>/, '');
 		for (const { tag, inner } of elements(rest, 'conditionalFormatting')) {
 			const areas = (attribute(tag, 'sqref') ?? '').split(/\s+/).filter(Boolean);
@@ -160,8 +165,8 @@ export function partsOf(zip: Zip): FileParts {
 	const names = [...elements(book, 'definedName')].map(({ tag, inner }) => ({ name: attribute(tag, 'name') ?? '', sheet: listed[Number(attribute(tag, 'localSheetId') ?? -1)]?.name ?? null, text: plain(inner) }));
 	const own = names.filter(({ name }) => !/^_xl/i.test(name)), shared = read('xl/sharedStrings.xml');
 	print ||= names.some(({ name }) => /^_xlnm\.Print_/i.test(name));
-	const notes = paths.filter((path) => /^xl\/comments[^/]*\.xml$/i.test(path)).reduce((sum, path) => sum + (read(path).match(/<(?:\w+:)?comment\s/g) ?? []).length, 0);
-	const drawn = paths.filter((path) => /^xl\/drawings\/drawing\d*\.xml$/i.test(path)).reduce((sum, path) => sum + (read(path).match(/<xdr:(?:pic|sp|cxnSp)[\s>]/g) ?? []).length, 0), controls = count(/^xl\/(?:ctrlProps|slicers|timelines|activeX)\/[^/]*\.xml$/i);
+	const notes = paths.filter((path) => /^xl\/(?:comments\/)?comments?\d*\.xml$/i.test(path)).reduce((sum, path) => sum + (read(path).match(/<(?:\w+:)?comment\s/g) ?? []).length, 0);
+	const drawn = paths.filter((path) => /^xl\/drawings\/drawing\d*\.xml$/i.test(path)).reduce((sum, path) => sum + (read(path).match(/<(?:\w+:)?(?:pic|sp|cxnSp)[\s>]/g) ?? []).length, 0), controls = count(/^xl\/(?:ctrlProps|slicers|timelines|activeX)\/[^/]*\.xml$/i);
 	const several = ([['charts', count(/^xl\/charts\/chart(?:Ex)?\d*\.xml$/i) + tiny], ['pictures', Math.max(0, drawn - controls)], ['controls', controls], ['unmerged', unmerged], ['pivots', count(/^xl\/pivotTables\/pivotTable\d*\.xml$/i)], ['notes', notes], ['choices', choices], ['links', links], ['colors', colors], ['names', own.length], ['tables', tables.size]] as const);
 	const there = ([['outside', !!count(/^xl\/(?:connections\.xml$|externalLinks\/externalLink)/i)], ['fonts', fonts], ['lines', lines], ['widths', widths], ['other', other], ['rich', rich || /<(?:\w+:)?r>\s*<(?:\w+:)?rPr>/.test(shared)], ['formats', formats], ['groups', groups], ['view', view], ['heights', heights], ['hidden', hidden], ['panes', panes], ['filters', filters], ['locks', locks], ['print', print]] as const);
 	return { sheets, looks: styles.looks, names: own, tables, left: [...(arrays.length ? [{ what: 'arrays' as const, count: arrays.length, where: placesNamed(arrays) }] : []), ...several.filter(([, number]) => number).map(([what, number]) => ({ what, count: number })), ...there.filter(([, yes]) => yes).map(([what]) => ({ what }))] };

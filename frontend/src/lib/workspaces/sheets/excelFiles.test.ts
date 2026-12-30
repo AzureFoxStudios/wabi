@@ -285,6 +285,51 @@ describe('what the program the file comes from can do and Wabi can’t', () => {
 	});
 });
 
+describe('nothing goes missing without a word', () => {
+	test('a row beyond the last one is refused, also when the rows before it are empty', async () => {
+		for (const row of [10001, 10002, 12000]) expect(importBook(made({ A1: { t: 'n', v: 1 }, [`A${row}`]: { t: 'n', v: 100 } }, {}, `A1:A${row}`), 'x.xlsx')).rejects.toMatchObject({ key: 'office.sheets.file_grid' });
+		expect((await importBook(made({ A1: { t: 'n', v: 1 }, A10000: { t: 'n', v: 100 } }, {}, 'A1:A10000'), 'x.xlsx')).sheets[0].rows).toBe(10000);
+	});
+	test('money in brackets counts in a CSV file, a code in brackets doesn’t', async () => {
+		const read = opened(await importBook(new TextEncoder().encode('Paid\n"(1,200.50)"\n(500)\n(75)\n3000\n(081)').buffer as ArrayBuffer, 'x.csv'));
+		read.type('B1', '=SUM(A2:A6)');
+		read.type('B2', '=A3*2');
+		expect([read.shown.value('B1'), read.shown.value('B2'), read.shown.value('A6')]).toEqual([1224.5, -1000, '(081)']);
+	});
+	test('notes and pictures as other programs write them', async () => {
+		const file = changed(made({ A1: { t: 'n', v: 1 } }), {
+			'xl/comments/comment1.xml': '<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><commentList><comment ref="A1" authorId="0"><text><t>x</t></text></comment></commentList></comments>',
+			'xl/drawings/drawing1.xml': '<wsDr xmlns="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><oneCellAnchor><pic><nvPicPr/></pic></oneCellAnchor></wsDr>'
+		});
+		expect((await importBook(file, 'x.xlsx')).left).toEqual([{ what: 'pictures', count: 1 }, { what: 'notes', count: 1 }]);
+	});
+	test('a color rule for cells that are still empty stays, and one far outside is named', async () => {
+		const rule = (area: string) => (xml: string) => xml.replace('</sheetData>', `</sheetData><conditionalFormatting sqref="${area}"><cfRule type="cellIs" dxfId="0" priority="1" operator="greaterThan"><formula>5</formula></cfRule></conditionalFormatting>`);
+		const looks = (xml: string) => xml.replace(/<dxfs[^>]*\/>|<dxfs[\s\S]*<\/dxfs>/, '<dxfs count="1"><dxf><fill><patternFill><bgColor rgb="FFFFC7CE"/></patternFill></fill></dxf></dxfs>');
+		const open = (area: string) => importBook(changed(made({ A1: { t: 'n', v: 1 } }), { 'xl/worksheets/sheet1.xml': rule(area), 'xl/styles.xml': looks }), 'x.xlsx');
+		const near = await open('A200:A300'), book = opened(near);
+		expect(near.left).toEqual([]);
+		expect(book.rows.length).toBe(300);
+		expect(cfRules(book.sheet)).toHaveLength(1);
+		expect((await open('A5000:A5001')).left).toEqual([{ what: 'colors', count: 1 }]);
+	});
+	test('a text that looks like a code of the file format stays that text', async () => {
+		for (const format of ['xlsx', 'ods']) {
+			const book = fresh();
+			book.type('A1', '_x0041_');
+			book.type('A2', 'my_x000D_file_x0042_');
+			const again = opened(await importBook((await save(book, format)).bytes, `x.${format}`));
+			expect(['A1', 'A2'].map((name) => again.shown.value(name))).toEqual(['_x0041_', 'my_x000D_file_x0042_']);
+		}
+	});
+	test('a formula made to be slow is read at once', () => {
+		const since = performance.now();
+		fromOpenFormula(`of:=[${"'".repeat(20001)}`);
+		expect(performance.now() - since).toBeLessThan(2000);
+		expect(fromOpenFormula("of:=[$'It''s ''new'''.A1]+1")).toBe("'It''s ''new'''!A1+1");
+	});
+});
+
 describe('LibreOffice’s own files', () => {
 	test('formulas with a $, texts in them and widths come back', async () => {
 		const book = fresh();
@@ -303,6 +348,10 @@ describe('LibreOffice’s own files', () => {
 	test('only what is there is named', () => {
 		expect(openParts('<style:style style:name="a" style:family="table-cell"/><table:table table:name="One"></table:table>').left).toEqual([]);
 		expect(openParts('<style:style style:name="a" style:family="table-cell"><style:text-properties fo:font-weight="bold"/></style:style><table:table table:name="One"><table:table-row><table:table-cell><office:annotation office:display="true"/></table:table-cell></table:table-row></table:table>').left).toEqual([{ what: 'notes', count: 1 }, { what: 'looks' }]);
+		const more = '<style:style style:name="r" style:family="table-row"><style:table-row-properties style:row-height="2cm" style:use-optimal-row-height="false"/></style:style><style:style style:name="c" style:family="table-cell"><style:text-properties style:font-name="Serif" fo:font-size="14pt"/></style:style><table:table table:name="One" table:print-ranges="One.A1:One.B2"><table:table-row-group><table:table-row/></table:table-row-group></table:table>'
+			+ '<table:named-expressions><table:named-range table:name="Rate" table:cell-range-address="$One.$A$1"/><table:named-range table:name="_xlnm.Print_Area" table:cell-range-address="$One.$A$1"/></table:named-expressions><table:data-pilot-tables><table:data-pilot-table table:name="P"/></table:data-pilot-tables>';
+		expect(openParts(more, '<config:config-item config:name="VerticalSplitMode" config:type="short">2</config:config-item>').left).toEqual([{ what: 'pivots', count: 1 }, { what: 'names', count: 1 }, { what: 'fonts' }, { what: 'heights' }, { what: 'groups' }, { what: 'panes' }, { what: 'print' }]);
+		expect(openParts('', '<config:config-item config:name="VerticalSplitMode" config:type="short">0</config:config-item><config:config-item config:name="ShowGrid" config:type="boolean">true</config:config-item>').left).toEqual([]);
 	});
 });
 
@@ -512,6 +561,7 @@ describe('text files', () => {
 	};
 	test('no program finds a formula in a text, wherever it cuts', async () => {
 		expect(await csv({ A1: 'x;=WEBSERVICE(A2)', B1: 'note\r=1+1', C1: 'a;-cmd|x!A1' })).toBe(`"x;'=WEBSERVICE(A2)","note\r'=1+1","a;'-cmd|x!A1"`);
+		expect(await csv({ A1: 'a;"=1+1;b' })).toBe(`"a;""'=1+1;b"`);
 		expect(await csv({ A1: 'x,=1+1' }, {}, 'tsv')).toBe(`"x,'=1+1"`);
 	});
 	test('a list in a cell stays a list', async () => {

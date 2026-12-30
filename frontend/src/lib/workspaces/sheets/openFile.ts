@@ -15,7 +15,8 @@ export class Marks {
 	private known = new Map<string, string | null>();
 	/** All the formulas of a file, before it is read. A sign of money keeps its country: $ is said in many. */
 	hideIn(xml: string): string {
-		return xml.replace(/(\stable:formula=)(?:"([^"]*)"|'([^']*)')/g, (_, name, double, single) => `${name}"of:=${this.formula(fromOpenFormula(plain(double ?? single)))}"`)
+		// The package reads _x0041_ as the letter A, as Excel would. Here it is what somebody wrote.
+		return xml.replace(/<text:p[\s>][\s\S]*?<\/text:p>/g, (all) => all.replace(/_x(?=[0-9a-f]{4}_)/gi, '_x005F_x')).replace(/(\stable:formula=)(?:"([^"]*)"|'([^']*)')/g, (_, name, double, single) => `${name}"of:=${this.formula(fromOpenFormula(plain(double ?? single)))}"`)
 			.replace(/(<number:currency-symbol\s[^>]*>)([^<]+)(?=<)/g, (all, tag: string, sign: string) => { const country = attribute(tag, 'number:country'); return country && /^[A-Z]{2}$/.test(country) && !/[\]"-]/.test(sign) ? `${tag}[$${sign}-${attribute(tag, 'number:language') ?? 'en'}-${country}]` : all; });
 	}
 	private formula(text: string): string { return `\ue000${this.formulas.push(text) - 1}\ue001`; }
@@ -113,16 +114,20 @@ export function openStyle(code: string, name: string): string | null {
 }
 const INCH: Record<string, number> = { in: 96, cm: 96 / 2.54, mm: 96 / 25.4, pt: 96 / 72, pc: 16, px: 1 };
 const count = (xml: string, tag: string) => (xml.match(new RegExp(`<${tag}[\\s/>]`, 'g')) ?? []).length;
-/** `widths`: by the name of the sheet, in pixels. */
-export function openParts(xml: string): { widths: Map<string, (number | undefined)[]>; left: Loss[] } {
+/** `widths`: by the name of the sheet, in pixels. `settings`: how the file was last looked at. */
+export function openParts(xml: string, settings = ''): { widths: Map<string, (number | undefined)[]>; left: Loss[] } {
 	const sizes = new Map<string, number>(), widths = new Map<string, (number | undefined)[]>();
-	let looks = false, narrow = false;
+	let looks = false, narrow = false, fonts = false, heights = false;
 	for (const { tag, inner } of elements(xml, 'style')) {
 		const family = attribute(tag, 'style:family');
 		if (family === 'table-column') {
 			const [, size, unit] = /style:column-width="([\d.]+)(\w+)"/.exec(inner) ?? [];
 			if (INCH[unit]) sizes.set(attribute(tag, 'style:name') ?? '', Math.round(Number(size) * INCH[unit]));
-		} else if (family === 'table-cell') looks ||= /fo:background-color="#(?!ffffff)|fo:font-weight="(?:bold|[6-9]00)"|fo:font-style="italic"|fo:border[\w-]*="(?!none)|fo:color="#(?!000000)|fo:text-align="(?!start)|fo:wrap-option="wrap"/i.test(inner);
+		} else if (family === 'table-row') heights ||= /style:use-optimal-row-height="false"/.test(inner);
+		else if (family === 'table-cell') {
+			fonts ||= /\s(?:style:font-name|fo:font-family|fo:font-size)="/.test(inner);
+			looks ||= /fo:background-color="#(?!ffffff)|fo:font-weight="(?:bold|[6-9]00)"|fo:font-style="italic"|fo:border[\w-]*="(?!none)|fo:color="#(?!000000)|fo:text-align="(?!start)|fo:wrap-option="wrap"/i.test(inner);
+		}
 	}
 	for (const { tag, inner } of elements(xml, 'table')) {
 		const list: (number | undefined)[] = [];
@@ -134,11 +139,15 @@ export function openParts(xml: string): { widths: Map<string, (number | undefine
 		}
 		widths.set(attribute(tag, 'table:name') ?? '', list);
 	}
-	const charts = count(xml, 'draw:object'), found: [Loss['what'], number][] = [['charts', charts], ['pictures', Math.max(0, count(xml, 'draw:image') - charts)], ['notes', count(xml, 'office:annotation')], ['choices', count(xml, 'table:content-validation')], ['links', count(xml, 'text:a')], ['colors', count(xml, 'calcext:conditional-format')]];
+	const charts = count(xml, 'draw:object'), found: [Loss['what'], number][] = [['charts', charts], ['pictures', Math.max(0, count(xml, 'draw:image') - charts)], ['notes', count(xml, 'office:annotation')], ['choices', count(xml, 'table:content-validation')], ['links', count(xml, 'text:a')], ['colors', count(xml, 'calcext:conditional-format')],
+		['pivots', count(xml, 'table:data-pilot-table')], ['names', [...xml.matchAll(/<table:named-(?:range|expression)\s[^>]*?table:name="([^"]*)"/g)].filter(([, name]) => !/^_xl/i.test(name)).length]];
+	const set = (name: string, value: string) => new RegExp(`config:name="${name}"[^>]*>${value}<`).test(settings);
 	return {
 		widths, left: [
 			...found.filter(([, number]) => number).map(([what, number]) => ({ what, count: number })), ...(looks ? [{ what: 'looks' as const }] : []), ...(narrow ? [{ what: 'widths' as const }] : []),
-			...(/table:visibility="(?:collapse|filter)"/.test(xml) ? [{ what: 'hidden' as const }] : []), ...(/table:display-filter-buttons="true"/.test(xml) ? [{ what: 'filters' as const }] : []), ...(/table:protected="true"/.test(xml) ? [{ what: 'locks' as const }] : [])
+			...(/table:visibility="(?:collapse|filter)"/.test(xml) ? [{ what: 'hidden' as const }] : []), ...(/table:display-filter-buttons="true"/.test(xml) ? [{ what: 'filters' as const }] : []), ...(/table:protected="true"/.test(xml) ? [{ what: 'locks' as const }] : []),
+			...([['fonts', fonts], ['heights', heights], ['groups', /<table:table-(?:row|column)-group[\s>]/.test(xml)], ['panes', set('(?:Horizontal|Vertical)SplitMode', '2')], ['view', /\stable:tab-color="/.test(xml) || set('ShowGrid', 'false')],
+				['print', /\stable:print-ranges="|<table:table-header-(?:rows|columns)[\s>]|fo:break-before="page"/.test(xml)]] as const).filter(([, yes]) => yes).map(([what]) => ({ what }))
 		]
 	};
 }

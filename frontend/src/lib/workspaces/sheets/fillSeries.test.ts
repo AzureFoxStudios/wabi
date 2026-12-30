@@ -66,4 +66,6 @@ test('days a month apart go on month by month', () => {
 
 test('a day kept as text stays a day', () => {
 	expect(inputs(['2026-12-30'], 3)).toEqual(['2026-12-31', '2027-01-01', '2027-01-02']);
+	for (const text of ['08:59', '23:59', '08:59:59', '30/12/2026', '30.12.2026', '30/12/26', '30 Dec 2026', '30 de diciembre de 2026', '30 ธ.ค. 2569', 'Dec 30, 2026']) expect(inputs([text], 2)).toEqual([text, text]);
+	for (const [text, next] of [['Room 12/3', 'Room 12/4'], ['Week 9', 'Week 10'], ['Plan 2026', 'Plan 2027'], ['A-1', 'A-2']]) expect(inputs([text], 1)).toEqual([next]);
 });

@@ -100,7 +100,7 @@ function through(book: WorkbookSnapshot, follow: Follow, then = book): Pick<Foll
 				if (versions.length > 1) { open.push(home); break; }
 				const input = renderFormula(expression, then, sheet.id);
 				// `imported` with a power in it would be read from its text once more.
-				list.push({ row, column, input, keep: { expression, ...(version.cached === undefined ? {} : { cached: version.cached }), ...(version.imported && !input.includes('^') ? { imported: true } : {}) } });
+				list.push({ row, column, input, keep: { expression, ...(version.cached === undefined ? {} : { cached: version.cached }), ...(version.imported && !input.includes('^') ? { imported: true } : {}), ...(version.shows ? { shows: version.shows } : {}) } });
 			}
 		}
 		if (list.length) formulas.set(sheet.id, list);
@@ -113,17 +113,17 @@ function through(book: WorkbookSnapshot, follow: Follow, then = book): Pick<Foll
  */
 export function carried(version: CellVersion, book: WorkbookSnapshot, from: SheetSnapshot, to: SheetSnapshot): Pick<Change, 'input' | 'keep'> {
 	// `imported` on a formula makes a sheet one of an Excel file: the number-like texts of a CSV file would stop counting there.
-	const { input, expression, literal, cached, parseError } = version, same = from.id === to.id, texts = () => Object.values(to.cells).some((all) => all.some((one) => typeof one.literal === 'string'));
+	const { input, expression, literal, cached, parseError, shows } = version, looks = shows ? { shows } : {}, same = from.id === to.id, texts = () => Object.values(to.cells).some((all) => all.some((one) => typeof one.literal === 'string'));
 	const imported = version.imported && (same || ((expression || parseError) && (!onlyText(to) || !texts()))) ? { imported: true } : {};
 	if (expression) {
 		const text = renderFormula(expression, book, to.id);
-		return { input: text, keep: { expression, ...(cached === undefined ? {} : { cached }), ...(text.includes('^') ? {} : imported) } };
+		return { input: text, keep: { expression, ...(cached === undefined ? {} : { cached }), ...(text.includes('^') ? {} : imported), ...looks } };
 	}
 	// What Wabi can't read goes on showing the last result of its file.
 	if (parseError && cached !== undefined) return { input: same ? input : fromSheet(input, from.name), keep: { parseError, cached, ...imported } };
 	if (literal === undefined) return { input: same ? input : fromSheet(input, from.name) };
 	if (!same && typeof literal === 'string' && typedNumber(literal) !== null && onlyText(from) !== onlyText(to)) return { input: onlyText(from) ? literal : `'${literal}` };
-	return { input, keep: { literal, ...imported } };
+	return { input, keep: { literal, ...imported, ...looks } };
 }
 /** The cells of a sheet somebody filled, also where two people wrote at once. */
 const filledIn = (sheet: SheetSnapshot | undefined) => new Set(Object.entries(sheet?.cells ?? {}).filter(([, all]) => heads(all).some(({ input }) => input !== '')).map(([cell]) => cell));
@@ -202,7 +202,8 @@ export function followMove(book: WorkbookSnapshot, sheetId: string, from: { row:
 		const first = target(range.from), last = target(range.to), whole = !!first && !!last;
 		// Nothing in it yet, and what it belongs to goes: its rows go with the others.
 		const waiting = !!paired && !!many && !!first && !filled(box);
-		if (!whole && !waiting && holdsTheSame(box, box)) return kept;
+		// On another sheet nothing stays in its place, also where the address is the same.
+		if (!whole && !waiting && (same ? holdsTheSame(box, box) : !leaving(box))) return kept;
 		if (!first !== !last) {
 			// One whole edge moved in its own direction: the range grows or shrinks with it.
 			const slide = (corner: Ref, other: Ref, upright: boolean): Ref | null => {

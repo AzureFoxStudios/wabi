@@ -82,8 +82,8 @@ export async function importBook(buffer: ArrayBuffer, name: string, delimiter?: 
 	if (delimited) try { written = new TextDecoder('utf-8', { fatal: true }).decode(buffer); } catch { throw new Told('office.sheets.file_utf8'); }
 	const open = ext === 'ods' ? checked(() => {
 		const zip = XLSX.CFB.read(new Uint8Array(buffer), { type: 'array' }) as Zip, marks = new Marks();
-		let parts = openParts('');
-		written = withParts(XLSX.CFB, zip, { 'content.xml': (xml) => { parts = openParts(xml); return marks.hideIn(xml); }, 'styles.xml': (xml) => marks.hideIn(xml) });
+		let parts = openParts(''), settings = '';
+		written = withParts(XLSX.CFB, zip, { 'settings.xml': (xml) => (settings = xml), 'content.xml': (xml) => { parts = openParts(xml, settings); return marks.hideIn(xml); }, 'styles.xml': (xml) => marks.hideIn(xml) });
 		return { ...parts, marks };
 	}) : null;
 	const book = checked(() => XLSX.read(written, { type: delimited ? 'string' : 'array', raw: delimited, cellFormula: true, cellDates: false, cellNF: true, cellStyles: !delimited, sheetStubs: !delimited, bookVBA: false, bookFiles: false, FS: separator, sheetRows: 10001, xlfn: true }));
@@ -140,13 +140,16 @@ export async function importBook(buffer: ArrayBuffer, name: string, delimiter?: 
 		const under = new Set(cells.filter((cell) => cell.input !== '').flatMap((cell) => merges.filter(([r0, c0, r1, c1]) => (cell.r > r0 || cell.c > c0) && cell.r >= r0 && cell.r <= r1 && cell.c >= c0 && cell.c <= c1)));
 		for (const one of under) apart.push(`${sheetNames.length > 1 ? `${sheetName}!` : ''}${columnName(one[1])}${one[0] + 1}`);
 		for (const cell of cells) if (cell.input === '') { const inside = merges.find(([r0, c0, r1, c1]) => cell.r >= r0 && cell.r <= r1 && cell.c >= c0 && cell.c <= c1); if (inside || cell.style?.fill || cell.style?.border) { lastRow = Math.max(lastRow, cell.r); lastColumn = Math.max(lastColumn, cell.c); } }
-		const rows = Math.max(100, lastRow + 1, ...merges.map(([, , r]) => r + 1)), columns = Math.max(20, lastColumn + 1, ...merges.map(([, , , c]) => c + 1));
+		// A rule for cells that are still empty needs those cells, as a sum does (makeRoom).
+		const ruled = (part?.rules ?? []).map(({ area }) => blockOf(area)).filter((at) => at !== null && at[2] < 1000 && at[3] < 52) as Block[];
+		const rows = Math.max(100, lastRow + 1, ...[...merges, ...ruled].map(([, , r]) => r + 1)), columns = Math.max(20, lastColumn + 1, ...[...merges, ...ruled].map(([, , , c]) => c + 1));
 		const usual = part?.width;
 		if (widths && usual) for (let c = 0; c < columns; c++) widths[c] ??= Math.max(60, Math.min(600, Math.round(usual)));
 		const rules = (part?.rules ?? []).flatMap(({ area, rule }) => {
 			const at = blockOf(area);
 			try { validateCfRule(rule); } catch { unruly++; return []; }
-			return at && at[0] < rows && at[1] < columns ? [{ at: [Math.min(at[0], rows - 1), Math.min(at[1], columns - 1), Math.min(at[2], rows - 1), Math.min(at[3], columns - 1)] as Block, rule }] : [];
+			if (!at || at[0] >= rows || at[1] >= columns) { unruly++; return []; }
+			return [{ at: [Math.min(at[0], rows - 1), Math.min(at[1], columns - 1), Math.min(at[2], rows - 1), Math.min(at[3], columns - 1)] as Block, rule }];
 		});
 		unruly += rules.splice(MOST_RULES).length;
 		return { name: sheetName, rows, columns, cells: cells.filter((cell) => cell.r < rows && cell.c < columns), ...(widths?.some(Boolean) ? { widths } : {}), ...(merges.length ? { merges } : {}), ...(rules.length ? { rules } : {}) };
@@ -189,7 +192,7 @@ export function safeText(value: Scalar): string {
 	return typeof value === 'string' && /^[\s\u0000-\u001f]*[=+@\-]/u.test(value) ? "'" + value : text(value);
 }
 /** Where a program may cut a text file that this one didn't mean, and something that would then begin as a formula. "- milk" on a line of its own is none. */
-const CUTS = /([,;\t\r\n])([^\S,;\t\r\n]*)(?=[=@]|[+-][^,;\t\r\n]*(?:[(|[]|!\S))/gu;
+const CUTS = /([,;\t\r\n])((?:[^\S,;\t\r\n]|")*)(?=[=@]|[+-][^,;\t\r\n]*(?:[(|[]|!\S))/gu;
 /** The cells as a text file. Some programs cut at ; also where another sign was meant, so what holds any of these signs stands in quotes. */
 function textFile(sheet: WorkSheet, range: (area: string) => { e: { r: number; c: number } }, sign: string): string {
 	const { e } = range(sheet['!ref'] ?? 'A1');
@@ -199,6 +202,7 @@ function textFile(sheet: WorkSheet, range: (area: string) => { e: { r: number; c
 		return /[",;\t\r\n]/.test(said) || (!r && !c && said.startsWith('ID')) ? `"${said.replaceAll('"', '""')}"` : said;
 	}).join(sign)).join('\n');
 }
+const CODED = /_x(?=[0-9a-f]{4}_)/gi;
 const ERRORS: Record<string, number> = { '#NULL!': 0x00, '#DIV/0!': 0x07, '#VALUE!': 0x0f, '#REF!': 0x17, '#NAME?': 0x1d, '#NUM!': 0x24, '#N/A': 0x2a };
 type OutCell = CellObject & { F?: string; D?: boolean };
 const typed = (value: Scalar): CellObject => ({ t: typeof value === 'number' ? 'n' : typeof value === 'boolean' ? 'b' : 's', v: value ?? '' });
@@ -241,6 +245,8 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 				const made: Made = number !== undefined ? { cell: typed(number), as: 'value' } : officeCell(version, book, sheet.id, calculated.counts?.[id] ?? value, error, format, !!source.moved);
 				cell = made.cell;
 				if (cell.f && format === 'ods') cell.f = hidden.hide(cell.f);
+				// Excel reads _x0041_ in a text as the letter A, unless its first sign is written that way itself.
+				if (format === 'xlsx' && typeof cell.v === 'string') cell.v = cell.v.replace(CODED, '_x005F_x');
 				if (made.as === 'text') texts.push(place(r, c));
 				if (made.as === 'result') results.push(place(r, c));
 				if (cell.f && (fills.has(id) || made.ranges)) {
@@ -295,7 +301,7 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 	else bytes = withParts(XLSX.CFB, XLSX.CFB.read(new Uint8Array(bytes), { type: 'array' }) as Zip, { 'content.xml': (xml) => hidden.showIn(xml) });
 	if (original) try {
 		const zip = XLSX.CFB.read(new Uint8Array(original), { type: 'array' }) as Zip, open = textOf(zip, 'content.xml');
-		left = open === null ? partsOf(zip).left : openParts(open).left;
+		left = open === null ? partsOf(zip).left : openParts(open, textOf(zip, 'settings.xml') ?? '').left;
 	} catch { /* Not a file with parts: nothing to name. */ }
 	else if (source.opened) left.push({ what: 'elsewhere' });
 	const charts = source.sheets.reduce((sum, sheet) => sum + (sheet.charts ?? 0), 0), renamed = source.sheets.filter((sheet, i) => sheet.name !== safeNames[i]).map((sheet) => sheet.name);

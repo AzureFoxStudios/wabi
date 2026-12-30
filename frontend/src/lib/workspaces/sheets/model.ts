@@ -87,7 +87,7 @@ export function setCell(data:Y.Map<unknown>,sheetId:string,row:string,column:str
     admitRoom(data,[version,style??null]);data.doc!.transact(()=>{ops.set(id,version);if(style)map<CellStyle>(sheet,'styles').set(version.cell,style);},origin);
 }
 /** `look`: how the cell looks from now on, all of it; without it the cell keeps its look. */
-export interface Change extends CellTarget{input:string;look?:CellStyle;/** What is known already and carries along; `input` is its text. */keep?:Pick<CellVersion,'expression'|'cached'|'imported'|'literal'|'parseError'>;}
+export interface Change extends CellTarget{input:string;look?:CellStyle;/** What is known already and carries along; `input` is its text. */keep?:Pick<CellVersion,'expression'|'cached'|'imported'|'literal'|'parseError'|'shows'>;}
 /** Cells that travel together. A big paste goes out in steps, because a weak line can't carry it in one piece. */
 const STEP=200;
 /** Preflight the whole batch: Yjs transactions do not roll back thrown errors. */

@@ -38,7 +38,7 @@ test('parts, money and long numbers', () => {
 test('what a bank says for money that went out', () => {
 	for (const [text, input] of [['(500)', '-500'], ['(1,234.50)', '-1234.50'], ['($5.00)', '-5.00'], ['1,234.50-', '-1234.50'], ['(5%)', '-0.05'], ['(0)', '0']]) expect(typed(text).input).toBe(input);
 	expect(typed('($5.00)').style).toEqual({ format: 'currency', currency: 'USD' });
-	for (const text of ['(-5)', '()', '(12:30)', '(30/12/2026)', '(Rent)', '5-', '10-12', '(5) 6']) expect(typed(text)).toEqual({ input: text });
+	for (const text of ['(-5)', '()', '(12:30)', '(30/12/2026)', '(Rent)', '5-', '10-12', '(5) 6', '(081)', '(0812345678)', '( 081 )']) expect(typed(text)).toEqual({ input: text });
 });
 test('a comma for decimals where people write it that way, and a point everywhere', () => {
 	expect(typed('1,5', ES)).toEqual({ input: '1.5' });

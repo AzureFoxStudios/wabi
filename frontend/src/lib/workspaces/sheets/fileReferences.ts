@@ -43,7 +43,7 @@ export function plainReferences(formula: string): string {
 }
 /** A formula of an OpenDocument file as this app reads it. */
 export function fromOpenFormula(formula: string): string {
-	return formula.replace(/^(?:of|oooc|msoxl):/, '').replace(/^=+/, '').replace(/"(?:[^"]|"")*"|\[(?:'(?:[^']|'')*'|[^\]'])*\]|COM\.MICROSOFT\.|[;~|]/g, (part) => {
+	return formula.replace(/^(?:of|oooc|msoxl):/, '').replace(/^=+/, '').replace(/"(?:[^"]|"")*"|\[(?:'(?:[^']|'')*'(?!')|[^\]'])*\]|COM\.MICROSOFT\.|[;~|]/g, (part) => {
 		if (part.startsWith('"')) return part;
 		if (part.startsWith('[')) return /#REF!/.test(part) ? '#REF!' : plainReferences(part);
 		return part === '|' ? ';' : part.length > 1 ? '' : ',';

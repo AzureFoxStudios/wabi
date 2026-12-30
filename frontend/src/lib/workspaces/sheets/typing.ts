@@ -145,7 +145,8 @@ export function understand(typed: string, way: Way, style: CellStyle = {}, times
 	const owed = /^\(\s*([^()+\s-][^()+-]*)\)$/.exec(text) ?? /^([^()+\s-][^()+-]*\d[.,]\d[^()+-]*)-$/.exec(text);
 	if (owed && readDay(owed[1].trim(), way, now) === null) {
 		const amount = understand(owed[1].trim(), way, style, false, now);
-		return /^\d/.test(amount.input) && Number.isFinite(Number(amount.input)) ? { ...amount, input: Number(amount.input) ? `-${amount.input}` : '0' } : { input: typed };
+		// (081) is an area code: what stays text in brackets stays what was typed.
+		return /^(?!0\d)\d/.test(amount.input) && Number.isFinite(Number(amount.input)) ? { ...amount, input: Number(amount.input) ? `-${amount.input}` : '0' } : { input: typed };
 	}
 	const number = readNumber(text, way);
 	if (number) {

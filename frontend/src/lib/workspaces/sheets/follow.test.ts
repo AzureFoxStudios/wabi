@@ -63,6 +63,22 @@ test('also onto another sheet, together with the formulas that moved', () => {
 	expect(one.text('B3', 'Other')).toBe('=A3*10');
 	expect(one.value('D1')).toBe(12);
 });
+test('a formula that follows keeps the format it came with', () => {
+	const shows = { format: 'date' as const }, one = book({ B1: '46386', B2: '46387', B3: '46388' });
+	one.file('D1', { input: '=MAX(B1:B3)', shows });
+	const kept = () => { const place = one.at('D1'); return heads(snapshot(one.data).sheets[0].cells[cellKey(place.row, place.column)])[0]; };
+	one.remove('rows', 'B3');
+	expect([kept().input, kept().shows]).toEqual(['=MAX(B1:B2)', shows]);
+	const page = snapshot(one.data).sheets[0];
+	expect(carried(kept(), snapshot(one.data), page, page).keep?.shows).toEqual(shows);
+});
+test('a list cut to the same address on another sheet takes its formulas along', () => {
+	const list = ['A1', 'A2', 'A3', 'A4', 'B1', 'B2', 'B3', 'B4'];
+	const one = book({ ...numbers, C1: '=SUM(B1:B9)', C2: '=MAX(B:B)', C3: '=COUNT(B1:B4)' });
+	one.move(list, list, 'Other');
+	expect([one.value('C1'), one.value('C2'), one.value('C3')]).toEqual([15, 8, 4]);
+	expect(one.text('C3')).toBe("=COUNT('Other'!B1:B4)");
+});
 test('a range moves as a whole, grows with an edge that is pulled on, and otherwise stays', () => {
 	const whole = book({ ...numbers, C1: '=SUM(B1:B4)' });
 	whole.move(['B1', 'B2', 'B3', 'B4'], ['D2', 'D3', 'D4', 'D5']);
