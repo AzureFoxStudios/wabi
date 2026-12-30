@@ -45,3 +45,24 @@ export function doesConversationPaymentLaunchMatch(
 		launch.targetDbUserId === user.dbUserId
 	);
 }
+
+/** A request that waited longer than this opens nothing: the person has gone on to something else. */
+const LAUNCH_LASTS_MS = 60_000;
+
+/**
+ * What the private chat on screen does about "Request payment" from the People list: open the sheet
+ * for this person, wait until the server has said who may ask for money, refuse with a word, or drop
+ * a request that is too old.
+ */
+export function paymentLaunchStep(
+	launch: PendingConversationPaymentLaunch | null,
+	user: { id: string; dbUserId?: number | null } | null | undefined,
+	access: { loaded: boolean; canCreate: boolean },
+	now = Date.now()
+): 'none' | 'wait' | 'open' | 'refuse' | 'drop' {
+	if (!launch) return 'none';
+	if (now - launch.requestedAt > LAUNCH_LASTS_MS) return 'drop';
+	if (!doesConversationPaymentLaunchMatch(launch, user)) return 'none';
+	if (!access.loaded) return 'wait';
+	return access.canCreate ? 'open' : 'refuse';
+}

@@ -176,6 +176,13 @@ describe('message lifetime', () => {
 			expect(dmRetentionPhrase(option.value)).not.toMatch(/private|secure|encrypt/i);
 		}
 	});
+
+	test('it speaks the language of the app', () => {
+		const says = (id: string, options?: { values?: Record<string, unknown> }) => `${id}(${Object.values(options?.values ?? {}).join()})`;
+		expect(dmRetentionPhrase('24h', says)).toBe('privacy.retention.kept_for(privacy.duration.hour_many(24))');
+		expect(dmRetentionControlLabel(DM_RETENTION_FOREVER, says)).toBe('dmconv.change_kept(privacy.retention.forever())');
+		for (const option of dmRetentionOptions(says)) expect(option.label).toMatch(/^privacy\./);
+	});
 });
 
 describe('dmCallStartError: the cause in plain words', () => {
