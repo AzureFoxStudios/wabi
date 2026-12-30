@@ -17,7 +17,7 @@
 	gap: 18px;
 	padding: 18px var(--w-gutter) 32px;
 }
-.media-albums-tab :is(.scope-label, .album-note, .permission-hint, .item-toolbar-summary) {
+.media-albums-tab :is(.scope-label, .album-note, .item-toolbar-summary) {
 	margin: 0;
 	color: var(--w-mute);
 	font: var(--w-t-small);
@@ -29,26 +29,53 @@
 	max-width: 420px;
 }
 
+/* What went wrong stays in sight: the upload may have been started further down. */
+.media-albums-tab .album-told {
+	position: sticky;
+	top: 8px;
+	z-index: 2;
+	display: grid;
+	gap: 8px;
+}
+.media-albums-tab .album-files {
+	display: block;
+	overflow-wrap: anywhere;
+}
+
 /* ---------- covers ---------- */
 .media-albums-tab .album-list {
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
 	gap: 20px 16px;
-}
-.media-albums-tab .album-list.is-empty {
-	display: block;
+	margin: 0;
+	padding: 0;
+	list-style: none;
 }
 .media-albums-tab .album-card {
+	position: relative;
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
 	align-content: start;
 	min-width: 0;
 	border-radius: var(--radius-md);
-	cursor: pointer;
 }
-.media-albums-tab .album-card:focus-visible {
+/* The name is the button of the whole card; the pictures and the small buttons lie above it with their own. */
+.media-albums-tab .album-name::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	border-radius: var(--radius-md);
+}
+.media-albums-tab .album-name:focus-visible {
+	outline: none;
+}
+.media-albums-tab .album-name:focus-visible::after {
 	outline: 2px solid var(--w-accent);
 	outline-offset: 4px;
+}
+.media-albums-tab :is(.album-card-preview, .album-card-actions) {
+	position: relative;
+	z-index: 1;
 }
 /* A cover: the first picture large, the next ones stacked beside it. */
 .media-albums-tab .album-card-preview-row {
@@ -73,12 +100,17 @@
 .media-albums-tab .album-card-preview {
 	min-width: 0;
 	min-height: 0;
+	margin: 0;
 	padding: 0;
 	border: 0;
 	background: none;
 	cursor: pointer;
 }
-.media-albums-tab :is(.album-card-preview, .item-preview, .album-viewer-thumb) :is(img, video) {
+.media-albums-tab .album-card-preview:focus-visible {
+	outline: 2px solid var(--w-accent);
+	outline-offset: -2px;
+}
+.media-albums-tab :is(.album-card-preview, .item-preview) :is(img, video) {
 	display: block;
 	width: 100%;
 	height: 100%;
@@ -117,10 +149,18 @@
 	min-width: 0;
 }
 .media-albums-tab .album-name {
+	min-width: 0;
+	margin: 0;
+	padding: 0;
 	overflow: hidden;
+	border: 0;
+	background: none;
+	color: inherit;
 	font: var(--w-t-label);
+	text-align: start;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+	cursor: pointer;
 }
 .media-albums-tab :is(.album-row-status, .featured-badge, .album-meta) {
 	color: var(--w-mute);
@@ -130,6 +170,7 @@
 	color: var(--w-sig);
 }
 .media-albums-tab .album-meta {
+	text-align: start;
 	text-wrap: pretty;
 }
 .media-albums-tab .album-meta span + span::before {
@@ -146,14 +187,11 @@
 		opacity: 0;
 	}
 }
-.media-albums-tab .album-context-menu {
-	position: fixed;
-	z-index: var(--z-dropdown, 900);
-}
 
 /* ---------- the open album ---------- */
 .media-albums-tab .items-section {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: 14px;
 	padding-top: 18px;
 	border-top: var(--w-bw) solid var(--w-line);
@@ -181,22 +219,6 @@
 	color: var(--w-mute);
 	font: var(--w-t-small);
 }
-.media-albums-tab .album-viewer-strip {
-	display: flex;
-	gap: 6px;
-	overflow-x: auto;
-}
-.media-albums-tab .album-viewer-thumb {
-	flex: none;
-	width: 72px;
-	height: 54px;
-	padding: 0;
-	overflow: hidden;
-	border: 0;
-	border-radius: var(--radius-sm);
-	background: var(--w-sink);
-	cursor: pointer;
-}
 .media-albums-tab .upload-local-item {
 	display: grid;
 	gap: 8px;
@@ -206,10 +228,28 @@
 }
 .media-albums-tab .upload-local-row {
 	display: grid;
-	grid-template-columns: auto minmax(0, 1fr) auto;
+	grid-template-columns: minmax(0, 1fr) auto;
 	align-items: center;
 	gap: 10px;
+}
+.media-albums-tab .upload-local-pick {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	min-height: 44px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: none;
+	color: inherit;
+	text-align: start;
 	cursor: pointer;
+}
+.media-albums-tab .upload-local-pick:focus-visible {
+	outline: 2px solid var(--w-accent);
+	outline-offset: 4px;
 }
 .media-albums-tab .album-file-input {
 	display: none;
@@ -221,17 +261,10 @@
 .media-albums-tab .upload-local-copy strong {
 	font: var(--w-t-label);
 }
-.media-albums-tab :is(.upload-local-copy span, .upload-local-meta) {
-	overflow: hidden;
+.media-albums-tab .upload-local-copy span {
 	color: var(--w-mute);
 	font: var(--w-t-small);
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.media-albums-tab .upload-local-meta {
-	display: flex;
-	justify-content: space-between;
-	gap: 12px;
+	overflow-wrap: anywhere;
 }
 .media-albums-tab .upload-local-spoiler {
 	display: inline-flex;
@@ -263,29 +296,33 @@
 /* Items: hairline rows, or tiles in the grid view. */
 .media-albums-tab .item-list {
 	display: grid;
+	container: album-items / inline-size;
 }
 .media-albums-tab .item-row {
 	display: grid;
-	grid-template-columns: 64px minmax(0, 1fr) auto;
+	grid-template-columns: 64px minmax(0, 1fr) auto auto;
 	align-items: center;
 	gap: 14px;
 	padding-block: 10px;
 	border-top: var(--w-bw) solid var(--w-line);
 }
-@media (max-width: 600px) {
-	/* What it is on one line, its size and keys under it: side by side they lay over each other. */
-	.media-albums-tab .item-row {
-		grid-template-columns: 64px minmax(0, 1fr);
+@container album-items (max-width: 540px) {
+	/* What it is on one line, its size and date under it: side by side they lay over each other. */
+	.media-albums-tab :not(.grid-view) > .item-row {
+		grid-template-columns: 64px minmax(0, 1fr) auto;
 	}
-	.media-albums-tab .item-meta {
-		grid-column: 2;
+	.media-albums-tab :not(.grid-view) > .item-row .item-more {
+		grid-area: 1 / 3;
+	}
+	.media-albums-tab :not(.grid-view) > .item-row .item-meta {
+		grid-area: 2 / 2 / auto / -1;
 		flex-wrap: wrap;
 	}
 }
 .media-albums-tab .item-row:first-child {
 	border-top: 0;
 }
-.media-albums-tab .item-row.dragging {
+.media-albums-tab .item-row:is(.dragging, .deleting) {
 	opacity: 0.5;
 }
 .media-albums-tab .item-row[draggable='true'] {
@@ -345,6 +382,10 @@
 	color: var(--w-mute);
 	font: var(--w-t-mono);
 }
+.media-albums-tab .item-more {
+	margin-block: -8px;
+	margin-inline-end: -8px;
+}
 .media-albums-tab .item-list.grid-view {
 	grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
 	gap: 18px 14px;
@@ -353,11 +394,20 @@
 	grid-column: 1 / -1;
 }
 .media-albums-tab .grid-view .item-row {
-	grid-template-columns: minmax(0, 1fr);
+	grid-template-columns: minmax(0, 1fr) auto;
 	align-content: start;
 	gap: 8px;
 	padding: 0;
 	border: 0;
+}
+/* The dots stand next to the name, level with its line. */
+.media-albums-tab .grid-view .item-more {
+	grid-area: 2 / 2;
+	align-self: start;
+	margin-block: -6px;
+}
+.media-albums-tab .grid-view :is(.item-preview, .item-meta) {
+	grid-column: 1 / -1;
 }
 .media-albums-tab .grid-view .item-preview {
 	width: 100%;
@@ -370,120 +420,21 @@
 	gap: 0 10px;
 }
 
-/* ---------- viewer ---------- */
-.media-albums-tab .album-viewer-backdrop {
-	position: fixed;
-	inset: 0;
-	z-index: var(--z-lightbox, 12000);
-	display: grid;
-	background: var(--w-bg);
-}
-.media-albums-tab .album-viewer-modal {
-	display: grid;
-	grid-template-rows: auto minmax(0, 1fr) auto auto;
-	min-width: 0;
-	min-height: 0;
-	cursor: default;
-}
-.media-albums-tab .album-viewer-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 16px;
-	padding: 12px 20px;
-	border-bottom: var(--w-bw) solid var(--w-line);
-}
-.media-albums-tab .album-viewer-copy {
-	display: grid;
-	gap: 2px;
-	min-width: 0;
-}
-.media-albums-tab .album-viewer-copy strong {
-	font: var(--w-t-heading);
-}
-.media-albums-tab .album-viewer-copy span {
-	overflow: hidden;
-	color: var(--w-mute);
-	font: var(--w-t-small);
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.media-albums-tab .album-viewer-actions {
-	display: flex;
-	flex: none;
-	align-items: center;
-	gap: 4px;
-}
-.media-albums-tab .album-viewer-stage {
-	position: relative;
-	display: grid;
-	place-items: center;
-	min-height: 0;
-	padding: 20px 64px;
-	background: var(--w-sink);
-	container-type: size;
-}
-.media-albums-tab .album-viewer-stage :is(img, video) {
-	max-width: 100%;
-	max-height: 100%;
-	min-height: 0;
-	object-fit: contain;
-}
-/* As large as the open picture: the button around it has no height to take a share of. */
-.media-albums-tab .album-viewer-hidden :is(img, video) {
-	display: block;
-	max-width: 100cqw;
-	max-height: 100cqh;
-}
-.media-albums-tab .album-viewer-hidden {
-	max-width: 100%;
-	max-height: 100%;
-	margin: 0;
-	padding: 0;
-	overflow: hidden;
-	border: 0;
-	border-radius: var(--radius-sm);
-	background: none;
-	cursor: pointer;
-}
-.media-albums-tab .album-viewer-nav {
-	position: absolute;
-	inset-block-start: calc(50% - 20px);
-	display: grid;
-	place-items: center;
-	width: 40px;
-	height: 40px;
-	padding: 0;
-	border: var(--w-bw) solid var(--w-line-strong);
-	border-radius: var(--radius-md);
-	background: var(--w-bg);
-	color: var(--w-text);
-	cursor: pointer;
-}
-.media-albums-tab .album-viewer-nav:hover {
-	background: var(--w-raise);
-}
-.media-albums-tab .album-viewer-nav-prev {
-	inset-inline-start: 12px;
-}
-.media-albums-tab .album-viewer-nav-next {
-	inset-inline-end: 12px;
-}
-.media-albums-tab .album-viewer-caption {
-	padding: 12px 20px 0;
-}
-.media-albums-tab .album-viewer-strip {
-	padding: 12px 20px;
-}
-.media-albums-tab .album-viewer-thumb.active {
-	outline: 2px solid var(--w-accent);
-	outline-offset: -2px;
-}
 @media (max-width: 599px) {
-	.media-albums-tab .album-viewer-stage {
-		padding: 12px;
-	}
 	.media-albums-tab .album-list {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+/* A finger needs more than a line of text to hit. */
+@media (pointer: coarse) {
+	.media-albums-tab .item-main a {
+		padding-block: 13px;
+	}
+	.media-albums-tab .grid-view .item-more {
+		margin-block: 0;
+	}
+	.media-albums-tab :is(.item-hidden, .upload-local-spoiler) {
+		min-height: 44px;
 	}
 }

@@ -24,7 +24,9 @@ let hosted = false;
 function host(): void {
 	if (hosted) return;
 	hosted = true;
-	mount(ThingMenuHost, { target: document.body });
+	// By itself: mounted from within a row, it would go still with that row, and a menu whose entry takes
+	// the row away would stay open over the page.
+	queueMicrotask(() => mount(ThingMenuHost, { target: document.body }));
 }
 
 const FIELD = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';

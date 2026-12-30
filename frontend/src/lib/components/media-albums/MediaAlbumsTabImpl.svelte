@@ -1,41 +1,28 @@
 <script lang="ts">
+	import { onDestroy, onMount } from 'svelte';
+	import { get } from 'svelte/store';
+	import GalleryWorkWords from '../GalleryWorkWords.svelte';
+	import { afterwards, desks, fileIsIn, forgetAll, formWith, leave, left, missed, pickUp, sending, settleIn, type Desk, type Form, type Upload, type Words } from './albumDrafts';
+	import { composerPostingBlocked } from '../chat/composerPrivacy';
+	import { getMediaAlbumScope } from '../chat/fileHandlers';
 	import { confirmAction, splitQuestion } from '$lib/confirm';
 	import { _ } from '$lib/i18n';
 	import './MediaAlbumsTabImpl.css';
+	import ContextMenu, { type MenuAnchor, type MenuEntry } from '../context-menu/ContextMenu.svelte';
 	import EmptyState from '../ui/EmptyState.svelte';
 	import Notice from '../ui/Notice.svelte';
 	import Segmented from '../ui/Segmented.svelte';
 	import Select from '../ui/Select.svelte';
-	import { mayOfferItemRemoval } from './albumItemRemoval';
-	import { coverAgain, isCovered, uncover } from '$lib/spoilers';
-	import { onDestroy, onMount, tick } from 'svelte';
-	import { channels, currentChannel, currentUser, getDMOtherUser, sendMessage, serverMembers, userLookup, users } from '$lib/socket';
-	import { centerDmChannelId } from '$lib/layoutStoreStates';
-	import { mediaAlbumsRoom } from '$lib/mediaAlbumsWorkspace';
-	import { voiceMemberRole } from '$lib/voiceModerationRank';
-	import { getMediaAlbumScope } from '../chat/fileHandlers';
-
-	export let variant: 'compact' | 'full' = 'compact';
-	import { getAuthToken as getSessionAuthToken } from '$lib/authSession';
+	import AlbumCard from './AlbumCard.svelte';
+	import AlbumItemRow from './AlbumItemRow.svelte';
+	import AlbumItemsHeader from './AlbumItemsHeader.svelte';
+	import AlbumsAgreement from './AlbumsAgreement.svelte';
+	import AlbumUploadForm from './AlbumUploadForm.svelte';
+	import AlbumViewer from './AlbumViewer.svelte';
+	import ScreenshotPipePanel from './ScreenshotPipePanel.svelte';
+	import { managesAlbumByRank, mayOfferItemRemoval } from './albumItemRemoval';
+	import { answered, pageUploads as uploads, statusOf } from './albumUploads';
 	import {
-		addMediaAlbumItem,
-		createMediaAlbum,
-		deleteMediaAlbum,
-		deleteMediaAlbumItem,
-		listMediaAlbumItems,
-		setMediaAlbumItemSpoiler,
-		listMediaAlbums,
-		reorderMediaAlbumItems,
-		type MediaAlbum,
-		type MediaAlbumItem,
-		type MediaAlbumScopeType
-	} from '$lib/api';
-	import {
-		albumItemKindLabel,
-		albumState,
-		cardsToFill,
-		formatAlbumActionError,
-		formatTimestamp,
 		isImageAlbumItem,
 		isVideoAlbumItem,
 		readScopeViewPreferences,
@@ -45,20 +32,43 @@
 		writeScopeViewPreferences,
 		type AlbumItemSortMode,
 		type AlbumItemViewMode
-		} from './mediaAlbumHelpers';
-		import { uploadAlbumFile } from './mediaAlbumUpload';
-		import { markAlbumCreated, markAlbumDeleted } from '$lib/albumLifecycle';
-		import AlbumViewer from './AlbumViewer.svelte';
-		import AlbumCard from './AlbumCard.svelte';
-		import AlbumUploadForm from './AlbumUploadForm.svelte';
-		import AlbumItemRow from './AlbumItemRow.svelte';
-		import AlbumItemsHeader from './AlbumItemsHeader.svelte';
-		import { e2eeStatusRevision, ensureE2eeStatus, refreshE2eeStatus, roomAlbumsAgreed, roomContentKeepReason } from '$lib/dm/dmE2eeState';
-		import { albumsCanOpenByAgreement, albumsUnavailable } from '$lib/privacy/contentEgress';
-		import AlbumsAgreement from './AlbumsAgreement.svelte';
-		import ScreenshotPipePanel from './ScreenshotPipePanel.svelte';
-		import { isDesktopTauri } from '$lib/tauri-platform';
-		import { socket as liveSocket } from '$lib/socket';
+	} from './mediaAlbumHelpers';
+	import {
+		addMediaAlbumItem,
+		createMediaAlbum,
+		deleteMediaAlbum,
+		deleteMediaAlbumItem,
+		listMediaAlbumItems,
+		listMediaAlbums,
+		reorderMediaAlbumItems,
+		setMediaAlbumItemSpoiler,
+		setMediaAlbumItemWords,
+		type MediaAlbum,
+		type MediaAlbumItem,
+		type MediaAlbumScopeType
+	} from '$lib/api';
+	import { markAlbumCreated, markAlbumDeleted } from '$lib/albumLifecycle';
+	import { getAuthToken, onAuthSessionCleared, sameSignIn } from '$lib/authSession';
+	import { e2eeStatusRevision, ensureE2eeStatus, refreshE2eeStatus, roomAlbumsAgreed, roomContentKeepReason } from '$lib/dm/dmE2eeState';
+	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+	import { downloadFile, hasTabs, openInTab, showsInTab } from '$lib/fileLinks/takeFile';
+	import { fileNameOf, nameForTitle, titleOf } from '$lib/galleryTitle';
+	import { isGuestAccount } from '$lib/guestAccount';
+	import { albumsCanOpenByAgreement, albumsUnavailable } from '$lib/privacy/contentEgress';
+	import { watchRoom, type RoomWatch } from '$lib/roomChanges';
+	import { centerDmChannelId } from '$lib/layoutStoreStates';
+	import { mediaAlbumsRoom } from '$lib/mediaAlbumsWorkspace';
+	import { channels, currentChannel, currentUser, getDMOtherUser, sendMessage, serverMembers, socket as liveSocket, userLookup, users } from '$lib/socket';
+	import { activeServerUrl, getServerUrl, normalizeServerUrl } from '$lib/serverUrl';
+	import { coverAgain, isCovered, uncover } from '$lib/spoilers';
+	import { isDesktopTauri } from '$lib/tauri-platform';
+	import { screenshotState } from '$lib/gameScreenshotPipe';
+	import { mediaUrl } from '$lib/mediaUrl';
+	import { staffPeerActions } from '$lib/staffPeerActions';
+	import { toast } from '$lib/toast';
+	import { voiceMemberRole } from '$lib/voiceModerationRank';
+
+	export let variant: 'compact' | 'full' = 'compact';
 
 	// The chat the page was opened from, else what the stage holds: a private chat lies over the channel.
 	$: activeChannel = [variant === 'full' ? $mediaAlbumsRoom : '', $centerDmChannelId, $currentChannel]
@@ -79,11 +89,8 @@
 	$: if (scopeType === 'dm' && scopeId) ensureE2eeStatus(scopeId);
 	// The agreement changes on other members' devices: ask again whenever this panel opens on a
 	// conversation, and when the server says the room changed.
-	let agreementAskedFor = '';
-	$: if (scopeType === 'dm' && scopeId && agreementAskedFor !== scopeId) {
-		agreementAskedFor = scopeId;
-		void refreshE2eeStatus(scopeId).catch(() => {});
-	}
+	$: privateRoom = scopeType === 'dm' ? scopeId : '';
+	$: if (privateRoom) void refreshE2eeStatus(privateRoom).catch(() => {});
 	function onRoomUpdated(payload: { channelId?: string } | null | undefined) {
 		if (scopeType === 'dm' && scopeId && payload?.channelId === scopeId) void refreshE2eeStatus(scopeId).catch(() => {});
 	}
@@ -94,12 +101,6 @@
 		boundAlbumsSocket = albumsSocket;
 		boundAlbumsSocket?.on('e2ee-room-updated', onRoomUpdated);
 	}
-	let albumsWereOff = false;
-	$: if (albumsWereOff !== albumsOffHere) {
-		albumsWereOff = albumsOffHere;
-		// The status arrived and the room is server-readable: load what the gate held back.
-		if (!albumsOffHere && scopeId) void refreshAlbums(true);
-	}
 	$: scopeLabel = (() => {
 		if (!scopeId) return $_('media_albums.select_channel');
 		if (scopeType === 'dm') {
@@ -109,748 +110,645 @@
 		return activeChannel?.name ? $_('media_albums.channel_albums_named', { values: { name: activeChannel.name } }) : $_('media_albums.channel_albums');
 	})();
 
+	const ITEMS_PER_PAGE = 24;
+	/** The server sends an album's first entries along with it. */
+	const PREVIEW_ITEMS = 4;
+
 	let albums: MediaAlbum[] = [];
-	let selectedAlbumId: number | null = null;
-	let albumItems: MediaAlbumItem[] = [];
-	/** The album `albumItems` came from. While it is the selected one, a reload keeps what is shown. */
-	let shownAlbumId: number | null = null;
 	/** The albums of this room were read once, also when there are none. */
 	let albumsRead = false;
-	let albumLoads = 0;
-	let itemLoads = 0;
+	let albumsFault: unknown = null;
+	/** What is in each album, as far as it was read here. */
+	let itemsOf: Record<number, MediaAlbumItem[]> = {};
+	let itemsFault: Record<number, unknown> = {};
+	let selectedAlbumId: number | null = null;
 
-	let isLoadingAlbums = false;
-	let isLoadingItems = false;
-	let isCreatingAlbum = false;
-	let isAddingItem = false;
-	let isDeletingAlbum = false;
-	let deletingItemId: number | null = null;
+	/** Counts readings and own changes. An answer asked for before something newer was shown is thrown away. */
+	let clock = 0;
+	let albumsAsOf = 0;
+	const itemsAsOf = new Map<number, number>();
+	/** When the list that was read last had been asked for: it brings the first items of every album. */
+	let listAsOf = 0;
+	/** The newest reading of each album. */
+	const reading = new Map<number, Promise<boolean>>();
 
-	let errorMessage = '';
-	let successMessage = '';
-	let newAlbumName = '';
-	let draftAttachmentUrl = '';
-	let draftAttachmentName = '';
-	let draftAttachmentMime = '';
-	let draftCaption = '';
-	let draftUploadCaption = '';
-	let draftUploadSpoiler = false;
-	let draftUploadFile: File | null = null;
-	let uploadInputElement: HTMLInputElement | null = null;
-	let uploadPickerMode: 'draft' | 'instant' = 'draft';
-	let lastScopeKey = '';
-	let isUploadingAlbumFile = false;
 	let itemSearchQuery = '';
 	let itemSortMode: AlbumItemSortMode = 'newest';
 	let itemViewMode: AlbumItemViewMode = 'grid';
 	let currentItemsPage = 1;
-	let lastItemsControlKey = '';
-	let isSavingItemOrder = false;
-	let itemDrags = 0;
 	let draggingItemId: number | null = null;
-	let activePrefsScopeKey = '';
-	let autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
-	let albumPreviewMap: Record<number, MediaAlbumItem[]> = {};
-	/** The state of each album when its preview was fetched. */
-	let previewedState: Record<number, string> = {};
-	let albumContextMenu:
-		| {
-				albumId: number;
-				x: number;
-				y: number;
-		  }
-		| null = null;
-	let albumViewerOpen = false;
-	let albumViewerItems: MediaAlbumItem[] = [];
-	let albumViewerAlbumId: number | null = null;
-	let albumViewerAlbumName = '';
-	let albumViewerIndex = 0;
-	let albumViewerCurrentItem: MediaAlbumItem | null = null;
-	let lastUploadedAlbumId: number | null = null;
-	const ITEMS_PER_PAGE = 24;
+	let savingOrder = false;
+	/** The picture that is open. `listed`: it was opened from the list, so the arrows go in the list's order. */
+	let viewer: { albumId: number; itemId: number; listed: boolean } | null = null;
+	/** The menu of an album, or of one item in it. */
+	let menu: { albumId: number; itemId?: number; x: number; y: number; under: MenuAnchor | null; opener: HTMLElement } | null = null;
 
-	function getAuthToken(): string | null {
-		return getSessionAuthToken();
+	/** What somebody typed for a new album waits in its room, and for the next file in its album, while they look at another one. */
+	let newNames: Words['newNames'] = {};
+	let forms: Words['forms'] = {};
+	const formOf = (albumId: number): Form => (forms[albumId] ??= { file: null, caption: '', spoiler: false });
+
+	/** What is on its way to the server: an album being made, an album or an item being deleted. */
+	let underway: ReadonlySet<string> = new Set();
+	async function during(what: string, act: () => Promise<void>): Promise<void> {
+		if (underway.has(what)) return;
+		underway = new Set(underway).add(what);
+		try {
+			await act();
+		} finally {
+			underway = new Set([...underway].filter((other) => other !== what));
+		}
 	}
 
-	function applyScopeViewPreferences(scopeKey: string): void {
-		if (!scopeKey) return;
-		const saved = readScopeViewPreferences(scopeKey);
-		if (!saved) return;
-		itemSortMode = sanitizeAlbumSortMode(saved.sortMode);
-		itemViewMode = sanitizeAlbumViewMode(saved.viewMode);
+	// Closing this page keeps the words for the next one, and one that is open takes them where it has none itself.
+	if (!settleIn()) uploads.forget();
+	const stopWaiting = left.subscribe(() => pickUp({ newNames, forms }, (words) => { ({ newNames, forms } = words); }));
+	const desk: Desk = { forms: () => forms, change: (next) => { forms = next; } };
+	desks.add(desk);
+	let closed = false;
+	/** The names of the albums being made here, by room. */
+	const making: Record<string, string> = {};
+	let createFault: { name: string; error: unknown } | null = null;
+
+	/**
+	 * Everything on this page belongs to one room. Another room, or albums that close, start from nothing;
+	 * what was asked for before that and arrives now belongs to nobody here (`thisRoom().open()`).
+	 */
+	let shownRoom = '';
+	let visits = 0;
+	/** Rooms on two servers can have the same name and number, so another server or sign-in starts from nothing too. */
+	let signIns = 0;
+	const stopSignOut = onAuthSessionCleared((server) => { if (server === normalizeServerUrl(getServerUrl())) signIns += 1; });
+	let shownSession = '';
+	// Each of these lines runs once per round, in this order: whatever reads what enterRoom sets stands below it.
+	$: enterRoom(albumsOffHere ? '' : scopeKey, `${signIns} ${$activeServerUrl}`);
+	$: isCreating = underway.has(`create ${shownRoom}`);
+	$: missedHere = [false, true]
+		.map((refused) => ({ refused, files: $missed.filter((one) => one.room.key === shownRoom && !!one.refused === refused) }))
+		.filter((some) => some.files.length > 0);
+	function enterRoom(key: string, session: string): void {
+		if (key === shownRoom && session === shownSession) return;
+		if (shownSession && session !== shownSession) {
+			uploads.forget();
+			forgetAll();
+			forms = {};
+			newNames = {};
+			arranged.clear();
+		}
+		shownSession = session;
+		shownRoom = key;
+		visits += 1;
+		albums = [];
+		albumsRead = false;
+		albumsFault = null;
+		itemsOf = {};
+		itemsFault = {};
+		itemsAsOf.clear();
+		reading.clear();
+		selectedAlbumId = null;
+		itemSearchQuery = '';
+		currentItemsPage = 1;
+		draggingItemId = null;
+		viewer = null;
+		menu = null;
+		rewording = null;
+		createFault = null;
+		const saved = readScopeViewPreferences(key);
+		itemSortMode = sanitizeAlbumSortMode(saved?.sortMode);
+		itemViewMode = sanitizeAlbumViewMode(saved?.viewMode);
+		if (key) void readAlbums();
+	}
+	/** `open`: it is still the room on the page. `ours`: still the server and the account it was meant for. */
+	type Room = ReturnType<typeof thisRoom>;
+	function thisRoom() {
+		const visit = visits, server = getServerUrl(), token = getAuthToken() ?? '';
+		const ours = () => {
+			const now = getAuthToken();
+			return !!now && getServerUrl() === server && sameSignIn(token, now);
+		};
+		return { key: shownRoom, id: scopeId, type: scopeType, open: () => visit === visits && ours(), ours };
 	}
 
-	function persistScopeViewPreferences(scopeKey: string): void {
-		if (!scopeKey) return;
-		writeScopeViewPreferences(scopeKey, {
-			sortMode: sanitizeAlbumSortMode(itemSortMode),
-			viewMode: sanitizeAlbumViewMode(itemViewMode)
+	/** The one way an album's items get on the page: its cover and its count go with them. */
+	function showItems(albumId: number, items: MediaAlbumItem[], asOf = ++clock): void {
+		itemsAsOf.set(albumId, asOf);
+		albumsAsOf = Math.max(albumsAsOf, asOf);
+		itemsOf = { ...itemsOf, [albumId]: items };
+		itemsFault = { ...itemsFault, [albumId]: null };
+		albums = albums.map((album) => (album.id === albumId ? { ...album, itemCount: items.length, previewItems: items.slice(0, PREVIEW_ITEMS) } : album));
+	}
+
+	/**
+	 * Read the albums here and what is in the chosen one. What is shown stays until the answer is there.
+	 * Answers false when it was older than what somebody did here meanwhile, so another look is due.
+	 */
+	async function readAlbums(): Promise<boolean> {
+		const token = getAuthToken();
+		const room = thisRoom();
+		if (!token || !room.key) return true;
+		const asked = ++clock;
+		try {
+			const found = sortAlbumsForDisplay(await listMediaAlbums(token, room.type, room.id, 200));
+			if (!room.open()) return true;
+			if (asked < albumsAsOf) return albumsRead ? false : readAlbums();
+			albumsAsOf = listAsOf = asked;
+			albums = found;
+			// What was read about an album that is gone, or whose cover the list brings itself, can be old by now.
+			// Of the chosen one the list knows at least whether it is empty, and how its first ones are now.
+			itemsOf = Object.fromEntries(found.flatMap((album) => {
+				const items = itemsOf[album.id];
+				if (!items || (album.id !== selectedAlbumId && !coverUnknown(album))) return [];
+				const now = new Map((album.previewItems ?? []).map((item) => [item.id, item]));
+				return [[album.id, album.itemCount === 0 ? [] : items.map((item) => {
+					const fresh = now.get(item.id);
+					// The list says nothing about who put it in, and that decides what its menu offers.
+					return fresh ? { ...fresh, uploadedBy: fresh.uploadedBy || item.uploadedBy, addedBy: fresh.addedBy ?? item.addedBy } : item;
+				})]];
+			}));
+			if (!albumsRead) selectedAlbumId ??= (found.find((album) => album.isFeatured) ?? found[0])?.id ?? null;
+			else if (!found.some((album) => album.id === selectedAlbumId)) selectedAlbumId = null;
+			albumsRead = true;
+			albumsFault = null;
+		} catch (error) {
+			if (room.open() && !albums.length) albumsFault = error;
+			return true; // The next look tries again. What is on the page stays.
+		}
+		const chosen = selectedAlbumId;
+		const coverless = albums.filter((album) => album.id !== chosen && coverUnknown(album));
+		const whole = await Promise.all([...(chosen === null ? [] : [chosen]), ...coverless.slice(0, 18).map((album) => album.id)].map(readItems));
+		return whole.every(Boolean);
+	}
+
+	function readItems(albumId: number): Promise<boolean> {
+		const own: Promise<boolean> = askItems(albumId).then((whole) => {
+			if (whole !== 'old') return whole;
+			// The list knows more by now, a cover somebody put on for one: whoever asks later is told what it is.
+			const newer = reading.get(albumId);
+			return newer && newer !== own ? newer : readItems(albumId);
+		});
+		reading.set(albumId, own);
+		return own;
+	}
+	async function askItems(albumId: number): Promise<boolean | 'old'> {
+		const token = getAuthToken();
+		const room = thisRoom();
+		if (!token || !room.key) return true;
+		const asked = ++clock;
+		try {
+			const { items } = await listMediaAlbumItems(token, albumId, 500);
+			if (!room.open()) return true;
+			if (asked < listAsOf) return 'old';
+			if (asked < (itemsAsOf.get(albumId) ?? 0)) return false;
+			showItems(albumId, items, asked);
+		} catch (error) {
+			if (room.open() && !itemsOf[albumId]?.length) itemsFault = { ...itemsFault, [albumId]: error };
+		}
+		return true;
+	}
+
+	function retryAlbums(): void {
+		albumsFault = null;
+		void readAlbums();
+	}
+	function retryItems(albumId: number): void {
+		itemsFault = { ...itemsFault, [albumId]: null };
+		void readItems(albumId);
+	}
+
+	// What others change appears by itself, but not under somebody's hand.
+	let live: RoomWatch | undefined;
+	onMount(() => {
+		live = watchRoom({
+			kind: 'gallery',
+			channelId: () => shownRoom && scopeId,
+			busy: () => !settled,
+			look: readAlbums
+		});
+		return () => live?.stop();
+	});
+	$: settled = (albumsRead || !!albumsFault) && draggingItemId === null && !savingOrder;
+	$: if (settled) live?.settled();
+
+	const isPicture = (item: MediaAlbumItem) => isImageAlbumItem(item) || isVideoAlbumItem(item);
+	function coverOf(album: MediaAlbum, known: Record<number, MediaAlbumItem[]>): MediaAlbumItem[] {
+		const first = (album.previewItems ?? []).filter(isPicture);
+		return (first.length ? first : (known[album.id] ?? []).filter(isPicture)).slice(0, 3);
+	}
+
+	/** An album that starts with other files shows no picture yet: its cover is somewhere in the rest. */
+	function coverUnknown(album: MediaAlbum): boolean {
+		return !coverOf(album, {}).length && album.itemCount > (album.previewItems?.length ?? 0);
+	}
+
+	/** Counts what was pressed. A picture that is only here later opens unless something else was pressed meanwhile. */
+	let presses = 0;
+	function chooseAlbum(albumId: number): Promise<boolean> {
+		presses += 1;
+		if (selectedAlbumId !== albumId) currentItemsPage = 1;
+		selectedAlbumId = albumId;
+		return readItems(albumId);
+	}
+
+	/** Press an album: an empty one asks for its first file, any other one opens at the picture that was pressed. */
+	async function openAlbum(album: MediaAlbum, item = coverOf(album, itemsOf)[0]): Promise<void> {
+		const room = thisRoom();
+		const read = chooseAlbum(album.id);
+		if (album.itemCount === 0) {
+			if (mayAdd) pickFile(album.id);
+			return;
+		}
+		if (!item) {
+			const press = presses;
+			await read;
+			if (!room.open() || press !== presses || viewer) return;
+			item = (itemsOf[album.id] ?? []).filter(isPicture)[0];
+		}
+		if (item) viewer = { albumId: album.id, itemId: item.id, listed: false };
+	}
+
+	function announcement(album: MediaAlbum, type: MediaAlbumScopeType): string {
+		return type === 'dm'
+			? `Opened album "${album.name}". Add images from the Albums tab.`
+			: `Opened album "${album.name}" for this channel. Add images from the Albums tab.`;
+	}
+
+	async function createAlbum(): Promise<void> {
+		const token = getAuthToken();
+		const room = thisRoom();
+		const name = (newNames[room.key] ?? '').trim();
+		if (!token || !room.key || !name) return;
+		await during(`create ${room.key}`, async () => {
+			createFault = null;
+			making[room.key] = name;
+			const chosen = selectedAlbumId, asked = ++clock;
+			const before = albumsRead ? new Set(albums.map((album) => album.id)) : null;
+			try {
+				const created = await createMediaAlbum(token, { scopeType: room.type, scopeId: room.id, name }).catch(async (error) => {
+					// Its answer can get lost after the server made it: look before saying that it failed.
+					const now = answered(error) || !before || !room.ours() ? [] : await listMediaAlbums(token, room.type, room.id, 200).catch(() => []);
+					const made = now.find((album) => album.name === name && album.createdBy === myId && !before?.has(album.id));
+					if (made) return made;
+					throw error;
+				});
+				if (!room.ours()) return;
+				if (newNames[room.key]?.trim() === name) newNames = { ...newNames, [room.key]: '' };
+				markAlbumCreated(created.name);
+				void sendMessage(room.id, announcement(created, room.type), 'text');
+				if (!room.open()) return;
+				// A look meanwhile may have brought it already, and somebody may have put something in.
+				const isKnown = () => albums.some((album) => album.id === created.id);
+				if (!isKnown() && albumsAsOf > asked) {
+					// The list is newer than the question: somebody may have deleted it again already.
+					await readAlbums();
+					if (!room.open()) return;
+				} else if (!isKnown()) {
+					albums = sortAlbumsForDisplay([...albums, created]);
+					if (created.itemCount === 0) showItems(created.id, []);
+				}
+				// Not under an open picture: it would lose the album it belongs to.
+				if (selectedAlbumId === chosen && !viewer && isKnown()) {
+					if (itemsOf[created.id]) selectedAlbumId = created.id;
+					else void chooseAlbum(created.id);
+				}
+				toast($_('media_albums.created_album', { values: { name: created.name } }));
+			} catch (error) {
+				if (room.open()) createFault = { name, error };
+				else if (room.ours()) toast($_('media_albums.err_create_album', { values: { name } }), { tone: 'error' });
+				if (closed && room.ours()) leave({ newNames: { [room.key]: name }, forms: {} }, true);
+			}
 		});
 	}
 
-	function clearError(): void {
-		errorMessage = '';
+	let picker: HTMLInputElement | null = null;
+	/** What the file picker is open for. `wait`: the file waits in the form until Upload is pressed. */
+	let picking: { room: Room; albumId: number; wait: boolean } | null = null;
+	function pickFile(albumId: number, wait = false): void {
+		if (selectedAlbumId !== albumId) void chooseAlbum(albumId);
+		picking = { room: thisRoom(), albumId, wait };
+		picker?.click();
+	}
+	function filePicked(event: Event): void {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		const wanted = picking;
+		input.value = '';
+		picking = null;
+		if (!file || !wanted?.room.ours()) return;
+		const form = formOf(wanted.albumId);
+		if (wanted.wait) forms = { ...forms, [wanted.albumId]: { ...form, file } };
+		// The words typed there belong to the file that waits, if one does.
+		else void upload(wanted.room, wanted.albumId, file, form.file ? '' : form.caption.trim(), form.spoiler);
 	}
 
-	function clearSuccess(): void {
-		successMessage = '';
-	}
-
-	function selectedAlbum(): MediaAlbum | null {
-		return albums.find((album) => album.id === selectedAlbumId) || null;
-	}
-
-	function albumRowStatus(album: MediaAlbum): string | null {
-		if (selectedAlbumId === album.id && isUploadingAlbumFile) return $_('media_albums.uploading');
-		if (lastUploadedAlbumId === album.id) return $_('wiki.updated');
-		if (selectedAlbumId === album.id) return album.itemCount > 0 ? $_('media_albums.selected') : $_('media_albums.ready');
-		return null;
-	}
-
-	function triggerAlbumUploadPicker(mode: 'draft' | 'instant' = 'draft'): void {
-		uploadPickerMode = mode;
-		if (mode === 'instant') {
-			draftUploadCaption = '';
+	/** One room, one album, one file: they stay what they were when it was sent, wherever people go meanwhile. */
+	async function upload(room: Upload['room'], albumId: number, file: File, caption: string, spoiler: boolean, name?: string): Promise<void> {
+		if (!room.key || get(sending).some((one) => one.file === file)) return;
+		const waited = !!formWith(file);
+		const own: Upload = { room, albumId, album: name ?? albums.find((album) => album.id === albumId)?.name ?? '', file, caption, spoiler };
+		sending.update((all) => [...all, own]);
+		missed.update((all) => all.filter((one) => one.file !== file));
+		const started = clock;
+		try {
+			const item = await uploads.put(room.id, albumId, file, { caption, spoiler, isCurrent: room.ours });
+			if (!room.ours()) return;
+			if (waited) fileIsIn(own);
+			// The words went along with a file that never stood in the form, so they stand there alone.
+			else if (!formOf(albumId).file) forms = { ...forms, [albumId]: afterwards(formOf(albumId), own) };
+			// After an answer that got lost it can be found in the album that was tried before.
+			const home = item.albumId ?? albumId;
+			toast($_('media_albums.added_to_album', { values: { file: file.name, album: albums.find((album) => album.id === home)?.name ?? own.album } }));
+			if (!isHere(room)) return;
+			// Whatever was read or done there since can know more about it: covered by now, or gone again.
+			if (itemsOf[home] && (itemsAsOf.get(home) ?? 0) <= started) showItems(home, [...itemsOf[home].filter((other) => other.id !== item.id), item]);
+			else void readItems(home);
+		} catch (error) {
+			console.error('[albums] a file was not added', error);
+			if (room.ours()) missed.update((all) => [...all, { ...own, refused: statusOf(error) === 403 }]);
+			// Somebody who went elsewhere, or has a picture open over the page, hears it as well.
+			if (room.ours() && (!isHere(room) || viewer)) toast($_('media_albums.err_upload_file', { values: { file: file.name, album: own.album } }), { tone: 'error' });
+		} finally {
+			sending.update((all) => all.filter((one) => one !== own));
 		}
-		uploadInputElement?.click();
 	}
 
-	function closeAlbumContextMenu(): void {
-		albumContextMenu = null;
+	/** Another try, with what stands in the form by now if the file still waits there. */
+	function retry({ room, albumId, file, caption, spoiler, album }: Upload): void {
+		const form = formWith(file) ?? { caption, spoiler };
+		void upload(room, albumId, file, form.caption.trim(), form.spoiler, album);
 	}
 
-	function openAlbumContextMenu(event: MouseEvent, albumId: number): void {
-		event.preventDefault();
-		if (typeof window === 'undefined') {
-			albumContextMenu = { albumId, x: 0, y: 0 };
-			return;
-		}
-		const menuWidth = 220;
-		const menuHeight = 220;
-		albumContextMenu = {
-			albumId,
-			x: Math.max(12, Math.min(event.clientX, window.innerWidth - menuWidth - 12)),
-			y: Math.max(12, Math.min(event.clientY, window.innerHeight - menuHeight - 12))
-		};
-	}
+	/** The room is on the page, if again after another one. */
+	const isHere = (room: Upload['room']) => room.key === shownRoom && room.ours();
 
-	function buildAlbumAnnouncement(album: MediaAlbum): string {
-		if (scopeType === 'dm') {
-			return `Opened album "${album.name}". Add images from the Albums tab.`;
-		}
-		return `Opened album "${album.name}" for this channel. Add images from the Albums tab.`;
-	}
-
-	function currentUserDbId(): number | null {
-		return typeof $currentUser?.dbUserId === 'number' ? $currentUser.dbUserId : null;
-	}
-
-	function canModerateAlbums(): boolean {
-		// Server staff have no override inside private conversations.
-		if (scopeType === 'dm') return false;
-		const role = ($currentUser?.highestRole || '').toLowerCase();
-		return role === 'owner' || role === 'admin' || role === 'mod';
-	}
-
-	function canDeleteAlbum(album: MediaAlbum | null): boolean {
-		if (!album) return false;
-		const dbUserId = currentUserDbId();
-		if (dbUserId !== null && album.createdBy === dbUserId) return true;
-		return canModerateAlbums();
-	}
-
-	function canArrangeAlbum(album: MediaAlbum | null): boolean {
-		if (!album) return false;
-		const dbUserId = currentUserDbId();
-		if (dbUserId !== null && album.createdBy === dbUserId) return true;
-		return canModerateAlbums();
-	}
-
-	function canDeleteItem(item: MediaAlbumItem, album: MediaAlbum | null): boolean {
-		return mayOfferItemRemoval(
-			item, album?.createdBy ?? null, currentUserDbId(), scopeType === 'dm' ? null : $currentUser?.highestRole, voiceMemberRole(String(item.uploadedBy), $users, $serverMembers)
-		);
-	}
+	$: myId = typeof $currentUser?.dbUserId === 'number' ? $currentUser.dbUserId : null;
+	/** Who may talk here may make albums here. */
+	$: mayCreate = !composerPostingBlocked(activeChannel?.type, $currentUser?.highestRole);
+	/** Guests send no files. */
+	$: mayAdd = mayCreate && !isGuestAccount($currentUser);
+	// Server staff have no override inside private conversations.
+	$: staffRole = scopeType === 'dm' ? null : $currentUser?.highestRole;
+	$: roleOf = (person: number) => voiceMemberRole(String(person), $users, $serverMembers);
+	/** Whose album it is, and staff above them: they delete it and arrange what is in it. */
+	$: mayDeleteAlbum = (album: MediaAlbum): boolean => managesAlbumByRank(album.createdBy, myId, staffRole, roleOf(album.createdBy), $staffPeerActions.adminsOnAdmins);
+	$: mayArrange = (album: MediaAlbum): boolean => mayCreate && managesAlbumByRank(album.createdBy, myId, staffRole, roleOf(album.createdBy));
+	$: canDeleteItem = (item: MediaAlbumItem, album: MediaAlbum | null): boolean =>
+		mayOfferItemRemoval(item, album?.createdBy ?? null, myId, staffRole, roleOf(item.uploadedBy));
 
 	/** The gallery's name for the same item, so what is open there is open here. */
 	const spoilerId = (item: MediaAlbumItem) => `album-${item.albumId}-item-${item.id}`;
 	$: roomCovered = $channels.find((channel) => channel.id === scopeId)?.forceSpoiler === true;
 	$: coveredNow = (item: MediaAlbumItem) => $isCovered(spoilerId(item), item.spoiler, roomCovered);
+	/** The name can give away what the cover hides. */
+	$: nameOf = (item: MediaAlbumItem) => (coveredNow(item) ? $_('gallery.spoiler') : item.attachmentName);
+
+	/** What the server answered about one item. Read again when somebody may have changed it once more since. */
+	function showChanged({ albumId, id }: MediaAlbumItem, asked: number, changed: Partial<MediaAlbumItem>): void {
+		if (Math.max(listAsOf, itemsAsOf.get(albumId) ?? 0) > asked) void readItems(albumId);
+		else if (itemsOf[albumId]) showItems(albumId, itemsOf[albumId].map((item) => (item.id === id ? { ...item, ...changed } : item)));
+	}
 
 	async function toggleSpoiler(item: MediaAlbumItem): Promise<void> {
 		const token = getAuthToken();
-		if (!token || !canDeleteItem(item, selectedAlbum())) return;
-		clearError();
+		const room = thisRoom();
+		if (!token) return;
 		try {
+			const asked = ++clock;
 			const saved = await setMediaAlbumItemSpoiler(token, item.albumId, item.id, !item.spoiler);
 			if (saved.spoiler) coverAgain(spoilerId(item));
-			const marked = (other: MediaAlbumItem) => (other.id === item.id && other.albumId === item.albumId ? { ...other, spoiler: saved.spoiler } : other);
-			albumItems = albumItems.map(marked);
-			albumViewerItems = albumViewerItems.map(marked);
-			albumPreviewMap = Object.fromEntries(Object.entries(albumPreviewMap).map(([id, items]) => [id, items.map(marked)]));
+			if (room.open()) showChanged(item, asked, { spoiler: saved.spoiler });
 		} catch (error) {
-			errorMessage = error instanceof Error ? error.message : $_('gallery.spoiler_failed');
+			console.error('[albums] the spoiler mark was not changed', error);
+			toast($_('gallery.spoiler_failed'), { tone: 'error' });
 		}
 	}
 
-	$: selectedAlbumValue = albums.find((album) => album.id === selectedAlbumId) || null;
-		$: contextMenuAlbumValue = albumContextMenu
-			? albums.find((album) => album.id === albumContextMenu?.albumId) || null
-			: null;
-	$: albumViewerCurrentItem =
-		albumViewerOpen && albumViewerItems.length > 0
-			? albumViewerItems[Math.max(0, Math.min(albumViewerIndex, albumViewerItems.length - 1))] || null
-			: null;
+	/** Whether what was to be deleted is gone although no yes came: somebody else was quicker, or the answer got lost. */
+	async function isGone(error: unknown, look: () => Promise<boolean>): Promise<boolean> {
+		return statusOf(error) === 404 || (!answered(error) && (await look().catch(() => false)));
+	}
+
+	async function removeAlbum(album: MediaAlbum): Promise<void> {
+		const token = getAuthToken();
+		const room = thisRoom();
+		const question = splitQuestion($_('media_albums.confirm_delete_album', { values: { name: album.name } }));
+		if (!token || underway.has(`album ${album.id}`)) return;
+		if (!(await confirmAction({ ...question, confirm: $_('ask.delete'), cancel: $_('common.cancel'), danger: true })) || !room.open()) return;
+		await during(`album ${album.id}`, async () => {
+			try {
+				await deleteMediaAlbum(token, album.id).catch(async (error) => {
+					if (!(await isGone(error, async () => room.ours() && !(await listMediaAlbums(token, room.type, room.id, 200)).some((one) => one.id === album.id)))) throw error;
+				});
+				// Chat cards about it match by name (albumLifecycle.ts).
+				markAlbumDeleted(album.id, album.name);
+				if (room.ours()) toast($_('media_albums.deleted_album', { values: { name: album.name } }));
+				if (!room.open()) return;
+				albumsAsOf = ++clock;
+				if (viewer?.albumId === album.id) viewer = null;
+				albums = albums.filter((one) => one.id !== album.id);
+				if (selectedAlbumId !== album.id) return;
+				selectedAlbumId = null;
+				if (albums.length) void chooseAlbum(albums[0].id);
+			} catch (error) {
+				console.error('[albums] an album was not deleted', error);
+				toast($_('media_albums.err_delete_album'), { tone: 'error' });
+			}
+		});
+	}
+
+	async function removeItem(item: MediaAlbumItem, album: MediaAlbum): Promise<void> {
+		const token = getAuthToken();
+		const room = thisRoom();
+		const question = splitQuestion($_('media_albums.confirm_delete_item', { values: { name: nameOf(item) } }));
+		const name = nameOf(item);
+		if (!token || underway.has(`item ${item.id}`)) return;
+		if (!(await confirmAction({ ...question, confirm: $_('ask.delete'), cancel: $_('common.cancel'), danger: true })) || !room.open()) return;
+		await during(`item ${item.id}`, async () => {
+			try {
+				await deleteMediaAlbumItem(token, album.id, item.id).catch(async (error) => {
+					if (!(await isGone(error, async () => room.ours() && !(await listMediaAlbumItems(token, album.id, 500)).items.some((one) => one.id === item.id)))) throw error;
+				});
+				if (room.ours()) toast($_('media_albums.removed_from_album', { values: { file: name, album: album.name } }));
+				if (room.open() && itemsOf[album.id]) showItems(album.id, itemsOf[album.id].filter((one) => one.id !== item.id));
+			} catch (error) {
+				console.error('[albums] an item was not deleted', error);
+				toast($_('media_albums.err_delete_item'), { tone: 'error' });
+			}
+		});
+	}
+
+	/** Orders somebody dragged that the server has not been told yet. */
+	const arranged = new Map<number, { room: Room; order: number[] }>();
+	function dropOn(target: MediaAlbumItem, album: MediaAlbum): void {
+		const items = itemsOf[album.id] ?? [];
+		const from = items.findIndex((item) => item.id === draggingItemId);
+		const to = items.findIndex((item) => item.id === target.id);
+		draggingItemId = null;
+		if (!canDragReorderItems || from < 0 || to < 0 || from === to) return;
+		const next = items.filter((item) => item !== items[from]);
+		next.splice(to, 0, items[from]);
+		showItems(album.id, next);
+		arranged.set(album.id, { room: thisRoom(), order: next.map((item) => item.id) });
+		void saveOrders();
+	}
+	async function saveOrders(): Promise<void> {
+		if (savingOrder) return; // the loop takes what was dragged meanwhile
+		savingOrder = true;
+		for (let next = arranged.entries().next().value; next; next = arranged.entries().next().value) {
+			const [albumId, { room, order }] = next;
+			arranged.delete(albumId);
+			const token = getAuthToken();
+			if (!token || !room.ours()) continue;
+			const asked = ++clock;
+			try {
+				const saved = await reorderMediaAlbumItems(token, albumId, order);
+				if (!room.open() || arranged.has(albumId)) continue;
+				// Something came in or went meanwhile, which this answer may not know.
+				if (asked < (itemsAsOf.get(albumId) ?? 0)) await readItems(albumId);
+				else showItems(albumId, saved, asked);
+			} catch (error) {
+				console.error('[albums] an order was not saved', error);
+				if (arranged.has(albumId)) continue; // a newer one is on its way
+				toast($_('media_albums.err_save_order'), { tone: 'error' });
+				if (room.open()) await readItems(albumId);
+			}
+		}
+		savingOrder = false;
+	}
+
+	$: selectedAlbum = albums.find((album) => album.id === selectedAlbumId) ?? null;
+	$: if (selectedAlbum && !forms[selectedAlbum.id]) forms = { ...forms, [selectedAlbum.id]: formOf(selectedAlbum.id) };
+	/** Null until they are here: nobody knows yet what is in it. */
+	$: albumItems = selectedAlbum ? itemsOf[selectedAlbum.id] ?? null : null;
 	$: normalizedItemSearch = itemSearchQuery.trim().toLowerCase();
 	$: isManualSortMode = itemSortMode === 'manual';
-	$: canDragReorderItems = isManualSortMode && !normalizedItemSearch && !!selectedAlbumId;
-	$: filteredAlbumItems = albumItems
-		.filter((item) => {
-			if (!normalizedItemSearch) return true;
-			return (
-				item.attachmentName.toLowerCase().includes(normalizedItemSearch) ||
-				(item.caption || '').toLowerCase().includes(normalizedItemSearch)
-			);
-		})
-		.slice()
+	/** The server puts no longer list in order. */
+	const MOST_ARRANGED = 200;
+	$: canDragReorderItems = isManualSortMode && !normalizedItemSearch && !!selectedAlbum && mayArrange(selectedAlbum) && (albumItems?.length ?? 0) <= MOST_ARRANGED;
+	$: arrangeHint = (albumItems?.length ?? 0) > MOST_ARRANGED ? 'media_albums.too_many_to_arrange' : normalizedItemSearch ? 'media_albums.clear_search_reorder' : 'media_albums.drag_to_reorder';
+	// A covered one is found and sorted by what is seen of it, not by its name.
+	$: filteredAlbumItems = (albumItems ?? [])
+		.filter((item) => !normalizedItemSearch || `${nameOf(item)}\n${coveredNow(item) ? '' : item.caption || ''}`.toLowerCase().includes(normalizedItemSearch))
 		.sort((a, b) => {
-			if (isManualSortMode) {
-				return 0;
-			}
-			if (itemSortMode === 'name') {
-				return a.attachmentName.localeCompare(b.attachmentName);
-			}
-			if (itemSortMode === 'oldest') {
-				return a.uploadedAt - b.uploadedAt;
-			}
-			return b.uploadedAt - a.uploadedAt;
+			if (itemSortMode === 'manual') return 0;
+			if (itemSortMode === 'name') return nameOf(a).localeCompare(nameOf(b));
+			return itemSortMode === 'oldest' ? a.uploadedAt - b.uploadedAt : b.uploadedAt - a.uploadedAt;
 		});
 	$: totalItemPages = isManualSortMode ? 1 : Math.max(1, Math.ceil(filteredAlbumItems.length / ITEMS_PER_PAGE));
-	$: pagedAlbumItems = isManualSortMode
-		? filteredAlbumItems
-		: filteredAlbumItems.slice(
-				(currentItemsPage - 1) * ITEMS_PER_PAGE,
-				currentItemsPage * ITEMS_PER_PAGE
-			);
-	$: if (currentItemsPage > totalItemPages) {
-		currentItemsPage = totalItemPages;
-	}
-	$: {
-		const key = `${selectedAlbumId ?? 'none'}::${itemSearchQuery}::${itemSortMode}`;
-		if (key !== lastItemsControlKey) {
-			lastItemsControlKey = key;
-			currentItemsPage = 1;
-		}
-	}
-	$: if (activePrefsScopeKey) {
-		persistScopeViewPreferences(activePrefsScopeKey);
+	$: itemsPage = Math.min(currentItemsPage, totalItemPages);
+	$: pagedAlbumItems = isManualSortMode ? filteredAlbumItems : filteredAlbumItems.slice((itemsPage - 1) * ITEMS_PER_PAGE, itemsPage * ITEMS_PER_PAGE);
+
+	function arrange(sortMode: AlbumItemSortMode, viewMode: AlbumItemViewMode): void {
+		if (sortMode !== itemSortMode) currentItemsPage = 1;
+		itemSortMode = sortMode;
+		itemViewMode = viewMode;
+		writeScopeViewPreferences(shownRoom, { sortMode, viewMode });
 	}
 
-	async function handleAlbumFileChange(event: Event): Promise<void> {
-		const input = event.target as HTMLInputElement;
-		draftUploadFile = input.files?.[0] || null;
-		input.value = '';
-		const selectedMode = uploadPickerMode;
-		uploadPickerMode = 'draft';
-		if (!draftUploadFile || selectedMode !== 'instant') return;
-		await addUploadedFileItem();
+	$: viewerAlbum = viewer ? albums.find((album) => album.id === viewer?.albumId) ?? null : null;
+	/** At once with what the cover knows; the rest joins as soon as it is here. */
+	$: viewerWhole = viewer && viewerAlbum ? itemsOf[viewer.albumId] ?? viewerAlbum.previewItems ?? [] : [];
+	// Renamed or covered it can drop out of what was searched for, and is still there: then the arrows go through all of them.
+	$: viewerItems = (viewerAlbum && viewer?.listed && filteredAlbumItems.some((item) => item.id === viewer?.itemId) ? filteredAlbumItems : viewerWhole).filter(isPicture);
+	$: viewerIndex = viewerItems.findIndex((item) => item.id === viewer?.itemId);
+	$: if (viewer && viewerIndex < 0) closeOnNothing();
+	function closeOnNothing(): void {
+		viewer = null;
+		toast($_('album_viewer.removed'));
 	}
 
-	async function ensureAlbumSelected(albumId: number): Promise<void> {
-		if (selectedAlbumId !== albumId) {
-			selectedAlbumId = albumId;
-			await tick();
-		}
+	function openMenu(albumId: number, event: MouseEvent, opener: HTMLElement, itemId?: number): void {
+		const { left, top, right, bottom } = opener.getBoundingClientRect();
+		// The keyboard's menu key can come without a place of its own.
+		const atPointer = event.type === 'contextmenu' && (event.clientX > 0 || event.clientY > 0);
+		menu = { albumId, itemId, x: event.clientX, y: event.clientY, under: atPointer ? null : { left, top, right, bottom }, opener };
 	}
+	function closeMenu(): void { menu = null; }
+	$: menuAlbum = menu ? albums.find((album) => album.id === menu?.albumId) ?? null : null;
+	$: menuItem = menu?.itemId === undefined ? null : itemsOf[menu.albumId]?.find((item) => item.id === menu?.itemId) ?? null;
+	$: if (menu && (!menuAlbum || (menu.itemId !== undefined && !menuItem))) closeMenu();
+	$: menuItems = !menuAlbum ? [] : menuItem ? [...openEntry(menuItem), ...itemActions(menuItem)] : albumActions(menuAlbum, mayAdd, mayDeleteAlbum(menuAlbum));
 
-	function getAlbumViewerItems(items: MediaAlbumItem[]): MediaAlbumItem[] {
-		return items.filter((item) => isImageAlbumItem(item) || isVideoAlbumItem(item));
-	}
+	/** An item's menu starts with what a press on it does. */
+	$: openEntry = (item: MediaAlbumItem): MenuEntry[] => coveredNow(item)
+		? [{ id: 'open', label: $_('gallery.uncover'), icon: 'eye', onSelect: () => uncover(spoilerId(item)) }]
+		: isImageAlbumItem(item) || isVideoAlbumItem(item)
+			? [{ id: 'open', label: $_('common.open'), icon: 'expand', onSelect: () => { viewer = { albumId: item.albumId, itemId: item.id, listed: true }; } }]
+			: [];
+	/** What can be done with an item, in the list and in the viewer: the order of the gallery's menu. */
+	$: itemActions = (item: MediaAlbumItem): MenuEntry[] => {
+		const album = albums.find((one) => one.id === item.albumId);
+		const address = plainUploadUrl(mediaUrl(item.attachmentUrl));
+		return [
+			// A tab shows the bare file: that has no cover, and it takes a browser that can show it.
+			...(hasTabs() && !coveredNow(item) && showsInTab(address) ? [{ id: 'tab', label: $_('messages.viewer.open_new_tab'), icon: 'externalLink' as const, onSelect: () => openInTab(address) }] : []),
+			{ id: 'download', label: $_('context_menu.download'), icon: 'download', onSelect: () => downloadFile(address, fileNameOf(item)) },
+			...(mayAdd && myId !== null && (item.addedBy ?? item.uploadedBy) === myId ? [{ id: 'words', label: $_('gallery.edit_words'), icon: 'pencil' as const, onSelect: () => { rewording = item; } }] : []),
+			...(album && canDeleteItem(item, album) ? [
+				...(mayCreate ? [{ id: 'spoiler', label: $_(item.spoiler ? 'gallery.unmark_spoiler' : 'gallery.mark_spoiler'), icon: item.spoiler ? 'eye' as const : 'eyeOff' as const, onSelect: () => toggleSpoiler(item) }] : []),
+				{ id: 'delete', label: $_('ask.delete'), icon: 'trash' as const, danger: true, disabled: underway.has(`item ${item.id}`), onSelect: () => removeItem(item, album) }
+			] : [])
+		];
+	};
 
-	function closeAlbumViewer(): void {
-		albumViewerOpen = false;
-		albumViewerItems = [];
-		albumViewerAlbumId = null;
-		albumViewerAlbumName = '';
-		albumViewerIndex = 0;
-	}
-
-	async function openAlbumUpload(albumId: number): Promise<void> {
-		await ensureAlbumSelected(albumId);
-		triggerAlbumUploadPicker('instant');
-		void loadAlbumItems(albumId);
-	}
-
-	async function openAlbumViewer(albumId: number, preferredIndex = 0): Promise<void> {
-		// The list and its buttons below belong to the chosen album: it changes together with its items.
-		await ensureAlbumSelected(albumId);
-		const loadedItems = await loadAlbumItems(albumId);
-		const mediaItems = getAlbumViewerItems(loadedItems);
-		const album = albums.find((entry) => entry.id === albumId) || null;
-		if (mediaItems.length === 0) {
-			if (album?.itemCount === 0) {
-				await openAlbumUpload(albumId);
-			}
-			return;
-		}
-		albumViewerAlbumId = albumId;
-		albumViewerAlbumName = album?.name || $_('media_albums.album_label');
-		albumViewerItems = mediaItems;
-		albumViewerIndex = Math.max(0, Math.min(preferredIndex, mediaItems.length - 1));
-		albumViewerOpen = true;
-	}
-
-	async function handleAlbumCardActivate(album: MediaAlbum): Promise<void> {
-		if (album.itemCount === 0) {
-			await openAlbumUpload(album.id);
-			return;
-		}
-		await openAlbumViewer(album.id);
-	}
-
-	async function handleAlbumPreviewActivate(album: MediaAlbum, previewIndex: number): Promise<void> {
-		await openAlbumViewer(album.id, previewIndex);
-	}
-
-	async function openSelectedAlbumViewerAtItem(item: MediaAlbumItem): Promise<void> {
-		if (!selectedAlbumId || (!isImageAlbumItem(item) && !isVideoAlbumItem(item))) return;
-		const mediaItems = getAlbumViewerItems(albumItems);
-		if (mediaItems.length > 0) {
-			const itemIndex = Math.max(0, mediaItems.findIndex((mediaItem) => mediaItem.id === item.id));
-			albumViewerAlbumId = selectedAlbumId;
-			albumViewerAlbumName = selectedAlbum()?.name || $_('media_albums.album_label');
-			albumViewerItems = mediaItems;
-			albumViewerIndex = itemIndex;
-			albumViewerOpen = true;
-			return;
-		}
-		await openAlbumViewer(selectedAlbumId);
-	}
-
-	function resetUploadDraft(): void {
-		draftUploadFile = null;
-		draftUploadCaption = '';
-		draftUploadSpoiler = false;
-		uploadPickerMode = 'draft';
-		if (uploadInputElement) {
-			uploadInputElement.value = '';
-		}
-	}
-
-	async function addUploadedFileItem(): Promise<void> {
+	/** The item whose title and caption are being changed. */
+	let rewording: MediaAlbumItem | null = null;
+	async function saveWords(item: MediaAlbumItem, title: string, caption: string): Promise<void> {
 		const token = getAuthToken();
-		if (!token || !selectedAlbumId || isUploadingAlbumFile || !draftUploadFile || albumsOffHere) return;
-
-		clearSuccess();
-		isUploadingAlbumFile = true;
-		clearError();
-		try {
-			const uploaded = await uploadAlbumFile(scopeId, draftUploadFile);
-			await addMediaAlbumItem(token, selectedAlbumId, {
-				attachmentUrl: uploaded.fileUrl,
-				attachmentName: uploaded.fileName,
-				attachmentSize: uploaded.fileSize,
-				attachmentMime: uploaded.mimeType,
-				caption: draftUploadCaption.trim() || null,
-				...(draftUploadSpoiler ? { spoiler: true } : {})
-			});
-			const refreshedItems = await loadAlbumItems(selectedAlbumId);
-			if (albumViewerAlbumId === selectedAlbumId) {
-				albumViewerItems = getAlbumViewerItems(refreshedItems);
-				albumViewerIndex = Math.max(
-					0,
-					Math.min(albumViewerIndex, Math.max(albumViewerItems.length - 1, 0))
-				);
-			}
-			resetUploadDraft();
-			await refreshAlbums(false);
-			lastUploadedAlbumId = selectedAlbumId;
-			successMessage = $_('media_albums.added_to_album', { values: { file: uploaded.fileName, album: selectedAlbum()?.name || $_('media_albums.album_fallback') } });
-		} catch (error) {
-			clearSuccess();
-			errorMessage = formatAlbumActionError(error, $_('media_albums.err_upload_file'), { mode: 'upload' });
-		} finally {
-			isUploadingAlbumFile = false;
-		}
+		const room = thisRoom();
+		if (!token) throw new Error('Not signed in');
+		const asked = ++clock;
+		const saved = await setMediaAlbumItemWords(token, item.albumId, item.id, { name: nameForTitle(item, title), caption: caption || null });
+		if (!room.ours()) return;
+		toast($_('gallery.words_saved'));
+		if (room.open()) showChanged(item, asked, { attachmentName: saved.attachmentName, caption: saved.caption });
+	}
+	function albumActions(album: MediaAlbum, adds: boolean, deletes: boolean): MenuEntry[] {
+		return [
+			{ id: 'open', label: $_('media_albums.open_album'), icon: 'image', onSelect: () => void chooseAlbum(album.id) },
+			...(adds ? [{ id: 'add', label: $_('media_albums.add_file'), icon: 'plus' as const, onSelect: () => pickFile(album.id) }] : []),
+			...(deletes ? [{ id: 'delete', label: $_('media_albums.delete_album'), icon: 'trash' as const, danger: true, onSelect: () => void removeAlbum(album) }] : [])
+		];
 	}
 
-	async function refreshAlbums(selectFirst = false): Promise<void> {
+	// A developer instrument (§9.4): adding an item by URL and MIME type is for dev builds only.
+	let byAddress = { url: '', name: '', mime: '', caption: '' };
+	async function addByAddress(albumId: number): Promise<void> {
 		const token = getAuthToken();
-		if (!token || !scopeId || albumsOffHere) {
-			albums = [];
-			selectedAlbumId = null;
-			albumItems = [];
-			albumPreviewMap = {};
-			lastUploadedAlbumId = null;
-			clearSuccess();
-			return;
-		}
-
-		const load = ++albumLoads;
-		isLoadingAlbums = true;
-		clearError();
-		const scopeKeyAtStart = `${scopeType}:${scopeId}`;
-		try {
-			const nextAlbums = sortAlbumsForDisplay(await listMediaAlbums(token, scopeType, scopeId, 200));
-			// Another room is open by now.
-			if (`${scopeType}:${scopeId}` !== scopeKeyAtStart) return;
-			albums = nextAlbums;
-			albumsRead = true;
-			const albumIds = new Set(nextAlbums.map((album) => String(album.id)));
-			albumPreviewMap = Object.fromEntries(
-				Object.entries(albumPreviewMap).filter(([albumId]) => albumIds.has(albumId))
-			);
-
-			if (nextAlbums.length === 0) {
-				selectedAlbumId = null;
-				albumItems = [];
-				albumPreviewMap = {};
-				lastUploadedAlbumId = null;
-				return;
+		const { url, name, mime, caption } = byAddress;
+		if (!token || !url.trim() || !name.trim()) return;
+		await during('address', async () => {
+			try {
+				await addMediaAlbumItem(token, albumId, { attachmentUrl: url.trim(), attachmentName: name.trim(), attachmentMime: mime.trim() || null, caption: caption.trim() || null });
+				byAddress = { url: '', name: '', mime: '', caption: '' };
+				await readItems(albumId);
+			} catch (error) {
+				console.error('[albums] an address was not added', error);
+				toast($_('media_albums.err_add_item'), { tone: 'error' });
 			}
-
-			const selectedStillExists = selectedAlbumId && nextAlbums.some((album) => album.id === selectedAlbumId);
-			if (!selectedStillExists && (selectFirst || selectedAlbumId === null)) {
-				const preferredAlbum = nextAlbums.find((album) => album.isFeatured) || nextAlbums[0];
-				selectedAlbumId = preferredAlbum.id;
-				await loadAlbumItems(preferredAlbum.id);
-			} else if (selectedStillExists && selectedAlbumId) {
-				await loadAlbumItems(selectedAlbumId);
-			}
-
-			// The old pictures stay until the new ones are here.
-			const previewTargets = cardsToFill(nextAlbums, albumPreviewMap, previewedState);
-			if (previewTargets.length > 0) {
-				const previewResults = await Promise.allSettled(
-					previewTargets.map((album) => listMediaAlbumItems(token, album.id, 4))
-				);
-				if (`${scopeType}:${scopeId}` === scopeKeyAtStart) {
-					const nextPreviewMap = { ...albumPreviewMap };
-					previewResults.forEach((result, index) => {
-						const album = previewTargets[index];
-						// One that failed is asked for again the next time.
-						if (!album || result.status === 'rejected') return;
-						nextPreviewMap[album.id] = result.value.items.filter((item) => isImageAlbumItem(item) || isVideoAlbumItem(item)).slice(0, 3);
-						previewedState[album.id] = albumState(album);
-					});
-					albumPreviewMap = nextPreviewMap;
-				}
-			}
-		} catch (error) {
-			if (`${scopeType}:${scopeId}` === scopeKeyAtStart) errorMessage = error instanceof Error ? error.message : $_('media_albums.err_load_albums');
-		} finally {
-			if (load === albumLoads) isLoadingAlbums = false;
-		}
+		});
 	}
-
-	async function createAlbumFromInput(): Promise<void> {
-		const token = getAuthToken();
-		const name = newAlbumName.trim();
-		if (!token || !scopeId || !name || isCreatingAlbum || albumsOffHere) return;
-
-		isCreatingAlbum = true;
-		clearSuccess();
-		clearError();
-		try {
-			const created = await createMediaAlbum(token, {
-				scopeType,
-				scopeId,
-				name
-			});
-			newAlbumName = '';
-			markAlbumCreated(created.name);
-			await refreshAlbums(false);
-			selectedAlbumId = created.id;
-			await loadAlbumItems(created.id);
-			successMessage = $_('media_albums.created_album', { values: { name: created.name } });
-			sendMessage(scopeId, buildAlbumAnnouncement(created), 'text');
-		} catch (error) {
-			errorMessage = error instanceof Error ? error.message : $_('media_albums.err_create_album');
-		} finally {
-			isCreatingAlbum = false;
-		}
-	}
-
-	async function loadAlbumItems(albumId: number): Promise<MediaAlbumItem[]> {
-		const token = getAuthToken();
-		if (!token || !albumId) {
-			albumItems = [];
-			return [];
-		}
-
-		const load = ++itemLoads;
-		isLoadingItems = true;
-		clearError();
-		try {
-			const dragsBefore = itemDrags;
-			const asked = albums.find((album) => album.id === albumId);
-			const response = await listMediaAlbumItems(token, albumId, 500);
-			// Another album is open by now.
-			if (albumId !== selectedAlbumId) return response.items;
-			// Somebody dragged an item meanwhile: this answer is older than what they see.
-			if (dragsBefore !== itemDrags && shownAlbumId === albumId) return albumItems;
-			albumItems = response.items;
-			shownAlbumId = albumId;
-			if (asked) previewedState[albumId] = albumState(asked);
-			albumPreviewMap = {
-				...albumPreviewMap,
-				[albumId]: response.items.filter((item) => isImageAlbumItem(item) || isVideoAlbumItem(item)).slice(0, 3)
-			};
-			return response.items;
-		} catch (error) {
-			if (albumId !== selectedAlbumId) return [];
-			errorMessage = error instanceof Error ? error.message : $_('media_albums.err_load_items');
-			if (shownAlbumId !== albumId) albumItems = [];
-			return albumItems;
-		} finally {
-			if (load === itemLoads) isLoadingItems = false;
-		}
-	}
-
-	async function openAlbum(albumId: number): Promise<void> {
-		await ensureAlbumSelected(albumId);
-		await loadAlbumItems(albumId);
-	}
-
-	async function persistAlbumItemOrder(): Promise<void> {
-		const token = getAuthToken();
-		const albumId = selectedAlbumId;
-		if (!token || !albumId || isSavingItemOrder) return;
-		isSavingItemOrder = true;
-		clearError();
-		const order = () => albumItems.map((item) => item.id);
-		try {
-			// Another drag while this is saved goes to the server after it.
-			for (let sent: number[] | null = null; selectedAlbumId === albumId && sent?.join() !== order().join(); ) {
-				sent = order();
-				const saved = await reorderMediaAlbumItems(token, albumId, sent);
-				if (selectedAlbumId === albumId && sent.join() === order().join()) albumItems = saved;
-			}
-		} catch (error) {
-			if (selectedAlbumId === albumId) await loadAlbumItems(albumId);
-			// Loading clears the message, so the reason comes after it.
-			errorMessage = error instanceof Error ? error.message : $_('media_albums.err_save_order');
-			return;
-		} finally {
-			isSavingItemOrder = false;
-		}
-		await refreshAlbums(false);
-	}
-
-	function moveAlbumItemLocally(movingItemId: number, targetItemId: number): MediaAlbumItem[] | null {
-		const fromIndex = albumItems.findIndex((item) => item.id === movingItemId);
-		const toIndex = albumItems.findIndex((item) => item.id === targetItemId);
-		if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex) return null;
-		const next = albumItems.slice();
-		const [moving] = next.splice(fromIndex, 1);
-		if (!moving) return null;
-		next.splice(toIndex, 0, moving);
-		return next.map((item, index) => ({ ...item, sortOrder: index + 1 }));
-	}
-
-	async function handleItemDrop(targetItemId: number): Promise<void> {
-		if (!canDragReorderItems || draggingItemId === null || draggingItemId === targetItemId) {
-			draggingItemId = null;
-			return;
-		}
-		const album = selectedAlbum();
-		if (!canArrangeAlbum(album)) {
-			errorMessage = $_('media_albums.err_reorder_permission');
-			draggingItemId = null;
-			return;
-		}
-		const nextItems = moveAlbumItemLocally(draggingItemId, targetItemId);
-		draggingItemId = null;
-		if (!nextItems) return;
-		albumItems = nextItems;
-		itemDrags += 1;
-		await persistAlbumItemOrder();
-	}
-
-	async function addDebugItem(): Promise<void> {
-		const token = getAuthToken();
-		if (!token || !selectedAlbumId || isAddingItem) return;
-		const attachmentUrl = draftAttachmentUrl.trim();
-		const attachmentName = draftAttachmentName.trim();
-		if (!attachmentUrl || !attachmentName) return;
-
-		isAddingItem = true;
-		clearSuccess();
-		clearError();
-		try {
-			await addMediaAlbumItem(token, selectedAlbumId, {
-				attachmentUrl,
-				attachmentName,
-				attachmentMime: draftAttachmentMime.trim() || null,
-				caption: draftCaption.trim() || null
-			});
-			draftAttachmentUrl = '';
-			draftAttachmentName = '';
-			draftAttachmentMime = '';
-			draftCaption = '';
-			await loadAlbumItems(selectedAlbumId);
-			await refreshAlbums(false);
-			lastUploadedAlbumId = selectedAlbumId;
-			successMessage = $_('media_albums.added_to_album', { values: { file: attachmentName, album: selectedAlbum()?.name || $_('media_albums.album_fallback') } });
-		} catch (error) {
-			errorMessage = formatAlbumActionError(error, $_('media_albums.err_add_item'), { mode: 'url' });
-		} finally {
-			isAddingItem = false;
-		}
-	}
-
-	async function removeAlbum(albumId: number): Promise<void> {
-		const token = getAuthToken();
-		if (!token || !albumId || isDeletingAlbum) return;
-		const album = albums.find((entry) => entry.id === albumId) || null;
-		if (!canDeleteAlbum(album)) {
-			errorMessage = $_('media_albums.err_delete_permission');
-			return;
-		}
-		const label = album?.name || `#${albumId}`;
-		if (!(await confirmAction({ ...splitQuestion($_('media_albums.confirm_delete_album', { values: { name: label } })), confirm: $_('ask.delete'), cancel: $_('common.cancel'), danger: true })) || isDeletingAlbum) return;
-
-		isDeletingAlbum = true;
-		clearSuccess();
-		clearError();
-		try {
-			await deleteMediaAlbum(token, albumId);
-			// Broadcast-lite: tell chat announcement cards (same session) that
-			// this album is gone. They match by name (see albumLifecycle.ts).
-			markAlbumDeleted(albumId, album?.name ?? label);
-			if (selectedAlbumId === albumId) {
-				selectedAlbumId = null;
-				albumItems = [];
-			}
-			if (albumViewerAlbumId === albumId) {
-				closeAlbumViewer();
-			}
-			const { [albumId]: _removed, ...remainingPreviewMap } = albumPreviewMap;
-			albumPreviewMap = remainingPreviewMap;
-			closeAlbumContextMenu();
-			await refreshAlbums(true);
-			if (lastUploadedAlbumId === albumId) {
-				lastUploadedAlbumId = null;
-			}
-			successMessage = $_('media_albums.deleted_album', { values: { name: label } });
-		} catch (error) {
-			errorMessage = error instanceof Error ? error.message : $_('media_albums.err_delete_album');
-		} finally {
-			isDeletingAlbum = false;
-		}
-	}
-
-	async function removeSelectedAlbum(): Promise<void> {
-		if (!selectedAlbumId) return;
-		await removeAlbum(selectedAlbumId);
-	}
-
-	async function removeItem(itemId: number): Promise<void> {
-		const token = getAuthToken();
-		if (!token || !selectedAlbumId || deletingItemId !== null) return;
-		const item = albumItems.find((entry) => entry.id === itemId);
-		if (!item) {
-			errorMessage = $_('media_albums.err_item_not_found');
-			return;
-		}
-		if (!canDeleteItem(item, selectedAlbum())) {
-			errorMessage = $_('media_albums.err_delete_item_permission');
-			return;
-		}
-		const label = item?.attachmentName || $_('media_albums.item_fallback', { values: { id: itemId } });
-		if (!(await confirmAction({ ...splitQuestion($_('media_albums.confirm_delete_item', { values: { name: label } })), confirm: $_('ask.delete'), cancel: $_('common.cancel'), danger: true }))) return;
-
-		deletingItemId = itemId;
-		clearSuccess();
-		clearError();
-		try {
-			await deleteMediaAlbumItem(token, selectedAlbumId, itemId);
-			await loadAlbumItems(selectedAlbumId);
-			await refreshAlbums(false);
-			successMessage = $_('media_albums.removed_from_album', { values: { file: label, album: selectedAlbum()?.name || $_('media_albums.album_fallback') } });
-		} catch (error) {
-			errorMessage = error instanceof Error ? error.message : $_('media_albums.err_delete_item');
-		} finally {
-			deletingItemId = null;
-		}
-	}
-
-	onMount(() => {
-		const handleWindowPointerDown = (): void => {
-			closeAlbumContextMenu();
-		};
-		const handleWindowKeydown = (event: KeyboardEvent): void => {
-			if (event.key === 'Escape') {
-				if (albumViewerOpen) {
-					closeAlbumViewer();
-					return;
-				}
-				closeAlbumContextMenu();
-				return;
-			}
-			if (!albumViewerOpen || albumViewerItems.length <= 1) return;
-			if (event.key === 'ArrowLeft') {
-				event.preventDefault();
-				albumViewerIndex =
-					(albumViewerIndex - 1 + albumViewerItems.length) % albumViewerItems.length;
-			}
-			if (event.key === 'ArrowRight') {
-				event.preventDefault();
-				albumViewerIndex = (albumViewerIndex + 1) % albumViewerItems.length;
-			}
-		};
-		window.addEventListener('pointerdown', handleWindowPointerDown);
-		window.addEventListener('keydown', handleWindowKeydown);
-		autoRefreshTimer = setInterval(() => {
-			if (!scopeId || isLoadingAlbums || isSavingItemOrder) return;
-			void refreshAlbums(false);
-		}, 20000);
-
-		return () => {
-			window.removeEventListener('pointerdown', handleWindowPointerDown);
-			window.removeEventListener('keydown', handleWindowKeydown);
-		};
-	});
 
 	onDestroy(() => {
 		if (variant === 'full') mediaAlbumsRoom.set('');
+		stopWaiting();
+		desks.delete(desk);
+		closed = true;
+		// What is on its way took its words along: they come back if it does not get through. What was typed after that stays.
+		const going = get(sending);
+		const still = ([albumId, form]: [string, Form]): [string, Form] => {
+			const own = going.find((one) => (form.file ? one.file === form.file : String(one.albumId) === albumId && one.caption === form.caption.trim() && one.spoiler === form.spoiler));
+			return [albumId, own ? afterwards(form, own) : form];
+		};
+		leave({
+			newNames: Object.fromEntries(Object.entries(newNames).filter(([key, name]) => !(underway.has(`create ${key}`) && making[key] === name.trim()))),
+			forms: Object.fromEntries(Object.entries(forms).map(still))
+		});
+		visits += 1;
+		shownRoom = '';
+		stopSignOut();
 		boundAlbumsSocket?.off('e2ee-room-updated', onRoomUpdated);
 		boundAlbumsSocket = null;
-		if (autoRefreshTimer) {
-			clearInterval(autoRefreshTimer);
-			autoRefreshTimer = null;
-		}
 	});
-
-	$: {
-		const scopeKey = `${scopeType}:${scopeId}`;
-		if (scopeId && scopeKey !== lastScopeKey) {
-			lastScopeKey = scopeKey;
-			albums = [];
-			albumsRead = false;
-			selectedAlbumId = null;
-			albumItems = [];
-			shownAlbumId = null;
-			lastUploadedAlbumId = null;
-			clearSuccess();
-			applyScopeViewPreferences(scopeKey);
-			activePrefsScopeKey = scopeKey;
-			// Reading albumsOffHere here also orders this block after the gate is computed.
-			if (!albumsOffHere) void refreshAlbums(true);
-		}
-		if (!scopeId) {
-			lastScopeKey = '';
-			activePrefsScopeKey = '';
-			albums = [];
-			selectedAlbumId = null;
-			albumItems = [];
-			albumPreviewMap = {};
-			lastUploadedAlbumId = null;
-			clearSuccess();
-			closeAlbumContextMenu();
-		}
-	}
 
 	$: sortOptions = [
 		{ value: 'manual', label: $_('media_albums.sort_manual') },
@@ -865,7 +763,7 @@
 </script>
 
 <div class="media-albums-tab" class:media-albums-full={variant === 'full'}>
-	<p class="scope-label">{scopeLabel}{#if variant !== 'full'} {$_('media_albums.scope_hint')}{/if}</p>
+	<p class="scope-label">{scopeLabel}{#if variant !== 'full'}{` · ${$_('media_albums.scope_hint')}`}{/if}</p>
 
 	{#if !getAuthToken()}
 		<EmptyState icon="lock" title={$_('media_albums.sign_in')} as="p" />
@@ -879,217 +777,189 @@
 		{#if albumsAgreedHere}
 			<AlbumsAgreement channelId={scopeId} variant="open" />
 		{/if}
-		<div class="create-row">
-			<input
-				class="w-field"
-				type="text"
-				bind:value={newAlbumName}
-				placeholder={$_('media_albums.new_album_name')}
-				aria-label={$_('media_albums.new_album_name')}
-				maxlength="80"
-				on:keydown={(event) => {
-					if (event.isComposing || event.keyCode === 229) return;
-					if (event.key === 'Enter') {
-						event.preventDefault();
-						void createAlbumFromInput();
-					}
-				}}
-			/>
-			<button
-				type="button"
-				class="w-btn"
-				on:click={() => void createAlbumFromInput()}
-				disabled={!scopeId || !newAlbumName.trim() || isCreatingAlbum}
-			>
-				{isCreatingAlbum ? $_('media_albums.creating') : $_('media_albums.create')}
-			</button>
-		</div>
-
-		{#if errorMessage}
-			<Notice title={errorMessage} />
-		{/if}
-		{#if successMessage}
-			<p class="album-note" role="status">{successMessage}</p>
+		{#if mayCreate}
+		<form class="create-row" on:submit|preventDefault={() => void createAlbum()}>
+			<input class="w-field" type="text" bind:value={newNames[shownRoom]} placeholder={$_('media_albums.new_album_name')} aria-label={$_('media_albums.new_album_name')} maxlength="80" />
+			<button type="submit" class="w-btn" aria-busy={isCreating} disabled={!scopeId || !newNames[shownRoom]?.trim() || isCreating}>{isCreating ? $_('media_albums.creating') : $_('media_albums.create')}</button>
+		</form>
 		{/if}
 
-		<div class="album-list" class:is-empty={albums.length === 0}>
-		{#if isLoadingAlbums && !albumsRead}
-				<span class="w-loadline" role="progressbar" aria-label={$_('media_albums.loading_albums')}></span>
-			{:else if albums.length === 0}
-				<EmptyState icon="image" title={scopeType === 'dm' ? $_('media_albums.no_albums_dm') : $_('media_albums.no_albums_channel')} text={$_('media_albums.create_hint')} />
-			{:else}
-				{#each albums as album (album.id)}
-					{@const previewItems = albumPreviewMap[album.id] || []}
-					<AlbumCard
-						{album}
-						{selectedAlbumId}
-						{isUploadingAlbumFile}
-						{lastUploadedAlbumId}
-						{previewItems}
-						covered={coveredNow}
-						canDeleteAlbumFor={canDeleteAlbum}
-						onActivate={(album) => void handleAlbumCardActivate(album)}
-						onContextMenu={(event, albumId) => openAlbumContextMenu(event, albumId)}
-						onPreviewActivate={(album, previewIndex) => void handleAlbumPreviewActivate(album, previewIndex)}
-						onQuickAdd={(albumId) => void openAlbumUpload(albumId)}
-						onQuickDelete={(albumId) => void removeAlbum(albumId)}
-					/>
-				{/each}
-			{/if}
-		</div>
-
-		{#if albumContextMenu && contextMenuAlbumValue}
-			<div
-				class="album-context-menu w-menu"
-				role="menu"
-				aria-label={$_('media_albums.album_actions')}
-				tabindex="-1"
-				style={`left: ${albumContextMenu.x}px; top: ${albumContextMenu.y}px;`}
-				on:pointerdown|stopPropagation
-			>
-				<button type="button" role="menuitem" class="w-menu__item" on:click={() => { closeAlbumContextMenu(); void openAlbum(contextMenuAlbumValue.id); }}>
-					{$_('media_albums.open_album')}
-				</button>
-				<button type="button" role="menuitem" class="w-menu__item" on:click={() => { closeAlbumContextMenu(); void openAlbumUpload(contextMenuAlbumValue.id); }}>
-					{$_('media_albums.add_file')}
-				</button>
-				{#if canDeleteAlbum(contextMenuAlbumValue)}
-					<button
-						type="button"
-						role="menuitem"
-						class="w-menu__item w-menu__item--danger"
-						on:click={() => { closeAlbumContextMenu(); void removeAlbum(contextMenuAlbumValue.id); }}
-					>
-						{$_('media_albums.delete_album')}
-					</button>
+		{#if createFault || missedHere.length > 0}
+			<!-- It stays in sight: the upload that failed may have been started further down. -->
+			<div class="album-told">
+				{#if createFault}
+					<Notice title={$_('media_albums.err_create_album', { values: { name: createFault.name } })} text={statusOf(createFault.error) === 403 ? $_('gallery.not_uploaded_refused') : undefined} error={createFault.error} ondismiss={() => (createFault = null)} dismissLabel={$_('common.close')} />
 				{/if}
+				{#each missedHere as { refused, files } (refused)}
+					<!-- An album that is gone takes nothing any more. -->
+					{@const again = refused || !mayAdd ? [] : files.filter((one) => albums.some((album) => album.id === one.albumId))}
+					<Notice class="album-missed" title={$_('gallery.not_uploaded')} onretry={again.length ? () => again.forEach(retry) : undefined} retryLabel={$_('common.retry')} ondismiss={() => missed.update((all) => all.filter((one) => !files.includes(one)))} dismissLabel={$_('common.close')}>
+						<span class="album-files">{files.map((one) => `${one.file.name} (${one.album})`).join(', ')}</span>
+						{$_(refused || !mayAdd ? 'gallery.not_uploaded_refused' : 'gallery.not_uploaded_text')}
+					</Notice>
+				{/each}
 			</div>
 		{/if}
 
-		{#if selectedAlbumValue}
+		{#if albums.length > 0}
+			<ul class="album-list">
+				{#each albums as album (album.id)}
+					<AlbumCard
+						{album}
+						selected={selectedAlbumId === album.id}
+						uploading={$sending.some((one) => one.albumId === album.id)}
+						previewItems={coverOf(album, itemsOf)}
+						covered={coveredNow}
+						canAdd={mayAdd}
+						canDelete={mayDeleteAlbum(album)}
+						onOpen={(item) => void openAlbum(album, item)}
+						onContextMenu={(event, opener) => openMenu(album.id, event, opener)}
+						onAdd={() => pickFile(album.id)}
+						onDelete={() => void removeAlbum(album)}
+					/>
+				{/each}
+			</ul>
+		{:else if albumsFault}
+			<Notice title={$_('media_albums.err_load_albums')} error={albumsFault} onretry={retryAlbums} retryLabel={$_('common.retry')} />
+		{:else if albumsRead}
+			<EmptyState icon="image" title={scopeType === 'dm' ? $_('media_albums.no_albums_dm') : $_('media_albums.no_albums_channel')} text={mayCreate ? $_('media_albums.create_hint') : undefined} />
+		{:else}
+			<span class="w-loadline" role="progressbar" aria-label={$_('media_albums.loading_albums')}></span>
+		{/if}
+
+		<ContextMenu
+			open={!!menu && !!menuAlbum}
+			x={menu?.x ?? 0}
+			y={menu?.y ?? 0}
+			anchor={menu?.under ?? null}
+			items={menuItems}
+			ariaLabel={$_(menuItem ? 'messages.viewer.more_actions' : 'media_albums.album_actions')}
+			headerLabel={menuItem ? nameOf(menuItem) : menuAlbum?.name ?? null}
+			returnFocus={menu?.opener ?? null}
+			onClose={closeMenu}
+		/>
+		<input class="album-file-input" type="file" accept="image/*,video/*,audio/*,.zip,.pdf,.txt,.md" tabindex="-1" aria-hidden="true" bind:this={picker} on:change={filePicked} />
+
+		{#if selectedAlbum}
+			{@const album = selectedAlbum}
 			<div class="items-section">
 				<AlbumItemsHeader
-					album={selectedAlbumValue}
-					canDelete={canDeleteAlbum(selectedAlbumValue)}
-					isDeleting={isDeletingAlbum}
-					loadedItemCount={albumItems.length}
-					onDelete={() => void removeSelectedAlbum()}
-					onAddMedia={() => triggerAlbumUploadPicker('instant')}
+					{album}
+					canAdd={mayAdd}
+					canDelete={mayDeleteAlbum(album)}
+					isDeleting={underway.has(`album ${album.id}`)}
+					onDelete={() => void removeAlbum(album)}
+					onAddMedia={() => pickFile(album.id)}
 				/>
-				{#if !canDeleteAlbum(selectedAlbumValue)}
-					<div class="permission-hint">{$_('media_albums.permission_hint')}</div>
-				{/if}
 
+				{#if mayAdd && forms[album.id]}
+				{@const { file, caption, spoiler } = forms[album.id]}
 				<AlbumUploadForm
-					{draftUploadFile}
-					bind:draftUploadCaption
-					bind:draftUploadSpoiler
-					{isUploadingAlbumFile}
-					bind:uploadInputElement
-					onTriggerPicker={triggerAlbumUploadPicker}
-					onUpload={() => void addUploadedFileItem()}
-					onFileChange={(event) => void handleAlbumFileChange(event)}
+					{file}
+					bind:caption={forms[album.id].caption}
+					bind:spoiler={forms[album.id].spoiler}
+					isUploading={$sending.some((one) => one.file === file)}
+					onPick={() => pickFile(album.id, true)}
+					onUpload={() => file && void upload(thisRoom(), album.id, file, caption.trim(), spoiler)}
 				/>
-
-				{#if isDesktopTauri()}
-					<ScreenshotPipePanel channelId={scopeId} conversation={albumsKeepReason !== null} albumId={selectedAlbumValue.id} albumName={selectedAlbumValue.name} />
 				{/if}
 
-				<!-- A developer instrument (§9.4): adding an item by URL and MIME type is for dev builds only. -->
-				{#if import.meta.env.DEV}
+				<!-- Whoever may not add here any more can still stop it. -->
+				{#if isDesktopTauri() && (mayAdd || $screenshotState.target?.albumId === album.id)}
+					<ScreenshotPipePanel channelId={scopeId} conversation={albumsKeepReason !== null} albumId={album.id} albumName={album.name} />
+				{/if}
+
+				{#if import.meta.env.DEV && mayAdd}
 				<details class="debug-add-item">
 					<summary>{$_('media_albums.advanced')}</summary>
 					<div class="debug-form">
-						<input class="w-field" type="text" bind:value={draftAttachmentUrl} placeholder={$_('media_albums.attachment_url')} />
-						<input class="w-field" type="text" bind:value={draftAttachmentName} placeholder={$_('media_albums.attachment_name')} />
-						<input class="w-field" type="text" bind:value={draftAttachmentMime} placeholder={$_('media_albums.mime_optional')} />
-						<input class="w-field" type="text" bind:value={draftCaption} placeholder={$_('media_albums.caption_optional')} />
-						<button
-							type="button"
-							class="w-btn"
-							on:click={() => void addDebugItem()}
-							disabled={isAddingItem || !draftAttachmentUrl.trim() || !draftAttachmentName.trim()}
-						>
-							{isAddingItem ? $_('media_albums.adding') : $_('media_albums.add')}
+						<input class="w-field" type="text" bind:value={byAddress.url} placeholder={$_('media_albums.attachment_url')} />
+						<input class="w-field" type="text" bind:value={byAddress.name} placeholder={$_('media_albums.attachment_name')} />
+						<input class="w-field" type="text" bind:value={byAddress.mime} placeholder={$_('media_albums.mime_optional')} />
+						<input class="w-field" type="text" bind:value={byAddress.caption} placeholder={$_('media_albums.caption_optional')} />
+						<button type="button" class="w-btn" on:click={() => void addByAddress(album.id)} disabled={underway.has('address') || !byAddress.url.trim() || !byAddress.name.trim()}>
+							{underway.has('address') ? $_('media_albums.adding') : $_('media_albums.add')}
 						</button>
 					</div>
 				</details>
 				{/if}
 
-				<div class="item-toolbar">
-					<input class="w-field" type="search" bind:value={itemSearchQuery} placeholder={$_('media_albums.search_items')} aria-label={$_('media_albums.search_items')} />
-					<Select ariaLabel={$_('media_albums.sort')} options={sortOptions} value={itemSortMode} onchange={(value) => (itemSortMode = value as typeof itemSortMode)} />
-					<Segmented label={$_('media_albums.view')} options={viewOptions} bind:value={itemViewMode} />
-				</div>
+				{#if albumItems && albumItems.length > 0}
+					<div class="item-toolbar">
+						<input class="w-field" type="search" bind:value={itemSearchQuery} on:input={() => (currentItemsPage = 1)} placeholder={$_('media_albums.search_items')} aria-label={$_('media_albums.search_items')} />
+						<Select ariaLabel={$_('media_albums.sort')} options={sortOptions} value={itemSortMode} onchange={(value) => arrange(sanitizeAlbumSortMode(value), itemViewMode)} />
+						<Segmented label={$_('media_albums.view')} options={viewOptions} value={itemViewMode} onchange={(value) => arrange(itemSortMode, sanitizeAlbumViewMode(value))} />
+					</div>
 
-				<div class="item-toolbar-summary">
-					{$_('media_albums.showing', { values: { shown: pagedAlbumItems.length, total: filteredAlbumItems.length } })}
-					{#if isManualSortMode}
-						{#if normalizedItemSearch}
-							&middot; {$_('media_albums.clear_search_reorder')}
-						{:else if canDragReorderItems}
-							&middot; {$_('media_albums.drag_to_reorder')}
+					<div class="item-toolbar-summary">
+						{$_('media_albums.showing', { values: { shown: pagedAlbumItems.length, total: filteredAlbumItems.length } })}
+						{#if isManualSortMode && mayArrange(album)}
+							&middot; {$_(arrangeHint)}
 						{/if}
-					{/if}
-					{#if isSavingItemOrder}
-						&middot; {$_('media_albums.saving_order')}
-					{/if}
-				</div>
+						{#if savingOrder}
+							&middot; {$_('media_albums.saving_order')}
+						{/if}
+					</div>
+				{/if}
 
-				<div class="item-list" class:grid-view={itemViewMode === 'grid'}>
-					{#if isLoadingItems && shownAlbumId !== selectedAlbumId}
-						<span class="w-loadline" role="progressbar" aria-label={$_('media_albums.loading_items')}></span>
-					{:else if albumItems.length === 0}
-						<p class="album-note">{$_('media_albums.no_items')}</p>
-					{:else if filteredAlbumItems.length === 0}
-						<p class="album-note">{$_('media_albums.no_items_match')}</p>
-					{:else}
-							{#each pagedAlbumItems as item (item.id)}
-								<AlbumItemRow
-									{item}
-									album={selectedAlbumValue}
-									dragging={draggingItemId === item.id}
-									canDrag={canDragReorderItems}
-									{deletingItemId}
-									canDeleteItem={canDeleteItem}
-									covered={coveredNow(item)}
-									onUncover={() => uncover(spoilerId(item))}
-									onSpoiler={() => void toggleSpoiler(item)}
-									onOpen={() => void openSelectedAlbumViewerAtItem(item)}
-									onDelete={() => void removeItem(item.id)}
-									onDragStart={() => (draggingItemId = item.id)}
-									onDragEnd={() => (draggingItemId = null)}
-									onDrop={() => void handleItemDrop(item.id)}
-								/>
-							{/each}
-					{/if}
-				</div>
-				{#if shownAlbumId === selectedAlbumId && !isManualSortMode && filteredAlbumItems.length > ITEMS_PER_PAGE}
+				{#if itemsFault[album.id]}
+					<Notice title={$_('media_albums.err_load_items')} error={itemsFault[album.id]} onretry={() => retryItems(album.id)} retryLabel={$_('common.retry')} />
+				{:else if !albumItems}
+					<span class="w-loadline" role="progressbar" aria-label={$_('media_albums.loading_items')}></span>
+				{:else if filteredAlbumItems.length === 0}
+					<p class="album-note">{$_(albumItems.length === 0 ? 'media_albums.no_items' : 'media_albums.no_items_match')}</p>
+				{:else}
+					<div class="item-list" class:grid-view={itemViewMode === 'grid'} role="list">
+						{#each pagedAlbumItems as item (item.id)}
+							<AlbumItemRow
+								{item}
+								dragging={draggingItemId === item.id}
+								canDrag={canDragReorderItems}
+								deleting={underway.has(`item ${item.id}`)}
+								covered={coveredNow(item)}
+								onUncover={() => uncover(spoilerId(item))}
+								onOpen={() => (viewer = { albumId: album.id, itemId: item.id, listed: true })}
+								onMenu={(event, opener) => openMenu(album.id, event, opener, item.id)}
+								onDragStart={() => (draggingItemId = item.id)}
+								onDragEnd={() => (draggingItemId = null)}
+								onDrop={() => dropOn(item, album)}
+							/>
+						{/each}
+					</div>
+				{/if}
+				{#if totalItemPages > 1}
 					<div class="pagination-row">
-						<button type="button" class="w-btn w-btn--sm" on:click={() => currentItemsPage = Math.max(1, currentItemsPage - 1)} disabled={currentItemsPage <= 1}>
+						<button type="button" class="w-btn w-btn--sm" on:click={() => (currentItemsPage = itemsPage - 1)} disabled={itemsPage <= 1}>
 							{$_('messages.viewer.previous')}
 						</button>
-						<span>{$_('media_albums.page_of', { values: { current: currentItemsPage, total: totalItemPages } })}</span>
-						<button type="button" class="w-btn w-btn--sm" on:click={() => currentItemsPage = Math.min(totalItemPages, currentItemsPage + 1)} disabled={currentItemsPage >= totalItemPages}>
+						<span>{$_('media_albums.page_of', { values: { current: itemsPage, total: totalItemPages } })}</span>
+						<button type="button" class="w-btn w-btn--sm" on:click={() => (currentItemsPage = itemsPage + 1)} disabled={itemsPage >= totalItemPages}>
 							{$_('messages.viewer.next')}
 						</button>
 					</div>
 				{/if}
 			</div>
 		{/if}
-	{/if}
 
-		{#if albumViewerOpen}
+		{#if viewer && viewerIndex >= 0}
+			{@const albumId = viewer.albumId}
 			<AlbumViewer
-				albumName={albumViewerAlbumName}
-				albumId={albumViewerAlbumId}
-				items={albumViewerItems}
-				bind:index={albumViewerIndex}
-				currentItem={albumViewerCurrentItem}
+				albumName={viewerAlbum?.name ?? ''}
+				items={viewerItems}
+				index={viewerIndex}
+				whole={!!itemsOf[albumId]}
 				covered={coveredNow}
+				{itemActions}
+				onStep={(item) => { if (viewer) viewer = { ...viewer, itemId: item.id }; }}
 				onUncover={(item) => uncover(spoilerId(item))}
-				onClose={closeAlbumViewer}
-				onAddMedia={(albumId) => void openAlbumUpload(albumId)}
+				onClose={() => (viewer = null)}
+				onAddMedia={mayAdd ? () => pickFile(albumId) : undefined}
 			/>
 		{/if}
-	</div>
+
+		{#if rewording}
+			{@const item = rewording}
+			<GalleryWorkWords title={titleOf(item)} caption={item.caption ?? ''} save={(title, caption) => saveWords(item, title, caption)} onclose={() => (rewording = null)} />
+		{/if}
+	{/if}
+</div>

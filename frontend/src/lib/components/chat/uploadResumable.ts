@@ -259,7 +259,7 @@ export async function uploadFileResumable(
 				report();
 				continue;
 			}
-			failure = new Error(`Chunk upload failed (${response.status})`);
+			failure = Object.assign(new Error(`Chunk upload failed (${response.status})`), { status: response.status });
 		} catch (error) {
 			assertCurrent();
 			failure = error;

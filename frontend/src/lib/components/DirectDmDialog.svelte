@@ -106,7 +106,9 @@
 	}
 
 	function composerKey(event: KeyboardEvent): void {
-		if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+		// Enter that ends a word of an input method is not Enter. Safari says so by 229 only.
+		if (event.isComposing || event.keyCode === 229) return;
+		if (event.key === 'Enter' && !event.shiftKey) {
 			event.preventDefault();
 			void send();
 		}

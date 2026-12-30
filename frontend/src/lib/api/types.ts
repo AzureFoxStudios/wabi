@@ -228,10 +228,6 @@ export interface MediaAlbumItem {
 	uploadedBy: number;
 	uploadedAt: number;
 }
-export type MediaAlbumErrorCode =
-	| 'ALBUM_UPLOAD_SIZE_LIMIT'
-	| 'ALBUM_UPLOAD_RATE_LIMIT_USER'
-	| 'ALBUM_UPLOAD_RATE_LIMIT_SCOPE';
 export interface SetupStatus {
 	setupRequired: boolean;
 }

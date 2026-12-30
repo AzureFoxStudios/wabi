@@ -1,4 +1,4 @@
-import { getApiBase, fetchWithTimeout, safeJsonParse } from './utils';
+import { getApiBase, fetchWithTimeout } from './utils';
 import { fetchChannel } from './channelAccess';
 import { whenServerHasTime } from './busyServer';
 import { getStoredDbUserId } from '../authSession';
@@ -15,6 +15,8 @@ export interface MediaAlbum {
 	updatedAt: number;
 	isFeatured: boolean;
 	itemCount: number;
+	/** Its first few entries, for the cover. A server from before that sends none. */
+	previewItems?: MediaAlbumItem[];
 }
 
 export interface MediaAlbumItem {
@@ -35,29 +37,11 @@ export interface MediaAlbumItem {
 	spoiler: boolean;
 }
 
-export type MediaAlbumErrorCode = 'ALBUM_UPLOAD_SIZE_LIMIT' | 'ALBUM_UPLOAD_RATE_LIMIT_USER' | 'ALBUM_UPLOAD_RATE_LIMIT_SCOPE';
-
+/** A request about an album that failed, with the status it was answered with. */
 export class MediaAlbumApiError extends Error {
-	status: number;
-	code: string | null;
-	retryAfterSeconds: number | null;
-	details: Record<string, any> | null;
-
-	constructor(
-		message: string,
-		opts: {
-			status: number;
-			code?: string | null;
-			retryAfterSeconds?: number | null;
-			details?: Record<string, any> | null;
-		}
-	) {
+	constructor(message: string, readonly status: number) {
 		super(message);
 		this.name = 'MediaAlbumApiError';
-		this.status = opts.status;
-		this.code = opts.code ?? null;
-		this.retryAfterSeconds = opts.retryAfterSeconds ?? null;
-		this.details = opts.details ?? null;
 	}
 }
 
@@ -77,8 +61,27 @@ function normalizeAlbum(raw: any): MediaAlbum {
 		createdAt: microsToMillis(raw?.createdAt ?? raw?.created_at),
 		updatedAt: microsToMillis(raw?.updatedAt ?? raw?.updated_at ?? raw?.createdAt ?? raw?.created_at),
 		isFeatured: Boolean(raw?.isFeatured ?? raw?.is_featured),
-		itemCount: Number(raw?.itemCount ?? raw?.item_count ?? 0)
+		itemCount: Number(raw?.itemCount ?? raw?.item_count ?? 0),
+		previewItems: Array.isArray(raw?.preview_items) ? raw.preview_items.map(normalizeAlbumItem) : undefined
 	};
+}
+
+/** What the server answered, or an error that knows the status. The body is read once: a second reading finds nothing. */
+async function answer(res: Response, failed: string): Promise<Record<string, any>> {
+	const text = await res.text().catch(() => '');
+	let body: Record<string, any> | null = null;
+	try { body = JSON.parse(text); } catch { /* something on the way answered instead of the server */ }
+	if (!res.ok) throw new MediaAlbumApiError(typeof body?.error === 'string' && body.error ? body.error : failed, res.status);
+	if (body && typeof body === 'object') return body;
+	console.error(`[albums] ${failed}: ${res.status} without JSON`, text.slice(0, 500));
+	throw new MediaAlbumApiError(failed, res.status);
+}
+
+/** The same for an answer that has to bring one album or one entry. */
+async function answered(res: Response, what: 'album' | 'item', failed: string): Promise<any> {
+	const found = (await answer(res, failed))[what];
+	if (!found?.id) throw new MediaAlbumApiError(failed, res.status);
+	return found;
 }
 
 export function normalizeAlbumItem(raw: any): MediaAlbumItem {
@@ -131,21 +134,10 @@ async function listAlbumsFiledUnder(
 			Authorization: `Bearer ${token}`
 		}
 	});
-	if (!res.ok) {
-		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new MediaAlbumApiError(error.error || 'Failed to list media albums', { status: res.status });
-	}
-	let data: unknown;
-	try {
-		data = await res.json();
-	} catch (err) {
-		const text = await res.text().catch(() => '<empty>');
-		console.error('[listMediaAlbums] Server returned non-JSON:', res.status, text.slice(0, 500));
-		throw new Error(`Server returned invalid JSON (${res.status}). Check console for details.`);
-	}
+	const { albums } = await answer(res, 'Failed to list media albums');
 	// An answer without a list is not a room without albums.
-	if (!Array.isArray((data as any)?.albums)) throw new Error('Invalid response from server while listing media albums');
-	return (data as any).albums.map(normalizeAlbum);
+	if (!Array.isArray(albums)) throw new MediaAlbumApiError('Invalid list of media albums', res.status);
+	return albums.map(normalizeAlbum);
 }
 
 /** The room an album is in, or null when this account finds no such album. Throws when nobody could say. */
@@ -156,8 +148,7 @@ export async function findAlbumRoom(token: string, albumId: string): Promise<str
 		}
 	});
 	if (res.status === 403 || res.status === 404) return null;
-	if (!res.ok) throw new MediaAlbumApiError('Failed to find the media album', { status: res.status });
-	const album = normalizeAlbum((await res.json())?.album);
+	const album = normalizeAlbum(await answered(res, 'album', 'Failed to find the media album'));
 	return album.scopeType === 'channel' && album.scopeId ? album.scopeId : null;
 }
 
@@ -173,16 +164,7 @@ export async function createMediaAlbum(
 		},
 		body: JSON.stringify(payload)
 	});
-	if (!res.ok) {
-		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new MediaAlbumApiError(error.error || 'Failed to create media album', { status: res.status });
-	}
-	try {
-		const data = await res.json();
-		return normalizeAlbum(data.album);
-	} catch {
-		throw new Error('Invalid response from server while creating media album');
-	}
+	return normalizeAlbum(await answered(res, 'album', 'Failed to create media album'));
 }
 
 export async function listMediaAlbumItems(
@@ -197,19 +179,9 @@ export async function listMediaAlbumItems(
 			Authorization: `Bearer ${token}`
 		}
 	});
-	if (!res.ok) {
-		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(error.error || 'Failed to list media album items');
-	}
-	try {
-		const data = await res.json();
-		return {
-			album: normalizeAlbum(data.album),
-			items: data.items.map(normalizeAlbumItem)
-		};
-	} catch {
-		throw new Error('Invalid response from server while listing media album items');
-	}
+	const { album, items } = await answer(res, 'Failed to list media album items');
+	if (!Array.isArray(items)) throw new MediaAlbumApiError('Invalid list of media album items', res.status);
+	return { album: normalizeAlbum(album), items: items.map(normalizeAlbumItem) };
 }
 
 export async function addMediaAlbumItem(
@@ -244,33 +216,10 @@ export async function addMediaAlbumItem(
 			body: JSON.stringify(payload)
 		});
 	}, wanted.signal);
-	if (!res.ok) {
-		const payload = await res.json().catch(() => ({} as Record<string, any>));
-		const code = typeof payload.code === 'string' ? payload.code : null;
-		const retryAfterSeconds =
-			typeof payload.retryAfterSeconds === 'number' && Number.isFinite(payload.retryAfterSeconds)
-				? payload.retryAfterSeconds
-				: null;
-		const details =
-			payload.details && typeof payload.details === 'object'
-				? (payload.details as Record<string, any>)
-				: null;
-		let message = typeof payload.error === 'string' ? payload.error : 'Failed to add media album item';
-		if (retryAfterSeconds !== null && retryAfterSeconds > 0) {
-			message = `${message} Try again in ${retryAfterSeconds}s.`;
-		}
-		throw new MediaAlbumApiError(message, {
-			status: res.status,
-			code,
-			retryAfterSeconds,
-			details
-		});
-	}
-	const data = await res.json();
-	const item = normalizeAlbumItem(data.item);
+	const item = normalizeAlbumItem(await answered(res, 'item', 'Failed to add media album item'));
 	if (payload.spoiler && !item.spoiler) {
 		// A server from before single spoilers ignores the wish: better no picture than a bare one.
-		await deleteMediaAlbumItem(token, albumId, item.id).catch(() => {});
+		if (getApiBase() === server && getStoredDbUserId(server) === account) await deleteMediaAlbumItem(token, albumId, item.id).catch(() => {});
 		throw new Error('This server cannot cover a single picture yet, so it was not added.');
 	}
 	return item;
@@ -286,11 +235,7 @@ export async function setMediaAlbumItemSpoiler(token: string, albumId: number, i
 		},
 		body: JSON.stringify({ spoiler })
 	});
-	if (!res.ok) {
-		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(error.error || 'Failed to change the spoiler mark');
-	}
-	return normalizeAlbumItem((await res.json()).item);
+	return normalizeAlbumItem(await answered(res, 'item', 'Failed to change the spoiler mark'));
 }
 
 /** Another name and caption for an entry of one's own. An empty caption takes it away. */
@@ -303,11 +248,7 @@ export async function setMediaAlbumItemWords(token: string, albumId: number, ite
 		},
 		body: JSON.stringify({ attachmentName: words.name, caption: words.caption })
 	});
-	if (!res.ok) {
-		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new MediaAlbumApiError(error.error || 'Failed to change the title and caption', { status: res.status });
-	}
-	return normalizeAlbumItem((await res.json()).item);
+	return normalizeAlbumItem(await answered(res, 'item', 'Failed to change the title and caption'));
 }
 
 export async function reorderMediaAlbumItems(token: string, albumId: number, itemIds: number[]): Promise<MediaAlbumItem[]> {
@@ -319,12 +260,9 @@ export async function reorderMediaAlbumItems(token: string, albumId: number, ite
 		},
 		body: JSON.stringify({ itemIds })
 	});
-	if (!res.ok) {
-		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(error.error || 'Failed to reorder media album items');
-	}
-	const data = await res.json();
-	return Array.isArray(data.items) ? data.items.map(normalizeAlbumItem) : [];
+	const { items } = await answer(res, 'Failed to reorder media album items');
+	if (!Array.isArray(items)) throw new MediaAlbumApiError('Invalid list of media album items', res.status);
+	return items.map(normalizeAlbumItem);
 }
 
 export async function deleteMediaAlbum(token: string, albumId: number): Promise<void> {
@@ -334,10 +272,7 @@ export async function deleteMediaAlbum(token: string, albumId: number): Promise<
 			Authorization: `Bearer ${token}`
 		}
 	});
-	if (!res.ok) {
-		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(error.error || 'Failed to delete media album');
-	}
+	if (!res.ok) await answer(res, 'Failed to delete media album');
 }
 
 export async function deleteMediaAlbumItem(token: string, albumId: number, itemId: number): Promise<void> {
@@ -347,8 +282,5 @@ export async function deleteMediaAlbumItem(token: string, albumId: number, itemI
 			Authorization: `Bearer ${token}`
 		}
 	});
-	if (!res.ok) {
-		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new MediaAlbumApiError(error.error || 'Failed to delete media album item', { status: res.status });
-	}
+	if (!res.ok) await answer(res, 'Failed to delete media album item');
 }

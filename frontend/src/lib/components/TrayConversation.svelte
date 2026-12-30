@@ -103,7 +103,8 @@
 
 	function handleKeydown(event: KeyboardEvent): void {
 		// Enter that ends a word of an input method is not Enter.
-		if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+		if (event.isComposing || event.keyCode === 229) return;
+		if (event.key !== 'Enter' || event.shiftKey) return;
 		event.preventDefault();
 		void send();
 	}

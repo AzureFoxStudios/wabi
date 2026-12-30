@@ -4,8 +4,8 @@
 //! arrived. So it sends it again, with the same `clientMessageId`, and the server has to know it.
 //! No list is kept for that: the id of a stored message is made from who wrote what, where and under
 //! which `clientMessageId`. The same message gets the same id again, also after a restart and over
-//! the other way in (live connection or `POST /api/messages`). What it says and which files and pictures
-//! it carries are part of it, because an app may use one `clientMessageId` for two different messages.
+//! the other way in (live connection or `POST /api/messages`). What it says, which files and pictures it
+//! carries and what it answers are part of it, because an app may use one `clientMessageId` for two different messages.
 //!
 //! A room that keeps nothing has no record to look at. For those `LiveSent` remembers for a quarter
 //! of an hour which messages there were, so that one that was deleted or cleared away stays away. It
@@ -67,7 +67,7 @@ pub(crate) struct Sent<'a> {
     pub channel_id: &'a str,
     pub client_message_id: Option<&'a str>,
     pub text: &'a str,
-    /// The addresses of its files and pictures (`message_content::carried`).
+    /// Its files and pictures, and what it answers (`message_content::carried`).
     pub carries: &'a [String],
 }
 

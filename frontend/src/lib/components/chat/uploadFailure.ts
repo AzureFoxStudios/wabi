@@ -1,5 +1,7 @@
 import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
+import { MediaAlbumApiError } from '$lib/api';
+import { notReached } from '$lib/channelMembership';
 import { E2eeUnansweredError, encryptionFailureText } from '$lib/e2eeSendFailure';
 import { refusalReason } from '$lib/limitRefusal';
 import { UploadRefusedError } from './uploadResumable';
@@ -22,9 +24,17 @@ export function readableFileRefused(error: unknown): unknown {
 		: error;
 }
 
+/** The album they were meant for was deleted meanwhile. */
+export const albumIsGone = (error: unknown): boolean => error instanceof MediaAlbumApiError && error.status === 404;
+
+/** Nobody said no: the line was dead the whole time, or something in front of Wabi spoke for it. */
+const unanswered = (error: unknown): boolean =>
+	notReached(error) || [408, 502, 503, 504].includes((error as { status?: number } | null)?.status ?? 0);
+
 /** Why files did not go up, in words for a toast. The error itself is logged by the caller, never shown. */
 export function uploadFailureText(error: unknown): string {
 	if (error instanceof FileNotSealedError) return encryptionFailureText(error.why, 'message');
 	if (error instanceof UploadRefusedError) return refusalReason(error.answer) ?? error.message;
-	return get(_)('chat_composer.upload_failed');
+	if (albumIsGone(error)) return get(_)('chat_composer.album_gone');
+	return get(_)(unanswered(error) ? 'chat_composer.upload_no_answer' : 'chat_composer.upload_failed');
 }

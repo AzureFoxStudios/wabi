@@ -449,7 +449,7 @@
 
 	/** Enter in a binding field saves the binding, never the whole dialog's form. */
 	function handleLoreKeydown(event: KeyboardEvent): void {
-		if (event.key !== 'Enter' || event.isComposing) return;
+		if (event.isComposing || event.keyCode === 229 || event.key !== 'Enter') return;
 		event.preventDefault();
 		if (!loreBindingBusy && tempLoreRepoChannel && tempLorePath.startsWith('/')) void saveLoreBinding();
 	}
@@ -677,7 +677,7 @@
 	}
 
 	function handleDescriptionKeydown(event: KeyboardEvent & { currentTarget: HTMLTextAreaElement }): void {
-		if (event.key !== 'Enter' || event.isComposing) return;
+		if (event.isComposing || event.keyCode === 229 || event.key !== 'Enter') return;
 		event.preventDefault();
 		event.currentTarget.form?.requestSubmit();
 	}

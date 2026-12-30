@@ -5,12 +5,17 @@ import en from '../../i18n/locales/en.json';
 // A photo that does not get through stays in the box. The reader has to learn why: "Please try again"
 // helps nobody who is muted, or whose conversation still waits for encryption.
 
-mock.module('$lib/authSession', () => ({ getAuthToken: () => 'test-token', getGuestSessionId: () => null }));
+mock.module('$lib/authSession', () => ({ getAuthToken: () => 'test-token', getGuestSessionId: () => null, getStoredDbUserId: () => 1 }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => 'https://wabi.test' }));
 mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => 'realm' }));
 mock.module('$lib/groupAccess', () => ({ captureGroupAccess: () => () => true }));
 mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
-mock.module('$lib/api', () => ({ createMediaAlbum: async () => ({}), addMediaAlbumItem: async () => {} }));
+class MediaAlbumApiError extends Error { constructor(words: string, readonly status: number) { super(words); } }
+const unused = async () => { throw new Error('not here'); };
+mock.module('$lib/api', () => ({
+	MediaAlbumApiError, createMediaAlbum: unused, listMediaAlbums: unused, addMediaAlbumItem: unused, deleteMediaAlbumItem: unused,
+	listMediaAlbumItems: unused, setMediaAlbumItemSpoiler: unused, setMediaAlbumItemWords: unused
+}));
 mock.module('./smallCopy', () => ({ addSmallCopy: async () => undefined }));
 let sealing: Error | null = null;
 mock.module('$lib/e2ee', () => ({ encryptAttachmentForChannel: async () => { if (sealing) throw sealing; return null; } }));
@@ -33,6 +38,7 @@ const refusal = (error: string, more = {}) => Response.json({ error, type: 'Forb
 const { E2eeUnansweredError } = await import('$lib/e2eeSendFailure');
 const { orchestrateUpload } = await import('./uploadOrchestrator');
 const { uploadFailureText } = await import('./uploadFailure');
+const { RequestTimeoutError } = await import('$lib/apiRequest');
 
 /** What the toast says after a photo was sent into such a conversation. */
 const said = (channelType: string) => orchestrateUpload({
@@ -59,6 +65,15 @@ describe('a photo that did not get through says why', () => {
 	test('any other failure keeps its number to itself', async () => {
 		answers = { init: Response.json({ error: 'disk /var/wabi is full' }, { status: 500 }) };
 		expect(await said('text')).toBe(en.chat_composer.upload_failed);
+	});
+
+	test('nobody answered, or something in front of Wabi did: that the files wait, and what for', () => {
+		const status = (status: number) => Object.assign(new Error(`Chunk upload failed (${status})`), { status });
+		for (const why of [new TypeError('Failed to fetch'), new RequestTimeoutError(), status(502), status(503), status(504)])
+			expect(uploadFailureText(why)).toBe(en.chat_composer.upload_no_answer);
+		// It did answer.
+		for (const why of [status(500), status(401), new Error('?')]) expect(uploadFailureText(why)).toBe(en.chat_composer.upload_failed);
+		expect(uploadFailureText(new MediaAlbumApiError('Album not found', 404))).toBe(en.chat_composer.album_gone);
 	});
 
 	test('it could not be encrypted, or nobody knew whether it has to be: the words a message gets', async () => {

@@ -20,10 +20,15 @@ mock.module('$lib/e2ee', () => ({
 	}
 }));
 let addedTo: unknown[] = [];
+const unused = async () => { throw new Error('not here'); };
 mock.module('$lib/api', () => ({
+	MediaAlbumApiError: class extends Error {},
 	createMediaAlbum: async () => ({ id: 1, name: 'Album' }),
-	addMediaAlbumItem: async (_token: string, albumId: unknown) => { addedTo.push(albumId); }
+	addMediaAlbumItem: async (_token: string, albumId: unknown) => { addedTo.push(albumId); return { albumId, spoiler: false }; },
+	listMediaAlbums: unused, listMediaAlbumItems: unused, deleteMediaAlbumItem: unused, setMediaAlbumItemSpoiler: unused, setMediaAlbumItemWords: unused
 }));
+const session = await import('$lib/authSession');
+mock.module('$lib/authSession', () => ({ ...session, getAuthToken: () => 'token' }));
 mock.module('$lib/i18n', () => ({ _: { subscribe: () => () => {} } }));
 mock.module('$lib/confirm', () => ({ confirmAction: async () => true }));
 mock.module('./uploadResumable', () => ({
