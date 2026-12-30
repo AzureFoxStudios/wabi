@@ -17,7 +17,7 @@ use crate::projections::messages::MessagesProjection;
 use crate::projections::records::record_of;
 use crate::projections::{room_placement, test_poison};
 use crate::store::writer::LatestTime;
-use crate::store::ROOM_FOR_PAGES;
+use crate::store::{ON_A_NETWORK_SHARE, ROOM_FOR_PAGES};
 #[cfg(target_os = "linux")]
 use crate::tests::fake_disk::FakeDisk;
 use crate::tests::{command, config, event, open, ROOT_KEY};
@@ -185,7 +185,74 @@ fn damage(file: PathBuf) {
     std::fs::write(file, bytes).unwrap();
 }
 
+/// Adds one more change to the log of a folder, as the older version wrote it.
+fn add_change(folder: &Path, seq: u64, stream: &str, event_type: &str, payload: &[u8]) {
+    use aes_gcm::aead::{Aead, KeyInit, Payload};
+    let event = serde_json::json!({ "event_type": event_type, "stream_id": stream, "payload": payload });
+    let event = serde_json::to_vec(&event).unwrap();
+    let hash = crate::stream_identity::stream_id_hash(stream);
+
+    let mut record = b"WABI".to_vec();
+    record.extend([1, 0, 48, 0, 1, 0, 0, 0]);
+    record.extend(seq.to_le_bytes());
+    record.extend(hash);
+    record.extend((event.len() as u32 + 16).to_le_bytes());
+    record.extend(crc32c::crc32c(&record).to_le_bytes());
+    record.extend([0; 4]);
+    let key = [b"wabi-stream-key-v1", stream.as_bytes(), &ROOT_KEY].concat();
+    let cipher = aes_gcm::Aes256Gcm::new(blake3::hash(&key).as_bytes().into());
+    let mut nonce = [0; 12];
+    nonce[..8].copy_from_slice(&seq.to_le_bytes());
+    let locked = cipher.encrypt(&nonce.into(), Payload { msg: &event, aad: &record }).unwrap();
+    record.extend(&locked);
+    record.resize(record.len().next_multiple_of(16), 0);
+    let events = folder.join("streams/other").join(stream).join("events");
+    std::fs::create_dir_all(&events).unwrap();
+    std::fs::write(events.join("00000001.wseg"), &record).unwrap();
+
+    let mut entry = [seq.to_le_bytes(), 1_798_000_000_000_000i64.to_le_bytes(), 1u64.to_le_bytes()].concat();
+    entry.extend([0; 16 + 16 + 1]);
+    entry.extend(1u32.to_le_bytes());
+    entry.extend(hash);
+    entry.push(6);
+    entry.extend(1u64.to_le_bytes());
+    entry.extend(0u32.to_le_bytes());
+    entry.extend((record.len() as u32).to_le_bytes());
+    entry.extend(1u32.to_le_bytes());
+    entry.extend(blake3::hash(&locked).as_bytes());
+    let mut index = [0; 12].to_vec();
+    index.extend(crc32c::crc32c(&index).to_le_bytes());
+    index.extend((entry.len() as u32).to_le_bytes());
+    index.extend(&entry);
+    index.extend(crc32c::crc32c(&entry).to_le_bytes());
+    let indexes = folder.join("global/commit-index");
+    let number = std::fs::read_dir(&indexes).unwrap().count();
+    std::fs::write(indexes.join(format!("{number:08}.widx")), index).unwrap();
+}
+
 type Change = fn(&Path);
+
+/// Such a server did not start any more with the older version.
+#[tokio::test]
+async fn a_shared_file_too_large_for_the_older_version_comes_along() {
+    use crate::projections::workspace;
+    let folder = old("stopped");
+    let key = "artifact:large";
+    // A `w` is `119,` in the log.
+    let file = serde_json::json!({
+        "schema": 1, "key": key, "revision": 1, "ownerUserId": 1,
+        "value": { "checkpoint": "w".repeat(4_300_000) },
+    });
+    let file = serde_json::to_vec(&file).unwrap();
+    add_change(folder.path(), WRITTEN + 1, "workspace-large", workspace::EVENT, &file);
+    let record = std::fs::metadata(segment(folder.path(), "workspace-large")).unwrap().len();
+    assert!(record > 16 << 20, "{record} bytes are not above the old limit");
+
+    let engine = open(folder.path()).await;
+    assert_eq!(engine.applied_commit_seq(), WRITTEN + 1);
+    let row = engine.projection_state().get(workspace::INDEX, key.as_bytes()).unwrap();
+    assert!(row.is_some_and(|row| row == file), "the file is not what was saved");
+}
 
 #[tokio::test]
 async fn every_row_arrives_whatever_is_left_of_the_older_files() {
@@ -374,6 +441,11 @@ async fn the_older_version_can_have_everything_back() {
         let written: Vec<_> = files(&target).into_keys().collect();
         assert_eq!(written, [MODEL, SNAPSHOT, "storage-manifest.json"].map(PathBuf::from));
         assert!(older_files_from_database(dir.path(), &target).is_err(), "it never writes over anything");
+        let half = elsewhere.path().join("half");
+        ROOM_FOR_PAGES.set(Some(2));
+        older_files_from_database(dir.path(), &half).expect_err("the disk is full");
+        ROOM_FOR_PAGES.set(None);
+        assert!(!half.exists(), "nothing readable is left behind");
 
         let header = snapshot::read_header(&target.join(SNAPSHOT)).unwrap().unwrap();
         assert_eq!((header.watermark, header.forum_version), (WRITTEN + 1, Some(FORUM_VERSION)));
@@ -485,9 +557,77 @@ fn a_full_disk_leaves_the_older_files_as_they_were() {
             pages += 1;
         }
         assert!(pages > 30, "{folder}: it was full at {pages} different moments only");
-        let database = store::open(dir.path()).unwrap();
+        let database = store::open(dir.path(), || Ok(())).unwrap();
         assert_same(&rows(&database.readers), &expected(), folder);
     }
+}
+
+/// It has to show before the older files are put away: neither version could
+/// start there then.
+#[test]
+fn a_disk_on_which_sqlite_cannot_work_is_found_out_first() {
+    let handlers = crate::engine::handlers::all(&[]).unwrap();
+    for folder in FOLDERS {
+        let dir = old(folder);
+        let before = files(dir.path());
+        let start = Start {
+            data_dir: dir.path(),
+            root_key: &ROOT_KEY,
+            accept_unmatched_root_key: false,
+            modules: &[],
+            handlers: &handlers,
+        };
+        ON_A_NETWORK_SHARE.set(true);
+        let error = run(&start).unwrap_err().to_string();
+        ON_A_NETWORK_SHARE.set(false);
+        assert!(error.contains("not on a network share"), "{folder}: {error}");
+        assert_eq!(files(dir.path()), before, "{folder}");
+        run(&start).unwrap();
+    }
+}
+
+/// Somebody went back to the older version, left the write-ahead log of the
+/// database where it was, and updates again. SQLite takes any log that has the
+/// right name. The empty file is from the program `sqlite3`, with which they
+/// looked for the database.
+#[tokio::test]
+async fn the_log_of_another_database_stays_out_of_the_new_one() {
+    let another = tempfile::tempdir().unwrap();
+    let engine = open(another.path()).await;
+    send(&engine, "in another database").await.unwrap();
+    let log = std::fs::read(store::log_of(&store::path_in(another.path()))).unwrap();
+    assert!(!log.is_empty());
+    for folder in FOLDERS {
+        let dir = old(folder);
+        std::fs::write(store::log_of(&store::path_in(dir.path())), &log).unwrap();
+        std::fs::write(store::path_in(dir.path()), "").unwrap();
+        let engine = open(dir.path()).await;
+        assert_same(&rows(engine.projection_state()), &expected(), folder);
+        assert_eq!(crate::inspect::problems(dir.path()).unwrap(), Vec::<String>::new(), "{folder}");
+        assert!(std::fs::read(dir.path().join(KEPT).join("wabi.sqlite3-wal")).unwrap() == log, "{folder}: it is kept");
+    }
+}
+
+/// A database that turned out to be damaged, a week after the move: the older
+/// files are the only other copy.
+#[tokio::test]
+async fn the_older_files_stay_when_the_database_is_damaged() {
+    let dir = old("stopped");
+    drop(open(dir.path()).await);
+    let database = store::path_in(dir.path());
+    let page: i64 = rusqlite::Connection::open(&database)
+        .unwrap()
+        .query_row("SELECT rootpage FROM sqlite_schema WHERE name = 'wiki_pages'", [], |row| row.get(0))
+        .unwrap();
+    let mut bytes = std::fs::read(&database).unwrap();
+    bytes[(page as usize - 1) * 4096..page as usize * 4096].fill(0xA5);
+    std::fs::write(&database, bytes).unwrap();
+    let engine = Arc::new(open(dir.path()).await);
+    let error = engine.forget_older_files(Duration::ZERO).await.unwrap_err();
+    assert!(matches!(error, WabiError::Database { fault: DatabaseFault::Damaged, .. }), "{error}");
+    assert!(!engine.is_healthy());
+    assert!(!engine.forget_older_files(Duration::ZERO).await.unwrap());
+    assert_eq!(files(&dir.path().join(KEPT)), files(&fixture("before_sqlite/stopped")));
 }
 
 #[tokio::test]
@@ -495,7 +635,7 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
     /// The folder, what is wrong with it, how that is made, and what the
     /// operator is told.
     type Case = (&'static str, &'static str, Change, &'static str);
-    let cases: [Case; 13] = [
+    let cases: [Case; 15] = [
         (
             "cut_off",
             "an event is missing",
@@ -585,6 +725,26 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
             |folder| std::fs::create_dir_all(folder.join(KEPT).join("streams")).unwrap(),
             "still holds files from an earlier move (streams)",
         ),
+        (
+            "cut_off",
+            "only the events are left",
+            |folder| {
+                std::fs::remove_dir_all(folder.join("projections")).unwrap();
+                std::fs::remove_dir_all(folder.join("global")).unwrap();
+                std::fs::remove_file(folder.join("storage-manifest.json")).unwrap();
+            },
+            "a part of the folder is missing",
+        ),
+        (
+            "stopped",
+            "only the manifest is left",
+            |folder| {
+                for part in ["projections", "global", "streams"] {
+                    std::fs::remove_dir_all(folder.join(part)).unwrap();
+                }
+            },
+            "a part of the folder is missing",
+        ),
     ];
     for (folder, what, change, says) in cases {
         let dir = old(folder);
@@ -655,7 +815,31 @@ async fn a_database_and_older_files_that_do_not_belong_together_are_refused() {
     let dir = old("stopped");
     drop(open(dir.path()).await);
     std::fs::remove_file(store::path_in(dir.path())).unwrap();
-    refused(dir.path().to_owned(), "the database wabi.sqlite3 is missing").await;
+    refused(dir.path().to_owned(), "the database wabi.sqlite3 is missing or empty").await;
+    // Also when an older version was started here by mistake, and later when the
+    // older files are deleted.
+    std::fs::write(dir.path().join("storage-manifest.json"), r#"{"highest_commit_seq": 0}"#).unwrap();
+    refused(dir.path().to_owned(), "the database wabi.sqlite3 is missing or empty").await;
+    std::fs::remove_dir_all(dir.path().join(KEPT)).unwrap();
+    refused(dir.path().to_owned(), "the database wabi.sqlite3 is missing or empty").await;
+
+    // Beside a database that manifest is only in the way.
+    let dir = tempfile::tempdir().unwrap();
+    drop(open(dir.path()).await);
+    std::fs::write(dir.path().join("storage-manifest.json"), r#"{"highest_commit_seq": 0}"#).unwrap();
+    drop(open(dir.path()).await);
+    assert!(!dir.path().join("storage-manifest.json").exists());
+}
+
+/// An older version that was started once and never used.
+#[tokio::test]
+async fn an_older_folder_without_a_change_becomes_an_empty_server() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("streams")).unwrap();
+    std::fs::write(dir.path().join("storage-manifest.json"), r#"{"highest_commit_seq": 0}"#).unwrap();
+    let engine = open(dir.path()).await;
+    assert_eq!(engine.applied_commit_seq(), 0);
+    assert_eq!(send(&engine, "the first one").await.unwrap(), 1);
 }
 
 /// `global/quarantine.json`: an operator took a change out, so that the server

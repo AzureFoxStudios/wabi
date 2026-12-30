@@ -2,7 +2,7 @@
 
 use crate::error::{DatabaseFault, Result, WabiError};
 use rusqlite::{Connection, ErrorCode, OpenFlags};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Once;
 use std::time::{Duration, Instant};
 
@@ -95,6 +95,10 @@ thread_local! {
     /// How many pages a file may get while it is filled: a disk that is full at
     /// that moment.
     pub(crate) static ROOM_FOR_PAGES: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    /// SQLite cannot keep its log there.
+    pub(crate) static ON_A_NETWORK_SHARE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// There is no room to copy the log into the file.
+    pub(crate) static NO_ROOM_FOR_THE_LOG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Save changes in a log beside the file, so that reading and writing do not
@@ -102,6 +106,8 @@ thread_local! {
 pub(super) fn use_write_ahead_log(sql: &Connection, path: &Path) -> Result<()> {
     let mode: String =
         sql.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0)).map_err(sql_error)?;
+    #[cfg(test)]
+    let mode = if ON_A_NETWORK_SHARE.get() { "delete".to_owned() } else { mode };
     if !mode.eq_ignore_ascii_case("wal") {
         return Err(WabiError::Database {
             fault: DatabaseFault::Other,
@@ -126,8 +132,11 @@ pub(super) fn open_in_memory() -> Connection {
 fn prepare_writer(sql: &Connection) -> rusqlite::Result<()> {
     sql.busy_timeout(BUSY)?;
     sql.set_prepared_statement_cache_capacity(STATEMENTS);
-    // A change that was answered is on the disk, also after a power cut.
+    // A change that was answered is on the disk, also after a power cut. On a Mac
+    // that takes a request of its own, or it may only be in the disk's memory.
     sql.pragma_update(None, "synchronous", "FULL")?;
+    sql.pragma_update(None, "fullfsync", "ON")?;
+    sql.pragma_update(None, "checkpoint_fullfsync", "ON")?;
     // Freed space is overwritten with zeros: a deleted message must not stay
     // readable in the file.
     sql.pragma_update(None, "secure_delete", "ON")?;
@@ -162,6 +171,8 @@ fn prepare_reader(sql: Connection) -> rusqlite::Result<Connection> {
     sql.busy_timeout(BUSY)?;
     sql.set_prepared_statement_cache_capacity(STATEMENTS);
     sql.pragma_update(None, "cache_size", -READER_CACHE_KIB)?;
+    // What SQLite sorts must not go through a file in /tmp.
+    sql.pragma_update(None, "temp_store", "MEMORY")?;
     Ok(sql)
 }
 
@@ -174,10 +185,20 @@ pub(super) fn open_at_rest(path: &Path) -> Result<Connection> {
 }
 
 /// The write-ahead log of a database: changes that are not in the file yet.
-pub(crate) fn log_of(path: &Path) -> std::path::PathBuf {
-    let mut log = path.as_os_str().to_owned();
-    log.push("-wal");
-    log.into()
+pub(crate) fn log_of(path: &Path) -> PathBuf {
+    beside(path, "-wal")
+}
+
+/// The files that SQLite keeps beside a database, and reads into whatever database
+/// has this name at the next start. Beside another one they do damage.
+pub(crate) fn files_beside(path: &Path) -> [PathBuf; 3] {
+    ["-wal", "-journal", "-shm"].map(|end| beside(path, end))
+}
+
+fn beside(path: &Path, end: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(end);
+    name.into()
 }
 
 /// The name under which SQLite opens a file that nobody uses, without changing it
@@ -207,13 +228,14 @@ pub(crate) fn at_rest(path: &Path) -> Result<String> {
     Ok(uri)
 }
 
-/// A connection that only folds the log into the file.
+/// A connection that folds the log into the file, and looks through its pages.
 pub(super) fn open_for_upkeep(path: &Path) -> Result<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     Connection::open_with_flags(path, flags)
         .and_then(|sql| {
             sql.busy_timeout(BUSY)?;
             sql.pragma_update(None, "synchronous", "FULL")?;
+            sql.pragma_update(None, "checkpoint_fullfsync", "ON")?;
             sql.pragma_update(None, "wal_autocheckpoint", 0)?;
             sql.pragma_update(None, "cache_size", 16)?;
             Ok(sql)
@@ -224,6 +246,10 @@ pub(super) fn open_for_upkeep(path: &Path) -> Result<Connection> {
 /// Copy the write-ahead log into the file and empty it. Waits for readers of
 /// the log at most `patience`; `false`: they are not done yet.
 pub(super) fn empty_log(sql: &mut Connection, patience: Duration) -> Result<bool> {
+    #[cfg(test)]
+    if NO_ROOM_FOR_THE_LOG.get() {
+        return Err(WabiError::Database { fault: DatabaseFault::Full, detail: "database or disk is full".into() });
+    }
     // Readers are done within microseconds. SQLite's own way to wait sleeps for
     // a millisecond first.
     let until = Instant::now() + patience;

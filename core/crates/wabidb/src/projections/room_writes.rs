@@ -96,6 +96,9 @@ pub(crate) fn preflight_command(
                 {
                     return Err(invalid("message mutation has no stored parent"));
                 }
+                if event.event_type == "message_edited" && existing.is_some_and(|row| row.is_deleted) {
+                    return Err(invalid("a deleted message cannot be edited"));
+                }
                 bind(&record.channel_id, condition, state)?;
                 if event.event_type == "message_created" {
                     created_parents.insert(message_id, record.channel_id);

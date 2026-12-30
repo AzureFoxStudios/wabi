@@ -4,6 +4,7 @@
 use super::KEPT;
 use crate::error::Result;
 use crate::storage::fsync::fsync_dir_sync;
+use crate::store;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -39,6 +40,15 @@ pub(super) fn holds_data(old: &[&str]) -> bool {
     old.iter().any(|name| !name.ends_with(".json"))
 }
 
+/// An older version that was started beside the database by mistake left a manifest
+/// and nothing else. It says nothing, and it is in the way of later checks.
+pub(super) fn forget_manifest(data_dir: &Path) -> Result<()> {
+    match std::fs::remove_file(data_dir.join("storage-manifest.json")) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
 /// Names that are taken already in the folder where the old files go.
 pub(super) fn in_the_way(data_dir: &Path) -> Vec<&'static str> {
     OLD.into_iter().filter(|name| data_dir.join(KEPT).join(name).symlink_metadata().is_ok()).collect()
@@ -55,6 +65,24 @@ pub(super) fn put_away(data_dir: &Path) -> Result<()> {
         fsync_dir_sync(data_dir)?;
     }
     sign(data_dir)
+}
+
+/// A log that SQLite kept for a database that is not here any more. The new one gets
+/// the name of that one, and SQLite would write the log into it.
+pub(super) fn put_log_away(data_dir: &Path) -> Result<()> {
+    let kept = data_dir.join(KEPT);
+    for path in store::files_beside(&store::path_in(data_dir)) {
+        if !path.try_exists()? {
+            continue;
+        }
+        let name = path.file_name().and_then(std::ffi::OsStr::to_str).expect("a name of ours");
+        tracing::warn!("{name} belongs to a database that is not here any more. It goes into {KEPT}");
+        std::fs::create_dir_all(&kept)?;
+        std::fs::rename(&path, free_name(&kept, name))?;
+        fsync_dir_sync(&kept)?;
+        fsync_dir_sync(data_dir)?;
+    }
+    Ok(())
 }
 
 pub(super) fn is_signed(data_dir: &Path) -> bool {

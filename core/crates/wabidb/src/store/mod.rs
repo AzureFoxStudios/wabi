@@ -21,6 +21,7 @@
 
 mod connection;
 mod content;
+mod gaps;
 mod readers;
 mod repeats;
 pub(crate) mod rows;
@@ -28,19 +29,21 @@ pub(crate) mod schema;
 mod state;
 mod upkeep;
 pub(crate) mod writer;
+mod written;
 
 pub(crate) use connection::{
-    at_rest, log_of, make_new_private, make_new_private_folder, open_to_fill, sql_error,
+    at_rest, files_beside, log_of, make_new_private, make_new_private_folder, open_to_fill, sql_error,
 };
 pub(crate) use content::each_row;
 pub(crate) use schema::MAX_COMMIT_SEQ;
 pub use state::{ProjectionContentFingerprint, ProjectionState};
 #[cfg(test)]
-pub(crate) use connection::{fill_disk_for_tests, ROOM_FOR_PAGES};
+pub(crate) use connection::{fill_disk_for_tests, NO_ROOM_FOR_THE_LOG, ON_A_NETWORK_SHARE, ROOM_FOR_PAGES};
 
 use crate::engine::process_lock::ProcessLock;
 use crate::error::{DatabaseFault, Result, WabiError};
 use crate::projections::handler::DispatchTable;
+use crate::storage::fsync::fsync_dir_sync;
 use rusqlite::Connection;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -164,23 +167,38 @@ pub(crate) struct Opened {
     pub shared: Arc<Shared>,
 }
 
-/// Open the database in `data_dir`, or make an empty one. The caller holds the
+/// Open the database in `data_dir`. When there is none, or one without any tables,
+/// it becomes a new one, unless `may_begin` says why not. The caller holds the
 /// folder's lock.
-pub(crate) fn open(data_dir: &Path) -> Result<Opened> {
-    open_file(&path_in(data_dir))
+pub(crate) fn open(data_dir: &Path, may_begin: impl FnOnce() -> Result<()>) -> Result<Opened> {
+    open_or_begin(&path_in(data_dir), may_begin)
 }
 
 pub(crate) fn open_file(path: &Path) -> Result<Opened> {
+    open_or_begin(path, || Ok(()))
+}
+
+fn open_or_begin(path: &Path, may_begin: impl FnOnce() -> Result<()>) -> Result<Opened> {
     let mut sql = connection::open_for_writing(path)?;
     let empty = schema::is_empty(&sql, path)?;
+    if empty {
+        may_begin()?;
+    }
     connection::use_write_ahead_log(&sql, path)?;
     if empty {
         schema::create(&sql)?;
     }
     // A server that ended in the middle of something left its last changes in
     // the log, and with them rows as they were before.
-    connection::empty_log(&mut sql, Duration::ZERO)?;
+    let full = match connection::empty_log(&mut sql, Duration::ZERO) {
+        Ok(_) => false,
+        // Everything is there and can be read. Changes are refused until there
+        // is room.
+        Err(WabiError::Database { fault: DatabaseFault::Full, .. }) => true,
+        Err(error) => return Err(error),
+    };
     let shared = Shared::new(schema::read_seq(&sql)?);
+    shared.note_disk(full);
     shared.add_tables(schema::tables_in(&sql)?);
     let counted = Arc::clone(&shared);
     sql.wal_hook(Some(move |_: &mut _, pages: i32| {
@@ -270,11 +288,12 @@ impl Opened {
             latest_time: writer::LatestTime::at_the_start(time, newest),
             process_lock,
             waited_in_vain: None,
+            written: written::Written::to(&path),
         };
         let upkeep = {
             let (shared, readers, jobs) = (Arc::clone(&shared), Arc::downgrade(&readers), jobs.downgrade());
             let path = path.clone();
-            move || shared.upkeep.run(path, readers, jobs)
+            move || upkeep::Thread { shared: &shared, path, readers, jobs, sql: None, look: None }.run()
         };
         let mut running =
             Running { path, readers, shared, jobs: Mutex::new(Some(jobs)), writing: None, upkeep: None };
@@ -326,11 +345,18 @@ impl Running {
         }
     }
 
+    /// Look for old copies of rows now, and not in a minute.
+    #[cfg(test)]
+    pub(crate) fn look_at_pages_now(&self) {
+        self.shared.upkeep.look_now();
+    }
+
     /// Write a copy of the database as it is at this moment to `target`, which
     /// must not exist yet. Reading and writing go on meanwhile. Returns the
     /// number of the last change in the copy.
     pub(crate) fn copy_to(&self, target: &Path) -> Result<u64> {
-        copy(&self.path, target)
+        self.shared.watch(fill_copy(&self.path, target))?;
+        finish_copy(target)
     }
 }
 
@@ -346,17 +372,37 @@ impl Drop for Running {
 /// See [`Running::copy_to`]. The copy is one file, without a write-ahead log and
 /// without the space of deleted rows, and on the disk when this returns.
 pub(crate) fn copy(path: &Path, target: &Path) -> Result<u64> {
+    fill_copy(path, target)?;
+    finish_copy(target)
+}
+
+fn fill_copy(path: &Path, target: &Path) -> Result<()> {
     connection::make_new_private(target)?;
-    let sql = connection::open_for_reading(path)?;
-    sql.prepare("VACUUM INTO ?1")
+    connection::open_for_reading(path)?
+        .prepare("VACUUM INTO ?1")
         .and_then(|mut statement| statement.execute([target.to_str().ok_or_else(|| {
             rusqlite::Error::InvalidPath(target.to_path_buf())
         })?]))
-        .map_err(sql_error)?;
-    drop(sql);
+        .map(drop)
+        .map_err(sql_error)
+}
+
+fn finish_copy(target: &Path) -> Result<u64> {
     let seq = schema::read_seq(&connection::open_for_reading(target)?)?;
     File::options().write(true).open(target)?.sync_all()?;
+    if let Some(folder) = target.parent().filter(|folder| !folder.as_os_str().is_empty()) {
+        fsync_dir_sync(folder)?;
+    }
     Ok(seq)
+}
+
+/// Looks at every page and every index.
+pub(crate) fn is_sound(sql: &Connection) -> Result<()> {
+    let said: String = sql.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0)).map_err(sql_error)?;
+    if said == "ok" {
+        return Ok(());
+    }
+    Err(WabiError::Database { fault: DatabaseFault::Damaged, detail: said })
 }
 
 /// Runs `work` on a connection of its own that sees one moment of the

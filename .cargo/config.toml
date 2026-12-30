@@ -1,3 +1,6 @@
 [env]
 TS_RS_EXPORT_DIR = { value = "packages/wabi-protocol/src/generated", relative = true }
 TS_RS_LARGE_INT = "number"
+# The table of pages, with which the store overwrites old copies of rows
+# (core/crates/wabidb/src/store/gaps.rs). A build without it stops there.
+LIBSQLITE3_FLAGS = { value = "SQLITE_ENABLE_DBPAGE_VTAB", force = true }

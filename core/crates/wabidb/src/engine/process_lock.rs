@@ -56,8 +56,10 @@ pub(crate) fn try_take(path: &Path) -> Result<Option<ProcessLock>> {
     if !FileExt::try_lock_exclusive(&file)? {
         return Ok(None);
     }
-    file.set_len(0)?;
-    write!(file, "{}", std::process::id())?;
-    file.sync_all()?;
+    let noted = file.set_len(0).and_then(|()| write!(file, "{}", std::process::id())).and_then(|()| file.sync_all());
+    if let Err(error) = noted {
+        // A full disk, for example. What is there can be read all the same.
+        tracing::warn!("the number of this process could not be written into {}: {error}", path.display());
+    }
     Ok(Some(ProcessLock(file)))
 }

@@ -17,6 +17,7 @@
 
 use super::repeats::Repeats;
 use super::state::{ProjectionState, Undo};
+use super::written::Written;
 use super::{Shared, MAX_COMMIT_SEQ};
 use crate::command::{CommandCommit, CommandOutcome};
 use crate::engine::process_lock::ProcessLock;
@@ -75,6 +76,7 @@ pub(crate) struct Writer {
     pub process_lock: ProcessLock,
     /// Since when the write-ahead log could not be emptied.
     pub waited_in_vain: Option<Instant>,
+    pub(super) written: Written,
 }
 
 /// What somebody waits for. Nobody is answered before the group is saved: also
@@ -119,6 +121,7 @@ impl Writer {
             tracing::warn!("the write-ahead log stays beside the database file: {error}");
         }
         // SQLite first, then the lock on the folder.
+        drop(self.written);
         drop(self.state);
         drop(self.process_lock);
     }
@@ -172,7 +175,7 @@ impl Writer {
                 Ok(()) => {
                     crash_point("after_save");
                     self.shared.note_disk(false);
-                    self.saved(answers, empty_log);
+                    self.saved(answers, empty_log, true);
                 }
                 Err(why) => {
                     if !matches!(why, WabiError::Database { fault: DatabaseFault::Full, .. }) {
@@ -192,7 +195,7 @@ impl Writer {
             if open {
                 self.state.give_up();
             }
-            self.saved(answers, empty_log);
+            self.saved(answers, empty_log, false);
         }
     }
 
@@ -295,12 +298,19 @@ impl Writer {
         }
     }
 
-    fn saved(&mut self, answers: Vec<Answer>, empty_log: bool) {
+    fn saved(&mut self, answers: Vec<Answer>, empty_log: bool, changed: bool) {
         self.repeats.keep();
         let (later, now): (Vec<_>, Vec<_>) = answers.into_iter().partition(|answer| answer.after_emptying);
         now.into_iter().for_each(Answer::send);
         let mut pages = self.shared.log_pages();
         let mut hurry = !later.is_empty();
+        if changed {
+            let written = self.written.since_the_last_time(pages);
+            if let Err(error) = &written {
+                tracing::warn!("nobody knows which pages were written, so all are looked at: {error}");
+            }
+            self.shared.upkeep.written(written.ok(), hurry);
+        }
         let in_vain = self.waited_in_vain.is_some_and(|since| since.elapsed() < NO_PATIENCE_FOR);
         if pages > 0 && (hurry || empty_log || (pages > TOO_MANY_PAGES && !in_vain)) {
             match self.state.empty_log(if in_vain { Duration::ZERO } else { PATIENCE }) {

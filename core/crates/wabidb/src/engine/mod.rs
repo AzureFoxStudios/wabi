@@ -162,7 +162,7 @@ impl WabiDbEngine {
                     modules: &modules,
                     handlers: &handlers,
                 })?;
-                let opened = store::open(&config.data_dir)?;
+                let opened = store::open(&config.data_dir, || import::may_begin(&config.data_dir))?;
                 import::note_the_end(&config.data_dir, &opened)?;
                 check_root_key(&opened, &root_key, config.accept_unmatched_root_key)?;
                 let saved = opened.readers.applied_commit_seq();
@@ -405,8 +405,10 @@ impl WabiDbEngine {
     }
 
     /// A copy in the data folder, for a backup that reads it like any other file.
-    /// It is deleted when the value goes, and one that a crash leaves behind at
-    /// the next start.
+    /// Every page of it was looked at. When that finds something, the database
+    /// itself is looked at too, and takes no more changes if it is the damaged one.
+    /// The copy is deleted when the value goes, and one that a crash leaves behind
+    /// at the next start.
     pub async fn temporary_copy(self: &Arc<Self>) -> Result<TemporaryCopy> {
         let engine = Arc::clone(self);
         // The value is made in there: when nobody waits any more, it goes with the
@@ -418,18 +420,34 @@ impl WabiDbEngine {
                 _ => {}
             }
             let name = format!("{:032x}.sqlite3", rand::random::<u128>());
-            let mut copy = TemporaryCopy { path: folder.join(name), newest_change: 0 };
+            let mut copy = TemporaryCopy { path: folder.join(name), newest_change: 0, content: String::new() };
             copy.newest_change = engine.database.copy_to(&copy.path)?;
+            match crate::inspect::fingerprint(&copy.path) {
+                Ok(found) => copy.content = found.blake3,
+                Err(error) => {
+                    engine.projection_state().read(store::is_sound)?;
+                    return Err(error);
+                }
+            }
             Ok(copy)
         })
         .await?
     }
 
     /// Delete the files of a version from before SQLite, when their data moved into
-    /// the database longer ago than `after`. Returns whether that happened now.
+    /// the database longer ago than `after`. Returns whether that happened now. They
+    /// stay when anything is wrong with the database.
     pub async fn forget_older_files(self: &Arc<Self>, after: std::time::Duration) -> Result<bool> {
+        if !self.is_healthy() {
+            return Ok(false);
+        }
         let engine = Arc::clone(self);
         tokio::task::spawn_blocking(move || import::forget(&engine.data_dir, engine.projection_state(), after)).await?
+    }
+
+    #[cfg(test)]
+    pub(crate) fn look_at_pages_now(&self) {
+        self.database.look_at_pages_now();
     }
 
     /// For an ordinary end: take no more changes, save the ones that are
@@ -457,6 +475,7 @@ pub const COPIES: &str = "copies";
 pub struct TemporaryCopy {
     path: PathBuf,
     newest_change: u64,
+    content: String,
 }
 
 impl TemporaryCopy {
@@ -467,6 +486,11 @@ impl TemporaryCopy {
     /// The number of the last change in it.
     pub fn newest_change(&self) -> u64 {
         self.newest_change
+    }
+
+    /// The number for everything it holds (`inspect::fingerprint`).
+    pub fn content_fingerprint(&self) -> &str {
+        &self.content
     }
 }
 

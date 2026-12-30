@@ -10,6 +10,7 @@ use crate::projections::messages::{
 };
 use crate::projections::test_poison;
 use crate::store::{self, FILE_NAME, MAX_COMMIT_SEQ};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -141,6 +142,62 @@ async fn a_table_made_by_a_change_that_failed_is_gone() {
     put(false).await.unwrap();
     assert!(there(&engine));
     assert_eq!(engine.projection_state().get("brand_new", b"k").unwrap(), Some(b"v".to_vec()));
+}
+
+/// SQLite moves rows from page to page and leaves their bytes where they were
+/// (`store::gaps`).
+#[tokio::test]
+async fn old_copies_of_deleted_text_go_too() {
+    const MESSAGES: usize = 5_000;
+    // Many rooms in turns, so that rows come in the middle of the tables.
+    let row = |n: usize| {
+        let id = blake3::hash(&n.to_le_bytes()).to_hex();
+        message(&format!("ch_{:02}", n % 40), &format!("msg_{}", &id[..32]), &format!("<{n:05}>").repeat(1 + n % 90))
+    };
+    let (deleted, stay): (BTreeSet<_>, BTreeSet<_>) = (0..MESSAGES).partition(|n| n % 3 > 0);
+    for restarted in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let in_the_files = || -> BTreeSet<usize> {
+            let mut found = BTreeSet::new();
+            for file in std::fs::read_dir(dir.path()).unwrap() {
+                for window in std::fs::read(file.unwrap().path()).unwrap().windows(7) {
+                    if let [b'<', digits @ .., b'>'] = window {
+                        found.extend(std::str::from_utf8(digits).ok().and_then(|digits| digits.parse::<usize>().ok()));
+                    }
+                }
+            }
+            found
+        };
+        let mut engine = open(dir.path()).await;
+        // After a start it looks at all pages. This was that; from now on it is only
+        // the ones that are written.
+        engine.look_at_pages_now();
+        let created: Vec<_> = (0..MESSAGES).map(row).collect();
+        let gone: Vec<_> = deleted.iter().map(|n| MessageRecord { is_deleted: true, ..row(*n) }).collect();
+        for (kind, rows) in [("message_created", created), ("message_deleted", gone)] {
+            for rows in rows.chunks(100) {
+                let events = rows.iter().map(|row| event(kind, &row.channel_id, encode_record(row))).collect();
+                engine.run_command(command(events)).await.unwrap();
+            }
+        }
+        let content = engine.projection_state().content_fingerprint().unwrap();
+        if restarted {
+            drop(engine);
+            engine = open(dir.path()).await;
+        }
+        let left = in_the_files().intersection(&deleted).count();
+        assert!(left > 0, "SQLite left nothing behind, so this test shows nothing");
+        engine.look_at_pages_now();
+        // The log has them until it is emptied.
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while in_the_files() != stay {
+            let now = in_the_files().intersection(&deleted).count();
+            assert!(std::time::Instant::now() < until, "restarted: {restarted}; {now} of {left} are still there");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(engine.projection_state().content_fingerprint().unwrap(), content);
+        assert_eq!(crate::inspect::problems(dir.path()).unwrap(), Vec::<String>::new());
+    }
 }
 
 #[tokio::test]
@@ -456,9 +513,20 @@ async fn a_folder_that_lost_its_database_does_not_become_a_new_server() {
     let database = crate::store::path_in(dir.path());
     let bytes = std::fs::read(&database).unwrap();
     std::fs::remove_file(&database).unwrap();
-    let told = WabiDbEngine::open(config(dir.path())).await.unwrap_err().to_string();
-    assert!(told.contains("wabi.sqlite3 is missing") && told.contains("backup"), "{told}");
+    let refused = async || {
+        let told = WabiDbEngine::open(config(dir.path())).await.unwrap_err().to_string();
+        assert!(told.contains("wabi.sqlite3 is missing or empty") && told.contains("backup"), "{told}");
+    };
+    refused().await;
     assert!(crate::inspect::database_gone(dir.path()).is_some() && !database.exists());
+    // It was copied onto a full disk, or somebody looked for it with `sqlite3`.
+    std::fs::write(&database, "").unwrap();
+    refused().await;
+    assert!(crate::inspect::database_gone(dir.path()).is_some());
+    assert_eq!(std::fs::metadata(&database).unwrap().len(), 0);
+    meddle(dir.path(), "PRAGMA journal_mode = WAL");
+    assert!(std::fs::metadata(&database).unwrap().len() > 0, "a database without any tables");
+    refused().await;
     std::fs::write(&database, bytes).unwrap();
     assert!(crate::inspect::database_gone(dir.path()).is_none());
     assert_eq!(noted(&open(dir.path()).await, 1), Some(b"kept".to_vec()));
@@ -468,6 +536,30 @@ async fn a_folder_that_lost_its_database_does_not_become_a_new_server() {
     std::fs::write(other.path().join("wabi.sqlite3-wal"), b"the last changes").unwrap();
     assert!(WabiDbEngine::open(config(other.path())).await.is_err());
     assert_eq!(std::fs::read(other.path().join("wabi.sqlite3-wal")).unwrap(), b"the last changes");
+}
+
+/// A start that was cut off left an empty file and nothing else.
+#[tokio::test]
+async fn a_first_start_that_was_cut_off_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(FILE_NAME), "").unwrap();
+    assert_eq!(open(dir.path()).await.run_command(note(b"first")).await.unwrap().commit_seq, 1);
+    let dir = tempfile::tempdir().unwrap();
+    meddle(dir.path(), "PRAGMA journal_mode = WAL");
+    assert_eq!(open(dir.path()).await.run_command(note(b"first")).await.unwrap().commit_seq, 1);
+}
+
+/// A server that was killed on a full disk: everything is there and can be read.
+#[test]
+fn a_full_disk_at_the_start_leaves_the_data_readable() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(store::open(dir.path(), || Ok(())).unwrap());
+    store::NO_ROOM_FOR_THE_LOG.set(true);
+    let opened = store::open(dir.path(), || Ok(()));
+    store::NO_ROOM_FOR_THE_LOG.set(false);
+    let opened = opened.unwrap();
+    assert!(opened.readers.disk_is_full());
+    assert_eq!(opened.readers.index_len("messages").unwrap(), 0);
 }
 
 #[tokio::test]
@@ -561,6 +653,44 @@ async fn damage_found_while_it_runs_stops_the_writing() {
     assert!(why.contains("damaged") && why.contains("backup"), "{why}");
     let refused = engine.run_command(note(b"x")).await.unwrap_err().to_string();
     assert!(refused.contains("takes no changes"), "{refused}");
+}
+
+/// A backup reads everything, so it is the first that can see damage. SQLite
+/// copies an index as it is, so a wrong one only shows when the copy is looked at.
+#[tokio::test]
+async fn a_backup_finds_a_damaged_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    for n in 100..200 {
+        write(&engine, "message_created", &message("ch", &format!("m-{n}"), "text")).await;
+    }
+    drop(engine);
+    let file = dir.path().join(FILE_NAME);
+    let pages: Vec<usize> = rusqlite::Connection::open(&file)
+        .and_then(|sql| {
+            let mut pages = sql.prepare("SELECT pageno FROM dbstat WHERE name = 'messages_by_id' AND pagetype = 'leaf'")?;
+            let pages = pages.query_map([], |row| row.get::<_, i64>(0))?;
+            pages.map(|page| page.map(|page| page as usize)).collect()
+        })
+        .unwrap();
+    let mut bytes = std::fs::read(&file).unwrap();
+    let mut changed = 0;
+    for page in pages {
+        let page = &mut bytes[(page - 1) * 4096..page * 4096];
+        for at in 0..page.len() - 5 {
+            if page[at..].starts_with(b"m-150") {
+                page[at + 4] = b'x';
+                changed += 1;
+            }
+        }
+    }
+    assert!(changed > 0);
+    std::fs::write(&file, bytes).unwrap();
+    let engine = Arc::new(open(dir.path()).await);
+    let error = engine.temporary_copy().await.unwrap_err();
+    assert!(matches!(error, WabiError::Database { fault: DatabaseFault::Damaged, .. }), "{error}");
+    assert!(!engine.is_healthy());
+    assert_eq!(std::fs::read_dir(dir.path().join(crate::engine::COPIES)).unwrap().count(), 0);
 }
 
 #[cfg(unix)]

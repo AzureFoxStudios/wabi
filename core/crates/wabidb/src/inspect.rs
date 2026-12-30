@@ -63,6 +63,11 @@ pub fn problems(data_dir: &Path) -> Result<Vec<String>> {
     look(data_dir, wrong_in)
 }
 
+/// [`problems`] of a database that no server uses. It is not changed.
+pub fn problems_at_rest(data_dir: &Path) -> Result<Vec<String>> {
+    store::look_at_rest(&there(data_dir)?, wrong_in)
+}
+
 fn wrong_in(sql: &Connection) -> Result<Vec<String>> {
     sql.prepare("PRAGMA integrity_check")
         .and_then(|mut query| query.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<String>>>())
@@ -96,9 +101,9 @@ pub fn copy(data_dir: &Path, target: &Path) -> Result<u64> {
 
 // ---- Folders that no server uses, of this version or of an older one ------
 
-/// Whether the folder has a database of this version.
+/// Whether the folder has a database of this version. An empty file is none.
 pub fn has_database(data_dir: &Path) -> bool {
-    store::path_in(data_dir).is_file()
+    store::path_in(data_dir).metadata().is_ok_and(|found| found.is_file() && found.len() > 0)
 }
 
 /// The number of the last change.
@@ -189,9 +194,8 @@ fn look<T>(data_dir: &Path, work: impl FnOnce(&Connection) -> Result<T>) -> Resu
 }
 
 fn there(data_dir: &Path) -> Result<std::path::PathBuf> {
-    let path = store::path_in(data_dir);
-    if path.is_file() {
-        return Ok(path);
+    if has_database(data_dir) {
+        return Ok(store::path_in(data_dir));
     }
     Err(WabiError::Corrupt {
         location: data_dir.display().to_string(),
@@ -260,6 +264,7 @@ mod tests {
         assert!((began..=now()).contains(&latest), "{latest}");
         assert_eq!(root_key_fits(dir.path(), &crate::tests::ROOT_KEY).unwrap(), Some(true));
         assert_eq!(root_key_fits(dir.path(), &[7; 32]).unwrap(), Some(false));
+        assert_eq!(problems_at_rest(dir.path()).unwrap(), Vec::<String>::new());
         assert_eq!(listing(dir.path()), before, "looking leaves no files behind");
         assert_eq!(content.watermark, 3);
         assert_eq!(fingerprint(&store::path_in(dir.path())).unwrap(), content);
@@ -278,6 +283,7 @@ mod tests {
         assert_eq!(copy.newest_change(), 2);
         let content = engine.projection_state().content_fingerprint().unwrap();
         assert_eq!(fingerprint(&path).unwrap(), content);
+        assert_eq!(copy.content_fingerprint(), content.blake3);
         let found = tables(&path).unwrap();
         assert_eq!(found.applied_commit_seq(), 2);
         assert!(MessagesProjection::get_message(&found, "ch_a", "m-1").unwrap().is_some());
@@ -320,7 +326,8 @@ mod tests {
         let middle = bytes.len() / 2;
         bytes[middle..middle + 4096].fill(0xa5);
         std::fs::write(&path, bytes).unwrap();
-        let found = problems(dir.path());
-        assert!(found.as_ref().map_or(true, |found| !found.is_empty()), "{found:?}");
+        for found in [problems(dir.path()), problems_at_rest(dir.path())] {
+            assert!(found.as_ref().map_or(true, |found| !found.is_empty()), "{found:?}");
+        }
     }
 }

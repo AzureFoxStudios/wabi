@@ -63,6 +63,18 @@ CREATE TABLE channel_membership_versions (
 pub(crate) fn write(database: &Path, folder: &Path) -> Result<u64> {
     let newest = store::look_at_rest(database, schema::read_seq)?;
     store::make_new_private_folder(folder)?;
+    let Err(error) = write_into(database, folder, newest) else { return Ok(newest) };
+    // Half of it is of no use, and everybody who gets at it can read it.
+    Err(match std::fs::remove_dir_all(folder) {
+        Ok(()) => error,
+        Err(left) => WabiError::Corrupt {
+            location: folder.display().to_string(),
+            detail: format!("{error}. The folder is not complete and could not be deleted ({left}); delete it"),
+        },
+    })
+}
+
+fn write_into(database: &Path, folder: &Path, newest: u64) -> Result<()> {
     let projections = folder.join("projections");
     store::make_new_private_folder(&projections)?;
     let state = store::read_only(database)?;
@@ -88,7 +100,7 @@ pub(crate) fn write(database: &Path, folder: &Path) -> Result<u64> {
         some => some,
     };
     match other {
-        None => Ok(newest),
+        None => Ok(()),
         Some(difference) => Err(WabiError::Corrupt {
             location: folder.display().to_string(),
             detail: format!("what was written is not what the database holds: {difference}"),

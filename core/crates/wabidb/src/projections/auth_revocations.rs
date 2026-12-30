@@ -401,11 +401,11 @@ fn validate_credential_command(
             {
                 return Err(bad("ownership transfer must revoke the current owner"));
             }
-            let removes_owner = super::audit::AuditProjection::get_role(
+            let removes_owner = super::audit::AuditProjection::get_role_checked(
                 state,
                 "default-workspace",
                 previous.owner_user_id,
-            )
+            )?
             .as_deref()
                 == Some("Owner");
             if removes_owner != (events.len() == 3) {

@@ -223,8 +223,11 @@ fn unreadable(seq: u64, why: &str) -> WabiError {
 
 const HEADER: usize = 48;
 const TAG: usize = 16;
-/// The longest event is 16 MiB.
-const LONGEST_RECORD: u32 = (16 << 20) + 64;
+/// More than any server could write: a shared file of 24 MiB is a record of about 96 MiB,
+/// because an event was kept as JSON numbers. (Until 30 December 2026 readers stopped at
+/// 16 MiB while nothing checked a write. A server with a large shared file did not start
+/// again after a power cut, and may be waiting for this.)
+const LONGEST_RECORD: u32 = 256 << 20;
 /// Segment files that stay open while others are read.
 const MOST_OPEN: usize = 128;
 

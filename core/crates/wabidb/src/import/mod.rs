@@ -71,13 +71,19 @@ pub(crate) fn run(start: &Start) -> Result<()> {
     let data_dir = start.data_dir;
     let (database, unfinished) = (store::path_in(data_dir), data_dir.join(UNFINISHED));
     // From a start that was cut off.
-    remove(&unfinished)?;
+    remove_database(&unfinished)?;
     let old = folder::old_files(data_dir);
-    if database.try_exists()? {
-        return if folder::holds_data(&old) { finish(start, &database) } else { Ok(()) };
+    if has_content(&database)? {
+        if folder::holds_data(&old) {
+            return finish(start, &database);
+        }
+        return folder::forget_manifest(data_dir);
+    }
+    if let Some(gone) = database_gone(data_dir) {
+        return Err(gone);
     }
     if old.is_empty() {
-        return database_gone(data_dir).map_or(Ok(()), Err);
+        return Ok(());
     }
     let kept = folder::in_the_way(data_dir);
     if !kept.is_empty() {
@@ -86,6 +92,11 @@ pub(crate) fn run(start: &Start) -> Result<()> {
             format!("{KEPT} still holds files from an earlier move ({}); move them somewhere else", kept.join(", ")),
         ));
     }
+    // A disk on which SQLite cannot work, such as a network share, has to show
+    // now, while the older files are where they were.
+    let tried = store::open_file(&unfinished).map(drop);
+    remove_database(&unfinished)?;
+    tried.map_err(|error| if is_full(&error) { explain(start, error) } else { error })?;
 
     let began = std::time::Instant::now();
     tracing::warn!(
@@ -94,6 +105,7 @@ pub(crate) fn run(start: &Start) -> Result<()> {
     );
     let made = make(start, &unfinished).and_then(|told| {
         std::fs::File::options().write(true).open(&unfinished)?.sync_all()?;
+        folder::put_log_away(data_dir)?;
         std::fs::rename(&unfinished, &database)?;
         fsync_dir_sync(data_dir)?;
         Ok(told)
@@ -101,7 +113,7 @@ pub(crate) fn run(start: &Start) -> Result<()> {
     let told = match made {
         Ok(told) => told,
         Err(error) => {
-            if let Err(error) = remove(&unfinished) {
+            if let Err(error) = remove_database(&unfinished) {
                 tracing::warn!("{UNFINISHED} could not be deleted: {error}");
             }
             return Err(explain(start, error));
@@ -115,19 +127,40 @@ pub(crate) fn run(start: &Start) -> Result<()> {
     Ok(())
 }
 
-/// The folder had a database, and it is not there any more. An empty one must not
-/// take its place.
+/// Whether there is a database, or something else that is in its place. A file of
+/// 0 bytes is none: a start that was cut off leaves one, and so does the program
+/// `sqlite3` when somebody looks for a database that is not there.
+fn has_content(database: &Path) -> std::io::Result<bool> {
+    match database.symlink_metadata() {
+        Ok(found) => Ok(!found.is_file() || found.len() > 0),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// The folder had a database, and it is not there any more. A new server must not
+/// take its place: it would be empty, and the first person to sign up would own it.
 pub(crate) fn database_gone(data_dir: &Path) -> Option<WabiError> {
     let database = store::path_in(data_dir);
-    if database.symlink_metadata().is_ok() || !folder::old_files(data_dir).is_empty() {
+    if has_content(&database).unwrap_or(true) || folder::holds_data(&folder::old_files(data_dir)) {
         return None;
     }
+    had_one(data_dir, store::log_of(&database).symlink_metadata().is_ok())
+}
+
+/// Before a database without any tables gets them.
+pub(crate) fn may_begin(data_dir: &Path) -> Result<()> {
+    had_one(data_dir, false).map_or(Ok(()), Err)
+}
+
+/// `None`: nothing says that there was a database in this folder.
+fn had_one(data_dir: &Path, its_log_is_there: bool) -> Option<WabiError> {
     let hint = if !folder::in_the_way(data_dir).is_empty() {
         format!(
-            ". To begin again from the older files it was made from, and lose what was written since, move them \
-             out of {KEPT} to where they were"
+            ". To begin again from the older files it was made from, and lose what was written since, delete the file \
+             projections and move everything that is in {KEPT} to where it was"
         )
-    } else if folder::is_signed(data_dir) || store::log_of(&database).symlink_metadata().is_ok() {
+    } else if folder::is_signed(data_dir) || its_log_is_there {
         String::new()
     } else {
         return None;
@@ -135,14 +168,15 @@ pub(crate) fn database_gone(data_dir: &Path) -> Option<WabiError> {
     Some(refuse(
         data_dir,
         format!(
-            "the database wabi.sqlite3 is missing, and this folder had one. Put the complete folder back from a \
-             backup{hint}"
+            "the database wabi.sqlite3 is missing or empty, and this folder had one. Put the complete folder back \
+             from a backup{hint}"
         ),
     ))
 }
 
 /// Delete the files of the older version when the move was longer ago than
-/// `after`. Returns whether they were there and are gone now.
+/// `after`. Returns whether they were there and are gone now. They may be the only
+/// other copy of the data, so first the database is looked at, every page of it.
 pub(crate) fn forget(data_dir: &Path, state: &ProjectionState, after: Duration) -> Result<bool> {
     let kept = data_dir.join(KEPT);
     let Some(moved_at) = state.read(|sql| schema::read_about::<i64>(sql, IMPORTED_AT))? else { return Ok(false) };
@@ -150,6 +184,7 @@ pub(crate) fn forget(data_dir: &Path, state: &ProjectionState, after: Duration) 
     if age < i64::try_from(after.as_micros()).unwrap_or(i64::MAX) || !kept.is_dir() {
         return Ok(false);
     }
+    state.read(store::is_sound)?;
     std::fs::remove_dir_all(&kept)?;
     fsync_dir_sync(data_dir)?;
     Ok(true)
@@ -234,15 +269,22 @@ fn refuse(data_dir: &Path, detail: String) -> WabiError {
     WabiError::Corrupt { location: data_dir.display().to_string(), detail: format!("{detail}. Nothing was changed") }
 }
 
+fn is_full(error: &WabiError) -> bool {
+    match error {
+        WabiError::Database { fault, .. } => *fault == DatabaseFault::Full,
+        WabiError::Io(error) => {
+            matches!(error.kind(), std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded)
+        }
+        _ => false,
+    }
+}
+
 /// What an operator can do about it.
 fn explain(start: &Start, error: WabiError) -> WabiError {
-    let full = match &error {
-        WabiError::Database { fault, .. } => *fault == DatabaseFault::Full,
-        WabiError::Io(error) => matches!(error.kind(), std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded),
-        _ => false,
-    };
-    if full {
-        let needed = size_of(&start.data_dir.join("projections")) / 1_000_000 + 10;
+    if is_full(&error) {
+        // An event takes at least three times its size in the log.
+        let size = |folder: &str| size_of(&start.data_dir.join(folder));
+        let needed = size("projections").max(size("streams") / 3) / 1_000_000 + 10;
         return WabiError::Database {
             fault: DatabaseFault::Full,
             detail: format!(
@@ -266,16 +308,27 @@ fn explain(start: &Start, error: WabiError) -> WabiError {
     )
 }
 
+/// Of everything in a folder.
 fn size_of(folder: &Path) -> u64 {
     let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
-    entries.filter_map(|entry| entry.metadata().ok()).map(|found| found.len()).sum()
+    entries
+        .map(|entry| match entry.metadata() {
+            Ok(found) if found.is_dir() => size_of(&entry.path()),
+            Ok(found) => found.len(),
+            Err(_) => 0,
+        })
+        .sum()
 }
 
-fn remove(file: &Path) -> Result<()> {
-    match std::fs::remove_file(file) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-        _ => Ok(()),
+/// Delete an unfinished database, with what SQLite kept beside it.
+fn remove_database(file: &Path) -> std::io::Result<()> {
+    for file in std::iter::once(file.to_path_buf()).chain(store::files_beside(file)) {
+        match std::fs::remove_file(file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
     }
+    Ok(())
 }
 
 fn now_micros() -> i64 {
@@ -349,9 +402,19 @@ fn make(start: &Start, unfinished: &Path) -> Result<String> {
         Found::Nothing => 0,
         Found::Usable { newest } | Found::Unusable { newest, .. } => *newest,
     };
-    let newest = [log.newest(), header.watermark, model_newest, manifest.highest].into_iter().fold(0, u64::max);
+    let found = log.newest().max(header.watermark).max(model_newest);
+    let newest = found.max(manifest.highest);
     if newest > MAX_COMMIT_SEQ {
         return Err(cannot(format!("a file says that the last change has the number {newest}, which cannot be")));
+    }
+    if found == 0 && (newest > 0 || size_of(&data_dir.join("streams")) > 0) {
+        return Err(cannot(
+            "a part of the folder is missing. There were changes, but neither the index of the log (global) nor the \
+             saved tables (projections) are there",
+        ));
+    }
+    if found < newest {
+        tracing::warn!("the older files end with change {found}, but there were {newest}: the last ones are lost");
     }
 
     let new = store::make(unfinished)?;
@@ -388,17 +451,14 @@ fn make(start: &Start, unfinished: &Path) -> Result<String> {
             if let Some(time) = log.latest_time() {
                 schema::write_about(sql, schema::LATEST_TIME, time).map_err(sql_error)?;
             }
-            schema::write_about(sql, IMPORTED_AT, now_micros())
+            // A computer without a clock battery may begin years ago.
+            let now = now_micros().max(log.latest_time().unwrap_or(0));
+            schema::write_about(sql, IMPORTED_AT, now)
                 .and_then(|()| schema::write_about(sql, IMPORTED_LOG, log.newest() as i64))
                 .map_err(sql_error)
         })
     })?;
-    let sound: String = new
-        .writer
-        .read(|sql| sql.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0)).map_err(sql_error))?;
-    if sound != "ok" {
-        return Err(cannot(format!("the new database is not sound: {sound}")));
-    }
+    new.writer.read(store::is_sound)?;
     let rows = |table: &str| -> Result<i64> {
         let count = format!("SELECT count(*) FROM {table}");
         new.writer.read(|sql| sql.query_row(&count, [], |row| row.get(0)).map_err(sql_error))

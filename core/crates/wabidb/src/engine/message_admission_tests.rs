@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     projections::{
         message_lookup::{self, tests::record},
-        messages::{encode_record, ChannelMessagesCleared},
+        messages::{encode_record, ChannelMessagesCleared, MessageRecord},
         reactions::{self, Reaction},
         room_placement::{self, RoomPlacementRecord},
     },
@@ -82,6 +82,23 @@ async fn a_waiting_command_sees_the_message_of_the_one_before_it() {
     check(&engine);
     drop(engine);
     check(&WabiDbEngine::open(config(dir.path())).await.unwrap());
+}
+
+/// It was on its way when the message was deleted, and would bring the text back.
+#[tokio::test]
+async fn a_deleted_message_cannot_be_edited() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = WabiDbEngine::open(config(dir.path())).await.unwrap();
+    let row = record("ch_a", "msg_a");
+    let write = |kind, row: &MessageRecord| engine.run_command(command(vec![event(kind, "ch_a", encode_record(row))], None));
+    write("message_created", &row).await.unwrap();
+    write("message_edited", &row).await.unwrap();
+    write("message_deleted", &MessageRecord { is_deleted: true, ..row.clone() }).await.unwrap();
+    let left = message_lookup::get(engine.projection_state(), "msg_a").unwrap();
+    let refused = write("message_edited", &row).await.unwrap_err();
+    assert!(refused.to_string().contains("a deleted message cannot be edited"), "{refused}");
+    assert_eq!(message_lookup::get(engine.projection_state(), "msg_a").unwrap(), left);
+    assert_eq!(engine.applied_commit_seq(), 3);
 }
 
 #[tokio::test]
