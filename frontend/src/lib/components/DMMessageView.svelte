@@ -12,7 +12,6 @@
 	import AlbumsAgreement from './media-albums/AlbumsAgreement.svelte';
 	import { openMediaAlbumsSurface } from '$lib/mediaAlbumsWorkspace';
 	import { afterUpdate, createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
-	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
 	import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, prepareNewConversationEncryption, rekeyE2ee, turnOnE2ee } from '$lib/dm/dmE2eeState';
 	import { changeConversation, conversationsChanging } from '$lib/dm/dmE2eeBusy';
@@ -102,10 +101,11 @@
 	$: messages = $messagesForChannel || [];
 	$: filteredMessages = filterMessages(messages, '', Number.POSITIVE_INFINITY);
 	$: pinnedMessages = pinnedIn(messages, $channelPins[channelId]);
-	$: selectedRetention = dmRetentionChoice(activeChannel);
-	// The control shows the server-confirmed lifetime: a choice that fails to save snaps back.
-	let retentionValue = '';
-	$: retentionValue = selectedRetention;
+	// The control shows what the server says about this chat, and a pick only while it is being saved.
+	// So one that fails to save snaps back, also to "not known" (null).
+	let pickedRetention: { id: string; value: string } | null = null;
+	let retentionValue: string | null = null;
+	$: retentionValue = pickedRetention && pickedRetention.id === activeChannel?.id ? pickedRetention.value : dmRetentionChoice(activeChannel);
 	$: retentionOptions = dmRetentionOptions($_);
 	let retentionItems: MenuEntry[] = [];
 	$: retentionItems = retentionOptions.map((option) => ({
@@ -249,13 +249,9 @@
 
 	async function setRetention(value: string): Promise<void> {
 		if (!activeChannel || value === retentionValue) return;
-		const id = activeChannel.id;
-		retentionValue = value;
-		await updateChannelSettings(id, { autoDeleteAfter: normalizeMessageRetentionDuration(value) });
-		// The control reflects the server-confirmed policy, not a speculative selection that
-		// might fail to persist while this device is offline.
-		await tick();
-		if (mounted) retentionValue = dmRetentionChoice(get(channels).find((entry) => entry.id === id) ?? activeChannel);
+		const pick = pickedRetention = { id: activeChannel.id, value };
+		await updateChannelSettings(pick.id, { autoDeleteAfter: normalizeMessageRetentionDuration(value) });
+		if (pickedRetention === pick) pickedRetention = null;
 	}
 
 	/** The button in the header: with an AI account here the person first reads what it loses. */

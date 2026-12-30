@@ -18,7 +18,8 @@
 import type { E2eeRoomStatus } from '../e2ee';
 import type { Translate } from '../i18n/translate';
 import { privacyWords, retentionFact, retentionLabel } from '../privacy/privacyState';
-import { DEFAULT_DM_RETENTION, MESSAGE_RETENTION_PRESETS } from '../../../../shared/messageRetention.js';
+import { roomRetention } from '../retentionDisplay';
+import { MESSAGE_RETENTION_PRESETS } from '../../../../shared/messageRetention.js';
 
 // ---------------------------------------------------------------------------- sending paused
 
@@ -214,11 +215,13 @@ export interface DmRetentionOption {
 /** '' is "until deleted" (the server's null); everything else is a preset such as '24h'. */
 export const DM_RETENTION_FOREVER = '';
 
-/** The lifetime a conversation uses now: '' when kept until deleted, else its preset. */
-export function dmRetentionChoice(channel: { autoDeleteAfter?: unknown } | null | undefined): string {
-	const value = channel?.autoDeleteAfter;
-	if (value === null || String(value) === 'forever') return DM_RETENTION_FOREVER;
-	return typeof value === 'string' && value ? value : DEFAULT_DM_RETENTION;
+/**
+ * The lifetime a conversation uses now: '' when kept until deleted, else its preset. Null when the
+ * server has not said: mind that '' and null are both falsy and mean very different things.
+ */
+export function dmRetentionChoice(channel: { autoDeleteAfter?: unknown } | null | undefined): string | null {
+	const kept = roomRetention(channel);
+	return kept === 'forever' ? DM_RETENTION_FOREVER : kept;
 }
 
 /**
@@ -232,16 +235,18 @@ export function dmRetentionOptions(t?: Translate): DmRetentionOption[] {
 
 /**
  * The lifetime said as the retention chip says it (§9.2): "Kept until someone deletes them",
- * "Kept 24 hours". Never a privacy claim.
+ * "Kept 24 hours". Never a privacy claim. While it is not known, only what the control is for.
  */
-export function dmRetentionPhrase(value: string, t?: Translate): string {
+export function dmRetentionPhrase(value: string | null, t?: Translate): string {
+	if (value === null) return t ? t('chset.lifetime_label') : 'Message lifetime';
 	return retentionLabel(value || 'forever', t) ?? value;
 }
 
 /** The control's accessible name. It starts with the visible words ("Kept 24 hours") so voice
  *  control can target what it sees (WCAG 2.5.3), then says what choosing does. */
-export function dmRetentionControlLabel(value: string, t?: Translate): string {
+export function dmRetentionControlLabel(value: string | null, t?: Translate): string {
 	const kept = dmRetentionPhrase(value, t);
+	if (value === null) return kept;
 	return t ? t('dmconv.change_kept', { values: { kept } }) : `${kept}. Change how long new messages are kept`;
 }
 

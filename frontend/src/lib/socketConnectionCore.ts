@@ -6,7 +6,7 @@
 import { aiListChanged } from './aiListNews';
 import { awayForUpdate, setDowntime } from './downtime';
 import { endMember, hideMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
-import { roomsAfterAnswer } from './channelListAnswer';
+import { roomOverKnown, roomsAfterAnswer } from './channelListAnswer';
 import { landingRoom } from './channelTypes';
 import { selfInRoster } from './selfInRoster';
 import { getStoredDbUserId } from './authSession';
@@ -974,7 +974,7 @@ export class SocketManager {
 							).catch(error => console.warn('[Socket] Could not close revoked voice channel:', error));
 						}
 					}
-					channels.set(visible.map(channel => ({ ...previous.get(channel.id), ...channel })));
+					channels.set(visible.map(channel => roomOverKnown(previous.get(channel.id), channel)));
 					for (const id of Object.keys(get(channelMessages))) if (!isRun(id) && !allowed.has(id)) { _forgetHistory(id); _forgetPins(id); }
 					channelMessages.update(current => withoutRooms(current, id => !allowed.has(id)));
 					_updatePinnedChannels();

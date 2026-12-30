@@ -250,6 +250,8 @@ export interface CreateChannelResponse {
 	ai_space?: string;
 	/** What was saved. An older server drops it and answers null. */
 	description?: string | null;
+	/** As on `Channel`; an older server does not say it. */
+	autoDeleteAfter?: string | null;
 }
 
 /** Empty: everybody, and as the server is set. */

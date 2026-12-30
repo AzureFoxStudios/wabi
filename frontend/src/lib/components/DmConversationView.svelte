@@ -18,13 +18,14 @@
 	import { openMediaAlbumsSurface } from '$lib/mediaAlbumsWorkspace';
 	import { _ } from '$lib/i18n';
   import { afterUpdate, createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
-  import { get, writable } from 'svelte/store';
+  import { writable } from 'svelte/store';
   import { layoutStore } from '$lib/layoutStore';
   import { selectedDmChannelId, dmOtherUser, isMobile } from '$lib/layoutStoreStates';
   import { followGrowth } from '$lib/actions/followGrowth';
   import { isOwnMessage } from '$lib/messageDelivery';
   import { channelMessagesStore, channelHasNewerHistory, channelMissedMessages, currentUser, channels, users, serverMembers, connected, getSocket, joinChannel, loadHistory, loadLatestHistory, markChannelAsRead, socket, updateChannelSettings } from '$lib/socket';
   import { isLiveRetention, normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
+  import { roomRetention } from '$lib/retentionDisplay';
   import { brandName } from '$lib/branding';
   import { callMode, incomingCall, isInCall, outgoingCall } from '$lib/callingStateStores';
   import { callRefusalKey, isGuestAccount } from '$lib/guestAccount';
@@ -132,22 +133,19 @@
   $: filteredMessages = filterMessages(messages, '', Number.POSITIVE_INFINITY);
   $: pinnedMessages = pinnedIn(messages, $channelPins[channelId ?? '']);
   $: channelDisplayName = isGroup ? (channel?.name || $_('dmconv.group_message')) : (otherUser?.username || otherUser?.handle || $_('dm_hub.recipient_unavailable'));
-  $: selectedRetention = dmRetentionChoice(channel);
-  // The control shows the server-confirmed lifetime: a choice that fails to save snaps back.
-  let retentionValue = '';
-  $: retentionValue = selectedRetention;
+  // The control shows what the server says about this chat, and a pick only while it is being saved.
+  // So one that fails to save snaps back, also to "not known" (null).
+  let pickedRetention: { id: string; value: string } | null = null;
+  let retentionValue: string | null = null;
+  $: retentionValue = pickedRetention && pickedRetention.id === channel?.id ? pickedRetention.value : dmRetentionChoice(channel);
   $: retentionWords = dmRetentionPhrase(retentionValue, $_);
-  // The popover's Kept fact only when the room says (never a guessed default).
-  $: retentionKnown = Boolean(channel) && channel?.autoDeleteAfter !== undefined;
-  $: retentionPolicy = retentionKnown ? (selectedRetention || 'forever') : null;
   $: retentionOptions = dmRetentionOptions($_);
 
   async function setRetention(value: string): Promise<void> {
-    if (!channelId || !channel || value === retentionValue) return;
-    retentionValue = value;
-    await updateChannelSettings(channelId, { autoDeleteAfter: normalizeMessageRetentionDuration(value) });
-    await tick();
-    retentionValue = dmRetentionChoice(get(channels).find((entry) => entry.id === channelId) ?? channel);
+    if (!channel || value === retentionValue) return;
+    const pick = pickedRetention = { id: channel.id, value };
+    await updateChannelSettings(pick.id, { autoDeleteAfter: normalizeMessageRetentionDuration(value) });
+    if (pickedRetention === pick) pickedRetention = null;
   }
 
   // "Keep new messages for": one radio menu, the same rows on desktop and in the phone sheet.
@@ -624,7 +622,7 @@
                 <PrivacyBadge
           variant="popover-trigger"
           input={{ channelType: isGroup ? 'group' : 'dm', policy: e2eeStatus }}
-          retention={retentionPolicy}
+          retention={roomRetention(channel)}
           showRetention={false}
           room={channelDisplayName}
           placement="bottom"

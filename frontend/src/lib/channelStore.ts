@@ -16,6 +16,7 @@ import { getAuthToken, getStoredDbUserId, getStoredUsername, authSessionGenerati
 import { getServerUrl } from './serverUrl';
 import { accountPreferenceKey } from './openingSurfacePreference';
 import { showToast } from './toast';
+import { _ } from './i18n';
 import { sharedReorderBatch } from './channelReorder';
 import { captureGroupAccess, groupMembership } from './groupAccess';
 
@@ -166,7 +167,7 @@ export function switchChannel(channelId: string): void {
 	if (currentChannelId !== channelId) {
 		const previousChannel = get(channels).find((channel) => channel.id === currentChannelId);
 		currentChannel.set(channelId);
-		if ((previousChannel?.autoDeleteAfter as string | null | undefined) === 'live') {
+		if (previousChannel?.autoDeleteAfter === 'live') {
 			void import('./messageStore').then(({ channelMessages }) => {
 				channelMessages.update((state) => {
 					const next = { ...state };
@@ -204,6 +205,7 @@ export async function createChannel(
 				type: (created.channel_type || channelType || 'text') as Channel['type'],
 				...(created.description ? { description: created.description } : {}),
 				...(created.force_spoiler != null ? { forceSpoiler: created.force_spoiler } : {}),
+				...(created.autoDeleteAfter !== undefined ? { autoDeleteAfter: created.autoDeleteAfter } : {}),
 				...(nestedParent ? { parentId: nestedParent } : {})
 			} as Channel;
 			channels.update((list) => list.some((c) => c.id === next.id)
@@ -375,7 +377,8 @@ export async function updateChannelSettings(channelId: string, settings: {
 		try {
 			await persistRetentionChoice(channelId, settings.autoDeleteAfter);
 		} catch (error) {
-			showToast(error instanceof Error ? error.message : 'Retention could not be saved.', 'error');
+			console.warn('[channelStore] The message lifetime was not saved:', error);
+			showToast(get(_)('file_offers.save_error'), 'error');
 			return;
 		}
 	}

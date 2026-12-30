@@ -118,6 +118,7 @@ export function community(now: number): Channel[] {
       members: [people[0].id, people[1].id],
       otherUser: people[1],
       memberUsers: [people[0], people[1]],
+      autoDeleteAfter: "24h",
     },
   ];
 }

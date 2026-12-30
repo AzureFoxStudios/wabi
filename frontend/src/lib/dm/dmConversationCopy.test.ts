@@ -147,12 +147,21 @@ describe('dmEncryptionError: plain words, never the raw message', () => {
 });
 
 describe('message lifetime', () => {
-	test('null and forever read as kept until deleted; a missing value is the DM default', () => {
+	test('null and forever read as kept until deleted; a day has one name', () => {
 		expect(dmRetentionChoice({ autoDeleteAfter: null })).toBe(DM_RETENTION_FOREVER);
 		expect(dmRetentionChoice({ autoDeleteAfter: 'forever' })).toBe(DM_RETENTION_FOREVER);
 		expect(dmRetentionChoice({ autoDeleteAfter: '7d' })).toBe('7d');
-		expect(dmRetentionChoice({})).toBe('24h');
-		expect(dmRetentionChoice(null)).toBe('24h');
+		expect(dmRetentionChoice({ autoDeleteAfter: '1d' })).toBe('24h');
+	});
+
+	test('a server that does not say it gets no time put in its mouth', () => {
+		for (const chat of [{}, null, undefined, { autoDeleteAfter: undefined }, { autoDeleteAfter: '' }, { autoDeleteAfter: 'soon' }]) {
+			const choice = dmRetentionChoice(chat);
+			expect(choice).toBeNull();
+			// The menu opens and says what it is for. No row is ticked, "until someone deletes them" least of all.
+			expect(dmRetentionOptions().filter((option) => option.value === choice)).toEqual([]);
+			for (const words of [dmRetentionPhrase(choice), dmRetentionControlLabel(choice)]) expect(words).toBe('Message lifetime');
+		}
 	});
 
 	test('the choices keep every preset and are sentence-case menu rows', () => {
@@ -181,6 +190,7 @@ describe('message lifetime', () => {
 		const says = (id: string, options?: { values?: Record<string, unknown> }) => `${id}(${Object.values(options?.values ?? {}).join()})`;
 		expect(dmRetentionPhrase('24h', says)).toBe('privacy.retention.kept_for(privacy.duration.hour_many(24))');
 		expect(dmRetentionControlLabel(DM_RETENTION_FOREVER, says)).toBe('dmconv.change_kept(privacy.retention.forever())');
+		for (const words of [dmRetentionPhrase(null, says), dmRetentionControlLabel(null, says)]) expect(words).toBe('chset.lifetime_label()');
 		for (const option of dmRetentionOptions(says)) expect(option.label).toMatch(/^privacy\./);
 	});
 });
