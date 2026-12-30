@@ -305,6 +305,14 @@ test('a device removed from the account registers again under a new identity', a
 	}
 });
 
+test('a browser that cannot put a time limit on a request (Safari before 16) asks without one', async () => {
+	const { timeout } = AbortSignal;
+	try {
+		(AbortSignal as any).timeout = undefined;
+		expect(await getE2eeRoomStatus(channel, false)).toMatchObject({ enabled: true });
+	} finally { AbortSignal.timeout = timeout; }
+});
+
 const halfway = () => new Response(new ReadableStream({ start(body) { body.enqueue(enc.encode('{"ena')); body.error(new Error('timed out')); } }), { status: 200 });
 const noAnswer = (): Response => { throw new TypeError('Failed to fetch'); };
 const OF_NO_USE = [halfway, () => new Response('', { status: 200 }), () => new Response('{}', { status: 200 }), () => new Response('{"error":"Too many requests"}', { status: 429 })];
