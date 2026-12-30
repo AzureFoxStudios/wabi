@@ -4,6 +4,7 @@ import { requestVoiceAdmission, requestGroupCallAnswer, requestGroupCallStart, r
 import { _, currentLocale } from './i18n';
 import { getVoiceAdmission, isMutedByRoom, keepRoomMute, keptRoomMute, setMutedByRoom, updateVoiceRestrictions, voiceAdmissionBlocksMicrophone } from './voiceAdmissionState';
 import { voiceRestrictionText } from './voiceRestrictionText';
+import { NoMediaHereError } from './noMediaHere';
 import { VoiceTimeoutError, voiceTimeoutText } from './voiceTimeout';
 import { registerCallSocketOwner } from './callSocketLifecycle';
 import { directCallName } from './callSessionTypes';
@@ -62,14 +63,13 @@ import { clearActiveAudioCaptureSession,
 	prepareActiveAudioCaptureSession,
 	getActiveAudioCaptureSession,
 	getRTCConfig,
-	requestCameraStream
+	requestCameraStream,
+	assertMediaDevicesAvailable
 } from './audioCapture';
 import {
-	startAudioMonitoring,
 	startLocalSpeakingMonitor,
 	startRemoteSpeakingMonitor,
 	stopAllRemoteSpeakingMonitors,
-	stopAudioMonitoring,
 	stopLocalSpeakingMonitor,
 	stopRemoteSpeakingMonitor
 } from './callingAudioMonitors';
@@ -148,8 +148,7 @@ export type {
 	EffectiveAudioProcessingMode,
 	DspAudioPipeline,
 	LocalAudioCaptureSession,
-	SpeakingMonitor,
-	AudioAnalyzer
+	SpeakingMonitor
 } from './callingTypes';
 export {
 	activeCalls,
@@ -593,7 +592,7 @@ export function revokeGroupCall(channelId: string): void {
 		get(localStream)?.getTracks().forEach(track => track.stop());
 		localStream.set(null);
 		clearActiveAudioCaptureSession(); // disposes even a late getUserMedia result
-		stopLocalSpeakingMonitor(); stopAudioMonitoring('local'); stopPerformanceGuard();
+		stopLocalSpeakingMonitor(); stopPerformanceGuard();
 		isLocalSpeaking.set(false);
 		isInCall.set(false); callMode.set(null); channelCallPanelOpen.set(false);
 		connectionState.set('idle'); stopCallDiagnosticsPolling('idle');
@@ -1302,7 +1301,6 @@ function finalizeLocalCallEndState(): void {
 		localScreenStream.set(null);
 	}
 
-	stopAudioMonitoring('local');
 	isLocalSpeaking.set(false);
 
 	isInCall.set(false);
@@ -2065,6 +2063,8 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 	const hasPrimaryVoiceChannel = Boolean(activeVoiceChannelId);
 
 	try {
+		// Nobody hears of a visit that a page without a microphone could not keep up.
+		assertMediaDevicesAvailable();
 		// Admission precedes microphone permission, optimistic UI and all media
 		// routes. Socket.IO handlers are async: emit order is not completion.
 		await requestVoiceAdmission(socket, channelId, alreadyInCall || hasPrimaryVoiceChannel, ensureChannelMembership, signal);
@@ -2559,10 +2559,7 @@ async function enterEstablishedGroupCall(
 		connectionState.set('signaling');
 		giveMicrophoneToCall();
 		isVideoOff.set(!Boolean(stream?.getVideoTracks()[0]));
-		if (stream) {
-			startLocalSpeakingMonitor(stream);
-			startAudioMonitoring('local', stream, true);
-		}
+		if (stream) startLocalSpeakingMonitor(stream);
 		startPerformanceGuard();
 		syncSpatialAudioGraph();
 		if (options.playJoinSound !== false) {
@@ -2671,8 +2668,13 @@ function beginGroupCall(
 		startedAt: Date.now(), status: 'connecting', scope: 'group', localDisplayName
 	});
 	run.operation = (async () => {
+		let asked = false;
 		try {
+			// First of all: a page that gets no microphone rings nobody, and an answer it can't
+			// give leaves this person's other devices ringing.
+			assertMediaDevicesAvailable();
 			let alreadyEstablished = false;
+			asked = true;
 			if (callerId) await requestGroupCallAnswer(socket, channelId, callerId, isVideoCall, ensureChannelMembership, run.controller.signal);
 			else alreadyEstablished = await requestGroupCallStart(socket, channelId, isVideoCall, ensureChannelMembership, run.controller.signal);
 			checkGroupRun(run);
@@ -2718,7 +2720,7 @@ function beginGroupCall(
 			if (groupCallRun === run) {
 				// Same-connection cleanup only. Never buffer a leave that could
 				// later remove a fresh call after reconnect or re-add.
-				if (socket.connected && socket.id === run.socketId && run.access()) socket.emit('group-call-leave', { channelId });
+				if (asked && socket.connected && socket.id === run.socketId && run.access()) socket.emit('group-call-leave', { channelId });
 				revokeGroupCall(channelId);
 				if (!(error instanceof DOMException && error.name === 'AbortError')) {
 					callOfflineNotice.set(error instanceof Error ? error.message : 'Could not join the group call');
@@ -2776,10 +2778,7 @@ export function beginEstablishedDirectCall(): boolean {
 	});
 	connectionState.set('signaling');
 	outgoingCall.set(null);
-	if (stream) {
-		startLocalSpeakingMonitor(stream);
-		startAudioMonitoring('local', stream, true);
-	}
+	if (stream) startLocalSpeakingMonitor(stream);
 	startPerformanceGuard();
 	syncSpatialAudioGraph();
 	callSessionManager.setFocus(directCallSessionKey(pending.targetUserId || ''));
@@ -2857,9 +2856,6 @@ export async function answerCall(
 			startPerformanceGuard();
 			syncSpatialAudioGraph();
 			playCallActionSound('join', sessionSoundOptionsFor(directCallSessionKey(callerId)));
-
-			// Start monitoring local audio
-			startAudioMonitoring('local', stream, true);
 
 			const localName = options.localDisplayName?.trim() || `${brandName} User`;
 			if (plan) beginDirectRoute(socket, callerId, plan, localName);
@@ -4107,18 +4103,12 @@ export function isSfuMediaTransportActive(): boolean {
 // ============================================================================
 
 function handleMediaError(error: DOMException | Error, action: string) {
-	const message = error?.message || String(error);
-	const insecure =
-		message.includes('mediaDevices') ||
-		message.includes('secure context') ||
-		message.includes('127.0.0.1');
-	if (insecure) {
-		showToast(
-			`Cannot ${action === 'starting' ? 'start' : 'answer'} call: mic/camera API is blocked. Open ${brandName} at http://127.0.0.1:5173 (or HTTPS), not a plain LAN IP over HTTP.`,
-			'error'
-		);
+	if (error instanceof NoMediaHereError) {
+		callOfflineNotice.set(null); // it says that the connection is to blame
+		showToast(error.message, 'error');
 		return;
 	}
+	const message = error?.message || String(error);
 	if (error instanceof DOMException && error.name === 'NotAllowedError') {
 		showToast(`Permission denied: Please allow camera and microphone access to ${action === 'starting' ? 'start' : 'answer'} a call.`, 'error');
 	} else if (error instanceof DOMException && error.name === 'NotFoundError') {

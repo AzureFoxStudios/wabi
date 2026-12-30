@@ -303,12 +303,15 @@ pub(super) async fn save(
         )
         .await
 }
+fn what_it_can_do(on: &Capabilities, admin: bool) -> Json<Value> {
+    Json(json!({"documents":true,"sheets":on.sheets,"present":on.present,"officeConversion":on.present&&conversion::configured(),"sheetRules":sheet_rules::RULES,"admin":admin}))
+}
 async fn capabilities(State(state): State<WorkspaceState>, auth: AuthUser) -> Result<Json<Value>> {
     let authorization = crate::channel_access::admit_mutation(&state.app, &auth).await?;
     let operation_state = state.app.clone();
     authorization.run(&operation_state, async move {
     admit(&state,&auth).await?;let capabilities=caps(&state)?;
-    Ok(Json(json!({"documents":true,"sheets":capabilities.sheets,"present":capabilities.present,"officeConversion":capabilities.present&&conversion::configured(),"admin":state.app.is_admin(auth.user_id).await})))
+    Ok(what_it_can_do(&capabilities,state.app.is_admin(auth.user_id).await))
 
     }).await
 }
@@ -324,7 +327,7 @@ async fn set_capabilities(
     let _turn=turn;registered(&state,&auth).await?;if !state.app.is_admin(auth.user_id).await{return Err(AppError::Forbidden("Server administrator required".into()));}
     let old=state.app.wdb.workspace_get("settings")?;
     state.app.wdb.workspace_put(auth.user_id as u64,"settings",old.as_ref().map_or(0,|row|row.revision),old.as_ref().map_or(auth.user_id as u64,|row|row.owner_user_id),serialize(&capabilities)?).await?;
-    Ok(Json(json!({"documents":true,"sheets":capabilities.sheets,"present":capabilities.present,"officeConversion":capabilities.present&&conversion::configured(),"admin":true})))
+    Ok(what_it_can_do(&capabilities,true))
 
     }).await
 }

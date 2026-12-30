@@ -10,6 +10,7 @@ import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
 import { waitForState } from './office-state-wait.mjs';
 import { historyOf, pages, personOnline } from './history-pages.mjs';
+import { runInPage } from './smoke-shell.mjs';
 
 const COUNT = 420;
 const app = await startApp(chromium);
@@ -43,7 +44,7 @@ try {
 		const page = await app.tab(context, owner);
 		const errors = [];
 		page.on('pageerror', (error) => errors.push(error.message));
-		const go = (room) => page.evaluate(async (room) => (await import('/src/lib/channelNavigation.ts')).openChannel(room), room);
+		const go = (room) => runInPage(page, async (room) => (await import('/src/lib/channelNavigation.ts')).openChannel(room), room);
 		const words = (text) => page.locator('.messages').getByText(text, { exact: true }).first().waitFor();
 		const toast = (text) => page.getByText(text).first().waitFor();
 		const view = historyOf(page);
@@ -170,17 +171,17 @@ try {
 		await words('the only one here');
 		await go(long);
 		await words(`live on ${name}`);
-		await page.evaluate(async (room) => (await import('/src/lib/channelPins.ts')).loadPins(room), long);
+		await runInPage(page, async (room) => (await import('/src/lib/channelPins.ts')).loadPins(room), long);
 		await page.locator('.pins').waitFor();
 		await page.evaluate(() => { const box = document.querySelector('.messages'); box.scrollTop = box.scrollHeight; });
 		const pinButton = page.locator('.stage-a__pins, [aria-controls][aria-haspopup="dialog"]').filter({ has: page.locator('.w-count') }).first();
 		if (await pinButton.count() && await pinButton.isVisible()) {
 			await pinButton.click();
 			await page.locator('.stage-pop__jump').first().click();
-		} else await page.evaluate(async ({ room, id }) => (await import('/src/lib/messageLinks.ts')).openMessage(room, id), { room: long, id: said[60] });
+		} else await runInPage(page, async ({ room, id }) => (await import('/src/lib/messageLinks.ts')).openMessage(room, id), { room: long, id: said[60] });
 		await standsAt(said[60], 'the pinned message');
 		// While one room gives way to the next, what leaves can stand behind the new rows for a moment.
-		await page.evaluate(async ({ room, id }) => {
+		await runInPage(page, async ({ room, id }) => {
 			const box = document.querySelector('.messages');
 			const live = box.querySelector(':scope > .messages-pane');
 			const leaving = live.cloneNode(true);
@@ -204,9 +205,9 @@ try {
 
 		await view.toLatest(long);
 		await words(`about line 80, ${name}`);
-		await page.evaluate(async () => (await import('/src/lib/components/chat/ChatHeader.svelte')).setChatSearchQuery('line 123'));
+		await runInPage(page, async () => (await import('/src/lib/components/chat/ChatHeader.svelte')).setChatSearchQuery('line 123'));
 		await page.waitForTimeout(100);
-		await page.evaluate(async () => {
+		await runInPage(page, async () => {
 			const { chatStageInfo } = await import('/src/lib/components/chat/ChatHeader.svelte');
 			let info; chatStageInfo.subscribe((now) => { info = now; })();
 			info.onToggleFullHistory();
@@ -228,7 +229,7 @@ try {
 		// 8. The connection drops while somebody reads far back: they keep their place, and what
 		//    changed meanwhile is there.
 		const place = (await inView())[1];
-		await page.evaluate(async () => (await import('/src/lib/socketConnection.ts')).getSocket().io.engine.close());
+		await runInPage(page, async () => (await import('/src/lib/socketConnection.ts')).getSocket().io.engine.close());
 		peer.emit('edit-message', { channelId: long, messageId: said[124], newText: `changed away, ${name}` });
 		await words(`changed away, ${name}`);
 		await page.waitForTimeout(500);

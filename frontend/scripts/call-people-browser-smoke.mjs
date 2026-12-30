@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { callWalk, startCallLab, until } from './call-lab.mjs';
 
-const lab = await startCallLab(chromium, { mode: 'auto' });
+const lab = await startCallLab(chromium, { mode: 'auto', talk: true });
 const { step, person, ringing, decline, reconnects, end } = callWalk(lab, 'auto');
 
 try {
@@ -20,6 +20,13 @@ try {
 		const shown = people.find((person) => person.name === other.name);
 		return shown.speaking === true && !shown.muted;
 	});
+
+	/** The mark stays between two words. One gap of the machine's own is allowed: it goes and comes back. */
+	const steady = async (one, other) => {
+		const changes = await one.markChanges(other);
+		console.log(`        the mark on ${other.name} came or went ${changes} times in four seconds on ${one.name}'s screen`);
+		assert.ok(changes <= 2, `the mark on ${other.name} came or went ${changes} times in four seconds on ${one.name}'s screen`);
+	};
 
 	await step('a call of two: each sees the other, by name, and who speaks', async () => {
 		await lab.connect(ann, bob);
@@ -55,8 +62,7 @@ try {
 		await start(cat);
 		for (const [one, other] of [[ann, cat], [cat, ann]]) {
 			await speaks(one, other, 'after cat came back', [other, bob]);
-			const changes = await one.markChanges(other);
-			assert.ok(changes <= 4, `the mark on ${other.name} came or went ${changes} times in four seconds on ${one.name}'s screen`);
+			await steady(one, other);
 		}
 	}, { fresh: false });
 	await step('two connections break, one right after the other: everybody is back on every screen', async () => {
@@ -67,7 +73,7 @@ try {
 			}));
 		}, { channelId, id: bob.stable });
 		const bobIsBack = reconnects(bob);
-		await ann.page.evaluate(() => window.isGone);
+		await Promise.race([ann.page.evaluate(() => window.isGone), new Promise((_, reject) => setTimeout(reject, 20_000, new Error("bob did not leave ann's list")))]);
 		await reconnects(ann); await bobIsBack;
 		for (const [one, ...others] of [[ann, bob, cat], [bob, ann, cat], [cat, ann, bob]]) await shows(one, others, 'with new connections');
 		await bob.hangUp();
@@ -82,6 +88,7 @@ try {
 			const screen = await ann.screen();
 			return screen.people.some((shown) => shown.name === ann.name && shown.speaking) || screen;
 		});
+		await steady(ann, ann);
 	});
 } finally { await lab.stop(); }
 end();
