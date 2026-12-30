@@ -439,7 +439,7 @@
 				</button>
 			{/if}
 			<div class="dm-conversation-composer" class:gated={Boolean(sendGate)}>
-				{#if channelId}<AlbumsAgreement {channelId} variant="notice" onOpenAlbums={openMediaAlbumsSurface} />{/if}
+				{#if channelId}<AlbumsAgreement {channelId} variant="notice" onOpenAlbums={() => openMediaAlbumsSurface(channelId)} />{/if}
 				{#if e2eeError && !(sendGate?.kind === 'checking' && e2eeError.action === 'check')}
 					<div class="w-notice dm-notice" role="alert">
 						<Icon name="alert" size={16} />

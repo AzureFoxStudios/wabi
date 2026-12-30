@@ -9,7 +9,10 @@
 	import { mayOfferItemRemoval } from './albumItemRemoval';
 	import { coverAgain, isCovered, uncover } from '$lib/spoilers';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { channels, currentChannel, currentUser, sendMessage } from '$lib/socket';
+	import { channels, currentChannel, currentUser, getDMOtherUser, sendMessage, userLookup } from '$lib/socket';
+	import { centerDmChannelId } from '$lib/layoutStoreStates';
+	import { mediaAlbumsRoom } from '$lib/mediaAlbumsWorkspace';
+	import { getMediaAlbumScope } from '../chat/fileHandlers';
 
 	export let variant: 'compact' | 'full' = 'compact';
 	import { getAuthToken as getSessionAuthToken } from '$lib/authSession';
@@ -54,8 +57,10 @@
 		import { isDesktopTauri } from '$lib/tauri-platform';
 		import { socket as liveSocket } from '$lib/socket';
 
-	$: activeChannel = $channels.find((channel) => channel.id === $currentChannel) || null;
-	$: scopeType = (activeChannel?.type === 'dm' || activeChannel?.type === 'group' ? 'dm' : 'channel') as MediaAlbumScopeType;
+	// The chat the page was opened from, else what the stage holds: a private chat lies over the channel.
+	$: activeChannel = [variant === 'full' ? $mediaAlbumsRoom : '', $centerDmChannelId, $currentChannel]
+		.map((id) => (id ? $channels.find((channel) => channel.id === id) : undefined)).find(Boolean) ?? null;
+	$: scopeType = (getMediaAlbumScope(activeChannel)?.scopeType ?? 'channel') as MediaAlbumScopeType;
 	$: scopeId = activeChannel?.id || '';
 	$: scopeKey = scopeId ? `${scopeType}:${scopeId}` : '';
 	// Albums are server-readable (file names, captions, the files themselves). A DM or group with
@@ -95,7 +100,8 @@
 	$: scopeLabel = (() => {
 		if (!scopeId) return $_('media_albums.select_channel');
 		if (scopeType === 'dm') {
-			return activeChannel?.name ? $_('media_albums.conversation_albums_named', { values: { name: activeChannel.name } }) : $_('media_albums.conversation_albums');
+			const name = (activeChannel?.type === 'dm' ? getDMOtherUser(activeChannel, $currentUser, $userLookup)?.username : null) || activeChannel?.name;
+			return name ? $_('media_albums.conversation_albums_named', { values: { name } }) : $_('media_albums.conversation_albums');
 		}
 		return activeChannel?.name ? $_('media_albums.channel_albums_named', { values: { name: activeChannel.name } }) : $_('media_albums.channel_albums');
 	})();
@@ -488,9 +494,9 @@
 			if (`${scopeType}:${scopeId}` !== scopeKeyAtStart) return;
 			albums = nextAlbums;
 			albumsRead = true;
-			const albumIds = new Set(nextAlbums.map((album) => album.id));
+			const albumIds = new Set(nextAlbums.map((album) => String(album.id)));
 			albumPreviewMap = Object.fromEntries(
-				Object.entries(albumPreviewMap).filter(([albumId]) => albumIds.has(Number(albumId)))
+				Object.entries(albumPreviewMap).filter(([albumId]) => albumIds.has(albumId))
 			);
 
 			if (nextAlbums.length === 0) {
@@ -805,6 +811,7 @@
 	});
 
 	onDestroy(() => {
+		if (variant === 'full') mediaAlbumsRoom.set('');
 		boundAlbumsSocket?.off('e2ee-room-updated', onRoomUpdated);
 		boundAlbumsSocket = null;
 		if (autoRefreshTimer) {
@@ -878,6 +885,7 @@
 				aria-label={$_('media_albums.new_album_name')}
 				maxlength="80"
 				on:keydown={(event) => {
+					if (event.isComposing || event.keyCode === 229) return;
 					if (event.key === 'Enter') {
 						event.preventDefault();
 						void createAlbumFromInput();

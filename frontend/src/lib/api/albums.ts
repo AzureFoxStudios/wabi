@@ -105,6 +105,21 @@ export async function listMediaAlbums(
 	scopeId: string,
 	limit = 100
 ): Promise<MediaAlbum[]> {
+	// Albums made while uploading in a group used to be filed under 'channel', and the server lists one word
+	// at a time. Both have to answer: with half a list an album that exists looks like it is gone.
+	const words: MediaAlbumScopeType[] = scopeType === 'dm' && !/^dm[-_]/.test(scopeId) ? ['dm', 'channel'] : [scopeType];
+	const lists = await Promise.all(words.map((word) => listAlbumsFiledUnder(token, word, scopeId, limit)));
+	if (lists.length === 1) return lists[0];
+	const albums = [...new Map(lists.flat().map((album) => [album.id, album])).values()];
+	return albums.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
+}
+
+async function listAlbumsFiledUnder(
+	token: string,
+	scopeType: MediaAlbumScopeType,
+	scopeId: string,
+	limit: number
+): Promise<MediaAlbum[]> {
 	const params = new URLSearchParams({
 		scopeType,
 		scopeId,

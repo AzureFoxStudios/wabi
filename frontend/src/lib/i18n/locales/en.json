@@ -6809,6 +6809,7 @@
     "file_too_large": "File too large! Maximum size is 1GB per file. \"{name}\" is {size}MB",
     "photo_too_large": "Photo too large (max 10MB). Please try again.",
     "audio_too_large": "Audio too large (max 10MB). Please try again.",
+    "capture_waits": "Something else is still being sent. This one waits here until you press send.",
     "upload_failed": "Failed to upload files. Please try again.",
     "upload_stopped": "Upload stopped. Nothing was posted, and your files are still selected. What was already sent stays on the server.",
     "emoji_panel_failed": "The emoji and GIF panel didn't load.",

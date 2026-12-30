@@ -37,7 +37,15 @@ export function settleComposerUpload(
     text: captionUnchanged ? '' : draft.text,
     entities: captionUnchanged ? [] : draft.entities,
     reply: draft.reply?.id === submitted.reply?.id ? null : draft.reply,
-    spoiler: clearSpoiler && draft.spoiler === submitted.spoiler ? false : draft.spoiler,
+    // The mark is the card's: with files still waiting in it, they would go out uncovered.
+    spoiler: clearSpoiler && !files.length && draft.spoiler === submitted.spoiler ? false : draft.spoiler,
     createAlbum: albumUnchanged ? false : draft.createAlbum,
     albumName: albumUnchanged ? '' : draft.albumName };
+}
+
+/** A photo or recording sent from its own dialog goes at once and alone. What waits in the card, or an
+ * edit, keeps its words, reply and album. A cover chosen for the card covers the capture too. */
+export function captureDraft(draft: ComposerDraft, file: File): ComposerDraft {
+  const alone = { ...draft, files: [file], createAlbum: false, albumName: '' };
+  return draft.files.length || draft.editing ? { ...alone, text: '', entities: [], reply: null } : alone;
 }

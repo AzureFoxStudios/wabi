@@ -1156,7 +1156,7 @@
 	}
 
 	function openAlbumPanel(): void {
-		openMediaAlbumsSurface();
+		openMediaAlbumsSurface(activeChannelId);
 	}
 
 	function getAlbumAnnouncementStatusLabel(meta: AlbumAnnouncementMeta, itemCount = 0): string {

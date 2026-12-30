@@ -1,4 +1,5 @@
-import type { Emoji } from '$lib/socket';
+import type { MediaAlbumScopeType } from '$lib/api';
+import { isPrivateConversationType } from '$lib/privacy/privacyState';
 
 export interface FilePreview {
 	file: File;
@@ -52,15 +53,7 @@ export function buildDefaultUploadAlbumName(channelName: string | undefined, mes
 	return snippet ? `${base} - ${snippet}` : base;
 }
 
-export interface MediaAlbumScope {
-	scopeType: string;
-	scopeId: string | null;
-}
-
-export function getMediaAlbumScope(channel: { type: string; id: string } | undefined): MediaAlbumScope | null {
-	if (!channel) return null;
-	return {
-		scopeType: channel.type === 'dm' ? 'dm' : 'channel',
-		scopeId: channel.id
-	};
+/** The word the server files a room's albums under: 'dm' for every private conversation, groups too. */
+export function getMediaAlbumScope(channel: { type?: string | null; id: string } | null | undefined): { scopeType: MediaAlbumScopeType; scopeId: string } | null {
+	return channel ? { scopeType: isPrivateConversationType(channel.type) ? 'dm' : 'channel', scopeId: channel.id } : null;
 }

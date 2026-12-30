@@ -41,7 +41,7 @@ export interface UploadOrchestratorContext {
 	albumScopeType: MediaAlbumScopeType | null;
 	albumScopeId: string | null;
 	/** When set, files are added to this existing album instead of a new one. */
-	targetAlbumId: number | null;
+	targetAlbum: { id: number; name: string } | null;
 	getCompressionMetadata: (file: File) => UploadVideoCompressionMetadata | undefined;
 	/** `exact` is the same percentage before rounding: a third of three files is one whole file. */
 	onProgress: (pct: number, exact: number) => void;
@@ -72,7 +72,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 		albumName,
 		albumScopeType,
 		albumScopeId,
-		targetAlbumId,
+		targetAlbum,
 		getCompressionMetadata,
 		onProgress
 	} = ctx;
@@ -98,6 +98,12 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 		if (e2eeEligible) {
 			const encrypted = await encryptAttachmentForChannel(channelId, file);
 			if (encrypted) {
+				// Albums are server-side indexes containing attachment names/captions. Do
+				// not quietly punch a metadata hole through E2EE; encrypted albums can be a
+				// separate feature later. Said before the first byte goes up, not after the last.
+				if (createAlbum) {
+					throw new Error('Shared albums are not available inside an E2EE conversation because the current album index is server-readable.');
+				}
 				e2eeUpload = true;
 				uploadFile = encrypted.file;
 				attachmentEncryption = encrypted.metadata;
@@ -140,20 +146,13 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 		});
 	}
 
-	// Albums are server-side indexes containing attachment names/captions. Do
-	// not quietly punch a metadata hole through E2EE; encrypted albums can be a
-	// separate feature later.
-	if (e2eeUpload && createAlbum) {
-		throw new Error('Shared albums are not available inside an E2EE conversation because the current album index is server-readable.');
-	}
-
-	let createdAlbumName: string | null = null;
+	let sharedAlbumName: string | null = null;
 	if (createAlbum && authToken && albumScopeType && albumScopeId) {
 		assertCurrent();
-		if (targetAlbumId != null) {
+		if (targetAlbum) {
 			for (const f of uploadedFiles) {
 				assertCurrent();
-				await addMediaAlbumItem(authToken, targetAlbumId, {
+				await addMediaAlbumItem(authToken, targetAlbum.id, {
 					attachmentUrl: f.fileUrl,
 					attachmentName: f.fileName,
 					attachmentSize: f.fileSize,
@@ -162,6 +161,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 					...(markAsSpoiler ? { spoiler: true } : {})
 				}, { signal: ctx.signal, isCurrent: ctx.isCurrent });
 			}
+			sharedAlbumName = targetAlbum.name;
 		} else {
 			const finalAlbumName = albumName.trim() || 'Upload';
 			const album = await createMediaAlbum(authToken, {
@@ -180,7 +180,7 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 					...(markAsSpoiler ? { spoiler: true } : {})
 				}, { signal: ctx.signal, isCurrent: ctx.isCurrent });
 			}
-			createdAlbumName = album.name;
+			sharedAlbumName = album.name;
 		}
 	}
 	assertCurrent();
@@ -204,8 +204,8 @@ export async function orchestrateUpload(ctx: UploadOrchestratorContext): Promise
 		};
 	}
 
-	const fallbackText = createdAlbumName
-		? `Shared ${uploadedFiles.length} photos in album "${createdAlbumName}"`
+	const fallbackText = sharedAlbumName
+		? `Shared ${uploadedFiles.length} photos in album "${sharedAlbumName}"`
 		: `Shared ${uploadedFiles.length} files`;
 
 	return {

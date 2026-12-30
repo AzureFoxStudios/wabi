@@ -62,7 +62,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { MAP_ADDON_ID } from '$lib/mapWorkspace';
 	import { MODEL_VIEWPORT_ADDON_ID } from '$lib/modelViewportTab';
 	import { READER_ADDON_ID } from '$lib/readerWorkspace';
-	import { MEDIA_ALBUMS_ADDON_ID } from '$lib/mediaAlbumsWorkspace';
+	import { MEDIA_ALBUMS_ADDON_ID, mediaAlbumsRoom } from '$lib/mediaAlbumsWorkspace';
 	import { PLANNER_ADDON_ID } from '$lib/plannerWorkspace';
 	import { NOTES_ADDON_ID, openNotesSurface } from '$lib/notesWorkspace';
 	import StageBar from '$lib/components/StageBar.svelte';
@@ -549,6 +549,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		activeView = 'chat';
 		// The picker owns the center only; keep docked DM conversations intact.
 		layoutStore.closeCenterDm();
+		// Its words belong to the channel they stand under, so Media shows that channel's albums again.
+		mediaAlbumsRoom.set('');
 		selectWorkspaceView(view);
 	}
 

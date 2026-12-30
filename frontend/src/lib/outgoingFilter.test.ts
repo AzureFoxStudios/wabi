@@ -40,7 +40,7 @@ test('every field that sends words asks the filter', () => {
 	const composer = './components/chat/ChatComposer.svelte';
 	expect(part(composer, 'function outgoing(')).toContain('filterOutgoing(');
 	expect(part(composer, 'async function handleSubmit(')).toMatch(/filterOutgoing\([^]*editMessage\([^]*outgoing\(typed\)/);
-	for (const sends of ['async function handleGifSelect(', 'async function uploadSelectedFiles(']) expect(part(composer, sends)).toContain('outgoing(');
+	for (const sends of ['async function handleGifSelect(', 'async function uploadDraft(']) expect(part(composer, sends)).toContain('outgoing(');
 	expect(part('./components/MessageList.svelte', 'function saveEdit(')).toMatch(/filterOutgoing\([^]*editMessage\(/);
 	expect(part('./components/QuickResourcesPanel.svelte', 'async function sendMicroDm(')).toMatch(/filterOutgoing\([^]*sendMessage\(/);
 });

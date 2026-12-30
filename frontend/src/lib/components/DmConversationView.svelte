@@ -810,7 +810,7 @@
         </div>
       </div>
     {:else if channelId}
-      <AlbumsAgreement {channelId} variant="notice" onOpenAlbums={openMediaAlbumsSurface} />
+      <AlbumsAgreement {channelId} variant="notice" onOpenAlbums={() => openMediaAlbumsSurface(channelId)} />
     {/if}
     {#if !sendGate}
     {#key `${context}:${$currentUser?.dbUserId || $currentUser?.id || ''}:${channelId}`}
