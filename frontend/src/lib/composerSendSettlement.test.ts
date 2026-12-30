@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ComposerDraftMemory } from './composerDrafts';
 import { sendComposerBatch } from './composerSendBatch';
-import { settleComposerUpload } from './composerSendSettlement';
+import { captureDraft, settleComposerUpload } from './composerSendSettlement';
 import type { ComposerDraft } from './composerDraftState';
 
 const attachment = () => new File(['same bytes'], 'attachment.txt', { type: 'text/plain', lastModified: 1 });
@@ -84,4 +84,46 @@ describe('attachment handoff settlement', () => {
     expect(replacement.read()).toBe(submitted);
     expect(replacement.isSending()).toBe(false);
   });
+});
+
+describe('a photo or recording from its own dialog', () => {
+  const recording = new File(['sound'], 'audio.weba', { type: 'audio/webm' });
+
+  test('goes alone, and what waits in the card keeps its words, reply, cover and album', () => {
+    const waiting = draft([attachment(), attachment()]);
+    const sent = captureDraft(waiting, recording);
+    expect(sent.files[0]).toBe(recording);
+    expect(sent.files.length).toBe(1);
+    expect(sent).toMatchObject({ text: '', reply: null, createAlbum: false });
+    // The card is covered, so the photo taken for it is too.
+    expect(sent.spoiler).toBe(true);
+    expect(settleComposerUpload({ ...waiting, files: [...waiting.files, recording] }, sent, true)).toEqual(waiting);
+  });
+
+  test('takes the typed words along when nothing else waits', () => {
+    const typed = draft([]);
+    const sent = captureDraft(typed, recording);
+    expect(sent.text).toBe('caption');
+    expect(settleComposerUpload({ ...typed, files: [recording] }, sent, true)).toMatchObject({ files: [], text: '', reply: null, spoiler: false });
+  });
+
+  test('leaves a line for Wabi in the field', () => {
+    const line = { ...draft([]), text: '/pay 5 pizza' };
+    const sent = captureDraft(line, recording, true);
+    expect(sent).toMatchObject({ files: [recording], text: '', reply: { id: 'submitted-reply' } });
+    expect(settleComposerUpload({ ...line, files: [recording] }, sent, true)).toMatchObject({ files: [], text: '/pay 5 pizza' });
+  });
+
+  test('leaves an edit alone', () => {
+    const edit = { ...draft([]), text: 'half an edit', reply: null, editing: { id: 'mine' } as ComposerDraft['editing'] };
+    const sent = captureDraft(edit, recording);
+    expect(sent.text).toBe('');
+    expect(settleComposerUpload({ ...edit, files: [recording] }, sent, true)).toMatchObject({ files: [], text: 'half an edit', editing: { id: 'mine' } });
+  });
+});
+
+test('files that still wait in the card stay covered when the ones before them have gone out', () => {
+  const submitted = draft([attachment()]);
+  const later = attachment();
+  expect(settleComposerUpload({ ...submitted, files: [...submitted.files, later] }, submitted, true)).toMatchObject({ files: [later], spoiler: true });
 });

@@ -62,7 +62,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { MAP_ADDON_ID } from '$lib/mapWorkspace';
 	import { MODEL_VIEWPORT_ADDON_ID } from '$lib/modelViewportTab';
 	import { READER_ADDON_ID } from '$lib/readerWorkspace';
-	import { MEDIA_ALBUMS_ADDON_ID } from '$lib/mediaAlbumsWorkspace';
+	import { MEDIA_ALBUMS_ADDON_ID, mediaAlbumsRoom } from '$lib/mediaAlbumsWorkspace';
 	import { PLANNER_ADDON_ID } from '$lib/plannerWorkspace';
 	import { NOTES_ADDON_ID, openNotesSurface } from '$lib/notesWorkspace';
 	import StageBar from '$lib/components/StageBar.svelte';
@@ -100,6 +100,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { voiceTimeoutText } from '$lib/voiceTimeout';
 	import { showToast, toast, type ToastHandle } from '$lib/toast';
 	import { workspaceViewSelect, workspaceActivityBadge } from '$lib/workspaceViewBridge';
+	import { signOutOfShell } from '$lib/signOut';
 
 	// Phase 4 boot optimization: non-first-paint surfaces load on first
 	// activation. Only .svelte components go lazy; utility-module imports
@@ -548,6 +549,8 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		activeView = 'chat';
 		// The picker owns the center only; keep docked DM conversations intact.
 		layoutStore.closeCenterDm();
+		// Its words belong to the channel they stand under, so Media shows that channel's albums again.
+		mediaAlbumsRoom.set('');
 		selectWorkspaceView(view);
 	}
 
@@ -807,6 +810,9 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 		closeMobileYou();
 		dispatch('logout');
 	}
+	// "/logout" in a message field signs out the same way (commands/roomCommandRun.ts).
+	signOutOfShell.set(signOutFromYou);
+	onDestroy(() => signOutOfShell.set(null));
 
 	function handleWabiNavigate(event: Event): void {
 		const detail = (event as CustomEvent).detail || {};
@@ -1814,7 +1820,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 						</div>
 						<div class="center-dm-thread">
 							{#if $layoutStore.centerDmChannelId}
-								<DmConversationView context="center" channelIdProp={$layoutStore.centerDmChannelId} otherUserProp={$centerDmOtherUser} channelProp={$centerGroupChannel} />
+								<DmConversationView context="center" channelIdProp={$layoutStore.centerDmChannelId} otherUserProp={$centerDmOtherUser} channelProp={$centerGroupChannel} on:openSettings={(event) => openSettings(event.detail?.paymentSurface ?? null)} />
 							{:else}
 								<div class="center-dm-empty">
 									<Icon name="dm" size={28} />
@@ -1833,7 +1839,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 					{/if}
 				{:else}
 					<Chat
-						on:logout
 						on:openSettings={(event) => openSettings(event.detail?.paymentSurface ?? null)}
 					/>
 				{/if}

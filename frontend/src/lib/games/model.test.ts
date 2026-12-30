@@ -26,5 +26,14 @@ describe('game request ownership',()=>{
   });
   test('dispose aborts every in-flight request',async()=>{let signal:AbortSignal|undefined;const c=createGameClient(initial,((_,o)=>new Promise((_resolve,reject)=>{signal=o?.signal as AbortSignal;signal.addEventListener('abort',()=>reject(new TypeError('cancelled')));})) as unknown as typeof fetch);const pending=c.request('/games/me');c.dispose();expect(signal!.aborted).toBe(true);await expect(pending).rejects.toThrow('Session changed');});
   test('a failed mutation is never automatically retried',async()=>{let count=0;const c=createGameClient(initial,(async()=>{count++;throw new TypeError('network');}) as unknown as typeof fetch);await expect(c.request('/games/me','PUT',{})).rejects.toThrow('reload before retrying');expect(count).toBe(1);});
+  test('an answer that is not from Wabi is a line that failed, not a riddle',async()=>{
+    const answer=(body:string,status:number)=>createGameClient(initial,(async()=>new Response(body,{status})) as unknown as typeof fetch);
+    for(const [body,status] of [['<html>Bad gateway</html>',502],['',502],['<html>Hello</html>',200]] as const) {
+      await expect(answer(body,status).request('/games/me')).rejects.toThrow('Could not load games');
+      await expect(answer(body,status).request('/games/me','PUT',{})).rejects.toThrow('reload before retrying');
+    }
+    // Refused for certain: nothing was saved.
+    await expect(answer('Not Found',404).request('/games/me')).rejects.toMatchObject({message:'Request failed (404)',status:404});
+  });
   test('server conflicts preserve a useful error',async()=>{const c=createGameClient(initial,(async()=>new Response('{"error":"Game selections changed. Reload before saving."}',{status:409})) as unknown as typeof fetch);await expect(c.request('/games/me','PUT',{})).rejects.toThrow('Reload before saving');});
 });

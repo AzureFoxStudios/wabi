@@ -17,7 +17,7 @@ import { getServerUrl, normalizeServerUrl } from './serverUrl';
 import { messageDeliveries, UNCONFIRMED_MESSAGE } from './messageDelivery';
 import { MESSAGE_QUEUE_OWNERSHIP_ERROR } from './wabidb/queue/groupPolicy';
 import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, prepareIncomingE2eeMessage } from './e2ee';
-import { E2EE_OBSERVED, E2EE_READ, isE2eeRead, keepE2eeRead, rememberE2eeRead } from './e2eeEnvelope';
+import { E2EE_OBSERVED, E2EE_READ, isE2eeObserved, isE2eeRead, keepE2eeRead, rememberE2eeRead, sealedBesideWords } from './e2eeEnvelope';
 import { shouldAttemptE2eeForChannelType } from './e2eeChannelPolicy';
 import { findRow, inRuns, roomOf, rowsAt, runsOf } from './historyRuns';
 import { showToast } from './toast';
@@ -151,7 +151,8 @@ function updateOptimisticMessage(channelId: string, matcher: (message: Message) 
 		const nextMessages = existing.map((message) => {
 			if (!matcher(message)) return message;
 			changed = true;
-			return { ...message, ...patch };
+			// The echo of an edit made here brings the envelope this device sealed: its words are known.
+			return keepE2eeRead(message, { ...message, ...patch });
 		});
 		return changed ? nextMessages : existing;
 	}));
@@ -425,30 +426,39 @@ export function rejectPendingEdit(messageId: string, error?: string): boolean {
 	return true;
 }
 
-export async function editMessage(channelId: string, messageId: string, newText: string): Promise<void> {
+/** True once the new words are on their way or wait for the connection. False when nothing changed; the person has been told why. */
+export async function editMessage(channelId: string, messageId: string, newText: string): Promise<boolean> {
 	const sock = getSocket();
-	if (!sock) return;
+	if (!sock) {
+		showToast('Not connected. The message was not changed.', 'error');
+		return false;
+	}
 	const matches = (m: Message) => m.id === messageId;
 	newText = plainUploadText(newText);
 
 	let wireText = newText;
 	if (await shouldAttemptE2eeForChannel(channelId)) {
 		try {
-			const encrypted = await encryptMessageForChannel(channelId, newText, 'text', {});
+			const row = findRow(get(channelMessages), channelId, messageId);
+			const kept = sealedBesideWords(row);
+			if (!kept) throw new Error('This message is not opened here.');
+			const encrypted = await encryptMessageForChannel(channelId, newText, kept.type, kept.options);
 			if (encrypted) wireText = encrypted.wireText;
+			else if (isE2eeObserved(row)) throw new Error('A sealed message is never replaced by readable words.');
 			// An encrypted edit marks the row (privacy/contentEgress.ts), even when it replaces an
 			// older plaintext message: the new text must not reach previews or embeds before the echo.
 			rememberPendingEdit(channelId, messageId);
+			const sealed = encrypted ? { encrypted: true, e2ee: true, e2eeVerified: true, e2eeEpoch: encrypted.epoch } : {};
 			updateOptimisticMessage(channelId, matches, {
 				text: newText,
 				isEdited: true,
-				...(encrypted ? { encrypted: true, e2ee: true, e2eeVerified: true, e2eeEpoch: encrypted.epoch, [E2EE_OBSERVED]: true,
-					[E2EE_READ]: { envelope: wireText, fields: { text: newText } } } : {})
+				...sealed,
+				...(encrypted ? { [E2EE_OBSERVED]: true, [E2EE_READ]: { envelope: wireText, fields: { ...kept.options, type: kept.type, text: newText, ...sealed } } } : {})
 			});
 		} catch (error) {
 			console.warn('[e2ee] edit not encrypted:', error);
 			showToast(encryptionFailureText(error, 'edit'), 'error');
-			return;
+			return false;
 		}
 	} else {
 		rememberPendingEdit(channelId, messageId);
@@ -465,9 +475,10 @@ export async function editMessage(channelId: string, messageId: string, newText:
 			payload: { channelId, messageId, newText: wireText }
 		});
 		updateOptimisticMessage(channelId, matches, { deliveryState: 'queued', deliveryError: undefined });
-		return;
+		return true;
 	}
 	sock.emit('edit-message', { channelId, messageId, newText: wireText });
+	return true;
 }
 
 /** A row hidden by a delete the server has not yet answered, and where it stood, so a refusal can put it back. */

@@ -4,50 +4,46 @@
 	import { createEventDispatcher, onDestroy, onMount, tick, untrack } from 'svelte';
 	import { composerDrafts, type ComposerDraft } from '$lib/composerDraftState';
 	import { sendComposerBatch } from '$lib/composerSendBatch';
-	import { settleComposerText, settleComposerUpload } from '$lib/composerSendSettlement';
+	import { captureDraft, settleComposerText, settleComposerUpload } from '$lib/composerSendSettlement';
 	import { captureGroupAccess } from '$lib/groupAccess';
 	import { get } from 'svelte/store';
 	import { channelMessages, channels, currentChannel, currentUser, editMessage, emojis, getDMOtherUser, sendMessage, sendTyping, userLookup, type Emoji, type Message, type MessageEntity, type User } from '$lib/socket';
 	import { isOwnMessage } from '$lib/userLookupStore';
-	import { pinChannel, unpinChannel } from '$lib/socket';
 	import { _ } from '$lib/i18n';
 	import { isMobile } from '$lib/layoutStoreStates';
-	import { showToast } from '$lib/toast';
+	import { showToast, toast, type ToastHandle } from '$lib/toast';
 	import { pasteTable } from '$lib/tablePaste';
 	import { appendHandoffText, composerHandoff, dismissComposerHandoff, takeComposerHandoff } from '$lib/composerHandoff';
 import { addQuickReactionCustomEmojiId } from '$lib/quickReactions';
 import type { MediaAlbum } from '$lib/api';
 	import { readSettingsCommand, settingsCommandIsComplete } from '$lib/commands/settingsCommands';
 	import { explainSettingsCommand, runSettingsCommand } from '$lib/commands/settingsCommandRun';
+	import { CommandRefusal, readRoomLine, readSaid, type RoomLine } from '$lib/commands/roomCommands';
+	import { prepareRoomCommand } from '$lib/commands/roomCommandRun';
+	import { expandInputWithChatAlias, isLoneAlias } from '$lib/chatEnhancements';
+	import { filterOutgoing } from '$lib/outgoingFilter';
 	import { getAuthToken } from '$lib/authSession';
 	import { composerEnhancementSettingsStore, splitMessageForSending } from '$lib/composerEnhancements';
 	import { gifCaptionerSettingsStore } from '$lib/gifCaptionerSettings';
 	import { previewUnicodeEmojiConversion, unicodeEmojiSettingsStore } from '$lib/unicodeEmojis';
 	import { emoteToken, scanShortcodes } from '$lib/emojiShortcodes';
 	import { loadPlaceRegistry, rebaseMessageEntitiesForText, reconcileMessageEntities, splitEntitiesForChunks } from '$lib/placeRegistry';
-	import { createDM, dmPanelSignal, getDMChannelIdForUser } from '$lib/socket';
-	import { openFullMapTab } from '$lib/mapWorkspace';
-	import { openModelViewportSurface } from '$lib/modelViewportTab';
-	import { openReaderSurface } from '$lib/readerWorkspace';
-	import { pushLocalDirectionsCard } from '$lib/directionsAssist';
 	import AudioRecorder from '../AudioRecorder.svelte';
 	import CameraCapture from '../CameraCapture.svelte';
-	import { executeChatCommand } from './commandExecutor';
 	import EditReplyStatus from './EditReplyStatus.svelte';
 	import { buildDefaultUploadAlbumName, buildPreviewEntries, enforcePreviewBudget, formatFileMb, getMediaAlbumScope, isAlbumEligibleFile, revokePreviewUrl } from './fileHandlers';
 	import FileUploadPreview from './FileUploadPreview.svelte';
 	import TextSuggestions from '../TextSuggestions.svelte';
-	import { chatProviders, proseProviders, type Completion } from '$lib/suggestions/providers';
+	import { chatProviders, privateChatProviders, proseProviders, type Completion } from '$lib/suggestions/providers';
 	import { placeComposerPicker } from '$lib/suggestions/placement';
 	import { applyMentionToInput } from './mentionSuggestions';
-	import { checkSendBurst, detectMessageKind, processAttachmentCaption, processOutgoingText } from './messageSend';
+	import { checkSendBurst, detectMessageKind, processOutgoingText } from './messageSend';
 	import { orchestrateUpload } from './uploadOrchestrator';
 	import { createArrivalRun } from '$lib/uploadArrival/run';
 	import { mayGetSmallCopy } from './smallCopy';
 	import { sharedIntoRoom, takeSharedIntoRoom, type SharedIntoRoom } from '$lib/share/sharedIntoRoom';
 	import { isAndroidApp, pickAndroidMedia } from '$lib/share/androidShare';
 	import VideoCompressionController from './VideoCompressionController.svelte';
-	import type { MediaAlbumScopeType } from '$lib/api';
 	import type { FilePreview } from './fileHandlers';
 	import type { E2eeRoomStatus } from '$lib/e2ee';
 	import Icon from '../ui/Icon.svelte';
@@ -58,6 +54,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { stageAiNotice, stagePrivacySummary } from './ChatHeader.svelte';
 	import { cachedE2eeStatus, refreshE2eeStatus } from '$lib/dm/dmE2eeState';
 	import { isPrivateConversationType, privacyStateFor, type PrivacyPolicy } from '$lib/privacy/privacyState';
+	import { userHasModeratorTools } from '$lib/moderationDeleteMode';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { getSocket } from '$lib/socket';
 	import { composerAiSpaceWords, composerChannelType, composerFieldLabel, composerPostingBlocked, composerPrivacyInput, composerReadsRoomStatus, composerRetention, composerRoomFact, holdComposerColophon } from './composerPrivacy';
@@ -84,7 +81,6 @@ import type { MediaAlbum } from '$lib/api';
 		replyingTo?: Message | null;
 		composerVisible?: boolean;
 		isTextareaFocused?: boolean;
-		onExecuteCommand: (cmd: string) => Promise<void>;
 		onOpenPaymentSheet: (prefill?: { amountInput?: string; description?: string; customerRef?: string }) => void;
 	}
 
@@ -102,7 +98,6 @@ import type { MediaAlbum } from '$lib/api';
 		replyingTo = $bindable(null),
 		composerVisible = $bindable(true),
 		isTextareaFocused = $bindable(false),
-		onExecuteCommand,
 		onOpenPaymentSheet
 	}: Props = $props();
 
@@ -114,8 +109,6 @@ import type { MediaAlbum } from '$lib/api';
 		opts?: Record<string, unknown>
 	) => void | Promise<{ ok: boolean; reason?: string } | void>;
 	const sendChatMessage = sendMessage as unknown as SendChatMessage;
-	const resolveDmChannelId = "" as unknown as (u: User | null, t: User) => string;
-	const openExistingDmSignal = dmPanelSignal as unknown as { set(v: { channelId: string; otherUser: User }): void };
 
 	// Chat keys the composer by identity/channel. Capture ownership once; never
 	// let a later channel selection redirect an upload or a split message.
@@ -124,7 +117,14 @@ import type { MediaAlbum } from '$lib/api';
 	const restoredDraft = draftOwner.initial;
 	let mounted = true;
 	let isSending = $state(draftOwner.isSending());
+	/** A command or an edit is on its way. After a moment the field says that it waits. */
 	let commandBusy = $state(false);
+	let commandSlow = $state(false);
+	$effect(() => {
+		if (!commandBusy) return;
+		const timer = setTimeout(() => (commandSlow = true), 600);
+		return () => { clearTimeout(timer); commandSlow = false; };
+	});
 	const operationCurrent = () => mounted && draftOwner.current();
 	let messageInput = $state(restoredDraft?.text || '');
 	let gifCaptionInput = $state(restoredDraft?.gifCaption || '');
@@ -157,7 +157,6 @@ import type { MediaAlbum } from '$lib/api';
 	/** Existing album the upload should be added to (0 = create new). */
 	let uploadTargetAlbumId = $state<number>(0);
 	let uploadAlbums: MediaAlbum[] = $state([]);
-	let uploadAlbumsLoadedForScope = $state('');
 	let isUploading = $state(false);
 	let uploadProgress = $state(0);
 	let uploadStatusLabel = $state('');
@@ -280,8 +279,8 @@ import type { MediaAlbum } from '$lib/api';
 	const newlineHintShown = $derived(isTextareaFocused && messageInput.length === 0);
 	const sendReady = $derived((selectedFiles.length > 0 || Boolean(messageInput.trim())) && !isUploading && !isSending && !commandBusy && sendCooldownUntil <= Date.now());
 	// With files selected the send key is the one way to send them, so it is named for what it
-	// will do ("Upload 3 files") instead of the message it would otherwise send.
-	const sendLabel = $derived(selectedFiles.length === 1 ? $_('chat.upload.upload_files_one', { values: { count: 1 } }) : selectedFiles.length > 1 ? $_('chat.upload.upload_files_many', { values: { count: selectedFiles.length } }) : $_('chat.compose.send_message'));
+	// will do ("Upload 3 files") instead of the message it would otherwise send. An edit goes first.
+	const sendLabel = $derived(editingMessage && messageInput.trim() ? $_('common.save') : selectedFiles.length === 1 ? $_('chat.upload.upload_files_one', { values: { count: 1 } }) : selectedFiles.length > 1 ? $_('chat.upload.upload_files_many', { values: { count: selectedFiles.length } }) : $_('chat.compose.send_message'));
 	const canCapture = typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia);
 	const attachItems = $derived.by<MenuEntry[]>(() => {
 		const items: MenuEntry[] = [{ id: 'file', label: $_('chat.compose.upload_file'), icon: 'upload', onSelect: () => fileInput?.click() }];
@@ -308,9 +307,16 @@ import type { MediaAlbum } from '$lib/api';
 	let composerCharCounterWarn = $derived(composerInputMaxLength > 0 && composerCharCount / composerInputMaxLength >= 0.9);
 	let gifCaptionDraftLength = $derived(gifCaptionInput.trim().length);
 	let gifCaptionDraftWarn = $derived(gifCaptionDraftLength > 0 && gifCaptionDraftLength / MAX_GIF_CAPTION_LENGTH >= 0.9);
-	let albumEligibleSelection = $derived(selectedFiles.length > 1 && selectedFiles.every(isAlbumEligibleFile));
+	// Albums are server-readable: a conversation with encryption on, or waiting for it, gets none from here.
+	const albumsKept = $derived(['experimental-encryption', 'encryption-pending'].includes(privacyStateFor(privacyInput)));
+	let albumEligibleSelection = $derived(!albumsKept && selectedFiles.length > 1 && selectedFiles.every(isAlbumEligibleFile));
+	const suggestedAlbumName = $derived(albumEligibleSelection ? buildDefaultUploadAlbumName($channels.find(ch => ch.id === effectiveChannel)?.name || effectiveChannel, expandInputWithChatAlias(messageInput), markAsSpoiler) : '');
+	let suggestedBefore = '';
+	// The name follows the words and the cover until somebody changes it.
+	$effect(() => { const next = suggestedAlbumName; untrack(() => { if (createAlbumFromUpload && uploadAlbumName === suggestedBefore) uploadAlbumName = next; }); suggestedBefore = next; });
+	// Not during an upload: a recording that goes out alone passes through the selection.
 	$effect(() => {
-		if (!albumEligibleSelection && createAlbumFromUpload) { createAlbumFromUpload = false; uploadAlbumName = ''; }
+		if (!isUploading && !albumEligibleSelection && createAlbumFromUpload) { createAlbumFromUpload = false; uploadAlbumName = ''; }
 	});
 	$effect(() => { const p = previewUnicodeEmojiConversion(messageInput, $emojis as unknown as Emoji[]); unicodeComposerPreview = p.convertedText; unicodeComposerPreviewTokens = p.convertedTokens; });
 	$effect(() => { const p = previewUnicodeEmojiConversion(gifCaptionInput, $emojis as unknown as Emoji[]); unicodeGifCaptionPreview = p.convertedText; unicodeGifCaptionPreviewTokens = p.convertedTokens; });
@@ -414,7 +420,7 @@ import type { MediaAlbum } from '$lib/api';
 	function handleKeyDown(e: KeyboardEvent) {
 		if (messageInput.startsWith('/') && !e.isComposing && e.keyCode !== 229) {
 			if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.key)) commandRowMarked = true;
-			else if (e.key === 'Enter' && !e.shiftKey && !commandRowMarked && settingsCommandIsComplete(messageInput)) { e.preventDefault(); void handleSubmit(); return; }
+			else if (e.key === 'Enter' && !e.shiftKey && !commandRowMarked && (settingsCommandIsComplete(messageInput) || isLoneAlias(messageInput))) { e.preventDefault(); void handleSubmit(); return; }
 		}
 		if (e.isComposing || e.keyCode === 229 || e.defaultPrevented || suggestions?.handleKey(e)) return;
 		if (e.key === 'ArrowUp' && !messageInput.trim() && !editingMessage) { e.preventDefault(); startEditingLastMessage(); }
@@ -432,10 +438,23 @@ import type { MediaAlbum } from '$lib/api';
 		const text = e.clipboardData?.getData('text');
 		if (text && text.trim()) handleInput();
 	}
-	function resolveOutgoingAttachmentCaption(): string | null { if (!gifCaptionerEnabled) return ''; const src = gifCaptionerDedicatedCaptionFieldEnabled ? gifCaptionInput : messageInput; return processAttachmentCaption(src, { maxLength: MAX_GIF_CAPTION_LENGTH, writeUpperCaseEnabled, unicodeEmojisEnabled, emojis: $emojis as unknown as Emoji[] }); }
+	/**
+	 * Typed words as they go out, the same for a message and for words sent with a file or a GIF: "/me" and
+	 * "/spoiler" said that way, capitals and emoji as set in Settings, and the chat filter over all of it.
+	 * Null when the filter keeps them back; the person has been told then, and their words stay where they are.
+	 */
+	function outgoing(typed: string) {
+		const said = readSaid(typed);
+		const words = filterOutgoing(processOutgoingText(said?.words ?? typed.trim(), { writeUpperCaseEnabled, unicodeEmojisEnabled, emojis: $emojis as unknown as Emoji[] }));
+		if (words === null) return null;
+		const dress = said?.dress ?? ((text: string) => text);
+		return { words, dress, text: dress(words), spoiler: Boolean(said?.spoiler) };
+	}
 	function cancelEdit() { editingMessage = null; messageInput = ''; resetComposerEntityState(); if (textareaElement) textareaElement.style.height = 'auto'; }
 	function cancelReply() { replyingTo = null; }
 	function clearAfterSend() { messageInput = ''; resetComposerEntityState(); suggestions?.close(); showMediaMenu = false; sendCooldownMessage = ''; sendTyping(false, effectiveChannel); if (typingTimeout) clearTimeout(typingTimeout); if (textareaElement) textareaElement.style.height = 'auto'; textareaElement?.focus(); }
+	/** Before something opens that may close this field: until it is drawn empty, a closing field still reads the old words and would keep them as its draft. */
+	async function emptyField(): Promise<void> { clearAfterSend(); await tick(); }
 	function admitSend(): boolean {
 		if (sendCooldownUntil > Date.now()) {
 			sendCooldownMessage = SEND_COOLDOWN_WORDS;
@@ -457,85 +476,112 @@ import type { MediaAlbum } from '$lib/api';
 		}
 		return true;
 	}
-	async function handleSubmit() {
+	let question: ToastHandle | null = null;
+	$effect(() => { void messageInput; return () => { question?.dismiss(); question = null; }; });
+	/** A line for Wabi instead of the room. It leaves the field only once Wabi can do what it says. */
+	async function runRoomLine(line: RoomLine): Promise<void> {
+		suggestions?.close();
+		const inputAtSubmit = messageInput;
+		if (line.kind === 'ask') {
+			const words = $_(`room_cmd.${line.about}`, { values: { typed: line.typed, name: line.name } });
+			if (line.about === 'needs_words') { question = toast(words, { tone: 'warning' }); return; }
+			question = toast(words, { tone: 'warning', timeout: 8000, action: $_('room_cmd.send_as_message'), onAction: () => { if (messageInput === inputAtSubmit) void handleSubmit(true); } });
+			return;
+		}
+		if (line.name === 'help') {
+			// The list that opens on "/" is the help.
+			messageInput = '/'; resetComposerEntityState();
+			await tick();
+			textareaElement?.focus(); textareaElement?.setSelectionRange(1, 1);
+			suggestions?.update();
+			return;
+		}
+		commandBusy = true;
+		try {
+			const act = await prepareRoomCommand(line, { channelId: draftChannel, openPaymentSheet: paymentButtonEnabled ? onOpenPaymentSheet : null });
+			if (!operationCurrent()) return;
+			// The field first, so that what opens keeps the focus it takes.
+			if (messageInput === inputAtSubmit) await emptyField();
+			void act();
+		} catch (error) {
+			if (!operationCurrent()) return;
+			if (!(error instanceof CommandRefusal)) console.error('[Command] Room command failed:', error);
+			toast(error instanceof CommandRefusal ? error.message : $_('chat_composer.command_not_sent'), { tone: 'warning' });
+		} finally {
+			commandBusy = false;
+		}
+	}
+	async function handleSubmit(asMessage = false) {
 		if (isSending || commandBusy || isUploading || !operationCurrent()) return;
 		const hasFiles = selectedFiles.length > 0;
 		const hasText = Boolean(messageInput.trim());
 		if (!hasFiles && !hasText) return;
+		// The person's own shortcut first, so that it can stand for a command. The field keeps what was typed.
+		const typed = editingMessage ? messageInput : expandInputWithChatAlias(messageInput);
 		// Before files, edits and the room's own commands: a settings command, mistyped or not, stays on this device.
-		const settingsCommand = readSettingsCommand(messageInput);
+		const settingsCommand = readSettingsCommand(typed);
 		if (settingsCommand) {
 			suggestions?.close();
 			if (explainSettingsCommand(settingsCommand)) return;
 			// The field first, so that Settings keeps the focus it takes. An edit it was typed into is dropped unsaved.
 			editingMessage = null;
-			clearAfterSend();
+			await emptyField();
 			try { await runSettingsCommand(settingsCommand); }
 			catch (error) { console.error('[Command] Settings command failed:', error); showToast($_('settings_cmd.failed'), 'error'); }
 			return;
 		}
+		const roomLine = asMessage || editingMessage ? null : readRoomLine(typed, userHasModeratorTools($currentUser));
+		if (roomLine) { await runRoomLine(roomLine); return; }
 		if (sendCooldownUntil > Date.now()) {
 			sendCooldownMessage = SEND_COOLDOWN_WORDS;
 			return;
 		}
-		if (hasFiles) {
+		// An edit first. The files beside it stay in their card for the next message.
+		if (hasFiles && !(editingMessage && hasText)) {
 			void uploadSelectedFiles();
 			return;
 		}
 		if (editingMessage) {
-			editMessage(effectiveChannel, editingMessage.id, messageInput.trim());
+			const { id } = editingMessage;
+			const edited = filterOutgoing(processOutgoingText(messageInput.trim(), { writeUpperCaseEnabled: false, unicodeEmojisEnabled, emojis: $emojis as unknown as Emoji[] }));
+			if (edited === null) return;
+			commandBusy = true;
+			// An edit that did not leave stays open with its words, and the reason has been said.
+			const left = await editMessage(effectiveChannel, id, edited).finally(() => (commandBusy = false));
+			if (!left || !operationCurrent() || editingMessage?.id !== id || messageInput !== typed) return;
 			editingMessage = null;
 			clearAfterSend();
 			return;
 		}
 
-		const processed = processOutgoingText(messageInput.trim(), {
-			writeUpperCaseEnabled,
-			unicodeEmojisEnabled,
-			emojis: $emojis as unknown as Emoji[]
-		});
-		if (processed.blocked) {
-			showToast(processed.reason, 'warning');
-			return;
-		}
-		if (!processed.text) {
+		const out = outgoing(typed);
+		if (!out) return;
+		if (!out.words) {
 			showToast($_('chat_composer.empty_after_processing'), 'warning');
 			return;
 		}
 
 		if (!admitSend()) return;
 
-		if (processed.text.startsWith('/')) {
-			const inputAtSubmit = messageInput;
-			commandBusy = true;
-			try {
-				await onExecuteCommand(processed.text);
-				if (operationCurrent() && messageInput === inputAtSubmit) clearAfterSend();
-			} catch (error) {
-				if (operationCurrent()) showToast(error instanceof Error ? error.message : $_('chat_composer.command_not_sent'), 'error');
-			} finally {
-				commandBusy = false;
-			}
-			return;
-		}
-
 		if (!effectiveChannel) {
 			showToast($_('chat_composer.no_channel_selected'), 'error');
 			return;
 		}
 
-		const normalizedEntities = resolveOutgoingPlaceEntities(processed.text);
+		const text = out.text;
 		const replyId = replyingTo?.id;
-		const spoiler = markAsSpoiler;
+		const spoiler = markAsSpoiler || out.spoiler;
 
 		const payloads: Array<{ text: string; type: string; opts: Record<string, unknown> }> = [];
-		if (splitLargeMessagesEnabled && processed.text.length > splitLargeMessagesChunkSize) {
-			const chunks = splitMessageForSending(processed.text, splitLargeMessagesChunkSize);
+		if (splitLargeMessagesEnabled && out.words.length > splitLargeMessagesChunkSize) {
+			// Split first and dressed part by part, or a cover would lose its end at the seam.
+			const chunks = splitMessageForSending(out.words, splitLargeMessagesChunkSize).map(out.dress);
 			if (chunks.length === 0) {
 				showToast($_('chat_composer.unable_split'), 'error');
 				return;
 			}
-			const chunkEntities = splitEntitiesForChunks(processed.text, chunks, normalizedEntities);
+			const whole = chunks.join('\n');
+			const chunkEntities = splitEntitiesForChunks(whole, chunks, resolveOutgoingPlaceEntities(whole));
 			for (const [i, chunk] of chunks.entries()) {
 				payloads.push({
 					text: chunk,
@@ -551,10 +597,10 @@ import type { MediaAlbum } from '$lib/api';
 			// The shared send boundary encrypts exactly once, after message-kind
 			// detection. Encrypting here as well nested an E2EE envelope inside a
 			// second one and made the recipient see ciphertext after decryption.
-			const kind = detectMessageKind(processed.text, $emojis as unknown as Emoji[]);
+			const kind = detectMessageKind(text, $emojis as unknown as Emoji[]);
 			if (kind.type === 'emoji') {
 				payloads.push({
-					text: processed.text,
+					text,
 					type: 'emoji',
 					opts: {
 						emojiUrl: kind.emojiUrl,
@@ -565,12 +611,12 @@ import type { MediaAlbum } from '$lib/api';
 				});
 			} else {
 				payloads.push({
-					text: processed.text,
+					text,
 					type: 'text',
 					opts: {
 						replyTo: replyId,
 						isSpoiler: spoiler,
-						entities: normalizedEntities
+						entities: resolveOutgoingPlaceEntities(text)
 					}
 				});
 			}
@@ -613,19 +659,26 @@ import type { MediaAlbum } from '$lib/api';
 			}
 		} finally { transaction.finish(); recheckRoomPrivacy(); }
 	}
+	/** A line that asks Wabi for something. It is never the caption of a GIF, a photo or a recording. */
+	const forWabi = (typed: string) => Boolean(readSettingsCommand(typed) || readRoomLine(typed, userHasModeratorTools($currentUser)));
 	async function handleGifSelect(event: CustomEvent<string>) {
 		if (isSending || isUploading || !operationCurrent()) return;
 		const submittedInput = messageInput;
 		const submittedCaption = gifCaptionInput;
-		const caption = resolveOutgoingAttachmentCaption();
-		if (caption === null) return;
+		const dedicatedCaption = gifCaptionerDedicatedCaptionFieldEnabled;
+		// The words that go along. A line for Wabi, an edit and more than a caption holds stay in the field.
+		const typed = dedicatedCaption ? gifCaptionInput : expandInputWithChatAlias(messageInput);
+		const captioned = gifCaptionerEnabled && typed.trim().length <= MAX_GIF_CAPTION_LENGTH
+			&& (dedicatedCaption || (!editingMessage && !forWabi(typed)));
+		const out = outgoing(captioned ? typed : '');
+		if (!out) return;
+		const caption = out.text;
 		if (!effectiveChannel) {
 			showToast($_('chat_composer.no_channel_selected'), 'error');
 			return;
 		}
 		const submittedReplyId = replyingTo?.id;
 		const submittedSpoiler = markAsSpoiler;
-		const dedicatedCaption = gifCaptionerDedicatedCaptionFieldEnabled;
 		draftOwner.save(snapshotDraft());
 		const transaction = draftOwner.beginSend();
 		if (!transaction) return;
@@ -635,13 +688,14 @@ import type { MediaAlbum } from '$lib/api';
 			send: gifUrl => sendChatMessage(draftChannel, caption, 'gif', {
 				gifUrl,
 				replyTo: submittedReplyId,
-				isSpoiler: submittedSpoiler,
+				isSpoiler: submittedSpoiler || out.spoiler,
 				entities: resolveOutgoingPlaceEntities(caption)
 			}),
 			accepted: () => transaction.settle(draft => {
 				if (draft.text !== submittedInput || draft.gifCaption !== submittedCaption) return draft;
-				return { ...draft, text: dedicatedCaption ? draft.text : '', gifCaption: dedicatedCaption ? '' : draft.gifCaption,
-					entities: dedicatedCaption ? draft.entities : [],
+				const tookField = captioned && !dedicatedCaption;
+				return { ...draft, text: tookField ? '' : draft.text, gifCaption: captioned && dedicatedCaption ? '' : draft.gifCaption,
+					entities: tookField ? [] : draft.entities,
 					reply: draft.reply?.id === submittedReplyId ? null : draft.reply,
 					spoiler: !channelForceSpoiler && draft.spoiler === submittedSpoiler ? false : draft.spoiler };
 			})
@@ -736,34 +790,32 @@ import type { MediaAlbum } from '$lib/api';
 	}
 	function fileIdentity(file: File): string { return `${file.name}\u0000${file.size}\u0000${file.lastModified}`; }
 	function removeFile(index: number) { const removed = filePreviews[index]; revokePreviewUrl(removed?.preview); if (removed?.file) videoCompressionController?.deleteCompressionMetadata(removed.file); selectedFiles = selectedFiles.filter((_, i) => i !== index); filePreviews = filePreviews.filter((_, i) => i !== index); }
-	function handleAlbumUploadToggle(checked: boolean): void { createAlbumFromUpload = checked; if (!checked) { uploadAlbumName = ''; uploadTargetAlbumId = 0; return; } if (!uploadAlbumName.trim()) uploadAlbumName = buildDefaultUploadAlbumName($channels.find(ch => ch.id === effectiveChannel)?.name || effectiveChannel, messageInput); void loadUploadAlbums(); }
+	function handleAlbumUploadToggle(checked: boolean): void { createAlbumFromUpload = checked; uploadTargetAlbumId = 0; if (!checked) { uploadAlbumName = ''; return; } if (!uploadAlbumName.trim()) uploadAlbumName = suggestedAlbumName; void loadUploadAlbums(); }
 	async function loadUploadAlbums(): Promise<void> {
-		const activeChannel = $channels.find(ch => ch.id === effectiveChannel);
-		if (!activeChannel || !getAuthToken()) return;
-		const scopeType = (activeChannel.type === 'dm' || activeChannel.type === 'group' ? 'dm' : 'channel') as any;
-		const scopeId = activeChannel.id;
-		const scopeKey = `${scopeType}:${scopeId}`;
-		if (uploadAlbumsLoadedForScope === scopeKey) return;
+		const scope = getMediaAlbumScope($channels.find(ch => ch.id === effectiveChannel));
+		const token = getAuthToken();
+		if (!scope || !token) return;
 		try {
 			const { listMediaAlbums } = await import('$lib/api');
-			const token = getAuthToken();
-			if (!token) return;
-			uploadAlbums = await listMediaAlbums(token, scopeType, scopeId, 100);
-			uploadAlbumsLoadedForScope = scopeKey;
+			uploadAlbums = await listMediaAlbums(token, scope.scopeType, scope.scopeId, 100);
 		} catch {
 			uploadAlbums = [];
 		}
 	}
-	async function uploadSelectedFiles() {
-		if (selectedFiles.length === 0 || isUploading || isSending || !operationCurrent()) return;
-		const submitted = snapshotDraft();
+	async function uploadSelectedFiles() { await uploadDraft(snapshotDraft()); }
+	async function uploadDraft(submitted: ComposerDraft): Promise<void> {
+		if (submitted.files.length === 0 || isUploading || isSending || !operationCurrent()) return;
 		const activeChannel = $channels.find(ch => ch.id === effectiveChannel);
 		const dmOtherUser = activeChannel?.type === 'dm' ? getDMOtherUser(activeChannel, $currentUser, $userLookup) : null;
 		const dmOtherDbUserId = typeof dmOtherUser?.dbUserId === 'number' ? dmOtherUser.dbUserId : null;
 		const authToken = getAuthToken();
-		const albumScope = createAlbumFromUpload ? getMediaAlbumScope(activeChannel as {type:string; id:string} | undefined) : null;
-		if (createAlbumFromUpload && !authToken) { showToast($_('chat_composer.album_sign_in'), 'warning'); return; }
-		if (createAlbumFromUpload && !albumScope) { showToast($_('chat_composer.album_scope'), 'error'); return; }
+		const albumScope = submitted.createAlbum ? getMediaAlbumScope(activeChannel) : null;
+		const targetAlbum = submitted.createAlbum ? uploadAlbums.find(album => album.id === uploadTargetAlbumId) : undefined;
+		if (submitted.createAlbum && !authToken) { showToast($_('chat_composer.album_sign_in'), 'warning'); return; }
+		if (submitted.createAlbum && !albumScope) { showToast($_('chat_composer.album_scope'), 'error'); return; }
+		// Before anything goes up. "submitted" keeps the words as typed: the field is emptied by comparing with them.
+		const caption = outgoing(expandInputWithChatAlias(submitted.text));
+		if (!caption) return;
 		isUploading = true;
 		uploadStatusLabel = get(_)('chat.upload.uploading');
 		uploadProgress = 0;
@@ -772,8 +824,8 @@ import type { MediaAlbum } from '$lib/api';
 		uploadStop = stop; uploadStopState = 'ready';
 		const uploadCurrent = () => operationCurrent() && !stop.signal.aborted;
 		try {
-			const captionEntities = resolveOutgoingPlaceEntities(messageInput.trim());
-			const spec = await orchestrateUpload({ files: submitted.files, channelId: draftChannel, channelType: activeChannel?.type || 'channel', dmChannelId: activeChannel?.type === 'dm' ? activeChannel.id : undefined, dmOtherDbUserId, authToken, messageInput: submitted.text.trim(), replyToId: submitted.reply?.id, markAsSpoiler: submitted.spoiler, captionEntities, createAlbum: submitted.createAlbum, albumName: submitted.albumName, albumScopeType: (albumScope?.scopeType ?? null) as any, albumScopeId: albumScope?.scopeId ?? null, targetAlbumId: uploadTargetAlbumId > 0 ? uploadTargetAlbumId : null, getCompressionMetadata: f => videoCompressionController?.getCompressionMetadata(f), onProgress: (pct, exact) => { uploadProgress = pct; arrival.progress(exact); }, isCurrent: uploadCurrent, signal: stop.signal });
+			const captionEntities = resolveOutgoingPlaceEntities(caption.text);
+			const spec = await orchestrateUpload({ files: submitted.files, channelId: draftChannel, channelType: activeChannel?.type || 'channel', dmChannelId: activeChannel?.type === 'dm' ? activeChannel.id : undefined, dmOtherDbUserId, authToken, messageInput: caption.text, replyToId: submitted.reply?.id, markAsSpoiler: submitted.spoiler || caption.spoiler, captionEntities, createAlbum: submitted.createAlbum, albumName: submitted.albumName, albumScopeType: albumScope?.scopeType ?? null, albumScopeId: albumScope?.scopeId ?? null, targetAlbum: targetAlbum ?? null, getCompressionMetadata: f => videoCompressionController?.getCompressionMetadata(f), onProgress: (pct, exact) => { uploadProgress = pct; arrival.progress(exact); }, isCurrent: uploadCurrent, signal: stop.signal });
 			if (!operationCurrent()) return;
 			if (stop.signal.aborted) throw new Error('Upload stopped');
 			// The files are on the server and the message is being handed off: nothing is left to stop.
@@ -804,8 +856,16 @@ import type { MediaAlbum } from '$lib/api';
 		} finally { isUploading = false; uploadStop = null; uploadStopState = 'none'; uploadStatusLabel = ''; uploadProgress = 0; arrival.over(); }
 	}
 	function stopUpload(): void { if (!uploadStop || uploadStopState !== 'ready') return; uploadStopState = 'stopping'; uploadStatusLabel = get(_)('chat.upload.stopping'); arrival.stopping(); uploadStop.abort(); }
-	async function handlePhotoCapture(event: CustomEvent<Blob>) { const blob = event.detail; const file = new File([blob], `photo-${Date.now()}.jpg`, { type: 'image/jpeg' }); if (file.size > 10 * 1024 * 1024) { showToast($_('chat_composer.photo_too_large'), 'error'); return; } clearFilePreviews(); selectedFiles = [file]; filePreviews = buildPreviewEntries([file]); await uploadSelectedFiles(); showCameraCapture = false; showMediaMenu = false; }
-	async function handleAudioSend(event: CustomEvent<Blob>) { const blob = event.detail; const ext = blob.type.includes('webm') ? 'weba' : 'm4a'; const file = new File([blob], `audio-${Date.now()}.${ext}`, { type: blob.type }); if (file.size > 10 * 1024 * 1024) { showToast($_('chat_composer.audio_too_large'), 'error'); return; } clearFilePreviews(); selectedFiles = [file]; filePreviews = buildPreviewEntries([file]); await uploadSelectedFiles(); showAudioRecorder = false; showMediaMenu = false; }
+	async function handlePhotoCapture(event: CustomEvent<Blob>) { const blob = event.detail; const file = new File([blob], `photo-${Date.now()}.jpg`, { type: 'image/jpeg' }); if (file.size > 10 * 1024 * 1024) { showToast($_('chat_composer.photo_too_large'), 'error'); return; } await sendCapture(file); }
+	async function handleAudioSend(event: CustomEvent<Blob>) { const blob = event.detail; const ext = blob.type.includes('webm') ? 'weba' : 'm4a'; const file = new File([blob], `audio-${Date.now()}.${ext}`, { type: blob.type }); if (file.size > 10 * 1024 * 1024) { showToast($_('chat_composer.audio_too_large'), 'error'); return; } await sendCapture(file); }
+	/** It joins the card before it goes up, so one that does not get through waits there and is not lost. */
+	async function sendCapture(file: File): Promise<void> {
+		const submitted = captureDraft(snapshotDraft(), file, forWabi(expandInputWithChatAlias(messageInput)));
+		selectedFiles = [...selectedFiles, file];
+		filePreviews = [...filePreviews, ...buildPreviewEntries([file])];
+		if (isUploading || isSending) { showToast($_('chat_composer.capture_waits'), 'info'); return; }
+		await uploadDraft(submitted);
+	}
 	function ensureEmojiPickerLoaded(): void { if (EmojiPickerComponent || emojiPickerLoadPromise) return; emojiPickerLoadFailed = false; emojiPickerLoadPromise = import('../EmojiPicker.svelte').then(mod => { EmojiPickerComponent = mod.default; }).catch(err => { console.error('Failed to load EmojiPicker:', err); emojiPickerLoadFailed = true; }).finally(() => { emojiPickerLoadPromise = null; }); }
 	// The attach menu (ui/Menu) closes itself on an outside click, Esc or Tab.
 	function handleGlobalClick(event: MouseEvent) {
@@ -916,10 +976,10 @@ import type { MediaAlbum } from '$lib/api';
 				{/if}
 			</div>
 		{/if}
-		<TextSuggestions bind:this={suggestions} field={textareaElement} providers={editingMessage ? proseProviders : chatProviders}
+		<TextSuggestions bind:this={suggestions} field={textareaElement} providers={editingMessage ? proseProviders : isPrivateConversationType(roomType) ? privateChatProviders : chatProviders}
 			includeGames={!editingMessage} replace={insertSuggestion} />
-		<EditReplyStatus {editingMessage} {replyingTo} onCancelEdit={cancelEdit} onCancelReply={cancelReply} />
-		{#if filePreviews.length > 0 && !isUploading}<FileUploadPreview {filePreviews} bind:markAsSpoiler spoilerLocked={channelForceSpoiler} {albumEligibleSelection} {createAlbumFromUpload} bind:uploadAlbumName albums={uploadAlbums} bind:targetAlbumId={uploadTargetAlbumId} onAlbumTargetChange={(id) => (uploadTargetAlbumId = id)} buildDefaultUploadAlbumName={() => buildDefaultUploadAlbumName($channels.find(ch => ch.id === effectiveChannel)?.name || effectiveChannel, messageInput)} onAlbumUploadToggle={handleAlbumUploadToggle} onCancelUpload={clearFilePreviews} onRemoveFile={removeFile} />{/if}
+		<EditReplyStatus {editingMessage} {replyingTo} roomCovered={channelForceSpoiler} onCancelEdit={cancelEdit} onCancelReply={cancelReply} />
+		{#if filePreviews.length > 0 && !isUploading}<FileUploadPreview {filePreviews} bind:markAsSpoiler spoilerLocked={channelForceSpoiler} {albumEligibleSelection} {createAlbumFromUpload} bind:uploadAlbumName albums={uploadAlbums} bind:targetAlbumId={uploadTargetAlbumId} onAlbumTargetChange={(id) => (uploadTargetAlbumId = id)} {suggestedAlbumName} onAlbumUploadToggle={handleAlbumUploadToggle} onCancelUpload={clearFilePreviews} onRemoveFile={removeFile} />{/if}
 		{#if photoPreviewNotice && !isUploading}<p class="composer__notice" data-photo-preview-notice><Icon name="info" size={14} /><span>{$_('chat.compose.photo_preview_notice')}</span></p>{/if}
 		<div class="composer__sending" class:composer__sending--landing={$arrival.stage === 'landing'} style:height={$arrival.stage === 'landing' ? `${$arrival.height}px` : null} bind:this={sendingBox}>
 			{#if $arrival.views && $arrival.stage !== 'idle'}
@@ -944,6 +1004,7 @@ import type { MediaAlbum } from '$lib/api';
 		</div>
 		<input type="file" bind:this={fileInput} onchange={handleFileSelect} multiple hidden />
 		<input type="file" bind:this={mediaInput} accept="image/*,video/*" onchange={handleFileSelect} multiple hidden data-media-input />
+		{#if commandSlow}<div class="composer__notice" role="status"><Icon name="clock" size={14} /><span>{$_('common.loading')}</span></div>{/if}
 		{#if sendCooldownMessage}<div class="composer__notice" role="status" aria-live="polite"><Icon name="clock" size={14} /><span>{sendCooldownMessage}</span></div>{/if}
 		{#if unicodeEmojisEnabled && unicodeComposerPreviewTokens > 0 && unicodeComposerPreview !== messageInput}<div class="composer__aside unicode-conversion-hint">{$_('chat_composer.unicode_preview', { values: { text: unicodeComposerPreview } })}</div>{/if}
 		{#if gifCaptionerEnabled && gifCaptionerDedicatedCaptionFieldEnabled}<div class="gif-caption-draft-row"><input type="text" class="w-field gif-caption-draft-input" bind:value={gifCaptionInput} maxlength={MAX_GIF_CAPTION_LENGTH} placeholder={$_('chat_composer.gif_caption_placeholder')} aria-label={$_('chat_composer.gif_caption_label')} /><span class="gif-caption-draft-count" class:warn={gifCaptionDraftWarn}>{gifCaptionDraftLength} / {MAX_GIF_CAPTION_LENGTH}</span></div>{#if unicodeEmojisEnabled && unicodeGifCaptionPreviewTokens > 0 && unicodeGifCaptionPreview !== gifCaptionInput}<div class="composer__aside unicode-conversion-hint">{$_('chat_composer.gif_caption_preview', { values: { text: unicodeGifCaptionPreview } })}</div>{/if}{/if}

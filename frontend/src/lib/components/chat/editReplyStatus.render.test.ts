@@ -1,0 +1,27 @@
+/** The strip above the field names the message you answer. It must not say what that message hides. */
+import { expect, test } from 'bun:test';
+import { registerSvelteServerPlugin } from '../../../../test/svelteServerPlugin';
+
+registerSvelteServerPlugin();
+(await import('$lib/i18n')).initI18n();
+const { render } = await import('svelte/server');
+const { default: EditReplyStatus } = await import('./EditReplyStatus.svelte');
+
+const strip = (message: object, more: object = {}): string => render(EditReplyStatus as never, {
+	props: { replyingTo: { id: 'm1', user: 'kai', type: 'text', ...message }, onCancelEdit() {}, onCancelReply() {}, ...more }
+} as never).body.split(/<[^>]*>/).join(' ').replace(/\s+/g, ' ').trim();
+
+test('it shows the first words', () => {
+	expect(strip({ text: 'Soup at seven?' })).toContain('Soup at seven?');
+});
+
+test('a spoiler stays a spoiler', () => {
+	expect(strip({ text: 'The butler did it', isSpoiler: true })).toMatch(/Spoiler$/);
+	expect(strip({ text: 'The butler did it', isSpoiler: true })).not.toContain('butler');
+	expect(strip({ text: 'The butler did it' }, { roomCovered: true })).not.toContain('butler');
+	expect(strip({ text: 'It was ||the butler||' })).toMatch(/It was •••$/);
+});
+
+test('a message that is not opened yet does not show its envelope', () => {
+	expect(strip({ text: 'wabi-e2ee-v1:{"c":"x"}' })).not.toContain('wabi-e2ee');
+});

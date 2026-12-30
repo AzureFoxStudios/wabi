@@ -26,7 +26,7 @@
 	export let albumEligibleSelection = false;
 	export let createAlbumFromUpload = false;
 	export let uploadAlbumName = '';
-	export let buildDefaultUploadAlbumName: () => string;
+	export let suggestedAlbumName = '';
 	export let onAlbumUploadToggle: (checked: boolean) => void;
 	export let onCancelUpload: () => void;
 	export let onRemoveFile: (index: number) => void;
@@ -178,7 +178,7 @@
 								<select
 									class="w-field w-field--chrome"
 									value={targetAlbumId}
-									on:change={(event) => onAlbumTargetChange(Number((event.currentTarget as HTMLSelectElement).value))}
+									on:change={(event) => onAlbumTargetChange(albums.find((album) => String(album.id) === (event.currentTarget as HTMLSelectElement).value)?.id ?? 0)}
 								>
 									<option value={0}>{$_('file_upload_preview.create_album_opt')}</option>
 									{#each albums as album (album.id)}
@@ -187,14 +187,14 @@
 								</select>
 							</label>
 						{/if}
-						{#if targetAlbumId === 0}
+						{#if !targetAlbumId}
 							<label class="staged-field">
 								<span>{$_('file_upload_preview.album_name')}</span>
-								<input class="w-field w-field--chrome" type="text" bind:value={uploadAlbumName} placeholder={buildDefaultUploadAlbumName()} maxlength="80" />
+								<input class="w-field w-field--chrome" type="text" bind:value={uploadAlbumName} placeholder={suggestedAlbumName} maxlength="80" />
 							</label>
 						{/if}
 						<p class="staged-album__hint">
-							{targetAlbumId > 0 ? $_('file_upload_preview.files_added') : $_('file_upload_preview.name_shows')}
+							{targetAlbumId ? $_('file_upload_preview.files_added') : $_('file_upload_preview.name_shows')}
 						</p>
 					</div>
 				{/if}

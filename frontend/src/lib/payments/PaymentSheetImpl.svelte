@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import PaymentSheetBody from './PaymentSheetBody.svelte';
 	import { brandName } from '$lib/branding';
 	import { getAuthToken } from '$lib/authSession';
@@ -19,6 +20,7 @@
 		type PaymentActionResult
 	} from '$lib/payments/paymentSheetActions';
 	import {
+		amountForRoute,
 		buildRoutePresets,
 		isMethodEligibleForDraft,
 		isRecord,
@@ -89,7 +91,10 @@
 	let providers = $state<PaymentProviderCapability[]>([]);
 	let selectedProviderId = $state('');
 	let selectedMethodId = $state('');
-	let amountInput = $state('100.00');
+	const FIRST_SUGGESTION = '100.00';
+	let amountInput = $state(FIRST_SUGGESTION);
+	/** What this sheet put into the amount field by itself. */
+	let suggestedAmount = FIRST_SUGGESTION;
 	let currency = $state('');
 	let countryCode = $state('');
 	let channelId = $state('');
@@ -106,10 +111,8 @@
 	let activeEvents = $state<PaymentEvent[]>([]);
 	let pollingHandle = $state<number | null>(null);
 	let qrDataUrl = $state('');
-	let accessLoading = $state(false);
 	let accessStatus = $state<PaymentAccessActorStatus | null>(null);
 	let paymentAccountLinks = $state<PaymentAccountLink[]>([]);
-	let accountLinksLoaded = $state(false);
 	let accountLinksLoading = $state(false);
 	let lastAppliedOpenSeed = $state(-1);
 	let accountPreferredRouteKey = $state('');
@@ -194,21 +197,12 @@
 	}
 
 	function applyRoutePresetInternal(preset: RoutePreset, persistPreference: boolean): void {
-		const currentAmount = String(amountInput || '').trim();
-		const currentRouteDefault = String(selectedRoutePreset?.defaultAmountInput || '').trim();
 		selectedProviderId = preset.providerId;
 		selectedMethodId = preset.methodId;
 		countryCode = preset.countryCode;
 		currency = preset.currency;
-		if (
-			(!currentAmount ||
-				currentAmount === currentRouteDefault ||
-				currentAmount === '100.00' ||
-				currentAmount === '10.00') &&
-			preset.defaultAmountInput
-		) {
-			amountInput = preset.defaultAmountInput;
-		}
+		const amount = amountForRoute(amountInput, suggestedAmount, preset);
+		if (amount !== amountInput) suggestedAmount = amountInput = amount;
 		showAdvancedRouting = false;
 		if (persistPreference) {
 			persistPreferredRouteKey(preset.key);
@@ -266,7 +260,7 @@
 	}
 
 	function resetDraftState(): void {
-		amountInput = '100.00';
+		suggestedAmount = amountInput = FIRST_SUGGESTION;
 		currency = '';
 		countryCode = '';
 		channelId = defaultChannelId?.trim() || '';
@@ -294,10 +288,17 @@
 		const nextProviderId = normalizePrefillValue(initialProviderId);
 		const nextMethodId = normalizePrefillValue(initialMethodId);
 
-		if (nextAmount !== null) amountInput = nextAmount;
+		if (nextAmount !== null) {
+			amountInput = nextAmount;
+			suggestedAmount = '';
+		}
 		if (nextCurrency !== null) currency = nextCurrency.toUpperCase();
 		if (nextCountryCode !== null) countryCode = nextCountryCode.toUpperCase();
-		if (nextDescription !== null) description = nextDescription;
+		if (nextDescription !== null) {
+			description = nextDescription;
+			// What comes along must not hide behind an empty tick box.
+			showOptionalNote = nextDescription.length > 0;
+		}
 		if (nextCustomerRef !== null) {
 			customerRef = nextCustomerRef;
 			showCustomCustomerRef = nextCustomerRef.length > 0;
@@ -358,7 +359,6 @@
 		accountLinksLoading = true;
 		try {
 			paymentAccountLinks = await fetchPaymentAccountLinks(getAuthToken());
-			accountLinksLoaded = true;
 		} catch (error) {
 			actionError = error instanceof Error ? error.message : 'Failed to load saved payment references';
 		} finally {
@@ -367,12 +367,7 @@
 	}
 
 	async function refreshAccessStatus(): Promise<void> {
-		accessLoading = true;
-		try {
-			accessStatus = await fetchPaymentAccessStatus(getAuthToken());
-		} finally {
-			accessLoading = false;
-		}
+		accessStatus = await fetchPaymentAccessStatus(getAuthToken());
 	}
 
 	function stopPolling(): void {
@@ -423,13 +418,13 @@
 			actionError = accessStatus.reason || 'Your account cannot create payments on this server.';
 			return;
 		}
-		if (!selectedProviderId || !selectedMethodId) {
-			actionError = 'No payment method is currently available for this amount and provider.';
-			return;
-		}
 		const amountMinor = parseAmountMinor(amountInput);
 		if (amountMinor <= 0) {
 			actionError = 'Enter a valid amount.';
+			return;
+		}
+		if (!selectedProviderId || !selectedMethodId) {
+			actionError = 'No payment method is currently available for this amount and provider.';
 			return;
 		}
 		const normalizedCurrency = currency.trim().toUpperCase();
@@ -498,7 +493,6 @@
 	});
 	const unsubscribePaymentAccountLinksRealtime = subscribePaymentRealtimeEvent('payments:account-links-updated', () => {
 		if (!isOpen) return;
-		accountLinksLoaded = false;
 		void loadPaymentAccountLinks();
 	});
 	const unsubscribePaymentAccessRealtime = subscribePaymentRealtimeEvent('payments:access-updated', () => {
@@ -554,35 +548,27 @@
 	});
 
 	$effect(() => {
-		if (isOpen && !providersLoaded) {
-			void loadProviders();
-		}
-	});
-
-	$effect(() => {
 		if (isOpen && openSeed !== lastAppliedOpenSeed) {
 			applyPrefillFromProps();
 			lastAppliedOpenSeed = openSeed;
 		}
 	});
 
+	// All of it is asked for once, as the sheet opens. An effect that waited for the answers asked
+	// again without end where the line refused them.
 	$effect(() => {
-		if (isOpen && !accessStatus && !accessLoading) {
+		if (!isOpen) return;
+		untrack(() => {
+			void loadProviders();
 			void refreshAccessStatus();
-		}
-	});
-
-	$effect(() => {
-		if (isOpen && !accountLinksLoaded && !accountLinksLoading) {
 			void loadPaymentAccountLinks();
-		}
+		});
 	});
 
 	$effect(() => {
 		if (!isOpen) {
 			stopPolling();
 			accessStatus = null;
-			accountLinksLoaded = false;
 			accountRoutePreferenceLoaded = false;
 			lastAppliedOpenSeed = -1;
 		}

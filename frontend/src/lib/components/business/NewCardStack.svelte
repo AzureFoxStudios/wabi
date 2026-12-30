@@ -324,8 +324,10 @@
 	.sr-only { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 
 	@media (prefers-reduced-motion: no-preference) {
-		.tray:not(.reduced) .browsing .slot { transition:flex-basis 120ms var(--w-ease), flex-grow 120ms var(--w-ease); }
-		.tray:not(.reduced) .face { transition:translate 120ms var(--w-ease), top 120ms var(--w-ease); }
+		.tray:not(.reduced) .browsing .slot { transition:flex-basis 165ms var(--w-ease), flex-grow 165ms var(--w-ease); }
+		.tray:not(.reduced) .face { transition:translate 195ms cubic-bezier(.22,1.4,.36,1), top 165ms var(--w-ease), rotate 165ms var(--w-ease), border-color 140ms var(--w-ease); }
+		.tray:not(.reduced) .browsing .slot:not(.selected) .face { rotate:calc(var(--depth) * -.55deg); }
+		.tray:not(.reduced) .browsing .slot.after .face { rotate:calc(var(--depth) * .55deg); }
 		.tray:not(.reduced) .deck:is(:hover,:focus-visible) .selected .face { translate:0 -8px; }
 		.tray:not(.reduced) .slam { animation:impact 220ms var(--delay) backwards; }
 		.tray:not(.reduced) .fade { animation:appear 160ms ease-out backwards; }

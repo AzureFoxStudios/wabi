@@ -78,6 +78,7 @@
 		pick(row);
 	}
 	function onkeydown(event: KeyboardEvent) {
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
 			event.preventDefault();
 			open = true;

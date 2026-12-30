@@ -1,14 +1,18 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import Icon from '$lib/components/ui/Icon.svelte';
-	import { tablesAsText } from '$lib/messageTables';
+	import { quotedWords, quoteState } from '$lib/messageQuote';
+	import { isCovered } from '$lib/spoilers';
 	import type { Message } from '$lib/socket';
 
 	export let editingMessage: Message | null = null;
 	export let replyingTo: Message | null = null;
+	/** The channel hides every message. */
+	export let roomCovered = false;
 	export let onCancelEdit: () => void;
 	export let onCancelReply: () => void;
-	$: words = tablesAsText(replyingTo?.text ?? '');
+	$: state = replyingTo ? quoteState(replyingTo, $isCovered, roomCovered) : 'open';
+	$: words = quotedWords(replyingTo?.text);
 </script>
 
 {#if editingMessage}
@@ -24,7 +28,11 @@
 		<div class="reply-info">
 			<span class="reply-label">{$_('chat.compose.replying_to', { values: { user: replyingTo.user } })}</span>
 			<span class="reply-preview">
-				{#if replyingTo.text}
+				{#if state === 'sealed'}
+					{$_('messages.opening_encrypted')}
+				{:else if state === 'covered'}
+					{$_('gallery.spoiler')}
+				{:else if replyingTo.text}
 					{words.substring(0, 50)}{words.length > 50 ? '…' : ''}
 				{:else if replyingTo.type === 'gif'}
 					GIF

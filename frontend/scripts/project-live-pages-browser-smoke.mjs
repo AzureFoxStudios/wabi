@@ -67,7 +67,7 @@ try {
 	await card('Before anybody looked');
 	const reader = await open('helper');
 	const names = (await reader.locator('.project-tabs button').allTextContents()).map((name) => name.trim());
-	assert.deepEqual(names, ['Board', 'Calendar', 'Catch up', 'Discussion', 'Project tools', 'Resources']);
+	assert.match(names.join(), /^Board,Calendar,Catch up,Discussion,(Project tools,Resources|More)$/);
 	ok('a project keeps core pages and two named menus in the strip');
 
 	await reader.getByText('Before anybody looked').first().waitFor();

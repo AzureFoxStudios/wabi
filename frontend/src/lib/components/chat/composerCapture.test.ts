@@ -1,0 +1,27 @@
+import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+
+const composer = readFileSync(new URL('./ChatComposer.svelte', import.meta.url), 'utf8');
+const between = (from: string, to: string) => composer.slice(composer.indexOf(from), composer.indexOf(to));
+
+// Files waiting in the card were thrown away when somebody took a photo or recorded a message.
+test('a photo or recording joins the files that wait and never takes their place', () => {
+	const captures = between('async function handlePhotoCapture(', 'function ensureEmojiPickerLoaded(');
+	expect(captures).toContain('captureDraft(snapshotDraft(), file, forWabi(');
+	expect(captures).toContain('selectedFiles = [...selectedFiles, file];');
+	expect(captures).not.toContain('clearFilePreviews(');
+	// The dialogs close themselves. Closing them after the upload threw away a recording begun meanwhile.
+	expect(captures).not.toMatch(/showCameraCapture|showAudioRecorder/);
+});
+
+test('the upload sends what it was given, not what the field holds by then', () => {
+	const upload = between('async function uploadDraft(', 'async function handlePhotoCapture(');
+	expect(upload).not.toMatch(/selectedFiles|messageInput(?!:)|createAlbumFromUpload/);
+});
+
+test('Enter saves an edit before it sends the files beside it', () => {
+	const submit = between('async function handleSubmit(', 'async function handleGifSelect(');
+	expect(submit).toContain('if (hasFiles && !(editingMessage && hasText)) {');
+	expect(submit.indexOf('uploadSelectedFiles()')).toBeLessThan(submit.indexOf('editMessage('));
+	expect(composer).toMatch(/const sendLabel = \$derived\(editingMessage && messageInput\.trim\(\) \? \$_\('common\.save'\)/);
+});
