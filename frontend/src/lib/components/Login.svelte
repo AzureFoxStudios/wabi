@@ -1,7 +1,7 @@
 	<script lang="ts">
 	import { takeRegisterRequest } from '$lib/guestClosing';
 	import HostLink from './HostLink.svelte';
-	import { createEventDispatcher, onMount } from 'svelte';
+	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
 	import { get } from 'svelte/store';
 	import { register, login, joinAsGuest, getLaunchPageConfig, getPublicAuthPolicy, getSetupStatus, saveAdminPolicy, type LaunchPageConfig } from '$lib/api';
 	import type { AuthPolicy, ServerDefaultRetention } from '../../../../shared/adminPolicyContracts';
@@ -13,6 +13,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	import { isCurrentTailcatProxy, restoreTailcatConnection } from '$lib/tailcatConnection';
 	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { describeConnectionFailure, isNetworkFailure } from '$lib/connectionDiagnostics';
+	import { accountMaker, lostAccountOfThisTab, appCanComeWhileTyping, noAnswer } from '$lib/signingIn';
 	import { brandConfig, brandName, selectBrandConfig, smallBrandLogo } from '$lib/branding';
 	import { currentSavedServer } from '$lib/savedServerStore';
 	import LaunchPanel from '$lib/components/login/LaunchPanel.svelte';
@@ -50,6 +51,33 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 	function explainConnectionFailure(err: unknown) {
 		if (!isNetworkFailure(err)) return;
 		void describeConnectionFailure(getServerUrl()).then((details) => { connectionDetails = details; });
+	}
+	/** An account asked for whose answer never came. */
+	const lostAccount = lostAccountOfThisTab();
+	/** What to say when a request failed: in the language of the page when nothing came back. */
+	function failure(err: unknown, otherwise: string, silence = 'login.errors.no_answer'): string {
+		if (noAnswer(err)) return t(silence);
+		return err instanceof Error ? err.message : t(otherwise);
+	}
+	const appMayCome = typeof performance === 'undefined' || appCanComeWhileTyping(performance.now());
+	function bringApp(): void {
+		if (appMayCome) window.__wabiFetchApp?.().catch(() => {});
+	}
+	let gone = false;
+	onDestroy(() => { gone = true; });
+	/** Who may make an account here. Until the server has said, the page offers it: the server decides anyway. */
+	async function askWhoMayJoin(openOnRegister: boolean): Promise<void> {
+		for (let wait = 3000; !gone; wait = Math.min(60_000, wait * 2)) {
+			const policy = await getPublicAuthPolicy();
+			if (gone) return;
+			if (policy) {
+				authPolicy = policy;
+				if (openOnRegister && policy.allowRegister) authMode = 'register';
+				if (!policy.allowRegister && !wizardMode) authMode = 'login';
+				return;
+			}
+			await new Promise((resolve) => setTimeout(resolve, wait));
+		}
 	}
 	let loading = false;
 	let showConnectionPrompt = true;
@@ -196,7 +224,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 			setAuthToken(result.accessToken);
 			dispatch('login', { username: result.user.username, token: result.accessToken, authMethod: 'guest' });
 		} catch (cause) {
-			error = cause instanceof Error ? cause.message : $_('login.err_guest_join');
+			error = failure(cause, 'login.err_guest_join', 'login.errors.no_answer_guest');
 		} finally { loading = false; }
 	}
 
@@ -209,7 +237,10 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 		if (password !== passwordConfirm) { error = t('login.errors.password_mismatch'); return; }
 		loading = true;
 		try {
-			const result = await register(username, password, cleanHandle, wizardMode ? starterChannels : undefined, wizardMode ? keepMessages : undefined);
+			const result = await accountMaker({
+				register: () => register(username, password, cleanHandle, wizardMode ? starterChannels : undefined, wizardMode ? keepMessages : undefined),
+				login: () => login(cleanHandle, password)
+			}, lostAccount, `${getServerUrl()} ${cleanHandle}`);
 			setAuthToken(result.accessToken);
 			setRefreshToken(result.refreshToken);
 			if (result.user.id) { setStoredDbUserId(result.user.id); /* DM-strip: removed initE2E + retryDecryptLoadedDmMessages */ }
@@ -219,7 +250,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 				wizardStep = 2;
 			}
 			else dispatch('login', { username: result.user.username, token: result.accessToken, authMethod: 'registered', newlyRegistered: true });
-		} catch (err) { error = err instanceof Error ? err.message : t('login.errors.registration_failed'); }
+		} catch (err) { error = failure(err, 'login.errors.registration_failed', 'login.errors.no_answer_account'); }
 		finally { loading = false; }
 	}
 
@@ -257,7 +288,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 			if (result.user.id) { setStoredDbUserId(result.user.id); /* DM-strip: removed initE2E + retryDecryptLoadedDmMessages */ }
 			localStorage.setItem('wabi_has_logged_in', 'true');
 			dispatch('login', { username: result.user.username, token: result.accessToken, authMethod: 'registered', mustChangePassword: result.mustChangePassword === true, staffPasswordResetAt: staffPasswordResetAt(result) });
-		} catch (err) { error = err instanceof Error ? err.message : t('login.errors.login_failed'); explainConnectionFailure(err); }
+		} catch (err) { error = failure(err, 'login.errors.login_failed'); explainConnectionFailure(err); }
 		finally { loading = false; }
 	}
 
@@ -311,11 +342,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 		}
 		// A guest who chose "Create an account" when the server closed to guests lands on the form.
 		const openOnRegister = takeRegisterRequest();
-		void getPublicAuthPolicy().then((policy) => {
-			authPolicy = policy;
-			if (openOnRegister && policy.allowRegister) authMode = 'register';
-			if (!policy.allowRegister && !wizardMode) authMode = 'login';
-		});
+		void askWhoMayJoin(openOnRegister);
 		void getSetupStatus().then((status) => { if (status.setupRequired) { wizardMode = true; authMode = 'register'; } });
 		const configured = getConfiguredServerUrl();
 		if (configured) { serverDomain = configured; showConnectionPrompt = false; return; }
@@ -363,8 +390,8 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 				{/if}
 			</div>
 
-			<!-- Somebody types here: the app behind this page starts to load, so signing in waits for less. -->
-			<div class="login-auth-panel" on:input|once={() => { window.__wabiFetchApp?.().catch(() => {}); }}>
+			<!-- Somebody types here: on a line that can carry both, the app behind this page starts to load. -->
+			<div class="login-auth-panel" on:input|once={bringApp}>
 				<HostLink />
 				{#if privateTunnelActive}
 					<button type="button" class="login-change-server" on:click={leavePrivateTunnel} disabled={loading}>{$_('login.leave_tunnel')}</button>

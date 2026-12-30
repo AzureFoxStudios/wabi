@@ -11,6 +11,9 @@
 	import { initSocket, disconnect, dmPanelSignal, retryDecryptLoadedDmMessages, currentUser, joinChannel, socket } from '$lib/socket';
 	import { requestNotificationPermission } from '$lib/notifications';
 	import Login from '$lib/components/Login.svelte';
+	import AppLoading from '$lib/components/AppLoading.svelte';
+	import { keepLineFree } from '$lib/pwa/quietPage';
+	import { appCanComeWhileTyping } from '$lib/signingIn';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import SharedInHost from '$lib/share/SharedInHost.svelte';
@@ -110,6 +113,12 @@
 	type LayoutRouterComponent = typeof import('$lib/components/LayoutRouter.svelte').default;
 	let LayoutRouterCmp: LayoutRouterComponent | null = null;
 	let layoutRouterPromise: Promise<unknown> | null = null;
+	// Signing in and the app itself come first. The copy for offline use is several times as big.
+	const lineIsFree = typeof window === 'undefined' ? () => {} : keepLineFree();
+	// On a quick line it does not have to wait until somebody at the sign-in form has made up their mind.
+	const quickLine = typeof performance !== 'undefined' && appCanComeWhileTyping(performance.now());
+	$: if (loggedIn ? LayoutRouterCmp : quickLine && !isBootstrapping) lineIsFree();
+	onDestroy(lineIsFree);
 	let appTries = 0;
 
 	/** The files of the app stayed away. Goes on by itself, less and less often, and at once when the connection is back. */
@@ -668,8 +677,9 @@
 			/>
 		</div>
 	{/if}
-	{#if !loggedIn || !LayoutRouterCmp}
-		<!-- Login path: also covers the brief loggedIn-but-module-still-loading window -->
+	{#if loggedIn && !LayoutRouterCmp}
+		<AppLoading notice={loginNotice} />
+	{:else if !loggedIn}
 		{#if isInitialLoad}
 			<Login on:login={handleLogin} notice={loginNotice} />
 		{:else}
