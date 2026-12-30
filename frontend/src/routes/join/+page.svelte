@@ -52,8 +52,8 @@
 			const result = await response.json();
 			if (!response.ok) throw new Error(result.error || $_('join_page.refused'));
 			useCommunityAccount(target.server, result as HostAccount);
-			password = ''; repeated = ''; invitation = null;
-			openCommunity(target.server);
+			password = ''; repeated = '';
+			await openCommunity(target.server);
 		} catch (e) { error = String(e).replace(/^Error: /, ''); }
 		finally { busy = false; waiting = false; }
 	}
@@ -61,7 +61,7 @@
 		if (!invitation || busy) return;
 		const server = invitation.server;
 		busy = true; error = '';
-		try { await checkCommunityForJoin(server); openCommunity(server); }
+		try { await checkCommunityForJoin(server); await openCommunity(server); }
 		catch (e) { error = String(e).replace(/^Error: /, ''); }
 		finally { busy = false; }
 	}

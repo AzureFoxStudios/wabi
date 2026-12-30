@@ -1,15 +1,14 @@
 //! Temporary engine boundary for a coordinated whole-instance checkpoint.
 //! This never changes the persisted writer fence or authorizes promotion.
 use super::*;
-use tokio::sync::{OwnedMutexGuard, OwnedRwLockWriteGuard};
+use tokio::sync::OwnedRwLockWriteGuard;
 
-/// Holds both mutation paths and keeps the engine alive. Moving this guard
+/// Holds the writer and keeps the engine alive. Moving this guard
 /// into a blocking copy task keeps writers held after its caller disconnects.
 pub struct PausedEngine {
     applied_seq: u64,
     prefix_fingerprint: String,
     _writer: OwnedRwLockWriteGuard<bool>,
-    _ingest: OwnedMutexGuard<()>,
     engine: Arc<WabiDbEngine>,
 }
 
@@ -44,24 +43,22 @@ impl PausedEngine {
 }
 
 impl WabiDbEngine {
-    /// Stop local commit windows and inbound ingestion at an applied boundary.
-    /// Acquire in the ingestion path's lock order to avoid a writer/ingest
-    /// inversion. The local sequencer read guard already spans segment/index
-    /// fsync, whole-commit application and acknowledgment.
+    /// Stop local commit windows at an applied boundary. The local sequencer
+    /// read guard already spans segment/index fsync, whole-commit application
+    /// and acknowledgment.
     ///
     /// A caller must first drain its application/sidecar operations. Commands
     /// still waiting outside a commit window have no success acknowledgment and
     /// remain pending until release. Other files are outside this engine guard.
     pub async fn pause_for_checkpoint(self: &Arc<Self>) -> Result<PausedEngine> {
-        let ingest = Arc::clone(&self.replication_ingest).lock_owned().await;
         let writer = Arc::clone(&self.write_fence).write_owned().await;
-        if !self.is_healthy() || self.replication_poisoned.load(Ordering::Acquire) {
+        if !self.is_healthy() {
             return Err(checkpoint_error(
                 "engine has incomplete or halted application",
             ));
         }
         let batcher = self
-            .replication_batcher
+            .batcher
             .as_ref()
             .ok_or_else(|| checkpoint_error("engine has no running commit batcher"))?;
         batcher.flush_now().await?;
@@ -76,12 +73,11 @@ impl WabiDbEngine {
             ));
         }
         let prefix_fingerprint =
-            crate::replication::commit_prefix_fingerprint(&entries, applied_seq);
+            crate::fingerprint::commit_prefix_fingerprint(&entries, applied_seq);
         Ok(PausedEngine {
             applied_seq,
             prefix_fingerprint,
             _writer: writer,
-            _ingest: ingest,
             engine: Arc::clone(self),
         })
     }

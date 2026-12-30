@@ -344,7 +344,7 @@ impl UploadRegistry {
         Ok(newly_inserted)
     }
 
-    /// Commit the denial to the replicated event log before acknowledging it.
+    /// Commit the denial to the event log before acknowledging it.
     /// The JSON registry remains a local compatibility copy. Keep an in-memory
     /// denial even if either durable write fails.
     pub async fn revoke_canonical(
@@ -433,7 +433,7 @@ impl UploadRegistry {
     }
 
     /// On Authority startup, import older JSON-only denials once and merge
-    /// replicated denials back into the local registry. Never replace a newer
+    /// committed denials back into the local registry. Never replace a newer
     /// canonical denial with a stale sidecar's empty set.
     pub async fn reconcile_revocations(&self, engine: &WabiDbEngine) -> io::Result<()> {
         let mut guard = self.inner.write().await;

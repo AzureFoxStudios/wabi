@@ -14,9 +14,9 @@ const base = server.origin;
 const shots = await mkdtemp(`${process.env.WABI_SMOKE_SCREENSHOTS ?? tmpdir()}/project-toolbar-`);
 const passed = [];
 const ok = (what) => { passed.push(what); console.log(`ok  ${what}`); };
-async function api(path, token, body) {
+async function api(path, token, body, method = 'POST') {
 	for (;;) {
-		const response = await fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+		const response = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
 		if (response.status === 429) { await new Promise((done) => setTimeout(done, 1500)); continue; }
 		const data = await response.json().catch(() => null);
 		assert(response.ok, `${path}: ${response.status} ${JSON.stringify(data)}`);
@@ -31,7 +31,7 @@ const now = new Date();
 const day = (offset) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, 12).getTime();
 const mine = { assigneeUserId: mina.user.id };
 const make = (title, status, priority, fields = {}) => api(`/api/projects/${room}/tasks`, mina.accessToken, { operationId: randomUUID(), title, status, priority, ...fields });
-await make('Order paper bags', 'todo', 'high', { ...mine, dueDateMillis: day(0) });
+const bags = await make('Order paper bags', 'todo', 'high', { ...mine, dueDateMillis: day(0) });
 await make('Paint the sign', 'in_progress', 'medium', { ...mine, dueDateMillis: day(7) });
 await make('Pack the van', 'todo', 'urgent');
 await make('Reserve our place', 'done', 'low', { dueDateMillis: day(-9) });
@@ -192,6 +192,19 @@ try {
 	await page.keyboard.press('Escape');
 	await dialog.waitFor({ state: 'detached' });
 	ok('the keyboard reaches everything in the toolbar in reading order');
+
+	// A card moves while the overview is out of sight: it is there when the overview comes back.
+	await key(board, 'Cards').click();
+	if (await key(board, 'Overview').getAttribute('aria-pressed') === 'false') await key(board, 'Overview').click();
+	const changed = board.locator('.project-map section').filter({ hasText: 'Changed recently' });
+	await changed.getByText('Label jar 12').waitFor();
+	await key(board, 'Table').click();
+	await api(`/api/projects/${room}/tasks/${bags.taskId}`, mina.accessToken, { expectedRevision: 1, title: 'Order paper bags', status: 'done', priority: 'high', ...mine, dueDateMillis: day(0) }, 'PUT');
+	await until('the Table does not hear of the move', async () => /Done/.test(await board.locator('tr').filter({ hasText: 'Order paper bags' }).textContent()));
+	await key(board, 'Cards').click();
+	await until('the overview does not show the move', async () => /Order paper bags\s+\S.*→ Done/.test(await changed.textContent()));
+	await key(board, 'Overview').click();
+	ok('a card moved in another view shows in the overview at once');
 	await page.context().close();
 
 	const small = await open(390, 844);

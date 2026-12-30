@@ -327,7 +327,7 @@ fn reachability_score(reachability: &NodeReachability) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nodes::{NodeLoad, StandbySnapshotMetadata};
+    use crate::nodes::NodeLoad;
     use uuid::Uuid;
 
     fn node(id: &str, reachability: NodeReachability, cpu: f32) -> HelperNode {
@@ -347,7 +347,6 @@ mod tests {
             last_heartbeat_at: Some(Utc::now()),
             revoked_at: None,
             lan_reachable_at: None,
-            standby: StandbySnapshotMetadata::default(),
             paired_by: None,
         }
     }

@@ -23,7 +23,6 @@ mod core_projections_tests;
 mod process_lock_tests;
 
 use crate::commit_index::batcher::{new_batcher, BatcherHandle};
-use crate::commit_index::record::CommitIndexEntry;
 use crate::crypto::bootstrap::{load_bootstrap_key, BootstrapSource};
 use crate::crypto::stream_key_registry::StreamKeyRegistry;
 use crate::engine::locks::{spawn_projection_dispatcher_with_lock, ProjectionState, SequencerPermit};
@@ -32,7 +31,6 @@ use crate::projections::read_model::explain_failed_start;
 use crate::error::{ErrorCategory, Result, WabiError};
 use crate::projections::barrier::LinearizabilityBarrier;
 use crate::projections::handler::DispatchTable;
-use crate::replication::{new_noop_transport, SyncTransport};
 use crate::sequencer::run_command::{run_command as submit_command_inner, CommitSequencer};
 use crate::sequencer::types::{CommandCommit, CommandOutcome};
 use crate::storage::fsync::{create_dir_durable, fsync_dir};
@@ -65,15 +63,6 @@ pub struct WabiDbConfig {
     /// a fresh manifest). If `false`, refuse to start on an empty data dir.
     pub allow_init: bool,
 
-    /// Optional replication configuration. When `Some`, the engine will spawn
-    /// a background sync worker that periodically sends missing commits to a
-    /// fenced peer after checking its applied position.
-    pub replication_config: Option<crate::replication::config::ReplicationConfig>,
-
-    /// Transport implementation for replication. Required when
-    /// `replication_config` is set; `None` is single-node mode.
-    pub sync_transport: Option<std::sync::Arc<dyn SyncTransport>>,
-
     /// Retained for source compatibility. Advisory locks no longer use a
     /// boot wallclock or filesystem timestamps; this field is ignored.
     #[doc(hidden)]
@@ -103,8 +92,6 @@ impl WabiDbConfig {
             bootstrap_source,
             bootstrap_salt: None,
             allow_init: false,
-            replication_config: None,
-            sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
@@ -118,8 +105,6 @@ impl WabiDbConfig {
             bootstrap_source: BootstrapSource::EnvVar,
             bootstrap_salt: None,
             allow_init: false,
-            replication_config: None,
-            sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
@@ -133,8 +118,6 @@ impl WabiDbConfig {
             bootstrap_source: BootstrapSource::Passphrase { passphrase, salt },
             bootstrap_salt: Some(salt),
             allow_init: false,
-            replication_config: None,
-            sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
@@ -172,18 +155,10 @@ pub struct WabiDbEngine {
     key_registry: Arc<tokio::sync::Mutex<StreamKeyRegistry>>,
     /// Exclusive advisory lock, also retained by every background disk writer.
     _process_lock: Option<Arc<std::fs::File>>,
-    /// Replication transport (noop in single-node mode).
-    sync_transport: Arc<dyn SyncTransport>,
-    /// Batcher handle for replicated entries (segment shipping from peers).
-    replication_batcher: Option<BatcherHandle>,
-    /// Serialize inbound commits and stop after an on-disk commit cannot be
-    /// applied in memory; a restart must replay before receiving more data.
-    replication_ingest: Arc<tokio::sync::Mutex<()>>,
-    replication_poisoned: AtomicBool,
+    /// Handle of the commit-index writer, to flush it before a backup.
+    batcher: Option<BatcherHandle>,
     /// The commit `write_last_snapshot` covered, plus one; 0 when it did not run.
     last_snapshot: std::sync::atomic::AtomicU64,
-    /// Join handle for the background sync worker.
-    _sync_handle: Option<tokio::task::JoinHandle<()>>,
     /// Held across each complete local commit window; an operator fence takes
     /// the write lock and waits for all earlier acknowledgments to settle.
     write_fence: Arc<RwLock<bool>>,
@@ -255,15 +230,6 @@ impl WabiDbEngine {
         // Also refuses a module event type that a core projection handles.
         build_type_registry(&modules)?;
         node_identity::validate(&local_node_id)?;
-        if let Some(ref replication) = config.replication_config {
-            replication.validate()?;
-        }
-        if config.replication_config.is_some() && config.sync_transport.is_none() {
-            return Err(WabiError::Validation {
-                command: "open_replicated_engine".into(),
-                reason: "replication configuration requires an explicit transport".into(),
-            });
-        }
         let data_dir = &config.data_dir;
 
         // 1. Validate / create data directory
@@ -633,7 +599,7 @@ impl WabiDbEngine {
         let commit_index_dir = data_dir.join("global").join("commit-index");
         create_dir_durable(data_dir, &commit_index_dir).await?;
         let (batcher, batcher_fut) = new_batcher(commit_index_dir, None, None);
-        let replication_batcher = Some(batcher.clone());
+        let batcher_of_engine = Some(batcher.clone());
 
         // 8.1 Recover the sequencer's high-water mark: the highest commit_seq
         // any durable state names. That is the commit index, the on-disk
@@ -745,98 +711,6 @@ impl WabiDbEngine {
         // 11. Create CommitSequencer for public API
         let sequencer = CommitSequencer::new(cmd_tx);
 
-        // 13. Spawn background sync worker if replication is configured
-        let transport_for_sync: Arc<dyn SyncTransport> = config
-            .sync_transport
-            .clone()
-            .unwrap_or_else(new_noop_transport);
-        let sync_handle = if let Some(ref rep_config) = config.replication_config {
-            let sync_transport = Arc::clone(&transport_for_sync);
-            let sync_writer_fence = Arc::clone(&write_fence);
-            let sync_projection_state = Arc::clone(&projection_state);
-            let commit_index_dir = data_dir.join("global").join("commit-index");
-            let peer_endpoint = rep_config.peer_endpoint.clone();
-            let interval = Duration::from_micros(rep_config.sync_interval_micros);
-            let handle = tokio::spawn(async move {
-                loop {
-                    tokio::time::sleep(interval).await;
-                    if *sync_writer_fence.read().await {
-                        continue;
-                    }
-                    // A peer's applied position is meaningful only after the
-                    // transport verifies the root-key fingerprint. The old
-                    // metadata-only pull advanced a false progress watermark.
-                    let peer_position = match sync_transport.latest_position(&peer_endpoint).await {
-                        Ok(position) => position,
-                        Err(error) => {
-                            tracing::warn!(%error, "replication: peer applied position unavailable");
-                            continue;
-                        }
-                    };
-                    let mut peer_applied = peer_position.applied_seq;
-                    let local = match crate::commit_index::batcher::read_all_entries(
-                        &commit_index_dir,
-                    ) {
-                        Ok(entries) => entries,
-                        Err(error) => {
-                            tracing::warn!(%error, "replication: local commit index unavailable");
-                            continue;
-                        }
-                    };
-                    let local_high = local.last().map(|entry| entry.commit_seq).unwrap_or(0);
-                    if peer_applied > local_high {
-                        tracing::warn!(
-                            peer_applied,
-                            local_high,
-                            "replication: peer is ahead of this Authority"
-                        );
-                        continue;
-                    }
-                    let local_prefix =
-                        crate::replication::commit_prefix_fingerprint(&local, peer_applied);
-                    if local_prefix != peer_position.prefix_fingerprint {
-                        tracing::warn!(
-                            peer_applied,
-                            "replication: peer commit prefix diverges from this Authority"
-                        );
-                        continue;
-                    }
-                    let pending: Vec<_> = local
-                        .into_iter()
-                        .filter(|entry| entry.commit_seq > peer_applied)
-                        .collect();
-                    for batch in pending.chunks(32).take(32) {
-                        if *sync_writer_fence.read().await {
-                            break;
-                        }
-                        if let Err(error) =
-                            sync_transport.push(&peer_endpoint, batch.to_vec()).await
-                        {
-                            tracing::warn!(%error, peer_applied, "replication: batch push failed");
-                            break;
-                        }
-                        peer_applied = batch.last().unwrap().commit_seq;
-                        tracing::info!(
-                            peer_applied,
-                            sent = batch.len(),
-                            "replication: peer applied batch"
-                        );
-                    }
-                    if peer_applied == local_high && !*sync_writer_fence.read().await {
-                        if let Err(error) = sync_transport
-                            .sync_auxiliary(&peer_endpoint, &sync_projection_state)
-                            .await
-                        {
-                            tracing::warn!(%error, "replication: external asset sync failed");
-                        }
-                    }
-                }
-            });
-            Some(handle)
-        } else {
-            None
-        };
-
         tracing::info!("WabiDbEngine opened at {}", data_dir.display());
 
         Ok(Self {
@@ -852,12 +726,8 @@ impl WabiDbEngine {
             _dispatcher_handle: dispatcher_task,
             key_registry: key_registry_for_engine,
             _process_lock: Some(process_lock),
-            sync_transport: transport_for_sync,
-            replication_batcher,
-            replication_ingest: Arc::new(tokio::sync::Mutex::new(())),
-            replication_poisoned: AtomicBool::new(false),
+            batcher: batcher_of_engine,
             last_snapshot: std::sync::atomic::AtomicU64::new(0),
-            _sync_handle: sync_handle,
             write_fence,
             durable_writer_fence: AtomicBool::new(durable_writer_fence),
             halted,
@@ -885,10 +755,10 @@ impl WabiDbEngine {
         &self.bootstrap_key
     }
 
-    /// Peer-consistency fingerprint of this engine's root key. It does not
-    /// grant access or prove that the complete Wabi instance is replicated.
+    /// Names the root key of this engine without revealing it; a backup carries
+    /// it. The name is from the time when servers could copy each other.
     pub fn replica_fingerprint(&self) -> String {
-        crate::replication::replica_fingerprint(&self.bootstrap_key)
+        crate::fingerprint::replica_fingerprint(&self.bootstrap_key)
     }
 
     /// The dispatch table mapping event types to projection handlers.
@@ -1015,9 +885,10 @@ impl WabiDbEngine {
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 let metadata = tokio::fs::symlink_metadata(&marker).await?;
                 if !metadata.is_file() || metadata.file_type().is_symlink() {
-                    return Err(replication_validation(
-                        "writer fence marker is not a regular file",
-                    ));
+                    return Err(WabiError::Validation {
+                        command: "fence_local_writer".into(),
+                        reason: "writer fence marker is not a regular file".into(),
+                    });
                 }
             }
             Err(error) => return Err(WabiError::Io(error)),
@@ -1032,258 +903,11 @@ impl WabiDbEngine {
         *self.write_fence.read().await
     }
 
-    /// Whether the local writer fence has a durable marker. An in-memory
-    /// fail-closed fence after an I/O error is insufficient for replication.
+    /// Whether the local writer fence has a durable marker, and is not only
+    /// closed in memory after a write of the marker that failed.
     pub fn durable_writer_fenced(&self) -> bool {
         self.durable_writer_fence.load(Ordering::SeqCst)
     }
-
-    /// Ingest a replicated commit from a peer (segment shipping model).
-    ///
-    /// Accepts only on a locally fenced engine. Validates every referenced
-    /// encrypted record before appending segment bytes, durably indexes the
-    /// commit, and applies its events to live projections in index order.
-    ///
-    /// # Segment shipping model
-    ///
-    /// The push endpoint receives encrypted segment bytes alongside each
-    /// commit entry. This method writes those bytes to `.wseg` files in the
-    /// correct stream directory, matching the paths the sequencer would have
-    /// used if the commit had originated locally.
-    pub async fn ingest_replicated_commit(
-        &self,
-        entry: CommitIndexEntry,
-        segments: Vec<(String, u8, u64, Vec<u8>)>,
-    ) -> Result<()> {
-        use tokio::io::AsyncWriteExt;
-        validate_replicated_segment_identities(&entry, &segments)?;
-        let _ingest = self.replication_ingest.lock().await;
-        if !*self.write_fence.read().await {
-            return Err(replication_validation(
-                "receiving engine is still a local writer",
-            ));
-        }
-        if !self.durable_writer_fenced() {
-            return Err(replication_validation(
-                "receiving engine has no durable writer fence",
-            ));
-        }
-        if self.replication_poisoned.load(Ordering::SeqCst) {
-            return Err(replication_validation(
-                "previous replicated commit needs restart and replay",
-            ));
-        }
-        let index_dir = self.data_dir.join("global").join("commit-index");
-        let indexed = crate::commit_index::batcher::read_all_entries(&index_dir)?;
-        if indexed
-            .iter()
-            .any(|candidate| candidate.commit_seq > self.barrier.current())
-        {
-            self.replication_poisoned.store(true, Ordering::SeqCst);
-            return Err(replication_validation(
-                "indexed commit is not applied; restart and replay before receiving more data",
-            ));
-        }
-        let duplicate = if let Some(existing) = indexed
-            .iter()
-            .find(|candidate| candidate.commit_seq == entry.commit_seq)
-        {
-            if existing != &entry {
-                return Err(replication_validation(
-                    "commit sequence conflicts with a local entry",
-                ));
-            }
-            true
-        } else {
-            false
-        };
-        if !duplicate
-            && indexed
-                .iter()
-                .any(|candidate| candidate.commit_seq >= entry.commit_seq)
-        {
-            return Err(replication_validation(
-                "replicated commit arrived out of order",
-            ));
-        }
-        let events = self.validate_replicated_events(&entry, &segments).await?;
-
-        // Preflight every target before writing any bytes. An existing segment
-        // may be an identical/longer copy, or an exact prefix to extend. Never
-        // truncate it: the same segment can contain several later commits.
-        let mut writes = Vec::with_capacity(segments.len());
-        for (stream_id, stream_kind, segment_id, data) in &segments {
-            let kind_dir = crate::sequencer::stream_kind_dir_name(*stream_kind);
-            let seg_dir = crate::sequencer::resolve_stream_dir(
-                &self.data_dir.join("streams").join(kind_dir),
-                stream_id,
-            )?
-            .join("events");
-            let seg_path = seg_dir.join(format!("{segment_id:08}.wseg"));
-            let (existing_len, exists) = match tokio::fs::symlink_metadata(&seg_path).await {
-                Ok(metadata) => {
-                    if !metadata.is_file() || metadata.file_type().is_symlink() {
-                        return Err(replication_validation(
-                            "segment target is not a regular file",
-                        ));
-                    }
-                    let old = tokio::fs::read(&seg_path).await?;
-                    if data.starts_with(&old) {
-                        (old.len(), true)
-                    } else if old.starts_with(data) {
-                        (data.len(), true)
-                    } else {
-                        return Err(replication_validation(
-                            "replicated segment conflicts with stored bytes",
-                        ));
-                    }
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => (0, false),
-                Err(error) => return Err(WabiError::Io(error)),
-            };
-            writes.push((seg_dir, seg_path, existing_len, exists));
-        }
-        for ((_, _, _, data), (seg_dir, seg_path, existing_len, exists)) in
-            segments.iter().zip(writes)
-        {
-            create_dir_durable(&self.data_dir, &seg_dir).await?;
-            if existing_len == data.len() {
-                continue;
-            }
-            let mut options = tokio::fs::OpenOptions::new();
-            options.write(true);
-            if !exists {
-                options.create_new(true);
-            } else {
-                options.append(true);
-            }
-            let mut file = options.open(&seg_path).await?;
-            file.write_all(&data[existing_len..]).await?;
-            file.sync_all().await?;
-            fsync_dir(&seg_dir).await?;
-        }
-        if duplicate {
-            return Ok(());
-        }
-
-        // Commit index publication follows durable segment bytes. A crash
-        // before this point leaves only orphan bytes, which replay ignores.
-        match &self.replication_batcher {
-            Some(batcher) => {
-                batcher.submit(entry.clone())?;
-                if let Err(error) = batcher.flush_now().await {
-                    self.replication_poisoned.store(true, Ordering::SeqCst);
-                    return Err(error);
-                }
-            }
-            None => {
-                return Err(WabiError::InternalInvariantViolated {
-                    invariant: "engine has no replication batcher (not fully opened)".into(),
-                })
-            }
-        };
-        let applied = (|| {
-            for event in events {
-                if let Some(handler) = self.dispatch_table.get(&event.event_type) {
-                    handler.apply(&event, &self.projection_state)?;
-                } else {
-                    self.projection_state.insert(
-                        "events",
-                        event.event_type.as_bytes().to_vec(),
-                        event.payload,
-                        event.commit_seq,
-                    );
-                }
-            }
-            // One read-model transaction per commit, as in the dispatcher.
-            self.projection_state.read_model().finish_commit(entry.commit_seq)?;
-            self.barrier.advance(entry.commit_seq)
-        })();
-        if applied.is_err() {
-            self.projection_state.read_model().rollback();
-            self.replication_poisoned.store(true, Ordering::SeqCst);
-        }
-        applied
-    }
-
-    async fn validate_replicated_events(
-        &self,
-        entry: &CommitIndexEntry,
-        segments: &[(String, u8, u64, Vec<u8>)],
-    ) -> Result<Vec<crate::projections::handler::DurableEvent>> {
-        use crate::format::record::{RecordHeader, HEADER_LEN};
-        use crate::sequencer::types::ReplayEnvelope;
-        let mut events = Vec::with_capacity(entry.event_refs.len());
-        for (reference, expected_hash) in entry.event_refs.iter().zip(&entry.payload_hashes) {
-            let (stream_id, _, _, data) = segments
-                .iter()
-                .find(|(stream_id, kind, id, _)| {
-                    crate::stream_identity::stream_id_hash(stream_id) == reference.stream_id_hash
-                        && *kind == reference.stream_kind
-                        && *id == reference.segment_id
-                })
-                .ok_or_else(|| replication_validation("commit is missing a referenced segment"))?;
-            let start = reference.offset as usize;
-            let end = start
-                .checked_add(reference.length as usize)
-                .ok_or_else(|| replication_validation("record reference overflows"))?;
-            if end > data.len() || reference.length < HEADER_LEN as u32 {
-                return Err(replication_validation(
-                    "record reference is outside segment",
-                ));
-            }
-            let record = &data[start..end];
-            let header = RecordHeader::decode(&record[..HEADER_LEN as usize])?;
-            if header.commit_seq != entry.commit_seq
-                || header.stream_id_hash != reference.stream_id_hash
-                || header.total_size() != record.len()
-            {
-                return Err(replication_validation(
-                    "record header does not match commit reference",
-                ));
-            }
-            let payload_end = HEADER_LEN as usize + header.payload_len as usize;
-            let ciphertext = &record[HEADER_LEN as usize..payload_end];
-            if record[payload_end..].iter().any(|byte| *byte != 0) {
-                return Err(replication_validation(
-                    "replicated record has nonzero padding",
-                ));
-            }
-            header.verify_payload_crc(ciphertext)?;
-            if blake3::hash(ciphertext).as_bytes() != expected_hash {
-                return Err(replication_validation("replicated payload hash mismatch"));
-            }
-            self.get_or_create_stream_key(stream_id).await?;
-            let key = self
-                .key_registry
-                .lock()
-                .await
-                .get_active_key(stream_id, entry.commit_seq)?
-                .key_material;
-            let plaintext = crate::crypto::aes_gcm_record::decrypt_record(
-                &key,
-                entry.commit_seq,
-                &header.encode(),
-                ciphertext,
-            )?;
-            let envelope: ReplayEnvelope = serde_json::from_slice(&plaintext).map_err(|_| {
-                replication_validation("replicated payload is not a replay envelope")
-            })?;
-            if envelope.stream_id != *stream_id {
-                return Err(replication_validation(
-                    "replicated envelope names a different stream",
-                ));
-            }
-            events.push(crate::projections::handler::DurableEvent {
-                commit_seq: entry.commit_seq,
-                stream_id: envelope.stream_id,
-                event_type: envelope.event_type,
-                payload: envelope.payload,
-            });
-        }
-        Ok(events)
-    }
-
 
     /// A reference to the projection state, for read queries.
     pub fn projection_state(&self) -> &Arc<ProjectionState> {
@@ -1358,12 +982,8 @@ impl WabiDbEngine {
             _dispatcher_handle: None,
             key_registry: Arc::new(tokio::sync::Mutex::new(StreamKeyRegistry::new())),
             _process_lock: None,
-            sync_transport: new_noop_transport(),
-            replication_batcher: None,
-            replication_ingest: Arc::new(tokio::sync::Mutex::new(())),
-            replication_poisoned: AtomicBool::new(false),
+            batcher: None,
             last_snapshot: std::sync::atomic::AtomicU64::new(0),
-            _sync_handle: None,
             write_fence: Arc::new(RwLock::new(false)),
             durable_writer_fence: AtomicBool::new(false),
             halted: Default::default(),
@@ -1383,7 +1003,7 @@ impl WabiDbEngine {
     #[cfg(test)]
     pub(crate) async fn close_for_tests(mut self) -> Result<()> {
         drop(self.sequencer.take());
-        drop(self.replication_batcher.take());
+        drop(self.batcher.take());
         let join_error = |task: &str, error| WabiError::InternalInvariantViolated {
             invariant: format!("{task} failed while draining engine: {error}"),
         };
@@ -1404,50 +1024,6 @@ impl WabiDbEngine {
         dispatcher?;
         batcher
     }
-}
-
-fn replication_validation(reason: &str) -> WabiError {
-    WabiError::Validation {
-        command: "ingest_replicated_commit".into(),
-        reason: reason.into(),
-    }
-}
-
-// Keep this preflight pure: peer-controlled identities must be checked before
-// reading the commit index, deriving keys or touching any segment path.
-fn validate_replicated_segment_identities(
-    entry: &CommitIndexEntry,
-    segments: &[(String, u8, u64, Vec<u8>)],
-) -> Result<()> {
-    if entry.event_refs.len() != entry.payload_hashes.len() {
-        return Err(replication_validation(
-            "event reference and payload hash counts differ",
-        ));
-    }
-    let mut seen = std::collections::HashSet::new();
-    for (stream_id, stream_kind, segment_id, data) in segments {
-        if !crate::stream_identity::is_safe_stream_id(stream_id)
-            || data.len() > 128 * 1024 * 1024
-        {
-            return Err(replication_validation(
-                "invalid replicated segment identity or size",
-            ));
-        }
-        if !seen.insert((stream_id, stream_kind, segment_id)) {
-            return Err(replication_validation("duplicate replicated segment"));
-        }
-        let hash = crate::stream_identity::stream_id_hash(stream_id);
-        if !entry.event_refs.iter().any(|reference| {
-            reference.stream_id_hash == hash
-                && reference.stream_kind == *stream_kind
-                && reference.segment_id == *segment_id
-        }) {
-            return Err(replication_validation(
-                "segment is not referenced by its commit",
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// Allow a short drain window when a prior engine has been dropped but its
@@ -1665,8 +1241,7 @@ impl WabiDbEngine {
     /// more, and a connection that is still open does. A commit after this is
     /// not lost; the next start reads it from the log.
     pub fn write_last_snapshot(&self) -> Result<()> {
-        // As in `Drop`: what a failed replicated projection left must be replayed.
-        if self.data_dir.as_os_str().is_empty() || self.replication_poisoned.load(Ordering::SeqCst) {
+        if self.data_dir.as_os_str().is_empty() {
             return Ok(());
         }
         let covered = self.projection_state.applied_commit_seq();
@@ -1678,10 +1253,7 @@ impl WabiDbEngine {
 
 impl Drop for WabiDbEngine {
     fn drop(&mut self) {
-        // A failed replicated projection may have applied only part of a
-        // committed batch. Restart must replay the prior safe snapshot.
         if !self.data_dir.as_os_str().is_empty()
-            && !self.replication_poisoned.load(Ordering::SeqCst)
             && self.last_snapshot.load(Ordering::SeqCst) != self.projection_state.applied_commit_seq() + 1
         {
             let _ = self.projection_state.save_snapshot(&self.data_dir);
@@ -1690,13 +1262,6 @@ impl Drop for WabiDbEngine {
         // Zero the bootstrap key before dropping.
         use zeroize::Zeroize;
         self.bootstrap_key.zeroize();
-
-        // Sync workers have no local writer queue to drain. Stop their old
-        // transport work; disk writers keep their own process-lock guards
-        // until admitted commands, final index sealing and checkpoints finish.
-        if let Some(handle) = self._sync_handle.take() {
-            handle.abort();
-        }
     }
 }
 
@@ -2586,170 +2151,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fenced_replica_validates_and_applies_ordered_segment_extensions() {
-        let source_dir = tempdir().unwrap();
-        let replica_dir = tempdir().unwrap();
-        let source = WabiDbEngine::open(replica_test_config(source_dir.path()))
-            .await
-            .unwrap();
-        let stream_id = "reactions:msg_1:👍🏽:removed";
-        source.get_or_create_stream_key(stream_id).await.unwrap();
-        let commit = |payload: &[u8]| {
-            let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
-            CommandCommit {
-                room_owner_precondition: None,
-                caller_user_id: 1,
-                caller_device_id: "regional-device".into(),
-                command_name: "regional_probe".into(),
-                idempotency_key: None,
-                events: vec![EventToWrite {
-                    stream_id: stream_id.into(),
-                    event_type: "regional_probe_event".into(),
-                    stream_kind: 1,
-                    record_kind: RecordKind::Event,
-                    plaintext: payload.to_vec(),
-                }],
-                essential: true,
-                response_tx,
-            }
-        };
-        source.run_command(commit(b"first")).await.unwrap();
-        let index_dir = source_dir.path().join("global/commit-index");
-        let first_entry = crate::commit_index::batcher::read_all_entries(&index_dir)
-            .unwrap()
-            .remove(0);
-        let segment_path = source_dir
-            .path()
-            .join("streams/channel")
-            .join(crate::sequencer::stream_dir_name(stream_id))
-            .join("events/00000001.wseg");
-        let first_segment = tokio::fs::read(&segment_path).await.unwrap();
-
-        source.run_command(commit(b"second")).await.unwrap();
-        let entries = crate::commit_index::batcher::read_all_entries(&index_dir).unwrap();
-        let second_entry = entries[1].clone();
-        let extended_segment = tokio::fs::read(&segment_path).await.unwrap();
-        assert!(extended_segment.starts_with(&first_segment));
-
-        tokio::fs::write(replica_dir.path().join(WRITER_FENCE_MARKER), b"fenced\n")
-            .await
-            .unwrap();
-        let replica = WabiDbEngine::open(replica_test_config(replica_dir.path()))
-            .await
-            .unwrap();
-        assert!(replica.local_writer_fenced().await);
-        assert!(replica.durable_writer_fenced());
-        for invalid_id in ["../outside".to_owned(), "a".repeat(256)] {
-            assert!(replica
-                .ingest_replicated_commit(
-                    first_entry.clone(),
-                    vec![(invalid_id.clone(), 1, 1, first_segment.clone())],
-                )
-                .await
-                .is_err());
-            assert!(!replica.key_registry.lock().await.has_stream(&invalid_id));
-        }
-        let mut mismatched = first_entry.clone();
-        mismatched.event_refs[0].stream_id_hash = [0x5a; 16];
-        assert!(replica
-            .ingest_replicated_commit(
-                mismatched,
-                vec![(stream_id.into(), 1, 1, first_segment.clone())],
-            )
-            .await
-            .is_err());
-        assert!(!replica_dir.path().join("streams").exists());
-        assert!(!replica.key_registry.lock().await.has_stream(stream_id));
-        let first = (stream_id.into(), 1, 1, first_segment.clone());
-        replica
-            .ingest_replicated_commit(first_entry.clone(), vec![first])
-            .await
-            .unwrap();
-        for folder in ["", "streams", "streams/channel"] {
-            assert!(
-                crate::storage::fsync::call_log::count(&replica_dir.path().join(folder)) > 0,
-                "the name of a new folder in ./{folder} was not fsynced"
-            );
-        }
-        assert_eq!(replica.barrier().current(), first_entry.commit_seq);
-        assert_eq!(
-            replica
-                .projection_state()
-                .get("events", b"regional_probe_event"),
-            Some(b"first".to_vec())
-        );
-
-        let mut corrupt = extended_segment.clone();
-        corrupt[second_entry.event_refs[0].offset as usize
-            + crate::format::record::HEADER_LEN as usize] ^= 1;
-        assert!(replica
-            .ingest_replicated_commit(
-                second_entry.clone(),
-                vec![(stream_id.into(), 1, 1, corrupt)]
-            )
-            .await
-            .is_err());
-        let replica_segment = replica_dir
-            .path()
-            .join("streams/channel")
-            .join(crate::sequencer::stream_dir_name(stream_id))
-            .join("events/00000001.wseg");
-        assert_eq!(
-            tokio::fs::read(&replica_segment).await.unwrap(),
-            first_segment
-        );
-
-        let second = (stream_id.into(), 1, 1, extended_segment.clone());
-        replica
-            .ingest_replicated_commit(second_entry.clone(), vec![second.clone()])
-            .await
-            .unwrap();
-        replica
-            .ingest_replicated_commit(second_entry.clone(), vec![second])
-            .await
-            .unwrap();
-        assert_eq!(
-            tokio::fs::read(&replica_segment).await.unwrap(),
-            extended_segment
-        );
-        assert_eq!(replica.barrier().current(), second_entry.commit_seq);
-        assert_eq!(
-            replica
-                .projection_state()
-                .get("events", b"regional_probe_event"),
-            Some(b"second".to_vec())
-        );
-        assert_eq!(
-            crate::commit_index::batcher::read_all_entries(
-                &replica_dir.path().join("global/commit-index")
-            )
-            .unwrap()
-            .len(),
-            2
-        );
-
-        assert!(source
-            .ingest_replicated_commit(second_entry.clone(), vec![])
-            .await
-            .is_err());
-        *source.write_fence.write().await = true;
-        assert!(!source.durable_writer_fenced());
-        assert!(source
-            .ingest_replicated_commit(second_entry, vec![])
-            .await
-            .is_err());
-        drop(replica);
-        let restarted = reopen_after_drop(replica_test_config(replica_dir.path()), None).await;
-        assert!(restarted.local_writer_fenced().await);
-        assert_eq!(
-            restarted
-                .projection_state()
-                .get("events", b"regional_probe_event"),
-            Some(b"second".to_vec())
-        );
-    }
-
-    #[tokio::test]
     async fn open_with_provided_key() {
         let dir = tempdir().unwrap();
         let config = WabiDbConfig {
@@ -2757,8 +2158,6 @@ mod tests {
             bootstrap_source: BootstrapSource::Provided([0xABu8; 32]),
             bootstrap_salt: None,
             allow_init: true,
-            replication_config: None,
-            sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
@@ -2843,8 +2242,6 @@ mod tests {
             bootstrap_source: BootstrapSource::Provided([0u8; 32]),
             bootstrap_salt: None,
             allow_init: false,
-            replication_config: None,
-            sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
@@ -2862,8 +2259,6 @@ mod tests {
             bootstrap_source: BootstrapSource::Provided([0u8; 32]),
             bootstrap_salt: None,
             allow_init: true,
-            replication_config: None,
-            sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
@@ -2881,8 +2276,6 @@ mod tests {
             bootstrap_source: BootstrapSource::Keychain,
             bootstrap_salt: None,
             allow_init: true,
-            replication_config: None,
-            sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
@@ -2899,8 +2292,6 @@ mod tests {
             bootstrap_source: BootstrapSource::Provided([0u8; 32]),
             bootstrap_salt: None,
             allow_init: true,
-            replication_config: None,
-            sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
@@ -2936,8 +2327,6 @@ mod tests {
             bootstrap_source: BootstrapSource::Provided([0u8; 32]),
             bootstrap_salt: None,
             allow_init: true,
-            replication_config: None,
-            sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
@@ -2957,8 +2346,6 @@ mod tests {
             bootstrap_source: BootstrapSource::Provided([0u8; 32]),
             bootstrap_salt: None,
             allow_init: true,
-            replication_config: None,
-            sync_transport: None,
             test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
@@ -2989,8 +2376,6 @@ mod tests {
             bootstrap_source: BootstrapSource::Provided([0u8; 32]),
             bootstrap_salt: None,
             allow_init: true,
-            replication_config: None,
-            sync_transport: None,
             // This old compatibility input no longer changes lock ownership.
             test_boot_wallclock_override: Some(std::time::SystemTime::now()),
             accept_unmatched_root_key: false,
@@ -3013,8 +2398,6 @@ mod tests {
             bootstrap_source: BootstrapSource::Provided([0u8; 32]),
             bootstrap_salt: None,
             allow_init: true,
-            replication_config: None,
-            sync_transport: None,
             test_boot_wallclock_override: Some(SystemTime::now() + Duration::from_secs(3600)),
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),

@@ -1,24 +1,33 @@
 import { expect, test } from 'bun:test';
 import { boardNext } from './boardNext';
 
-const work = (taskId: string) => ({ taskId, title: taskId, status: 'todo', priority: 'medium',
-	isArchived: false, dueDateMillis: null, updatedAtMicros: 1 });
-test('an actionable jam requirement releasing other work beats the stale in-progress picker', () => {
-	const picker = { ...work('picker'), priority: 'high', status: 'in_progress' };
+const work = (taskId: string) => ({ taskId, title: taskId, status: 'todo', priority: 'medium', assigneeUserId: null as number | null,
+	isArchived: false, dueDateMillis: null as number | null, createdAtMicros: 5 });
+const next = (cards: Parameters<typeof boardNext>[0], me: number | null = 7) => boardNext(cards, me)?.taskId;
+
+test('what a jam entry cannot do without comes first, and of those the one others wait for', () => {
+	const picker = { ...work('picker'), priority: 'urgent', status: 'in_progress', assigneeUserId: 7 };
 	const release = { ...work('build'), title: '[JAM MUST] Export' };
-	const check = { ...work('verify'), title: '[JAM MUST] Verify', stillWaitingOn: ['build'] };
-	expect(boardNext([picker, { ...release, taskId: 'other' }, check, release])).toBe(release);
-	expect(boardNext([picker, check, work('build')])?.taskId).toBe('build');
+	const check = { ...work('verify'), title: '[Jam must] Verify', stillWaitingOn: ['build'] };
+	expect(next([picker, { ...release, taskId: 'other' }, check, release])).toBe('build');
 });
-test('never recommend blocked, waiting, decision, archived or closed cards', () => {
+test('never a card that is blocked, waits, needs a decision, is over or that somebody else holds', () => {
 	const card = work('test');
 	expect(boardNext([{ ...card, blockedReason: 'waiting' }, { ...card, stillWaitingOn: ['x'] },
-		{ ...card, decision: {} }, { ...card, isArchived: true }, { ...card, status: 'done' }])).toBeNull();
+		{ ...card, decision: {} }, { ...card, isArchived: true }, { ...card, status: 'done' }, { ...card, status: 'ideas' },
+		{ ...card, assigneeUserId: 8 }], 7)).toBeNull();
+	expect(next([{ ...card, assigneeUserId: 8 }], null)).toBeUndefined();
 });
-test('priority, due date and recency break ties without mutating the board', () => {
-	const cards = [work('a'), { ...work('b'), updatedAtMicros: 10 }];
-	expect(boardNext(cards)?.taskId).toBe('b');
-	expect(boardNext([{ ...cards[0], dueDateMillis: 10 }, cards[1]])?.taskId).toBe('a');
-	expect(boardNext([{ ...cards[0], priority: 'urgent' }, cards[1]])?.taskId).toBe('a');
-	expect(cards[0].taskId).toBe('a');
+test('yours, then the most urgent, the one that frees most, the first one due and the oldest', () => {
+	const cards = [
+		{ ...work('young'), createdAtMicros: 9 }, work('old'), { ...work('due'), dueDateMillis: 10, createdAtMicros: 9 },
+		{ ...work('frees'), createdAtMicros: 9 }, { ...work('urgent'), priority: 'urgent', createdAtMicros: 9 },
+		{ ...work('mine'), priority: 'low', assigneeUserId: 7, createdAtMicros: 9 },
+		{ ...work('waits'), status: 'ideas', stillWaitingOn: ['frees'] }
+	];
+	for (const first of ['mine', 'urgent', 'frees', 'due', 'old', 'young']) {
+		expect(next(cards)).toBe(first);
+		cards.splice(cards.findIndex(card => card.taskId === first), 1);
+	}
+	expect(next(cards)).toBeUndefined();
 });

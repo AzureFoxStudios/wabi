@@ -28,7 +28,7 @@
 	}
 	let { channelId, taskId, dueDate = '', cards: given = [], members: known = [], onclose, onsaved }: Props = $props();
 
-	const columns = projectColumns();
+	const columns = $derived(projectColumns($_));
 	const operationId = crypto.randomUUID();
 	let cards = $state.raw(untrack(() => given));
 	let members = $state.raw(untrack(() => known));

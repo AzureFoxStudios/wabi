@@ -1,4 +1,5 @@
 import type { WhiteboardLayer, WhiteboardLayerKind } from './boardTypes';
+import { layerAllowsNewContent } from './layerEditingLocks';
 
 export const DEFAULT_WHITEBOARD_LAYER_ID = 'layer-default';
 export const MAX_WHITEBOARD_LAYERS = 32;
@@ -255,6 +256,15 @@ export function resolveWhiteboardLayerId(
 		return layerId;
 	}
 	return layers[0]?.id || DEFAULT_WHITEBOARD_LAYER_ID;
+}
+
+/**
+ * The layer somebody draws on. Theirs stays theirs, locked or not. Without it the one the board was left on, if that
+ * takes a stroke, or another that does: the lowest layer is often a pasted picture, and that one is locked.
+ */
+export function layerToDrawOn(layers: WhiteboardLayer[], own: string, leftOn = ''): string {
+	const open = layers.filter(layerAllowsNewContent), named = (all: WhiteboardLayer[], id: string) => all.find((layer) => layer.id === id);
+	return (named(layers, own) ?? named(open, leftOn) ?? open.find((layer) => layer.mode !== 'raster') ?? open[0] ?? layers[0])?.id ?? DEFAULT_WHITEBOARD_LAYER_ID;
 }
 
 /** Where parts of a flow map go: a paint layer shows only paint. */

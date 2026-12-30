@@ -9,7 +9,7 @@ Wabi is a self-hosted tool, not a required SaaS. Keep three separate questions s
 2. **Media:** which path carries voice/video/screenshare for this deployment/session?
 3. **Topology:** is this one Authority plus optional helpers, or experimental multi-node work?
 
-A tunnel, VPN, relay, Anchor, and database replica solve different problems. Do not call all of them “mesh.”
+A tunnel, a VPN, a relay and an Anchor solve different problems. Do not call all of them “mesh.”
 
 ## 1. The normal deployment
 
@@ -165,7 +165,7 @@ Advanced operators can set `WABI_NODE_ID` to a stable, unique ID for this Author
 
 ### Anchor — experimental
 
-The current `anchor` runtime is a **proxy to one Authority without local community state**. It intentionally starts without opening WabiDB. An operator can enable a bounded, temporary in-memory copy of eligible uploads; this does not make the Anchor an Authority or a standby.
+The current `anchor` runtime is a **proxy to one Authority without local community state**. It intentionally starts without opening WabiDB. An operator can enable a bounded, temporary in-memory copy of eligible uploads; this does not make the Anchor an Authority.
 
 Current boundary:
 
@@ -180,7 +180,7 @@ Do not put “regional HA” or “automatic failover” in front of this behavi
 
 ### Trusted helper pairing
 
-An Authority grants helper capabilities when it creates a pairing token. A helper heartbeat can report current load and reachability, but cannot grant itself another capability such as `Standby` or `Backup`. The Authority keeps node IDs, one-time tokens, node secrets, revocations and granted capabilities in `node_registry.json`. On Unix, saves use a private `0600` file and an atomic replacement; a damaged or unreadable registry now stops Authority startup instead of silently replacing the trusted-node list with an empty one. Restore this file from a verified instance backup rather than deleting it to make startup succeed. This registry is for scoped helpers; it is not a voting membership list, a writer lease or proof of a recoverable standby.
+An Authority grants helper capabilities when it creates a pairing token. A helper heartbeat can report current load and reachability, but cannot grant itself another capability. The Authority keeps node IDs, one-time tokens, node secrets, revocations and granted capabilities in `node_registry.json`. On Unix, saves use a private `0600` file and an atomic replacement; a damaged or unreadable registry now stops Authority startup instead of silently replacing the trusted-node list with an empty one. Restore this file from a verified instance backup rather than deleting it to make startup succeed. This registry is for scoped helpers; it is not a voting membership list, a writer lease or proof of a recoverable standby.
 
 With the December 2026 authorization work (in `main` since 22 December 2026), two things changed for helpers. A helper with the blob-cache capability now sends its node ID and node secret (`x-wabi-node-id`, `x-wabi-node-secret`) when a mirror job fetches a file's bytes and details from `/api/blobs/{hash}`, because those two routes now answer `401` to a caller with neither an account credential nor a paired blob-cache helper's credential. A helper built before that change fails its mirror jobs with `download failed: 401` until it is updated; its pairing stays valid, so update the Authority and its blob-cache helpers together. The helper list and LAN route tokens (`/api/lan/discover`, `/api/lan/route`) are for registered members only: a guest or a bot gets `403`. A LAN route for a media room names only a helper paired with the media relay (call) capability; if none is online the route answers `204`, so a worker-only helper is no longer offered for calls. Routes for blob downloads, uploads and cache reads still go to any online helper that reported a local address. Nobody has checked a real Authority and helper pair after this change.
 
@@ -209,22 +209,9 @@ No Wabi app sends a direct or group call through a helper machine today, but a m
 
 The call relay (TURN) is a different thing. It is set up on the server machine and this setting does not cover it. The username it is given contains the account number of the person who asked for it.
 
-### WabiDB peer replication — experimental
+### No second server
 
-WabiDB replication transport/security code exists, but the full live-state convergence contract is not proven. It is explicitly gated for developer testing and must not be treated as a normal deployment option.
-
-Do **not** enable peer replication because you want a backup. Use [deployment/BACKUP_AND_RECOVERY.md](deployment/BACKUP_AND_RECOVERY.md).
-
-### Warm standby — not production recovery yet
-
-Standby/export/import/promotion work is incomplete and fails closed where a safe state export is not available. There is no automatic Authority election.
-
-The future order is:
-
-1. real export/import;
-2. tested manual promotion;
-3. failure injection and no-split-brain proof;
-4. only then consider automatic failover.
+One Authority holds the state of a community. Wabi does not copy it to another running server and elects nobody when it is down. For a dead computer there are backups: [deployment/BACKUP_AND_RECOVERY.md](deployment/BACKUP_AND_RECOVERY.md). A stopped server can be [moved to another machine](deployment/BACKUP_AND_RECOVERY.md#candidate-controlled-move-of-a-stopped-authority) by hand.
 
 See [architecture/SERVER_MESH_PLAN.md](architecture/SERVER_MESH_PLAN.md).
 
@@ -238,7 +225,6 @@ For a new server:
 4. Take a baseline backup.
 5. Add one ingress/private-access layer.
 6. Add optional TURN/SFU/helpers only if your use case needs them.
-7. Do not enable experimental replication/standby as part of ordinary setup.
 
 When debugging, prove each layer independently:
 
