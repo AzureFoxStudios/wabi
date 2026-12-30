@@ -105,6 +105,10 @@ export function reorderRows(data:Y.Map<unknown>,sheetId:string,ids:string[],orig
     if(ids.length!==list.length||new Set(ids).size!==ids.length||list.some(row=>!ids.includes(row.id)))throw new Told('office.sheets.rows_changed');
     const rows=map<Axis>(sheet,'rows'),record=structure(sheet,'reorder');data.doc!.transact(()=>{ids.forEach((id,position)=>rows.set(id,{...rows.get(id)!,position}));record();},origin);
 }
+/** Whether somebody gave this column a width, or the file it came from. */
+export const hasWidth=(sheet:YSheet,id:string)=>typeof (map<Axis&{width?:number}>(sheet,'columns').get(id))?.width==='number';
+/** How wide a column has to be for this number, in pixels. All its digits are equally wide. */
+export const numberWidth=(text:string,letters=1)=>Math.min(260,Math.ceil([...text].length*8*letters)+20);
 export function columnWidth(sheet:YSheet,id:string):number {const width=(map<Axis&{width?:number}>(sheet,'columns').get(id))?.width;return typeof width==='number'&&Number.isFinite(width)?Math.max(60,Math.min(600,width)):100;}
 export function setColumnWidth(data:Y.Map<unknown>,sheetId:string,id:string,width:number,origin:unknown){
     const sheet=activeSheet(data,sheetId),columns=map<Axis&{width?:number}>(sheet,'columns'),before=columns.get(id);

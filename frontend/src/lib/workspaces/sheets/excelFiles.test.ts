@@ -133,6 +133,17 @@ describe('a file and back', () => {
 		const second = await save(again);
 		expect(partOf(second.bytes, 'xl/worksheets/sheet1.xml')).toBe(partOf(file.bytes, 'xl/worksheets/sheet1.xml'));
 	});
+	test('amounts and days that show as text leave as numbers, and no column is too narrow for them', async () => {
+		const book = fresh();
+		for (const [name, input] of Object.entries({ A1: '1,200.50', A2: '2026-12-30', A3: '50%', A4: "'640", A5: '00123', B1: '1234567', B2: '=SUM(A1,B1)' })) book.type(name, input);
+		book.look('B1', { format: 'currency', currency: 'THB' });
+		const { bytes } = await save(book), read = XLSX.read(bytes, { type: 'array', cellNF: true, cellStyles: true }).Sheets.Budget;
+		expect([read.A1.v, read.A2.v, read.A3.v, read.A4.v, read.A5.v]).toEqual([1200.5, 46386, 0.5, '640', '00123']);
+		expect([read.A1.w, read.A3.w]).toEqual(['1,200.50', '50%']);
+		expect(read.B2.v).toBe(1235767.5);
+		expect(read['!cols']![1].wpx!).toBeGreaterThan(120);
+		expect(read['!cols']![2].wpx!).toBeLessThan(110);
+	});
 	test('the code of the file comes back exactly', async () => {
 		const codes = ['00000', '0.0,,"M"', '# ?/?', 'ddd d/m', '_-* #,##0.00\\ [$kr-41D]_-'], cells = Object.fromEntries(codes.map((z, i) => [`A${i + 1}`, { t: 'n', v: 1234.5, z } as XLSX.CellObject]));
 		const book = opened(await importBook(made(cells), 'codes.xlsx')), read = XLSX.read((await save(book)).bytes, { type: 'array', cellNF: true });

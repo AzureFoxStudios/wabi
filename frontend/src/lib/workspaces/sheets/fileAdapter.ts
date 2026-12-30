@@ -15,7 +15,7 @@ import { columnName, cellKey, heads, parseFormula, renderFormula, literal, FORMU
 import { partsOf, placesNamed, LOSSES, type FileParts, type Loss, type Zip } from './losses';
 import type { CellStyle } from './model';
 import { Told } from './told';
-import { isoText, timeText } from './typing';
+import { isoText, timeText, understand, wayOf } from './typing';
 import { text } from './values';
 
 /** `several`: a formula the file marks as one that fills more than its own cell. */
@@ -180,16 +180,22 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 	for (const sheet of book.sheets) {
 		if (flat && sheet.id !== activeId) continue;
 		const ws: WorkSheet = {}, own = new Map<string, number>(), place = (r: number, c: number) => `${book.sheets.length > 1 ? `${sheet.name}!` : ''}${columnName(c)}${r + 1}`;
+		const widths: number[] = [];
 		let lastRow = 0, lastColumn = 0;
 		for (let r = 0; r < sheet.rows.length; r++) for (let c = 0; c < sheet.columns.length; c++) {
-			const key = cellKey(sheet.rows[r].id, sheet.columns[c].id), id = `${sheet.id}/${key}`, versions = heads(sheet.cells[key] || []), style = sheet.styles?.[key] ?? {};
+			const key = cellKey(sheet.rows[r].id, sheet.columns[c].id), id = `${sheet.id}/${key}`, versions = heads(sheet.cells[key] || []);
+			let style = sheet.styles?.[key] ?? {};
 			if (versions.length > 1) throw new Told('office.sheets.export_conflict', { cell: `${sheet.name}, ${columnName(c)}${r + 1}` });
 			const version = versions[0], error = calculated.errors[id], value = calculated.values[id] ?? null, address = columnName(c) + (r + 1);
 			let cell: OutCell | undefined;
 			if (flat) {
 				if (version || value !== null) cell = { t: 's', v: error ? safeText(error) : typeof value === 'number' ? numberInText(value, style) : safeText(value) };
 			} else if (version || value !== null) {
-				const made = officeCell(version, book, sheet.id, value, error, format, !!source.moved);
+				// "1,200" that counts as a number leaves as one, with a format that shows it that way. Excel would step over a text.
+				const counts = version && !version.expression ? calculated.counts?.[id] : undefined, read = counts === undefined ? undefined : understand(String(value), wayOf('en-US'), style);
+				const number = read && Number(read.input) === counts ? counts : undefined;
+				if (number !== undefined) style = { ...style, ...read!.style };
+				const made: Made = number !== undefined ? { cell: typed(number), as: 'value' } : officeCell(version, book, sheet.id, value, error, format, !!source.moved);
 				cell = made.cell;
 				if (made.as === 'text') texts.push(place(r, c));
 				if (made.as === 'result') results.push(place(r, c));
@@ -202,9 +208,10 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 			const styled = !flat && Object.keys(style).length > 0;
 			if (!cell && !styled) continue;
 			if (!flat) {
-				const code = codeOf(style, value);
+				const seen = calculated.counts?.[id] ?? value, code = codeOf(style, seen);
+				if (!sheet.widths?.[sheet.columns[c].id]) widths[c] = Math.max(widths[c] ?? 100, roomFor(seen, style));
 				if (format === 'xlsx') {
-					const number = looks.number(style, value);
+					const number = looks.number(style, seen);
 					if (number) own.set(address, number);
 					cell ??= { t: 'z' };
 					cell.z = 'General';
@@ -221,7 +228,7 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 		ws['!ref'] = `A1:${columnName(lastColumn)}${lastRow + 1}`;
 		if (!flat) {
 			for (const address of Object.keys(ws)) if (!address.startsWith('!')) { const { r, c } = XLSX.utils.decode_cell(address); if (r > lastRow || c > lastColumn) delete ws[address]; }
-			ws['!cols'] = sheet.columns.slice(0, lastColumn + 1).map((column) => ({ wpx: sheet.widths?.[column.id] ?? 100 }));
+			ws['!cols'] = sheet.columns.slice(0, lastColumn + 1).map((column, c) => ({ wpx: sheet.widths?.[column.id] ?? widths[c] ?? 100 }));
 			if (sheet.merges?.length) ws['!merges'] = sheet.merges.map(({ r0, c0, r1, c1 }) => ({ s: { r: r0, c: c0 }, e: { r: r1, c: c1 } }));
 			numbers.push(own);
 			rules.push((sheet.rules ?? []).map(({ rule, r0, c0, r1, c1 }, order) => {
@@ -257,6 +264,13 @@ function leftOutOfText({ sheets }: FileBook, activeId: string): Loss[] {
 		...(others.length ? [{ what: 'otherSheets' as const, where: placesNamed(others) }] : []), ...(formulas ? [{ what: 'formulas' as const, count: formulas }] : []),
 		...(isDressed(sheet) ? [{ what: 'looks' as const }] : []), ...(sheet.merges?.length ? [{ what: 'merges' as const }] : []), ...(sheet.rules?.length ? [{ what: 'rules' as const }] : []), ...(sheet.charts ? [{ what: 'ownCharts' as const, count: sheet.charts }] : [])
 	]);
+}
+/** Excel shows ##### where a day or an amount doesn't fit, so a column nobody sized gets the room. */
+function roomFor(value: Scalar, { format, precision, currency }: CellStyle): number {
+	if (typeof value !== 'number' || !format || format === 'general' || format === 'text') return 0;
+	const whole = String(Math.trunc(Math.abs(value))).length, letters = format === 'date' ? 12 : format === 'datetime' ? 19 : format === 'time' ? 9
+		: Math.ceil((whole * 4) / 3) + (precision ?? 2) + 2 + (format === 'currency' ? (currency ?? 'USD').length + 1 : 0);
+	return Math.min(260, letters * 8 + 20);
 }
 /** Days and times the way every program reads them; other numbers with the decimals they are shown with. */
 function numberInText(value: number, style: CellStyle): string {

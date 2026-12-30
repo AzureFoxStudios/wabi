@@ -6,7 +6,7 @@ import { HARMLESS } from './excelFormulas';
 import type { ImportedWorkbook } from './fileAdapter';
 import { columnName, parseFormula, type CellVersion, type SheetSnapshot } from './formula';
 import { joinedCells, storeMerges, type Joined } from './merges';
-import { addCfRule, addSheet, axes, cfRules, columnWidth, sheets, snapshot, type CellStyle } from './model';
+import { addCfRule, addSheet, axes, cfRules, columnWidth, hasWidth, sheets, snapshot, type CellStyle } from './model';
 import { coveredBy, placesIn } from './sharedLimits';
 import { Told } from './told';
 
@@ -35,7 +35,7 @@ export function fileBook(data: Y.Map<unknown>): FileBook {
 			});
 			return {
 				...sheet, rules, merges: joinedCells(source, sheet.rows, sheet.columns, sheet.cells), charts: chartsOf(source).length,
-				styles: (source.get('styles') as Y.Map<CellStyle>).toJSON(), widths: Object.fromEntries(sheet.columns.map((column) => [column.id, columnWidth(source, column.id)]))
+				styles: (source.get('styles') as Y.Map<CellStyle>).toJSON(), widths: Object.fromEntries(sheet.columns.filter((column) => hasWidth(source, column.id)).map((column) => [column.id, columnWidth(source, column.id)]))
 			};
 		});
 	return { sheets: list, moved };

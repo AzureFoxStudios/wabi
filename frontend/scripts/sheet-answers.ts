@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import * as XLSX from 'xlsx';
 import { literal } from '../src/lib/workspaces/sheets/formula';
 import { numberText } from '../src/lib/workspaces/sheets/numbers';
+import { typedNumber } from '../src/lib/workspaces/sheets/values';
 import { ANSWERS, type Answer } from '../src/lib/workspaces/sheets/answerTable';
 
 /** Functions that are younger than the file format carry a prefix in it. */
@@ -25,7 +26,8 @@ export function work(sheets: { cells: Record<string, string>; formulas: string[]
 			const put = (address: string, input: string) => {
 				if (input.startsWith('=')) sheet[address] = { t: 'n', f: input.slice(1).replace(YOUNG, '_xlfn.$1(').replace(YOUNGEST, '_xlfn._xlws.$1('), ...(several && address.startsWith('Z') ? { F: `${address}:${address}` } : {}) };
 				else {
-					const value = literal(input);
+					// Excel makes a number of "1,200" while somebody types it.
+					const kept = literal(input), value = typeof kept === 'string' && !input.startsWith("'") ? (typedNumber(kept) ?? kept) : kept;
 					if (value !== null) sheet[address] = { t: typeof value === 'number' ? 'n' : typeof value === 'boolean' ? 'b' : 's', v: value };
 				}
 			};

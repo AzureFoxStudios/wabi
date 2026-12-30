@@ -60,7 +60,8 @@ export function parts(text: string, limit: number): string[] {
 		const fits = fitting(rest, limit);
 		const at = ['\n\n', '\n', ' '].map((end) => fits.lastIndexOf(end)).find((found) => found > fits.length * (2 / 3)) ?? fits.length;
 		all.push(rest.slice(0, at).trimEnd());
-		rest = rest.slice(at).trimStart();
+		// The empty lines or the space between two parts go. The indent of the next line stays.
+		rest = rest.slice(at).replace(/^(?:(?:[^\S\n]*\n)+| )/, '');
 	}
 	return [...all, rest];
 }

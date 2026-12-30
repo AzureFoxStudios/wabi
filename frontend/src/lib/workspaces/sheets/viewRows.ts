@@ -26,10 +26,13 @@ export function references(rows: number[], c0: number, c1: number): string {
 }
 
 const ANY_NUMBER = new Set(['SUM', 'AVERAGE', 'MIN', 'MAX', 'COUNT', 'COUNTA', 'PRODUCT', 'MEDIAN', 'MODE', 'STDEV', 'AND', 'OR', 'XOR', 'CONCAT']);
-/** Whether several ranges may stand at this place of the formula: SUM takes any number, VLOOKUP does not. */
-export function takesSeveral(text: string, caret: number): boolean {
-	const call = callAt(text, caret);
-	return !!call && (ANY_NUMBER.has(call.name) || (call.name === 'TEXTJOIN' && call.argIndex >= 2));
+/**
+ * Whether several ranges may stand from `start` to `end` of the formula: SUM takes any number, VLOOKUP does not,
+ * and in SUM(2*A1,A3) only the first one would be doubled.
+ */
+export function takesSeveral(text: string, start: number, end = start): boolean {
+	const call = callAt(text, start);
+	return !!call && /[(,]\s*$/.test(text.slice(0, start)) && /^\s*(?:[,)]|$)/.test(text.slice(end)) && (ANY_NUMBER.has(call.name) || (call.name === 'TEXTJOIN' && call.argIndex >= 2));
 }
 
 export interface SortKey { value: Scalar | undefined; failed: boolean }

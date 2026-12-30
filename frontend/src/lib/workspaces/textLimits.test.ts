@@ -59,6 +59,11 @@ describe('slides from a document', () => {
 		expect(all.map(characters)).toEqual([SLIDE_BODY, SLIDE_BODY, 5]);
 		expect(all.join('')).toBe('🙂'.repeat(SLIDE_BODY * 2 + 5));
 	});
+	test('a list that goes on on the next slide keeps its indent', () => {
+		expect(parts('- one\n\n  - two', 8)).toEqual(['- one', '  - two']);
+		expect(parts('- one\n    two', 9)).toEqual(['- one', '    two']);
+		expect(parts('one two', 5)).toEqual(['one', 'two']);
+	});
 	test('a heading as long as a page stands whole in the text', () => {
 		const heading = 'ก'.repeat(SLIDE_TITLE + 1), [slide] = fromMarkdown(`# ${heading}\n\nText`, 'Lesson');
 		expect(characters(slide.title)).toBe(SLIDE_TITLE);
@@ -85,7 +90,7 @@ describe('slides from a document', () => {
 		body.delete(0, body.length); body.insert(0, '🙂'.repeat(SLIDE_BODY));
 		expect(() => validateNative(data)).not.toThrow();
 		body.insert(0, 'กก');
-		expect(tooLong(readSlides(data))).toEqual([{ number: 1, over: 2 }]);
+		expect(tooLong(readSlides(data))).toEqual([{ number: 1, part: 'text', over: 2 }]);
 		expect(tooLong(readSlides(data), 'bytes')[0].number).toBe(1);
 		expect(() => validateNative(data)).toThrow('slide 1');
 		doc.destroy();

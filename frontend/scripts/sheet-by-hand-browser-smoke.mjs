@@ -126,6 +126,51 @@ try {
 	await app.picture(page, 'color-rule-narrow');
 	console.log('- a color rule stays on its cells when somebody sorts');
 
+	await page.setViewportSize({ width: 1280, height: 900 });
+
+	// ---- Rows that lie in one block, seen in another order ----
+	await file('Block', { A1: '40', A2: '20', A3: '30', A4: '10' });
+	await choose(page, 'A1'); await sort(page, 'Selected column: descending');
+	await shows(page, 'A2', '30');
+	await cell(page, 'C6').dblclick(); await page.keyboard.type('=SUM(2*');
+	await drag(page, 'A1', 'A2');
+	await page.getByText('These rows are too far apart for one formula').waitFor();
+	assert.equal(await editor(page).inputValue(), '=SUM(2*', 'half a calculation is worse than none');
+	await page.keyboard.press('Escape');
+	await drag(page, 'A1', 'A3');
+	await page.getByRole('button', { name: 'More spreadsheet tools', exact: true }).click();
+	await page.getByRole('menuitem', { name: /^Conditional formatting/ }).click();
+	await rules.getByText('A1:A3').first().waitFor();
+	console.log('- a color rule covers all the rows somebody picked, and a sum does not double only one of them');
+
+	// ---- Cut here, pasted on another sheet ----
+	await file('Move', { A1: '7', B1: '=A1+1' });
+	await choose(page, 'B1'); await page.keyboard.press('Control+x');
+	await page.getByRole('button', { name: 'Add sheet', exact: true }).click();
+	await page.getByRole('tab', { name: 'Sheet 2' }).click();
+	await choose(page, 'C3'); await page.keyboard.press('Control+v');
+	await shows(page, 'C3', '8');
+	assert.equal(await bar(page), "='Sheet 1'!A1+1");
+	await page.getByRole('tab', { name: 'Sheet 1' }).click();
+	await choose(page, 'B1');
+	assert.equal(await bar(page), '');
+	console.log('- cut cells move to another sheet and keep their numbers');
+
+	// ---- A finger on a cell while a formula is written ----
+	const phone = await app.tab(await app.device({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), anna);
+	await open(phone, SHEET, await create(phone, SHEET, 'Tap', { A1: '5', A2: '6', B2: '99' }));
+	await cell(phone, 'B2').tap();
+	await phone.locator('.sheet-formula__input').tap();
+	await phone.locator('.sheet-formula__input').fill('=1+');
+	await cell(phone, 'A1').tap();
+	assert.equal(await bar(phone), '=1+A1');
+	await cell(phone, 'A2').tap();
+	assert.equal(await bar(phone), '=1+A2');
+	await phone.locator('.sheet-formula__input').press('Enter');
+	await shows(phone, 'B2', '7');
+	await app.picture(phone, 'tap');
+	console.log('- a finger puts a cell into the formula');
+
 	assert.deepEqual(errors.filter((error) => !error.includes('ResizeObserver loop')), []);
 	console.log('sheet by hand: passed');
 } catch (error) {
