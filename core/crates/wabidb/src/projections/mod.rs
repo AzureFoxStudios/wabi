@@ -23,6 +23,7 @@ pub mod gallery;
 pub mod game_profiles;
 pub mod handler;
 pub mod incidents;
+pub mod keep_times;
 pub mod layouts;
 pub mod lore;
 pub mod message_lookup;

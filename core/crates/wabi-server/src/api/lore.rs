@@ -1462,13 +1462,7 @@ async fn promote_from_message(
         // Lore. Reject up front so a Live room never reports a failed request
         // after the external promotion has already succeeded.
         let _retention_guard = state.retention_policy_lock.read().await;
-        if state
-            .channel_auto_delete_label
-            .read()
-            .await
-            .get(&message.channel_id)
-            .is_some_and(|label| label == "live")
-        {
+        if state.wdb.room_is_live(&message.channel_id)? {
             return Err(AppError::BadRequest(
                 "Lore promotion is unavailable in Live rooms because it stores a chat announcement"
                     .into(),
@@ -1702,12 +1696,8 @@ async fn promote_from_message(
         && crate::channel_access::require_chat_participation(&state, auth.user_id, &message.channel_id)
             .await
             .is_ok();
-    let announcement_posted = may_post && !state
-        .channel_auto_delete_label
-        .read()
-        .await
-        .get(&message.channel_id)
-        .is_some_and(|label| label == "live")
+    let announcement_posted = may_post
+        && !state.wdb.room_is_live(&message.channel_id)?
         && !crate::api::e2ee::room_blocks_server_content(
             &state.config.data_dir,
             &message.channel_id,

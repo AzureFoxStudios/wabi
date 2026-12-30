@@ -299,7 +299,7 @@ async fn send_message(
         // A retention epoch must not be inserted between selecting Live/durable
         // mode and assigning the durable message its database timestamp.
         let created_at_micros = state.wdb.now_in(&req.channel_id);
-        let is_live = state.channel_auto_delete_label.read().await.get(&req.channel_id).map(|s| s == "live").unwrap_or(false);
+        let is_live = state.wdb.room_is_live(&req.channel_id)?;
         let channel_force_spoiler = state.wdb.get_channel(&req.channel_id).await.ok().flatten().map(|c| c.force_spoiler).unwrap_or(false);
         let is_spoiler = if e2ee { false } else { req.is_spoiler || channel_force_spoiler };
 

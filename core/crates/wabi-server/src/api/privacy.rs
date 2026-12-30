@@ -83,8 +83,7 @@ async fn channel_summary(
     let privacy = privacy_value(&state.config.data_dir);
     let private_automation = bool_field(&privacy, "privateContentAutomation", false);
 
-    let retention = super::retention_policy::label(&state.config.data_dir, &channel_id)?
-        .unwrap_or_else(|| super::retention_policy::WITHOUT_A_CHOICE.into());
+    let retention = state.wdb.keep_times(&channel_id)?.label().to_owned();
 
     Ok(Json(ChannelPrivacySummary {
         channel_id,

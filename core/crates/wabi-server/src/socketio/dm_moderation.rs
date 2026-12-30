@@ -124,7 +124,7 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
         // A deleted DM keeps its messages; re-creating it must not serve the
         // ones whose retention ran out. If expiry cannot be checked, refuse.
         let now_micros = chrono::Utc::now().timestamp_micros();
-        if let Err(error) = crate::api::retention_policy::sweep_expired_channel(&state.app, &channel_id, now_micros, crate::api::retention_policy::TOGETHER).await {
+        if let Err(error) = crate::api::retention_policy::sweep(&state.app, Some(&channel_id), now_micros, &mut Default::default()).await {
             warn!("[sio] create-dm: retention sweep failed for {}: {}", channel_id, error);
             let _ = socket.emit("dm-error", &json!({ "error": "Failed to open DM", "channelId": channel_id }));
             return;

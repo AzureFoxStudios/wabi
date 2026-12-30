@@ -7,7 +7,8 @@
 //!
 //! Not in the list: `community_roster.json`, `revocations.json` and
 //! `recovery_codes.json`. An older version wrote them; they are read once, when
-//! their content moves into the database, and never again.
+//! their content moves into the database, and never again. That is true of
+//! `channel_retention.json` as well, but its first start needs it to be there.
 
 use crate::state::AppState;
 use std::path::Path;
@@ -59,8 +60,7 @@ pub const FILES: &[SmallFile] = &[
     file("bot_requests.json", "the AIs of members", "", |state| state.member_ais.file_is_damaged()),
     file("bots.json", "the bot accounts and the hashes of their keys", "",
         |state| crate::bot_registry::read_file(&at(state, "bots.json")).is_err()),
-    file("channel_retention.json", "how long each room keeps its messages", "",
-        |state| crate::api::retention_policy::all(&state.config.data_dir).is_err()),
+    file(crate::api::retention_policy::OLD_FILE, "how long each room keeps its messages", "", |_| false),
     file("community_setup.json", "the community set-up that is being built, and the last ones that were",
         "Rooms of a set-up that was not finished stay closed until it is repaired.", |state| state.community_setups.file_is_damaged()),
     file("conversation_bot_workspace.json", "in which private chats a bot may use shared work", "",

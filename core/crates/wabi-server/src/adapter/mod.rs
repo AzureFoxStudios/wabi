@@ -27,6 +27,7 @@ pub mod album_items;
 pub mod album_order;
 pub(crate) mod game_profiles;
 mod group_commands;
+mod keep_times;
 mod message_writes;
 mod messages_page;
 pub(crate) mod project_decisions;

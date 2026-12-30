@@ -25,7 +25,10 @@ use std::{
 pub const FILE: &str = "seen_files.json";
 const BANS: &str = "blacklist.txt";
 const PUT_BACK: &[&str] = &["admin_policies.json", "ai_spaces.json", "upload_links.json", "voice_policies.json", "voice_listen_only_speakers.json"];
-const WAITED_FOR: &[&str] = &["server_center.json", "channel_retention.json"];
+const WAITED_FOR: &[&str] = &["server_center.json"];
+/// Files of older versions that move into the database. Such a one is waited for
+/// too, until that is done (`taken_over`).
+const MOVES: &[&str] = &["channel_retention.json"];
 pub const NOBODY_JOINS: &str = "Nobody can join right now: the server misses a settings file, and its owner has to see to that first";
 const PLACEHOLDER: &str = "This file was missing when the server started. Put it back from a backup and restart the server. See docs/deployment/BACKUP_AND_RECOVERY.md.\n";
 
@@ -48,7 +51,11 @@ pub struct SeenFiles {
 }
 
 pub fn can_be_missed(name: &str) -> bool {
-    name == BANS || PUT_BACK.contains(&name) || WAITED_FOR.contains(&name)
+    name == BANS || PUT_BACK.contains(&name) || is_waited_for(name)
+}
+
+fn is_waited_for(name: &str) -> bool {
+    WAITED_FOR.contains(&name) || MOVES.contains(&name)
 }
 
 /// The list of each data directory that is open in this process, for
@@ -86,7 +93,7 @@ impl SeenFiles {
         this.change(|list| {
             // Put back while the server was stopped. Of the others nobody can say
             // that: the server makes an empty one itself when there is none.
-            list.waiting.retain(|name, ours| *ours || !WAITED_FOR.contains(&name.as_str()) || !this.is_there(name));
+            list.waiting.retain(|name, ours| *ours || !is_waited_for(name) || !this.is_there(name));
             for name in list.seen.iter().filter(|name| !this.is_there(name)) {
                 let text = if name == BANS { "" } else { PLACEHOLDER };
                 let put_back = (PUT_BACK.contains(&name.as_str()) || name == BANS)
@@ -126,13 +133,21 @@ impl SeenFiles {
         });
     }
 
+    /// What was in this file is in the database now. It may stay or go.
+    pub fn taken_over(&self, name: &str) {
+        self.change(|list| {
+            list.seen.remove(name);
+            list.waiting.remove(name);
+        });
+    }
+
     pub fn waits_for(&self, name: &str) -> bool {
         self.list.lock().unwrap_or_else(PoisonError::into_inner).waiting.contains_key(name)
     }
 
     /// Waited for, and there again: it was not read yet.
     pub(crate) fn is_put_back(&self, name: &str) -> bool {
-        self.list.lock().unwrap_or_else(PoisonError::into_inner).waiting.get(name) == Some(&false) && WAITED_FOR.contains(&name) && self.is_there(name)
+        self.list.lock().unwrap_or_else(PoisonError::into_inner).waiting.get(name) == Some(&false) && is_waited_for(name) && self.is_there(name)
     }
 
     /// Only the owner is let in, and nobody joins.
@@ -145,7 +160,7 @@ impl SeenFiles {
     pub fn go_on_without(&self, name: &str) -> anyhow::Result<()> {
         let (put_back, saved) = self.change(|list| {
             let there = self.is_there(name);
-            if there && WAITED_FOR.contains(&name) && list.waiting.get(name) == Some(&false) {
+            if there && is_waited_for(name) && list.waiting.get(name) == Some(&false) {
                 return true;
             }
             list.waiting.remove(name);

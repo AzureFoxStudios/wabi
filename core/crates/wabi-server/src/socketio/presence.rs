@@ -975,8 +975,9 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
     }
 
     // Read before the room is joined, so that a refusal leaves no open ear.
-    let cutoff = match dm_cutoff(&state, user_id, &channel_id).await {
-        Ok(cutoff) => cutoff,
+    let read = async { Ok::<_, crate::error::AppError>((dm_cutoff(&state, user_id, &channel_id).await?, state.app.wdb.room_is_live(&channel_id)?)) };
+    let (cutoff, is_live) = match read.await {
+        Ok(read) => read,
         Err(error) => {
             warn!("[sio] join of {} refused: {}", channel_id, error);
             let _ = socket.emit("join-error", &json!({ "channelId": &channel_id, "error": "Messages could not be loaded" }));
@@ -989,8 +990,6 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
     let session = state.app.session_messages.read().await;
     let session_msgs = session.get(&channel_id).cloned().unwrap_or_default();
     drop(session);
-    let is_live = state.app.channel_auto_delete_label.read().await
-        .get(&channel_id).is_some_and(|label| label == "live");
 
     // How many messages a room opens with; the rest comes with `load-history`.
     const SNAPSHOT: u64 = 50;

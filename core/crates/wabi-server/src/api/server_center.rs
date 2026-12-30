@@ -3430,7 +3430,7 @@ pub fn privacy_default_retention(data_dir: &str) -> anyhow::Result<String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => PrivacyPolicy::default().default_retention,
         Err(_) => anyhow::bail!("Server privacy defaults are unreadable; preserve server_center.json and restore a matching backup"),
     };
-    super::retention_policy::canonical_label(&label)
+    wabidb::projections::keep_times::canonical_label(&label).ok_or_else(|| anyhow::anyhow!("The time messages are kept by default is not one a room can have; choose another in the server's privacy settings"))
 }
 
 /// The longest timeout anybody or anything can place: 7 days.

@@ -41,6 +41,7 @@ fn own() -> Vec<Arc<dyn Projection>> {
         Arc::new(gallery::GalleryWorkProjection),
         Arc::new(game_profiles::GameProfilesProjection),
         Arc::new(incidents::IncidentProjection),
+        Arc::new(keep_times::KeepTimesProjection),
         Arc::new(layouts::LayoutsProjection),
         Arc::new(lore::LoreBindingProjection),
         Arc::new(lore::LoreCommitProjection),

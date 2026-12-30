@@ -42,6 +42,7 @@ pub(crate) fn record_of(table: &str, key: &[u8], value: &[u8]) -> Option<Result<
         "gallery_works" => record(gallery::decode_record(value)),
         game_profiles::INDEX => record(game_profiles::decode(value)),
         "incidents" => record(incidents::decode_record(value)),
+        keep_times::TABLE => record(keep_times::decode(key, value)),
         "lore_bindings" => record(lore::decode_binding_record(value)),
         "lore_commits" => record(lore::decode_record(value)),
         "lore_file_changes" => record(lore::decode_change_record(value)),

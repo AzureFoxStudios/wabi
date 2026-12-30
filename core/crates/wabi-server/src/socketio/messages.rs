@@ -1,15 +1,6 @@
 // WDB-compat shim: this file calls `state.app.wdb.X(...)` for
 // methods the WDB doesn't have equivalents for yet.
 
-pub async fn channel_is_live(app: &AppState, channel_id: &str) -> bool {
-    app.channel_auto_delete_label
-        .read()
-        .await
-        .get(channel_id)
-        .map(|s| s == "live")
-        .unwrap_or(false)
-}
-
 /// Apply the server safety rules to plaintext a member is about to publish,
 /// as a new message or as an edit. Timeout and Ban take effect here. `Err`
 /// carries the refusal code and text; `Ok(Some(rule))` is a Flag match the
@@ -352,7 +343,14 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     // Policy transitions and message commits share one ordering boundary.
     // Otherwise a message can select an old mode but land in a new epoch.
     let timestamp = state.app.wdb.now_in(&channel_id) / 1000;
-    let is_live = channel_is_live(&state.app, &channel_id).await;
+    let is_live = match state.app.wdb.room_is_live(&channel_id) {
+        Ok(live) => live,
+        Err(error) => {
+            warn!("[sio] how long {channel_id} keeps its messages cannot be read: {error}");
+            fail("persistence_failed", "rejected", "The message could not be saved");
+            return;
+        }
+    };
     let requested_spoiler = cmd.get("isSpoiler").and_then(|v| v.as_bool()).unwrap_or(false);
     let channel_force_spoiler = state.app.wdb.get_channel(&channel_id).await.ok().flatten().map(|c| c.force_spoiler).unwrap_or(false);
     let is_spoiler = if e2ee { false } else { requested_spoiler || channel_force_spoiler };
@@ -513,8 +511,12 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
         let session = state.app.session_messages.read().await;
         session.get(&channel_id).map(|msgs| msgs.iter().rev().take(limit).rev().cloned().collect()).unwrap_or_default()
     };
+    let is_live = match state.app.wdb.room_is_live(&channel_id) {
+        Ok(live) => live,
+        Err(error) => { unreadable(&error); return; }
+    };
     let mut has_newer = false;
-    let (mut messages, has_more): (Vec<Value>, bool) = if channel_is_live(&state.app, &channel_id).await {
+    let (mut messages, has_more): (Vec<Value>, bool) = if is_live {
         match crate::message_content::views_since(&state.app, cutoff, &channel_id, session_msgs).await {
             Ok(messages) => (messages, false),
             Err(error) => { unreadable(&error); return; }
@@ -613,12 +615,11 @@ async fn stored_views(state: &SioState, messages: Vec<wabidb::domain::Message>, 
 async fn on_load_pins(socket: SocketRef, req: Value, state: SioState) {
     let channel_id = match req.get("channelId").and_then(|v| v.as_str()) { Some(id) => id.to_string(), None => return };
     let Some(identity) = require_socket_channel(&socket, &state, &channel_id, "pins-error").await else { return; };
-    if channel_is_live(&state.app, &channel_id).await {
-        // Nothing stored is shown in a live room.
-        let _ = socket.emit("pins-loaded", &json!({ "channelId": channel_id, "messages": [] }));
-        return;
-    }
     let read = async {
+        if state.app.wdb.room_is_live(&channel_id)? {
+            // Nothing stored is shown in a live room.
+            return Ok(Vec::new());
+        }
         let cutoff = dm_cutoff(&state, identity.user_id, &channel_id).await?;
         let mut pinned = state.app.wdb.pinned_messages(&channel_id).await?;
         pinned.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));

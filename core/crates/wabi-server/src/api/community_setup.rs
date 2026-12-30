@@ -209,7 +209,7 @@ async fn build(state: &Arc<AppState>, mut run: Run, unchanged_roles: Option<u64>
     let plan = plan_of(&run)?;
     // Told before anything is made, as for a single new room.
     let retention = server_center::privacy_default_retention(&state.config.data_dir)?;
-    super::retention_policy::all(&state.config.data_dir)?;
+    state.wdb.can_set_keep_times()?;
     let role_id = |key: &str| run_role(&run.role_ids, key);
 
     if run.step == Step::Roles {
@@ -286,7 +286,7 @@ async fn build(state: &Arc<AppState>, mut run: Run, unchanged_roles: Option<u64>
             _ => continue,
         }
         still_owner(state, &run).await?;
-        super::channels::apply_channel_retention(state, &id, &retention).await?;
+        super::channels::apply_channel_retention(state, &id, &retention, run.started_by as u64).await?;
         if !crate::channel_access::is_member(state, run.started_by, &id).await? {
             state.wdb.add_channel_member(&id, run.started_by as u64, MemberRole::Owner).await?;
         }

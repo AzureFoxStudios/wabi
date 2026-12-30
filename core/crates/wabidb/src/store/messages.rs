@@ -281,6 +281,11 @@ fn number_of(sql: &Connection, room: &str) -> Result<Option<(i64, i64)>> {
         .map_err(sql_error)
 }
 
+/// Every room that ever had a message.
+pub(crate) fn rooms(sql: &Connection) -> Result<Vec<(String, Span)>> {
+    all(sql, "SELECT id, no FROM message_rooms ORDER BY no", &[], |row| Ok((row.get(0)?, Span::room(row.get(1)?))))
+}
+
 fn name_of(sql: &Connection, n: i64) -> Result<String> {
     sql.prepare_cached("SELECT id FROM message_rooms WHERE no = ?1")
         .and_then(|mut statement| statement.query_row([n >> PLACE_BITS], |row| row.get(0)))
@@ -388,9 +393,15 @@ pub(crate) fn put(sql: &Connection, room: &str, found: Found) -> Result<()> {
     }
 }
 
-/// Forget the lines of messages that a timer deleted before this moment.
-pub(crate) fn forget_deleted_by_timer(sql: &Connection, before: i64) -> Result<usize> {
-    run(sql, "DELETE FROM deleted_messages INDEXED BY deleted_by_timer WHERE reason = 3 AND at < ?1", &[&before])
+/// Forget the lines of messages that a timer deleted before this moment, not more
+/// than `most`. Returns how many there were.
+pub(crate) fn forget_deleted_by_timer(sql: &Connection, before: i64, most: usize) -> Result<usize> {
+    run(
+        sql,
+        "DELETE FROM deleted_messages WHERE (id, n) IN (SELECT id, n FROM deleted_messages \
+         INDEXED BY deleted_by_timer WHERE reason = 3 AND at < ?1 LIMIT ?2)",
+        params![before, at_most(most)],
+    )
 }
 
 /// Say when the messages of a room go that were made in this time and do not say
@@ -469,16 +480,30 @@ pub(crate) fn newest_made(sql: &Connection, room: Span) -> Result<Option<i64>> {
         .map_err(sql_error)
 }
 
-/// Messages whose time is over, with their rooms, the longest overdue first and
-/// not more than `most`.
-pub(crate) fn expired(sql: &Connection, now: i64, most: usize) -> Result<Vec<(String, Stored)>> {
-    let found = all(
-        sql,
-        message!("INDEXED BY messages_expiring WHERE expires <= ?1 ORDER BY expires, n LIMIT ?2"),
-        params![now, at_most(most)],
-        stored,
-    )?;
-    found.into_iter().map(|message| Ok((name_of(sql, message.n)?, message))).collect()
+/// A message whose time is over: its room, its id and when it was made.
+pub(crate) type Over = (String, String, i64);
+
+macro_rules! over {
+    ($and:literal) => {
+        concat!(
+            "SELECT n, id, created FROM messages INDEXED BY messages_expiring WHERE expires <= ?1 ",
+            $and,
+            "ORDER BY expires, n LIMIT ?2"
+        )
+    };
+}
+
+/// Messages whose time is over, the longest overdue first and not more than `most`;
+/// of one room only, when there is one.
+pub(crate) fn over(sql: &Connection, room: Option<Span>, now: i64, most: usize) -> Result<Vec<Over>> {
+    let read = |row: &Row<'_>| Ok((row.get(0)?, id(row, 1)?, row.get(2)?));
+    let found: Vec<(i64, String, i64)> = match room {
+        None => all(sql, over!(""), params![now, at_most(most)], read)?,
+        Some(room) => {
+            all(sql, over!("AND n BETWEEN ?3 AND ?4 "), params![now, at_most(most), room.from, room.to], read)?
+        }
+    };
+    found.into_iter().map(|(n, id, created)| Ok((name_of(sql, n)?, id, created))).collect()
 }
 
 /// Every message that may name an uploaded file, with its room, until `each`
@@ -558,7 +583,8 @@ mod tests {
         assert_eq!(delete(&sql, Span::of(last.n), 5, 9, 3).unwrap(), 1);
         assert_eq!(send("a", "6"), 4);
         assert_eq!(delete(&sql, room, 5, 9, 3).unwrap(), 3);
-        assert_eq!(forget_deleted_by_timer(&sql, 6).unwrap(), 4);
+        assert_eq!([forget_deleted_by_timer(&sql, 5, 9).unwrap(), forget_deleted_by_timer(&sql, 6, 3).unwrap()], [0, 3]);
+        assert_eq!(forget_deleted_by_timer(&sql, 6, 3).unwrap(), 1);
         assert_eq!(send("a", "7"), 5);
         assert_eq!(delete(&sql, room.before(last.n), 5, 9, 3).unwrap(), 0);
     }
@@ -592,7 +618,7 @@ mod tests {
         delete(&sql, Span::of(n), 60, 9, 2).unwrap();
         let line = Deleted { n, id: "m".into(), author: 7, created: 1_000, at: 60, seq: 9, reason: 2 };
         assert_eq!(find(&sql, "m").unwrap(), [("room".to_owned(), Found::Deleted(line.clone()))]);
-        assert_eq!(expired(&sql, 100, 9).unwrap(), []);
+        assert_eq!(over(&sql, None, 100, 9).unwrap(), []);
     }
 
     /// Messages from an older form come one by one, some of them twice.
@@ -633,10 +659,8 @@ mod tests {
                 message!("INDEXED BY messages_pinned WHERE flags & 2 AND n BETWEEN ?1 AND ?2 ORDER BY n DESC LIMIT ?3"),
                 "messages_pinned (n>? AND n<?)",
             ),
-            (
-                message!("INDEXED BY messages_expiring WHERE expires <= ?1 ORDER BY expires, n LIMIT ?2"),
-                "messages_expiring (expires<?)",
-            ),
+            (over!(""), "messages_expiring (expires<?)"),
+            (over!("AND n BETWEEN ?3 AND ?4 "), "messages_expiring (expires<?)"),
         ] {
             let mut plan = sql.prepare(&format!("EXPLAIN QUERY PLAN {query}")).unwrap();
             // The values do not matter here.

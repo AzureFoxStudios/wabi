@@ -1218,13 +1218,7 @@ async fn authorize_bot_post<'a>(
     }
     crate::channel_access::require_unrestricted(state, auth.user_id, channel_id).await.map_err(about_the_bot)?;
     crate::api::e2ee::require_bot_post_allowed(state, &credential, channel_id).await?;
-    if state
-        .channel_auto_delete_label
-        .read()
-        .await
-        .get(channel_id)
-        .is_some_and(|label| label == "live")
-    {
+    if state.wdb.room_is_live(channel_id)? {
         return Err(AppError::BadRequest(
             "Bot sends are unavailable in Live rooms because this endpoint stores messages".into(),
         ));

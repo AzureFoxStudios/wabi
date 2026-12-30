@@ -943,6 +943,9 @@ async fn start_file_again(
         if !waits {
             return Ok(());
         }
+        if input.file == crate::api::retention_policy::OLD_FILE && !state.seen_files.is_put_back(&input.file) {
+            crate::api::retention_policy::go_on_without_old_file(&state.wdb).await.map_err(|error| policy_unavailable(&error.into()))?;
+        }
         state.seen_files.go_on_without(&input.file).map_err(|error| {
             // Put back while the server runs: the owner is told, not only the log.
             if state.seen_files.is_put_back(&input.file) {

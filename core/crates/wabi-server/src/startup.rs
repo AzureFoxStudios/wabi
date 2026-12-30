@@ -567,15 +567,9 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
                             return;
                         };
 
-                        // Snapshot the live channel set under the label lock.
-                        let live_channels: Vec<String> = {
-                            let labels = state.channel_auto_delete_label.read().await;
-                            labels
-                                .iter()
-                                .filter(|(_, v)| v.as_str() == "live")
-                                .map(|(k, _)| k.clone())
-                                .collect()
-                        };
+                        let mut live_channels: Vec<String> =
+                            state.session_messages.read().await.keys().cloned().collect();
+                        live_channels.retain(|room| state.wdb.room_is_live(room).unwrap_or(false));
 
                         for channel in &live_channels {
                             // Resolve per-channel TTL and cap.
@@ -632,66 +626,29 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
         });
     }
 
-    // Durable retention sweep. Short policies need second-level precision;
-    // the full channel scan still runs once a minute. Every pass uses the
-    // persisted message timestamp so restart cannot extend a short timer.
+    // Messages whose time is over. Each has the moment written down, so a restart
+    // makes no time longer.
     {
         let state = state.clone();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            let mut last_full_sweep: Option<std::time::Instant> = None;
+            let mut last_round: Option<std::time::Instant> = None;
+            // What could not be deleted is tried again in the next round.
+            let mut failed = std::collections::HashSet::new();
             loop {
                 interval.tick().await;
                 state.instance_operations.run(async {
-                    let full_sweep_due = last_full_sweep
-                        .is_none_or(|last| last.elapsed() >= std::time::Duration::from_secs(60));
-                    let channel_ids: Vec<String> = if full_sweep_due {
-                        let channels = match state.wdb.list_channels(None).await {
-                            Ok(channels) => channels,
-                            Err(error) => {
-                                tracing::warn!("[retention-reaper] failed to list channels: {error}");
-                                return;
-                            }
-                        };
-                        last_full_sweep = Some(std::time::Instant::now());
+                    if last_round.is_none_or(|last| last.elapsed() >= std::time::Duration::from_secs(60)) {
+                        last_round = Some(std::time::Instant::now());
+                        failed.clear();
                         // Chats everyone deleted whose erase was cut short.
                         crate::conversation_erase::finish_pending(&state).await;
                         crate::upload_uses::sweep_waiting(&state).await;
-                        let listed = channels
-                            .into_iter()
-                            .map(|channel| channel.channel_id)
-                            .collect();
-                        // Deleted DMs and groups drop out of the channel list;
-                        // an exact retention entry still reaches them.
-                        let sidecar_keys: Vec<String> = match api::retention_policy::all(&state.config.data_dir) {
-                            Ok(entries) => entries.into_keys().collect(),
-                            Err(error) => {
-                                tracing::warn!("[retention-reaper] failed to read retention entries: {error}");
-                                Vec::new()
-                            }
-                        };
-                        api::retention_policy::sweep_ids(listed, sidecar_keys)
-                    } else {
-                        state
-                            .fast_retention_channels
-                            .read()
-                            .await
-                            .iter()
-                            .cloned()
-                            .collect()
-                    };
-                    // Said at the start; not again for every room.
-                    if state.seen_files.waits_for("channel_retention.json") {
-                        return;
                     }
                     let now_micros = chrono::Utc::now().timestamp_micros();
-                    for channel_id in channel_ids {
-                        if let Err(error) = api::retention_policy::sweep_expired_channel(
-                            &state, &channel_id, now_micros, api::retention_policy::TOGETHER,
-                        ).await {
-                            tracing::warn!(channel = %channel_id, "[retention-reaper] sweep failed: {error}");
-                        }
+                    if let Err(error) = api::retention_policy::sweep(&state, None, now_micros, &mut failed).await {
+                        tracing::warn!("[retention] {error:#}");
                     }
                 }).await;
             }

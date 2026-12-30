@@ -9,7 +9,7 @@
 //! were made before still have it.
 
 use std::{path::Path, time::{Duration, Instant}};
-use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore, projections::forum::ForumProjection};
+use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore, projections::{forum::ForumProjection, messages::MessagesProjection}};
 
 use crate::{
     channel_access::marks_unreadable,
@@ -153,16 +153,8 @@ async fn erase(state: &AppState, channel_id: &str, mut left: usize, looked: Opti
     crate::api::e2ee::forget_albums_agreement(&state.config.data_dir, channel_id)?;
     crate::api::workspace::unlink_channel(state, channel_id).await?;
     state.conversation_bots.forget(channel_id).map_err(not_erased)?;
-    {
-        let _retention = state.retention_policy_lock.write().await;
-        crate::api::retention_policy::remove(&state.config.data_dir, channel_id)
-            .map_err(|error| AppError::Internal(format!("retention entry: {error}")))?;
-        state.channel_auto_delete_ms.write().await.remove(channel_id);
-        state.channel_auto_delete_label.write().await.remove(channel_id);
-        state.fast_retention_channels.write().await.remove(channel_id);
-        state.live_channel_ttl_ms.write().await.remove(channel_id);
-        state.live_channel_cap.write().await.remove(channel_id);
-    }
+    state.live_channel_ttl_ms.write().await.remove(channel_id);
+    state.live_channel_cap.write().await.remove(channel_id);
     state.wdb.delete_channel(channel_id, actor).await?;
     state.conversation_hidden.forget(channel_id).map_err(not_erased)?;
     tracing::info!("a direct chat was erased: everyone in it had deleted it");
@@ -287,9 +279,8 @@ async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut 
     Ok(all)
 }
 
-/// Finish what an error or a crash left, and drop notes nobody sees any more.
-/// The minute sweep calls it, for the first time right after the server
-/// started. Messages nobody sees are dropped by `sweep_expired_channel`.
+/// Finish what an error or a crash left, and drop messages and notes nobody sees any
+/// more. Every minute, for the first time right after the server started.
 pub async fn finish_pending(state: &AppState) {
     let ids = match state.conversation_hidden.channel_ids() {
         Ok(ids) => ids,
@@ -303,6 +294,7 @@ pub async fn finish_pending(state: &AppState) {
             if is_due(state, &id).await? {
                 finish_in_turns(state, &id).await?;
             } else if let Some(before) = unseen(state, &id).await? {
+                drop_messages_before(state, &id, before).await?;
                 // The file is looked at without the lock; almost always nothing is left.
                 if !crate::api::conversation_notes::has_notes_before(&state.config.data_dir, &id, before)? {
                     return Ok(());
@@ -314,6 +306,23 @@ pub async fn finish_pending(state: &AppState) {
         }.await;
         if let Err(error) = result {
             tracing::warn!(%error, "a deleted chat could not be erased yet; it is tried again in a minute");
+        }
+    }
+}
+
+/// How many messages one save deletes here.
+const TOGETHER: usize = 200;
+
+/// What everyone in a DM deleted for themselves is over, whatever time the DM keeps
+/// its messages. Nobody is told: nobody sees it.
+async fn drop_messages_before(state: &AppState, channel_id: &str, before: i64) -> Result<()> {
+    loop {
+        // The first messages of a room are its oldest.
+        let ids = MessagesProjection::first_made_before(state.wdb.engine().projection_state(), channel_id, before, TOGETHER)?;
+        if ids.is_empty() { return Ok(()); }
+        state.wdb.erase_messages(channel_id, &ids, 0).await?;
+        if let Some(messages) = state.session_messages.write().await.get_mut(channel_id) {
+            messages.retain(|item| !item.get("id").and_then(|id| id.as_str()).is_some_and(|id| ids.iter().any(|gone| gone == id)));
         }
     }
 }

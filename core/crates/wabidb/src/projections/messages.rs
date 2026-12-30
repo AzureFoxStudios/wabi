@@ -9,7 +9,7 @@ use crate::command::EventToWrite;
 use crate::error::{Result, WabiError};
 use crate::projections::codec::readable;
 use crate::projections::handler::{DurableEvent, Projection};
-use crate::projections::reactions;
+use crate::projections::{keep_times, reactions};
 use crate::projections::upload_uses::{address_ends_in, Names};
 use crate::store::messages::{self as rows, flag, Found, Span, Stored};
 use crate::store::ProjectionState;
@@ -197,7 +197,7 @@ pub enum DeletedBy {
     Author = 1,
     /// Somebody else who may do that.
     Staff = 2,
-    /// Its time was over. These lines go too, a while later.
+    /// Its time was over. These lines go too, 30 days later.
     Timer = 3,
     /// All messages of the room were deleted.
     RoomCleared = 4,
@@ -217,6 +217,11 @@ pub(crate) const EVENTS: [&str; 5] = [CREATED, EDITED, PINNED, DELETED, CLEARED]
 /// Messages that one change of a room deletes at most (`cleared`). The writer has
 /// others waiting.
 pub const MOST_AT_ONCE: usize = 2_000;
+
+/// How long the lines stay of messages that a timer deleted, in microseconds: 30
+/// days. An app that was away for longer loads its rooms anew. A server with short
+/// times would collect them without end.
+const TIMER_LINES_STAY: i64 = 30 * 86_400 * 1_000_000;
 
 #[derive(Serialize, Deserialize)]
 struct Edited {
@@ -334,13 +339,14 @@ fn create(state: &ProjectionState, room: &str, message: MessageRecord) -> Result
     if message.message_id.trim().is_empty() || message.is_deleted {
         return Err(refuse("a new message has an id, and is there"));
     }
+    let expires = keep_times::end_of(state, room, message.created_at_micros)?;
     state.write(|sql| {
         // Also of another room: a message never moves, and an id says which one is
         // meant without its room.
         if !rows::find(sql, &message.message_id)?.is_empty() {
             return Err(refuse(format!("there is a message {} already, or there was one", message.message_id)));
         }
-        rows::add(sql, room, &message.to_store(None)).map(drop)
+        rows::add(sql, room, &message.to_store(expires)).map(drop)
     })
 }
 
@@ -383,6 +389,9 @@ fn delete(state: &ProjectionState, room: &str, seq: u64, delete: Deleted) -> Res
                 gone.push(id);
             }
         }
+        if delete.by_user == 0 {
+            rows::forget_deleted_by_timer(sql, delete.at_micros.saturating_sub(TIMER_LINES_STAY), MOST_AT_ONCE)?;
+        }
         Ok(gone.len())
     })?;
     gone.iter().try_for_each(|id| reactions::remove_all_on(state, id))
@@ -414,6 +423,14 @@ pub enum MessagePageCursor<'a> {
 pub struct MessagePage {
     pub messages: Vec<MessageRecord>,
     pub has_more: bool,
+}
+
+/// A message whose time is over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Over {
+    pub room: String,
+    pub message_id: String,
+    pub created_at_micros: i64,
 }
 
 /// Messages for a list that people look at.
@@ -487,6 +504,30 @@ impl MessagesProjection {
         let mut found = in_room(state, room, |sql, span| rows::pinned(sql, span, most))?;
         found.reverse();
         Ok(listed(room, found))
+    }
+
+    /// The ids of those among the first `look_at` messages of a room that were made
+    /// before this moment.
+    pub fn first_made_before(state: &ProjectionState, room: &str, micros: i64, look_at: usize) -> Result<Vec<String>> {
+        let first = in_room(state, room, |sql, span| rows::page(sql, span, false, look_at))?;
+        Ok(first.into_iter().filter(|message| message.created < micros).map(|message| message.id).collect())
+    }
+
+    /// Messages whose time is over, the longest overdue first and not more than
+    /// `most`; of one room only, when there is one.
+    pub fn over(state: &ProjectionState, room: Option<&str>, now_micros: i64, most: usize) -> Result<Vec<Over>> {
+        let found = state.read(|sql| {
+            let span = match room {
+                Some(room) => match rows::room(sql, room)? {
+                    Some(span) => Some(span),
+                    None => return Ok(Vec::new()),
+                },
+                None => None,
+            };
+            rows::over(sql, span, now_micros, most)
+        })?;
+        let over = |(room, message_id, created_at_micros)| Over { room, message_id, created_at_micros };
+        Ok(found.into_iter().map(over).collect())
     }
 
     /// The first messages of a room that were made in this time, both ends

@@ -8,6 +8,7 @@ use crate::domain::{Channel, ChannelKind};
 use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::projections::handler::{DurableEvent, Projection};
+use crate::projections::keep_times;
 use crate::projections::query::{apply_limit, ChannelsFilter, QueryableProjection};
 use crate::store::rows::{self, Table};
 
@@ -190,7 +191,8 @@ impl ChannelProjection {
         state.write(|conn| rows::put_channel(conn, &key, &value))
     }
 
-    /// Remove the channel row from the `channels` table. Payload is
+    /// Remove the channel row from the `channels` table, and how long the room
+    /// kept its messages. Payload is
     /// `{"channel_id": "..."}` (what `WdbAdapter::delete_channel` emits).
     fn apply_deleted(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let value: serde_json::Value = serde_json::from_slice(&event.payload).map_err(|e| {
@@ -207,8 +209,8 @@ impl ChannelProjection {
         if channel_id.is_empty() {
             return Ok(());
         }
-        state.write(|conn| rows::delete_channel(conn, channel_id.as_bytes()))
-            .map(drop)
+        state.write(|conn| rows::delete_channel(conn, channel_id.as_bytes()))?;
+        keep_times::forget(state, channel_id)
     }
 
     /// Merge a partial channel update (sent by the settings endpoint) into

@@ -102,9 +102,6 @@ pub struct AppState {
     #[allow(dead_code)]
     pub channels: RwLock<ChannelManager>,
     pub session_messages: SessionMessages,
-    /// channel_id -> auto-delete duration in milliseconds (None/0 = off).
-    /// In-memory for full preset support (5s..90d); also mirrored to WDB days when >= 1d.
-    pub channel_auto_delete_ms: Arc<RwLock<HashMap<String, u64>>>,
     /// Orders the rules a room's text is stored under (how long it is kept,
     /// whether it must be encrypted, who may read it) against the text itself.
     /// Whoever stores text takes it with `read`, side by side with everybody
@@ -112,12 +109,6 @@ pub struct AppState {
     /// takes it with `write` and is alone. Taken before a publication gate, and
     /// never twice by one task: a waiting `write` stops every new `read`.
     pub retention_policy_lock: tokio::sync::RwLock<()>,
-    /// Channels with any sub-minute retention epoch. Hydrated before serving
-    /// and updated with each policy change; the fast sweep never rereads the
-    /// complete sidecar on every tick.
-    pub fast_retention_channels: Arc<RwLock<HashSet<String>>>,
-    /// channel_id -> frontend label (e.g. "5s", "24h") for channel-updated payloads
-    pub channel_auto_delete_label: Arc<RwLock<HashMap<String, String>>>,
     /// Per-channel live room TTL in milliseconds. Default: 10 minutes.
     pub live_channel_ttl_ms: Arc<RwLock<HashMap<String, u64>>>,
     /// Per-channel live room message count cap. Default: 1000.
@@ -651,20 +642,6 @@ impl AppState {
         let boosters = crate::api::boosters::Boosters::open(&config.data_dir);
         let forum_extras = crate::sidecar_store::SidecarStore::open(&config.data_dir, crate::forum_extras::FILE);
         let push_store = crate::push_store::WebPushStore::new_persistent(&config.data_dir);
-        // Resolve exact storage policy before accepting requests or opening WabiDB.
-        // A background hydration task can let the first Live message persist.
-        let retention_labels = crate::api::retention_policy::all(&config.data_dir)
-            .map_err(cannot_read("channel_retention.json"))?;
-        let retention_timers = retention_labels
-            .iter()
-            .filter_map(|(channel, label)| {
-                crate::api::retention_policy::timed_ms(label).map(|ms| (channel.clone(), ms))
-            })
-            .collect();
-        let fast_retention_channels =
-            crate::api::retention_policy::fast_sweep_channels(&config.data_dir)?
-                .into_iter()
-                .collect();
         let owner_user_id = Arc::new(RwLock::new(None));
         blacklist.follow_owner(owner_user_id.clone());
         let addon_switches =
@@ -722,6 +699,8 @@ impl AppState {
         // screen of the server (`docker logs`) is only what is printed.
         let moves = wabidb::inspect::moves_at_the_next_start(&wdb_data_dir);
         if moves {
+            // Better now than after the move.
+            crate::api::retention_policy::look_at_old_file(&config.data_dir)?;
             eprintln!(
                 "Wabi: the data of this server was written by an older version. It moves into one database now, once. \
                  The server answers when that is done; please do not stop it."
@@ -749,6 +728,8 @@ impl AppState {
         ensure_authority_not_fenced(&config.data_dir)?;
         // Not earlier: only now is this data directory certainly ours.
         blob_registry.forget_unfinished().await;
+        // Before anybody writes: otherwise the first message of a Live room is stored.
+        crate::api::retention_policy::take_over(&wdb, &config.data_dir, &seen_files).await?;
         upload_registry.reconcile_revocations(wdb.engine()).await?;
         upload_registry
             .reconcile_published_assets(Path::new(&config.uploads_dir), wdb.engine())
@@ -850,10 +831,7 @@ impl AppState {
                 channel_broadcasts: std::collections::HashMap::new(),
             }),
             session_messages: Arc::new(RwLock::new(HashMap::new())),
-            channel_auto_delete_ms: Arc::new(RwLock::new(retention_timers)),
             retention_policy_lock: tokio::sync::RwLock::new(()),
-            fast_retention_channels: Arc::new(RwLock::new(fast_retention_channels)),
-            channel_auto_delete_label: Arc::new(RwLock::new(retention_labels)),
             live_channel_ttl_ms: Arc::new(RwLock::new(HashMap::new())),
             live_channel_cap: Arc::new(RwLock::new(HashMap::new())),
             owner_user_id,

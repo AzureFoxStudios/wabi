@@ -16,7 +16,8 @@ use crate::auth_extractor::AuthUser;
 use crate::error::{AppError, Result};
 use crate::state::AppState;
 use crate::ai_spaces::SpaceMode;
-use wabidb::engine::wabi_store::WabiStore;
+use crate::api::retention_policy::{timed_ms, KeepTime, WITHOUT_A_CHOICE};
+use wabidb::{engine::wabi_store::WabiStore, projections::keep_times};
 
 /// The kind of a channel in the words the API uses (`channel_type`).
 pub(crate) fn channel_kind_to_type(kind: wabidb::domain::ChannelKind, asset_storage: bool) -> String {
@@ -217,32 +218,29 @@ fn default_channel_type() -> String { "text".to_string() }
 
 /// A time somebody gave a room is that room's, whatever happens to the room around it.
 /// Only the breakout rooms opened from a voice room take on its time, both longer and
-/// shorter, until somebody gives one a time of its own. The server remembers which those
-/// are (`retention_policy::follow`), also after a restart.
+/// shorter, until somebody gives one a time of its own.
 pub(crate) async fn apply_channel_retention(
     state: &AppState,
     channel_id: &str,
     raw_label: &str,
+    actor: u64,
 ) -> Result<String> {
-    use crate::api::retention_policy::{followers, stop_following};
-    let dir = &state.config.data_dir;
-    // Asked first: when it cannot be told which rooms follow, nothing changes.
-    let breakouts = followers(dir, channel_id)?;
-    let inside = if breakouts.is_empty() { vec![] } else { state.wdb.voice_descendants(channel_id).await? };
-    let label = {
-        let guard = state.retention_policy_lock.write().await;
-        let label = apply_to_one_channel(state, &guard, channel_id, raw_label).await?;
-        stop_following(dir, &[channel_id])?;
-        label
-    };
+    let label = crate::api::retention_policy::chosen(raw_label)?;
+    let mut breakouts = keep_times::followers(state.wdb.engine().projection_state(), channel_id)?;
+    if !breakouts.is_empty() {
+        // One that was moved out of the voice room does not follow it any more.
+        let inside = state.wdb.voice_descendants(channel_id).await?;
+        breakouts.retain(|room| inside.contains(room));
+    }
+    let label_of = |room: &String| state.wdb.keep_times(room).map(|times| times.label().to_owned());
     let mut followed = vec![];
-    // One that was moved out of the voice room does not follow it any more.
-    for room in breakouts.iter().filter(|room| inside.contains(room)) {
-        let guard = state.retention_policy_lock.write().await;
-        // Somebody may have given it its own time just now.
-        if retention_label(state, room).await != label && followers(dir, channel_id)?.contains(room) {
-            apply_to_one_channel(state, &guard, room, &label).await?;
-            followed.push(room.as_str());
+    {
+        // Nobody may be about to store a message by the rule of before.
+        let _policy = state.retention_policy_lock.write().await;
+        let before = breakouts.iter().map(label_of).collect::<wabidb::error::Result<Vec<_>>>()?;
+        state.wdb.set_keep_time(channel_id, &label, &breakouts, actor).await?;
+        for (room, before) in breakouts.iter().zip(before) {
+            if label_of(room)? != before { followed.push(room.as_str()); }
         }
     }
     if let Some(io) = state.socket_io() {
@@ -251,60 +249,6 @@ pub(crate) async fn apply_channel_retention(
             crate::socketio::emit_to_channel_viewers(&io, state, &[room], None, "channel-updated", &payload).await;
         }
     }
-    Ok(label)
-}
-
-/// The time of a new breakout room, which goes on following its voice room.
-pub(crate) async fn keep_breakout_as(state: &AppState, room: &str, label: &str) -> Result<String> {
-    let guard = state.retention_policy_lock.write().await;
-    apply_to_one_channel(state, &guard, room, label).await
-}
-
-/// How long this channel keeps its chat now.
-pub(crate) async fn retention_label(state: &AppState, channel_id: &str) -> String {
-    let chosen = state.channel_auto_delete_label.read().await.get(channel_id).cloned();
-    chosen.unwrap_or_else(|| crate::api::retention_policy::WITHOUT_A_CHOICE.into())
-}
-
-/// A deleted room has no rule about its chat any more.
-pub(crate) async fn forget_channel_retention(state: &AppState, channel_id: &str) {
-    let _ = crate::api::retention_policy::remove(&state.config.data_dir, channel_id);
-    state.channel_auto_delete_ms.write().await.remove(channel_id);
-    state.channel_auto_delete_label.write().await.remove(channel_id);
-    state.fast_retention_channels.write().await.remove(channel_id);
-}
-
-/// The caller holds `retention_policy_lock`.
-async fn apply_to_one_channel(state: &AppState, _guard: &tokio::sync::RwLockWriteGuard<'_, ()>, channel_id: &str, raw_label: &str) -> Result<String> {
-    let raw = raw_label.trim().to_ascii_lowercase();
-    let label = if matches!(raw.as_str(), "never" | "off") { "forever".to_string() } else { raw };
-    let timer = if matches!(label.as_str(), "live" | "forever") { None } else {
-        Some(crate::api::retention_policy::timed_ms(&label)
-            .filter(|ms| *ms > 0 && *ms <= 365 * 86_400_000)
-            .ok_or_else(|| AppError::BadRequest("Unsupported retention duration".into()))?)
-    };
-    let previous_label = retention_label(state, channel_id).await;
-    crate::api::retention_policy::compact_empty_epochs(&state.config.data_dir, channel_id, |from, through| {
-        Ok(!wabidb::projections::messages::MessagesProjection::list_messages_made(
-            &state.wdb.engine().projection_state(), channel_id, from, through, 1,
-        )?.is_empty())
-    }).map_err(|e| AppError::Internal(format!("compact retention history: {e}")))?;
-    // The file is what counts. When it cannot be written, nothing changes.
-    crate::api::retention_policy::set_with_previous(&state.config.data_dir, channel_id, &label, &previous_label)
-        .map_err(|e| AppError::Internal(format!("persist exact retention: {e}")))?;
-    {
-        let mut labels = state.channel_auto_delete_label.write().await;
-        let mut timers = state.channel_auto_delete_ms.write().await;
-        labels.insert(channel_id.to_string(), label.clone());
-        if let Some(ms) = timer { timers.insert(channel_id.to_string(), ms); }
-        else { timers.remove(channel_id); }
-    }
-    let fast = crate::api::retention_policy::epochs(&state.config.data_dir, channel_id)?
-        .is_some_and(|epochs| epochs.iter().any(|epoch| crate::api::retention_policy::timed_ms(&epoch.label)
-            .is_some_and(|ms| ms > 0 && ms <= 60_000)));
-    let mut fast_channels = state.fast_retention_channels.write().await;
-    if fast { fast_channels.insert(channel_id.to_string()); }
-    else { fast_channels.remove(channel_id); }
     Ok(label)
 }
 
@@ -318,13 +262,10 @@ async fn get_channel_retention_epochs(
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>> {
     let channel = crate::channel_access::require_access(&state, auth.user_id, &id).await?;
-    let mut epochs = match crate::api::retention_policy::epochs(&state.config.data_dir, &id)? {
-        Some(epochs) => epochs,
-        None => vec![crate::api::retention_policy::RetentionEpoch {
-            from_micros: 0,
-            label: crate::api::retention_policy::WITHOUT_A_CHOICE.into(),
-        }],
-    };
+    let mut epochs = state.wdb.keep_times(&id)?.times;
+    if epochs.is_empty() {
+        epochs.push(KeepTime { from_micros: 0, label: WITHOUT_A_CHOICE.into() });
+    }
     if let Some(cutoff) = crate::channel_access::dm_history_cutoff(&state, auth.user_id, &channel)? {
         // For somebody who deleted this DM once, the choice that held then is
         // the first one: when it was changed before is not told.
@@ -335,7 +276,7 @@ async fn get_channel_retention_epochs(
     let epochs = epochs.into_iter().map(|epoch| serde_json::json!({
         "fromMicros": epoch.from_micros,
         "label": epoch.label,
-        "durationMs": crate::api::retention_policy::timed_ms(&epoch.label),
+        "durationMs": timed_ms(&epoch.label),
     })).collect::<Vec<_>>();
     Ok(Json(serde_json::json!({ "channelId": id, "epochs": epochs })))
 }
@@ -372,7 +313,7 @@ async fn set_channel_retention(
         return Err(AppError::Unauthorized("only admins can change community-channel retention".into()));
     }
 
-    let retention = apply_channel_retention(&state, &id, &req.retention).await?;
+    let retention = apply_channel_retention(&state, &id, &req.retention, auth.user_id as u64).await?;
     if let Some(io) = state.socket_io() {
         let payload = serde_json::json!({
             "channelId": &id,
@@ -476,7 +417,7 @@ async fn create_channel(
     }
 
     // Reject damaged/invalid defaults before creating discoverable state.
-    crate::api::retention_policy::all(&state.config.data_dir)?;
+    state.wdb.can_set_keep_times()?;
     let default_retention = crate::api::server_center::privacy_default_retention(&state.config.data_dir)?;
     // The parent is part of the first stored event: a room made inside a human
     // voice room is never outside it, not even for a moment.
@@ -506,7 +447,7 @@ async fn create_channel(
             }).await
         }).await.map_err(|_| AppError::Internal("The room could not be made".into()))??
     };
-    if let Err(error) = apply_channel_retention(&state, &channel_id, &default_retention).await {
+    if let Err(error) = apply_channel_retention(&state, &channel_id, &default_retention, auth.user_id as u64).await {
         if let Err(cleanup) = state.wdb.delete_channel(&channel_id, auth.user_id as u64).await {
             tracing::error!(%channel_id, %cleanup, "failed to remove channel after initial retention save failed");
         }
@@ -794,7 +735,6 @@ async fn delete_channel(
                     break;
                 }
                 gone.insert(channel_id.clone());
-                forget_channel_retention(&state, channel_id).await;
             }
             deleted_ids.retain(|channel_id| gone.contains(channel_id));
             crate::api::server_center::forget_announcement_channels(&state, &deleted_ids).await;

@@ -409,7 +409,6 @@ async fn handle_register(
     // Validate bootstrap defaults before creating/claiming the owner account.
     let bootstrap_retention = if _setup_guard.is_some() {
         load_auth_policy(&state)?;
-        crate::api::retention_policy::all(&state.config.data_dir)?;
         let saved = crate::api::server_center::privacy_default_retention(&state.config.data_dir)?;
         Some(req.default_retention.clone().unwrap_or(saved))
     } else {
@@ -518,7 +517,7 @@ async fn handle_register(
                         );
                     }
                     if let Err(error) =
-                        crate::api::channels::apply_channel_retention(&state, &ch_id, retention)
+                        crate::api::channels::apply_channel_retention(&state, &ch_id, retention, user_id as u64)
                             .await
                     {
                         tracing::error!(channel_id = %ch_id, %error, "[setup] initial retention save failed; removing default channel");
