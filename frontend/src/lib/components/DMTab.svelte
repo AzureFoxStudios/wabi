@@ -26,7 +26,7 @@
 	import GroupSettingsPanel from './GroupSettingsPanel.svelte';
 	import CreateGroupModal from './CreateGroupModal.svelte';
 	import type { User, Channel, Message } from '$lib/socket';
-	import { pinnedDmIdsStore, prunePinnedDms, togglePinnedDm } from '$lib/pinDms';
+	import { pinnedDmIdsStore, setPinnedDm, togglePinnedDm } from '$lib/pinDms';
 	import { getUserIdentityKey } from '$lib/localNicknames';
 	import { buildDmDirectoryUsers, getDmDirectoryKey } from '$lib/dmUserDirectory';
 	import { hasBotMember } from '$lib/dm/botSwitch';
@@ -105,7 +105,6 @@
 
 	$: dmConversationChannels = $channels.filter((ch) => ch.type === 'dm' || ch.type === 'group');
 	$: pinnedDmSet = new Set($pinnedDmIdsStore);
-	$: prunePinnedDms(dmConversationChannels.map((ch) => ch.id));
 	$: dmChannels = [...dmConversationChannels].sort((a, b) => {
 		const aPinned = pinnedDmSet.has(a.id);
 		const bPinned = pinnedDmSet.has(b.id);
@@ -311,8 +310,10 @@
 				danger: true
 			});
 			if (!leave) return;
-			try { await leaveGroup(channel.id); }
-			catch (error) {
+			try {
+				await leaveGroup(channel.id);
+				setPinnedDm(channel.id, false);
+			} catch (error) {
 				console.error('[DMs] leaving the group failed', error);
 				showToast($_('dm.leave_group_failed'), 'error');
 			}
@@ -334,6 +335,7 @@
 			showToast(result.error, 'error');
 			return;
 		}
+		setPinnedDm(channel.id, false);
 		if (wasSelected) layoutStore.closeRightDm();
 	}
 
