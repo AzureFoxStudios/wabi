@@ -65,7 +65,8 @@
   import { groupRecipientSummary, livePresenceForUser, missingDeviceParticipantLabel } from '$lib/dmPresentation';
   import { mediaUrl } from '$lib/mediaUrl';
   import ProfileMedia from './ProfileMedia.svelte';
-  import { cachedE2eeStatus, chooseServerReadable, prepareNewConversationEncryption, rekeyE2ee, turnOnE2ee } from '$lib/dm/dmE2eeState';
+  import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, prepareNewConversationEncryption, rekeyE2ee, turnOnE2ee } from '$lib/dm/dmE2eeState';
+  import { changeConversation, conversationsChanging } from '$lib/dm/dmE2eeBusy';
   import { aiAccountsToLeaveOut, aiAccountsWithoutKey, peopleWaitedFor } from '$lib/dm/aiAccountsInEncryption';
   import { confirmAction } from '$lib/confirm';
   import type { E2eeRoomStatus } from '$lib/e2ee';
@@ -235,11 +236,7 @@
     directChannelId = channelId;
     directOpen = false;
   }
-  /** Conversations with an encryption request on its way, so that a slow answer for one does not hold the buttons of the next. */
-  let busyChannels: string[] = [];
-  $: e2eeBusy = Boolean(channelId) && busyChannels.includes(channelId ?? '');
-  const startBusy = (id: string) => { busyChannels = [...busyChannels, id]; };
-  const endBusy = (id: string) => { busyChannels = busyChannels.filter((entry) => entry !== id); };
+  $: e2eeBusy = $conversationsChanging.includes(channelId ?? '');
   let e2eeChecking = false;
   let e2eeError: DmActionError | null = null;
 
@@ -257,7 +254,9 @@
     else if (channelId) closedDmNotices.add(`${channelId}:${kind}`);
     closedRevision += 1;
   }
-  $: errorNotice = Boolean(e2eeError && !(sendGate?.kind === 'checking' && e2eeError.action === 'check'));
+  // The pause itself says that the check failed: no second notice, and no chip that is still checking.
+  $: checkFailed = sendGate?.kind === 'checking' && e2eeError?.action === 'check' ? e2eeError : null;
+  $: errorNotice = Boolean(e2eeError && !checkFailed);
   $: dmNotice = (errorNotice ? 'error'
     : canTalkDirectly && noticeOpen(channelId, 'direct', closedRevision) ? 'direct'
     : 'albums') as DmNotice;
@@ -275,10 +274,17 @@
     if (autoGateTried.has(key)) return;
     autoGateTried.add(key);
     if (action === 'rekey') {
-      void updateEncryptionKeys().then(() => { if (!e2eeError) showToast($_('dmconv.keys_updated'), 'info'); });
+      void updateEncryptionKeys().then((ran) => { if (ran && !e2eeError) showToast($_('dmconv.keys_updated'), 'info'); });
     } else {
       void useServerReadable();
     }
+  }
+  // The side panel can show this conversation too: what it learned or changed counts here as well.
+  $: sharedStatus = channelId && statusChannelId === channelId && $e2eeStatusRevision ? cachedE2eeStatus(channelId) : null;
+  $: if (sharedStatus) e2eeStatus = sharedStatus;
+  $: forgetFailedCheck(sharedStatus);
+  function forgetFailedCheck(known: E2eeRoomStatus | null): void {
+    if (known && e2eeError?.action === 'check') e2eeError = null;
   }
   $: settleGateAutomatically(statusChannelId === channelId ? e2eeStatus : null, e2eeBusy, $dmAutoUpdateKeys, $dmReadableByDefault);
 
@@ -332,36 +338,29 @@
   }
 
   async function useServerReadable(): Promise<void> {
-    if (!channelId || busyChannels.includes(channelId)) return;
-    const targetChannelId = channelId;
-    startBusy(targetChannelId);
-    e2eeError = null;
-    try {
-      const status = await chooseServerReadable(targetChannelId);
-      if (channelId === targetChannelId) e2eeStatus = status;
-    } catch (error) {
-      if (channelId === targetChannelId) e2eeError = failed('server-readable', error);
-    } finally {
-      endBusy(targetChannelId);
-    }
+    await changeConversation(channelId, async (targetChannelId) => {
+      e2eeError = null;
+      try {
+        const status = await chooseServerReadable(targetChannelId);
+        if (channelId === targetChannelId) e2eeStatus = status;
+      } catch (error) {
+        if (channelId === targetChannelId) e2eeError = failed('server-readable', error);
+      }
+    });
   }
 
-  async function updateEncryptionKeys(): Promise<void> {
-    if (!channelId || busyChannels.includes(channelId)) return;
-    const targetChannelId = channelId;
-    startBusy(targetChannelId);
-    e2eeError = null;
-    try {
-      const status = await rekeyE2ee(targetChannelId);
-      if (channelId === targetChannelId) {
+  async function updateEncryptionKeys(): Promise<boolean> {
+    return changeConversation(channelId, async (targetChannelId) => {
+      e2eeError = null;
+      try {
+        const status = await rekeyE2ee(targetChannelId);
+        if (channelId !== targetChannelId) return;
         if (status) e2eeStatus = status;
         else e2eeError = failed('rekey', null);
+      } catch (error) {
+        if (channelId === targetChannelId) e2eeError = failed('rekey', error);
       }
-    } catch (error) {
-      if (channelId === targetChannelId) e2eeError = failed('rekey', error);
-    } finally {
-      endBusy(targetChannelId);
-    }
+    });
   }
 
   /** The button in the header: with an AI account here the person first reads what it loses. */
@@ -372,23 +371,17 @@
   }
 
   async function enableE2ee(withoutAiAccounts: number[] = []): Promise<void> {
-    if (!channelId || busyChannels.includes(channelId)) return;
-    const targetChannelId = channelId;
-    startBusy(targetChannelId);
-    e2eeError = null;
-    try {
-      const status = await turnOnE2ee(targetChannelId, withoutAiAccounts);
-      if (channelId !== targetChannelId) return;
-      if (!status) {
-        e2eeError = failed('enable', null);
-        return;
+    await changeConversation(channelId, async (targetChannelId) => {
+      e2eeError = null;
+      try {
+        const status = await turnOnE2ee(targetChannelId, withoutAiAccounts);
+        if (channelId !== targetChannelId) return;
+        if (status) e2eeStatus = status;
+        else e2eeError = failed('enable', null);
+      } catch (error) {
+        if (channelId === targetChannelId) e2eeError = failed('enable', error);
       }
-      e2eeStatus = status;
-    } catch (error) {
-      if (channelId === targetChannelId) e2eeError = failed('enable', error);
-    } finally {
-      endBusy(targetChannelId);
-    }
+    });
   }
 
   $: void loadE2eeStatus(channelId);
@@ -627,7 +620,7 @@
         </h2>
 <!-- Said once per screen: the composer's colophon carries the state while it is shown,
              so the masthead chip appears only while sending is paused and there is no colophon. -->
-        {#if sendGate}
+        {#if sendGate && !checkFailed}
                 <PrivacyBadge
           variant="popover-trigger"
           input={{ channelType: isGroup ? 'group' : 'dm', policy: e2eeStatus }}
@@ -858,11 +851,10 @@
     />
     {/key}
     {:else}
-      {@const failedCheck = sendGate.kind === 'checking' && e2eeError?.action === 'check' ? e2eeError : null}
-      <div class="w-notice dm-gate" class:w-notice--info={!failedCheck} class:dm-gate--failed={failedCheck} role={failedCheck ? 'alert' : 'status'} data-gate={sendGate.kind}>
-        <Icon name={failedCheck ? 'alert' : sendGate.glyph} size={16} />
-        <p class="w-notice__title">{failedCheck ? failedCheck.title : sendGate.title}</p>
-        <p class="w-notice__text">{#if failedCheck}{failedCheck.text}{:else}{sendGate.text}{#if sendGate.detail}{' '}<span class="dm-gate-detail">{sendGate.detail}</span>{/if}{/if}</p>
+      <div class="w-notice dm-gate" class:w-notice--info={!checkFailed} class:dm-gate--failed={checkFailed} role={checkFailed ? 'alert' : 'status'} data-gate={sendGate.kind}>
+        <Icon name={checkFailed ? 'alert' : sendGate.glyph} size={16} />
+        <p class="w-notice__title">{checkFailed ? checkFailed.title : sendGate.title}</p>
+        <p class="w-notice__text">{#if checkFailed}{checkFailed.text}{:else}{sendGate.text}{#if sendGate.detail}{' '}<span class="dm-gate-detail">{sendGate.detail}</span>{/if}{/if}</p>
         <div class="w-notice__actions">
           {#each gateActions as action (action.id)}
             <button
