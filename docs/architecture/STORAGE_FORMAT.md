@@ -54,7 +54,7 @@ Use SQLite's own tools on the file only while no server runs, or `wabidb-cli`
 
 | Table | Key | What it holds |
 |---|---|---|
-| `about` | name | One row for each fact about the file: `seq` (the number of the last change), `mark` (16 random bytes, new with every new file), `root_key` (a name for the root key it belongs to, not the key), `latest_time`, after a move `imported_at`, `imported_log`, `older_files_put_away`, and after a full disk `tried`. |
+| `about` | name | One row for each fact about the file: `seq` (the number of the last change), `mark` (16 random bytes, new with every new file), `root_key` (a name for the root key it belongs to, not the key), `latest_time`, after a move `imported_at`, `imported_log`, `imported_unreadable` (how many rows could not be read then), `older_files_put_away`, and after a full disk `tried`. |
 | `messages` | row number | Every message, once: its id, who wrote it, when, the text, when it is over (`expires`; empty for one that stays), and in `rest`, as JSON, what only some messages have (files, what it answers, a GIF). An edit replaces the text. |
 | `message_rooms` | number | The rooms that ever had a message, each with its number. |
 | `deleted_messages` | message id | A line for each message that is gone: which, whose, when it was written, when it went and why. Nothing that anybody wrote. Lines of messages whose time was over go after 30 days. |

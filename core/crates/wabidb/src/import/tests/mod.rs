@@ -256,6 +256,12 @@ fn add_change(folder: &Path, seq: u64, stream: &str, event_type: &str, payload: 
 
 type Change = fn(&Path);
 
+fn only_the_manifest(folder: &Path) {
+    for part in ["projections", "global", "streams"] {
+        std::fs::remove_dir_all(folder.join(part)).unwrap();
+    }
+}
+
 /// Such a server did not start any more with the older version.
 #[tokio::test]
 async fn a_shared_file_too_large_for_the_older_version_comes_along() {
@@ -301,7 +307,7 @@ async fn every_row_arrives_whatever_is_left_of_the_older_files() {
             change_model(folder, "DELETE FROM messages");
             std::fs::write(folder.join("projections/read-model.rebuild"), "").unwrap();
         }),
-        ("without the manifest", |folder| std::fs::remove_file(folder.join("storage-manifest.json")).unwrap()),
+        ("without the manifest", |folder| std::fs::remove_file(folder.join(folder::MANIFEST)).unwrap()),
         // `Value` sorts them: the number of the last change comes after the rows.
         ("the fields of the saved tables in another order", |folder| change_snapshot(folder, |_| {})),
         ("the last write to the index was cut off", |folder| {
@@ -647,14 +653,23 @@ async fn a_new_server_has_no_older_files() {
 }
 
 /// The power goes after any fsync there is, from the first look at the older
-/// files to the first change that the new version saves.
+/// files to the first change that the new version saves. A folder that a newer
+/// version wrote for the older one has no log.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_power_cut_at_any_moment_of_the_move_loses_nothing() {
     let expected = expected();
-    for folder in FOLDERS {
+    let without_a_log: Change = |folder| {
+        for part in ["streams", "global"] {
+            std::fs::remove_dir_all(folder.join(part)).unwrap();
+        }
+    };
+    let shapes: [(&str, Change); 3] = [("stopped", |_| {}), ("cut_off", |_| {}), ("stopped", without_a_log)];
+    for (folder, change) in shapes {
         let disk = FakeDisk::new();
         copy(&fixture("before_sqlite").join(folder), disk.path());
+        change(disk.path());
+        let older_files = files(disk.path());
         disk.save_everything();
         let before = disk.fsyncs();
         drop(open(disk.path()).await);
@@ -669,6 +684,8 @@ async fn a_power_cut_at_any_moment_of_the_move_loses_nothing() {
             assert_same(&rows(engine.projection_state()), &expected, &what);
             assert_eq!(send(&engine, "the next one").await.unwrap(), WRITTEN + 1, "{what}");
             assert!(!left.path().join("streams").exists() && !left.path().join("global").exists(), "{what}");
+            let kept = files(&left.path().join(KEPT));
+            assert!(older_files.iter().all(|(path, bytes)| kept.get(path) == Some(bytes)), "{what}: {:?}", kept.keys());
             drop(engine);
             assert_eq!(open(left.path()).await.applied_commit_seq(), WRITTEN + 1, "{what}");
         }
@@ -777,12 +794,55 @@ async fn the_older_files_stay_when_the_database_is_damaged() {
     assert_eq!(files(&dir.path().join(KEPT)), files(&fixture("before_sqlite/stopped")));
 }
 
+/// Nothing is wrong with the file, but a page of the wiki in it cannot be read.
+/// When it was so before the move already, the older files are no help.
+#[tokio::test]
+async fn the_older_files_stay_when_a_row_cannot_be_read_any_more() {
+    const NONSENSE: &str = "UPDATE wiki_pages SET v = x'00' WHERE rowid = (SELECT min(rowid) FROM wiki_pages)";
+    let dir = old("stopped");
+    drop(open(dir.path()).await);
+    let sql = rusqlite::Connection::open(store::path_in(dir.path())).unwrap();
+    assert_eq!(sql.execute(NONSENSE, []).unwrap(), 1);
+    drop(sql);
+    let engine = Arc::new(open(dir.path()).await);
+    let error = engine.forget_older_files(Duration::ZERO).await.unwrap_err().to_string();
+    assert!(error.contains("1 rows cannot be read") && error.contains("it was 0"), "{error}");
+    assert!(engine.is_healthy());
+    assert_eq!(files(&dir.path().join(KEPT)), files(&fixture("before_sqlite/stopped")));
+
+    let dir = old("stopped");
+    change_snapshot(dir.path(), |json| rows_of(json, "wiki_pages")[0]["value"] = "00".into());
+    let engine = Arc::new(open(dir.path()).await);
+    assert_eq!(crate::inspect::unreadable(dir.path()).unwrap().len(), 1);
+    assert!(engine.forget_older_files(Duration::ZERO).await.unwrap());
+}
+
+/// They belong to somebody else, or the disk does not let go of them.
+#[cfg(unix)]
+#[tokio::test]
+async fn older_files_that_cannot_be_moved_are_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = old("stopped");
+    let global = dir.path().join("global");
+    let may = |mode| std::fs::set_permissions(&global, std::fs::Permissions::from_mode(mode));
+    may(0o500).unwrap();
+    for _start in 0..2 {
+        // An administrator may do everything.
+        let Err(error) = WabiDbEngine::open(config(dir.path())).await else { return };
+        let error = error.to_string();
+        assert!(error.contains("the data is in wabi.sqlite3 now, but global from the older version could not"), "{error}");
+    }
+    may(0o700).unwrap();
+    assert_same(&rows(open(dir.path()).await.projection_state()), &expected(), "after somebody helped");
+    assert!(!global.exists());
+}
+
 #[tokio::test]
 async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
     /// The folder, what is wrong with it, how that is made, and what the
     /// operator is told.
     type Case = (&'static str, &'static str, Change, &'static str);
-    let cases: [Case; 15] = [
+    let cases: [Case; 18] = [
         (
             "cut_off",
             "an event is missing",
@@ -806,7 +866,7 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
             "cut_off",
             "the log lost its beginning, and only the manifest knows",
             |folder| {
-                let path = folder.join("storage-manifest.json");
+                let path = folder.join(folder::MANIFEST);
                 let mut manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
                 manifest["log_head_commit"] = 0.into();
                 std::fs::write(path, manifest.to_string()).unwrap();
@@ -863,7 +923,7 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
         (
             "stopped",
             "a number that cannot be",
-            |folder| std::fs::write(folder.join("storage-manifest.json"), r#"{"highest_commit_seq": 9223372036854775807}"#).unwrap(),
+            |folder| std::fs::write(folder.join(folder::MANIFEST), r#"{"highest_commit_seq": 9223372036854775807}"#).unwrap(),
             "which cannot be",
         ),
         (
@@ -878,19 +938,40 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
             |folder| {
                 std::fs::remove_dir_all(folder.join("projections")).unwrap();
                 std::fs::remove_dir_all(folder.join("global")).unwrap();
-                std::fs::remove_file(folder.join("storage-manifest.json")).unwrap();
+                std::fs::remove_file(folder.join(folder::MANIFEST)).unwrap();
             },
             "a part of the folder is missing",
         ),
         (
             "stopped",
             "only the manifest is left",
+            only_the_manifest,
+            "a part of the folder is missing",
+        ),
+        (
+            "stopped",
+            "only a manifest that cannot be read is left",
             |folder| {
-                for part in ["projections", "global", "streams"] {
-                    std::fs::remove_dir_all(folder.join(part)).unwrap();
-                }
+                only_the_manifest(folder);
+                std::fs::write(folder.join(folder::MANIFEST), "{").unwrap();
             },
             "a part of the folder is missing",
+        ),
+        (
+            "stopped",
+            "the folders are there, but empty, and the manifest cannot be read",
+            |folder| {
+                only_the_manifest(folder);
+                std::fs::create_dir(folder.join("streams")).unwrap();
+                std::fs::write(folder.join(folder::MANIFEST), "").unwrap();
+            },
+            "a part of the folder is missing",
+        ),
+        (
+            "stopped",
+            "the older files have no place to go",
+            |folder| std::fs::write(folder.join(KEPT), "a note").unwrap(),
+            "before-sqlite is not a folder",
         ),
     ];
     for (folder, what, change, says) in cases {
@@ -901,6 +982,24 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
         assert!(error.contains(says), "{what}: {error}");
         assert!(error.contains("Nothing was changed"), "{what}: {error}");
         assert_eq!(files(dir.path()), before, "{what}");
+    }
+}
+
+/// Somebody looked for the database with the program `sqlite3`, which made a file
+/// without tables, and all that is left of the older version says how much there
+/// was.
+#[tokio::test]
+async fn a_file_without_tables_does_not_hide_that_there_was_data() {
+    let dir = old("stopped");
+    only_the_manifest(dir.path());
+    let sql = rusqlite::Connection::open(store::path_in(dir.path())).unwrap();
+    sql.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(())).unwrap();
+    drop(sql);
+    assert!(store::path_in(dir.path()).metadata().unwrap().len() > 0);
+    for _start in 0..2 {
+        let error = WabiDbEngine::open(config(dir.path())).await.unwrap_err().to_string();
+        assert!(error.contains("a part of the folder is missing"), "{error}");
+        assert!(dir.path().join(folder::MANIFEST).exists());
     }
 }
 
@@ -930,6 +1029,29 @@ async fn another_root_key_is_refused_unless_the_operator_insists() {
                 assert_same(&rows(open(dir.path()).await.projection_state()), &expected(), "with its own key");
             }
         }
+    }
+}
+
+/// The first start is cut off as soon as the database is there, and the next one
+/// has another key in its settings.
+#[tokio::test]
+async fn the_database_belongs_to_its_key_from_the_first_moment() {
+    let handlers = crate::engine::handlers::all(&[]).unwrap();
+    for folder in FOLDERS {
+        let dir = old(folder);
+        let start = Start {
+            data_dir: dir.path(),
+            root_key: &ROOT_KEY,
+            accept_unmatched_root_key: false,
+            modules: &[],
+            handlers: &handlers,
+        };
+        assert_eq!(run(&start).unwrap(), None);
+        let mut other = config(dir.path());
+        other.root_key = [7; 32];
+        let refused = WabiDbEngine::open(other).await;
+        assert!(matches!(refused, Err(WabiError::WrongRootKey { .. })), "{folder}: {refused:?}");
+        assert_same(&rows(open(dir.path()).await.projection_state()), &expected(), folder);
     }
 }
 
@@ -965,7 +1087,7 @@ async fn a_database_and_older_files_that_do_not_belong_together_are_refused() {
     refused(dir.path().to_owned(), "the database wabi.sqlite3 is missing or empty").await;
     // Also when an older version was started here by mistake, and later when the
     // older files are deleted.
-    std::fs::write(dir.path().join("storage-manifest.json"), r#"{"highest_commit_seq": 0}"#).unwrap();
+    std::fs::write(dir.path().join(folder::MANIFEST), r#"{"highest_commit_seq": 0}"#).unwrap();
     refused(dir.path().to_owned(), "the database wabi.sqlite3 is missing or empty").await;
     std::fs::remove_dir_all(dir.path().join(KEPT)).unwrap();
     refused(dir.path().to_owned(), "the database wabi.sqlite3 is missing or empty").await;
@@ -973,9 +1095,9 @@ async fn a_database_and_older_files_that_do_not_belong_together_are_refused() {
     // Beside a database that manifest is only in the way.
     let dir = tempfile::tempdir().unwrap();
     drop(open(dir.path()).await);
-    std::fs::write(dir.path().join("storage-manifest.json"), r#"{"highest_commit_seq": 0}"#).unwrap();
+    std::fs::write(dir.path().join(folder::MANIFEST), r#"{"highest_commit_seq": 0}"#).unwrap();
     drop(open(dir.path()).await);
-    assert!(!dir.path().join("storage-manifest.json").exists());
+    assert!(!dir.path().join(folder::MANIFEST).exists());
 }
 
 /// An older version that was started once and never used.
@@ -983,7 +1105,7 @@ async fn a_database_and_older_files_that_do_not_belong_together_are_refused() {
 async fn an_older_folder_without_a_change_becomes_an_empty_server() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("streams")).unwrap();
-    std::fs::write(dir.path().join("storage-manifest.json"), r#"{"highest_commit_seq": 0}"#).unwrap();
+    std::fs::write(dir.path().join(folder::MANIFEST), r#"{"highest_commit_seq": 0}"#).unwrap();
     let engine = open(dir.path()).await;
     assert_eq!(engine.applied_commit_seq(), 0);
     assert_eq!(send(&engine, "the first one").await.unwrap(), 1);
@@ -1012,9 +1134,13 @@ async fn a_change_that_was_taken_out_does_not_come_back() {
 #[tokio::test]
 async fn a_number_that_was_used_is_not_used_again() {
     let dir = old("stopped");
-    std::fs::write(dir.path().join("storage-manifest.json"), r#"{"highest_commit_seq": 500}"#).unwrap();
+    std::fs::write(dir.path().join(folder::MANIFEST), r#"{"highest_commit_seq": 500}"#).unwrap();
     let engine = open(dir.path()).await;
     assert_eq!(send(&engine, "the next one").await.unwrap(), 501);
+    let told = engine.perhaps_lost().unwrap().to_owned();
+    assert!(told.contains("end with change 63, but it had begun changes up to 500"), "{told}");
+    drop(engine);
+    assert_eq!(open(dir.path()).await.perhaps_lost(), None, "it is told once");
 }
 
 /// A copy that was made to look at it, or as a backup, may not write. Its data

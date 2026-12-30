@@ -91,9 +91,12 @@ checkpoint owns that gate. Authentication still applies. Responses have
 
 Phases are `queued`, `draining`, `copying`, `ready`, and `failed`. The server
 owns the task after returning 202; disconnecting the requester does not cancel
-it or release its guards. A copy keeps all boundary guards until its blocking
-work actually finishes. Failure codes contain no source configuration, keys or
-exception text; the reason is in the server's log. A failed drain/copy releases this job; an interrupted admitted
+it or release its guards. The server stands still until the copy is done, but never
+longer than the limits above plus two seconds, whatever a disk does. Failure codes
+contain no source configuration, keys or exception text; the reason is in the server's
+log and on its screen (`docker logs`). A failed drain/copy releases this job. When the
+copy of the database is still being written after its limit, the next request fails with
+`checkpoint_drain_failed` until that copy has ended. An interrupted admitted
 application operation still vetoes further checkpoints until restart/recovery.
 
 A completed job produces `<id>.age` and a private `<id>.json` record. Receipts

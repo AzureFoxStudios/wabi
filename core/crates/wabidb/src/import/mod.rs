@@ -34,6 +34,8 @@ mod tests;
 
 use crate::domain_modules::{self, DomainModule};
 use crate::error::{DatabaseFault, Result, WabiError};
+use crate::fingerprint::root_key_name;
+use crate::inspect;
 use crate::projections::handler::{DispatchTable, DurableEvent, Projection};
 use crate::projections::{albums, channel_members, channels, forum, keep_times, user_deletion, voice_restrictions};
 use crate::storage::fsync::fsync_dir_sync;
@@ -53,9 +55,11 @@ pub(crate) const VERSION_BEFORE: &str = "before-sqlite";
 /// The database while it is being filled.
 const UNFINISHED: &str = "wabi.sqlite3.new";
 /// Rows of `about`: when the data came over (microseconds since 1970), the last
-/// change in the log it came from, and that the older files are out of the way.
+/// change in the log it came from, how many rows could not be read then, and that
+/// the older files are out of the way.
 const IMPORTED_AT: &str = "imported_at";
 const IMPORTED_LOG: &str = "imported_log";
+const UNREADABLE: &str = "imported_unreadable";
 const PUT_AWAY: &str = "older_files_put_away";
 
 /// What the start knows.
@@ -68,8 +72,9 @@ pub(crate) struct Start<'a> {
 }
 
 /// Before the database is opened: make it from the files of an older version,
-/// when there are any. The caller holds the folder's lock.
-pub(crate) fn run(start: &Start) -> Result<()> {
+/// when there are any. The caller holds the folder's lock. Returns what an operator
+/// should know about them.
+pub(crate) fn run(start: &Start) -> Result<Option<String>> {
     let data_dir = start.data_dir;
     let (database, unfinished) = (store::path_in(data_dir), data_dir.join(UNFINISHED));
     // From a start that was cut off.
@@ -77,21 +82,37 @@ pub(crate) fn run(start: &Start) -> Result<()> {
     let old = folder::old_files(data_dir);
     if has_content(&database)? {
         if folder::holds_data(&old) {
-            return finish(start, &database);
+            finish(start, &database)?;
+        } else if !old.is_empty() && store::look_at_rest(&database, |_| Ok(())).is_ok() {
+            // Beside a database without tables it would be the only sign that there
+            // was data ([`had_one`]).
+            folder::forget_manifest(data_dir)?;
         }
-        return folder::forget_manifest(data_dir);
+        return Ok(None);
     }
     if let Some(gone) = database_gone(data_dir) {
         return Err(gone);
     }
     if old.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let kept = folder::in_the_way(data_dir);
     if !kept.is_empty() {
         return Err(refuse(
             data_dir,
             format!("{KEPT} still holds files from an earlier move ({}); move them somewhere else", kept.join(", ")),
+        ));
+    }
+    if data_dir.join(KEPT).symlink_metadata().is_ok_and(|found| !found.is_dir()) {
+        return Err(refuse(data_dir, format!("{KEPT} is not a folder, and the older files go there; move it away")));
+    }
+    if let Some(name) = folder::cannot_move(data_dir) {
+        return Err(refuse(
+            data_dir,
+            format!(
+                "something is mounted on {name}, so it cannot go into {KEPT} afterwards. Copy what is in it into an \
+                 ordinary folder of the same name, without the mount"
+            ),
         ));
     }
     // A disk on which SQLite cannot work, such as a network share, has to show
@@ -105,15 +126,14 @@ pub(crate) fn run(start: &Start) -> Result<()> {
         "this data was written by an older version of Wabi. It moves into one database now, once. The server \
          answers when that is done; do not stop it"
     );
-    let made = make(start, &unfinished).and_then(|told| {
+    let made = make(start, &unfinished).and_then(|made| {
         std::fs::File::options().write(true).open(&unfinished)?.sync_all()?;
         folder::put_log_away(data_dir)?;
         std::fs::rename(&unfinished, &database)?;
-        fsync_dir_sync(data_dir)?;
-        Ok(told)
+        Ok(made)
     });
-    let told = match made {
-        Ok(told) => told,
+    let made = match made {
+        Ok(made) => made,
         Err(error) => {
             if let Err(error) = remove_database(&unfinished) {
                 tracing::warn!("{UNFINISHED} could not be deleted: {error}");
@@ -121,12 +141,15 @@ pub(crate) fn run(start: &Start) -> Result<()> {
             return Err(explain(start, error));
         }
     };
+    // From here on the database is the data of this server, whatever goes wrong.
+    fsync_dir_sync(data_dir)?;
     folder::put_away(data_dir)?;
     tracing::warn!(
-        "the data is in wabi.sqlite3 now: {told}, in {:.1} s. The older files are in {KEPT}",
+        "the data is in wabi.sqlite3 now: {}, in {:.1} s. The older files are in {KEPT}",
+        made.holds,
         began.elapsed().as_secs_f64()
     );
-    Ok(())
+    Ok(made.perhaps_lost)
 }
 
 /// Whether there is a database, or something else that is in its place. A file of
@@ -155,7 +178,7 @@ pub(crate) fn may_begin(data_dir: &Path) -> Result<()> {
     had_one(data_dir, false).map_or(Ok(()), Err)
 }
 
-/// `None`: nothing says that there was a database in this folder.
+/// `None`: nothing says that there was data in this folder.
 fn had_one(data_dir: &Path, its_log_is_there: bool) -> Option<WabiError> {
     let hint = if !folder::in_the_way(data_dir).is_empty() {
         format!(
@@ -165,7 +188,18 @@ fn had_one(data_dir: &Path, its_log_is_there: bool) -> Option<WabiError> {
     } else if folder::is_signed(data_dir) || its_log_is_there {
         String::new()
     } else {
-        return None;
+        let manifest = Manifest::read(data_dir);
+        let says = if manifest.is_damaged { "cannot be read" } else { "says that there were changes" };
+        return (manifest.is_damaged || manifest.highest > 0).then(|| {
+            refuse(
+                data_dir,
+                format!(
+                    "a part of the folder is missing: {} is from an older version and {says}, but its folders global, \
+                     streams and projections are not there. Put the complete folder back from a backup",
+                    folder::MANIFEST
+                ),
+            )
+        });
     };
     Some(refuse(
         data_dir,
@@ -178,7 +212,8 @@ fn had_one(data_dir: &Path, its_log_is_there: bool) -> Option<WabiError> {
 
 /// Delete the files of the older version when the move was longer ago than
 /// `after`. Returns whether they were there and are gone now. They may be the only
-/// other copy of the data, so first the database is looked at, every page of it.
+/// other copy of the data, so first the database is looked at, every page and every
+/// row of it.
 pub(crate) fn forget(data_dir: &Path, state: &ProjectionState, after: Duration) -> Result<bool> {
     let kept = data_dir.join(KEPT);
     let Some(moved_at) = state.read(|sql| schema::read_about::<i64>(sql, IMPORTED_AT))? else { return Ok(false) };
@@ -187,6 +222,17 @@ pub(crate) fn forget(data_dir: &Path, state: &ProjectionState, after: Duration) 
         return Ok(false);
     }
     state.read(store::is_sound)?;
+    let (now, before) =
+        state.read(|sql| Ok((inspect::count_unreadable(sql)?, schema::read_about::<i64>(sql, UNREADABLE)?)))?;
+    if now > before.unwrap_or(0) {
+        return Err(WabiError::Corrupt {
+            location: "database".into(),
+            detail: format!(
+                "{now} rows cannot be read, and when they came from the older version it was {}. {KEPT} stays",
+                before.unwrap_or(0)
+            ),
+        });
+    }
     std::fs::remove_dir_all(&kept)?;
     fsync_dir_sync(data_dir)?;
     Ok(true)
@@ -354,18 +400,22 @@ struct Manifest {
     first: Option<u64>,
     /// The log has lost what is below this change.
     incomplete_below: Option<u64>,
+    /// It is there, but it says nothing.
+    is_damaged: bool,
 }
 
 impl Manifest {
+    /// Nothing in it is needed as long as the changes themselves are there.
     fn read(data_dir: &Path) -> Self {
-        // It was never needed for a start, so one that cannot be read says nothing.
-        let text = std::fs::read(data_dir.join("storage-manifest.json")).unwrap_or_default();
-        let value: serde_json::Value = serde_json::from_slice(&text).unwrap_or_default();
+        let file = std::fs::read(data_dir.join(folder::MANIFEST));
+        let is_there = !matches!(&file, Err(error) if error.kind() == std::io::ErrorKind::NotFound);
+        let value: serde_json::Value = serde_json::from_slice(&file.unwrap_or_default()).unwrap_or_default();
         let number = |name: &str| value.get(name).and_then(serde_json::Value::as_u64);
         Self {
             highest: number("highest_commit_seq").unwrap_or(0),
             first: number("log_head_commit"),
             incomplete_below: number("incomplete_log_below"),
+            is_damaged: is_there && !value.is_object(),
         }
     }
 }
@@ -386,8 +436,15 @@ fn incomplete_below(data_dir: &Path) -> Result<Option<u64>> {
     }
 }
 
-/// Fill the new database and check it. Returns what is in it, for the operator.
-fn make(start: &Start, unfinished: &Path) -> Result<String> {
+/// A database that was filled and checked. Both are for the operator.
+struct Made {
+    /// What is in it.
+    holds: String,
+    /// Numbers were given to changes that are in no file.
+    perhaps_lost: Option<String>,
+}
+
+fn make(start: &Start, unfinished: &Path) -> Result<Made> {
     let data_dir = start.data_dir;
     let snapshot = data_dir.join("projections").join("snapshot.json");
     let header = snapshot::read_header(&snapshot)?;
@@ -409,14 +466,21 @@ fn make(start: &Start, unfinished: &Path) -> Result<String> {
     if newest > MAX_COMMIT_SEQ {
         return Err(cannot(format!("a file says that the last change has the number {newest}, which cannot be")));
     }
-    if found == 0 && (newest > 0 || size_of(&data_dir.join("streams")) > 0) {
+    if found == 0 && (newest > 0 || manifest.is_damaged || size_of(&data_dir.join("streams")) > 0) {
         return Err(cannot(
             "a part of the folder is missing. There were changes, but neither the index of the log (global) nor the \
              saved tables (projections) are there",
         ));
     }
-    if found < newest {
-        tracing::warn!("the older files end with change {found}, but there were {newest}: the last ones are lost");
+    // The older version noted a number before it confirmed the change.
+    let perhaps_lost = (found < newest).then(|| {
+        format!(
+            "the files of the older version end with change {found}, but it had begun changes up to {newest}. Either \
+             they were never finished, or they are missing"
+        )
+    });
+    if let Some(perhaps_lost) = &perhaps_lost {
+        tracing::warn!("{perhaps_lost}");
     }
 
     let new = store::make(unfinished)?;
@@ -455,8 +519,13 @@ fn make(start: &Start, unfinished: &Path) -> Result<String> {
             }
             // A computer without a clock battery may begin years ago.
             let now = now_micros().max(log.latest_time().unwrap_or(0));
-            schema::write_about(sql, IMPORTED_AT, now)
+            let unreadable = inspect::count_unreadable(sql)?;
+            // With the key here, no start can open this with another one, also when
+            // this one is cut off.
+            schema::write_about(sql, schema::ROOT_KEY_NAME, root_key_name(start.root_key))
+                .and_then(|()| schema::write_about(sql, IMPORTED_AT, now))
                 .and_then(|()| schema::write_about(sql, IMPORTED_LOG, log.newest() as i64))
+                .and_then(|()| schema::write_about(sql, UNREADABLE, unreadable))
                 .map_err(sql_error)
         })
     })?;
@@ -465,7 +534,9 @@ fn make(start: &Start, unfinished: &Path) -> Result<String> {
         let count = format!("SELECT count(*) FROM {table}");
         new.writer.read(|sql| sql.query_row(&count, [], |row| row.get(0)).map_err(sql_error))
     };
-    Ok(format!("{} messages, {} rooms, {} accounts", rows("messages")?, rows("channels")?, new.writer.index_len("users")?))
+    let accounts = new.writer.index_len("users")?;
+    let holds = format!("{} messages, {} rooms, {accounts} accounts", rows("messages")?, rows("channels")?);
+    Ok(Made { holds, perhaps_lost })
 }
 
 fn check(difference: Option<String>) -> Result<()> {

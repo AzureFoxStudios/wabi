@@ -958,6 +958,12 @@ pub async fn admit_channel_upload<'a>(
 pub async fn validate_outbound_message(
     state: &AppState, channel_id: &str, user_id: i64, content: &str,
 ) -> std::result::Result<bool, String> {
+    // An ordinary room is never encrypted, so what is written there does not wait
+    // for the file with the keys. A room that nobody knows is looked for in it.
+    let room = state.wdb.get_channel(channel_id).await.ok().flatten();
+    if room.is_some_and(|room| !crate::channel_access::is_conversation(room.channel_kind)) && !is_ciphertext(content) {
+        return Ok(false);
+    }
     let data = read_data(&state.config.data_dir).map_err(|_| REGISTRY_UNAVAILABLE.to_string())?;
     let room = data.rooms.get(channel_id).filter(|r| r.enabled).cloned();
     let Some(room) = room else {
@@ -1092,6 +1098,9 @@ mod registry_tests {
         std::fs::write(directory.path().join("e2ee_state.json"), original).unwrap();
         let result = validate_outbound_message(&state, "dm-test", 1, "plain-message-canary").await;
         assert_eq!(result.unwrap_err(), REGISTRY_UNAVAILABLE);
+        let room = state.wdb.create_channel("ordinary", wabidb::domain::ChannelKind::Text, 1, false).await.unwrap();
+        assert_eq!(validate_outbound_message(&state, &room, 1, "hello").await, Ok(false));
+        assert!(validate_outbound_message(&state, &room, 1, "wabi-e2ee-v1:{}").await.is_err());
         assert_eq!(std::fs::read(directory.path().join("e2ee_state.json")).unwrap(), original);
     }
 

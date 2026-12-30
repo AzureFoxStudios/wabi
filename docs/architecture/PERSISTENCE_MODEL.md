@@ -105,6 +105,11 @@ stored. Only a minute after a start it goes through all pages once, because the 
 may have been stopped before it got to it: that takes less than a second for 25 MB, and a
 quarter of a minute for a gigabyte.
 
+It leaves a file alone from 128 GB on, where SQLite puts pages of another kind among the
+others, and one that another program has turned into a file with `auto_vacuum`. Then the old
+copies stay, and the log of the server says so once. A page that does not add up is never
+written to (test: `store::gaps::tests::a_file_with_pages_of_another_kind_is_left_alone`).
+
 What a delete does not reach:
 
 - backups and copies that were made before,

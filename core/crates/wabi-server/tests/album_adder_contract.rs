@@ -263,7 +263,7 @@ async fn nobody_else_changes_the_words_of_an_item() {
         assert_eq!(album.reword_refused(who, &item).await, StatusCode::FORBIDDEN, "user {who}");
     }
     // Stored before the adder was recorded: who uploaded the file wrote it.
-    album.make_old(&item);
+    album.make_old(&item).await;
     for who in [server.owner, server.admin, server.ben, server.outsider] {
         assert_eq!(album.reword_refused(who, &item).await, StatusCode::FORBIDDEN, "user {who}");
     }
@@ -272,7 +272,7 @@ async fn nobody_else_changes_the_words_of_an_item() {
     assert!(answer["item"].get("added_by").is_none(), "it still names nobody");
     // Nobody knows whose file it is: then the words are nobody's to change.
     let unknown = album.added(server.ben, "from-elsewhere.png").await;
-    album.make_old(&unknown);
+    album.make_old(&unknown).await;
     for who in [server.owner, server.ben] {
         assert_eq!(album.reword_refused(who, &unknown).await, StatusCode::FORBIDDEN);
     }

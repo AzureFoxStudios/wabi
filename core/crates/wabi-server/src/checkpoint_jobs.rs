@@ -405,47 +405,40 @@ impl CheckpointJobs {
             // refused. Persisting those refusals would itself bypass the disk
             // and directory ceilings with an unlimited stream of failed jobs.
             if finished.failure_code.as_deref() != Some("storage_budget_failed") {
-                let persisted = finished.clone();
-                if !tokio::task::spawn_blocking(move || persist(&policy, &persisted))
-                    .await
-                    .is_ok_and(|result| result.is_ok())
-                {
+                if let Err(code) = save(&policy, &finished).await {
                     finished.phase = CheckpointPhase::Failed;
-                    finished.failure_code = Some("receipt_persistence_failed".into());
+                    finished.failure_code = Some(code.into());
                 }
             }
-            let mut jobs = manager.0.jobs.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(slot) = jobs.history.iter_mut().find(|job| job.id == finished.id) {
-                *slot = finished;
-            }
-            jobs.active = None;
+            manager.show(finished);
+            manager.0.jobs.lock().unwrap_or_else(|e| e.into_inner()).active = None;
         });
         Ok(job)
     }
 
-    async fn phase(
-        &self,
-        policy: CheckpointPolicy,
-        mut job: CheckpointJob,
-        phase: CheckpointPhase,
-    ) -> std::result::Result<(), &'static str> {
-        job.phase = phase;
-        let persisted = job.clone();
-        tokio::task::spawn_blocking(move || persist(&policy, &persisted))
-            .await
-            .map_err(|_| "receipt_persistence_failed")?
-            .map_err(|_| "receipt_persistence_failed")?;
+    /// What `status` says from now on.
+    fn show(&self, job: CheckpointJob) {
         let mut jobs = self.0.jobs.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(slot) = jobs.history.iter_mut().find(|slot| slot.id == job.id) {
             *slot = job;
         }
-        Ok(())
     }
 }
 
-/// The operator's answer has the code, the log the reason.
+async fn save(policy: &CheckpointPolicy, job: &CheckpointJob) -> std::result::Result<(), &'static str> {
+    let (policy, job) = (policy.clone(), job.clone());
+    match tokio::task::spawn_blocking(move || persist(&policy, &job)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(failed("receipt_persistence_failed", error)),
+        Err(error) => Err(failed("receipt_persistence_failed", error)),
+    }
+}
+
+/// The operator's answer has the code. The reason, which can name files, is in the
+/// log and on the screen of the server (`docker logs`).
 fn failed(code: &'static str, reason: impl std::fmt::Display) -> &'static str {
     tracing::warn!("A live backup ended with {code}: {reason:#}");
+    eprintln!("Wabi: a live backup failed ({code}): {reason:#}");
     code
 }
 
@@ -453,7 +446,7 @@ async fn execute(
     manager: CheckpointJobs,
     state: Arc<AppState>,
     policy: CheckpointPolicy,
-    job: CheckpointJob,
+    mut job: CheckpointJob,
 ) -> std::result::Result<LiveArchiveReceipt, &'static str> {
     let budget_policy = policy.clone();
     let source_enabled = manager.0.source_directory.is_some();
@@ -505,17 +498,18 @@ async fn execute(
         Ok::<_, anyhow::Error>(())
     })
     .await
-    .map_err(|_| "storage_budget_failed")?
-    .map_err(|_| "storage_budget_failed")?;
-    manager
-        .phase(policy.clone(), job.clone(), CheckpointPhase::Draining)
-        .await?;
+    .map_err(|error| failed("storage_budget_failed", error))?
+    .map_err(|error| failed("storage_budget_failed", error))?;
+    job.phase = CheckpointPhase::Draining;
+    save(&policy, &job).await?;
+    manager.show(job.clone());
     let standing_still = StandingStill::begin_within(state.clone(), policy.drain_timeout)
         .await
         .map_err(|error| failed("checkpoint_drain_failed", error))?;
-    manager
-        .phase(policy.clone(), job.clone(), CheckpointPhase::Copying)
-        .await?;
+    // Not saved: as long as everybody waits, nothing may wait for the disk with the
+    // backups. On it, the job is still at its beginning.
+    job.phase = CheckpointPhase::Copying;
+    manager.show(job.clone());
     let boundary = standing_still
         .copy_database_within(policy.export_limits.copy_timeout)
         .await
@@ -540,12 +534,12 @@ async fn execute(
         let context = state
             .community_roster
             .sign_checkpoint_source(&source, &receipt)
-            .map_err(|_| "source_context_signing_failed")?;
+            .map_err(|error| failed("source_context_signing_failed", error))?;
         let id = job.id;
         tokio::task::spawn_blocking(move || directory.publish(&id, &context))
             .await
-            .map_err(|_| "source_context_publication_failed")?
-            .map_err(|_| "source_context_publication_failed")?;
+            .map_err(|error| failed("source_context_publication_failed", error))?
+            .map_err(|error| failed("source_context_publication_failed", error))?;
     }
     Ok(receipt)
 }

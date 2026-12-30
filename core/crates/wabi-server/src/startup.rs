@@ -682,6 +682,8 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     }
     let _storage_watch = spawn_storage_watch(&state);
     spawn_deleting_of_older_files(&state);
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    crate::freed_memory::spawn_handing_back();
     crate::project_rules::spawn(state.clone());
     // Lists the disk refused (it was full, for example) are saved once it takes them again.
     let lists = state.clone();
@@ -889,7 +891,15 @@ fn spawn_deleting_of_older_files(state: &Arc<AppState>) {
             match deleted {
                 Ok(true) => info!("The files of the version before wabi.sqlite3 are deleted (wabidb/before-sqlite)"),
                 Ok(false) => {}
-                Err(error) => tracing::warn!("The files of the version before wabi.sqlite3 could not be deleted: {error}"),
+                Err(error) => {
+                    // Looking at everything once an hour would only cost time.
+                    let told = format!(
+                        "The files of the older version (wabidb/before-sqlite) stay until the next start: {error}"
+                    );
+                    tracing::warn!("{told}");
+                    eprintln!("Wabi: {told}");
+                    return;
+                }
             }
         }
     });

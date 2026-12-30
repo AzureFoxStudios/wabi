@@ -18,7 +18,8 @@ use crate::error::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::ops::Range;
 
-/// From 128 GB on, the first byte of a page does not say any more what is in it.
+/// With so many pages, 128 GB, the number of another page can begin like a page with
+/// rows.
 const TOO_MANY: u32 = 0x0200_0000;
 
 /// SQLite has that table only when it is built with it.
@@ -45,7 +46,10 @@ const _: () = {
 /// A page of a table or an index begins with what it is, how many rows it has and
 /// where they begin. Then comes a number for every row that says where it is; the
 /// rows are at the end of the page. All other pages begin with the number of
-/// another page or with nothing, so their first byte is 0.
+/// another page or with nothing, so their first byte is 0 ([`pages`]).
+///
+/// When a row or a free piece would be in the gap, the page is damaged. It is left as
+/// it is: what is in it can perhaps still be read.
 fn gap(page: &[u8], number: u32) -> Option<Range<usize>> {
     static ZEROS: [u8; 1 << 16] = [0; 1 << 16];
     // The first page begins with what the whole file is.
@@ -56,26 +60,38 @@ fn gap(page: &[u8], number: u32) -> Option<Range<usize>> {
         _ => return None,
     };
     let two_bytes = |at: usize| Some(usize::from(u16::from_be_bytes([*page.get(at)?, *page.get(at + 1)?])));
-    let start = header + length + 2 * two_bytes(header + 3)?;
+    let places = header + length;
+    let start = places + 2 * two_bytes(header + 3)?;
     let end = match two_bytes(header + 5)? {
         0 => 1 << 16,
         end => end,
     };
-    (page.get(start..end)? != &ZEROS[..end - start]).then_some(start..end)
+    if page.get(start..end)? == &ZEROS[..end - start] {
+        return None;
+    }
+    let first_free = Some(two_bytes(header + 1)?).filter(|place| *place != 0);
+    let rows = (places..start).step_by(2).map_while(two_bytes);
+    rows.chain(first_free).all(|place| place >= end).then_some(start..end)
 }
 
-/// How many pages the file has. 0: more than this can look at.
-pub(super) fn pages(sql: &Connection) -> Result<u32> {
-    let pages: u32 = sql.query_row("PRAGMA page_count", [], |row| row.get(0)).map_err(sql_error)?;
-    Ok(if pages < TOO_MANY { pages } else { 0 })
+/// How many pages the file has. `None`: its pages cannot be told apart by how they
+/// begin. There are too many of them, or some say where others belong; that needs a
+/// setting which only another program could have made.
+pub(super) fn pages(sql: &Connection) -> Result<Option<u32>> {
+    let ask = |what: &str| sql.query_row(what, [], |row| row.get::<_, u32>(0)).map_err(sql_error);
+    let pages = ask("PRAGMA page_count")?;
+    Ok((pages < TOO_MANY && ask("PRAGMA auto_vacuum")? == 0).then_some(pages))
 }
 
 /// Which of these pages have something in their gap.
-pub(super) fn find(sql: &Connection, pages: &[u32]) -> Result<Vec<u32>> {
+pub(super) fn find(sql: &Connection, these: &[u32]) -> Result<Vec<u32>> {
+    if pages(sql)?.is_none() {
+        return Ok(Vec::new());
+    }
     let look = || -> rusqlite::Result<_> {
         let mut page = sql.prepare_cached("SELECT data FROM sqlite_dbpage WHERE pgno = ?1")?;
         let mut found = Vec::new();
-        for number in pages {
+        for number in these {
             let holds_something = |row: &rusqlite::Row<'_>| Ok(gap(row.get_ref(0)?.as_blob()?, *number).is_some());
             if page.query_row([number], holds_something).optional()? == Some(true) {
                 found.push(*number);
@@ -88,11 +104,14 @@ pub(super) fn find(sql: &Connection, pages: &[u32]) -> Result<Vec<u32>> {
 
 /// Fill the gaps of these pages with zeros. They may have changed since somebody
 /// looked at them.
-pub(super) fn clear(sql: &Connection, pages: &[u32]) -> Result<()> {
+pub(super) fn clear(sql: &Connection, these: &[u32]) -> Result<()> {
+    if pages(sql)?.is_none() {
+        return Ok(());
+    }
     let work = || -> rusqlite::Result<()> {
         let mut read = sql.prepare_cached("SELECT data FROM sqlite_dbpage WHERE pgno = ?1")?;
         let mut write = sql.prepare_cached("UPDATE sqlite_dbpage SET data = ?2 WHERE pgno = ?1")?;
-        for number in pages {
+        for number in these {
             let Some(mut page) = read.query_row([number], |row| row.get::<_, Vec<u8>>(0)).optional()? else { continue };
             if let Some(gap) = gap(&page, *number) {
                 page[gap].fill(0);
@@ -110,7 +129,7 @@ mod tests {
 
     /// Every page of the file that has something in its gap.
     fn all(sql: &Connection) -> Vec<u32> {
-        find(sql, &(1..=pages(sql).unwrap()).collect::<Vec<_>>()).unwrap()
+        find(sql, &(1..=pages(sql).unwrap().unwrap()).collect::<Vec<_>>()).unwrap()
     }
 
     #[test]
@@ -122,8 +141,10 @@ mod tests {
         assert_eq!(gap(&page, 2), None, "it is all zeros");
         page[4079] = 1;
         assert_eq!(gap(&page, 2), Some(12..4080));
-        page[0] = 5;
-        assert_eq!(gap(&page, 2), Some(16..4080), "a page with pages below it has four bytes more");
+        let mut above = page.clone();
+        above[0] = 5;
+        above[12..16].copy_from_slice(&[0x0F, 0xF8, 0x0F, 0xF0]);
+        assert_eq!(gap(&above, 2), Some(16..4080), "a page with pages below it has four bytes more");
         page[0] = 0;
         assert_eq!(gap(&page, 2), None, "the rest of a long row, or a free page");
         // On the first page everything stands 100 bytes further back.
@@ -132,10 +153,38 @@ mod tests {
         first[100] = 13;
         first[112] = 1;
         assert_eq!(gap(&first, 1), Some(112..4080));
+        // A row or a free piece in the gap: the page is damaged, and nothing is done.
+        page[0] = 13;
+        let mut damaged = page.clone();
+        damaged[8..10].copy_from_slice(&[0x0F, 0xEF]);
+        assert_eq!(gap(&damaged, 2), None);
+        damaged = page.clone();
+        damaged[1..3].copy_from_slice(&[0x0F, 0xE0]);
+        assert_eq!(gap(&damaged, 2), None);
+        damaged[1..3].copy_from_slice(&[0x0F, 0xF4]);
+        assert_eq!(gap(&damaged, 2), Some(12..4080), "a free piece between the rows");
         // Nonsense is left alone.
         page[..8].copy_from_slice(&[13, 0, 0, 0xFF, 0xFF, 0x0F, 0xF0, 0]);
         assert_eq!(gap(&page, 2), None);
         assert_eq!(gap(&[], 2), None);
+    }
+
+    /// In such a file some pages say where others belong, and they can begin like a
+    /// page with rows.
+    #[test]
+    fn a_file_with_pages_of_another_kind_is_left_alone() {
+        let sql = crate::store::connection::open_in_memory();
+        sql.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; CREATE TABLE a (k BLOB PRIMARY KEY); INSERT INTO a VALUES (x'01')").unwrap();
+        assert_eq!(pages(&sql).unwrap(), None);
+        let every = |sql: &Connection| -> Vec<Vec<u8>> {
+            let mut pages = sql.prepare("SELECT data FROM sqlite_dbpage").unwrap();
+            let pages = pages.query_map([], |row| row.get(0)).unwrap();
+            pages.map(|page| page.unwrap()).collect()
+        };
+        let before = every(&sql);
+        assert_eq!(find(&sql, &[1, 2, 3, 4]).unwrap(), Vec::<u32>::new());
+        clear(&sql, &[1, 2, 3, 4]).unwrap();
+        assert!(every(&sql) == before);
     }
 
     /// Rows of all sizes come, change and go in several tables. Clearing the gaps

@@ -29,7 +29,7 @@ use crate::store::{self, schema, Opened, ProjectionState, Running, MAX_COMMIT_SE
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::{oneshot, OwnedRwLockWriteGuard, RwLock};
+use tokio::sync::{oneshot, OwnedRwLockWriteGuard, OwnedSemaphorePermit, RwLock, Semaphore};
 
 /// Files in the data folder that stop all writing to this copy of the data.
 /// Any of them does, also one that was only half written: a copy of a server
@@ -100,6 +100,9 @@ pub struct WabiDbEngine {
     /// The fence is also in a file, so the next start sees it too.
     durable_fence: AtomicBool,
     domain_modules: Vec<DomainModule>,
+    perhaps_lost: Option<String>,
+    /// Taken as long as there is a [`TemporaryCopy`].
+    copies: Arc<Semaphore>,
 }
 
 impl std::fmt::Debug for WabiDbEngine {
@@ -152,11 +155,11 @@ impl WabiDbEngine {
 
         // Not on a thread that serves others: this can bring over the data of an
         // older version.
-        let (database, domain_modules) = tokio::task::spawn_blocking({
+        let (database, domain_modules, perhaps_lost) = tokio::task::spawn_blocking({
             let (fence, node_id) = (Arc::clone(&fence), local_node_id.clone());
-            move || -> Result<(Running, Vec<DomainModule>)> {
+            move || -> Result<(Running, Vec<DomainModule>, Option<String>)> {
                 delete_old_copies(&config.data_dir);
-                import::run(&import::Start {
+                let perhaps_lost = import::run(&import::Start {
                     data_dir: &config.data_dir,
                     root_key: &root_key,
                     accept_unmatched_root_key: config.accept_unmatched_root_key,
@@ -175,7 +178,7 @@ impl WabiDbEngine {
                     opened.change(saved, |state| domain_modules::bring_up_to_date(state, &modules))?;
                 }
                 let newest = above_numbers_in_use(saved, &config.numbers_in_use);
-                Ok((opened.run(handlers, node_id, fence, process_lock, newest)?, modules))
+                Ok((opened.run(handlers, node_id, fence, process_lock, newest)?, modules, perhaps_lost))
             }
         })
         .await??;
@@ -189,7 +192,15 @@ impl WabiDbEngine {
             fence,
             durable_fence: AtomicBool::new(durable_fence),
             domain_modules,
+            perhaps_lost,
+            copies: Arc::new(Semaphore::new(1)),
         })
+    }
+
+    /// This start brought over the data of an older version, and that version had
+    /// begun changes that are in none of its files. For the operator.
+    pub fn perhaps_lost(&self) -> Option<&str> {
+        self.perhaps_lost.as_deref()
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -413,9 +424,13 @@ impl WabiDbEngine {
     /// Every page of it was looked at. When that finds something, the database
     /// itself is looked at too, and takes no more changes if it is the damaged one.
     /// The copy is deleted when the value goes, and one that a crash leaves behind
-    /// at the next start.
+    /// at the next start. There is one at a time: on a slow disk they would fill it.
     pub async fn temporary_copy(self: &Arc<Self>) -> Result<TemporaryCopy> {
         let engine = Arc::clone(self);
+        let only_one = Arc::clone(&self.copies).try_acquire_owned().map_err(|_| WabiError::Validation {
+            command: "a copy of the database".into(),
+            reason: "an earlier one is still being made or read".into(),
+        })?;
         // The value is made in there: when nobody waits any more, it goes with the
         // answer.
         tokio::task::spawn_blocking(move || {
@@ -425,7 +440,8 @@ impl WabiDbEngine {
                 _ => {}
             }
             let name = format!("{:032x}.sqlite3", rand::random::<u128>());
-            let mut copy = TemporaryCopy { path: folder.join(name), newest_change: 0, content: String::new() };
+            let path = folder.join(name);
+            let mut copy = TemporaryCopy { path, newest_change: 0, content: String::new(), _only_one: only_one };
             copy.newest_change = engine.database.copy_to(&copy.path)?;
             match crate::inspect::fingerprint(&copy.path) {
                 Ok(found) => copy.content = found.blake3,
@@ -437,6 +453,12 @@ impl WabiDbEngine {
             Ok(copy)
         })
         .await?
+    }
+
+    /// Not as long as an earlier [`TemporaryCopy`] is there. One that nobody waits
+    /// for any more is made to the end all the same.
+    pub fn can_make_a_temporary_copy(&self) -> bool {
+        self.copies.available_permits() > 0
     }
 
     /// Delete the files of a version from before SQLite, when their data moved into
@@ -481,6 +503,8 @@ pub struct TemporaryCopy {
     path: PathBuf,
     newest_change: u64,
     content: String,
+    /// Goes after the file, which `drop` deletes.
+    _only_one: OwnedSemaphorePermit,
 }
 
 impl TemporaryCopy {

@@ -29,10 +29,20 @@ Three limits, each for itself, so a large database does not count as a server th
 busy: waiting for what has begun (`WABI_CHECKPOINT_DRAIN_SECONDS`), copying and checking the
 database, and copying the files (`WABI_CHECKPOINT_COPY_SECONDS` for each of the two). When one
 is over, everything goes on and the backup has failed; its record says which step it was, and
-the server's log says why.
+the server's log and its screen (`docker logs`) say why.
+
+**A disk that does not answer holds nobody up for longer than that.** The copying looks at the
+time itself; when it cannot, because it waits for a disk, the server goes on by itself two
+seconds after the limit. What is copied after that moment belongs to no backup: the copying
+finds out and throws it away (test:
+`core/crates/wabi-server/tests/instance_checkpoint_contract.rs::everybody_goes_on_when_a_disk_does_not_answer_during_a_backup`).
+While everybody waits, nothing is written to the backup's own record either.
+
+There is one copy of the database at a time. When an earlier one is still being made, because
+it took longer than its limit, a new backup is refused before anybody has to wait.
 
 Whoever asked for the backup can go away: the guards belong to the copying itself and are
-held until it really ends. A copy that panics leaves the server as it was (test:
+held until it ends or its time is over. A copy that panics leaves the server as it was (test:
 `core/crates/wabi-server/tests/instance_checkpoint_contract.rs::a_panicking_copy_leaves_the_server_as_it_was`).
 
 **After an interruption no backup is made.** When admitted work panics or is cancelled in

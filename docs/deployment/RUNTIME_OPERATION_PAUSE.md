@@ -56,24 +56,24 @@ made recoverable by this gate.
   releasing its final lease. A queued task cancelled before entry does not.
   The running gate has no reset for this veto; reload and validate state after
   restart. A normal error return is a completed operation, not an interruption.
-- A future timeout/cancel path must retain the pause guard until any blocking
-  copy actually stops. Dropping a caller while its blocking copy continues must
-  never resume writers against the files being copied.
+- Dropping a caller does not resume writers while its copy goes on: the guard belongs to
+  the copy. The time limit does, and the copy is told: what it reads after that is thrown
+  away (`Frozen::check` in `instance_checkpoint.rs`).
 
 Owned work can outlive a client request. A client timeout still means an unknown
 application outcome; it is not evidence that an accepted write was cancelled.
 A stalled handler can delay a pause. A backup gives up after its limit for that
 (`StandingStill::begin_within`), without interrupting admitted work. The copy of the
 database has a limit of its own; it is one moment of the database, so everybody can go on
-even while a copy that took too long is still being written. A started blocking copy of the
-other files needs its own cooperative deadline while retaining its guards until it
-actually stops.
+even while a copy that took too long is still being written. The copy of the other files has
+its own limit too, and two seconds after it the server goes on, also when a disk does not
+answer.
 
 ## Work still required for complete recovery
 
 The gate does not cover plugin workers, external processes or writes by an operator. After it,
 the [moment of a backup](CHECKPOINT_BOUNDARY.md) also holds every change of the database, and
-keeps both until the copying ends. Helper subprocess runtime
+keeps both until the copying ends or its time is over. Helper subprocess runtime
 files, logs/cache/temp paths, external stores and the complete inventory still
 require coordination. The local interruption veto does not make unregistered
 blocking I/O or an error-returning partial workflow recoverable.

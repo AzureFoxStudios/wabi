@@ -67,9 +67,10 @@ does not create a transaction with an arbitrary external writer.
 The caller supplies positive entry, plaintext-file-byte and inventory-path-byte
 budgets and a copy deadline. Enumeration bounds its pending queue before growth.
 Copy and revalidation check the deadline between chunks and entries and before
-and after publication. An expired deadline discards the attempt. Synchronous
-filesystem calls cannot be preempted; the blocking task retains all guards
-until it actually stops. Partial ciphertext is removed on ordinary failure or
+and after publication. An expired deadline discards the attempt. A filesystem call
+that does not come back cannot be interrupted; two seconds after the deadline the
+server goes on without waiting for it, and the copy, which asks for that at the same
+places, is discarded as well. Partial ciphertext is removed on ordinary failure or
 panic; a process crash can leave an unreported private temporary file.
 
 The returned receipt contains positions, counts and ciphertext/inventory
