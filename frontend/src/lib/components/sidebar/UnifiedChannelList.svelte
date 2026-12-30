@@ -163,7 +163,7 @@
 		screenShareEnabled?: boolean;
 		isMuted?: boolean;
 		isDeafened?: boolean;
-		isListenOnly?: boolean;
+		isListeningOnly?: boolean;
 	}
 
 	/** One person under a voice room: you first (when connected), then everyone else. */
@@ -278,7 +278,7 @@
 					speaking,
 					isMuted: member.isMuted,
 					isDeafened: member.isDeafened,
-					isListenOnly: member.isListenOnly
+					isListenOnly: member.isListeningOnly
 				})
 			});
 		}
@@ -454,6 +454,8 @@
 	{@const followed = followedChannelIds.has(channel.id)}
 	{@const bookmarked = !isVoice && bookmarkedIds.has(channel.id)}
 	{@const whiteboardLive = liveWhiteboardChannelIds.has(channel.id)}
+	<!-- Said of the chat, and a voice room has none here. -->
+	{@const notSaved = !isVoice && isLiveRetention(channel.autoDeleteAfter)}
 	<div class="unified-channel-wrap" animate:flip={rowFlipParams}>
 	<div
 		class="channel-item unified-channel-item"
@@ -498,7 +500,7 @@
 				</span>
 				<span class="row-name">{channel.name}</span>
 				<span class="row-trail">
-					{#if isLiveRetention(channel.autoDeleteAfter)}
+					{#if notSaved}
 						<!-- Retention words (§9.2), shortened: "Live" alone would read as a live voice room. -->
 						<span class="row-tag" title={retentionLabel('live', $_) ?? undefined} aria-hidden="true">{$_('shared_notes.not_saved')}</span>
 					{/if}
@@ -524,7 +526,7 @@
 						<span class="w-count" title={getVoiceOccupancyTitle(channel, occupancy)} aria-hidden="true">{formatVoiceOccupancy(channel, occupancy)}</span>
 					{/if}
 				</span>
-				{#if isLiveRetention(channel.autoDeleteAfter)}<span class="sr-only">, {retentionLabel('live', $_)}</span>{/if}
+				{#if notSaved}<span class="sr-only">, {retentionLabel('live', $_)}</span>{/if}
 				{#if bookmarked}<span class="sr-only">, {$_('ucl.bookmarked')}</span>{/if}
 				{#if whiteboardLive}<span class="sr-only">, {$_('ucl.whiteboard_in_use')}</span>{/if}
 				{#if unread > 0}<span class="sr-only">, {unreadLabel(unread)}</span>{/if}

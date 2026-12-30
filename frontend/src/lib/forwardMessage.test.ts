@@ -4,6 +4,10 @@ import type { Message } from './socket-types';
 
 // What becomes of it on the way is in test/message-store-e2ee-boundary.fixture.test.ts.
 const sent: unknown[][] = [];
+/** Rooms that were entered before something was written there. */
+const entered: string[] = [];
+let opens = true;
+mock.module('./writeElsewhere', () => ({ enterToWrite: async (id: string) => { entered.push(`${id} after ${sent.length}`); return opens; } }));
 mock.module('./messageStore', () => ({ sendMessage: async (...what: unknown[]) => { sent.push(what); return { ok: true, clientMessageId: 'c' }; } }));
 const { forwardedContent, forwardMessage } = await import('./forwardMessage');
 const { setChatFilterSettings } = await import('./chatEnhancements');
@@ -41,6 +45,22 @@ test('a word you blocked goes along covered, and no mark is left on other words'
 		['hall', 'a ••• soup', 'text', {}, { filesFromElsewhere: true }],
 		['hall', 'only the soup', 'text', { entities }, { filesFromElsewhere: true }]
 	]);
+});
+
+test('what its room covers stays covered in the next one', async () => {
+	sent.length = 0;
+	await forwardMessage('hall', said({ text: 'the butler did it' }), true);
+	expect(sent).toEqual([['hall', 'the butler did it', 'text', { isSpoiler: true }, { filesFromElsewhere: true }]]);
+});
+
+test('the room is entered before anything is written there, and nothing is sent into one that stays shut', async () => {
+	sent.length = entered.length = 0;
+	expect(await forwardMessage('hall', said({ text: 'soup' }))).toMatchObject({ ok: true });
+	expect(entered).toEqual(['hall after 0']);
+	opens = false;
+	expect(await forwardMessage('attic', said({ text: 'soup' }))).toEqual({ ok: false, reason: 'closed' });
+	expect(sent).toHaveLength(1);
+	opens = true;
 });
 
 // It once wrote into the waiting queue and onto the line by itself, past everything that seals, numbers and follows a message.

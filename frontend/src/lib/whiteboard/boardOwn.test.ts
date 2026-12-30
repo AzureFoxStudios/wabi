@@ -45,6 +45,13 @@ describe('putting unconfirmed changes back on the board of the server', () => {
 		for (const away of [true, false]) expect(merge(back, saved, seen, away).elements).toEqual([at(0)] as Any);
 	});
 
+	test('the order somebody else chose stays, when nothing but a step back is here', () => {
+		const seen = board([at(5, { zIndex: 9 })]), before = board([at(0, { zIndex: 1 })]);
+		const back = noteOwn(tellOwn(noteOwn(none, before, seen, 1), seen), seen, before, 2);
+		// Where it lies on the way of a drag is still hers.
+		expect(merge(back, before, board([at(3, { zIndex: 4 })]), false).elements).toEqual([at(0, { zIndex: 4 })] as Any);
+	});
+
 	const layer = (more = {}) => ({ id: 'l', name: 'Paint', mode: 'raster', order: 0, opacity: 1, locked: false, ...more });
 	const picture = (name: string, assetOffsetY: number, pixelHeight: number, holds?: string[]) =>
 		({ assetId: name, assetUrl: `/${name}`, assetOffsetX: 10, assetOffsetY, pixelWidth: 190, pixelHeight, holds });

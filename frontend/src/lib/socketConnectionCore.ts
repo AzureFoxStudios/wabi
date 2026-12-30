@@ -6,8 +6,8 @@
 import { aiListChanged } from './aiListNews';
 import { awayForUpdate, setDowntime } from './downtime';
 import { endMember, hideMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
-import { roomsAfterAnswer } from './channelListAnswer';
-import { landingRoom } from './channelTypes';
+import { roomOverKnown, roomsAfterAnswer } from './channelListAnswer';
+import { isLiveRoom, landingRoom } from './channelTypes';
 import { selfInRoster } from './selfInRoster';
 import { getStoredDbUserId } from './authSession';
 import { io } from 'socket.io-client';
@@ -40,7 +40,7 @@ import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
 import { isLocalRow, unsentLast } from './historyWindow';
 import { _askAboutUnanswered, _messageArrived, _messageRefused, _roomArrived } from './unsentMessages';
 import { _editRefused, _messageEdited, _messageWithEditGone, _roomOfEdits } from './messageEdits';
-import { inRuns, isRun, roomsInView, rowsAt, runsOf, withoutRooms } from './historyRuns';
+import { inRuns, insideRoom, isRun, roomsInView, rowsAt, runsOf, withoutRooms } from './historyRuns';
 import { channels, currentChannel, joinChannel, descendantIds, _updatePinnedChannels, readLastChannel, persistLastChannel, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
 import { accessPolicyUpdateRefreshesRooms, type ChannelAccessPolicyUpdate } from './channelAccessEvents';
 import { channelAccessPolicyVersion } from './channelAccessPolicyVersion';
@@ -48,7 +48,7 @@ import { refreshRoleHolders } from './serverRoles';
 import { upsertBreakoutRooms, removeBreakoutRooms } from './breakoutChannels';
 import { SURFACED_SOCKET_ERRORS } from './surfacedSocketErrors';
 import { roomLeftByModerator, VOICE_REMOVED_EVENT } from './voiceRemovedNotice';
-import { channelMessages, openEnvelopes, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingDelete, settlePendingDelete, forgetFilesOfMessage } from './messageStore';
+import { channelMessages, openEnvelopes, _letGoOfLiveRoom, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingDelete, settlePendingDelete, forgetFilesOfMessage } from './messageStore';
 import { forgetMediaCopies } from './fileLinks/mediaCopies';
 import {
 	loadDmPreview, _awaitsHistory, _completeHistoryRequest, _applyHistoryPage, _refuseHistoryRequest, _restartHistoryRequests, _forgetHistory, _noteArrival, _dropOwnBelowGap,
@@ -973,7 +973,7 @@ export class SocketManager {
 							).catch(error => console.warn('[Socket] Could not close revoked voice channel:', error));
 						}
 					}
-					channels.set(visible.map(channel => ({ ...previous.get(channel.id), ...channel })));
+					channels.set(visible.map(channel => roomOverKnown(previous.get(channel.id), channel)));
 					for (const id of Object.keys(get(channelMessages))) if (!isRun(id) && !allowed.has(id)) { _forgetHistory(id); _forgetPins(id); }
 					channelMessages.update(current => withoutRooms(current, id => !allowed.has(id)));
 					_updatePinnedChannels();
@@ -1098,11 +1098,16 @@ export class SocketManager {
 			if (payload?.channelId) dropDm(payload.channelId);
 		});
 
+		/** A live room nobody here is inside of. The server goes on telling who was in it once what is said there: heard, not kept. */
+		const passedBy = (channelId: string): boolean =>
+			!insideRoom(channelId) && isLiveRoom(get(channels).find((channel) => channel.id === channelId));
+
 		on('channel-messages', (payload: { channelId?: string; messages?: Message[]; hasMore?: boolean }) => {
 			if (!payload?.channelId) return;
 			const channelId = payload.channelId;
-			// The answer to a visit, after the room was deleted or closed for this person meanwhile.
+			// The answer to a visit, after the room was deleted or closed for this person meanwhile, or they went out of it.
 			if (gone.has(channelId) && !get(channels).some((channel) => channel.id === channelId)) return;
+			if (passedBy(channelId)) return;
 			loadPins(channelId);
 			const raw = Array.isArray(payload.messages) ? payload.messages : [];
 			const sanitized = dedupeMessagesKeepOrder(raw.map(scopedMessageCorrelation));
@@ -1164,7 +1169,7 @@ export class SocketManager {
 		});
 		on('pins-loaded', (payload: { channelId?: string; messages?: Message[] }) => {
 			// An answer can come after the room was left or deleted here.
-			if (!payload?.channelId || !get(channels).some((channel) => channel.id === payload.channelId)) return;
+			if (!payload?.channelId || !get(channels).some((channel) => channel.id === payload.channelId) || passedBy(payload.channelId)) return;
 			if (Array.isArray(payload.messages)) void _pinsLoaded(payload.channelId, payload.messages.filter(isRenderableMessage));
 		});
 		on('history-error', (payload: { channelId?: string; requestId?: string; code?: string; error?: string }) => {
@@ -1200,6 +1205,7 @@ export class SocketManager {
 			if (inserted && !isOwnMessage(message, get(currentUser)) && get(currentChannel) !== channelId) {
 				_incrementUnreadCount(channelId, message.id);
 			}
+			if (passedBy(channelId)) _letGoOfLiveRoom(channelId);
 		});
 
 		on('message-accepted', (raw: unknown) => {
@@ -1220,6 +1226,8 @@ export class SocketManager {
 				(message) => message.clientMessageId === payload.clientMessageId && isOwnMessage(message, get(currentUser)),
 				patch
 			);
+			// Written in a live room and left before the server had it: nothing keeps it here now.
+			if (passedBy(payload.channelId)) _letGoOfLiveRoom(payload.channelId);
 			const db = getWabiDB();
 			void db?.settleMessageReceipt(payload.channelId, payload.clientMessageId, realm, { status: 'synced' })
 				.catch(error => console.warn('[queue] Could not record message acceptance', error));

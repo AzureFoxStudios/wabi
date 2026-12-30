@@ -2,6 +2,7 @@ import type { MediaAlbumScopeType } from '$lib/api';
 import { isPrivateConversationType } from '$lib/privacy/privacyState';
 import { readSaid } from '$lib/commands/roomCommands';
 import { quotedWords } from '$lib/messageQuote';
+import { applyChatFilter } from '$lib/chatEnhancements';
 
 export interface FilePreview {
 	file: File;
@@ -49,11 +50,11 @@ export function isAlbumEligibleFile(file: File): boolean {
 	return file.type.startsWith('image/');
 }
 
-/** What a new album is called until somebody names it: the room, and the first words that go out beside the files. Covered words never become a title. */
+/** What a new album is called until somebody names it: the room, and the first words that go out beside the files. Covered words, and those the chat filter keeps back, never become a title. */
 export function buildDefaultUploadAlbumName(channelName: string | undefined, typed: string, covered = false): string {
 	const base = channelName || 'upload';
 	const said = readSaid(typed);
-	const snippet = covered || said?.spoiler ? '' : quotedWords(said?.words ?? typed).trim().slice(0, 40).trim();
+	const snippet = covered || said?.spoiler ? '' : quotedWords(applyChatFilter(said?.words ?? typed, 'outgoing').text).trim().slice(0, 40).trim();
 	return snippet ? `${base} - ${snippet}` : base;
 }
 

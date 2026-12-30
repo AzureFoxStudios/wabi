@@ -16,10 +16,11 @@
 	import { FLOW_TRAVEL_MS, type FlowView } from '$lib/whiteboard/flowPlayer';
 	import { flowHandleParts, flowNameWanted, setFlowNames } from '$lib/whiteboard/flowTool';
 	import { getToolHandler, onTextPlacement, type ToolPointerEvent, type ToolInteraction, type TextPlacement } from '$lib/whiteboard/tools';
-	import { broadcastCursor } from '$lib/whiteboard/boardSync';
-	import { getRasterStrokeDirtyBounds, rasterRedo, rasterUndo } from '$lib/whiteboard/rasterLayers';
+	import { boardSyncReady, broadcastCursor } from '$lib/whiteboard/boardSync';
+	import { getRasterStrokeDirtyBounds } from '$lib/whiteboard/rasterLayers';
 	import { dequeueWhiteboardImport, queueWhiteboardImport, whiteboardPendingImports, type PendingWhiteboardImport } from '$lib/whiteboard/whiteboardSurface';
-	import { createWhiteboardImageElement, uploadWhiteboardImage } from '$lib/whiteboard/imageImports';
+	import { createWhiteboardImageElement, mayWorkLater, uploadWhiteboardImage } from '$lib/whiteboard/imageImports';
+	import { getChannelBoardId } from '$lib/whiteboard/boardTypes';
 	import { resolveWhiteboardLayerId, resolveWritableWhiteboardLayerId, MAX_WHITEBOARD_LAYERS } from '$lib/whiteboard/layers';
 	import { planPaste, stripDangerousClipboardText, suggestPasteLayerName } from '$lib/whiteboard/codePaste';
 	import { buildCodeElement, buildTextElement } from '$lib/whiteboard/textMetrics';
@@ -59,7 +60,11 @@
 	let animFrameId = 0;
 	let currentInteraction: ToolInteraction | null = null;
 	let isSpacePanning = false;
-	let importBusy = false;
+	/** The waiting picture that is being uploaded, whichever board it is for. */
+	let uploadingImportId = '';
+	/** How often the server was away when this waiting picture was to be uploaded, and until when nothing is tried. */
+	let misses = { id: '', times: 0 }, pausedUntil = 0;
+	let gone = false;
 	let importError = '';
 	let importErrorTimer: ReturnType<typeof setTimeout> | null = null;
 	let isDragHover = false;
@@ -281,17 +286,12 @@
 	const unsubEls = elements.subscribe(() => requestRender());
 	const unsubVp = viewport.subscribe(() => requestRender());
 	const unsubSel = selection.subscribe(() => requestRender());
-	const unsubPendingImports = whiteboardPendingImports.subscribe((pendingByChannel) => {
-		pendingImportsForChannel = channelId ? (pendingByChannel[channelId] || []) : [];
-		void maybeProcessPendingImports();
-	});
 	$: remoteCursors, syncCursorTargets();
-	$: channelId, void maybeProcessPendingImports();
-	$: boardId, void maybeProcessPendingImports();
-	$: syncReady, void maybeProcessPendingImports();
+	$: pendingImportsForChannel = $whiteboardPendingImports[channelId] || [];
+	$: $whiteboardPendingImports, channelId, boardId, syncReady, $boardSyncReady, readOnly, void maybeProcessPendingImports();
 	$: showGrid, paperPattern, paperColor, paperSpacing, paperGuideColor, paperGuideOpacity, requestRender();
 	$: syncImportPreviews(pendingImportsForChannel);
-	$: importPreviewCards = pendingImportsForChannel.slice(0, 3).map((item, index) => ({ id: item.id, fileName: item.file.name, previewUrl: importPreviewUrls.get(item.id) || '', source: item.source, status: importBusy && index === 0 ? 'uploading' : 'queued' }));
+	$: importPreviewCards = pendingImportsForChannel.slice(0, 3).map((item) => ({ id: item.id, fileName: item.file.name, previewUrl: importPreviewUrls.get(item.id) || '', source: item.source, status: item.id === uploadingImportId ? 'uploading' : 'queued' }));
 
 	function syncCursorTargets(): void {
 		const seen = new Set<string>();
@@ -463,19 +463,41 @@
 		return { layerId: createPasteLayer(`Image — ${name}`) };
 	}
 	async function maybeProcessPendingImports(): Promise<void> {
-		if (!syncReady || readOnly || importBusy || !channelId || !boardId || pendingImportsForChannel.length === 0) return;
-		const nextImport = pendingImportsForChannel[0];
-		importBusy = true;
-		clearImportError();
+		const room = channelId;
+		const nextImport = get(whiteboardPendingImports)[room]?.[0];
+		if (gone || !nextImport || uploadingImportId || Date.now() < pausedUntil || !syncReady || !get(boardSyncReady) || readOnly || boardId !== getChannelBoardId(room)) return;
+		uploadingImportId = nextImport.id;
+		// This canvas may show another board by the time the upload is through. The picture then waits for its own.
+		const elsewhere = () => gone || channelId !== room || !syncReady;
+		let pause = 0;
 		try {
 			const uploaded = await uploadWhiteboardImage(boardId, nextImport.file);
+			if (elsewhere()) return;
 			const state = get(boardStore);
-			const targetLayer = resolveImportLayer(nextImport);
-			const imageEl = createWhiteboardImageElement(uploaded, state.viewport, canvasWidth || containerEl?.clientWidth || 960, canvasHeight || containerEl?.clientHeight || 640, state.elements.filter((element) => element.layerId === targetLayer.layerId).reduce((max, element) => Math.max(max, element.zIndex), 0), targetLayer.layerId);
-			boardStore.placeImport(imageEl);
+			boardStore.asOneStep(() => {
+				const targetLayer = resolveImportLayer(nextImport);
+				const imageEl = createWhiteboardImageElement(uploaded, state.viewport, canvasWidth || containerEl?.clientWidth || 960, canvasHeight || containerEl?.clientHeight || 640, state.elements.filter((element) => element.layerId === targetLayer.layerId).reduce((max, element) => Math.max(max, element.zIndex), 0), targetLayer.layerId);
+				// Pictures that waited together would lie exactly on each other, and look like one.
+				const taken = () => state.elements.some((element) => element.type === 'image' && element.x === imageEl.x && element.y === imageEl.y);
+				for (let nth = 0; nth < 100 && taken(); nth++) { imageEl.x += 32; imageEl.y += 32; }
+				boardStore.placeImport(imageEl);
+			});
 			preloadImage(uploaded.fileUrl);
-		} catch (error) { const message = error instanceof Error ? error.message : 'Failed to import image'; setImportError(`Failed to import ${nextImport.file.name}: ${message}`); }
-		finally { dequeueWhiteboardImport(channelId, nextImport.id); importBusy = false; void maybeProcessPendingImports(); }
+			dequeueWhiteboardImport(room, nextImport.id);
+		} catch (error) {
+			// It keeps its place in the line while the server is away.
+			if (elsewhere() || !get(boardSyncReady)) return;
+			if (misses.id !== nextImport.id) misses = { id: nextImport.id, times: 0 };
+			if (mayWorkLater(error) && ++misses.times < 5) { pause = misses.times * 1_500; return; }
+			const message = error instanceof Error ? error.message : 'Failed to import image';
+			// The next one starts at once, and may be refused as well.
+			setImportError(`${importError} Failed to import ${nextImport.file.name}: ${message}`.trim());
+			dequeueWhiteboardImport(room, nextImport.id);
+		} finally {
+			uploadingImportId = '';
+			pausedUntil = Date.now() + pause;
+			setTimeout(() => { pausedUntil = 0; void maybeProcessPendingImports(); }, pause);
+		}
 	}
 	function handleWheel(e: WheelEvent) {
 		e.preventDefault();
@@ -509,11 +531,10 @@
 		if (ctrl && e.key.toLowerCase() === 'z') {
 			if (readOnly) return;
 			e.preventDefault();
-			// A Paint layer has steps of its own, which come first while it is chosen.
-			if (e.shiftKey) rasterRedo() || boardStore.redo(); else rasterUndo() || boardStore.undo();
+			if (e.shiftKey) boardStore.redo(); else boardStore.undo();
 			return;
 		}
-		if (ctrl && e.key.toLowerCase() === 'y') { if (readOnly) return; e.preventDefault(); rasterRedo() || boardStore.redo(); return; }
+		if (ctrl && e.key.toLowerCase() === 'y') { if (readOnly) return; e.preventDefault(); boardStore.redo(); return; }
 		if (ctrl && e.key.toLowerCase() === 'a') { e.preventDefault(); boardStore.selectAll(); return; }
 		if (ctrl && e.key.toLowerCase() === 'd') { if (readOnly) return; const sel = get(selection); if (sel.size > 0) { e.preventDefault(); boardStore.duplicateElements([...sel]); } return; }
 		if (e.key === 'Escape') { boardStore.clearSelection(); boardStore.setTool('select'); return; }
@@ -649,34 +670,35 @@
 		const vp = state.viewport;
 		pasteCount += 1;
 		// One undo step for the whole paste (layer + element).
-		boardStore.pushHistoryCheckpoint();
-		const layerId = createPasteLayer(suggestPasteLayerName(plan, pasteCount));
-		const maxZ = state.elements
-			.filter((element) => element.layerId === layerId)
-			.reduce((max, element) => Math.max(max, element.zIndex), 0);
-		const centerX = vp.x + (canvasWidth || containerEl?.clientWidth || 960) / vp.zoom / 2;
-		const centerY = vp.y + (canvasHeight || containerEl?.clientHeight || 640) / vp.zoom / 2;
-		if (plan.kind === 'code') {
-			const el = buildCodeElement({
-				id: generateElementId(),
-				x: 0, y: 0, zIndex: maxZ + 1, layerId,
-				code: text, language: plan.language, fontSize: 13
-			});
-			el.x = centerX - el.width / 2;
-			el.y = centerY - el.height / 2;
-			boardStore.placeImport(el);
-		} else {
-			const style = state.style;
-			const el = buildTextElement({
-				id: generateElementId(),
-				x: 0, y: 0, zIndex: maxZ + 1, layerId,
-				text: text.trim(), fontSize: style.fontSize || 16, fontFamily: style.fontFamily || 'sans-serif', fontId: style.fontId,
-				strokeColor: style.strokeColor, strokeWidth: style.strokeWidth, fillColor: style.fillColor
-			});
-			el.x = centerX - el.width / 2;
-			el.y = centerY - el.height / 2;
-			boardStore.placeImport(el);
-		}
+		boardStore.asOneStep(() => {
+			const layerId = createPasteLayer(suggestPasteLayerName(plan, pasteCount));
+			const maxZ = state.elements
+				.filter((element) => element.layerId === layerId)
+				.reduce((max, element) => Math.max(max, element.zIndex), 0);
+			const centerX = vp.x + (canvasWidth || containerEl?.clientWidth || 960) / vp.zoom / 2;
+			const centerY = vp.y + (canvasHeight || containerEl?.clientHeight || 640) / vp.zoom / 2;
+			if (plan.kind === 'code') {
+				const el = buildCodeElement({
+					id: generateElementId(),
+					x: 0, y: 0, zIndex: maxZ + 1, layerId,
+					code: text, language: plan.language, fontSize: 13
+				});
+				el.x = centerX - el.width / 2;
+				el.y = centerY - el.height / 2;
+				boardStore.placeImport(el);
+			} else {
+				const style = state.style;
+				const el = buildTextElement({
+					id: generateElementId(),
+					x: 0, y: 0, zIndex: maxZ + 1, layerId,
+					text: text.trim(), fontSize: style.fontSize || 16, fontFamily: style.fontFamily || 'sans-serif', fontId: style.fontId,
+					strokeColor: style.strokeColor, strokeWidth: style.strokeWidth, fillColor: style.fillColor
+				});
+				el.x = centerX - el.width / 2;
+				el.y = centerY - el.height / 2;
+				boardStore.placeImport(el);
+			}
+		});
 	}
 
 	async function handlePaste(e: ClipboardEvent) {
@@ -733,10 +755,11 @@
 	const unsubFontsLoaded = onFontsLoaded(() => requestRender());
 	$: if (boardId) { setActiveFontScope(boardId); void loadFontsForBoard(boardId); }
 	onDestroy(() => {
+		gone = true;
 		resizeObserver?.disconnect();
 		cancelAnimationFrame(animFrameId);
 		if (cursorAnimId) cancelAnimationFrame(cursorAnimId);
-		unsubEls(); unsubVp(); unsubSel(); unsubPendingImports(); unsubTextPlacement(); unsubFontsLoaded();
+		unsubEls(); unsubVp(); unsubSel(); unsubTextPlacement(); unsubFontsLoaded();
 		clearImportError();
 		for (const previewUrl of importPreviewUrls.values()) URL.revokeObjectURL(previewUrl);
 		importPreviewUrls.clear();

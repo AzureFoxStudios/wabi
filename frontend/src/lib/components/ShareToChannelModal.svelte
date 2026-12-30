@@ -6,6 +6,7 @@
 	import { showToast } from '$lib/toast';
 	import { buildSharePayload } from '$lib/shareToChannel';
 	import type { ObjectRefRecord } from '$lib/objectRefRegistry';
+	import { enterToWrite } from '$lib/writeElsewhere';
 	import ChannelPickerDialog from './ChannelPickerDialog.svelte';
 
 	let { record, onclose, overlayZIndex }: { record: ObjectRefRecord; onclose: () => void; overlayZIndex?: string } = $props();
@@ -13,6 +14,7 @@
 	async function share(channelId: string, note: string): Promise<void> {
 		const words = filterOutgoing(note);
 		if (words === null) return;
+		if (!(await enterToWrite(channelId))) { showToast($_('channel_picker.not_opened'), 'error'); return; }
 		const { text, entities } = buildSharePayload(record, words);
 		const result = await sendMessage(channelId, text, 'text', { entities });
 		// Kept open on a failure, so the choice and the words are not lost.

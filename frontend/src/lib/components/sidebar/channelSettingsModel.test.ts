@@ -49,8 +49,7 @@ const base: ChannelDraftBaseline = {
 	renderWindow: 250,
 	gate: OPEN_TO_ALL,
 	aiSpace: '',
-	announcementAis: [],
-	afkAnnounce: true
+	announcementAis: []
 };
 const draft = (patch: Partial<ChannelDraft> = {}): ChannelDraft => ({ ...base, retention: undefined, liveFields: [], ...patch });
 
@@ -142,11 +141,6 @@ describe('channel settings save rules', () => {
 		expect(channelDraftDirty(draft({ liveFields: ['  '] }), base)).toBe(false);
 		expect(channelDraftDirty(draft({ forceSpoiler: true }), base)).toBe(true);
 		expect(channelDraftDirty(draft({ voiceUserLimit: ' ' }), base)).toBe(false);
-	});
-
-	test('turning away announcements off on its own can be saved', () => {
-		expect(channelDraftDirty(draft({ afkAnnounce: false }), base)).toBe(true);
-		expect(channelDraftDirty(draft({ afkAnnounce: true }), base)).toBe(false);
 	});
 
 	test('an unloaded gate never counts as a change', () => {

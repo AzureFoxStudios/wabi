@@ -3,6 +3,7 @@ import { sendMessage, type SendMessageResult } from './messageStore';
 import { filterOutgoing } from './outgoingFilter';
 import { messageUnderExperimentalEncryption } from './privacy/contentEgress';
 import type { Message } from './socket-types';
+import { enterToWrite } from './writeElsewhere';
 
 /** What belongs to the content. The rest is about the place it was in: its id, what it answered, how it was sealed. */
 const CONTENT = ['gifUrl', 'emojiUrl', 'emojiName', 'fileUrl', 'fileName', 'fileSize', 'attachmentStorage', 'smallCopy', 'isSpoiler', 'entities'] as const;
@@ -14,13 +15,17 @@ export function forwardedContent(message: Message): { text: string; type: Messag
 	return { text: message.text ?? '', type: message.type === 'role_gate' ? 'text' : message.type, options };
 }
 
-/** A message that arrived sealed stays where it is; the menu says so before anybody gets here. */
-export async function forwardMessage(channelId: string, message: Message): Promise<SendMessageResult | { ok: false; reason: 'sealed' | 'blocked'; told?: boolean }> {
+/** A message that arrived sealed stays where it is; the menu says so before anybody gets here. `covered`: the room it is in hides everything. */
+export async function forwardMessage(
+	channelId: string, message: Message, covered = false
+): Promise<SendMessageResult | { ok: false; reason: 'sealed' | 'blocked' | 'closed'; told?: boolean }> {
 	if (messageUnderExperimentalEncryption(message)) return { ok: false, reason: 'sealed' };
 	const { text, type, options } = forwardedContent(message);
+	if (covered) options.isSpoiler = true;
 	const words = filterOutgoing(text);
 	if (words === null) return { ok: false, reason: 'blocked', told: true };
 	// Marked places are positions in the text as it was.
 	if (words !== text) delete options.entities;
+	if (!(await enterToWrite(channelId))) return { ok: false, reason: 'closed' };
 	return sendMessage(channelId, words, type, options, { filesFromElsewhere: true });
 }

@@ -12,6 +12,12 @@ interface AlbumViewPrefs {
 
 const ALBUM_VIEW_PREFS_KEY = 'wabi.mediaAlbums.viewPrefs.v1';
 
+/** The pictures on an album's card are as good as this: another value, and there may be others by now. */
+export const albumState = ({ updatedAt, itemCount }: MediaAlbum): string => `${updatedAt}:${itemCount}`;
+/** Albums whose card has no pictures yet, or some from before the album changed (`states`: what it was when they were fetched). */
+export const cardsToFill = (albums: MediaAlbum[], pictures: Record<number, unknown>, states: Record<number, string>): MediaAlbum[] =>
+	albums.filter((album) => !pictures[album.id] || states[album.id] !== albumState(album)).slice(0, 18);
+
 export function sanitizeAlbumSortMode(value: unknown): AlbumItemSortMode {
 	if (value === 'manual') return 'manual';
 	if (value === 'oldest') return 'oldest';
@@ -120,12 +126,13 @@ export function resolveAlbumAssetUrl(attachmentUrl: string): string {
 
 export function isImageAlbumItem(item: MediaAlbumItem): boolean {
 	const mime = (item.attachmentMime || '').toLowerCase();
-	return mime.startsWith('image/') || /\.(avif|bmp|gif|heic|jpe?g|png|svg|webp)$/i.test(item.attachmentName);
+	// The type decides where there is one: a title can end like a file name of another kind.
+	return mime.startsWith('image/') || !mime.startsWith('video/') && /\.(avif|bmp|gif|heic|jpe?g|png|svg|webp)$/i.test(item.attachmentName);
 }
 
 export function isVideoAlbumItem(item: MediaAlbumItem): boolean {
 	const mime = (item.attachmentMime || '').toLowerCase();
-	return mime.startsWith('video/') || /\.(m4v|mov|mp4|ogv|webm)$/i.test(item.attachmentName);
+	return mime.startsWith('video/') || !mime.startsWith('image/') && /\.(m4v|mov|mp4|ogv|webm)$/i.test(item.attachmentName);
 }
 
 export function albumItemKindLabel(item: MediaAlbumItem): string {

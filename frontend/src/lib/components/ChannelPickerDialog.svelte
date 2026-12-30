@@ -7,8 +7,8 @@
 	import { channels, currentUser, userLookup } from '$lib/socket';
 	import type { Channel } from '$lib/socket-types';
 	import { _ } from '$lib/i18n';
-	import { channelGlyph } from '$lib/channelGlyph';
-	import { canPostIn, roomName } from '$lib/pickableRooms';
+	import { channelGlyph, takesMessages } from '$lib/channelGlyph';
+	import { roomName } from '$lib/pickableRooms';
 	import BaseModal from './BaseModal.svelte';
 	import Icon from './ui/Icon.svelte';
 
@@ -39,7 +39,7 @@
 	let words = $state('');
 	let chosen = $state<string | null>(null);
 	let busy = $state(false);
-	const rooms = $derived($channels.filter((channel) => channel.id !== except && canPostIn(channel, $currentUser?.highestRole) && fits(channel))
+	const rooms = $derived($channels.filter((channel) => channel.id !== except && takesMessages(channel.type, $currentUser?.highestRole) && fits(channel))
 		.map((channel) => ({ id: channel.id, type: channel.type, name: roomName(channel, $currentUser, $userLookup) })));
 	const rows = $derived.by(() => {
 		const wanted = query.trim().toLowerCase().replace(/^#/, '');

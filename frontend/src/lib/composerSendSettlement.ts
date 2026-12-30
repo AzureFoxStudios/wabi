@@ -32,7 +32,7 @@ export function settleComposerUpload(
   const files = draft.files.filter(file => !acceptedFiles.has(file));
   const captionUnchanged = draft.text === submitted.text;
   const albumUnchanged = files.length === 0 && draft.createAlbum === submitted.createAlbum &&
-    draft.albumName === submitted.albumName;
+    draft.albumName === submitted.albumName && draft.album?.id === submitted.album?.id;
   return { ...draft, files,
     text: captionUnchanged ? '' : draft.text,
     entities: captionUnchanged ? [] : draft.entities,
@@ -40,14 +40,28 @@ export function settleComposerUpload(
     // The mark is the card's: with files still waiting in it, they would go out uncovered.
     spoiler: clearSpoiler && !files.length && draft.spoiler === submitted.spoiler ? false : draft.spoiler,
     createAlbum: albumUnchanged ? false : draft.createAlbum,
-    albumName: albumUnchanged ? '' : draft.albumName };
+    albumName: albumUnchanged ? '' : draft.albumName,
+    album: albumUnchanged ? null : draft.album };
+}
+
+/** A GIF or a sticker went out, with the words of the field (`text`) or of its own line (`gifCaption`) if it took
+ * any. Words and files that stay behind keep the cover that was chosen for them. */
+export function settleComposerExtra(draft: ComposerDraft, sent: {
+  text?: string; gifCaption?: string; replyId?: string; spoiler: boolean; clearSpoiler: boolean;
+}): ComposerDraft {
+  const tookText = sent.text !== undefined && draft.text === sent.text;
+  const text = tookText ? '' : draft.text;
+  return { ...draft, text, entities: tookText ? [] : draft.entities,
+    gifCaption: sent.gifCaption !== undefined && draft.gifCaption === sent.gifCaption ? '' : draft.gifCaption,
+    reply: draft.reply?.id === sent.replyId ? null : draft.reply,
+    spoiler: sent.clearSpoiler && !text && !draft.files.length && draft.spoiler === sent.spoiler ? false : draft.spoiler };
 }
 
 /** A photo or recording sent from its own dialog goes at once and alone. What waits in the card, or an
  * edit, keeps its words, reply and album; a line for Wabi (`forWabi`) stays in the field as well. A cover
  * chosen for the card covers the capture too. */
 export function captureDraft(draft: ComposerDraft, file: File, forWabi = false): ComposerDraft {
-  const alone = { ...draft, files: [file], createAlbum: false, albumName: '' };
+  const alone = { ...draft, files: [file], createAlbum: false, albumName: '', album: null };
   if (draft.files.length || draft.editing) return { ...alone, text: '', entities: [], reply: null };
   return forWabi ? { ...alone, text: '', entities: [] } : alone;
 }

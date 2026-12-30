@@ -32,6 +32,8 @@
 	} from '$lib/api';
 	import {
 		albumItemKindLabel,
+		albumState,
+		cardsToFill,
 		formatAlbumActionError,
 		formatTimestamp,
 		isImageAlbumItem,
@@ -149,6 +151,8 @@
 	let activePrefsScopeKey = '';
 	let autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
 	let albumPreviewMap: Record<number, MediaAlbumItem[]> = {};
+	/** The state of each album when its preview was fetched. */
+	let previewedState: Record<number, string> = {};
 	let albumContextMenu:
 		| {
 				albumId: number;
@@ -515,9 +519,8 @@
 				await loadAlbumItems(selectedAlbumId);
 			}
 
-			const previewTargets = nextAlbums
-				.filter((album) => albumPreviewMap[album.id] === undefined)
-				.slice(0, 18);
+			// The old pictures stay until the new ones are here.
+			const previewTargets = cardsToFill(nextAlbums, albumPreviewMap, previewedState);
 			if (previewTargets.length > 0) {
 				const previewResults = await Promise.allSettled(
 					previewTargets.map((album) => listMediaAlbumItems(token, album.id, 4))
@@ -526,11 +529,10 @@
 					const nextPreviewMap = { ...albumPreviewMap };
 					previewResults.forEach((result, index) => {
 						const album = previewTargets[index];
-						if (!album) return;
-						nextPreviewMap[album.id] =
-							result.status === 'fulfilled'
-								? result.value.items.filter((item) => isImageAlbumItem(item) || isVideoAlbumItem(item)).slice(0, 3)
-								: [];
+						// One that failed is asked for again the next time.
+						if (!album || result.status === 'rejected') return;
+						nextPreviewMap[album.id] = result.value.items.filter((item) => isImageAlbumItem(item) || isVideoAlbumItem(item)).slice(0, 3);
+						previewedState[album.id] = albumState(album);
 					});
 					albumPreviewMap = nextPreviewMap;
 				}
@@ -582,6 +584,7 @@
 		clearError();
 		try {
 			const dragsBefore = itemDrags;
+			const asked = albums.find((album) => album.id === albumId);
 			const response = await listMediaAlbumItems(token, albumId, 500);
 			// Another album is open by now.
 			if (albumId !== selectedAlbumId) return response.items;
@@ -589,6 +592,7 @@
 			if (dragsBefore !== itemDrags && shownAlbumId === albumId) return albumItems;
 			albumItems = response.items;
 			shownAlbumId = albumId;
+			if (asked) previewedState[albumId] = albumState(asked);
 			albumPreviewMap = {
 				...albumPreviewMap,
 				[albumId]: response.items.filter((item) => isImageAlbumItem(item) || isVideoAlbumItem(item)).slice(0, 3)

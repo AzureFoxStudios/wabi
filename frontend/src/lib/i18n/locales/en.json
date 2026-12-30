@@ -526,6 +526,7 @@
       "retry": "Retry"
     },
     "not_here_yet": "No connection right now, and this room's messages aren't on this device. They'll show up as soon as there's a signal.",
+    "room_no_answer": "The server did not answer, so this room did not open. Try again in a moment.",
     "pagination": {
       "loading": "Loading…",
       "show_older_loaded": "Show older loaded messages",
@@ -598,6 +599,7 @@
     "opening_encrypted": "Opening this message",
     "no_crypto_send": "This browser can't encrypt here, because the address starts with http. Nothing was sent.",
     "no_crypto_edit": "This browser can't encrypt here, because the address starts with http. The message was not changed.",
+    "open_first_send": "Encryption starts once somebody opens this conversation. Nothing was sent. Open it, then try again.",
     "no_crypto_locked_text": "It has experimental encryption, and that doesn't work on an address that starts with http. Use a device you've read it on before: a new one only opens what is sent after it was added.",
     "no_crypto_browser": "This browser doesn't have what experimental encryption needs. Use another browser, or the Wabi app on a computer."
   },
@@ -1382,7 +1384,9 @@
     "show_connection_details": "Show connection details during calls",
     "troubleshooting": "Troubleshooting",
     "route_server": "Through this server",
-    "route_direct": "Direct (peer-to-peer)",
+    "route_direct": "Straight between you",
+    "route_helper": "Through the call helper",
+    "route_unknown": "Not known yet",
     "empty_title": "Not in a call",
     "empty_body": "Join a voice room from the sidebar or from the list below.",
     "no_mic_http": "No calls here: a browser only gives the microphone to an https address, and this one starts with http. The Wabi app on a computer can call.",
@@ -1450,26 +1454,40 @@
   },
   "office": {
     "library": {
-      "truth_documents": "Private on this device until you share. Shared documents are server-readable.",
-      "truth_sheets": "Private on this device until you share. Shared spreadsheets are server-readable.",
-      "truth_present": "Private on this device until you share. Shared presentations are server-readable.",
+      "truth_documents": "Kept in this browser, on this device only, until you share. Shared documents are server-readable.",
+      "truth_sheets": "Kept in this browser, on this device only, until you share. Shared spreadsheets are server-readable.",
+      "truth_present": "Kept in this browser, on this device only, until you share. Shared presentations are server-readable.",
       "new_document": "New document",
       "new_spreadsheet": "New spreadsheet",
       "new_presentation": "New presentation",
       "open_file": "Open file…",
       "on_device": "On this device",
       "shared_with_you": "Shared with you",
-      "refresh_shared": "Refresh shared",
+      "refresh_shared": "Refresh library",
       "edited_at": "Edited {time}",
-      "empty_documents_title": "Nothing on this device yet",
+      "empty_documents_title": "No documents on this device yet",
       "empty_documents_body": "Start a document. It stays on this device until you share it.",
       "empty_sheets_title": "No spreadsheets on this device yet",
       "empty_sheets_body": "Start a spreadsheet. It stays on this device until you share it.",
       "empty_present_title": "No presentations on this device yet",
       "empty_present_body": "Start a presentation. It stays on this device until you share it.",
-      "shared_empty": "Nothing shared with you yet",
-      "shared_error_title": "Couldn’t load shared documents",
-      "shared_error_body": "Documents on this device are unchanged."
+      "shared_empty": "Nothing has been shared with you here yet.",
+      "shared_error_title": "Couldn’t load what others shared with you",
+      "shared_error_body": "What’s on this device is unchanged.",
+      "join_presentation": "Join a presentation",
+      "unsent": "Not sent yet",
+      "unpublished": "Not published yet",
+      "local_error_title": "Couldn’t read what’s on this device",
+      "local_error_body": "Nothing was changed. Try again in a moment.",
+      "live": "Collaborative",
+      "snapshot": "Snapshot",
+      "link_label": "Document link or ID",
+      "link_hint": "Paste a Wabi link to open it",
+      "open_shared_documents": "Open shared document",
+      "open_shared_sheets": "Open shared spreadsheet",
+      "open_shared_present": "Open shared presentation",
+      "link_invalid": "That isn’t a Wabi link to a document, spreadsheet or presentation.",
+      "link_other_server": "This link belongs to another server. Switch to that server first, then open it."
     },
     "editor": {
       "document_title": "Document title",
@@ -1582,13 +1600,24 @@
         "text": "The copy on this device stays, with everything you changed."
       },
       "changed": {
-        "title": "Your last changes came too late",
-        "text": "The owner froze {file} or published a newer version. Your changes are still on this device. Make a private copy to keep them."
+        "title": "Your changes haven’t gone out yet",
+        "text": "Somebody else changed or froze {file} at the same moment. Yours are saved on this device. Press Retry to send them again."
       },
       "device": {
         "title": "This device couldn’t save your last changes",
         "text": "Keep this window open. Export recovery gives you a file with everything in it."
       }
+    },
+    "frozen": {
+      "title": "The owner has frozen {file}",
+      "text": "You can read it. You’ll see something new when the owner publishes it.",
+      "waiting": "What you changed just before that is still on this device. It goes out when the owner opens it for editing again."
+    },
+    "saved": {
+      "synced": "Synced to this server.",
+      "unpublished": "Saved on this device. The others see it when you press “{button}”.",
+      "unsent": "Saved on this device. It hasn’t reached the server yet.",
+      "publish": "Publish revision"
     }
   },
   "rail": {
@@ -1680,12 +1709,21 @@
     "empty_clip": "Say what you think of this clip.",
     "spoiler": "Spoiler",
     "show_spoiler": "Spoiler. Click to show it",
+    "uncover": "Show spoiler",
     "mark_spoiler": "Mark as spoiler",
     "unmark_spoiler": "Remove spoiler",
     "upload_spoiler": "As spoiler",
     "upload_spoiler_hint": "What you add next stays covered until someone clicks it",
     "spoiler_hides": "The caption and comments show up once you open it.",
     "work_actions": "Actions for {name}",
+    "edit_words": "Edit title and caption",
+    "words_title": "Title",
+    "words_caption": "Caption",
+    "words_saved": "Saved",
+    "words_failed": "That wasn't saved. What you wrote is still here.",
+    "words_failed_closed": "The new title and caption weren't saved.",
+    "words_refused": "You can't change this. Only whoever added it can, and only while they may post here.",
+    "words_gone": "This one was just removed from the gallery.",
     "remove": "Remove from gallery",
     "remove_title": "Remove “{name}” from the gallery?",
     "remove_title_spoiler": "Remove this spoiler from the gallery?",
@@ -2003,7 +2041,7 @@
   },
   "outside_link": {
     "failed": "That link couldn’t be opened in your browser.",
-    "system_failed": "No program on this computer opened that link.",
+    "system_failed": "No app on this device opened that link.",
     "refused": "Wabi doesn’t open this kind of link.",
     "file_saved": "The file is saved.",
     "file_downloads": "The file is on its way to your downloads folder.",
@@ -2012,10 +2050,10 @@
     "save_failed": "That couldn’t be saved. Try again, or choose another folder."
   },
   "embed_notice": {
-    "title": "{name} can’t be shown inside the desktop app",
+    "title": "{name} can’t be shown inside the app",
     "text": "It opens in your own browser instead.",
     "open": "Open in browser",
-    "save_text": "Save it to look at it on this computer.",
+    "save_text": "Save it to look at it on this device.",
     "save": "Save the file"
   },
   "error_page": {
@@ -2614,7 +2652,7 @@
     "conn_hint": "Latency, packet loss and the route on the Calls page, from your next call. During a call, open them from the call's options.",
     "call_route": "Call route",
     "route_hint": "Automatic connects 1:1 calls directly when both people allow it, with this server as the fallback; group calls try this server first. A direct call shows each person's IP address to the other. Through this server only never connects a 1:1 call directly.",
-    "no_turn": "This server has no TURN relay, so direct calls can fail between some networks.",
+    "no_turn": "This server has no call helper (TURN), so direct calls can fail between some networks.",
     "srt_gateway": "SRT gateway",
     "srt_hint": "Streams through gateway workers your host provides."
   },
@@ -3830,9 +3868,7 @@
     "show_conversations": "Show conversations",
     "new_conversation": "New conversation",
     "new_group": "New group",
-    "no_messages": "No messages yet",
     "you_prefix": "You: {body}",
-    "sent_a": "Sent a {type}",
     "time_now": "now",
     "time_m": "{count}m",
     "time_h": "{count}h",
@@ -3935,6 +3971,8 @@
     "menu_set_nickname": "Set local nickname",
     "menu_clear_nickname": "Clear local nickname",
     "menu_reset_member": "Reset to member",
+    "menu_make_role": "Make {name}",
+    "menu_unban": "Unban",
     "prompt_nickname": "Set local nickname",
     "confirm_remove_friend": "Remove {name} from your friends?",
     "toast_removed": "Removed {name} from friends.",
@@ -4147,20 +4185,7 @@
   "live": {
     "promise": "Be here now. Nothing is saved.",
     "join": "Join the room",
-    "now_one": "1 person here",
-    "now_many": "{count} people here",
-    "connected": "In the room",
-    "afk_line": "{name} is AFK",
-    "back_line": "{name} is back",
-    "welcome": "Welcome to #{name}",
-    "subtitle": "be here now",
-    "participants": "Participants",
-    "fades_in": "Fades in {time}",
-    "time_remaining": "Time remaining",
-    "afk_chip": "AFK",
-    "send_placeholder": "Send a message...",
-    "under_min": "<1m",
-    "minutes": "{count}m"
+    "connected": "In the room"
   },
   "notif": {
     "this_server": "This server",
@@ -4960,6 +4985,8 @@
   },
   "games_ws": {
     "could_not_complete": "Could not complete this action.",
+    "no_answer": "The server did not answer, so Games could not be loaded. Check your connection.",
+    "not_confirmed": "The server did not answer, so this may or may not have worked. What you changed is still here. Reload before you save again.",
     "confirm_discard_reload": "Discard your unsaved game edits and reload?",
     "confirm_discard": "Discard unsaved game changes?",
     "already_on_board": "That game is already on your board.",
@@ -6957,6 +6984,8 @@
     "album_sign_in": "Sign in with a registered account to turn multi-photo uploads into an album.",
     "album_scope": "Cannot determine album scope for this upload.",
     "file_too_large": "File too large! Maximum size is 1GB per file. \"{name}\" is {size}MB",
+    "live_no_files": "No files here: nothing said in a live room is saved, but the server would keep the file.",
+    "guest_no_files": "Guests cannot send files. With an account you can.",
     "photo_too_large": "Photo too large (max 10MB). Please try again.",
     "audio_too_large": "Audio too large (max 10MB). Please try again.",
     "capture_waits": "Something else is still being sent. This one waits here until you press send.",
@@ -7030,6 +7059,7 @@
     "open_to_load": "Open to load the conversation",
     "no_messages": "No messages yet",
     "open_to_read": "Open to read the latest message",
+    "no_key": "This device doesn’t have the key",
     "file_placeholder": "[File]",
     "emoji_placeholder": "[Emoji]",
     "message_fallback": "Message",
@@ -7139,14 +7169,14 @@
     "opt_developer": "Developer",
     "opt_spatial_debug": "Spatial debug overlay",
     "screen": "Screen",
-    "dev_route_stun_only": "Direct call: STUN only, no TURN relay configured on this server",
-    "dev_route_p2p": "Direct call: peer-to-peer with TURN fallback",
     "stop_ringing": "Stop ringing",
-    "open_channel_wb": "Open or join a channel before using the whiteboard.",
-    "wb_opened": "Whiteboard opened for this call.",
-    "open_channel_capture": "Open a channel before capturing to the whiteboard.",
+    "board_no_chat": "You have no private chat with this person, so this call has no whiteboard.",
+    "board_not_readable": "Whiteboards are server-readable, and you haven't allowed that for this chat.",
+    "board_encrypted": "This chat uses experimental encryption. Whiteboards are server-readable, so this call has none.",
+    "board_unknown": "Could not find out whether this call has a whiteboard. Try again.",
     "no_frame": "No active screen frame is ready to capture.",
-    "capture_queued": "Captured frame queued for the whiteboard.",
+    "capture_queued": "Picture taken. It goes on the whiteboard when you open that during this call.",
+    "capture_goes_up": "Picture taken. It is going on the whiteboard now.",
     "dismiss": "Dismiss",
     "dismiss_notice": "Dismiss call notice",
     "open": "Open",
@@ -8878,13 +8908,8 @@
     "duration_examples": "30s, 10m or 1h",
     "live_cap_label": "Messages kept live",
     "live_cap_hint": "The most the server holds at once",
-    "live_grace_label": "Away after disconnecting",
-    "live_grace_hint": "How long before someone shows as away",
-    "live_attach_label": "Largest attachment",
     "live_window_label": "Messages drawn on this device",
     "live_window_hint": "Fewer helps slower computers. The server is unaffected.",
-    "afk_label": "Away announcements",
-    "afk_hint": "A line is posted when someone goes away or comes back. Always on for now: this server doesn't keep a per-room choice yet.",
     "lifetime_pending": "Lifetime changes when you save",
     "entry_mode_label": "How people come in",
     "entry_mode_hint": "Counts from the next time somebody joins.",
@@ -8918,6 +8943,7 @@
     "apply_lifetime": "Applies to new messages. Earlier messages keep their own lifetime.",
     "keep_new_for": "Keep new messages for",
     "change_kept": "{kept}. Change how long new messages are kept",
+    "lifetime_unknown": "The server did not answer, so the new time may or may not be saved. Check it before trying again.",
     "ai_before": "AI accounts here: {names}. If you turn on experimental encryption, they stay in the member list but get no key: they cannot read new messages or post here.",
     "ai_choose": "What was sent server-readable before stays readable to them. Encryption cannot be turned off again.",
     "ai_after": "AI accounts here: {names}. They have no key, so they cannot read encrypted messages or post here.",
@@ -10409,7 +10435,8 @@
     "note": "Add a few words (optional)",
     "share_title": "Share to a channel",
     "share": "Share",
-    "not_sent": "That was not sent. Try again."
+    "not_sent": "That was not sent. Try again.",
+    "not_opened": "That channel couldn't be opened, so nothing was sent. Try again."
   },
   "ask": {
     "name": "Name",
@@ -10958,6 +10985,10 @@
     "by_you": "by you",
     "room_gone": "in a room that is not in your list ({id})",
     "unnamed": "Bot {id}"
+  },
+  "refused_on_phone": {
+    "microphone": "Wabi may not use the microphone. Allow it in your phone's settings: Apps › Wabi › Permissions.",
+    "camera": "Wabi may not use the camera. Allow it in your phone's settings: Apps › Wabi › Permissions."
   },
   "phone_share": {
     "title": "Share to Wabi",

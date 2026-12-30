@@ -11,8 +11,9 @@
 	import { deletionModeChannel, userHasModeratorTools } from '$lib/moderationDeleteMode';
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
 	import { canPinIn } from '$lib/messagePinAccess';
-	import { canReactToMessages } from '$lib/messagePermissions';
+	import { canLinkRolesToReactions, canReactToMessages } from '$lib/messagePermissions';
 	import { refusedEdits } from '$lib/messageEdits';
+	import { isLiveRoom } from '$lib/channelTypes';
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import MessageItem from './MessageItem.svelte';
 	import { announcementMenuLimits } from './chat/composerPrivacy';
@@ -779,10 +780,7 @@
 	// An Announcement channel offers a member only what the server lets them do there.
 	$: roomLimits = announcementMenuLimits(activeMessageChannel?.type, $currentUser?.highestRole);
 	// Role reactions: staff link emoji on a message in a shared room to roles.
-	$: canSetRoleReactions =
-		['owner', 'admin'].includes(($currentUser?.highestRole ?? '').toLowerCase()) &&
-		activeMessageChannel?.type !== 'dm' &&
-		activeMessageChannel?.type !== 'group';
+	$: canSetRoleReactions = canLinkRolesToReactions($currentUser, activeMessageChannel);
 	let roleReactionsMessageId: string | null = null;
 	let roleReactionsChannelId: string | null = null;
 	function handleRoleReactions(): void {
@@ -1202,8 +1200,16 @@
 		handleAlbumAnnouncementActivate(meta, hasFiles, message);
 	}
 
+	/** Nothing said in a live room is saved, but the server would keep a file that goes into an album from there. */
+	function noFilesFromHere(): boolean {
+		if (!isLiveRoom(activeMessageChannel)) return false;
+		showToast(get(_)('chat_composer.live_no_files'), 'info');
+		return true;
+	}
+
 	function triggerAlbumAnnouncementUpload(meta: AlbumAnnouncementMeta, message?: Message): void {
 		if (blockedForServerReadable('album', message)) return;
+		if (noFilesFromHere()) return;
 		if (albumAnnouncementUploadName) return;
 		pendingAlbumUploadMeta = meta;
 		pendingAlbumUploadMessage = message ?? null;
@@ -1216,6 +1222,7 @@
 		message: Message | null = null
 	): Promise<void> {
 		if (blockedForServerReadable('album', message)) return;
+		if (noFilesFromHere()) return;
 		const token = getAuthToken();
 		if (!token) {
 			showToast(get(_)('msgl.login_upload_albums'), 'warning');
@@ -1449,8 +1456,8 @@
 	}
 
 	$: currentUserModeratorTools = userHasModeratorTools($currentUser);
-	// Guests see reactions but the server refuses theirs.
-	$: canReact = canReactToMessages($currentUser);
+	// Guests see reactions but the server refuses theirs; a live room has none.
+	$: canReact = canReactToMessages($currentUser, activeMessageChannel);
 	$: canUseDeletionMode = currentUserModeratorTools && !activeChannelIsPrivateConversation;
 	$: deletionModeEnabled = canUseDeletionMode && Boolean(activeChannelId) && $deletionModeChannel === activeChannelId;
 	// Leaving the channel ends it: one click there deletes for everyone.

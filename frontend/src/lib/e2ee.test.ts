@@ -37,7 +37,7 @@ mock.module('$lib/authSession', () => ({ getAuthToken: () => token }));
 mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => SERVER }));
 
-const { E2EE_MESSAGE_PREFIX, enableE2eeRoom, encryptAttachmentForChannel, encryptMessageForChannel, forgetReadable, getE2eeRoomStatus, prepareIncomingE2eeMessage, storedE2eeRoomStatus } = await import('./e2ee');
+const { E2EE_MESSAGE_PREFIX, decryptAttachmentBlob, enableE2eeRoom, encryptAttachmentForChannel, encryptMessageForChannel, forgetReadable, getE2eeRoomStatus, prepareIncomingE2eeMessage, storedE2eeRoomStatus } = await import('./e2ee');
 const { isE2eeObserved } = await import('./e2eeEnvelope');
 const { E2eeUnansweredError } = await import('./e2eeSendFailure');
 
@@ -344,6 +344,14 @@ test('an older "not encrypted" counts without a line, but not beside an answer t
 	await expect(send()).rejects.toThrow('Failed to fetch');
 });
 
+test('a private chat where everybody is ready but nobody has been says so, and one that waits for people says that', async () => {
+	const waits = { enabled: false, epoch: 0, pendingDefault: true };
+	setStatus({ ...waits, missingUserIds: [] });
+	await expect(send()).rejects.toThrow('It starts when this conversation is opened.');
+	setStatus({ ...waits, missingUserIds: [9] });
+	await expect(send()).rejects.toThrow('Wait for participants');
+});
+
 /** The server turns encryption on when `asked` is over; without it the request gets no answer. */
 async function whileTurningOn<T>(asked: Promise<unknown> | null, run: () => Promise<T>, after = () => setStatus({})): Promise<T> {
 	const original = (globalThis as any).fetch;
@@ -587,4 +595,28 @@ test('a line that stands but gives no answer: an encrypted conversation waits a 
 		await moment();
 		expect(sent).toBeNull();
 	} finally { sealing.patience = patience; }
+});
+
+// ---- files ---------------------------------------------------------------------------------
+
+test('a file with nothing in it opens as an empty file; a missing or impossible size is still refused', async () => {
+	await seedRoomKey(1, crypto.getRandomValues(new Uint8Array(32)));
+	const sent = (await encryptAttachmentForChannel(channel, new File([], 'empty.zip', { type: 'application/zip' })))!;
+	expect(sent.metadata.originalSize).toBe(0);
+	const opened = await decryptAttachmentBlob(channel, sent.file, sent.metadata);
+	expect([opened.size, opened.type]).toEqual([0, 'application/zip']);
+	for (const originalSize of [undefined, null, -1, 1.5, Number.NaN]) {
+		await expect(decryptAttachmentBlob(channel, sent.file, { ...sent.metadata, originalSize } as any)).rejects.toThrow('incomplete');
+	}
+	// No part of it can be checked, so an empty file has to arrive empty.
+	await expect(decryptAttachmentBlob(channel, new Blob(['something']), sent.metadata)).rejects.toThrow('incomplete');
+});
+
+test('a file opens with its own bytes only: one changed byte is refused', async () => {
+	await seedRoomKey(1, crypto.getRandomValues(new Uint8Array(32)));
+	const sent = (await encryptAttachmentForChannel(channel, new File(['soup'], 'menu.txt', { type: 'text/plain' })))!;
+	expect(await (await decryptAttachmentBlob(channel, sent.file, sent.metadata)).text()).toBe('soup');
+	const changed = new Uint8Array(await sent.file.arrayBuffer());
+	changed[0] ^= 1;
+	await expect(decryptAttachmentBlob(channel, new Blob([changed]), sent.metadata)).rejects.toThrow();
 });

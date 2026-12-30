@@ -6,7 +6,6 @@
 import { filesOf, forgetMediaCopies } from './fileLinks/mediaCopies';
 import { plainUploadText, plainUploadUrl } from './fileLinks/uploadLinks';
 import { writable, readable, get, type Readable } from 'svelte/store';
-import { isLiveRetention } from '../../../shared/messageRetention.js';
 import type { Channel, Message } from './socket-types';
 import type { MessageType } from '../../../packages/wabi-protocol/src/generated/MessageType';
 import { getSocket, connected } from './socketConnection';
@@ -22,6 +21,7 @@ import { sendRefusalText } from './limitRefusal';
 import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, prepareIncomingE2eeMessage } from './e2ee';
 import { E2EE_OBSERVED, isE2eeRead, keepE2eeRead, rememberE2eeRead } from './e2eeEnvelope';
 import { shouldAttemptE2eeForChannelType } from './e2eeChannelPolicy';
+import { isLiveRetention } from '../../../shared/messageRetention.js';
 import { findRow, inRuns, roomOf, rowsAt, runsOf } from './historyRuns';
 import { unsentLast } from './historyWindow';
 import { showToast } from './toast';
@@ -515,6 +515,15 @@ export function _incrementUnreadCount(channelId: string, messageId: string): voi
 export function _appendOptimisticMessage(channelId: string, message: Message): void { addOwnRow(channelId, message); }
 /** A row the server has given no id yet, or refused: no edit, reaction, reply or delete can reach it. */
 export const isUnsentRow = (message: { id?: string }): boolean => String(message.id ?? '').startsWith('optimistic:');
+/** Nobody here is inside this live room: what was said there goes. What this person could not send stays, or their words would be lost. */
+export function _letGoOfLiveRoom(channelId: string): void {
+	channelMessages.update((state) => {
+		if (!state[channelId]) return state;
+		const { [channelId]: rows, ...rest } = state;
+		const unsent = rows.filter(isUnsentRow);
+		return unsent.length ? { ...rest, [channelId]: unsent } : rest;
+	});
+}
 export function _removeOptimisticMessage(channelId: string, messageId: string): void { removeOptimisticMessage(channelId, messageId); }
 export function _updateOptimisticMessage(channelId: string, matcher: (message: Message) => boolean, patch: Partial<Message>): void {
 	updateOptimisticMessage(channelId, matcher, patch);

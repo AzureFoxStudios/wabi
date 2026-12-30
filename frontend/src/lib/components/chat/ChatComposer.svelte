@@ -6,7 +6,7 @@
 	import { isUnsentRow } from '$lib/messageStore';
 	import { unsentActs } from '$lib/unsentActions';
 	import { sendComposerBatch } from '$lib/composerSendBatch';
-	import { captureDraft, settleComposerEdit, settleComposerText, settleComposerUpload } from '$lib/composerSendSettlement';
+	import { captureDraft, settleComposerEdit, settleComposerExtra, settleComposerText, settleComposerUpload } from '$lib/composerSendSettlement';
 	import { captureGroupAccess } from '$lib/groupAccess';
 	import { get } from 'svelte/store';
 	import { channelMessages, channels, currentChannel, currentUser, editMessage, emojis, getDMOtherUser, sendMessage, sendTyping, userLookup, type Emoji, type Message, type MessageEntity, type User } from '$lib/socket';
@@ -22,6 +22,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { explainSettingsCommand, runSettingsCommand } from '$lib/commands/settingsCommandRun';
 	import { CommandRefusal, readRoomLine, type RoomLine } from '$lib/commands/roomCommands';
 	import { prepareRoomCommand } from '$lib/commands/roomCommandRun';
+	import { isLiveRoom } from '$lib/channelTypes';
 	import { expandInputWithChatAlias, isLoneAlias } from '$lib/chatEnhancements';
 	import { filterOutgoing } from '$lib/outgoingFilter';
 	import { getAuthToken } from '$lib/authSession';
@@ -42,6 +43,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { checkSendBurst, detectMessageKind, processOutgoingText } from './messageSend';
 	import { outgoingWords } from './outgoingWords';
 	import { orchestrateUpload } from './uploadOrchestrator';
+	import { uploadFailureText } from './uploadFailure';
 	import { createArrivalRun } from '$lib/uploadArrival/run';
 	import { mayGetSmallCopy } from './smallCopy';
 	import { sharedIntoRoom, takeSharedIntoRoom, type SharedIntoRoom } from '$lib/share/sharedIntoRoom';
@@ -61,7 +63,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { askPaymentAccess } from '$lib/payments/paymentAccessStore';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { getSocket } from '$lib/socket';
-	import { composerAiSpaceWords, composerChannelType, composerFieldLabel, composerPostingBlocked, composerPrivacyInput, composerReadsRoomStatus, composerRetention, composerRoomFact, holdComposerColophon } from './composerPrivacy';
+	import { composerAiSpaceWords, composerChannelType, composerFieldLabel, composerNoFiles, composerPostingBlocked, composerPrivacyInput, composerReadsRoomStatus, composerRetention, composerRoomFact, holdComposerColophon, rowsWithoutFiles } from './composerPrivacy';
 	import { watchComposerRoomStatus, type RoomStatusSocket, type RoomStatusWatch } from './composerRoomStatus';
 	import { followStreamBottom, streamScrollerFor, streamScrollbarInset } from './composerGeometry';
 
@@ -158,10 +160,12 @@ import type { MediaAlbum } from '$lib/api';
 	let markAsSpoiler = $state(restoredDraft?.spoiler || false);
 	let createAlbumFromUpload = $state(restoredDraft?.createAlbum || false);
 	let uploadAlbumName = $state(restoredDraft?.albumName || '');
-	/** Existing album the upload should be added to (0 = create new). */
-	let uploadTargetAlbumId = $state<number>(0);
-	let uploadAlbums: MediaAlbum[] = $state([]);
+	/** The album the upload goes into. Null for a new one. */
+	let uploadAlbum: ComposerDraft['album'] = $state(restoredDraft?.album || null);
+	let uploadAlbums: Pick<MediaAlbum, 'id' | 'name'>[] = $state(restoredDraft?.album ? [restoredDraft.album] : []);
 	let isUploading = $state(false);
+	/** Of the selected files, the ones that are going up. The card shows the others. */
+	let goingUp: File[] = $state.raw([]);
 	let uploadProgress = $state(0);
 	let uploadStatusLabel = $state('');
 	// Stop is offered while the bytes are still going up. It cancels the request in flight, posts
@@ -223,6 +227,12 @@ import type { MediaAlbum } from '$lib/api';
 	const inConversation = $derived(isPrivateConversationType(roomType));
 	/** An Announcement channel for somebody who is not staff: a sentence instead of the field. */
 	const postingBlocked = $derived(composerPostingBlocked(roomType, $currentUser?.highestRole));
+	const noFiles = $derived(composerNoFiles($currentUser, roomType, roomChannel?.autoDeleteAfter));
+	/** Says why no file goes out from here; false where one may. */
+	function refusesFiles(): boolean {
+		if (noFiles) toast($_(noFiles), { tone: 'warning' });
+		return noFiles !== null;
+	}
 	const roomName = $derived.by(() => {
 		if (!roomChannel) return null;
 		if (roomChannel.type === 'dm') return getDMOtherUser(roomChannel, $currentUser, $userLookup)?.username || roomChannel.name || null;
@@ -262,13 +272,15 @@ import type { MediaAlbum } from '$lib/api';
 	function recheckRoomPrivacy(): void {
 		roomStatusWatch?.refresh();
 	}
+	const waitingPreviews = $derived(filePreviews.filter(({ file }) => !goingUp.includes(file)));
+	const waitingFiles = $derived(waitingPreviews.map(({ file }) => file));
 	const privacyInput = $derived(composerPrivacyInput({ channelType: roomType, encryptSend, hostStatus: e2eeStatus, ownStatus, hostGaveStatus }));
 	// Previews tell the server operator something about photos in an encrypted conversation: said before they are sent.
-	const photoPreviewNotice = $derived(privacyStateFor(privacyInput) === 'experimental-encryption' && selectedFiles.some(mayGetSmallCopy));
+	const photoPreviewNotice = $derived(privacyStateFor(privacyInput) === 'experimental-encryption' && waitingFiles.some(mayGetSmallCopy));
 	// A DM or group in the channel stream: on desktop the masthead's seal chip already says how
 	// long it is kept (ChatHeader), so the colophon does not say it again.
 	const mastheadSaysRetention = $derived(inConversation && !hostGaveStatus && !$isMobile);
-	const keptSource = $derived(composerRetention(retention, $stagePrivacySummary, effectiveChannel, { mastheadSaysIt: mastheadSaysRetention }));
+	const keptSource = $derived(composerRetention(retention, $stagePrivacySummary, effectiveChannel, { mastheadSaysIt: mastheadSaysRetention, room: roomChannel }));
 	const aiSpaceWords = $derived(composerAiSpaceWords($stageAiNotice, effectiveChannel));
 	// While this colophon is on screen it says the channel's retention, so the masthead does not.
 	$effect(() => {
@@ -309,6 +321,7 @@ import type { MediaAlbum } from '$lib/api';
 		}
 		return items;
 	});
+	const attachRows = $derived(noFiles ? rowsWithoutFiles(attachItems) : attachItems);
 	function openEmojiPicker(): void {
 		showEmojiPicker = true;
 		showMediaMenu = false;
@@ -319,15 +332,19 @@ import type { MediaAlbum } from '$lib/api';
 	let gifCaptionDraftWarn = $derived(gifCaptionDraftLength > 0 && gifCaptionDraftLength / MAX_GIF_CAPTION_LENGTH >= 0.9);
 	// Albums are server-readable: a conversation with encryption on, or waiting for it, gets none from here.
 	const albumsKept = $derived(['experimental-encryption', 'encryption-pending'].includes(privacyStateFor(privacyInput)));
-	let albumEligibleSelection = $derived(!albumsKept && selectedFiles.length > 1 && selectedFiles.every(isAlbumEligibleFile));
-	const suggestedAlbumName = $derived(albumEligibleSelection ? buildDefaultUploadAlbumName($channels.find(ch => ch.id === effectiveChannel)?.name || effectiveChannel, expandInputWithChatAlias(messageInput), markAsSpoiler) : '');
+	let albumEligibleSelection = $derived(!albumsKept && waitingFiles.length > 1 && waitingFiles.every(isAlbumEligibleFile));
+	// Each of the two has another name for their private chat. Both names together say the same to both.
+	const albumRoom = $derived(roomType === 'dm' ? [$currentUser?.username, roomName].filter(Boolean).join(', ') : roomName ?? '');
+	const nameForAlbum = (typed: string, covered: boolean) => buildDefaultUploadAlbumName(albumRoom, expandInputWithChatAlias(typed), covered);
+	const suggestedAlbumName = $derived(albumEligibleSelection ? nameForAlbum(messageInput, markAsSpoiler) : '');
 	let suggestedBefore = '';
 	// The name follows the words and the cover until somebody changes it.
-	$effect(() => { const next = suggestedAlbumName; untrack(() => { if (createAlbumFromUpload && uploadAlbumName === suggestedBefore) uploadAlbumName = next; }); suggestedBefore = next; });
+	$effect(() => { if (isUploading) return; const next = suggestedAlbumName; untrack(() => { if (createAlbumFromUpload && uploadAlbumName === suggestedBefore) uploadAlbumName = next; }); suggestedBefore = next; });
 	// Not during an upload: a recording that goes out alone passes through the selection.
 	$effect(() => {
-		if (!isUploading && !albumEligibleSelection && createAlbumFromUpload) { createAlbumFromUpload = false; uploadAlbumName = ''; }
+		if (!isUploading && !albumEligibleSelection && createAlbumFromUpload) noAlbum();
 	});
+	function noAlbum(): void { createAlbumFromUpload = false; uploadAlbumName = ''; uploadAlbum = null; }
 	$effect(() => { const p = previewUnicodeEmojiConversion(messageInput, $emojis as unknown as Emoji[]); unicodeComposerPreview = p.convertedText; unicodeComposerPreviewTokens = p.convertedTokens; });
 	$effect(() => { const p = previewUnicodeEmojiConversion(gifCaptionInput, $emojis as unknown as Emoji[]); unicodeGifCaptionPreview = p.convertedText; unicodeGifCaptionPreviewTokens = p.convertedTokens; });
 
@@ -337,20 +354,22 @@ import type { MediaAlbum } from '$lib/api';
 		// consumed across snapshots/remounts (and retain compression metadata).
 		return { ...$state.snapshot({ text: messageInput, gifCaption: gifCaptionInput, entities: composerEntities,
 			spoiler: markAsSpoiler, createAlbum: createAlbumFromUpload,
-			albumName: uploadAlbumName, reply: replyingTo, editing: editingMessage }), files: [...selectedFiles] };
+			albumName: uploadAlbumName, album: uploadAlbum, reply: replyingTo, editing: editingMessage }), files: [...selectedFiles] };
+	}
+	/** What stays of a draft when somebody goes out of a live room: nothing that was already said there. */
+	function ownWords(draft: ComposerDraft): ComposerDraft {
+		return { ...draft, reply: null, ...(draft.editing ? { editing: null, text: '', entities: [] } : {}) };
 	}
 	function applySettledDraft(next: ComposerDraft): void {
 		if (selectedFiles.length !== next.files.length || selectedFiles.some((file, i) => file !== next.files[i])) {
-			for (const preview of filePreviews) {
-				revokePreviewUrl(preview.preview);
-				if (!next.files.includes(preview.file)) videoCompressionController?.deleteCompressionMetadata(preview.file);
-			}
+			const before = filePreviews;
+			for (const { file, preview } of before) if (!next.files.includes(file)) { revokePreviewUrl(preview); videoCompressionController?.deleteCompressionMetadata(file); }
 			selectedFiles = next.files;
-			filePreviews = buildPreviewEntries(next.files);
+			filePreviews = next.files.map((file) => before.find((entry) => entry.file === file) ?? buildPreviewEntries([file])[0]);
 		}
 		messageInput = next.text; gifCaptionInput = next.gifCaption; composerEntities = next.entities;
 		previousComposerInput = next.text; replyingTo = next.reply; markAsSpoiler = next.spoiler;
-		createAlbumFromUpload = next.createAlbum; uploadAlbumName = next.albumName;
+		createAlbumFromUpload = next.createAlbum; uploadAlbumName = next.albumName; uploadAlbum = next.album;
 		if (next.editing?.id !== editingMessage?.id) editingMessage = next.editing;
 	}
 
@@ -373,7 +392,7 @@ import type { MediaAlbum } from '$lib/api';
 	});
 	// Files are sent with the send key or Enter, so staging them puts the cursor in the field: a
 	// caption can be typed and Enter sends. Not on phones, where focus would raise the keyboard.
-	export async function receiveFiles(files: File[], mode: 'replace' | 'append'): Promise<void> { if (postingBlocked) return; const prepared = await prepareIncomingFiles(files); if (!operationCurrent() || prepared.length === 0) return; applySelectedFiles(prepared, mode); if (!$isMobile) textareaElement?.focus(); }
+	export async function receiveFiles(files: File[], mode: 'replace' | 'append'): Promise<void> { if (postingBlocked || refusesFiles()) return; const prepared = await prepareIncomingFiles(files); if (!operationCurrent() || prepared.length === 0) return; applySelectedFiles(prepared, mode); if (!$isMobile) textareaElement?.focus(); }
 	export function insertQuickMention(username: string): void { if (postingBlocked) return; const token = `@${username}`; const needsSpace = messageInput.length > 0 && !/\s$/.test(messageInput); const next = needsSpace ? `${messageInput} ${token} ` : `${token} `; composerEntities = reconcileMessageEntities(messageInput, next, composerEntities); messageInput = next; previousComposerInput = messageInput; suggestions?.close(); textareaElement?.focus(); }
 	export function startEditingLastMessage(): void { if (postingBlocked) return; const messages = $channelMessages[effectiveChannel] || []; // A message carries the author's socket id or "user-<dbId>" (history loaded after a channel switch uses the latter), so use the same test the message list does.
 		const userMessages = messages.filter((m: Message) => isOwnMessage(m, $currentUser)); if (userMessages.length > 0) { const last = userMessages[userMessages.length - 1]; if (isUnsentRow(last) && last.deliveryState !== 'sending') { unsentActs(effectiveChannel, last)?.edit?.(); return; } editingMessage = last; messageInput = last.text; composerEntities = []; previousComposerInput = messageInput; } }
@@ -672,10 +691,10 @@ import type { MediaAlbum } from '$lib/api';
 		const submittedInput = messageInput;
 		const submittedCaption = gifCaptionInput;
 		const dedicatedCaption = gifCaptionerDedicatedCaptionFieldEnabled;
-		// The words that go along. A line for Wabi, an edit and more than a caption holds stay in the field.
+		// The words that go along. A line for Wabi, an edit, the words of files that wait and more than a caption holds stay in the field.
 		const typed = dedicatedCaption ? gifCaptionInput : expandInputWithChatAlias(messageInput);
 		const captioned = gifCaptionerEnabled && typed.trim().length <= MAX_GIF_CAPTION_LENGTH
-			&& (dedicatedCaption || (!editingMessage && !forWabi(typed)));
+			&& (dedicatedCaption || (!editingMessage && !selectedFiles.length && !forWabi(typed)));
 		const out = outgoingWords(captioned ? typed : '');
 		if (!out) return;
 		const caption = out.text;
@@ -697,14 +716,10 @@ import type { MediaAlbum } from '$lib/api';
 				isSpoiler: submittedSpoiler || out.spoiler,
 				entities: resolveOutgoingPlaceEntities(caption)
 			}),
-			accepted: () => transaction.settle(draft => {
-				if (draft.text !== submittedInput || draft.gifCaption !== submittedCaption) return draft;
-				const tookField = captioned && !dedicatedCaption;
-				return { ...draft, text: tookField ? '' : draft.text, gifCaption: captioned && dedicatedCaption ? '' : draft.gifCaption,
-					entities: tookField ? [] : draft.entities,
-					reply: draft.reply?.id === submittedReplyId ? null : draft.reply,
-					spoiler: !channelForceSpoiler && draft.spoiler === submittedSpoiler ? false : draft.spoiler };
-			})
+			accepted: () => transaction.settle(draft => settleComposerExtra(draft, {
+				...(captioned && (dedicatedCaption ? { gifCaption: submittedCaption } : { text: submittedInput })),
+				replyId: submittedReplyId, spoiler: submittedSpoiler, clearSpoiler: !channelForceSpoiler
+			}))
 		});
 		if (!operationCurrent()) return;
 		if (result.reason) { if (!result.told) showToast($_('chat_composer.gif_not_sent'), 'error'); return; }
@@ -733,11 +748,7 @@ import type { MediaAlbum } from '$lib/api';
 				send: item => sendChatMessage(draftChannel, ':' + item.name + ':', 'emoji', {
 					emojiUrl: item.url, emojiName: item.name, replyTo: replyId, isSpoiler: spoiler
 				}),
-				accepted: () => transaction.settle(draft => ({
-					...draft,
-					reply: draft.reply?.id === replyId ? null : draft.reply,
-					spoiler: !channelForceSpoiler && !draft.text && !draft.files.length && draft.spoiler === spoiler ? false : draft.spoiler
-				}))
+				accepted: () => transaction.settle(draft => settleComposerExtra(draft, { replyId, spoiler, clearSpoiler: !channelForceSpoiler }))
 			});
 			if (!operationCurrent()) return;
 			if (result.reason) { if (!result.told) showToast($_('chat_composer.message_not_sent'), 'error'); }
@@ -760,7 +771,7 @@ import type { MediaAlbum } from '$lib/api';
 		insertSuggestion(selectionStart, selectionEnd, (addSpace ? ' ' : '') + token);
 		textareaElement.focus({ preventScroll: true });
 	}
-	function clearFilePreviews(): void { videoCompressionController?.clearCompressionMetadata(filePreviews.map(i => i.file)); for (const item of filePreviews) revokePreviewUrl(item.preview); filePreviews = []; selectedFiles = []; createAlbumFromUpload = false; uploadAlbumName = ''; }
+	function clearFilePreviews(): void { videoCompressionController?.clearCompressionMetadata(filePreviews.map(i => i.file)); for (const item of filePreviews) revokePreviewUrl(item.preview); filePreviews = []; selectedFiles = []; noAlbum(); }
 	function applySelectedFiles(files: File[], mode: 'replace' | 'append'): void { if (mode === 'replace') { clearFilePreviews(); selectedFiles = files; filePreviews = buildPreviewEntries(files); } else { selectedFiles = [...selectedFiles, ...files]; filePreviews = [...filePreviews, ...buildPreviewEntries(files)]; } const b = enforcePreviewBudget(filePreviews, selectedFiles, MAX_FILE_PREVIEW_IMAGES); filePreviews = b.previews; selectedFiles = b.files; if (b.dropped > 0) showToast($_('chat_composer.pictures_left_out', { values: { max: MAX_FILE_PREVIEW_IMAGES, count: b.dropped } }), 'warning'); }
 	async function prepareIncomingFiles(files: File[]): Promise<File[]> { for (const file of files) { if (file.size > MAX_UPLOAD_FILE_BYTES) { showToast($_('chat_composer.file_too_large', { values: { name: file.name, size: formatFileMb(file.size) } }), 'error'); return []; } } const prepared: File[] = []; for (const file of files) { const candidate = videoCompressionController ? await videoCompressionController.maybeCompressVideoFile(file) : file; if (candidate) prepared.push(candidate); } return prepared; }
 	// Picking files again adds to the batch (as paste and drop do) instead of replacing it.
@@ -783,6 +794,8 @@ import type { MediaAlbum } from '$lib/api';
 		if (postingBlocked || !operationCurrent()) return;
 		const shared = takeSharedIntoRoom(id, draftChannel);
 		if (!shared) return;
+		// Not for this room. It stays on the device, and they are asked again where it should go.
+		if (shared.files.length > 0 && refusesFiles()) { shared.back(); return; }
 		// All of it or nothing: getting files ready can take a while, and the person may leave meanwhile.
 		sharedOnItsWay = shared;
 		const files = await prepareIncomingFiles(shared.files);
@@ -795,8 +808,8 @@ import type { MediaAlbum } from '$lib/api';
 		shared.taken();
 	}
 	function fileIdentity(file: File): string { return `${file.name}\u0000${file.size}\u0000${file.lastModified}`; }
-	function removeFile(index: number) { const removed = filePreviews[index]; revokePreviewUrl(removed?.preview); if (removed?.file) videoCompressionController?.deleteCompressionMetadata(removed.file); selectedFiles = selectedFiles.filter((_, i) => i !== index); filePreviews = filePreviews.filter((_, i) => i !== index); }
-	function handleAlbumUploadToggle(checked: boolean): void { createAlbumFromUpload = checked; uploadTargetAlbumId = 0; if (!checked) { uploadAlbumName = ''; return; } if (!uploadAlbumName.trim()) uploadAlbumName = suggestedAlbumName; void loadUploadAlbums(); }
+	function removeFile(file: File) { revokePreviewUrl(filePreviews.find((entry) => entry.file === file)?.preview); videoCompressionController?.deleteCompressionMetadata(file); selectedFiles = selectedFiles.filter((other) => other !== file); filePreviews = filePreviews.filter((entry) => entry.file !== file); }
+	function handleAlbumUploadToggle(checked: boolean): void { noAlbum(); if (!checked) return; createAlbumFromUpload = true; uploadAlbumName = suggestedAlbumName; void loadUploadAlbums(); }
 	async function loadUploadAlbums(): Promise<void> {
 		const scope = getMediaAlbumScope($channels.find(ch => ch.id === effectiveChannel));
 		const token = getAuthToken();
@@ -804,25 +817,27 @@ import type { MediaAlbum } from '$lib/api';
 		try {
 			const { listMediaAlbums } = await import('$lib/api');
 			uploadAlbums = await listMediaAlbums(token, scope.scopeType, scope.scopeId, 100);
+			// Deleted meanwhile.
+			if (!uploadAlbums.some((album) => album.id === uploadAlbum?.id)) uploadAlbum = null;
 		} catch {
-			uploadAlbums = [];
+			uploadAlbums = uploadAlbum ? [uploadAlbum] : [];
 		}
 	}
 	async function uploadSelectedFiles() { await uploadDraft(snapshotDraft()); }
 	async function uploadDraft(submitted: ComposerDraft): Promise<void> {
-		if (submitted.files.length === 0 || isUploading || isSending || !operationCurrent()) return;
+		if (submitted.files.length === 0 || isUploading || isSending || !operationCurrent() || refusesFiles()) return;
 		const activeChannel = $channels.find(ch => ch.id === effectiveChannel);
 		const dmOtherUser = activeChannel?.type === 'dm' ? getDMOtherUser(activeChannel, $currentUser, $userLookup) : null;
 		const dmOtherDbUserId = typeof dmOtherUser?.dbUserId === 'number' ? dmOtherUser.dbUserId : null;
 		const authToken = getAuthToken();
 		const albumScope = submitted.createAlbum ? getMediaAlbumScope(activeChannel) : null;
-		const targetAlbum = submitted.createAlbum ? uploadAlbums.find(album => album.id === uploadTargetAlbumId) : undefined;
 		if (submitted.createAlbum && !authToken) { showToast($_('chat_composer.album_sign_in'), 'warning'); return; }
 		if (submitted.createAlbum && !albumScope) { showToast($_('chat_composer.album_scope'), 'error'); return; }
 		// Before anything goes up. "submitted" keeps the words as typed: the field is emptied by comparing with them.
 		const caption = outgoingWords(expandInputWithChatAlias(submitted.text));
 		if (!caption) return;
 		isUploading = true;
+		goingUp = submitted.files;
 		uploadStatusLabel = get(_)('chat.upload.uploading');
 		uploadProgress = 0;
 		arrival.start(submitted.files);
@@ -831,7 +846,7 @@ import type { MediaAlbum } from '$lib/api';
 		const uploadCurrent = () => operationCurrent() && !stop.signal.aborted;
 		try {
 			const captionEntities = resolveOutgoingPlaceEntities(caption.text);
-			const spec = await orchestrateUpload({ files: submitted.files, channelId: draftChannel, channelType: activeChannel?.type || 'channel', dmChannelId: activeChannel?.type === 'dm' ? activeChannel.id : undefined, dmOtherDbUserId, authToken, messageInput: caption.text, replyToId: submitted.reply?.id, markAsSpoiler: submitted.spoiler || caption.spoiler, captionEntities, createAlbum: submitted.createAlbum, albumName: submitted.albumName, albumScopeType: albumScope?.scopeType ?? null, albumScopeId: albumScope?.scopeId ?? null, targetAlbum: targetAlbum ?? null, getCompressionMetadata: f => videoCompressionController?.getCompressionMetadata(f), onProgress: (pct, exact) => { uploadProgress = pct; arrival.progress(exact); }, isCurrent: uploadCurrent, signal: stop.signal });
+			const spec = await orchestrateUpload({ files: submitted.files, channelId: draftChannel, channelType: activeChannel?.type || 'channel', dmChannelId: activeChannel?.type === 'dm' ? activeChannel.id : undefined, dmOtherDbUserId, authToken, messageInput: caption.text, replyToId: submitted.reply?.id, markAsSpoiler: submitted.spoiler || caption.spoiler, captionEntities, createAlbum: submitted.createAlbum, albumName: submitted.albumName.trim() || nameForAlbum(submitted.text, submitted.spoiler), albumScopeType: albumScope?.scopeType ?? null, albumScopeId: albumScope?.scopeId ?? null, targetAlbum: submitted.createAlbum ? submitted.album : null, getCompressionMetadata: f => videoCompressionController?.getCompressionMetadata(f), onProgress: (pct, exact) => { uploadProgress = pct; arrival.progress(exact); }, isCurrent: uploadCurrent, signal: stop.signal });
 			if (!operationCurrent()) return;
 			if (stop.signal.aborted) throw new Error('Upload stopped');
 			// The files are on the server and the message is being handed off: nothing is left to stop.
@@ -858,8 +873,8 @@ import type { MediaAlbum } from '$lib/api';
 		} catch (error) {
 			if (!operationCurrent()) { /* the editor left: its upload ends without a word */ }
 			else if (stop.signal.aborted) { showToast($_('chat_composer.upload_stopped'), 'info'); if (!$isMobile) textareaElement?.focus(); }
-			else { console.error('Upload error:', error); showToast($_('chat_composer.upload_failed'), 'error'); }
-		} finally { isUploading = false; uploadStop = null; uploadStopState = 'none'; uploadStatusLabel = ''; uploadProgress = 0; arrival.over(); }
+			else { console.error('Upload error:', error); showToast(uploadFailureText(error), 'error'); }
+		} finally { isUploading = false; goingUp = []; uploadStop = null; uploadStopState = 'none'; uploadStatusLabel = ''; uploadProgress = 0; arrival.over(); }
 	}
 	function stopUpload(): void { if (!uploadStop || uploadStopState !== 'ready') return; uploadStopState = 'stopping'; uploadStatusLabel = get(_)('chat.upload.stopping'); arrival.stopping(); uploadStop.abort(); }
 	async function handlePhotoCapture(event: CustomEvent<Blob>) { const blob = event.detail; const file = new File([blob], `photo-${Date.now()}.jpg`, { type: 'image/jpeg' }); if (file.size > 10 * 1024 * 1024) { showToast($_('chat_composer.photo_too_large'), 'error'); return; } await sendCapture(file); }
@@ -893,6 +908,7 @@ import type { MediaAlbum } from '$lib/api';
 			applySettledDraft(latestDraft);
 		}
 		replyingTo = latestDraft?.reply || null;
+		if (createAlbumFromUpload) void loadUploadAlbums();
 		draftOwner.hold(() => untrack(snapshotDraft));
 		isSending = draftOwner.isSending();
 		const unsubscribeSend = draftOwner.onSendState((pending, update) => {
@@ -945,7 +961,7 @@ import type { MediaAlbum } from '$lib/api';
 	}
 	onDestroy(() => {
 		sharedOnItsWay?.back(); sharedOnItsWay = null;
-		draftOwner.save(snapshotDraft());
+		draftOwner.save(isLiveRoom(roomChannel) ? ownWords(snapshotDraft()) : snapshotDraft());
 		draftOwner.release();
 		mounted = false;
 		arrival.drop();
@@ -985,8 +1001,8 @@ import type { MediaAlbum } from '$lib/api';
 		<TextSuggestions bind:this={suggestions} field={textareaElement} providers={editingMessage ? proseProviders : isPrivateConversationType(roomType) ? privateChatProviders : chatProviders}
 			includeGames={!editingMessage} replace={insertSuggestion} />
 		<EditReplyStatus {editingMessage} {replyingTo} roomCovered={channelForceSpoiler} onCancelEdit={cancelEdit} onCancelReply={cancelReply} />
-		{#if filePreviews.length > 0 && !isUploading}<FileUploadPreview {filePreviews} bind:markAsSpoiler spoilerLocked={channelForceSpoiler} {albumEligibleSelection} {createAlbumFromUpload} bind:uploadAlbumName albums={uploadAlbums} bind:targetAlbumId={uploadTargetAlbumId} onAlbumTargetChange={(id) => (uploadTargetAlbumId = id)} {suggestedAlbumName} onAlbumUploadToggle={handleAlbumUploadToggle} onCancelUpload={clearFilePreviews} onRemoveFile={removeFile} />{/if}
-		{#if photoPreviewNotice && !isUploading}<p class="composer__notice" data-photo-preview-notice><Icon name="info" size={14} /><span>{$_('chat.compose.photo_preview_notice')}</span></p>{/if}
+		{#if waitingPreviews.length > 0}<FileUploadPreview filePreviews={waitingPreviews} bind:markAsSpoiler spoilerLocked={channelForceSpoiler} {albumEligibleSelection} {createAlbumFromUpload} bind:uploadAlbumName albums={uploadAlbums} bind:album={uploadAlbum} {suggestedAlbumName} onAlbumUploadToggle={handleAlbumUploadToggle} onCancelUpload={() => { waitingFiles.forEach(removeFile); noAlbum(); }} onRemoveFile={removeFile} />{/if}
+		{#if photoPreviewNotice}<p class="composer__notice" data-photo-preview-notice><Icon name="info" size={14} /><span>{$_('chat.compose.photo_preview_notice')}</span></p>{/if}
 		<div class="composer__sending" class:composer__sending--landing={$arrival.stage === 'landing'} style:height={$arrival.stage === 'landing' ? `${$arrival.height}px` : null} bind:this={sendingBox}>
 			{#if $arrival.views && $arrival.stage !== 'idle'}
 				{@const Pictures = $arrival.views.Row}
@@ -1018,9 +1034,10 @@ import type { MediaAlbum } from '$lib/api';
 			<textarea class="composer__input" bind:this={textareaElement} bind:value={messageInput} onpaste={handlePaste} oninput={event => { handleInput(); if (!(event instanceof InputEvent && event.isComposing)) handleInputChange(); }} oncompositionend={handleInputChange} onkeydown={handleKeyDown} onfocus={() => { isTextareaFocused = true; composerVisible = true; recheckRoomPrivacy(); }} onblur={() => { isTextareaFocused = false; }} placeholder={fieldLabel} aria-label={fieldLabel} aria-describedby={showColophon && newlineHintShown ? hintId : undefined} maxlength={composerInputMaxLength} spellcheck={composerSpellcheckEnabled} enterkeyhint="send" rows="1"></textarea>
 			{#if composerCharCounterEnabled && composerCharCounterVisible}<span class="composer__counter" class:composer__counter--warn={composerCharCounterWarn}>{composerCharCount} / {composerInputMaxLength}</span>{/if}
 			<div class="composer__tools">
+				{#if attachRows.length > 0}
 				<Tooltip text={$_('chat.compose.attach')}>
 					<Menu
-						items={attachItems}
+						items={attachRows}
 						label={$_('chat.compose.add_media')}
 						triggerLabel={$_('chat.compose.attach')}
 						class="w-ibtn composer__tool"
@@ -1033,6 +1050,7 @@ import type { MediaAlbum } from '$lib/api';
 						<Icon name="clip" />
 					</Menu>
 				</Tooltip>
+				{/if}
 				{#if !$isMobile}
 					<Tooltip text={$_('chat.compose.add_emoji')}>
 						<button

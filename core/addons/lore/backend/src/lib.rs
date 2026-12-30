@@ -34,11 +34,13 @@ use tokio::process::Command;
 use tokio::sync::RwLock;
 use tracing::{debug, info, warn};
 
+mod change_set;
 mod confined_fs;
 mod git_remote;
 pub mod git_backup;
 mod unfinished;
 mod waiting;
+pub use change_set::{is_review_branch, ChangeSet, ChangeSetResult, RecordedSet, SetFile, REVIEW_PREFIX};
 pub use unfinished::{sha256_of, ChangeKind, UnfinishedChange};
 use confined_fs::{InternalFile, RepoDir};
 pub use confined_fs::validate_path as validate_repo_path;
@@ -152,6 +154,10 @@ pub enum LoreError {
     /// The file has changes that wait to be published with others, and this change goes to
     /// another branch. Maps to 423.
     WaitsToBePublished,
+    /// These files are not what the sender last saw. Nothing was changed. Maps to 409.
+    Stale(Vec<String>),
+    /// The program can't record this change; why, in words for the sender. Maps to 422.
+    CannotRecord(String),
 }
 
 impl std::fmt::Display for LoreError {
@@ -163,6 +169,12 @@ impl std::fmt::Display for LoreError {
             LoreError::InvalidImportUrl(reason) => write!(f, "{reason}"),
             LoreError::PathIgnored => write!(f, "path is ignored by .wabiignore"),
             LoreError::WaitsToBePublished => write!(f, "this file has changes that are not published yet; publish them first"),
+            LoreError::Stale(paths) => {
+                write!(f, "changed on the server since your last read, so nothing was changed: {}", paths[..paths.len().min(20)].join(", "))?;
+                if paths.len() > 20 { write!(f, " and {} more", paths.len() - 20)?; }
+                Ok(())
+            }
+            LoreError::CannotRecord(why) => write!(f, "{why}; nothing was changed"),
         }
     }
 }
@@ -1885,6 +1897,7 @@ impl LoreService {
     ) -> anyhow::Result<LoreFileInfo> {
         let gate = self.io_gate.clone().lock_owned().await;
         let repo = self.resolve_writable_target(channel_id, repo_path).await?;
+        self.settle_set(&repo).await?;
 
         // Write through held directory descriptors; imported links cannot
         // redirect either directory creation or the final publication.
@@ -2357,6 +2370,7 @@ impl LoreService {
             .await
             .ok_or_else(|| anyhow::anyhow!("No Lore repo for channel {channel_id}"))?;
         self.ensure_writable(&repo)?;
+        self.settle_set(&repo).await?;
 
         let current = self.current_branch_name(&repo).await?;
         if current == branch_name {
@@ -2529,6 +2543,7 @@ impl LoreService {
             .ok_or_else(|| anyhow::anyhow!("No Lore repo for channel {channel_id}"))?;
         self.ensure_writable(&repo)?;
 
+        self.settle_set(&repo).await?;
         self.retire_branch(&repo, branch_name).await?;
 
         info!(channel_id, branch = branch_name, "Rejected review branch (retired)");
@@ -2570,6 +2585,7 @@ impl LoreService {
             .await
             .ok_or_else(|| anyhow::anyhow!("No Lore repo for channel {channel_id}"))?;
         self.ensure_writable(&repo)?;
+        self.settle_set(&repo).await?;
 
         let commit_output = run_lore(
             &self.config.lore_binary_path,
@@ -2614,7 +2630,7 @@ impl LoreService {
         channel_id: i64,
         repo_path: &str,
         message: &str,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<LoreRevision> {
         let message = sanitize_commit_message(message)?;
         let message = message.as_str();
         let _io = self.io_gate.lock().await;
@@ -2631,13 +2647,13 @@ impl LoreService {
         self.set_aside(&repo, Some(repo_path), false).await?;
         let deleted = self.delete_file_locked(&repo, repo_path, safe_path.to_str().unwrap(), message).await;
         self.put_back_after(&repo).await;
-        deleted?;
+        let revision = deleted?;
 
-        info!(channel_id, repo_path, "Deleted file from Lore repo");
-        Ok(())
+        info!(channel_id, repo_path, revision = %revision.hash, "Deleted file from Lore repo");
+        Ok(revision)
     }
 
-    async fn delete_file_locked(&self, repo: &LoreRepo, repo_path: &str, safe_path: &str, message: &str) -> anyhow::Result<()> {
+    async fn delete_file_locked(&self, repo: &LoreRepo, repo_path: &str, safe_path: &str, message: &str) -> anyhow::Result<LoreRevision> {
         let root = RepoDir::open(&repo.working_tree)?;
         match root.remove_file(safe_path) {
             Ok(()) => {}
@@ -2655,7 +2671,7 @@ impl LoreService {
         .await?;
 
         // Commit
-        run_lore(
+        let output = run_lore(
             &self.config.lore_binary_path,
             &repo.working_tree,
             &["commit", message],
@@ -2664,7 +2680,11 @@ impl LoreService {
         .await?;
 
         // Push (no-op in embedded/offline mode)
-        self.push_repo(repo).await
+        self.push_repo(repo).await?;
+
+        let revision = parse_revision_from_output(&String::from_utf8_lossy(&output.stdout));
+        anyhow::ensure!(!revision.hash.is_empty(), "lore commit reported no revision signature; nothing was committed");
+        Ok(revision)
     }
 
     /// Get file-level history (alias for file_history with a specific path).

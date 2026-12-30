@@ -4,7 +4,8 @@ import { arrive, back, channelMessages, device, kept, load, lose, mine, moment, 
 
 const { sendMessage } = await import('./messageStore');
 const { messageDeliveries } = await import('./messageDelivery');
-const { sendRefusalText } = await import('./limitRefusal');
+const { editMessage } = await import('./messageEdits');
+const { editRefusalText, sendRefusalText } = await import('./limitRefusal');
 const { composerHandoff, takeComposerHandoff } = await import('./composerHandoff');
 const { editUnsent, unsentActs } = await import('./unsentActions');
 const { patience, takeUnsent, unsentMessages, unsentRow, waitingMessages } = await import('./unsentMessages');
@@ -319,9 +320,12 @@ test('nothing said in a live room is ever written down, with a connection or wit
 		expect(kept.size).toBe(0);
 		await lose();
 		expect(await sendMessage('campfire', 'anybody here?')).toEqual({ ok: false, reason: 'no_socket', told: true });
-		expect(kept.size).toBe(0);
 		expect(rows('campfire').map(({ text }) => text)).not.toContain('anybody here?');
-		expect(told()).toEqual([sendRefusalText({ code: 'live_offline' })!]);
+		channelMessages.update((all) => ({ ...all, campfire: [mine('live_1', 'pass the salt')] }));
+		expect(await editMessage('campfire', 'live_1', 'pass the sugar')).toBe(false);
+		expect(rows('campfire').map(({ text }) => text)).toEqual(['pass the salt']);
+		expect(kept.size).toBe(0);
+		expect(told()).toEqual([sendRefusalText({ code: 'live_offline' })!, editRefusalText({ code: 'live_offline' })!]);
 	} finally { ROOMS.pop(); }
 });
 

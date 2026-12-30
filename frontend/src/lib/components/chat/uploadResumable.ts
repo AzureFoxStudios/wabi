@@ -52,11 +52,20 @@ function getUploadAuthHeaders(includeJsonContentType = false): Record<string, st
 	return headers;
 }
 
+/** The server does not take the file and says why. `answer` also holds the code and the end of a mute or time-out. */
+export class UploadRefusedError extends Error {
+	readonly status = 403;
+	constructor(readonly answer: { error: string; code?: string; until?: string | null }) {
+		super(answer.error);
+		this.name = 'UploadRefusedError';
+	}
+}
+
 /** A refusal in the server's own words (guests, room rules). Every failure keeps its status. */
 async function uploadRefusal(response: Response, fallback: string): Promise<Error & { status: number }> {
 	const payload = response.status === 403 ? await response.json().catch(() => null) : null;
-	const words = typeof payload?.error === 'string' && payload.error.trim() ? payload.error : fallback;
-	return Object.assign(new Error(words), { status: response.status });
+	return typeof payload?.error === 'string' && payload.error.trim() ? new UploadRefusedError(payload)
+		: Object.assign(new Error(fallback), { status: response.status });
 }
 
 function getResumeStorageKey(realm: string | null, channelId: string, file: File): string {

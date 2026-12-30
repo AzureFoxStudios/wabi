@@ -55,6 +55,7 @@ fn channel_to_response(c: wabidb::domain::Channel) -> ChannelResponse {
         role_ids: Vec::new(),
         ai_space: None,
         joined: None,
+        auto_delete_after: None,
     }
 }
 
@@ -63,7 +64,9 @@ async fn response_for(state: &AppState, user_id: i64, mut channel: wabidb::domai
     if crate::channel_access::parent_is_hidden(state, user_id, &channel).await {
         channel.parent_id = None;
     }
-    channel_to_response(channel)
+    let mut response = channel_to_response(channel);
+    response.auto_delete_after = told_retention(state, &response.id, &response.channel_type).await;
+    response
 }
 
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
@@ -111,6 +114,9 @@ struct ChannelResponse {
     /// that an app does not ask for the rules of a room that are refused until then.
     #[serde(skip_serializing_if = "Option::is_none")]
     joined: Option<bool>,
+    /// `told_retention`, under the name it has over the live connection too.
+    #[serde(rename = "autoDeleteAfter", skip_serializing_if = "Option::is_none")]
+    auto_delete_after: Option<serde_json::Value>,
 }
 
 async fn list_channels(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<ChannelListResponse>> {
@@ -118,6 +124,9 @@ async fn list_channels(State(state): State<Arc<AppState>>, auth: AuthUser) -> Re
         .into_iter().map(channel_to_response).collect::<Vec<_>>();
     for channel in channels.iter_mut().filter(|c| c.channel_type == "voice") {
         channel.joined = Some(crate::channel_access::is_member(&state, auth.user_id, &channel.id).await?);
+    }
+    for channel in &mut channels {
+        channel.auto_delete_after = told_retention(&state, &channel.id, &channel.channel_type).await;
     }
     channels.sort_by_key(|c| c.position);
     Ok(Json(ChannelListResponse { channels }))
@@ -230,7 +239,7 @@ pub(crate) async fn apply_channel_retention(
     let breakouts = followers(dir, channel_id)?;
     let inside = if breakouts.is_empty() { vec![] } else { state.wdb.voice_descendants(channel_id).await? };
     let label = {
-        let guard = state.retention_policy_lock.lock().await;
+        let guard = state.retention_policy_lock.write().await;
         let label = apply_to_one_channel(state, &guard, channel_id, raw_label).await?;
         stop_following(dir, &[channel_id])?;
         label
@@ -238,7 +247,7 @@ pub(crate) async fn apply_channel_retention(
     let mut followed = vec![];
     // One that was moved out of the voice room does not follow it any more.
     for room in breakouts.iter().filter(|room| inside.contains(room)) {
-        let guard = state.retention_policy_lock.lock().await;
+        let guard = state.retention_policy_lock.write().await;
         // Somebody may have given it its own time just now.
         if retention_label(state, room).await? != label && followers(dir, channel_id)?.contains(room) {
             apply_to_one_channel(state, &guard, room, &label).await?;
@@ -256,7 +265,7 @@ pub(crate) async fn apply_channel_retention(
 
 /// The time of a new breakout room, which goes on following its voice room.
 pub(crate) async fn keep_breakout_as(state: &AppState, room: &str, label: &str) -> Result<String> {
-    let guard = state.retention_policy_lock.lock().await;
+    let guard = state.retention_policy_lock.write().await;
     apply_to_one_channel(state, &guard, room, label).await
 }
 
@@ -273,6 +282,45 @@ pub(crate) async fn retention_label(state: &AppState, channel_id: &str) -> Resul
     })
 }
 
+/// Kinds of rooms without a chat. A new one gets the server's usual time too, but nothing in it
+/// goes by that: a thread, a page or a picture stays. And an app opens a room that is "live" as
+/// a live chat, whatever else it is.
+const WITHOUT_CHAT: [&str; 7] = ["forum", "wiki", "gallery", "whiteboard", "incident", "category", "reception"];
+
+/// `retention_label` as an app is told it with the room: the label, and null where nothing is
+/// deleted by itself, as in the event about changed room settings. `None` when the server cannot
+/// tell, and for a room without a chat. It then goes without it, because no app may guess a time.
+pub(crate) async fn told_retention(state: &AppState, channel_id: &str, kind: &str) -> Option<serde_json::Value> {
+    if WITHOUT_CHAT.contains(&kind) {
+        return None;
+    }
+    let exact = state.channel_auto_delete_label.read().await.contains_key(channel_id);
+    // Without the list a room that keeps everything looks like one that keeps a day.
+    if !exact && state.seen_files.waits_for("channel_retention.json") {
+        return None;
+    }
+    match retention_label(state, channel_id).await {
+        Ok(label) => Some(retention_to_tell(&label)),
+        Err(error) => {
+            tracing::warn!(channel_id, %error, "how long a room keeps its messages could not be read");
+            None
+        }
+    }
+}
+
+pub(crate) fn retention_to_tell(label: &str) -> serde_json::Value {
+    if label == "forever" { serde_json::Value::Null } else { label.into() }
+}
+
+/// Adds `told_retention` to a room as it goes out over the live connection.
+pub(crate) async fn tell_retention(state: &AppState, room: &mut serde_json::Value) {
+    let kept = match (room["id"].as_str(), room["type"].as_str()) {
+        (Some(id), Some(kind)) => told_retention(state, id, kind).await,
+        _ => None,
+    };
+    if let Some(kept) = kept { room["autoDeleteAfter"] = kept; }
+}
+
 /// A deleted room has no rule about its chat any more.
 pub(crate) async fn forget_channel_retention(state: &AppState, channel_id: &str) {
     let _ = crate::api::retention_policy::remove(&state.config.data_dir, channel_id);
@@ -282,7 +330,7 @@ pub(crate) async fn forget_channel_retention(state: &AppState, channel_id: &str)
 }
 
 /// The caller holds `retention_policy_lock`.
-async fn apply_to_one_channel(state: &AppState, _guard: &tokio::sync::MutexGuard<'_, ()>, channel_id: &str, raw_label: &str) -> Result<String> {
+async fn apply_to_one_channel(state: &AppState, _guard: &tokio::sync::RwLockWriteGuard<'_, ()>, channel_id: &str, raw_label: &str) -> Result<String> {
     let raw = raw_label.trim().to_ascii_lowercase();
     let label = if matches!(raw.as_str(), "never" | "off") { "forever".to_string() } else { raw };
     let timer = if matches!(label.as_str(), "live" | "forever") { None } else {
@@ -591,6 +639,7 @@ async fn create_channel(
         crate::socketio::emit_to_channel_viewers(&io, &state, &[channel_id.as_str()], None, "channel-created", &created).await;
     }
 
+    let auto_delete_after = told_retention(&state, &channel_id, &response_type).await;
     Ok(Json(ChannelResponse {
         id: channel_id,
         name,
@@ -605,6 +654,7 @@ async fn create_channel(
         role_ids,
         ai_space: req.ai_space,
         joined: None,
+        auto_delete_after,
     }))
 }
 

@@ -160,7 +160,8 @@ async function seedLocalMockState(mock: LocalMockSocket, username: string): Prom
 			createdAt: now - 3600000,
 			members: [me.id, artist.id],
 			otherUser: artist,
-			memberUsers: [me, artist]
+			memberUsers: [me, artist],
+			autoDeleteAfter: '24h'
 		} as Channel
 	];
 

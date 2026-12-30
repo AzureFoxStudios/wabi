@@ -22,6 +22,7 @@ mock.module('$lib/api', () => ({
 }));
 mock.module('$lib/i18n', () => ({ _: { subscribe: () => () => {} } }));
 mock.module('./uploadResumable', () => ({
+	UploadRefusedError: class extends Error {},
 	uploadFileResumable: async (file: File) => {
 		uploadedNames.push(file.name);
 		return { fileUrl: '/uploads/test', attachmentStorage: undefined };

@@ -16,6 +16,7 @@
  import { groupMembership } from '$lib/groupAccess';
  import { activeServerUrl } from '$lib/serverUrl';
  import { currentUser } from '$lib/presenceIdentity';
+ import { isLiveRoom } from '$lib/channelTypes';
  import type { NavRef } from '$lib/pendingNav';
 
  let Component = $state<any>(null);
@@ -26,6 +27,8 @@
  /** The kind alone: a room list that arrives again must not take the preview down and open it anew. */
  const roomKind = $derived(channel?.type);
  const messages = $derived(channel ? ($channelMessages[channel.id] || []) : []);
+ /** What is said in a live room is for those inside: from here there is only its promise. */
+ const live = $derived(channel?.type === 'text' && isLiveRoom(channel));
  const mediaKind = $derived($glance && 'url' in $glance ? glanceMediaKind($glance.url) : null);
  const title = $derived(channel?.name || ($glance && 'url' in $glance ? $glance.title || new URL($glance.url).hostname : $_('messages.zip_preview.preview.show')));
 
@@ -54,8 +57,10 @@
     } else if (kind === 'lore') {
      const module = await import('./lore/LoreProjectWorkspace.svelte');
      if (active) { Component = module.default; props = {channelKey: id, projectName: channel?.name || 'Lore', serverUrl: getServerUrl(), accountId: String($currentUser?.dbUserId ?? ''), compactHeader: true, preview: true, initialFilePath: ref.kind === 'lore_file' ? ref.filePath : undefined}; }
+    } else if (live) {
+     return;
     } else if (kind === 'text') {
-     joinChannel(id);
+     void joinChannel(id);
      const module = await import('./MessageList.svelte');
      if (active) { Component = module.default; props = {channelId: id, messageDomScope: 'glance'}; }
     } else if (active) error = $_('glance.err_no_embed');
@@ -119,7 +124,7 @@
      {:else}<p class="website-note">{$_('glance.website_note')}</p>
       <iframe title={$_('glance.iframe_title', { values: { title } })} src={shownUrl($glance.url)} sandbox="allow-scripts allow-forms allow-popups" referrerpolicy="no-referrer"></iframe>
      {/if}
-
+    {:else if live && !loading}<p>{$_('live.promise')}</p>
     {/if}
    </div>
    <footer><span>{$_('glance.footer_hint')}</span><button onclick={proceed}>{$glance && 'url' in $glance ? $_('glance.continue_site') : $_('glance.continue_dest')} →</button></footer>

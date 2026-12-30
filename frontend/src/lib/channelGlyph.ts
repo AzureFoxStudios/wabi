@@ -1,3 +1,4 @@
+import { composerPostingBlocked } from './components/chat/composerPrivacy';
 import type { IconName } from './components/ui/icons';
 
 /**
@@ -23,9 +24,10 @@ export function channelGlyph(type: string | null | undefined): IconName | null {
 	return GLYPHS[type ?? ''] ?? null;
 }
 
-/** Kinds whose page has nowhere to put a message, so nothing can be shared or forwarded to them. */
-const NO_MESSAGES = new Set(['wiki', 'forum', 'gallery', 'voice', 'reception', 'category']);
+/** Kinds with nowhere to put a message (a folder is a channel of the kind "category"), so nothing can be shared or forwarded to them. */
+const NO_MESSAGES = new Set(['category', 'wiki', 'forum', 'gallery', 'voice', 'reception']);
 
-export function takesMessages(type: string | null | undefined): boolean {
-	return !NO_MESSAGES.has(type ?? '');
+/** Whether this person can put a message there. Announcements take them from staff only, and the server refuses the others. */
+export function takesMessages(type: string | null | undefined, highestRole: string | null | undefined): boolean {
+	return !NO_MESSAGES.has(type ?? '') && !composerPostingBlocked(type, highestRole);
 }
