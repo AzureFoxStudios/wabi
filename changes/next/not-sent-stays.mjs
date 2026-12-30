@@ -7,11 +7,11 @@ export default async ({ page, open }) => {
 		getSocket()?.io.engine.close();
 	});
 	const field = page.locator('.main-content textarea.composer__input');
+	const waiting = page.locator('.message').filter({ hasText: 'Queued' });
 	for (const words of ['Ten minutes late, sorry', 'Start without me']) {
 		await field.fill(words);
 		await field.press('Enter');
+		await waiting.filter({ hasText: words }).waitFor();
 	}
-	const waiting = page.locator('.message').filter({ hasText: 'Queued' });
-	await waiting.nth(1).waitFor();
 	return [waiting.first(), waiting.last()];
 };
