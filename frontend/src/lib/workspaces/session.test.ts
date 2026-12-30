@@ -460,7 +460,7 @@ describe('files somebody closed too early', () => {
 		expect((await listLocal(scope, 'document')).find((row) => row.id === session.id)?.waiting).toBe('unsent');
 		let told = 0;
 		const stop = onCommitted(() => { told++; });
-		Object.assign(server, { answers: 0 });
+		Object.assign(server, { answers: 0, asked: [] });
 		browser.online = true;
 		server.write('b', 'theirs');
 		connected.set(true);
