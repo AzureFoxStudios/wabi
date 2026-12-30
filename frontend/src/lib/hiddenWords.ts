@@ -72,18 +72,18 @@ export const putBack = (text: string, taken: readonly TakenOut[]): string =>
 /** One line of words, or a block of code alone between the marks. */
 const PIECE = /\|\|\s*(WABI_CODE_\d+\n_X)\s*\|\||\|\|(.+?)\|\|/g;
 
-/** `text` with code and formulas already taken out: each hidden piece through `hidden`, what stands around them through `shown`. */
+/** `text` with code and formulas already taken out: each hidden piece through `hidden`, what stands around them through `shown`. `typed` is the piece with its marks. */
 export function mapPieces(
 	text: string,
-	hidden: (piece: { words: string; index: number; block: boolean }) => string,
+	hidden: (piece: { words: string; index: number; block: boolean; typed: string }) => string,
 	shown: (words: string) => string = (words) => words
 ): string {
 	let out = '';
 	let from = 0;
 	let index = 0;
-	for (const { 0: whole, 1: block, 2: line, index: start } of text.matchAll(PIECE)) {
-		out += shown(text.slice(from, start)) + hidden({ words: block ?? line, index: index++, block: block !== undefined });
-		from = start + whole.length;
+	for (const { 0: typed, 1: block, 2: line, index: start } of text.matchAll(PIECE)) {
+		out += shown(text.slice(from, start)) + hidden({ words: block ?? line, index: index++, block: block !== undefined, typed });
+		from = start + typed.length;
 	}
 	return out + shown(text.slice(from));
 }
@@ -113,15 +113,35 @@ export function shownWords(
 /** A text for a quote, a list or a search, with ••• for what it hides. */
 export const veiled = (text: string): string => shownWords(text, [], () => false, '•••').text;
 
+/** `text` without its code and formulas, and the way back. */
+function takeSigns(text: string): { plain: string; asTyped: (part: string) => string } {
+	const { text: withoutCode, code } = takeCode(text);
+	const { text: plain, math } = takeMath(withoutCode);
+	return { plain, asTyped: (part) => putBack(putBack(part, math), code) };
+}
+
+/**
+ * For a text that is read in parts, a title, a label, a line: `held` has a place for each hidden piece,
+ * so that no part ends in the middle of one and shows the rest, and `whole` makes a part what was typed.
+ */
+export function holdPieces(text: string): { held: string; whole: (part: string) => string } {
+	const { plain, asTyped } = takeSigns(text);
+	const pieces: string[] = [];
+	const held = mapPieces(plain, ({ typed, index }) => {
+		pieces[index] = asTyped(typed);
+		return placeOf(index);
+	});
+	return pieces.length === 0 ? { held: text, whole: (part) => part }
+		: { held: asTyped(held), whole: (part) => part.replace(/<wabi-hidden (\d+)>/g, (place, piece) => pieces[piece] ?? place) };
+}
+
 /**
  * For a page that is put together from the words of a message, as in the Reader: `text` with a place
  * for each hidden piece, and the pieces as they were typed. A block of code has a paragraph for itself.
  */
 export function takePieces(text: string): { text: string; pieces: { words: string; block: boolean }[] } {
-	const { text: withoutCode, code } = takeCode(text);
-	const { text: plain, math } = takeMath(withoutCode);
+	const { plain, asTyped } = takeSigns(text);
 	const pieces: { words: string; block: boolean }[] = [];
-	const asTyped = (part: string) => putBack(putBack(part, math), code);
 	const around = mapPieces(plain, ({ words, index, block }) => {
 		// The closing ``` gets a line of its own.
 		pieces.push({ words: block ? asTyped(words).replace(/([^\n])```$/, '$1\n```') : asTyped(words), block });

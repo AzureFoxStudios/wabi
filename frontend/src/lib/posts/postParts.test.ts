@@ -54,6 +54,19 @@ describe('the parts of a post', () => {
 		expect(readPost('')).toEqual({ title: '', lead: [], sections: [] });
 	});
 
+	test('a title or a label never ends in the middle of hidden words', () => {
+		const text = '- **||Rose**: her sister||\n- **Lamp**: here';
+		expect(readPost(text).lead).toEqual([{ kind: 'text', text }]);
+		expect(readPost('# The end ||```js\nboat || 1\n```||\nIt was late.')).toEqual({
+			title: 'The end ||```js\nboat || 1\n```||', lead: [{ kind: 'text', text: 'It was late.' }], sections: []
+		});
+		expect(readPost('- **||Rose||**: ||her *sister*||\n- **Lamp**: ||```js\nboat || 1\n```||\n\n**More ||of it||**\n<wabi-hidden 7>')).toEqual({
+			title: '',
+			lead: [{ kind: 'entries', entries: [{ label: '||Rose||', text: '||her *sister*||' }, { label: 'Lamp', text: '||```js\nboat || 1\n```||' }] }],
+			sections: [{ title: 'More ||of it||', level: 2, blocks: [{ kind: 'text', text: '<wabi-hidden 7>' }] }]
+		});
+	});
+
 	test('a label is bold and set off from its text', () => {
 		expect(readEntry('**Chat**: tables')).toEqual({ label: 'Chat', text: 'tables' });
 		expect(readEntry('**Chat:** tables')).toEqual({ label: 'Chat', text: 'tables' });

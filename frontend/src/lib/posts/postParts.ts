@@ -1,11 +1,13 @@
 /**
  * The parts of a post: its title, what it opens with, its sections, and the lines that start with a
  * bold word ("**Chat**: tables"). Read from the ordinary Markdown of a message, so there is nothing
- * extra to store, and an older Wabi shows the same post as plain text.
+ * extra to store, and an older Wabi shows the same post as plain text. ||Hidden words|| are whole in
+ * whatever part they are in, with their marks.
  *
  * Announcement rooms draw the opening as a card (AnnouncementPost.svelte), the Reader the whole post.
  */
 import { Marked, type Token, type Tokens } from 'marked';
+import { holdPieces } from '../hiddenWords';
 
 /** One line of a list that says what it is about before it says it. */
 export interface PostEntry {
@@ -57,27 +59,29 @@ export function readPost(markdown: string): Post {
 	const post: Post = { title: '', lead: [], sections: [] };
 	let blocks = post.lead;
 	let started = false;
+	const { held, whole } = holdPieces(markdown.replace(/\r\n?/g, '\n'));
 	const addText = (raw: string) => {
-		const text = raw.replace(/^\n+|\s+$/g, '');
+		const text = whole(raw.replace(/^\n+|\s+$/g, ''));
 		if (!text) return;
 		const last = blocks.at(-1);
 		if (last?.kind === 'text') last.text += `\n\n${text}`;
 		else blocks.push({ kind: 'text', text });
 	};
-	for (const token of reader.lexer(markdown.replace(/\r\n?/g, '\n'))) {
+	for (const token of reader.lexer(held)) {
 		if (token.type === 'space') continue;
 		const heading = token.type === 'heading' ? { title: plain((token as Tokens.Heading).text), rest: '' } : boldLine(token);
 		if (heading?.title) {
-			if (!started) post.title = heading.title;
+			const title = whole(heading.title);
+			if (!started) post.title = title;
 			else {
 				blocks = [];
-				post.sections.push({ title: heading.title, level: token.type === 'heading' && (token as Tokens.Heading).depth > 2 ? 3 : 2, blocks });
+				post.sections.push({ title, level: token.type === 'heading' && (token as Tokens.Heading).depth > 2 ? 3 : 2, blocks });
 			}
 			if (heading.rest) addText(heading.rest);
 		} else {
 			const items = token.type === 'list' ? (token as Tokens.List).items : [];
 			const entries = items.map((item) => (item.task ? null : readEntry(item.text)));
-			if (entries.length && entries.every((entry) => entry !== null)) blocks.push({ kind: 'entries', entries });
+			if (entries.length && entries.every((entry) => entry !== null)) blocks.push({ kind: 'entries', entries: entries.map(({ label, text }) => ({ label: whole(label), text: whole(text) })) });
 			else addText(token.raw);
 		}
 		started = true;

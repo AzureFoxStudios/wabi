@@ -4,6 +4,7 @@
 	import { openPostInReader } from '$lib/posts/openPost';
 	import { readPost } from '$lib/posts/postParts';
 	import { quotedWords } from '$lib/messageQuote';
+	import { veiled } from '$lib/hiddenWords';
 	import { uncover } from '$lib/spoilers';
 	import { createLongMessageExcerpt, getLongMessageStats } from './longMessagePreview';
 
@@ -15,8 +16,10 @@
 	export let keepOnDevice = false;
 
 	$: title = spoiler ? '' : quotedWords(readPost(text).title);
-	// The title is the first line. The rest is shown as plain words, so the signs for bold go.
-	$: excerpt = createLongMessageExcerpt((title ? text.trim().replace(/^.*\n?(?:[=-]+[ \t]*\n)?/, '') : text).replace(/\*\*([^\n]+?)\*\*/g, '$1'));
+	// The title is the first line. The rest is shown as plain words, so the signs for bold go. Hidden
+	// words go before anything is cut: a block of them can begin in the title.
+	$: shown = veiled(text);
+	$: excerpt = createLongMessageExcerpt((title ? shown.trim().replace(/^.*\n?(?:[=-]+[ \t]*\n)?/, '') : shown).replace(/\*\*([^\n]+?)\*\*/g, '$1'));
 	$: stats = getLongMessageStats(text);
 
 	function openInReader(): void {

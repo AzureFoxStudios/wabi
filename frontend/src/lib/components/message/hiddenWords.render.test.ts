@@ -131,6 +131,21 @@ test('in a post, hidden words are a cover like any other', () => {
 	expect(buttons(draw(NEWS))).toBe(0);
 });
 
+test('in a post and at the start of a long message, hidden words are not cut in two', () => {
+	const readable = (html: string) => html.replace(/<span class="spoiler".*?<\/span>/gs, '');
+	const block = '||```\nthe butler\n```||';
+	const later = 'He walked on. '.repeat(200);
+	const posts = [
+		'**Soup**\n\n- **||Rose**: the butler||\n- **Lamp**: walked on', `**Soup**\n\n- **Rose**: ${block}\n- **Lamp**: walked on`,
+		`# Soup ${block}\nwalked on`, `**Soup**\n\n## Rose ${block}\n- **Lamp**: walked on`
+	].map((text) => [text, message(text, soup).draw(NEWS)]);
+	const long = message(`# Soup ${block}\n${later}`);
+	for (const [text, html] of [...posts, ['long', long.draw()], ['long, in a post', long.draw(NEWS)]]) {
+		expect({ text, covered: /the butler|•••/.test(html), left: /butler|\|\|/.exec(readable(html))?.[0] }).toEqual({ text, covered: true, left: undefined });
+		expect(html).toContain(text.startsWith('**Soup**\n\n##') ? 'Rose •••' : 'walked on');
+	}
+});
+
 test('in a post, a picked name stands where it was picked', () => {
 	const entities = [{ kind: 'user', targetId: 'mira', label: 'mira', displayText: '@mira', start: 14, end: 19 }];
 	const { draw } = message('**Soup**\n\nAsk @mira first, then everybody who likes soup can come.', { ...soup, entities });
