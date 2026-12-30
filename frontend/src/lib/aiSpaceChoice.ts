@@ -109,11 +109,12 @@ export function markWarning(t: Translate, from: SpaceMode, to: SpaceMode, bots: 
 		: t('ai_space.warn_close');
 }
 
-/** The header's words for a room, or null when there is nothing true to say. */
-export function roomAiNotice(t: Translate, room: RoomAiSpace): { short: string; body: string; bots: AiBot[]; shutOut: boolean } | null {
+/** The header's words for a room, or null when there is nothing to say: that AIs may read along means nothing on a server without one. */
+export function roomAiNotice(t: Translate, room: RoomAiSpace, anyAiHere: boolean): { short: string; body: string; bots: AiBot[]; shutOut: boolean } | null {
 	if (room.state === 'unreadable') return { short: spaceWord(t, 'human'), body: t('ai_space.unreadable'), bots: room.bots, shutOut: true };
 	if (room.state !== 'ready') return null;
 	const human = room.effective === 'human';
+	if (!human && !anyAiHere && !room.bots.length) return null;
 	return { short: spaceWord(t, room.effective), body: t(human ? 'ai_space.human_body' : 'ai_space.ai_body'), bots: room.bots, shutOut: human };
 }
 

@@ -2633,7 +2633,10 @@ async fn with_bridge() -> (Rooms, String, String) {
     let r = rooms().await;
     let (id, bot) = r.w.server_connection_of("other").await;
     r.w.room_access(bot, &r.forum, true).await;
-    r.w.state.member_ais.add_computer(r.w.member, "member-computer", bot, true, &Default::default()).unwrap().ok().unwrap();
+    // The approved AI that a member's computer rests on.
+    let request = r.w.state.member_ais.ask(r.w.member, "member-ai", "").unwrap().ok().unwrap();
+    r.w.state.member_ais.decide(&request, Some(4_000_000), None, r.w.owner as i64).unwrap().ok().unwrap();
+    r.w.state.member_ais.add_computer(r.w.member, "member-computer", bot, false, &Default::default()).unwrap().ok().unwrap();
     let (_, tokens) = r.w.sign_in(&id).await;
     (r, id, tokens["access_token"].as_str().unwrap().to_owned())
 }
@@ -2710,6 +2713,18 @@ async fn an_order_needs_a_fresh_post_of_the_member_themself() {
     half["effort"] = json!("high");
     assert!(r.refused("send_to_coding_session", &half).await.contains("together"));
     assert_eq!(r.w.tool(&id, &access, "sync_computer", computer(json!([]))).await["requests"], json!([]), "nothing reached the computer");
+}
+
+#[tokio::test]
+async fn no_order_is_taken_while_the_owner_has_paused_every_ai_of_the_member() {
+    let (r, id, access) = with_bridge().await;
+    let post = asks(&r, r.w.member).await;
+    r.w.tool(&id, &access, "sync_computer", computer(json!([]))).await;
+    // A shared AI asks here. It works on; what the member's computer rests on does not.
+    assert!(matches!(r.w.state.member_ais.pause(4_000_000, true, true), Ok(Ok(()))));
+    assert!(r.refused("send_to_coding_session", &order(&r, &post)).await.contains("gets no new orders"));
+    assert!(matches!(r.w.state.member_ais.pause(4_000_000, true, false), Ok(Ok(()))));
+    assert_eq!(r.w.tool(&id, &access, "sync_computer", computer(json!([]))).await["requests"], json!([]), "nothing was kept for later");
 }
 
 #[tokio::test]
