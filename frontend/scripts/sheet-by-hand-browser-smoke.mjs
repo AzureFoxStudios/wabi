@@ -134,7 +134,7 @@ try {
 	await shows(page, 'A2', '30');
 	await cell(page, 'C6').dblclick(); await page.keyboard.type('=SUM(2*');
 	await drag(page, 'A1', 'A2');
-	await page.getByText('These rows are too far apart for one formula').waitFor();
+	await page.getByText('these rows lie too far apart for one formula').waitFor();
 	assert.equal(await editor(page).inputValue(), '=SUM(2*', 'half a calculation is worse than none');
 	await page.keyboard.press('Escape');
 	await drag(page, 'A1', 'A3');

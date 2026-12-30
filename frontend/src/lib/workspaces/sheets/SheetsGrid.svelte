@@ -251,7 +251,11 @@
         const at=editorEl()?.selectionStart??draft.length,picked=sheetRowsOf(pointAnchor.r,pointCursor.r),pieces=stretches(picked).length;
         // Rows that lie apart in the sheet are written one by one, where the formula takes several ranges.
         const span=liveSpan(draft,pointSpan);
-        if(pieces>1&&(pieces>MOST_PIECES||!takesSeveral(draft,span?.start??at,span?.end??at))){error=$_('office.sheets.rows_apart');return;}
+        if(pieces>1&&(pieces>MOST_PIECES||!takesSeveral(draft,span?.start??at,span?.end??at))){
+            // Not the first of them alone either: that would be a number nobody asked for.
+            if(span){pointSpan=null;pointCells=null;void setDraftAt(draft.slice(0,span.start)+draft.slice(span.end),span.start);}
+            error=$_('office.sheets.rows_apart');return;
+        }
         error='';
         const result=pointInsert(draft,at,references(picked,Math.min(pointAnchor.c,pointCursor.c),Math.max(pointAnchor.c,pointCursor.c)),pointSpan);
         pointSpan=result.span;
