@@ -4,6 +4,7 @@ import type { WhiteboardLayer } from './boardTypes';
 import type { BoardElement } from './elementTypes';
 import { generateElementId } from './elementTypes';
 import { layerToDrawOn, resolveFlowLayerId, resolveWhiteboardLayerId, resolveWritableWhiteboardLayerId } from './layers';
+import { placeLine, roundFine } from './penLine';
 
 type PatchType = 'create' | 'update' | 'delete' | 'reorder' | 'replace';
 type PatchListener = (type: PatchType, payload: unknown) => void;
@@ -206,15 +207,13 @@ export function duplicateElements(
 		const baseDup = {
 			...src,
 			id: generateElementId(),
-			x: src.x + 20,
-			y: src.y + 20,
+			x: roundFine(src.x + 20),
+			y: roundFine(src.y + 20),
 			zIndex: maxZ + offset,
 			layerId: resolveWhiteboardLayerId(state.layers, src.layerId),
 			updatedAt: Date.now()
 		};
-		const dup = src.type === 'stroke'
-			? ({ ...baseDup, points: src.points.map((point) => ({ ...point, x: point.x + 20, y: point.y + 20 })) } as BoardElement)
-			: (baseDup as BoardElement);
+		const dup = { ...baseDup, ...(src.type === 'stroke' && placeLine(src)(({ x, y }) => ({ x: x + 20, y: y + 20 }))) } as BoardElement;
 		newEls.push(dup);
 		copyOf.set(src.id, dup.id);
 		offset++;

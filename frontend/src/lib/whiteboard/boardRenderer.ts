@@ -7,7 +7,7 @@ import { boardToScreen } from './coords';
 import type { WhiteboardLayer } from './boardTypes';
 import { sortWhiteboardLayers, WHITEBOARD_BLEND_MODES } from './layers';
 import { boardFile } from './boardFiles';
-import { strokeWidthAt } from './tools';
+import { strokeWidthAt } from './penLine';
 import { renderMathToCanvas } from './mathRender';
 import { getPictureEpoch, pictureLoaded } from './pictureEpoch';
 import { renderRasterLayer } from './rasterLayers';
@@ -509,7 +509,8 @@ function renderStroke(ctx: CanvasRenderingContext2D, el: StrokeElement): void {
 		return;
 	}
 
-	if (hasPressureData(pts)) {
+	// Older apps make the same difference, so everybody sees the same line.
+	if (pts.some((point) => typeof point.pressure === 'number')) {
 		drawVariableWidthStroke(ctx, pts, size, color);
 	} else {
 		ctx.strokeStyle = color;
@@ -529,53 +530,55 @@ function renderStroke(ctx: CanvasRenderingContext2D, el: StrokeElement): void {
 	ctx.shadowBlur = 0;
 }
 
-function hasPressureData(pts: Point[]): boolean {
-	return pts.some((p) => typeof p.pressure === 'number');
-}
-
 /**
- * Draw a stroke whose width follows pressure: width(p) = size * (minSize + (1 - minSize) * p).
- * Each segment is a filled quad (two points offset by the local normal on each side),
- * so adjacent segments never overlap — globalAlpha (element opacity) stays correct.
- * Round caps are stamped at both ends.
+ * A stroke whose width follows the pressure, as one shape: an outline along both sides as long as it goes straight on,
+ * and round at its ends and where it bends. Filled piece by piece, the edges between the pieces showed as stripes,
+ * see-through ink was darker where two of them met, and a soft edge was laid over itself again and again.
  */
-function drawVariableWidthStroke(
-	ctx: CanvasRenderingContext2D,
-	pts: Point[],
-	size: number,
-	color: string
-): void {
-	ctx.fillStyle = color;
-
-	for (let i = 0; i < pts.length - 1; i++) {
-		const a = pts[i];
-		const b = pts[i + 1];
-		const dx = b.x - a.x;
-		const dy = b.y - a.y;
-		const len = Math.hypot(dx, dy);
-		if (len < 1e-6) continue;
-
-		const nx = -dy / len;
-		const ny = dx / len;
-		const ra = Math.max(0.25, strokeWidthAt(a.pressure, size) / 2);
-		const rb = Math.max(0.25, strokeWidthAt(b.pressure, size) / 2);
-
-		ctx.beginPath();
-		ctx.moveTo(a.x + nx * ra, a.y + ny * ra);
-		ctx.lineTo(b.x + nx * rb, b.y + ny * rb);
-		ctx.lineTo(b.x - nx * rb, b.y - ny * rb);
-		ctx.lineTo(a.x - nx * ra, a.y - ny * ra);
+function drawVariableWidthStroke(ctx: CanvasRenderingContext2D, pts: Point[], size: number, color: string): void {
+	type Way = { x: number; y: number };
+	const radius = (point: Point) => Math.max(0.25, strokeWidthAt(point.pressure, size) / 2);
+	// All of them turn the same way, so that it is still filled where two overlap.
+	const round = (point: Point) => {
+		const r = radius(point);
+		ctx.moveTo(point.x + r, point.y);
+		ctx.arc(point.x, point.y, r, 0, Math.PI * 2);
+	};
+	let there: number[][] = [], back: number[][] = [];
+	const across = (point: Point, way: Way) => {
+		const r = radius(point);
+		there.push([point.x + way.y * r, point.y - way.x * r]);
+		back.push([point.x - way.y * r, point.y + way.x * r]);
+	};
+	const outline = () => {
+		[...there, ...back.reverse()].forEach(([x, y], index) => index ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
 		ctx.closePath();
-		ctx.fill();
-	}
+		[there, back] = [[], []];
+	};
 
-	// Round caps
-	for (const end of [pts[0], pts[pts.length - 1]]) {
-		const r = Math.max(0.25, strokeWidthAt(end.pressure, size) / 2);
-		ctx.beginPath();
-		ctx.arc(end.x, end.y, r, 0, Math.PI * 2);
-		ctx.fill();
+	ctx.fillStyle = color;
+	ctx.beginPath();
+	round(pts[0]);
+	let a = pts[0], before: Way | null = null;
+	for (const b of pts) {
+		const long = Math.hypot(b.x - a.x, b.y - a.y);
+		// So short that the inner side of a bend could go backwards.
+		if (long < 0.05) continue;
+		const way = { x: (b.x - a.x) / long, y: (b.y - a.y) / long };
+		if (before && Math.hypot(way.x - before.x, way.y - before.y) * radius(a) > 0.05) {
+			across(a, before);
+			outline();
+			round(a);
+		}
+		across(a, way);
+		[a, before] = [b, way];
 	}
+	if (before) {
+		across(a, before);
+		outline();
+		round(a);
+	}
+	ctx.fill();
 }
 
 function renderLine(ctx: CanvasRenderingContext2D, el: BoardElement): void {
