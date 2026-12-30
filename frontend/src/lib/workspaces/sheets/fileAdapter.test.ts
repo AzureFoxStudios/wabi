@@ -23,7 +23,7 @@ describe('spreadsheet file safety and declared round trip', () => {
         for (const value of ['=1+1', '+cmd', '-cmd', '@SUM(A1)', ' \t=1', '\u0000=1']) expect(safeText(value)).toBe("'" + value);
         expect(safeText(-23)).toBe('-23');
         expect(safeText('00123')).toBe('00123');
-        expect(safeText(false)).toBe('false');
+        expect(safeText(false)).toBe('FALSE');
     });
     for (const format of ['xlsx', 'ods']) {
         test(`${format} retains literal cells as non-formula typed values`, async () => {

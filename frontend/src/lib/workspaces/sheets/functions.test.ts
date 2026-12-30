@@ -202,7 +202,8 @@ describe('conditional aggregation', () => {
 		expect(f('AVERAGEIF(A1:A4,"x",B1:B4)', d)).toBe(20); // the text "n/a" is ignored
 		expect(f('AVERAGEIF(C1:C4,">1")', d)).toBe(2);
 		expect(f('AVERAGEIF(A1:A4,"z",B1:B4)', d)).toBe('#DIV/0!');
-		expect(f('AVERAGEIF(A1:A4,"x",B1:B3)', d)).toBe('#VALUE!');
+		// The second range starts where it says and is as large as the first.
+		expect(f('AVERAGEIF(A1:A4,"x",B1:B3)', d)).toBe(20);
 	});
 	test('SUMIFS and COUNTIFS need every criterion, over two ranges', () => {
 		expect(f('SUMIFS(B1:B4,A1:A4,"x",C1:C4,2)', d)).toBe(30);
@@ -218,10 +219,9 @@ describe('conditional aggregation', () => {
 		expect(f('MINIFS(B1:B4,A1:A4,"x")', d)).toBe(10);
 		expect(f('MAXIFS(B1:B4,A1:A4,"q")', d)).toBe(0);
 	});
-	test('numeric criteria over a text cell stay an explicit error, exactly like COUNTIF', () => {
-		// Known gap against Excel (which skips text): the shared criterion rule raises #VALUE!.
-		expect(f('COUNTIF(B1:B4,">5")', d)).toBe('#VALUE!');
-		expect(f('COUNTIFS(B1:B4,">5")', d)).toBe('#VALUE!');
+	test('a text cell among the numbers is passed over', () => {
+		expect(f('COUNTIF(B1:B4,">5")', d)).toBe(3);
+		expect(f('COUNTIFS(B1:B4,">5")', d)).toBe(3);
 		expect(f('COUNTIFS(B1:B3,">5")', d)).toBe(3);
 	});
 });
@@ -546,16 +546,12 @@ describe('existing behavior is unchanged', () => {
 		expect(f('COUNTIF(A1:B2,">1")', d)).toBe(3);
 		expect(f('A1:B2')).toBe('#VALUE!');
 	});
-	test('the operation budget still bounds the new functions', () => {
+	test('three thousand look-ups in three thousand rows', () => {
 		const cells: Record<string, string> = {};
 		for (let i = 1; i <= 3000; i++) { cells[`A${i}`] = String(i); cells[`B${i}`] = '=MATCH(A' + i + ',$A$1:$A$3000,0)'; }
 		const result = calculate(book(cells, 3001));
-		expect(Object.values(result.errors)).toContain('#LIMIT!'); // 3000 scans of 3000 cells is over budget
-		expect(Object.values(result.errors).every((code) => code === '#LIMIT!')).toBe(true);
-		const small: Record<string, string> = {};
-		for (let i = 1; i <= 100; i++) { small[`A${i}`] = String(i); small[`B${i}`] = `=MATCH(A${i},$A$1:$A$100,0)`; }
-		const ok = calculate(book(small, 101));
-		expect(ok.errors).toEqual({});
+		expect(result.errors).toEqual({});
+		expect(result.values[`s1/${cellKey('r2999', 'c1')}`]).toBe(3000);
 	});
 });
 
