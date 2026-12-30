@@ -62,3 +62,8 @@ test('small text and the long quote end their own paragraph and are found in lat
 	expect(render('a\n\nb\n-# c\n\nd')).toBe('<p>a</p>\n<p>b</p>\n<small class="md-subtext">c</small>\n<p>d</p>');
 	expect(render('a\n\nb\n>>> c\n\nd')).toBe('<p>a</p>\n<p>b</p>\n<blockquote>\n<p>c</p>\n<p>d</p>\n</blockquote>');
 });
+
+test('code without a language shows an entity as it was typed', () => {
+	expect(render('```\n&lt;b&gt; &amp;\n```')).toBe('<pre><code>&amp;lt;b&amp;gt; &amp;amp;</code></pre>');
+	expect(render('```nolang\n<b> &amp;\n```')).toBe('<pre><code>&lt;b&gt; &amp;amp;</code></pre>');
+});

@@ -117,12 +117,10 @@ const renderer = {
         return `<pre class="language-${lang}"><code class="language-${lang}">${highlighted}</code></pre>`;
       } catch (e) {
         console.error('Prism highlighting failed for', lang, ':', e);
-        const escaped = code.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-        return `<pre class="language-${lang}"><code class="language-${lang}">${escaped}</code></pre>`;
+        return `<pre class="language-${lang}"><code class="language-${lang}">${escapeHtml(code)}</code></pre>`;
       }
     }
-    const escaped = code.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    return `<pre><code>${escaped}</code></pre>`;
+    return `<pre><code>${escapeHtml(code)}</code></pre>`;
   },
   link(token: any) {
     const href = token?.href || '';
@@ -331,7 +329,8 @@ function protectCodeRegions(text: string): {
 	let i = 0;
 
 	const stash = (original: string): string => {
-		const token = `WABI_CODE_${i++}_X`;
+		// A block of several lines keeps a line end, so that what ends with its line does not reach over it.
+		const token = `WABI_CODE_${i++}${original.includes('\n') ? '\n' : ''}_X`;
 		restorations.push({ token, original });
 		return token;
 	};
@@ -539,12 +538,11 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 			`data-ref-label="#${escapeHtml(name)}">#${escapeHtml(name)}</span>`
 	);
 
+	// ||words|| can be clicked to reveal them. Code is still protected: its || is code (a || b).
+	text = text.replace(/\|\|(.+?)\|\|/g, '<span class="spoiler" data-spoiler="true">$1</span>');
+
 	// 4) Restore code regions for marked/Prism
 	text = restoreCodeRegions(text, codeProtected.restorations);
-
-	// Preprocess spoiler tags ||text|| before markdown parsing
-	// Replace with span that can be clicked to reveal
-	text = text.replace(/\|\|(.+?)\|\|/g, '<span class="spoiler" data-spoiler="true">$1</span>');
 
 	// Discord-style code block preprocessing: ensure closing ``` is on its own line
 	// Matches: ```lang\ncode``` and converts to: ```lang\ncode\n```
