@@ -756,6 +756,15 @@
 		updatedAt: page.updatedAtMicros > 1e14 ? Math.floor(page.updatedAtMicros / 1000) : page.updatedAtMicros
 	});
 
+	/** Edit from the list: whatever is being written is asked about first, and then this page is the one that opens. */
+	function editListed(page: WikiPage) {
+		if (draftOwner?.isSending() || (editMode && !showNewPage && page.pageId === selectedPageId)) return;
+		afterDiscard(() => {
+			openPage(page);
+			void tick().then(() => { if (mounted && selectedPageId === page.pageId) handleEdit(); });
+		});
+	}
+
 	/** The menu of a page in the list. What needs the page open opens it first. */
 	const pageThing = (page: WikiPage, writes: boolean): Thing => ({
 		kind: 'wiki_page',
@@ -768,7 +777,7 @@
 				...refActions(record),
 				open: () => selectPage(page),
 				copyText: page.body ? `# ${page.title}\n\n${page.body}` : null,
-				edit: writes ? () => { if (page.pageId === selectedPageId && !viewRevision) { if (!editMode) handleEdit(); } else if (selectPage(page)) void tick().then(handleEdit); } : undefined,
+				edit: writes ? () => editListed(page) : undefined,
 				own: [
 					...(writes ? [{ id: 'subpage', label: $_('wiki.new_subpage'), icon: 'plus', onSelect: () => handleNewChild(page) } satisfies MenuEntry] : []),
 					refEntry(record)

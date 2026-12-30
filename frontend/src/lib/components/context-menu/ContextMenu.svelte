@@ -278,6 +278,8 @@
 	export let initialFocus: 'auto' | 'first' | 'last' | 'checked' = 'auto';
 	/** Element that gets focus back on Esc / Tab (defaults to whatever had focus at open). */
 	export let returnFocus: HTMLElement | null = null;
+	/** What the menu is about. Lies it in an open popover or dialog, the menu opens above that and belongs to it. */
+	export let over: HTMLElement | null = null;
 	export let menuId: string | null = null;
 	/** Callback forms of the `close` / `select` events, for runes callers. */
 	export let onClose: (() => void) | null = null;
@@ -301,6 +303,7 @@
 	let mediaQuery: MediaQueryList | null = null;
 	/** Read when the menu opens, so a menu opened over a fullscreen element portals into it. */
 	let portalTarget: HTMLElement | undefined;
+	let inTopLayer = false;
 	/** Bumped on every open, so a focus attempt left over from an earlier open does nothing. */
 	let openToken = 0;
 
@@ -324,7 +327,9 @@
 		if (typeof window === 'undefined') return;
 		if (isOpen) {
 			opener = returnFocus ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-			portalTarget = (document.fullscreenElement as HTMLElement | null) ?? document.body;
+			const above = over?.closest<HTMLElement>('[popover]:popover-open, dialog[open]') ?? null;
+			inTopLayer = !!above;
+			portalTarget = above ?? (document.fullscreenElement as HTMLElement | null) ?? document.body;
 			mediaQuery = window.matchMedia(SHEET_QUERY);
 			sheetMode = mediaQuery.matches;
 			mediaQuery.addEventListener('change', handleMediaChange);
@@ -588,6 +593,13 @@
 		closeMenu(false);
 	}
 
+	/** The top layer lies over every z-index, so a menu for something in there has to be in it too. */
+	function lift(node: HTMLElement, needed: boolean) {
+		if (!needed) return;
+		node.setAttribute('popover', 'manual');
+		node.showPopover();
+	}
+
 	function handleCatcherPointerDown(event: PointerEvent) {
 		if (event.button === 0 && event.target === event.currentTarget) closeMenu(false);
 	}
@@ -597,7 +609,7 @@
 <svelte:window on:contextmenu={handleWindowContextMenu} />
 
 {#if open}
-	<div class="menu-layer" class:menu-layer--sheet={sheetMode} use:portal={portalTarget}>
+	<div class="menu-layer" class:menu-layer--sheet={sheetMode} use:portal={portalTarget} use:lift={inTopLayer}>
 		{#if sheetMode}
 			<!-- svelte-ignore a11y-click-events-have-key-events -->
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
@@ -746,6 +758,19 @@
 	/* The layer only groups the catcher (or scrim) and the surface; it draws nothing itself. */
 	.menu-layer {
 		display: contents;
+	}
+	.menu-layer:popover-open {
+		position: fixed;
+		inset: 0;
+		display: block;
+		width: auto;
+		height: auto;
+		margin: 0;
+		padding: 0;
+		border: 0;
+		overflow: visible;
+		background: transparent;
+		color: inherit;
 	}
 
 	.menu-catcher {

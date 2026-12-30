@@ -21,7 +21,7 @@ const MENUS = {
 	card: ['Open', '-', 'Copy text', '-', 'Claim this task', '-', ...LANES, '-', 'Archive'],
 	project: ['Open', '-', 'Edit', 'Add sub-project', '-', 'Delete project…'],
 	day_entry: ['Open', '-', 'Copy text', '-', 'Edit', '-', 'Delete entry'],
-	picture: ['Open', 'Open in a new tab', '-', 'Copy picture', 'Download'],
+	picture: ['Open', '-', 'Copy picture', 'Download'],
 	room: ['Open', 'Open in a new tab', 'Open in a window', '-', 'Copy link', '-', 'Unfollow', '-', 'Tell me about:', 'Silent', 'Mentions', 'All Posts', 'Priority'],
 	document: ['Open', '-', 'Copy text'],
 	link: ['Open', '-', 'Copy link'],
@@ -50,6 +50,7 @@ try {
 		assert.equal(status, 200, JSON.stringify(body));
 		return body.id ?? body.channel_id;
 	};
+	const talk = await room('sabi-talk', 'text');
 	const rooms = { wiki: await room('sabi-wiki', 'wiki'), forum: await room('sabi-forum', 'forum'), project: await room('sabi-project', 'planning'), lore: 'ch_9065' };
 	const made = async (path, body) => { const answer = await api(path, { token: owner.token, body }); assert.ok(answer.status < 300, `${path} ${JSON.stringify(answer.body)}`); };
 	await made(`/wiki/${rooms.wiki}/pages`, { title: 'Herons', body: 'They stand still.' });
@@ -73,11 +74,8 @@ try {
 	}
 	const show = async (page, kind) => {
 		const at = await page.evaluate(async ({ kind, rooms }) => (await import('/src/lib/context-menu/things.fixture.ts')).showThing(kind, rooms), { kind, rooms });
-		const thing = page.locator(at).first();
-		// A phone shows the list of pages or the page, not both.
-		const pages = page.locator('#things .wiki-pages-toggle[aria-expanded=false]');
-		if (kind === 'wiki_page' && page.viewportSize().width < 600) await thing.or(pages).filter({ visible: true }).first().waitFor({ timeout: 20_000 });
-		if (await pages.isVisible()) await pages.click();
+		// A phone has the contents instead of the list beside the page.
+		const thing = page.viewportSize().width < 600 && kind === 'wiki_page' ? page.locator('#things .wiki-contents-page').first() : page.locator(at).first();
 		await thing.waitFor({ timeout: 20_000 });
 		return thing;
 	};
@@ -171,21 +169,46 @@ try {
 			await goes(page.getByRole('menuitem', { name: 'Open in a new tab' }), `/c/${rooms.forum}?ref=forum_post`, {});
 			assert.equal(await page.locator('#things [data-forum-row]').count(), 1, 'the list still stands here');
 		});
-		// What takes a thing away asks first, and doing nothing keeps it.
-		await right('the question before a delete', async () => {
-			const thing = await show(page, 'event');
-			await thing.click({ button: 'right' });
-			await page.getByRole('menuitem', { name: 'Delete event', exact: true }).click();
+		// What takes a thing away for good asks first, and doing nothing keeps it. A note only goes to the
+		// Trash; for a place the map around the list asks.
+		for (const kind of kinds.filter((kind) => /^(?:Delete|Remove|Archive)/.test(MENUS[kind].at(-1)) && kind !== 'place')) await right(`${kind}: the question before it goes`, async () => {
+			const thing = await show(page, kind);
+			await thing.click({ button: 'right', ...(kind === 'day_entry' ? { position: { x: 6, y: 6 } } : {}) });
+			await page.getByRole('menuitem', { name: MENUS[kind].at(-1), exact: true }).click();
 			const question = page.getByRole('alertdialog').or(page.getByRole('dialog')).first();
-			await question.waitFor();
+			await question.waitFor({ timeout: 4000 });
 			await page.keyboard.press('Escape');
 			await question.waitFor({ state: 'detached' });
 			assert.equal(await thing.count(), 1);
+		});
+		await right('Space on a link that opens the thing', async () => {
+			const thing = await show(page, 'file');
+			await thing.locator('a[data-thing-link]').first().focus();
+			await page.keyboard.press('Space');
+			await page.locator('#things [data-thing=file] a[aria-current=true]').waitFor();
 		});
 		assert.deepEqual(errors, [], 'errors on the page');
 		await page.context().close();
 		return kinds;
 	})();
+
+	// The picker in the message box lies in the browser's top layer, over everything with a z-index.
+	await right('an emote in the message box', async () => {
+		const page = await open(await app.device({ deviceScaleFactor: 1 }));
+		await page.goto(`${app.address}/?wabiNav=channel&channelId=${talk}`);
+		await page.getByRole('button', { name: 'Add emoji' }).first().click();
+		await page.locator('.composer .emoji-picker .emoji-btn').nth(3).click({ button: 'right' });
+		assert.deepEqual(await menu(page), MENUS.emote);
+		await app.picture(page, 'right-click-in-the-picker');
+		assert.ok(await page.locator('[role=menu]').evaluate((node) => {
+			const { left, top, width, height } = node.getBoundingClientRect();
+			return node.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+		}), 'nothing lies over the menu');
+		await page.getByRole('menuitem', { name: 'Add to favorites' }).click();
+		await page.locator('[role=menu]').waitFor({ state: 'detached' });
+		assert.ok(await page.locator('.composer .emoji-picker').isVisible(), 'the picker stays open');
+		await page.context().close();
+	});
 
 	const phone = await open(await app.device({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true }));
 	const touch = await phone.context().newCDPSession(phone);
@@ -221,6 +244,15 @@ try {
 		await close(phone);
 		await hold(box.x + 60, box.y + box.height + 80);
 		assert.equal(await phone.evaluate(() => window.__around), 1);
+	});
+
+	// A finger marks words with a long press: what somebody wrote keeps that.
+	await right('written words under a finger', async () => {
+		await show(phone, 'day_entry');
+		const words = await phone.locator('#things .jr-prose').first().boundingBox();
+		await hold(words.x + 20, words.y + words.height / 2);
+		assert.equal(await phone.locator('[role=menu]').count(), 0);
+		assert.equal(await phone.locator('#things .jr-prose').first().evaluate((node) => getComputedStyle(node).userSelect), 'text');
 	});
 
 	assert.deepEqual(wrong, []);

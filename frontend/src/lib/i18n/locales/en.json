@@ -622,6 +622,7 @@
     "role_reactions": "Role reactions…"
   },
   "thing_menu": {
+    "label": "What you can do",
     "open": "Open",
     "open_new_tab": "Open in a new tab",
     "open_browser": "Open in your browser",

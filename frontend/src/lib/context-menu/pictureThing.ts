@@ -20,7 +20,8 @@ export function pictureThing({ title, url, sealed, open, more }: {
 		title,
 		actions: () => ({
 			open,
-			newTab: sealed ? undefined : () => window.open(mediaUrl(url), '_blank', 'noopener'),
+			// A browser opens no address that is the picture itself.
+			newTab: sealed || /^(?:data|blob):/.test(url) ? undefined : () => window.open(mediaUrl(url), '_blank', 'noopener'),
 			copyPicture: canCopyPicture() ? () => copyPicture(bytes) : undefined,
 			share: shareFile(title, bytes),
 			download: () => downloadThing(title, bytes),

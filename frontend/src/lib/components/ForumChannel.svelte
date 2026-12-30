@@ -39,6 +39,7 @@
 	} from '$lib/forumView';
 	import { watchArrivals } from '$lib/arrivals';
 	import { forumShareItems } from '$lib/forumMenus';
+	import { toast } from '$lib/toast';
 	import { refActions, refEntry } from '$lib/context-menu/refThing';
 	import type { Thing } from '$lib/context-menu/openThing';
 	import { SUGGESTED_LABELS, countLabels, hasLabels, labelsAsSaved, labelsOf, sameLabel, uniqueLabels, type ForumLabel } from '$lib/forumLabels';
@@ -154,7 +155,10 @@
 		deletingPostId = post.post_id;
 		try {
 			const { failure } = await runAction(() => deleteForumPost(channel, post.thread_id, post.post_id), (ok) => ok);
-			if (failure) sayAtPost(post, reply ? 'delete-reply' : 'remove-thread', failure);
+			if (!failure) return;
+			// Removed from the list: there is no open post to say it at.
+			if (post.thread_id === selectedThreadId && !browsing && !showNewThread) sayAtPost(post, reply ? 'delete-reply' : 'remove-thread', failure);
+			else { const { title, text } = forumActionCopy('remove-thread'); toast(`${title}. ${text}`, { tone: 'error' }); }
 		} finally {
 			deletingPostId = null;
 		}

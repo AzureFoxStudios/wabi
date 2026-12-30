@@ -8,7 +8,7 @@
  * dots beside it: `<ThingDots thing={…} />` with the same object. The wheel button and Ctrl open its
  * address in a new tab, also where the row is no real link.
  *
- * The browser's own menu stays in text fields, on marked text, on links inside what somebody wrote,
+ * The browser's own menu stays in text fields, on marked text (with a finger on all that is written), on links inside what somebody wrote,
  * and with Shift and the right button. `data-thing-link` marks the link or the button in a row that opens
  * the thing: it belongs to the thing and not to what somebody wrote.
  */
@@ -36,6 +36,12 @@ function browsersOwn(node: HTMLElement, target: Element): boolean {
 	return !!link && link !== node && node.contains(link) && !link.hasAttribute('data-thing-link');
 }
 
+/** A finger marks words with a long press, so what somebody wrote keeps it. */
+function inWriting(node: HTMLElement, target: Element): boolean {
+	const writing = target.closest('.w-prose');
+	return !!writing && node.contains(writing);
+}
+
 function onMarkedText(target: Element): boolean {
 	const marked = window.getSelection();
 	return !!marked && !marked.isCollapsed && marked.toString().trim() !== '' && marked.containsNode(target, true);
@@ -56,9 +62,9 @@ export function thing(node: HTMLElement, given: Thing | null) {
 		const touch = (event as PointerEvent).pointerType === 'touch';
 		const pointer = touch || event.button === 2 || event.ctrlKey;
 		if (pointer && !touch && event.shiftKey) return;
-		if (!touch && onMarkedText(event.target)) return;
+		if (touch ? inWriting(node, event.target) : onMarkedText(event.target)) return;
 		const from = document.activeElement instanceof HTMLElement && node.contains(document.activeElement) ? document.activeElement : null;
-		if (!showThingMenu(current!, pointer ? { x: event.clientX, y: event.clientY } : { below: from ?? node }, from)) return;
+		if (!showThingMenu(current!, pointer ? { x: event.clientX, y: event.clientY } : { below: from ?? node }, from, node)) return;
 		event.preventDefault();
 		event.stopPropagation();
 	}
@@ -67,8 +73,8 @@ export function thing(node: HTMLElement, given: Thing | null) {
 	const press = longpress(node, {
 		onLongPress(event) {
 			const touch = event.touches[0] ?? event.changedTouches[0];
-			if (!touch || !mine(event.target) || browsersOwn(node, event.target)) return false;
-			return (held = showThingMenu(current!, { x: touch.clientX, y: touch.clientY }));
+			if (!touch || !mine(event.target) || browsersOwn(node, event.target) || inWriting(node, event.target)) return false;
+			return (held = showThingMenu(current!, { x: touch.clientX, y: touch.clientY }, null, node));
 		}
 	});
 	const onTouchStart = () => { held = false; };
@@ -91,7 +97,15 @@ export function thing(node: HTMLElement, given: Thing | null) {
 		if (event.button === 1 && mine(event.target) && !byItself(event.target) && current!.actions().href) event.preventDefault();
 	}
 
+	/** A link that opens the thing is a button to whoever uses the keyboard: Space presses it too. */
+	function onKey(event: KeyboardEvent): void {
+		if (event.key !== ' ' || event.defaultPrevented || !mine(event.target) || !event.target.matches('a[data-thing-link]')) return;
+		event.preventDefault();
+		(event.target as HTMLElement).click();
+	}
+
 	node.addEventListener('contextmenu', onContextMenu);
+	node.addEventListener('keydown', onKey);
 	node.addEventListener('click', onTabClick, { capture: true });
 	node.addEventListener('auxclick', onTabClick);
 	node.addEventListener('mousedown', onWheelDown);
@@ -106,6 +120,7 @@ export function thing(node: HTMLElement, given: Thing | null) {
 		destroy() {
 			press.destroy();
 			node.removeEventListener('contextmenu', onContextMenu);
+			node.removeEventListener('keydown', onKey);
 			node.removeEventListener('click', onTabClick, { capture: true });
 			node.removeEventListener('auxclick', onTabClick);
 			node.removeEventListener('mousedown', onWheelDown);

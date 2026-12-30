@@ -21,13 +21,15 @@ export interface OpenThing {
 	align: 'start' | 'end';
 	/** Gets the focus back when the menu closes. */
 	from: HTMLElement | null;
+	/** The thing itself, or its dots. */
+	over: HTMLElement | null;
 }
 
 export const openThing = writable<OpenThing | null>(null);
 
 type Where = { x: number; y: number } | { below: HTMLElement; align?: 'start' | 'end' };
 
-export function showThingMenu(thing: Thing, where: Where, from: HTMLElement | null = null): boolean {
+export function showThingMenu(thing: Thing, where: Where, from: HTMLElement | null = null, node: HTMLElement | null = null): boolean {
 	const items = buildThingMenu(thing.actions(), thingWorld());
 	if (!items.length) return false;
 	const below = 'below' in where ? where.below : null;
@@ -39,7 +41,8 @@ export function showThingMenu(thing: Thing, where: Where, from: HTMLElement | nu
 		y: 'y' in where ? where.y : 0,
 		anchor: box ? { left: box.left, top: box.top, right: box.right, bottom: box.bottom } : null,
 		align: ('align' in where && where.align) || 'start',
-		from: from ?? below
+		from: from ?? below,
+		over: node ?? below
 	});
 	return true;
 }
