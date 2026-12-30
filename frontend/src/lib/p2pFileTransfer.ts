@@ -12,6 +12,7 @@
 import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
 import { onAuthSessionCleared } from './authSession';
+import { isDetachedWindow } from './detachedSession';
 import { livePresenceForUser } from './dmPresentation';
 import {
 	activeTransfers,
@@ -589,6 +590,8 @@ function offerGone(id: string, why: string): void {
 }
 
 export function handleP2PIncomingOffer(data: { transferId: string; senderId: string; senderUsername: string; offer: RTCSessionDescriptionInit; fileName: string; fileSize: number }): void {
+	// A panel in a window of its own has no list of them. The main window gets this one too.
+	if (isDetachedWindow()) return;
 	const id = data.transferId;
 	const known = get(incomingFileOffers).find((listed) => listed.id === id);
 	const run = runs.get(id);

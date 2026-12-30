@@ -260,6 +260,18 @@ describe('a file that comes straight from another device', () => {
 		expect(listed()).toEqual(['plan.txt']);
 	});
 
+	test('is left to the main window where this is only a panel in a window of its own', () => {
+		Object.assign(globalThis, { window: { location: { pathname: '/detached' } } });
+		try {
+			offer('small');
+		} finally {
+			Reflect.deleteProperty(globalThis, 'window');
+		}
+		expect(listed()).toEqual([]);
+		offer('main');
+		expect(listed()).toEqual(['plan.txt']);
+	});
+
 	test('is refused in words the other side hears', () => {
 		offer('no');
 		reject('no');
