@@ -87,7 +87,7 @@ fn write_older_files(data: &Path, target: &Path) -> anyhow::Result<()> {
     })?;
     let small = write_old_file(&file, target)
         .map_err(|error| error.context(format!("{OLD_FILE} cannot be written")))
-        .and_then(|()| moved_files::write_old_files(&file, target));
+        .and_then(|()| crate::moved_files::write_old_files(&file, target));
     let small = match small {
         Ok(others) => [vec![OLD_FILE], others].concat().join(", "),
         Err(error) => {

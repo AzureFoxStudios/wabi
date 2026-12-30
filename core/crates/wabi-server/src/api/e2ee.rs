@@ -1113,7 +1113,7 @@ mod tests {
         assert_eq!(validate_outbound_message(&state, "dm-test", 1, "hello").await.unwrap_err(), REGISTRY_UNAVAILABLE);
         assert!(room_is_enabled(&state, "dm-test").is_err());
         assert!(mark_new_room_pending(&state, "dm-test", 1).await.is_err());
-        let kept = state.wdb.engine().projection_state().get(server_notes::TABLE, "encrypted_rooms\0dm-test").unwrap();
+        let kept = state.wdb.engine().projection_state().get(server_notes::TABLE, b"encrypted_rooms\0dm-test").unwrap();
         assert_eq!(kept.unwrap(), b"{private-canary");
         // Another private room does not suffer from it, and an ordinary one is not looked up.
         mark_new_room_pending(&state, "dm-other", 1).await.unwrap();

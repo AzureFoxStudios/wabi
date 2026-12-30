@@ -14,7 +14,7 @@ pub async fn write_note(state: &AppState, list: &str, key: &str, text: impl ToSt
 
 /// The text of a document.
 pub fn read_note(state: &AppState, list: &str, key: &str) -> Option<String> {
-    let found = state.wdb.engine().projection_state().get(notes::TABLE, format!("{list}\0{key}")).unwrap();
+    let found = state.wdb.engine().projection_state().get(notes::TABLE, format!("{list}\0{key}").as_bytes()).unwrap();
     found.map(|text| String::from_utf8(text).unwrap())
 }
 
