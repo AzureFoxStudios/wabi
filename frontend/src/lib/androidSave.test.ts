@@ -2,9 +2,9 @@
 import { beforeEach, expect, mock, test } from 'bun:test';
 import { get } from 'svelte/store';
 
-let asked: [string, any][] = [];
+let asked: [string, any][] = [], refuses = false;
 mock.module('$lib/tauri-platform', () => ({ getTauriPlatform: () => 'android', isDesktopTauri: () => false, isMobileTauri: () => true, isTauriRuntime: () => true, isMainWindow: () => true }));
-mock.module('@tauri-apps/api/core', () => ({ invoke: async (command: string, args: unknown) => { asked.push([command, args]); return command === 'phone_share_begin' ? 'one' : null; } }));
+mock.module('@tauri-apps/api/core', () => ({ Channel: class {}, invoke: async (command: string, args: unknown) => { if (refuses) throw new Error('no app takes this'); asked.push([command, args]); return command === 'phone_share_begin' ? 'one' : null; } }));
 (globalThis as any).FileReader ??= class {
 	result = ''; onload = () => {};
 	async readAsDataURL(piece: Blob) { this.result = `data:;base64,${Buffer.from(await piece.arrayBuffer()).toString('base64')}`; this.onload(); }
@@ -12,7 +12,7 @@ mock.module('@tauri-apps/api/core', () => ({ invoke: async (command: string, arg
 const { download, saveToComputer, workspaceExportState } = await import('./workspaces/fileExport');
 const { installOutsideLinks } = await import('./outsideLinks');
 
-beforeEach(() => { asked = []; });
+beforeEach(() => { asked = []; refuses = false; });
 const commands = () => asked.map(([command]) => command);
 const shared = async () => {
 	while (!commands().includes('phone_share_open')) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -24,6 +24,43 @@ test('the file goes there under a safe name and a kind that other apps know, and
 	expect(commands()).toEqual(['phone_share_begin', 'phone_share_add', 'phone_share_open']);
 	expect(Buffer.from(asked[1][1].data, 'base64').toString()).toBe('สวัสดี');
 	expect(asked[2][1].files).toEqual([{ name: 'my_notes.txt', mime: 'text/plain' }]);
+});
+
+test('it waits until Wabi is in front again: Android opens nothing for an app behind another one, and does not say so', async () => {
+	const before = globalThis.document;
+	const page = { visibilityState: 'hidden', look: () => {}, addEventListener(_: string, look: () => void) { page.look = look; }, removeEventListener() {} };
+	globalThis.document = page as never;
+	try {
+		const saving = saveToComputer('film.mp4', new Blob(['film']));
+		while (!commands().includes('phone_share_add')) await Bun.sleep(1);
+		page.look();
+		await Bun.sleep(0);
+		expect(commands()).not.toContain('phone_share_open');
+		page.visibilityState = 'visible';
+		page.look();
+		await saving;
+		expect(commands()).toContain('phone_share_open');
+	} finally { globalThis.document = before; }
+});
+
+/** What `act` answers, and the links it pressed: a download in a browser. */
+async function pressing<T>(act: () => Promise<T>): Promise<{ answer: T; pressed: string[] }> {
+	const before = globalThis.document, pressed: string[] = [];
+	globalThis.document = { createElement: () => ({ href: '', click() { pressed.push(this.href); }, remove() {} }), body: { appendChild() {} } } as never;
+	try { return { answer: await act(), pressed }; } finally { globalThis.document = before; }
+}
+
+test('the picture of a payment goes there, and nothing says that it was saved', async () => {
+	const { savePaymentQrImage } = await import('./payments/paymentSheetActions');
+	const { answer, pressed } = await pressing(() => savePaymentQrImage('data:image/png;base64,AA=='));
+	expect(pressed).toEqual(['data:image/png;base64,AA==']);
+	expect(answer).toEqual({});
+});
+
+test('what the share sheet does not take is not called saved: a download opens the same sheet again', async () => {
+	const { shareOut } = await import('./share/shareOut');
+	refuses = true;
+	expect(await pressing(() => shareOut({ files: [new File(['x'], 'a.jpg')] }))).toEqual({ answer: 'failed', pressed: [] });
 });
 
 test('an export of a document goes there too, and nobody is sent to the downloads of a browser', async () => {

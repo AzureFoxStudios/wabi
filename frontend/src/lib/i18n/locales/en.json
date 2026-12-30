@@ -1903,10 +1903,10 @@
     "save_failed": "That couldn’t be saved. Try again, or choose another folder."
   },
   "embed_notice": {
-    "title": "{name} can’t be shown inside the desktop app",
+    "title": "{name} can’t be shown inside the app",
     "text": "It opens in your own browser instead.",
     "open": "Open in browser",
-    "save_text": "Save it to look at it on this computer.",
+    "save_text": "Save it to look at it on this device.",
     "save": "Save the file"
   },
   "error_page": {
@@ -10747,8 +10747,7 @@
   },
   "refused_on_phone": {
     "microphone": "Wabi may not use the microphone. Allow it in your phone's settings: Apps › Wabi › Permissions.",
-    "camera": "Wabi may not use the camera. Allow it in your phone's settings: Apps › Wabi › Permissions.",
-    "both": "Wabi may not use the microphone or the camera. Allow both in your phone's settings: Apps › Wabi › Permissions."
+    "camera": "Wabi may not use the camera. Allow it in your phone's settings: Apps › Wabi › Permissions."
   },
   "phone_share": {
     "title": "Share to Wabi",

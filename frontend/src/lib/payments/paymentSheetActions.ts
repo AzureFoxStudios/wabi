@@ -1,6 +1,7 @@
 import QRCode from 'qrcode';
 import { brandName } from '$lib/branding';
 import { formatMinorAmount, parseMajorAmountInput } from '$lib/payments/paymentAmounts';
+import { getTauriPlatform } from '$lib/tauri-platform';
 import {
 	getPaymentAccess,
 	getPaymentIntent,
@@ -55,11 +56,13 @@ export async function savePaymentQrImage(source: string, intentId?: string): Pro
 
 	const anchor = document.createElement('a');
 	anchor.download = `wabi-payment-${intentId || 'intent'}.png`;
+	// Android opens the share sheet for it and does not say what became of the picture.
+	const saved: PaymentActionResult = getTauriPlatform() === 'android' ? {} : { actionInfo: 'QR image saved.' };
 	try {
 		if (source.startsWith('data:')) {
 			anchor.href = source;
 			anchor.click();
-			return { actionInfo: 'QR image saved.' };
+			return saved;
 		}
 
 		const response = await fetch(source);
@@ -69,7 +72,7 @@ export async function savePaymentQrImage(source: string, intentId?: string): Pro
 		anchor.href = objectUrl;
 		anchor.click();
 		URL.revokeObjectURL(objectUrl);
-		return { actionInfo: 'QR image saved.' };
+		return saved;
 	} catch {
 		anchor.href = source;
 		anchor.target = '_blank';

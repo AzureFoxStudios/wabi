@@ -12,6 +12,7 @@ import { glanceMediaKind } from './glanceTarget';
 import { MAX_NATIVE_EXPORT_BYTES } from './workspaces/fileExportCore';
 import { closedToOthers } from './tunnelDoor';
 import { modelPreviewKind } from './modelAttachmentPolicy';
+import { getTauriPlatform } from './tauri-platform';
 
 export type UploadViewer = 'glance' | 'model' | 'reader';
 export type UploadOutcome = 'shown' | 'browser' | 'saved' | 'downloads' | 'cancelled' | 'failed';
@@ -44,6 +45,8 @@ export type OpenUploadDeps = {
 	fetch: (url: string) => Promise<Response>;
 	browser: (url: string) => Promise<unknown>;
 	save: (name: string, blob: Blob) => Promise<UploadOutcome>;
+	/** The most bytes for which `save` asks the person first. */
+	most: number;
 };
 
 export type OpenUploadOptions = {
@@ -83,7 +86,7 @@ export async function openUpload(address: string, options: OpenUploadOptions = {
 		if (!response.ok) return 'failed';
 		const blob = await response.blob();
 		// What is too big for the save window is saved without a question: not for a stranger's server.
-		if (!server && blob.size > MAX_NATIVE_EXPORT_BYTES) return 'failed';
+		if (!server && blob.size > deps.most) return 'failed';
 		return await deps.save(options.name || stored, blob);
 	} catch {
 		// The reason can hold the address, so it is not written down.
@@ -114,7 +117,9 @@ const realDeps: OpenUploadDeps = {
 		const { saveToComputer } = await import('./workspaces/fileExport');
 		const phase = await saveToComputer(name, blob);
 		return phase === 'saved' || phase === 'cancelled' ? phase : phase === 'download-requested' ? 'downloads' : 'failed';
-	}
+	},
+	// Android's share sheet always asks.
+	most: getTauriPlatform() === 'android' ? Infinity : MAX_NATIVE_EXPORT_BYTES
 };
 
 /** Open a file and say how it went, where the screen does not show it by itself. */

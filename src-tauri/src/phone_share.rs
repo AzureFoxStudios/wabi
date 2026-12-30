@@ -5,7 +5,8 @@
 //! - `shared-in/<id>/<number>`: copied from another app or picked, deleted once
 //!   the page has it;
 //! - `shared-out/<id>/<number>/<name>`: written by the page for the share sheet.
-//!   The other app reads it after the sheet closed, so it stays a day.
+//!   The other app reads it after the sheet closed, so it stays a day, and goes
+//!   with the next share or start of Wabi after that.
 //!
 //! No path from the page is used: an id and a number are checked, a name is cleaned.
 use serde::{Deserialize, Serialize};
@@ -34,6 +35,10 @@ pub(crate) fn init<R: Runtime>() -> TauriPlugin<R> {
                 use tauri::Manager;
                 let handle = _api.register_android_plugin("chat.wabi.app", "PhoneSharePlugin")?;
                 _app.manage(Phone(handle));
+                // Here too, for whoever never shares again.
+                if let Ok(root) = folder(_app, "shared-out") {
+                    forget_old(&root);
+                }
             }
             Ok(())
         })

@@ -21,8 +21,8 @@ pub(crate) const POP_OUT: &str = "detached-";
 const POP_OUT_COMMANDS: [&str; 2] = ["open_external_url", "get_platform"];
 const REFUSED: &str = "This command is available only to Wabi's own page in its own window";
 
-/// Whether an address is the app bundled with this binary, or the dev server of
-/// a debug build.
+/// Whether an address is the app bundled with this binary, or with `development`
+/// the dev server.
 pub(crate) fn is_own_page(url: &Url, development: bool) -> bool {
     if !url.username().is_empty() || url.password().is_some() {
         return false;
@@ -103,7 +103,9 @@ pub(crate) fn never_show_files<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
 /// that shows the page (wry's `RustWebChromeClient`) hands them to whatever page
 /// asks. A site opened in Wabi's window could listen, so none gets in. Nor does a
 /// link for another program (`mailto:`): the window would show an error in place of
-/// Wabi. The page hands both on to the phone (`outsideLinks.ts`).
+/// Wabi. The page hands both on to the phone (`outsideLinks.ts`). Android does not
+/// ask here about a form that is sent with POST. The app has none, and what other
+/// people write is shown without its forms.
 fn may_show(url: &Url, android: bool) -> bool {
     if android {
         is_own_page(url, false) || url.as_str() == "about:blank"
@@ -162,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn the_dev_server_counts_in_debug_builds_only() {
+    fn the_dev_server_counts_only_when_told_so() {
         assert!(may("main", "http://localhost:5173/", "greet", true));
         assert!(!may("main", "http://localhost:5173/", "greet", false));
         assert!(!may("main", "http://127.0.0.1:5173/", "greet", true));

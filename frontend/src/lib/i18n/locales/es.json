@@ -1903,10 +1903,10 @@
     "save_failed": "No se pudo guardar. Inténtalo de nuevo o elige otra carpeta."
   },
   "embed_notice": {
-    "title": "{name} no se puede mostrar dentro de la aplicación de escritorio",
+    "title": "{name} no se puede mostrar dentro de la aplicación",
     "text": "Se abre en tu propio navegador.",
     "open": "Abrir en el navegador",
-    "save_text": "Guárdalo para verlo en este equipo.",
+    "save_text": "Guárdalo para verlo en este dispositivo.",
     "save": "Guardar el archivo"
   },
   "error_page": {
@@ -10747,8 +10747,7 @@
   },
   "refused_on_phone": {
     "microphone": "Wabi no puede usar el micrófono. Permítelo en los ajustes del teléfono: Aplicaciones › Wabi › Permisos.",
-    "camera": "Wabi no puede usar la cámara. Permítelo en los ajustes del teléfono: Aplicaciones › Wabi › Permisos.",
-    "both": "Wabi no puede usar el micrófono ni la cámara. Permite los dos en los ajustes del teléfono: Aplicaciones › Wabi › Permisos."
+    "camera": "Wabi no puede usar la cámara. Permítelo en los ajustes del teléfono: Aplicaciones › Wabi › Permisos."
   },
   "phone_share": {
     "title": "Compartir en Wabi",

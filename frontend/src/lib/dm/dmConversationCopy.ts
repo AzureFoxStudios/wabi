@@ -17,7 +17,7 @@
  */
 import type { E2eeRoomStatus } from '../e2ee';
 import { privacyWords } from '../privacy/privacyState';
-import { refusedOnPhone } from '../refusedOnPhone';
+import { callRefusedOnPhone } from '../refusedOnPhone';
 import { DEFAULT_DM_RETENTION, MESSAGE_RETENTION_LABELS, MESSAGE_RETENTION_PRESETS } from '../../../../shared/messageRetention.js';
 
 // ---------------------------------------------------------------------------- sending paused
@@ -276,7 +276,7 @@ export function dmCallStartError(error: unknown, withVideo: boolean): string {
 	}
 	const device = withVideo ? 'camera and microphone' : 'microphone';
 	if (name === 'NotAllowedError' || name === 'SecurityError' || message.includes('permission') || message.includes('denied')) {
-		return refusedOnPhone(withVideo ? 'both' : 'microphone') ?? `Couldn’t use your ${device}. Allow access in your browser, then try again.`;
+		return callRefusedOnPhone(error) ?? `Couldn’t use your ${device}. Allow access in your browser, then try again.`;
 	}
 	if (name === 'NotFoundError' || name === 'NotReadableError' || message.includes('device not found') || message.includes('could not start')) {
 		return `No ${device} is available. Connect one, then try again.`;
