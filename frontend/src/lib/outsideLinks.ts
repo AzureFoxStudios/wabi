@@ -1,5 +1,5 @@
 /**
- * Links, in the desktop app only.
+ * Links, in the desktop app and the Android app.
  *
  * The app's window has no address bar and no way back, so another site must not
  * load in it, and `target="_blank"` does nothing there. Web, mail and phone links
@@ -9,6 +9,7 @@
  * What a save button saves goes through the system's save window. The browser
  * part of macOS throws a download away without a word when the app does not take
  * it (`wry`, `navigation_policy`), and on every system a save should look the same.
+ * The Android app does the same with a download; there the share sheet takes it.
  */
 import { bytesAt, rememberBlobUrls } from './fileLinks/localFiles';
 import { realUrl } from './fileLinks/uploadLinks';

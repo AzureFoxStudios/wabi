@@ -1,6 +1,6 @@
 import { writable } from 'svelte/store';
-import { isDesktopTauri } from '$lib/tauri-platform';
-import { createFileExporter, MAX_NATIVE_EXPORT_BYTES, type ExportPorts, type ExportState } from './fileExportCore';
+import { getTauriPlatform, isDesktopTauri } from '$lib/tauri-platform';
+import { createFileExporter, exportFileName, MAX_NATIVE_EXPORT_BYTES, type ExportPorts, type ExportState } from './fileExportCore';
 
 // Status contains no path, title, document content, account ID or retained Blob.
 export const workspaceExportState=writable<ExportState>({phase:'idle',message:''});
@@ -27,6 +27,13 @@ const exporter=createFileExporter(ports);
  * status line stays as it is; the caller tells the person. What is too big for
  * the save window goes to the downloads folder. */
 export async function saveToComputer(name:string,blob:Blob):Promise<ExportState['phase']> {
+    // The Android app has no save window, and a download ends nowhere there. The share sheet can
+    // save too. It does not say what became of the file, so there is nothing to tell the person.
+    if(getTauriPlatform()==='android'){
+        const {openAndroidShareSheet}=await import('$lib/share/androidShare');
+        await openAndroidShareSheet({files:[new File([blob],exportFileName(name),{type:blob.type})]});
+        return 'cancelled';
+    }
     const quiet={...ports,desktop:()=>ports.desktop()&&blob.size<=MAX_NATIVE_EXPORT_BYTES,state:()=>{}};
     return (await createFileExporter(quiet).save(name,blob)).phase;
 }

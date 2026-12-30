@@ -1894,7 +1894,7 @@
   },
   "outside_link": {
     "failed": "That link couldn’t be opened in your browser.",
-    "system_failed": "No program on this computer opened that link.",
+    "system_failed": "No app on this device opened that link.",
     "refused": "Wabi doesn’t open this kind of link.",
     "file_saved": "The file is saved.",
     "file_downloads": "The file is on its way to your downloads folder.",

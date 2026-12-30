@@ -4,7 +4,7 @@ import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 import { isDetachedWindow, keepDetachedSessionAlive, startDetachedSession } from '$lib/detachedSession';
 import { installAuthKeepAlive } from '$lib/authKeepAlive';
 import { installOutsideLinks } from '$lib/outsideLinks';
-import { isDesktopTauri, isMainWindow } from '$lib/tauri-platform';
+import { getTauriPlatform, isDesktopTauri, isMainWindow } from '$lib/tauri-platform';
 import { installTunnelDoor } from '$lib/tunnelDoor';
 import { installShowcaseBoundary } from '$lib/showcase/boundary';
 
@@ -16,6 +16,9 @@ export const init: ClientInit = async () => {
 		// First of all requests: over private access none gets through without the key.
 		const { invoke } = await import('@tauri-apps/api/core');
 		await installTunnelDoor(() => invoke('tailcat_status'), isMainWindow());
+	} else if (getTauriPlatform() === 'android') {
+		// Its window lets no other site in (own_page.rs): a link there would do nothing.
+		installOutsideLinks();
 	}
 	if (isDetachedWindow()) {
 		// A window opened from the main one borrows its session (detachedSession.ts); never read or renew it here.

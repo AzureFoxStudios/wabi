@@ -85,17 +85,23 @@ pub(crate) fn only_own_pages<R: Runtime>(
 }
 
 /// A file dropped on a window opens in it where the page does not stop that, and
-/// Wabi would be gone. No page of ours ever goes to a file.
+/// Wabi would be gone. No page of ours ever goes to a file. On Android no other
+/// site either (`may_show`).
 pub(crate) fn never_show_files<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("never-show-files").on_navigation(|webview, url| {
         use tauri::Manager;
         // Nor to the door of the private tunnel: it would turn the window away, and Wabi would be gone.
-        may_show(url) && webview.try_state::<crate::tailcat::TailcatState>().is_none_or(|door| door.key_header(url).is_none())
+        may_show(url, cfg!(target_os = "android"), cfg!(debug_assertions)) && webview.try_state::<crate::tailcat::TailcatState>().is_none_or(|door| door.key_header(url).is_none())
     }).build()
 }
 
-fn may_show(url: &Url) -> bool {
-    url.scheme() != "file"
+/// On Android the microphone and the camera are given to the app, and the part
+/// that shows the page (wry's `RustWebChromeClient`) hands them to whatever page
+/// asks. A site opened in Wabi's window could listen, so none gets in: a link to
+/// one opens in the person's browser (`outsideLinks.ts`).
+fn may_show(url: &Url, android: bool, development: bool) -> bool {
+    let another_site = matches!(url.scheme(), "http" | "https") && !is_own_page(url, development);
+    url.scheme() != "file" && !(android && another_site)
 }
 
 #[cfg(test)]
@@ -105,7 +111,25 @@ mod tests {
     #[test]
     fn a_window_never_opens_a_file_of_the_computer() {
         for (url, may) in [("file:///home/someone/notes.txt", false), ("FILE:///C:/x", false), ("tauri://localhost/", true), ("http://tauri.localhost/", true), ("about:blank", true)] {
-            assert_eq!(may_show(&Url::parse(url).unwrap()), may, "{url}");
+            for android in [false, true] {
+                assert_eq!(may_show(&Url::parse(url).unwrap(), android, false), may, "{url}");
+            }
+        }
+    }
+
+    #[test]
+    fn on_android_no_other_site_gets_into_the_window_that_may_listen() {
+        for (url, may) in [
+            ("https://example.com/", false),
+            ("http://192.168.1.5:3001/uploads/a.png", false),
+            ("http://tauri.localhost:8080/", false),
+            ("https://tauri.localhost.evil.invalid/", false),
+            ("http://localhost:5173/", false),
+            ("http://tauri.localhost/personal", true),
+        ] {
+            assert_eq!(may_show(&Url::parse(url).unwrap(), true, false), may, "{url}");
+            // The computer's window has other locks (`linux_media.rs`, the system's own question).
+            assert!(may_show(&Url::parse(url).unwrap(), false, false), "{url}");
         }
     }
 

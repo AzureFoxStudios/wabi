@@ -1,5 +1,5 @@
-//! Sharing with other apps and the phone's own photo picker, for the Android
-//! app (`PhoneSharePlugin.kt`). The page moves files in pieces through here;
+//! Sharing with other apps, links that open in another app and the phone's own
+//! photo picker, for the Android app (`PhoneSharePlugin.kt`). The page moves files in pieces through here;
 //! the native part only ever sees two folders in the app's cache:
 //!
 //! - `shared-in/<id>/<number>`: copied from another app or picked, deleted once
@@ -218,6 +218,12 @@ pub async fn phone_share_add(app: AppHandle, id: String, index: u32, data: Strin
 pub async fn phone_share_open(app: AppHandle, id: String, text: String, files: Vec<OutgoingFile>) -> Result<(), String> {
     let files = name_files(&folder(&app, "shared-out")?, &id, files)?;
     phone(&app, "open", serde_json::json!({ "text": text, "files": files })).await.map(|_| ())
+}
+
+/// Hand an address to another app. `open_external_url` has looked at its kind.
+#[cfg(mobile)]
+pub(crate) async fn visit<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<(), String> {
+    phone(app, "visit", serde_json::json!({ "url": url })).await.map(|_| ())
 }
 
 #[cfg(test)]

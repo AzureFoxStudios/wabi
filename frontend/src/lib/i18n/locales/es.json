@@ -1894,7 +1894,7 @@
   },
   "outside_link": {
     "failed": "No se pudo abrir el enlace en tu navegador.",
-    "system_failed": "Ningún programa de este equipo abrió ese enlace.",
+    "system_failed": "Ninguna aplicación de este dispositivo abrió ese enlace.",
     "refused": "Wabi no abre este tipo de enlace.",
     "file_saved": "El archivo se guardó.",
     "file_downloads": "El archivo va camino de tu carpeta de descargas.",

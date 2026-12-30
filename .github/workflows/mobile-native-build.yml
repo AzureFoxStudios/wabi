@@ -168,7 +168,7 @@ jobs:
           ls -lh "$APK"
 
       # Android refuses a right that the APK does not list, and asks nobody: a call without sound.
-      - name: Check that the APK asks for microphone and camera
+      - name: Check that the APK asks for what a call needs
         shell: bash
         env:
           APK: ${{ steps.apk.outputs.path }}
@@ -178,7 +178,7 @@ jobs:
           RIGHTS="$("$AAPT2" dump permissions "$APK")"
           echo "$RIGHTS"
           MISSING=""
-          for right in RECORD_AUDIO MODIFY_AUDIO_SETTINGS CAMERA; do
+          for right in RECORD_AUDIO MODIFY_AUDIO_SETTINGS CAMERA ACCESS_NETWORK_STATE; do
             grep -Fxq "uses-permission: name='android.permission.$right'" <<< "$RIGHTS" || MISSING+=" $right"
           done
           [ -z "$MISSING" ] || { echo "::error::The APK does not ask for:$MISSING"; exit 1; }

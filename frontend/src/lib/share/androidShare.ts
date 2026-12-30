@@ -77,7 +77,8 @@ export async function openAndroidShareSheet(what: { text?: string; files?: File[
 		for (let offset = 0; offset === 0 || offset < file.size; offset += PIECE) {
 			await (await tauri()).invoke('phone_share_add', { id, index, data: await base64(file.slice(offset, offset + PIECE)) });
 		}
-		files.push({ name: file.name, mime: file.type });
+		// Android looks for apps by the bare kind: with "; charset=utf-8" behind it, some that take text are missing.
+		files.push({ name: file.name, mime: file.type.split(';')[0].trim() });
 	}
 	await (await tauri()).invoke('phone_share_open', { id, text: what.text ?? '', files });
 }
