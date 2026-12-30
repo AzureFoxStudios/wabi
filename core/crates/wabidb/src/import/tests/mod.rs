@@ -405,7 +405,10 @@ async fn a_new_server_with_the_same_changes_has_the_same_rows() {
         engine.run_command(change).await.unwrap();
     }
     let mut found = rows(engine.projection_state());
-    found.retain(|row| !row.starts_with(test_poison::INDEX));
+    // A new server knows from the beginning that nobody has chosen a keep time. After
+    // a move the server says so, when it has read the older version's file.
+    let only_here = [test_poison::INDEX, keep_times::TABLE];
+    found.retain(|row| !only_here.iter().any(|table| row.starts_with(table)));
     assert_same(&found, &expected(), "a new server");
     assert_eq!(engine.applied_commit_seq(), WRITTEN);
 }
