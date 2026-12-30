@@ -43,6 +43,8 @@ export const roomUsed = (kind: PictureKind): number => onTheLine(STEPS[kind][0],
 
 /** A better step than the one in use has to fit with this to spare, or the picture would go to and fro. */
 const TO_SPARE = 1.15;
+/** The sound of a shared screen, in bytes a second on the line: as much as a voice. It counts as a part of the picture. */
+export const SCREEN_SOUND = 15_500;
 /** So much and it is this step, whatever it was before. */
 export const roomFor = (step: PictureStep): number => roomNeeded(step) * TO_SPARE;
 
@@ -105,7 +107,8 @@ export class Allowance {
 		if (strain) {
 			this.strained += strain;
 			if (this.strained < 2 || now - this.cutAt < AFTER_A_CUT_MS) return false;
-			this.calmFor = this.cutAt !== -Infinity && now - this.raisedAt < TOO_SOON_MS ? Math.min(LONGEST_CALM_MS, this.calmFor * 2) : FIRST_CALM_MS;
+			// Only the first cut after a step up says something about that step.
+			if (this.cutAt !== -Infinity && this.raisedAt > this.cutAt) this.calmFor = now - this.raisedAt < TOO_SOON_MS ? Math.min(LONGEST_CALM_MS, this.calmFor * 2) : FIRST_CALM_MS;
 			this.atMost(Math.min(this.value * 0.7, carries * 0.9));
 			this.cutAt = this.calmSince = now;
 			this.strained = 0;

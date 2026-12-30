@@ -78,6 +78,8 @@ export class PictureSender {
 	private broken = false;
 	/** The settings changed since the last picture. */
 	private changed = false;
+	/** Points of the largest picture so far. */
+	private largest = 0;
 	/** The source has something that was not sent yet. */
 	private fresh = false;
 	private sharpen = 0;
@@ -151,11 +153,17 @@ export class PictureSender {
 			error: (error: unknown) => {
 				this.host.count(this.source, 'encodeErrors');
 				this.host.fail(error);
-				// It is closed after that. A new one goes on, unless this one did not last either.
-				this.encoder = !this.stopped && performance.now() - this.encoderSince > NEW_ENCODER_AFTER_MS ? this.newEncoder() : null;
-				this.changed = this.fullWanted = true;
+				this.encoder = null; // it is closed after that
+				this.renewEncoder();
 			}
 		});
+	}
+
+	/** One that did not last either is not followed at once. */
+	private renewEncoder(): void {
+		if (this.stopped || performance.now() - this.encoderSince < NEW_ENCODER_AFTER_MS) return;
+		this.encoder = this.newEncoder();
+		this.changed = this.fullWanted = true;
 	}
 
 	/** Browsers that do not count pictures say when they show one, but only while somebody looks at the page. */
@@ -195,22 +203,31 @@ export class PictureSender {
 		else if (performance.now() - this.fullAt >= unless) this.asked = true;
 	}
 
-	/** What waits is not sent any more. */
+	/** What waits is not sent any more, and only a full picture can follow. */
 	drop(): void {
 		if (!this.waiting.length) return;
 		this.waiting.length = 0;
-		this.broken = true;
+		this.broken = this.fullWanted = true;
+	}
+
+	/** What is said about it has changed: that goes along with the next picture, also when it shows nothing new. */
+	tell(weak: 'small' | 'still' | null): void {
+		if (weak !== this.weak) this.sharpen = Math.max(this.sharpen, 1);
+		this.weak = weak;
 	}
 
 	private tick(): void {
 		if (!this.active) return;
 		this.host.goOn();
 		const { step } = this, now = performance.now();
+		if (!this.encoder) this.renewEncoder();
 		if (!step || !this.video || !this.encoder || !this.host.canSend()) return;
 		if (now - this.takenAt < (1000 / step.fps) * 0.9 && !this.fullWanted) return;
-		if (this.hasNew(now)) {
+		const isNew = this.hasNew(now);
+		if (isNew) {
 			this.fresh = true;
-			this.sharpen = this.source === 'screen' ? SHARP_AFTER : 0;
+			// Maybe new: that is worth a look, but it does not begin anew to get sharp.
+			if (isNew !== 'maybe') this.sharpen = this.source === 'screen' ? SHARP_AFTER : 0;
 		}
 		const sinceFull = now - this.fullAt;
 		if (sinceFull > this.fullPause(this.fresh ? FULL_EVERY_MS[this.source] : STILL_FULL_EVERY_MS, 10) || (this.asked && sinceFull > this.fullPause(1_000, 2))) this.fullWanted = true;
@@ -227,16 +244,16 @@ export class PictureSender {
 	private fullPause(least: number, times: number): number { return Math.max(least, times * 1000 * this.fullBytes / (this.kilobits * PER_KILOBIT)); }
 
 	/** A screen that stands still gives nothing new. */
-	private hasNew(now: number): boolean {
+	private hasNew(now: number): boolean | 'maybe' {
 		const count = this.video!.getVideoPlaybackQuality?.().totalVideoFrames ?? 0, moves = this.source === 'camera';
 		if (count) this.counts = true;
+		const sure = this.counts ? count !== this.counted : this.announced;
 		// Behind another tab a count that stands still may only mean that nobody counts.
-		const unsure = moves || document.hidden === true;
-		const fresh = this.counts ? count !== this.counted || (unsure && now - this.newAt > (moves ? 250 : 1000)) : this.announced || unsure;
-		if (fresh) this.newAt = now;
+		const maybe = (moves || document.hidden === true) && (!this.counts || now - this.newAt > (moves ? 250 : 1000));
+		if (sure || maybe) this.newAt = now;
 		this.counted = count;
 		this.announced = false;
-		return fresh;
+		return sure || (maybe && 'maybe');
 	}
 
 	private take(now: number): void {
@@ -279,12 +296,13 @@ export class PictureSender {
 	}
 
 	private reshape({ width, height }: { width: number; height: number }): void {
-		const canvas = this.canvas!, before = canvas.width / canvas.height;
-		// Older apps draw everything into the shape of the first picture: they begin anew with this one.
-		if (this.seq && Math.abs(before / (width / height) - 1) > 0.05) {
+		const canvas = this.canvas!, before = canvas.width / canvas.height, points = width * height;
+		// Older apps draw everything into the first picture they got, its shape and its size: they begin anew with this one.
+		if (this.seq && (Math.abs(before / (width / height) - 1) > 0.05 || points > this.largest * 1.1)) {
 			this.drop();
 			this.host.say({ source: this.source, goesOn: true });
 		}
+		this.largest = Math.max(this.largest, points);
 		canvas.width = width;
 		canvas.height = height;
 		this.configure();

@@ -483,7 +483,7 @@ export class WabidbMediaRelay {
           if (last == null || env.seq > last) this.lastSeqByUser.set(streamKey, env.seq);
         }
         this.handleIncomingMedia(streamKey, env, isScreenAudio);
-        this.videoLane?.voiceCame(env.payload);
+        this.videoLane?.voiceCame(env);
       };
       this.socket.on('wabidb-media', this.onIncomingMediaHandler);
       this.socket.on('disconnect', this.onSocketDisconnect);
@@ -621,9 +621,9 @@ export class WabidbMediaRelay {
   private emitAudio(data: Uint8Array, seq: number, words: Partial<WabidbMediaEnvelope> = {}): void {
     if (!this.isActive || !this.roomReady || this.socket.connected === false) return;
     if (seq > 1 && (words.source ? this.screenAudioPaused : this.voiceHeld)) return; // the first two are the header: nothing can be heard without it
-    this.socket.emit('wabidb-media', {
-      sessionId: this.sessionId, userId: this.userId, kind: 'audio', ...words, seq, payload: arrayBufferToBase64(data)
-    });
+    const payload = arrayBufferToBase64(data);
+    this.socket.emit('wabidb-media', { sessionId: this.sessionId, userId: this.userId, kind: 'audio', ...words, seq, payload });
+    if (words.source) this.videoLane?.soundWent(payload);
     this.counters.sentEnvelopes++;
     this.counters.sentBytes += data.byteLength;
   }

@@ -6,23 +6,40 @@
  * say how much is still on its way. So small marks go along between the pieces of a picture. The server
  * answers a mark at once (`wabidb-ping`, `wabidb-pong`), and it reads everything in order: what was sent
  * before an answered mark has arrived, and an answer that takes longer than this line needs on a quiet
- * moment says how long a word has to wait now. Only as much of a picture is under way as keeps that short.
+ * moment says how long a word has to wait now. While that is too long no piece of a picture goes at all.
+ *
+ * How much may be under way gets less only when the answers themselves stay late. A lost packet holds all of them up for a
+ * moment, and then they come in one go: that says nothing about how much the line carries.
  */
 
 /** A word may wait this much longer than on the quiet line before the picture has to give way. */
 const TOO_LATE_MS = 120;
 /** Below this there is room for more. */
 const EASY_MS = 60;
+/** Some lines are late now and then although nothing of a picture is on them. A picture that gave way to that would never
+ *  come back, so there a word may wait longer, but no more than this. */
+const AT_MOST_LATE_MS = 250;
+const UNEVEN_FOR_MS = 300_000;
 /** Bytes under way: on a line that is nearly full of voice alone, each of them waits for a long time. */
 const SMALLEST = 1_500;
 const LARGEST = 128_000;
 const FIRST = 6_000;
-/** A mark that goes out with less than this before it says how long the quiet line takes. */
-const QUIET = 2_000;
-/** The quiet time of a line is forgotten after one to two of these: another network has another one. */
-const QUIET_FOR_MS = 15_000;
+/** More than a trip of what goes out in a second would only make the line full. */
+const TO_SPARE_MS = 100;
+/** The way may get longer. That is so when every answer has been as slow for this long, and nothing was in its way. */
+const SLOWER_FOR_MS = 3_000;
+const AS_SLOW_MS = 30;
+const SLOWER_AT_MOST_MS = 1_000;
+/** The voices get used to no more than this. Beyond it they are late, whatever the reason. */
+const VOICES_SLOWER_AT_MOST_MS = 250;
 const MARK_EVERY_MS = 200;
 const QUIET_MARK_EVERY_MS = 500;
+/** Answers that came within so long of each other are one look at the line, and the quickest of them counts. */
+const ONE_LOOK_MS = 300;
+/** Older ones say nothing about the line as it is now. */
+const LAST_LOOK_MS = 1_000;
+/** A piece that wanted to go had to wait, not longer ago than this. */
+const FULL_FOR_MS = 300;
 const MOST_MARKS = 32;
 /** A server from before the marks never answers: then the line cannot be measured. */
 const NO_ANSWER_MS = 6_000;
@@ -38,21 +55,31 @@ interface Mark {
 	/** Told how much longer than a small one it took. */
 	tried?: (longer: number, now: number) => void;
 }
+interface Answer { at: number; trip: number; ahead: number }
+const quickestOf = (answers: Answer[]): number => Math.min(...answers.map(({ trip }) => trip));
 
 export class CallLine {
 	private handed = 0;
 	private arrived = 0;
 	private window = FIRST;
+	private perSecond = Infinity;
 	private marks: Mark[] = [];
 	private marked = { at: -Infinity, handed: 0 };
 	private trips: number[] = [];
 	private rates: number[] = [];
-	private quietNow = Infinity;
-	private quietBefore = Infinity;
-	private quietSince = 0;
-	/** The last piece that wanted to go had to wait. */
-	private full = false;
+	/** What a small mark takes there and back when nothing is in its way, now and at best. */
+	private quiet = Infinity;
+	private quickest = Infinity;
+	private slower: Answer[] = [];
+	/** How late the line is now and then by itself. `alone`: it was on time, and no picture has been on it since. */
+	private itself = { late: 0, at: -Infinity };
+	private alone = false;
+	private othersAt = -Infinity;
+	private answers: Answer[] = [];
+	private refusedAt = -Infinity;
 	private cutAt = -Infinity;
+	/** So much later than usual were all answers of the last moment, in ms. */
+	behind = 0;
 	private firstMarkAt = Infinity;
 	private answered = false;
 	private heardAt = -Infinity;
@@ -75,15 +102,21 @@ export class CallLine {
 	/** The size of one piece of a picture: small on a weak line, because a word cannot go past a piece that is on its way. */
 	get piece(): number { return !this.listens || this.blind ? WHOLE_PIECE : Math.max(SMALLEST_PIECE, Math.min(WHOLE_PIECE, Math.floor(this.window / 4))); }
 
-	/** Whether another piece may go now. When nothing is under way, one always may. */
+	/** Whether another piece may go now: never while words wait. */
 	hasRoom(bytes: number): boolean {
 		if (!this.listens) return true;
-		this.full = this.clogged || !(this.blind || this.underWay <= 0 || this.underWay + bytes <= this.window);
-		return !this.full;
+		const room = !this.clogged && (this.blind || (this.late() <= TOO_LATE_MS + this.uneven && (this.underWay <= 0 || this.underWay + bytes <= this.window)));
+		if (!room) this.refusedAt = this.now();
+		return room;
 	}
 
+	private get full(): boolean { return this.now() - this.refusedAt < FULL_FOR_MS; }
+
 	/** Pieces wait because the line really carries no more, and not only because nobody knows yet whether it does. */
-	get tight(): boolean { return this.full && (this.clogged || this.now() - this.cutAt < TIGHT_FOR_MS); }
+	get tight(): boolean { return this.full && (this.clogged || this.behind >= EASY_MS || this.now() - this.cutAt < TIGHT_FOR_MS); }
+
+	/** So many bytes of pictures go out in a second at most. */
+	carriesAtMost(perSecond: number): void { this.perSecond = perSecond; }
 
 	/** A piece of a picture went out. */
 	took(bytes: number): void {
@@ -94,21 +127,30 @@ export class CallLine {
 	}
 
 	/** How much longer than on its quiet moments the line takes now, in ms. */
-	late(): number {
+	late(quiet = this.quiet): number {
 		if (!this.trips.length) return 0;
 		const oldest = this.marks.length ? this.now() - this.marks[0].at : 0;
-		return Math.max(0, Math.max(Math.min(...this.trips), oldest) - this.quiet);
+		return Math.max(0, Math.max(Math.min(...this.trips), oldest) - quiet);
 	}
+
+	/** The same for the voices. */
+	voicesLate(): number { return this.late(this.quietForVoices); }
+
+	private get quietForVoices(): number { return Math.min(this.quiet, this.quickest + VOICES_SLOWER_AT_MOST_MS); }
 
 	/** For how long nothing at all has come, although an answer is due. On a line that is only full they come late, one after the other. */
 	silent(): number {
 		return this.answered && this.marks.length ? this.now() - Math.max(this.heardAt, this.marks[0].at) : 0;
 	}
 
-	/** Something else came in over this line, so it is not dead. */
-	heard(): void { this.heardAt = this.now(); }
+	/** Something else came in over this line, so it is not dead. `picture`: something that can fill it. */
+	heard(picture = false): void {
+		this.heardAt = this.now();
+		if (picture) this.othersAt = this.heardAt;
+	}
 
-	private get quiet(): number { return Math.min(this.quietNow, this.quietBefore); }
+	/** How late the line is now and then without any picture on it. */
+	private get uneven(): number { return this.now() - this.itself.at < UNEVEN_FOR_MS ? this.itself.late : 0; }
 
 	/** Bytes of pictures a second that the line carries, when it is tight. */
 	get carries(): number | undefined { return this.rates.length ? Math.max(...this.rates) : undefined; }
@@ -125,7 +167,8 @@ export class CallLine {
 	/** Also called by a timer, every 200 ms while anybody listens. */
 	tick(): void {
 		if (!this.listens || this.socket.connected === false) return;
-		if (this.now() - this.marked.at >= (this.handed > this.marked.handed ? MARK_EVERY_MS : QUIET_MARK_EVERY_MS)) this.mark();
+		if (this.now() - this.marked.at >= (this.handed > this.marked.handed || this.full ? MARK_EVERY_MS : QUIET_MARK_EVERY_MS)) this.mark();
+		this.look(this.now());
 		this.tell();
 	}
 
@@ -153,47 +196,73 @@ export class CallLine {
 		const id = (data as { mark?: unknown } | null)?.mark;
 		const index = this.marks.findIndex((mark) => mark.id === id);
 		if (index < 0) return;
-		const mark = this.marks[index], now = this.now(), trip = Math.max(1, now - mark.at);
+		const mark = this.marks[index], now = this.now(), trip = Math.max(1, now - mark.at), answer = { at: now, trip, ahead: mark.ahead };
 		this.marks.splice(0, index + 1);
-		mark.tried?.(trip - this.quiet, now);
+		mark.tried?.(trip - this.quietForVoices, now);
 		this.answered = true;
 		this.heard();
-		const came = Math.max(0, mark.handed - this.arrived);
+		const came = Math.max(0, mark.handed - this.arrived), quiet = mark.ahead <= 0 && this.othersAt < mark.at;
 		this.arrived += came;
 		this.trips = [...this.trips.slice(-2), trip];
-		const rate = mark.ahead * 1000 / trip;
-		this.rates = [...this.rates.slice(-4), rate];
-		this.noteQuiet(trip, mark.ahead <= QUIET, now);
+		this.answers = [...this.answers.filter(({ at }) => now - at < ONE_LOOK_MS), answer];
+		if (mark.ahead > 0) this.rates = [...this.rates.slice(-4), mark.ahead * 1000 / trip];
+		this.noteQuiet(answer, quiet);
+		this.noteUneven(trip - this.quiet, quiet, now);
 
-		const late = this.late();
-		if (late > TOO_LATE_MS) {
-			// One cut for each trip: what is under way already cannot be taken back.
-			if (now - this.cutAt > Math.max(MARK_EVERY_MS, trip)) {
-				// When it was full, what got through says how much may be under way without anybody waiting for it.
-				const fits = mark.ahead > this.window / 2 ? rate * (this.quiet + EASY_MS) / 1000 : Infinity;
-				this.window = Math.max(SMALLEST, Math.min(this.window * 0.6, fits));
-				this.cutAt = now;
-			}
-		} else if (this.full && late < EASY_MS) {
-			// Twice as much with each trip until it was too much once, then with care.
-			this.window = Math.min(LARGEST, this.window + (this.cutAt === -Infinity ? came : came * 0.15));
+		// Twice as much with each trip until it was too much once, then with care.
+		if (this.full && this.late() < EASY_MS + this.uneven) {
+			const most = Math.min(LARGEST, this.perSecond * (this.quiet + TO_SPARE_MS) / 1000);
+			this.window = Math.max(SMALLEST, Math.min(most, this.window + (this.cutAt === -Infinity ? came : came * 0.15)));
 		}
 		this.tell();
 	};
 
-	private noteQuiet(trip: number, quiet: boolean, now: number): void {
-		if (quiet && now - this.quietSince > QUIET_FOR_MS) {
-			this.quietBefore = this.quietNow;
-			this.quietNow = Infinity;
-			this.quietSince = now;
+	/** Whether the answers of the last moment were late, all of them. */
+	private look(now: number): void {
+		const last = this.answers.at(-1), trip = quickestOf(this.answers);
+		this.behind = last && now - last.at < LAST_LOOK_MS ? Math.max(0, trip - this.quiet - this.uneven) : 0;
+		// One cut for each trip: what is under way already cannot be taken back.
+		if (this.behind <= TOO_LATE_MS || last!.at <= this.cutAt || now - this.cutAt <= Math.max(MARK_EVERY_MS, trip)) return;
+		// When it was full, what got through says how much may be under way without anybody waiting for it.
+		const { ahead } = this.answers.find((one) => one.trip === trip)!, got = ahead / trip;
+		const fits = ahead > this.window / 2 ? got * (this.quiet + EASY_MS) : Infinity;
+		this.window = Math.max(SMALLEST, got * this.quiet, Math.min(this.window * 0.6, fits));
+		this.cutAt = now;
+	}
+
+	/** A quicker answer says at once what the line takes. A slower one only when all of them have been as slow for a while,
+	 *  and no picture was the reason. */
+	private noteQuiet(answer: Answer, alone: boolean): void {
+		const { at: now, trip } = answer;
+		this.quickest = Math.min(this.quickest, trip);
+		if (trip <= this.quiet || !alone) {
+			this.quiet = Math.min(this.quiet, trip);
+			this.slower = [];
+			return;
 		}
-		if (quiet || trip < this.quiet) this.quietNow = Math.min(this.quietNow, trip);
+		this.slower.push(answer);
+		if (now - this.slower[0].at < SLOWER_FOR_MS) return;
+		const before = this.slower.filter(({ at }) => now - at > SLOWER_FOR_MS / 2), after = this.slower.slice(before.length);
+		const slow = quickestOf(before), stays = Math.abs(slow - quickestOf(after)) < AS_SLOW_MS;
+		if (stays) this.quiet = Math.min(slow, quickestOf(after), this.quickest + SLOWER_AT_MOST_MS);
+		this.slower = stays ? [] : after;
+	}
+
+	/** It was on time, no picture has been on it since, and now it is late: then no picture is to blame. */
+	private noteUneven(late: number, alone: boolean, now: number): void {
+		if (!alone) this.alone = false;
+		else if (late < EASY_MS) this.alone = true;
+		else if (this.alone) {
+			const most = Math.min(late, AT_MOST_LATE_MS - TOO_LATE_MS);
+			if (most >= this.itself.late || now - this.itself.at > UNEVEN_FOR_MS / 10) this.itself = { late: most, at: now };
+		}
 	}
 
 	/** A new connection knows nothing of the one before. */
 	private readonly reset = (): void => {
-		Object.assign(this, { handed: 0, arrived: 0, window: FIRST, marks: [], marked: { at: -Infinity, handed: 0 }, trips: [], rates: [],
-			quietNow: Infinity, quietBefore: Infinity, full: false, cutAt: -Infinity, firstMarkAt: Infinity, heardAt: -Infinity });
+		Object.assign(this, { handed: 0, arrived: 0, window: FIRST, marks: [], marked: { at: -Infinity, handed: 0 }, trips: [], rates: [], answers: [],
+			quiet: Infinity, quickest: Infinity, slower: [], itself: { late: 0, at: -Infinity }, alone: false, othersAt: -Infinity, behind: 0,
+			refusedAt: -Infinity, cutAt: -Infinity, firstMarkAt: Infinity, heardAt: -Infinity });
 	};
 
 	private start(): void {

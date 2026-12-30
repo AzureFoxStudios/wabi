@@ -155,7 +155,7 @@ export class PictureReceiver {
 		try { picture.close(); } catch { /* closed already */ }
 		// Always the canvas itself. A MediaStreamTrackGenerator that nobody writes to stays black (field reports of August 2026).
 		if (canvas && !this.stream && typeof canvas.captureStream === 'function') {
-			this.stream = canvas.captureStream(15);
+			this.stream = canvas.captureStream(30);
 			this.host.show(this.stream);
 		}
 	}

@@ -7,7 +7,8 @@
  * what is left for pictures beside the voices. When not even the smallest has room, they stay away for a while.
  *
  * In a call of two the other one sends less, down to the smallest. With more people everybody gets the same pictures:
- * there the server leaves some out for this person alone, the cameras first, then the screens.
+ * there the server leaves some out for this person alone, the cameras first, then the screens. The sound of a shared
+ * screen counts as a part of its picture.
  */
 import { Allowance, roomNeeded, STEPS } from './pictureBrake';
 import type { LeftOut } from './pictureWish';
@@ -38,13 +39,19 @@ const TOO_SHORT_MS = 300;
 const DEAD_AFTER_MS = 300;
 /** What was asked for shows this much later, after it went there and the next picture came back. */
 const TAKES_EFFECT_MS = 500;
-/** The two clocks do not run at the same speed, and the way may get longer: the quickest slowly loses its value. */
-const DRIFT = 0.005;
+/** The two clocks do not run at quite the same speed: the quickest slowly loses its value. */
+const DRIFT = 0.0003;
+/** The way may have become longer, but by no more than this: more is a line that is full. */
+const SLOWER_AT_MOST_MS = 1_000;
+/** Not every piece says when it was sent. Then the line itself has to be late for so long. */
+const LINE_LATE_FOR_MS = 1_000;
+/** Without a picture for so long nobody knows any more what the line has room for. */
+const FORGET_AFTER_MS = 300_000;
 
 /** Pictures that may come: they need so many bytes a second at least, and `without` is what the server leaves out. */
 export interface PictureOffer { need: number; without: readonly LeftOut[] }
 const JUST_SMALL: readonly PictureOffer[] = [{ need: LEAST, without: [] }];
-const NO_PICTURES: readonly LeftOut[] = ['camera', 'screen'];
+const NO_PICTURES: readonly LeftOut[] = ['camera', 'screen', 'screen-sound'];
 /** Not even the last offer has room. */
 const NONE = Infinity;
 
@@ -54,25 +61,32 @@ class Delay {
 	private noted = 0;
 	private least = Infinity;
 	private notBefore = -Infinity;
+	/** The next piece says anew how long the way is, up to this. */
+	private anew: number | null = null;
 
 	came(at: number, now: number): void {
 		const took = now - at;
+		if (at >= this.notBefore) {
+			if (this.anew !== null) this.quickest = Math.min(took, this.anew);
+			this.anew = null;
+			this.least = Math.min(this.least, took);
+		}
 		this.quickest = Math.min(took, this.quickest + (now - this.noted) * DRIFT);
 		this.noted = now;
-		if (at >= this.notBefore) this.least = Math.min(this.least, took);
 	}
 
-	/** The shortest delay since the last look: a burst after a short gap is no line that is full. 0 when nothing came that says anything. */
-	look(): number {
+	/** The shortest delay since the last look: a burst after a short gap is no line that is full. Null when nothing came that says anything. */
+	look(): number | null {
 		const late = this.least - this.quickest;
 		this.least = Infinity;
-		return Number.isFinite(late) ? late : 0;
+		return Number.isFinite(late) ? late : null;
 	}
 
-	/** Pieces that are on their way already say nothing about what is asked for now. */
-	forget(now: number): void {
+	/** Pieces that are on their way already say nothing about what is asked for now. `free`: nothing waits on the line. */
+	forget(now: number, free: boolean): void {
 		this.least = Infinity;
 		this.notBefore = now - this.quickest + TAKES_EFFECT_MS;
+		if (free) this.anew = this.quickest + SLOWER_AT_MOST_MS;
 	}
 }
 
@@ -85,6 +99,9 @@ export class PictureViewer {
 	private pictures = 0;
 	private cameAt = -Infinity;
 	private lookedAt = -Infinity;
+	private lineLateSince: number | null = null;
+	/** Nothing has said yet whether the pictures that go on have room. */
+	private begins = false;
 	/** It grows slowly: that it is too much shows only after a while, and by then more is on its way. */
 	private readonly room = new Allowance(PLENTY, LEAST, PLENTY, 1.15);
 	private heldAt = -Infinity;
@@ -105,8 +122,8 @@ export class PictureViewer {
 	/** With offers: not even the voices have room as they are, so there is no picture. */
 	noRoom = false;
 
-	/** `stops`: whether the pictures stop when this says so, without the help of the server. */
-	constructor(private readonly stops = true) {}
+	/** Whether the pictures stop when this says so, without the help of the server. */
+	stops = true;
 
 	/** There are none, and not only for the moment. */
 	get away(): boolean { return this.holding && this.at === NONE; }
@@ -127,6 +144,12 @@ export class PictureViewer {
 		let delay = this.delays.get(key);
 		if (!delay) this.delays.set(key, delay = new Delay());
 		delay.came(at, now);
+	}
+
+	/** A piece of the sound of a shared screen. */
+	sound(bytes: number, now: number): void {
+		this.came.push({ at: now, bytes, voice: false });
+		this.cameAt = now;
 	}
 
 	/** A piece of a voice came over the same line. */
@@ -163,16 +186,21 @@ export class PictureViewer {
 			this.tryAt = now; // when the voices have room again, there may be some for a picture at once
 			this.awayFor = AWAY_MS;
 		}
+		this.lineLateSince = (lineLate ?? 0) < LATE_MS ? null : this.lineLateSince ?? now;
 		if (this.holding) return this.wait(now, lineLate);
-		// On a dead line, or between two pictures. Without pictures for longer there is nothing that could be too much.
-		if ((this.came.at(-1)?.at ?? 0) <= before || (this.cameAt <= before && now - this.cameAt < MEASURE_MS)) return;
+		if (now - this.cameAt > FORGET_AFTER_MS) this.room.value = this.room.most;
+		// A dead line, or nothing of a picture: that says nothing about whether it is too much.
+		if (this.cameAt <= before) return;
 
 		if (now - this.wentOnAt > MEASURE_MS) {
 			this.voices = Math.max(this.voices * 0.97, this.perSecond(true));
 			this.pictures = Math.max(this.pictures * 0.9, this.perSecond(false));
 		}
 		if (!this.at && now - this.wentOnAt > HELD_UP_MS) this.awayFor = AWAY_MS;
-		const late = Math.max(0, ...[...this.delays.values()].map((delay) => delay.look()));
+		const late = this.late(now, lineLate);
+		if (late === null) return;
+		if (this.begins) this.room.goesOn(now);
+		this.begins = false;
 		const strain = late < LATE_MS || (lineLate !== null && lineLate < OWN_LINE_MS) ? 0 : late < VERY_LATE_MS ? 1 : 2;
 		const least = this.room.value <= this.offer.need;
 		if (this.room.look(now, strain, this.pictures)) {
@@ -180,6 +208,14 @@ export class PictureViewer {
 			this.hold(now);
 			if (least) this.settleFor(now, this.at + 1);
 		} else if (this.at && !strain && now >= this.tryAt) this.goOn(now, Math.min(this.at, this.choice.length) - 1);
+	}
+
+	/** How late the pictures come. When none of them says so, the line does. Null when nobody can tell yet. */
+	private late(now: number, lineLate: number | null): number | null {
+		const said = [...this.delays.values()].map((delay) => delay.look()).filter((late) => late !== null);
+		if (said.length) return Math.max(...said);
+		if (this.lineLateSince === null) return 0;
+		return now - this.lineLateSince >= LINE_LATE_FOR_MS ? lineLate : null;
 	}
 
 	private hold(now: number): void {
@@ -201,19 +237,20 @@ export class PictureViewer {
 		if ((this.freeSince === null || now - this.freeSince < FREE_FOR_MS) && now - this.heldAt < this.holdFor) return;
 		const left = this.carried() - this.voices;
 		if (this.stops || this.offers) while (!this.away && left < this.offer.need) this.settleFor(now, this.at + 1);
-		if (!this.away) this.goOn(now, this.at, left);
+		if (!this.away) this.goOn(now, this.at, left, free);
 	}
 
-	/** `left`: the bytes a second that there are for pictures, as far as anybody knows. They begin with what they need at least. */
-	private goOn(now: number, at: number, left = 0): void {
+	/** `left`: the bytes a second that there are for pictures, as far as anybody knows. They begin with what they need at least.
+	 *  `free`: nothing waits on the line any more. */
+	private goOn(now: number, at: number, left = 0, free = false): void {
 		this.holding = false;
 		this.at = at;
 		this.wentOnAt = now;
 		this.tryAt = Math.max(this.tryAt, now + HELD_UP_MS); // the better one comes when this one had room for a while
 		this.room.least = this.offer.need;
 		this.room.atMost(left);
-		this.room.goesOn(now);
-		for (const delay of this.delays.values()) delay.forget(now);
+		this.begins = true;
+		for (const delay of this.delays.values()) delay.forget(now, free);
 	}
 
 	/** So much was too much, and the better one is tried again after a while, each time later. */
