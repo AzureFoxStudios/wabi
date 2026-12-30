@@ -1,5 +1,4 @@
 use super::{locks::try_acquire_process_lock, WabiDbConfig, WabiDbEngine};
-use crate::crypto::bootstrap::BootstrapSource;
 use crate::error::WabiError;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -7,7 +6,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 fn config(path: &Path) -> WabiDbConfig {
-    let mut config = WabiDbConfig::new(path.to_owned(), BootstrapSource::Provided([0x8a; 32]));
+    let mut config = WabiDbConfig::new(path.to_owned(), [0x8a; 32]);
     config.allow_init = true;
     config
 }

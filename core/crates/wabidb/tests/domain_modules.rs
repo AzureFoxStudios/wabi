@@ -6,14 +6,12 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use wabidb::crypto::bootstrap::BootstrapSource;
 use wabidb::domain_modules::{DomainEvent, DomainIndexes, DomainModule, DomainProjection};
 use wabidb::engine::locks::ProjectionState;
 use wabidb::engine::{WabiDbConfig, WabiDbEngine};
 use wabidb::error::{Result, WabiError};
-use wabidb::format::record::RecordKind;
 use wabidb::projections::handler::DurableEvent;
-use wabidb::sequencer::types::{CommandCommit, EventToWrite};
+use wabidb::command::{CommandCommit, EventToWrite};
 
 const ADDED: &str = "tally.added";
 const CLEARED: &str = "tally.cleared";
@@ -53,7 +51,7 @@ fn tally(version: u32, factor: u64) -> DomainModule {
 }
 
 fn config(path: &Path) -> WabiDbConfig {
-    let mut config = WabiDbConfig::new(path.into(), BootstrapSource::Provided([0x41; 32]));
+    let mut config = WabiDbConfig::new(path.into(), [0x41; 32]);
     config.allow_init = true;
     config
 }
@@ -99,23 +97,18 @@ async fn add(engine: &WabiDbEngine, name: &str, amount: u64) -> u64 {
 /// Write an event without going through the module, as a build without the
 /// module (or a replicating peer) would have left it in the log.
 async fn raw(engine: &WabiDbEngine, kind: &str, stream: &str, payload: &str) {
-    engine.get_or_create_stream_key(stream).await.unwrap();
     engine
         .run_command(CommandCommit {
             caller_user_id: 1,
-            caller_device_id: "test".into(),
             command_name: "raw".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             events: vec![EventToWrite {
                 stream_id: stream.into(),
                 event_type: kind.into(),
-                stream_kind: 0,
-                record_kind: RecordKind::Event,
-                plaintext: payload.as_bytes().to_vec(),
+                payload: payload.as_bytes().to_vec(),
             }],
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
         })
         .await
         .unwrap();

@@ -5,14 +5,13 @@ mod writer_drain;
 
 use wabi_server::adapter::WdbAdapter;
 use wabidb::{
-    crypto::bootstrap::BootstrapSource,
     domain::ChannelKind,
     engine::{locks::ProjectionState, wabi_store::WabiStore, WabiDbConfig},
     projections::message_lookup,
 };
 
 fn config(path: &std::path::Path) -> WabiDbConfig {
-    let mut config = WabiDbConfig::new(path.into(), BootstrapSource::Provided([0xB8; 32]));
+    let mut config = WabiDbConfig::new(path.into(), [0xB8; 32]);
     config.allow_init = true;
     config
 }

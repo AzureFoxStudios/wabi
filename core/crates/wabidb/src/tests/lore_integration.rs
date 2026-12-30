@@ -1,6 +1,5 @@
 use crate::crypto::bootstrap::BootstrapSource;
 use crate::engine::{WabiDbConfig, WabiDbEngine};
-use crate::format::record::RecordKind;
 use crate::projections::lore::{self, LoreCommitProjection, LoreRepoProjection};
 use crate::command::{CommandCommit, EventToWrite};
 
@@ -8,10 +7,8 @@ async fn setup_engine() -> (WabiDbEngine, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let config = WabiDbConfig {
         data_dir: dir.path().to_path_buf(),
-        bootstrap_source: BootstrapSource::Provided([0u8; 32]),
-        bootstrap_salt: None,
+        root_key: [0u8; 32],
         allow_init: true,
-            test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
     };
@@ -23,7 +20,6 @@ async fn setup_engine() -> (WabiDbEngine, tempfile::TempDir) {
 async fn lore_repo_registered_via_command() {
     let (engine, _dir) = setup_engine().await;
     let channel_id = "42";
-    engine.get_or_create_stream_key(channel_id).await.unwrap();
 
     let record = lore::LoreRepoRecord {
         channel_id: 42,
@@ -38,18 +34,14 @@ async fn lore_repo_registered_via_command() {
     let cmd = CommandCommit {
         room_owner_precondition: None,
         caller_user_id: 1,
-        caller_device_id: "dev_test".into(),
         command_name: "lore_create_repo".into(),
         idempotency_key: None,
         events: vec![EventToWrite {
             stream_id: channel_id.to_string(),
             event_type: "lore_repo_registered".into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: payload,
+            payload,
         }],
         essential: true,
-        response_tx: tx,
     };
 
     let result = engine.run_command(cmd).await;
@@ -69,7 +61,6 @@ async fn lore_repo_registered_via_command() {
 async fn lore_commit_via_command() {
     let (engine, _dir) = setup_engine().await;
     let channel_id = "99";
-    engine.get_or_create_stream_key(channel_id).await.unwrap();
 
     let record = lore::LoreCommitRecord {
         commit_hash: "abc123".into(),
@@ -86,18 +77,14 @@ async fn lore_commit_via_command() {
     let cmd = CommandCommit {
         room_owner_precondition: None,
         caller_user_id: 42,
-        caller_device_id: "dev_test".into(),
         command_name: "lore_commit".into(),
         idempotency_key: None,
         events: vec![EventToWrite {
             stream_id: channel_id.to_string(),
             event_type: "lore_commit".into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: payload,
+            payload,
         }],
         essential: true,
-        response_tx: tx,
     };
 
     let result = engine.run_command(cmd).await;
@@ -116,7 +103,6 @@ async fn lore_commit_via_command() {
 async fn lore_full_flow() {
     let (engine, _dir) = setup_engine().await;
     let channel_id = "77";
-    engine.get_or_create_stream_key(channel_id).await.unwrap();
 
     // Register a repo
     let repo_record = lore::LoreRepoRecord {
@@ -130,18 +116,14 @@ async fn lore_full_flow() {
     let cmd = CommandCommit {
         room_owner_precondition: None,
         caller_user_id: 7,
-        caller_device_id: "dev_test".into(),
         command_name: "lore_create_repo".into(),
         idempotency_key: None,
         events: vec![EventToWrite {
             stream_id: channel_id.to_string(),
             event_type: "lore_repo_registered".into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: lore::encode_repo_record(&repo_record),
+            payload: lore::encode_repo_record(&repo_record),
         }],
         essential: true,
-        response_tx: tx,
     };
     engine.run_command(cmd).await.unwrap();
 
@@ -159,18 +141,14 @@ async fn lore_full_flow() {
     let cmd = CommandCommit {
         room_owner_precondition: None,
         caller_user_id: 7,
-        caller_device_id: "dev_test".into(),
         command_name: "lore_commit".into(),
         idempotency_key: None,
         events: vec![EventToWrite {
             stream_id: channel_id.to_string(),
             event_type: "lore_commit".into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: lore::encode_record(&commit_record),
+            payload: lore::encode_record(&commit_record),
         }],
         essential: true,
-        response_tx: tx,
     };
     engine.run_command(cmd).await.unwrap();
 

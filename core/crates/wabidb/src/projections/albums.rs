@@ -189,27 +189,6 @@ impl AlbumProjection {
         })?;
         Ok(results)
     }
-
-    /// Remove all soft-deleted records from the `albums` index.
-    pub fn compact(state: &ProjectionState) -> usize {
-        let mut deleted_ids = Vec::new();
-        state.for_each("albums", |_key, value| {
-            if let Ok(record) = decode_record(value) {
-                if record.is_deleted {
-                    deleted_ids.push(record.album_id);
-                }
-            }
-        })?;
-        let removed = state.compact_index("albums", |_key, value| {
-            decode_record(value)
-                .ok()
-                .map_or(false, |r| r.is_deleted)
-        })?;
-        for id in deleted_ids {
-            state.remove(ID_INDEX, id.as_bytes())?;
-        }
-        removed
-    }
 }
 
 pub struct AlbumProjection;
@@ -234,7 +213,7 @@ impl Projection for AlbumProjection {
 }
 
 impl AlbumProjection {
-    fn write_record(state: &ProjectionState, record: &AlbumRecord, commit_seq: u64) -> Result<()> {
+    fn write_record(state: &ProjectionState, record: &AlbumRecord) -> Result<()> {
         let key = encode_key(&record.scope_type, &record.scope_id, &record.album_id);
         if let Some(existing) = state.get(ID_INDEX, record.album_id.as_bytes())? {
             if existing != key {
@@ -252,17 +231,17 @@ impl AlbumProjection {
     fn apply_created(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let mut record: AlbumRecord = decode_record(&event.payload)?;
         record.album_id = format!("alb_{:x}", event.commit_seq);
-        Self::write_record(state, &record, event.commit_seq)
+        Self::write_record(state, &record)
     }
 
     fn apply_updated(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let record: AlbumRecord = decode_record(&event.payload)?;
-        Self::write_record(state, &record, event.commit_seq)
+        Self::write_record(state, &record)
     }
 
     fn apply_deleted(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let record: AlbumRecord = decode_record(&event.payload)?;
-        Self::write_record(state, &record, event.commit_seq)
+        Self::write_record(state, &record)
     }
 }
 
@@ -411,38 +390,6 @@ mod tests {
         let with_deleted = AlbumProjection::list_albums(&state, "channel", "ch_01", true).unwrap();
         assert_eq!(with_deleted.len(), 3);
         assert!(with_deleted.iter().any(|a| a.is_deleted));
-    }
-
-    #[test]
-    fn compact_removes_deleted_albums() {
-        let state = ProjectionState::new();
-        let proj = AlbumProjection;
-        for seq in 1..=3 {
-            let r = AlbumRecord {
-                album_id: String::new(),
-                scope_type: "channel".into(),
-                scope_id: "ch_01".into(),
-                name: format!("Album {seq}"),
-                description: String::new(),
-                owner_user_id: seq,
-                cover_url: String::new(),
-                created_at_micros: seq as i64 * 1_000_000,
-                updated_at_micros: seq as i64 * 1_000_000,
-                is_deleted: false,
-            };
-            proj.apply(&make_event(seq, "album_created", &r), &state).unwrap();
-        }
-        let key = encode_key("channel", "ch_01", &format!("alb_{:x}", 2));
-        let stored = state.get("albums", &key).unwrap();
-        let mut deleted = decode_record(&stored).unwrap();
-        deleted.is_deleted = true;
-        proj.apply(&make_event(4, "album_deleted", &deleted), &state).unwrap();
-
-        assert_eq!(AlbumProjection::list_albums(&state, "channel", "ch_01", true).unwrap().len(), 3);
-        let removed = AlbumProjection::compact(&state);
-        assert_eq!(removed, 1);
-        assert_eq!(AlbumProjection::list_albums(&state, "channel", "ch_01", true).unwrap().len(), 2);
-        assert!(state.get(ID_INDEX, b"alb_2").unwrap().is_none());
     }
 
     #[test]

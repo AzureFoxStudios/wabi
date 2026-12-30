@@ -8,7 +8,6 @@ use crate::{
     projections::handler::{DurableEvent, Projection},
 };
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
 
 pub const MUTES: &str = "mutes";
 pub const DEAFENS: &str = "deafens";
@@ -163,75 +162,6 @@ impl Projection for VoiceRestrictionsProjection {
         }
         .map_err(|_| corrupt("moderation record serialization failed"))?;
         state.insert(index, key, value)?;
-        Ok(())
-    }
-}
-
-/// Older dispatchers stored only the last ignored payload per event type.
-/// Those markers cannot enumerate affected pairs: recover all committed
-/// kind-1 streams before the checkpoint, then filter moderation events.
-/// Rebuild in scratch state so failed recovery cannot partly change a snapshot.
-pub(crate) struct LegacyVoiceRepair {
-    stream_hashes: HashSet<[u8; 16]>,
-    markers: HashMap<String, Vec<u8>>,
-    observed_markers: HashSet<String>,
-    rebuilt: ProjectionState,
-}
-
-impl LegacyVoiceRepair {
-    pub(crate) fn from_snapshot(state: &ProjectionState) -> Result<Option<Self>> {
-        let mut markers = HashMap::new();
-        for event_type in EVENTS {
-            if let Some(bytes) = state.get("events", event_type.as_bytes())? {
-                decode_event(event_type, &bytes)?;
-                markers.insert((*event_type).to_owned(), bytes);
-            }
-        }
-        Ok((!markers.is_empty()).then(|| Self {
-            stream_hashes: HashSet::new(),
-            markers,
-            observed_markers: HashSet::new(),
-            rebuilt: ProjectionState::new(),
-        }))
-    }
-
-    pub(crate) fn include_stream(&mut self, hash: [u8; 16]) {
-        self.stream_hashes.insert(hash);
-    }
-
-    pub(crate) fn includes(&self, hash: &[u8; 16]) -> bool {
-        self.stream_hashes.contains(hash)
-    }
-
-    pub(crate) fn observe(&mut self, event: &DurableEvent) -> Result<()> {
-        if EVENTS.contains(&event.event_type.as_str()) {
-            VoiceRestrictionsProjection.apply(event, &self.rebuilt)?;
-            if self.markers.get(&event.event_type) == Some(&event.payload) {
-                self.observed_markers.insert(event.event_type.clone());
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn finish(self, state: &ProjectionState) -> Result<()> {
-        if self.observed_markers.len() != self.markers.len() {
-            return Err(corrupt(
-                "legacy moderation history missing; repair required before startup",
-            ));
-        }
-        for index in [MUTES, DEAFENS] {
-            state.compact_index(index, |_, _| true)?;
-            self.rebuilt.for_each(index, |key, value| {
-                state.insert(
-                    index,
-                    key.to_vec(),
-                    value.to_vec(),
-                )?;
-            })?;
-        }
-        for event_type in EVENTS {
-            state.remove("events", event_type.as_bytes())?;
-        }
         Ok(())
     }
 }

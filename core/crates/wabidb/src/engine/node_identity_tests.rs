@@ -4,7 +4,6 @@ use crate::{
         call_session_create, call_session_end, call_session_join, call_session_leave,
         call_signal_emit,
     },
-    format::record::RecordKind,
     projections::{
         call_sessions,
         room_placement::{self, RoomPlacementRecord},
@@ -13,7 +12,7 @@ use crate::{
 };
 
 fn config(path: &std::path::Path) -> WabiDbConfig {
-    let mut config = WabiDbConfig::new(path.into(), BootstrapSource::Provided([0xA7; 32]));
+    let mut config = WabiDbConfig::new(path.into(), [0xA7; 32]);
     config.allow_init = true;
     config
 }
@@ -28,20 +27,16 @@ fn guard(room: &str, owner: &str, epoch: Option<u64>) -> RoomOwnerPrecondition {
 
 async fn place(engine: &WabiDbEngine, room: &str, owner: &str, epoch: u64) {
     let stream = room_placement::stream_id(room);
-    engine.get_or_create_stream_key(&stream).await.unwrap();
     engine
         .run_command(CommandCommit {
             caller_user_id: 0,
-            caller_device_id: "node-identity-test".into(),
             command_name: "test_placement".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             events: vec![EventToWrite {
                 stream_id: stream,
                 event_type: room_placement::EVENT.into(),
-                stream_kind: 6,
-                record_kind: RecordKind::Event,
-                plaintext: serde_json::to_vec(&RoomPlacementRecord {
+                payload: serde_json::to_vec(&RoomPlacementRecord {
                     schema_version: 1,
                     channel_id: room.into(),
                     epoch,
@@ -51,7 +46,6 @@ async fn place(engine: &WabiDbEngine, room: &str, owner: &str, epoch: u64) {
                 .unwrap(),
             }],
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
         })
         .await
         .unwrap();
@@ -60,19 +54,15 @@ async fn place(engine: &WabiDbEngine, room: &str, owner: &str, epoch: u64) {
 fn probe(condition: RoomOwnerPrecondition) -> CommandCommit {
     CommandCommit {
         caller_user_id: 0,
-        caller_device_id: "node-identity-test".into(),
         command_name: "test_guarded_write".into(),
         idempotency_key: None,
         room_owner_precondition: Some(condition),
         events: vec![EventToWrite {
             stream_id: "node-probe".into(),
             event_type: "node_identity_probe".into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: b"accepted".to_vec(),
+            payload: b"accepted".to_vec(),
         }],
         essential: true,
-        response_tx: tokio::sync::oneshot::channel().0,
     }
 }
 
@@ -119,7 +109,6 @@ async fn matching_remote_owner_and_epoch_cannot_impersonate_this_engine() {
         .await
         .unwrap();
     assert_eq!(engine.local_node_id(), "site-a");
-    engine.get_or_create_stream_key("node-probe").await.unwrap();
     place(&engine, "ch_local", "site-a", 1).await;
     place(&engine, "ch_remote", "site-b", 1).await;
     let before = engine.barrier().current();
@@ -326,7 +315,6 @@ async fn replay_preserves_remote_placement_without_granting_remote_write_identit
     let engine = WabiDbEngine::open_with_node_id(config(dir.path()), "site-a".into())
         .await
         .unwrap();
-    engine.get_or_create_stream_key("node-probe").await.unwrap();
     place(&engine, "ch_remote", "site-b", 1).await;
     let before = engine.barrier().current();
     drop(engine);

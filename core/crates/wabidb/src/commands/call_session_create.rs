@@ -1,17 +1,9 @@
-//! `call_session_create` command.
-//!
-//! Creates a new voice/video call session. Replaces the WDB
-//! `call_session_create` reducer.
+//! `call_session_create`: Creates a new voice/video call session.
 
+use crate::command::{CommandCommit, CommandOutcome, EventToWrite, RoomOwnerPrecondition};
 use crate::domain::CallSession;
 use crate::error::{Result, WabiError};
-use crate::format::record::RecordKind;
 use crate::projections::{call_sessions, room_placement};
-use crate::sequencer::run_command::run_command;
-use crate::command::{CommandCommit, CommandOutcome, EventToWrite, RoomOwnerPrecondition};
-
-/// Stream kind: "other" (see sequencer/mod.rs stream_kind_dir_name).
-const STREAM_KIND_OTHER: u8 = 6;
 
 pub async fn create_call_session(
     session_id: String,
@@ -22,7 +14,6 @@ pub async fn create_call_session(
     transport: String,
     room_owner_precondition: RoomOwnerPrecondition,
     engine: &crate::engine::WabiDbEngine,
-    sequencer: &crate::sequencer::run_command::CommitSequencer,
 ) -> Result<CommandOutcome> {
     if session_id.is_empty() {
         return Err(WabiError::Validation {
@@ -67,9 +58,7 @@ pub async fn create_call_session(
     let mut events = vec![EventToWrite {
         stream_id: format!("call_session:{}", session_id),
         event_type: "call_session_created".into(),
-        stream_kind: STREAM_KIND_OTHER,
-        record_kind: RecordKind::Event,
-        plaintext: payload,
+        payload,
     }];
     if call_sessions::direct_pair(&session_id)?.is_some()
         && room_owner_precondition.expected_epoch.is_none()
@@ -84,53 +73,35 @@ pub async fn create_call_session(
         events.push(EventToWrite {
             stream_id: room_placement::stream_id(&room_id),
             event_type: room_placement::EVENT.into(),
-            stream_kind: STREAM_KIND_OTHER,
-            record_kind: RecordKind::Event,
-            plaintext: serde_json::to_vec(&placement).map_err(|e| WabiError::Validation {
+            payload: serde_json::to_vec(&placement).map_err(|e| WabiError::Validation {
                 command: "call_session_create".into(),
                 reason: format!("serialize placement failed: {e}"),
             })?,
         });
     }
     // Call commands bypass the adapter's generic run(), so register both keys.
-    for event in &events {
-        engine.get_or_create_stream_key(&event.stream_id).await?;
-    }
 
-    let (tx, _rx) = tokio::sync::oneshot::channel();
     let cmd = CommandCommit {
         room_owner_precondition: Some(room_owner_precondition),
         caller_user_id: host_user_id,
-        caller_device_id: format!("dev_{}", host_user_id),
         command_name: "call_session_create".into(),
         idempotency_key: None,
         events,
         essential: true,
-        response_tx: tx,
     };
 
-    run_command(cmd, sequencer).await
+    engine.run_command(cmd).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto::bootstrap::BootstrapSource;
-    use crate::engine::{WabiDbConfig, WabiDbEngine};
+    use crate::engine::WabiDbEngine;
     use tempfile::tempdir;
 
     async fn setup_engine() -> (tempfile::TempDir, WabiDbEngine) {
         let dir = tempdir().unwrap();
-        let config = WabiDbConfig {
-            data_dir: dir.path().to_path_buf(),
-            bootstrap_source: BootstrapSource::Provided([0u8; 32]),
-            bootstrap_salt: None,
-            allow_init: true,
-            test_boot_wallclock_override: None,
-            accept_unmatched_root_key: false,
-            numbers_in_use: Vec::new(),
-        };
-        let engine = WabiDbEngine::open(config).await.unwrap();
+        let engine = crate::tests::open(dir.path()).await;
         (dir, engine)
     }
 
@@ -145,7 +116,6 @@ mod tests {
     #[tokio::test]
     async fn empty_session_id_rejected() {
         let (_dir, engine) = setup_engine().await;
-        let sequencer = engine.sequencer().unwrap();
         let result = create_call_session(
             "".into(),
             "ch_1".into(),
@@ -155,7 +125,6 @@ mod tests {
             "webrtc".into(),
             room_precondition(),
             &engine,
-            sequencer,
         )
         .await;
         assert!(matches!(result, Err(WabiError::Validation { .. })));
@@ -164,7 +133,6 @@ mod tests {
     #[tokio::test]
     async fn empty_channel_id_rejected() {
         let (_dir, engine) = setup_engine().await;
-        let sequencer = engine.sequencer().unwrap();
         let result = create_call_session(
             "s_1".into(),
             "".into(),
@@ -174,7 +142,6 @@ mod tests {
             "webrtc".into(),
             room_precondition(),
             &engine,
-            sequencer,
         )
         .await;
         assert!(matches!(result, Err(WabiError::Validation { .. })));
@@ -183,7 +150,7 @@ mod tests {
     #[tokio::test]
     async fn unrelated_room_condition_is_rejected_before_commit() {
         let (_dir, engine) = setup_engine().await;
-        let position = engine.barrier().current();
+        let position = engine.applied_commit_seq();
         let result = create_call_session(
             "s_wrong_parent".into(),
             "ch_other".into(),
@@ -193,18 +160,16 @@ mod tests {
             "webrtc".into(),
             room_precondition(),
             &engine,
-            engine.sequencer().unwrap(),
         )
         .await;
         assert!(matches!(result, Err(WabiError::Validation { command, .. })
             if command == "room_owner_precondition"));
-        assert_eq!(engine.barrier().current(), position);
+        assert_eq!(engine.applied_commit_seq(), position);
     }
 
     #[tokio::test]
     async fn happy_path_creates_session() {
         let (_dir, engine) = setup_engine().await;
-        let sequencer = engine.sequencer().unwrap();
         let result = create_call_session(
             "s_1".into(),
             "ch_1".into(),
@@ -214,14 +179,13 @@ mod tests {
             "webrtc".into(),
             room_precondition(),
             &engine,
-            sequencer,
         )
         .await;
         assert!(result.is_ok());
     }
 
     #[tokio::test]
-    async fn concurrent_direct_call_creation_has_one_initial_owner_and_replays_both_rows() {
+    async fn concurrent_direct_call_creation_has_one_initial_owner_after_a_restart_too() {
         let (dir, engine) = setup_engine().await;
         let scope = "dm:user-10:user-2";
         let room_id = call_sessions::placement_room_id(scope, scope)
@@ -242,7 +206,6 @@ mod tests {
                 "wabidb".into(),
                 condition.clone(),
                 &engine,
-                engine.sequencer().unwrap(),
             )
         };
         let (first, second) = tokio::join!(create(), create());
@@ -257,12 +220,7 @@ mod tests {
             matches!(rejected, Err(WabiError::Validation { command, .. })
             if command == "room_owner_precondition")
         );
-        assert_eq!(engine.barrier().current(), accepted.commit_seq);
-        let entries =
-            crate::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
-                .unwrap();
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].event_refs.len(), 2);
+        assert_eq!(engine.applied_commit_seq(), accepted.commit_seq);
         let state = engine.projection_state();
         let placement = room_placement::decode(
             &state
@@ -276,31 +234,17 @@ mod tests {
             .unwrap()
             .is_none());
         drop(engine);
-        std::fs::remove_file(dir.path().join("projections/snapshot.json")).unwrap();
-        let engine = crate::tests::reopen_after_drop(
-            WabiDbConfig {
-                data_dir: dir.path().to_path_buf(),
-                bootstrap_source: BootstrapSource::Provided([0u8; 32]),
-                bootstrap_salt: None,
-                allow_init: false,
-                test_boot_wallclock_override: None,
-                accept_unmatched_root_key: false,
-                numbers_in_use: Vec::new(),
-            },
-            None,
-        )
-        .await
-        .unwrap();
-        assert_eq!(engine.barrier().current(), accepted.commit_seq);
+        let engine = crate::tests::open(dir.path()).await;
+        assert_eq!(engine.applied_commit_seq(), accepted.commit_seq);
         let state = engine.projection_state();
-        let replayed = call_sessions::decode_value(
+        let stored = call_sessions::decode_value(
             &state
                 .get(call_sessions::INDEX_NAME, scope.as_bytes()).unwrap()
                 .unwrap(),
         )
         .unwrap();
-        assert_eq!(replayed.session_id, scope);
-        assert_eq!(replayed.channel_id, scope);
+        assert_eq!(stored.session_id, scope);
+        assert_eq!(stored.channel_id, scope);
         assert_eq!(
             room_placement::decode(
                 &state
@@ -323,7 +267,6 @@ mod tests {
             "wabidb".into(),
             retry,
             &engine,
-            engine.sequencer().unwrap(),
         )
         .await
         .unwrap();

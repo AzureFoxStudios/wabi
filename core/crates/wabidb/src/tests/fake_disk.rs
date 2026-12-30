@@ -37,7 +37,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::engine::{WabiDbConfig, WabiDbEngine};
 use crate::error::Result;
-use crate::format::record::RecordKind;
 use crate::projections::messages::{encode_record, MessageRecord, MessagesProjection};
 use crate::command::{CommandCommit, EventToWrite};
 
@@ -349,17 +348,12 @@ const CHANNELS: [&str; 2] = ["ch_a", "ch_b"];
 async fn open(data_dir: &Path) -> Result<WabiDbEngine> {
     let engine = WabiDbEngine::open(WabiDbConfig {
         data_dir: data_dir.into(),
-        bootstrap_source: crate::crypto::bootstrap::BootstrapSource::Provided([7; 32]),
-        bootstrap_salt: None,
+        root_key: [7; 32],
         allow_init: true,
-        test_boot_wallclock_override: None,
         accept_unmatched_root_key: false,
         numbers_in_use: Vec::new(),
     })
     .await?;
-    for channel in CHANNELS {
-        engine.get_or_create_stream_key(channel).await?;
-    }
     Ok(engine)
 }
 
@@ -368,9 +362,7 @@ async fn send(engine: &WabiDbEngine, n: usize) -> Result<()> {
     let event = |channel: &str| EventToWrite {
         stream_id: channel.into(),
         event_type: "message_created".into(),
-        stream_kind: 1,
-        record_kind: RecordKind::Event,
-        plaintext: encode_record(&MessageRecord {
+        payload: encode_record(&MessageRecord {
             message_id: format!("{channel}-{n}"),
             channel_id: channel.into(),
             author_user_id: 1,
@@ -389,12 +381,10 @@ async fn send(engine: &WabiDbEngine, n: usize) -> Result<()> {
     let command = CommandCommit {
         room_owner_precondition: None,
         caller_user_id: 1,
-        caller_device_id: "test".into(),
         command_name: "send".into(),
         idempotency_key: None,
         events: CHANNELS.map(event).into(),
         essential: true,
-        response_tx: tokio::sync::oneshot::channel().0,
     };
     engine.run_command(command).await.map(|_| ())
 }

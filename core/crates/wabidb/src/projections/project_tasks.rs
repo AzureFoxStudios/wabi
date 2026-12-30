@@ -361,12 +361,12 @@ impl ProjectTaskProjection {
 
 /// Keeps a card as it is now, and this version of it. An answer to the card's
 /// question arrives inside the decision's own event and is stored through here too.
-pub(super) fn store(state: &ProjectionState, record: &ProjectTaskRecord, commit_seq: u64) {
+pub(super) fn store(state: &ProjectionState, record: &ProjectTaskRecord) -> Result<()> {
     let key = encode_key(&record.channel_id, &record.task_id);
     let mut history_key = key.clone();
     history_key.extend(record.revision.to_be_bytes());
     state.insert(INDEX_NAME, key, encode_record(record))?;
-    state.insert("project_task_history", history_key, encode_record(record))?;
+    state.insert("project_task_history", history_key, encode_record(record))
 }
 
 impl Projection for ProjectTaskProjection {
@@ -379,8 +379,7 @@ impl Projection for ProjectTaskProjection {
     }
 
     fn apply(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
-        store(state, &decode_record(&event.payload)?, event.commit_seq);
-        Ok(())
+        store(state, &decode_record(&event.payload)?)
     }
 }
 

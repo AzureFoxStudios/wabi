@@ -5,7 +5,6 @@ mod writer_drain;
 
 use wabi_server::adapter::WdbAdapter;
 use wabidb::{
-    crypto::bootstrap::BootstrapSource,
     engine::{WabiDbConfig, WabiDbEngine},
     error::WabiError,
 };

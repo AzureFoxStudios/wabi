@@ -7,7 +7,6 @@ use crate::crypto::stream_key_registry::StreamKeyRegistry;
 use crate::engine::locks::{DispatchItem, ProjectionState, SequencerPermit};
 use crate::engine::{WabiDbConfig, WabiDbEngine};
 use crate::error::WabiError;
-use crate::format::record::RecordKind;
 use crate::projections::handler::{DispatchTable, DurableEvent, Projection};
 use crate::command::{CommandCommit, EventToWrite};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,10 +28,8 @@ async fn engine_starts_and_serves_a_command() {
     let dir = tempdir().unwrap();
     let config = WabiDbConfig {
         data_dir: dir.path().to_path_buf(),
-        bootstrap_source: crate::crypto::bootstrap::BootstrapSource::Provided([0xABu8; 32]),
-        bootstrap_salt: None,
+        root_key: [0xABu8; 32],
         allow_init: true,
-        test_boot_wallclock_override: None,
         accept_unmatched_root_key: false,
         numbers_in_use: Vec::new(),
     };
@@ -118,18 +115,14 @@ async fn engine_starts_and_serves_a_command() {
     let cmd = CommandCommit {
         room_owner_precondition: None,
         caller_user_id: 1,
-        caller_device_id: "dev1".into(),
         command_name: "test_cmd".into(),
         idempotency_key: None,
         events: vec![EventToWrite {
             stream_id: "ch_test".into(),
             event_type: "test_event".into(),
-            stream_kind: 1,
-            record_kind: RecordKind::Event,
-            plaintext: b"hello world".to_vec(),
+            payload: b"hello world".to_vec(),
         }],
         essential: true,
-        response_tx,
     };
     cmd_tx.send(cmd).await.unwrap();
     drop(cmd_tx);
@@ -151,10 +144,8 @@ async fn two_engines_cannot_share_a_data_dir() {
     let dir = tempdir().unwrap();
     let config = WabiDbConfig {
         data_dir: dir.path().to_path_buf(),
-        bootstrap_source: crate::crypto::bootstrap::BootstrapSource::Provided([0u8; 32]),
-        bootstrap_salt: None,
+        root_key: [0u8; 32],
         allow_init: true,
-        test_boot_wallclock_override: None,
         accept_unmatched_root_key: false,
         numbers_in_use: Vec::new(),
     };
@@ -177,10 +168,8 @@ async fn two_engines_cannot_share_a_data_dir() {
     // Now a new engine can open the same dir.
     let config2 = WabiDbConfig {
         data_dir: dir.path().to_path_buf(),
-        bootstrap_source: crate::crypto::bootstrap::BootstrapSource::Provided([0u8; 32]),
-        bootstrap_salt: None,
+        root_key: [0u8; 32],
         allow_init: true,
-        test_boot_wallclock_override: None,
         accept_unmatched_root_key: false,
         numbers_in_use: Vec::new(),
     };

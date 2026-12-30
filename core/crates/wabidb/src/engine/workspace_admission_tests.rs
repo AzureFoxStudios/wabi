@@ -25,7 +25,7 @@ const INDEXES: [&str; 15] = [
 ];
 
 fn config(path: &std::path::Path) -> WabiDbConfig {
-    let mut config = WabiDbConfig::new(path.into(), BootstrapSource::Provided([0xA6; 32]));
+    let mut config = WabiDbConfig::new(path.into(), [0xA6; 32]);
     config.allow_init = true;
     config
 }
@@ -38,13 +38,11 @@ fn command(
     (
         CommandCommit {
             caller_user_id: 1,
-            caller_device_id: "workspace-admission-test".into(),
             command_name: "workspace_admission_test".into(),
             idempotency_key: None,
             room_owner_precondition: condition,
             events,
             essential: true,
-            response_tx,
         },
         response_rx,
     )
@@ -52,10 +50,6 @@ fn command(
 
 async fn place(engine: &WabiDbEngine, room: &str, owner: &str, epoch: u64) {
     let event = placement(room, owner, epoch);
-    engine
-        .get_or_create_stream_key(&event.stream_id)
-        .await
-        .unwrap();
     engine
         .run_command(command(vec![event], None).0)
         .await
@@ -91,9 +85,6 @@ async fn all_workspace_events_refuse_raw_remote_and_unrelated_admission_without_
     let engine = WabiDbEngine::open_with_node_id(config(dir.path()), "site-a".into())
         .await
         .unwrap();
-    for room in ["ch_local", "ch_remote"] {
-        engine.get_or_create_stream_key(room).await.unwrap();
-    }
     place(&engine, "ch_local", "site-a", 1).await;
     place(&engine, "ch_remote", "site-b", 1).await;
     let before = engine.barrier().current();
@@ -132,7 +123,7 @@ async fn all_workspace_events_refuse_raw_remote_and_unrelated_admission_without_
         .chain(legacy_task_events("ch_local"))
     {
         let mut malformed = copy(&event);
-        malformed.plaintext.clear();
+        malformed.payload.clear();
         let mut snapshot = copy(&event);
         snapshot.record_kind = RecordKind::Snapshot;
         let mut wrong_kind = copy(&event);
@@ -158,9 +149,6 @@ async fn all_workspace_events_accept_local_and_legacy_writes_and_replay_same_sta
     let engine = WabiDbEngine::open_with_node_id(config(dir.path()), "site-a".into())
         .await
         .unwrap();
-    for room in ["ch_local", "ch_legacy"] {
-        engine.get_or_create_stream_key(room).await.unwrap();
-    }
     place(&engine, "ch_local", "site-a", 1).await;
     for (room, condition) in [("ch_local", Some(guard("ch_local"))), ("ch_legacy", None)] {
         for event in events(room).into_iter().chain(legacy_task_events(room)) {
@@ -196,7 +184,6 @@ async fn queued_workspace_writes_recheck_the_earlier_applied_placement() {
     let engine = WabiDbEngine::open_with_node_id(config(dir.path()), "site-a".into())
         .await
         .unwrap();
-    engine.get_or_create_stream_key("ch_a").await.unwrap();
     place(&engine, "ch_a", "site-a", 1).await;
     let sender = engine.sequencer().unwrap().sender().clone();
     let (move_owner, move_rx) = command(vec![placement("ch_a", "site-b", 2)], None);
@@ -231,11 +218,6 @@ async fn mixed_placement_and_workspace_writes_are_refused_as_whole_commands() {
     let engine = WabiDbEngine::open_with_node_id(config(dir.path()), "site-a".into())
         .await
         .unwrap();
-    engine.get_or_create_stream_key("ch_a").await.unwrap();
-    engine
-        .get_or_create_stream_key(&placement("ch_a", "site-a", 1).stream_id)
-        .await
-        .unwrap();
     for event in events("ch_a") {
         for mixed in [
             vec![placement("ch_a", "site-a", 1), copy(&event)],
@@ -249,7 +231,6 @@ async fn mixed_placement_and_workspace_writes_are_refused_as_whole_commands() {
             );
         }
     }
-    engine.get_or_create_stream_key("ch_b").await.unwrap();
     let mut unplaced = guard("ch_a");
     unplaced.expected_epoch = None;
     for event in events("ch_b") {

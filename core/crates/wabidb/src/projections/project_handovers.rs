@@ -136,7 +136,7 @@ impl Projection for ProjectHandoverProjection {
         let record = &saved.handover;
         state.insert(INDEX_NAME, encode_key(&record.channel_id, &record.handover_id), encode(record))?;
         if let Some(card) = &saved.card {
-            project_tasks::store(state, card, event.commit_seq);
+            project_tasks::store(state, card)?;
         }
         Ok(())
     }

@@ -1,11 +1,9 @@
-//! Parent-room binding for new local durable message/reaction commands.
-//! Historical replay is unchanged. Unplaced rooms retain the single-Authority
-//! compatibility path; a placed room cannot accept an unguarded mutation.
+//! Which room a message or a reaction belongs to, before it is stored. A room
+//! with a placement takes no write that does not say whose room it is.
 
 use crate::{
     store::ProjectionState,
     error::{Result, WabiError},
-    format::record::RecordKind,
     projections::{message_lookup, messages, reactions, room_placement},
     command::{EventToWrite, RoomOwnerPrecondition},
 };
@@ -41,9 +39,8 @@ pub(crate) fn preflight_command(
     events: &[EventToWrite],
     condition: Option<&RoomOwnerPrecondition>,
     state: &ProjectionState,
-    pending_parents: &HashMap<String, String>,
     commit_seq: u64,
-) -> Result<HashMap<String, String>> {
+) -> Result<()> {
     // Placement commits are control boundaries. No existing message path
     // needs to change an owner and mutate its room in one command; require
     // the later write to observe the applied placement instead.
@@ -67,14 +64,12 @@ pub(crate) fn preflight_command(
             "placement changes and message writes require separate commands",
         ));
     }
+    // Rooms of the messages that this command itself makes.
     let mut created_parents = HashMap::new();
     for event in events {
         match event.event_type.as_str() {
             "message_created" | "message_edited" | "message_deleted" => {
-                if event.record_kind != RecordKind::Event {
-                    return Err(invalid("invalid message write record kind"));
-                }
-                let record = messages::decode_record(&event.plaintext)?;
+                let record = messages::decode_record(&event.payload)?;
                 if event.stream_id != record.channel_id {
                     return Err(invalid("message write stream does not match its room"));
                 }
@@ -89,9 +84,7 @@ pub(crate) fn preflight_command(
                     record.message_id.clone()
                 };
                 let existing = message_lookup::get(state, &message_id)?;
-                let pending = created_parents
-                    .get(&message_id)
-                    .or_else(|| pending_parents.get(&message_id));
+                let pending = created_parents.get(&message_id);
                 if existing
                     .as_ref()
                     .is_some_and(|row| row.channel_id != record.channel_id)
@@ -109,11 +102,8 @@ pub(crate) fn preflight_command(
                 }
             }
             "channel_messages_cleared" => {
-                if event.record_kind != RecordKind::Event {
-                    return Err(invalid("invalid channel clear record kind"));
-                }
                 let clear: messages::ChannelMessagesCleared =
-                    serde_json::from_slice(&event.plaintext)
+                    serde_json::from_slice(&event.payload)
                         .map_err(|_| invalid("invalid channel clear payload"))?;
                 if event.stream_id != clear.channel_id {
                     return Err(invalid("channel clear stream does not match its room"));
@@ -121,10 +111,7 @@ pub(crate) fn preflight_command(
                 bind(&clear.channel_id, condition, state)?;
             }
             "reaction_added" | "reaction_removed" => {
-                if event.record_kind != RecordKind::Event {
-                    return Err(invalid("invalid reaction write record kind"));
-                }
-                let reaction = reactions::decode_reaction(&event.plaintext)?;
+                let reaction = reactions::decode_reaction(&event.payload)?;
                 let expected = if event.event_type == "reaction_added" {
                     format!("reactions:{}", reaction.message_id)
                 } else {
@@ -138,19 +125,14 @@ pub(crate) fn preflight_command(
                 }
                 let room = message_lookup::get(state, &reaction.message_id)?
                     .map(|row| row.channel_id)
-                    .or_else(|| {
-                        created_parents
-                            .get(&reaction.message_id)
-                            .or_else(|| pending_parents.get(&reaction.message_id))
-                            .cloned()
-                    })
+                    .or_else(|| created_parents.get(&reaction.message_id).cloned())
                     .ok_or_else(|| invalid("reaction write has no stored parent message"))?;
                 bind(&room, condition, state)?;
             }
             _ => {}
         }
     }
-    Ok(created_parents)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -161,13 +143,11 @@ mod tests {
         messages::encode_record,
     };
 
-    fn event(kind: &str, stream: &str, plaintext: Vec<u8>) -> EventToWrite {
+    fn event(kind: &str, stream: &str, payload: Vec<u8>) -> EventToWrite {
         EventToWrite {
             event_type: kind.into(),
             stream_id: stream.into(),
-            plaintext,
-            stream_kind: 1,
-            record_kind: RecordKind::Event,
+            payload,
         }
     }
 
@@ -233,130 +213,51 @@ mod tests {
             ),
         ] {
             let mut command = event(kind, stream, payload);
-            assert!(
-                preflight_command(
-                    std::slice::from_ref(&command),
-                    Some(&condition),
-                    &state,
-                    &HashMap::new(),
-                    3
-                )
-                .is_ok(),
-                "{kind}"
-            );
-            assert!(
-                preflight_command(
-                    std::slice::from_ref(&command),
-                    None,
-                    &state,
-                    &HashMap::new(),
-                    3
-                )
-                .is_err(),
-                "{kind}"
-            );
-            assert!(
-                preflight_command(
-                    std::slice::from_ref(&command),
-                    Some(&wrong),
-                    &state,
-                    &HashMap::new(),
-                    3
-                )
-                .is_err(),
-                "{kind}"
-            );
+            assert!(preflight_command(std::slice::from_ref(&command), Some(&condition), &state, 3).is_ok(), "{kind}");
+            assert!(preflight_command(std::slice::from_ref(&command), None, &state, 3).is_err(), "{kind}");
+            assert!(preflight_command(std::slice::from_ref(&command), Some(&wrong), &state, 3).is_err(), "{kind}");
             command.stream_id = "unrelated".into();
-            assert!(
-                preflight_command(
-                    std::slice::from_ref(&command),
-                    Some(&condition),
-                    &state,
-                    &HashMap::new(),
-                    3
-                )
-                .is_err(),
-                "{kind}"
-            );
-            command.stream_id = stream.into();
-            command.record_kind = RecordKind::Snapshot;
-            assert!(
-                preflight_command(
-                    std::slice::from_ref(&command),
-                    Some(&condition),
-                    &state,
-                    &HashMap::new(),
-                    3
-                )
-                .is_err(),
-                "{kind}"
-            );
+            assert!(preflight_command(std::slice::from_ref(&command), Some(&condition), &state, 3).is_err(), "{kind}");
         }
         assert_eq!(message_lookup::get(&state, "msg_a").unwrap(), Some(stored));
     }
 
     #[test]
-    fn pending_parents_allow_ordered_batch_writes_without_room_rebinding() {
+    fn a_command_can_write_to_a_message_it_makes_but_not_move_it() {
         let state = ProjectionState::new();
-        let create = event(
-            "message_created",
-            "ch_a",
-            encode_record(&record("ch_a", "msg_a")),
+        let create = |room: &str| event("message_created", room, encode_record(&record(room, "msg_a")));
+        let edit = event("message_edited", "ch_a", encode_record(&record("ch_a", "msg_a")));
+        let react = event(
+            "reaction_added",
+            "reactions:msg_a",
+            reactions::encode_reaction(&reactions::Reaction {
+                message_id: "msg_a".into(),
+                user_id: 1,
+                reaction_type: "thumbsup".into(),
+                created_at_micros: 1,
+                key_id: "v0".into(),
+            }),
         );
-        let pending = preflight_command(&[create], None, &state, &HashMap::new(), 1).unwrap();
-        let rebind = event(
-            "message_created",
-            "ch_b",
-            encode_record(&record("ch_b", "msg_a")),
-        );
-        assert!(preflight_command(&[rebind], None, &state, &pending, 2).is_err());
-        let edit = event(
-            "message_edited",
-            "ch_a",
-            encode_record(&record("ch_a", "msg_a")),
-        );
-        assert!(preflight_command(&[edit], None, &state, &pending, 3).is_ok());
-        let reaction = reactions::Reaction {
-            message_id: "msg_a".into(),
-            user_id: 1,
-            reaction_type: "thumbsup".into(),
-            created_at_micros: 1,
-            key_id: "v0".into(),
-        };
-        let react = || {
-            event(
-                "reaction_added",
-                "reactions:msg_a",
-                reactions::encode_reaction(&reaction),
-            )
-        };
-        assert!(preflight_command(&[react()], None, &state, &pending, 3).is_ok());
-        assert!(preflight_command(&[react()], None, &state, &HashMap::new(), 3).is_err());
         let wrong = RoomOwnerPrecondition {
             channel_id: "ch_b".into(),
             owner_node_id: "site-a".into(),
             expected_epoch: None,
         };
-        assert!(preflight_command(&[react()], Some(&wrong), &state, &pending, 3).is_err());
-        assert_eq!(messages::stored_message_count(&state), 0);
+        let check = |events: &[EventToWrite], condition| preflight_command(events, condition, &state, 1);
+        assert!(check(&[create("ch_a"), edit.clone(), react.clone()], None).is_ok());
+        assert!(check(&[create("ch_a"), create("ch_b")], None).is_err(), "the same message in two rooms");
+        assert!(check(&[edit], None).is_err(), "an edit without its message");
+        assert!(check(&[react.clone()], None).is_err(), "a reaction without its message");
+        assert!(check(&[create("ch_a"), react], Some(&wrong)).is_err());
     }
 
     #[test]
-    fn legacy_blank_ids_use_the_same_fallback_as_projection_replay() {
+    fn a_blank_message_id_counts_as_the_one_it_will_get() {
         let state = ProjectionState::new();
-        let create = event(
-            "message_created",
-            "ch_a",
-            encode_record(&record("ch_a", " \t")),
-        );
-        let pending = preflight_command(&[create], None, &state, &HashMap::new(), 15).unwrap();
-        assert_eq!(pending.get("msg_f").map(String::as_str), Some("ch_a"));
-        let rebind = event(
-            "message_created",
-            "ch_b",
-            encode_record(&record("ch_b", "")),
-        );
-        assert!(preflight_command(&[rebind], None, &state, &pending, 15).is_err());
+        let create = |room: &str, id: &str| event("message_created", room, encode_record(&record(room, id)));
+        assert!(preflight_command(&[create("ch_a", " \t"), create("ch_a", "")], None, &state, 15).is_ok());
+        assert!(preflight_command(&[create("ch_a", " \t"), create("ch_b", "")], None, &state, 15).is_err());
+        assert!(preflight_command(&[create("ch_a", " \t"), create("ch_b", "msg_f")], None, &state, 15).is_err());
     }
 
     #[test]
@@ -374,8 +275,8 @@ mod tests {
             } else {
                 vec![write, placement]
             };
-            assert!(preflight_command(&events, None, &state, &HashMap::new(), 1).is_err());
+            assert!(preflight_command(&events, None, &state, 1).is_err());
         }
-        assert_eq!(messages::stored_message_count(&state), 0);
+        assert_eq!(messages::stored_message_count(&state).unwrap(), 0);
     }
 }

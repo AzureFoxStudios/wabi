@@ -3,7 +3,6 @@
 use crate::{
     store::ProjectionState,
     error::{Result, WabiError},
-    format::record::RecordKind,
     projections::{
         auth_revocations,
         handler::{DurableEvent, Projection},
@@ -190,7 +189,7 @@ fn plan(delta: &Delta, state: &ProjectionState) -> Result<Writes> {
                 }
                 if !delta.migration {
                     require_user(state, user_id)?;
-                    if owner::OwnerProjection::get_owner(state) != Some(user_id as u64) {
+                    if owner::OwnerProjection::get_owner(state)? != Some(user_id as u64) {
                         return Err(bad("only the current owner may issue recovery codes"));
                     }
                 }
@@ -264,11 +263,10 @@ pub(crate) fn preflight(events: &[EventToWrite], state: &ProjectionState) -> Res
         return Err(bad("recovery delta must be a separate command"));
     }
     let event = relevant[0];
-    if event.stream_id != STREAM || event.stream_kind != 6 || event.record_kind != RecordKind::Event
-    {
-        return Err(bad("invalid recovery stream or record kind"));
+    if event.stream_id != STREAM {
+        return Err(bad("invalid recovery stream"));
     }
-    let delta = decode(&event.plaintext)?;
+    let delta = decode(&event.payload)?;
     if events.len() != 1 {
         validate_new_password(events, &delta, state)?;
     }
@@ -290,8 +288,6 @@ fn validate_new_password(
     };
     if last.event_type != EVENT
         || password.event_type != "user_updated"
-        || password.stream_kind != 6
-        || password.record_kind != RecordKind::Event
         || *user_id <= 0
     {
         return Err(bad("only a new password may join an account recovery"));
@@ -672,9 +668,7 @@ mod tests {
         cmd.events.push(EventToWrite {
             stream_id: "probe".into(),
             event_type: "probe".into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: vec![],
+            payload: vec![],
         });
         assert!(preflight(&cmd.events, &state).is_err());
         assert!(RecoveryCodesProjection
@@ -698,7 +692,7 @@ mod tests {
     fn config(path: &std::path::Path) -> crate::engine::WabiDbConfig {
         let mut config = crate::engine::WabiDbConfig::new(
             path.into(),
-            crate::crypto::bootstrap::BootstrapSource::Provided([0xC9; 32]),
+            [0xC9; 32],
         );
         config.allow_init = true;
         config
@@ -706,18 +700,14 @@ mod tests {
     fn raw_command(stream: &str, event_type: &str, payload: Vec<u8>) -> CommandCommit {
         CommandCommit {
             caller_user_id: 0,
-            caller_device_id: "recovery-fixture".into(),
             command_name: "recovery-fixture".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
             events: vec![EventToWrite {
                 stream_id: stream.into(),
                 event_type: event_type.into(),
-                stream_kind: 6,
-                record_kind: RecordKind::Event,
-                plaintext: payload,
+                payload,
             }],
         }
     }
@@ -728,9 +718,6 @@ mod tests {
         let engine = crate::engine::WabiDbEngine::open(config(path))
             .await
             .unwrap();
-        for stream in [STREAM, auth_revocations::STREAM, "users", "server_meta"] {
-            engine.get_or_create_stream_key(stream).await.unwrap();
-        }
         engine
             .run_command(raw_command(
                 auth_revocations::STREAM,

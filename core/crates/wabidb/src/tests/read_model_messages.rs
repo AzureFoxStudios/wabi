@@ -7,11 +7,9 @@
 //! are the same), it is rebuilt when another build wrote it, a failed startup
 //! replay leaves nothing behind, and either store may be the older one.
 
-use crate::crypto::bootstrap::BootstrapSource;
 use crate::store::ProjectionState;
 use crate::engine::{WabiDbConfig, WabiDbEngine};
 use crate::error::Result;
-use crate::format::record::RecordKind;
 use crate::projections::message_lookup;
 use crate::projections::messages::{
     encode_record, ChannelMessagesCleared, MessagePageCursor, MessageRecord, MessagesProjection,
@@ -23,7 +21,7 @@ use crate::command::{CommandCommit, CommandOutcome, EventToWrite};
 use std::path::Path;
 
 pub(super) fn config(path: &Path) -> WabiDbConfig {
-    let mut config = WabiDbConfig::new(path.into(), BootstrapSource::Provided([0x35; 32]));
+    let mut config = WabiDbConfig::new(path.into(), [0x35; 32]);
     config.allow_init = true;
     config
 }
@@ -41,27 +39,20 @@ fn event(kind: &str, stream: &str, plaintext: Vec<u8>) -> EventToWrite {
     EventToWrite {
         event_type: kind.into(),
         stream_id: stream.into(),
-        plaintext,
-        stream_kind: 1,
-        record_kind: RecordKind::Event,
+        payload: plaintext,
     }
 }
 
 pub(super) async fn commit(engine: &WabiDbEngine, events: Vec<EventToWrite>) -> Result<CommandOutcome> {
-    for event in &events {
-        engine.get_or_create_stream_key(&event.stream_id).await?;
-    }
     let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
     engine
         .run_command(CommandCommit {
             caller_user_id: 1,
-            caller_device_id: "read-model-test".into(),
             command_name: "read_model_test".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             events,
             essential: true,
-            response_tx,
         })
         .await
 }
@@ -1568,13 +1559,11 @@ async fn commit_numbers_can_have_gaps_that_leave_no_trace() {
     let unprepared = engine
         .run_command(CommandCommit {
             caller_user_id: 1,
-            caller_device_id: "gap-test".into(),
             command_name: "gap_test".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             events: vec![message_event("message_created", &message("ch_unkeyed", "u1", 7, 1))],
             essential: true,
-            response_tx,
         })
         .await;
     assert!(unprepared.is_err(), "{unprepared:?}");

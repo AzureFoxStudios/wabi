@@ -187,7 +187,7 @@ impl Projection for ProjectDecisionProjection {
             )?;
         }
         if let Some(card) = &saved.card {
-            project_tasks::store(state, card, event.commit_seq);
+            project_tasks::store(state, card)?;
         }
         Ok(())
     }

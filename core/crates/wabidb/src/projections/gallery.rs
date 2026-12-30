@@ -81,15 +81,6 @@ impl GalleryWorkProjection {
         })?;
         Ok(results)
     }
-
-    /// Remove all soft-deleted records from the `gallery_works` index.
-    pub fn compact(state: &ProjectionState) -> usize {
-        state.compact_index("gallery_works", |_key, value| {
-            decode_record(value)
-                .ok()
-                .map_or(false, |r| r.is_deleted)
-        })?
-    }
 }
 
 pub struct GalleryWorkProjection;
@@ -191,7 +182,11 @@ pub fn encode_feedback_key(channel_id: &str, work_id: &str, feedback_id: &str) -
 
 impl GalleryFeedbackProjection {
     /// Visits every comment still in a channel's gallery, in one pass.
-    pub fn each_live(state: &ProjectionState, channel_id: &str, mut visit: impl FnMut(GalleryFeedbackRecord)) {
+    pub fn each_live(
+        state: &ProjectionState,
+        channel_id: &str,
+        mut visit: impl FnMut(GalleryFeedbackRecord),
+    ) -> Result<()> {
         let mut prefix = (channel_id.len() as u64).to_le_bytes().to_vec();
         prefix.extend_from_slice(channel_id.as_bytes());
         state.prefix_scan("gallery_feedback", &prefix, |_key, value| {
@@ -200,7 +195,7 @@ impl GalleryFeedbackProjection {
                     visit(record);
                 }
             }
-        })?;
+        })
     }
 
     /// List feedback for a specific work. When `include_deleted` is false (the
@@ -444,40 +439,6 @@ mod tests {
         let with_deleted = GalleryWorkProjection::list_works(&state, "ch_gallery", true).unwrap();
         assert_eq!(with_deleted.len(), 3);
         assert!(with_deleted.iter().any(|p| p.is_deleted));
-    }
-
-    #[test]
-    fn compact_removes_deleted_works() {
-        let state = ProjectionState::new();
-        let proj = GalleryWorkProjection;
-        for seq in 1..=3 {
-            let r = GalleryWorkRecord {
-                work_id: String::new(),
-                channel_id: "ch_gallery".into(),
-                author_user_id: seq,
-                title: format!("Work {seq}"),
-                caption: "content".into(),
-                attachment_url: "https://cdn.example.com/works/img.png".into(),
-                mime_type: "image/png".into(),
-                category: "".into(),
-                is_wip: false,
-                created_at_micros: (seq * 1_000_000) as i64,
-                updated_at_micros: (seq * 1_000_000) as i64,
-                is_deleted: false,
-            };
-            proj.apply(&make_work_event(seq, "gallery_work_uploaded", &r), &state).unwrap();
-        }
-        // Delete work 2.
-        let key = encode_key("ch_gallery", &format!("work_{:x}", 2));
-        let stored = state.get("gallery_works", &key).unwrap();
-        let mut deleted = decode_record(&stored).unwrap();
-        deleted.is_deleted = true;
-        proj.apply(&make_work_event(4, "gallery_work_deleted", &deleted), &state).unwrap();
-
-        assert_eq!(GalleryWorkProjection::list_works(&state, "ch_gallery", true).unwrap().len(), 3);
-        let removed = GalleryWorkProjection::compact(&state);
-        assert_eq!(removed, 1);
-        assert_eq!(GalleryWorkProjection::list_works(&state, "ch_gallery", true).unwrap().len(), 2);
     }
 
     #[test]

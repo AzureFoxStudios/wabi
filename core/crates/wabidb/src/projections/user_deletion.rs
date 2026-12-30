@@ -75,11 +75,9 @@ pub fn decode_payload(buf: &[u8]) -> Result<UserDeleted> {
 
 /// Re-exported so callers (tests, server sweep code) can verify a deletion
 /// took effect without reaching into projection internals.
-pub fn user_exists(state: &ProjectionState, user_id: u64) -> bool {
-    state
-        .get("users", &encode_user_key(user_id))?
-        .and_then(|bytes| decode_user(&bytes).ok())
-        .is_some()
+pub fn user_exists(state: &ProjectionState, user_id: u64) -> Result<bool> {
+    let row = state.get("users", &encode_user_key(user_id))?;
+    Ok(row.is_some_and(|bytes| decode_user(&bytes).is_ok()))
 }
 
 #[cfg(test)]

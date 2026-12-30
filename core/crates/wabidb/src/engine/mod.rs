@@ -18,7 +18,6 @@ pub mod wabi_store;
 mod workspace_admission_tests;
 
 use crate::command::{CommandCommit, CommandOutcome, EventToWrite};
-use crate::crypto::bootstrap::{load_bootstrap_key, BootstrapSource};
 use crate::domain_modules::{self, DomainEvent, DomainModule, DomainReader};
 use crate::error::{Result, WabiError};
 use crate::fingerprint::root_key_name;
@@ -38,10 +37,12 @@ const ACTIVATION_PENDING_MARKER: &str = "activation-pending-v1";
 pub const LIVE_CHECKPOINT_MARKER: &str = "live-checkpoint-v1";
 
 /// Where the data is, and what a start may do.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct WabiDbConfig {
     pub data_dir: PathBuf,
-    pub bootstrap_source: BootstrapSource,
+    /// The secret that backups and a few stored values are sealed with. The
+    /// operator keeps it; it is in memory only and never written here.
+    pub root_key: [u8; 32],
     /// Whether the folder may be made when it does not exist.
     pub allow_init: bool,
     /// Open data that belongs to another root key, and give it this one. Only
@@ -61,19 +62,26 @@ pub struct WabiDbConfig {
 pub const PLAUSIBLE_AHEAD: u64 = 10_000_000;
 
 impl WabiDbConfig {
-    pub fn new(data_dir: PathBuf, bootstrap_source: BootstrapSource) -> Self {
+    pub fn new(data_dir: PathBuf, root_key: [u8; 32]) -> Self {
         Self {
             data_dir,
-            bootstrap_source,
+            root_key,
             allow_init: false,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
         }
     }
+}
 
-    /// With the root key made from a passphrase.
-    pub fn from_passphrase(data_dir: PathBuf, passphrase: String, salt: [u8; 16]) -> Self {
-        Self::new(data_dir, BootstrapSource::Passphrase { passphrase, salt })
+impl std::fmt::Debug for WabiDbConfig {
+    /// Without the root key.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WabiDbConfig")
+            .field("data_dir", &self.data_dir)
+            .field("allow_init", &self.allow_init)
+            .field("accept_unmatched_root_key", &self.accept_unmatched_root_key)
+            .field("numbers_in_use", &self.numbers_in_use)
+            .finish_non_exhaustive()
     }
 }
 
@@ -81,7 +89,6 @@ impl WabiDbConfig {
 pub struct WabiDbEngine {
     local_node_id: String,
     data_dir: PathBuf,
-    /// In memory only; it is never written here.
     root_key: [u8; 32],
     database: Running,
     /// `true`: nothing may be written any more.
@@ -137,7 +144,7 @@ impl WabiDbEngine {
         fsync_dir(&data_dir).await?;
         let (fenced, durable_fence) = look_for_fences(&data_dir)?;
         let fence = Arc::new(RwLock::new(fenced));
-        let root_key = load_bootstrap_key(&config.bootstrap_source)?;
+        let root_key = config.root_key;
 
         // Not on a thread that serves others: this can bring over the data of an
         // older version.

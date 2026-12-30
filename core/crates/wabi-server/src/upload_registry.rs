@@ -1022,11 +1022,11 @@ fn write_registry_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     use uuid::Uuid;
-    use wabidb::{crypto::bootstrap::BootstrapSource, engine::WabiDbConfig};
+    use wabidb::engine::WabiDbConfig;
 
     async fn test_engine(path: &Path) -> WabiDbEngine {
         let mut config =
-            WabiDbConfig::new(path.to_path_buf(), BootstrapSource::Provided([7_u8; 32]));
+            WabiDbConfig::new(path.to_path_buf(), [7_u8; 32]);
         config.allow_init = true;
         WabiDbEngine::open(config).await.unwrap()
     }

@@ -3,7 +3,7 @@ name = "wabidb"
 version = "0.1.0"
 publish = false
 edition = "2021"
-description = "WabiDB - per-stream log-structured object/event store with global commit index"
+description = "What a Wabi server stores: commands, projections and one SQLite file"
 license = "MIT"
 rust-version = "1.88"
 
@@ -12,9 +12,8 @@ rust-version = "1.88"
 fs4 = { version = "=0.13.1", default-features = false, features = ["sync"] }
 # Content addressing
 blake3 = "1"
-# Authenticated encryption (per-stream records, DM bodies)
+# Reading the encrypted log of older builds (`import`)
 aes-gcm = "0.10"
-# Record integrity
 crc32c = "0.6"
 # Async runtime
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", "fs", "io-util", "time"] }
@@ -26,17 +25,10 @@ tracing = "0.1"
 argon2 = "0.5"
 # Random number generation
 rand = "0.8"
-# Ed25519 signature verification (identity key attestation)
-ed25519-dalek = "3"
-# Subtle encoding/decoding helpers (constant-time eq, etc.)
-subtle = "2"
-# Lock-free skip-list for projection state (per Council Review #0, #1)
-crossbeam-skiplist = "0.1"
-
 # Zero-on-drop for sensitive key material and plaintext buffers
 zeroize = { version = "1", features = ["zeroize_derive"] }
 
-# Hex encoding (used by blobs/write.rs and snapshot debug)
+# Keys in the snapshot of older builds are written in hex (`import`)
 hex = "0.4"
 # Looks for many file names in one pass over the stored rows
 aho-corasick = "1"
@@ -47,12 +39,9 @@ postcard = { version = "1", features = ["alloc"] }
 # JSON serialization
 serde_json = "1"
 
-# TOML parsing (used by WabiDbConfig::load_from_file)
-toml = "0.8"
-
-# SQLite read model for projections (ADR-0001). Bundled so the server needs no
-# system library; no rusqlite type is part of this crate's public API.
-rusqlite = { version = "0.41.1", features = ["bundled"] }
+# The database (ADR-0001). Bundled so the server needs no system library; no
+# rusqlite type is part of this crate's public API.
+rusqlite = { version = "0.41.1", features = ["bundled", "hooks"] }
 
 # Unicode TR39 confusable skeletons and NFKC, so a new account name that only
 # looks like another account's name is refused at admission (question 9).
@@ -68,14 +57,12 @@ name = "projection_read"
 harness = false
 
 [features]
-# Enable crash-injection points for power-loss testing (wabidb-72).
-# When enabled, the engine calls std::process::exit(1) at specific points
-# to simulate a process crash at that exact moment.
+# For tests of a power cut: the process ends at the point that
+# WABIDB_CRASH_AT names (`store::writer::crash_point`).
 test-harness = []
 
 [dev-dependencies]
-# Cryptographic algorithm test vectors
-# Property-based testing (used by wabidb-78, wabidb-79)
+# Property-based testing
 proptest = "1"
 # Async test runtime
 tokio = { version = "1", features = ["test-util"] }

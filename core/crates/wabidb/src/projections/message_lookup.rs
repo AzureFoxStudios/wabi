@@ -1,14 +1,13 @@
 //! Message lookup by ID alone. Multiple legacy rooms may retain the same ID;
 //! an ID-only request must reject that ambiguity rather than choose a room.
 //!
-//! The lookup is an index on the read model's `messages` table, so it cannot
-//! be missing an entry or point at a row that is gone.
+//! The lookup is an index on the table `messages`, so it cannot be missing an
+//! entry or point at a row that is gone.
 
 use crate::{
-    store::ProjectionState,
     error::{Result, WabiError},
     projections::messages::{decode_record, MessageRecord},
-    projections::read_model,
+    store::{rows, ProjectionState},
 };
 
 /// Error location of a failed lookup. The name of the in-memory index this

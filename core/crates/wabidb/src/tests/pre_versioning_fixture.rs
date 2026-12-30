@@ -21,11 +21,9 @@
 //! events built in the test from its golden bytes instead.
 
 use super::golden_records as sample;
-use crate::crypto::bootstrap::BootstrapSource;
 use crate::engine::WabiDbConfig;
 use crate::store::ProjectionState;
 use crate::engine::WabiDbEngine;
-use crate::format::record::RecordKind;
 use crate::projections::codec::RecordCodec;
 use crate::projections::{
     album_items, albums, channel_members, dm_identities, dm_message_recipients, dm_messages,
@@ -48,7 +46,7 @@ fn fixture_dir() -> PathBuf {
 }
 
 fn config(path: &Path) -> WabiDbConfig {
-    let mut config = WabiDbConfig::new(path.to_path_buf(), BootstrapSource::Provided(BOOTSTRAP));
+    let mut config = WabiDbConfig::new(path.to_path_buf(), BOOTSTRAP);
     config.allow_init = true;
     config
 }
@@ -203,9 +201,7 @@ fn event(stream_id: &str, stream_kind: u8, event_type: &str, plaintext: Vec<u8>)
     EventToWrite {
         stream_id: stream_id.into(),
         event_type: event_type.into(),
-        stream_kind,
-        record_kind: RecordKind::Event,
-        plaintext,
+        payload: plaintext,
     }
 }
 
@@ -433,19 +429,16 @@ async fn write_pre_versioning_fixture() {
     std::fs::create_dir_all(&data).unwrap();
     let engine = WabiDbEngine::open(config(&data)).await.unwrap();
     for event in fixture_events() {
-        engine.get_or_create_stream_key(&event.stream_id).await.unwrap();
         let event_type = event.event_type.clone();
         let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
         engine
             .run_command(CommandCommit {
                 room_owner_precondition: None,
                 caller_user_id: 7,
-                caller_device_id: "fixture".into(),
                 command_name: format!("fixture_{event_type}"),
                 idempotency_key: None,
                 events: vec![event],
                 essential: true,
-                response_tx,
             })
             .await
             .unwrap_or_else(|e| panic!("{event_type} rejected: {e}"));
@@ -498,18 +491,15 @@ async fn pre_versioning_log_with_new_writes_replays() {
         channel_members::encode_record(&member),
     );
     assert!(crate::format::versioned::is_versioned(&new_event.plaintext));
-    engine.get_or_create_stream_key(&new_event.stream_id).await.unwrap();
     let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
     engine
         .run_command(CommandCommit {
             room_owner_precondition: None,
             caller_user_id: 7,
-            caller_device_id: "fixture".into(),
             command_name: "fixture_new_member".into(),
             idempotency_key: None,
             events: vec![new_event],
             essential: true,
-            response_tx,
         })
         .await
         .unwrap();
@@ -625,18 +615,15 @@ async fn upgraded_directory_passes_offline_inspection() {
         "channel_member_added",
         channel_members::encode_record(&member),
     );
-    engine.get_or_create_stream_key(&new_event.stream_id).await.unwrap();
     let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
     engine
         .run_command(CommandCommit {
             room_owner_precondition: None,
             caller_user_id: 7,
-            caller_device_id: "fixture".into(),
             command_name: "fixture_new_member".into(),
             idempotency_key: None,
             events: vec![new_event],
             essential: true,
-            response_tx,
         })
         .await
         .unwrap();
@@ -717,19 +704,16 @@ fn raw_payload_events() -> Vec<EventToWrite> {
 async fn write_raw_payload_events(data: &Path) {
     let engine = reopen(data).await;
     for event in raw_payload_events() {
-        engine.get_or_create_stream_key(&event.stream_id).await.unwrap();
         let event_type = event.event_type.clone();
         let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
         engine
             .run_command(CommandCommit {
                 room_owner_precondition: None,
                 caller_user_id: 7,
-                caller_device_id: "fixture".into(),
                 command_name: format!("fixture_{event_type}"),
                 idempotency_key: None,
                 events: vec![event],
                 essential: true,
-                response_tx,
             })
             .await
             .unwrap_or_else(|e| panic!("{event_type} rejected: {e}"));
@@ -827,12 +811,10 @@ async fn message_versions_mix_in_a_directory_from_before_versioning() {
             .run_command(CommandCommit {
                 room_owner_precondition: None,
                 caller_user_id: 7,
-                caller_device_id: "fixture".into(),
                 command_name: "fixture_message".into(),
                 idempotency_key: None,
                 events: vec![event("ch_general", 1, kind, messages::encode_record(record))],
                 essential: true,
-                response_tx,
             })
             .await
             .unwrap();
@@ -882,12 +864,10 @@ async fn album_item_versions_mix_in_a_directory_from_before_versioning() {
             .run_command(CommandCommit {
                 room_owner_precondition: None,
                 caller_user_id: 7,
-                caller_device_id: "fixture".into(),
                 command_name: "fixture_album_item".into(),
                 idempotency_key: None,
                 events: vec![event("album_items:alb_1", 6, kind, album_items::encode_record(&record))],
                 essential: true,
-                response_tx,
             })
             .await
             .unwrap()
@@ -899,7 +879,6 @@ async fn album_item_versions_mix_in_a_directory_from_before_versioning() {
         items
     };
     let engine = std::sync::Arc::new(reopen(&data).await);
-    engine.get_or_create_stream_key("album_items:alb_1").await.unwrap();
     let before = list(&engine);
     assert_eq!(before.len(), 1, "the fixture holds one item");
     assert_eq!(before[0].added_by_user_id, None);

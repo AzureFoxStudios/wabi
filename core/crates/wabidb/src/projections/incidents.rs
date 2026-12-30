@@ -82,15 +82,6 @@ impl IncidentProjection {
         })?;
         Ok(results)
     }
-
-    /// Remove all soft-deleted records from the `incidents` index.
-    pub fn compact(state: &ProjectionState) -> usize {
-        state.compact_index("incidents", |_key, value| {
-            decode_record(value)
-                .ok()
-                .map_or(false, |r| r.is_deleted)
-        })?
-    }
 }
 
 pub struct IncidentProjection;
@@ -314,27 +305,6 @@ mod tests {
         let with_deleted = IncidentProjection::list_incidents(&state, "ch_inc", true).unwrap();
         assert_eq!(with_deleted.len(), 3);
         assert!(with_deleted.iter().any(|i| i.is_deleted));
-    }
-
-    #[test]
-    fn compact_removes_deleted_incidents() {
-        let state = ProjectionState::new();
-        let proj = IncidentProjection;
-        for seq in 1..=3 {
-            let mut r = sample_incident();
-            r.title = format!("Incident {seq}");
-            proj.apply(&make_event(seq, "incident_created", &r), &state).unwrap();
-        }
-        let key = encode_key("ch_inc", &format!("inc_{:x}", 2));
-        let stored = state.get("incidents", &key).unwrap();
-        let mut deleted = decode_record(&stored).unwrap();
-        deleted.is_deleted = true;
-        proj.apply(&make_event(4, "incident_updated", &deleted), &state).unwrap();
-
-        assert_eq!(IncidentProjection::list_incidents(&state, "ch_inc", true).unwrap().len(), 3);
-        let removed = IncidentProjection::compact(&state);
-        assert_eq!(removed, 1);
-        assert_eq!(IncidentProjection::list_incidents(&state, "ch_inc", true).unwrap().len(), 2);
     }
 
     #[test]

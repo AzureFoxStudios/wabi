@@ -7,7 +7,7 @@
 use super::handler::{DispatchTable, DurableEvent};
 use super::{auth_revocations, call_sessions, recovery_codes, room_placement, room_writes, users, workspace_writes};
 use crate::error::{Result, WabiError};
-use crate::sequencer::types::{EventToWrite, RoomOwnerPrecondition};
+use crate::command::{EventToWrite, RoomOwnerPrecondition};
 use crate::store::ProjectionState;
 
 /// Whether the events of one command may be applied. The order matters only
@@ -54,7 +54,7 @@ pub(crate) fn apply(
             commit_seq,
             stream_id: event.stream_id,
             event_type: event.event_type,
-            payload: event.plaintext,
+            payload: event.payload,
         };
         handler.apply(&event, state)?;
     }

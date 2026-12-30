@@ -11,7 +11,6 @@ use room_placement::place;
 use wabi_server::adapter::{ProjectTaskFields, WdbAdapter};
 use wabi_server::upload_registry::{UploadKind, UploadRegistry};
 use wabidb::{
-    crypto::bootstrap::BootstrapSource,
     domain::{ChannelKind, MemberRole},
     engine::{wabi_store::WabiStore, WabiDbConfig},
     format::record::RecordKind,
@@ -61,7 +60,7 @@ async fn direct_calls_keep_separate_placement_and_reject_remote_and_stale_owners
     let config = || {
         let mut config = WabiDbConfig::new(
             dir.path().to_path_buf(),
-            BootstrapSource::Provided([0xD1; 32]),
+            [0xD1; 32],
         );
         config.allow_init = true;
         config
@@ -281,7 +280,7 @@ async fn call_writes_follow_parent_room_and_recheck_stale_owner_at_commit() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = WabiDbConfig::new(
         dir.path().to_path_buf(),
-        BootstrapSource::Provided([0xC3; 32]),
+        [0xC3; 32],
     );
     config.allow_init = true;
     let store = WdbAdapter::open_with_config_and_node_id(config, "site-a".into())
@@ -1013,7 +1012,7 @@ async fn private_room_creation_and_dm_reopen_keep_numbered_placement() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = WabiDbConfig::new(
         dir.path().to_path_buf(),
-        BootstrapSource::Provided([0xB8; 32]),
+        [0xB8; 32],
     );
     config.allow_init = true;
     let store = WdbAdapter::open_with_config_and_node_id(config, "site-a".into())
@@ -1076,7 +1075,7 @@ async fn recorded_remote_owner_blocks_core_chat_mutations_before_commit() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = WabiDbConfig::new(
         dir.path().to_path_buf(),
-        BootstrapSource::Provided([0xB7; 32]),
+        [0xB7; 32],
     );
     config.allow_init = true;
     let store = WdbAdapter::open_with_config_and_node_id(config, "site-a".into())
@@ -1364,7 +1363,7 @@ async fn recorded_remote_owner_blocks_core_chat_mutations_before_commit() {
     drop(stopped);
     let mut reopened_config = WabiDbConfig::new(
         dir.path().to_path_buf(),
-        BootstrapSource::Provided([0xB7; 32]),
+        [0xB7; 32],
     );
     reopened_config.allow_init = true;
     let reopened = writer_drain::retry(

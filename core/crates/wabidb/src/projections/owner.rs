@@ -43,10 +43,10 @@ impl Projection for OwnerProjection {
 
 impl OwnerProjection {
     /// Read the current owner user id from projection state, if any.
-    pub fn get_owner(state: &ProjectionState) -> Option<u64> {
-        state
-            .get("server_meta", OWNER_KEY)?
-            .and_then(|v| serde_json::from_slice::<OwnerRecord>(&v).ok())
-            .map(|r| r.owner_user_id)
+    pub fn get_owner(state: &ProjectionState) -> Result<Option<u64>> {
+        let stored = state.get("server_meta", OWNER_KEY)?;
+        Ok(stored
+            .and_then(|value| serde_json::from_slice::<OwnerRecord>(&value).ok())
+            .map(|record| record.owner_user_id))
     }
 }

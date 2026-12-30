@@ -10,7 +10,6 @@
 //! Catches regressions in the engine wiring (dispatch table, key registry,
 //! event_type routing) that pure unit tests miss.
 
-use crate::crypto::bootstrap::BootstrapSource;
 use crate::engine::{WabiDbConfig, WabiDbEngine};
 use tempfile::tempdir;
 
@@ -18,10 +17,8 @@ async fn setup_engine() -> (tempfile::TempDir, WabiDbEngine) {
     let dir = tempdir().unwrap();
     let config = WabiDbConfig {
         data_dir: dir.path().to_path_buf(),
-        bootstrap_source: BootstrapSource::Provided([0u8; 32]),
-        bootstrap_salt: None,
+        root_key: [0u8; 32],
         allow_init: true,
-        test_boot_wallclock_override: None,
         accept_unmatched_root_key: false,
         numbers_in_use: Vec::new(),
     };
@@ -65,18 +62,14 @@ async fn create_call_session_round_trip() {
     let cmd = CommandCommit {
         room_owner_precondition: room_precondition(),
         caller_user_id: 42,
-        caller_device_id: "dev_test".into(),
         command_name: "call_session_create".into(),
         idempotency_key: None,
         events: vec![EventToWrite {
             stream_id: "call_session:test-session".to_string(),
             event_type: "call_session_created".into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: payload,
+            payload,
         }],
         essential: true,
-        response_tx: tx,
     };
 
     let outcome = engine
@@ -141,18 +134,14 @@ async fn end_call_session_updates_projection() {
     let create_cmd = CommandCommit {
         room_owner_precondition: room_precondition(),
         caller_user_id: 1,
-        caller_device_id: "dev_test".into(),
         command_name: "call_session_create".into(),
         idempotency_key: None,
         events: vec![EventToWrite {
             stream_id: "call_session:test-end".to_string(),
             event_type: "call_session_created".into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: serde_json::to_vec(&create_payload).unwrap(),
+            payload: serde_json::to_vec(&create_payload).unwrap(),
         }],
         essential: true,
-        response_tx: tx,
     };
     let outcome = engine.run_command(create_cmd).await.unwrap();
     engine
@@ -172,18 +161,14 @@ async fn end_call_session_updates_projection() {
     let end_cmd = CommandCommit {
         room_owner_precondition: room_precondition(),
         caller_user_id: 1,
-        caller_device_id: "dev_test".into(),
         command_name: "call_session_end".into(),
         idempotency_key: None,
         events: vec![EventToWrite {
             stream_id: "call_session:test-end".to_string(),
             event_type: "call_session_ended".into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: serde_json::to_vec(&end_payload).unwrap(),
+            payload: serde_json::to_vec(&end_payload).unwrap(),
         }],
         essential: true,
-        response_tx: tx,
     };
     let outcome = engine.run_command(end_cmd).await.unwrap();
     engine
@@ -245,18 +230,14 @@ async fn call_signal_round_trip() {
     let cmd = CommandCommit {
         room_owner_precondition: room_precondition(),
         caller_user_id: 99,
-        caller_device_id: "dev_test".into(),
         command_name: "call_signal_emit".into(),
         idempotency_key: None,
         events: vec![EventToWrite {
             stream_id: "call_signal:test-sig".to_string(),
             event_type: "call_signal_emitted".into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: serde_json::to_vec(&signal).unwrap(),
+            payload: serde_json::to_vec(&signal).unwrap(),
         }],
         essential: true,
-        response_tx: tx,
     };
     let outcome = engine.run_command(cmd).await.unwrap();
     engine

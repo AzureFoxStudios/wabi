@@ -196,12 +196,12 @@ impl ProjectRuleProjection {
 
     /// Every rule that is on, in all Projects. One that cannot be read is left out,
     /// so that it does not stop the others.
-    pub fn all_on(state: &ProjectionState) -> Vec<ProjectRuleRecord> {
+    pub fn all_on(state: &ProjectionState) -> Result<Vec<ProjectRuleRecord>> {
         let mut rows = Vec::new();
         state.for_each(INDEX_NAME, |_key, value| {
             rows.extend(decode_record(value).ok().filter(|row| row.state == RuleState::On));
         })?;
-        rows
+        Ok(rows)
     }
 }
 
@@ -215,7 +215,7 @@ impl Projection for ProjectRuleProjection {
         let record = &saved.rule;
         state.insert(INDEX_NAME, encode_key(&record.channel_id, &record.rule_id), encode(record))?;
         if let Some(card) = &saved.card {
-            project_tasks::store(state, card, event.commit_seq);
+            project_tasks::store(state, card)?;
         }
         Ok(())
     }

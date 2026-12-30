@@ -28,8 +28,6 @@ pub enum WabiError {
         /// For the operator: what that means and what to do. Never the key.
         explanation: String,
     },
-    /// The root key should come from the system's keychain, and there is none.
-    KeychainUnavailable,
     /// More changes are waiting than the engine takes. Only commands that say
     /// they can wait get this.
     EngineBusy {
@@ -75,7 +73,6 @@ impl fmt::Display for WabiError {
             Self::NotFound { what } => write!(f, "not found: {what}"),
             Self::Database { detail, .. } => write!(f, "database: {detail}"),
             Self::WrongRootKey { explanation } => write!(f, "{explanation}"),
-            Self::KeychainUnavailable => write!(f, "OS keychain integration unavailable"),
             Self::EngineBusy { retry_after_ms } => write!(f, "engine busy, retry after {retry_after_ms}ms"),
             Self::WriterFenced => write!(f, "canonical writer is fenced"),
             Self::Validation { command, reason } => write!(f, "validation failed for {command}: {reason}"),

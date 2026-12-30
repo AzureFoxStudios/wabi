@@ -1,6 +1,5 @@
 use super::*;
 use crate::{
-    format::record::RecordKind,
     projections::{
         message_lookup::{self, tests::record},
         messages::{encode_record, ChannelMessagesCleared},
@@ -12,18 +11,16 @@ use crate::{
 use tokio::sync::oneshot;
 
 fn config(path: &std::path::Path) -> WabiDbConfig {
-    let mut config = WabiDbConfig::new(path.into(), BootstrapSource::Provided([0xA9; 32]));
+    let mut config = WabiDbConfig::new(path.into(), [0xA9; 32]);
     config.allow_init = true;
     config
 }
 
-fn event(kind: &str, stream: &str, plaintext: Vec<u8>) -> EventToWrite {
+fn event(kind: &str, stream: &str, payload: Vec<u8>) -> EventToWrite {
     EventToWrite {
         event_type: kind.into(),
         stream_id: stream.into(),
-        plaintext,
-        stream_kind: if kind == room_placement::EVENT { 6 } else { 1 },
-        record_kind: RecordKind::Event,
+        payload,
     }
 }
 
@@ -35,13 +32,11 @@ fn command(
     (
         CommandCommit {
             caller_user_id: 1,
-            caller_device_id: "message-admission-test".into(),
             command_name: "message_admission_test".into(),
             idempotency_key: None,
             room_owner_precondition: condition,
             events,
             essential: true,
-            response_tx,
         },
         response_rx,
     )
@@ -74,7 +69,6 @@ fn guard(room: &str, owner: &str) -> RoomOwnerPrecondition {
 async fn open_ignores_legacy_snapshot_message_indexes_and_rebuilds_from_the_log() {
     let dir = tempfile::tempdir().unwrap();
     let engine = WabiDbEngine::open(config(dir.path())).await.unwrap();
-    engine.get_or_create_stream_key("ch_a").await.unwrap();
     let row = record("ch_a", "msg_a");
     let outcome = engine
         .run_command(
@@ -124,9 +118,6 @@ async fn open_ignores_legacy_snapshot_message_indexes_and_rebuilds_from_the_log(
 async fn queued_message_parent_survives_rebind_refusal_and_event_replay() {
     let dir = tempfile::tempdir().unwrap();
     let engine = WabiDbEngine::open(config(dir.path())).await.unwrap();
-    for stream in ["ch_a", "ch_b", "reactions:msg_a"] {
-        engine.get_or_create_stream_key(stream).await.unwrap();
-    }
     let row = record("ch_a", "msg_a");
     let (create, create_rx) = command(
         vec![event("message_created", "ch_a", encode_record(&row))],
@@ -199,11 +190,6 @@ async fn queued_message_parent_survives_rebind_refusal_and_event_replay() {
 async fn failed_preparation_does_not_admit_a_queued_reaction() {
     let dir = tempfile::tempdir().unwrap();
     let engine = WabiDbEngine::open(config(dir.path())).await.unwrap();
-    // Deliberately omit the message stream key, causing prepare_command to fail.
-    engine
-        .get_or_create_stream_key("reactions:msg_a")
-        .await
-        .unwrap();
     let (create, create_rx) = command(
         vec![event(
             "message_created",
@@ -252,7 +238,6 @@ async fn durable_message_writes_cannot_omit_or_substitute_an_actual_room_guard()
         .await
         .unwrap();
     let row = record("ch_actual", "msg_a");
-    engine.get_or_create_stream_key("ch_actual").await.unwrap();
     engine
         .run_command(
             command(
@@ -265,7 +250,6 @@ async fn durable_message_writes_cannot_omit_or_substitute_an_actual_room_guard()
         .unwrap();
     for (room, owner) in [("ch_actual", "site-b"), ("ch_other", "site-a")] {
         let stream = room_placement::stream_id(room);
-        engine.get_or_create_stream_key(&stream).await.unwrap();
         engine
             .run_command(
                 command(
@@ -322,7 +306,6 @@ async fn durable_message_writes_cannot_omit_or_substitute_an_actual_room_guard()
         ),
     ];
     for (kind, stream, payload) in payloads {
-        engine.get_or_create_stream_key(stream).await.unwrap();
         for condition in [
             None,
             Some(guard("ch_other", "site-a")),
@@ -339,7 +322,6 @@ async fn durable_message_writes_cannot_omit_or_substitute_an_actual_room_guard()
             );
         }
     }
-    engine.get_or_create_stream_key("ch_other").await.unwrap();
     for placement_first in [false, true] {
         let placement = event(
             room_placement::EVENT,
@@ -407,7 +389,6 @@ async fn removed_reaction_stays_removed_after_reopen_and_replay() {
         "reactions:msg_a",
         "reactions:msg_a:thumbsup:removed",
     ] {
-        engine.get_or_create_stream_key(stream).await.unwrap();
     }
     for (kind, stream, payload) in [
         (

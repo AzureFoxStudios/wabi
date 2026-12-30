@@ -3,7 +3,6 @@
 use crate::{
     store::ProjectionState,
     error::{Result, WabiError},
-    format::record::RecordKind,
     projections::handler::{DurableEvent, Projection},
     command::EventToWrite,
 };
@@ -307,11 +306,10 @@ pub(crate) fn preflight(events: &[EventToWrite], state: &ProjectionState, now: u
         return Err(bad("one revocation delta is required per command"));
     }
     let event = relevant[0];
-    if event.stream_id != STREAM || event.stream_kind != 6 || event.record_kind != RecordKind::Event
-    {
-        return Err(bad("invalid revocation stream or record kind"));
+    if event.stream_id != STREAM {
+        return Err(bad("invalid revocation stream"));
     }
-    let delta = decode(&event.plaintext)?;
+    let delta = decode(&event.payload)?;
     if events.len() != 1 {
         validate_credential_command(events, &delta, state)?;
     }
@@ -326,7 +324,7 @@ pub(crate) fn validate_password_only_update(
     user_id: i64,
     state: &ProjectionState,
 ) -> Result<()> {
-    let record = super::users::decode_record(&event.plaintext)?;
+    let record = super::users::decode_record(&event.payload)?;
     let current = state
         .get("users", &super::users::encode_key(user_id as u64))?
         .map(|bytes| super::users::decode_record(&bytes))
@@ -377,12 +375,8 @@ fn validate_credential_command(
             "credential command requires one account revocation floor",
         ));
     };
-    if *user_id <= 0
-        || events[..events.len() - 1]
-            .iter()
-            .any(|event| event.stream_kind != 6 || event.record_kind != RecordKind::Event)
-    {
-        return Err(bad("invalid credential stream or record kind"));
+    if *user_id <= 0 {
+        return Err(bad("invalid credential account"));
     }
     match events[0].event_type.as_str() {
         "user_updated" if events.len() == 2 => {
@@ -397,9 +391,9 @@ fn validate_credential_command(
                 .ok_or_else(|| bad("ownership transfer requires a current owner"))?;
             let previous: super::owner::OwnerRecord = serde_json::from_slice(&owner_bytes)
                 .map_err(|_| bad("invalid current owner state"))?;
-            let target: super::owner::OwnerRecord = serde_json::from_slice(&events[0].plaintext)
+            let target: super::owner::OwnerRecord = serde_json::from_slice(&events[0].payload)
                 .map_err(|_| bad("invalid ownership transfer"))?;
-            let payload: serde_json::Value = serde_json::from_slice(&events[0].plaintext)
+            let payload: serde_json::Value = serde_json::from_slice(&events[0].payload)
                 .map_err(|_| bad("invalid ownership transfer"))?;
             if events[0].stream_id != "server_meta"
                 || previous.owner_user_id != *user_id as u64
@@ -425,7 +419,7 @@ fn validate_credential_command(
             }
             if removes_owner {
                 let role = &events[1];
-                let payload: serde_json::Value = serde_json::from_slice(&role.plaintext)
+                let payload: serde_json::Value = serde_json::from_slice(&role.payload)
                     .map_err(|_| bad("invalid transferred owner role removal"))?;
                 if role.event_type != "role_removed"
                     || role.stream_id != "rbac:default-workspace"
@@ -516,13 +510,11 @@ mod tests {
             status_message: None,
         }
     }
-    fn write(stream: &str, kind: &str, plaintext: Vec<u8>) -> EventToWrite {
+    fn write(stream: &str, kind: &str, payload: Vec<u8>) -> EventToWrite {
         EventToWrite {
             stream_id: stream.into(),
             event_type: kind.into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext,
+            payload,
         }
     }
     fn test_copy(events: &[EventToWrite]) -> Vec<EventToWrite> {
@@ -531,9 +523,7 @@ mod tests {
             .map(|event| EventToWrite {
                 stream_id: event.stream_id.clone(),
                 event_type: event.event_type.clone(),
-                stream_kind: event.stream_kind,
-                record_kind: event.record_kind,
-                plaintext: event.plaintext.clone(),
+                payload: event.payload.clone(),
             })
             .collect()
     }
@@ -617,25 +607,25 @@ mod tests {
         invalid[0].stream_id = "user:9".into();
         assert!(preflight(&invalid, &state, 10_000).is_err());
         let mut invalid = test_copy(&password);
-        let mut patch = super::super::users::decode_record(&invalid[0].plaintext).unwrap();
+        let mut patch = super::super::users::decode_record(&invalid[0].payload).unwrap();
         patch.username = "renamed-in-credential-command".into();
-        invalid[0].plaintext = super::super::users::encode_record(&patch);
+        invalid[0].payload = super::super::users::encode_record(&patch);
         assert!(preflight(&invalid, &state, 10_000).is_err());
         let mut invalid = test_copy(&password);
         invalid.reverse();
         assert!(preflight(&invalid, &state, 10_000).is_err());
         let mut invalid = test_copy(&password);
-        let mut delta = decode(&invalid[1].plaintext).unwrap();
+        let mut delta = decode(&invalid[1].payload).unwrap();
         delta.operations.push(Operation::Token {
             jti: "extra".into(),
             expires_at: 100,
         });
-        invalid[1].plaintext = serde_json::to_vec(&delta).unwrap();
+        invalid[1].payload = serde_json::to_vec(&delta).unwrap();
         assert!(preflight(&invalid, &state, 10_000).is_err());
         let mut invalid = test_copy(&password);
-        let mut delta = decode(&invalid[1].plaintext).unwrap();
+        let mut delta = decode(&invalid[1].payload).unwrap();
         delta.migration = true;
-        invalid[1].plaintext = serde_json::to_vec(&delta).unwrap();
+        invalid[1].payload = serde_json::to_vec(&delta).unwrap();
         assert!(preflight(&invalid, &state, 10_000).is_err());
         assert!(preflight(&owner_command(9, 10, 100), &state, 10_000).is_err());
         assert!(preflight(&owner_command(8, 8, 100), &state, 10_000).is_err());
@@ -658,7 +648,7 @@ mod tests {
                     commit_seq: 3,
                     stream_id: STREAM.into(),
                     event_type: EVENT.into(),
-                    payload: password[1].plaintext.clone(),
+                    payload: password[1].payload.clone(),
                 },
                 &state,
             )
@@ -671,9 +661,7 @@ mod tests {
             &[EventToWrite {
                 stream_id: event.stream_id.clone(),
                 event_type: EVENT.into(),
-                stream_kind: 6,
-                record_kind: RecordKind::Event,
-                plaintext: event.payload.clone(),
+                payload: event.payload.clone(),
             }],
             state,
             now,
@@ -832,9 +820,7 @@ mod tests {
             let record = EventToWrite {
                 stream_id: STREAM.into(),
                 event_type: EVENT.into(),
-                stream_kind,
-                record_kind,
-                plaintext: valid.payload.clone(),
+                payload: valid.payload.clone(),
             };
             assert!(preflight(&[record], &state, 10_000).is_err());
         }
@@ -848,9 +834,7 @@ mod tests {
         mixed.events.push(EventToWrite {
             stream_id: "other-stream".into(),
             event_type: "probe".into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: vec![],
+            payload: vec![],
         });
         assert!(preflight(&mixed.events, &state, 10_000).is_err());
         let mut delta = event(
@@ -902,7 +886,7 @@ mod tests {
     fn config(path: &std::path::Path) -> crate::engine::WabiDbConfig {
         let mut config = crate::engine::WabiDbConfig::new(
             path.into(),
-            crate::crypto::bootstrap::BootstrapSource::Provided([0xD2; 32]),
+            [0xD2; 32],
         );
         config.allow_init = true;
         config
@@ -913,18 +897,14 @@ mod tests {
     ) -> crate::command::CommandCommit {
         crate::command::CommandCommit {
             caller_user_id: 0,
-            caller_device_id: "auth-revocation-test".into(),
             command_name: "auth_revocations_test".into(),
             idempotency_key: None,
             room_owner_precondition: None,
             essential: true,
-            response_tx: tokio::sync::oneshot::channel().0,
             events: vec![EventToWrite {
                 stream_id: STREAM.into(),
                 event_type: EVENT.into(),
-                stream_kind: 6,
-                record_kind: RecordKind::Event,
-                plaintext: event(migration, operations).payload,
+                payload: event(migration, operations).payload,
             }],
         }
     }
@@ -932,7 +912,6 @@ mod tests {
         let engine = crate::engine::WabiDbEngine::open(config(path))
             .await
             .unwrap();
-        engine.get_or_create_stream_key(STREAM).await.unwrap();
         engine
     }
 
@@ -1049,7 +1028,6 @@ mod tests {
                 "user_registered",
                 super::super::users::encode_record(&user(0, name, "old-hash")),
             )];
-            engine.get_or_create_stream_key("users").await.unwrap();
             engine.run_command(cmd).await.unwrap();
         }
         let mut cmd = command(
@@ -1066,12 +1044,7 @@ mod tests {
                 .to_string()
                 .into_bytes(),
         )];
-        engine
-            .get_or_create_stream_key("server_meta")
-            .await
-            .unwrap();
         engine.run_command(cmd).await.unwrap();
-        engine.get_or_create_stream_key("user:2").await.unwrap();
         let mut cmd = command(
             false,
             vec![Operation::Token {

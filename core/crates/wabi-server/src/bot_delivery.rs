@@ -374,17 +374,14 @@ mod tests {
 
     #[tokio::test]
     async fn bot_delivery_spawn_posts_to_registered_webhook() {
-        use wabidb::crypto::bootstrap::BootstrapSource;
         use wabidb::engine::wabi_store::WabiStore;
         use wabidb::engine::{WabiDbConfig, WabiDbEngine};
 
         let dir = tempfile::tempdir().unwrap();
         let config = WabiDbConfig {
             data_dir: dir.path().to_path_buf(),
-            bootstrap_source: BootstrapSource::Provided([0u8; 32]),
-            bootstrap_salt: None,
+            root_key: [0u8; 32],
             allow_init: true,
-            test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
         };

@@ -10,7 +10,6 @@ use crate::engine::locks::{
 };
 use crate::engine::{WabiDbConfig, WabiDbEngine};
 use crate::error::{Result, WabiError};
-use crate::format::record::RecordKind;
 use crate::projections::barrier::LinearizabilityBarrier;
 use crate::projections::handler::{DispatchTable, DurableEvent, Projection};
 use crate::command::{CommandCommit, EventToWrite};
@@ -18,10 +17,8 @@ use crate::command::{CommandCommit, EventToWrite};
 fn config_at(path: &std::path::Path) -> WabiDbConfig {
     WabiDbConfig {
         data_dir: path.into(),
-        bootstrap_source: crate::crypto::bootstrap::BootstrapSource::Provided([42; 32]),
-        bootstrap_salt: None,
+        root_key: [42; 32],
         allow_init: true,
-        test_boot_wallclock_override: None,
         accept_unmatched_root_key: false,
         numbers_in_use: Vec::new(),
     }
@@ -37,11 +34,9 @@ fn command(events: Vec<EventToWrite>) -> CommandCommit {
     CommandCommit {
         room_owner_precondition: None,
         caller_user_id: 1,
-        caller_device_id: "test".into(),
         command_name: "probe".into(),
         idempotency_key: None,
         essential: true,
-        response_tx: oneshot::channel().0,
         events,
     }
 }
@@ -49,10 +44,8 @@ fn command(events: Vec<EventToWrite>) -> CommandCommit {
 fn write(stream: &str, payload: &[u8]) -> EventToWrite {
     EventToWrite {
         stream_id: stream.into(),
-        stream_kind: 6,
         event_type: "probe".into(),
-        record_kind: RecordKind::Event,
-        plaintext: payload.to_vec(),
+        payload: payload.to_vec(),
     }
 }
 
@@ -60,7 +53,6 @@ fn write(stream: &str, payload: &[u8]) -> EventToWrite {
 async fn local_writer_fence_rejects_commits_and_survives_restart() {
     let dir = tempfile::tempdir().unwrap();
     let engine = WabiDbEngine::open(config_at(dir.path())).await.unwrap();
-    engine.get_or_create_stream_key("fenced-room").await.unwrap();
     let first = engine
         .run_command(command(vec![write("fenced-room", b"before fence")]))
         .await
@@ -301,31 +293,24 @@ async fn projection_failure_is_durable_but_never_successful_or_ready_on_restart(
     let dir = tempfile::tempdir().unwrap();
     let config = || WabiDbConfig {
         data_dir: dir.path().into(),
-        bootstrap_source: crate::crypto::bootstrap::BootstrapSource::Provided([42; 32]),
-        bootstrap_salt: None,
+        root_key: [42; 32],
         allow_init: true,
-        test_boot_wallclock_override: None,
         accept_unmatched_root_key: false,
         numbers_in_use: Vec::new(),
     };
     let engine = WabiDbEngine::open(config()).await.unwrap();
-    engine.get_or_create_stream_key("bad").await.unwrap();
     let command = || CommandCommit {
         room_owner_precondition: None,
         caller_user_id: 1,
-        caller_device_id: "test".into(),
         command_name: "invalid-event".into(),
         idempotency_key: None,
         essential: true,
-        response_tx: oneshot::channel().0,
         events: vec![EventToWrite {
             stream_id: "bad".into(),
-            stream_kind: 6,
             // User records are preflighted before commit; a malformed channel
             // event reaches the dispatcher and tests a durable apply failure.
             event_type: "channel_created".into(),
-            record_kind: RecordKind::Event,
-            plaintext: vec![],
+            payload: vec![],
         }],
     };
     assert!(engine.is_healthy());
@@ -357,8 +342,6 @@ async fn projection_failure_is_durable_but_never_successful_or_ready_on_restart(
 async fn restart_preserves_event_order_within_a_multi_stream_commit() {
     let dir = tempfile::tempdir().unwrap();
     let engine = WabiDbEngine::open(config_at(dir.path())).await.unwrap();
-    engine.get_or_create_stream_key("a").await.unwrap();
-    engine.get_or_create_stream_key("z").await.unwrap();
     for (first, last) in [("a", "z"), ("z", "a")] {
         engine
             .run_command(command(vec![
@@ -387,15 +370,13 @@ fn member_write(channel: &str, uid: u64, removed: bool) -> EventToWrite {
     use crate::projections::channel_members::{encode_record, ChannelMemberRecord};
     EventToWrite {
         stream_id: format!("channel_members:{channel}"),
-        stream_kind: 1,
         event_type: if removed {
             "channel_member_removed"
         } else {
             "channel_member_added"
         }
         .into(),
-        record_kind: RecordKind::Event,
-        plaintext: encode_record(&ChannelMemberRecord {
+        payload: encode_record(&ChannelMemberRecord {
             channel_id: channel.into(),
             user_id: uid,
             joined_at_micros: 123,
@@ -411,10 +392,6 @@ async fn membership_removal_survives_snapshot_and_full_replay() {
     for replay in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let engine = WabiDbEngine::open(config_at(dir.path())).await.unwrap();
-        engine
-            .get_or_create_stream_key("channel_members:ch_a")
-            .await
-            .unwrap();
         for removed in [false, true, true] {
             engine
                 .run_command(command(vec![member_write("ch_a", 1, removed)]))
@@ -444,8 +421,6 @@ async fn membership_removal_survives_snapshot_and_full_replay() {
 async fn missing_indexed_event_refuses_startup_instead_of_restoring_partial_commit() {
     let dir = tempfile::tempdir().unwrap();
     let engine = WabiDbEngine::open(config_at(dir.path())).await.unwrap();
-    engine.get_or_create_stream_key("a").await.unwrap();
-    engine.get_or_create_stream_key("b").await.unwrap();
     engine
         .run_command(command(vec![write("a", b"first"), write("b", b"second")]))
         .await
@@ -469,7 +444,6 @@ async fn missing_indexed_event_refuses_startup_instead_of_restoring_partial_comm
 async fn restart_accepts_shared_streams_used_by_different_workspace_surfaces() {
     let dir = tempfile::tempdir().unwrap();
     let engine = WabiDbEngine::open(config_at(dir.path())).await.unwrap();
-    engine.get_or_create_stream_key("channel").await.unwrap();
     // Chat and workspace adapters can use the same channel ID with different
     // stream kinds. The existing writer cache is keyed by stream ID, so the
     // second reference can name a kind different from the physical directory.
@@ -496,7 +470,6 @@ async fn restart_accepts_shared_streams_used_by_different_workspace_surfaces() {
 async fn same_stream_multi_event_command_is_rejected_before_nonce_reuse() {
     let dir = tempfile::tempdir().unwrap();
     let engine = WabiDbEngine::open(config_at(dir.path())).await.unwrap();
-    engine.get_or_create_stream_key("a").await.unwrap();
     let error = engine
         .run_command(command(vec![write("a", b"first"), write("a", b"second")]))
         .await
@@ -520,7 +493,6 @@ async fn same_stream_multi_event_command_is_rejected_before_nonce_reuse() {
 async fn first_uncommitted_write_is_not_resurrected_and_its_nonce_is_not_reused() {
     let dir = tempfile::tempdir().unwrap();
     let engine = WabiDbEngine::open(config_at(dir.path())).await.unwrap();
-    engine.get_or_create_stream_key("a").await.unwrap();
     // The first stream is written; the second has no key, so no index entry
     // is submitted. This produces a real orphan without mutating disk fixtures.
     assert!(engine
@@ -539,7 +511,6 @@ async fn first_uncommitted_write_is_not_resurrected_and_its_nonce_is_not_reused(
     let reopened = reopen_after_drop(dir.path()).await;
     assert_eq!(reopened.projection_state().get("events", b"probe").unwrap(), None);
     assert_eq!(reopened.barrier().current(), 0);
-    reopened.get_or_create_stream_key("a").await.unwrap();
     let good = reopened
         .run_command(command(vec![write("a", b"committed")]))
         .await
@@ -556,9 +527,6 @@ async fn completion_crash_child() {
     let engine = WabiDbEngine::open(config_at(std::path::Path::new(&path)))
         .await
         .unwrap();
-    for stream in ["a", "b"] {
-        engine.get_or_create_stream_key(stream).await.unwrap();
-    }
     engine
         .run_command(command(vec![write("a", b"first"), write("b", b"last")]))
         .await
@@ -613,7 +581,6 @@ async fn process_crashes_recover_only_complete_indexed_commands() {
         if committed {
             assert_eq!(entries[0].event_refs.len(), 2);
         }
-        engine.get_or_create_stream_key("a").await.unwrap();
         let next = engine
             .run_command(command(vec![write("a", b"next")]))
             .await

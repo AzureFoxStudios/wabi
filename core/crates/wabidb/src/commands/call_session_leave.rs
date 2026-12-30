@@ -1,21 +1,13 @@
-//! `call_session_leave` command.
-//!
-//! Marks a participant as having left a call session. Replaces the WDB
-//! `call_session_leave` reducer.
+//! `call_session_leave`: Marks a participant as having left a call session.
 
 use crate::error::{Result, WabiError};
-use crate::format::record::RecordKind;
-use crate::sequencer::run_command::run_command;
 use crate::command::{CommandCommit, CommandOutcome, EventToWrite, RoomOwnerPrecondition};
-
-const STREAM_KIND_OTHER: u8 = 6;
 
 pub async fn leave_call_session(
     session_id: String,
     user_id: u64,
     room_owner_precondition: RoomOwnerPrecondition,
     engine: &crate::engine::WabiDbEngine,
-    sequencer: &crate::sequencer::run_command::CommitSequencer,
 ) -> Result<CommandOutcome> {
     if session_id.is_empty() {
         return Err(WabiError::Validation {
@@ -30,10 +22,6 @@ pub async fn leave_call_session(
         .unwrap_or(0);
 
     let participant_key = format!("{}:{}", session_id, user_id);
-
-    engine
-        .get_or_create_stream_key(&format!("call_participant:{}", participant_key))
-        .await?;
 
     // Emit an update marker event. The projection is expected to load
     // the existing participant record by key and update left_at_micros
@@ -50,46 +38,31 @@ pub async fn leave_call_session(
         reason: format!("serialize failed: {e}"),
     })?;
 
-    let (tx, _rx) = tokio::sync::oneshot::channel();
     let cmd = CommandCommit {
         room_owner_precondition: Some(room_owner_precondition),
         caller_user_id: user_id,
-        caller_device_id: format!("dev_{}", user_id),
         command_name: "call_session_leave".into(),
         idempotency_key: None,
         events: vec![EventToWrite {
             stream_id: format!("call_participant:{}", participant_key),
             event_type: "call_participant_left".into(),
-            stream_kind: STREAM_KIND_OTHER,
-            record_kind: RecordKind::Event,
-            plaintext: payload,
+            payload,
         }],
         essential: true,
-        response_tx: tx,
     };
 
-    run_command(cmd, sequencer).await
+    engine.run_command(cmd).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto::bootstrap::BootstrapSource;
-    use crate::engine::{WabiDbConfig, WabiDbEngine};
+    use crate::engine::WabiDbEngine;
     use tempfile::tempdir;
 
     async fn setup_engine() -> (tempfile::TempDir, WabiDbEngine) {
         let dir = tempdir().unwrap();
-        let config = WabiDbConfig {
-            data_dir: dir.path().to_path_buf(),
-            bootstrap_source: BootstrapSource::Provided([0u8; 32]),
-            bootstrap_salt: None,
-            allow_init: true,
-            test_boot_wallclock_override: None,
-            accept_unmatched_root_key: false,
-            numbers_in_use: Vec::new(),
-        };
-        let engine = WabiDbEngine::open(config).await.unwrap();
+        let engine = crate::tests::open(dir.path()).await;
         crate::commands::call_session_create::create_call_session(
             "s_1".into(),
             "ch_1".into(),
@@ -99,7 +72,6 @@ mod tests {
             "webrtc".into(),
             room_precondition(),
             &engine,
-            engine.sequencer().unwrap(),
         )
         .await
         .unwrap();
@@ -110,7 +82,6 @@ mod tests {
             true,
             room_precondition(),
             &engine,
-            engine.sequencer().unwrap(),
         )
         .await
         .unwrap();
@@ -128,18 +99,16 @@ mod tests {
     #[tokio::test]
     async fn empty_session_id_rejected() {
         let (_dir, engine) = setup_engine().await;
-        let sequencer = engine.sequencer().unwrap();
         let result =
-            leave_call_session("".into(), 1, room_precondition(), &engine, sequencer).await;
+            leave_call_session("".into(), 1, room_precondition(), &engine).await;
         assert!(matches!(result, Err(WabiError::Validation { .. })));
     }
 
     #[tokio::test]
     async fn happy_path_leaves_session() {
         let (_dir, engine) = setup_engine().await;
-        let sequencer = engine.sequencer().unwrap();
         let result =
-            leave_call_session("s_1".into(), 1, room_precondition(), &engine, sequencer).await;
+            leave_call_session("s_1".into(), 1, room_precondition(), &engine).await;
         assert!(result.is_ok());
     }
 }

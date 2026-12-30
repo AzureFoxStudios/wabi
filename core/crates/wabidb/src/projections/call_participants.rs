@@ -39,12 +39,7 @@ pub fn secondary_key(session_id: &str) -> Vec<u8> {
 
 /// Update the secondary index when a participant is added or updated.
 /// Stores a JSON array of participant_keys for the session.
-fn secondary_add(
-    state: &ProjectionState,
-    session_id: &str,
-    participant_key: &str,
-    commit_seq: u64,
-) {
+fn secondary_add(state: &ProjectionState, session_id: &str, participant_key: &str) -> Result<()> {
     let key = secondary_key(session_id);
     let mut keys: Vec<String> = state
         .get(INDEX_NAME, &key)?
@@ -56,6 +51,7 @@ fn secondary_add(
     if let Ok(bytes) = serde_json::to_vec(&keys) {
         state.insert(INDEX_NAME, key, bytes)?;
     }
+    Ok(())
 }
 
 pub struct CallParticipantsProjection;
@@ -117,14 +113,7 @@ impl Projection for CallParticipantsProjection {
         state.insert(INDEX_NAME, key.clone(), value)?;
 
         // Maintain secondary index.
-        secondary_add(
-            state,
-            &participant.session_id,
-            &participant.participant_key,
-            event.commit_seq,
-        );
-
-        Ok(())
+        secondary_add(state, &participant.session_id, &participant.participant_key)
     }
 }
 

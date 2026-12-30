@@ -4,7 +4,6 @@
 use crate::{
     store::ProjectionState,
     error::{Result, WabiError},
-    format::record::RecordKind,
     projections::handler::{DurableEvent, Projection},
     command::{EventToWrite, RoomOwnerPrecondition},
 };
@@ -107,11 +106,6 @@ pub(crate) fn preflight_command(
     let mut initial_seen = false;
     let mut placed = HashSet::new();
     for (position, event) in events.iter().enumerate() {
-        if matches!(event.event_type.as_str(), EVENT | INIT_EVENT)
-            && (event.record_kind != RecordKind::Event || event.stream_kind != 6)
-        {
-            return Err(invalid_preflight("invalid room placement record kind"));
-        }
         let record = match event.event_type.as_str() {
             INIT_EVENT => {
                 if initial_seen || event.stream_id != INIT_STREAM {
@@ -120,7 +114,7 @@ pub(crate) fn preflight_command(
                     ));
                 }
                 initial_seen = true;
-                let init = decode_initialization(&event.plaintext)
+                let init = decode_initialization(&event.payload)
                     .map_err(|_| invalid_preflight("invalid room initialization"))?;
                 if position != 1 || events.len() != 2 {
                     return Err(invalid_preflight(
@@ -128,16 +122,13 @@ pub(crate) fn preflight_command(
                     ));
                 }
                 let created = &events[0];
-                if created.event_type != "channel_created"
-                    || created.stream_id != "channels"
-                    || created.record_kind != RecordKind::Event
-                {
+                if created.event_type != "channel_created" || created.stream_id != "channels" {
                     return Err(invalid_preflight(
                         "room initialization requires a preceding channel creation",
                     ));
                 }
                 let channel =
-                    super::channels::decode_created_payload(&created.plaintext).map_err(|_| {
+                    super::channels::decode_created_payload(&created.payload).map_err(|_| {
                         invalid_preflight("invalid created channel for room initialization")
                     })?;
                 if channel.channel_id == created.stream_id {
@@ -154,7 +145,7 @@ pub(crate) fn preflight_command(
                 }
             }
             EVENT => {
-                let record = decode(&event.plaintext)
+                let record = decode(&event.payload)
                     .map_err(|_| invalid_preflight("invalid room placement"))?;
                 if event.stream_id != stream_id(&record.channel_id) {
                     return Err(invalid_preflight(
@@ -342,9 +333,7 @@ mod tests {
         let mut changed = EventToWrite {
             stream_id: stream_id("ch_abc"),
             event_type: EVENT.into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Snapshot,
-            plaintext: event(1, 1).payload,
+            payload: event(1, 1).payload,
         };
         assert!(preflight_command(std::slice::from_ref(&changed), 1, &state).is_err());
         changed.record_kind = RecordKind::Event;
@@ -356,9 +345,7 @@ mod tests {
         let initial = EventToWrite {
             stream_id: INIT_STREAM.into(),
             event_type: INIT_EVENT.into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: serde_json::to_vec(&RoomPlacementInitialization {
+            payload: serde_json::to_vec(&RoomPlacementInitialization {
                 schema_version: 1,
                 owner_node_id: "site-a".into(),
                 replica_node_ids: vec![],

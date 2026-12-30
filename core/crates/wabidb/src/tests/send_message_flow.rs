@@ -1,7 +1,6 @@
 use crate::crypto::bootstrap::BootstrapSource;
 use crate::engine::{WabiDbConfig, WabiDbEngine};
 use crate::error::WabiError;
-use crate::format::record::RecordKind;
 use crate::projections::messages::{encode_record, MessageRecord};
 use crate::command::{CommandCommit, EventToWrite};
 
@@ -27,10 +26,8 @@ async fn setup_engine() -> (WabiDbEngine, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let config = WabiDbConfig {
         data_dir: dir.path().to_path_buf(),
-        bootstrap_source: BootstrapSource::Provided([0u8; 32]),
-        bootstrap_salt: None,
+        root_key: [0u8; 32],
         allow_init: true,
-            test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
     };
@@ -49,21 +46,16 @@ async fn send_message_flow() {
     let event = EventToWrite {
         stream_id: channel_id.to_string(),
         event_type: "message_created".into(),
-        stream_kind: 1,
-        record_kind: RecordKind::Event,
-        plaintext: message_payload(channel_id, user_id, "dev_test", content),
+        payload: message_payload(channel_id, user_id, "dev_test", content),
     };
 
-    let (tx, _rx) = tokio::sync::oneshot::channel();
     let cmd = CommandCommit {
         room_owner_precondition: None,
         caller_user_id: user_id,
-        caller_device_id: "dev_test".into(),
         command_name: "send_message".into(),
         idempotency_key: None,
         events: vec![event],
         essential: true,
-        response_tx: tx,
     };
 
     let result = engine.run_command(cmd).await;

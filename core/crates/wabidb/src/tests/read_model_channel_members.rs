@@ -19,7 +19,6 @@ use super::read_model_messages::{close, commit, config, open, read_model_file};
 use crate::domain::UserDeleted;
 use crate::store::ProjectionState;
 use crate::engine::WabiDbEngine;
-use crate::format::record::RecordKind;
 use crate::projections::channel_members::{
     encode_key, encode_record, ChannelMemberRecord, ChannelMembersChanged, ChannelMembersProjection,
 };
@@ -37,9 +36,7 @@ fn event(kind: &str, stream: &str, plaintext: Vec<u8>) -> EventToWrite {
     EventToWrite {
         event_type: kind.into(),
         stream_id: stream.into(),
-        plaintext,
-        stream_kind: 1,
-        record_kind: RecordKind::Event,
+        payload: plaintext,
     }
 }
 

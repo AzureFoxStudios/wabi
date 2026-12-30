@@ -302,11 +302,11 @@ pub struct NameRule {
 }
 
 impl NameRule {
-    pub fn current(state: &ProjectionState) -> Self {
-        Self {
+    pub fn current(state: &ProjectionState) -> Result<Self> {
+        Ok(Self {
             refuse_lookalikes: state.lookalike_names_refused(),
-            owner: crate::projections::owner::OwnerProjection::get_owner(state),
-        }
+            owner: crate::projections::owner::OwnerProjection::get_owner(state)?,
+        })
     }
 
     /// Whether the owner relaxed the rule to exact copies.
@@ -389,10 +389,10 @@ pub fn preflight_command(
         return Ok(());
     }
     let mut users = UsersProjection.query(state, &UsersFilter::default())?;
-    let rule = NameRule::current(state);
+    let rule = NameRule::current(state)?;
     for event in events {
         if event.event_type == "owner_claimed" {
-            let owner: crate::projections::owner::OwnerRecord = serde_json::from_slice(&event.plaintext)
+            let owner: crate::projections::owner::OwnerRecord = serde_json::from_slice(&event.payload)
                 .map_err(|_| crate::error::WabiError::Validation {
                     command: "user_identity".into(), reason: "invalid ownership target".into(),
                 })?;
@@ -405,7 +405,7 @@ pub fn preflight_command(
             continue;
         }
         if !matches!(event.event_type.as_str(), "user_registered" | "user_updated") { continue; }
-        let record = decode_record(&event.plaintext)?;
+        let record = decode_record(&event.payload)?;
         let registered = event.event_type == "user_registered";
         if !registered {
             let current = users.iter().find(|user| user.user_id == record.user_id)
@@ -696,7 +696,6 @@ mod tests {
 
     #[test]
     fn preflight_admits_no_new_name_equal_to_another_handle_but_replays_old_duplicates() {
-        use crate::format::record::RecordKind;
         use crate::command::EventToWrite;
         let user = |username: &str, handle: Option<&str>| UserRecord {
             user_id: 0,
@@ -716,9 +715,7 @@ mod tests {
         let write = |event_type: &str, record: &UserRecord| EventToWrite {
             stream_id: "users".into(),
             event_type: event_type.into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: encode_record(record),
+            payload: encode_record(record),
         };
         // Two stored accounts already share a handle: replay applies both.
         let state = ProjectionState::new();
@@ -769,7 +766,6 @@ mod tests {
         impl Fn(&str, Option<&str>) -> UserRecord,
         impl Fn(&str, &UserRecord) -> crate::command::EventToWrite,
     ) {
-        use crate::format::record::RecordKind;
         let user = |username: &str, handle: Option<&str>| UserRecord {
             user_id: 0,
             username: username.into(),
@@ -788,9 +784,7 @@ mod tests {
         let write = |event_type: &str, record: &UserRecord| crate::command::EventToWrite {
             stream_id: "users".into(),
             event_type: event_type.into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: encode_record(record),
+            payload: encode_record(record),
         };
         (user, write)
     }

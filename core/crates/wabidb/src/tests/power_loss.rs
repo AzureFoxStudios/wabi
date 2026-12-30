@@ -204,18 +204,14 @@ fn make_crash_cmd(
     CommandCommit {
         room_owner_precondition: None,
         caller_user_id: seq_prefix,
-        caller_device_id: format!("dev{seq_prefix}"),
         command_name: "crash_test".into(),
         idempotency_key: Some(format!("crash_{seq_prefix}")),
         events: vec![EventToWrite {
             stream_id: stream_id.to_string(),
             event_type: "test_event".into(),
-            stream_kind,
-            record_kind: RecordKind::Event,
-            plaintext: plaintext.to_vec(),
+            payload: plaintext.to_vec(),
         }],
         essential: true,
-        response_tx: tx,
     }
 }
 
@@ -255,15 +251,12 @@ fn validate_crash_signal(data_dir: &std::path::Path) -> Option<String> {
 async fn populate_engine(data_dir: &std::path::Path, n: u64) {
     let config = WabiDbConfig {
         data_dir: data_dir.to_path_buf(),
-        bootstrap_source: BootstrapSource::Provided([0xABu8; 32]),
-        bootstrap_salt: None,
+        root_key: [0xABu8; 32],
         allow_init: true,
-            test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
     };
     let engine = WabiDbEngine::open(config).await.unwrap();
-    engine.get_or_create_stream_key("ch_crash").await.unwrap();
     for i in 1..=n {
         let outcome = engine
             .run_command(make_crash_cmd(i, "ch_crash", 1, b"prior data"))
@@ -286,15 +279,12 @@ async fn verify_recovery(data_dir: &std::path::Path, expected_prior_count: u64) 
 
     let config = WabiDbConfig {
         data_dir: data_dir.to_path_buf(),
-        bootstrap_source: BootstrapSource::Provided([0xABu8; 32]),
-        bootstrap_salt: None,
+        root_key: [0xABu8; 32],
         allow_init: true,
-            test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
     };
     let engine = WabiDbEngine::open(config).await.unwrap();
-    engine.get_or_create_stream_key("ch_crash").await.unwrap();
 
     // Verify the projection state has the expected number of prior commits.
     let applied = engine.projection_state().applied_commit_seq();
@@ -351,15 +341,12 @@ fn run_crash_child() {
     rt.block_on(async {
         let config = WabiDbConfig {
             data_dir: path,
-            bootstrap_source: BootstrapSource::Provided([0xABu8; 32]),
-            bootstrap_salt: None,
+            root_key: [0xABu8; 32],
             allow_init: true,
-            test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
         };
         let engine = WabiDbEngine::open(config).await.unwrap();
-        engine.get_or_create_stream_key("ch_crash").await.unwrap();
 
         // Commit 100 prior commands so the state is non-trivial.
         for i in 1..=100u64 {
@@ -551,18 +538,14 @@ fn crash_message_cmd(kind: &str, id: &str, body: &str) -> CommandCommit {
     CommandCommit {
         room_owner_precondition: None,
         caller_user_id: 7,
-        caller_device_id: "crash".into(),
         command_name: "crash_message".into(),
         idempotency_key: None,
         events: vec![EventToWrite {
             stream_id: "ch_crash".into(),
             event_type: kind.into(),
-            stream_kind: 1,
-            record_kind: RecordKind::Event,
-            plaintext: crate::projections::messages::encode_record(&crash_message(id, body)),
+            payload: crate::projections::messages::encode_record(&crash_message(id, body)),
         }],
         essential: true,
-        response_tx: tx,
     }
 }
 
@@ -570,10 +553,8 @@ fn crash_message_cmd(kind: &str, id: &str, body: &str) -> CommandCommit {
 fn crash_config(data_dir: &std::path::Path) -> WabiDbConfig {
     WabiDbConfig {
         data_dir: data_dir.to_path_buf(),
-        bootstrap_source: BootstrapSource::Provided([0xABu8; 32]),
-        bootstrap_salt: None,
+        root_key: [0xABu8; 32],
         allow_init: true,
-        test_boot_wallclock_override: None,
         accept_unmatched_root_key: false,
         numbers_in_use: Vec::new(),
     }
@@ -593,7 +574,6 @@ fn run_read_model_crash_child() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(async {
         let engine = WabiDbEngine::open(crash_config(&data_dir)).await.unwrap();
-        engine.get_or_create_stream_key("ch_crash").await.unwrap();
         for n in 6..=9 {
             engine
                 .run_command(crash_message_cmd("message_created", &format!("m{n}"), "body"))
@@ -621,7 +601,6 @@ fn crash_with_messages(boundary: &str, step: &str) -> tempfile::TempDir {
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(async {
         let engine = WabiDbEngine::open(crash_config(dir.path())).await.unwrap();
-        engine.get_or_create_stream_key("ch_crash").await.unwrap();
         for n in 1..=5 {
             engine
                 .run_command(crash_message_cmd("message_created", &format!("m{n}"), "body"))
@@ -748,9 +727,7 @@ fn channel_event(kind: &str, stream: &str, value: serde_json::Value) -> EventToW
     EventToWrite {
         stream_id: stream.into(),
         event_type: kind.into(),
-        stream_kind: 6,
-        record_kind: RecordKind::Event,
-        plaintext: serde_json::to_vec(&value).unwrap(),
+        payload: serde_json::to_vec(&value).unwrap(),
     }
 }
 
@@ -775,12 +752,10 @@ fn create_channel_cmd(name: &str, placed: bool) -> CommandCommit {
     CommandCommit {
         room_owner_precondition: None,
         caller_user_id: 7,
-        caller_device_id: "crash".into(),
         command_name: "crash_channel".into(),
         idempotency_key: None,
         events,
         essential: true,
-        response_tx: tx,
     }
 }
 
@@ -791,20 +766,15 @@ fn channel_change_cmd(kind: &str, value: serde_json::Value) -> CommandCommit {
     CommandCommit {
         room_owner_precondition: None,
         caller_user_id: 7,
-        caller_device_id: "crash".into(),
         command_name: "crash_channel".into(),
         idempotency_key: None,
         events: vec![channel_event(kind, &format!("channels:{id}"), value)],
         essential: true,
-        response_tx: tx,
     }
 }
 
 #[cfg(feature = "test-harness")]
 async fn ensure_channel_streams(engine: &WabiDbEngine) {
-    for stream in ["channels", crate::projections::room_placement::INIT_STREAM, "channels:ch_1", "channels:ch_4"] {
-        engine.get_or_create_stream_key(stream).await.unwrap();
-    }
 }
 
 /// Child of the two channel crash tests. Opens the directory the parent
@@ -1003,9 +973,7 @@ fn member_cmd(kind: &str, channel: Option<&str>, user_id: u64) -> CommandCommit 
         Some(channel) => EventToWrite {
             stream_id: format!("channel_members:{channel}"),
             event_type: kind.into(),
-            stream_kind: 1,
-            record_kind: RecordKind::Event,
-            plaintext: encode_record(&ChannelMemberRecord {
+            payload: encode_record(&ChannelMemberRecord {
                 channel_id: channel.into(),
                 user_id,
                 joined_at_micros: 100 + user_id as i64,
@@ -1016,28 +984,21 @@ fn member_cmd(kind: &str, channel: Option<&str>, user_id: u64) -> CommandCommit 
         None => EventToWrite {
             stream_id: "users".into(),
             event_type: kind.into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: crate::projections::user_deletion::encode_payload(&crate::domain::UserDeleted { user_id }),
+            payload: crate::projections::user_deletion::encode_payload(&crate::domain::UserDeleted { user_id }),
         },
     };
     CommandCommit {
         room_owner_precondition: None,
         caller_user_id: 7,
-        caller_device_id: "crash".into(),
         command_name: "crash_member".into(),
         idempotency_key: None,
         events: vec![event],
         essential: true,
-        response_tx: tx,
     }
 }
 
 #[cfg(feature = "test-harness")]
 async fn ensure_member_streams(engine: &WabiDbEngine) {
-    for stream in ["users", "channel_members:group-a", "channel_members:group-b", "channel_members:group-c", "channel_members:group-d"] {
-        engine.get_or_create_stream_key(stream).await.unwrap();
-    }
 }
 
 /// Child of the two membership crash tests. Opens the directory the parent
@@ -1236,15 +1197,12 @@ async fn restart_never_reuses_commit_seq() {
     {
         let config = WabiDbConfig {
             data_dir: dir.path().to_path_buf(),
-            bootstrap_source: BootstrapSource::Provided([0xABu8; 32]),
-            bootstrap_salt: None,
+            root_key: [0xABu8; 32],
             allow_init: true,
-            test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
         };
         let engine = WabiDbEngine::open(config).await.unwrap();
-        engine.get_or_create_stream_key("ch_crash").await.unwrap();
 
         let first = engine
             .run_command(make_crash_cmd(50, "ch_crash", 1, b"gen2 first"))
@@ -1274,15 +1232,12 @@ async fn restart_never_reuses_commit_seq() {
     {
         let config = WabiDbConfig {
             data_dir: dir.path().to_path_buf(),
-            bootstrap_source: BootstrapSource::Provided([0xABu8; 32]),
-            bootstrap_salt: None,
+            root_key: [0xABu8; 32],
             allow_init: true,
-            test_boot_wallclock_override: None,
             accept_unmatched_root_key: false,
             numbers_in_use: Vec::new(),
         };
         let engine = super::reopen_after_drop(config, None).await.unwrap();
-        engine.get_or_create_stream_key("ch_crash").await.unwrap();
 
         let ci_dir = dir.path().join("global").join("commit-index");
         let entries = crate::commit_index::batcher::read_all_entries(&ci_dir).unwrap();

@@ -177,15 +177,6 @@ impl AlbumItemsProjection {
         results.sort_by_key(|r| r.sort_order);
         Ok(results)
     }
-
-    /// Remove all soft-deleted records from the `album_items` index.
-    pub fn compact(state: &ProjectionState) -> usize {
-        state.compact_index("album_items", |_key, value| {
-            decode_record(value)
-                .ok()
-                .map_or(false, |r| r.is_deleted)
-        })?
-    }
 }
 
 pub struct AlbumItemsProjection;
@@ -383,39 +374,6 @@ mod tests {
         let with_deleted = AlbumItemsProjection::list_items(&state, "alb_01", true).unwrap();
         assert_eq!(with_deleted.len(), 3);
         assert!(with_deleted.iter().any(|i| i.is_deleted));
-    }
-
-    #[test]
-    fn compact_removes_deleted_items() {
-        let state = ProjectionState::new();
-        let proj = AlbumItemsProjection;
-        for seq in 1..=3 {
-            let r = AlbumItemRecord {
-                item_id: String::new(),
-                album_id: "alb_01".into(),
-                url: format!("https://cdn.example.com/photo_{seq}.jpg"),
-                name: format!("Photo {seq}"),
-                size: Some(seq * 1000),
-                mime: Some("image/jpeg".into()),
-                caption: None,
-                sort_order: seq as i64,
-                created_at_micros: seq as i64 * 1_000_000,
-                is_deleted: false,
-                added_by_user_id: None,
-                is_spoiler: false,
-            };
-            proj.apply(&make_event(seq as u64, "album_item_added", &r), &state).unwrap();
-        }
-        let key = encode_key("alb_01", &format!("item_{:x}", 2));
-        let stored = state.get("album_items", &key).unwrap();
-        let mut deleted = decode_record(&stored).unwrap();
-        deleted.is_deleted = true;
-        proj.apply(&make_event(4, "album_item_removed", &deleted), &state).unwrap();
-
-        assert_eq!(AlbumItemsProjection::list_items(&state, "alb_01", true).unwrap().len(), 3);
-        let removed = AlbumItemsProjection::compact(&state);
-        assert_eq!(removed, 1);
-        assert_eq!(AlbumItemsProjection::list_items(&state, "alb_01", true).unwrap().len(), 2);
     }
 
     #[test]

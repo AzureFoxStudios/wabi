@@ -127,8 +127,8 @@ fn encode_rbac_key(workspace_id: &str, user_id: u64) -> Vec<u8> {
 
 impl AuditProjection {
     /// Count recorded role/channel-setting events without decoding their payloads.
-    pub fn count(state: &ProjectionState) -> usize {
-        state.index_len("audit_log")?
+    pub fn count(state: &ProjectionState) -> Result<usize> {
+        state.index_len("audit_log")
     }
 
     /// Read the newest recorded entries in commit order, visiting at most `limit`

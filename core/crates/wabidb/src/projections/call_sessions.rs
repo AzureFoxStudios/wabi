@@ -102,10 +102,7 @@ pub(crate) fn preflight_room_writes(
         }
         let condition =
             condition.ok_or_else(|| invalid("call write lacks a room owner condition"))?;
-        if event.stream_kind != 6 || event.record_kind != crate::format::record::RecordKind::Event {
-            return Err(invalid("invalid call write record kind"));
-        }
-        let value: serde_json::Value = serde_json::from_slice(&event.plaintext)
+        let value: serde_json::Value = serde_json::from_slice(&event.payload)
             .map_err(|_| invalid("invalid call write payload"))?;
         let session_id = value
             .get("session_id")
@@ -221,7 +218,7 @@ pub(crate) fn preflight_room_writes(
             if kind == "call_session_created" && condition.expected_epoch.is_none() {
                 let initializes_owner = events.iter().skip(position + 1).any(|event| {
                     event.event_type == super::room_placement::EVENT
-                        && super::room_placement::decode(&event.plaintext).is_ok_and(|record| {
+                        && super::room_placement::decode(&event.payload).is_ok_and(|record| {
                             record.channel_id == room_id
                                 && record.epoch == 1
                                 && record.owner_node_id == condition.owner_node_id
@@ -367,9 +364,7 @@ mod tests {
         let create = || EventToWrite {
             stream_id: format!("call_session:{scope}"),
             event_type: "call_session_created".into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: encode_value(&session).unwrap(),
+            payload: encode_value(&session).unwrap(),
         };
         assert!(preflight_room_writes(&[create()], Some(&condition), &state).is_err());
         let record = RoomPlacementRecord {
@@ -382,9 +377,7 @@ mod tests {
         let init = |record: &RoomPlacementRecord| EventToWrite {
             stream_id: room_placement::stream_id(&record.channel_id),
             event_type: room_placement::EVENT.into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: serde_json::to_vec(record).unwrap(),
+            payload: serde_json::to_vec(record).unwrap(),
         };
         let events = [create(), init(&record)];
         assert!(preflight_room_writes(&events, Some(&condition), &state).is_ok());
@@ -435,9 +428,7 @@ mod tests {
         let end = EventToWrite {
             stream_id: format!("call_session:{scope}"),
             event_type: "call_session_ended".into(),
-            stream_kind: 6,
-            record_kind: RecordKind::Event,
-            plaintext: serde_json::to_vec(&serde_json::json!({
+            payload: serde_json::to_vec(&serde_json::json!({
                 "session_id":scope,"active":false,"ended_at_micros":2
             }))
             .unwrap(),
@@ -519,9 +510,7 @@ mod tests {
             let mut event = EventToWrite {
                 stream_id: stream.into(),
                 event_type: kind.into(),
-                stream_kind: 6,
-                record_kind: RecordKind::Event,
-                plaintext: payload,
+                payload,
             };
             assert!(
                 preflight_room_writes(std::slice::from_ref(&event), Some(&condition), &state)

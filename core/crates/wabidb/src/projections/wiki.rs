@@ -129,15 +129,6 @@ impl WikiProjection {
         })?;
         Ok(results)
     }
-
-    /// Remove all soft-deleted records from the `wiki_pages` index.
-    pub fn compact(state: &ProjectionState) -> usize {
-        state.compact_index("wiki_pages", |_key, value| {
-            decode_record(value)
-                .ok()
-                .map_or(false, |r| r.is_deleted)
-        })?
-    }
 }
 
 pub struct WikiProjection;
@@ -482,39 +473,6 @@ mod tests {
         let with_deleted = WikiProjection::list_pages(&state, "ch_wiki", true).unwrap();
         assert_eq!(with_deleted.len(), 3);
         assert!(with_deleted.iter().any(|p| p.is_deleted));
-    }
-
-    #[test]
-    fn compact_removes_deleted_pages() {
-        let state = ProjectionState::new();
-        let proj = WikiProjection;
-        for seq in 1..=3 {
-            let r = WikiPageRecord {
-                page_id: String::new(),
-                channel_id: "ch_wiki".into(),
-                title: format!("Page {seq}"),
-                body: "content".into(),
-                author_user_id: seq,
-                created_at_micros: (seq * 1_000_000) as i64,
-                updated_at_micros: (seq * 1_000_000) as i64,
-                is_deleted: false,
-                parent_page_id: String::new(),
-                slug: format!("page-{seq}"),
-                order_index: seq as i64,
-            };
-            proj.apply(&make_event(seq, "wiki_page_created", &r), &state).unwrap();
-        }
-        // Delete page 2.
-        let key = encode_key("ch_wiki", &format!("page_{:x}", 2));
-        let stored = state.get("wiki_pages", &key).unwrap();
-        let mut deleted = decode_record(&stored).unwrap();
-        deleted.is_deleted = true;
-        proj.apply(&make_event(4, "wiki_page_deleted", &deleted), &state).unwrap();
-
-        assert_eq!(WikiProjection::list_pages(&state, "ch_wiki", true).unwrap().len(), 3);
-        let removed = WikiProjection::compact(&state);
-        assert_eq!(removed, 1);
-        assert_eq!(WikiProjection::list_pages(&state, "ch_wiki", true).unwrap().len(), 2);
     }
 
     #[test]

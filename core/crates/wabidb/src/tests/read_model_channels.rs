@@ -17,7 +17,6 @@ use super::read_model_messages::{close, commit, config, open, read_model_file};
 use crate::domain::Channel;
 use crate::store::ProjectionState;
 use crate::engine::WabiDbEngine;
-use crate::format::record::RecordKind;
 use crate::projections::channels::ChannelProjection;
 use crate::projections::query::{ChannelsFilter, QueryableProjection};
 use crate::projections::read_model::READ_MODEL_GENERATION;
@@ -29,9 +28,7 @@ fn event(kind: &str, stream: &str, stream_kind: u8, plaintext: Vec<u8>) -> Event
     EventToWrite {
         event_type: kind.into(),
         stream_id: stream.into(),
-        plaintext,
-        stream_kind,
-        record_kind: RecordKind::Event,
+        payload: plaintext,
     }
 }
 

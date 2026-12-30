@@ -149,7 +149,7 @@ impl WdbAdapter {
         })?;
         let mut config = WabiDbConfig::new(
             data_dir.to_path_buf(),
-            wabidb::crypto::bootstrap::BootstrapSource::Provided(key),
+            key,
         );
         config.accept_unmatched_root_key = crate::secrets::accepts_lost_root_key();
         Ok(config)

@@ -1552,7 +1552,7 @@ async fn encrypted_stopped_move_preserves_community_id_and_retires_original() {
     let key: [u8; 32] = hex::decode(key_hex.trim()).unwrap().try_into().unwrap();
     let inactive = wabidb::engine::WabiDbEngine::open(wabidb::engine::WabiDbConfig::new(
         rejoined_data.join("wabidb"),
-        wabidb::crypto::bootstrap::BootstrapSource::Provided(key),
+        key,
     ))
     .await
     .unwrap();
