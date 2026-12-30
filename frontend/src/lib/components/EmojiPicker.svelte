@@ -12,6 +12,8 @@
 	import {
 		prepareEmojiSearch,
 		filterEmojiLibrary,
+		skinTones,
+		asksForTone,
 		getBuiltInStickerGroups,
 		getCommunityGroups,
 		type EmojiLibraryCollection,
@@ -88,6 +90,7 @@
 			consumeKey(event);
 			if (showPlayback) showPlayback = false;
 			else if (editFavorites) editFavorites = false;
+			else if (shownTones.length) emojiGridRef?.closeTones();
 			else if (searchQuery) clearSearch();
 			else dispatch('close');
 		} else if (event.target === search) emojiGridRef?.handleKey(event);
@@ -108,6 +111,14 @@
 		return { ...section, items: section.items.filter(item => (item.category?.trim() || 'custom') === selectedFolder) };
 	}) : []);
 	const headings = $derived(sections.map(({ id, items }) => ({ id, label: groupLabel(id), count: items.length })));
+	/** On a phone the groups are one row. If more come than fit, one stands cut in half at the edge, so people see that it goes on. */
+	let jumpRow = $state<HTMLDivElement>();
+	let jumpRoom = $state(0);
+	const jumpWidth = $derived(jumpRoom && headings.length * 36 > jumpRoom ? jumpRoom / (Math.floor(jumpRoom / 36 - 0.5) + 0.5) : 36);
+	$effect(() => {
+		const row = jumpRow, now = row?.querySelector<HTMLElement>('[data-jump="' + activeSection + '"]');
+		if (row && now && jumpWidth) row.scrollLeft = now.offsetLeft - row.offsetLeft - (row.clientWidth - now.offsetWidth) / 2;
+	});
 	const stickerCatalog = $derived($emojis.filter((emoji) => (emoji.type || 'emoji') === 'sticker'));
 	const activeMode = $derived<'emoji' | 'sticker'>(pickerMode === 'sticker' ? 'sticker' : 'emoji');
 	const activeCollection = $derived(activeMode === 'sticker' ? stickerCollection : 'all');
@@ -116,16 +127,28 @@
 	const activeGroup = $derived(groupOptions.some((option) => option.id === selectedGroup) ? selectedGroup : 'all');
 	const selectedPack = $derived(activeMode === 'sticker' && activeCollection === 'pack' && !searching
 		? packs.find(pack => pack.id === activeGroup) ?? packs[0] : null);
+	/** The sign whose skin tones stand open behind it. */
+	let openTones = $state('');
+	$effect(() => { void searchQuery; openTones = ''; });
+	const tonesOf = $derived(searching && activeMode === 'emoji' && !asksForTone(searchQuery) ? skinTones($emojis) : null);
+	const found = $derived(pickerMode === 'gif' || browsing ? [] : filterEmojiLibrary($emojis, {
+		mode: activeMode,
+		collection: activeCollection,
+		query: searchQuery,
+		recentIds,
+		favoriteIds,
+		group: selectedPack?.id ?? (activeGroup === 'all' ? undefined : activeGroup)
+	}));
+	const shownTones = $derived(found.flatMap(emoji => emoji.id === openTones ? tonesOf?.(emoji) ?? [] : []));
+	const tones = $derived(tonesOf ? {
+		behind: (emoji: Emoji) => (tonesOf?.(emoji) ?? []).length > 0,
+		open: openTones,
+		shown: new Set(shownTones.map(emoji => emoji.id)),
+		toggle: (emoji: Emoji) => { openTones = openTones === emoji.id ? '' : emoji.id; }
+	} : undefined);
 	const filteredEmojis = $derived(pickerMode === 'gif'
 		? []
-		: browsing ? sections.flatMap(section => section.items) : filterEmojiLibrary($emojis, {
-			mode: activeMode,
-			collection: activeCollection,
-			query: searchQuery,
-			recentIds,
-			favoriteIds,
-			group: selectedPack?.id ?? (activeGroup === 'all' ? undefined : activeGroup)
-		}));
+		: browsing ? sections.flatMap(section => section.items) : found.flatMap(emoji => emoji.id === openTones ? [emoji, ...shownTones] : emoji));
 	const collectionOptions = $derived(resolveCollectionOptions());
 	const note = $derived(resolveNote());
 	const emptyCopy = $derived(resolveEmptyCopy());
@@ -239,7 +262,7 @@
 		if (editFavorites) return $_('expressions.favorite_help');
 		if (searching) {
 			const kind = activeMode === 'sticker' ? $_('emoji_tab.kind_stickers') : $_('message_content.emoji_alt');
-			return filteredEmojis.length === 1 ? $_('emoji_ui.one_result', { values: { kind } }) : $_('emoji_ui.many_results', { values: { count: filteredEmojis.length.toLocaleString(), kind } });
+			return found.length === 1 ? $_('emoji_ui.one_result', { values: { kind } }) : $_('emoji_ui.many_results', { values: { count: found.length.toLocaleString(), kind } });
 		}
 		return activeCollection === 'recent' || activeCollection === 'favorites' ? $_('emoji_ui.stored_here') : '';
 	}
@@ -328,7 +351,8 @@
 		</div>
 
 		{#if browsing && headings.length}
-			<div class="section-jumps" role="group" aria-label={$_('emoji_ui.groups')}>
+			<div class="section-jumps" role="group" aria-label={$_('emoji_ui.groups')} bind:this={jumpRow} bind:clientWidth={jumpRoom}
+				style:--jump={jumpWidth + 'px'}>
 				{#each headings as group (group.id)}
 					<button type="button" class="section-jump" title={group.label} aria-label={group.label}
 						aria-pressed={group.id === activeSection} data-jump={group.id}
@@ -406,6 +430,7 @@
 			{search}
 			{favoriteIds}
 			{editFavorites}
+			{tones}
 			emptyTitle={emptyCopy.title}
 			emptyHint={emptyCopy.hint}
 			on:select={(e) => handleSelect(e.detail.emoji)}
@@ -629,7 +654,9 @@
 	}
 
 	@media (pointer: coarse), (max-width: 599px) {
-		.section-jump { width: 44px; height: 44px; }
+		/* One row. With more groups than fit, a finger moves it. */
+		.section-jumps { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; padding-inline: 0; }
+		.section-jump { flex: 1 0 var(--jump); height: 44px; }
 		.edit-favorites[aria-pressed='false'] { display: inline-grid; place-items: center; }
 		.search-box { min-height: 44px; margin: 6px 10px; }
 		.search-box .w-ibtn { width: 44px; height: 44px; }
@@ -653,6 +680,6 @@
 	}
 	@media (max-height: 420px) {
 		.section-jumps { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; }
-		.section-jump { flex: none; }
+		.section-jump { flex: none; width: 44px; }
 	}
 </style>
