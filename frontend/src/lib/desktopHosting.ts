@@ -6,10 +6,11 @@ import { dropAllShared } from './share/sharedInbox';
 import { setRefreshToken } from './api/authRefresh';
 import { keepDeviceProof } from './deviceProof';
 import { nativeAuthQueue } from './nativeAuthQueue';
+import { hydrateNativePersistentAuthToken } from './nativeAuthPersistence';
 import { recordSuccessfulServerConnection, renameLocalSavedServer } from './savedServerActions';
-import { isDesktopTauri } from './tauri-platform';
-import type { HostAccount } from './desktopHostFlow';
-export type { HostStatus, HostAccount } from './desktopHostFlow';
+import { isDesktopTauri, isTauriRuntime } from './tauri-platform';
+import type { HostAccount } from './hosting/status';
+export type { HostStatus, HostAccount } from './hosting/status';
 
 export async function canUseDesktopHosting(): Promise<boolean> {
 	if (!isDesktopTauri()) return false;
@@ -28,7 +29,11 @@ export async function hostCommand<T>(name: string, args?: Record<string, unknown
  */
 export function leaveCommunityAccount(server: string): void {
 	const token = getAuthToken(server);
-	if (!token) return;
+	if (!token) {
+		// The system's store may still hold a sign-in that did not get read in time.
+		if (isTauriRuntime()) setPersistentAuthToken(null, server);
+		return;
+	}
 	void endSignInOnServer(server, token);
 	clearAuthSession(server);
 	clearStoredIdentity(server);
@@ -51,6 +56,16 @@ export function useCommunityAccount(server: string, account: HostAccount, commun
 	setStoredUsername(account.user.username, server);
 	recordSuccessfulServerConnection({ url: server, username: account.user.username, dbUserId: account.user.id });
 	if (communityName) renameLocalSavedServer(server, communityName);
+}
+
+/** At its start the app only reads the sign-in of the community it opens with. This reads another one's, if the system's store answers. */
+export async function readStoredSignIn(server: string): Promise<void> {
+	if (getAuthToken(server)) return;
+	let late = false;
+	// After what was asked for before: a read takes the place of a deletion that is still waiting for the store.
+	const read = nativeAuthQueue.settled(normalizeServerUrl(server) || server).then(() => late ? undefined : hydrateNativePersistentAuthToken(server));
+	await Promise.race([read, new Promise((resolve) => setTimeout(resolve, 2000))]).catch(() => {});
+	late = true;
 }
 
 /** `instead`: the way back does not lead to this page again. */

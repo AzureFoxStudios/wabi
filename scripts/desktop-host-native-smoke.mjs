@@ -46,7 +46,7 @@ async function waitFor(check, description, timeout = 60000) {
   while (Date.now() < deadline) {
     try { if (await check()) return; }
     catch (error) {
-      // Start & open performs a real document navigation. Retry only the
+      // Opening the community performs a real document navigation. Retry only the
       // driver's document-retirement signal, not application/IPC failures.
       if (!String(error).includes('no such frame')) throw error;
     }
@@ -63,7 +63,7 @@ async function startApp() {
   const value = await request('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'wry', 'webkitgtk:browserOptions': { binary }, timeouts: { implicit: 0, pageLoad: 60000, script: 80000 } } } });
   session = value.sessionId;
   await waitFor(() => execute('return Boolean(window.__TAURI_INTERNALS__)'), 'native bridge');
-  await waitFor(() => execute('return document.body.innerText.includes("My communities")'), 'desktop entry');
+  await waitFor(() => execute('return Boolean(document.querySelector(".desktop-communities h1"))'), 'desktop entry');
   await waitFor(() => execute('return !document.getElementById("wabi-boot-shell")'), 'initial boot overlay dismissed');
 }
 async function screenshot(name) {
@@ -77,19 +77,19 @@ async function screenshot(name) {
 try {
   await waitFor(async () => { try { return (await request('GET', '/status')).ready; } catch { if (driver.exitCode !== null) throw new Error(output); return false; } }, 'WebKit driver');
   await startApp();
-  await click('Host a community');
-	await waitFor(() => execute('return Boolean(document.querySelector(".mode-choice"))'), 'Simple or Configurable choice');
-	await screenshot('setup-choices');
-	await execute('document.querySelector(".mode-choice").click()');
+  await screenshot('start');
+  await execute('document.querySelector(".choice").click()');
   await waitFor(() => execute('return Boolean(document.querySelector("#owner-name"))'), 'owner form');
   const credentials = { username: 'native_host_owner', password: 'Disposable-Native-Host-2026!' };
-  await execute(`for(const [id,value] of Object.entries(arguments[0])){const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));}`, [{ 'community-name': 'Native smoke community', 'owner-name': credentials.username, 'owner-password': credentials.password, 'owner-confirm': credentials.password }]);
+  await execute(`for(const [id,value] of Object.entries(arguments[0])){const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));}`, [{ 'community-name': 'Native smoke community', 'owner-name': credentials.username, 'owner-password': credentials.password }]);
   await screenshot('first-owner');
-  await click('Host Server');
+  await click('Make it');
 	await waitFor(() => execute('return document.body.innerText.includes("Invite a friend")'), 'ready community offers invitation immediately');
-	await click('Open community');
+  await screenshot('ready');
+  await click('I know, get on with it');
   await waitFor(() => execute('return location.pathname === "/" && !document.querySelector("#owner-name")'), 'owner enters workspace');
   await waitFor(() => execute('return Boolean(document.querySelector(".app-container"))'), 'working community shell');
+  await waitFor(() => execute('return document.querySelector(".composer__input")?.getBoundingClientRect().height > 0'), 'the first room, not the set-up for owners');
   const first = await invoke('host_status');
   assert.equal(first.ready, true); assert.equal(first.setupRequired, false); assert.equal(first.sharing, 'local');
   assert.equal(first.communityName, 'Native smoke community');
@@ -108,7 +108,8 @@ try {
     assert.ok(worker.includes(`const BUILD_ID = '${manifest.buildId}'`), 'bundled Authority serves the matching worker');
   }
   await invoke('plugin:window|show', { label: 'main' });
-  await navigate('/host'); await click('Host a community');
+  await navigate('/host');
+  await waitFor(() => execute('return Boolean(document.querySelector(".community-list"))'), 'the saved community');
   // Optional second real client on this same machine's private interface. This
   // proves the LAN listener and join route, not another physical device/network.
   const privateAddress = Object.values(networkInterfaces()).flat().find(address => address && !address.internal && address.family === 'IPv4'
@@ -120,21 +121,15 @@ try {
 			assert.equal(new URL(address).port, new URL(first.localUrl).port);
 			assert.ok(Object.values(networkInterfaces()).flat().some(item => item?.address === new URL(address).hostname), 'discovered address belongs to a real local interface');
 		}
-		await click('Create invitation');
-    // Select the confirmation inside the shared dialog, not the underlying CTA.
-    await waitFor(() => execute('return Boolean(document.querySelector("[role=dialog]"))'), 'LAN confirmation');
-    await execute('Array.from(document.querySelectorAll("[role=dialog] button")).find(button=>button.textContent.trim()==="Enable LAN sharing").click()');
+    await click('Invite a friend');
+    await screenshot('wifi-question');
+    assert.equal((await invoke('host_status')).sharing, 'local', 'nothing is open before somebody pressed the button');
+    await click('Let friends in');
     await waitFor(async () => (await invoke('host_status')).sharing === 'lan', 'explicit LAN listener');
-		if (detected.length > 1) {
-			await waitFor(() => execute('return Boolean(document.getElementById("lan-address"))'), 'detected network choice');
-			await execute('const field=document.getElementById("lan-address");field.value=arguments[0];field.dispatchEvent(new Event("change",{bubbles:true}));', [detected[0]]);
-			await click('Create invitation');
-		}
     await waitFor(() => execute('return Boolean(document.getElementById("invite-result"))'), 'native invitation');
-		await waitFor(() => execute('return document.activeElement?.id === "copy-invitation"'), 'invitation copy action brought into view');
     const invitation = await execute('return document.getElementById("invite-result").value');
-		assert.ok(detected.includes(new URL(invitation).origin), 'invitation uses the detected address without IP entry');
-		await screenshot('simple-invitation');
+		assert.equal(new URL(invitation).origin, detected[0], 'the invitation uses the first address, and nobody had to choose');
+		await screenshot('invitation');
     const require = createRequire(new URL('../frontend/package.json', import.meta.url));
     const { chromium } = require('playwright');
     peerBrowser = await chromium.launch({ headless: false, executablePath: process.env.WABI_CHROMIUM_PATH });
@@ -147,10 +142,13 @@ try {
     await page.locator('.app-container').waitFor();
     assert.equal(await page.locator('#owner-name').count(), 0, 'Join never creates another Authority');
     await page.screenshot({ path: join(scratch, 'invited-client.png') });
+    await waitFor(() => execute('return document.querySelector("h1")?.textContent.includes("native_invited_member")'), 'the page says who came');
+    await screenshot('friend-is-here');
     secondClientJoined = true;
     await peerBrowser.close(); peerBrowser = undefined;
+    await click('Back');
   }
-	await click('Open hosting settings');
+	await click('Hosting settings');
   await click('Restart'); await click('Continue');
   await waitFor(async () => (await invoke('host_status')).ready, 'native restart');
   assert.equal((await invoke('host_status')).localUrl, first.localUrl);
@@ -168,13 +166,13 @@ try {
   assert.ok(account.accessToken, 'owner signs in after native restore');
   // A restore writes a new signing key (owner's answer 42): the window forgets
   // its stored sign-in, so the page itself leads the owner to its sign-in form.
-  await waitFor(() => execute('return document.getElementById("signin-password")?.closest("details")?.open === true'), 'owner sign-in form opens after restore');
-  assert.equal(await execute('return Array.from(document.querySelectorAll("button")).find(button=>button.textContent.trim()==="Create one-use invitation")?.disabled'), true, 'no invitation with the dead pre-restore sign-in');
-  await execute(`for(const [id,value] of Object.entries(arguments[0])){const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));} document.getElementById('signin-password').form.querySelector('button').click();`, [{ 'signin-name': credentials.username, 'signin-password': credentials.password }]);
-  await waitFor(() => execute('return document.body.innerText.includes("Signed in. You can now create an invitation")'), 'owner signs in again in the window after restore');
+  await waitFor(() => execute('return Boolean(document.getElementById("signin-password"))'), 'owner sign-in form opens after restore');
+  await execute(`for(const [id,value] of Object.entries(arguments[0])){const input=document.getElementById(id);input.value=value;input.dispatchEvent(new Event('input',{bubbles:true}));} document.getElementById('signin-password').form.requestSubmit();`, [{ 'signin-name': credentials.username, 'signin-password': credentials.password }]);
+  await waitFor(() => execute('return !document.getElementById("signin-password")'), 'owner signs in again in the window after restore');
   await click('Stop'); await click('Continue');
   await waitFor(async () => !(await invoke('host_status')).running, 'native stop');
-  await click('Start & open');
+  await click('Open');
+  await click(secondClientJoined ? 'Let them in again' : 'Open it');
   await waitFor(() => execute('return Boolean(document.querySelector(".app-container"))'), 'restarted workspace');
   await waitFor(async () => (await invoke('host_status')).ready, 'native start');
   await invoke('host_quit').catch(() => {}); // Window can close before IPC reply.
@@ -184,7 +182,8 @@ try {
   const reopened = await invoke('host_status');
   assert.equal(reopened.hasCommunity, true); assert.equal(reopened.running, false);
   assert.equal(reopened.serverId, first.serverId); assert.equal(reopened.localUrl, first.localUrl);
-  await click('Start & open');
+  await screenshot('after-a-restart');
+  await click(secondClientJoined ? 'Let them in again' : 'Open it');
   await waitFor(() => execute('return Boolean(document.querySelector(".app-container"))'), 'reopened workspace');
   await waitFor(async () => (await invoke('host_status')).ready, 'reopened same community');
   const signedIn = await invoke('host_account', { ...credentials, register: false });
@@ -193,7 +192,7 @@ try {
   await invoke('host_quit').catch(() => {});
   await writeFile(join(scratch, 'report.json'), JSON.stringify({ passed: true, runtime: 'real Linux Tauri/WebKit + bundled Authority', binary, serverId: first.serverId,
 		frontendScope: process.env.WABI_NATIVE_SMOKE_FRONTEND_SCOPE || 'working-tree frontend',
-		firstOwnerAndName: true, simpleSetup: true, automaticLanInvitation: secondClientJoined, workspaceRendered: true, closeKeepsHosting: true, stopRestart: true, nativeBackupRestore: true, quitAndReopen: true, secondClientJoined,
+		firstOwnerAndName: true, automaticLanInvitation: secondClientJoined, workspaceRendered: true, closeKeepsHosting: true, stopRestart: true, nativeBackupRestore: true, quitAndReopen: true, secondClientJoined,
     limits: ['Built executable with staged Authority, not installed package', 'No Windows/macOS, physical-device LAN, remote access or calling acceptance'] }, null, 2));
   console.log(`PASS real native host UI, owner, workspace, close, stop/restart, backup/restore, quit/reopen. Second browser joined: ${secondClientJoined}. Evidence: ${scratch}`);
 } catch (error) {

@@ -45,7 +45,7 @@ describe('Settings frame', () => {
 
 	test('Sign out is a quiet item that asks first; no native alerts remain', () => {
 		expect(settings).toContain('async function handleSignOut');
-		expect(settings).toMatch(/handleSignOut[\s\S]*?confirmAction\(/);
+		expect(settings).toMatch(/handleSignOut\(\)[^]{0,120}await confirmSignOut\(/);
 		expect(settings).not.toMatch(/\balert\(/);
 	});
 });

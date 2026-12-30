@@ -14,13 +14,14 @@ import { currentUser } from './presenceStore';
 import { groupMembership } from './groupAccess';
 import { authSessionGeneration, getGuestSessionId, onAuthSessionCleared } from './authSession';
 import { getServerUrl, normalizeServerUrl } from './serverUrl';
-import { messageDeliveries, PATIENT_RECEIPT_MS, serverKnowsRepeats, UNCONFIRMED_MESSAGE } from './messageDelivery';
+import { isOwnMessage, messageDeliveries, PATIENT_RECEIPT_MS, serverKnowsRepeats, UNCONFIRMED_MESSAGE } from './messageDelivery';
 import { MESSAGE_QUEUE_OWNERSHIP_ERROR } from './wabidb/queue/groupPolicy';
 import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, prepareIncomingE2eeMessage } from './e2ee';
-import { E2EE_OBSERVED, E2EE_READ, isE2eeRead, keepE2eeRead, rememberE2eeRead } from './e2eeEnvelope';
+import { E2EE_OBSERVED, E2EE_READ, isE2eeObserved, isE2eeRead, keepE2eeRead, rememberE2eeRead, sealedBesideWords } from './e2eeEnvelope';
 import { shouldAttemptE2eeForChannelType } from './e2eeChannelPolicy';
 import { findRow, inRuns, roomOf, rowsAt, runsOf } from './historyRuns';
 import { showToast } from './toast';
+import { _ } from './i18n';
 import { encryptionFailureText } from './e2eeSendFailure';
 
 export const channelMessages = writable<Record<string, Message[]>>({ general: [] });
@@ -151,7 +152,8 @@ function updateOptimisticMessage(channelId: string, matcher: (message: Message) 
 		const nextMessages = existing.map((message) => {
 			if (!matcher(message)) return message;
 			changed = true;
-			return { ...message, ...patch };
+			// The echo of an edit made here brings the envelope this device sealed: its words are known.
+			return keepE2eeRead(message, { ...message, ...patch });
 		});
 		return changed ? nextMessages : existing;
 	}));
@@ -452,30 +454,51 @@ export function rejectPendingEdit(messageId: string, error?: string): boolean {
 	return true;
 }
 
-export async function editMessage(channelId: string, messageId: string, newText: string): Promise<void> {
+/** The id a message has now. It may have got its real one from the server after it was opened for editing. */
+function presentId(channelId: string, messageId: string): string {
+	if (!isUnsentRow({ id: messageId })) return messageId;
+	const state = get(channelMessages);
+	return runsOf(channelId).flatMap((key) => state[key] ?? [])
+		.find((row) => row.clientMessageId === messageId && isOwnMessage(row, get(currentUser)))?.id ?? messageId;
+}
+
+/** True once the new words are on their way or wait for the connection. False when nothing changed; the person has been told why. */
+export async function editMessage(channelId: string, messageId: string, newText: string): Promise<boolean> {
+	const refused = (why: string) => {
+		showToast(get(_)(`delivery.${why}`), 'error');
+		return false;
+	};
 	const sock = getSocket();
-	if (!sock) return;
+	if (!sock) return refused('edit_offline');
+	messageId = presentId(channelId, messageId);
+	if (isUnsentRow({ id: messageId })) return refused('edit_too_early');
 	const matches = (m: Message) => m.id === messageId;
 	newText = plainUploadText(newText);
 
 	let wireText = newText;
 	if (await shouldAttemptE2eeForChannel(channelId)) {
 		try {
-			const encrypted = await encryptMessageForChannel(channelId, newText, 'text', {});
+			const row = findRow(get(channelMessages), channelId, messageId);
+			const beside = sealedBesideWords(row);
+			if (!beside) return refused('edit_not_open');
+			const kept = { type: beside.type, options: plainOutgoing(beside.options, true) };
+			const encrypted = await encryptMessageForChannel(channelId, newText, kept.type, kept.options);
 			if (encrypted) wireText = encrypted.wireText;
+			else if (isE2eeObserved(row)) throw new Error('A sealed message is never replaced by readable words.');
 			// An encrypted edit marks the row (privacy/contentEgress.ts), even when it replaces an
 			// older plaintext message: the new text must not reach previews or embeds before the echo.
 			rememberPendingEdit(channelId, messageId);
+			const sealed = encrypted ? { encrypted: true, e2ee: true, e2eeVerified: true, e2eeEpoch: encrypted.epoch } : {};
 			updateOptimisticMessage(channelId, matches, {
 				text: newText,
 				isEdited: true,
-				...(encrypted ? { encrypted: true, e2ee: true, e2eeVerified: true, e2eeEpoch: encrypted.epoch, [E2EE_OBSERVED]: true,
-					[E2EE_READ]: { envelope: wireText, fields: { text: newText } } } : {})
+				...sealed,
+				...(encrypted ? { [E2EE_OBSERVED]: true, [E2EE_READ]: { envelope: wireText, fields: { ...kept.options, type: kept.type, text: newText, ...sealed } } } : {})
 			});
 		} catch (error) {
 			console.warn('[e2ee] edit not encrypted:', error);
 			showToast(encryptionFailureText(error, 'edit'), 'error');
-			return;
+			return false;
 		}
 	} else {
 		rememberPendingEdit(channelId, messageId);
@@ -485,17 +508,25 @@ export async function editMessage(channelId: string, messageId: string, newText:
 	const db = getWabiDB();
 	const online = get(connected);
 	if (db && !online) {
+		try {
+			await db.enqueue({
+				scopeId: 'corechat',
+				type: 'edit-message',
+				payload: { channelId, messageId, newText: wireText }
+			});
+		} catch (error) {
+			console.warn('[queue] Could not keep an edit for later:', error);
+			const why = get(_)('delivery.edit_not_saved', { values: { reason: get(_)('delivery.why_not_kept') } });
+			if (!rejectPendingEdit(messageId, why)) showToast(why, 'error');
+			return false;
+		}
 		settlePendingEdit(messageId);
-		await db.enqueue({
-			scopeId: 'corechat',
-			type: 'edit-message',
-			payload: { channelId, messageId, newText: wireText }
-		});
 		updateOptimisticMessage(channelId, (m) => m.id === messageId,
 			{ deliveryState: 'failed', deliveryError: 'Queued — will send when online' });
-		return;
+		return true;
 	}
 	sock.emit('edit-message', { channelId, messageId, newText: wireText });
+	return true;
 }
 
 /** A row hidden by a delete the server has not yet answered, and where it stood, so a refusal can put it back. */

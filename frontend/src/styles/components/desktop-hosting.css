@@ -1,7 +1,7 @@
 /* ==========================================================================
-   /host and /join: the desktop app's front door (my communities, join, host) and an invitation
-   opened in a browser. One quiet column of ruled sections on the page; controls are the kit's
-   (controls-kit.css), so this file only lays them out.
+   /host and /join: the desktop app's front door and an invitation opened in a browser. One thing at
+   a time in a narrow column; only the hosting settings are a longer page of ruled sections.
+   Controls are the kit's (controls-kit.css), so this file only lays them out.
    ========================================================================== */
 
 .desktop-communities {
@@ -9,6 +9,7 @@
 	width: 100%;
 	height: 100dvh;
 	overflow-y: auto;
+	scrollbar-gutter: stable both-edges;
 	padding: clamp(24px, 7vh, 72px) clamp(16px, 5vw, 48px) 48px;
 	background: var(--w-bg);
 	color: var(--w-text);
@@ -24,61 +25,22 @@
 .desktop-communities header {
 	position: relative;
 }
-.desktop-communities header .w-kicker {
-	margin: 0;
-	padding-inline-end: 140px;
-}
 .desktop-communities h1 {
 	margin: 10px 0 0;
 	color: var(--w-text);
 	font: var(--w-t-display);
 	text-wrap: balance;
 }
-.desktop-communities header > p:not(.w-kicker) {
+/* A new screen puts the focus on its heading, for whoever listens to it. */
+.desktop-communities h1:focus {
+	outline: none;
+}
+.desktop-communities header > p {
 	margin: 8px 0 0;
 	color: var(--w-mute);
 	font: var(--w-t-ui);
 	text-wrap: pretty;
 }
-.desktop-communities .host-locale {
-	position: absolute;
-	inset-block-start: -8px;
-	inset-inline-end: 0;
-}
-
-/* ---------- places: the app's own underlined tabs ---------- */
-.desktop-communities .community-nav {
-	display: flex;
-	gap: 24px;
-	margin-block: 32px 0;
-	border-bottom: var(--w-bw) solid var(--w-line);
-}
-.desktop-communities .community-nav button {
-	position: relative;
-	height: 40px;
-	margin: 0;
-	padding: 0;
-	border: 0;
-	background: none;
-	color: var(--w-mute);
-	font: var(--w-t-label);
-	white-space: nowrap;
-	cursor: pointer;
-	transition: color var(--w-dur-1) var(--w-ease);
-}
-.desktop-communities .community-nav button:hover,
-.desktop-communities .community-nav button[aria-pressed='true'] {
-	color: var(--w-text);
-}
-.desktop-communities .community-nav button[aria-pressed='true']::after {
-	content: '';
-	position: absolute;
-	inset-inline: 0;
-	inset-block-end: calc(-1 * var(--w-bw));
-	height: 2px;
-	background: var(--w-sig);
-}
-
 .desktop-communities > .w-notice {
 	margin-top: 20px;
 }
@@ -178,7 +140,7 @@
 }
 
 /* ---------- server state: a dot beside its word ---------- */
-.desktop-communities .community-section .host-state {
+.desktop-communities .host-state {
 	display: inline-flex;
 	align-items: center;
 	gap: 8px;
@@ -192,22 +154,22 @@
 	border-radius: var(--w-avr);
 	box-shadow: inset 0 0 0 1.5px var(--w-faint);
 }
-.desktop-communities .host-state:is([data-state='Ready'], [data-state='Starting'], [data-state='Failed'])::before {
+.desktop-communities .host-state:is([data-state='ready'], [data-state='starting'], [data-state='failed'])::before {
 	box-shadow: none;
 }
-.desktop-communities .host-state[data-state='Ready']::before {
+.desktop-communities .host-state[data-state='ready']::before {
 	background: var(--w-online);
 }
-.desktop-communities .host-state[data-state='Starting']::before {
+.desktop-communities .host-state[data-state='starting']::before {
 	background: var(--w-warn);
 }
-.desktop-communities .host-state[data-state='Failed']::before {
+.desktop-communities .host-state[data-state='failed']::before {
 	background: var(--w-danger);
 }
 
 /* ---------- my communities ---------- */
 .desktop-communities .community-list {
-	margin: 16px 0 0;
+	margin-block: 16px 0;
 	padding: 0;
 	border-top: var(--w-bw) solid var(--w-line);
 	list-style: none;
@@ -226,6 +188,7 @@
 	border-bottom: var(--w-bw) solid var(--w-line);
 }
 .desktop-communities .community-description {
+	display: grid;
 	flex: 1 1 220px;
 	min-width: 0;
 }
@@ -238,58 +201,6 @@
 	overflow-wrap: anywhere;
 }
 
-/* ---------- hosting: the two ways to set up ---------- */
-.desktop-communities .hosting-modes {
-	margin-top: 20px;
-	border-top: var(--w-bw) solid var(--w-line);
-}
-.desktop-communities .mode-choice {
-	display: block;
-	width: 100%;
-	margin: 0;
-	padding: 14px 12px;
-	border: 0;
-	border-bottom: var(--w-bw) solid var(--w-line);
-	background: none;
-	color: var(--w-text);
-	text-align: start;
-	cursor: pointer;
-	transition: background-color var(--w-dur-1) var(--w-ease);
-}
-.desktop-communities .mode-choice:hover {
-	background: var(--w-lift);
-}
-.desktop-communities .mode-choice strong {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	gap: 10px;
-	font: var(--w-t-subhead);
-}
-.desktop-communities .mode-choice strong .small {
-	color: var(--w-sig);
-	font: var(--w-t-small);
-}
-.desktop-communities .mode-choice > span {
-	display: block;
-	margin-top: 4px;
-	color: var(--w-mute);
-	font: var(--w-t-small);
-}
-
-/* ---------- disclosures ---------- */
-.desktop-communities details {
-	margin-top: 20px;
-}
-.desktop-communities summary {
-	width: fit-content;
-	color: var(--w-text);
-	font: var(--w-t-label);
-	cursor: pointer;
-}
-.desktop-communities summary::marker {
-	color: var(--w-faint);
-}
 .desktop-communities .starter-channel-row {
 	display: grid;
 	grid-template-columns: 110px minmax(0, 1fr) auto;
@@ -301,12 +212,37 @@
 	height: 38px;
 }
 
-.desktop-communities .invitation-qr {
-	display: block;
-	max-width: min(100%, 240px);
-	height: auto;
+/* ---------- a link to scan or to send ---------- */
+.invite-code > p {
+	margin: 0;
+	color: var(--w-mute);
+	font: var(--w-t-chat);
+}
+/* Its place is kept while the picture is drawn. Black on white in every theme: a camera has to read it. */
+.invite-code .invitation-qr {
+	width: 240px;
+	height: 240px;
 	margin-block: 16px;
+	overflow: hidden;
 	border-radius: var(--radius-md);
+}
+.invite-code .invitation-qr > img {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+.invite-code__link {
+	display: flex;
+	gap: 8px;
+}
+.invite-code__link > input {
+	flex: 1;
+	min-width: 0;
+	font: var(--w-t-mono);
+}
+.invite-code__link > .w-btn {
+	flex: none;
+	height: 38px;
 }
 .desktop-communities .confirmation {
 	padding: 0 24px 24px;
@@ -334,8 +270,8 @@
 	border-top: var(--w-bw) solid var(--w-line);
 }
 
-/* ---------- one thing at a time: an invitation ----------
-   A narrow column with the name of the place on top, one form, and one button to press. */
+/* ---------- one thing at a time ----------
+   A narrow column with one form or one question, and one button to press. */
 .desktop-communities.one-thing > * {
 	width: min(100%, 420px);
 }
@@ -364,7 +300,7 @@
 .desktop-communities .host-language {
 	width: auto;
 	height: 32px;
-	margin-inline-start: auto;
+	margin-inline: auto -10px;
 	border-color: transparent;
 	background-color: transparent;
 	color: var(--w-mute);
@@ -446,7 +382,10 @@
 	text-underline-offset: 3px;
 	cursor: pointer;
 }
-.one-thing .text-link:hover {
+.one-thing .text-link:disabled {
+	opacity: 0.45;
+}
+.one-thing .text-link:hover:not(:disabled) {
 	text-decoration-color: currentColor;
 }
 /* A word in a sentence, and still 44px for a finger: more below it than above, where a field may stand. */
@@ -471,7 +410,7 @@
 }
 .one-thing .get-on > p {
 	margin: 0;
-	color: var(--w-faint);
+	color: var(--w-mute);
 	font: 400 calc(12px * var(--w-fs)) / calc(16px * var(--w-fs)) var(--w-sans);
 }
 .one-thing footer {
@@ -493,6 +432,103 @@
 .one-thing > .actions {
 	display: grid;
 	gap: 8px;
+}
+/* The front door: two or three ways to go on, each with a line about it. */
+.one-thing .choices {
+	display: grid;
+	gap: 12px;
+	margin-top: 28px;
+}
+.one-thing .choice {
+	display: block;
+	box-sizing: border-box;
+	width: 100%;
+	margin: 0;
+	padding: 18px 20px;
+	border: var(--w-bw) solid var(--w-line-strong);
+	border-radius: var(--radius-md);
+	background: transparent;
+	color: var(--w-text);
+	text-align: start;
+	text-decoration: none;
+	cursor: pointer;
+	transition: background-color var(--w-dur-1) var(--w-ease);
+}
+.one-thing .choice:hover:not(:disabled) {
+	background: var(--w-lift);
+}
+.one-thing .choice:focus-visible {
+	outline: 2px solid var(--w-accent);
+	outline-offset: 2px;
+}
+.one-thing .choice:disabled {
+	cursor: default;
+}
+.one-thing .choice:disabled > strong {
+	color: var(--w-faint);
+}
+.one-thing .choice > strong {
+	display: block;
+	font: var(--w-t-subhead);
+}
+.one-thing .choice > span {
+	display: block;
+	margin-top: 4px;
+	color: var(--w-mute);
+	font: var(--w-t-ui);
+	text-wrap: pretty;
+}
+.one-thing .needs-app {
+	margin-top: 16px;
+}
+.one-thing .ways {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 20px;
+}
+.one-thing .ways:empty {
+	display: none;
+}
+.one-thing .community-list p {
+	margin: 2px 0 0;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.host-back {
+	margin-inline-start: -10px;
+}
+.one-thing form > .w-disclosure,
+.one-thing > .w-disclosure {
+	margin-top: 16px;
+}
+.one-thing .w-disclosure__body > .w-btn {
+	margin-top: 8px;
+}
+.one-thing .will-be {
+	margin: 20px 0 0;
+	color: var(--w-mute);
+	font: var(--w-t-ui);
+}
+.one-thing > .w-notice,
+.one-thing > .invite-code {
+	margin-top: 20px;
+}
+.one-thing > .under-button {
+	margin-top: 12px;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+	text-wrap: pretty;
+}
+.one-thing .code-waiting {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--w-text);
+}
+.one-thing .code-help > p {
+	margin: 8px 0;
+	color: var(--w-mute);
+	font: var(--w-t-ui);
 }
 /* The app is on its way: a line that grows with each file that has arrived. */
 .one-thing .arriving {
@@ -518,12 +554,8 @@
 }
 
 @media (max-width: 520px) {
-	.desktop-communities :is(.w-btn, .w-field, .community-nav button) {
+	.desktop-communities :is(.w-btn, .w-field) {
 		min-height: 44px;
-	}
-	.desktop-communities .community-nav {
-		gap: 18px;
-		overflow-x: auto;
 	}
 	.desktop-communities .starter-channel-row {
 		grid-template-columns: 1fr 1fr;

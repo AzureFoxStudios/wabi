@@ -41,6 +41,18 @@ export function cutWindow(rows: Message[], keep: 'oldest' | 'newest', max = WIND
 	return { rows: [...kept, ...rows.filter(isLocalRow)], cut: true };
 }
 
+/**
+ * A page of the server among the rows held, by time. Within one millisecond the page has the
+ * server's order, so it stays as it is: at the place of the rows it shares with those held
+ * (`shared`, their indexes), else in front of them when it is from further back, else behind them.
+ */
+export function placePage(held: Message[], shared: Set<number>, page: Message[], older: boolean): Message[] {
+	const time = (row: Message) => Number(row.timestamp) || 0;
+	const at = shared.size ? Math.min(...shared) : older ? 0 : held.length;
+	return [...held.slice(0, at), ...page, ...held.slice(at).filter((_, index) => !shared.has(at + index))]
+		.sort((left, right) => time(left) - time(right));
+}
+
 /** A page that takes the place of what was shown, with the rows only this device has behind it. */
 export function replaceWindow(rows: Message[], page: Message[]): Message[] {
 	const ids = new Set(page.map((row) => row.id));
