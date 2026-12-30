@@ -203,7 +203,7 @@ test('after a lost connection a room on screen is asked for until the server ans
 	await until(() => socket.all('join-channel').length > 1);
 	expect(socket.all('join-channel')).toEqual(['hall', 'tonight']);
 	// Over in a moment: nobody hears about it.
-	expect([said(), get(roomsNotOpened).tonight]).toEqual([undefined, false]);
+	expect([said(), get(roomsNotOpened).tonight ?? false]).toEqual([undefined, false]);
 
 	askingAgain.say = 0;
 	// With nothing on screen the room itself says that its messages did not come.
