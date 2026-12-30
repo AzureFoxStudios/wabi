@@ -5,7 +5,7 @@ use axum::http::StatusCode;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use wabi_server::{moved_files::write_old_files, state::AppState};
-use wabidb::{engine::wabi_store::WabiStore, projections::server_notes as notes};
+use wabidb::projections::server_notes as notes;
 
 #[path = "fixtures/socket_connect.rs"]
 mod socket_connect;
