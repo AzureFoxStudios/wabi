@@ -3443,12 +3443,12 @@ let cameraRun: { scope: CallMediaScope; stream: MediaStream | null; turns: boole
 /** The one of this call. The next call with the same person has another stream: what is left over from the last one is not its own. */
 const cameraRunning = () => (cameraRun?.scope.current() && cameraRun.stream === get(localStream) ? cameraRun : null);
 
-/** Camera on or off. */
-export async function toggleVideo(socket?: Socket): Promise<void> {
+/** Camera on or off. A second click while it is being opened asks for nothing new: it gets the same promise. */
+export function toggleVideo(socket?: Socket): Promise<boolean> {
 	const running = cameraRunning();
 	// "Off" while another one is being opened counts at once, and that one does not come any more.
 	if (running?.turns) isVideoOff.update((off) => !off);
-	await (running?.promise ?? switchCamera(socket));
+	return running?.promise ?? switchCamera(socket);
 }
 
 /** The camera on or off. With `wish` it is on, and another one takes over: false when that one did not come. */
