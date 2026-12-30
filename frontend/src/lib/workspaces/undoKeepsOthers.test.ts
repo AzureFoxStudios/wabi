@@ -53,6 +53,11 @@ test('undoing a new slide leaves what somebody else wrote on it', () => {
 	(deck.collection(b).get(id)!.get('body') as Y.Text).insert(0, 'Our idea');
 	undo.undo(); meet();
 	expect(deck.readSlides(b)).toHaveLength(1);
+	// Whoever wrote on it can bring it back without the other one's Redo.
+	expect(deck.removedSlides(b)).toEqual([{ id, title: 'Plan' }]);
+	deck.restoreSlide(b, id); meet();
+	expect(deck.readSlides(a)).toHaveLength(2); expect(deck.removedSlides(a)).toEqual([]);
+	b.doc!.transact(() => deck.removeSlide(b, id)); meet();
 	undo.redo(); meet();
 	for (const data of [a, b]) expect(deck.readSlides(data).map(({ title, body }) => [title, body]).at(-1)).toEqual(['Plan', 'Our idea']);
 });
@@ -72,4 +77,21 @@ test('sheets that were undone don’t use up the places for sheets', () => {
 	// One somebody wrote in keeps its place, also when it was removed.
 	for (const { value } of [...sheet.sheets(a)].map(([, value]) => ({ value })).filter(({ value }) => value.get('removed'))) (value.get('ops') as Y.Map<unknown>).set('x', { cell: 'a|b', input: '1', parents: [] });
 	expect(() => sheet.newSheet(a, 'One more', origin)).toThrow();
+});
+test('a new slide nobody wrote on is not on the list of removed ones', () => {
+	const { a, origin, undo } = two(deck.initialize);
+	deck.newSlide(a, {}, undefined, origin); undo.undo();
+	expect(deck.removedSlides(a)).toEqual([]);
+});
+test('a spreadsheet is never left without a sheet', () => {
+	const { a, b, origin, meet, undo } = two(sheet.initialize), first = sheet.orderedSheets(a)[0], row = sheet.axes(first.value, 'rows')[0].id, column = sheet.axes(first.value, 'columns')[0].id;
+	sheet.setCell(a, first.id, row, column, 'rent', {});
+	sheet.newSheet(a, 'December', origin); meet();
+	sheet.removeSheet(b, first.id, {}); meet();
+	undo.undo(); meet();
+	for (const data of [a, b]) expect(shown(data)).toEqual(['Sheet 1']);
+	// It can be written in, and stays when another one comes.
+	sheet.setCell(b, first.id, row, column, 'food', {});
+	sheet.newSheet(b, 'January', {}); meet();
+	for (const data of [a, b]) expect(shown(data)).toEqual(['Sheet 1', 'January']);
 });

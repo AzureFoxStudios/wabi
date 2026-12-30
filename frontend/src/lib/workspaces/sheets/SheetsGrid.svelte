@@ -74,7 +74,7 @@
     const removedSheets=$derived.by(()=>{
         dataEpoch;
         const entries=Array.from(sheets(session.data),([id,sheet])=>({id,name:String(sheet.get('name')),removed:sheet.get('removed')}));
-        return entries.filter(sheet=>sheet.removed);
+        const shown=new Set(orderedSheets(session.data).map(({id})=>id));return entries.filter(sheet=>sheet.removed&&!shown.has(sheet.id));
     });
     // Rows are 28px (40 on touch screens, so a finger can pick one).
     const baseRow=typeof window!=='undefined'&&window.matchMedia?.('(pointer: coarse)').matches?40:28;

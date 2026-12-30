@@ -1773,7 +1773,9 @@
     },
     "present": {
       "private_notes": "Notas privadas · este dispositivo",
-      "only_you_marks": "Solo tú ves estas marcas"
+      "only_you_marks": "Solo tú ves estas marcas",
+      "removed": "Diapositivas eliminadas",
+      "bring_back": "Recuperar «{title}»"
     },
     "share": {
       "add_people": "Agregar personas por nombre",
