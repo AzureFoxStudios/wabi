@@ -1,5 +1,6 @@
 /** What survives a trip through a file, and what the list of losses says about the rest. */
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import * as XLSX from 'xlsx';
 import * as Y from 'yjs';
 import { calculate } from './calculate';
@@ -12,6 +13,7 @@ import { cellKey } from './formula';
 import { joinCells, joinedCells } from './merges';
 import { addCfRule, addSheet, axes, cachedResultIsStale, cfRules, columnWidth, insertAxis, orderedSheets, setCell, setColumnWidth, setStyle, snapshot, styleOf, type CellStyle } from './model';
 
+const HOUSEHOLD = new URL('../../../../scripts/fixtures/household.xlsx', import.meta.url);
 const by = 'test';
 type Zip = { FullPaths: string[]; FileIndex: { content: Uint8Array; size: number }[] };
 /** Changes parts of a file by hand: what another program would have written there. */
@@ -202,6 +204,15 @@ describe('the list of what stays behind', () => {
 		const book = opened(await importBook(plain, 'plain.xlsx'));
 		addChart(book.data, book.id, { kind: 'bar', ...book.corners('A1', 'A2') }, by);
 		expect((await save(book, 'xlsx', full)).left.map((one) => one.what)).toEqual(['charts', 'notes', 'choices', 'colors', 'names', 'heights', 'panes', 'filters', 'print', 'ownCharts']);
+	});
+	test('a page setup is named only when somebody chose it', async () => {
+		const file = readFileSync(HOUSEHOLD), household = file.buffer.slice(file.byteOffset, file.byteOffset + file.length) as ArrayBuffer;
+		// LibreOffice wrote this one, with a page setup nobody asked for.
+		expect((await importBook(household, 'household.xlsx')).left).toEqual([{ what: 'notes', count: 1 }, { what: 'results', count: 1, where: 'Household!E7' }]);
+		for (const [from, to] of [['orientation="portrait"', 'orientation="landscape"'], ['scale="100"', 'scale="80"'], ['&amp;A</oddHeader>', 'Our house</oddHeader>'], ['Page &amp;P</oddFooter>', 'Page &amp;P of &amp;N</oddFooter>'], ['fitToPage="false"', 'fitToPage="true"']]) {
+			const chosen = changed(household, { 'xl/worksheets/sheet1.xml': (xml) => { expect(xml).toContain(from); return xml.replace(from, to); } });
+			expect((await importBook(chosen, 'household.xlsx')).left).toContainEqual({ what: 'print' });
+		}
 	});
 	test('a text file holds one sheet and its results', async () => {
 		const book = fresh();

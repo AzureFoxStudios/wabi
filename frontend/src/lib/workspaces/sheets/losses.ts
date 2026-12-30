@@ -19,6 +19,20 @@ export const LOSSES = {
 /** "Budget!C4, Budget!C5 and more": the first few places are enough to find them. */
 export const placesNamed = (places: string[], most = 6) => places.slice(0, most).join(', ') + (places.length > most ? ' …' : '');
 
+/**
+ * Whether somebody chose how a sheet is printed. LibreOffice writes a page setup into every file, with the name
+ * of the sheet above and "Page 1" below; that is nobody's choice.
+ */
+function setUpToPrint(xml: string): boolean {
+	const part = (name: string) => new RegExp(`<(?:\\w+:)?${name}(?:\\s[^>]*)?>`).exec(xml)?.[0] ?? '';
+	const setup = part('pageSetup'), on = (value: string | null | undefined) => value === '1' || value === 'true';
+	if (attribute(setup, 'orientation') === 'landscape' || !['100', '0', null, undefined].includes(attribute(setup, 'scale')) || on(attribute(part('pageSetUpPr'), 'fitToPage')) || part('brk')) return true;
+	return ['Header', 'Footer'].some((place) => ['odd', 'even', 'first'].some((which) => {
+		const said = (new RegExp(`<(?:\\w+:)?${which}${place}>([\\s\\S]*?)<`).exec(xml)?.[1] ?? '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&(?:[LCR]|"[^"]*"|\d+)/g, '').trim();
+		return !!said && !(place === 'Header' ? /^&A$/ : /^[\p{L} ]*&P$/u).test(said);
+	}));
+}
+
 export interface SheetPart {
 	name: string;
 	xml: string;
@@ -78,7 +92,7 @@ export function partsOf(zip: Zip): FileParts {
 		panes ||= /<(?:\w+:)?pane\s/.test(rest);
 		filters ||= /<(?:\w+:)?autoFilter\b/.test(rest);
 		locks ||= /<(?:\w+:)?sheetProtection\s/.test(rest);
-		print ||= /<(?:\w+:)?(?:pageSetup|headerFooter|rowBreaks|colBreaks)\b/.test(rest);
+		print ||= setUpToPrint(rest);
 		for (const at of new Set(numbers.values())) {
 			const missing = styles.missing[at];
 			fonts ||= !!missing?.fonts; lines ||= !!missing?.lines; other ||= !!missing?.other;
