@@ -30,5 +30,7 @@ test('a big paste travels in steps a weak line can carry, and one undo takes all
     expect(versions(sheet,rows[99].id,columns[9].id)[0].input).toBe('1999');
     undo.undo();
     expect([[0,0],[99,9]].map(([row,column])=>versions(sheet,rows[row].id,columns[column].id).length)).toEqual([0,0]);
+    sizes.length=0;undo.redo();
+    expect(versions(sheet,rows[99].id,columns[9].id)[0].input).toBe('1999');
     undo.destroy();doc.destroy();
 });
