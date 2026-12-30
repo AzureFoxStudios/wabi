@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import * as XLSX from 'xlsx';
 import { exportBook, importBook, importedFormat, officeCell, safeText, zipLimits } from './fileAdapter';
-import { parseFormula, type CellVersion, type Scalar, type WorkbookSnapshot } from './formula';
+import { parseFormula, type CellVersion, type Expr, type Scalar, type WorkbookSnapshot } from './formula';
 
 function fixture(values: Scalar[]): WorkbookSnapshot {
     return { sheets: [{ id: 'sheet', name: 'ข้อมูล', rows: [{ id: 'row', position: 0 }], columns: values.map((_, i) => ({ id: `col${i}`, position: i })), cells: Object.fromEntries(values.map((value, i) => [`row|col${i}`, [{ id: `value${i}`, cell: `row|col${i}`, parents: [], input: String(value ?? ''), literal: value }]])) }] };
@@ -51,6 +51,24 @@ describe('spreadsheet file safety and declared round trip', () => {
         expect(output.Sheets[output.SheetNames[0]].C1.f).toBe('SUM(A1:B1)');
         const external: CellVersion = { id: 'external', cell: 'row|col2', parents: [], input: '=WEBSERVICE("https://example.invalid")', parseError: '#UNSUPPORTED!', cached: 'old result' };
         expect(officeCell(external, book, 'sheet', null, '#UNSUPPORTED!')).toEqual({ t: 's', v: external.input });
+    });
+    for (const format of ['xlsx', 'ods']) test(`${format}: a formula this app does not calculate leaves as text, whoever put it into the sheet`, async () => {
+        // A shared spreadsheet can hold functions of a newer app, and a backup from somebody else anything at all.
+        const value = (value: unknown) => ({ type: 'value', value }) as Expr, call = (name: string, ...args: Expr[]): Expr => ({ type: 'call', name, args });
+        const fetches = call('WEBSERVICE', value('https://example.invalid/'));
+        const planted: Expr[] = [
+            fetches, call('SUM', value(1), fetches), call('NEWER.FUNCTION', value(1)),
+            { type: 'unary', op: '-', value: fetches }, { type: 'binary', op: '+', left: value(1), right: fetches },
+            { type: 'binary', op: '+WEBSERVICE("https://example.invalid/")+', left: value(1), right: value(1) },
+            value(['WEBSERVICE("https://example.invalid/")']), { type: 'script' } as unknown as Expr
+        ];
+        const book = fixture([...planted.map(() => null), 5]), last = `row|col${planted.length}`;
+        planted.forEach((expression, i) => { book.sheets[0].cells[`row|col${i}`] = [{ id: `planted${i}`, cell: `row|col${i}`, parents: [], input: '=1', expression }]; });
+        book.sheets[0].cells[last] = [{ id: 'own', cell: last, parents: [], input: '=SUM(1,-2%)', expression: parseFormula('=SUM(1,-2%)', book, 'sheet') }];
+        const output = XLSX.read((await exportBook(book, format, 'sheet')).bytes, { type: 'array', cellFormula: true }), sheet = output.Sheets[output.SheetNames[0]];
+        const formulas = Object.entries(sheet).filter(([address]) => !address.startsWith('!')).map(([address, cell]) => [address, (cell as XLSX.CellObject).f]).filter(([, f]) => f);
+        expect(formulas).toEqual([[XLSX.utils.encode_cell({ r: 0, c: planted.length }), 'SUM(1,-(2/100))']]);
+        expect(sheet.A1).toMatchObject({ t: 's', v: '=WEBSERVICE("https://example.invalid/")' });
     });
     test('CSV export contains only selected sheet values and neutralizes literal formulas', async () => {
         const book = fixture(['=1+1', '00123', -23]);
