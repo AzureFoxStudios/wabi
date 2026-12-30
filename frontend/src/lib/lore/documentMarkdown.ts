@@ -12,7 +12,7 @@ export function escapeDocumentText(text: string): string {
 	return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 // A document must not silently load remote tracking images. Assets have their own preview.
-parser.use({ renderer: { code: ({ text, lang }) => flowBlock(lang, text), image(token) { return escapeDocumentText(token.text || '[Image]'); } } });
+parser.use({ renderer: { image(token) { return escapeDocumentText(token.text || '[Image]'); }, code: ({ text, lang }) => flowBlock(lang, text) } });
 export function renderLoreDocument(markdown: string): string {
 	if (typeof window === 'undefined') return '';
 	try {
