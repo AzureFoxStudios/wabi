@@ -2,12 +2,13 @@ import pathlib
 import re
 import unittest
 
-APP = pathlib.Path(__file__).resolve().parents[2] / 'src-tauri/gen/android/app/src/main/java/chat/wabi/app'
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+APP = ROOT / 'src-tauri/gen/android/app/src/main/java/chat/wabi/app'
 
 
 class AndroidWindowTest(unittest.TestCase):
-    """Two things in MainActivity.kt that a build doesn't miss when they are gone. In December 2026
-    the first one was lost while the file was written anew, and every check stayed green."""
+    """Things in MainActivity.kt that a build doesn't miss when they are gone. Until December 2026 every
+    build wrote another file over this one, and all checks stayed green."""
 
     def setUp(self):
         self.window = (APP / 'MainActivity.kt').read_text()
@@ -25,6 +26,12 @@ class AndroidWindowTest(unittest.TestCase):
         self.assertIn('setIntent(intent)', self.body(self.window, 'onNewIntent'))
         self.assertIn('receive(activity.intent)', self.body(self.share, 'onResume'))
         self.assertNotIn('fun onNewIntent', self.share)
+
+    def test_the_store_for_sign_ins_gets_its_context(self):
+        self.assertIn('initNdkContext(this.applicationContext)', self.body(self.window, 'onCreate'))
+
+    def test_the_build_leaves_the_file_alone(self):
+        self.assertNotIn('writeFile', (ROOT / 'scripts/tauri-android-init.mjs').read_text())
 
 
 if __name__ == '__main__':
