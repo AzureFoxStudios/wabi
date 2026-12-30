@@ -123,8 +123,7 @@
 	{nameOf}
 	focusSearch={false}
 	ready={!tooLong}
-	takes={(type) => !NOWHERE.has(type ?? '')}
-	fits={(channel) => !composerPostingBlocked(channel.type, $currentUser?.highestRole)}
+	takes={(type, role) => !NOWHERE.has(type ?? '') && !composerPostingBlocked(type, role)}
 	onpick={send}
 	{onclose}
 >

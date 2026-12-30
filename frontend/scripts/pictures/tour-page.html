@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wabi, every screen</title>
+<style>
+	:root { color-scheme: dark; --paper: #1b1d1f; --raise: #26292c; --line: #3a3e42; --ink: #eceae4; --mute: #a5a9ab; --gold: #d9ad5e; }
+	* { box-sizing: border-box; }
+	body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; }
+	header { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 20px; background: var(--paper); border-bottom: 1px solid var(--line); }
+	h1 { margin: 0; font-size: 18px; }
+	header p { margin: 0; color: var(--mute); }
+	input, button { font: inherit; color: inherit; background: var(--raise); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; }
+	button { cursor: pointer; }
+	button:hover, input:focus { border-color: var(--gold); outline: 0; }
+	#find { margin-left: auto; }
+	nav { padding: 16px 20px 0; columns: 220px; column-gap: 24px; font-size: 14px; }
+	nav div { break-inside: avoid; margin-bottom: 14px; }
+	nav a:not([hidden]) { display: block; } nav a { color: var(--mute); text-decoration: none; }
+	nav a:hover { color: var(--gold); }
+	section { padding: 28px 20px 0; content-visibility: auto; contain-intrinsic-size: auto 900px; scroll-margin-top: 60px; }
+	h2 { margin: 0 0 10px; font-size: 17px; }
+	h2 small { color: var(--mute); font-weight: 400; }
+	.pair { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; }
+	figure { position: relative; margin: 0; max-width: 100%; }
+	figure img { display: block; max-width: 100%; height: auto; outline: 1px solid var(--line); cursor: crosshair; }
+	figure i { position: absolute; border: 2px solid var(--gold); border-radius: 3px; pointer-events: none; display: none; }
+	figure i b { position: absolute; left: -2px; top: 100%; white-space: nowrap; background: var(--gold); color: #111; font: 600 12px/1.6 system-ui; padding: 0 6px; }
+	figure i.up b { top: auto; bottom: 100%; } figure i.left b { left: auto; right: -2px; }
+	details { margin-top: 10px; } summary { cursor: pointer; color: var(--mute); padding: 4px 0; } summary:hover { color: var(--gold); }
+	#blocked { padding: 0 20px; } #blocked:empty { display: none; }
+	.blocked { color: #f28b82; max-width: 60ch; }
+	ul { list-style: none; margin: 10px 0 0; padding: 0; max-width: 900px; }
+	li { display: flex; gap: 10px; align-items: center; padding: 4px 0; }
+	li span { flex: none; color: var(--gold); } li input { flex: 1; }
+	footer { padding: 40px 20px; color: var(--mute); max-width: 90ch; }
+</style>
+<header>
+	<h1>Wabi, every screen</h1><p id="about"></p>
+	<input id="find" type="search" placeholder="Find a screen" aria-label="Find a screen">
+	<button id="copy" type="button">Copy my list</button>
+</header>
+<div id="blocked"></div>
+<nav></nav>
+<main></main>
+<footer>
+	<p>Point at a button to see its name and size. Press it to put it on your list, and write what is wrong with it. The list stays in this browser. "Copy my list" gives you all of it as text, to paste into a chat.</p>
+	<p>Not here: a private call while it runs, an encrypted chat between two people, a welcome room, the feed of rooms one follows, Lore's files and Connections in a project, which need a program or an add-on of their own, and what only the desktop and the phone app have.</p>
+</footer>
+<script>
+	const { about, stops } = /*TOUR*/null;
+	const make = (tag, set = {}, ...inside) => { const node = Object.assign(document.createElement(tag), set); node.append(...inside); return node; };
+	const store = `wabi-tour-${about.commit}-${about.theme}-${about.only}`;
+	let list = [];
+	try { list = JSON.parse(localStorage.getItem(store) ?? '[]'); } catch { /* a browser that keeps nothing */ }
+	const keep = () => { try { localStorage.setItem(store, JSON.stringify(list)); } catch { /* the list stays until the page closes */ } count(); };
+	const count = () => { document.querySelector('#copy').textContent = list.length ? `Copy my list (${list.length})` : 'Copy my list'; };
+	document.querySelector('#about').textContent = `${stops.length} screens, ${about.day}, version ${about.commit}${about.theme ? `, theme ${about.theme}` : ''}`;
+
+	if (about.blocked.length) document.querySelector('#blocked').append(make('p', { className: 'blocked', textContent: `${about.blocked.length} ways were blocked, so something is missing here:` }), ...about.blocked.map((line) => make('p', { className: 'blocked', textContent: line })));
+
+	const nav = document.querySelector('nav'), main = document.querySelector('main');
+	let part, box;
+	stops.forEach((stop, at) => {
+		const number = at + 1, notes = make('ul');
+		if (stop.part !== part) { part = stop.part; box = make('div', {}, make('strong', { textContent: part })); nav.append(box); }
+		box.append(make('a', { href: `#s${number}`, textContent: `${number} ${stop.name}` }));
+		const pair = make('div', { className: 'pair' });
+		const section = make('section', { id: `s${number}` }, make('h2', {}, `${number} ${stop.name} `, make('small', { textContent: stop.part })), pair, notes);
+		section.dataset.words = `${number} ${stop.part} ${stop.name}`.toLowerCase();
+		const note = (entry) => {
+			const field = make('input', { value: entry.text, placeholder: 'What is wrong with it?' });
+			field.oninput = () => { entry.text = field.value; keep(); };
+			const gone = make('button', { type: 'button', textContent: 'Remove' });
+			const row = make('li', {}, make('span', { textContent: `${entry.size}: ${entry.what}` }), field, gone);
+			gone.onclick = () => { list = list.filter((one) => one !== entry); row.remove(); keep(); };
+			notes.append(row);
+			return field;
+		};
+		/** One picture at its real size. Under the pointer the smallest thing one can press gets a frame and says its name. */
+		const picture = (shot, size, height, kind = '') => {
+			const { width } = about.sizes[size], frame = make('i', {}, make('b'));
+			const image = make('img', { src: `data:image/webp;base64,${shot.picture}`, width, height, alt: `${stop.name} on a ${size}${kind}`, loading: 'lazy', decoding: 'async' });
+			const under = ({ offsetX, offsetY }) => {
+				const scale = width / image.clientWidth, x = offsetX * scale, y = offsetY * scale;
+				return shot.controls.filter(([left, top, wide, high]) => x >= left && x <= left + wide && y >= top && y <= top + high).sort((a, b) => a[2] * a[3] - b[2] * b[3])[0];
+			};
+			image.onpointermove = (event) => {
+				const found = under(event), scale = image.clientWidth / width;
+				frame.style.display = found ? 'block' : 'none';
+				if (!found) return;
+				const [left, top, wide, high, name] = found;
+				Object.assign(frame.style, { left: `${left * scale}px`, top: `${top * scale}px`, width: `${wide * scale}px`, height: `${high * scale}px` });
+				frame.className = `${top + high > height - 40 ? 'up' : ''} ${left > width / 2 ? 'left' : ''}`;
+				frame.firstChild.textContent = `${name}  ${wide} × ${high}`;
+			};
+			image.onpointerleave = () => { frame.style.display = 'none'; };
+			image.onclick = (event) => {
+				const found = under(event), scale = width / image.clientWidth;
+				const entry = { stop: `${stop.part}: ${stop.name}`, number, size: size + kind, what: found ? `"${found[4]}" (${found[2]} × ${found[3]} at ${found[0]}, ${found[1]})` : `at ${Math.round(event.offsetX * scale)}, ${Math.round(event.offsetY * scale)}`, text: '' };
+				list.push(entry); keep(); note(entry).focus();
+			};
+			return make('figure', {}, image, frame);
+		};
+		const whole = make('div', { className: 'pair' });
+		for (const size of ['computer', 'phone']) {
+			const shot = stop[size];
+			if (!shot) continue;
+			const figure = picture(shot, size, about.sizes[size].height);
+			if (shot.error) figure.append(make('p', { className: 'blocked', textContent: `The way there is blocked: ${shot.error}` }));
+			pair.append(figure);
+			if (shot.whole) whole.append(picture(shot.whole, size, shot.whole.height, ', whole page'));
+		}
+		if (whole.childNodes.length) pair.after(make('details', {}, make('summary', { textContent: stop.computer?.whole?.cut || stop.phone?.whole?.cut ? 'It goes on below. Most of the page' : 'It goes on below. The whole page' }), whole));
+		for (const entry of list) if (entry.stop === `${stop.part}: ${stop.name}`) { entry.number = number; note(entry); } // the tour may have more stops than last time
+		main.append(section);
+	});
+	count();
+	document.querySelector('#find').oninput = ({ target }) => { const words = target.value.toLowerCase().split(/\s+/).filter(Boolean); for (const section of main.children) nav.querySelector(`a[href="#${section.id}"]`).hidden = section.hidden = !words.every((word) => section.dataset.words.includes(word)); };
+	document.querySelector('#copy').onclick = async ({ target }) => {
+		const text = `Wabi ${about.commit}, ${about.day}${about.theme ? `, theme ${about.theme}` : ''}\n${list.map(({ number, stop, size, what, text }) => `- ${number} ${stop}, ${size}: ${what}${text ? `: ${text}` : ''}`).join('\n')}`;
+		await navigator.clipboard.writeText(text).then(() => { target.textContent = 'Copied'; }, () => prompt('Copy this:', text));
+		setTimeout(count, 1500);
+	};
+</script>
+</html>

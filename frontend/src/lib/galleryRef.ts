@@ -10,8 +10,9 @@ export function galleryRef(item: GalleryItem, channelId: string): ObjectRefRecor
 	return {
 		kind: 'gallery_work',
 		id: item.id,
-		// References in messages name the work by this: it stays what it was before the mark.
-		slug: slugify(item.attachmentName),
+		// References in messages name the work by this: it stays what it was before the mark. A title without
+		// any Latin letter leaves nothing of itself here.
+		slug: slugify(item.attachmentName) || item.id,
 		title: item.spoiler ? get(_)('gallery.spoiler') : item.attachmentName,
 		channelId,
 		subtitle: item.creator?.username || undefined,

@@ -361,6 +361,11 @@ async fn a_reader_is_told_of_every_change_a_person_makes() {
         assert!(w.state.wdb.set_album_item_spoiler(&album, &item, true, w.member).await.unwrap());
     }
     assert_eq!(reader.changes_until(&w.gallery).await, [changed(&w.gallery, "gallery")]);
+    // So are new words, and the same ones again are none.
+    for _ in 0..2 {
+        assert!(w.state.wdb.set_album_item_words(&album, &item, "Beans", Some("in the sun"), w.member).await.unwrap());
+    }
+    assert_eq!(reader.changes_until(&w.gallery).await, [changed(&w.gallery, "gallery")]);
     w.state.wdb.delete_item(&album, &item, w.member).await.unwrap();
     assert_eq!(reader.changes_until(&w.gallery).await, [changed(&w.gallery, "gallery")]);
     // Arranging an album stores several items in one go: one announcement.

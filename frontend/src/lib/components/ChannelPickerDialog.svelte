@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { channels } from '$lib/socket';
+	import { channels, currentUser } from '$lib/socket';
 	import type { Channel } from '$lib/socket-types';
 	import { _ } from '$lib/i18n';
 	import { channelGlyph, takesMessages } from '$lib/channelGlyph';
@@ -29,8 +29,8 @@
 		ready?: boolean;
 		/** Off where the search field would raise a phone's keyboard over the preview. */
 		focusSearch?: boolean;
-		/** The kinds of channel this can go to. All that show messages without it. */
-		takes?: (type: string | null | undefined) => boolean;
+		/** The kinds of channel this person can send it to. All that take messages from them without it. */
+		takes?: (type: string | null | undefined, highestRole: string | null | undefined) => boolean;
 		/** Leaves out channels this cannot go to. */
 		fits?: (channel: Channel) => boolean;
 		nameOf?: (channel: Channel) => string;
@@ -45,7 +45,7 @@
 	let busy = $state(false);
 	const rows = $derived.by(() => {
 		const wanted = query.trim().toLowerCase().replace(/^#/, '');
-		return $channels.filter((channel) => channel.id !== except && takes(channel.type) && fits(channel) && nameOf(channel).toLowerCase().includes(wanted));
+		return $channels.filter((channel) => channel.id !== except && takes(channel.type, $currentUser?.highestRole) && fits(channel) && nameOf(channel).toLowerCase().includes(wanted));
 	});
 	const target = $derived(rows.find((channel) => channel.id === chosen) ?? null);
 

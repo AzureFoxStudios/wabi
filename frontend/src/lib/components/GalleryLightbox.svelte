@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
+	import { markOwnDrag } from '$lib/fileLinks/takeFile';
 	import { _, dateLocale } from '$lib/i18n';
 	import { onMount, onDestroy, tick } from 'svelte';
 	import type { GalleryItem, GalleryCreator } from '$lib/galleryStore';
@@ -12,7 +13,7 @@
 	import Notice from './ui/Notice.svelte';
 	import Menu from './ui/Menu.svelte';
 	import SpoilerCover from './ui/SpoilerCover.svelte';
-	import type { MenuEntry } from './context-menu/ContextMenu.svelte';
+	import ContextMenu, { type MenuAnchor, type MenuEntry } from './context-menu/ContextMenu.svelte';
 	import { confirmAction, isConfirmOpen } from '$lib/confirm';
 	import { openShareModal } from '$lib/shareStore';
 	import { galleryRef } from '$lib/galleryRef';
@@ -42,10 +43,21 @@
 	export let workId: string | null = null;
 	/** Whether a work is still under its spoiler cover for this person. */
 	export let covered: (item: GalleryItem) => boolean = () => false;
-	/** What can be done with a work: the same list as on its tile. Sharing has its own button here. */
+	/** What can be done with a work: the same list as on its tile, without Open. */
 	export let workActions: (item: GalleryItem) => MenuEntry[] = () => [];
 	/** Works that are being taken out of the gallery right now. */
 	export let leaving: ReadonlySet<string> = new Set();
+
+	/** A right-click on the open work: the menu of the three dots, where the pointer is. */
+	let menu: { id: string; x: number; y: number; under: MenuAnchor | null } | null = null;
+	$: if (menu && (!visible || menu.id !== currentItem?.id)) menu = null;
+	function openMenu(event: MouseEvent) {
+		if (!currentItem) return;
+		const { left, top, right, bottom } = (event.target as HTMLElement).getBoundingClientRect();
+		// The keyboard's menu key can come without a place of its own.
+		const atPointer = event.clientX > 0 || event.clientY > 0;
+		menu = { id: currentItem.id, x: event.clientX, y: event.clientY, under: atPointer ? null : { left, top, right, bottom } };
+	}
 
 	// One session per mounted lightbox: its own items/loading/error stores,
 	// request lifetime, and disposal. Nothing is shared across servers,
@@ -274,6 +286,19 @@
 	}
 </script>
 
+{#if visible && currentItem}
+	<ContextMenu
+		open={!!menu}
+		x={menu?.x ?? 0}
+		y={menu?.y ?? 0}
+		anchor={menu?.under ?? null}
+		items={workActions(currentItem)}
+		ariaLabel={$_('messages.viewer.more_actions')}
+		headerLabel={isHidden ? $_('gallery.spoiler') : currentItem.attachmentName}
+		onClose={() => (menu = null)}
+	/>
+{/if}
+
 {#snippet media(item: GalleryItem)}
 	{#if item.attachmentMime?.startsWith('video/')}
 		<video src={shownUrl(item.attachmentUrl)} controls autoplay><track kind="captions" /></video>
@@ -293,12 +318,12 @@
 					label={$_('messages.viewer.more_actions')}
 					triggerLabel={$_('messages.viewer.more_actions')}
 					align="end"
-					items={workActions(item).filter((entry) => entry.id !== 'share')}
+					items={workActions(item)}
 				><Icon name="more" /></Menu>
 			{/if}
 		{/snippet}
 
-		<div class="stand" class:stand--leaving={leaving.has(item.id)} aria-busy={leaving.has(item.id)}>
+		<div class="stand" class:stand--leaving={leaving.has(item.id)} aria-busy={leaving.has(item.id)} role="group" on:contextmenu|preventDefault={openMenu} on:dragstart={markOwnDrag}>
 			{#if isHidden}
 				<button type="button" class="picture picture--hidden" aria-label={$_('gallery.show_spoiler')} on:click={() => uncover(item.id)}>
 					<SpoilerCover on hug>

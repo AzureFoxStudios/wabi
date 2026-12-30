@@ -23,9 +23,10 @@
 		type CallSession
 	} from '$lib/callSessionTypes';
 	import { channels } from '$lib/channelStore';
+	import { peopleInCall } from '$lib/callPeople';
 	import { voiceChannelMembers } from '$lib/presenceStore';
 	import { users, serverMembers } from '$lib/socket';
-	import { activeCalls, isMuted, isDeafened, voiceTransmitMode, speakingUsers } from '$lib/calling';
+	import { isMuted, isDeafened, voiceTransmitMode, speakingUsers } from '$lib/calling';
 	import { leaveCall, setCallVolume, toggleCallSpeaker } from '$lib/callSurfaces';
 	import { setPanelFrameCount } from '$lib/workspacePanels';
 	import { activeWorkspaceView, selectWorkspaceView } from '$lib/workspaceNavigationState';
@@ -94,14 +95,10 @@
 		};
 	}
 
-	// A channel's roster carries pictures; DM/group sessions fall back to the live call list (review F4).
 	function sessionFaces(session: CallSession): Face[] {
 		const roster = session.channelId ? ($voiceChannelMembers[session.channelId] ?? null) : null;
 		if (roster && roster.length > 0) return roster.map((m) => face(m));
-		if (session.kind !== 'channel' && session.participants.length === 0) {
-			return $activeCalls.map((call) => face({ userId: call.userId, username: call.username ?? call.userId }));
-		}
-		return session.participants.map((p) => face(p));
+		return (session.kind === 'channel' ? session.participants : $peopleInCall(session)).map((p) => face(p));
 	}
 </script>
 
