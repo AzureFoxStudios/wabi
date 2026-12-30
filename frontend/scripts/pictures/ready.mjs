@@ -11,15 +11,15 @@ import { cache, git, keepNewest, project } from './server-program.mjs';
 
 export const frontend = join(project, 'frontend');
 
-/** One picture at a time on one computer: each starts a server, the app and a browser. Whoever holds this door takes one. */
+/** One picture or tour at a time on one computer: each starts a server, the app and a browser. Whoever holds this door takes one. */
 export async function alone(door = 48613) {
-	for (let second = 0; second < 900; second++) {
+	for (let second = 0; second < 1800; second++) {
 		const hold = createServer();
 		if (await new Promise((resolve) => { hold.once('error', () => resolve(false)); hold.listen(door, '127.0.0.1', () => resolve(true)); })) return hold.unref();
-		if (!second) console.log('Another picture is being taken on this computer. This one waits for it …');
+		if (!second) console.log('Another picture, or a tour, is being taken on this computer. This one waits for it …');
 		await pause(1000);
 	}
-	throw new Error(`Something has held port ${door} of this computer for 15 minutes. If no other picture is being taken, close it and try again.`);
+	throw new Error(`Something has held port ${door} of this computer for half an hour. If no other picture and no tour is being taken, close it and try again.`);
 }
 
 /** The same files under a second name. That takes a second and no room, and emptying one folder leaves the other whole. */

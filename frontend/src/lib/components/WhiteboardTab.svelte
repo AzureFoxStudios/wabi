@@ -337,8 +337,10 @@
 		const strokes = selectedForRecognition;
 		const trimmed = editedLatex.trim();
 		if (strokes && strokes.length > 0 && trimmed) {
-			boardStore.deleteElements(strokes.map((s) => s.id));
-			boardStore.addElement(buildMathElementFromRecognition(strokes, trimmed));
+			boardStore.asOneStep(() => {
+				boardStore.deleteElements(strokes.map((s) => s.id));
+				boardStore.addElement(buildMathElementFromRecognition(strokes, trimmed));
+			});
 		}
 		clearRecognition();
 	}

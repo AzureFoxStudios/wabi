@@ -291,11 +291,52 @@ async fn record_lore_commit_and_change(
     out
 }
 
+/// Up to this many files each stand in the feed by name. More are one line, as a snapshot is:
+/// each line is a write of its own.
+const NAMED_IN_FEED: usize = 500;
+
+/// Writes down a change of several files and tells the room. Lines that are there already are
+/// left out: the server may have been ended in the middle of this.
+async fn record_set(state: &AppState, lore: &wabi_lore::LoreService, channel_id: i64, repo_name: &str, set: wabi_lore::RecordedSet) -> u64 {
+    let mut lines: Vec<(&str, &str, Option<&str>)> = set.files.iter().map(|(path, etag)| (path.as_str(), "upload", Some(etag.as_str())))
+        .chain(set.removals.iter().map(|path| (path.as_str(), "delete", None))).collect();
+    if lines.len() > NAMED_IN_FEED { lines = vec![("*snapshot", "snapshot", None)]; }
+    let known: std::collections::HashSet<String> = match state.wdb.list_lore_file_changes(channel_id, 0).await {
+        Ok(changes) => changes.into_iter().filter(|change| change.revision == set.revision).map(|change| change.path).collect(),
+        Err(error) => { warn!(channel_id, %error, "the Lore change feed cannot be read"); return 0; }
+    };
+    let whole = if let [(path, ..)] = lines[..] { path } else { "*snapshot" };
+    if let Err(error) = state.wdb.lore_commit(channel_id, &set.revision, repo_name, whole, &set.message, set.author_id).await {
+        warn!(channel_id, %error, "failed to record LoreCommit event");
+        return 0;
+    }
+    let mut cursor = 0;
+    for (path, action, etag) in lines.into_iter().filter(|(path, ..)| !known.contains(*path)) {
+        match state.wdb.lore_file_change(channel_id, path, action, etag, &set.revision, set.author_id).await {
+            Ok(seq) => cursor = seq,
+            // The note stays, so the next change tries the rest again.
+            Err(error) => { warn!(channel_id, path, %error, "failed to append lore_file_change"); return 0; }
+        }
+    }
+    if let Err(error) = lore.end_set(channel_id) { warn!(channel_id, %error, "a finished Lore change could not be struck off"); }
+    emit_lore_file_changed(state, channel_id, serde_json::json!({
+        "action": "snapshot", "path": whole, "revision": set.revision, "authorUserId": set.author_id,
+        "pendingReview": set.branch.is_some(), "reviewBranch": set.branch, "cursor": cursor,
+    })).await;
+    cursor
+}
+
 /// Before a change: what was cut off before it, by a kill or by a commit that failed, is
 /// brought to its end and written down under the name of the person who made it. Otherwise
-/// this change would take it along.
-async fn finish_earlier_changes(state: &AppState, lore: &wabi_lore::LoreService, channel_id: i64) {
+/// this change would take it along. Also at the start of the server, so that nobody reads
+/// files that are only half in.
+pub(crate) async fn finish_earlier_changes(state: &AppState, lore: &wabi_lore::LoreService, channel_id: i64) {
     let repo_name = lore.get_repo(channel_id).await.map(|repo| repo.repo_name).unwrap_or_default();
+    match lore.unrecorded_set(channel_id).await {
+        Ok(Some(set)) => { record_set(state, lore, channel_id, &repo_name, set).await; }
+        Ok(None) => {}
+        Err(error) => warn!(channel_id, %error, "a Lore change of several files that was cut off cannot be settled yet"),
+    }
     for (change, revision) in lore.finish_changes(channel_id).await {
         let action = match change.kind {
             wabi_lore::ChangeKind::Upload => "upload",
@@ -481,6 +522,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/repos/{channel_id}/snapshot",
             axum::routing::post(snapshot),
         )
+        .route("/repos/{channel_id}/change-sets", axum::routing::post(change_set))
         // File operations
         .route("/repos/{channel_id}/files", axum::routing::get(list_files))
         .route(
@@ -1461,7 +1503,7 @@ async fn promote_from_message(
         // A promotion writes a durable chat announcement after committing to
         // Lore. Reject up front so a Live room never reports a failed request
         // after the external promotion has already succeeded.
-        let _retention_guard = state.retention_policy_lock.lock().await;
+        let _retention_guard = state.retention_policy_lock.read().await;
         if state
             .channel_auto_delete_label
             .read()
@@ -1692,14 +1734,12 @@ async fn promote_from_message(
     // The rights were let go for the wait on Lore: a sign-out or a server ban since
     // then keeps the announcement out too.
     let still_admitted = crate::channel_access::admit_mutation(&state, &auth).await;
-    let retention_guard = state.retention_policy_lock.lock().await;
+    let retention_guard = state.retention_policy_lock.read().await;
     // The check above ran before the wait on Lore. A ban or mute placed
     // meanwhile must still keep the announcement out: recheck under the
     // channel's publication gate, which eviction also takes. The commit has
     // landed, so a refusal here only skips the announcement.
-    let publication = crate::channel_access::publication_gate(&state, &message.channel_id)
-        .lock()
-        .await;
+    let publication = crate::channel_access::message_turn(&state, &message.channel_id).await;
     let may_post = still_admitted.is_ok()
         && crate::channel_access::require_chat_participation(&state, auth.user_id, &message.channel_id)
             .await
@@ -2089,6 +2129,148 @@ async fn snapshot(
                 "cursor": cursor,
             }))
             .into_response())
+        })
+        .await
+}
+
+/// `change.json`, the first file in the archive of a change of several files.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ChangeSetHead {
+    message: String,
+    /// A review branch; without one the change goes to the project's own branch.
+    #[serde(default)]
+    branch: Option<String>,
+    #[serde(default)]
+    remove: Vec<String>,
+    /// The etag a path must still have; an empty one: it must not exist.
+    #[serde(default)]
+    expect: std::collections::BTreeMap<String, String>,
+}
+
+const SET_FILES_AT_MOST: usize = 20_000;
+/// Unpacked, together, as a multiple of what one file may have.
+const SET_SIZES_AT_MOST: u64 = 4;
+
+/// Unpacks the files into a private folder. `None`: a file, or all of them, are too large.
+fn unpack_set(archive: std::fs::File, max_bytes: u64) -> Result<Option<(ChangeSetHead, tempfile::TempDir, Vec<wabi_lore::SetFile>)>> {
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Write};
+    let bad = |what: String| AppError::BadRequest(format!("The change cannot be read: {what}"));
+    let mut archive = zip::ZipArchive::new(archive).map_err(|error| bad(error.to_string()))?;
+    if archive.len() > SET_FILES_AT_MOST { return Err(bad(format!("more than {SET_FILES_AT_MOST} files"))); }
+    let mut head = String::new();
+    {
+        let first = archive.by_index(0).map_err(|error| bad(error.to_string()))?;
+        if first.name().ok().as_deref() != Some("change.json") { return Err(bad("its first file is not change.json".into())); }
+        first.take(16 << 20).read_to_string(&mut head).map_err(|error| bad(error.to_string()))?;
+    }
+    let head: ChangeSetHead = serde_json::from_str(&head).map_err(|error| bad(error.to_string()))?;
+    let folder = tempfile::tempdir()?;
+    let (mut files, mut together, mut buffer) = (Vec::new(), 0u64, vec![0u8; 64 * 1024]);
+    for index in 1..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|error| bad(error.to_string()))?;
+        if entry.is_dir() { continue; }
+        // Files lie under `files/`, so none can be taken for the head.
+        let name = entry.name().map_err(|error| bad(error.to_string()))?.into_owned();
+        let path = name.strip_prefix("files/").ok_or_else(|| bad(format!("{name} is not under files/")))?.to_owned();
+        let source = folder.path().join(index.to_string());
+        let (mut out, mut hasher, mut size) = (std::fs::File::create(&source)?, Sha256::new(), 0u64);
+        loop {
+            let read = entry.read(&mut buffer).map_err(|error| bad(format!("{path}: {error}")))?;
+            if read == 0 { break; }
+            size += read as u64;
+            together += read as u64;
+            if size > max_bytes || together > max_bytes.saturating_mul(SET_SIZES_AT_MOST) { return Ok(None); }
+            hasher.update(&buffer[..read]);
+            out.write_all(&buffer[..read])?;
+        }
+        files.push(wabi_lore::SetFile { path, source, sha256: hex::encode(hasher.finalize()) });
+    }
+    if files.is_empty() && head.remove.is_empty() { return Err(bad("it changes no file".into())); }
+    Ok(Some((head, folder, files)))
+}
+
+/// What the caller must be allowed to do for this change. `None`: a read-only mirror.
+async fn admit_change_set(state: &AppState, auth: &AuthUser, channel_id: i64, head: Option<&ChangeSetHead>) -> Result<Option<Arc<wabi_lore::LoreService>>> {
+    refuse_guest_lore_file_change(state, auth)?;
+    // Covers the files taken out too: it is the check of a deletion and more.
+    ensure_channel_addition(state, channel_id, auth).await?;
+    if !can_asset_write_lore(state, auth.user_id).await {
+        return Err(AppError::Forbidden("Lore asset uploads require at least Artist role".into()));
+    }
+    // Without a review branch it is in at once, so it needs what a snapshot needs.
+    if head.is_some_and(|head| head.branch.is_none()) && !can_edit_lore(state, auth.user_id).await {
+        return Err(AppError::Forbidden("Lore commits require Owner/Admin/Developer role".into()));
+    }
+    let lore = lore_service(state).await?;
+    Ok((!repo_read_only(&lore, channel_id).await).then_some(lore))
+}
+
+/// POST /repos/{channel_id}/change-sets — several files as one change, all of it or none. The
+/// body is a zip: `change.json` first, then the files under `files/`.
+async fn change_set(
+    State(state): State<Arc<AppState>>,
+    LoreWriteUser(auth): LoreWriteUser,
+    time: Waiting,
+    Path(channel_id): Path<i64>,
+    body: axum::body::Body,
+) -> Result<axum::response::Response> {
+    let place = place(&state, &UPLOADS, auth.user_id, &time).await;
+    let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
+    super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
+    let operation_state = state.clone();
+    let precheck = {
+        let (state, auth) = (state.clone(), auth.clone());
+        admission.run(&operation_state, async move { admit_change_set(&state, &auth, channel_id, None).await }).await?
+    };
+    let Some(lore) = precheck else { return Ok(mirror_read_only_response()) };
+    let max_bytes = lore.blob_max_size_bytes();
+    let Some((packed, _)) = private_upload_source(body, max_bytes).await? else { return Ok(blob_too_large_response(max_bytes)) };
+    // From here the sender only waits for this server and its disk.
+    time.0.give(time.0.step * 20);
+    let archive = packed.reopen()?;
+    let unpacked = tokio::task::spawn_blocking(move || unpack_set(archive, max_bytes)).await.map_err(|_| AppError::Internal("Unpacking stopped".into()))??;
+    drop(packed);
+    let Some((head, folder, files)) = unpacked else { return Ok(blob_too_large_response(max_bytes)) };
+    check_commit_message(&head.message)?;
+    if head.branch.as_deref().is_some_and(|branch| !wabi_lore::is_review_branch(branch)) {
+        return Err(AppError::BadRequest(format!("A review branch is called {}name, with letters, digits, - _ . in the name", wabi_lore::REVIEW_PREFIX)));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for path in files.iter().map(|file| &file.path).chain(&head.remove) {
+        wabi_lore::validate_repo_path(path).map_err(|_| AppError::BadRequest(format!("Invalid repository file path: {path}")))?;
+        if path.split('/').any(|part| matches!(part, "" | ".")) { return Err(AppError::BadRequest(format!("Write this path without empty parts: {path}"))); }
+        if !seen.insert(path) { return Err(AppError::BadRequest(format!("{path} is in the change twice"))); }
+    }
+    for path in head.expect.keys() {
+        wabi_lore::validate_repo_path(path).map_err(|_| AppError::BadRequest(format!("Invalid repository file path: {path}")))?;
+    }
+
+    let admission = admit_change(&state, &auth).await?;
+    super::lore_auth::validate_current_capability(&state, &auth, channel_id, true).await?;
+    admission
+        .run(&operation_state, move |mut rights| async move {
+            let (_place, _folder) = (place, folder);
+            let Some(lore) = admit_change_set(&state, &auth, channel_id, Some(&head)).await? else { return Ok(mirror_read_only_response()) };
+            rights.let_go();
+            finish_earlier_changes(&state, &lore, channel_id).await;
+            let expected = head.expect.into_iter().map(|(path, etag)| (path, normalize_etag_header(&etag))).collect();
+            let (sent, removed, branch) = (files.len(), head.remove.len(), head.branch.clone());
+            let made = lore.change_set(channel_id, wabi_lore::ChangeSet {
+                files, removals: head.remove, expected, message: head.message, author_id: auth.user_id, branch: head.branch,
+            }).await?;
+            let mut cursor = 0;
+            if !made.unchanged {
+                let repo_name = lore.get_repo(channel_id).await.map(|repo| repo.repo_name).unwrap_or_default();
+                if let Some(set) = lore.unrecorded_set(channel_id).await? {
+                    cursor = record_set(&state, &lore, channel_id, &repo_name, set).await;
+                }
+            }
+            Ok(Json(serde_json::json!({
+                "revision": made.revision, "unchanged": made.unchanged, "files": sent, "removed": removed,
+                "pendingReview": branch.is_some() && !made.unchanged, "reviewBranch": branch, "wdbRecorded": cursor != 0, "cursor": cursor,
+            })).into_response())
         })
         .await
 }
@@ -3279,16 +3461,16 @@ async fn delete_file(
             let begun = wabi_lore::UnfinishedChange::new(wabi_lore::ChangeKind::Delete, &path, &message, auth.user_id, None);
             let change = begun.id.clone();
             lore.begin_change(channel_id, begun, None).await?;
-            lore.delete_file(channel_id, &path, &message).await?;
+            let revision = lore.delete_file(channel_id, &path, &message).await?.hash;
 
-            lore.change_is_in(channel_id, &change, "").await;
+            lore.change_is_in(channel_id, &change, &revision).await;
             let mut cursor = 0u64;
             if let Some(repo) = lore.get_repo(channel_id).await {
                 let outcome = record_lore_commit_and_change(
                     &state,
                     channel_id,
                     &repo.repo_name,
-                    "",
+                    &revision,
                     &path,
                     "delete",
                     None,
@@ -3307,6 +3489,7 @@ async fn delete_file(
                 serde_json::json!({
                     "action": "delete",
                     "path": path,
+                    "revision": revision,
                     "authorUserId": auth.user_id,
                     "cursor": cursor,
                 }),
@@ -3314,7 +3497,7 @@ async fn delete_file(
             .await;
 
             info!(channel_id, path, "File deleted from Lore repo");
-            Ok(Json(serde_json::json!({ "status": "ok", "cursor": cursor })).into_response())
+            Ok(Json(serde_json::json!({ "status": "ok", "revision": revision, "cursor": cursor })).into_response())
         })
         .await
 }
