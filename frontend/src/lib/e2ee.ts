@@ -1015,11 +1015,13 @@ export async function decryptAttachmentBlob(
 	channelId: string, encrypted: Blob, metadata: AttachmentEncryptionMeta,
 ): Promise<Blob> {
 	const epoch = Number(metadata.epoch || 0);
-	const originalSize = Number(metadata.originalSize || 0);
+	// 0 is a real size: an empty file has no parts to check, so it has to arrive empty.
+	const originalSize = metadata.originalSize == null ? Number.NaN : Number(metadata.originalSize);
 	const chunkSize = Number(metadata.chunkSize || FILE_CHUNK_SIZE);
 	const fileId = String(metadata.fileId || '');
 	const prefix = base64ToBytes(String(metadata.noncePrefix || metadata.iv || ''));
-	if (!epoch || !originalSize || !fileId || prefix.length !== 8 || !chunkSize) throw new Error('Encrypted attachment metadata is incomplete.');
+	const sizeKnown = Number.isSafeInteger(originalSize) && (originalSize > 0 || (originalSize === 0 && encrypted.size === 0));
+	if (!epoch || !sizeKnown || !fileId || prefix.length !== 8 || !chunkSize) throw new Error('Encrypted attachment metadata is incomplete.');
 	const keyBytes = await currentRoomKey(channelId, epoch);
 	const key = await requireCrypto().importKey('raw', keyBytes, { name: 'AES-GCM' }, false, ['decrypt']);
 	const parts: ArrayBuffer[] = [];
