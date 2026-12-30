@@ -173,6 +173,7 @@ export {
 	deleteMediaAlbum,
 	deleteMediaAlbumItem,
 	setMediaAlbumItemSpoiler,
+	setMediaAlbumItemWords,
 	MediaAlbumApiError,
 	type MediaAlbumScopeType,
 	type MediaAlbum,

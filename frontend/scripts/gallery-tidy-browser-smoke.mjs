@@ -162,7 +162,7 @@ try {
 		await viewer(other).waitFor();
 		await dots(page, 'wrong.png').click();
 		await row(page, 'Remove from gallery').waitFor();
-		assert.deepEqual(await rows(page), ['Share to a channel', 'Copy link', 'Copy reference', 'Mark as spoiler', 'Remove from gallery']);
+		assert.deepEqual(await rows(page), ['Share to a channel', 'Copy link', 'Copy reference', 'Edit title and caption', 'Mark as spoiler', 'Remove from gallery']);
 		await picture(page, 'menu');
 		await row(page, 'Remove from gallery').click();
 		await question(page).getByRole('heading', { name: 'Remove “wrong.png” from the gallery?' }).waitFor();
@@ -204,7 +204,71 @@ try {
 		assert.deepEqual(await works(art), ['cliff.png', 'harbour.png']);
 	});
 
+	await step('title and caption can be changed by whoever added the work, and by nobody else', async () => {
+		const form = page.getByRole('dialog', { name: 'Edit title and caption' });
+		const title = form.getByLabel('Title', { exact: true }), caption = form.getByLabel('Caption', { exact: true });
+		const save = form.getByRole('button', { name: 'Save', exact: true });
+		await dots(page, 'harbour.png').click();
+		await row(page, 'Edit title and caption').click();
+		assert.equal(await title.inputValue(), 'harbour', 'the end of the file name is no part of the title');
+		assert.ok(await title.evaluate((node) => node === document.activeElement));
+		await title.fill('Harbour at dusk');
+		await caption.fill('Second try, warmer light');
+		await picture(page, 'words');
+		// It does not get through: every word is still there.
+		await page.route('**/words', (route) => route.abort());
+		await save.click();
+		await form.getByText('That wasn\'t saved. What you wrote is still here.').waitFor();
+		assert.deepEqual([await title.inputValue(), await caption.inputValue()], ['Harbour at dusk', 'Second try, warmer light']);
+		await picture(page, 'words-not-saved');
+		await page.unroute('**/words');
+		await save.click();
+		await form.waitFor({ state: 'detached' });
+		await work(page, 'Harbour at dusk').getByText('Harbour at dusk', { exact: true }).waitFor();
+		// The other person's page shows it without a reload, and does not offer to change it.
+		await card(other, 'Harbour at dusk').click();
+		await viewer(other).getByText('Second try, warmer light', { exact: true }).waitFor();
+		await closeViewer(other);
+		await dots(other, 'Harbour at dusk').click();
+		await row(other, 'Copy link').waitFor();
+		assert.equal(await row(other, 'Edit title and caption').count(), 0);
+		await other.keyboard.press('Escape');
+		// From the viewer, and back to what it was for the rest of this check.
+		await card(page, 'Harbour at dusk').click();
+		const edit = async () => {
+			await viewer(page).getByRole('button', { name: 'More actions', exact: true }).click();
+			await row(page, 'Edit title and caption').click();
+			await form.waitFor();
+		};
+		await edit();
+		// Back closes what lies on top, and the picture under it stays open.
+		await page.evaluate(() => history.back());
+		await form.waitFor({ state: 'detached' });
+		assert.ok(await viewer(page).isVisible());
+		// An answer that never comes holds nobody: they can close it, and hear how it ended.
+		let end;
+		await page.route('**/words', (route) => { end = () => route.abort(); });
+		await edit();
+		await title.fill('Lost on the way');
+		await save.click();
+		await form.getByRole('button', { name: 'Cancel', exact: true }).click();
+		await form.waitFor({ state: 'detached' });
+		end();
+		await page.locator('.w-toast__msg', { hasText: "The new title and caption weren't saved." }).waitFor();
+		await page.unroute('**/words');
+		await edit();
+		await title.fill('harbour.png');
+		await caption.fill('');
+		await title.press('Enter');
+		await form.waitFor({ state: 'detached' });
+		await viewer(page).locator('.viewer__name', { hasText: 'harbour.png' }).waitFor();
+		await closeViewer(page);
+		await card(other, 'harbour.png').waitFor();
+	});
+
 	await step('a right-click opens the same menu where it was, and who may not remove is not offered it', async () => {
+		// All of it in sight first: a click that has to scroll would move the place that was measured.
+		await card(other, 'cliff.png').evaluate((node) => node.scrollIntoView({ block: 'center' }));
 		const box = await card(other, 'cliff.png').boundingBox();
 		await card(other, 'cliff.png').click({ button: 'right', position: { x: 60, y: 40 } });
 		await row(other, 'Copy link').waitFor();
@@ -643,6 +707,12 @@ try {
 			await dots(phone, 'beach.png').tap();
 			await row(phone, 'Remove from gallery').waitFor();
 			await picture(phone, 'phone-menu');
+			await row(phone, 'Edit title and caption').tap();
+			await phone.getByRole('dialog', { name: 'Edit title and caption' }).waitFor();
+			await picture(phone, 'phone-words');
+			assert.deepEqual(await tooSmall(phone, '.w-dialog'), [], 'the words');
+			await phone.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).tap();
+			await dots(phone, 'beach.png').tap();
 			await row(phone, 'Remove from gallery').tap();
 			await question(phone).getByRole('button', { name: 'Remove from gallery', exact: true }).tap();
 			await card(phone, 'beach.png').waitFor({ state: 'detached' });

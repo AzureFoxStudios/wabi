@@ -13,6 +13,7 @@ import {
 	createMediaAlbum,
 	addMediaAlbumItem,
 	setMediaAlbumItemSpoiler,
+	setMediaAlbumItemWords,
 	deleteMediaAlbumItem,
 	type MediaAlbum,
 	type MediaAlbumItem
@@ -714,6 +715,9 @@ export function createGalleryWorkspace() {
 		}
 	}
 
+	/** A whole list that is on its way was asked for before this change: ask again. */
+	const readAgain = (channelId: string) => { if (get(galleryLoading)) void loadGallery(channelId); };
+
 	/** Cover a work as a spoiler, or uncover it, for everybody. Throws what the server says against it. */
 	async function setSpoiler(work: GalleryItem, spoiler: boolean): Promise<void> {
 		const token = getAuthToken();
@@ -724,6 +728,21 @@ export function createGalleryWorkspace() {
 		if (!isCurrent()) return;
 		outdated = looks;
 		galleryItems.update((items) => items.map((item) => (item.id === work.id ? { ...item, spoiler: saved.spoiler } : item)));
+		readAgain(channelId);
+	}
+
+	/** New words for a work of one's own, for everybody. False when this gallery was left meanwhile; throws when they were not saved. */
+	async function setWords(work: GalleryItem, words: { name: string; caption: string | null }): Promise<boolean> {
+		const token = getAuthToken();
+		const channelId = get(galleryChannelId);
+		if (!token || !channelId) throw new Error('Not signed in');
+		const isCurrent = capture(channelId);
+		const saved = await setMediaAlbumItemWords(token, work.albumId, work.itemId, words);
+		if (!isCurrent()) return false;
+		outdated = looks;
+		galleryItems.update((items) => items.map((item) => (item.id === work.id ? { ...item, attachmentName: saved.attachmentName, caption: saved.caption } : item)));
+		readAgain(channelId);
+		return true;
 	}
 
 	return {
@@ -739,6 +758,7 @@ export function createGalleryWorkspace() {
 		refresh,
 		uploadGalleryImages,
 		setSpoiler,
+		setWords,
 		removeWork,
 		refreshCreators,
 		dispose

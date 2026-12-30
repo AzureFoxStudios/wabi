@@ -83,6 +83,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 	const uploadCalls: string[] = [];
 
 	let deleteImpl: (albumId: number, itemId: number) => Promise<void>;
+	let wordsImpl: (albumId: number, itemId: number, words: { name: string; caption: string | null }) => Promise<unknown> = async () => { throw new Error('not set up'); };
 	mock.module('$app/environment', () => ({ browser: false, dev: false, building: false }));
 	mock.module('$lib/authSession', () => ({
 		getAuthToken: () => authToken,
@@ -120,7 +121,8 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 		setMediaAlbumItemSpoiler: async (token: string, albumId: number, itemId: number, spoiler: boolean) => {
 			spoilerCalls.push([albumId, itemId, spoiler]);
 			return { id: itemId, albumId, spoiler };
-		}
+		},
+		setMediaAlbumItemWords: (_token: string, albumId: number, itemId: number, words: { name: string; caption: string | null }) => wordsImpl(albumId, itemId, words)
 	}));
 	mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
 	mock.module('$lib/composerDraftState', () => ({ composerDraftRealm: () => 'test-realm' }));
@@ -370,6 +372,48 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			itemsImpl = async (albumId) => ({ album: album(albumId), items: [row(albumId, 1, `a${albumId}.png`)] });
 			await workspace.refresh('channel-a');
 			expect(covered()).toEqual([]);
+			workspace.dispose();
+		});
+
+		test('new words show at once, stay over an older read, and a refusal changes nothing', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			await workspace.loadGallery('channel-a');
+			const work = () => get(workspace.galleryItemsStore)[0];
+			let arrive = () => {};
+			itemsImpl = (albumId) => new Promise((done) => { arrive = () => done({ album: album(albumId), items: [row(albumId, 1, 'a1.png')] }); });
+			const looking = workspace.refresh('channel-a');
+			await new Promise((done) => setTimeout(done));
+			wordsImpl = async (albumId, id, words) => ({ id, albumId, attachmentName: words.name, caption: words.caption });
+			expect(await workspace.setWords(work(), { name: 'The hill', caption: 'by night' })).toBe(true);
+			arrive();
+			expect(await looking).toBe(false);
+			expect([work().attachmentName, work().caption]).toEqual(['The hill', 'by night']);
+			wordsImpl = async () => { throw new Error('no'); };
+			await expect(workspace.setWords(work(), { name: 'Other', caption: null })).rejects.toThrow('no');
+			expect(work().attachmentName).toBe('The hill');
+			workspace.dispose();
+		});
+
+		test('a whole list that was asked for before the new words does not take them away', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			itemsImpl = async (id) => ({ album: album(id), items: [row(id, 1, 'a1.png')] });
+			await workspace.loadGallery('channel-a');
+			let arrive = () => {};
+			itemsImpl = (id) => new Promise((done) => { arrive = () => done({ album: album(id), items: [row(id, 1, 'a1.png')] }); });
+			const older = workspace.loadGallery('channel-a');
+			await new Promise((done) => setTimeout(done));
+			itemsImpl = async (id) => ({ album: album(id), items: [row(id, 1, 'The hill')] });
+			wordsImpl = async (albumId, id, words) => ({ id, albumId, attachmentName: words.name, caption: words.caption });
+			await workspace.setWords(get(workspace.galleryItemsStore)[0], { name: 'The hill', caption: null });
+			arrive();
+			await older;
+			await new Promise((done) => setTimeout(done));
+			expect(get(workspace.galleryItemsStore).map((item) => item.attachmentName)).toEqual(['The hill']);
+			expect(get(workspace.galleryLoadingStore)).toBe(false);
 			workspace.dispose();
 		});
 

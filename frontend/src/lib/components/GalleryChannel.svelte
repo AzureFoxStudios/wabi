@@ -28,6 +28,7 @@
 		refresh,
 		uploadGalleryImages,
 		setSpoiler,
+		setWords,
 		removeWork,
 		refreshCreators,
 	} = galleryWorkspace;
@@ -50,10 +51,12 @@
 	import SpoilerCover from './ui/SpoilerCover.svelte';
 	import Switch from './ui/Switch.svelte';
 	import GalleryLightbox from './GalleryLightbox.svelte';
+	import GalleryWorkWords from './GalleryWorkWords.svelte';
 	import ProfileMedia from './ProfileMedia.svelte';
 	import { mayOfferItemRemoval } from './media-albums/albumItemRemoval';
 	import { MediaAlbumApiError } from '$lib/api/albums';
 	import { findWorkRoom, galleryRef } from '$lib/galleryRef';
+	import { labelOf, nameForTitle, titleOf } from '$lib/galleryTitle';
 	import { isGuestAccount } from '$lib/guestAccount';
 	import { coverAgain, isCovered, uncover } from '$lib/spoilers';
 	import { toast } from '$lib/toast';
@@ -148,6 +151,7 @@
 		missedFiles = [];
 		uploadNoticeText = null;
 		uploadAsSpoiler = false;
+		rewording = null;
 		isDragOver = false;
 		dragDepth = 0;
 	}
@@ -196,6 +200,7 @@
 			{ id: 'share', label: $_('gallery.share'), icon: 'share', onSelect: () => openShareModal(ref) },
 			{ id: 'link', label: $_('gallery.copy_link'), icon: 'link', onSelect: () => copy(buildShareLink(ref), $_('image_viewer.link_copied')) },
 			{ id: 'ref', label: $_('gallery.copy_ref'), icon: 'at', onSelect: () => copy(buildShareRefText(ref), $_('gallery.ref_copied')) },
+			...(mayReword(item) ? [{ id: 'words', label: $_('gallery.edit_words'), icon: 'pencil' as const, onSelect: () => { rewording = item; } }] : []),
 			...(mayCover(item) ? [
 				{ id: 'spoiler', label: $_(item.spoiler ? 'gallery.unmark_spoiler' : 'gallery.mark_spoiler'), icon: item.spoiler ? 'eye' as const : 'eyeOff' as const, onSelect: () => markSpoiler(item, !item.spoiler) },
 				{ id: 'remove', label: $_('gallery.remove'), icon: 'trash' as const, danger: true, disabled: $galleryLeavingStore.has(item.id), onSelect: () => takeOut(item) }
@@ -246,6 +251,14 @@
 
 	$: roomCovered = $channels.find((channel) => channel.id === effectiveChannel)?.forceSpoiler === true;
 	$: coveredNow = (item: GalleryItem) => $isCovered(item.id, item.spoiler, roomCovered);
+
+	/** Nobody rewrites somebody else's words, staff included. An old entry names no adder: then it is whoever uploaded the file. */
+	$: mayReword = (item: GalleryItem) => !!$currentUser?.dbUserId && (item.addedBy ?? item.uploadedBy) === $currentUser.dbUserId;
+	/** The work whose title and caption are being changed. */
+	let rewording: GalleryItem | null = null;
+	async function saveWords(item: GalleryItem, title: string, caption: string) {
+		if (await setWords(item, { name: nameForTitle(item, title), caption: caption || null })) toast($_('gallery.words_saved'));
+	}
 
 	/** Who may take a work out may cover it. */
 	$: mayCover = (item: GalleryItem) =>
@@ -461,7 +474,9 @@
 		// Relative /uploads paths must resolve against the Wabi server, not the page origin (desktop shell, multi-server).
 		const resolvedUrl = picked ? plainUploadUrl(mediaUrl(picked.attachmentUrl)) : '';
 		if (picked && kind === 'model') {
-			try { openModelAssetAt({ src: resolvedUrl, fileName: picked.attachmentName, source: 'chat' }, { kind: 'workspace' }); } catch { /* the viewer reports its own errors */ }
+			// The model viewer reads the name like an address, and would stop at these.
+			const fileName = picked.attachmentName.replace(/[?#]/g, ' ');
+			try { openModelAssetAt({ src: resolvedUrl, fileName, source: 'chat' }, { kind: 'workspace' }); } catch { /* the viewer reports its own errors */ }
 			return;
 		}
 		if (picked && kind === 'document') {
@@ -667,7 +682,7 @@
 			{:else if covered}
 				<span class="work__name">{$_('gallery.spoiler')}</span>
 			{:else}
-				<span class="work__name" title={item.attachmentName}>{item.caption || item.attachmentName}</span>
+				<span class="work__name" title={item.attachmentName}>{labelOf(item)}</span>
 			{/if}
 			<time>{formatGalleryTime(item.uploadedAt, $dateLocale)}</time>
 			<button
@@ -817,6 +832,11 @@
 		returnFocus={menu?.opener ?? null}
 		onClose={closeMenu}
 	/>
+
+	{#if rewording}
+		{@const item = rewording}
+		<GalleryWorkWords title={titleOf(item)} caption={item.caption ?? ''} save={(title, caption) => saveWords(item, title, caption)} onclose={() => (rewording = null)} />
+	{/if}
 
 	<GalleryLightbox
 		bind:visible={lightboxVisible}
