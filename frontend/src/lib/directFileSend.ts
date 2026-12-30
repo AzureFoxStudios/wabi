@@ -6,8 +6,9 @@ import { derived, get } from 'svelte/store';
 import { openChannel } from './channelNavigation';
 import type { MenuEntry } from './components/context-menu/ContextMenu.svelte';
 import { isDetachedWindow } from './detachedSession';
+import { cachedE2eeStatus } from './dm/dmE2eeState';
 import { livePresenceForUser } from './dmPresentation';
-import { transfersTab } from './fileTransfers';
+import { sameNetworkOnly, transfersTab } from './fileTransfers';
 import { isGuestAccount } from './guestAccount';
 import { _ } from './i18n';
 import { openRightPanel } from './layoutStoreRightPanel';
@@ -18,6 +19,7 @@ import type { PrivacyState } from './privacy/privacyState';
 import { sharedIntoRoom } from './share/sharedIntoRoom';
 import type { User } from './socket-types';
 import { connected } from './socketConnectionState';
+import { expressionScope } from './stickers/preferences';
 import { toast } from './toast';
 
 type Transport = Pick<typeof import('./p2pFileTransfer'), 'sendFileP2P'>;
@@ -30,8 +32,18 @@ export interface PickedAt {
 	upload: (files: File[]) => void;
 }
 
-/** Here the server can read along anyway. Anywhere else, and while it is not known yet, it is not told what a file is called. */
+/**
+ * Here the server can read along anyway. Anywhere else, and while it is not known yet, it is not told
+ * what a file is called. A chat somebody else has made server-readable is not that yet for a person
+ * who has not chosen it themselves: `privacy` calls both "server-readable".
+ */
 const READABLE: readonly PrivacyState[] = ['server-readable', 'server-readable-by-choice'];
+function serverReads({ input, room, privacy }: PickedAt): boolean {
+	// What a message field that is gone says is about the chat in its place.
+	if (!input.isConnected || !READABLE.includes(privacy())) return false;
+	const status = cachedE2eeStatus(room);
+	return Boolean(status && (!status.serverReadableSelected || status.serverReadableAllowedByMe));
+}
 
 /** Why nothing can go straight to them right now. */
 function obstacle(person: User, live: User[], line: boolean): string | null {
@@ -45,13 +57,14 @@ function obstacle(person: User, live: User[], line: boolean): string | null {
  * The row, or none where there is no other person, and none in a window of its own: what is on its
  * way has no list there. What it shows them is said here, before anything is picked.
  */
-export const directFileRow = derived([_, users, connected], ([$_, $users, $connected]) => (person: User | null, pick: (person: User) => void): MenuEntry[] => {
+export const directFileRow = derived([_, users, connected, sameNetworkOnly, expressionScope], ([$_, $users, $connected, $sameNetworkOnly, $scope]) => (person: User | null, pick: (person: User) => void): MenuEntry[] => {
 	if (!person || isDetachedWindow()) return [];
 	const values = { name: person.username };
 	const why = obstacle(person, $users, $connected);
+	const near = $scope && $sameNetworkOnly === $scope ? `${$_('transfer.same_network')} ` : '';
 	return [{
 		id: 'straight', label: $_('transfer.send_to', { values }), keepCase: true, icon: 'send',
-		hint: $_(why ?? 'transfer.ip_note', { values }), disabled: Boolean(why), onSelect: () => pick(person)
+		hint: why ? $_(why, { values }) : near + $_('transfer.ip_note'), disabled: Boolean(why), onSelect: () => pick(person)
 	}];
 });
 
@@ -74,8 +87,7 @@ export function pickDirectFiles(person: User, at: PickedAt): void {
 export async function sendStraight(transport: Promise<Transport>, person: User, files: File[], at: PickedAt): Promise<void> {
 	try {
 		const { sendFileP2P } = await transport;
-		// What a message field that is gone says is about the chat in its place.
-		const nameless = !at.input.isConnected || !READABLE.includes(at.privacy());
+		const nameless = !serverReads(at);
 		for (const file of files) void sendFileP2P({ id: getUserIdentityKey(person), name: person.username }, file, { nameless });
 		transfersTab.set('outgoing');
 		openRightPanel('transfers');
