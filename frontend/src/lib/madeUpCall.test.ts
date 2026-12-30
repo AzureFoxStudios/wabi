@@ -75,7 +75,7 @@ describe('a call over the server', () => {
 		go(30);
 		const weak = go(60);
 		for (const one of [ann, ben]) {
-			expect(weak.hears(one).mostly).toBeLessThan(300); // the camera still sends a picture now and then
+			expect(weak.hears(one).mostly).toBeLessThan(300); // 242 when this was written: the camera still sends a picture now and then
 			expect(weak.hears(one).most).toBeLessThan(1_500);
 			expect(weak.hears(one).missed).toBe(0);
 		}
@@ -243,6 +243,20 @@ describe('a call over the server', () => {
 		expect(mostly).toBeLessThan(within);
 		expect(oneInTwenty).toBeLessThan(1_000);
 		expect(missed).toBe(0);
+	});
+
+	test('nothing gets through for a second while a film with its sound is shared: the sound goes on', async () => {
+		const { ann } = callOf({ ann: { delay: 60 }, ben: {} });
+		await ann.shows('screen', { sound: true });
+		go(20);
+		for (let i = 0; i < 8; i++) {
+			ann.up.change(0);
+			go(1);
+			ann.up.change(GOOD);
+			go(1);
+			expect(ann.plays).toBe('on');
+			go(9 + i * 0.03);
+		}
 	});
 
 	test('a page is shared with its sound when the line falls to one bar: the sound gives way, and half a minute later the words are there', async () => {

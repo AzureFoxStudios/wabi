@@ -409,7 +409,7 @@ export class WabidbVideoLane {
 
   /** It goes on as long as there is room for a picture beside it. */
   private lookAtSound(now: number): void {
-    if (this.sound && this.line.voicesLate() > SOUND_IN_THE_WAY_MS) this.room.look(now, 2, SOUND_NEEDS);
+    if (this.sound && this.line.lastLate() > SOUND_IN_THE_WAY_MS) this.room.look(now, 2, SOUND_NEEDS);
     // With more than two people it is there for all the others, whatever one of them has room for.
     const room = this.shared ? this.room.value : Math.min(this.room.value, this.limit ?? Infinity);
     const waits = this.hasSound && room < SOUND_NEEDS * (this.soundWaits ? SOUND_COMES_BACK : 1);
@@ -547,9 +547,9 @@ export class WabidbVideoLane {
       return;
     }
     const key = videoStreamKey(env.userId, env.source);
-    if (this.overtaken(key, now, env)) return;
     this.deaf = env.at === undefined;
     this.got.at = Math.max(this.got.at, env.at ?? 0);
+    if (this.overtaken(key, now, env)) return;
     this.sayWhatCame(now);
     this.line.heard(this.viewer.piece(key, env.at, env.payload.length + PIECE_WORDS, now));
     // While this one is left out it is only what was still under way.

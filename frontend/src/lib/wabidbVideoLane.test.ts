@@ -582,6 +582,15 @@ describe('a weak line in a call', () => {
 		expect(room.said.some((one) => one.got)).toBe(false);
 	});
 
+	test('a piece that comes behind the word that its picture ends has come all the same: the other end does not wait for it', () => {
+		const { said, comes, hears, during } = inTheRoom({ shared: false });
+		comes('3', 'camera', 500);
+		hears('3', { source: 'camera', at: 540 });
+		comes('3', 'camera', 530);
+		during(1);
+		expect(said.filter((one) => one.got).map((one) => one.got)).toEqual([500, 530]);
+	});
+
 	test('with two in the call no piece goes out while word of the last ones is overdue, and what waited too long is not sent', async () => {
 		const { lane, said, hears, during } = inTheRoom({ shared: false }), sent = () => said.filter((one) => one.payload);
 		await lane.startLocalVideo('camera', { getTracks: () => [{ stop() {} }] } as any);

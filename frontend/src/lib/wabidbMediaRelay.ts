@@ -967,6 +967,7 @@ export class WabidbMediaRelay {
     this.orders.clear();
     this.lastSeqByUser.clear();
     this.pieceMs.clear();
+    this.goneAfter.clear();
     if (this.videoLane) {
       // The host owns the shared video lane, not an individual relay.
       this.videoLane = null;

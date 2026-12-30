@@ -158,6 +158,20 @@ describe('relay streaming media integration', () => {
 		await tick();
 		expect(f.worklets[1].messages[0]).toEqual({ type: 'pieces', ms: 120 });
 	});
+	test('pieces that the server swapped reach the decoder in their order, and a thin voice is gone only after four seconds', async () => {
+		const f = await fixture();
+		for (const seq of [0, 1, 2, 4, 3, 5]) f.socket.emit('wabidb-media', { sessionId: 'channel:one', userId: '2', senderSocket: 'remote', kind: 'audio', seq,
+			payload: btoa(String.fromCharCode(79, 103, 103, 83, 0, seq ? 0 : 2, seq)), ...(!seq && { pieceMs: 120 }) });
+		expect(f.workers[0].messages.filter((m: any) => m.command === 'decode').map((m: any) => m.pages[6])).toEqual([0, 1, 2, 3, 4, 5]);
+		f.workers[0].onmessage({ data: [new Float32Array(960)] });
+		await tick();
+		f.worklets[0].port.onmessage({ data: { type: 'rendered', samples: 24000 } });
+		for (const [ago, gone] of [[3_900, 0], [4_100, 1]]) {
+			(f.relay as any).lastRenderedAt.set('2', Date.now() - ago);
+			(f.relay as any).checkPlaybackHealth();
+			expect(f.unavailable).toHaveLength(gone);
+		}
+	});
 	test('the own voice says when it goes on in another shape; what cannot get out is dropped, but never a header', async () => {
 		const f = await fixture(), captures: { emit: (page: Uint8Array, seq: number, goesOn?: boolean) => void; shape?: string; inAPause?: boolean }[] = [], sent: any[] = [];
 		const live = { getAudioTracks: () => [{ readyState: 'live', enabled: true }] };

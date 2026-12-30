@@ -60,7 +60,7 @@ interface Mark {
 	/** Told how much longer than a small one it took. */
 	tried?: (longer: number, now: number) => void;
 }
-interface Answer { at: number; trip: number; ahead: number }
+interface Answer { at: number; trip: number }
 const quickestOf = (answers: Answer[]): number => Math.min(...answers.map(({ trip }) => trip));
 
 export class CallLine {
@@ -149,6 +149,10 @@ export class CallLine {
 	/** The same for the voices. */
 	voicesLate(): number { return this.late(this.quietForVoices); }
 
+	/** The same for the last answer. When nothing got through for a while everything comes in one go, and the quickest of it
+	 *  counts: so this says only that a line is full, and not that it stood still. */
+	lastLate(): number { return Math.max(0, (this.moments.at(-1)?.trip ?? 0) - this.quietForVoices); }
+
 	private get quietForVoices(): number { return Math.min(this.quiet, this.quickest + VOICES_SLOWER_AT_MOST_MS); }
 
 	/** For how long nothing at all has come, although an answer is due. On a line that is only full they come late, one after the other. */
@@ -213,7 +217,7 @@ export class CallLine {
 		const id = (data as { mark?: unknown } | null)?.mark;
 		const index = this.marks.findIndex((mark) => mark.id === id);
 		if (index < 0) return;
-		const mark = this.marks[index], now = this.now(), trip = Math.max(1, now - mark.at), answer = { at: now, trip, ahead: mark.ahead };
+		const mark = this.marks[index], now = this.now(), trip = Math.max(1, now - mark.at), answer = { at: now, trip };
 		this.marks.splice(0, index + 1);
 		mark.tried?.(trip - this.quietForVoices, now);
 		this.answered = true;
@@ -242,8 +246,7 @@ export class CallLine {
 		const last = this.moments.at(-1), trip = quickestOf(this.moments);
 		this.behind = this.moments.length === MOMENTS && now - last!.at < LAST_MOMENT_MS ? Math.max(0, trip - this.quiet - this.uneven) : 0;
 		if (this.behind <= TOO_LATE_MS) return;
-		const { ahead } = this.moments.find((one) => one.trip === trip)!;
-		this.window = Math.max(SMALLEST, ahead / trip * this.quiet, this.window * 0.6); // no less than what gets through without a wait
+		this.window = Math.max(SMALLEST, this.window * 0.6);
 		this.cutAt = now;
 	}
 
