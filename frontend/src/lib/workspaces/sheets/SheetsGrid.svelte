@@ -669,10 +669,10 @@
     let tabMenuAnchor=$state<HTMLElement|null>(null),tabMenuOpen=$state(false),tabMenuSheet=$state('');
     const gridId='sheet-grid-'+crypto.randomUUID();
     const sheetName=(item:{value:Y.Map<unknown>})=>String(item.value.get('name'));
-    const cellName=$derived(current&&activeColumn&&activeRow?`${columnName(current.columns.findIndex(column=>column.id===activeColumn))}${(sheetRow.get(activeRow)??-1)+1}`:'');
-    const rowIndex=$derived(new Map(rows.map((row,index)=>[row.id,index])));
     /** The number of a row in the sheet, from 0. In a sorted or filtered view it is not where the row stands. */
     const sheetRow=$derived(new Map((current?.rows??[]).map((row,index)=>[row.id,index])));
+    const cellName=$derived(current&&activeColumn&&activeRow?`${columnName(current.columns.findIndex(column=>column.id===activeColumn))}${(sheetRow.get(activeRow)??-1)+1}`:'');
+    const rowIndex=$derived(new Map(rows.map((row,index)=>[row.id,index])));
     const rowOf=(seen:number)=>rows[seen]?sheetRow.get(rows[seen].id)!:seen;
     const colIndex=$derived(new Map((current?.columns||[]).map((column,index)=>[column.id,index])));
     /** The selected range's edges (row and column indexes), for its 1px accent perimeter. */
@@ -684,7 +684,7 @@
     const selectedColumns=$derived(new Set(selection.map(cell=>cell.column)));
     const selectedRows=$derived(new Set(selection.map(cell=>cell.row)));
     /** The cell's own value (calculated, else its literal) for the footer and number alignment. */
-    function raw(row:string,column:string):unknown{
+    function raw(row:string,column:string):Scalar|undefined{
         if(!current)return undefined;const key=`${current.id}/${cellKey(row,column)}`;
         return calculations.values[key]??typed(heads(current.cells[cellKey(row,column)]||[])[0]);
     }
