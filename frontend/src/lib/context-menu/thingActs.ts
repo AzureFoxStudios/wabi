@@ -7,43 +7,20 @@ import { isTauriRuntime } from '$lib/tauri-platform';
 import { closedToOthers } from '$lib/tunnelDoor';
 import { addressForBrowser } from '$lib/tailcatConnection';
 import { hasShareSheet, shareOutAndSay } from '$lib/share/shareOut';
+import { copyToClipboard } from '$lib/shareToChannel';
 import type { Act, ThingWorld } from './thingItems';
 
 const say = (key: string): void => void toast(get(_)(key), { tone: 'error' });
 
-/** Pages of a server on plain http, as in a home network, get no clipboard from the browser. */
-export async function putInClipboard(words: string): Promise<boolean> {
-	try {
-		await navigator.clipboard.writeText(words);
-		return true;
-	} catch {
-		const before = document.activeElement;
-		const field = document.createElement('textarea');
-		field.value = words;
-		field.readOnly = true; // no keyboard comes up on a phone
-		field.style.cssText = 'position:fixed;inset:0 auto auto 0;opacity:0;font-size:16px';
-		document.body.append(field);
-		try {
-			field.select();
-			field.setSelectionRange(0, words.length); // an iPhone selects nothing with select() alone
-			return document.execCommand('copy');
-		} catch {
-			return false;
-		} finally {
-			field.remove();
-			if (before instanceof HTMLElement) before.focus({ preventScroll: true });
-		}
-	}
-}
-
 export async function copyWords(what: string | (() => string | Promise<string>), said: string): Promise<void> {
 	try {
 		const words = typeof what === 'string' ? what : await what();
-		if (await putInClipboard(words)) return void toast(said);
+		await copyToClipboard(words);
+		toast(said);
 	} catch (error) {
 		console.warn('[thing] copy failed', error);
+		say('thing_menu.copy_failed');
 	}
-	say('thing_menu.copy_failed');
 }
 
 const ENDINGS: Record<string, string> = {

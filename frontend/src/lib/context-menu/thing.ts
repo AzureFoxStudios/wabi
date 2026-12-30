@@ -5,14 +5,16 @@
  *
  * It opens with the right mouse button, a long press, and the menu key or Shift+F10, always in the one
  * menu (ThingMenuHost). `actions` runs when the menu opens, so a long list costs nothing. For three
- * dots beside it: `<ThingDots thing={…} />` with the same object.
+ * dots beside it: `<ThingDots thing={…} />` with the same object. The wheel button and Ctrl open its
+ * address in a new tab, also where the row is no real link.
  *
  * The browser's own menu stays in text fields, on marked text, on links inside what somebody wrote,
- * and with Shift and the right button.
+ * and with Shift and the right button. `data-thing-link` marks the link or the button in a row that opens
+ * the thing: it belongs to the thing and not to what somebody wrote.
  */
 import { mount } from 'svelte';
 import { longpress } from '$lib/actions/longpress';
-import { showThingMenu, type Thing } from './openThing';
+import { openInNewTab, showThingMenu, type Thing } from './openThing';
 import ThingMenuHost from './ThingMenuHost.svelte';
 
 export type { Thing } from './openThing';
@@ -73,7 +75,26 @@ export function thing(node: HTMLElement, given: Thing | null) {
 	/** Letting go is not a press: without this the thing opens behind its menu. */
 	const onTouchEnd = (event: TouchEvent) => { if (held && event.cancelable) event.preventDefault(); };
 
+	const wantsTab = (event: MouseEvent) => event.button === 1 || (event.button === 0 && (event.ctrlKey || event.metaKey));
+	/** A real link and a field are the browser's. A button in the row has a meaning of its own, unless it is the one that opens the thing. */
+	function byItself(target: Element): boolean {
+		const part = target.closest(`a[href], button, ${FIELD}`);
+		return !!part && node.contains(part) && !(part.localName === 'button' && (part === node || part.hasAttribute('data-thing-link')));
+	}
+	function onTabClick(event: MouseEvent): void {
+		if (event.defaultPrevented || !wantsTab(event) || !mine(event.target) || byItself(event.target) || !openInNewTab(current!)) return;
+		event.preventDefault();
+		event.stopPropagation();
+	}
+	/** Without this the wheel button starts to scroll the page on Windows. */
+	function onWheelDown(event: MouseEvent): void {
+		if (event.button === 1 && mine(event.target) && !byItself(event.target) && current!.actions().href) event.preventDefault();
+	}
+
 	node.addEventListener('contextmenu', onContextMenu);
+	node.addEventListener('click', onTabClick, { capture: true });
+	node.addEventListener('auxclick', onTabClick);
+	node.addEventListener('mousedown', onWheelDown);
 	node.addEventListener('touchstart', onTouchStart, { passive: true });
 	node.addEventListener('touchend', onTouchEnd);
 
@@ -85,6 +106,9 @@ export function thing(node: HTMLElement, given: Thing | null) {
 		destroy() {
 			press.destroy();
 			node.removeEventListener('contextmenu', onContextMenu);
+			node.removeEventListener('click', onTabClick, { capture: true });
+			node.removeEventListener('auxclick', onTabClick);
+			node.removeEventListener('mousedown', onWheelDown);
 			node.removeEventListener('touchstart', onTouchStart);
 			node.removeEventListener('touchend', onTouchEnd);
 		}

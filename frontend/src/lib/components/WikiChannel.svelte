@@ -54,7 +54,8 @@
 	import type { User } from '$lib/socket-types';
 	import { forumAuthors } from '$lib/forumIdentity';
 	import { forumShareItems } from '$lib/forumMenus';
-	import { refActions, refEntry, refHref } from '$lib/context-menu/refThing';
+	import { refActions, refEntry } from '$lib/context-menu/refThing';
+	import { refLink } from '$lib/context-menu/thingLinks';
 	import type { Thing } from '$lib/context-menu/openThing';
 	import { pendingNav, completePendingNavAfterRender, peekPendingNav, clearPendingNav } from '$lib/pendingNav';
 	import { confirmAction } from '$lib/confirm';
@@ -1075,7 +1076,7 @@
 				onSelect={selectPage}
 				onNewChild={canWrite ? handleNewChild : undefined}
 				pageThing={(page) => pageThing(page, canWrite)}
-				pageHref={(page) => refHref(pageRecord(page))}
+				pageHref={(page) => refLink(pageRecord(page)) ?? undefined}
 				searchQuery={wikiSearchQuery}
 				onSearch={(query) => { wikiSearchQuery = query; }}
 				loading={isLoading}

@@ -50,7 +50,7 @@
      Beside an open thread and on phones the facts run on under the words; a wide list gives the
      replies and the latest one a column each (forum.css). -->
 <div class="forum-post-row" class:active class:is-read={read && !fresh} data-forum-row={thread.post_id} use:thing={itself} use:slideInWhenSeen={{ id: thread.post_id, arrivals }}>
-	<button type="button" class="forum-post-row-open" aria-current={active ? 'true' : undefined} on:click={onClick}>
+	<button type="button" class="forum-post-row-open" data-thing-link aria-current={active ? 'true' : undefined} on:click={onClick}>
 		<span class="forum-post-row-words">
 			{#if fresh || labels.length > 0 || solved}
 				<span class="forum-post-row-kicker">

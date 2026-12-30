@@ -9,15 +9,9 @@ import { copyWords } from './thingActs';
 import type { ThingActions } from './thingItems';
 import { refLink } from './thingLinks';
 
-/** Kinds whose address opens the thing. The link of another kind can be copied, but gets no new tab. */
-const OPENS: ReadonlySet<ObjectRefRecord['kind']> = new Set(['wiki_page']);
-
-export const refHref = (record: ObjectRefRecord): string | undefined => (OPENS.has(record.kind) && refLink(record)) || undefined;
-
-export function refActions(record: ObjectRefRecord): Pick<ThingActions, 'href' | 'copyLink' | 'share'> {
+export function refActions(record: ObjectRefRecord): Pick<ThingActions, 'href' | 'share'> {
 	return {
-		href: refHref(record),
-		copyLink: refLink(record),
+		href: refLink(record),
 		share: { label: get(_)('thing_menu.share_to_room'), run: () => openShareModal(record) }
 	};
 }

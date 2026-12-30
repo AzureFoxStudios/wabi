@@ -36,7 +36,7 @@
 			title: place.name,
 			actions: () => ({
 				open: () => dispatch('selectPlace', place),
-				share: refActions(record).share,
+				...refActions(record),
 				edit: manage ? () => dispatch('editPlace', place) : undefined,
 				own: [refEntry(record)],
 				remove: manage ? { asks: 'itself', run: () => dispatch('deletePlace', place) } : undefined

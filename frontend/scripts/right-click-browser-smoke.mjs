@@ -13,22 +13,22 @@ const MENUS = {
 	folder: ['Open', '-', 'Upload into this folder'],
 	note: ['Open', '-', 'Copy text', 'Download', '-', 'Rename', 'Pin', 'Open a copy in Reader', '-', 'Move to Trash'],
 	wiki_page: ['Open', 'Open in a new tab', '-', 'Copy link', 'Copy text', 'Share to a room…', '-', 'Edit', 'New sub-page', 'Copy reference', '-', 'Delete page'],
-	thread: ['Open', '-', 'Copy link', 'Share to a room…', '-', 'Change labels', 'Copy reference', '-', 'Remove thread'],
-	work: ['Open', '-', 'Copy link', 'Share to a room…', '-', 'Copy reference'],
+	thread: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Change labels…', 'Copy reference', '-', 'Remove thread'],
+	work: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Copy reference'],
 	event: ['Open', '-', 'Copy text', '-', 'Delete event'],
 	day: ['Open the day', '-', 'Add event'],
 	task: ['Open', '-', 'Copy text', '-', 'Due date…', 'Assignee…', 'Priority…', '-', ...LANES, '-', 'Delete task'],
 	card: ['Open', '-', 'Copy text', '-', 'Claim this task', '-', ...LANES, '-', 'Archive'],
-	project: ['Open', '-', 'Edit', 'Add sub-project', '-', 'Delete project'],
+	project: ['Open', '-', 'Edit', 'Add sub-project', '-', 'Delete project…'],
 	day_entry: ['Open', '-', 'Copy text', '-', 'Edit', '-', 'Delete entry'],
 	picture: ['Open', 'Open in a new tab', '-', 'Copy picture', 'Download'],
-	room: ['Open', 'Open in a new tab', 'Open in a window', '-', 'Copy link', '-', 'Unfollow', '-', 'Tell me about:', 'Off', 'Mentions', 'All', 'Priority'],
+	room: ['Open', 'Open in a new tab', 'Open in a window', '-', 'Copy link', '-', 'Unfollow', '-', 'Tell me about:', 'Silent', 'Mentions', 'All Posts', 'Priority'],
 	document: ['Open', '-', 'Copy text'],
 	link: ['Open', '-', 'Copy link'],
 	gif: ['Send', '-', 'Copy link'],
 	emote: ['Use', '-', 'Add to favorites'],
 	game: ['Open', '-', 'View on Steam', 'Join'],
-	place: ['Open', '-', 'Share to a room…', '-', 'Edit', 'Copy reference', '-', 'Delete']
+	place: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Edit', 'Copy reference', '-', 'Delete']
 };
 /** Things with an address are real links, for the wheel button and Ctrl. */
 const LINKS = ['file', 'wiki_page', 'room'];
@@ -38,7 +38,9 @@ const app = await startApp(chromium);
 const { api } = app;
 const wrong = [];
 const right = async (what, step) => {
-	try { await step(); } catch (error) { wrong.push(`${what}: ${error.message}`); console.error(`WRONG ${what}: ${error.message}`); }
+	try { await step(); } catch (error) { wrong.push(what); console.error(`WRONG ${what}: ${error.message}`); }
+	// One red thing leaves no menu open over the next.
+	for (const page of app.browser.contexts().flatMap((context) => context.pages())) if (await page.locator('[role=menu]').count()) await page.keyboard.press('Escape');
 };
 
 try {
@@ -64,13 +66,17 @@ try {
 			return route.fulfill({ json: { channel_id: 9065, repo_name: 'files', created_by: 1, created_at: 1, class: 'native' } });
 		});
 		await page.route(/\/api\/url-preview/, (route) => route.fulfill({ json: { title: 'The grey heron', description: 'A bird', kind: 'article' } }));
-		await page.route(/api\.giphy\.com/, (route) => route.fulfill({ json: { data: [{ id: 'g1', title: 'A heron lands', images: { fixed_height: { url: 'https://media.giphy.com/g1.gif' }, fixed_height_small: { url: 'https://media.giphy.com/g1s.gif' } } }], meta: {}, pagination: {} } }));
+		await page.route(/api\.giphy\.com/, (route) => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { data: [{ id: 'g1', title: 'A heron lands', images: { fixed_height: { url: 'https://media.giphy.com/g1.gif' }, fixed_height_small: { url: 'https://media.giphy.com/g1s.gif' } } }], meta: { status: 200, msg: 'OK', response_id: 'r1' }, pagination: { total_count: 1, count: 1, offset: 0 } } }));
 		await page.route(/media\.giphy\.com/, (route) => route.fulfill({ body: picture, contentType: 'image/png' }));
 		return page;
 	}
 	const show = async (page, kind) => {
 		const at = await page.evaluate(async ({ kind, rooms }) => (await import('/src/lib/context-menu/things.fixture.ts')).showThing(kind, rooms), { kind, rooms });
 		const thing = page.locator(at).first();
+		// A phone shows the list of pages or the page, not both.
+		const pages = page.locator('#things .wiki-pages-toggle[aria-expanded=false]');
+		if (kind === 'wiki_page' && page.viewportSize().width < 600) await thing.or(pages).filter({ visible: true }).first().waitFor({ timeout: 20_000 });
+		if (await pages.isVisible()) await pages.click();
 		await thing.waitFor({ timeout: 20_000 });
 		return thing;
 	};
@@ -78,7 +84,7 @@ try {
 	const menu = async (page) => {
 		const open = page.locator('[role=menu]');
 		await open.waitFor({ timeout: 4000 });
-		return open.evaluate((node) => [...node.querySelectorAll('[role=separator], .w-menu__kicker, .w-kicker, [role^=menuitem]')].map((row) => {
+		return open.evaluate((node) => [...node.querySelectorAll('[role=separator]:not(.menu-head + *), .w-menu__kicker, .w-kicker, [role^=menuitem]')].map((row) => {
 			if (row.getAttribute('role') === 'separator') return '-';
 			const words = (row.querySelector('.w-menu__label') ?? row).textContent.trim();
 			return row.matches('[role^=menuitem]') ? words : `${words}:`;
@@ -89,7 +95,7 @@ try {
 	const entries = (rows) => rows.filter((row) => row !== '-' && !row.endsWith(':'));
 
 	const kinds = await (async () => {
-		const page = await open(await app.device());
+		const page = await open(await app.device({ deviceScaleFactor: 1 }));
 		const errors = [];
 		page.on('pageerror', (error) => errors.push(error.message));
 		const kinds = await page.evaluate(async () => [...(await import('/src/lib/context-menu/things.ts')).THING_KINDS]);
@@ -141,10 +147,26 @@ try {
 		// Ctrl and a click: a tab of its own, and the page here stays where it was.
 		await right('a new tab', async () => {
 			const thing = await show(page, 'wiki_page');
-			const [tab] = await Promise.all([page.context().waitForEvent('page', { timeout: 10_000 }), thing.locator('a[data-thing-link]').first().click({ modifiers: ['Control'] })]);
-			assert.match(tab.url(), /wabiNav=wiki_page|\?.*page/i);
-			assert.equal(await thing.getAttribute('aria-selected'), 'false');
-			await tab.close();
+			const here = await page.locator('#things').innerHTML();
+			const goes = async (part, about, press) => {
+				const [asked, tab] = await Promise.all([
+					page.context().waitForEvent('request', { predicate: (request) => request.isNavigationRequest() && request.url().includes(about), timeout: 10_000 }),
+					page.context().waitForEvent('page', { timeout: 10_000 }),
+					part.click(press)
+				]);
+				await tab.close();
+				return asked.url();
+			};
+			await goes(thing.locator('a[data-thing-link]').first(), 'wabiNav=wiki_page', { modifiers: ['Control'] });
+			await goes(thing.locator('a[data-thing-link]').first(), 'wabiNav=wiki_page', { button: 'middle' });
+			assert.equal((await page.locator('#things').innerHTML()).length, here.length, 'nothing changed here');
+			// A row that is no link itself, and the entry in the menu.
+			const thread = await show(page, 'thread');
+			await goes(thread.locator('[data-thing-link]').first(), `/c/${rooms.forum}?ref=forum_post`, { button: 'middle' });
+			await goes(thread.locator('[data-thing-link]').first(), `/c/${rooms.forum}?ref=forum_post`, { modifiers: ['Control'] });
+			await thread.click({ button: 'right' });
+			await goes(page.getByRole('menuitem', { name: 'Open in a new tab' }), `/c/${rooms.forum}?ref=forum_post`, {});
+			assert.equal(await page.locator('#things [data-forum-row]').count(), 1, 'the list still stands here');
 		});
 		// What takes a thing away asks first, and doing nothing keeps it.
 		await right('the question before a delete', async () => {
@@ -162,7 +184,7 @@ try {
 		return kinds;
 	})();
 
-	const phone = await open(await app.device({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }));
+	const phone = await open(await app.device({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true }));
 	const touch = await phone.context().newCDPSession(phone);
 	const hold = async (x, y) => {
 		await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });

@@ -122,7 +122,7 @@
 						{#if tile.threads.length > 0}
 							<ul class="forum-tile-threads">
 								{#each tile.threads as thread (thread.post_id)}
-									<li use:thing={threadThing(thread)}><button type="button" on:click={() => onOpen(thread)}>
+									<li use:thing={threadThing(thread)}><button type="button" data-thing-link on:click={() => onOpen(thread)}>
 										<span class="forum-tile-thread">{thread.title}</span>
 										{#if thread.reply_count !== undefined}<span class="forum-label-count"><Icon name="reply" size={12} />{$_('forum.replies', { values: { count: thread.reply_count } })}</span>{/if}
 									</button></li>
@@ -136,7 +136,7 @@
 						<h3 class="forum-tile-head"><span class="forum-tile-open">{$_('forum_labels.without')}</span><span class="forum-label-count">{$_('forum_labels.threads', { values: { count: unlabelled.length } })}</span></h3>
 						<ul class="forum-tile-threads">
 							{#each unlabelled.slice(0, NEWEST) as thread (thread.post_id)}
-								<li use:thing={threadThing(thread)}><button type="button" on:click={() => onOpen(thread)}><span class="forum-tile-thread">{thread.title}</span></button></li>
+								<li use:thing={threadThing(thread)}><button type="button" data-thing-link on:click={() => onOpen(thread)}><span class="forum-tile-thread">{thread.title}</span></button></li>
 							{/each}
 						</ul>
 					</li>
