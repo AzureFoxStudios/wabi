@@ -2,6 +2,7 @@ import { writable, get, derived } from 'svelte/store';
 import { buildRTCConfig, prefetchTurnCredentials } from './turnConfig';
 import { requirePeerConnection } from './mediaCapabilities';
 import { onAuthSessionCleared } from './authSession';
+import { saveToComputer } from './workspaces/fileExport';
 
 const CHUNK_SIZE = 64 * 1024; // 64KB chunks
 
@@ -224,13 +225,7 @@ async function startOutgoingTransfer(
 		void sendFileChunks(transferId, dc, file);
 	};
 
-	dc.onerror = () => {
-		const current = get(activeTransfers).find((t) => t.id === transferId);
-		if (current && !isTerminalStatus(current.status)) {
-			updateTransferStatus(transferId, 'failed', 'Data channel error');
-		}
-		cleanup(transferId);
-	};
+	dc.onerror = () => connectionLost(transferId, 'Data channel error');
 
 	// ICE candidates
 	pc.onicecandidate = (event) => {
@@ -243,14 +238,9 @@ async function startOutgoingTransfer(
 		}
 	};
 
+	// 'disconnected' is a gap the connection can come back from; 'failed' is the end.
 	pc.onconnectionstatechange = () => {
-		if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-			const current = get(activeTransfers).find((t) => t.id === transferId);
-			if (current && !isTerminalStatus(current.status)) {
-				updateTransferStatus(transferId, 'failed', `Peer connection ${pc.connectionState}`);
-			}
-			cleanup(transferId);
-		}
+		if (pc.connectionState === 'failed') connectionLost(transferId, 'Peer connection failed');
 	};
 
 	// Create and send offer
@@ -513,10 +503,7 @@ export async function acceptFileTransfer(socket: any, transferId?: string): Prom
 			}
 		};
 
-		dc.onerror = () => {
-			updateTransferStatus(offer.transferId, 'failed');
-			cleanup(offer.transferId);
-		};
+		dc.onerror = () => connectionLost(offer.transferId, 'Data channel error');
 	};
 
 	// ICE candidates
@@ -531,10 +518,7 @@ export async function acceptFileTransfer(socket: any, transferId?: string): Prom
 	};
 
 	pc.onconnectionstatechange = () => {
-		if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-			updateTransferStatus(offer.transferId, 'failed');
-			cleanup(offer.transferId);
-		}
+		if (pc.connectionState === 'failed') connectionLost(offer.transferId, 'Peer connection failed');
 	};
 
 	// Set remote description and create answer
@@ -590,18 +574,7 @@ function assembleAndDownload(transferId: string): void {
 	const meta = receiveMetadata.get(transferId);
 	if (!chunks || !meta) return;
 
-	const blob = new Blob(chunks);
-	const url = URL.createObjectURL(blob);
-
-	// Trigger download
-	const a = document.createElement('a');
-	a.href = url;
-	a.download = meta.fileName;
-	document.body.appendChild(a);
-	a.click();
-	document.body.removeChild(a);
-	URL.revokeObjectURL(url);
-
+	void saveToComputer(meta.fileName, new Blob(chunks));
 	updateTransferStatus(transferId, 'complete');
 	setTimeout(() => cleanup(transferId), 5000);
 }
@@ -634,6 +607,13 @@ function updateTransferStatus(transferId: string, status: TransferStatus, errorM
 			t.id === transferId ? { ...t, status, ...(errorMessage !== undefined ? { errorMessage } : {}) } : t
 		)
 	);
+}
+
+/** The connection went away. A transfer that is over stays the way it ended. */
+function connectionLost(transferId: string, message: string): void {
+	const current = get(activeTransfers).find((t) => t.id === transferId);
+	if (current && !isTerminalStatus(current.status)) updateTransferStatus(transferId, 'failed', message);
+	cleanup(transferId);
 }
 
 function moveToHistory(transferId: string): void {
