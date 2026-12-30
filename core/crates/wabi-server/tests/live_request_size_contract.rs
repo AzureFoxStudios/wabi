@@ -248,12 +248,29 @@ async fn strangers_and_guests_get_no_such_room() {
     let place = place().await;
     let stranger = Client::open(&place.app).await;
     assert_eq!(stranger.post(format!("40{}", json!({ "token": letters(100_000) }))).await, StatusCode::PAYLOAD_TOO_LARGE);
-    // A name nobody has is a stranger as well.
-    let path = "/socket.io/?EIO=4&transport=polling&sid=AAAAAAAAAAAAAAHs";
-    assert_eq!(Client::ask(&place.app, Method::POST, path, letters(100_001)).await.0, StatusCode::PAYLOAD_TOO_LARGE);
 
     let mut guest = Client::signed_in(&place.app, &place.guest).await;
     assert_eq!(guest.emit("message", json!({ "text": letters(100_000) })).await, StatusCode::OK);
     assert_eq!(guest.event("request-too-large").await["most"], 100_000);
     guest.still_works().await;
+}
+
+#[tokio::test]
+async fn only_the_name_the_app_was_given_leads_to_a_connection() {
+    let place = place().await;
+    let mut member = Client::signed_in(&place.app, &place.member).await;
+    let given = member.path.rsplit("sid=").next().unwrap().to_owned();
+    let inner = place.state.socket_io().unwrap().sockets()[0].id.to_string();
+    assert!(given.starts_with(&inner) && given.len() == 48);
+    let nearly = format!("{}{}", &given[..47], if given.ends_with('0') { '1' } else { '0' });
+    let other = Client::open(&place.app).await.path.rsplit("sid=").next().unwrap().to_owned();
+    let mixed = format!("{inner}{}", &other[16..]);
+    for wrong in ["", "x", "AAAAAAAAAAAAAAHs", &inner, &nearly, &mixed, &format!("{inner}&sid={given}")] {
+        for (method, body) in [(Method::POST, "41"), (Method::GET, "")] {
+            let path = format!("/socket.io/?EIO=4&transport=polling&sid={wrong}");
+            let (status, said) = Client::ask(&place.app, method, &path, body.into()).await;
+            assert_eq!((status, said.contains("Session ID unknown")), (StatusCode::BAD_REQUEST, true), "{wrong}: {said}");
+        }
+    }
+    member.still_works().await;
 }
