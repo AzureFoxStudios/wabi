@@ -3,6 +3,7 @@
 	import { markOwnDrag } from '$lib/fileLinks/takeFile';
 	import { _, dateLocale } from '$lib/i18n';
 	import { onMount, onDestroy, tick } from 'svelte';
+	import { get } from 'svelte/store';
 	import type { GalleryItem, GalleryCreator } from '$lib/galleryStore';
 	import { getCreatorInitial, formatGalleryTime } from '$lib/galleryStore';
 	import { currentUser, serverMembers, users } from '$lib/socket';
@@ -24,6 +25,7 @@
 	import { listedPicture } from '$lib/listedPicture';
 	import { guessGalleryMediaKind } from '$lib/galleryFilter';
 	import { uncover } from '$lib/spoilers';
+	import { watchRoom, type RoomWatch } from '$lib/roomChanges';
 	import { createPictureZoom } from '$lib/zoom/pictureZoom';
 	import {
 		createGalleryFeedbackSession,
@@ -126,6 +128,21 @@
 		void feedbackSession.load(channelId, activeWorkId);
 	}
 
+	// What others say meanwhile appears by itself; the words in the field and the open comment stay.
+	let live: RoomWatch | undefined;
+	function follow(on: boolean) {
+		if (on === !!live) return;
+		live?.stop();
+		live = on ? watchRoom({
+			kind: 'gallery',
+			channelId: () => channelId,
+			busy: () => get(feedbackLoadingStore),
+			look: async () => !channelId || !activeWorkId || feedbackSession.look(channelId, activeWorkId)
+		}) : undefined;
+	}
+	$: follow(visible && feedbackMode);
+	$: if (!feedbackLoading) live?.settled();
+
 	// Independent drafts per work: navigating, closing, or reopening saves
 	// the current marker/text under its own key and restores the next work's
 	// draft. Text never moves across works.
@@ -202,6 +219,7 @@
 	onDestroy(() => {
 		window.removeEventListener('keydown', handleKeydown);
 		stopRetirement();
+		follow(false);
 		feedbackSession.dispose();
 	});
 

@@ -476,7 +476,11 @@ try {
 		await comment(page, 'The light is right');
 		await card(other, 'cliff.png').click();
 		await viewer(other).locator('.lightbox-feedback-comment', { hasText: 'The light is right' }).waitFor();
+		// Somebody who has the same picture open sees it come, and keeps their own half-written words.
+		await viewer(page).locator('.picture__press').click({ position: { x: 200, y: 90 } });
+		await viewer(page).locator('.lightbox-feedback-input').fill('Half a thought');
 		await comment(other, 'Move the hree', 260, 160);
+		await viewer(page).locator('.lightbox-feedback-comment', { hasText: 'Move the hree' }).waitFor();
 		// Pressing again moves the spot and keeps the words.
 		await viewer(other).locator('.picture__press').click({ position: { x: 60, y: 200 } });
 		await viewer(other).locator('.lightbox-feedback-input').fill('Darker sky');
@@ -499,6 +503,10 @@ try {
 		assert.deepEqual(await comments(other), ['The light is right', 'Darker sky']);
 		assert.equal(await viewer(other).locator('.marker').count(), 2, 'its dot goes with it');
 		await closeViewer(other);
+		await viewer(page).locator('.lightbox-feedback-comment', { hasText: 'Move the hree' }).waitFor({ state: 'detached' });
+		await viewer(page).locator('.lightbox-feedback-comment', { hasText: 'Darker sky' }).waitFor();
+		assert.equal(await viewer(page).locator('.lightbox-feedback-input').inputValue(), 'Half a thought');
+		await viewer(page).locator('.lightbox-feedback-input').fill('');
 		await closeViewer(page);
 		await card(page, 'cliff.png').click();
 		await viewer(page).locator('.lightbox-feedback-comment', { hasText: 'Darker sky' }).waitFor();

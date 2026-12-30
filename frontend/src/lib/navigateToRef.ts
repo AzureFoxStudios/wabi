@@ -1,10 +1,11 @@
 import { get } from 'svelte/store';
-import { channels } from './channelStore';
+import { channels, currentChannel } from './channelStore';
 import { openChannel } from './channelNavigation';
 import { objectRefStore } from './objectRefRegistry';
 import { openPreferredMapSurface } from './mapWorkspace';
 import { setPendingNav, type NavRef } from './pendingNav';
 import { isBookFile } from './bookFile';
+import { getServerUrl } from './serverUrl';
 import type { ObjectRefKind } from './objectRefRegistry';
 
 export type { NavRef } from './pendingNav';
@@ -22,6 +23,19 @@ function resolveObjectRefChannelId(kind: ObjectRefKind, targetId: string): strin
 /** A link sent by somebody else may point into a room not opened here yet. */
 async function findRoom(kind: 'wiki_page' | 'forum_post' | 'gallery_work', id: string): Promise<string | undefined> {
 	return (await import('./referenceSources')).findReferenceRoom(kind, id);
+}
+
+/** The room of a work that a link names without one. Null when there is none for this account; throws when nobody could say. */
+async function findGalleryRoom(workId: string): Promise<string | null> {
+	let failed: unknown;
+	try {
+		const room = await (await import('./galleryRef')).findWorkRoom(workId);
+		// A work's number names its album, so the server's answer about that album settles it.
+		if (room || workId.startsWith('album-')) return room;
+	} catch (error) { failed = error; }
+	const listed = await findRoom('gallery_work', workId);
+	if (!listed && failed) throw failed;
+	return listed ?? null;
 }
 
 /** Resolve a channel ref: raw `ch_*` id, or channel name (case-insensitive). */
@@ -73,9 +87,21 @@ export async function navigateToRef(ref: NavRef): Promise<void> {
 			break;
 		}
 		case 'gallery_work': {
-			const channelId = ref.channelId || resolveObjectRefChannelId('gallery_work', ref.workId) || await findRoom('gallery_work', ref.workId);
+			let channelId: string | null | undefined = ref.channelId || resolveObjectRefChannelId('gallery_work', ref.workId);
+			if (!channelId) {
+				const from = get(currentChannel), server = getServerUrl();
+				let whole = true;
+				channelId = await findGalleryRoom(ref.workId).catch(() => { whole = false; return null; });
+				// Whoever went somewhere else meanwhile is not pulled away from there.
+				if (get(currentChannel) !== from || getServerUrl() !== server) return;
+				if (!channelId) {
+					const [{ toast }, { _ }] = await Promise.all([import('./toast'), import('./i18n')]);
+					toast(get(_)(whole ? 'messages.jump.no_room' : 'messages.jump.work_failed'), { tone: whole ? 'info' : 'error' });
+					return;
+				}
+			}
 			setPendingNav({ ...ref, channelId });
-			if (channelId) openChannel(channelId);
+			openChannel(channelId);
 			break;
 		}
 	}

@@ -24,6 +24,17 @@ mock.module('./api', () => ({ createChannelApi: async () => null, deleteChannelA
 mock.module('./api/channelAccess', () => ({ ensureChannelMembership: async () => {} }));
 mock.module('./groupAccess', () => ({ captureGroupAccess: () => () => true, groupMembership: { acceptsContent: (id: string) => id !== 'group-gone' } }));
 
+/** What the server says about a work's album, and what reading every gallery would find. */
+let roomOfAlbum: () => Promise<string | null> = async () => null;
+let listedIn: string | undefined;
+let galleriesRead = 0;
+mock.module('./galleryRef', () => ({ findWorkRoom: () => roomOfAlbum() }));
+mock.module('./referenceSources', () => ({ findReferenceRoom: async () => { galleriesRead += 1; return listedIn; } }));
+const said: string[] = [];
+mock.module('./toast', () => ({ toast: (words: string) => void said.push(words) }));
+const texts = await import('./i18n');
+mock.module('./i18n', () => ({ ...texts, _: writable((key: string) => key) }));
+
 const events: Array<Record<string, unknown>> = [];
 const target = new EventTarget();
 target.addEventListener('wabi:navigate', (event) => events.push((event as CustomEvent).detail));
@@ -32,6 +43,7 @@ target.addEventListener('wabi:navigate', (event) => events.push((event as Custom
 const { channels, currentChannel } = await import('./channelStore');
 const { openChannel } = await import('./channelNavigation');
 const { navigateToRef } = await import('./navigateToRef');
+const { peekPendingNav, clearPendingNav } = await import('./pendingNav');
 
 const ROOMS = [
 	{ id: 'ch_1', name: 'general', createdAt: 0, type: 'text' },
@@ -110,4 +122,57 @@ describe('every way to a channel uses the shared path', () => {
 			expect(source(path)).not.toContain('switchChannel(');
 		});
 	}
+});
+
+describe('a link to a work that does not say its room', () => {
+	const work = 'album-9-item-4';
+	function start(room: () => Promise<string | null>, listed?: string): void {
+		startInMiddleChat();
+		clearPendingNav();
+		roomOfAlbum = room;
+		listedIn = listed;
+		galleriesRead = said.length = 0;
+	}
+
+	test('is found with one question about its album', async () => {
+		start(async () => 'ch_2');
+		await navigateToRef({ kind: 'gallery_work', workId: work });
+		expect(get(currentChannel)).toBe('ch_2');
+		expect(peekPendingNav()).toEqual({ kind: 'gallery_work', workId: work, channelId: 'ch_2' });
+		expect(galleriesRead).toBe(0);
+	});
+
+	test('an album this account cannot see is said, and no gallery is read for it', async () => {
+		start(async () => null, 'ch_2');
+		await navigateToRef({ kind: 'gallery_work', workId: work });
+		expect([get(currentChannel), galleriesRead, said]).toEqual(['ch_1', 0, ['messages.jump.no_room']]);
+		expect(peekPendingNav()).toBeNull();
+	});
+
+	test('a number without an album is looked for the long way', async () => {
+		start(async () => null, 'ch_2');
+		await navigateToRef({ kind: 'gallery_work', workId: 'old-4' });
+		expect([get(currentChannel), galleriesRead, said]).toEqual(['ch_2', 1, []]);
+	});
+
+	test('without an answer the galleries this app knows may still have it', async () => {
+		const gone = async () => { throw new TypeError('Failed to fetch'); };
+		start(gone, 'ch_2');
+		await navigateToRef({ kind: 'gallery_work', workId: work });
+		expect([get(currentChannel), said]).toEqual(['ch_2', []]);
+		start(gone);
+		await navigateToRef({ kind: 'gallery_work', workId: work });
+		expect([get(currentChannel), said]).toEqual(['ch_1', ['messages.jump.work_failed']]);
+	});
+
+	test('whoever went on meanwhile stays where they are', async () => {
+		let answer!: (room: string) => void;
+		start(() => new Promise((resolve) => { answer = resolve; }));
+		const going = navigateToRef({ kind: 'gallery_work', workId: work });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		currentChannel.set('dm-1');
+		answer('ch_2');
+		await going;
+		expect([get(currentChannel), peekPendingNav(), said]).toEqual(['dm-1', null, []]);
+	});
 });
