@@ -1432,26 +1432,40 @@
   },
   "office": {
     "library": {
-      "truth_documents": "Privado en este dispositivo hasta que lo compartas. Los documentos compartidos son legibles por el servidor.",
-      "truth_sheets": "Privado en este dispositivo hasta que lo compartas. Las hojas de cálculo compartidas son legibles por el servidor.",
-      "truth_present": "Privado en este dispositivo hasta que lo compartas. Las presentaciones compartidas son legibles por el servidor.",
+      "truth_documents": "Se guarda en este navegador, solo en este dispositivo, hasta que lo compartas. Los documentos compartidos son legibles por el servidor.",
+      "truth_sheets": "Se guarda en este navegador, solo en este dispositivo, hasta que lo compartas. Las hojas de cálculo compartidas son legibles por el servidor.",
+      "truth_present": "Se guarda en este navegador, solo en este dispositivo, hasta que lo compartas. Las presentaciones compartidas son legibles por el servidor.",
       "new_document": "Nuevo documento",
       "new_spreadsheet": "Nueva hoja de cálculo",
       "new_presentation": "Nueva presentación",
       "open_file": "Abrir archivo…",
       "on_device": "En este dispositivo",
       "shared_with_you": "Compartido contigo",
-      "refresh_shared": "Actualizar compartidos",
+      "refresh_shared": "Actualizar la lista",
       "edited_at": "Editado {time}",
-      "empty_documents_title": "Aún no hay nada en este dispositivo",
+      "empty_documents_title": "Aún no hay documentos en este dispositivo",
       "empty_documents_body": "Empieza un documento. Se queda en este dispositivo hasta que lo compartas.",
       "empty_sheets_title": "Aún no hay hojas de cálculo en este dispositivo",
       "empty_sheets_body": "Empieza una hoja de cálculo. Se queda en este dispositivo hasta que la compartas.",
       "empty_present_title": "Aún no hay presentaciones en este dispositivo",
       "empty_present_body": "Empieza una presentación. Se queda en este dispositivo hasta que la compartas.",
-      "shared_empty": "Aún no se ha compartido nada contigo",
-      "shared_error_title": "No se pudieron cargar los documentos compartidos",
-      "shared_error_body": "Los documentos de este dispositivo no cambiaron."
+      "shared_empty": "Aquí aún no se ha compartido nada contigo.",
+      "shared_error_title": "No se pudo cargar lo que otros compartieron contigo",
+      "shared_error_body": "Lo que hay en este dispositivo no cambió.",
+      "join_presentation": "Unirse a una presentación",
+      "unsent": "Aún sin enviar",
+      "unpublished": "Aún sin publicar",
+      "local_error_title": "No se pudo leer lo que hay en este dispositivo",
+      "local_error_body": "No se cambió nada. Inténtalo de nuevo en un momento.",
+      "live": "Colaborativo",
+      "snapshot": "Versión fija",
+      "link_label": "Enlace o ID del documento",
+      "link_hint": "Pega un enlace de Wabi para abrirlo",
+      "open_shared_documents": "Abrir documento compartido",
+      "open_shared_sheets": "Abrir hoja de cálculo compartida",
+      "open_shared_present": "Abrir presentación compartida",
+      "link_invalid": "Eso no es un enlace de Wabi a un documento, una hoja de cálculo o una presentación.",
+      "link_other_server": "Este enlace es de otro servidor. Cambia primero a ese servidor y luego ábrelo."
     },
     "editor": {
       "document_title": "Título del documento",
@@ -1796,13 +1810,33 @@
         "text": "La copia de este dispositivo se queda, con todo lo que cambiaste."
       },
       "changed": {
-        "title": "Tus últimos cambios llegaron tarde",
-        "text": "El propietario congeló {file} o publicó una versión más nueva. Tus cambios siguen en este dispositivo. Haz una copia privada para conservarlos."
+        "title": "Tus cambios aún no han salido",
+        "text": "Otra persona cambió o congeló {file} en ese mismo momento. Los tuyos están guardados en este dispositivo. Pulsa Reintentar para enviarlos otra vez."
       },
       "device": {
         "title": "Este dispositivo no pudo guardar tus últimos cambios",
         "text": "No cierres esta ventana. Exportar recuperación te da un archivo con todo."
       }
+    },
+    "frozen": {
+      "title": "El propietario ha congelado {file}",
+      "text": "Puedes leer el contenido. Verás algo nuevo cuando el propietario lo publique.",
+      "waiting": "Lo que cambiaste justo antes sigue en este dispositivo. Saldrá cuando el propietario vuelva a permitir cambios."
+    },
+    "saved": {
+      "synced": "Sincronizado con este servidor.",
+      "unpublished": "Guardado en este dispositivo. Los demás lo verán cuando pulses «{button}».",
+      "unsent": "Guardado en este dispositivo. Aún no ha llegado al servidor.",
+      "publish": "Publicar revisión"
+    },
+    "limits": {
+      "full": "Aquí no cabe más. El límite es de {max, number} caracteres.",
+      "here": "{over, plural, one {Sobra # carácter} other {Sobran # caracteres}} para este servidor. Hasta que lo acortes, nadie más ve tus cambios.",
+      "slide": "Al texto de la diapositiva {number} {over, plural, one {le sobra # carácter} other {le sobran # caracteres}} para este servidor. Acórtalo y saldrá todo.",
+      "document": "A este documento {over, plural, one {le sobra # carácter} other {le sobran # caracteres}} para este servidor. Acórtalo y saldrá todo.",
+      "document_import": "Este texto es demasiado largo para un solo documento: tiene {count, number} caracteres y caben {max, number}. Divídelo en dos archivos.",
+      "wording": "Al texto que propones {over, plural, one {le sobra # carácter} other {le sobran # caracteres}}.",
+      "wordings": "En este documento ya no caben más propuestas de texto. Escribe un comentario o haz una copia privada y cámbiala."
     }
   },
   "rail": {
@@ -10694,7 +10728,7 @@
     "intro_admins": "Los administradores te ayudan a llevar el servidor. Solo tú nombras a un administrador, así que también puedes decidir esto más tarde.",
     "intro_moderators": "Los moderadores cuidan las salas en el día a día y están por debajo de los administradores.",
     "intro_guests": "Los invitados son visitantes sin cuenta. Si pueden entrar o no se decide en {place}.",
-    "intro_bots": "Los bots son cuentas para programas. Un servidor nuevo tiene uno, hermes-bot, que no hace nada hasta que le conectes un programa.",
+    "intro_bots": "Los bots son cuentas para programas. Un servidor nuevo no tiene ninguno hasta que añadas uno.",
     "about_staff_peer_actions": "Desactivado: un administrador no puede silenciar ni suspender a otro administrador ni quitarle el rol; solo tú puedes. Activado: pueden hacérselo entre ellos, nunca a ti.",
     "about_channel_deletion": "Eliminar un canal lo quita, con sus mensajes, para todos, y la aplicación no puede recuperarlo.",
     "about_word_filters_for_admins": "Los filtros de palabras actúan sobre mensajes con palabras que apuntas en {place}. Un servidor nuevo no tiene ninguno, así que esto importa cuando añadas alguno.",

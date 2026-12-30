@@ -37,6 +37,7 @@ try {
 		D1: '=SUMIF(A1:A5,"app*",B1:B5)', D2: '=COUNTIF(B1:B5,"<5")', D3: '=SUM(B1:B5)', D4: '=0.1+0.2=0.3', D5: '=-2^2', D6: '=2^3^2', D7: '=C9=0', D8: '=C9=""', D9: '="RENT"=A1'
 	});
 	for (const [name, text] of Object.entries({ D1: '5.3', D2: '2', D3: '860.7', D4: 'TRUE', D5: '4', D6: '64', D7: 'TRUE', D8: 'TRUE', D9: 'TRUE' })) await shows(page, name, text);
+	await choose(page, 'D1');
 	await app.picture(page, 'right-numbers');
 	console.log('- the numbers people know from Excel');
 
@@ -120,6 +121,9 @@ try {
 	await rules.getByText('the selected rows lie apart').waitFor();
 	assert(await rules.getByRole('button', { name: 'Add rule', exact: true }).isDisabled());
 	await app.picture(page, 'color-rule');
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.waitForTimeout(500);
+	await app.picture(page, 'color-rule-narrow');
 	console.log('- a color rule stays on its cells when somebody sorts');
 
 	assert.deepEqual(errors.filter((error) => !error.includes('ResizeObserver loop')), []);

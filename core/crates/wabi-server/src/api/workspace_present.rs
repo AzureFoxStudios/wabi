@@ -108,9 +108,10 @@ pub(super) fn validate_deck(value: &Value) -> Result<()> {
         for (key, max) in [("title", 2000), ("body", 16000)] {
             if slide
                 .get(key)
-                .is_some_and(|value| value.as_str().is_none_or(|text| text.len() > max))
+                .is_some_and(|value| value.as_str().is_none_or(|text| crdt::longer_than(text, max)))
             {
-                return Err(bad("Slide text exceeds limits"));
+                let start: String = slide["title"].as_str().unwrap_or("").chars().take(60).collect();
+                return Err(bad(&format!("The {key} of slide \"{start}\" is not text of up to {max} characters")));
             }
         }
         if let Some(image) = slide.get("image") {
