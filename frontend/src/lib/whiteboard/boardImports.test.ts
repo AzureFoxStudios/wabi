@@ -67,6 +67,10 @@ describe('a new picture lies behind the ones that are there', () => {
 		const first = box(100, 100, 480, 360), second = placed(box(100, 100, 480, 360), first), third = placed(box(100, 100, 480, 360), first, second);
 		expect([second, third]).toEqual([box(132, 132, 480, 360), box(164, 164, 480, 360)]);
 	});
+	test('and from under one of nearly its size', () => {
+		const wide = box(100, 100.07, 480, 269.86), next = placed(box(100, 100, 480, 270), wide);
+		expect(next).toEqual(box(132, 132, 480, 270));
+	});
 	test('and stays in the middle when it shows around the other, or nothing is there', () => {
 		expect(placed(box(100, 100, 480, 360), box(300, 240, 80, 80))).toEqual(box(100, 100, 480, 360));
 		expect(placed(box(100, 100, 480, 360), box(700, 100, 480, 360))).toEqual(box(100, 100, 480, 360));
