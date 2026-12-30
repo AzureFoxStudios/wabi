@@ -274,3 +274,38 @@ async fn only_the_name_the_app_was_given_leads_to_a_connection() {
     }
     member.still_works().await;
 }
+
+#[tokio::test]
+async fn a_message_under_another_name_or_after_signing_out_goes_nowhere() {
+    let place = place().await;
+    let owner = place.state.owner_user_id.read().await.unwrap() as u64;
+    let room = place.state.wdb.create_channel("Talk", ChannelKind::Text, owner, false).await.unwrap();
+    place.state.wdb.add_channel_member(&room, owner, MemberRole::Member).await.unwrap();
+    let message = |text: &str| format!("42{}", json!(["message", { "channelId": room, "clientMessageId": text, "text": text }]));
+    let texts = || async { place.state.wdb.list_messages_typed(&room, 100).await.unwrap().into_iter().map(|kept| kept.content).collect::<Vec<_>>() };
+
+    let mut member = Client::signed_in(&place.app, &place.member).await;
+    assert_eq!(member.post(message("mine")).await, StatusCode::OK);
+    member.event("message-accepted").await;
+    let inner = place.state.socket_io().unwrap().sockets()[0].id.to_string();
+    let path = format!("/socket.io/?EIO=4&transport=polling&sid={inner}");
+    assert_eq!(Client::ask(&place.app, Method::POST, &path, message("not mine")).await.0, StatusCode::BAD_REQUEST);
+    member.still_works().await;
+
+    let signed_out = Request::post("/api/auth/logout")
+        .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 3210))))
+        .header("authorization", format!("Bearer {}", place.member))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(place.app.clone().oneshot(signed_out).await.unwrap().status(), StatusCode::OK);
+    // The first request may still find the connection, with nobody signed in on it. That ends it.
+    let first = member.post(message("too late")).await;
+    let mut refused = first == StatusCode::BAD_REQUEST;
+    for _ in 0..100 {
+        if refused { break; }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        refused = member.post(message("too late")).await == StatusCode::BAD_REQUEST;
+    }
+    assert!(refused, "the name still leads somewhere");
+    assert_eq!(texts().await, ["mine"]);
+}
