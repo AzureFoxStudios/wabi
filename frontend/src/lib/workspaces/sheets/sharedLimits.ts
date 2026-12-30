@@ -12,7 +12,7 @@ import type { ProtectedRange } from '../bridge';
 import type { CfRule } from './conditional';
 
 /** The names the server uses (RULES in workspace_sheets.rs). */
-export type SheetRule = 'functions' | 'underline' | 'color' | 'colorRules' | 'times';
+export type SheetRule = 'functions' | 'underline' | 'color' | 'colorRules' | 'times' | 'whole';
 /** The server's answer; null while it has never answered this device. */
 export type Takes = ReadonlySet<string> | null;
 
@@ -23,7 +23,7 @@ export class NotTaken extends Error {
 }
 /** What isn't a function goes by a name from the language files. */
 export const THINGS: Record<Exclude<SheetRule, 'functions'>, string> = {
-    underline: 'office.sheets.thing_underline', color: 'office.sheets.thing_color', colorRules: 'office.sheets.thing_color_rules', times: 'office.sheets.thing_times'
+    underline: 'office.sheets.thing_underline', color: 'office.sheets.thing_color', colorRules: 'office.sheets.thing_color_rules', times: 'office.sheets.thing_times', whole: 'office.sheets.thing_whole'
 };
 
 const shared = new WeakMap<Y.Map<unknown>, Takes>();
@@ -40,6 +40,7 @@ function* functionsIn(expr: Expr): Iterable<string> {
     if (expr.type === 'call') yield expr.name;
     for (const part of parts(expr)) yield* functionsIn(part);
 }
+const hasWhole = (expr: Expr): boolean => expr.type === 'range' ? !!expr.whole : parts(expr).some(hasWhole);
 /** Every server's limit on one formula: 48 steps deep, 512 parts, and 64 levels as stored (it lies on the fifth). */
 export function fitsShared(expr: Expr): boolean {
     let count = 0;
@@ -51,6 +52,7 @@ export function fitsShared(expr: Expr): boolean {
 export function admitFormula(data: Y.Map<unknown>, expr: Expr | undefined): void {
     if (!expr || !shared.has(data)) return;
     if (!fitsShared(expr)) throw new NotTaken('long', true);
+    if (hasWhole(expr)) need(data, 'whole');
     for (const name of functionsIn(expr)) if (!FIRST_FUNCTIONS.includes(name)) need(data, 'functions', name);
 }
 const isTime = (style: CellStyle) => style.format === 'time' || style.format === 'datetime';
@@ -88,8 +90,9 @@ export function refusedIn(data: Y.Map<unknown>, takes: Takes): NotTaken[] {
         const ops = sheet.get('ops') as Y.Map<CellVersion>, styles = sheet.get('styles') as Y.Map<CellStyle>;
         for (const { cell, expression } of ops.values()) {
             if (!expression) continue;
-            if (!fitsShared(expression)) { if (!long) refuse('long', placeOf(sheet, cell)); long = true; }
-            else if (!takes?.has('functions')) for (const name of functionsIn(expression)) if (!FIRST_FUNCTIONS.includes(name)) refuse('functions', name);
+            if (!fitsShared(expression)) { if (!long) refuse('long', placeOf(sheet, cell)); long = true; continue; }
+            if (!takes?.has('whole') && hasWhole(expression)) refuse('whole');
+            if (!takes?.has('functions')) for (const name of functionsIn(expression)) if (!FIRST_FUNCTIONS.includes(name)) refuse('functions', name);
         }
         for (const style of styles.values()) for (const rule of NEWER_STYLES) if (style[rule] && !takes?.has(rule)) refuse(rule);
         if (!takes?.has('times') && [...styles.values()].some(isTime)) refuse('times');

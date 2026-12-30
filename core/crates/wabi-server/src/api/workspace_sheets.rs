@@ -11,7 +11,14 @@ type Result<T> = std::result::Result<T, AppError>;
 /// taken. `GET /workspace/capabilities` names it (`sheetRules`). One refused
 /// thing holds up everything typed after it, so the page leaves out of a shared
 /// spreadsheet what the server does not name here. New things need a new name.
-pub(super) const RULES: [&str; 4] = ["functions", "underline", "color", "colorRules"];
+pub(super) const RULES: [&str; 6] = [
+    "functions",
+    "underline",
+    "color",
+    "colorRules",
+    "times",
+    "whole",
+];
 /// Colour rules on one sheet. The page stops at 50; two people can add theirs
 /// at the same moment, and neither may end up with a sheet that is refused.
 const MAX_COLOR_RULES: usize = 100;
@@ -163,7 +170,11 @@ fn expression(value: &Value, depth: usize, count: &mut usize) -> Result<()> {
         }
         Some("ref") => reference(value)?,
         Some("range") => {
-            allowed(value, &["type", "from", "to"])?;
+            allowed(value, &["type", "from", "to", "whole"])?;
+            // A:A and 1:1 grow with the sheet; the corners stay for older pages.
+            if !value["whole"].is_null() && value["whole"] != "columns" && value["whole"] != "rows" {
+                return Err(bad("Invalid formula range"));
+            }
             reference(&value["from"])?;
             reference(&value["to"])?;
         }
@@ -243,8 +254,10 @@ fn style(value: &Value) -> Result<()> {
         optional_bool(&value[flag])?;
     }
     if !value["format"].is_null()
-        && !["general", "number", "percent", "currency", "text", "date"]
-            .contains(&value["format"].as_str().unwrap_or(""))
+        && ![
+            "general", "number", "percent", "currency", "text", "date", "time", "datetime",
+        ]
+        .contains(&value["format"].as_str().unwrap_or(""))
     {
         return Err(bad("Invalid number format"));
     }

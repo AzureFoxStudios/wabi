@@ -2,7 +2,11 @@ import {ARITY} from './formulaFunctions';
 /** A deliberately bounded calculation contract. Unsupported expressions stay errors, never zero. */
 export type Scalar=string|number|boolean|null;
 export interface Ref {type:'ref';sheet:string;row:string;column:string;absoluteRow:boolean;absoluteColumn:boolean;}
-export type Expr={type:'value';value:Scalar}|Ref|{type:'range';from:Ref;to:Ref}|{type:'unary';op:string;value:Expr}|{type:'binary';op:string;left:Expr;right:Expr}|{type:'call';name:string;args:Expr[]};
+/**
+ * A:A and 1:1 are ranges that say `whole`: they grow with the sheet. Their corners still name the first and last
+ * cell of the day they were written, so a page that knows nothing of `whole` calculates that range.
+ */
+export type Expr={type:'value';value:Scalar}|Ref|{type:'range';from:Ref;to:Ref;whole?:'columns'|'rows'}|{type:'unary';op:string;value:Expr}|{type:'binary';op:string;left:Expr;right:Expr}|{type:'call';name:string;args:Expr[]};
 export interface Axis {id:string;position:number;removed?:boolean;}
 export interface CellVersion {id:string;cell:string;input:string;parents:string[];expression?:Expr;parseError?:string;literal?:Scalar;cached?:Scalar;imported?:boolean;}
 export interface SheetSnapshot {id:string;name:string;rows:Axis[];columns:Axis[];cells:Record<string,CellVersion[]>;}
@@ -20,6 +24,7 @@ export const FORMULA_FUNCTIONS=new Set(Object.keys(ARITY));
 interface Token{kind:string;text:string;}
 function tokenize(input:string):Token[]{const result:Token[]=[];let at=0;while(at<input.length){const rest=input.slice(at);const space=/^\s+/.exec(rest);if(space){at+=space[0].length;continue;}let m:RegExpExecArray|null;
     if((m=/^"(?:[^"]|"")*"/.exec(rest)))result.push({kind:'string',text:m[0]});
+    else if((m=/^(?:'(?:[^']|'')+'!|[A-Za-z_][A-Za-z0-9_ ]*!|)(?:\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?[1-9]\d*:\$?[1-9]\d*)(?![A-Za-z0-9_.(:$!])/.exec(rest)))result.push({kind:'whole',text:m[0]});
     else if((m=/^(?:'(?:[^']|'')+'!|[A-Za-z_][A-Za-z0-9_ ]*!|)\$?[A-Za-z]{1,4}\$?[1-9]\d*/.exec(rest))&&!/^[A-Za-z0-9_]/.test(rest.slice(m[0].length)))result.push({kind:'ref',text:m[0]});
     else if((m=/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/.exec(rest)))result.push({kind:'number',text:m[0]});
     else if((m=/^[A-Za-z_][A-Za-z0-9_.]*/.exec(rest)))result.push({kind:'name',text:m[0].toUpperCase()});
@@ -36,11 +41,17 @@ export function parseFormula(input:string,book:WorkbookSnapshot,sheetId:string,k
     if(input.length>8192)throw new FormulaError('#LIMIT!');const tokens=tokenize(input.slice(1));let at=0,depth=0,next=0;
     const peek=()=>tokens[at]?.kind;const take=(kind?:string)=>{const token=tokens[at++];if(!token||(kind&&token.kind!==kind))throw new FormulaError('#PARSE!');return token;};
     function reference(text:string,defaultSheet=sheetId):Ref{if(known)return known[next++]??fail('#REF!');const split=text.lastIndexOf('!');let id=defaultSheet,address=text;if(split>=0){let name=text.slice(0,split);if(name.startsWith("'"))name=name.slice(1,-1).replaceAll("''","'");const matches=book.sheets.filter(s=>s.name.toLowerCase()===name.toLowerCase());if(matches.length!==1)throw new FormulaError('#REF!');id=matches[0].id;address=text.slice(split+1);}const m=/^(\$?)([A-Za-z]+)(\$?)(\d+)$/.exec(address);const sheet=book.sheets.find(s=>s.id===id);if(!m||!sheet)throw new FormulaError('#REF!');const row=sheet.rows[Number(m[4])-1],column=sheet.columns[columnIndex(m[2])];if(!row||!column)throw new FormulaError('#REF!');return{type:'ref',sheet:id,row:row.id,column:column.id,absoluteRow:!!m[3],absoluteColumn:!!m[1]};}
+    /** The first and the last cell there is now: `$1` and `$100` behind the letters, `$A` and `$T` before the numbers. */
+    function whole(text:string):Expr{
+        const cut=text.lastIndexOf('!')+1,[a,b]=text.slice(cut).split(':'),columns=/[A-Za-z]/.test(a),from=reference(text.slice(0,cut)+(columns?`${a}$1`:`$A${a}`)),sheet=book.sheets.find(item=>item.id===from.sheet);
+        return{type:'range',from,to:reference(columns?`${b}$${sheet?.rows.length||1}`:`$${columnName((sheet?.columns.length||1)-1)}${b}`,from.sheet),whole:columns?'columns':'rows'};
+    }
     function expression(min=0):Expr{if(++depth>48)throw new FormulaError('#LIMIT!');let left:Expr;const token=take();
         if(token.kind==='+'||token.kind==='-')left={type:'unary',op:token.kind,value:expression(SIGN)};
         else if(token.kind==='('){left=expression();take(')');}
         else if(token.kind==='number')left={type:'value',value:Number(token.text)};
         else if(token.kind==='string')left={type:'value',value:token.text.slice(1,-1).replaceAll('""','"')};
+        else if(token.kind==='whole')left=whole(token.text);
         else if(token.kind==='ref'){const from=reference(token.text);if(peek()===':'){take(':');left={type:'range',from,to:reference(take('ref').text,from.sheet)};}else left=from;}
         else if(token.kind==='name'&&['TRUE','FALSE'].includes(token.text)&&peek()!=='(')left={type:'value',value:token.text==='TRUE'};
         else if(token.kind==='name'&&FORMULA_FUNCTIONS.has(token.text)){take('(');const args:Expr[]=[];if(peek()!==')'){do{args.push(expression());if(peek()!==',')break;take(',');}while(args.length<128);}take(')');left={type:'call',name:token.text,args};}
@@ -63,10 +74,15 @@ export function asImported(version:CellVersion):Expr|undefined{
 }
 export function renderFormula(expr:Expr,book:WorkbookSnapshot,currentSheet:string):string{
     function ref(r:Ref){const sheet=book.sheets.find(s=>s.id===r.sheet),row=sheet?.rows.findIndex(x=>x.id===r.row)??-1,column=sheet?.columns.findIndex(x=>x.id===r.column)??-1;if(!sheet||row<0||column<0)return '#REF!';return(r.sheet===currentSheet?'':`'${sheet.name.replaceAll("'","''")}'!`)+(r.absoluteColumn?'$':'')+columnName(column)+(r.absoluteRow?'$':'')+(row+1);}
+    function whole(e:Expr&{type:'range'}):string{
+        const columns=e.whole==='columns',sheet=book.sheets.find(s=>s.id===e.from.sheet),at=(r:Ref)=>(columns?sheet?.columns.findIndex(x=>x.id===r.column):sheet?.rows.findIndex(x=>x.id===r.row))??-1;
+        const name=(r:Ref)=>((columns?r.absoluteColumn:r.absoluteRow)?'$':'')+(columns?columnName(at(r)):at(r)+1);
+        return !sheet||at(e.from)<0||at(e.to)<0?'#REF!':(sheet.id===currentSheet?'':`'${sheet.name.replaceAll("'","''")}'!`)+`${name(e.from)}:${name(e.to)}`;
+    }
     // Brackets only where they change the meaning: "=A1*10" comes back as typed, not as "=(A1*10)". Powers get
     // them too where people read them in more than one way: "=-2^2" comes back as "=(-2)^2".
     const strength=(e:Expr)=>e.type==='binary'?STRENGTH[e.op]:e.type==='unary'?SIGN:99;
-    function print(e:Expr):string{switch(e.type){case'value':return typeof e.value==='string'?`"${e.value.replaceAll('"','""')}"`:e.value===null?'0':String(e.value).toUpperCase();case'ref':return ref(e);case'range':return `${ref(e.from)}:${ref(e.to)}`;
+    function print(e:Expr):string{switch(e.type){case'value':return typeof e.value==='string'?`"${e.value.replaceAll('"','""')}"`:e.value===null?'0':String(e.value).toUpperCase();case'ref':return ref(e);case'range':return e.whole?whole(e):`${ref(e.from)}:${ref(e.to)}`;
         case'unary':{const operand=print(e.value);return e.op+(strength(e.value)<SIGN?`(${operand})`:operand);}
         case'binary':{const p=STRENGTH[e.op],left=print(e.left),right=print(e.right),unclear=e.op==='^'&&strength(e.left)<=SIGN;return(strength(e.left)<p||unclear?`(${left})`:left)+e.op+(strength(e.right)<=p?`(${right})`:right);}
         case'call':return `${e.name}(${e.args.map(print).join(',')})`;}}

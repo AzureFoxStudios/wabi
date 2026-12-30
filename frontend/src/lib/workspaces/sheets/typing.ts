@@ -209,11 +209,11 @@ const DAYS = new Set(['DATE', 'TODAY', 'EDATE', 'EOMONTH']), SAME = new Set(['SU
 const formatOf = ({ format, precision, currency }: CellStyle): CellStyle | null =>
 	!format || format === 'general' || format === 'text' ? null : { format, ...(precision === undefined ? {} : { precision }), ...(currency ? { currency } : {}) };
 /** The format a new formula takes from the cells it uses, as Excel does: a sum of money is money, a day plus 7 a day. */
-export function resultFormat(expr: Expr, styleAt: (ref: Ref) => CellStyle): CellStyle | null {
+export function resultFormat(expr: Expr, styleAt: (ref: Ref, whole?: 'columns' | 'rows') => CellStyle): CellStyle | null {
 	const of = (part: Expr): CellStyle | null => {
 		switch (part.type) {
 			case 'ref': return formatOf(styleAt(part));
-			case 'range': return formatOf(styleAt(part.from));
+			case 'range': return formatOf(styleAt(part.from, part.whole));
 			case 'unary': return of(part.value);
 			case 'call': {
 				if (DAYS.has(part.name)) return { format: 'date' };

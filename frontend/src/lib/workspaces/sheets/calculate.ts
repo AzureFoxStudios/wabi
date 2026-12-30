@@ -172,6 +172,14 @@ export function calculate(book: WorkbookSnapshot, now?: Date): Calculation {
 		const page = pages.get(ref.sheet), row = page?.rowAt.get(ref.row), column = page?.columnAt.get(ref.column);
 		return page === undefined || row === undefined || column === undefined ? fail('#REF!') : { page, row, column };
 	}
+	/** A:A and 1:1, as long or as wide as the sheet is now. */
+	function strip({ from, to, whole }: Expr & { type: 'range' }): Area {
+		const page = pages.get(from.sheet), at = (ref: Ref) => (whole === 'columns' ? page?.columnAt.get(ref.column) : page?.rowAt.get(ref.row));
+		const a = at(from), b = at(to);
+		if (!page || a === undefined || b === undefined || from.sheet !== to.sheet) return fail('#REF!');
+		const first = Math.min(a, b), count = Math.abs(a - b) + 1;
+		return whole === 'columns' ? new Area(page, 0, first, page.rows, count) : new Area(page, first, 0, count, page.columns);
+	}
 	function evaluate(expr: Expr): Value {
 		spend(1);
 		switch (expr.type) {
@@ -181,6 +189,7 @@ export function calculate(book: WorkbookSnapshot, now?: Date): Calculation {
 				return new Area(page, row, column, 1, 1);
 			}
 			case 'range': {
+				if (expr.whole) return strip(expr);
 				const a = place(expr.from), b = place(expr.to);
 				if (a.page !== b.page) fail('#REF!');
 				return new Area(a.page, Math.min(a.row, b.row), Math.min(a.column, b.column), Math.abs(a.row - b.row) + 1, Math.abs(a.column - b.column) + 1);
