@@ -440,6 +440,71 @@ Who speaks is heard on this device and said by nobody else. `speakingUsers` hold
 `frontend/scripts/call-people-browser-smoke.mjs` checks all of this in real
 browser pages. One of them has no `RTCPeerConnection`, as the Linux app.
 
+## Pictures over the relay, and a weak line (2026-12-30)
+
+Voices, pictures and chat share the one Socket.IO connection, and what is handed
+over leaves it in order. So a picture that goes out faster than the line carries
+it holds up every word behind it. The rule is: **the voice never waits for a
+picture.** On a line that gets weak a picture gets smaller, then it is one now
+and then, then there is none, and it comes back by itself.
+
+| File in `frontend/src/lib/` | |
+|---|---|
+| `callLine.ts` | How much is on its way to the server, for all calls of a connection |
+| `pictureBrake.ts` | The sizes of a picture, and how much room it gets |
+| `pictureSender.ts`, `pictureClock.ts` | Take the pictures of a camera or screen and encode them |
+| `pictureReceiver.ts` | Puts the pictures of somebody else in order and paints them |
+| `pictureViewer.ts` | Notices that the pictures of the others are too much for this line |
+| `wabidbVideoLane.ts` | One lane for each call; puts all of this together |
+| `pictureWire.ts` | The messages |
+
+**The own line.** A browser does not say how much still waits in a WebSocket. So
+marks go along between the pieces of a picture (`wabidb-ping` with a number, the
+Authority answers `wabidb-pong` with the same one). An answered mark says that
+everything before it has arrived, and one that comes later than on a quiet moment
+says how long a word waits now. Above 120 ms fewer bytes may be under way. An
+Authority that never answers leaves only the queue of the browser to look at.
+
+**The line of whoever watches.** Every piece carries the clock of its sender
+(`at`). When the pieces take longer than the quickest one did, and the Authority
+answers late as well, it is this person's own line. Their app then says 0 (`room`), until
+what is under way has come through. How fast it came says what the line carries;
+the voices keep their part of that, and `room` says what is left for pictures, in
+bytes a second. When the smallest picture has no room either, there is none for 30
+seconds, then one more try, then none for twice as long, two minutes at most.
+
+In a call of two the picture gives way as far as it takes. In a voice room or
+group everybody gets the same picture, so there it stops at a floor: a camera of
+320x180 with 6 pictures a second, a shared screen with 4 in full size, because
+text has to stay readable for the others. Below that floor the voices of the
+weak one still come late; `wabidb-pictures` (an Authority that can leave pictures
+out for one connection) is there for that, and no page uses it yet.
+
+**Words in `wabidb-media`** that the Authority passes on as they are. An older app
+passes over them; one from late December 2026 reads the last two as "switched off":
+
+| Word | |
+|---|---|
+| `ended: true`, no `source`, `ask: 'full'` | I have nothing to build on, send a full picture. `of` names one |
+| the same with `room` | So many bytes a second may your pictures take on my line, 0 is none for now |
+| `weak: 'small'` or `'still'` on a picture | Why it is not what it should be |
+| `again: true` on a picture | Nothing new in it, only for somebody who has none yet |
+| `ended: true` with `source` and `goesOn` | It goes on in another shape: a phone was turned |
+| `ended: true` with `source` and `why: 'line'` | No room for it for now |
+
+A full picture goes out when somebody asks, and for apps that cannot ask every 3
+seconds (camera), 8 (screen) or 30 (a screen on which nothing moves).
+
+**Behind another tab** a page gets no animation frames and its timers come once a
+second. A worker gives the beat instead.
+
+What people see is in `wabidbPictureTrouble`: small, still, off, or nothing comes
+although the camera is on. Every tile of a call shows it in a few words.
+
+Checks in real browser pages: `picture-holds-browser-smoke.mjs` and
+`weak-line-browser-smoke.mjs` in `frontend/scripts/`. `slow-line.mjs` gives one
+person a slow, long or dead line.
+
 ## Socket replacement and group readmission (2026-09-08)
 
 SocketManager creates a **new Socket.IO object** on reconnect. Joining its media
