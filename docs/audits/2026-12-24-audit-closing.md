@@ -64,7 +64,7 @@ them (Server Center tells you). Each closed finding has a test, and for 54 rows 
   [`findings-closing.json`](evidence/2026-12-authz/results/findings-closing.json) for programs.
   `scripts/tests/test_findings_closing.py` fails when a finding has no end, or when a test it names is gone. The old
   `findings.json` was not changed.
-- "Taken out" means: the part of Wabi it was about is gone since, so there is nothing left to test (since 30 December 2026, two rows).
+- "Taken out" means: the part of Wabi it was about is gone since, so there is nothing left to test (since 30 December 2026, three rows).
 - "The rule" means: it is meant so, and the row says who decided it. An answer of the owner is quoted by its number in
   [the plan](../plans/2026-12-08-authorization-adjudication.md#answers-to-the-numbered-questions-owner-2026-12-10).
 - The proof of the tests: 54 rows had their protection taken out of the code in the night of this page, and their
@@ -205,8 +205,8 @@ Each of these can be changed again without loss.
 | dm-privacy#6 | info | closed | The list gives private chats as a number only (owner, answer 29). | `bot_channel_list_counts_private_chats_without_naming_them` | `3f0a147` |
 | dm-privacy#9 | info | closed | The reset stays the way back in; it is written down and the member is told (owner, answer 10). Whoever resets could still sign in as them. | `staff_reset_is_recorded_and_announced_until_the_member_sets_a_password` | `269aa26` |
 | field#1 | info | **repaired** | Somebody who is no admin any more sees no positions. They may still end the session. Off by default. | `a_demoted_leader_no_longer_sees_where_people_are` | `ba8468ce` |
-| gap-archive-export-restore-content#4 | info | closed | A copy that is only for looking never gets the sign-in key (owner, answer 43). The copy to a second server, which this was about first, was taken out on 30 December 2026. | `inactive_restore_holds_no_signing_key` | `2caa109` `df84325f3` |
-| gap-consensus-recovery-transport#3 | info | the rule | The design trusts enrolled partners, who may fail but do not cheat: docs/architecture/CHECKPOINT_AVAILABILITY_PROPOSAL.md. Experimental, off by default. |  |  |
+| gap-archive-export-restore-content#4 | info | closed | The backup of a stopped server, unpacked only for looking, holds no sign-in key (owner, answer 43). A live backup keeps it, on purpose (answer 42). The copy to a second server, which this was about first, was taken out on 30 December 2026. | `inactive_restore_holds_no_signing_key` | `2caa109` `df84325f3` |
+| gap-consensus-recovery-transport#3 | info | taken out | The part of Wabi this was about, the copy to a second server, was taken out on 30 December 2026. |  | `df84325f3` |
 | gap-socketio-outside-rate-limit#3 | info | the rule | Blocked addresses are read from a file at the start, so no connection is open yet when a block begins. Nothing in the app writes one. |  |  |
 | gap-tauri-ipc-boundary#4 | info | the rule | Inside its own window the app is one program. What keeps foreign script out is the content policy, now held by a test. | `test_no_foreign_script` | `ba8468ce` |
 | nodes#3 | info | the rule | Owner, 9 December: setting up helper machines stays with the owner and admins. A code of a banned or former admin lets nobody in. | `a_pairing_code_is_worth_what_its_maker_is_worth_now` | `408e7ee` |
