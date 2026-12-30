@@ -71,10 +71,9 @@ pub(crate) fn only_own_pages<R: Runtime>(
 ) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     move |invoke| {
         let webview = invoke.message.webview_ref();
-        let development = cfg!(debug_assertions);
-        let allowed = sent_by_own_page(invoke.message.headers(), development)
+        let allowed = sent_by_own_page(invoke.message.headers(), DEV_SERVER_IS_OURS)
             && webview.url().is_ok_and(|url| {
-                may_call(webview.label(), &url, invoke.message.command(), development)
+                may_call(webview.label(), &url, invoke.message.command(), DEV_SERVER_IS_OURS)
             });
         if !allowed {
             invoke.resolver.reject(REFUSED);
@@ -84,24 +83,33 @@ pub(crate) fn only_own_pages<R: Runtime>(
     }
 }
 
+/// Whether the dev server counts as Wabi's own page: only under `tauri dev`. That this is a debug build
+/// does not say it, because the Android app that people install is one too, and on a phone any other
+/// app may answer at that address.
+const DEV_SERVER_IS_OURS: bool = cfg!(debug_assertions) && tauri::is_dev();
+
 /// A file dropped on a window opens in it where the page does not stop that, and
-/// Wabi would be gone. No page of ours ever goes to a file. On Android no other
-/// site either (`may_show`).
+/// Wabi would be gone. No page of ours ever goes to a file. On Android nothing at all
+/// but our own pages (`may_show`).
 pub(crate) fn never_show_files<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("never-show-files").on_navigation(|webview, url| {
         use tauri::Manager;
         // Nor to the door of the private tunnel: it would turn the window away, and Wabi would be gone.
-        may_show(url, cfg!(target_os = "android"), cfg!(debug_assertions)) && webview.try_state::<crate::tailcat::TailcatState>().is_none_or(|door| door.key_header(url).is_none())
+        may_show(url, cfg!(target_os = "android")) && webview.try_state::<crate::tailcat::TailcatState>().is_none_or(|door| door.key_header(url).is_none())
     }).build()
 }
 
 /// On Android the microphone and the camera are given to the app, and the part
 /// that shows the page (wry's `RustWebChromeClient`) hands them to whatever page
-/// asks. A site opened in Wabi's window could listen, so none gets in: a link to
-/// one opens in the person's browser (`outsideLinks.ts`).
-fn may_show(url: &Url, android: bool, development: bool) -> bool {
-    let another_site = matches!(url.scheme(), "http" | "https") && !is_own_page(url, development);
-    url.scheme() != "file" && !(android && another_site)
+/// asks. A site opened in Wabi's window could listen, so none gets in. Nor does a
+/// link for another program (`mailto:`): the window would show an error in place of
+/// Wabi. The page hands both on to the phone (`outsideLinks.ts`).
+fn may_show(url: &Url, android: bool) -> bool {
+    if android {
+        is_own_page(url, false) || url.as_str() == "about:blank"
+    } else {
+        url.scheme() != "file"
+    }
 }
 
 #[cfg(test)]
@@ -112,24 +120,30 @@ mod tests {
     fn a_window_never_opens_a_file_of_the_computer() {
         for (url, may) in [("file:///home/someone/notes.txt", false), ("FILE:///C:/x", false), ("tauri://localhost/", true), ("http://tauri.localhost/", true), ("about:blank", true)] {
             for android in [false, true] {
-                assert_eq!(may_show(&Url::parse(url).unwrap(), android, false), may, "{url}");
+                assert_eq!(may_show(&Url::parse(url).unwrap(), android), may, "{url}");
             }
         }
     }
 
     #[test]
-    fn on_android_no_other_site_gets_into_the_window_that_may_listen() {
+    fn on_android_nothing_but_wabi_gets_into_the_window_that_may_listen() {
         for (url, may) in [
             ("https://example.com/", false),
             ("http://192.168.1.5:3001/uploads/a.png", false),
             ("http://tauri.localhost:8080/", false),
             ("https://tauri.localhost.evil.invalid/", false),
+            // Never the dev server, although this is no release: neither is the app people install.
             ("http://localhost:5173/", false),
+            // Each of these would be an error page, or text of whoever wrote the link.
+            ("mailto:somebody@example.com", false),
+            ("tel:123", false),
+            ("steam://run/1", false),
+            ("data:text/html,hello", false),
             ("http://tauri.localhost/personal", true),
         ] {
-            assert_eq!(may_show(&Url::parse(url).unwrap(), true, false), may, "{url}");
+            assert_eq!(may_show(&Url::parse(url).unwrap(), true), may, "{url}");
             // The computer's window has other locks (`linux_media.rs`, the system's own question).
-            assert!(may_show(&Url::parse(url).unwrap(), false, false), "{url}");
+            assert!(may_show(&Url::parse(url).unwrap(), false), "{url}");
         }
     }
 

@@ -2,6 +2,7 @@ import { get } from 'svelte/store';
 import { releasePeerMicrophones, replacePeerMicrophone } from './peerMicrophone';
 import { requestVoiceAdmission, requestGroupCallAnswer, requestGroupCallStart, requestGroupCallReadmission } from './voiceAdmission';
 import { _, currentLocale } from './i18n';
+import { refusedOnPhone } from './refusedOnPhone';
 import { getVoiceAdmission, isMutedByRoom, keepRoomMute, keptRoomMute, setMutedByRoom, updateVoiceRestrictions, voiceAdmissionBlocksMicrophone } from './voiceAdmissionState';
 import { voiceRestrictionText } from './voiceRestrictionText';
 import { VoiceTimeoutError, voiceTimeoutText } from './voiceTimeout';
@@ -4063,7 +4064,7 @@ function handleMediaError(error: DOMException | Error, action: string) {
 		return;
 	}
 	if (error instanceof DOMException && error.name === 'NotAllowedError') {
-		showToast(`Permission denied: Please allow camera and microphone access to ${action === 'starting' ? 'start' : 'answer'} a call.`, 'error');
+		showToast(refusedOnPhone('microphone') ?? `Permission denied: Please allow camera and microphone access to ${action === 'starting' ? 'start' : 'answer'} a call.`, 'error');
 	} else if (error instanceof DOMException && error.name === 'NotFoundError') {
 		showToast(`No camera or microphone found to ${action === 'starting' ? 'start' : 'answer'} the call.`, 'error');
 	} else if (

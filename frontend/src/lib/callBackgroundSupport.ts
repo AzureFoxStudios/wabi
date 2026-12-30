@@ -18,8 +18,9 @@ import { resumeCallAudioGraph } from './callAudioGraph';
  *   resumed when the app is visible again.
  *
  * None of this can keep capture alive on platforms that suspend background
- * microphones (notably iOS PWAs); the installed APK/desktop app is the answer
- * there. Everything degrades silently when an API is missing.
+ * microphones: iOS, and Android for its own app as well, because that has no
+ * foreground service. The desktop app is the answer there. Everything degrades
+ * silently when an API is missing.
  */
 export interface CallBackgroundDeps {
 	active: Readable<boolean>;

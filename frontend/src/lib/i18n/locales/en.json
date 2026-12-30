@@ -10744,6 +10744,11 @@
     "room_gone": "in a room that is not in your list ({id})",
     "unnamed": "Bot {id}"
   },
+  "refused_on_phone": {
+    "microphone": "Wabi may not use the microphone. Allow it in your phone's settings: Apps › Wabi › Permissions.",
+    "camera": "Wabi may not use the camera. Allow it in your phone's settings: Apps › Wabi › Permissions.",
+    "both": "Wabi may not use the microphone or the camera. Allow both in your phone's settings: Apps › Wabi › Permissions."
+  },
   "phone_share": {
     "title": "Share to Wabi",
     "hint": "Nothing is sent yet. This goes into the message box of the room you choose. There you can look at it again and send it.",

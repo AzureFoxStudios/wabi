@@ -1,7 +1,7 @@
-// The Android app, played in a browser with a made-up native part: a link to another site goes to the
-// phone's own browser and Wabi stays where it is, and what a save button saves goes to the share sheet.
-// The window's own lock and the way out of the app are Rust and Kotlin: src-tauri/src/own_page.rs has
-// tests, PhoneSharePlugin.kt needs a phone.
+// The Android app, played in a browser with a made-up native part: a link to another site is handed to
+// the phone, what a save button saves goes to the share sheet, and who refused the microphone reads
+// where to change that. That Wabi stays in its window meanwhile does not show here, because a browser
+// opens another tab: MainActivity.kt sees to it, and src-tauri/src/own_page.rs has tests of its own.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
@@ -37,7 +37,6 @@ try {
 	await context.addInitScript(nativePart);
 	const page = await app.tab(context, owner);
 	const asked = (command) => page.evaluate((command) => window.asked.filter(([one]) => one === command).map(([, args]) => args), command);
-	const stays = page.url();
 
 	await page.getByRole('button', { name: 'Channels', exact: true }).last().click();
 	await page.getByRole('button', { name: /links/ }).first().click();
@@ -47,12 +46,11 @@ try {
 		getSocket().emit('message', { channelId, clientMessageId: crypto.randomUUID(), type: 'text', text: '[a site](https://example.com/a?b=1) and [a mail](mailto:somebody@example.com)' });
 	}, room);
 	for (const name of ['a site', 'a mail']) await page.getByRole('link', { name, exact: true }).last().tap();
-	await until('both links are handed to other apps', async () => {
+	await until('both links are handed to the phone', async () => {
 		const opened = (await asked('open_external_url')).map(({ url }) => url);
 		return JSON.stringify(opened) === JSON.stringify(['https://example.com/a?b=1', 'mailto:somebody@example.com']) || opened;
 	});
-	assert.equal(page.url(), stays, 'Wabi is still in its window');
-	console.log('ok  a link to another site leaves Wabi where it is');
+	console.log('ok  a link to another site and a mail link are handed to the phone');
 
 	await page.evaluate(() => {
 		const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob(['my notes'], { type: 'text/plain' })), download: 'notes.txt' });
@@ -64,7 +62,13 @@ try {
 	});
 	assert.equal(await page.getByText('downloads folder').count(), 0, 'nothing claims a download');
 	console.log('ok  a save button opens the share sheet with the file');
-	console.log('PASS: links and saving in the Android app');
+
+	await page.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('no', 'NotAllowedError'); }; });
+	await page.locator('.composer:visible').getByRole('button', { name: 'Attach a file' }).tap();
+	await page.getByRole('menuitem', { name: 'Record audio' }).tap();
+	await page.getByText("Allow it in your phone's settings").waitFor();
+	console.log('ok  after a no it says where to change that');
+	console.log('PASS: links, saving and a refused microphone in the Android app');
 } catch (error) {
 	await app.failed();
 	throw error;

@@ -10744,6 +10744,11 @@
     "room_gone": "en una sala que no está en tu lista ({id})",
     "unnamed": "Bot {id}"
   },
+  "refused_on_phone": {
+    "microphone": "Wabi no puede usar el micrófono. Permítelo en los ajustes del teléfono: Aplicaciones › Wabi › Permisos.",
+    "camera": "Wabi no puede usar la cámara. Permítelo en los ajustes del teléfono: Aplicaciones › Wabi › Permisos.",
+    "both": "Wabi no puede usar el micrófono ni la cámara. Permite los dos en los ajustes del teléfono: Aplicaciones › Wabi › Permisos."
+  },
   "phone_share": {
     "title": "Compartir en Wabi",
     "hint": "Todavía no se envía nada. Esto va al cuadro de mensaje de la sala que elijas. Allí puedes verlo otra vez y enviarlo.",

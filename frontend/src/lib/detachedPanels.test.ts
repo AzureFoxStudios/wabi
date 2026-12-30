@@ -10,9 +10,9 @@ class Storage {
 const location = { origin: 'https://app.example', hostname: 'app.example', protocol: 'https:', port: '', pathname: '/', href: 'https://app.example/' };
 const win: Record<string, unknown> = { location, addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }), innerWidth: 1440, innerHeight: 900 };
 Object.assign(globalThis, { window: win, location, localStorage: new Storage(), sessionStorage: new Storage(), document: { visibilityState: 'visible', addEventListener() {}, documentElement: { dataset: {}, classList: { toggle() {}, add() {}, remove() {} }, style: { setProperty() {} } }, querySelector: () => null } });
-let desktop = false;
+let desktop = false, phone = false;
 mock.module('$app/environment', () => ({ browser: true, building: false, dev: false }));
-mock.module('$lib/tauri-platform', () => ({ isDesktopTauri: () => desktop, isTauriRuntime: () => desktop }));
+mock.module('$lib/tauri-platform', () => ({ isDesktopTauri: () => desktop, isMobileTauri: () => phone, isTauriRuntime: () => desktop || phone }));
 const windows = writable(true);
 mock.module('$lib/motion/animationQuality', () => ({ windowsEnabled: windows }));
 mock.module('$lib/i18n', () => ({ _: readable((key: string) => key) }));
@@ -67,4 +67,11 @@ test('"Keep panels inline" does what it says: no panel or room is offered a wind
 		expect([canOpenInWindow(chat), canOpenDetachedPanel()]).toEqual([false, false]);
 	}
 });
-afterEach(() => { desktop = false; windows.set(true); });
+// It would come in place of Wabi, or not at all.
+test('the app on a phone has one window and offers no other', () => {
+	const chat = channelPanelManifest({ id: 'c1', name: 'general' })!;
+	setConfiguredServerUrl('https://a.example', true);
+	phone = true;
+	expect([canOpenInWindow(chat), canOpenDetachedPanel()]).toEqual([false, false]);
+});
+afterEach(() => { desktop = phone = false; windows.set(true); });

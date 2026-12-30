@@ -8,7 +8,7 @@ import { brandName } from '$lib/branding';
 import { channelIdOfPanel, channelPanelManifest } from './channelDockPanelIds';
 import { liftPanel } from './layoutStoreRightPanel';
 import { getServerUrl, serverIsThisWindowsOnly } from './serverUrl';
-import { isDesktopTauri } from './tauri-platform';
+import { isDesktopTauri, isMobileTauri } from './tauri-platform';
 import type { Channel } from './socket-types';
 import { windowsEnabled } from './motion/animationQuality';
 import { toast } from './toast';
@@ -24,9 +24,9 @@ const standsAlone = (panel: PanelKind): boolean => panel.source === 'core' && ST
 /**
  * Whether a window of its own would work, so that no menu offers one that does not. Settings › Layout
  * & panels "Keep panels inline" (on by itself on weak devices) rules them out, and so does a server
- * address that a new desktop window would not know.
+ * address that a new desktop window would not know. The app on a phone has one window.
  */
-export const canOpenDetachedPanel = (): boolean => get(windowsEnabled) && !(isDesktopTauri() && serverIsThisWindowsOnly());
+export const canOpenDetachedPanel = (): boolean => get(windowsEnabled) && !isMobileTauri() && !(isDesktopTauri() && serverIsThisWindowsOnly());
 
 export function canOpenInWindow(panel: PanelKind): boolean {
 	return standsAlone(panel) && canOpenDetachedPanel();

@@ -47,6 +47,7 @@
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import type { StageHeaderAction } from '$lib/stageHeader';
 	import { isMobile } from '$lib/layoutStoreStates';
+	import { isMobileTauri } from '$lib/tauri-platform';
 	import { toast } from '$lib/toast';
 	import '../workspace.css';
 	import '../slides.css';
@@ -485,7 +486,8 @@
 	}
 	const exports = $derived.by((): MenuEntry[] => [
 		{ id: 'pptx', label: 'PPTX subset (.pptx)', icon: 'download', hint: 'Visible slides · no speaker notes', onSelect: () => void run(exportPptx, "Couldn't export the PPTX", 'Preparing the PPTX…') },
-		{ id: 'pdf', label: 'Audience PDF', icon: 'download', hint: 'Visible slides · through the print dialog', onSelect: () => void run(printPdf, "Couldn't open the print view") },
+		// It prints from a window of its own, and the app on a phone has only one.
+		...(isMobileTauri() ? [] : [{ id: 'pdf', label: 'Audience PDF', icon: 'download', hint: 'Visible slides · through the print dialog', onSelect: () => void run(printPdf, "Couldn't open the print view") } satisfies MenuEntry]),
 		{ id: 'notes', label: 'Private notes backup (.json)', icon: 'download', hint: 'Your speaker notes · keep it private', onSelect: () => attempt(exportPrivate, "Couldn't save the notes backup") }
 	]);
 

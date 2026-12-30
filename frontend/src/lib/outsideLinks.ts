@@ -2,7 +2,8 @@
  * Links, in the desktop app and the Android app.
  *
  * The app's window has no address bar and no way back, so another site must not
- * load in it, and `target="_blank"` does nothing there. Web, mail and phone links
+ * load in it, and `target="_blank"` does nothing there (on Android `MainActivity.kt`
+ * sees to that). Web, mail and phone links
  * go to the person's own programs through the native `open_external_url`. A file
  * of a community stays in Wabi (`openUpload.ts`).
  *
@@ -18,6 +19,7 @@ import { currentServer } from './fileLinks/uploadLinkStore';
 import { addressForBrowser } from './tailcatConnection';
 import { closedToOthers } from './tunnelDoor';
 import { isUploadAddress, openUploadAndTell } from './openUpload';
+import { getTauriPlatform } from './tauri-platform';
 
 export type LinkPlace =
 	/** Not ours to touch: our own page, an anchor, something made in the app (`blob:`). */
@@ -46,9 +48,14 @@ type Deps = {
 	failed: (place: LinkPlace) => void;
 	openFile: (url: string, options: { view?: boolean; save?: boolean; name?: string }) => Promise<void>;
 	save?: (name: string, blob: Blob | Promise<Blob>) => Promise<void>;
+	/** The most bytes `save` takes. */
+	most?: number;
 	isFile?: (url: URL) => boolean;
 	server?: () => string;
 };
+
+/** There is no save window there: the share sheet takes files, of any size. */
+const onAndroid = (): boolean => getTauriPlatform() === 'android';
 
 async function openNatively(url: string): Promise<void> {
 	const { invoke } = await import('@tauri-apps/api/core');
@@ -67,12 +74,12 @@ async function saveAndTell(name: string, bytes: Blob | Promise<Blob>): Promise<v
 	if (phase === 'cancelled') return;
 	const [{ toast }, { _ }, { get }] = await Promise.all([import('./toast'), import('./i18n'), import('svelte/store')]);
 	const done = phase === 'saved' ? 'file_saved' : phase === 'download-requested' ? 'file_downloads' : 'save_failed';
-	toast(get(_)(`outside_link.${done}`), done === 'save_failed' ? { tone: 'error' } : {});
+	toast(get(_)(done === 'save_failed' && onAndroid() ? 'phone_share.failed' : `outside_link.${done}`), done === 'save_failed' ? { tone: 'error' } : {});
 }
 
 export function installOutsideLinks(
 	view: Window & typeof globalThis = window,
-	deps: Deps = { open: openNatively, failed: (place) => void tellFailed(place), openFile: openUploadAndTell, save: saveAndTell }
+	deps: Deps = { open: openNatively, failed: (place) => void tellFailed(place), openFile: openUploadAndTell, save: saveAndTell, most: onAndroid() ? Infinity : undefined }
 ): () => void {
 	const doc = view.document;
 	const parse = (written: string): URL | null => {
@@ -96,7 +103,7 @@ export function installOutsideLinks(
 		if (!url) return false;
 		const known = bytesAt(url.href);
 		// What is too big for the save window goes the browser's way, which works everywhere but on macOS.
-		if (known && known.size > MAX_NATIVE_EXPORT_BYTES) return false;
+		if (known && known.size > (deps.most ?? MAX_NATIVE_EXPORT_BYTES)) return false;
 		if (!known && !savesFrom(url)) return false;
 		void deps.save!(name || lastPart(url.pathname) || 'file', known ?? download(url));
 		return true;
