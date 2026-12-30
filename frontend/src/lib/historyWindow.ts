@@ -41,6 +41,16 @@ export function cutWindow(rows: Message[], keep: 'oldest' | 'newest', max = WIND
 	return { rows: [...kept, ...rows.filter(isLocalRow)], cut: true };
 }
 
+/**
+ * The rows held and those that are new, by time. Two of the same millisecond stay in the order the
+ * server has them in: a page from further back goes in front of what is held, any other behind it.
+ */
+export function inTimeOrder(held: Message[], fresh: Message[]): Message[] {
+	const time = (row?: Message) => Number(row?.timestamp) || 0;
+	const olderFirst = Boolean(held.length && fresh.length) && time(fresh[0]) <= time(held[0]);
+	return (olderFirst ? [...fresh, ...held] : [...held, ...fresh]).sort((left, right) => time(left) - time(right));
+}
+
 /** A page that takes the place of what was shown, with the rows only this device has behind it. */
 export function replaceWindow(rows: Message[], page: Message[]): Message[] {
 	const ids = new Set(page.map((row) => row.id));

@@ -37,7 +37,7 @@ import { editRefusalText, limitRefusalText, sendRefusalText } from './limitRefus
 import { messageDeliveries, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
 import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
-import { isLocalRow } from './historyWindow';
+import { inTimeOrder, isLocalRow } from './historyWindow';
 import { inRuns, isRun, roomsInView, rowsAt, runsOf, withoutRooms } from './historyRuns';
 import { channels, currentChannel, joinChannel, descendantIds, _updatePinnedChannels, readLastChannel, persistLastChannel, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
 import { accessPolicyUpdateRefreshesRooms, type ChannelAccessPolicyUpdate } from './channelAccessEvents';
@@ -120,20 +120,13 @@ function dedupeMessagesKeepOrder(items: Message[]): Message[] {
 }
 
 function mergeHistoryMessages(existing: Message[], incoming: Message[]): Message[] {
-	const merged = [...existing];
+	const held = [...existing], fresh: Message[] = [];
 	for (const message of incoming) {
-		const index = merged.findIndex((candidate) => isSameMessageRow(candidate, message));
-		if (index >= 0) merged[index] = mergeMessageRow(merged[index], message);
-		else merged.push(message);
+		const index = held.findIndex((candidate) => isSameMessageRow(candidate, message));
+		if (index >= 0) held[index] = mergeMessageRow(held[index], message);
+		else fresh.push(message);
 	}
-	merged.sort((left, right) => {
-		const time = (Number(left.timestamp) || 0) - (Number(right.timestamp) || 0);
-		if (time) return time;
-		const sequence = (Number((left as Message & { commitSeq?: number }).commitSeq) || 0) -
-			(Number((right as Message & { commitSeq?: number }).commitSeq) || 0);
-		return sequence;
-	});
-	return dedupeMessagesKeepOrder(merged);
+	return dedupeMessagesKeepOrder(inTimeOrder(held, fresh));
 }
 
 /** Collapse list items that would crash Svelte keyed {#each} blocks. */
