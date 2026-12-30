@@ -2349,8 +2349,9 @@ async fn two_files_under_one_name_are_two_messages_and_a_file_sent_again_is_one(
     let file = |url: &str| json!({"channelId": room, "clientMessageId": "c1", "type": "file", "fileUrl": url, "fileName": "a.png", "fileSize": 3});
     let mut ids = vec![];
     // The last one is the first again, with another signature.
-    for url in ["/uploads/a.png?lk=1", "/uploads/b.png", "/uploads/a.png?lk=2"] {
-        sender.emit("message", file(url)).await;
+    let signed = |sign: &str| format!("/uploads/a.png?lk=1&le=1&lu=2&lsi=x&li=3&ls={}", sign.repeat(32));
+    for url in [signed("0c"), "/uploads/b.png".into(), signed("0d")] {
+        sender.emit("message", file(&url)).await;
         ids.push(sender.event("message-accepted").await["messageId"].clone());
     }
     assert_ne!(ids[0], ids[1]);
