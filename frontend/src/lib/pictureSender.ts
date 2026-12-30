@@ -95,9 +95,14 @@ export class PictureSender {
 	private sourceShape = '';
 	private firstLogged = false;
 
-	constructor(readonly source: PictureKind, private readonly host: PictureSenderHost, first: { step: PictureStep; kilobits: number } | null) {
+	/** Shape of the pictures that another camera sent until now, in place of which this one comes. */
+	private readonly shapeBefore: number;
+
+	constructor(readonly source: PictureKind, private readonly host: PictureSenderHost, first: { step: PictureStep; kilobits: number } | null, before?: PictureSender) {
 		this.step = first?.step ?? null;
 		this.kilobits = first?.kilobits ?? 0;
+		this.shapeBefore = before?.canvas ? before.canvas.width / before.canvas.height : 0;
+		this.largest = before?.largest ?? 0;
 	}
 
 	owns(stream: MediaStream): boolean { return this.stream === stream; }
@@ -273,7 +278,8 @@ export class PictureSender {
 				if (this.seq && !settled) return; // a window that is being dragged larger: wait until it rests
 				this.reshape(size);
 			} else if (this.changed) this.configure();
-			ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+			// A camera that was let go, because another one is about to come, gives black. The last picture stands here still.
+			if (this.stream?.getVideoTracks().some((track) => track.readyState !== 'ended')) ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 			const full = this.fullWanted, timestamp = Math.round((now - this.startedAt) * 1000);
 			if (this.fresh) this.again = false;
 			else if (full) this.again = this.seq > 0;
@@ -301,9 +307,9 @@ export class PictureSender {
 	}
 
 	private reshape({ width, height }: { width: number; height: number }): void {
-		const canvas = this.canvas!, before = canvas.width / canvas.height, points = width * height;
+		const canvas = this.canvas!, before = this.seq ? canvas.width / canvas.height : this.shapeBefore, points = width * height;
 		// Older apps draw everything into the first picture they got, its shape and its size: they begin anew with this one.
-		if (this.seq && (Math.abs(before / (width / height) - 1) > 0.05 || points > this.largest * 1.1)) {
+		if (before && (Math.abs(before / (width / height) - 1) > 0.05 || points > this.largest * 1.1)) {
 			this.drop();
 			this.host.say({ source: this.source, goesOn: true });
 		}

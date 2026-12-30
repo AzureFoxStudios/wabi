@@ -141,8 +141,9 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 
 	/** `direct: false`: an app that has no connections from browser to browser, as the Linux app.
 	 *  `line`: this person's own line, see slow-line.mjs; `me.line.change` makes it worse or better.
-	 *  `tones`: the microphone hears tones by the clock, for `me.listens`. See call-sound.mjs. */
-	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false, direct = true, line, tones = false, viewport = { width: 1280, height: 800 } } = {}) {
+	 *  `tones`: the microphone hears tones by the clock, for `me.listens`. See call-sound.mjs.
+	 *  `touch`: a device for fingers, as a phone. */
+	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false, direct = true, line, tones = false, viewport = { width: 1280, height: 800 }, touch = false } = {}) {
 		if (old) {
 			assert.ok(oldRoot, 'WABI_CALL_TEST_OLD_APP names no older copy of the app');
 			oldApp ??= await serveOld(oldRoot);
@@ -151,7 +152,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 		account ??= await (registering = registering.catch(() => undefined).then(() => guest ? visitor(name) : api.register(name)));
 		const own = line && await slowLine(server.origin, line);
 		if (own) { lines.push(own); account = { ...account, origin: own.origin }; }
-		const context = await browser.newContext({ viewport, permissions: ['microphone', 'camera'] });
+		const context = await browser.newContext({ viewport, isMobile: touch, hasTouch: touch, permissions: ['microphone', 'camera'] });
 		if (own) await context.exposeFunction('__door', own.candidate);
 		if (tones) await context.addInitScript(playTones, TONES);
 		await context.addInitScript(({ account, route, guest, relayOnly, direct, through }) => {

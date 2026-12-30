@@ -2,7 +2,7 @@
 	The call dock (design contract §7.26, §8.12): one floating pill at the bottom centre of the call.
 	- Desktop bar: Mic, Sound, Camera, Share screen, Record, More, a hairline, then "Leave" (danger,
 	  labelled). Phones (the compact dock): Mic, Sound, More, Leave, and it never clips. While the
-	  camera is on and says which way it looks, there is a key that turns it around.
+	  camera of a phone or tablet is on, there is a key that turns it around.
 	- Toggles keep one name and report their state with aria-pressed; a muted mic shows the
 	  mic-off glyph in --w-danger.
 	- Record opens two rows, with pictures or sound only; while it runs the same key stops it.
@@ -41,8 +41,10 @@
 	export let isVideoOff: boolean = false;
 	export let isSharing: boolean = false;
 	export let canScreenShare: boolean = false;
-	/** The camera is on, and there is one on the other side of the device. */
+	/** The camera of a phone or tablet is on, and says which way it looks. */
 	export let canTurnCamera: boolean = false;
+	/** A media server opens the camera itself: there is none to pick then. */
+	export let listCameras: boolean = true;
 	export let captureAvailable: boolean = false;
 	export let captureBusy: boolean = false;
 
@@ -253,25 +255,27 @@
 			{:else}
 				<!-- Toggle buttons (aria-pressed): choosing a row switches the device, so arrow keys must
 				     not switch it while you browse. -->
-				<div class="device-group" role="group" aria-labelledby={`${dockId}-cameras`}>
-					<span class="device-group-title w-kicker" id={`${dockId}-cameras`}>{$_('calls.camera')}</span>
-					{#if cameras.length === 0}
-						<p class="device-picker-empty">{devices.video.length ? $_('call.cameras_later') : $_('call.no_camera')}</p>
-					{:else}
-						{#each cameras as device, index (device.deviceId)}
-							<button
-								type="button"
-								class="device-option"
-								aria-pressed={selectedCameraId === device.deviceId}
-								on:click={() => handleDeviceClick('videoinput', device.deviceId)}
-							>
-								<Icon name={deviceIcon('camera')} size={16} />
-								<span class="device-label">{deviceLabel(device, index)}</span>
-								<span class="device-check" aria-hidden="true"><Icon name="check" size={16} /></span>
-							</button>
-						{/each}
-					{/if}
-				</div>
+				{#if listCameras}
+					<div class="device-group" role="group" aria-labelledby={`${dockId}-cameras`}>
+						<span class="device-group-title w-kicker" id={`${dockId}-cameras`}>{$_('calls.camera')}</span>
+						{#if cameras.length === 0}
+							<p class="device-picker-empty">{devices.video.length ? $_('call.cameras_later') : $_('call.no_camera')}</p>
+						{:else}
+							{#each cameras as device, index (device.deviceId)}
+								<button
+									type="button"
+									class="device-option"
+									aria-pressed={selectedCameraId === device.deviceId}
+									on:click={() => handleDeviceClick('videoinput', device.deviceId)}
+								>
+									<Icon name={deviceIcon('camera')} size={16} />
+									<span class="device-label">{deviceLabel(device, index)}</span>
+									<span class="device-check" aria-hidden="true"><Icon name="check" size={16} /></span>
+								</button>
+							{/each}
+						{/if}
+					</div>
+				{/if}
 
 				<div class="device-group" role="group" aria-labelledby={`${dockId}-mics`}>
 					<span class="device-group-title w-kicker" id={`${dockId}-mics`}>{$_('audio_settings.microphone')}</span>

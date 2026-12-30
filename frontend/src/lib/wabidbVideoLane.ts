@@ -288,11 +288,11 @@ export class WabidbVideoLane {
     }
     // Replacement retires the old sender before any await, including a sender
     // still selecting a codec. An old finally may not remove its replacement.
-    const replaces = this.senders.has(source), now = performance.now();
+    const before = this.senders.get(source), now = performance.now();
     this.stopLocalVideoSource(source, false);
     if (!this.senders.size && now - this.shownAt > KNOWN_FOR_MS) this.room.value = this.voices.thin ? roomFor(smallest(source).step) : FIRST_ROOM;
     const first = stepFor(source, shareOf(source, this.roomForPictures, [...this.senders.keys(), source]), null);
-    const sender = new PictureSender(source, this.host, first);
+    const sender = new PictureSender(source, this.host, first, before);
     this.senders.set(source, sender);
     this.shownAt = now;
     this.heed(now); // somebody may have said before what their line takes
@@ -310,7 +310,7 @@ export class WabidbVideoLane {
     } catch (error) {
       sender.stop();
       if (this.senders.get(source) === sender) this.senders.delete(source);
-      if (replaces && !this.senders.has(source)) { // nothing follows the earlier picture
+      if (before && !this.senders.has(source)) { // nothing follows the earlier picture
         this.say({ source });
         setLocalPreview(this, source, null);
       }

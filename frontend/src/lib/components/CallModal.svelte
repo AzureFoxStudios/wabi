@@ -34,6 +34,7 @@
 		toggleVideo,
 		turnCamera,
 		cameraFacing,
+		sfuMediaActive,
 		startScreenShare,
 		stopScreenShare,
 		canScreenShare,
@@ -139,6 +140,9 @@
 
 	/** Developer instruments (spatial seat debug, relay counters) exist only in dev builds (§9.4). */
 	const isDevBuild = import.meta.env.DEV;
+
+	/** A phone or a tablet: one camera on each side. On a computer the list of cameras is the way, and its only one may also say "user". */
+	const forFingers = window.matchMedia('(pointer: coarse)').matches;
 
 	let callNotification: Notification | null = null;
 	let lastIncomingCallToken: string | null = null;
@@ -1361,7 +1365,8 @@
 				onToggleMute={handleToggleMute}
 				onToggleDeafen={handleToggleDeafen}
 				onToggleVideo={handleToggleVideo}
-				canTurnCamera={$cameraFacing !== null}
+				canTurnCamera={forFingers && $cameraFacing !== null && !$sfuMediaActive}
+				listCameras={!$sfuMediaActive}
 				onTurnCamera={() => void turnCamera()}
 				onToggleScreenShare={handleToggleScreenShare}
 				onTogglePresenterOverlay={togglePresenterOverlay}

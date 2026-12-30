@@ -316,8 +316,11 @@ async function requestAudioSourceStream(mode: EffectiveAudioProcessingMode): Pro
 	throw lastError instanceof Error ? lastError : new Error('Unable to capture microphone audio');
 }
 
-/** `wish` is the camera that somebody asked for in this call. When it does not start it is the usual one: its settings say which. */
-export async function requestCameraStream(wish?: MediaTrackConstraints): Promise<MediaStream> {
+/** The camera that somebody asked for in a call. */
+export type CameraWish = { deviceId: { exact: string } } | { facingMode: { exact: 'user' | 'environment' } };
+
+/** `wish`: the one asked for in this call. When it does not start it is rather the one from `before` than the usual one; its settings say which. */
+export async function requestCameraStream(wish?: CameraWish, before?: string): Promise<MediaStream> {
 	assertMediaDevicesAvailable();
 	const preferredCameraId = getPreferredCameraDeviceId();
 	const attempts: Array<{
@@ -327,6 +330,7 @@ export async function requestCameraStream(wish?: MediaTrackConstraints): Promise
 	}> = [];
 
 	if (wish) attempts.push({ label: 'camera of this call', video: { ...CAMERA_CONSTRAINTS, ...wish } });
+	if (before) attempts.push({ label: 'camera in use until now', video: { ...CAMERA_CONSTRAINTS, deviceId: { exact: before } } });
 
 	if (preferredCameraId) {
 		attempts.push({

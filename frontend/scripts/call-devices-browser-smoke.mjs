@@ -96,14 +96,14 @@ const phoneCameras = ({ page }) => page.evaluate(() => {
 		return new MediaStream([opened(canvas.captureStream(15).getVideoTracks()[0], side)]);
 	};
 });
-/** Notes from now on which camera is on this person's call screen, one after the other. "none": there is no picture. */
+/** Notes from now on which camera is on this person's call screen, one after the other. "none": there is no picture, "black": there is one, of nothing. */
 const watchCamera = ({ page }) => page.evaluate(() => {
 	const seen = window.__camera = [], ink = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
 	clearInterval(window.__watch);
 	window.__watch = setInterval(() => {
 		const video = [...document.querySelectorAll('.call-stage video')].find((one) => !one.hidden && one.videoWidth);
 		if (video) ink.drawImage(video, video.videoWidth / 2, video.videoHeight / 2, 1, 1, 0, 0, 1, 1);
-		const [red, , blue] = ink.getImageData(0, 0, 1, 1).data, now = !video ? 'none' : red > blue ? 'front' : 'back';
+		const [red, , blue] = ink.getImageData(0, 0, 1, 1).data, now = !video ? 'none' : red + blue < 60 ? 'black' : red > blue ? 'front' : 'back';
 		if (seen.at(-1) !== now) seen.push(now);
 	}, 50);
 });
@@ -174,13 +174,13 @@ try {
 		await ann.hangUp(); await lab.ended(ann, eve);
 	});
 	await step('a phone turns its camera around: the other one sees the front camera, then the back one', async () => {
-		const pia = await person('devices_pia', { viewport: { width: 390, height: 780 } });
+		const pia = await person('devices_pia', { viewport: { width: 390, height: 780 }, touch: true });
 		await phoneCameras(pia);
 		await lab.connect(pia, ben);
 		await turnsAround(pia, ben);
 	});
 	await step('the same in a call through the server', async () => {
-		const pia = await person('devices_pia_far', { viewport: { width: 390, height: 780 }, route: 'wabidb' });
+		const pia = await person('devices_pia_far', { viewport: { width: 390, height: 780 }, touch: true, route: 'wabidb' });
 		await phoneCameras(pia);
 		await lab.connect(pia, ben);
 		await turnsAround(pia, ben);
