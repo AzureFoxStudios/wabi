@@ -1427,3 +1427,221 @@ async fn text_limits_count_characters_in_every_script() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(reviewed["reviews"].as_array().unwrap().len(), 3);
 }
+
+/// One edit, as the page sends it: what it brings and deletes, and nothing else.
+fn set(doc: &Doc, key: &str, value: &Value) -> String {
+    use yrs::Map;
+    let value = yrs::Any::from_json(&value.to_string()).unwrap();
+    let data = doc.get_or_insert_map("data");
+    let mut tx = doc.transact_mut();
+    data.insert(&mut tx, key, value);
+    STANDARD.encode(tx.encode_update_v1())
+}
+fn write(doc: &Doc, name: &str, text: &str) -> String {
+    let place = doc.get_or_insert_text(name);
+    let mut tx = doc.transact_mut();
+    place.insert(&mut tx, 0, text);
+    STANDARD.encode(tx.encode_update_v1())
+}
+async fn send(app: &Router, id: &str, token: &str, update: &str) -> (StatusCode, Value) {
+    request(app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), token, json!({"vector":"","update":update,"generation":1})).await
+}
+/// What the server gives somebody who opens the file.
+async fn opened(app: &Router, id: &str, token: &str) -> (u64, Doc) {
+    let (status, value) = request(app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), token, json!({"vector":""})).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let doc = empty();
+    apply(&doc, value["delta"].as_str().unwrap());
+    (value["meta"]["sequence"].as_u64().unwrap(), doc)
+}
+fn book_in(doc: &Doc) -> Value {
+    use yrs::types::ToJson;
+    serde_json::to_value(doc.get_or_insert_map("data").to_json(&doc.transact())).unwrap()
+}
+/// A shared spreadsheet with a protected cell: (owner's token, editor's token, id, the file, its content).
+async fn sheet_with_a_protected_cell(state: &Arc<AppState>, app: &Router) -> (String, String, String, Doc, Value) {
+    let (owner, friend, _, _) = editor_shared_document(state, app).await;
+    let (to, tf) = (jwt(state, owner), jwt(state, friend));
+    let book: Value = serde_json::from_str(include_str!("fixtures/shared_sheet.json")).unwrap();
+    let sheet = document();
+    set(&sheet, "schema", &book["schema"]);
+    set(&sheet, "sheets", &book["sheets"]);
+    let id = uuid::Uuid::new_v4().to_string();
+    let (status, made) = request(app, Method::POST, "/workspace/artifacts", &to, json!({"id":id,"kind":"sheets","format":"native","mode":"live","update":encoded(&sheet)})).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let access = json!({"expectedRevision":1,"grants":{friend.to_string():"editor"},"channelId":null,"channelRole":"viewer","mode":"live"});
+    let (status, shared) = request(app, Method::POST, &format!("/workspace/artifacts/{id}/access"), &to, access).await;
+    assert_eq!(status, StatusCode::OK, "{shared}");
+    let named = |n: u64| format!("00000000-0000-4000-8000-{n:012}");
+    let ranges = json!([{"id":named(9001),"sheetId":named(1),"rows":[named(10)],"columns":[named(16)],"label":"Total"}]);
+    let (status, protected) = request(app, Method::POST, &format!("/workspace/artifacts/{id}/protection"), &to, json!({"expectedRevision":shared["meta"]["revision"],"ranges":ranges})).await;
+    assert_eq!(status, StatusCode::OK, "{protected}");
+    (to, tf, id, sheet, book)
+}
+
+/// An edit that builds on something the server never got shows nothing yet. It isn't kept for
+/// later: by then nobody would look at it any more.
+#[tokio::test]
+async fn an_edit_that_builds_on_a_missing_one_is_not_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (to, tf, id, sheet, book) = sheet_with_a_protected_cell(&state, &app).await;
+    let named = |n: u64| format!("00000000-0000-4000-8000-{n:012}");
+    let mut colored = book["sheets"].clone();
+    let rule = named(9002);
+    colored[named(1)][format!("cf:{rule}")] = json!({"id":rule,"order":99,"r0":named(10),"r1":named(10),"c0":named(16),"c1":named(16),"op":"notempty","fill":"#ffffff","color":"#ffffff"});
+
+    for (key, theirs) in [("sheets", &colored), ("schema", &json!(2))] {
+        let (sequence, _) = opened(&app, &id, &to).await;
+        // The owner writes, and that hasn't reached the server. The editor's change stands on it.
+        let owners = set(&sheet, key, &book[key]);
+        let copy = fork(&sheet);
+        let (status, answer) = send(&app, &id, &tf, &set(&copy, key, theirs)).await;
+        assert_eq!(status, StatusCode::FAILED_DEPENDENCY, "{key}: {answer}");
+        assert_eq!(opened(&app, &id, &to).await.0, sequence, "{key}: it was kept");
+        let (status, answer) = send(&app, &id, &to, &owners).await;
+        assert_eq!(status, StatusCode::OK, "{key}: {answer}");
+        assert_eq!(book_in(&opened(&app, &id, &to).await.1), book, "{key}: it took effect without a look");
+        // With everything it builds on, it is looked at like any other.
+        let (status, answer) = send(&app, &id, &tf, &encoded(&copy)).await;
+        assert!(matches!(status, StatusCode::FORBIDDEN | StatusCode::BAD_REQUEST), "{key}: {answer}");
+        // And both of them write on.
+        for (token, letter) in [(&to, "A"), (&tf, "B")] {
+            let (status, answer) = send(&app, &id, token, &write(&sheet, "title", letter)).await;
+            assert_eq!(status, StatusCode::OK, "{key}: {answer}");
+        }
+    }
+    // Something deleted that never came is the same.
+    let copy = fork(&sheet);
+    write(&copy, "title", "Gone");
+    let gone = {
+        let title = copy.get_or_insert_text("title");
+        let mut tx = copy.transact_mut();
+        title.remove_range(&mut tx, 0, 4);
+        STANDARD.encode(tx.encode_update_v1())
+    };
+    assert_eq!(send(&app, &id, &tf, &gone).await.0, StatusCode::FAILED_DEPENDENCY);
+    // Nor does a new file begin with half an edit.
+    let half = json!({"id":uuid::Uuid::new_v4().to_string(),"kind":"document","format":"markdown","mode":"live","update":gone});
+    assert_eq!(request(&app, Method::POST, "/workspace/artifacts", &to, half).await.0, StatusCode::FAILED_DEPENDENCY);
+}
+
+/// Bytes that are no text are no title, no words, no cell and no name of one.
+#[tokio::test]
+async fn text_that_is_no_text_is_refused_wherever_it_stands() {
+    const HERE: &str = "MARKMARK";
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (to, tf, id, sheet, _) = sheet_with_a_protected_cell(&state, &app).await;
+    let (sequence, _) = opened(&app, &id, &to).await;
+    let written: [(&str, fn(&Doc) -> String); 6] = [
+        ("title", |doc| write(doc, "title", HERE)),
+        ("body", |doc| write(doc, "body", HERE)),
+        ("cell", |doc| set(doc, "note", &json!(HERE))),
+        ("inside a cell", |doc| set(doc, "note", &json!([{"input":HERE}]))),
+        ("name inside a cell", |doc| set(doc, "note", &json!({HERE:1}))),
+        ("name", |doc| set(doc, HERE, &json!(1))),
+    ];
+    for (place, change) in written {
+        let good = STANDARD.decode(change(&fork(&sheet))).unwrap();
+        let at = good.windows(HERE.len()).position(|part| part == HERE.as_bytes()).expect(place);
+        // A byte that never stands in text, a letter that isn't finished, and half of a pair.
+        for wrong in [&[0xffu8][..], &[0xf0, 0x9f, 0x99], &[0xed, 0xa0, 0x80]] {
+            let mut broken = good.clone();
+            let end = at + HERE.len();
+            broken[end - wrong.len()..end].copy_from_slice(wrong);
+            let (status, answer) = send(&app, &id, &tf, &STANDARD.encode(&broken)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{place}: {answer}");
+            assert_eq!(answer["error"], "Invalid collaborative update", "{place}: it was read");
+            assert_eq!(opened(&app, &id, &to).await.0, sequence, "{place}: it was kept");
+        }
+    }
+    sheet.get_or_insert_text("title").insert(&mut sheet.transact_mut(), 0, "คน 🙂 ");
+    let (status, answer) = send(&app, &id, &tf, &encoded(&sheet)).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+fn number(mut value: u64) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while value > 127 {
+        bytes.push(value as u8 | 128);
+        value >>= 7;
+    }
+    bytes.push(value as u8);
+    bytes
+}
+/// One value under "note", the way a page writes it, with `value` as its bytes.
+fn note(value: &[u8]) -> Vec<u8> {
+    [&[1, 1, 9, 0, 0x28, 1, 4][..], b"data", &[4], b"note", &[1], value, &[0]].concat()
+}
+/// Lists in lists, each a shared one of its own. `gone`: and the outermost deleted again.
+fn nested(levels: u64, gone: bool) -> Vec<u8> {
+    let mut bytes = [&[1][..], &number(levels), &[9, 0, 0x27, 1, 4], b"data", &[4], b"note", &[0]].concat();
+    for level in 1..levels {
+        bytes.extend([&[7, 0, 9][..], &number(level - 1), &[0]].concat());
+    }
+    bytes.extend(if gone { &[1, 9, 1, 0, 1][..] } else { &[0] });
+    bytes
+}
+async fn refused_and_still_there(name: &str, updates: Vec<Vec<u8>>) {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (_, _, _, id) = editor_shared_document(&state, &app).await;
+    let owner = jwt(&state, state.owner_user_id.read().await.unwrap() as u64);
+    for update in updates {
+        let (status, answer) = send(&app, &id, &owner, &STANDARD.encode(update)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {answer}");
+        assert_eq!(opened(&app, &id, &owner).await.0, 1, "{name}: it was kept");
+    }
+}
+
+/// A few bytes that announce billions of things get no room for them.
+#[tokio::test]
+async fn an_edit_announces_no_more_than_it_brings() {
+    let many = number(1 << 32);
+    let some = number(u32::MAX as u64);
+    refused_and_still_there(
+        "counts",
+        vec![
+            note(&[&[118][..], &many].concat()),
+            note(&[&[117][..], &many].concat()),
+            [&[0, 1, 9][..], &some].concat(),
+            some.clone(),
+        ],
+    )
+    .await;
+}
+#[tokio::test]
+async fn a_state_announces_no_more_than_it_brings() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (owner, _, _, id) = editor_shared_document(&state, &app).await;
+    let vector = STANDARD.encode(number(u32::MAX as u64));
+    let (status, answer) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), &jwt(&state, owner), json!({"vector":vector})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+}
+/// Things in things in things, deeper than any file of ours.
+#[tokio::test]
+async fn an_edit_with_endless_boxes_in_boxes_is_refused() {
+    refused_and_still_there("values", vec![note(&[[117, 1].repeat(400_000), vec![126]].concat())]).await;
+}
+#[tokio::test]
+async fn an_edit_with_endless_lists_in_lists_is_refused() {
+    refused_and_still_there("lists", vec![nested(60_000, false)]).await;
+}
+#[tokio::test]
+async fn endless_lists_in_lists_can_be_deleted_again() {
+    // What counts is that the server is there afterwards. The file shows nothing of it.
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (owner, _, _, id) = editor_shared_document(&state, &app).await;
+    let token = jwt(&state, owner);
+    let (status, answer) = send(&app, &id, &token, &STANDARD.encode(nested(60_000, true))).await;
+    assert!(matches!(status, StatusCode::OK | StatusCode::BAD_REQUEST), "{answer}");
+    assert_eq!(body(&opened(&app, &id, &token).await.1), "Original คน 🙂");
+}
