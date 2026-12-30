@@ -58,6 +58,7 @@ const EXPLAINED: { where: string; why: string }[] = [
 	{ where: 'lib/styleNonce.ts: style sheet', why: 'It marks the style elements of the app; it writes no address.' },
 	{ where: 'lib/workspaces/present/files.ts: style sheet', why: 'The print page, with its pictures inside it as data:.' },
 	{ where: 'lib/workspaces/present/sceneExport.ts: style by', why: 'Sizes and colours; its pictures are loaded with an img.' },
+	{ where: 'lib/callRecordingVideo.ts: worker', why: ownFile },
 	{ where: 'lib/wabidbMediaRelay.ts: worker', why: ownFile },
 	{ where: 'lib/wabidbMediaRelay.ts: worklet', why: ownFile },
 	{ where: 'lib/workspaces/sheets/workerClient.ts: worker', why: ownFile },

@@ -154,7 +154,7 @@ export function createCallRecorder<Options, Saved>(parts: RecorderParts<Options,
 
 	function end(why: RecorderEnd): void { tell.ended(why, stop()); }
 
-	function confirm(it: Run<Options, Saved>, call: RecordedCall): void {
+	function askAgain(it: Run<Options, Saved>, call: RecordedCall): void {
 		if (it.asking || parts.now() - it.askedAt < ASK_AGAIN_MS) return;
 		it.asking = true;
 		it.askedAt = parts.now();
@@ -190,9 +190,9 @@ export function createCallRecorder<Options, Saved>(parts: RecorderParts<Options,
 			if (it.session && !sameRooms(it.call, call)) {
 				// The people in a room that is new here have not been told yet.
 				if (call!.rooms.some((room) => !it.call.rooms.includes(room))) pause(it);
-				confirm(it, call!);
+				askAgain(it, call!);
 				if (it.paused && now - it.pausedAt >= BACK_IN_CALL_MS) end('sign-refused');
-			} else if (it.session && it.shortSince !== null && now - it.askedAt >= (now - it.shortSince < BACK_IN_CALL_MS ? ASK_AGAIN_MS : ASK_SELDOM_MS)) confirm(it, call!);
+			} else if (it.session && it.shortSince !== null && now - it.askedAt >= (now - it.shortSince < BACK_IN_CALL_MS ? ASK_AGAIN_MS : ASK_SELDOM_MS)) askAgain(it, call!);
 			return;
 		}
 		if (!it.session) return; // the start is waiting for the server and hears for itself
@@ -201,7 +201,7 @@ export function createCallRecorder<Options, Saved>(parts: RecorderParts<Options,
 			if (!call) return end('call-ended');
 		}
 		if (!connected) return;
-		if (same) confirm(it, call!);
+		if (same) askAgain(it, call!);
 		if (now - it.backAt! >= BACK_IN_CALL_MS) end(same ? 'sign-refused' : 'call-ended');
 	}
 

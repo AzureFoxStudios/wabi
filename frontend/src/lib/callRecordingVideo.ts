@@ -39,11 +39,10 @@ function everyFrame(ms: number, draw: () => void): () => void {
 	let worker: Worker | null = null, timer: ReturnType<typeof setInterval> | null = null;
 	const alone = () => { worker?.terminate(); worker = null; timer ??= setInterval(draw, ms); };
 	try {
-		const address = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${ms})`], { type: 'text/javascript' }));
-		worker = new Worker(address);
+		worker = new Worker(new URL('./callRecordingClock.worker.ts', import.meta.url), { type: 'module' });
 		worker.onmessage = draw;
 		worker.onerror = alone;
-		setTimeout(() => URL.revokeObjectURL(address), 10_000);
+		worker.postMessage(ms);
 	} catch {
 		alone();
 	}
