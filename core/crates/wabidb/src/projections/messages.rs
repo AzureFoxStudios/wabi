@@ -9,7 +9,7 @@ use crate::command::EventToWrite;
 use crate::error::{Result, WabiError};
 use crate::projections::codec::readable;
 use crate::projections::handler::{DurableEvent, Projection};
-use crate::projections::{keep_times, reactions};
+use crate::projections::{deleted_rooms, keep_times, reactions};
 use crate::projections::upload_uses::{address_ends_in, Names};
 use crate::store::messages::{self as rows, flag, Found, Span, Stored};
 use crate::store::ProjectionState;
@@ -410,7 +410,23 @@ fn clear(state: &ProjectionState, room: &str, seq: u64, clear: Cleared) -> Resul
     gone.iter().try_for_each(|id| reactions::remove_all_on(state, id))
 }
 
+/// Erase the first [`MOST_AT_ONCE`] messages of a room that is gone, with their
+/// reactions. Returns how many there were.
+pub(crate) fn erase_first(state: &ProjectionState, room: &str) -> Result<usize> {
+    let gone = state.write(|sql| match rows::room(sql, room)? {
+        Some(room) => rows::erase_first(sql, room, MOST_AT_ONCE),
+        None => Ok(Vec::new()),
+    })?;
+    gone.iter().try_for_each(|id| reactions::remove_all_on(state, id))?;
+    Ok(gone.len())
+}
+
 // ---- Reading ---------------------------------------------------------------
+
+/// How many messages a room has.
+pub(crate) fn count_in(state: &ProjectionState, room: &str) -> Result<u64> {
+    state.read(|sql| rows::room(sql, room)?.map_or(Ok(0), |room| rows::count(sql, room)))
+}
 
 /// Where a page of a room begins: at a message, which is not on the page itself.
 /// It may be deleted meanwhile.
@@ -520,8 +536,10 @@ impl MessagesProjection {
     }
 
     /// Messages whose time is over, the longest overdue first and not more than
-    /// `most`; of one room only, when there is one.
+    /// `most`; of one room only, when there is one. What a deleted room still holds is
+    /// erased with the room.
     pub fn over(state: &ProjectionState, room: Option<&str>, now_micros: i64, most: usize) -> Result<Vec<Over>> {
+        let gone = deleted_rooms::to_erase(state)?;
         let found = state.read(|sql| {
             let span = match room {
                 Some(room) => match rows::room(sql, room)? {
@@ -530,7 +548,11 @@ impl MessagesProjection {
                 },
                 None => None,
             };
-            rows::over(sql, span, now_micros, most)
+            let mut leaving = Vec::new();
+            for room in &gone {
+                leaving.extend(rows::room(sql, room)?);
+            }
+            rows::over(sql, span, &leaving, now_micros, most)
         })?;
         let over = |(room, message_id, created_at_micros)| Over { room, message_id, created_at_micros };
         Ok(found.into_iter().map(over).collect())

@@ -113,6 +113,12 @@ impl Scan {
     }
 }
 
+fn end_of_rows(prefix: &[u8]) -> Result<Vec<u8>> {
+    end_of_prefix(prefix).ok_or_else(|| WabiError::InternalInvariantViolated {
+        invariant: format!("no key ends the rows of {prefix:?}"),
+    })
+}
+
 /// The smallest key above all keys that start with `prefix`. `None`: there is
 /// no such key.
 pub(crate) fn end_of_prefix(prefix: &[u8]) -> Option<Vec<u8>> {
@@ -243,15 +249,26 @@ impl ProjectionState {
     /// Remove every row whose key starts with `prefix`. Returns how many there
     /// were.
     pub(crate) fn remove_prefix(&self, table: &str, prefix: &[u8]) -> Result<usize> {
-        let Some(end) = end_of_prefix(prefix) else {
-            return Err(WabiError::InternalInvariantViolated { invariant: format!("no key ends the rows of {prefix:?}") });
-        };
+        let end = end_of_rows(prefix)?;
         self.write_with(|writing| {
             let Some(table) = writing.table(table, &self.shared) else { return Ok(0) };
             writing
                 .sql
                 .prepare_cached(&table.remove_range)
                 .and_then(|mut statement| statement.execute(params![prefix, end]))
+                .map_err(sql_error)
+        })
+    }
+
+    /// Like [`Self::remove_prefix`], but not more than the first `most` rows.
+    pub(crate) fn remove_first(&self, table: &str, prefix: &[u8], most: usize) -> Result<usize> {
+        let end = end_of_rows(prefix)?;
+        self.write_with(|writing| {
+            let Some(table) = writing.table(table, &self.shared) else { return Ok(0) };
+            writing
+                .sql
+                .prepare_cached(&table.remove_first)
+                .and_then(|mut statement| statement.execute(params![prefix, end, most as i64]))
                 .map_err(sql_error)
         })
     }

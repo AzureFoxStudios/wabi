@@ -135,6 +135,8 @@ pub(crate) struct TableSql {
     pub remove: Box<str>,
     /// Every row with `?1 <= k` and `k < ?2`.
     pub remove_range: Box<str>,
+    /// The first `?3` of them.
+    pub remove_first: Box<str>,
     pub read: ReadSql,
 }
 
@@ -162,6 +164,10 @@ impl TableSql {
             .into_boxed_str(),
             remove: format!("DELETE FROM \"{name}\" WHERE k = ?1").into_boxed_str(),
             remove_range: format!("DELETE FROM \"{name}\" WHERE k >= ?1 AND k < ?2").into_boxed_str(),
+            remove_first: format!(
+                "DELETE FROM \"{name}\" WHERE k IN (SELECT k FROM \"{name}\" WHERE k >= ?1 AND k < ?2 ORDER BY k LIMIT ?3)"
+            )
+            .into_boxed_str(),
             read: ReadSql::new(name, "k", "v"),
         })
     }

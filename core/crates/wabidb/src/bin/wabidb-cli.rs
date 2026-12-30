@@ -62,5 +62,9 @@ fn status(folder: &Path) -> Result<bool> {
     for table in found.tables {
         println!("{:>12} {:>10}  {}", table.bytes / 1000, table.rows, table.name);
     }
+    let left = inspect::left_behind(folder)?;
+    if left.messages > 0 {
+        println!("{} messages are left in {} rooms that were deleted", left.messages, left.rooms);
+    }
     Ok(true)
 }

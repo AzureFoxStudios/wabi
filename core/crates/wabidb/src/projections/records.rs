@@ -28,6 +28,7 @@ pub(crate) fn record_of(table: &str, key: &[u8], value: &[u8]) -> Option<Result<
         call_signals::INDEX_NAME => record(call_signals::decode_value(value)),
         "channel_members" => record(channel_members::decode_record(value)),
         "channels" => record(channels::decode_stored(value)),
+        deleted_rooms::TABLE => record(json::<deleted_rooms::DeletedRoom>(table, value)),
         community_roster::INDEX => record(community_roster::decode(value)),
         voice_restrictions::DEAFENS => record(voice_restrictions::decode_deafen(value)),
         voice_restrictions::MUTES => record(voice_restrictions::decode_mute(value)),

@@ -281,6 +281,14 @@ fn number_of(sql: &Connection, room: &str) -> Result<Option<(i64, i64)>> {
         .map_err(sql_error)
 }
 
+/// How many messages a room has.
+pub(crate) fn count(sql: &Connection, room: Span) -> Result<u64> {
+    sql.prepare_cached("SELECT count(*) FROM messages WHERE n BETWEEN ?1 AND ?2")
+        .and_then(|mut statement| statement.query_row([room.from, room.to], |row| row.get::<_, i64>(0)))
+        .map(|count| count as u64)
+        .map_err(sql_error)
+}
+
 /// Every room that ever had a message.
 pub(crate) fn rooms(sql: &Connection) -> Result<Vec<(String, Span)>> {
     all(sql, "SELECT id, no FROM message_rooms ORDER BY no", &[], |row| Ok((row.get(0)?, Span::room(row.get(1)?))))
@@ -354,9 +362,11 @@ pub(crate) fn delete(sql: &Connection, span: Span, at: i64, seq: u64, reason: i6
          SELECT id, n, author, created, ?3, ?4, ?5 FROM messages WHERE n BETWEEN ?1 AND ?2",
         params![span.from, span.to, at, seq as i64, reason],
     )?;
-    if lines == 0 {
-        return Ok(0);
-    }
+    if lines == 0 { Ok(0) } else { remove(sql, span) }
+}
+
+/// Remove at least one message. Its number is not used again.
+fn remove(sql: &Connection, span: Span) -> Result<usize> {
     run(
         sql,
         "UPDATE message_rooms SET last = max(last, (SELECT n & ?3 FROM messages \
@@ -364,6 +374,21 @@ pub(crate) fn delete(sql: &Connection, span: Span, at: i64, seq: u64, reason: i6
         params![span.from, span.to, LAST_PLACE, span.from >> PLACE_BITS],
     )?;
     run(sql, "DELETE FROM messages WHERE n BETWEEN ?1 AND ?2", params![span.from, span.to])
+}
+
+/// Remove the first `most` messages of a room, without a line for any of them.
+/// Returns their ids.
+pub(crate) fn erase_first(sql: &Connection, room: Span, most: usize) -> Result<Vec<String>> {
+    let first: Vec<(i64, String)> = all(
+        sql,
+        "SELECT n, id FROM messages WHERE n BETWEEN ?1 AND ?2 ORDER BY n LIMIT ?3",
+        params![room.from, room.to, at_most(most)],
+        |row| Ok((row.get(0)?, id(row, 1)?)),
+    )?;
+    if let Some((last, _)) = first.last() {
+        remove(sql, room.up_to(*last))?;
+    }
+    Ok(first.into_iter().map(|(_, id)| id).collect())
 }
 
 /// Store a message, or the line of a deleted one, that was not made here. What
@@ -505,10 +530,20 @@ macro_rules! over {
 }
 
 /// Messages whose time is over, the longest overdue first and not more than `most`;
-/// of one room only, when there is one.
-pub(crate) fn over(sql: &Connection, room: Option<Span>, now: i64, most: usize) -> Result<Vec<Over>> {
+/// of one room only, when there is one, and else of none of `not_in`.
+pub(crate) fn over(sql: &Connection, room: Option<Span>, not_in: &[Span], now: i64, most: usize) -> Result<Vec<Over>> {
     let read = |row: &Row<'_>| Ok((row.get(0)?, id(row, 1)?, row.get(2)?));
     let found: Vec<(i64, String, i64)> = match room {
+        None if !not_in.is_empty() => {
+            let mut found = Vec::new();
+            walk(sql, over!(""), params![now, -1], read, |message: (i64, String, i64)| {
+                if !not_in.iter().any(|room| (room.from..=room.to).contains(&message.0)) {
+                    found.push(message);
+                }
+                Ok(found.len() < most)
+            })?;
+            found
+        }
         None => all(sql, over!(""), params![now, at_most(most)], read)?,
         Some(room) => {
             all(sql, over!("AND n BETWEEN ?3 AND ?4 "), params![now, at_most(most), room.from, room.to], read)?

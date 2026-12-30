@@ -8,7 +8,7 @@ use crate::domain::{Channel, ChannelKind};
 use crate::store::ProjectionState;
 use crate::error::Result;
 use crate::projections::handler::{DurableEvent, Projection};
-use crate::projections::keep_times;
+use crate::projections::{deleted_rooms, keep_times};
 use crate::projections::query::{apply_limit, ChannelsFilter, QueryableProjection};
 use crate::store::rows::{self, Table};
 
@@ -193,7 +193,9 @@ impl ChannelProjection {
 
     /// Remove the channel row from the `channels` table, and how long the room
     /// kept its messages. Payload is
-    /// `{"channel_id": "..."}` (what `WdbAdapter::delete_channel` emits).
+    /// `{"channel_id": "...", "erase": {...}}` (what `WdbAdapter::delete_channel`
+    /// emits). With `erase` everything that was in the room goes too, see
+    /// `deleted_rooms`. A private chat has none, and older versions did not say it.
     fn apply_deleted(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let value: serde_json::Value = serde_json::from_slice(&event.payload).map_err(|e| {
             crate::error::WabiError::Validation {
@@ -210,7 +212,17 @@ impl ChannelProjection {
             return Ok(());
         }
         state.write(|conn| rows::delete_channel(conn, channel_id.as_bytes()))?;
-        keep_times::forget(state, channel_id)
+        keep_times::forget(state, channel_id)?;
+        match value.get("erase") {
+            Some(erase) => {
+                let erase = serde_json::from_value(erase.clone()).map_err(|e| crate::error::WabiError::Validation {
+                    command: "channels_projection".into(),
+                    reason: format!("failed to decode channel_deleted payload: {e}"),
+                })?;
+                deleted_rooms::note(state, channel_id, event.commit_seq, &erase)
+            }
+            None => Ok(()),
+        }
     }
 
     /// Merge a partial channel update (sent by the settings endpoint) into
@@ -239,12 +251,14 @@ impl ChannelProjection {
         // Ghost-row guard: an update for a channel the projection has never
         // seen must not materialize a NAMELESS row (that is what rendered
         // bare "#" / raw-id channels in the sidebar). Only create the row
-        // when the patch itself carries a usable name.
+        // when the patch itself carries a usable name. A room that somebody
+        // deleted does not come back at all.
         if existing.is_none()
-            && !patch
-                .get("name")
-                .and_then(|v| v.as_str())
-                .is_some_and(|name| !name.trim().is_empty())
+            && (deleted_rooms::get(state, &channel_id)?.is_some()
+                || !patch
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|name| !name.trim().is_empty()))
         {
             return Ok(());
         }

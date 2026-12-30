@@ -13,6 +13,7 @@ pub mod channel_members;
 pub mod channels;
 pub mod codec;
 pub mod community_roster;
+pub mod deleted_rooms;
 pub mod dm_identities;
 pub mod dm_message_recipients;
 pub mod dm_messages;

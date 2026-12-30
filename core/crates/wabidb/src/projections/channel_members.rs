@@ -117,7 +117,7 @@ pub fn encode_key(channel_id: &str, user_id: u64) -> Vec<u8> {
 }
 
 /// Key prefix shared by every member row of one channel.
-fn channel_prefix(channel_id: &str) -> Vec<u8> {
+pub(crate) fn channel_prefix(channel_id: &str) -> Vec<u8> {
     let mut prefix = Vec::new();
     prefix.extend_from_slice(&(channel_id.len() as u64).to_le_bytes());
     prefix.extend_from_slice(channel_id.as_bytes());

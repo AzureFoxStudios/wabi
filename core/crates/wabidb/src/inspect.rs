@@ -8,7 +8,7 @@ use crate::error::{Result, WabiError};
 use crate::import;
 use crate::projections::messages;
 use crate::projections::records::record_of;
-use crate::store::{self, schema, sql_error, ProjectionContentFingerprint, ProjectionState};
+use crate::store::{self, messages as rows_of_messages, rows, schema, sql_error, ProjectionContentFingerprint, ProjectionState};
 use rusqlite::Connection;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -55,6 +55,30 @@ pub fn contents(data_dir: &Path) -> Result<Contents> {
         }
         tables.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
         Ok(Contents { newest_change: schema::read_seq(sql)?, tables })
+    })
+}
+
+/// What rooms that were deleted by an older version left behind, because it took only the
+/// room off the list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LeftBehind {
+    pub rooms: u64,
+    pub messages: u64,
+}
+
+/// Counts the messages that nobody can reach any more. Those of a room that is being
+/// erased right now are among them.
+pub fn left_behind(data_dir: &Path) -> Result<LeftBehind> {
+    look(data_dir, |sql| {
+        let mut left = LeftBehind::default();
+        for (room, span) in rows_of_messages::rooms(sql)? {
+            if rows::get(sql, rows::Table::Channels, room.as_bytes())?.is_none() {
+                let messages = rows_of_messages::count(sql, span)?;
+                left.rooms += u64::from(messages > 0);
+                left.messages += messages;
+            }
+        }
+        Ok(left)
     })
 }
 

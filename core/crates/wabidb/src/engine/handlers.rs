@@ -31,6 +31,7 @@ fn own() -> Vec<Arc<dyn Projection>> {
         Arc::new(channel_members::ChannelMembersProjection),
         Arc::new(channels::ChannelProjection),
         Arc::new(community_roster::CommunityRosterProjection),
+        Arc::new(deleted_rooms::DeletedRoomsProjection),
         Arc::new(dm_identities::DmIdentitiesProjection),
         Arc::new(dm_message_recipients::DmMessageRecipientsProjection),
         Arc::new(dm_messages::DmMessagesProjection),

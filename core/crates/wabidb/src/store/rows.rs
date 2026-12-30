@@ -152,6 +152,20 @@ pub(crate) fn delete_channel_member(sql: &Connection, key: &[u8]) -> Result<usiz
     delete(sql, "DELETE FROM channel_members WHERE key = ?1", params![key])
 }
 
+/// Remove the first `most` member rows with `from <= key < to`. Returns how many.
+pub(crate) fn delete_channel_members(sql: &Connection, from: &[u8], to: &[u8], most: usize) -> Result<usize> {
+    delete(
+        sql,
+        "DELETE FROM channel_members WHERE key IN \
+         (SELECT key FROM channel_members WHERE key >= ?1 AND key < ?2 ORDER BY key LIMIT ?3)",
+        params![from, to, most as i64],
+    )
+}
+
+pub(crate) fn delete_membership_version(sql: &Connection, key: &[u8]) -> Result<usize> {
+    delete(sql, "DELETE FROM channel_membership_versions WHERE key = ?1", params![key])
+}
+
 /// Insert or replace the number of the latest change of a channel's members.
 pub(crate) fn put_membership_version(sql: &Connection, key: &[u8], record: &[u8]) -> Result<()> {
     put_record(

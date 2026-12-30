@@ -37,7 +37,9 @@ use crate::error::{DatabaseFault, Result, WabiError};
 use crate::fingerprint::root_key_name;
 use crate::inspect;
 use crate::projections::handler::{DispatchTable, DurableEvent, Projection};
-use crate::projections::{albums, channel_members, channels, forum, keep_times, server_notes, user_deletion, voice_restrictions};
+use crate::projections::{
+    albums, channel_members, channels, deleted_rooms, forum, keep_times, server_notes, user_deletion, voice_restrictions,
+};
 use crate::storage::fsync::fsync_dir_sync;
 use crate::store::{self, schema, sql_error, Opened, ProjectionState, MAX_COMMIT_SEQ};
 use log::{KeyFits, Log};
@@ -565,7 +567,7 @@ fn check_root_key(start: &Start, log: &mut Log) -> Result<()> {
 /// `read_model` or from the log; the others were ways to find a message, and the
 /// last event of every type that a version did not know. How long the rooms keep
 /// their messages was in a file of the server, and goes back into it.
-const LEFT_BEHIND: [&str; 12] = [
+const LEFT_BEHIND: [&str; 14] = [
     "messages",
     "message_versions",
     "channels",
@@ -578,11 +580,13 @@ const LEFT_BEHIND: [&str; 12] = [
     "events",
     keep_times::TABLE,
     server_notes::TABLE,
+    deleted_rooms::TABLE,
+    deleted_rooms::TO_ERASE,
 ];
 
-/// Tables that no version with a log had. It kept what is in them in files beside its data,
-/// and the server brings that over.
-const ONLY_HERE: [&str; 2] = [keep_times::TABLE, server_notes::TABLE];
+/// Tables that no version with a log had. What is in the first two it kept in files beside
+/// its data, and the server brings that over. It did not note which rooms were deleted.
+const ONLY_HERE: [&str; 4] = [keep_times::TABLE, server_notes::TABLE, deleted_rooms::TABLE, deleted_rooms::TO_ERASE];
 
 fn comes_over(table: &str) -> bool {
     // Rows of domain modules are made again from their events.
