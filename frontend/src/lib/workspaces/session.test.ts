@@ -484,6 +484,25 @@ describe('a line that comes and goes', () => {
 		}, async () => { connected.set(true); await clock.pass(6000); expect(pieces).toBe(2); expect(await names()).toEqual(['New name']); });
 		stop();
 	});
+	test('a server that asks for a moment gets the rest a moment later, also from a closed file', async () => {
+		await shared();
+		const stop = installOutbox();
+		server.answers = -1;
+		for (let index = 0; index < 45; index++) type(`k${index}`, 'x'.repeat(90_000));
+		await session.close();
+		await clock.pass(1000);
+		server.answers = 0;
+		let left = 20, at = clock.now;
+		await over(async (url, init) => {
+			left = Math.min(20, left + Math.floor((clock.now - at) / 100));
+			at = clock.now;
+			if (left < 1) return { ok: false, status: 429, headers: { get: () => null }, body: null, text: async () => '{"error":"Too many requests"}' };
+			left--;
+			return server.fetch(url, init);
+		}, async () => { connected.set(true); await clock.pass(30_000); });
+		expect(Object.keys(onServer())).toHaveLength(45);
+		stop();
+	});
 	test('Retry also sends what was typed while a question was on its way', async () => {
 		await shared();
 		let go = () => {};

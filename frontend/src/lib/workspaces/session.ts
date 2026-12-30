@@ -95,9 +95,11 @@ interface SyncResponse {meta:Meta;delta:string;reviews:Review[];accepted?:boolea
 /** Only the owner writes in a frozen file, and they decide when the others see it. */
 const mayWrite=(meta:Meta|null)=>!meta||meta.role==='owner'||meta.role==='editor'&&meta.mode==='live';
 /** One question to the server: what is new there? With `send`, changes go along. */
-function converse(scope:Scope,record:LocalArtifact,vector:Uint8Array,send:{publish:boolean;update:Uint8Array}|null,signal?:AbortSignal):Promise<SyncResponse>{
+async function converse(scope:Scope,record:LocalArtifact,vector:Uint8Array,send:{publish:boolean;update:Uint8Array}|null,signal?:AbortSignal):Promise<SyncResponse>{
     const meta=record.meta!;
-    return request<SyncResponse>(scope,`/artifacts/${record.id}/sync`,{vector:to64(vector),...(send?{update:to64(send.update),generation:meta.generation,publish:send.publish,baseSequence:meta.sequence}:{})},undefined,signal);
+    // Many pieces on a fast line: "too many requests" only means "in a moment".
+    for(let again=0;;again++)try{return await request<SyncResponse>(scope,`/artifacts/${record.id}/sync`,{vector:to64(vector),...(send?{update:to64(send.update),generation:meta.generation,publish:send.publish,baseSequence:meta.sequence}:{})},undefined,signal);}
+    catch(error){if(!(error instanceof WorkspaceError)||error.status!==429||again===5)throw error;await new Promise(resolve=>setTimeout(resolve,SOON*(again+1)));}
 }
 function sameFile(record:LocalArtifact,response:SyncResponse){if(response.meta.id!==record.id||response.meta.kind!==record.kind)throw new WorkspaceError(502,'Server returned a different workspace.');}
 /** What would go out, and under which rules. */
