@@ -14,8 +14,13 @@ export interface WabiDB {
 	enqueue(action: Omit<QueuedAction, 'id' | 'status' | 'createdAt'>): Promise<string>;
 	listQueue(filter?: QueueFilter): Promise<QueuedAction[]>;
 	markSynced(actionId: string): Promise<void>;
-	markFailed(actionId: string, error: string, retryable?: boolean): Promise<void>;
+	markFailed(actionId: string, error: string, retryable?: boolean, reason?: string): Promise<void>;
 	claimMessage(actionId: string): Promise<boolean>;
+	releaseMessage(actionId: string): Promise<void>;
+	noteAttempt(payload: MessagePayload): Promise<void>;
+	takeMessage(channelId: string, clientMessageId: string, options?: { onlyWaiting?: boolean }): Promise<QueuedAction | null>;
+	putBack(action: QueuedAction): Promise<void>;
+	onChange(listener: (here: boolean) => void): () => void;
 	retryFailed(): Promise<void>;
 	getUsage(): Promise<StorageReport>;
 	estimateDownload(scopeId: string, items: string[]): Promise<number>;
@@ -76,6 +81,17 @@ export interface QueuedAction {
 	attemptedAt?: number;
 	/** A classified rejection is stronger evidence than a missing reply. */
 	deliveryOutcome?: 'rejected' | 'unknown';
+	/** Why it was not sent, as a code: whoever reads it gets the words in their language (limitRefusal.ts). */
+	reason?: string;
+}
+
+/** What a message in the queue holds: exactly what goes out, sealed where the room is sealed. */
+export interface MessagePayload {
+	channelId: string;
+	clientMessageId: string;
+	text: string;
+	type: string;
+	[field: string]: unknown;
 }
 
 export interface QueueFilter {

@@ -38,6 +38,7 @@ import { messageDeliveries, parseMessageAcceptance, parseMessageFailure, isOwnMe
 import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
 import { isLocalRow } from './historyWindow';
+import { _askAboutUnanswered, _messageArrived, _roomArrived } from './unsentMessages';
 import { inRuns, isRun, roomsInView, rowsAt, runsOf, withoutRooms } from './historyRuns';
 import { channels, currentChannel, joinChannel, descendantIds, _updatePinnedChannels, readLastChannel, persistLastChannel, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
 import { accessPolicyUpdateRefreshesRooms, type ChannelAccessPolicyUpdate } from './channelAccessEvents';
@@ -943,6 +944,7 @@ export class SocketManager {
 				serverMembers: normalizeUserList(payload?.serverMembers).length
 			});
 			void drainOutboundQueue();
+			_askAboutUnanswered();
 			void callSocketInitialized(sock);
 		});
 		// Only the newest request may write the list: a slow older answer must not undo a newer one.
@@ -1113,6 +1115,7 @@ export class SocketManager {
 					.map((m) => m.clientMessageId)
 					.filter((id): id is string => Boolean(id && String(id).trim()))
 			);
+			const before = rowsAt(get(channelMessages), channelId);
 			// A view whose reader is further back keeps its place.
 			const keys = runsOf(channelId).filter((key) => _acceptsSnapshot(key));
 			// The latest end first: a view that has no rows of its own yet begins with it.
@@ -1126,8 +1129,12 @@ export class SocketManager {
 					if (m.clientMessageId && serverClientIds.has(m.clientMessageId)) return false;
 					return true;
 				});
-				const held = new Map(previous.filter((m) => m.id).map((m) => [String(m.id), m]));
-				const readable = sanitized.map((m) => keepE2eeRead(held.get(String(m.id || '')), m));
+				const held = new Map(previous.flatMap((m) => [m.id, m.clientMessageId].filter(Boolean).map((id) => [String(id), m] as const)));
+				const readable = sanitized.map((m) => {
+					const known = held.get(String(m.id || '')) ?? held.get(String(m.clientMessageId || ''));
+					// A restarted server has forgotten the name this device gave the message. The row goes by it.
+					return keepE2eeRead(known, known?.clientMessageId && !m.clientMessageId ? { ...m, clientMessageId: known.clientMessageId } : m);
+				});
 				const merged =
 					pendingLocal.length > 0
 						? dedupeMessagesKeepOrder([...readable, ...pendingLocal])
@@ -1135,6 +1142,7 @@ export class SocketManager {
 				return { ...state, [key]: merged };
 			});
 			for (const key of keys) _snapshotApplied(key, sanitized, payload.hasMore === true);
+			_roomArrived(channelId, sanitized, before);
 		});
 
 		on('history-loaded', (payload: {
@@ -1187,6 +1195,7 @@ export class SocketManager {
 			}));
 			// Also for a message of our own, which was drawn as it was written.
 			boundHistory(channelId);
+			_messageArrived(channelId, message.clientMessageId);
 			_aiSeenMessage(channelId, message, isOwnMessage(message, get(currentUser)));
 			if (inserted && !isOwnMessage(message, get(currentUser)) && get(currentChannel) !== channelId) {
 				_incrementUnreadCount(channelId, message.id);
@@ -1223,9 +1232,9 @@ export class SocketManager {
 			_updateOptimisticMessage(failure.channelId,
 				message => message.clientMessageId === failure.clientMessageId && isOwnMessage(message, get(currentUser)) &&
 					Boolean(message.deliveryState) && (message.deliveryOutcome !== 'rejected' || failure.outcome === 'rejected'),
-				{ deliveryState: 'failed', deliveryError: failure.error, deliveryOutcome: failure.outcome });
+				{ deliveryState: 'failed', deliveryError: failure.outcome === 'unknown' ? undefined : failure.error, deliveryOutcome: failure.outcome });
 			void getWabiDB()?.settleMessageReceipt(failure.channelId, failure.clientMessageId, realm,
-				{ status: 'failed', error: failure.error, outcome: failure.outcome }).catch(error => console.warn('[queue] Could not record message rejection', error));
+				{ status: 'failed', error: failure.error, outcome: failure.outcome, reason: failure.reason }).catch(error => console.warn('[queue] Could not record message rejection', error));
 		});
 		on('message-deleted', (payload: { channelId?: string; messageId?: string }) => {
 			if (!payload?.channelId || !payload.messageId) return;

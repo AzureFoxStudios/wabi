@@ -1,4 +1,4 @@
-import type { WabiDB, WabiDBOptions, OfflineScopeDescriptor, ScopeStatus, QueuedAction, QueueFilter, StorageReport, Query } from './types';
+import type { MessagePayload, WabiDB, WabiDBOptions, OfflineScopeDescriptor, ScopeStatus, QueuedAction, QueueFilter, StorageReport, Query } from './types';
 import { initScopeRegistry, registerScope, enableScope, disableScope, listScopes } from './scopes/registry';
 import { QueueManager } from './queue/manager';
 import type { MessageSettlement } from '$lib/messageDelivery';
@@ -17,6 +17,7 @@ class WabiDBImpl implements WabiDB {
 		if (this.opened) return;
 		initScopeRegistry();
 		this.opened = true;
+		void this.queue.forgetSynced().catch((error) => console.warn('[queue] Could not clear what was sent', error));
 	}
 
 	async close(): Promise<void> {
@@ -68,11 +69,18 @@ class WabiDBImpl implements WabiDB {
 		return this.queue.markSynced(actionId);
 	}
 
-	async markFailed(actionId: string, error: string, retryable = true): Promise<void> {
-		return this.queue.markFailed(actionId, error, retryable);
+	async markFailed(actionId: string, error: string, retryable = true, reason?: string): Promise<void> {
+		return this.queue.markFailed(actionId, error, retryable, reason);
 	}
 
 	async claimMessage(actionId: string): Promise<boolean> { return this.queue.claimMessage(actionId); }
+	async releaseMessage(actionId: string): Promise<void> { return this.queue.releaseMessage(actionId); }
+	async noteAttempt(payload: MessagePayload): Promise<void> { return this.queue.noteAttempt(payload); }
+	async takeMessage(channelId: string, clientMessageId: string, options?: { onlyWaiting?: boolean }): Promise<QueuedAction | null> {
+		return this.queue.takeMessage(channelId, clientMessageId, options);
+	}
+	async putBack(action: QueuedAction): Promise<void> { return this.queue.putBack(action); }
+	onChange(listener: (here: boolean) => void): () => void { return this.queue.onChange(listener); }
 
 	async settleMessageReceipt(channelId: string, clientMessageId: string, realm: string | null, result: MessageSettlement): Promise<void> {
 		return this.queue.settleMessageReceipt(channelId, clientMessageId, realm, result);

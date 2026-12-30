@@ -82,6 +82,25 @@ export class QueueDB {
 		});
 	}
 
+	/** Takes a record out, if it is still as expected, in one step across tabs. */
+	async takeAction(key: string, expected: (current: QueuedAction) => boolean): Promise<QueuedAction | null> {
+		await this.init();
+		if (!browser || !this.db) return null;
+		return new Promise((resolve, reject) => {
+			const tx = this.db!.transaction([QUEUE_STORE], 'readwrite');
+			const store = tx.objectStore(QUEUE_STORE);
+			let taken: QueuedAction | null = null;
+			tx.oncomplete = () => resolve(taken);
+			tx.onabort = () => reject(tx.error || new Error('Queue transaction aborted'));
+			const request = store.get(key);
+			request.onsuccess = () => {
+				if (!request.result || !expected(request.result)) return;
+				taken = request.result;
+				store.delete(key);
+			};
+		});
+	}
+
 	async getAll(): Promise<unknown[]> {
 		await this.init();
 		if (!browser || !this.db) return [];

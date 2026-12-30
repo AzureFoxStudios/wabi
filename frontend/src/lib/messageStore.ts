@@ -14,8 +14,9 @@ import { currentUser } from './presenceStore';
 import { groupMembership } from './groupAccess';
 import { authSessionGeneration, getGuestSessionId, onAuthSessionCleared } from './authSession';
 import { getServerUrl, normalizeServerUrl } from './serverUrl';
-import { messageDeliveries, UNCONFIRMED_MESSAGE } from './messageDelivery';
+import { messageDeliveries } from './messageDelivery';
 import { MESSAGE_QUEUE_OWNERSHIP_ERROR } from './wabidb/queue/groupPolicy';
+import { sendRefusalText } from './limitRefusal';
 import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, prepareIncomingE2eeMessage } from './e2ee';
 import { E2EE_OBSERVED, E2EE_READ, isE2eeObserved, isE2eeRead, keepE2eeRead, rememberE2eeRead, sealedBesideWords } from './e2eeEnvelope';
 import { shouldAttemptE2eeForChannelType } from './e2eeChannelPolicy';
@@ -321,6 +322,7 @@ export async function sendMessage(
 			timestamp: _ts, deliveryState: _state, ...sent } = optimisticMessage;
 		rememberE2eeRead(optimisticMessage, wireText, sent);
 	}
+	const payload = { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId };
 	addOwnRow(channelId, optimisticMessage);
 
 	if (db && !online) {
@@ -333,11 +335,7 @@ export async function sendMessage(
 		const canUpdate = () => sessionCurrent && authSessionGeneration(server) === generation && normalizeServerUrl(getServerUrl()) === server &&
 			groupMembership.realm() === groupRealm && getGuestSessionId() === guest && (!lease || groupMembership.current(lease));
 		try {
-			await db.enqueue({
-				scopeId: 'corechat',
-				type: 'send-message',
-				payload: { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId }
-			});
+			await db.enqueue({ scopeId: 'corechat', type: 'send-message', payload });
 			if (canUpdate()) updateOptimisticMessage(
 				channelId,
 				(m) => m.clientMessageId === clientMessageId && m.deliveryState === 'sending' &&
@@ -351,29 +349,37 @@ export async function sendMessage(
 			}
 			return { ok: true, clientMessageId, queuedOffline: true };
 		} catch (error) {
-			if (canUpdate()) updateOptimisticMessage(
-				channelId,
-				(m) => m.clientMessageId === clientMessageId,
-				{ deliveryState: 'failed', deliveryError: error instanceof Error && error.message === MESSAGE_QUEUE_OWNERSHIP_ERROR
-					? 'Not queued — offline messages require a signed-in account. Your draft is still available.'
-					: 'Not queued — local storage failed. Your draft is still available.' }
-			);
-			return { ok: false, reason: 'queue_failed' };
+			// Whoever sent it still has the words and the files: a row here would only repeat them.
+			console.warn('[queue] Could not keep a message for later:', error);
+			if (!canUpdate()) return { ok: false, reason: 'queue_failed' };
+			removeOptimisticMessage(channelId, clientMessageId);
+			const code = error instanceof Error && error.message === MESSAGE_QUEUE_OWNERSHIP_ERROR ? 'needs_account' : 'not_kept';
+			showToast(sendRefusalText({ code }) ?? 'Not sent.', 'error');
+			return { ok: false, reason: 'queue_failed', told: true };
 		} finally { unsubscribe(); }
 	}
 
 	_trackMessageDelivery(sock!, channelId, clientMessageId);
 	try {
-		sock!.emit('message', { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId });
+		sock!.emit('message', payload);
 	} catch {
 		messageDeliveries.unconfirm(sock!, { channelId, clientMessageId });
 		return { ok: false, reason: 'no_socket' };
 	}
+	// Written down while it is on its way, never before: a slow disk must not hold a message up.
+	void db?.noteAttempt(payload).catch((error) => console.warn('[queue] Could not keep what is being sent', error));
 	return { ok: true, clientMessageId };
 }
 
-export function _trackMessageDelivery(sock: object, channelId: string, clientMessageId: string,
-	onUnknown: () => void = () => {}): void {
+/** On its way, and nobody has answered: whether it arrived is being found out. */
+export const NO_ANSWER_YET = { deliveryState: 'sending', deliveryOutcome: 'unknown', deliveryError: undefined } satisfies Partial<Message>;
+
+/** Finds out what became of a message without an answer. Set by unsentMessages.ts, which imports this module. */
+let lookFor: (channelId: string, sock: object) => void = () => {};
+export function whenUnanswered(look: typeof lookFor): void { lookFor = look; }
+
+/** The server answers in time, or whether the message arrived has to be found out. */
+export function _trackMessageDelivery(sock: object, channelId: string, clientMessageId: string): void {
 	const realm = groupMembership.realm();
 	const lease = groupMembership.tracks(channelId) ? groupMembership.capture(channelId) : null;
 	const server = normalizeServerUrl(getServerUrl());
@@ -383,10 +389,9 @@ export function _trackMessageDelivery(sock: object, channelId: string, clientMes
 	const cancel = messageDeliveries.start(sock, { channelId, clientMessageId }, () => {
 		if (sessionCurrent && normalizeServerUrl(getServerUrl()) === server && groupMembership.realm() === realm &&
 			getGuestSessionId() === guest && (!lease || groupMembership.current(lease))) {
-			updateOptimisticMessage(channelId, m => m.clientMessageId === clientMessageId && m.deliveryState === 'sending',
-				{ deliveryState: 'failed', deliveryError: UNCONFIRMED_MESSAGE, deliveryOutcome: 'unknown' });
+			updateOptimisticMessage(channelId, m => m.clientMessageId === clientMessageId && m.deliveryState === 'sending', NO_ANSWER_YET);
+			lookFor(channelId, sock);
 		}
-		onUnknown();
 	}, () => unsubscribe());
 	unsubscribe = onAuthSessionCleared(clearedServer => {
 		if (normalizeServerUrl(clearedServer) === server) { sessionCurrent = false; cancel(); }

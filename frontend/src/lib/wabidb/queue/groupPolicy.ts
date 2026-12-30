@@ -23,6 +23,14 @@ function isUnownedMessage(action: Pick<QueuedAction, 'type' | 'authority'>): boo
 export const queueRejectionReason = (action: Pick<QueuedAction, 'type' | 'authority'>): string =>
   isUnownedMessage(action) ? MESSAGE_QUEUE_OWNERSHIP_ERROR : action.type === 'ban-user' ? BAN_QUEUE_ERROR : action.type === 'clear-channel-messages' ? CHANNEL_CLEAR_QUEUE_ERROR : ADMIN_ROLE_QUEUE_ACTIONS.has(action.type) ? ADMIN_ROLE_QUEUE_ERROR : CALL_QUEUE_ACTIONS.has(action.type) ? CALL_QUEUE_ERROR : GROUP_QUEUE_ERROR;
 
+/** The same as a code, for whoever reads it later (limitRefusal.ts). Undefined where only the sentence above exists. */
+export function queueRejectionCode(action: QueuedAction, membership: GroupMembership): string | undefined {
+  if (!MESSAGE_QUEUE_ACTIONS.has(action.type)) return undefined;
+  if (isUnownedMessage(action)) return 'no_account';
+  const id = (action.payload as { channelId?: unknown } | null)?.channelId;
+  return typeof id === 'string' && membership.revision(id) !== null ? 'group_changed' : 'left_group';
+}
+
 export function groupQueueDecision(action: QueuedAction, membership: GroupMembership): 'send' | 'defer' | 'reject' {
   if (action.type === 'ban-user' || action.type === 'clear-channel-messages' || GROUP_QUEUE_ACTIONS.has(action.type) || CALL_QUEUE_ACTIONS.has(action.type) || ADMIN_ROLE_QUEUE_ACTIONS.has(action.type)) return 'reject';
   // A public/DM channel is not an account boundary. Never adopt an old or guest

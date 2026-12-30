@@ -2,8 +2,8 @@
 export const UNCONFIRMED_MESSAGE = 'Delivery not confirmed. This message may have been sent; check the conversation before sending again.';
 export type MessageReceiptKey = { channelId: string; clientMessageId: string };
 export type MessageAcceptance = MessageReceiptKey & { messageId: string; timestamp: number };
-export type MessageFailure = MessageReceiptKey & { outcome: 'rejected' | 'unknown'; error: string };
-export type MessageSettlement = { status: 'synced' } | { status: 'failed'; error: string; outcome: 'rejected' | 'unknown' };
+export type MessageFailure = MessageReceiptKey & { outcome: 'rejected' | 'unknown'; error: string; reason?: string };
+export type MessageSettlement = { status: 'synced' } | { status: 'failed'; error: string; outcome: 'rejected' | 'unknown'; reason?: string };
 
 type CorrelatedMessage = { id?: string; userId?: string; senderStableId?: string; clientMessageId?: string };
 function sender(message: CorrelatedMessage): string | null {
@@ -43,9 +43,11 @@ export function parseMessageFailure(value: unknown): MessageFailure | null {
   const payload = value as MessageFailure;
   if (!receiptKey(payload)) return null;
   const rejected = payload.outcome === 'rejected';
+  const code = (value as { code?: unknown }).code;
   // An old server's unclassified failure does not prove the write never happened.
   return { channelId: payload.channelId, clientMessageId: payload.clientMessageId,
     outcome: rejected ? 'rejected' : 'unknown',
+    reason: rejected && typeof code === 'string' && code ? code.slice(0, 80) : rejected ? 'refused' : 'unconfirmed',
     error: rejected && typeof payload.error === 'string' && payload.error.trim()
       ? `Not sent: ${payload.error.slice(0,500)}` : UNCONFIRMED_MESSAGE };
 }

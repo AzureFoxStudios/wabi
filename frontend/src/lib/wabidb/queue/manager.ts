@@ -1,4 +1,4 @@
-import type { QueuedAction, QueueFilter } from '../types';
+import type { MessagePayload, QueuedAction, QueueFilter } from '../types';
 import { QueueDB } from './db';
 import { groupMembership } from '$lib/groupAccess';
 import { GROUP_QUEUE_ACTIONS, CALL_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ERROR, BAN_QUEUE_ERROR, CHANNEL_CLEAR_QUEUE_ERROR, MESSAGE_QUEUE_ACTIONS, MESSAGE_QUEUE_OWNERSHIP_ERROR } from './groupPolicy';
@@ -7,32 +7,47 @@ import type { MessageSettlement } from '$lib/messageDelivery';
 const MAX_QUEUE_SIZE = 10000;
 const MAX_FAILED_AGE_MS = 24 * 60 * 60 * 1000;
 
+type NewAction = Omit<QueuedAction, 'id' | 'status' | 'createdAt'>;
+
+const isWaiting = (action: QueuedAction): boolean => action.status === 'pending' && action.attemptedAt === undefined;
+
 export class QueueManager {
 	private db: QueueDB;
-	private _pruning = false;
+	private listeners = new Set<(here: boolean) => void>();
+	private otherTabs: BroadcastChannel | null = null;
+	/** Attempts still being written down: their answer can be faster than the disk. */
+	private noting = new Map<string, Promise<void>>();
 
 	constructor() {
 		this.db = new QueueDB();
 	}
 
-	async enqueue(action: Omit<QueuedAction, 'id' | 'status' | 'createdAt'>): Promise<string> {
+	/** Hear about every change of the queue. `here`: this tab made it. */
+	onChange(listener: (here: boolean) => void): () => void {
+		if (!this.otherTabs && typeof BroadcastChannel !== 'undefined') {
+			this.otherTabs = new BroadcastChannel('wabi-queue');
+			this.otherTabs.onmessage = () => this.tell(false);
+			(this.otherTabs as { unref?: () => void }).unref?.();
+		}
+		this.listeners.add(listener);
+		return () => { this.listeners.delete(listener); };
+	}
+	private tell(here: boolean): void { for (const listener of this.listeners) listener(here); }
+	private changed(): void {
+		this.tell(true);
+		this.otherTabs?.postMessage(null);
+	}
+
+	async enqueue(action: NewAction): Promise<string> {
 		if (action.type === 'ban-user') throw new Error(BAN_QUEUE_ERROR);
 		if (action.type === 'clear-channel-messages') throw new Error(CHANNEL_CLEAR_QUEUE_ERROR);
 		if (GROUP_QUEUE_ACTIONS.has(action.type)) throw new Error('Group membership changes require a live server confirmation');
 		if (CALL_QUEUE_ACTIONS.has(action.type)) throw new Error('Voice actions belong to the current call, not the offline queue');
 		if (ADMIN_ROLE_QUEUE_ACTIONS.has(action.type)) throw new Error(ADMIN_ROLE_QUEUE_ERROR);
-		const realm = groupMembership.realm();
-		if (MESSAGE_QUEUE_ACTIONS.has(action.type) && !realm) throw new Error(MESSAGE_QUEUE_OWNERSHIP_ERROR);
-		const channelId = (action.payload as { channelId?: unknown } | null)?.channelId;
-		const revision = typeof channelId === 'string' && groupMembership.tracks(channelId)
-			? groupMembership.revision(channelId) : undefined;
-		if (revision === null) throw new Error('You no longer have access to this group');
-		// Capture BEFORE any IndexedDB await. A later re-add is not permission
-		// to replay something composed in the previous membership lifecycle.
-		action = { ...action, authority: realm ? { realm, membershipRevision: revision } : undefined };
-		const id = crypto.randomUUID();
-		const record = this._serialize(action, id);
-		const key = `${action.scopeId}:${id}`;
+		if (MESSAGE_QUEUE_ACTIONS.has(action.type) && !groupMembership.realm()) throw new Error(MESSAGE_QUEUE_OWNERSHIP_ERROR);
+		// A message goes by its own name here, so that its row, its entry and the server's answer find each other.
+		const id = (MESSAGE_QUEUE_ACTIONS.has(action.type) && (action.payload as MessagePayload).clientMessageId) || crypto.randomUUID();
+		const record = this._serialize(this.owned(action), id);
 
 		let size = await this.db.getSize();
 		if (size >= MAX_QUEUE_SIZE) {
@@ -43,8 +58,31 @@ export class QueueManager {
 			}
 		}
 
-		await this.db.put(key, record);
+		await this.db.put(`${action.scopeId}:${id}`, record);
+		this.changed();
 		return id;
+	}
+
+	/** Whose it is, captured BEFORE any IndexedDB await. A later re-add is not permission
+	 * to replay something composed in the previous membership lifecycle. */
+	private owned(action: NewAction): NewAction {
+		const realm = groupMembership.realm();
+		const channelId = (action.payload as { channelId?: unknown } | null)?.channelId;
+		const revision = typeof channelId === 'string' && groupMembership.tracks(channelId)
+			? groupMembership.revision(channelId) : undefined;
+		if (revision === null) throw new Error('You no longer have access to this group');
+		return { ...action, authority: realm ? { realm, membershipRevision: revision } : undefined };
+	}
+
+	/** A message that leaves over a live connection right now. It stays here until the server has it. */
+	async noteAttempt(payload: MessagePayload): Promise<void> {
+		const { clientMessageId } = payload;
+		const action = this.owned({ scopeId: 'corechat', type: 'send-message', payload, attemptedAt: Date.now() });
+		if (!action.authority) return;
+		const noted = this.db.put(`corechat:${clientMessageId}`, this._serialize(action, clientMessageId));
+		this.noting.set(clientMessageId, noted);
+		try { await noted; } finally { if (this.noting.get(clientMessageId) === noted) this.noting.delete(clientMessageId); }
+		this.changed();
 	}
 
 	async listQueue(filter?: QueueFilter): Promise<QueuedAction[]> {
@@ -58,33 +96,65 @@ export class QueueManager {
 		return results;
 	}
 
-	async markSynced(actionId: string): Promise<void> {
-		const all = await this.db.getAll();
-		for (const item of all) {
-			if (!this._isQueuedAction(item)) continue;
-			if (item.id === actionId) {
-				const key = `${item.scopeId}:${item.id}`;
-				await this.db.updateAction(key, current => ({ ...current, status: 'synced', error: undefined }));
-				return;
-			}
-		}
+	private async keyOf(actionId: string): Promise<string | null> {
+		const item = (await this.listQueue()).find((action) => action.id === actionId);
+		return item ? `${item.scopeId}:${item.id}` : null;
 	}
 
-	async markFailed(actionId: string, error: string, retryable = true): Promise<void> {
-		const all = await this.db.getAll();
-		for (const item of all) {
-			if (!this._isQueuedAction(item) || item.id !== actionId) continue;
-			await this.db.updateAction(`${item.scopeId}:${item.id}`, current => current.status === 'synced' ? null :
-				({ ...current, status: 'failed', error, retryable }));
-			return;
-		}
+	/** It has left for the server, or the server has it: nothing of it stays on this device. */
+	async markSynced(actionId: string): Promise<void> {
+		const key = await this.keyOf(actionId);
+		if (!key) return;
+		await this.db.delete(key);
+		this.changed();
+	}
+
+	async markFailed(actionId: string, error: string, retryable = true, reason?: string): Promise<void> {
+		const key = await this.keyOf(actionId);
+		if (!key) return;
+		await this.db.updateAction(key, current => current.status === 'synced' ? null :
+			({ ...current, status: 'failed', error, retryable, reason }));
+		this.changed();
 	}
 
 	async claimMessage(actionId: string): Promise<boolean> {
-		const item = (await this.listQueue()).find(action => action.id === actionId);
-		if (!item) return false;
-		return this.db.updateAction(`${item.scopeId}:${item.id}`, current =>
-			current.status !== 'pending' || current.attemptedAt !== undefined ? null : { ...current, attemptedAt: Date.now() });
+		const key = await this.keyOf(actionId);
+		const claimed = key !== null && await this.db.updateAction(key, current => isWaiting(current) ? { ...current, attemptedAt: Date.now() } : null);
+		if (claimed) this.changed();
+		return claimed;
+	}
+
+	/** The line was gone between the claim and the sending. Nothing has left this device, so it waits again. */
+	async releaseMessage(actionId: string): Promise<void> {
+		const key = await this.keyOf(actionId);
+		if (key && await this.db.updateAction(key, current => current.status === 'pending' ? { ...current, attemptedAt: undefined } : null)) this.changed();
+	}
+
+	/** Its writer takes it back. `onlyWaiting`: not when it may be on its way already. */
+	async takeMessage(channelId: string, clientMessageId: string, { onlyWaiting = false } = {}): Promise<QueuedAction | null> {
+		const realm = groupMembership.realm();
+		// The try that replaces this one is written down first.
+		await Promise.allSettled(this.noting.values());
+		for (const item of await this.listQueue()) {
+			const payload = item.payload as Partial<MessagePayload> | null;
+			if (!MESSAGE_QUEUE_ACTIONS.has(item.type) || !realm || item.authority?.realm !== realm ||
+				payload?.channelId !== channelId || payload.clientMessageId !== clientMessageId) continue;
+			const taken = await this.db.takeAction(`${item.scopeId}:${item.id}`, current => !onlyWaiting || isWaiting(current));
+			if (taken) this.changed();
+			return taken;
+		}
+		return null;
+	}
+
+	/** One that was taken out goes back as it was. */
+	async putBack(action: QueuedAction): Promise<void> {
+		await this.db.put(`${action.scopeId}:${action.id}`, action);
+		this.changed();
+	}
+
+	/** What an earlier Wabi kept here for a month after the server had it. */
+	async forgetSynced(): Promise<void> {
+		for (const item of await this.listQueue({ status: 'synced' })) await this.db.delete(`${item.scopeId}:${item.id}`);
 	}
 
 	async settleMessageReceipt(channelId: string, clientMessageId: string, realm: string | null, result: MessageSettlement): Promise<void> {
@@ -96,18 +166,21 @@ export class QueueManager {
 			return (item.type === 'send-message' || item.type === 'message') && item.authority?.realm === realm &&
 				payload?.channelId === channelId && payload.clientMessageId === clientMessageId && item.attemptedAt !== undefined;
 		};
-		const all = await this.db.getAll();
-		for (const item of all) {
-			if (!this._isQueuedAction(item) || !matches(item)) continue;
-			await this.db.updateAction(`${item.scopeId}:${item.id}`, current => {
+		await this.noting.get(clientMessageId)?.catch(() => {});
+		let settled = false;
+		for (const item of await this.listQueue()) {
+			if (!matches(item)) continue;
+			const key = `${item.scopeId}:${item.id}`;
+			// The server has it. Gone from here, no later word about it can bring it back.
+			if (result.status === 'synced') settled = Boolean(await this.db.takeAction(key, matches)) || settled;
+			else settled = await this.db.updateAction(key, current => {
 				if (!matches(current) || current.status === 'synced') return null;
-				if (result.status === 'synced') return { ...current, status: 'synced', error: undefined, deliveryOutcome: undefined };
-				// A late timeout must not replace a correlated rejection, and no
-				// failure may overwrite a receipt already committed by another tab.
+				// A late timeout must not replace a correlated rejection.
 				if (current.status !== 'pending' && !(current.deliveryOutcome === 'unknown' && result.outcome === 'rejected')) return null;
-				return { ...current, status: 'failed', error: result.error, deliveryOutcome: result.outcome, retryable: false };
-			});
+				return { ...current, status: 'failed', error: result.error, reason: result.reason, deliveryOutcome: result.outcome, retryable: false };
+			}) || settled;
 		}
+		if (settled) this.changed();
 	}
 
 	async retryFailed(): Promise<void> {
@@ -141,13 +214,14 @@ export class QueueManager {
 				await this.db.delete(key);
 			}
 		}
+		this.changed();
 	}
 
 	async prune(): Promise<number> {
 		return this.db.prune();
 	}
 
-	private _serialize(action: Omit<QueuedAction, 'id' | 'status' | 'createdAt'>, id: string): QueuedAction {
+	private _serialize(action: NewAction, id: string): QueuedAction {
 		const payload = this._safeSerialize(action.payload);
 		return {
 			...action,

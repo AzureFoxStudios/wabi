@@ -1,4 +1,4 @@
-import type { WabiDB, WabiDBOptions, OfflineScopeDescriptor, ScopeStatus, QueuedAction, QueueFilter, StorageReport, Query } from '../types';
+import type { MessagePayload, WabiDB, WabiDBOptions, OfflineScopeDescriptor, ScopeStatus, QueuedAction, QueueFilter, StorageReport, Query } from '../types';
 
 export class SQLiteBackend implements WabiDB {
 	async open(_options?: WabiDBOptions): Promise<void> {
@@ -53,11 +53,31 @@ export class SQLiteBackend implements WabiDB {
 		throw new Error('SQLite backend is not yet implemented in v1');
 	}
 
-	markFailed(_actionId: string, _error: string, _retryable?: boolean): Promise<void> {
+	markFailed(_actionId: string, _error: string, _retryable?: boolean, _reason?: string): Promise<void> {
 		throw new Error('SQLite backend is not yet implemented in v1');
 	}
 
 	claimMessage(_actionId: string): Promise<boolean> {
+		throw new Error('SQLite backend is not yet implemented in v1');
+	}
+
+	releaseMessage(_actionId: string): Promise<void> {
+		throw new Error('SQLite backend is not yet implemented in v1');
+	}
+
+	noteAttempt(_payload: MessagePayload): Promise<void> {
+		throw new Error('SQLite backend is not yet implemented in v1');
+	}
+
+	takeMessage(_channelId: string, _clientMessageId: string, _options?: { onlyWaiting?: boolean }): Promise<QueuedAction | null> {
+		throw new Error('SQLite backend is not yet implemented in v1');
+	}
+
+	putBack(_action: QueuedAction): Promise<void> {
+		throw new Error('SQLite backend is not yet implemented in v1');
+	}
+
+	onChange(_listener: (here: boolean) => void): () => void {
 		throw new Error('SQLite backend is not yet implemented in v1');
 	}
 

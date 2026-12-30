@@ -1,0 +1,281 @@
+/**
+ * Messages written here that the server has not confirmed. The queue on this device holds them
+ * (wabidb/queue), so they outlive the page. This module puts each one into its room, finds out what
+ * became of one whose answer never came, and says so when nobody has that room open.
+ *
+ * It never sends anything by itself: the server does not recognise a message that comes twice, so
+ * sending one again is its writer's decision (`sendAgain`).
+ */
+import { get, writable, type Readable } from 'svelte/store';
+import type { Message } from './socket-types';
+import type { MessageType } from '../../../packages/wabi-protocol/src/generated/MessageType';
+import type { MessagePayload, QueuedAction } from './wabidb/types';
+import { getWabiDB } from './wabidb';
+import { MESSAGE_QUEUE_ACTIONS } from './wabidb/queue/groupPolicy';
+import { getSocket } from './socketConnection';
+import { channels, currentChannel, joinChannel } from './channelStore';
+import { groupMembership } from './groupAccess';
+import { currentUser } from './presenceStore';
+import { inRuns, roomsInView, runsOf } from './historyRuns';
+import { isLocalRow, isStoredRow } from './historyWindow';
+import { isOwnMessage, messageDeliveries, UNCONFIRMED_MESSAGE, type MessageSettlement } from './messageDelivery';
+import { E2EE_READ, isE2eeEnvelopeText, keepE2eeRead, sealedBesideWords, sealedFields } from './e2eeEnvelope';
+import { refusalReason, sendRefusalText } from './limitRefusal';
+import {
+	channelMessages, NO_ANSWER_YET, sendMessage, whenUnanswered, _removeOptimisticMessage, _updateOptimisticMessage, type SendMessageResult
+} from './messageStore';
+
+/** How long is waited for what, in milliseconds. */
+export const patience = {
+	/** A line that stands but gives no answer: then the room itself is asked, once. */
+	ask: 45_000,
+	/** The room came without the message: the server may still be working through what the old line brought. */
+	late: 20_000
+};
+/** After this the server has long worked through what an old line brought. */
+const SETTLED_MS = 2 * 60_000;
+/** Another tab that sends one hears the answer in this time, as this one does (messageDelivery.ts). */
+const ANSWER_MS = 15_000;
+/** Two clocks are never quite the same. */
+const CLOCKS_MS = 10_000;
+
+const kept = writable<QueuedAction[]>([]);
+/** This account's messages on this device: waiting, on their way, or not sent. The oldest first. */
+export const unsentMessages: Readable<QueuedAction[]> = { subscribe: kept.subscribe };
+
+const of = (action: QueuedAction): MessagePayload => action.payload as MessagePayload;
+const keptIn = (channelId: string): QueuedAction[] => get(kept).filter((action) => of(action).channelId === channelId);
+const isAccountOwned = (action: QueuedAction, realm: string): boolean =>
+	MESSAGE_QUEUE_ACTIONS.has(action.type) && action.status !== 'synced' && action.authority?.realm === realm &&
+	Boolean(of(action)?.channelId && of(action).clientMessageId);
+/** Sent, and nobody knows whether it arrived. */
+const isUndecided = (action: QueuedAction): boolean => action.status === 'pending' && action.attemptedAt !== undefined && !isUnderWay(of(action));
+/** This tab sent it a moment ago and still waits for the answer. */
+const isUnderWay = (key: { channelId: string; clientMessageId?: string }): boolean =>
+	messageDeliveries.has(getSocket() ?? {}, key as { channelId: string; clientMessageId: string });
+
+// ---------------------------------------------------------------- the queue, and the rows that show it
+
+let reading = 0;
+let readFor: string | null | undefined;
+/** Read the queue again. What was read before a newer change is thrown away. */
+async function read(here: boolean): Promise<void> {
+	const turn = ++reading;
+	const realm = groupMembership.realm();
+	const all = realm ? await getWabiDB()?.listQueue() ?? [] : [];
+	if (turn !== reading || groupMembership.realm() !== realm) return;
+	const before = get(kept);
+	// What was there when the page opened is no news.
+	const news = here && readFor === realm;
+	readFor = realm;
+	const now = realm ? all.filter((action) => isAccountOwned(action, realm)).sort((a, b) => a.createdAt - b.createdAt) : [];
+	kept.set(now);
+	// Accepted, taken back or removed, maybe in another tab. A row that the server confirmed has its id and stays.
+	const still = new Set(now.map((action) => action.id));
+	for (const action of before) if (!still.has(action.id)) {
+		_removeOptimisticMessage(of(action).channelId, of(action).clientMessageId);
+		goingAgain.delete(of(action).clientMessageId);
+	}
+	for (const action of now) place(action);
+	if (news) for (const action of now) {
+		const known = before.find((earlier) => earlier.id === action.id);
+		if (action.status === 'failed' && known?.status !== 'failed') tellOf(action);
+	}
+}
+
+/** Follow the queue from now on. Returns the way to stop. */
+export function followUnsentMessages(): () => void {
+	whenUnanswered(askTheRoom);
+	const db = getWabiDB();
+	if (!db) return () => {};
+	const failed = (error: unknown) => console.warn('[queue] Could not read what waits on this device', error);
+	const stop = [
+		db.onChange((here) => void read(here).catch(failed)),
+		groupMembership.onContextChanged(() => void read(false).catch(failed))
+	];
+	void read(false).then(_askAboutUnanswered).catch(failed);
+	return () => stop.forEach((end) => end());
+}
+
+/** What a row says about its message. */
+function stateOf(action: QueuedAction): Partial<Message> {
+	if (action.status === 'failed') {
+		return action.deliveryOutcome === 'unknown'
+			? { deliveryState: 'failed', deliveryOutcome: 'unknown', deliveryError: undefined }
+			: { deliveryState: 'failed', deliveryOutcome: 'rejected', deliveryError: sendRefusalText({ code: action.reason }) ?? action.error };
+	}
+	if (action.attemptedAt === undefined) return { deliveryState: 'queued', deliveryOutcome: undefined, deliveryError: undefined };
+	return isUndecided(action) && Date.now() - action.attemptedAt > ANSWER_MS
+		? NO_ANSWER_YET : { deliveryState: 'sending', deliveryOutcome: undefined, deliveryError: undefined };
+}
+
+function rowOf(action: QueuedAction): Message {
+	const { channelId: _channel, clientMessageId, text, type, ...fields } = of(action);
+	const [, account] = JSON.parse(action.authority!.realm) as [string, string];
+	const me = get(currentUser);
+	return {
+		// An envelope is opened like any other (messageStore.ts), and what it holds comes with it.
+		...(isE2eeEnvelopeText(text) ? { encrypted: true } : sealedFields(fields)),
+		id: clientMessageId, clientMessageId, text, type,
+		user: me?.username ?? '', userId: `user-${account}`, senderStableId: `user-${account}`, color: me?.color ?? '#98D8C8',
+		timestamp: action.createdAt,
+		...stateOf(action)
+	} as Message;
+}
+
+/** The room shows what the queue holds, once it is here. */
+function place(action: QueuedAction): void {
+	const { channelId, clientMessageId } = of(action);
+	const rows = get(channelMessages)[channelId];
+	if (!rows || goingAgain.has(clientMessageId)) return;
+	const row = rows.find((message) => message.clientMessageId === clientMessageId);
+	if (!row) {
+		// An older Wabi did not say why. Those are listed in Settings, not dug up in a room.
+		if (action.status === 'failed' && !action.reason) return;
+		const added = rowOf(action);
+		channelMessages.update((state) => inRuns(state, runsOf(channelId), (held) =>
+			held.some((message) => message.clientMessageId === clientMessageId) ? held : [...held, added]));
+		return;
+	}
+	const next = stateOf(action);
+	// Only forward: this tab hears an answer before the queue does. The rest was done in another tab.
+	const moves = row.deliveryState === 'queued' ? next.deliveryState !== 'queued'
+		: row.deliveryState === 'sending' ? next.deliveryState === 'failed'
+			: row.deliveryState === 'failed' && next.deliveryState === 'queued';
+	if (isLocalRow(row) && moves) _updateOptimisticMessage(channelId, (message) => message.id === row.id, next);
+}
+
+// ---------------------------------------------------------------- an answer that never came
+
+/** The rows of a room nobody knows the end of: they may stand in it already, or never have arrived. */
+const openRows = (channelId: string): Message[] => (get(channelMessages)[channelId] ?? []).filter((row) =>
+	isLocalRow(row) && (row.deliveryOutcome === 'unknown' || row.deliveryState === 'sending') &&
+	!isUnderWay({ channelId, clientMessageId: row.clientMessageId }));
+
+function settle(channelId: string, clientMessageId: string | null | undefined, result: MessageSettlement): void {
+	if (clientMessageId) void getWabiDB()?.settleMessageReceipt(channelId, clientMessageId, groupMembership.realm(), result)
+		.catch((error) => console.warn('[queue] Could not record what became of a message', error));
+}
+
+/** The message itself came from the server. That is an answer too. */
+export function _messageArrived(channelId: string, clientMessageId: string | null | undefined): void {
+	if (keptIn(channelId).some((action) => action.attemptedAt !== undefined && of(action).clientMessageId === clientMessageId)) {
+		settle(channelId, clientMessageId, { status: 'synced' });
+	}
+}
+
+const lastPart = (address: unknown): string => String(address).split(/[?#]/, 1)[0].split('/').pop() ?? '';
+const mediaOf = (message: Message): string => [...new Set([message.fileUrl, message.gifUrl, message.emojiUrl,
+	...(message.files ?? []).map((file) => file.fileUrl)].filter(Boolean).map(lastPart))].sort().join('\n');
+/** Whether the server's copy is what this row was sent as. An envelope exists only once. */
+function isTheSame(stored: Message, row: Message): boolean {
+	const envelope = (row as { [E2EE_READ]?: { envelope: string } })[E2EE_READ]?.envelope ?? row.text;
+	return stored.text === envelope && (isE2eeEnvelopeText(envelope) || mediaOf(stored) === mediaOf(row));
+}
+
+/**
+ * The latest messages of a room came from the server. What it has of ours arrived; the rest is put
+ * back, and where nobody knows, it is decided now or shortly after. `before`: the rows that stood here.
+ */
+export function _roomArrived(channelId: string, stored: Message[], before: Message[] = []): void {
+	for (const message of stored) _messageArrived(channelId, message.clientMessageId);
+	const arrived = new Set(stored.map((message) => message.clientMessageId).filter(Boolean));
+	for (const action of keptIn(channelId)) if (!arrived.has(of(action).clientMessageId)) place(action);
+
+	// After a restart the server has its messages, but not the names they were given here. Then the same
+	// words, by the same person, at that time are the message. One that has a name here is another one.
+	const named = new Set(before.filter((message) => isStoredRow(message) && message.clientMessageId).map((message) => message.id));
+	const nameless = stored.filter((message) => !message.clientMessageId && !named.has(message.id) && isOwnMessage(message, get(currentUser)));
+	const sentAt = new Map(keptIn(channelId).map((action) => [of(action).clientMessageId, action.attemptedAt]));
+	const sock = getSocket();
+	for (const row of openRows(channelId)) {
+		const at = sentAt.get(String(row.clientMessageId)) ?? row.timestamp;
+		const found = nameless.findIndex((message) => message.timestamp >= at - CLOCKS_MS && isTheSame(message, row));
+		if (found >= 0) {
+			const [{ id }] = nameless.splice(found, 1);
+			channelMessages.update((state) => inRuns(state, runsOf(channelId), (rows) => rows.some((message) => message.id === row.id)
+				? rows.filter((message) => message.id !== row.id).map((message) => message.id === id
+					? { ...keepE2eeRead(row, message), clientMessageId: row.clientMessageId } : message)
+				: rows));
+			settle(channelId, row.clientMessageId, { status: 'synced' });
+		} else if (row.deliveryState === 'sending') {
+			const giveUp = () => { if (getSocket() === sock) notConfirmed(channelId, row.clientMessageId); };
+			if (Date.now() - at > SETTLED_MS) giveUp();
+			else setTimeout(giveUp, patience.late);
+		}
+	}
+}
+
+/** It did not come. Its writer decides now: it may be on the server all the same. */
+function notConfirmed(channelId: string, clientMessageId: string | null | undefined): void {
+	if (!clientMessageId || isUnderWay({ channelId, clientMessageId })) return;
+	_updateOptimisticMessage(channelId, (message) => message.clientMessageId === clientMessageId && isLocalRow(message) && message.deliveryState === 'sending',
+		{ deliveryState: 'failed', deliveryOutcome: 'unknown', deliveryError: undefined });
+	settle(channelId, clientMessageId, { status: 'failed', error: UNCONFIRMED_MESSAGE, outcome: 'unknown', reason: 'unconfirmed' });
+}
+
+/** After a reconnect the room comes by itself. A line that stands has given no answer, so the room is asked, once. */
+function askTheRoom(channelId: string, sock: object): void {
+	setTimeout(() => {
+		if (getSocket() === sock && openRows(channelId).some((row) => row.deliveryState === 'sending')) joinChannel(channelId);
+	}, patience.ask);
+}
+
+/** Signed in, and the rooms are here: one that nobody has open does not come by itself. */
+export function _askAboutUnanswered(): void {
+	if (!groupMembership.ready()) return;
+	const open = new Set([get(currentChannel), ...roomsInView()]);
+	const asked = new Set<string>();
+	for (const action of get(kept).filter(isUndecided)) {
+		const { channelId, clientMessageId } = of(action);
+		if (!get(channels).some((channel) => channel.id === channelId)) notConfirmed(channelId, clientMessageId);
+		else if (!open.has(channelId) && !asked.has(channelId)) joinChannel(channelId);
+		asked.add(channelId);
+	}
+}
+
+// ---------------------------------------------------------------- telling, and what its writer can do
+
+/** Shown to whoever does not have the room open. Set by the app shell, which knows names and places. */
+let tell: (action: QueuedAction, reason: string | null) => void = () => {};
+export function whenNotSent(say: typeof tell): void { tell = say; }
+function tellOf(action: QueuedAction): void {
+	if (!roomsInView().includes(of(action).channelId)) {
+		tell(action, action.deliveryOutcome === 'unknown' ? null : refusalReason({ code: action.reason }) ?? action.error?.replace(/^Not sent: /, '') ?? '');
+	}
+}
+
+/** Being sent once more: a second press does nothing, and the old try is not put back. */
+const goingAgain = new Set<string>();
+
+/** False for a sealed one that this device cannot open: what its row says then is not what was written. */
+export const canBeRead = (row: Message): boolean => sealedBesideWords(row) !== null;
+
+/** Send it once more, as a new message at the end of the room. When that fails it stays as it was. Null: nothing to do. */
+export async function sendAgain(channelId: string, row: Message): Promise<SendMessageResult | null> {
+	const old = String(row.clientMessageId ?? row.id);
+	if (goingAgain.has(old) || !canBeRead(row)) return null;
+	goingAgain.add(old);
+	let result: SendMessageResult | null = null;
+	try { result = await sendMessage(channelId, row.text, row.type as MessageType, sealedFields(row as unknown as Record<string, unknown>)); }
+	finally { if (!result?.ok) goingAgain.delete(old); }
+	if (!result.ok) return result;
+	_removeOptimisticMessage(channelId, String(row.id));
+	if (!await getWabiDB()?.takeMessage(channelId, old).catch(() => null)) goingAgain.delete(old);
+	return result;
+}
+
+/**
+ * Take it out of the room and off this device. Returns the way back, or null when it is just being
+ * sent and cannot be held any more.
+ */
+export async function takeUnsent(channelId: string, row: Message): Promise<null | (() => void)> {
+	const onlyWaiting = row.deliveryState === 'queued';
+	const taken = await getWabiDB()?.takeMessage(channelId, String(row.clientMessageId ?? row.id), { onlyWaiting }).catch(() => null) ?? null;
+	if (onlyWaiting && !taken) return null;
+	_removeOptimisticMessage(channelId, String(row.id));
+	return () => {
+		if (taken) void getWabiDB()?.putBack(taken).catch((error) => console.warn('[queue] Could not put a message back', error));
+		else channelMessages.update((state) => inRuns(state, runsOf(channelId), (rows) => rows.some((message) => message.id === row.id) ? rows : [...rows, row]));
+	};
+}

@@ -2,17 +2,13 @@ import { get } from 'svelte/store';
 import { getWabiDB } from './index';
 import { getSocket } from '$lib/socketConnection';
 import { connected } from '$lib/socket';
-import { groupQueueDecision, queueRejectionReason } from './queue/groupPolicy';
+import { groupQueueDecision, queueRejectionCode, queueRejectionReason } from './queue/groupPolicy';
 import { groupMembership } from '$lib/groupAccess';
 import { _updateOptimisticMessage, _trackMessageDelivery } from '$lib/messageStore';
 import { messageDeliveries, UNCONFIRMED_MESSAGE } from '$lib/messageDelivery';
 import { authSessionGeneration } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
-function markUnconfirmed(channelId: string, clientMessageId: string, error: string): void {
-	_updateOptimisticMessage(channelId, message => message.clientMessageId === clientMessageId && Boolean(message.deliveryState) &&
-		message.deliveryOutcome !== 'rejected',
-		{ deliveryState: 'failed', deliveryError: error, deliveryOutcome: 'unknown' });
-}
+import type { MessagePayload } from './types';
 
 const DRAIN_DISPATCH: Record<string, string> = {
 	'send-message': 'message',
@@ -66,63 +62,57 @@ async function drainOnce(): Promise<void> {
 
 	for (const action of pending) {
 		if (!current()) return;
+		const eventName = DRAIN_DISPATCH[action.type];
+		// It may have reached the server already, from here, from another tab or before the page was loaded
+		// again. It is never sent a second time by itself: unsentMessages.ts finds out what became of it.
+		if (eventName === 'message' && action.attemptedAt !== undefined) continue;
 		const decision = groupQueueDecision(action, groupMembership);
 		if (decision === 'defer') continue;
 		if (decision === 'reject') {
-			const reason = queueRejectionReason(action);
-			await db.markFailed(action.id, reason, false);
-			const payload = action.payload as { channelId?: string; clientMessageId?: string } | null;
-			if (current() && action.authority?.realm === realm && payload?.channelId && payload.clientMessageId) markUnconfirmed(payload.channelId, payload.clientMessageId, reason);
+			await db.markFailed(action.id, queueRejectionReason(action), false, queueRejectionCode(action, groupMembership));
 			continue;
 		}
-		const eventName = DRAIN_DISPATCH[action.type];
 		if (!eventName) continue;
 		if (eventName === 'message') {
-			const payload = action.payload as { channelId?: string; clientMessageId?: string } | null;
-			if (action.attemptedAt !== undefined && payload?.channelId && payload.clientMessageId && messageDeliveries.has(sock,
-				{ channelId: payload.channelId, clientMessageId: payload.clientMessageId })) continue;
-			if (!payload?.channelId || !payload.clientMessageId) {
+			const payload = action.payload as Partial<MessagePayload> | null;
+			const { channelId, clientMessageId } = payload ?? {};
+			if (!channelId || !clientMessageId) {
 				await db.markFailed(action.id, UNCONFIRMED_MESSAGE, false);
 				continue;
 			}
-			if (action.attemptedAt !== undefined) {
-				// Another tab or a previous process may have submitted this intent.
-				// Use the same monotonic receipt transaction as the live deadline.
-				await db.settleMessageReceipt(payload.channelId, payload.clientMessageId, realm,
-					{ status: 'failed', error: UNCONFIRMED_MESSAGE, outcome: 'unknown' });
-				if (current()) markUnconfirmed(payload.channelId, payload.clientMessageId, UNCONFIRMED_MESSAGE);
-				continue;
-			}
 			if (!await db.claimMessage(action.id)) continue;
-			// Claim before emit prevents cross-tab/reload duplicate delivery.
-			// Recheck after the storage await: removal may have won the race.
-			if (!current() || groupQueueDecision(action, groupMembership) !== 'send') {
-				await db.markFailed(action.id, 'Not sent: connection or group access changed before sending.', false);
+			// Claimed before it is sent, so that no other tab and no reload can send it too. The claim
+			// takes a moment, and in it the line, the group or the session can be gone. Nothing has left yet.
+			const still = groupQueueDecision(action, groupMembership);
+			if (authSessionGeneration(server) !== generation) {
+				await db.markFailed(action.id, 'Not sent: signed out before it was sent.', false, 'signed_out');
+				return;
+			}
+			if (still === 'reject') {
+				await db.markFailed(action.id, queueRejectionReason(action), false, queueRejectionCode(action, groupMembership));
 				continue;
 			}
-			_updateOptimisticMessage(payload.channelId, message => message.clientMessageId === payload.clientMessageId,
-				{ deliveryState: 'sending', deliveryError: undefined });
-			_trackMessageDelivery(sock, payload.channelId, payload.clientMessageId, () => {
-				void db.settleMessageReceipt(payload.channelId!, payload.clientMessageId!, realm,
-					{ status: 'failed', error: UNCONFIRMED_MESSAGE, outcome: 'unknown' }).catch(error => console.warn('[queue] Could not record unconfirmed delivery', error));
-			});
+			if (still === 'defer' || !current()) {
+				await db.releaseMessage(action.id);
+				continue;
+			}
+			_updateOptimisticMessage(channelId, message => message.clientMessageId === clientMessageId,
+				{ deliveryState: 'sending', deliveryError: undefined, deliveryOutcome: undefined });
+			_trackMessageDelivery(sock, channelId, clientMessageId);
+			// It stays in the queue until message-accepted: that socket.io took it is no answer from the server.
+			try { sock.emit(eventName, payload); }
+			catch { messageDeliveries.unconfirm(sock, { channelId, clientMessageId }); return; }
+			continue;
 		}
 		try {
 			sock.emit(eventName, action.payload);
-			// Chat stays pending until message-accepted. Socket.IO emit is not
-			// a server acknowledgement. The attempt marker prevents unsafe retry.
-			if (eventName !== 'message') await db.markSynced(action.id);
+			await db.markSynced(action.id);
 			// The room may not be joined yet, and then nobody tells this connection that the edit arrived.
 			if (action.type === 'edit-message') {
 				const { channelId, messageId } = action.payload as { channelId: string; messageId: string };
 				_updateOptimisticMessage(channelId, message => message.id === messageId && message.deliveryState === 'queued', { deliveryState: undefined });
 			}
-		} catch {
-			const payload = action.payload as { channelId?: string; clientMessageId?: string } | null;
-			if (eventName === 'message' && payload?.channelId && payload.clientMessageId) messageDeliveries.unconfirm(sock,
-				{ channelId: payload.channelId, clientMessageId: payload.clientMessageId });
-			break;
-		}
+		} catch { break; }
 	}
 
 	// Call owners readmit after authoritative init. Queue dispatch is neither
