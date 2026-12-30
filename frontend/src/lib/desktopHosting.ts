@@ -61,5 +61,6 @@ export async function openCommunity(server: string, instead = false): Promise<vo
 	// it; a store that asks for a password first goes on by itself.
 	await Promise.race([nativeAuthQueue.settled(normalizeServerUrl(server) || server), new Promise((resolve) => setTimeout(resolve, 2000))]);
 	// The root route reconnects through the existing scoped auth/socket bootstrap.
-	window.location[instead ? 'replace' : 'assign']('/');
+	if (instead) window.location.replace('/');
+	else window.location.assign('/');
 }
