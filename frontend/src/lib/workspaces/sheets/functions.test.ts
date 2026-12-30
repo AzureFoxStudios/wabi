@@ -585,6 +585,8 @@ describe('helpers', () => {
 	test('formatText and wildcardMatch edge cases', () => {
 		expect(formatText(0, '0.00')).toBe('0.00');
 		expect(formatText(-0.001, '0.00')).toBe('0.00');
+		for (const wrong of ['0 kg', '0-0', '"open', '0.0.0', 'x']) expect(formatText(5, wrong)).toBeNull();
+		expect([formatText(-0.2, '$0'), formatText(-5, '$0'), formatText(-5, '0 "a;b"'), formatText(5, '0;;'), formatText(-5, '0;;')]).toEqual(['$0', '-$5', '-5 a;b', '5', '']);
 		expect(formatText(1e21, '0')).toBeNull(); // too large to print exactly: an explicit error
 		expect(wildcardMatch('a*b*c', 'aXXbYYc')).toBe(true);
 		expect(wildcardMatch('a*b*c', 'aXXbYY')).toBe(false);
