@@ -50,6 +50,10 @@ describe('what a closed page left behind', () => {
 		expect(drop.map((one) => one.id)).toEqual(['saved', 'empty', 'old']);
 	});
 
+	test('the latest comes first: the one that was cut off just now', () => {
+		expect(sortLeft([note('before', { startedAt: now - 60_000 }), note('cut off', { startedAt: now - 9_000 })], 'me', now, new Set()).offer.map((one) => one.id)).toEqual(['cut off', 'before']);
+	});
+
 	test('without locks, a recording that got a piece just now is still running', () => {
 		expect(sortLeft([note('running', { lastAt: now - 2_000 })], 'me', now, null)).toEqual({ offer: [], drop: [] });
 	});
