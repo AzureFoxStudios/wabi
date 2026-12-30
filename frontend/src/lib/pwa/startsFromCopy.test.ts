@@ -35,19 +35,26 @@ function phone() {
 		/** The signal ends after this many files. */
 		endsAfter: Infinity
 	};
+	const disk = { full: false };
+	/** What the page says about the line, and until when. */
+	const line = { says: '', until: 0 };
+	const waits: number[] = [];
 	let now = 1_800_000_000_000;
 	const open = async (name: string) => {
 		if (!stores.has(name)) stores.set(name, new Map());
 		const store = stores.get(name)!;
 		return {
 			match: async (key: string | { url: string }) => store.get(path(key))?.clone(),
-			put: async (key: string | { url: string }, value: Page) => void store.set(path(key), value.clone()),
+			put: async (key: string | { url: string }, value: Page) => {
+				if (disk.full) throw new Error('QuotaExceededError');
+				store.set(path(key), value.clone());
+			},
 			delete: async (key: string | { url: string }) => store.delete(path(key)),
 			keys: async () => [...store.keys()].map((key) => ({ url: ORIGIN + key }))
 		};
 	};
 	const caches = {
-		open, keys: async () => [...stores.keys()], delete: async (name: string) => stores.delete(name),
+		open, keys: async () => [...stores.keys()], has: async (name: string) => stores.has(name), delete: async (name: string) => stores.delete(name),
 		match: async (key: string) => { for (const store of stores.values()) { const kept = store.get(path(key)); if (kept) return kept.clone(); } }
 	};
 	const fetch = async (request: { url: string }): Promise<Page> => {
@@ -56,28 +63,39 @@ function phone() {
 		if (server.silent) return new Promise(() => {});
 		if (!server.signal || server.endsAfter-- <= 0) throw new Error('no signal');
 		if (wanted === '/' && server.inFront) return server.inFront.clone();
-		if (wanted === '/') return new Page(`<meta name="wabi-breaks-older" content="${server.breaks}" /><meta name="wabi-version" content="${server.version}" />`, { headers: { 'content-type': 'text/html' }, kind: 'basic', url: `${ORIGIN}/` });
+		if (wanted === '/') return new Page(`<meta name="theme-color" content="#101315" data-wabi-theme-color /><meta name="wabi-breaks-older" content="${server.breaks}" /><meta name="wabi-version" content="${server.version}" />`, { headers: { 'content-type': 'text/html' }, kind: 'basic', url: `${ORIGIN}/` });
 		if (wanted.startsWith('/_app/') && !server.assets.includes(wanted.split('/').pop()!)) return new Page('gone', { status: 404, kind: 'basic' });
 		return new Page(`${wanted} of ${server.version}`, { headers: { 'content-type': 'text/javascript' }, kind: 'basic', url: ORIGIN + wanted });
 	};
 
 	/** The worker the server hands out now. Each one starts without a memory of its own. */
-	function worker(version = server.version, breaks = server.breaks) {
+	function worker(version = server.version, breaks = server.breaks, active: object | null = null) {
 		const handlers = new Map<string, (event: any) => void>();
+		const listeners: ((event: { data: string }) => void)[] = [];
 		const code = source.replace("const BUILD_ID = 'unversioned';", `const BUILD_ID = '${version}';`)
 			.replace('const BREAKS_OLDER = 0;', `const BREAKS_OLDER = ${breaks};`)
 			.replace('const APP_PRECACHE_URLS = [];', `const APP_PRECACHE_URLS = ${JSON.stringify(server.assets.map((name) => `/_app/immutable/${name}`))};`);
 		class Clock extends Date { static now() { return now; } }
 		vm.runInNewContext(code, {
 			self: {
-				location: { origin: ORIGIN }, registration: { active: null }, skipWaiting: async () => {},
+				location: { origin: ORIGIN }, registration: { active }, skipWaiting: async () => {},
 				clients: { claim: async () => {}, matchAll: async () => [{ postMessage: (message: { type: string }) => told.push(message) }] },
 				addEventListener: (name: string, handler: (event: any) => void) => handlers.set(name, handler)
 			},
 			caches, fetch, URL, Headers, Response: Page, Date: Clock, Promise,
 			Request: class { url: string; constructor(url: string) { this.url = new URL(url, ORIGIN).href; } },
+			BroadcastChannel: class { set onmessage(hear: (event: { data: string }) => void) { listeners.push(hear); } },
+			// Waiting takes no time here, but the clock goes on, and the page says each second what it does.
 			// The ten seconds a start waits for the server only run out when it is silent.
-			setTimeout: (run: () => void, ms: number) => { if (ms !== 10_000 || server.silent) setTimeout(run, 0); }
+			setTimeout: (run: () => void, ms: number) => {
+				if (ms === 10_000 && !server.silent) return;
+				waits.push(ms);
+				setTimeout(() => {
+					now += ms;
+					if (now < line.until) for (const hear of listeners) hear({ data: line.says });
+					run();
+				}, 0);
+			}
 		});
 		const send = async (name: string, event: Record<string, unknown> = {}) => {
 			const work: Promise<unknown>[] = [];
@@ -90,11 +108,17 @@ function phone() {
 		return {
 			install: async () => { await send('install'); await send('activate'); },
 			open: (at = '/') => send('fetch', { request: { url: ORIGIN + at, method: 'GET', mode: 'navigate' } }),
+			/** What a page of this version hears when it asks what it missed. */
+			async news(which: string) {
+				const heard: { type: string; version?: string }[] = [];
+				await send('message', { data: { type: 'wabi-which', version: which }, source: { postMessage: (message: { type: string }) => heard.push(message) } });
+				return heard;
+			},
 			started: (which = version) => send('message', { data: { type: 'wabi-started', version: which } }),
 			async start(at = '/') { const page = await this.open(at); await this.started(); return versionOf(page); }
 		};
 	}
-	return { server, worker, told, asked, stores, later: (ms: number) => { now += ms; } };
+	return { server, worker, told, asked, stores, disk, line, waits, clock: () => now, later: (ms: number) => { now += ms; } };
 }
 const versionOf = (page: Page | undefined) => /wabi-version" content="(\w+)"/.exec(page?.body ?? '')?.[1] ?? page?.body;
 
@@ -224,6 +248,57 @@ test('while the server is away its proxy does not get in the way', async () => {
 	await first.open(); // now it asks first
 	server.inFront = new Page('Bad Gateway', { status: 502, kind: 'basic', headers: { 'content-type': 'text/html' } });
 	expect(versionOf(await first.open())).toBe('one');
+});
+
+test('a sign-in page that comes as an ordinary page is noticed as well', async () => {
+	const { first, server, told } = await withVersionOne();
+	server.inFront = new Page('<title>Are you human?</title>', { kind: 'basic', headers: { 'content-type': 'text/html' } });
+	expect(await first.start()).toBe('one');
+	expect(told.at(-1)?.type).toBe('wabi-sign-in-first');
+	expect((await first.open())?.body).toContain('human');
+	expect((await first.open())?.body).toContain('human');
+	server.inFront = null;
+	expect(await first.start()).toBe('one');
+	expect(await first.news('one')).toEqual([]);
+});
+
+test('a page that was not listening yet hears it when it asks', async () => {
+	const { first, server, worker } = await withVersionOne();
+	expect(await first.news('one')).toEqual([]);
+	Object.assign(server, { version: 'two', breaks: 1 });
+	await first.start();
+	expect(await first.news('one')).toEqual([{ type: 'wabi-too-old' }]);
+	// The page of the server is newer than this worker: nothing to offer.
+	expect(await first.news('two')).toEqual([]);
+	const second = worker();
+	await second.install();
+	expect(await second.news('one')).toEqual([{ type: 'wabi-version', version: 'two' }]);
+	expect(await second.news('two')).toEqual([]);
+});
+
+test('where nothing can be written any more, the server is asked, since nobody would notice a broken copy', async () => {
+	const { first, server, disk } = await withVersionOne();
+	disk.full = true;
+	server.version = 'two';
+	expect(versionOf(await first.open())).toBe('two');
+	server.signal = false;
+	expect(versionOf(await first.open())).toBe('one');
+});
+
+test('an update lets the start and a call go first, but not a page that never gets done', async () => {
+	const { server, worker, line, waits, clock } = await withVersionOne();
+	const update = async (version: string, says: string, seconds: number) => {
+		Object.assign(server, { version, assets: [`${version}.js`] });
+		Object.assign(line, { says, until: clock() + seconds * 1000 });
+		waits.length = 0;
+		const began = clock();
+		await worker(version, 0, {}).install();
+		return (clock() - began) / 1000;
+	};
+	expect(await update('two', '', 0)).toBe(8);
+	expect(await update('three', 'busy', 30)).toBeGreaterThanOrEqual(30);
+	expect(await update('four', 'busy', 100_000)).toBeLessThan(80);
+	expect(await update('five', 'call', 200)).toBeGreaterThanOrEqual(200);
 });
 
 test('other pages always come from the server', async () => {

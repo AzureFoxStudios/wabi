@@ -61,7 +61,7 @@ const SHELL_PRECACHE_URLS = [
 const SEEN = '/.wabi-seen';
 /** The copy was opened and the app has not said yet that it runs. */
 const OPENED = '/.wabi-opened';
-/** The server wants something first (a sign-in page in front of it) or speaks a newer language. */
+/** Why the server comes first: `wabi-too-old` or `wabi-sign-in-first`, which is also what the pages are told. */
 const ASK_FIRST = '/.wabi-ask-first';
 /** After two weeks away the old version may no longer fit the server. */
 const COPY_GOOD_FOR_MS = 14 * 24 * 60 * 60 * 1000;
@@ -70,15 +70,20 @@ const PATIENCE_MS = 10_000;
 
 /**
  * The page tells on this channel, every second, that it needs the line for itself (keepLineFree in
- * src/lib/pwa/quietPage.ts): signing in, opening, a call.
+ * src/lib/pwa/quietPage.ts): `busy` while it opens or somebody signs in, `call` in a call.
  */
-let busyUntil = 0;
+const lineTaken = { busy: 0, call: 0 };
 if (typeof BroadcastChannel !== 'undefined') {
-  new BroadcastChannel('wabi-line').onmessage = () => { busyUntil = Date.now() + 3000; };
+  new BroadcastChannel('wabi-line').onmessage = ({ data }) => { if (data in lineTaken) lineTaken[data] = Date.now() + 3000; };
 }
+/** A page that never gets done may be the broken version itself, so the next one waits for it only this long in all. */
+let patience = 60_000;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function lineFree() {
-  while (Date.now() < busyUntil) await pause(500);
+  while (Date.now() < lineTaken.call || (patience > 0 && Date.now() < lineTaken.busy)) {
+    if (Date.now() >= lineTaken.call) patience -= 500;
+    await pause(500);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -93,7 +98,7 @@ self.addEventListener('install', (event) => {
       const shell = await caches.open(SHELL_CACHE);
       const app = await caches.open(APP_ASSET_CACHE);
       // An update begins while somebody is just opening Wabi. That goes first.
-      if (self.registration.active) await pause(20_000);
+      if (self.registration.active) await pause(8000);
       const putRequired = async (cache, path) => {
         if (await cache.match(path, ANY_COPY)) return;
         // Most files are the same in the version before.
@@ -110,7 +115,7 @@ self.addEventListener('install', (event) => {
         await cache.put(path, response);
       };
       // A failed file leaves the version before and its complete copy active. What has arrived stays,
-      // so the next try goes on from there: a browser gives a worker five minutes for all of this.
+      // so the next try goes on from there: Chrome gives a worker five minutes for all of this, Firefox one.
       // One at a time on a slow line, up to four where they come quickly.
       for (const [cache, paths] of [[app, APP_PRECACHE_URLS], [shell, SHELL_PRECACHE_URLS]]) {
         let together = 1;
@@ -243,6 +248,20 @@ async function tellPages(message) {
 /** Whether this page belongs to a server that no longer works with this version. */
 const breaksThisVersion = (page) => Number(/name="wabi-breaks-older" content="(\d+)"/.exec(page)?.[1] ?? 0) > BREAKS_OLDER;
 
+/** A page asks when it is ready to listen, and when somebody comes back to it: what it was told before may have been lost. */
+async function tellWhatWasMissed(page, version) {
+  if (version === BUILD_ID) {
+    const why = await (await (await caches.open(SHELL_CACHE)).match(ASK_FIRST))?.text();
+    if (why) page.postMessage({ type: why });
+  } else if (await caches.has(`shell-cache-${version}`) && await (await caches.open(`shell-cache-${version}`)).match('/')) {
+    // It has a copy of its own that this worker took the place of. A page without one is newer than this worker.
+    page.postMessage({ type: 'wabi-version', version: BUILD_ID });
+  }
+}
+
+/** The server's name, colour and icon change, this mark stays. */
+const isWabi = (page) => page.includes('data-wabi-theme-color');
+
 const note = (cache, name) => cache.put(name, new Response(String(Date.now())));
 
 async function mayOpenCopy(cache, answersBack) {
@@ -259,13 +278,12 @@ async function startPageHandler(request, event, answersBack) {
     cache = await caches.open(SHELL_CACHE);
     copy = await cache.match('/', ANY_COPY);
     if (copy && await mayOpenCopy(cache, answersBack)) {
-      event.waitUntil((async () => {
-        if (answersBack) await note(cache, OPENED);
-        await askForNewerPage(cache);
-      })().catch(() => {}));
+      // Before the page goes out. Where not even this can be written, nobody would notice a broken copy.
+      if (answersBack) await note(cache, OPENED);
+      event.waitUntil(askForNewerPage(cache).catch(() => {}));
       return copy;
     }
-  } catch { /* No storage: the server it is. */ }
+  } catch { /* No storage, or a full one: the server it is. */ }
   if (!copy) return navigationHandler(request, event);
   // "Connected" without a signal: then the copy is better than nothing.
   return Promise.race([navigationHandler(request, event), pause(PATIENCE_MS).then(() => copy.clone())]);
@@ -277,19 +295,21 @@ async function startPageHandler(request, event, answersBack) {
  */
 async function askForNewerPage(cache) {
   await pause(2000);
-  await lineFree();
   const response = await fetch(new Request('/', { cache: 'no-cache', credentials: 'same-origin', redirect: 'manual' }));
-  if (response.type === 'opaqueredirect' || response.status === 401 || response.status === 403) return note(cache, ASK_FIRST);
+  const askFirst = async (why) => {
+    await cache.put(ASK_FIRST, new Response(why));
+    await tellPages({ type: why });
+  };
+  if (response.type === 'opaqueredirect' || response.status === 401 || response.status === 403) return askFirst('wabi-sign-in-first');
   if (!isStartPage(response)) return;
   const words = await response.clone().text();
+  // Not a page of Wabi: a sign-in page or a "are you human" in front of the server.
+  if (!isWabi(words)) return askFirst('wabi-sign-in-first');
   if (words.includes(BUILD_ID)) {
     await cache.put('/', response);
     return note(cache, SEEN);
   }
-  if (breaksThisVersion(words)) {
-    await note(cache, ASK_FIRST);
-    await tellPages({ type: 'wabi-too-old' });
-  }
+  if (breaksThisVersion(words)) await askFirst('wabi-too-old');
 }
 
 async function navigationHandler(request, event) {
@@ -297,13 +317,14 @@ async function navigationHandler(request, event) {
     const response = await fetch(request);
     // Too many requests for a moment, or the server is away and something in front of it answers. The
     // copy opens Wabi; the answer itself would be a line of code on a white page.
-    if ([429, 502, 503, 504].includes(response.status)) throw new Error('busy');
+    if (response.status === 429 || response.status >= 502) throw new Error('busy');
     // The server let the start page through again. The page itself is kept only by the worker it
     // belongs to: a page beside another version's files is an app that opens nowhere without a signal.
     if (isStartPage(response) && new URL(request.url).pathname === '/') {
       const page = response.clone();
       event.waitUntil((async () => {
-        if (!breaksThisVersion(await page.text())) await (await caches.open(SHELL_CACHE)).delete(ASK_FIRST);
+        const words = await page.text();
+        if (isWabi(words) && !breaksThisVersion(words)) await (await caches.open(SHELL_CACHE)).delete(ASK_FIRST);
       })().catch(() => {}));
     }
     return response;
@@ -549,6 +570,7 @@ self.addEventListener('message', (event) => {
   if (data.type === 'wabi-skip-waiting') self.skipWaiting();
   // Only this version's own page: that another one runs says nothing about the copy here.
   if (data.type === 'wabi-started' && data.version === BUILD_ID) event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.delete(OPENED)));
+  if (data.type === 'wabi-which') event.waitUntil(tellWhatWasMissed(event.source, data.version).catch(() => {}));
   if (data.type === 'wabi-clear-media-cache') {
     event.waitUntil(forgetMedia(data.paths));
   }

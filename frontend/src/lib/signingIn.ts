@@ -19,6 +19,17 @@ export function appCanComeWhileTyping(pageTookMs: number): boolean {
 }
 
 /**
+ * Whether answers come quickly. A page that opened from the device says nothing about that, so then it
+ * is what the server has answered so far. Nothing yet counts as slow.
+ */
+export function lineIsQuick(): boolean {
+	if (typeof performance === 'undefined') return false;
+	if (!navigator.serviceWorker?.controller) return appCanComeWhileTyping(performance.now());
+	const answers = performance.getEntriesByType('resource').filter((one) => one.name.includes('/api/') && one.duration > 0);
+	return answers.length > 0 && answers.every((one) => one.duration < 1500);
+}
+
+/**
  * Makes an account. When the answer to a first try got lost, the account may be there already, and
  * asking for it once more would say "already taken" to the person it belongs to. So the next try
  * with the same name first signs in.

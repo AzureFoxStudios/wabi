@@ -16,12 +16,12 @@
 
 The browser finds that `sw.js` changed and starts the new worker beside the old one. It
 
-1. waits 20 s, since an update begins while somebody is opening Wabi;
-2. takes unchanged files from the version before and fetches the rest, one at a time on a slow line, up to four at once on a quick one. While a page says on the channel `wabi-line` that it needs the line (`keepLineFree()`: signing in, opening, a call), nothing new is started;
+1. waits 8 s, since an update begins while somebody is opening Wabi;
+2. takes unchanged files from the version before and fetches the rest, one at a time on a slow line, up to four at once on a quick one. While a page says on the channel `wabi-line` that it needs the line (`keepLineFree()`), nothing new is started: for a call to its end, for signing in or opening a minute at most, because a page that never gets done may be the broken one;
 3. fetches the page `/` last. It has to name this same version (`wabi-version`), so files and page always belong together;
 4. takes over and tells the open pages its version. A page of another version offers to reload.
 
-A browser stops a worker's install after about five minutes. What has arrived stays, and the page registers it again (`goOnAfterStop` in `src/lib/pwa/offlineCopy.ts`: after 15 s, then twice as long each time, 10 minutes at most). Until everything is there, the version before stays in use, whole.
+A browser stops a worker's install after a while: Chrome after five minutes, Firefox after about one. What has arrived stays, and the page registers it again (`goOnAfterStop` in `src/lib/pwa/offlineCopy.ts`: after 15 s, and twice as long after each try that brought nothing, 10 minutes at most). Until everything is there, the version before stays in use, whole.
 
 The 3D engine, the pictures of the looks and those of What's new are stored only when somebody opens them (`scripts/on-demand-assets.mjs`).
 
@@ -29,9 +29,9 @@ The 3D engine, the pictures of the looks and those of What's new are stored only
 
 Nobody may be stuck on a version that doesn't work. The server is asked first, for ten seconds at most, when
 
-- **this version did not start the last time.** Each start leaves a note, and the page takes it away once Wabi runs (`tellWorkerItStarted`). Closing Wabi before that costs one question to the server and nothing else;
+- **this version did not start the last time.** Each start leaves a note, and the page takes it away once Wabi runs (`ItRuns.svelte`, behind the sign-in form and behind the app). Closing Wabi before that costs one question to the server and nothing else;
 - **the server no longer works with it.** `app.html` has a number, `wabi-breaks-older`. **Raise it by one when the server changes so that pages already on people's devices stop working with it.** An old page then learns on its next start that it has to reload;
-- **something in front of the server wants a sign-in** (a redirect, 401 or 403);
+- **something in front of the server wants a sign-in** (a redirect, 401, 403, or a page that isn't Wabi's). The open page says so, too;
 - **the server was last seen handing out this version more than 14 days ago.**
 
 Reloading with Shift goes past the worker.

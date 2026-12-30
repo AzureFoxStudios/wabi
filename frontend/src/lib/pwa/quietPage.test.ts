@@ -29,7 +29,7 @@ test('waits until nothing has arrived for a while, and not for ever', async () =
 	}
 });
 
-test('waits while something else needs the line, however long that takes', async () => {
+test('waits while something else needs the line', async () => {
 	const first = keepLineFree(), second = keepLineFree();
 	let quiet = false;
 	const waiting = whenPageIsQuiet({ still: 10, atMost: 20 }).then(() => { quiet = true; });

@@ -13,8 +13,9 @@
 	import Login from '$lib/components/Login.svelte';
 	import AppLoading from '$lib/components/AppLoading.svelte';
 	import { keepLineFree } from '$lib/pwa/quietPage';
-	import { appCanComeWhileTyping } from '$lib/signingIn';
-	import { tellWorkerItStarted } from '$lib/pwa/offlineCopy';
+	import { lineIsQuick } from '$lib/signingIn';
+	import { connected } from '$lib/socketConnectionState';
+	import ItRuns from '$lib/pwa/ItRuns.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import SharedInHost from '$lib/share/SharedInHost.svelte';
@@ -117,10 +118,11 @@
 	// Signing in and the app itself come first. The copy for offline use is several times as big.
 	const lineIsFree = typeof window === 'undefined' ? () => {} : keepLineFree();
 	// On a quick line it does not have to wait until somebody at the sign-in form has made up their mind.
-	const quickLine = typeof performance !== 'undefined' && appCanComeWhileTyping(performance.now());
-	$: if (loggedIn ? LayoutRouterCmp : quickLine && !isBootstrapping) lineIsFree();
-	$: if (!isBootstrapping && (!loggedIn || LayoutRouterCmp)) tellWorkerItStarted();
-	onDestroy(lineIsFree);
+	$: if (!loggedIn && !isBootstrapping && lineIsQuick()) lineIsFree();
+	// Signed in, the messages come right after the connection. The files of the app may have been on the device.
+	let lineTimer: ReturnType<typeof setTimeout> | undefined;
+	$: if (loggedIn && LayoutRouterCmp && $connected) lineTimer ??= setTimeout(lineIsFree, 5000);
+	onDestroy(() => { clearTimeout(lineTimer); lineIsFree(); });
 	let appTries = 0;
 
 	/** The files of the app stayed away. Goes on by itself, less and less often, and at once when the connection is back. */
@@ -686,17 +688,21 @@
 	{:else if !loggedIn}
 		{#if isInitialLoad}
 			<Login on:login={handleLogin} notice={loginNotice} />
+			<ItRuns />
 		{:else}
 			<div transition:fade={{ duration: 300 }}>
 				<Login on:login={handleLogin} notice={loginNotice} />
+				<ItRuns />
 			</div>
 		{/if}
 	{:else}
 		{#if isInitialLoad}
 			<svelte:component this={LayoutRouterCmp} accountSecurityOpenRequest={accountSecurityOpenRequest} {newlyRegistered} on:logout={handleLogout} />
+			<ItRuns />
 		{:else}
 			<div transition:fade={{ duration: 300 }}>
 				<svelte:component this={LayoutRouterCmp} accountSecurityOpenRequest={accountSecurityOpenRequest} {newlyRegistered} on:logout={handleLogout} />
+				<ItRuns />
 			</div>
 		{/if}
 	{/if}

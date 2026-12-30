@@ -8104,6 +8104,8 @@
     "meta_title": "Wabi — habla, crea y trabaja en equipo",
     "meta_img_alt": "Interfaz del espacio de comunicación de Wabi",
     "update_title": "Wabi tiene una actualización",
+    "sign_in_first_title": "Así no se puede llegar al servidor",
+    "sign_in_first_text": "Algo delante de él quiere verte antes, como una página de acceso. Recarga para llegar allí.",
     "update_text": "Termina o copia cualquier borrador no enviado y luego recarga para obtener las últimas correcciones.",
     "update_aria": "Actualización de Wabi disponible",
     "dismiss_aria": "Descartar aviso de actualización",

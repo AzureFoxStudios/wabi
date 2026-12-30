@@ -103,7 +103,7 @@ export function installCallBackgroundSupport(deps?: Partial<CallBackgroundDeps>)
 		inCall = value;
 		setMediaSession(value);
 		lineIsFree();
-		if (value) lineIsFree = keepLineFree();
+		if (value) lineIsFree = keepLineFree('call');
 		if (value) void acquireWakeLock();
 		else releaseWakeLock();
 	});

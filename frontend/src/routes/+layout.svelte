@@ -41,7 +41,7 @@
 	import { startFailedScreenLoadNotice } from '$lib/failedScreenLoad';
 	import { startInstallPromptCapture } from '$lib/pwa/installPrompt';
 	import { whenPageIsQuiet } from '$lib/pwa/quietPage';
-	import { goOnAfterStop, pageVersion } from '$lib/pwa/offlineCopy';
+	import { askWorkerForNews, goOnAfterStop, pageVersion } from '$lib/pwa/offlineCopy';
 	import { startMobileShell } from '$lib/pwa/mobileShell';
 	import { startUploadKeeper } from '$lib/fileLinks/uploadKeeper';
 	import {
@@ -78,7 +78,8 @@ let cleanupEmojiPictures: (() => void) | null = null;
 let cleanupSwNav: (() => void) | null = null;
 let cleanupMobileShell: (() => void) | null = null;
 let cleanupSwUpdate: (() => void) | null = null;
-let pwaUpdateReady = false;
+/** What the notice is about: a new version, or that something in front of the server wants a sign-in. */
+let pwaUpdateReady: '' | 'version' | 'sign_in' = '';
 
 function reloadUpdatedApp(): void {
 	window.location.reload();
@@ -261,14 +262,17 @@ function isLocalPreviewHost(): boolean {
 			const checkForUpdate = () => {
 				if (document.visibilityState === 'visible' && navigator.onLine) {
 					void registrationForChecks?.update().catch(() => {});
+					askWorkerForNews();
 				}
 			};
 			// Another version than this page is complete on the device, or the server has moved on so far
 			// that this page no longer fits it.
 			const onWorkerMessage = (event: MessageEvent) => {
-				if (event.data?.type === 'wabi-too-old' || (event.data?.type === 'wabi-version' && event.data.version !== pageVersion())) pwaUpdateReady = true;
+				if (event.data?.type === 'wabi-too-old' || (event.data?.type === 'wabi-version' && event.data.version !== pageVersion())) pwaUpdateReady = 'version';
+				else if (event.data?.type === 'wabi-sign-in-first') pwaUpdateReady ||= 'sign_in';
 			};
 			navigator.serviceWorker.addEventListener('message', onWorkerMessage);
+			askWorkerForNews();
 			window.addEventListener('focus', checkForUpdate);
 			document.addEventListener('visibilitychange', checkForUpdate);
 			cleanupSwUpdate = () => {
@@ -394,10 +398,10 @@ function isLocalPreviewHost(): boolean {
 	{#if pwaUpdateReady}
 		<div class="w-notice w-notice--info pwa-update" role="region" aria-label={$_('layout.update_aria')}>
 			<Icon name="refresh" />
-			<p class="w-notice__title">{$_('layout.update_title')}</p>
-			<p class="w-notice__text">{$_('layout.update_text')}</p>
+			<p class="w-notice__title">{$_(pwaUpdateReady === 'sign_in' ? 'layout.sign_in_first_title' : 'layout.update_title')}</p>
+			<p class="w-notice__text">{$_(pwaUpdateReady === 'sign_in' ? 'layout.sign_in_first_text' : 'layout.update_text')}</p>
 			<div class="w-notice__actions">
-				<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label={$_('layout.dismiss_aria')} on:click={() => (pwaUpdateReady = false)}>{$_('layout.later')}</button>
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label={$_('layout.dismiss_aria')} on:click={() => (pwaUpdateReady = '')}>{$_('layout.later')}</button>
 				<button type="button" class="w-btn w-btn--primary w-btn--sm" on:click={reloadUpdatedApp}>{$_('community_roles.reload')}</button>
 			</div>
 		</div>
