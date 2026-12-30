@@ -20,10 +20,10 @@ mock.module('socket.io-client', () => ({ io: () => {
 
 /** What the queue keeps on the device. It stays when the page is loaded again. */
 export const kept = new Map<string, any>();
-/** `full`: the device refuses to keep anything. `during`: what happens while it is writing a change. */
-export const device = { full: false, during: null as (() => void) | null };
+/** `full`: the device refuses to keep anything. `during`: what happens while it is writing a change. `slow`: until then nothing new is written. */
+export const device = { full: false, during: null as (() => void) | null, slow: null as Promise<void> | null };
 mock.module('../src/lib/wabidb/queue/db', () => ({ QueueDB: class {
-	async put(key: string, value: unknown) { await null; if (device.full) throw new Error('QuotaExceededError'); kept.set(key, structuredClone(value)); }
+	async put(key: string, value: unknown) { await device.slow; if (device.full) throw new Error('QuotaExceededError'); kept.set(key, structuredClone(value)); }
 	async get(key: string) { return structuredClone(kept.get(key)); }
 	async getAll() { await null; return [...kept.values()].map((value) => structuredClone(value)); }
 	async getSize() { return kept.size; }
@@ -89,7 +89,7 @@ export async function arrive(): Promise<FixtureSocket> {
 let unfollow = () => {};
 /** The page is loaded, or loaded again: it remembers nothing but what the device keeps, and no server has answered yet. */
 export async function load(rooms: Record<string, any[]> = {}): Promise<void> {
-	unfollow(); _forgetEdits(); toasts.clear(); sockets.length = 0; device.during = null;
+	unfollow(); _forgetEdits(); toasts.clear(); sockets.length = 0; device.during = device.slow = null;
 	manager?.reconnect.cancelReconnect(); manager?.heartbeat.stop();
 	await openWabiDB();
 	manager = new SocketManager();

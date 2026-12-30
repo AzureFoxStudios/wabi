@@ -159,6 +159,8 @@ function place(action: QueuedAction): void {
 			held.some((message) => message.clientMessageId === clientMessageId) ? held : [...held, added]));
 		return;
 	}
+	// The room had the server's copy before this device had written down that it was sent.
+	if (!row.deliveryState && isStoredRow(row) && action.attemptedAt !== undefined) return settle(channelId, clientMessageId, { status: 'synced' });
 	const next = stateOf(action);
 	// The row can know more than the queue: this tab sends, and hears an answer, before that is written down.
 	const ahead = next.deliveryState === 'queued' ? isUnderWay(of(action)) : next.deliveryState === 'sending' && row.deliveryState === 'failed';

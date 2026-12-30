@@ -114,6 +114,21 @@ test('the line is cut before the answer: what the room has is there, the rest is
 	expect(kept.size).toBe(0);
 });
 
+test('the room is here with a message before this device has written down that it was sent: nothing of it stays', async () => {
+	const line = await openPage();
+	let written!: () => void;
+	device.slow = new Promise((done) => { written = done; });
+	await sendMessage('hall', 'hello');
+	const [{ clientMessageId }] = line.all('message') as Sent[];
+	await lose();
+	(await back()).receive('channel-messages', hall(mine('m1', 'hello', { clientMessageId })));
+	await settle();
+	written();
+	await settle();
+	expect(rows()).toMatchObject([{ id: 'm1', text: 'hello' }]);
+	expect(kept.size).toBe(0);
+});
+
 test('the page is loaded again before the answer came: the message is found, or its writer is asked', async () => {
 	const line = await openPage();
 	await sendMessage('hall', 'arrived');
