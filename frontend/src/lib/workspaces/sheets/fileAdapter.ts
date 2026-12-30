@@ -12,7 +12,8 @@ import { functionsNamed, leavesAs, nameStandsFor, writtenOut, type Names } from 
 import { LookSheet, ruleOut } from './excelLooks';
 import type { FileBook } from './fileSnapshot';
 import { columnIndex, columnName, cellKey, heads, parseFormula, renderFormula, literal, FORMULA_FUNCTIONS, FormulaError, type WorkbookSnapshot, type Scalar, type CellVersion } from './formula';
-import { fillsUnknown, partsOf, placesNamed, LOSSES, type FileParts, type Loss, type Zip } from './losses';
+import { fillsUnknown, partsOf, placesNamed, type FileParts, type Zip } from './losses';
+import { LOSSES, type Loss } from './lossWords';
 import type { CellStyle } from './model';
 import { openParts, plainReferences, Texts } from './openFile';
 import { findRefs } from './refText';

@@ -18,8 +18,7 @@
 	import { ArtifactSession, createArtifact, openArtifact, download, from64, Y } from '../session';
 	import { captureScope, targets, WorkspaceError, type Scope, type Target } from '../bridge';
 	import { initialize, formatValue } from './model';
-	import { fileBook, writeBook } from './fileSnapshot';
-	import { LOSSES, type Loss } from './losses';
+	import { LOSSES, type Loss } from './lossWords';
 	import { Told } from './told';
 	import { SheetWorker } from './workerClient';
 	import { askTakes } from './serverRules';
@@ -123,7 +122,8 @@
 	async function confirmImport() {
 		await run(async (owner, own) => {
 			if (!importData || !importFile) return;
-			const data = importData, file = importFile;
+			const data = importData, file = importFile, { writeBook } = await import('./fileSnapshot');
+			if (!current(own, owner)) return;
 			const candidate = await createArtifact(owner, 'sheets', file.name, (doc) => {
 				doc.transact(() => writeBook(doc.getMap('data'), data));
 			}, 'native', undefined, { name: file.name, type: file.type, blob: file });
@@ -143,6 +143,7 @@
 			const source = active;
 			if (!source) return;
 			await source.flush();
+			const { fileBook } = await import('./fileSnapshot'); // only who opens or saves a file needs this
 			if (!current(own, owner)) return;
 			const book = fileBook(source.data), activeId = book.sheets.some((sheet) => sheet.id === activeSheetId) ? activeSheetId : book.sheets[0]?.id;
 			if (!activeId) throw new Told('office.sheets.sheet_gone');

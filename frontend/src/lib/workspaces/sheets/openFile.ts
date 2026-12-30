@@ -4,7 +4,7 @@
  * the texts are taken out before it reads or writes the file, and put back afterwards.
  */
 import { attribute, elements, escaped, plain } from './excelLooks';
-import type { Loss } from './losses';
+import type { Loss } from './lossWords';
 
 const MARK = /\ue000(\d+)\ue001/g;
 /** Texts of formulas, each with a sign in its place that no program changes. */
