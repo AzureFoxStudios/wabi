@@ -1,0 +1,27 @@
+/**
+ * Addresses of things in Wabi, with the server in front: what a new tab opens and "Copy link" copies.
+ * `pwa/deepLink.ts` reads them. An address of a file under `/uploads/` never belongs here: signed, it
+ * is a key for whoever holds it.
+ */
+import { currentServer } from '$lib/fileLinks/uploadLinkStore';
+import { buildShareLink } from '$lib/shareToChannel';
+import type { ObjectRefRecord } from '$lib/objectRefRegistry';
+
+function placeLink(kind: string, about: Record<string, string>, server = currentServer()): string | null {
+	return server ? `${server}/?${new URLSearchParams({ wabiNav: kind, ...about })}` : null;
+}
+
+export const roomLink = (channelId: string, server?: string): string | null => placeLink('channel', { channelId }, server);
+export const loreFileLink = (channelId: string, path: string): string | null => placeLink('lore_file', { channelId, path });
+/** A forum thread, a wiki page, a gallery work or a place on the map. */
+export const refLink = (record: ObjectRefRecord): string | null => (currentServer() ? buildShareLink(record, currentServer()) : null);
+
+/**
+ * For a click on such a link: a plain one opens the thing here, one with the wheel, Ctrl or Shift is
+ * the browser's.
+ */
+export function openHere(event: MouseEvent, open: () => void): void {
+	if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+	event.preventDefault();
+	open();
+}
