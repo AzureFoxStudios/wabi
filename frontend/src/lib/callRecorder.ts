@@ -56,6 +56,8 @@ const ASK_AGAIN_MS = 2_000;
 
 /** Thrown by a start that Stop or the end of the call overtook. Nothing was recorded. */
 export class RecordingCancelled extends Error {}
+/** Thrown by `sign`: the server says that this person is not in the call. */
+export class NotInCall extends Error {}
 
 interface Run<Options, Saved> {
 	id: string;
@@ -156,7 +158,11 @@ export function createCallRecorder<Options, Saved>(parts: RecorderParts<Options,
 			it.lostAt = it.backAt = null;
 			look(); // it may have changed again meanwhile
 			if (run === it && it.lostAt === null && sameRooms(it.call, parts.call())) goOn(it);
-		}, () => { it.asking = false; });
+		}, (error) => {
+			it.asking = false;
+			// Rooms and groups are joined again after a lost connection. A direct call is over then.
+			if (run === it && it.session && call.scope === 'direct' && error instanceof NotInCall) end('call-ended');
+		});
 	}
 
 	/** Call it whenever something about the call or the connection may have changed, and once a second. */

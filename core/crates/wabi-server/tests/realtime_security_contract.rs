@@ -3381,9 +3381,14 @@ async fn a_recording_sign_is_per_room_and_stays_for_a_second_device() {
     const CHANGED: &str = "call-recording-presence-changed";
     let record = |id: &str, active: bool| json!({"active": active, "scope": "channel", "recordingId": id});
 
-    for (client, how, room) in [(&mut first, "voice-channel-join", 0), (&mut second, "voice-channel-join", 1), (&mut phone, "voice-channel-subscribe", 0), (&mut computer, "voice-channel-join", 0), (&mut computer, "voice-channel-subscribe", 1)] {
-        client.emit(how, json!({"channelId": rooms[room]})).await;
-        client.event("voice-channel-admitted").await;
+    for (client, joins) in [
+        (&mut first, vec![("voice-channel-join", 0)]), (&mut second, vec![("voice-channel-join", 1)]), (&mut phone, vec![("voice-channel-subscribe", 0)]),
+        (&mut computer, vec![("voice-channel-join", 0), ("voice-channel-subscribe", 1)]),
+    ] {
+        for (how, room) in joins {
+            client.emit(how, json!({"channelId": rooms[room]})).await;
+            client.event("voice-channel-admitted").await;
+        }
     }
     computer.emit("call-recording-set-active", record("computer", true)).await;
     for (client, room) in [(&mut first, 0), (&mut second, 1)] {

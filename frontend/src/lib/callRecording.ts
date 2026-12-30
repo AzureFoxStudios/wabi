@@ -14,7 +14,7 @@ import { isGuestAccount } from './guestAccount';
 import { getServerUrl } from './serverUrl';
 import { isMobileTauri } from './tauri-platform';
 import { nativeVoiceEnabled } from './nativeVoice';
-import { createCallRecorder, RecordingCancelled, type RecordedCall, type RecorderEnd } from './callRecorder';
+import { createCallRecorder, NotInCall, RecordingCancelled, type RecordedCall, type RecorderEnd } from './callRecorder';
 import { CallRecordingSession, type SavedRecording } from './callRecordingSession';
 import { NoRoom } from './callRecordingFile';
 import { getCurrentSnapshot, recordedCall, recordedCallName, recordingSources } from './callRecordingSnapshot';
@@ -48,7 +48,7 @@ function sign(on: RecordedCall | null, recordingId: string): Promise<void> {
 		socket.emit('call-recording-set-active', on ? { active: true, scope: on.scope, channelId: on.channelId, recordingId } : { active: false, recordingId }, (answer?: { ok?: boolean; error?: string; signLastsMs?: number }) => {
 			clearTimeout(timer);
 			if (answer?.ok && on && !answer.signLastsMs) reject(new OldServer('an older server'));
-			else if (answer?.ok) resolve(); else reject(new NoSign(answer?.error ?? 'refused'));
+			else if (answer?.ok) resolve(); else reject(answer?.error === 'not in this call' ? new NotInCall(answer.error) : new NoSign(answer?.error ?? 'refused'));
 		});
 	});
 }
@@ -169,7 +169,7 @@ export async function startCallRecording(options: CallRecordingStartOptions = {}
 	} catch (error) {
 		if (!recorder.busy()) stopWatching();
 		if (!(error instanceof RecordingCancelled)) {
-			callRecordingState.set({ ...INITIAL_STATE, problem: error instanceof OldServer ? 'old-server' : error instanceof NoSign ? 'no-sign' : 'failed' });
+			callRecordingState.set({ ...INITIAL_STATE, problem: error instanceof OldServer ? 'old-server' : error instanceof NoSign || error instanceof NotInCall ? 'no-sign' : 'failed' });
 			throw error;
 		}
 	}

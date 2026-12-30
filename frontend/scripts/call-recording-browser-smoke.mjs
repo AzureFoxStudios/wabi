@@ -49,8 +49,11 @@ const disguise = (one, look) => one.page.evaluate(({ colour, hertz, beep, screen
 const recorder = (one, action, ...args) => one.page.evaluate(async ({ action, args }) => (await import('/src/lib/callRecording.ts'))[action](...args), { action, args });
 const recording = (one) => one.page.evaluate(async () => { let state; (await import('/src/lib/callRecording.ts')).callRecordingState.subscribe((next) => { state = next; })(); return state; });
 
-/** Who this person's app names as recording the direct call. */
-const signs = (one) => one.page.evaluate(async () => { let list; (await import('/src/lib/callRecordingPresence.ts')).directCallRecordingParticipants.subscribe((next) => { list = next; })(); return list.map((entry) => entry.username); });
+/** Who this person's app names as recording a call they are in. */
+const signs = (one) => one.page.evaluate(async () => {
+	const p = await import('/src/lib/callRecordingPresence.ts'), read = (store) => { let value; store.subscribe((next) => { value = next; })(); return value; };
+	return [read(p.directCallRecordingParticipants), ...Object.values(read(p.groupCallRecordingParticipants)), ...Object.values(read(p.voiceCallRecordingParticipants))].flat().map((entry) => entry.username);
+});
 const signGone = (one) => until(`${one.name} sees that nobody records any more`, async () => !(await signs(one)).length);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -58,7 +61,7 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const card = (one) => one.page.locator('[data-recording-card]');
 
 /** Lets it record, stops as `stop` does, and takes the file the browser is given. */
-async function untilSaved(one, other, name, stop, last = seconds) {
+async function untilSaved(one, other, name, stop, last = seconds, call = `with ${other.name}`) {
 	await until(`${one.name} records`, async () => (await recording(one)).status === 'recording');
 	assert.deepEqual(await signs(other), [one.name], `${other.name} sees who records`);
 	await pause(last * 1000);
@@ -67,7 +70,7 @@ async function untilSaved(one, other, name, stop, last = seconds) {
 	const path = join(out, `${name} ${file.suggestedFilename()}`);
 	await file.saveAs(path);
 	await signGone(other);
-	assert.match(file.suggestedFilename(), new RegExp(`^Wabi call with ${other.name}, \\d{4}-\\d\\d-\\d\\d \\d\\d\\.\\d\\d\\.(mp4|m4a|webm)$`));
+	assert.match(file.suggestedFilename(), new RegExp(`^Wabi call ${call}, \\d{4}-\\d\\d-\\d\\d \\d\\d\\.\\d\\d\\.(mp4|m4a|webm)$`));
 	await card(one).getByText('Recording saved').waitFor();
 	return path;
 }
@@ -75,7 +78,8 @@ async function untilSaved(one, other, name, stop, last = seconds) {
 /** Records the way a person does it: the button in the call, and the same button again. */
 async function record(one, other, name, row, during = async () => {}) {
 	const key = one.page.locator('.call-dock').getByRole('button', { name: 'Record', exact: true });
-	await key.click();
+	try { await key.click(); }
+	catch (error) { if (pictures) await one.page.screenshot({ path: join(pictures, `no-button-${name}.jpg`), type: 'jpeg', quality: 45 }); throw error; }
 	await one.page.getByRole('menuitem', { name: row }).click();
 	return untilSaved(one, other, name, async () => { await during(); assert.deepEqual(await signs(other), [one.name], `${other.name} still sees who records`); await key.click(); });
 }
@@ -204,17 +208,38 @@ try {
 		} finally { await ann.page.evaluate(() => window.__emit()); }
 	}, { fresh: false });
 
-	await step('the line of the one who records drops for a moment: the recording goes on', async () => {
-		const begun = await recorder(ann, 'startCallRecording', { mode: 'audio' }); void begun;
-		const path = await untilSaved(ann, bob, 'drop', async () => {
+	await step('the line of the one who records drops, which ends a direct call for the other one: it is saved', async () => {
+		await recorder(ann, 'startCallRecording', { mode: 'audio' });
+		const about = await look(await untilSaved(ann, bob, 'drop', () => reconnects(ann), 6), false);
+		assert.ok(about.sound > 5 && about.sound < 20, `${about.sound} s`);
+		await card(ann).getByText('The call ended').waitFor();
+	});
+
+	await step('the same in a group call, which goes on: the recording goes on too', async () => {
+		for (const one of [ann, bob]) if ((await one.state()).inCall) await one.hangUp();
+		await lab.ended(ann, bob);
+		const { channelId } = await ann.request('create-group', { groupName: 'Band', userIds: [bob.stable] }, 'group-operation-result');
+		await until('both have the group', async () => (await Promise.all([ann, bob].map((one) => one.page.evaluate(async (id) => { let list; (await import('/src/lib/channelStore.ts')).channels.subscribe((next) => { list = next; })(); return list.some((channel) => channel.id === id); }, channelId)))).every(Boolean));
+		await ann.call('startGroupCall', channelId, 'Band', false, { invitees: [{ stableUserId: bob.stable, username: bob.name }] });
+		await bob.answer();
+		for (const one of [ann, bob]) await state(one, { inCall: true, mode: 'group' }, 'in the group call');
+		await pause(3000);
+		await recorder(ann, 'startCallRecording', { mode: 'audio' });
+		const path = await untilSaved(ann, bob, 'group-drop', async () => {
 			await reconnects(ann);
-			await until('the recording runs on', async () => { const now = await recording(ann); return now.status === 'recording' && !now.paused; });
-			await pause(4000);
-			await until(`${bob.name} sees who records again`, async () => (await signs(bob)).join() === ann.name);
+			for (let n = 0; n < 8; n++) {
+				await pause(1000);
+				const now = await recording(ann);
+				assert.ok(now.status === 'recording' && !now.paused, `after ${n + 1} s: ${JSON.stringify(now)}`);
+				assert.deepEqual(await signs(bob), [ann.name], 'the sign stays the whole time');
+			}
 			await recorder(ann, 'stopCallRecording');
-		}, 4);
+		}, 4, 'in Band');
 		const about = await look(path, false);
-		assert.ok(about.ann > 0.9, 'the own voice goes on through the drop');
+		assert.ok(about.sound > 11 && about.ann > 0.9, 'the own voice goes on through the drop');
+		assert.ok(about.bob > 0.5, 'the other voice comes back');
+		for (const one of [ann, bob]) await one.hangUp();
+		await lab.ended(ann, bob);
 	});
 
 	await step('the other one hangs up: what was recorded is saved', async () => {

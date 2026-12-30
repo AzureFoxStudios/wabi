@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { createCallRecorder, RecordingCancelled, SIGN_LASTS_MS, type RecordedCall } from './callRecorder';
+import { createCallRecorder, NotInCall, RecordingCancelled, SIGN_LASTS_MS, type RecordedCall } from './callRecorder';
 
 /** A server that shows a sign, a recorder that runs, and a line in between that can be cut. */
 function world() {
@@ -11,6 +11,8 @@ function world() {
 		signs: new Set<string>(),
 		running: null as string | null,
 		answers: true,
+		/** The server has taken this person out of the call. */
+		out: false,
 		opened: [] as string[],
 		/** The rooms that may be recorded. */
 		told: [] as string[],
@@ -29,6 +31,7 @@ function world() {
 		async sign(on, id) {
 			if (w.holding) await new Promise<void>((resolve) => { w.held = resolve; });
 			if (!w.connected || !w.answers) throw new Error('no answer');
+			if (on && w.out) throw new NotInCall('not in this call');
 			if (on) w.signs.add(id); else w.signs.delete(id);
 			check();
 		},
@@ -156,6 +159,20 @@ describe('a lost connection', () => {
 		w.connected = false; w.call = null; await wait(20_000);
 		w.connected = true; await wait(60_000);
 		expect([w.running, w.ended, recorder.busy()]).toEqual([null, ['call-ended'], false]);
+	});
+
+	test('the call did not outlive the lost connection: a direct one ends at once, a group is joined again', async () => {
+		for (const [scope, ended] of [['direct', ['call-ended']], ['group', []]] as const) {
+			const { w, recorder, wait } = world();
+			w.call = { key: 'it', scope, rooms: [] };
+			await recorder.start({ file: 'a' });
+			w.connected = false; w.out = true; await wait(3000);
+			w.connected = true; await wait(5000);
+			expect([scope, w.ended]).toEqual([scope, [...ended]]);
+			if (scope === 'direct') continue;
+			w.out = false; await wait(5000);
+			expect([w.running, w.ended]).toEqual(['a', []]);
+		}
 	});
 
 	test('the server refuses the sign for good: it ends and is saved', async () => {
