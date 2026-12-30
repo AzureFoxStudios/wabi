@@ -179,17 +179,17 @@ async fn breakout_rooms_keep_chat_as_long_as_their_voice_room() {
         }
         // A later change reaches the open ones, and closing leaves no rule behind.
         assert_eq!(w.call(Method::PUT, &format!("/channels/{voice}/retention"), &w.person(w.admin), json!({"retention": "1h"})).await.0, 200);
-        let rules = || std::fs::read_to_string(w.file("channel_retention.json")).unwrap();
+        let has_a_rule = |room: &str| wabidb::projections::keep_times::all(w.state.wdb.engine().projection_state()).unwrap().contains_key(room);
         for room in made["rooms"].as_array().unwrap() {
             let room = room["id"].as_str().unwrap();
             let (_, said) = w.call(Method::GET, &format!("/channels/{room}/retention"), &w.person(w.hana), Value::Null).await;
             assert_eq!(said["epochs"].as_array().unwrap().last().unwrap()["label"], "1h", "{said}");
-            assert!(rules().contains(&format!("\"{room}\"")));
+            assert!(has_a_rule(room));
         }
         admin.emit("close-breakout-rooms", json!({"parentChannelId": voice})).await;
         admin.event("breakout-rooms-closed").await;
         for room in made["rooms"].as_array().unwrap() {
-            assert!(!rules().contains(&format!("\"{}\"", room["id"].as_str().unwrap())), "{}", rules());
+            assert!(!has_a_rule(room["id"].as_str().unwrap()));
         }
     }
 }

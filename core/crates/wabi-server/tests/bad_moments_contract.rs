@@ -68,6 +68,20 @@ fn copy_of(from: &Path) -> tempfile::TempDir {
     dir
 }
 
+/// Where an older version had how long the rooms keep their messages.
+const TIMES: &str = "channel_retention.json";
+
+/// Make this data what such a version left: the times are in the file only, and the list
+/// of files that were there names it. For a next start on a copy of it.
+async fn times_in_the_file(s: &Server, text: &str) {
+    s.state.wdb.engine().change_tables(|tables| tables.clear_table("keep_times")).await.unwrap();
+    std::fs::write(s.file(TIMES), text).unwrap();
+    let list = s.file("seen_files.json");
+    let mut names: Value = std::fs::read(&list).map_or(json!({"seen": []}), |bytes| serde_json::from_slice(&bytes).unwrap());
+    names["seen"].as_array_mut().unwrap().push(json!(TIMES));
+    std::fs::write(list, names.to_string()).unwrap();
+}
+
 fn kept(dir: &Path, name: &str) -> Vec<Vec<u8>> {
     std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path())
         .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with(&format!("{name}.damaged-")))
@@ -120,8 +134,9 @@ async fn a_server_with_another_root_key_does_not_start_and_says_what_to_do() {
 #[tokio::test]
 async fn a_refused_start_names_the_file_what_it_is_for_and_what_to_do() {
     let s = Server::start().await;
+    times_in_the_file(&s, r#"{"channels":{}}"#).await;
     for (name, purpose) in [
-        ("bots.json", "bot"), ("server_center.json", "rules"), ("channel_retention.json", "keeps its messages"),
+        ("bots.json", "bot"), ("server_center.json", "rules"), (TIMES, "keeps its messages"),
         ("node_registry.json", "helper machines"), ("ai_connections.json", "AI"), ("upload_registry.json", "file"),
         ("blacklist", "banned"),
     ] {
@@ -171,7 +186,7 @@ async fn every_damaged_file_is_named_to_the_owner_and_admins_without_its_content
     let s = Server::start().await;
     let mut names = vec![
         "admin_policies.json", "server_center.json", "ai_spaces.json", "addons.json", "upload_links.json",
-        "ai_connections.json", "bot_ai_sponsors.json", "bot_post_policy.json", "bot_requests.json", "bots.json", "channel_retention.json",
+        "ai_connections.json", "bot_ai_sponsors.json", "bot_post_policy.json", "bot_requests.json", "bots.json",
         "community_setup.json", "conversation_bot_workspace.json", "conversation_hidden.json", "conversation_notes.json", "e2ee_state.json", "field_sessions_v1.json",
         "file_offer_policy.json", "forum_extras.json", "job_queue.json", "join-invites-v1.json", "lore_backups.json", "lore_roles.json", "node_registry.json", "owner_handover.json", "service_endpoints.json",
         "staff-password-resets-v1.json", "tailcat/keys.json", "upload_closings.json", "upload_registry.json", "voice_listen_only_speakers.json",
@@ -539,13 +554,13 @@ async fn a_backup_does_not_wait_for_an_unfinished_live_request() {
 async fn a_missing_file_opens_nothing_that_was_closed() {
     let first = Server::start().await;
     first.state.get_blacklist().await.unwrap().add_user(first.ben as i64, "spam", None).await.unwrap();
-    for (name, text) in [("server_center.json", r#"{"channelMinRoles":{"ch_staff":"admin"}}"#), ("channel_retention.json", r#"{"channels":{"ch_staff":"1h"}}"#),
-        ("ai_spaces.json", "{}"), ("voice_policies.json", "{}")] {
+    for (name, text) in [("server_center.json", r#"{"channelMinRoles":{"ch_staff":"admin"}}"#), ("ai_spaces.json", "{}"), ("voice_policies.json", "{}")] {
         std::fs::write(first.file(name), text).unwrap();
     }
     // The next start sees them all; a list from then on says so.
     let had = first.after_a_crash().await;
-    for name in ["server_center.json", "channel_retention.json"] {
+    times_in_the_file(&had, r#"{"channels":{"ch_staff":"1h"}}"#).await;
+    for name in ["server_center.json", TIMES] {
         let dir = copy_of(had.dir.path());
         std::fs::remove_file(dir.path().join(name)).unwrap();
         let s = had.on(dir).await;
@@ -557,8 +572,6 @@ async fn a_missing_file_opens_nothing_that_was_closed() {
         if name == "server_center.json" {
             let rules = json!({"text": "Be kind", "requireAckBeforePosting": false, "materialChange": false});
             assert_eq!(s.call("PUT", "/server-center/rules", s.owner, rules).await.0, StatusCode::OK);
-        } else {
-            wabi_server::api::retention_policy::set(&s.state.config.data_dir, "ch_staff", "1h").unwrap();
         }
         let s = s.after_a_crash().await;
         assert!(!s.get("/channels", s.anna).await.0.is_success(), "{name}");
@@ -576,7 +589,9 @@ async fn a_missing_file_opens_nothing_that_was_closed() {
         let s = had.on(dir).await;
         let dir = copy_of(s.dir.path());
         std::fs::copy(had.file(name), dir.path().join(name)).unwrap();
-        assert!(had.on(dir).await.get("/channels", s.anna).await.0.is_success(), "{name}: put back");
+        let s = had.on(dir).await;
+        assert!(s.get("/channels", s.anna).await.0.is_success(), "{name}: put back");
+        assert_eq!(s.state.wdb.keep_times("ch_staff").unwrap().label(), "1h");
     }
     // These take the strict side of a damaged file.
     for name in ["admin_policies.json", "ai_spaces.json", "voice_policies.json", "blacklist.txt"] {
@@ -612,20 +627,35 @@ async fn sign_up(s: &Server, path: &str, body: Value) -> StatusCode {
 }
 
 /// Until the file is back or the owner has spoken nobody knows how long a room
-/// keeps its messages, so none is deleted for its age.
+/// keeps its messages, so none is deleted for its age. No room gets a time either: it
+/// would be gone with the file.
 #[tokio::test]
 async fn no_message_is_deleted_while_the_list_of_times_is_missing() {
-    use wabi_server::api::retention_policy::sweep_expired_channel;
-    let s = without("channel_retention.json", r#"{"channels":{"ch_kept":"forever"}}"#, async |_| {}).await;
+    let s = Server::start().await;
     let room = s.state.wdb.create_channel("kept", wabidb::domain::ChannelKind::Text, s.owner, false).await.unwrap();
+    let before = s.state.wdb.send_message(&room, s.owner, "keep me", false, &[]).await.unwrap();
+    times_in_the_file(&s, &json!({"channels": {&room: "forever"}}).to_string()).await;
+    let dir = copy_of(s.dir.path());
+    std::fs::remove_file(dir.path().join(TIMES)).unwrap();
+    let s = s.on(dir).await;
     let message = s.state.wdb.send_message(&room, s.owner, "keep me", false, &[]).await.unwrap();
     let in_two_days = chrono::Utc::now().timestamp_micros() + 2 * 86_400_000_000;
-    let there = async || !s.state.wdb.get_message_typed(&message).await.unwrap().unwrap().is_deleted;
-    assert!(sweep_expired_channel(&s.state, &room, in_two_days, 100).await.is_err());
-    assert!(there().await);
-    assert_eq!(confirmed(&s, AGAIN, json!({"file": "channel_retention.json"})).await.0, StatusCode::OK);
-    assert_eq!(sweep_expired_channel(&s.state, &room, in_two_days, 100).await.unwrap(), 1);
-    assert!(!there().await);
+    let sweep = async || wabi_server::api::retention_policy::sweep(&s.state, None, in_two_days, &mut Default::default()).await.unwrap();
+    let there = async |id: &str| !s.state.wdb.get_message_typed(id).await.unwrap().unwrap().is_deleted;
+    assert_eq!(sweep().await, 0);
+    assert!(there(&message).await);
+    let rooms = async || s.state.wdb.list_channels(None).await.unwrap().len();
+    let count = rooms().await;
+    for (method, path, body) in [("PUT", format!("/channels/{room}/retention"), json!({"retention": "5s"})), ("POST", "/channels".into(), json!({"name": "another"}))] {
+        let (status, answer) = s.call(method, &path, s.owner, body).await;
+        assert!(!status.is_success(), "{path}: {answer}");
+    }
+    assert_eq!(rooms().await, count);
+    assert_eq!(confirmed(&s, AGAIN, json!({"file": TIMES})).await.0, StatusCode::OK);
+    // Without a word from anybody a room keeps its messages for a day.
+    assert_eq!(sweep().await, 2);
+    assert!(!there(&message).await && !there(&before).await);
+    assert_eq!(s.call("PUT", &format!("/channels/{room}/retention"), s.owner, json!({"retention": "5s"})).await.0, StatusCode::OK);
 }
 
 /// Files that opened only for people who are signed in still do.

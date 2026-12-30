@@ -724,38 +724,13 @@ async fn bootstrap_channels_preserve_configured_live_default_after_restart() {
     let channels = state.wdb.list_channels(None).await.unwrap();
     assert_eq!(channels.len(), 2);
     for channel in &channels {
-        assert_eq!(
-            state
-                .channel_auto_delete_label
-                .read()
-                .await
-                .get(&channel.channel_id)
-                .map(String::as_str),
-            Some("live")
-        );
-        assert_eq!(
-            wabi_server::api::retention_policy::label(
-                tmp.path().to_str().unwrap(),
-                &channel.channel_id
-            )
-            .unwrap()
-            .as_deref(),
-            Some("live")
-        );
+        assert!(state.wdb.room_is_live(&channel.channel_id).unwrap());
     }
     drop(app);
     drop(state);
     let reopened = writer_drain::app_state(&config).await.unwrap();
     for channel in &channels {
-        assert_eq!(
-            reopened
-                .channel_auto_delete_label
-                .read()
-                .await
-                .get(&channel.channel_id)
-                .map(String::as_str),
-            Some("live")
-        );
+        assert!(reopened.wdb.room_is_live(&channel.channel_id).unwrap());
     }
 }
 

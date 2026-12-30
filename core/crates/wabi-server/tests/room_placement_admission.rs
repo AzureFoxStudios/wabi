@@ -829,11 +829,7 @@ async fn rest_live_chat_and_call_writes_do_not_bypass_remote_room_owner() {
         .add_channel_member(&channel, member, MemberRole::Member)
         .await
         .unwrap();
-    state
-        .channel_auto_delete_label
-        .write()
-        .await
-        .insert(channel.clone(), "live".into());
+    state.wdb.set_keep_time(&channel, "live", &[], member).await.unwrap();
     let call_room = state
         .wdb
         .create_channel("Voice room", ChannelKind::Voice, member, false)

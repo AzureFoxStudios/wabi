@@ -447,11 +447,7 @@ async fn live_text_is_accepted_and_broadcast_without_a_durable_write() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (sender_id, recipient_id, channel) = seed(&state).await;
-    state
-        .channel_auto_delete_label
-        .write()
-        .await
-        .insert(channel.clone(), "live".into());
+    state.wdb.set_keep_time(&channel, "live", &[], 1).await.unwrap();
     let app = router(&state);
     let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
     let mut recipient = Client::connect(&app, &token(&state, recipient_id)).await;
@@ -650,11 +646,7 @@ async fn http_send_refuses_a_channel_muted_member_without_writing() {
         .is_empty());
 
     // The live-session buffer is refused too, without a durable write.
-    state
-        .channel_auto_delete_label
-        .write()
-        .await
-        .insert(channel.clone(), "live".into());
+    state.wdb.set_keep_time(&channel, "live", &[], 1).await.unwrap();
     assert_eq!(
         post(&app, &token(&state, recipient_id), &channel, "live leak").await,
         StatusCode::FORBIDDEN
@@ -670,7 +662,7 @@ async fn http_send_refuses_a_channel_muted_member_without_writing() {
         state.session_messages.read().await[&channel][0]["text"],
         "live control"
     );
-    state.channel_auto_delete_label.write().await.remove(&channel);
+    state.wdb.set_keep_time(&channel, "24h", &[], 1).await.unwrap();
     assert_eq!(
         post(&app, &token(&state, sender_id), &channel, "durable control").await,
         StatusCode::OK

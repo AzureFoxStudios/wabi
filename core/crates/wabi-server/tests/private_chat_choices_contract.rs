@@ -369,8 +369,7 @@ async fn assert_erased(s: &Server, dm: &str, messages: &[String]) {
     for message in messages {
         assert!(s.state.wdb.get_message_typed(message).await.unwrap().is_none_or(|stored| stored.is_deleted), "{message} is still there");
     }
-    let data_dir = s.dir.path().to_str().unwrap();
-    assert_eq!(retention_policy::label(data_dir, dm).unwrap(), None);
+    assert!(!wabidb::projections::keep_times::all(s.state.wdb.engine().projection_state()).unwrap().contains_key(dm));
     assert!(s.state.conversation_hidden.marks(dm).unwrap().is_empty());
     assert!(s.state.session_messages.read().await.get(dm).is_none());
     for file in ["conversation_notes.json", "conversation_hidden.json", "conversation_bot_workspace.json"] {
@@ -455,7 +454,7 @@ async fn deleting_reopening_and_deleting_in_turns_never_erases_what_somebody_kee
 
 /// One pass of the retention sweep.
 async fn sweep(state: &AppState, dm: &str, now: i64) {
-    retention_policy::sweep_expired_channel(state, dm, now, 1000).await.unwrap();
+    retention_policy::sweep(state, Some(dm), now, &mut Default::default()).await.unwrap();
 }
 
 #[tokio::test]

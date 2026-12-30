@@ -308,11 +308,7 @@ async fn denied_writes_do_not_reach_projections_or_live_cache() {
     assert!(state.wdb.list_forum_threads(&id).await.unwrap().is_empty());
     assert!(state.wdb.list_gallery_works(&id).await.unwrap().is_empty());
     assert!(state.wdb.list_incidents(&id).await.unwrap().is_empty());
-    state
-        .channel_auto_delete_label
-        .write()
-        .await
-        .insert(id.clone(), "live".into());
+    state.wdb.set_keep_time(&id, "live", &[], 1).await.unwrap();
     assert_eq!(
         request(
             &app,
@@ -3195,93 +3191,43 @@ async fn dm_retention_change_reaches_only_the_participants() {
     );
 }
 
+/// What an older version kept in a file holds before anybody can write, and a damaged
+/// one stops the start.
 #[tokio::test]
-async fn exact_retention_loads_before_requests_and_corruption_cannot_change_live_mode() {
+async fn the_times_of_an_older_version_hold_from_the_first_request() {
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, _, _) = users(&state).await;
     let room = channel(&state, member, ChannelKind::Text).await;
-    wabi_server::api::retention_policy::set(dir.path().to_str().unwrap(), &room, "live").unwrap();
-    let policy_path = dir.path().join("channel_retention.json");
-    let original = std::fs::read(&policy_path).unwrap();
+    // As that version left it: nothing of this is in the database.
+    state.wdb.engine().change_tables(|tables| tables.clear_table("keep_times")).await.unwrap();
+    let file = dir.path().join("channel_retention.json");
+    std::fs::write(&file, b"{broken-policy").unwrap();
     let config = state.config.clone();
-    drop(state);
-    let state = reopen_server(config.clone()).await;
-    assert_eq!(
-        state
-            .channel_auto_delete_label
-            .read()
-            .await
-            .get(&room)
-            .map(String::as_str),
-        Some("live")
-    );
-    let app = create_api_router(state.clone()).with_state(state.clone());
-    let (status, body) = request(
-        &app,
-        Method::POST,
-        "/messages",
-        &jwt(&state, member),
-        json!({"channel_id":room,"content":"startup-live-canary"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(state
-        .wdb
-        .get_message_typed(body["id"].as_str().unwrap())
-        .await
-        .unwrap()
-        .is_none());
-    std::fs::write(&policy_path, b"{broken-policy").unwrap();
-    // Use the persisted owner to exercise the mutation after authorization.
-    let owner = state.wdb.get_owner_user_id().await.unwrap().unwrap();
-    let (status, _) = request(
-        &app,
-        Method::PUT,
-        &format!("/channels/{room}/retention"),
-        &jwt(&state, owner),
-        json!({"retention":"forever"}),
-    )
-    .await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(
-        state
-            .channel_auto_delete_label
-            .read()
-            .await
-            .get(&room)
-            .map(String::as_str),
-        Some("live")
-    );
-    assert_eq!(std::fs::read(&policy_path).unwrap(), b"{broken-policy");
     let weak_store = Arc::downgrade(&state.wdb);
-    drop(app);
     drop(state);
-    // The live send may still have a detached delivery task holding the adapter.
     for _ in 0..100 {
-        if weak_store.strong_count() == 0 {
-            break;
-        }
+        if weak_store.strong_count() == 0 { break; }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    assert_eq!(
-        weak_store.strong_count(),
-        0,
-        "disposable writer released before restart"
-    );
+    assert_eq!(weak_store.strong_count(), 0, "disposable writer released before restart");
     assert!(AppState::new(config.clone()).await.is_err());
-    assert_eq!(std::fs::read(&policy_path).unwrap(), b"{broken-policy");
-    std::fs::write(&policy_path, original).unwrap();
-    let restored = reopen_server(config).await;
-    assert_eq!(
-        restored
-            .channel_auto_delete_label
-            .read()
-            .await
-            .get(&room)
-            .map(String::as_str),
-        Some("live")
-    );
+    assert_eq!(std::fs::read(&file).unwrap(), b"{broken-policy");
+
+    std::fs::write(&file, json!({"channels": {&room: "live"}}).to_string()).unwrap();
+    let state = reopen_server(config.clone()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let canary = json!({"channel_id":room,"content":"startup-live-canary"});
+    let (status, body) = request(&app, Method::POST, "/messages", &jwt(&state, member), canary).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(state.wdb.get_message_typed(body["id"].as_str().unwrap()).await.unwrap().is_none());
+    drop((app, state));
+
+    // It is read once.
+    std::fs::write(&file, b"{broken-policy").unwrap();
+    let state = reopen_server(config).await;
+    assert!(state.wdb.room_is_live(&room).unwrap());
+    assert_eq!(std::fs::read(&file).unwrap(), b"{broken-policy");
 }
 
 #[tokio::test]
@@ -3302,12 +3248,7 @@ async fn socket_retention_persists_exact_modes_and_ignores_unrelated_updates() {
             )
             .await;
         client.event("channel-settings-updated").await;
-        assert_eq!(
-            wabi_server::api::retention_policy::label(dir.path().to_str().unwrap(), &room)
-                .unwrap()
-                .as_deref(),
-            Some(mode)
-        );
+        assert_eq!(state.wdb.keep_times(&room).unwrap().label(), mode);
     }
     client
         .emit(
@@ -3319,135 +3260,12 @@ async fn socket_retention_persists_exact_modes_and_ignores_unrelated_updates() {
     assert!(receipt.get("autoDeleteAfter").is_none());
     assert!(receipt.get("forceSpoiler").is_none());
     assert_eq!(receipt["name"], "renamed");
-    std::fs::write(dir.path().join("channel_retention.json"), b"{broken-policy").unwrap();
-    client
-        .emit(
-            "update-channel-settings",
-            json!({"channelId":room,"settings":{"autoDeleteAfter":"live"}}),
-        )
-        .await;
-    client.event("channel-settings-error").await;
-    assert_eq!(
-        state
-            .channel_auto_delete_label
-            .read()
-            .await
-            .get(&room)
-            .map(String::as_str),
-        Some("forever")
-    );
-    assert_eq!(
-        std::fs::read(dir.path().join("channel_retention.json")).unwrap(),
-        b"{broken-policy"
-    );
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn failed_retention_write_preserves_policy_and_rolls_back_new_channel() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let state = server(dir.path()).await;
-    let (member, _, owner) = users(&state).await;
-    let room = channel(&state, member, ChannelKind::Text).await;
-    let app = create_api_router(state.clone()).with_state(state.clone());
-    let token = jwt(&state, owner);
-    let endpoint = format!("/channels/{room}/retention");
-    assert_eq!(
-        request(
-            &app,
-            Method::PUT,
-            &endpoint,
-            &token,
-            json!({"retention":"5s"})
-        )
-        .await
-        .0,
-        StatusCode::OK
-    );
-    let path = dir.path().join("channel_retention.json");
-    let original = std::fs::read(&path).unwrap();
-    let count = state.wdb.list_channels(None).await.unwrap().len();
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
-    let update = request(
-        &app,
-        Method::PUT,
-        &endpoint,
-        &token,
-        json!({"retention":"forever"}),
-    )
-    .await;
-    let create = request(
-        &app,
-        Method::POST,
-        "/channels",
-        &token,
-        json!({"name":"failed-policy-channel"}),
-    )
-    .await;
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-    assert_eq!(update.0, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(create.0, StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(std::fs::read(path).unwrap(), original);
-    assert_eq!(
-        state
-            .channel_auto_delete_label
-            .read()
-            .await
-            .get(&room)
-            .map(String::as_str),
-        Some("5s")
-    );
-    assert_eq!(
-        state.channel_auto_delete_ms.read().await.get(&room),
-        Some(&5000)
-    );
-    assert_eq!(state.wdb.list_channels(None).await.unwrap().len(), count);
-}
-
-#[tokio::test]
-async fn concurrent_retention_updates_leave_disk_and_runtime_in_agreement() {
-    let dir = tempfile::tempdir().unwrap();
-    let state = server(dir.path()).await;
-    let (member, _, owner) = users(&state).await;
-    let room = channel(&state, member, ChannelKind::Text).await;
-    let app = create_api_router(state.clone()).with_state(state.clone());
-    let token = jwt(&state, owner);
-    let endpoint = format!("/channels/{room}/retention");
-    let (a, b) = tokio::join!(
-        request(
-            &app,
-            Method::PUT,
-            &endpoint,
-            &token,
-            json!({"retention":"5s"})
-        ),
-        request(
-            &app,
-            Method::PUT,
-            &endpoint,
-            &token,
-            json!({"retention":"forever"})
-        )
-    );
-    assert_eq!(a.0, StatusCode::OK);
-    assert_eq!(b.0, StatusCode::OK);
-    let label = wabi_server::api::retention_policy::label(dir.path().to_str().unwrap(), &room)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        state.channel_auto_delete_label.read().await.get(&room),
-        Some(&label)
-    );
-    assert_eq!(
-        state
-            .channel_auto_delete_ms
-            .read()
-            .await
-            .get(&room)
-            .copied(),
-        wabi_server::api::retention_policy::timed_ms(&label)
-    );
+    let before = state.wdb.keep_times(&room).unwrap();
+    for mode in ["a while", "0s", "366d"] {
+        client.emit("update-channel-settings", json!({"channelId":room,"settings":{"autoDeleteAfter":mode}})).await;
+        client.event("channel-settings-error").await;
+    }
+    assert_eq!(state.wdb.keep_times(&room).unwrap(), before);
 }
 
 #[tokio::test]
@@ -3483,33 +3301,33 @@ async fn damaged_server_defaults_reject_channel_creation_without_new_state() {
 
 #[tokio::test]
 async fn a_room_keeps_its_messages_for_the_time_somebody_chose_or_a_day() {
+    use wabidb::projections::messages::MessagesProjection;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, _, owner) = users(&state).await;
     let room = channel(&state, member, ChannelKind::Text).await;
     let app = create_api_router(state.clone()).with_state(state.clone());
-    use wabi_server::api::retention_policy::channel_expiry_micros;
-    assert_eq!(channel_expiry_micros(&state, &room).await, Some(86_400_000_000));
-    for (label, expected) in [
-        ("forever", None),
-        ("live", None),
-        ("7d", Some(7 * 86_400_000_000)),
-        ("5s", Some(5_000_000)),
-    ] {
-        assert_eq!(
-            request(
-                &app,
-                Method::PUT,
-                &format!("/channels/{room}/retention"),
-                &jwt(&state, owner),
-                json!({"retention":label})
-            )
-            .await
-            .0,
-            StatusCode::OK
-        );
-        let _guard = state.retention_policy_lock.write().await;
-        assert_eq!(channel_expiry_micros(&state, &room).await, expected, "{label}");
+    let is_over = |id: &str, at: i64| {
+        let over = MessagesProjection::over(state.wdb.engine().projection_state(), Some(&room), at, 100).unwrap();
+        over.iter().any(|message| message.message_id == id)
+    };
+    const DAY: i64 = 86_400_000_000;
+    let mut sent = vec![];
+    for (label, keeps) in [(None, Some(DAY)), (Some("forever"), None), (Some("7d"), Some(7 * DAY)), (Some("5s"), Some(5_000_000)), (Some("24h"), Some(DAY))] {
+        if let Some(label) = label {
+            let path = format!("/channels/{room}/retention");
+            assert_eq!(request(&app, Method::PUT, &path, &jwt(&state, owner), json!({"retention":label})).await.0, StatusCode::OK);
+        }
+        let id = state.wdb.send_message(&room, member, "x", false, &[]).await.unwrap();
+        let created = state.wdb.get_message_typed(&id).await.unwrap().unwrap().created_at_micros;
+        sent.push((id, created, keeps));
+    }
+    // Each by the time that held when it was made, whatever was chosen later.
+    for (n, (id, created, keeps)) in sent.iter().enumerate() {
+        match keeps {
+            Some(keeps) => assert_eq!([created + keeps - 1, created + keeps].map(|at| is_over(id, at)), [false, true], "{n}"),
+            None => assert!(!is_over(id, created + 4_000 * DAY), "{n}"),
+        }
     }
 }
 
@@ -4027,22 +3845,7 @@ async fn bot_member_cannot_change_conversation_retention() {
             .unwrap();
         assert_eq!(res.status(), StatusCode::FORBIDDEN, "a bot set retention {label}");
     }
-    assert_eq!(
-        state
-            .channel_auto_delete_label
-            .read()
-            .await
-            .get(&group)
-            .map(String::as_str),
-        Some("live"),
-        "a bot changed the members' retention choice"
-    );
-    assert_eq!(
-        wabi_server::api::retention_policy::label(dir.path().to_str().unwrap(), &group)
-            .unwrap()
-            .as_deref(),
-        Some("live"),
-    );
+    assert_eq!(state.wdb.keep_times(&group).unwrap().label(), "live", "a bot changed the members' retention choice");
 
     // The other human participant still decides.
     let (status, body) = request(
@@ -4054,15 +3857,7 @@ async fn bot_member_cannot_change_conversation_retention() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        state
-            .channel_auto_delete_label
-            .read()
-            .await
-            .get(&group)
-            .map(String::as_str),
-        Some("forever"),
-    );
+    assert_eq!(state.wdb.keep_times(&group).unwrap().label(), "forever");
 }
 
 // The first of `names` a socket receives, so a request that should be refused
@@ -4383,11 +4178,7 @@ async fn outsiders_cannot_tell_an_existing_dm_from_a_missing_one() {
         );
     }
     assert!(state.wdb.get_channel(&missing).await.unwrap().is_none());
-    assert_eq!(
-        state.channel_auto_delete_label.read().await.get(&existing),
-        None,
-        "a refused retention write changed the DM"
-    );
+    assert_eq!(state.wdb.keep_times(&existing).unwrap(), Default::default(), "a refused retention write changed the DM");
 
     let mut socket = SocketClient::connect(&app, &token).await;
     socket.emit("delete-dm", json!({"channelId": existing})).await;
@@ -4433,16 +4224,7 @@ async fn timed_out_member_cannot_change_conversation_retention() {
         assert_eq!(status, StatusCode::FORBIDDEN, "a timed-out member set retention {label}: {body}");
         assert!(body["error"].as_str().unwrap_or_default().contains("timed out"), "{body}");
     }
-    assert_eq!(
-        wabi_server::api::retention_policy::label(dir.path().to_str().unwrap(), &group)
-            .unwrap()
-            .as_deref(),
-        Some("live"),
-    );
-    assert_eq!(
-        state.channel_auto_delete_label.read().await.get(&group).map(String::as_str),
-        Some("live"),
-    );
+    assert_eq!(state.wdb.keep_times(&group).unwrap().label(), "live");
     let (status, body) = request(&app, Method::GET, &endpoint, &jwt(&state, member), json!({})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = request(&app, Method::PUT, &endpoint, &jwt(&state, owner), json!({"retention":"forever"})).await;
@@ -4521,9 +4303,7 @@ async fn expired_messages_do_not_return_when_a_deleted_dm_is_reopened() {
         )
         .await
         .unwrap();
-    wabi_server::api::retention_policy::set(&state.config.data_dir, &dm, "5s").unwrap();
-    state.channel_auto_delete_label.write().await.insert(dm.clone(), "5s".into());
-    state.channel_auto_delete_ms.write().await.insert(dm.clone(), 5_000);
+    state.wdb.set_keep_time(&dm, "5s", &[], member).await.unwrap();
     let expired = state.wdb.send_message(&dm, member, "expired canary", false, &[]).await.unwrap();
     tokio::time::sleep(std::time::Duration::from_secs(6)).await;
     let fresh = state.wdb.send_message(&dm, member, "fresh message", false, &[]).await.unwrap();

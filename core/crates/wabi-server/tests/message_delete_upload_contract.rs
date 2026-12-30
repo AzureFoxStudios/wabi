@@ -242,7 +242,7 @@ async fn retention_and_the_orphan_purge_close_nothing() {
     let name = server.upload(&room, server.anna, BYTES).await;
     let message = send_files(&server, server.anna, &room, &[&name]).await;
     let later = chrono::Utc::now().timestamp_micros() + 2 * 3_600_000_000;
-    wabi_server::api::retention_policy::sweep_expired_channel(&server.state, &room, later, 100).await.unwrap();
+    wabi_server::api::retention_policy::sweep(&server.state, Some(&room), later, &mut Default::default()).await.unwrap();
     assert!(server.state.wdb.get_message_typed(&message).await.unwrap().unwrap().is_deleted);
     assert_eq!(opens(&server, &name).await, StatusCode::OK, "whether this should close is the owner's choice");
 }

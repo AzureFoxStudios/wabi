@@ -230,8 +230,7 @@ async fn legacy_minimum_role_settings_reject_atomically_without_false_channel_up
     let mut observer = Client::connect(&app, &token(&state, member)).await;
     let before = state.wdb.engine().projection_state().applied_commit_seq();
     let original = state.wdb.get_channel(&channel).await.unwrap().unwrap();
-    let original_retention = state.channel_auto_delete_ms.read().await.get(&channel).copied();
-    let original_retention_label = state.channel_auto_delete_label.read().await.get(&channel).cloned();
+    let original_times = state.wdb.keep_times(&channel).unwrap();
     for request in [
         json!({"channelId":channel,"minRole":"admin","name":"must not change","autoDeleteAfter":"1m"}),
         json!({"channelId":channel,"settings":{"minRole":"mod","name":"must not change","autoDeleteAfter":"live"}}),
@@ -244,8 +243,7 @@ async fn legacy_minimum_role_settings_reject_atomically_without_false_channel_up
         assert_eq!(error["channelId"], channel);
         assert_eq!(state.wdb.engine().projection_state().applied_commit_seq(), before);
         assert_eq!(state.wdb.get_channel(&channel).await.unwrap().unwrap(), original);
-        assert_eq!(state.channel_auto_delete_ms.read().await.get(&channel).copied(), original_retention);
-        assert_eq!(state.channel_auto_delete_label.read().await.get(&channel).cloned(), original_retention_label);
+        assert_eq!(state.wdb.keep_times(&channel).unwrap(), original_times);
         for client in [&mut admin, &mut observer] {
             client.emit("get-role-definitions", json!(null)).await;
             client.event("role-definitions-updated").await;

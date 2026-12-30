@@ -2095,8 +2095,8 @@ async fn bots_post_in_a_new_room_only_after_every_human_member_chose_server_read
 /// a rotation queues behind it. The checks that run under that credential
 /// (here the trigger author) must not read the bot registry again: a second
 /// reader would wait behind the queued rotation for ever while the post holds
-/// the first. The post takes retention before its credential, so the test
-/// pauses it later, on the Live-room label read, with both already held.
+/// the first. The post takes retention before its credential, and asks for bans
+/// right after it, so there the test pauses it, with both already held.
 #[tokio::test]
 async fn bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_credential() {
     let dir = tempfile::tempdir().unwrap();
@@ -2124,7 +2124,7 @@ async fn bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_cred
     assert_eq!(status, StatusCode::OK, "{call}");
     let call = call["id"].as_str().unwrap().to_string();
 
-    let labels = state.channel_auto_delete_label.write().await;
+    let retention = state.retention_policy_lock.write().await;
     let baseline = Arc::strong_count(&state.membership_gate);
     let post = {
         let (app, credential, ch, call) = (app.clone(), format!("Bot {bot_token}"), group.clone(), call.clone());
@@ -2133,16 +2133,24 @@ async fn bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_cred
                 .await
         })
     };
-    // Past the extractor and holding admission, then holding its credential
-    // reader (a writer cannot start), before the rotation is queued.
+    // Past the extractor and holding admission, then given time to reach the
+    // retention lock: the checks before it ask for bans too.
     tokio::time::timeout(Duration::from_secs(5), async {
-        while Arc::strong_count(&state.membership_gate) <= baseline || !state.bot_registry.credential_write_blocked() {
-            tokio::task::yield_now().await;
-        }
+        while Arc::strong_count(&state.membership_gate) <= baseline { tokio::task::yield_now().await; }
+    })
+    .await
+    .expect("the bot post never took admission");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let bans = state.blacklist.write().await;
+    drop(retention);
+    // Then holding its credential reader (a writer cannot start), before the
+    // rotation is queued.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !state.bot_registry.credential_write_blocked() { tokio::task::yield_now().await; }
     })
     .await
     .expect("the bot post never took its credential");
-    assert!(!post.is_finished(), "the bot post must wait for the Live-room label read");
+    assert!(!post.is_finished(), "the bot post must wait for the bans");
     let rotate = {
         let registry = state.bot_registry.clone();
         tokio::spawn(async move { registry.rotate(bot).await })
@@ -2155,7 +2163,7 @@ async fn bot_post_does_not_deadlock_when_rotation_queues_while_it_holds_its_cred
     .await
     .expect("the rotation never queued behind the admitted bot post");
     assert!(!rotate.is_finished(), "a rotation must wait for the admitted bot post");
-    drop(labels);
+    drop(bans);
 
     let (post, rotate) = tokio::time::timeout(Duration::from_secs(5), async { (post.await.unwrap(), rotate.await.unwrap()) })
         .await

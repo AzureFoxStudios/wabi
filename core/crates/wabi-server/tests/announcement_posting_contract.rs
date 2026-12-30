@@ -688,9 +688,9 @@ async fn every_other_rule_still_holds_for_a_picked_ai() {
     assert_eq!(posts("news").await.0, StatusCode::OK);
 
     // A room that keeps nothing takes no stored post.
-    state.channel_auto_delete_label.write().await.insert(f.news.clone(), "live".into());
+    state.wdb.set_keep_time(&f.news, "live", &[], f.owner).await.unwrap();
     assert_eq!(posts("news").await.0, StatusCode::BAD_REQUEST);
-    state.channel_auto_delete_label.write().await.remove(&f.news);
+    state.wdb.set_keep_time(&f.news, "24h", &[], f.owner).await.unwrap();
 
     // A message it names must be one of this channel, called or not.
     state.bot_write_budget.pass_a_minute_for_tests();

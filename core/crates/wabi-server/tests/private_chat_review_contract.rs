@@ -86,7 +86,7 @@ async fn deleting_an_old_message_is_not_told_to_who_deleted_the_dm() {
     let by_ben = anna.heard("message-deleted").await;
     // Then the timer of the room runs out for the other one.
     let later = chrono::Utc::now().timestamp_micros() + 400 * 86_400_000_000;
-    assert_eq!(retention_policy::sweep_expired_channel(&s.state, &dm, later, 100).await.unwrap(), 1);
+    assert_eq!(retention_policy::sweep(&s.state, Some(&dm), later, &mut Default::default()).await.unwrap(), 1);
     settle().await;
     let by_timer = anna.heard("message-deleted").await;
     assert!(by_ben.is_empty() && by_timer.is_empty(), "she heard of old messages {one}, {two}: {by_ben:?} {by_timer:?}");
@@ -232,7 +232,8 @@ async fn new_messages_are_shown_and_kept_after_the_clock_went_back() {
     open(&mut ben, s.anna).await;
     let (_, sent) = ben.ask("message", json!({"channelId": dm, "text": "newer", "clientMessageId": "m"}), &["message-accepted"]).await;
     let id = sent["messageId"].as_str().unwrap().to_owned();
-    retention_policy::sweep_expired_channel(&s.state, &dm, chrono::Utc::now().timestamp_micros(), 100).await.unwrap();
+    conversation_erase::finish_pending(&s.state).await;
+    retention_policy::sweep(&s.state, Some(&dm), chrono::Utc::now().timestamp_micros(), &mut Default::default()).await.unwrap();
     let kept = !s.state.wdb.get_message_typed(&id).await.unwrap().unwrap().is_deleted;
     assert!(shown && kept, "her own new message shown to her: {shown} (edit: {edited:?}); a message sent after both came back is kept by the minute sweep: {kept}");
 }
@@ -338,7 +339,7 @@ async fn nothing_waits_for_ever_under_a_storm() {
             s.call("POST", "/bot/send-message", s.bot, json!({"channel_id": group, "content": "x"})).await; } };
         let sweeps = async { for _ in 0..30 {
             conversation_erase::finish_pending(&s.state).await;
-            retention_policy::sweep_expired_channel(&s.state, &dm, chrono::Utc::now().timestamp_micros(), 50).await.ok();
+            retention_policy::sweep(&s.state, Some(&dm), chrono::Utc::now().timestamp_micros(), &mut Default::default()).await.ok();
             tokio::time::sleep(Duration::from_millis(5)).await; } };
         let rotate = async { for _ in 0..30 { s.state.bot_registry.create(s.outsider).await.ok(); tokio::time::sleep(Duration::from_millis(7)).await; } };
         tokio::join!(deletes, deletes2, talking, rest, bots, sweeps, rotate);

@@ -59,33 +59,33 @@ pub async fn go_on_without_old_file(wdb: &WdbAdapter) -> Result<()> {
 ///
 /// All rooms go at the same time, and nobody who writes waits for it. A message that
 /// cannot be deleted does not keep the others: it is passed over, its id is put into
-/// `failed`, and the error is returned at the end.
+/// `failed`, and the error is returned at the end. While nothing can be saved, none
+/// is tried.
 pub async fn sweep(state: &AppState, room: Option<&str>, now_micros: i64, failed: &mut HashSet<String>) -> anyhow::Result<usize> {
-    sweep_with(state, room, now_micros, failed, |room, ids| async move {
+    sweep_with(state, room, now_micros, TOGETHER, failed, |room, ids| async move {
         state.wdb.erase_messages(&room, &ids, 0).await.map_err(anyhow::Error::from)
     }).await
 }
 
 async fn sweep_with<Fut: std::future::Future<Output = anyhow::Result<()>>>(
-    state: &AppState, room: Option<&str>, now_micros: i64, failed: &mut HashSet<String>, delete: impl Fn(String, Vec<String>) -> Fut,
+    state: &AppState, room: Option<&str>, now_micros: i64, together: usize, failed: &mut HashSet<String>, delete: impl Fn(String, Vec<String>) -> Fut,
 ) -> anyhow::Result<usize> {
     let (mut deleted, mut first_error) = (0, None);
-    loop {
+    while can_save(state) {
         // Those that failed are still there: ask for so many more.
-        let mut over = MessagesProjection::over(state.wdb.engine().projection_state(), room, now_micros, TOGETHER + failed.len())?;
+        let mut over = MessagesProjection::over(state.wdb.engine().projection_state(), room, now_micros, together + failed.len())?;
         over.retain(|message| !failed.contains(&message.message_id));
         if over.is_empty() { break; }
         let mut rooms: BTreeMap<String, Vec<Over>> = BTreeMap::new();
         for message in over { rooms.entry(message.room.clone()).or_default().push(message); }
-        for (gone, errors) in join_all(rooms.into_iter().map(|(room, over)| delete_in_one_room(state, room, over, &delete))).await {
+        for done in join_all(rooms.into_iter().map(|(room, over)| delete_in_one_room(state, room, over, &delete))).await {
+            let (gone, errors) = done?;
             deleted += gone;
             for (id, error) in errors {
                 failed.insert(id);
                 first_error.get_or_insert(error);
             }
         }
-        // Nothing can be deleted now: not one at a time either.
-        if !state.wdb.engine().is_healthy() || state.wdb.engine().disk_is_full() { break; }
     }
     match first_error {
         Some(error) => Err(error.context(format!("{} message(s) whose time is over could not be deleted; {deleted} were", failed.len()))),
@@ -93,21 +93,26 @@ async fn sweep_with<Fut: std::future::Future<Output = anyhow::Result<()>>>(
     }
 }
 
-/// How many went, and which did not.
+fn can_save(state: &AppState) -> bool {
+    state.wdb.engine().is_healthy() && !state.wdb.engine().disk_is_full()
+}
+
+/// How many went, and which did not. An error: nothing can be saved now.
 async fn delete_in_one_room<Fut: std::future::Future<Output = anyhow::Result<()>>>(
     state: &AppState, room: String, over: Vec<Over>, delete: &impl Fn(String, Vec<String>) -> Fut,
-) -> (usize, Vec<(String, anyhow::Error)>) {
+) -> anyhow::Result<(usize, Vec<(String, anyhow::Error)>)> {
     let mut errors = Vec::new();
     let ids: Vec<String> = over.iter().map(|message| message.message_id.clone()).collect();
     if let Err(error) = delete(room.clone(), ids.clone()).await {
         // One of them may be the reason. Alone, the others still go.
         for id in ids {
-            let alone = if over.len() > 1 { delete(room.clone(), vec![id.clone()]).await } else { Err(anyhow::anyhow!("{error}")) };
+            if !can_save(state) { return Err(error); }
+            let alone = if over.len() > 1 { delete(room.clone(), vec![id.clone()]).await } else { Err(anyhow::anyhow!("{error:#}")) };
             if let Err(error) = alone { errors.push((id, error)); }
         }
     }
     let gone: Vec<&Over> = over.iter().filter(|message| errors.iter().all(|(id, _)| *id != message.message_id)).collect();
-    if gone.is_empty() { return (0, errors); }
+    if gone.is_empty() { return Ok((0, errors)); }
     if let Some(messages) = state.session_messages.write().await.get_mut(&room) {
         messages.retain(|item| !item.get("id").and_then(|id| id.as_str()).is_some_and(|id| gone.iter().any(|message| message.message_id == id)));
     }
@@ -121,5 +126,110 @@ async fn delete_in_one_room<Fut: std::future::Future<Output = anyhow::Result<()>
             ).await;
         }
     }
-    (gone.len(), errors)
+    Ok((gone.len(), errors))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
+
+    async fn server() -> (tempfile::TempDir, Arc<AppState>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name).to_string_lossy().to_string();
+        std::fs::create_dir_all(path("uploads")).unwrap();
+        let config = crate::config::ServerConfig {
+            host: "127.0.0.1".into(),
+            port: 3001,
+            data_dir: dir.path().to_string_lossy().to_string(),
+            uploads_dir: path("uploads"),
+            jwt_secret: "test-secret".into(),
+            turn_enabled: false,
+            turn_uri: None,
+            turn_secret: None,
+            node_id: "test-node".into(),
+            is_primary: true,
+            server_role: crate::config::ServerRole::Authority,
+            authority_url: None,
+            admin_user_ids: vec![],
+            blacklist_file: path("blacklist.txt"),
+            max_body_size: None,
+            mesh_enabled: false,
+            mesh_peers: vec![],
+            lore: Default::default(),
+        };
+        let state = Arc::new(AppState::new(config).await.unwrap());
+        (dir, state)
+    }
+
+    /// A room that keeps its messages for this long, and messages in it.
+    async fn room(state: &AppState, keeps: Option<&str>, messages: usize) -> (String, Vec<String>) {
+        let room = state.wdb.create_channel("room", ChannelKind::Text, 1, false).await.unwrap();
+        if let Some(label) = keeps { state.wdb.set_keep_time(&room, label, &[], 1).await.unwrap(); }
+        let mut sent = vec![];
+        for n in 0..messages { sent.push(state.wdb.send_message(&room, 1, &format!("{n}"), false, &[]).await.unwrap()); }
+        (room, sent)
+    }
+
+    async fn is_there(state: &AppState, id: &str) -> bool {
+        !state.wdb.get_message_typed(id).await.unwrap().unwrap().is_deleted
+    }
+
+    #[tokio::test]
+    async fn what_is_over_goes_from_every_room_in_turns_and_the_rest_stays() {
+        let (_dir, state) = server().await;
+        let (long, mut over) = room(&state, Some("5s"), 5).await;
+        over.extend(room(&state, Some("5s"), 1).await.1);
+        let kept = [room(&state, None, 1).await.1, room(&state, Some("forever"), 1).await.1].concat();
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let now = chrono::Utc::now().timestamp_micros() + 5_000_000;
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let new = state.wdb.send_message(&long, 1, "new", false, &[]).await.unwrap();
+        // Somebody writes at the same time. Neither waits for the other.
+        let _writes = state.retention_policy_lock.read().await;
+        let turns = Mutex::new(vec![]);
+        let deleted = sweep_with(&state, None, now, 2, &mut HashSet::new(), |room, ids| {
+            turns.lock().unwrap().push(ids.len());
+            let state = &state;
+            async move { Ok(state.wdb.erase_messages(&room, &ids, 0).await?) }
+        }).await.unwrap();
+        assert_eq!((deleted, turns.into_inner().unwrap()), (6, vec![2, 2, 1, 1]), "two at a time, the longest overdue first");
+        for id in &over { assert!(!is_there(&state, id).await, "{id} is still there"); }
+        for id in kept.iter().chain([&new]) { assert!(is_there(&state, id).await, "{id} is gone"); }
+        assert_eq!(sweep(&state, None, now, &mut HashSet::new()).await.unwrap(), 0);
+        assert_eq!(sweep(&state, Some(&long), now + 1_000_000, &mut HashSet::new()).await.unwrap(), 1);
+        assert_eq!(sweep(&state, Some("no such room"), now, &mut HashSet::new()).await.unwrap(), 0);
+    }
+
+    /// Alone or in one save with others.
+    #[tokio::test]
+    async fn a_message_that_cannot_be_deleted_does_not_keep_the_others() {
+        let (_dir, state) = server().await;
+        for (which, together) in [(0, 1), (3, 1), (0, 3), (3, 3)] {
+            let (room, sent) = room(&state, Some("5s"), 4).await;
+            let now = chrono::Utc::now().timestamp_micros() + 6_000_000;
+            let tried = Mutex::new(vec![]);
+            let delete = |room: String, ids: Vec<String>| {
+                let bad = ids.contains(&sent[which]);
+                tried.lock().unwrap().push(ids.clone());
+                let state = &state;
+                async move {
+                    anyhow::ensure!(!bad, "unreadable");
+                    Ok(state.wdb.erase_messages(&room, &ids, 0).await?)
+                }
+            };
+            let mut failed = HashSet::new();
+            let told = format!("{:#}", sweep_with(&state, Some(&room), now, together, &mut failed, delete).await.expect_err("nobody was told"));
+            assert!(told.contains("1 message(s)") && told.contains("3 were") && told.contains("unreadable"), "{told}");
+            for (n, id) in sent.iter().enumerate() { assert_eq!(is_there(&state, id).await, n == which, "{n}"); }
+            assert_eq!(failed, HashSet::from([sent[which].clone()]));
+            // Not again before the caller says so.
+            tried.lock().unwrap().clear();
+            assert_eq!(sweep_with(&state, Some(&room), now, together, &mut failed, delete).await.unwrap(), 0);
+            assert!(tried.lock().unwrap().is_empty());
+            assert!(sweep_with(&state, Some(&room), now, together, &mut HashSet::new(), delete).await.is_err());
+            assert_eq!(*tried.lock().unwrap(), [[sent[which].clone()]]);
+        }
+    }
 }
