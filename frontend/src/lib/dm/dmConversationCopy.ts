@@ -19,9 +19,11 @@
 import { get } from 'svelte/store';
 import { addressIsToBlame, canKeepKeys } from '../canKeepKeys';
 import type { E2eeRoomStatus } from '../e2ee';
+import { E2eeUnansweredError } from '../e2eeSendFailure';
 import { _ } from '../i18n';
 import type { Translate } from '../i18n/translate';
 import { privacyWords, retentionFact, retentionLabel } from '../privacy/privacyState';
+import { callRefusedOnPhone } from '../refusedOnPhone';
 import { DEFAULT_DM_RETENTION, MESSAGE_RETENTION_PRESETS } from '../../../../shared/messageRetention.js';
 
 // ---------------------------------------------------------------------------- sending paused
@@ -173,7 +175,7 @@ const UNCHANGED: Record<DmEncryptionAction, string> = {
 	check: 'Sending stays paused until it can. Nothing was sent.',
 	'server-readable': 'Nothing changed. Try again.',
 	rekey: 'Nothing changed. Check participant devices and try again.',
-	enable: 'Messages stay server-readable. Try again.'
+	enable: 'Nothing changed. Try again.'
 };
 
 const FAILED: Record<DmEncryptionAction, string> = {
@@ -220,6 +222,8 @@ export function dmEncryptionError(action: DmEncryptionAction, error: unknown): D
 	if (message.includes('missing') && message.includes('device')) {
 		return { action, title: 'Some devices aren’t ready yet', text: `Everyone needs an updated Wabi on their device first. ${tail}` };
 	}
+	// The request may have gone through: nobody could say it afterwards.
+	if (action === 'enable' && error instanceof E2eeUnansweredError) return { action, title: "Couldn't check whether encryption is on now", text: 'The server did not answer. Try again.' };
 	return { action, title: FAILED[action], text: tail };
 }
 
@@ -288,7 +292,7 @@ export function dmCallStartError(error: unknown, withVideo: boolean): string {
 	}
 	const device = withVideo ? 'camera and microphone' : 'microphone';
 	if (name === 'NotAllowedError' || name === 'SecurityError' || message.includes('permission') || message.includes('denied')) {
-		return `Couldn’t use your ${device}. Allow access in your browser, then try again.`;
+		return callRefusedOnPhone(error) ?? `Couldn’t use your ${device}. Allow access in your browser, then try again.`;
 	}
 	if (name === 'NotFoundError' || name === 'NotReadableError' || message.includes('device not found') || message.includes('could not start')) {
 		return `No ${device} is available. Connect one, then try again.`;

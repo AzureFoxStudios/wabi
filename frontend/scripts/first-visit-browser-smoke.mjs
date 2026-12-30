@@ -68,6 +68,8 @@ try {
 		await page.goto(origin);
 		await page.locator(SIGN_IN).waitFor();
 		await waitForState(page, (code) => document.documentElement.lang === code, language);
+		// Whoever types a name and a password stays a while: nothing of the app may come in meanwhile, either.
+		if (viewport === WIDE && language === 'en') await page.waitForTimeout(4000);
 		const until = new Set(asked);
 		assert.ok(until.size <= 45, `${until.size} build files before one can sign in (${language})`);
 		assert.deepEqual([...until].filter((path) => list.app.includes(path)), [], 'the app is not loaded before anybody signs in');
@@ -139,7 +141,7 @@ try {
 		// When it stays away, the page says so for as long as that lasts, and opens by itself once the line is back.
 		lose = true;
 		await page.reload();
-		const notice = page.locator('.login-auth-panel').getByText(words.app_page.bundle_failed);
+		const notice = page.locator('.app-loading').getByText(words.app_page.bundle_failed);
 		await notice.waitFor();
 		await page.waitForTimeout(6000);
 		assert.ok(await notice.isVisible(), 'the page still says why it does not open');

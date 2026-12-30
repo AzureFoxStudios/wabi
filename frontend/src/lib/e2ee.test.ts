@@ -37,8 +37,9 @@ mock.module('$lib/authSession', () => ({ getAuthToken: () => token }));
 mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => SERVER }));
 
-const { E2EE_MESSAGE_PREFIX, enableE2eeRoom, encryptAttachmentForChannel, encryptMessageForChannel, getE2eeRoomStatus, prepareIncomingE2eeMessage, storedE2eeRoomStatus } = await import('./e2ee');
+const { E2EE_MESSAGE_PREFIX, enableE2eeRoom, encryptAttachmentForChannel, encryptMessageForChannel, forgetReadable, getE2eeRoomStatus, prepareIncomingE2eeMessage, storedE2eeRoomStatus } = await import('./e2ee');
 const { isE2eeObserved } = await import('./e2eeEnvelope');
+const { E2eeUnansweredError } = await import('./e2eeSendFailure');
 
 const subtle = globalThis.crypto.subtle;
 const enc = new TextEncoder();
@@ -304,6 +305,14 @@ test('a device removed from the account registers again under a new identity', a
 	}
 });
 
+test('a browser that cannot put a time limit on a request (Safari before 16) asks without one', async () => {
+	const { timeout } = AbortSignal;
+	try {
+		(AbortSignal as any).timeout = undefined;
+		expect(await getE2eeRoomStatus(channel, false)).toMatchObject({ enabled: true });
+	} finally { AbortSignal.timeout = timeout; }
+});
+
 const halfway = () => new Response(new ReadableStream({ start(body) { body.enqueue(enc.encode('{"ena')); body.error(new Error('timed out')); } }), { status: 200 });
 const noAnswer = (): Response => { throw new TypeError('Failed to fetch'); };
 const OF_NO_USE = [halfway, () => new Response('', { status: 200 }), () => new Response('{}', { status: 200 }), () => new Response('{"error":"Too many requests"}', { status: 429 })];
@@ -315,8 +324,8 @@ const attach = () => encryptAttachmentForChannel(channel, new File(['x'], 'x.txt
 test('an answer that stops halfway is no answer: nobody takes it for "not encrypted", and nothing goes out', async () => {
 	for (const answer of OF_NO_USE) {
 		roomStatus = answer;
-		await expect(getE2eeRoomStatus(channel, false)).rejects.toThrow();
-		await expect(send()).rejects.toThrow();
+		await expect(getE2eeRoomStatus(channel, false)).rejects.toThrow(E2eeUnansweredError);
+		await expect(send()).rejects.toThrow(E2eeUnansweredError);
 	}
 	expect([...store.keys()].filter((key) => key.includes('room-status'))).toEqual([]);
 });
@@ -331,6 +340,11 @@ test('an older "not encrypted" counts without a line, but not beside an answer t
 		await expect(send()).rejects.toThrow();
 		await expect(attach()).rejects.toThrow();
 	}
+	// A proxy says that Wabi is not there. That is no answer from Wabi.
+	for (const status of [502, 503, 504, 530]) {
+		roomStatus = () => new Response('<h1>Bad gateway</h1>', { status });
+		expect([await send(), await attach()]).toEqual([null, null]);
+	}
 	// An older Wabi wrote such answers down.
 	store.set(statusKey(), '{}');
 	roomStatus = noAnswer;
@@ -339,13 +353,13 @@ test('an older "not encrypted" counts without a line, but not beside an answer t
 });
 
 /** The server turns encryption on when `asked` is over; without it the request gets no answer. */
-async function whileTurningOn<T>(asked: Promise<unknown> | null, run: () => Promise<T>): Promise<T> {
+async function whileTurningOn<T>(asked: Promise<unknown> | null, run: () => Promise<T>, after = () => setStatus({})): Promise<T> {
 	const original = (globalThis as any).fetch;
 	(globalThis as any).fetch = async (url: string, init?: RequestInit) => {
 		if (!String(url).endsWith('/enable')) return original(url, init);
 		if (!asked) { roomStatus = noAnswer; throw new TypeError('Failed to fetch'); }
 		await asked;
-		setStatus({});
+		after();
 		return new Response('{}');
 	};
 	try { return await run(); } finally { (globalThis as any).fetch = original; }
@@ -359,6 +373,81 @@ test('what is sent while encryption is being turned on waits for it, and goes ou
 	expect([status.enabled, second.enabled, message?.epoch, file?.metadata.epoch]).toEqual([true, true, 1, 1]);
 	expect(message!.wireText.startsWith(E2EE_MESSAGE_PREFIX)).toBe(true);
 	expect(message!.wireText).not.toContain('hello');
+});
+
+const moment = (ms = 10) => new Promise((over) => setTimeout(over, ms));
+/** What `ask` is told is the answer of now, but it arrives only when it is let go. */
+async function holdBack(ask: () => unknown): Promise<() => void> {
+	const answer = roomStatus;
+	const waiting: Array<() => void> = [];
+	roomStatus = (() => { const now = answer(); return new Promise((done) => waiting.push(() => done(now))); }) as never;
+	ask();
+	await moment();
+	roomStatus = answer;
+	return () => { for (const go of waiting.splice(0)) go(); };
+}
+
+test('what had asked just before encryption is being turned on waits for it all the same', async () => {
+	readable();
+	let going!: Promise<[Awaited<ReturnType<typeof send>>, Awaited<ReturnType<typeof attach>>]>;
+	const letGo = await holdBack(() => { going = Promise.all([send(), attach()]); });
+	// The old answers are here before the server has turned it on.
+	await whileTurningOn(moment().then(letGo).then(() => moment()), () => enableE2eeRoom(channel));
+	const [message, file] = await going;
+	expect([message?.epoch, file?.metadata.epoch]).toEqual([1, 1]);
+});
+
+test('an old "not encrypted" that comes late is not written down again', async () => {
+	readable();
+	let late!: Promise<unknown>;
+	const letGo = await holdBack(() => { late = getE2eeRoomStatus(channel); });
+	await whileTurningOn(null, async () => { await expect(enableE2eeRoom(channel)).rejects.toThrow('Failed to fetch'); });
+	letGo();
+	await expect(late).rejects.toThrow('Failed to fetch');
+	expect(storedE2eeRoomStatus(channel)).toBeNull();
+	await expect(send()).rejects.toThrow('Failed to fetch');
+});
+
+test('somebody else turns it on while an old "not encrypted" is under way: what waits for that goes out sealed', async () => {
+	await seedRoomKey(1, crypto.getRandomValues(new Uint8Array(32)));
+	readable();
+	let going!: ReturnType<typeof send>;
+	const letGo = await holdBack(() => { going = send(); });
+	forgetReadable(channel);
+	setStatus({});
+	letGo();
+	expect((await going)?.epoch).toBe(1);
+	expect(storedE2eeRoomStatus(channel)).toMatchObject({ enabled: true });
+});
+
+test('what starts by itself leaves a conversation alone where somebody chose server-readable; the button goes on', async () => {
+	const chosen = { enabled: false, epoch: 0, serverReadableSelected: true };
+	setStatus(chosen);
+	let asked = 0;
+	await whileTurningOn(Promise.resolve(), async () => {
+		expect(await enableE2eeRoom(channel, [], { byItself: true })).toMatchObject(chosen);
+		expect(asked).toBe(0);
+		expect((await enableE2eeRoom(channel)).enabled).toBe(true);
+	}, () => { asked += 1; setStatus({}); });
+	expect(asked).toBe(1);
+});
+
+test('the question of an attempt can be overtaken too: it asks again, and no old "not encrypted" stays behind', async () => {
+	setStatus({ enabled: false, epoch: 0, serverReadableSelected: true, serverReadableAllowedByMe: true });
+	let attempt!: ReturnType<typeof enableE2eeRoom>;
+	const letGo = await holdBack(() => { attempt = enableE2eeRoom(channel, [], { byItself: true }); });
+	forgetReadable(channel);
+	setStatus({});
+	letGo();
+	expect(await attempt).toMatchObject({ enabled: true });
+	expect(storedE2eeRoomStatus(channel)).toMatchObject({ enabled: true });
+});
+
+test('once the server has turned it on that stays known, whatever becomes of the next question', async () => {
+	readable();
+	const status = await whileTurningOn(Promise.resolve(), () => enableE2eeRoom(channel), () => { roomStatus = noAnswer; });
+	expect(status).toMatchObject({ enabled: true, epoch: 1, needsRekey: false });
+	expect((await send())?.epoch).toBe(1);
 });
 
 test('when the answer to turning it on is lost, only the server can say that the conversation is readable', async () => {
@@ -400,6 +489,19 @@ test('a full browser hears that a readable conversation is encrypted by now, and
 			expect(store.has(statusKey()) ? JSON.parse(store.get(statusKey())!).enabled : null).toBe(room ? true : null);
 		} finally { localStorage.setItem = setItem; }
 	}
+});
+
+test('a full browser believes another tab that the conversation is encrypted by now', async () => {
+	const { setItem } = localStorage;
+	localStorage.setItem = () => { throw new Error('QuotaExceededError'); };
+	try {
+		readable();
+		expect(await send()).toBeNull();
+		store.set(statusKey(), JSON.stringify({ enabled: true, epoch: 1 }));
+		roomStatus = noAnswer;
+		expect(storedE2eeRoomStatus(channel)).toMatchObject({ enabled: true });
+		await expect(send()).rejects.toThrow();
+	} finally { localStorage.setItem = setItem; }
 });
 
 test('a full browser goes on with a new room key for as long as the page is open', async () => {

@@ -7,6 +7,8 @@ pub mod golden_records;
 #[cfg(test)]
 pub mod integration;
 #[cfg(test)]
+pub mod large_events;
+#[cfg(test)]
 pub mod lore_integration;
 #[cfg(test)]
 pub mod power_loss;

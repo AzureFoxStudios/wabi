@@ -6,6 +6,8 @@ const PERSISTED_URL_KEY = 'wabi.serverUrl';
 const PERSISTED_REMEMBER_KEY = 'wabi.serverUrlRemember';
 const PERSISTED_URL_CACHED_AT_KEY = 'wabi.serverUrlCachedAt';
 const SESSION_URL_KEY = 'wabi.serverUrlSession';
+/** The server a copied link brought this tab to. Other tabs keep the one they are in. */
+const TAB_URL_KEY = 'wabi.serverUrlOfTab';
 const URL_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 export const activeServerUrl = writable<string>(browser ? resolveServerUrlInternal().url : 'http://localhost:8080');
@@ -49,6 +51,8 @@ export function normalizeServerUrl(value: string): string | null {
 export function getConfiguredServerUrl(): string | null {
 	if (!browser) return null;
 	try {
+		const ofTab = sessionStorage.getItem(TAB_URL_KEY);
+		if (ofTab) return ofTab;
 		const remembered = localStorage.getItem(PERSISTED_REMEMBER_KEY) === 'true';
 		if (remembered) {
 			const cachedAt = parseInt(localStorage.getItem(PERSISTED_URL_CACHED_AT_KEY) || '0', 10);
@@ -76,6 +80,7 @@ export function getConfiguredServerUrl(): string | null {
 export function serverIsThisWindowsOnly(): boolean {
 	if (!browser) return false;
 	try {
+		if (sessionStorage.getItem(TAB_URL_KEY)) return true;
 		const kept = localStorage.getItem(PERSISTED_REMEMBER_KEY) === 'true' && localStorage.getItem(PERSISTED_URL_KEY);
 		return !kept && Boolean(sessionStorage.getItem(SESSION_URL_KEY));
 	} catch {
@@ -99,6 +104,7 @@ export function setConfiguredServerUrl(value: string, remember: boolean): string
 	}
 
 	if (browser) {
+		sessionStorage.removeItem(TAB_URL_KEY);
 		if (remember) {
 			localStorage.setItem(PERSISTED_URL_KEY, normalized);
 			localStorage.setItem(PERSISTED_REMEMBER_KEY, 'true');
@@ -113,6 +119,20 @@ export function setConfiguredServerUrl(value: string, remember: boolean): string
 	}
 
 	return normalized;
+}
+
+/** Use a server in this tab until another one is chosen here, and leave what is remembered for all tabs alone. */
+export function useServerInThisTab(url: string): void {
+	const normalized = normalizeServerUrl(url);
+	if (!browser || !normalized) return;
+	sessionStorage.setItem(TAB_URL_KEY, normalized);
+	activeServerUrl.set(normalized);
+}
+
+/** The same community at another address: a tab that is on its own server for itself stays that way. */
+export function moveToServerAddress(url: string): void {
+	if (browser && sessionStorage.getItem(TAB_URL_KEY)) useServerInThisTab(url);
+	else setConfiguredServerUrl(url, getConfiguredServerRememberPreference());
 }
 
 export function getServerUrl(): string {
@@ -136,12 +156,8 @@ function resolveServerUrlInternal(): { url: string; source: string } {
 		return { url: 'http://localhost:3000', source: 'ssr_default' };
 	}
 
-	const origin = window.location.origin;
-	const hostname = window.location.hostname;
-	const port = window.location.port;
-	const protocol = window.location.protocol;
-	const hasTauriBridge =
-		typeof (window as any).__TAURI__ !== 'undefined' || typeof (window as any).__TAURI_INTERNALS__ !== 'undefined';
+	const { hostname, protocol } = window.location;
+	const hasTauriBridge = isInTauri();
 
 	const configured = getConfiguredServerUrl();
 	if (configured) {
@@ -169,6 +185,21 @@ function resolveServerUrlInternal(): { url: string; source: string } {
 			return { url: configured, source: 'user_configured' };
 		}
 	}
+	return unchosenServer();
+}
+
+function isInTauri(): boolean {
+	return typeof (window as any).__TAURI__ !== 'undefined' || typeof (window as any).__TAURI_INTERNALS__ !== 'undefined';
+}
+
+/** The server whose own address this page was opened at. Null where the page is no server's (desktop app, dev server). */
+export function serverOfPage(): string | null {
+	return browser && unchosenServer().url === window.location.origin ? window.location.origin : null;
+}
+
+/** The server a page talks to while nobody chose one. */
+function unchosenServer(): { url: string; source: string } {
+	const { origin, hostname, port, protocol } = window.location;
 
 	// 1. Explicit env override (baked at build time)
 	const envUrl = normalizeServerUrl(import.meta.env.VITE_SOCKET_URL || '');
@@ -190,7 +221,7 @@ function resolveServerUrlInternal(): { url: string; source: string } {
 	}
 
 	// 2. Tauri runtime (Windows often uses https://tauri.localhost, but runtime can vary by platform/build)
-	if (hasTauriBridge || hostname === 'tauri.localhost' || protocol === 'tauri:') {
+	if (isInTauri() || hostname === 'tauri.localhost' || protocol === 'tauri:') {
 		if (import.meta.env.DEV) {
 			return { url: `${protocol}//${hostname}:3000`, source: 'dev_tauri' };
 		}

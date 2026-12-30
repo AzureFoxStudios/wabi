@@ -36,6 +36,7 @@
 		type CallSession
 	} from '$lib/callSessionTypes';
 	import { joinFailureText, type CallJoinMode } from '$lib/callJoinState';
+	import { peopleInCall } from '$lib/callPeople';
 	import { voiceChannelMembers } from '$lib/presenceStore';
 	import { channels } from '$lib/channelStore';
 	import { users, serverMembers } from '$lib/socket';
@@ -59,12 +60,10 @@
 		isMuted,
 		isDeafened,
 		isVideoOff,
-		activeCalls,
 		activeVoiceChannel,
 		activeCallSessionId,
 		voiceTransmitMode,
 		speakingUsers,
-		callTransportState,
 		callConnectionDiagnostics,
 		localScreenStream,
 		screenShares,
@@ -72,6 +71,7 @@
 	} from '$lib/calling';
 	import { callRecordingState, startCallRecording, stopCallRecording, formatRecordingElapsedForUi } from '$lib/callRecording';
 	import { voiceCallRecordingParticipants } from '$lib/callRecordingPresence';
+	import { CALL_ROUTE_LABELS, currentCallRoute } from '$lib/callRoute';
 	import { setStageHeader, clearStageHeader, type StageHeaderAction } from '$lib/stageHeader';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { inkFor } from '$lib/theme/identity';
@@ -173,6 +173,8 @@
 		isMuted?: boolean;
 		isDeafened?: boolean;
 		isListenOnly?: boolean;
+		/** The server's word for it, in the list of a voice room. */
+		isListeningOnly?: boolean;
 	}): Face {
 		const name = member.username || member.userId;
 		return {
@@ -184,7 +186,7 @@
 			speaking: Boolean(member.isSpeaking) || $speakingUsers.has(member.userId),
 			muted: Boolean(member.isMuted),
 			deafened: Boolean(member.isDeafened),
-			listenOnly: Boolean(member.isListenOnly)
+			listenOnly: Boolean(member.isListenOnly ?? member.isListeningOnly)
 		};
 	}
 
@@ -199,11 +201,7 @@
 	function sessionFaces(session: CallSession): Face[] {
 		const roster = session.channelId ? ($voiceChannelMembers[session.channelId] ?? null) : null;
 		if (roster && roster.length > 0) return roster.map((m) => face(m));
-		if (session.kind !== 'channel' && session.participants.length === 0) {
-			// DM/group sessions have no channel roster: fall back to the live call list (review F4).
-			return $activeCalls.map((call) => face({ userId: call.userId, username: call.username ?? call.userId }));
-		}
-		return session.participants.map((p) => face(p));
+		return (session.kind === 'channel' ? session.participants : $peopleInCall(session)).map((p) => face(p));
 	}
 
 	function roomFaces(channelId: string): Face[] {
@@ -271,11 +269,7 @@
 
 	// ---------- route (transport) ----------
 
-	const currentTransport = $derived($callTransportState.activeTransport);
-
-	const routeWord = $derived(
-		currentTransport === 'wabidb' ? t('calls.route_server') : currentTransport === 'p2p' ? t('calls.route_direct') : 'Through a media server'
-	);
+	const routeWord = $derived(t($currentCallRoute ? CALL_ROUTE_LABELS[$currentCallRoute] : 'calls.route_unknown'));
 
 	function measure(value: number | null | undefined, unit: string): string {
 		if (value == null || Number.isNaN(value)) return 'Not measured yet';

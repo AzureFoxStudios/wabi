@@ -996,7 +996,7 @@
 								<Switch labelledby="{uid}-solo-label" describedby="{uid}-solo-hint" bind:checked={tempVoiceForceSolo} disabled={!canManageVoiceSettings} />
 							</div>
 						</div>
-						<div class="w-srow cs-ai-row">
+						<div class="w-srow">
 							<div class="w-srow__text">
 								<p class="w-srow__label">{$_('chset.entry_mode_label')}</p>
 								<p class="w-srow__hint">
@@ -1007,7 +1007,7 @@
 								<Select ariaLabel={$_('chset.entry_mode_label')} options={entryModeChoices($_, canSetOwnerOnlySpeakers, channel.voiceSettings)} bind:value={tempEntryMode} align="end" disabled={!canManageVoiceSettings} />
 							</div>
 						</div>
-						<div class="w-srow cs-ai-row">
+						<div class="w-srow">
 							<div class="w-srow__text">
 								<p class="w-srow__label">{$_('chset.listen_only_speakers_label')}</p>
 								<p class="w-srow__hint">
@@ -1171,7 +1171,7 @@
 							<Notice class="cs-notice" title={$_('chset.gate_save_title')} text={$_('chset.gate_save_text')} />
 						{/if}
 						{#if isStaff && !isFolder}
-							<div class="w-srow w-srow--seal cs-ai-row">
+							<div class="w-srow w-srow--seal">
 								<div class="w-srow__text">
 									<p class="w-srow__label"><Icon name="users" size={14} />{$_('ai_space.label')}</p>
 									<p class="w-srow__hint">
@@ -1499,9 +1499,11 @@
 	}
 
 	.cs-ai-warning { color: var(--w-text); }
-	/* The longest choice is a sentence: on a phone it sits under the words, not beside them. */
+	/* On a phone a control that does not fit beside its words drops under them, as on a Settings page. */
 	@media (max-width: 640px) {
-		.cs-ai-row { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
+		.cs-panel .w-srow { display: flex; flex-wrap: wrap; gap: 10px 16px; }
+		.cs-panel .w-srow__text { flex: 1 1 200px; }
+		.cs-panel .w-srow__control { max-width: 100%; margin-left: auto; }
 	}
 	.cs-fact {
 		color: var(--w-text);

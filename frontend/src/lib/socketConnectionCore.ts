@@ -118,20 +118,20 @@ function dedupeMessagesKeepOrder(items: Message[]): Message[] {
 	return out;
 }
 
-function mergeHistoryMessages(existing: Message[], incoming: Message[]): Message[] {
-	const merged = [...existing];
+/**
+ * `above`: the page goes in front of what is there. The server gives messages of the same millisecond
+ * no order of their own, so each list keeps its order and the place of the page decides between the two.
+ */
+export function mergeHistoryMessages(existing: Message[], incoming: Message[], above = false): Message[] {
+	const held = [...existing];
+	const added: Message[] = [];
 	for (const message of incoming) {
-		const index = merged.findIndex((candidate) => isSameMessageRow(candidate, message));
-		if (index >= 0) merged[index] = mergeMessageRow(merged[index], message);
-		else merged.push(message);
+		const index = held.findIndex((candidate) => isSameMessageRow(candidate, message));
+		if (index >= 0) held[index] = mergeMessageRow(held[index], message);
+		else added.push(message);
 	}
-	merged.sort((left, right) => {
-		const time = (Number(left.timestamp) || 0) - (Number(right.timestamp) || 0);
-		if (time) return time;
-		const sequence = (Number((left as Message & { commitSeq?: number }).commitSeq) || 0) -
-			(Number((right as Message & { commitSeq?: number }).commitSeq) || 0);
-		return sequence;
-	});
+	const merged = above ? [...added, ...held] : [...held, ...added];
+	merged.sort((left, right) => (Number(left.timestamp) || 0) - (Number(right.timestamp) || 0));
 	return dedupeMessagesKeepOrder(merged);
 }
 
@@ -1243,6 +1243,12 @@ export class SocketManager {
 			channelMessages.update((state) => inRuns(state, runsOf(channelId), () => []));
 			_historyCleared(channelId);
 			_setPins(channelId, []);
+		});
+
+		// Also for a conversation that nobody has open here: what this device knew of it no longer holds.
+		on('e2ee-room-updated', (payload: { channelId?: string; enabled?: boolean }) => {
+			const id = payload?.enabled && payload.channelId;
+			if (id) void import('./dm/dmE2eeState').then(({ encryptionIsOn }) => encryptionIsOn(id)).catch(() => {});
 		});
 
 		on('channel-updated', (payload: any) => {

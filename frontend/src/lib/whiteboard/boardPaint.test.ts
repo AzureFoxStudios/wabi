@@ -66,35 +66,37 @@ function wrong(all: BoardPeople, strokes: Drawn[]): string[] {
 	return found;
 }
 
-interface Step { stroke: Drawn; erased: boolean }
+interface Taken { stroke: Drawn; erased: boolean }
+/** What this person can take back, the last one at the end, and what they took back. */
+const stepsOf = ({ app }: Person) => { let now: Any; app.boardStore.subscribe((state: Any) => { now = state; })(); return { undo: now.undoStack as object[], redo: now.redoStack as object[] }; };
 
 async function play(seed: number, names: string[], lines: Lines, steps: number): Promise<string[]> {
 	const { all, people } = await start(seed, names, lines), strokes: Drawn[] = [];
-	/** What each person can take back or do again: a stroke, or that they erased one. */
-	const own = new Map(people.map((person) => [person, { undo: [] as Step[], redo: [] as Step[] }]));
+	/** Which stroke a step painted or erased. The others are about the layer. */
+	const did = new Map<object, Taken>();
 	// Until the server has the layer, it can be gone for a moment for everybody but who made it.
 	const ready = (person: Person) => person.onBoard && !!person.paintLayer() && (person === people[0] || person.board().version > 0);
 	await all.pass(all.chance() * 10_000);
 	for (let step = 0; step < steps; step++) {
 		await all.pass(all.chance() ** 2 * 6000);
-		const person = all.one(people), { undo, redo } = own.get(person)!, what = all.chance();
+		const person = all.one(people), what = all.chance();
 		if (what < 0.5) {
 			if (!ready(person)) continue;
 			const n = strokes.length, stroke = { x: 20 + n % 40 * 30, y: 20 + Math.floor(n / 40) * 40 + n * 17 % 23 * 60, colour: colourOf(n), there: true };
 			strokes.push(stroke);
-			undo.push({ stroke, erased: false });
-			redo.length = 0;
 			await person.stroke(stroke.x, stroke.y, stroke.colour, { ms: all.chance() < 0.3 ? all.chance() * 1500 : 0 });
+			did.set(stepsOf(person).undo.at(-1)!, { stroke, erased: false });
 		} else if (what < 0.68) {
 			if (!ready(person)) continue;
-			person.app.boardStore.setActiveLayerId(person.paintLayer().id);
-			const back = what < 0.62, [from, to] = back ? [undo, redo] : [redo, undo];
-			if (!(back ? person.app.rasterUndo() : person.app.rasterRedo())) continue;
-			const taken = from.pop()!, { stroke } = taken;
+			const back = what < 0.62, [from, to] = back ? ['undo', 'redo'] as const : ['redo', 'undo'] as const, before = stepsOf(person);
+			if (!before[from].some((one) => did.has(one))) continue; // then only the layer itself would go
+			person.app.boardStore[from]();
+			const after = stepsOf(person), taken = after[to].length > before[to].length && did.get(after[to].at(-1)!);
+			if (!taken) continue;
+			const { stroke } = taken;
 			stroke.there = back === taken.erased;
 			stroke.again = true;
 			stroke.either ||= !!stroke.erased && stroke.erased !== person;
-			to.push(taken);
 		} else if (what < 0.76) person.disconnect();
 		else if (what < 0.8) person.disconnect(true);
 		else if (what < 0.88) await person.connect();
@@ -102,7 +104,6 @@ async function play(seed: number, names: string[], lines: Lines, steps: number):
 		else if (what < 0.95) person.open();
 		else if (what < 0.96) {
 			if (!ready(person) || !person.line || person.app.boardStore.hasUnsaved(BOARD) || person.app.hasUnstoredPaint(BOARD)) continue;
-			undo.length = redo.length = 0;
 			await person.reload();
 		} else if (what < 0.985) {
 			const screen = ready(person) ? person.screen() : new Map(), seen = strokes.filter((stroke) => whole(screen, stroke));
@@ -112,8 +113,7 @@ async function play(seed: number, names: string[], lines: Lines, steps: number):
 			stroke.either ||= !stroke.there || !!stroke.again || !whole(stored(all, savedPaint(all)), stroke);
 			Object.assign(stroke, { there: false, erased: person });
 			await person.stroke(stroke.x, stroke.y, '#000000', { eraser: true });
-			undo.push({ stroke, erased: true });
-			redo.length = 0;
+			did.set(stepsOf(person).undo.at(-1)!, { stroke, erased: true });
 		}
 		else if (person.onBoard && person.board().layers[1]) {
 			const { id } = person.board().layers[1];
@@ -168,8 +168,7 @@ describe('a paint layer two people paint on', () => {
 		await paint(ann, strokes[1]);
 		await all.pass();
 		ann.disconnect();
-		ann.app.boardStore.setActiveLayerId(ann.paintLayer().id);
-		ann.app.rasterUndo();
+		ann.app.boardStore.undo();
 		strokes[1].there = false;
 		await paint(ben, strokes[2]);
 		await settled(all);
@@ -210,8 +209,7 @@ describe('a paint layer two people paint on', () => {
 				ann.disconnect();
 				await paint(ben, other);
 			}
-			ann.app.boardStore.setActiveLayerId(ann.paintLayer().id);
-			if (!stroke.there) ann.app.rasterUndo();
+			if (!stroke.there) ann.app.boardStore.undo();
 		}
 		await settled(all);
 		expect(wrong(all, [...strokes, other, { ...strokes[13], ...corner }])).toEqual([]);
@@ -259,13 +257,12 @@ describe('a paint layer two people paint on', () => {
 		const again = at(0, 300), gone = { ...at(1, 340), there: false }, other = at(2, 1500);
 		const more = Array.from({ length: 40 }, (_, n) => at(n + 3, 400 + 20 * n)); // more than can be taken back
 		await paint(ann, again);
-		ann.app.boardStore.setActiveLayerId(ann.paintLayer().id);
-		ann.app.rasterUndo();
+		ann.app.boardStore.undo();
 		await all.pass();
 		ann.disconnect();
-		ann.app.rasterRedo(); ann.app.rasterUndo(); ann.app.rasterRedo();
+		ann.app.boardStore.redo(); ann.app.boardStore.undo(); ann.app.boardStore.redo();
 		await paint(ann, gone);
-		ann.app.rasterUndo(); ann.app.rasterRedo(); ann.app.rasterUndo();
+		ann.app.boardStore.undo(); ann.app.boardStore.redo(); ann.app.boardStore.undo();
 		for (const stroke of more) await paint(ann, stroke);
 		await paint(ben, other);
 		await settled(all);

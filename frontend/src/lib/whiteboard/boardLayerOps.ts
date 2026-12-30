@@ -2,7 +2,6 @@ import { layerAllowsUpdate, layerAllowsNewContent } from './layerEditingLocks';
 import type { WhiteboardLayer } from './boardTypes';
 import type { BoardElement } from './elementTypes';
 import { createDefaultWhiteboardLayer, createLayerId, createRasterWhiteboardLayer, layerToDrawOn, normalizeWhiteboardLayer, resolveWhiteboardLayerId, sortWhiteboardLayers } from './layers';
-import { pushUndo, type UndoEntry } from './boardUndo';
 
 type PatchType = 'layer:create' | 'layer:update' | 'layer:delete' | 'layer:reorder' | 'replace';
 type PatchListener = (type: PatchType, payload: unknown) => void;
@@ -12,8 +11,6 @@ export interface BoardState {
 	layers: WhiteboardLayer[];
 	activeLayerId: string;
 	selection: Set<string>;
-	undoStack: UndoEntry[];
-	redoStack: UndoEntry[];
 	isDirty: boolean;
 }
 
@@ -101,8 +98,6 @@ export function updateLayer(
 		elements: state.elements.map((element) =>
 			element.layerId === current.id ? { ...element, layerId: current.id } : element
 		),
-		undoStack: pushUndo(state.elements, state.layers, state.activeLayerId, state.undoStack),
-		redoStack: [],
 		isDirty: true
 	};
 	if (patchListener) patchListener('layer:update', { id, changes: partial });
@@ -146,8 +141,6 @@ export function deleteLayer(
 			element.layerId === id ? { ...element, layerId: fallbackLayer.id } : element
 		),
 		activeLayerId: layerToDrawOn(nextLayers, state.activeLayerId),
-		undoStack: pushUndo(state.elements, state.layers, state.activeLayerId, state.undoStack),
-		redoStack: [],
 		isDirty: true
 	};
 	if (patchListener) patchListener('layer:delete', { id });
@@ -192,8 +185,6 @@ export function reorderLayer(
 	const next: BoardState = {
 		...state,
 		layers: sorted.map((candidate, order) => ({ ...candidate, order, updatedAt: Date.now() })),
-		undoStack: pushUndo(state.elements, state.layers, state.activeLayerId, state.undoStack),
-		redoStack: [],
 		isDirty: true
 	};
 	if (patchListener) patchListener('layer:reorder', { id, dir });
@@ -216,8 +207,6 @@ export function moveLayerToIndex(
 	const next: BoardState = {
 		...state,
 		layers: sorted.map((candidate, order) => ({ ...candidate, order, updatedAt: Date.now() })),
-		undoStack: pushUndo(state.elements, state.layers, state.activeLayerId, state.undoStack),
-		redoStack: [],
 		isDirty: true
 	};
 	if (patchListener) patchListener('layer:reorder', { id, targetIndex: nextIndex });
@@ -258,8 +247,6 @@ export function assignSelectionToLayer(
 		elements: state.elements.map((element) =>
 			selectionIds.includes(element.id) ? { ...element, layerId: targetLayerId, updatedAt: Date.now() } : element
 		),
-		undoStack: pushUndo(state.elements, state.layers, state.activeLayerId, state.undoStack),
-		redoStack: [],
 		isDirty: true
 	};
 	if (patchListener) patchListener('replace', { document: null });

@@ -66,6 +66,7 @@
   import { mediaUrl } from '$lib/mediaUrl';
   import ProfileMedia from './ProfileMedia.svelte';
   import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, prepareNewConversationEncryption, rekeyE2ee, timesToLook, turnOnE2ee, whyNoKeyHere, worthAnotherLook } from '$lib/dm/dmE2eeState';
+  import { canKeepKeys } from '$lib/canKeepKeys';
   import { changeConversation, conversationsChanging } from '$lib/dm/dmE2eeBusy';
   import { aiAccountsToLeaveOut, aiAccountsWithoutKey, peopleWaitedFor } from '$lib/dm/aiAccountsInEncryption';
   import { confirmAction } from '$lib/confirm';
@@ -294,7 +295,7 @@
 
   // An older server-readable room (or one this member chose server-readable) whose devices are
   // all ready can start experimental encryption for new messages.
-  $: canEncrypt = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && (e2eeStatus.missingUserIds.length === 0 || aiToLeaveOut.length > 0) && (!e2eeStatus.serverReadableSelected || e2eeStatus.serverReadableAllowedByMe));
+  $: canEncrypt = Boolean(e2eeStatus && !noKey && canKeepKeys() && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && (e2eeStatus.missingUserIds.length === 0 || aiToLeaveOut.length > 0) && (!e2eeStatus.serverReadableSelected || e2eeStatus.serverReadableAllowedByMe));
   $: waitingForDevices = Boolean(e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.pendingDefault && !e2eeStatus.serverReadableSelected && e2eeStatus.missingUserIds.length > 0 && aiToLeaveOut.length === 0);
 
   /** Plain words on screen; the raw cause goes to the log only. */
@@ -459,7 +460,7 @@
     bindSocket();
     const poll = window.setInterval(() => {
       bindSocket();
-      if (channelId && worthAnotherLook(e2eeStatus, noKey) && !e2eeChecking && !e2eeBusy && looks.due()) void loadE2eeStatus(channelId);
+      if (channelId && worthAnotherLook(e2eeStatus && cachedE2eeStatus(channelId), noKey) && !e2eeChecking && !e2eeBusy && looks.due()) void loadE2eeStatus(channelId);
     }, 5000);
     return () => {
       document.removeEventListener('visibilitychange', markVisibleMessagesRead);

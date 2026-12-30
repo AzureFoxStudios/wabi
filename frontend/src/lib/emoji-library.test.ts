@@ -6,7 +6,8 @@ import {
 	getBuiltInStickerGroups,
 	getCommunityGroups,
 	getEssentialEmojiCount,
-	isEssentialEmoji
+	isEssentialEmoji,
+	skinTones
 } from './emoji-library';
 import type { Emoji } from './socket-types';
 
@@ -38,6 +39,30 @@ describe('emoji library organization', () => {
 		expect(results.some((emoji) => emoji.id === '1F004')).toBe(true);
 	});
 
+	const find = (query: string) => filterEmojiLibrary(bundled, { mode: 'emoji', collection: 'all', query }).map((emoji) => emoji.id);
+	test('a hand comes once, and its skin tones wait behind it', () => {
+		const hearts = find('heart');
+		expect(hearts.filter((id) => id.startsWith('1FAF6'))).toEqual(['1FAF6']);
+		expect(new Set(hearts).size).toBe(hearts.length);
+		const behind = skinTones(bundled);
+		expect(behind(bundled.find((emoji) => emoji.id === '1FAF6')!).map((emoji) => emoji.id)).toEqual(['B', 'C', 'D', 'E', 'F'].map((tone) => `1FAF6-1F3F${tone}`));
+		expect(behind(bundled.find((emoji) => emoji.id === '1F600')!)).toEqual([]);
+	});
+	test('who types a skin tone gets it, and "ark" is no search for "dark"', () => {
+		expect(find('heart hands dark skin tone')[0]).toBe('1FAF6-1F3FF');
+		expect(find('thumbs_up_tone5')).toContain('1F44D-1F3FF');
+		expect(find('ark')).not.toContain('1F44D-1F3FF');
+		expect(find('ark')).not.toContain('1F44D');
+	});
+	test('two people in two skin tones wait behind the sign for both', () => {
+		const behind = skinTones(bundled);
+		for (const [query, sign] of [['heart', '1F491'], ['kiss', '1F48F'], ['handshake', '1F91D'], ['men holding hands', '1F46C'], ['women holding hands', '1F46D'], ['woman and man holding hands', '1F46B']]) {
+			const found = find(query);
+			expect(found).toContain(sign);
+			expect(found.filter((id) => /-1F3F[B-F]/.test(id))).toEqual([]);
+			expect(behind(bundled.find((emoji) => emoji.id === sign)!)).toHaveLength(25);
+		}
+	});
 	test('recent and favorites preserve the user order', () => {
 		const ids = ['1F44D', '1F602', '2764'];
 		const recent = filterEmojiLibrary(bundled, { mode: 'emoji', collection: 'recent', recentIds: ids });

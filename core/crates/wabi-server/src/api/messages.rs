@@ -217,7 +217,7 @@ async fn send_message(
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
         // Channel policy changes use this same boundary when evicting live rooms.
-        let retention_guard = state.retention_policy_lock.lock().await;
+        let retention_guard = state.retention_policy_lock.read().await;
         let channel = crate::channel_access::require_access(&state, auth.user_id, &req.channel_id).await?;
         match state.wdb.require_local_room_owner(&req.channel_id, "send_message") {
             Ok(()) => {}
@@ -290,7 +290,7 @@ async fn send_message(
         }
 
         // Recheck admission after waiting, and keep it through write and publication.
-        let _channel = crate::channel_access::publication_gate(&state, &req.channel_id).lock().await;
+        let _turn = crate::channel_access::message_turn(&state, &req.channel_id).await;
         crate::channel_access::require_access(&state, auth.user_id, &req.channel_id).await?;
         crate::channel_access::require_unrestricted(&state, auth.user_id, &req.channel_id).await?;
         let sender_id = auth.user_id as u64;

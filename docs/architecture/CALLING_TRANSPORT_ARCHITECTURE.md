@@ -461,6 +461,46 @@ peer. Webviews without WebCodecs select P2P video while retaining relay audio.
 The installed LiveKit SDK awaits publication and returns it (or undefined on
 failure); screen capture uses that owned result instead of polling a global room.
 
+## Who is in a call, on the screen (2026-12-30)
+
+`activeCalls` holds direct connections and LiveKit voices only. A call over the
+relay has neither, so the call itself says who is in it:
+`CallSession.participants`, shown by `CallModal` and the pages about calls
+(`callPeople.ts`). A direct call names the other person from the start. In a
+group somebody is added when
+
+- the Authority says that they joined (`group-call-participant-joined` goes to
+  those who were there already),
+- their direct offer arrives, or
+- anything of theirs comes over the relay. The relay asks once when its room is
+  ready (`here: 'ask'`, the word a direct call has for this) and everybody
+  answers `here: 'yes'`. An older app does not answer in a group. There the sound
+  tells, also the beginning of it that the Authority repeats at joining.
+
+They go when the Authority says that they left. After a new connection the list
+starts empty and the relay asks again, because nobody said who left meanwhile.
+
+The list of people the Authority stores for a call is not used here: it keeps
+somebody whose app crashed. A voice room has a list of its own from the server
+(`voiceChannelMembers`).
+
+Who speaks is heard on this device and said by nobody else. `speakingUsers` holds
+`user-<number>`, also for a voice from the relay, which names people by number. In a
+group one voice comes twice, over the relay and over a direct connection, and only
+one of the two is played. So each side says when it hears somebody and neither that
+it does not: the mark goes 0.7 seconds after the last sound (`heard` in
+`callingAudioMonitors.ts`). For the same reason "Muted" goes by what arrives over a
+direct connection (`Call.isAudioEnabled`), not by whether Wabi plays it.
+
+Three limits. The mark belongs to a person, not to a call: somebody who talks in a
+group call is also marked in a voice room where they only listen. LiveKit keeps who
+speaks in `activeCalls`, which the call window reads and a voice room does not. And
+the Linux app's own sound engine (`WABI_NATIVE_VOICE=1`) marks people at a quieter
+sound (`AUDIBLE` in `crates/wabi-voice`).
+
+`frontend/scripts/call-people-browser-smoke.mjs` checks this in real browser pages,
+without LiveKit. One of them has no `RTCPeerConnection`, as the Linux app.
+
 ## Socket replacement and group readmission (2026-09-08)
 
 SocketManager creates a **new Socket.IO object** on reconnect. Joining its media

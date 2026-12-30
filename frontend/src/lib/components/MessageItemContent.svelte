@@ -220,7 +220,7 @@
 			animate: shouldAnimateMessage
 		}}
 	>
-		{#if deletionModeEnabled && canDeleteInDeletionMode}
+		{#if deletionModeEnabled && canDeleteInDeletionMode && editingMessageId !== message.id}
 			<button
 				type="button"
 				class="deletion-mode-delete-btn w-btn w-btn--danger w-btn--sm"
@@ -233,7 +233,8 @@
 				<span>{deletionModeDeleting ? $_('msg_item.deleting') : $_('msg_item.delete')}</span>
 			</button>
 		{/if}
-		{#if !notOnServer}
+		<!-- While somebody changes the message they would lie over its text, on a phone all the time. -->
+		{#if !notOnServer && editingMessageId !== message.id}
 		<MessageItemActions
 			{message}
 			{ownMessage}

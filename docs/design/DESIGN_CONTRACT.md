@@ -54,7 +54,7 @@ Three directions were explored (Quiet Ledger, Instrument, Studio) and scored by 
 | D2 | Stub labels | **Vertical** 11px labels (current code) inside the pinned folder-tab treatment. Horizontal labels rejected: "Transfers", "Models" and plugin `shortLabel`s do not fit 44px unabbreviated | Implementability judge over the visual graft |
 | D3 | Daylight lift | New derived role `--w-lift` from `roles.ts` (dark: `bg2`; light: `bg` mixed 70% toward white) plus `--w-shadow-1` in `character.css`. `--w-lift → --w-sink` rejected (inverts the sink role, breaks custom light themes) | Studio idea, implementability constraint |
 | D4 | Identity ink | OKLCH lightness clamp keeping hue and chroma, then `ensureContrastOnAll` 4.5:1, computed in `roles.ts` (JS), memoized per theme. No CSS `oklch(from …)` (WebKitGTK/WKWebView risk). Delete the `brightness(.6)` filter | Studio idea, Ledger mechanism |
-| D5 | Role marks | The word `ADMIN` / `MOD` in `--w-t-micro` uppercase `--w-faint`, no box, after the name. Never a glyph, never accent, never seal | Product + implementability judges |
+| D5 | Role marks | The word `OWNER` / `ADMIN` / `MOD` in `--w-t-micro` uppercase `--w-faint`, no box, after the name. Never a glyph, never accent, never seal | Product + implementability judges |
 | D6 | DM destination name | **"DMs"** everywhere (sidebar row, stub, phone nav, panel title, hub title). Friends is a segment inside DMs. "Home"/"Messages" retired for this place. Server home is reached only by the community block | All judges: one name per place |
 | D7 | Encryption pending sentence | "Messages wait for everyone's devices. You can choose to send server-readable instead." Ledger's "Nothing is sent until you choose" rejected (misstates behavior) | Studio copy |
 | D8 | Retention | Its own clock chip beside the colophon state, reading the duration. Never part of the privacy word, never "private" | Studio |
@@ -353,7 +353,7 @@ Track `--w-bg2`, hairline, 2px padding, radius `--radius-md + 2px`. Options 26px
 ### 7.9 Tags, chips, badges, counts, reactions
 - **Tag `.w-tag`:** 22px, pill, hairline, `--w-mute`, `--w-t-caption`, padding 0 9, optional 6px dot. Locality: "Private · this device", "Only you · this device", "Synced to server". Status: "Away" (warn dot), "High" (warn dot).
 - **Maturity tag `.w-tag--mat`:** 18px, `--radius-sm`, `--w-line-strong` edge, mono 10px uppercase 0.1em, `--w-faint`, padding 0 6. Words: `PREVIEW`, `EXPERIMENTAL`, `OPTIONAL ADD-ON` (§9). `title` carries the explanation.
-- **Role word `.w-role`:** mono 10px uppercase 0.1em `--w-faint`, no box. `ADMIN`, `MOD`, `BOT`. `title="Community admin"`.
+- **Role word `.w-role`:** mono 10px uppercase 0.1em `--w-faint`, no box. `OWNER`, `ADMIN`, `MOD`, `BOT`. `title="Community admin"`.
 - **Seal chip `.w-seal`:** 22px pill, `--w-seal-soft` fill, 60% seal edge, 13px privacy glyph in `--w-seal`, label `--w-text` `--w-t-caption`. Used only where the colophon is not visible: DM headers, thread lists, document Share sheet, palette results.
 - **Retention chip:** a `.w-tag` with a 12px clock glyph: "Kept 24 hours", "Kept 7 days", "Live only · not saved". Never "private".
 - **Badge `.w-badge`:** ink pill (`--w-text` fill, `--w-bg` numerals), mono 500. 18px with 11px numerals; `--sm` 16px with 10px. 1–99, then "99+". `aria-label="N unread"`. Never animated. Where it overlaps an icon it carries a 2px ring in the surface color.
@@ -573,7 +573,7 @@ Sidebar, top to bottom:
 - **The large tile** fills the stage; everyone else is a strip. A camera that is off shows the person, never the last frame. Your own mute shows on your own tile.
 - **Embedded call** (a voice room opened in center stage): sits below the masthead (folio and channel context remain). A 48px header: room name serif 18, "8 people" `--w-t-micro`, minimize and fullscreen icon buttons. Audio-only stage: centered grid of 88px avatar stamps with names, speaking rings and mic-off marks (max 4 rows; then "and N more"). Video/screen tiles 16:9 on `--w-sink` with `--radius-lg`. The dock floats at the bottom (§7.26). Spatial view is an option in the header ⋯, not a full-width bar.
 - **Right-panel Calls:** compact rows (room, stack, your state word, volume range, Leave), using the same state words.
-- **Connection details** (latency, packet loss, and the route "Through this server" / "Direct (peer-to-peer)" with no privacy claim) live behind Settings › Audio & video › Troubleshooting › "Show connection details during calls" (per device, off by default), reachable from the call ⋯.
+- **Connection details** (latency, packet loss, and the route "Straight between you" / "Through the call helper" / "Through this server" / "Through a media server" with no privacy claim) live behind Settings › Audio & video › Troubleshooting › "Show connection details during calls" (per device, off by default), reachable from the call ⋯, whose entry names the route.
 - **Remove from member UI:** "Connected" as a button, transport and lifecycle enums (`connected`, `WABIDB`, `P2P`, `/ idle`), "Swap to WabiDB", "Diag", "Spatial Debug", the floating Calling Debug overlay, the duplicated CHANNELS list, ASCII chevrons, the six-button global footer.
 - Call surfaces get one role-token skin file `styles/surfaces/calls.css`; `voice-view.css`, `call-stage.css`, `call-modal-part1/2.css` lose all hex literals.
 

@@ -1101,21 +1101,22 @@
 		const items: MenuEntry[] = [];
 
 		if (!isCategory) {
-			items.push({ id: 'open-kicker', type: 'kicker', label: $_('chan_sidebar.kick_open') });
-			// Beside the page: the stage keeps its channel and this one opens in the dock.
-			if (isTextLikeChannelType(ch.type)) {
-				items.push(
+			const ways: MenuEntry[] = [];
+			// Beside the page: the stage keeps its channel and this one opens in the dock. A phone has no beside.
+			if (isTextLikeChannelType(ch.type) && !$layoutStore.isMobile) {
+				ways.push(
 					{ id: 'open-side-panel', label: $_('chan_sidebar.open_side'), icon: 'sidebarRight', onSelect: () => { openChannelInDock(ch); } },
 					{ id: 'open-floating-panel', label: $_('chan_sidebar.open_float'), icon: 'float', onSelect: () => { openChannelFloating(ch); } }
 				);
 			}
 			if (canOpenDetachedPanel()) {
-				items.push({ id: 'open-os-window', label: $_('chan_sidebar.open_window'), icon: 'externalLink', onSelect: () => { void openChannelWindow(ch); } });
+				ways.push({ id: 'open-os-window', label: $_('chan_sidebar.open_window'), icon: 'externalLink', onSelect: () => { void openChannelWindow(ch); } });
 			}
 			// The hover tray's whiteboard key, reachable on touch too (the tray is hidden there).
 			if (isVoiceRoom) {
-				items.push({ id: 'open-whiteboard', label: $_('chan_sidebar.open_whiteboard'), icon: 'whiteboard', onSelect: () => openVoiceChannelWhiteboard(ch.id) });
+				ways.push({ id: 'open-whiteboard', label: $_('chan_sidebar.open_whiteboard'), icon: 'whiteboard', onSelect: () => openVoiceChannelWhiteboard(ch.id) });
 			}
+			if (ways.length) items.push({ id: 'open-kicker', type: 'kicker', label: $_('chan_sidebar.kick_open') }, ...ways);
 		}
 
 		const alertIds = channelsToAlert(ch);

@@ -178,6 +178,13 @@
    "gate": "feature:wabi-lore"
   },
   {
+   "method": "POST",
+   "path": "/addons/lore/repos/{channel_id}/change-sets",
+   "handler": "change_set",
+   "source": "core/crates/wabi-server/src/api/lore.rs",
+   "gate": "feature:wabi-lore"
+  },
+  {
    "method": "GET",
    "path": "/addons/lore/repos/{channel_id}/changes",
    "handler": "repo_changes",
@@ -741,6 +748,13 @@
    "method": "PUT",
    "path": "/albums/{id}/items/{item_id}/spoiler",
    "handler": "set_item_spoiler",
+   "source": "core/crates/wabi-server/src/api/albums.rs",
+   "gate": null
+  },
+  {
+   "method": "PUT",
+   "path": "/albums/{id}/items/{item_id}/words",
+   "handler": "set_item_words",
    "source": "core/crates/wabi-server/src/api/albums.rs",
    "gate": null
   },

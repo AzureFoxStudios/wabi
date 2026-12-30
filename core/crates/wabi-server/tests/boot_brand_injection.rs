@@ -325,3 +325,40 @@ async fn build_files_are_small_and_the_same_for_every_request() {
     let (status, script, _) = ask(path.into(), "br").await;
     assert_eq!((status, script.get("vary").unwrap().to_str().unwrap()), (StatusCode::OK, "accept-encoding"));
 }
+
+#[tokio::test]
+async fn an_unchanged_page_or_worker_is_not_sent_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = fresh_server(dir.path()).await;
+    let ask = |path: &'static str, tag: Option<String>| {
+        let app = app.clone();
+        async move {
+            let mut request = Request::get(path);
+            if let Some(tag) = tag {
+                request = request.header("if-none-match", tag);
+            }
+            let response = app.oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+            let (status, headers) = (response.status(), response.headers().clone());
+            (status, headers, axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap())
+        }
+    };
+    for path in ["/", "/sw.js"] {
+        let (status, headers, body) = ask(path, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert!(!body.is_empty(), "{path}");
+        let tag = headers["etag"].to_str().unwrap().to_string();
+        // A proxy may drop the W/ or put several in one line.
+        for sent in [tag.clone(), tag.trim_start_matches("W/").to_string(), format!("\"old\", {tag}")] {
+            let (status, headers, body) = ask(path, Some(sent)).await;
+            assert_eq!(status, StatusCode::NOT_MODIFIED, "{path}");
+            assert_eq!(headers["cache-control"], "no-cache", "{path}");
+            assert!(body.is_empty(), "{path}");
+        }
+        assert_eq!(ask(path, Some("\"old\"".into())).await.0, StatusCode::OK, "{path}");
+    }
+    let before = ask("/", None).await.1["etag"].clone();
+    write_policies(dir.path(), serde_json::json!({ "displayName": "Another name" }));
+    let (status, headers, _) = ask("/", Some(before.to_str().unwrap().into())).await;
+    assert_eq!(status, StatusCode::OK, "a new name of the server is a new page");
+    assert_ne!(headers["etag"], before);
+}
