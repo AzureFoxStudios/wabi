@@ -196,7 +196,7 @@
 </section>
 
 {#if editing}
-	<ChannelSettingsModal channel={editing} startTab={editingAccess ? 'permissions' : 'general'} canTogglePersistMessages={isOwner} canManageWatchQueue={isStaff} canManageVoiceSettings={isStaff} canSetOwnerOnlySpeakers={isOwner} on:save={saveSettings} on:delete={requestDelete} on:close={() => (editing = null)} />
+	<ChannelSettingsModal channel={editing} startTab={editingAccess ? 'permissions' : 'general'} canTogglePersistMessages={isOwner} canManageVoiceSettings={isStaff} canSetOwnerOnlySpeakers={isOwner} on:save={saveSettings} on:delete={requestDelete} on:close={() => (editing = null)} />
 {/if}
 
 {#if deleteCopy}

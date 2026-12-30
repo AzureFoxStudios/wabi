@@ -8651,8 +8651,6 @@
     "focused_hint": "Joining this room moves listening and talking to it alone. For a one-person room, set capacity to 1.",
     "spoiler_label": "Spoiler channel",
     "spoiler_hint": "Every message here stays hidden until someone reveals it, earlier messages included.",
-    "queue_label": "YouTube watch queue",
-    "queue_hint": "Adds a shared watch queue to this {noun}. Ordinary YouTube link previews keep working.",
     "offline_label": "Offline copies and older history",
     "offline_hint": "Browsers may keep this {noun}'s messages across restarts, and members can load older history. Storage settings on each device can still clear them.",
     "lore_title": "Lore binding",

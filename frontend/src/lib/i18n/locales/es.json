@@ -8651,8 +8651,6 @@
     "focused_hint": "Al unirse a esta sala, escuchar y hablar se limitan solo a ella. Para una sala de una persona, pon la capacidad en 1.",
     "spoiler_label": "Canal de spoilers",
     "spoiler_hint": "Cada mensaje de aquí permanece oculto hasta que alguien lo revela, incluidos los anteriores.",
-    "queue_label": "Cola de reproducción de YouTube",
-    "queue_hint": "Añade una cola de reproducción compartida a este {noun}. Las vistas previas normales de enlaces de YouTube siguen funcionando.",
     "offline_label": "Copias sin conexión e historial anterior",
     "offline_hint": "Los navegadores pueden conservar los mensajes de este {noun} entre reinicios, y los miembros pueden cargar el historial anterior. Los ajustes de almacenamiento de cada dispositivo aún pueden borrarlos.",
     "lore_title": "Vinculación de Lore",

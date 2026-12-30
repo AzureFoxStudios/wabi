@@ -40,7 +40,6 @@ const base: ChannelDraftBaseline = {
 	name: 'introductions',
 	description: 'Say hello',
 	forceSpoiler: false,
-	watchQueueEnabled: false,
 	persistMessages: false,
 	voiceUserLimit: '',
 	voiceForceSolo: false,

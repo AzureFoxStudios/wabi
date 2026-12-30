@@ -223,7 +223,6 @@ export interface ChannelDraftBaseline {
 	name: string;
 	description: string;
 	forceSpoiler: boolean;
-	watchQueueEnabled: boolean;
 	persistMessages: boolean;
 	voiceUserLimit: string;
 	voiceForceSolo: boolean;
@@ -257,7 +256,6 @@ export function channelDraftDirty(draft: ChannelDraft, base: ChannelDraftBaselin
 	return (
 		draft.description !== base.description ||
 		draft.forceSpoiler !== base.forceSpoiler ||
-		draft.watchQueueEnabled !== base.watchQueueEnabled ||
 		draft.persistMessages !== base.persistMessages ||
 		draft.voiceUserLimit.trim() !== base.voiceUserLimit ||
 		draft.voiceForceSolo !== base.voiceForceSolo ||
