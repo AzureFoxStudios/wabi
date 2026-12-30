@@ -19,6 +19,8 @@
 	import { initialize, snapshot, addSheet, axes, type CellStyle } from './model';
 	import { parseFormula, type CellVersion } from './formula';
 	import { SheetWorker } from './workerClient';
+	import { askTakes } from './serverRules';
+	import { dropIdleStyles, refusedIn, THINGS, type Takes } from './sharedLimits';
 	import type { ImportedWorkbook } from './engine.worker';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
@@ -164,6 +166,19 @@
 	}
 	// The truth per format ("XLSX · supported subset") is each row's hint.
 	const exports = $derived<MenuEntry[]>(FORMATS.map((item) => ({ id: `export-${item.format}`, label: item.label, icon: 'download', keepCase: true, hint: $_(item.key).split(' · ')[1] ?? '', disabled: busy, onSelect: () => void exportFile(item.format) })));
+	/** One thing this server doesn't take would hold up the whole spreadsheet, so the share dialog names it first. */
+	async function obstacle(): Promise<string | null> {
+		const source = active;
+		if (!source) return null;
+		let takes: Takes;
+		try { takes = await askTakes(source.scope); }
+		catch { return null; } // No answer: sharing itself says what is wrong.
+		const refused = refusedIn(source.data, takes);
+		if (!refused.length) { dropIdleStyles(source.data, takes, 'local'); return null; }
+		const long = refused.find((item) => item.what === 'long');
+		if (long) return $_('office.sheets.share_long', { values: { cell: long.name } });
+		return $_('office.sheets.share_older', { values: { things: refused.map((item) => item.what in THINGS ? $_(THINGS[item.what as keyof typeof THINGS]) : item.name).join(', ') } });
+	}
 	async function useCopy(copy: ArtifactSession) {
 		const owner = scope;
 		if (!owner) { await copy.close(); return; }
@@ -202,7 +217,7 @@
 
 {#if scope && active}
 	{#key active.id}
-		<ArtifactShell session={active} onlibrary={library} {selectionAnchor} onanchor={(anchor) => (focusAnchor = anchor)} oncopy={useCopy} {exports}>
+		<ArtifactShell session={active} onlibrary={library} {selectionAnchor} onanchor={(anchor) => (focusAnchor = anchor)} oncopy={useCopy} beforeshare={obstacle} {exports}>
 			<div class="sheets-page">
 				<LoadLine active={busy} label="Working on this device…" class="sheets-line" />
 				{@render status()}
