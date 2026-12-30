@@ -27,7 +27,7 @@
     import {arrowAction,canPoint,liveSpan,pointInsert,type EditMode,type PointSpan} from './pointMode';
     import {cycleAbsolute,shiftFormulaText} from './refText';
     import {carried,followMove,followOrder,type Followed} from './follow';
-    import {rehearse} from './rehearsal';
+    import {asOneStep,rehearse} from './rehearsal';
     import {fillValues} from './fillSeries';
     import {findCells,replaceInput,stepHit,type FindCell,type FindOptions} from './sheetFind';
     import {autoSumRange,excelSerial,explainError} from './cellHelpers';
@@ -118,7 +118,8 @@
     function isProtected(row:string,column:string){return $sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===current?.id&&range.rows.includes(row)&&range.columns.includes(column));}
     function permitted(cells:CellTarget[]){if(!editable)throw new Error('This workbook is read-only.');if(cells.some(cell=>isProtected(cell.row,cell.column)))throw new Error('This selection includes an owner-protected cell. Make a private copy or ask the owner to remove protection.');}
     /** Formulas that change along with what somebody does. All of them or none: a protected one can't stay behind and count something else. */
-    function maySend(followed:Followed){
+    function maySend(followed:Followed,open:Parameters<typeof cellAt>[0][]){
+        if(open.length)throw new Error($_('office.sheets.formula_open',{values:{cell:cellAt(open[0])}}));
         if($sessionState.meta&&$sessionState.meta.role!=='owner'&&[...followed].some(([sheet,cells])=>cells.some(({row,column})=>protections.some(range=>range.sheetId===sheet&&range.rows.includes(row)&&range.columns.includes(column)))))throw new Error($_('office.sheets.protected_formula'));
         if([...followed.values()].some(cells=>cells.length>20000))throw new Error('Batch exceeds the supported edit-history limit; nothing was changed.');
         for(const[sheet,cells]of followed)for(const{row,column,input}of cells)if(input.length>8192)throw new Error($_('office.sheets.formula_too_long',{values:{cell:cellAt({sheet,row,column})}}));
@@ -138,6 +139,7 @@
     function say(e:unknown):string{
         if(!(e instanceof NotTaken))return e instanceof Error?e.message:String(e);
         if(e.what==='long')return $_('office.sheets.formula_long');
+        if(e.what==='full')return $_('office.sheets.too_large');
         void askServer();const what=e.what==='functions'?e.name:$_(THINGS[e.what]);
         return $_(e.answered?'office.sheets.server_older':'office.sheets.server_silent',{values:{what}});
     }
@@ -603,18 +605,17 @@
             if(cutFrom&&$sessionState.meta?.role!=='owner'&&lastClip!.cells.some(cell=>protections.some(range=>range.sheetId===cutFrom.id&&range.rows.includes(cell.row)&&range.columns.includes(cell.column))))throw new Error($_('office.sheets.cut_protected'));
             let goes:ReturnType<typeof carried>[]=[];
             if(clip&&cutHome){
-                const width=clip.columns,texts=clip.cells,rowIds=new Set(cutHome.rows.map(row=>row.id)),columnIds=new Set(cutHome.columns.map(column=>column.id));
+                const width=clip.columns,texts=clip.cells;
                 goes=lastClip!.cells.map((cell,i)=>{
                     const now=heads(cutHome.cells[cellKey(cell.row,cell.column)]||[]);
                     if(now.length>1)throw new Error($_('office.sheets.cut_conflict'));
-                    // Its row was removed since: what it said when it was cut.
-                    if(!rowIds.has(cell.row)||!columnIds.has(cell.column))return carried({id:'',cell:'',parents:[],input:texts[Math.floor(i/width)][i%width]},asItWas,cutHome,goal);
-                    return now[0]?carried(now[0],asItWas,cutHome,goal):{input:''};
+                    return now[0]?carried(now[0],asItWas,cutHome,goal):{input:texts[Math.floor(i/width)][i%width]};
                 });
                 clip={...clip,cells:texts.map((line,r)=>line.map((_text,c)=>goes[r*width+c].input))};
             }
             const placements:Placement[]=clip
-                ?placeClip(clip,at,selection.length>1?bounds:null,{rows:sheet.rows.length,columns:columns.length},rowOf)
+                // What was cut is there once, however many cells are selected.
+                ?placeClip(clip,at,selection.length>1&&!cutHome?bounds:null,{rows:sheet.rows.length,columns:columns.length},rowOf)
                 :parseTsv(plain).flatMap((cells,r)=>cells.map((input,c)=>({r:at.r+r,c:at.c+c,input})));
             if(placements.length>MAX_CLIP_CELLS)throw new Error(`Paste up to ${MAX_CLIP_CELLS.toLocaleString()} cells at once.`);
             if(placements.some(place=>place.r>=rows.length||place.c>=columns.length))throw new Error('Add rows or columns before pasting. Nothing was changed.');
@@ -626,18 +627,18 @@
             const there=cutHome&&{rows:new Set(cutHome.rows.map(row=>row.id)),columns:new Set(cutHome.columns.map(column=>column.id))};
             const left=there?lastClip!.cells.filter(cell=>there.rows.has(cell.row)&&there.columns.has(cell.column)):[];
             if(cutHome&&!cutFrom)for(const cell of left)changes.set(cellKey(cell.row,cell.column),{...cell,input:''});
-            placements.forEach((place,i)=>{const row=rows[place.r].id,column=columns[place.c].id,keep=(goes[i]??goes[0])?.keep;changes.set(cellKey(row,column),{row,column,input:place.input,...(keep?{keep}:{})});});
+            placements.forEach((place,i)=>{const row=rows[place.r].id,column=columns[place.c].id,keep=goes[i]?.keep;changes.set(cellKey(row,column),{row,column,input:place.input,...(keep?{keep}:{})});});
             const list=[...changes.values()];permitted(list);
             const follow=(now:WorkbookSnapshot)=>followMove(now,lastClip!.sheet,lastClip!.cells,wentTo,asItWas);
             let along=0;
-            if(wentTo.length){const{formulas,apart}=follow(asItWas);if(apart.length)throw new Error($_('office.sheets.move_apart'));along=maySend(formulas).size;}
+            if(wentTo.length){const{formulas,apart,open}=follow(asItWas),followed=maySend(formulas,open);if(apart.length)throw new Error($_('office.sheets.move_apart'));for(const cells of followed.values())along+=cells.length;}
             const write=(data:typeof session.data)=>{
                 setCells(data,sheet.id,list,session.origin);
                 if(cutFrom)setCells(data,cutFrom.id,left.filter(cell=>cutFrom.cells[cellKey(cell.row,cell.column)]).map(cell=>({...cell,input:''})),session.origin);
                 if(wentTo.length)sendAlong(data,follow(snapshot(data)).formulas);
             };
-            if(cutFrom||along||(isShared&&list.length>200))rehearse(session.data,isShared,write,new Error($_('office.sheets.too_large')));
-            write(session.data);
+            if(cutFrom||along)rehearse(session.data,write);
+            asOneStep(session.data,session.undo,session.origin,list.length+left.length+along,write);
             if(cutHome)lastClip=null;
             copied=new Set();
             // The pasted block becomes the selection, as in Excel (one cell over a selection keeps that selection).
@@ -789,8 +790,8 @@
         const sheet=book.sheets.find(({id})=>id===place.sheet),name=sheet?`${columnName(sheet.columns.findIndex(({id})=>id===place.column))}${sheet.rows.findIndex(({id})=>id===place.row)+1}`:'';
         return sheet&&sheet.id!==current?.id?`${sheet.name} ${name}`:name;
     }
-    async function askApart(all:string[],ids:string[],agreed:string){
-        const count=all.length,shown=all.slice(0,5).join(', ')+(count>5?' …':'');
+    async function askApart(all:Parameters<typeof cellAt>[0][],ids:string[],agreed:string){
+        const count=all.length,shown=all.slice(0,5).map(cellAt).join(', ')+(count>5?' …':'');
         const yes=await confirmAction({title:$_('office.sheets.order_apart_title'),body:$_('office.sheets.order_apart',{values:{count,cells:shown}}),confirm:$_('office.sheets.order_apart_yes'),cancel:$_('common.cancel')});
         // Somebody may have changed the sheet, or the view, while the question stood there.
         if(yes&&!disposed&&rows.length===ids.length&&rows.every((row,i)=>row.id===ids[i]))applyOrder(agreed);
@@ -803,12 +804,12 @@
             // Only the owner may give a rule over a protected cell other corners, or other cells.
             const changed=(rule:typeof selectionCorners)=>{const then=cornersAfter(ysheet!,ids,rule),was=underRule(rule,before),is=underRule(then,after);return was!==is||(is!==''&&(then.r0!==rule.r0||then.r1!==rule.r1));};
             if(cfList.some(changed))throw new Error($_('office.sheets.order_protected'));
-            const now=snapshot(session.data),sheet=current.id,{formulas,apart}=followOrder(now,sheet,ids),followed=maySend(formulas);
-            const count=[...followed.values()].reduce((sum,cells)=>sum+cells.length,0),write=(data:typeof session.data)=>{sendAlong(data,followed);reorderRows(data,sheet,ids,session.origin);};
-            rehearse(session.data,isShared,write,new Error($_('office.sheets.order_too_large',{values:{count}})));
-            const asked=[...new Set(apart.map(({sheet,row,column})=>[sheet,row,column,...heads(now.sheets.find(({id})=>id===sheet)!.cells[cellKey(row,column)]).map(({id})=>id)].join('|')))].sort().join();
-            if(apart.length&&asked!==agreed){void askApart([...new Set(apart.map(cellAt))],ids,asked);return;}
-            write(session.data);sort='none';
+            const now=snapshot(session.data),sheet=current.id,{formulas,apart,open}=followOrder(now,sheet,ids),followed=maySend(formulas,open);
+            const write=(data:typeof session.data)=>{sendAlong(data,followed);reorderRows(data,sheet,ids,session.origin);},cellsOf=new Map(now.sheets.map(({id,cells})=>[id,cells]));
+            rehearse(session.data,write);
+            const asked=new Map(apart.map(place=>[[place.sheet,place.row,place.column,heads(cellsOf.get(place.sheet)![cellKey(place.row,place.column)])[0].id].join('|'),place])),named=[...asked.keys()].sort().join();
+            if(asked.size&&named!==agreed){void askApart([...asked.values()],ids,named);return;}
+            asOneStep(session.data,session.undo,session.origin,[...followed.values()].reduce((sum,cells)=>sum+cells.length,0),write);sort='none';
         });
     }
     function addRule(){

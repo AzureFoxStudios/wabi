@@ -1554,9 +1554,9 @@
       "protected_formula": "A protected formula would change with this. Only the owner can do it.",
       "move_apart": "A formula uses these cells as one block. In a sorted or filtered view they would land in another arrangement. Show the sheet in its own order first.",
       "cut_conflict": "Two people wrote in one of these cells at once. Choose which entry stays, then cut it.",
-      "too_large": "With this the spreadsheet would get too large to share. Nothing was changed.",
+      "too_large": "This shared spreadsheet is full: with everything ever changed in it, it would get too large for its server. Nothing was changed. Save it as an Excel file and open that to go on.",
       "formula_too_long": "The formula in {cell} would get too long with this. Nothing was changed.",
-      "order_too_large": "{count} formulas would have to be written again, and the spreadsheet would get too large to share. The order stays in your own view.",
+      "formula_open": "Two people wrote different formulas in {cell} at once. Choose which one stays there first.",
       "order_apart_title": "Apply this order to everyone?",
       "order_apart": "{count, plural, one {The formula in {cells} covers rows that will lie apart. It will then count other rows.} other {# formulas cover rows that will lie apart: {cells}. They will then count other rows.}}",
       "order_apart_yes": "Apply the order"

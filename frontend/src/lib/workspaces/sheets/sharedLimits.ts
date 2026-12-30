@@ -19,7 +19,7 @@ export type Takes = ReadonlySet<string> | null;
 /** Thrown before anything is changed. SheetsGrid and SheetsWorkspace say it in words. */
 export class NotTaken extends Error {
     /** `answered`: the server has said what it takes, so asking again won't help. `name`: the function, or where a long formula is. */
-    constructor(readonly what: SheetRule | 'long', readonly answered: boolean, readonly name = '') { super(`Not for this shared spreadsheet: ${what} ${name}`.trim()); }
+    constructor(readonly what: SheetRule | 'long' | 'full', readonly answered: boolean, readonly name = '') { super(`Not for this shared spreadsheet: ${what} ${name}`.trim()); }
 }
 /** What isn't a function goes by a name from the language files. */
 export const THINGS: Record<Exclude<SheetRule, 'functions'>, string> = {
@@ -31,11 +31,20 @@ const shared = new WeakMap<Y.Map<unknown>, Takes>();
 export function limitTo(data: Y.Map<unknown>, takes: Takes): void { shared.set(data, takes); }
 export function limitLike(data: Y.Map<unknown>, other: Y.Map<unknown>): void { if (shared.has(other)) shared.set(data, shared.get(other)!); }
 /** The server takes 12 MB and 300,000 values, the history included (`walk` in workspace_crdt.rs). Some room is left to go on writing. */
-export function fitsServer(data: Y.Map<unknown>): boolean {
-    if (Y.encodeStateAsUpdate(data.doc!).byteLength > 11 * 1024 * 1024) return false;
-    let count = 0;
-    const walk = (value: unknown): boolean => ++count <= 290_000 && (typeof value !== 'object' || value === null || Object.values(value).every(walk));
-    return walk(data.toJSON());
+const MOST_VALUES = 295_000, MOST_BYTES = 11 * 1024 * 1024;
+/** Asked before anything is written into a shared spreadsheet; `more`: what is about to go in. */
+export function admitRoom(data: Y.Map<unknown>, more: unknown = null): void {
+    if (!shared.has(data)) return;
+    let count = 0, letters = 0;
+    const walk = (value: unknown): void => {
+        count++;
+        if (typeof value === 'string') letters += value.length;
+        else if (typeof value === 'object' && value !== null) for (const inner of Object.values(value)) walk(inner);
+    };
+    walk(more);
+    walk(data.toJSON());
+    // A letter takes up to three bytes, and every value its name. Only near the end is it worth writing the file to weigh it.
+    if (count > MOST_VALUES || (letters * 3 + count * 24 > MOST_BYTES && Y.encodeStateAsUpdate(data.doc!).byteLength + JSON.stringify(more).length > MOST_BYTES)) throw new NotTaken('full', true);
 }
 
 function need(data: Y.Map<unknown>, rule: SheetRule, name = ''): void {

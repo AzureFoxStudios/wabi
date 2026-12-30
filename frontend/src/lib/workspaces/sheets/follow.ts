@@ -9,45 +9,97 @@ import { typedNumber } from './values';
 
 type Range = Expr & { type: 'range' };
 interface Place { sheet: string; row: string; column: string }
-/**
- * `home`: the cell the formula stands in. `together`: ranges whose rows belong to each other, as in
- * SUMIF(A1:A9,"Rent",B1:B9). They all follow the same way or not at all.
- */
-interface Follow { ref?: (ref: Ref) => Ref; range: (range: Range, home: Place) => Range; together: (ranges: Range[], home: Place) => Range[] }
-/** The same expression comes back when nothing in it changes. `known`: ranges that were settled together. */
-function inside(expr: Expr, follow: Follow, home: Place, known: Map<Expr, Expr>): Expr {
+/** Where a range stands in its formula. `within`: the function that takes it as it is. `others`: what else the formula names. */
+interface Around { home: Place; within?: string; paired?: true; others: (Ref | Range)[] }
+/** `together`: ranges whose rows belong to each other, as in SUMIF(A1:A9,"Rent",B1:B9). */
+interface Follow { ref?: (ref: Ref) => Ref; range: (range: Range, around: Around) => Range; together?: (ranges: Range[], around: Around) => Range[] }
+/** The same expression comes back when nothing in it changes. `known`: what was settled together. */
+function inside(expr: Expr, follow: Follow, around: Around, known: Map<Expr, Expr>): Expr {
+	const deeper = (part: Expr, within?: string) => inside(part, follow, { ...around, within }, known);
 	switch (expr.type) {
 		case 'ref': return known.get(expr) ?? follow.ref?.(expr) ?? expr;
-		case 'range': return known.get(expr) ?? follow.range(expr, home);
-		case 'unary': { const value = inside(expr.value, follow, home, known); return value === expr.value ? expr : { ...expr, value }; }
-		case 'binary': { const left = inside(expr.left, follow, home, known), right = inside(expr.right, follow, home, known); return left === expr.left && right === expr.right ? expr : { ...expr, left, right }; }
-		case 'call': { const args = expr.args.map((arg) => inside(arg, follow, home, known)); return args.every((arg, i) => arg === expr.args[i]) ? expr : { ...expr, args }; }
+		case 'range': return known.get(expr) ?? follow.range(expr, around);
+		case 'unary': { const value = deeper(expr.value); return value === expr.value ? expr : { ...expr, value }; }
+		case 'binary': { const left = deeper(expr.left), right = deeper(expr.right); return left === expr.left && right === expr.right ? expr : { ...expr, left, right }; }
+		case 'call': { const args = expr.args.map((arg) => deeper(arg, expr.name)); return args.every((arg, i) => arg === expr.args[i]) ? expr : { ...expr, args }; }
 		default: return expr;
 	}
 }
-/** Functions that read the first row of one range with the first of the other, the second with the second, and so on. */
-const PAIRS = new Set(['SUMIF', 'SUMIFS', 'COUNTIFS', 'AVERAGEIF', 'AVERAGEIFS', 'MAXIFS', 'MINIFS', 'SUMPRODUCT', 'INDEX', 'LOOKUP', 'XLOOKUP', 'FILTER', 'SORTBY', 'IF']);
-/** The ranges an expression reads row by row. INDEX(B1:B9,MATCH(…,A1:A9,0)) does so too, by way of the number MATCH gives. */
-function rowByRow(expr: Expr, matching = false): Range[] {
-	switch (expr.type) {
-		case 'range': return [expr];
-		case 'unary': return rowByRow(expr.value, matching);
-		case 'binary': return [...rowByRow(expr.left, matching), ...rowByRow(expr.right, matching)];
-		case 'call': return expr.name === 'IF' || (matching && ['MATCH', 'XMATCH'].includes(expr.name)) ? expr.args.flatMap((arg) => rowByRow(arg, matching)) : [];
-		default: return [];
-	}
+const partsOf = (expr: Expr): Expr[] => (expr.type === 'binary' ? [expr.left, expr.right] : expr.type === 'unary' ? [expr.value] : expr.type === 'call' ? expr.args : []);
+function* named(expr: Expr): Iterable<Ref | Range> {
+	if (expr.type === 'ref' || expr.type === 'range') yield expr;
+	for (const part of partsOf(expr)) yield* named(part);
 }
-/** `from`: SUMIF(A1:A9,"Rent",B1) names only the first cell of what it adds up. This gives the whole of it. */
-function pairsIn(expr: Expr, from: (start: Ref, like: Range) => Range, found: Range[][] = []): Range[][] {
-	if (expr.type === 'unary') return pairsIn(expr.value, from, found);
-	if (expr.type !== 'binary' && expr.type !== 'call') return found;
-	const parts = expr.type === 'binary' ? [expr.left, expr.right] : expr.args, ranges = expr.type === 'binary' || PAIRS.has(expr.name) ? parts.flatMap((part) => rowByRow(part, expr.type === 'call' && expr.name === 'INDEX')) : [];
-	const [like, , start] = expr.type === 'call' && ['SUMIF', 'AVERAGEIF'].includes(expr.name) ? expr.args : [];
-	if (start?.type === 'ref' && like.type === 'range') ranges.push(from(start, like));
-	if (ranges.length > 1) found.push(ranges);
-	const taken = new Set<Expr>(ranges);
-	for (const part of parts) for (const more of pairsIn(part, from)) if (!more.every((range) => taken.has(range))) found.push(more);
-	return found;
+/** To these it's all the same how many empty cells there are, and in which order the others stand. */
+const ANY_ORDER = new Set(['SUM', 'AVERAGE', 'COUNT', 'COUNTA', 'MIN', 'MAX', 'PRODUCT', 'MEDIAN', 'STDEV', 'STDEV.S', 'STDEV.P', 'STDEVP', 'VAR', 'VAR.S', 'VAR.P', 'VARP', 'SUMSQ', 'LARGE', 'SMALL', 'SUBTOTAL']);
+/** These read the first row of one range with the first of the other. Rows that are empty altogether add nothing. */
+const PAIRED_SUMS = new Set(['SUMIF', 'SUMIFS', 'AVERAGEIF', 'AVERAGEIFS']);
+const PAIRS = new Set([...PAIRED_SUMS, 'COUNTIFS', 'MAXIFS', 'MINIFS', 'SUMPRODUCT', 'INDEX', 'LOOKUP', 'XLOOKUP', 'FILTER', 'SORTBY', 'IF']);
+/** The ranges an expression reads row by row. */
+function rowByRow(expr: Expr): Range[] {
+	return expr.type === 'range' ? [expr] : expr.type === 'call' && expr.name !== 'IF' ? [] : partsOf(expr).flatMap(rowByRow);
+}
+/** INDEX(B1:B9,MATCH(…,A1:A9,0)) reads both by the same rows, by way of the number MATCH gives. */
+function matched(expr: Expr | undefined): Range[] {
+	return !expr ? [] : expr.type === 'call' && ['MATCH', 'XMATCH'].includes(expr.name) ? expr.args.flatMap(rowByRow) : partsOf(expr).flatMap(matched);
+}
+function pairsIn(expr: Expr, sized: (start: Ref | Range, like: Range) => Range): { within?: string; from: Expr[]; ranges: Range[] }[] {
+	const inner = partsOf(expr).flatMap((part) => pairsIn(part, sized));
+	if (expr.type !== 'binary' && !(expr.type === 'call' && PAIRS.has(expr.name))) return inner;
+	const from: Expr[] = expr.type === 'call' && expr.name === 'INDEX' ? [...rowByRow(expr.args[0]), ...matched(expr.args[1])] : partsOf(expr).flatMap(rowByRow), ranges = from as Range[];
+	if (expr.type === 'call' && ['SUMIF', 'AVERAGEIF'].includes(expr.name)) {
+		// Whatever the third one names, SUMIF begins at its first cell and takes as much as the first one has.
+		const [like, , sum] = expr.args;
+		if (like?.type === 'range' && (sum?.type === 'ref' || sum?.type === 'range')) return [...inner, { within: expr.name, from: [like, sum], ranges: [like, sized(sum, like)] }];
+	}
+	return ranges.length < 2 ? inner : [...inner.filter((one) => !one.from.every((range) => from.includes(range))), { within: expr.type === 'call' ? expr.name : undefined, from, ranges }];
+}
+/** The cells whose formula has to change, by sheet. */
+export type Followed = Map<string, Change[]>;
+/**
+ * `apart`: formulas over several cells that would no longer lie as they did, so they can't follow and count something
+ * else. `open`: cells with the entries of two people, and at least one of them would have to change.
+ */
+export interface Follows { formulas: Followed; apart: Place[]; open: Place[] }
+/** `then`: how the workbook stands when the changes go in. It names the cells. */
+function through(book: WorkbookSnapshot, follow: Follow, then = book): Pick<Follows, 'formulas' | 'open'> {
+	const formulas: Followed = new Map(), open: Place[] = [], axes = new Map(book.sheets.map((sheet) => [sheet.id, { ...at(sheet), sheet }]));
+	/** From the first cell of `start`, as large as `like`. */
+	const sized = (start: Ref | Range, like: Range): Range => {
+		const [a, b] = start.type === 'range' ? [start.from, start.to] : [start, start], one = axes.get(like.from.sheet), own = axes.get(a.sheet), same: Range = start.type === 'range' ? start : { type: 'range', from: start, to: start };
+		if (!one || !own || a.sheet !== b.sheet) return same;
+		const reach = (kind: 'rows' | 'columns', key: 'row' | 'column') => {
+			const first = Math.min(own[kind].get(a[key]) ?? NaN, own[kind].get(b[key]) ?? NaN), last = first + Math.abs((one[kind].get(like.to[key]) ?? NaN) - (one[kind].get(like.from[key]) ?? NaN));
+			return [own.sheet[kind][first]?.id, own.sheet[kind][last]?.id];
+		};
+		const [r0, r1] = reach('rows', 'row'), [c0, c1] = reach('columns', 'column');
+		if (!r0 || !r1 || !c0 || !c1) return same;
+		return r0 === a.row && r1 === b.row && c0 === a.column && c1 === b.column ? same : { type: 'range', from: { ...a, row: r0, column: c0 }, to: { ...b, row: r1, column: c1 } };
+	};
+	for (const sheet of book.sheets) {
+		const { rows, columns } = axes.get(sheet.id)!, list: Change[] = [];
+		for (const [cell, all] of Object.entries(sheet.cells)) {
+			const versions = heads(all), [row, column] = cell.split('|');
+			if (!versions.some(({ expression }) => expression) || !rows.has(row) || !columns.has(column)) continue;
+			const home = { sheet: sheet.id, row, column };
+			for (const version of versions) {
+				if (!version.expression) continue;
+				const around: Around = { home, others: [...named(version.expression)] }, known = new Map<Expr, Expr>();
+				if (follow.together) for (const { within, from, ranges } of pairsIn(version.expression, sized)) follow.together(ranges, { ...around, within, paired: true }).forEach((range, i) => {
+					const own = from[i];
+					known.set(own, range === ranges[i] ? own : own.type === 'ref' ? range.from : range);
+				});
+				const expression = inside(version.expression, follow, around, known);
+				if (expression === version.expression) continue;
+				if (versions.length > 1) { open.push(home); break; }
+				const input = renderFormula(expression, then, sheet.id);
+				// `imported` with a power in it would be read from its text once more.
+				list.push({ row, column, input, keep: { expression, ...(version.cached === undefined ? {} : { cached: version.cached }), ...(version.imported && !input.includes('^') ? { imported: true } : {}) } });
+			}
+		}
+		if (list.length) formulas.set(sheet.id, list);
+	}
+	return { formulas, open };
 }
 /**
  * A cut cell as it goes into another place: with everything it is, not only its text. A text "007" from a file stays a
@@ -64,35 +116,6 @@ export function carried(version: CellVersion, book: WorkbookSnapshot, from: Shee
 	if (literal === undefined) return { input: same ? input : fromSheet(input, from.name) };
 	if (!same && typeof literal === 'string' && typedNumber(literal) !== null && onlyText(from) !== onlyText(to)) return { input: onlyText(from) ? literal : `'${literal}` };
 	return { input, keep: { literal, ...imported } };
-}
-/** The cells whose formula has to change, by sheet. */
-export type Followed = Map<string, Change[]>;
-/** `apart`: formulas over several cells that no longer lie side by side, so they can't follow and count something else. */
-export interface Follows { formulas: Followed; apart: Place[] }
-/** `then`: how the workbook stands when the changes go in. It names the cells. */
-function through(book: WorkbookSnapshot, follow: Follow, then = book): Followed {
-	const found: Followed = new Map(), axes = new Map(book.sheets.map((sheet) => [sheet.id, at(sheet)]));
-	const whole = (start: Ref, like: Range): Range => {
-		const one = axes.get(like.from.sheet), own = axes.get(start.sheet), sheet = book.sheets.find(({ id }) => id === start.sheet);
-		const row = (own?.rows.get(start.row) ?? NaN) + Math.abs((one?.rows.get(like.to.row) ?? NaN) - (one?.rows.get(like.from.row) ?? NaN)), column = (own?.columns.get(start.column) ?? NaN) + Math.abs((one?.columns.get(like.to.column) ?? NaN) - (one?.columns.get(like.from.column) ?? NaN));
-		return { type: 'range', from: start, to: { ...start, row: sheet?.rows[row]?.id ?? start.row, column: sheet?.columns[column]?.id ?? start.column } };
-	};
-	for (const sheet of book.sheets) {
-		const rows = new Set(sheet.rows.map(({ id }) => id)), columns = new Set(sheet.columns.map(({ id }) => id)), list: Change[] = [];
-		for (const [cell, all] of Object.entries(sheet.cells)) {
-			const versions = heads(all), [row, column] = cell.split('|');
-			if (versions.length !== 1 || !versions[0].expression || !rows.has(row) || !columns.has(column)) continue;
-			const version: CellVersion = versions[0], home = { sheet: sheet.id, row, column }, known = new Map<Expr, Expr>();
-			for (const ranges of pairsIn(version.expression!, whole)) follow.together(ranges, home).forEach((range, i) => { known.set(ranges[i], range); known.set(ranges[i].from, range.from); });
-			const expression = inside(version.expression!, follow, home, known);
-			if (expression === version.expression) continue;
-			const input = renderFormula(expression, then, sheet.id);
-			// `imported` with a power in it would be read from its text once more.
-			list.push({ row, column, input, keep: { expression, ...(version.cached === undefined ? {} : { cached: version.cached }), ...(version.imported && !input.includes('^') ? { imported: true } : {}) } });
-		}
-		if (list.length) found.set(sheet.id, list);
-	}
-	return found;
 }
 /** The cells of a sheet somebody filled, also where two people wrote at once. */
 const filledIn = (sheet: SheetSnapshot | undefined) => new Set(Object.entries(sheet?.cells ?? {}).filter(([, all]) => heads(all).some(({ input }) => input !== '')).map(([cell]) => cell));
@@ -119,48 +142,49 @@ function counted(sheet: SheetSnapshot, where: ReturnType<typeof at>) {
 /** `from[i]` has moved to `to[i]`. `before`: the workbook as it stood until then. */
 export function followMove(book: WorkbookSnapshot, sheetId: string, from: { row: string; column: string }[], to: Place[], before = book): Follows {
 	const sheet = book.sheets.find(({ id }) => id === sheetId), goal = book.sheets.find(({ id }) => id === to[0]?.sheet), apart: Place[] = [];
-	if (!sheet || !goal) return { formulas: new Map(), apart };
-	// What was put down where it came from has not moved.
-	const went = from.map((cell, i) => ({ ...cell, to: to[i] })).filter((cell) => cell.to.sheet !== sheetId || cell.to.row !== cell.row || cell.to.column !== cell.column);
-	const moved = new Map(went.map((cell) => [cellKey(cell.row, cell.column), cell.to]));
+	if (!sheet || !goal) return { formulas: new Map(), apart, open: [] };
+	const moved = new Map(from.map((cell, i) => [cellKey(cell.row, cell.column), to[i]]));
 	const same = goal === sheet, places = at(sheet), there = same ? places : at(goal);
 	const old = before.sheets.find(({ id }) => id === sheetId) ?? sheet, filled = counted(old, places), around = same ? filled : counted(before.sheets.find(({ id }) => id === goal.id) ?? goal, there);
 	const one = (r: number, c: number): Box => ({ r0: r, r1: r, c0: c, c1: c }), number = (r: number, c: number) => r * 16384 + c;
-	const cells = went.flatMap((cell) => {
-		const r = places.rows.get(cell.row), c = places.columns.get(cell.column), tr = there.rows.get(cell.to.row), tc = there.columns.get(cell.to.column);
+	const cells = from.flatMap((cell, i) => {
+		const r = places.rows.get(cell.row), c = places.columns.get(cell.column), tr = there.rows.get(to[i].row), tc = there.columns.get(to[i].column);
 		return r === undefined || c === undefined || tr === undefined || tc === undefined ? [] : [{ r, c, tr, tc, filled: filled(one(r, c)) > 0, over: around(one(tr, tc)) > 0 }];
 	});
 	const sources = new Set(cells.map(({ r, c }) => number(r, c))), targets = new Set(cells.map(({ tr, tc }) => number(tr, tc)));
 	const reach = cells.reduce((box, { r, c }) => ({ r0: Math.min(box.r0, r), r1: Math.max(box.r1, r), c0: Math.min(box.c0, c), c1: Math.max(box.c1, c) }), { r0: Infinity, r1: -1, c0: Infinity, c1: -1 });
 	const target = (ref: Ref) => (ref.sheet === sheetId ? moved.get(cellKey(ref.row, ref.column)) : undefined);
-	const ref = (cell: Ref): Ref => { const place = target(cell); return place ? { ...cell, ...place } : cell; };
-	const boxOf = (range: Range, where = places): Box | null => {
-		const a = where.rows.get(range.from.row), b = where.rows.get(range.to.row), c = where.columns.get(range.from.column), d = where.columns.get(range.to.column);
-		return a === undefined || b === undefined || c === undefined || d === undefined ? null : { r0: Math.min(a, b), r1: Math.max(a, b), c0: Math.min(c, d), c1: Math.max(c, d) };
+	const ref = (cell: Ref): Ref => { const place = target(cell); return !place || (place.sheet === cell.sheet && place.row === cell.row && place.column === cell.column) ? cell : { ...cell, ...place }; };
+	const boxOf = ({ from, to }: { from: Ref; to: Ref }): Box | null => {
+		const a = places.rows.get(from.row), b = places.rows.get(to.row), c = places.columns.get(from.column), d = places.columns.get(to.column);
+		return from.sheet !== sheetId || to.sheet !== sheetId || a === undefined || b === undefined || c === undefined || d === undefined ? null : { r0: Math.min(a, b), r1: Math.max(a, b), c0: Math.min(c, d), c1: Math.max(c, d) };
 	};
+	const shared = (a: Box, b: Box): Box => ({ r0: Math.max(a.r0, b.r0), r1: Math.min(a.r1, b.r1), c0: Math.max(a.c0, b.c0), c1: Math.min(a.c1, b.c1) });
+	const size = (box: Box) => Math.max(0, box.r1 - box.r0 + 1) * Math.max(0, box.c1 - box.c0 + 1);
 	/** Whether the range counts with what it counted with, nothing less and nothing more. */
 	const holdsTheSame = (was: Box, is: Box) => {
-		const shared = { r0: Math.max(was.r0, is.r0), r1: Math.min(was.r1, is.r1), c0: Math.max(was.c0, is.c0), c1: Math.min(was.c1, is.c1) };
+		const middle = shared(was, is);
 		// `stay`: what it had that neither moved nor was written over. `both`: how much of that it still has. `foreign`: what would come in.
-		let stay = filled(was), both = same ? filled(shared) : 0, foreign = around(is);
+		let stay = filled(was), both = same ? filled(middle) : 0, foreign = around(is);
 		for (const { r, c, tr, tc, filled: full, over } of cells) {
 			if (full) {
 				if (holds(was, r, c)) { stay--; if (!holds(is, tr, tc)) return false; } else if (holds(is, tr, tc)) return false;
-				if (same && holds(shared, r, c)) both--;
+				if (same && holds(middle, r, c)) both--;
 				if (same && holds(is, r, c) && !targets.has(number(r, c))) foreign--;
 			}
 			if (over) {
 				if (holds(is, tr, tc)) foreign--;
-				if (same && !sources.has(number(tr, tc))) { if (holds(was, tr, tc)) stay--; if (holds(shared, tr, tc)) both--; }
+				if (same && !sources.has(number(tr, tc))) { if (holds(was, tr, tc)) stay--; if (holds(middle, tr, tc)) both--; }
 			}
 		}
 		return stay === both && foreign === both;
 	};
-	/** `all`: everything in it went somewhere else. `apart`: and doesn't lie side by side any more. */
-	const follow = (range: Range): { range: Range; all?: true; apart?: true } => {
-		const box = range.from.sheet === sheetId && range.to.sheet === sheetId ? boxOf(range) : null;
+	/** `slid`: only one edge went along. */
+	const follow = (range: Range, { home, within, paired, others }: Around): { range: Range; slid?: true } => {
+		const box = boxOf(range);
 		if (!box || box.r0 > reach.r1 || box.r1 < reach.r0 || box.c0 > reach.c1 || box.c1 < reach.c0) return { range };
-		const first = target(range.from), last = target(range.to);
+		const first = target(range.from), last = target(range.to), whole = !!first && !!last;
+		if (!whole && holdsTheSame(box, box)) return { range };
 		if (!first !== !last) {
 			// One whole edge moved in its own direction: the range grows or shrinks with it.
 			const slide = (corner: Ref, other: Ref, upright: boolean): Ref | null => {
@@ -177,145 +201,129 @@ export function followMove(book: WorkbookSnapshot, sheetId: string, from: { row:
 			};
 			const edge = last ? slide(range.to, range.from, true) ?? slide(range.to, range.from, false) : slide(range.from, range.to, true) ?? slide(range.from, range.to, false);
 			const next = edge && (last ? { ...range, to: edge } : { ...range, from: edge });
-			// Excel lets it grow and shrink whatever lies in between. Here nothing falls out of a sum unseen, and nothing foreign gets in.
-			if (next && holdsTheSame(box, boxOf(next)!)) return { range: next };
+			// Excel lets it grow and shrink whatever lies in between. Here nothing falls out of a sum unseen, nothing foreign
+			// gets in, and nothing counts twice because the formula names it a second time.
+			if (next) {
+				const is = boxOf(next)!, grown = size(is) - size(shared(box, is));
+				const twice = grown > 0 && others.some((other) => { const part = boxOf(other.type === 'range' ? other : { from: other, to: other }); return !!part && size(shared(part, is)) > size(shared(shared(part, is), box)); });
+				if (!twice && holdsTheSame(box, is)) return { range: next, slid: true };
+			}
 		}
-		const around = { r0: Infinity, r1: -1, c0: Infinity, c1: -1 };
+		const goes = { r0: Infinity, r1: -1, c0: Infinity, c1: -1 };
 		let gone = 0, down: number | null = null, right = 0, even = true;
 		for (const { r, c, tr, tc, filled: full } of cells) if (holds(box, r, c)) {
-			around.r0 = Math.min(around.r0, tr); around.r1 = Math.max(around.r1, tr); around.c0 = Math.min(around.c0, tc); around.c1 = Math.max(around.c1, tc);
+			goes.r0 = Math.min(goes.r0, tr); goes.r1 = Math.max(goes.r1, tr); goes.c0 = Math.min(goes.c0, tc); goes.c1 = Math.max(goes.c1, tc);
 			if (full) gone++;
 			if (down === null) { down = tr - r; right = tc - c; } else if (down !== tr - r || right !== tc - c) even = false;
 		}
-		const all = gone > 0 && gone === filled(box);
-		if (down === null || !(all || (first && last))) return { range };
-		// Empty cells it had come along, so the next number typed there still counts.
-		const shifted = { r0: box.r0 + down, r1: box.r1 + down, c0: box.c0 + right, c1: box.c1 + right }, fits = even && shifted.r0 >= 0 && shifted.c0 >= 0 && shifted.r1 < goal.rows.length && shifted.c1 < goal.columns.length;
-		const turned = { rows: places.rows.get(range.from.row)! > places.rows.get(range.to.row)!, columns: places.columns.get(range.from.column)! > places.columns.get(range.to.column)! };
-		const corner = (cell: Ref, end: boolean, box: Box): Ref => ({ ...cell, sheet: goal.id, row: goal.rows[end !== turned.rows ? box.r1 : box.r0].id, column: goal.columns[end !== turned.columns ? box.c1 : box.c0].id });
-		for (const next of fits ? [shifted, around] : [around]) if (holdsTheSame(box, next)) return { range: { ...range, from: corner(range.from, false, next), to: corner(range.to, true, next) }, ...(all ? { all } : {}) };
-		return all ? { range, all, apart: true } : { range };
-	};
-	/** Where each filled row of a range stands in what it covers now. null: a row was torn apart. */
-	const rowsOf = (was: Box, is: Box) => {
-		const rows = new Map<number, number>(), went = new Map<number, number>();
-		for (const { r, c, tr, filled: full } of cells) if (full && holds(was, r, c)) {
-			if ((rows.get(r - was.r0) ?? tr - is.r0) !== tr - is.r0) return null;
-			rows.set(r - was.r0, tr - is.r0); went.set(r, (went.get(r) ?? 0) + 1);
+		// A list went away from its beginning, and what's left of the range is the room below it: the room goes along.
+		const list = !!first && gone > 1 && gone === filled(box);
+		if (down === null || !(whole || list)) return { range };
+		// In a sorted or filtered view the cells may land in another arrangement. That's all the same only to a plain sum.
+		const next = [
+			...(even ? [{ r0: box.r0 + down, r1: box.r1 + down, c0: box.c0 + right, c1: box.c1 + right }] : []), ...(!paired && ANY_ORDER.has(within ?? '') ? [goes] : [])
+		].find((next) => next.r0 >= 0 && next.c0 >= 0 && next.r1 < goal.rows.length && next.c1 < goal.columns.length && holdsTheSame(box, next));
+		if (next) {
+			const turned = { rows: places.rows.get(range.from.row)! > places.rows.get(range.to.row)!, columns: places.columns.get(range.from.column)! > places.columns.get(range.to.column)! };
+			const corner = (cell: Ref, end: boolean): Ref => ({ ...cell, sheet: goal.id, row: goal.rows[end !== turned.rows ? next.r1 : next.r0].id, column: goal.columns[end !== turned.columns ? next.c1 : next.c0].id });
+			const from = corner(range.from, false), to = corner(range.to, true);
+			return { range: same && from.row === range.from.row && from.column === range.from.column && to.row === range.to.row && to.column === range.to.column ? range : { ...range, from, to } };
 		}
-		for (let r = was.r0; r <= was.r1; r++) if (filled({ ...was, r0: r, r1: r }) > (went.get(r) ?? 0)) {
-			if ((rows.get(r - was.r0) ?? r - is.r0) !== r - is.r0) return null;
-			rows.set(r - was.r0, r - is.r0);
-		}
-		return rows;
+		if (whole && gone > 0 && gone === filled(box)) apart.push(home);
+		return { range };
 	};
-	const placesOf = new Map(book.sheets.map((one) => [one.id, one === sheet ? places : one === goal ? there : at(one)])), known = new Map<string, boolean>();
-	const lying = (range: Range) => { const where = range.from.sheet === range.to.sheet && placesOf.get(range.from.sheet); return where ? boxOf(range, where) : null; };
-	/** Whether the first row still goes with the first one, and the second with the second. */
-	const paired = (ranges: Range[], next: Range[]) => {
-		const was = ranges.map(lying), is = next.map(lying), key = JSON.stringify([was, is, next.map((range, i) => range === ranges[i])]), found = known.get(key);
-		if (found !== undefined) return found;
-		const high = (box: Box | null) => (box ? box.r1 - box.r0 : -1), wide = (box: Box | null) => (box ? box.c1 - box.c0 : -1);
-		let result = new Set(is.map(high)).size === 1 && is.every((box, i) => wide(box) === wide(was[i]));
-		// Different heights from the start, INDEX(B2:B9,MATCH(…,A1:A9,0)-1): only a block that went as it was keeps that.
-		if (new Set(was.map(high)).size > 1) result = cells.every(({ r, c, tr, tc }) => tr - r === cells[0].tr - cells[0].r && tc - c === cells[0].tc - cells[0].c) && is.every((box, i) => high(box) === high(was[i]) && wide(box) === wide(was[i]));
-		else if (result) {
-			const lines = next.map((range, i) => (range === ranges[i] ? 'same' : rowsOf(was[i]!, is[i]!))), order = new Map<number, number>();
-			result = lines.every((line) => line && (line === 'same' || [...line].every(([row, place]) => { const other = order.get(row); order.set(row, place); return other === undefined || other === place; })));
-			if (result && lines.includes('same')) result = [...order].every(([row, place]) => row === place);
-		}
-		known.set(key, result);
-		return result;
-	};
-	const formulas = through(book, {
+	const { formulas, open } = through(book, {
 		ref,
-		range(range, home) { const found = follow(range); if (found.apart) apart.push(home); return found.range; },
-		together(ranges, home) {
-			const found = ranges.map(follow), next = found.map(({ range }) => range);
-			if (!found.some((one) => one.apart) && (next.every((range, i) => range === ranges[i]) || paired(ranges, next))) return next;
-			// Everything went and got mixed up: it would add up something else. One edge that was pulled away alone leaves them where they are.
-			if (found.some((one) => one.all)) apart.push(home);
-			return ranges;
+		range: (range, around) => follow(range, around).range,
+		together(ranges, around) {
+			const found = ranges.map((range) => follow(range, around)), high = (range: Range) => { const on = book.sheets.find(({ id }) => id === range.from.sheet); if (!on) return -1; const { rows } = on === sheet ? places : on === goal ? there : at(on); return Math.abs((rows.get(range.to.row) ?? 0) - (rows.get(range.from.row) ?? 0)); };
+			// Longer or shorter only together: the first row still has to go with the first one.
+			const even = !found.some(({ slid }) => slid) || new Set(ranges.map(high)).size === new Set(found.map(({ range }) => high(range))).size;
+			return found.map(({ range, slid }, i) => (slid && !even ? ranges[i] : range));
 		}
 	});
-	return { formulas, apart };
+	return { formulas, apart, open };
 }
 /**
  * The rows are about to lie in the order `ids`. A sum over several rows goes on covering the same ones, as long as
- * nothing else has come between them; empty rows don't matter. Otherwise it keeps its place, as in Excel, and is in
- * `apart`. A running total (B$1:B7 in row 7) covers what then stands above it.
+ * nothing else has come between them; rows without anything in them don't matter. Otherwise it keeps its place, as in
+ * Excel, and is in `apart`. A running total (B$1:B7 in row 7) covers what then stands above it. A row counts as a
+ * whole, whichever of its columns a formula reads, so formulas that belong together go the same way.
  */
 export function followOrder(book: WorkbookSnapshot, sheetId: string, ids: string[]): Follows {
-	const sheet = book.sheets.find(({ id }) => id === sheetId), before = sheet && at(sheet).rows;
+	const sheet = book.sheets.find(({ id }) => id === sheetId), before = sheet && at(sheet).rows, apart: Place[] = [];
 	// Rows that came or went in between: `reorderRows` says so.
-	if (!sheet || !before || ids.length !== before.size || ids.some((id) => !before.has(id))) return { formulas: new Map(), apart: [] };
-	const after = new Map(ids.map((id, i) => [id, i]));
-	const then = { ...book, sheets: book.sheets.map((one) => (one === sheet ? { ...one, rows: ids.map((id) => one.rows[before.get(id)!]) } : one)) };
-	const apart: Place[] = [], columns = at(sheet).columns, rowsOf = new Map<string, Set<string>>();
-	for (const cell of filledIn(sheet)) { const [row, column] = cell.split('|'); if (before.has(row)) rowsOf.set(column, (rowsOf.get(column) ?? new Set()).add(row)); }
-	/** Where the rows from one place to another end up: null when they lie apart. Sums over the same cells ask only once. */
-	const known = new Map<string, [number, number] | null>();
-	const spread = (low: number, high: number, over: number[]): [number, number] | null => {
-		const key = [low, high, ...over].join('|'), found = known.get(key);
-		if (found !== undefined) return found;
-		const lists = over.flatMap((column) => rowsOf.get(sheet.columns[column]?.id) ?? []), filled = (id: string) => lists.some((list) => list.has(id)), own = (id: string) => { const place = before.get(id)!; return place >= low && place <= high; };
-		let first = Infinity, last = -1;
-		for (const { id } of sheet.rows.slice(low, high + 1)) if (filled(id)) { const place = after.get(id)!; first = Math.min(first, place); last = Math.max(last, place); }
-		let result: [number, number] | null;
-		const empty = last < 0;
-		// An empty sum stays empty: it goes where its empty rows go.
-		if (empty) for (const { id } of sheet.rows.slice(low, high + 1)) { const place = after.get(id)!; first = Math.min(first, place); last = Math.max(last, place); }
-		const alone = (from: number, to: number) => { for (let place = from; place <= to; place++) if (!own(ids[place]) && filled(ids[place])) return false; return true; };
-		if ((empty || (first >= low && last <= high)) && alone(low, high)) result = [low, high];
-		else if (!alone(first, last)) result = null;
-		else {
-			// The empty rows it had, as far as they still lie at its ends.
-			while (last - first < high - low && last + 1 < ids.length && own(ids[last + 1])) last++;
-			while (last - first < high - low && first > 0 && own(ids[first - 1])) first--;
-			result = [first, last];
+	if (!sheet || !before || ids.length !== before.size || ids.some((id) => !before.has(id))) return { formulas: new Map(), apart, open: [] };
+	const after = new Map(ids.map((id, i) => [id, i])), count = ids.length, then = { ...book, sheets: book.sheets.map((one) => (one === sheet ? { ...one, rows: ids.map((id) => one.rows[before.get(id)!]) } : one)) };
+	const written = new Set([...filledIn(sheet)].map((cell) => cell.slice(0, cell.indexOf('|'))));
+	/** How many rows up to a place are written in, now and then, and how many are another row then. */
+	const sum = (one: (place: number) => boolean) => { const list = new Int32Array(count + 1); for (let i = 0; i < count; i++) list[i + 1] = list[i] + Number(one(i)); return (from: number, to: number) => list[to + 1] - list[from]; };
+	const now = sum((i) => written.has(sheet.rows[i].id)), later = sum((i) => written.has(ids[i])), changed = sum((i) => ids[i] !== sheet.rows[i].id);
+	/** The nearest written row above and below a place, then. */
+	const above = new Int32Array(count + 1), below = new Int32Array(count + 1);
+	for (let i = 0, last = -1; i < count; i++) { above[i] = last; if (written.has(ids[i])) last = i; }
+	for (let i = count - 1, next = count; i >= 0; i--) { below[i] = next; if (written.has(ids[i])) next = i; }
+	// The first and the last place of the written rows of any stretch: from two halves that overlap.
+	const levels = [{ first: Int32Array.from(sheet.rows, ({ id }) => (written.has(id) ? after.get(id)! : count)), last: Int32Array.from(sheet.rows, ({ id }) => (written.has(id) ? after.get(id)! : -1)) }];
+	for (let step = 1; step * 2 <= count; step *= 2) {
+		const { first, last } = levels.at(-1)!, wide = count - step * 2 + 1;
+		levels.push({ first: Int32Array.from({ length: wide }, (_, i) => Math.min(first[i], first[i + step])), last: Int32Array.from({ length: wide }, (_, i) => Math.max(last[i], last[i + step])) });
+	}
+	const known = new Map<string, { rows: [number, number]; exact: boolean } | null>();
+	/** Where the rows from one place to another end up: null when they lie apart. `exact`: as many rows as before. */
+	const settle = (low: number, high: number) => {
+		const own = now(low, high), tall = high - low + 1;
+		if (!changed(low, high) || (!own && !later(low, high))) return { rows: [low, high] as [number, number], exact: true };
+		if (!own) {
+			// An empty sum stays empty: it goes where its empty rows go.
+			let first = count, last = -1;
+			for (let i = low; i <= high; i++) { const place = after.get(sheet.rows[i].id)!; first = Math.min(first, place); last = Math.max(last, place); }
+			return later(first, last) ? null : { rows: [first, last] as [number, number], exact: last - first + 1 === tall };
 		}
-		known.set(key, result);
-		return result;
+		const level = 31 - Math.clz32(tall), { first: firsts, last: lasts } = levels[level], half = high - 2 ** level + 1;
+		const first = Math.min(firsts[low], firsts[half]), last = Math.max(lasts[low], lasts[half]);
+		if (later(first, last) !== own) return null;
+		if (first >= low && last <= high && later(low, high) === own) return { rows: [low, high] as [number, number], exact: true };
+		// As many rows as it had, if there is room between its neighbours, with the empty ones on the side where they were.
+		let lead = 0; while (!written.has(sheet.rows[low + lead].id)) lead++;
+		const from = Math.max(above[first] + 1, last - tall + 1), to = Math.min(first, below[last] - tall);
+		if (from > to) return { rows: [first, last] as [number, number], exact: false };
+		const start = Math.min(to, Math.max(from, first - lead));
+		return { rows: [start, start + tall - 1] as [number, number], exact: true };
 	};
 	const here = (range: Range) => range.from.sheet === sheetId && range.to.sheet === sheetId && before.has(range.from.row) && before.has(range.to.row);
 	const span = (range: Range): [number, number] => { const a = before.get(range.from.row)!, b = before.get(range.to.row)!; return [Math.min(a, b), Math.max(a, b)]; };
-	const columnsOf = (range: Range) => { const left = columns.get(range.from.column) ?? 0, right = columns.get(range.to.column) ?? 0, list: number[] = []; for (let c = Math.min(left, right); c <= Math.max(left, right); c++) list.push(c); return list; };
 	const onto = (range: Range, first: string, last: string): Range => (first === range.from.row && last === range.to.row ? range : { ...range, from: { ...range.from, row: first }, to: { ...range.to, row: last } });
-	/** Over these places from now on, or over the places it has. */
-	const over = (range: Range, found: [number, number] | null) => {
-		const a = before.get(range.from.row)!, b = before.get(range.to.row)!, [first, last] = found ? (a < b ? found : [found[1], found[0]]) : [a, b];
-		return onto(range, ids[first], ids[last]);
-	};
+	/** Over these places from now on. */
+	const over = (range: Range, [low, high]: [number, number]) => (before.get(range.from.row)! <= before.get(range.to.row)! ? onto(range, ids[low], ids[high]) : onto(range, ids[high], ids[low]));
 	const running = (range: Range, home: Place): 'from' | 'to' | null => {
 		const own = (corner: Ref, other: Ref) => home.sheet === sheetId && corner.row === home.row && !corner.absoluteRow && other.absoluteRow;
 		return own(range.to, range.from) ? 'to' : own(range.from, range.to) ? 'from' : null;
 	};
-	const settle = (range: Range, home: Place): Range => {
+	const range = (range: Range, { home, within }: Around): Range => {
 		if (!here(range)) return range;
 		const { from, to } = range, end = running(range, home);
 		if (end) return onto(range, end === 'from' ? from.row : ids[before.get(from.row)!], end === 'to' ? to.row : ids[before.get(to.row)!]);
 		// Within one row it travels with that row, as a single cell does.
 		if (from.row === to.row) return range;
-		const found = spread(...span(range), columnsOf(range));
-		if (!found) apart.push(home);
-		return over(range, found);
+		const [low, high] = span(range), key = `${low}|${high}`;
+		if (!known.has(key)) known.set(key, settle(low, high));
+		const found = known.get(key);
+		if (found && (found.exact || ANY_ORDER.has(within ?? '') || PAIRED_SUMS.has(within ?? ''))) return over(range, found.rows);
+		apart.push(home);
+		return over(range, [low, high]);
 	};
-	const formulas = through(book, {
-		range: settle,
-		together(ranges, home) {
-			const tall = ranges.filter((range) => here(range) && range.from.row !== range.to.row), spans = tall.map(span);
-			if (!tall.length || tall.every((range) => running(range, home))) return ranges.map((range) => settle(range, home));
-			if (tall.length === ranges.length && spans.every(([low, high]) => low === spans[0][0] && high === spans[0][1]) && !tall.some((range) => running(range, home))) {
-				// A row counts as filled when one of them has something in it, so they all go the same way.
-				const found = spread(...spans[0], [...new Set(tall.flatMap(columnsOf))]);
-				if (!found) apart.push(home);
-				return ranges.map((range) => over(range, found));
-			}
+	const { formulas, open } = through(book, {
+		range,
+		together(ranges, around) {
+			const tall = ranges.filter((range) => here(range) && range.from.row !== range.to.row && !running(range, around.home)), spans = tall.map(span);
+			const crooked = tall.length > 0 && (tall.length < ranges.length || spans.some(([low, high]) => low !== spans[0][0] || high !== spans[0][1]));
+			if (!crooked) return ranges.map((one) => range(one, around));
 			// Rows that belong together without standing beside each other: no order leaves them so, unless it leaves them alone.
-			if (!spans.some(([low, high]) => { for (let row = low; row <= high; row++) if (ids[row] !== sheet.rows[row].id) return true; return false; })) return ranges;
-			apart.push(home);
-			return ranges.map((range) => (tall.includes(range) ? over(range, null) : range));
+			if (!spans.some(([low, high]) => changed(low, high))) return ranges;
+			apart.push(around.home);
+			return ranges.map((one, i) => (tall.includes(one) ? over(one, span(ranges[i])) : one));
 		}
 	}, then);
-	return { formulas, apart };
+	return { formulas, apart, open };
 }

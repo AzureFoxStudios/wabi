@@ -61,8 +61,11 @@ export function asImported(version:CellVersion):Expr|undefined{
     const stored=version.expression;if(!stored||!version.imported||!version.input.includes('^'))return stored;
     let expr=reread.get(stored);if(!expr){try{expr=parseFormula(version.input,{sheets:[]},'',referencesIn(stored));}catch{expr=stored;}reread.set(stored,expr);}return expr;
 }
+const numbered=new WeakMap<Axis[],Map<string,number>>();
+/** Where a row or column lies, without looking through all of them for every formula. */
+function placeOf(list:Axis[]|undefined,id:string):number{if(!list)return -1;let found=numbered.get(list);if(!found||found.size!==list.length)numbered.set(list,found=new Map(list.map((axis,i)=>[axis.id,i])));const place=found.get(id);return place!==undefined&&list[place]?.id===id?place:list.findIndex(axis=>axis.id===id);}
 export function renderFormula(expr:Expr,book:WorkbookSnapshot,currentSheet:string):string{
-    function ref(r:Ref){const sheet=book.sheets.find(s=>s.id===r.sheet),row=sheet?.rows.findIndex(x=>x.id===r.row)??-1,column=sheet?.columns.findIndex(x=>x.id===r.column)??-1;if(!sheet||row<0||column<0)return '#REF!';return(r.sheet===currentSheet?'':`'${sheet.name.replaceAll("'","''")}'!`)+(r.absoluteColumn?'$':'')+columnName(column)+(r.absoluteRow?'$':'')+(row+1);}
+    function ref(r:Ref){const sheet=book.sheets.find(s=>s.id===r.sheet),row=placeOf(sheet?.rows,r.row),column=placeOf(sheet?.columns,r.column);if(!sheet||row<0||column<0)return '#REF!';return(r.sheet===currentSheet?'':`'${sheet.name.replaceAll("'","''")}'!`)+(r.absoluteColumn?'$':'')+columnName(column)+(r.absoluteRow?'$':'')+(row+1);}
     // Brackets only where they change the meaning: "=A1*10" comes back as typed, not as "=(A1*10)". Powers get
     // them too where people read them in more than one way: "=-2^2" comes back as "=(-2)^2".
     const strength=(e:Expr)=>e.type==='binary'?STRENGTH[e.op]:e.type==='unary'?SIGN:99;

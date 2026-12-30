@@ -3,7 +3,7 @@ import {asImported,cellKey,heads,literal,parseFormula,renderFormula,shiftFormula
 import {CF_MAX_RULES,validateCfRule,type CfRule} from './conditional';
 import {numberText} from './numbers';
 import {text} from './values';
-import {admitColorRule,admitFormula,admitStyle,coveredBy,placesIn,type Corners} from './sharedLimits';
+import {admitColorRule,admitFormula,admitRoom,admitStyle,coveredBy,placesIn,type Corners} from './sharedLimits';
 export interface CellStyle {
     bold?:boolean;italic?:boolean;underline?:boolean;format?:'general'|'number'|'percent'|'currency'|'text'|'date';
     align?:'left'|'center'|'right';fill?:string;color?:string;wrap?:boolean;border?:boolean;precision?:number;currency?:string;
@@ -80,7 +80,7 @@ export function setCell(data:Y.Map<unknown>,sheetId:string,row:string,column:str
     if(input.startsWith('=')&&!expression&&prepared?.literal===undefined){try{expression=parseFormula(input,snapshot(data),sheetId);}catch(error){parseError=error instanceof Error?error.message:'#UNSUPPORTED!';}}
     admitFormula(data,expression);
     const id=uid(),version:CellVersion={id,cell:cellKey(row,column),input,parents:expectedParents??versions(sheet,row,column).map(value=>value.id),...(expression?{expression}:{}),...(parseError?{parseError}:{}),...(prepared||{})};
-    data.doc!.transact(()=>ops.set(id,version),origin);
+    admitRoom(data,version);data.doc!.transact(()=>ops.set(id,version),origin);
 }
 /** `keep`: what is known already and carries along; `input` is its text. */
 export interface Change extends CellTarget{input:string;keep?:Pick<CellVersion,'expression'|'literal'|'cached'|'imported'>;}
@@ -100,6 +100,7 @@ export function setCells(data:Y.Map<unknown>,sheetId:string,changes:Change[],ori
         admitFormula(data,version.expression);prepared.push(version);
     }
     if(new Set(prepared.map(version=>version.cell)).size!==prepared.length)throw new Error('Batch contains duplicate target cells; nothing was changed.');
+    admitRoom(data,prepared);
     for(let from=0;from<prepared.length;from+=STEP)data.doc!.transact(()=>{for(const version of prepared.slice(from,from+STEP))ops.set(version.id,version);},origin);
 }
 export function paste(data:Y.Map<unknown>,sheetId:string,startRow:number,startColumn:number,values:string[][],origin:unknown){
@@ -130,8 +131,8 @@ export function cornersAfter(sheet:YSheet,ids:string[],corners:Corners):Corners 
     return first<0?{...corners,r1:corners.r0}:{...corners,r0:ids[first],r1:ids[last]};
 }
 export function reorderRows(data:Y.Map<unknown>,sheetId:string,ids:string[],origin:unknown){
-    const sheet=activeSheet(data,sheetId),list=axes(sheet,'rows');
-    if(ids.length!==list.length||new Set(ids).size!==ids.length||list.some(row=>!ids.includes(row.id)))throw new Error('Rows changed. Refresh the view before reordering.');
+    const sheet=activeSheet(data,sheetId),list=axes(sheet,'rows'),named=new Set(ids);
+    if(ids.length!==list.length||named.size!==ids.length||list.some(row=>!named.has(row.id)))throw new Error('Rows changed. Refresh the view before reordering.');
     const rows=map<Axis>(sheet,'rows'),record=structure(sheet,'reorder'),moved=[...sheet.entries()].filter((entry):entry is [string,Corners]=>typeof (entry[1] as Partial<Corners>|null)?.r0==='string').map(([key,value])=>[key,value,cornersAfter(sheet,ids,value)] as const);
     data.doc!.transact(()=>{ids.forEach((id,position)=>rows.set(id,{...rows.get(id)!,position}));for(const[key,before,after]of moved)if(before.r0!==after.r0||before.r1!==after.r1)sheet.set(key,after);record();},origin);
 }
