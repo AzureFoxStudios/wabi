@@ -245,6 +245,13 @@ test('a place that was taken off the map says so, and one that was added since o
 	await go('old-oak');
 	expect(went.at(-1)).toEqual({ kind: 'place', placeId: 'old-oak' });
 	expect(said).toHaveLength(1);
+	// Something else was asked for while the map was being read: that one stays.
+	onMap = ['gate', 'mill'];
+	const before = went.length;
+	askForPlace({ kind: 'place', placeId: 'mill' });
+	askForPlace({ kind: 'channel', channelId: 'garden' });
+	await soon();
+	expect([went.length, opened.at(-1)]).toEqual([before, 'garden']);
 	stop();
 });
 

@@ -129,6 +129,12 @@ export function useServerInThisTab(url: string): void {
 	activeServerUrl.set(normalized);
 }
 
+/** The same community at another address: a tab that is on its own server for itself stays that way. */
+export function moveToServerAddress(url: string): void {
+	if (browser && sessionStorage.getItem(TAB_URL_KEY)) useServerInThisTab(url);
+	else setConfiguredServerUrl(url, getConfiguredServerRememberPreference());
+}
+
 export function getServerUrl(): string {
 	const result = resolveServerUrl();
 	if (browser) {

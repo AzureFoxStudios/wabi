@@ -521,6 +521,21 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			sent = 500;
 			expect(await workspace.look('channel-a')).toBe('some');
 			expect(get(workspace.galleryWarningStore)).not.toBeNull();
+			// Nobody said that the others are gone, so they stay.
+			expect(get(workspace.galleryItemsStore)).toHaveLength(600);
+			workspace.dispose();
+		});
+
+		test('a sign-out from another server leaves this gallery alone', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			itemsImpl = async (id) => ({ album: album(id), items: [row(id, 1)] });
+			await workspace.loadGallery('channel-a');
+			for (const fn of [...sessionClearListeners]) fn('https://another.example');
+			expect(get(workspace.galleryItemsStore)).toHaveLength(1);
+			for (const fn of [...sessionClearListeners]) fn(serverUrl);
+			expect(get(workspace.galleryItemsStore)).toHaveLength(0);
 			workspace.dispose();
 		});
 

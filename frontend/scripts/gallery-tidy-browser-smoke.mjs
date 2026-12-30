@@ -441,7 +441,7 @@ try {
 		}
 	});
 
-	await step('a link opens on its own server, and other tabs stay with theirs', async () => {
+	await step('a link opens on its own server and leaves the remembered one alone', async () => {
 		const context = await device(jonas);
 		await context.addInitScript(() => {
 			if (location.protocol === 'about:' || localStorage.getItem('wabi.serverUrl')) return;

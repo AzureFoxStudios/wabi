@@ -168,6 +168,8 @@ export function createGalleryFeedbackSession(
 
 	let disposed = false;
 	let retirement = 0;
+	/** Counts the lists that arrived. */
+	let listings = 0;
 	let ownedScope: CapturedScope | null = null;
 	const retirementListeners = new Set<() => void>();
 	let seq = 0;
@@ -179,6 +181,7 @@ export function createGalleryFeedbackSession(
 	/** The comments as the server just listed them. An older list that is still on its way counts no more. */
 	function show(key: string, rows: GalleryFeedback[]): void {
 		seq += 1;
+		listings += 1;
 		loadedKey = key;
 		feedbackListed.set(true);
 		feedbackItems.set(rows.filter((row) => !deleted.has(row.feedbackId)));
@@ -349,6 +352,8 @@ export function createGalleryFeedbackSession(
 			return null;
 		}
 		const here = () => !disposed && sessionAlive(scope) && (currentKey === null || currentKey === key);
+		// The same words can stand there already, from an earlier time.
+		const known = loadedKey === key ? new Set(get(feedbackItems).map((row) => row.feedbackId)) : null;
 		let answered = false;
 		try {
 			const res = await requestFeedback(scope, {
@@ -378,11 +383,12 @@ export function createGalleryFeedbackSession(
 			console.error('[gallery] a comment was not sent', err);
 			if (!answered) {
 				// It may have arrived all the same. Look before asking for it a second time.
+				const before = listings;
 				await load(channelId, workId);
 				if (!here()) return null;
 				const near = (a: number, b: number) => Math.abs(a - b) < 0.01;
-				const sent = get(feedbackItems).find((row) =>
-					row.comment === comment && String(row.authorUserId) === scope.account && near(row.xPercent, xPercent) && near(row.yPercent, yPercent));
+				const sent = known && listings > before && get(feedbackItems).find((row) =>
+					!known.has(row.feedbackId) && row.comment === comment && String(row.authorUserId) === scope.account && near(row.xPercent, xPercent) && near(row.yPercent, yPercent));
 				if (sent) return sent.feedbackId;
 			}
 			feedbackError.set('add');

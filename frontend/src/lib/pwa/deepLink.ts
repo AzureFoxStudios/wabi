@@ -153,8 +153,10 @@ export function applyWabiNavTarget(target: WabiNavTarget): void {
 
 /** A place that is no longer there: the map would show another one in its stead. */
 async function openPlace(target: Extract<WabiNavTarget, { kind: 'place' }>): Promise<void> {
+	const ask = asks, server = getServerUrl();
 	// It may be newer than the list that is here.
 	if (!getPlaceById(target.placeId)) await loadPlaceRegistry(get(placeRegistryLoaded));
+	if (asks !== ask || getServerUrl() !== server) return;
 	if (get(placeRegistryLoaded) && !getPlaceById(target.placeId)) toast(get(_)('map.link_gone'));
 	else await navigateToRef(target);
 }
@@ -215,7 +217,7 @@ export function startAskedPlaces(): () => void {
 		else void lookFurther(target);
 	});
 	document.addEventListener('click', openPressedLink);
-	return () => { stop(); document.removeEventListener('click', openPressedLink); shellReady = false; waiting = null; };
+	return () => { stop(); document.removeEventListener('click', openPressedLink); shellReady = false; waiting = null; asks += 1; };
 }
 
 /** A copied link of this server, pressed in the app, opens here and not in a second copy of the app. */

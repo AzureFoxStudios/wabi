@@ -418,6 +418,11 @@ if (process.env[GALLERY_FEEDBACK_FIXTURE] !== '1') {
 			});
 			expect(await session.add('ch-a', 'work-1', 'Nice light', 70, 40)).toBeNull();
 			expect(get(session.feedbackError)).toBe('add');
+			// Nor did the same words on the same spot: what stands there is the earlier comment.
+			expect(await session.add('ch-a', 'work-1', 'Nice light', 12.5, 40)).toBeNull();
+			harness.handler(async () => { throw new TypeError('Failed to fetch'); });
+			expect(await session.add('ch-a', 'work-1', 'Nice light', 12.5, 40)).toBeNull();
+			expect(get(session.feedbackError)).toBe('add');
 			session.dispose();
 		});
 

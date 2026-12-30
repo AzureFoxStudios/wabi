@@ -1,6 +1,6 @@
 import { writable, get } from 'svelte/store';
 import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
-import { getServerUrl } from '$lib/serverUrl';
+import { getServerUrl, normalizeServerUrl } from '$lib/serverUrl';
 import { uploadAlbumFile, type UploadedAlbumFile } from '$lib/components/media-albums/mediaAlbumUpload';
 import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
 import { serverMembers, users, type User } from '$lib/socket';
@@ -247,7 +247,10 @@ export function createGalleryWorkspace() {
 			sessionCurrent(before.server, before.token);
 	}
 
-	const stopAuth = onAuthSessionCleared(clear);
+	// Another tab can sign out of another server. That is not this gallery's sign-in.
+	const stopAuth = onAuthSessionCleared((server) => {
+		if (server === normalizeServerUrl(getServerUrl())) clear();
+	});
 	const stopContext =
 		typeof membership.onContextChanged === 'function' ? membership.onContextChanged(clear) : () => {};
 	const stopRevocation =
@@ -359,7 +362,7 @@ export function createGalleryWorkspace() {
 
 	/**
 	 * Every album's works in one list, newest first. What the page shows of an album that could
-	 * not be read stays in it, so a work that is missing afterwards is really gone.
+	 * not be read, or came cut short, stays in it, so a work that is missing afterwards is really gone.
 	 */
 	function collectItems(albums: MediaAlbum[], results: PromiseSettledResult<{ album: MediaAlbum; items: MediaAlbumItem[] }>[]) {
 		const allItems: GalleryItem[] = [];
@@ -380,7 +383,11 @@ export function createGalleryWorkspace() {
 				const item = toGalleryItem(album, raw);
 				if (item && !takenOut.has(item.id)) allItems.push(item);
 			}
-			if (result.value.items.length < result.value.album.itemCount) cutShort = true;
+			const { items } = result.value;
+			if (items.length < result.value.album.itemCount) {
+				cutShort = true;
+				keep((item) => item.albumId === album.id && !items.some((raw) => raw.id === item.itemId));
+			}
 		}
 		if (albums.length >= GALLERY_ALBUM_LIMIT) keep((item) => !albums.some((album) => album.id === item.albumId));
 		allItems.sort((a, b) => b.uploadedAt - a.uploadedAt);
