@@ -46,7 +46,7 @@
 	let searchRoom = $state<string | null>(null);
 	let searchFilters = $state({ query: '', kind: '', span: 'any', everywhere: false });
 	$effect(() => {
-		void selected?.id;
+		void selectedId;
 		searchRoom = null;
 		searchFilters = { query: '', kind: '', span: 'any', everywhere: false };
 	});
@@ -67,12 +67,14 @@
 	let projects = $derived(($channels as ProjectChannel[]).filter(channel => channel.type === 'planning' || channel.type === 'lore'));
 	let selected = $derived(projects.find(channel => channel.id === $currentChannel)
 		?? projects.find(channel => channel.id === remembered) ?? projects[0]);
+	// Which project it is, as plain text: the objects are new whenever the list of channels comes again.
+	const selectedId = $derived(selected?.id ?? ''), selectedName = $derived(selected?.name ?? '');
 	/** A link to something in this project opens the tab that shows it; the tab then opens the thing itself. */
 	const linkedView: Record<string, View> = { lore_file: 'files', forum_post: 'forum', wiki_page: 'wiki', gallery_work: 'gallery', project_card: 'plan' };
 	$effect(() => {
 		const link = $pendingNav;
 		const view = link && linkedView[link.kind];
-		if (view && 'channelId' in link && selected && link.channelId === selected.id) { searchRoom = null; tab = view; onDiscussionChange(false); }
+		if (view && 'channelId' in link && link.channelId === selectedId) { searchRoom = null; tab = view; onDiscussionChange(false); }
 	});
 	function choose(id: string): void {
 		if (id === selected?.id) return;
@@ -148,9 +150,10 @@
 		return cut > 1 || (!!strip && strip.scrollWidth - strip.clientWidth > 1);
 	}
 	let fitting = 0;
-	/** `keep`: "More" stays if it is there. Taking it away for a moment would take the focus off it. */
+	/** `keep`: "More" stays if it is there. Taking it away for a moment closes it and takes the focus off it. */
 	async function refit(keep = false): Promise<void> {
 		const turn = ++fitting;
+		const focused = document.activeElement?.closest('.project-tabs .view-group');
 		// An earlier turn would measure what a later one has already changed.
 		const measured = async () => { await tick(); return turn === fitting; };
 		if (!keep) folded = false;
@@ -160,21 +163,41 @@
 			folded = true;
 			if (!(await measured())) return;
 		}
-		if (folded && !$isMobile) for (const id of LEAVING) {
+		const scrolls = $isMobile && matchMedia('(pointer: coarse)').matches;
+		if (folded && !scrolls) for (const id of LEAVING) {
 			if (!tooTight(SHORT_NAME)) break;
 			if (!pages.some(page => page.id === id)) continue;
 			inMore = [...inMore, id];
 			if (!(await measured())) return;
 		}
 		strip?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+		if (focused && !focused.isConnected) (strip?.querySelector<HTMLElement>('.view-group.active') ?? strip?.querySelector<HTMLElement>('.view-group'))?.focus({ preventScroll: true });
 	}
-	// Plain text: every reconnect brings new objects for the same project, and measuring again would close an open menu.
-	const selectedId = $derived(selected?.id ?? ''), selectedName = $derived(selected?.name ?? '');
-	$effect(() => { void [mastWidth, ownMast, selectedId, selectedName, $_]; untrack(() => void refit()); });
+	// What stands in the row. Plain values: every reconnect brings new objects for the same project, and measuring
+	// again would close an open menu.
+	const manyProjects = $derived(projects.length > 1), hasTopic = $derived(!!topic);
+	$effect(() => { void [ownMast, selectedId, selectedName, manyProjects, hasTopic]; untrack(() => void refit()); });
+	// A narrower row needs "More" at least as much as before.
+	let lastWidth = 0;
+	$effect(() => {
+		const narrower = mastWidth < lastWidth;
+		lastWidth = mastWidth;
+		untrack(() => void refit(narrower));
+	});
 	// A menu wears the name of its open page, so another page can need more room or less.
 	$effect(() => { void here; untrack(() => void refit(true)); });
-	/** The same row with other letters: only while no menu in it is open. */
-	function lettersChanged(): void { if (!mast?.querySelector('[aria-expanded="true"]')) void refit(); }
+	/** The same row with other letters: at once, or when the menu that is open in it closes. */
+	let measureLater = false;
+	function lettersChanged(): void {
+		measureLater = !!mast?.querySelector('[aria-expanded="true"]');
+		if (!measureLater) void refit();
+	}
+	function menuMoved(open: boolean): void {
+		if (open || !measureLater) return;
+		measureLater = false;
+		void refit(true);
+	}
+	$effect(() => { void $_; untrack(lettersChanged); });
 	onMount(() => {
 		document.fonts?.addEventListener('loadingdone', lettersChanged);
 		return () => document.fonts?.removeEventListener('loadingdone', lettersChanged);
@@ -198,7 +221,7 @@
 
 {#snippet group(label: string, sections: { label: string; pages: Page[] }[])}
 	{@const active = sections.flatMap(section => section.pages).find(page => page.id === here)}
-	<Menu {label} heading={label} class={active ? 'view-group active' : 'view-group'}
+	<Menu {label} heading={label} triggerLabel={active ? `${label}: ${active.label}` : undefined} onopenchange={menuMoved} class={active ? 'view-group active' : 'view-group'}
 		aria-current={active ? 'page' : undefined}
 		items={sections.flatMap((section): MenuEntry[] => [
 			...(section.label && sections.length > 1 ? [{ id: section.label, type: 'kicker' as const, label: section.label }] : []),

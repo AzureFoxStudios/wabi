@@ -101,10 +101,38 @@ try {
 			await menu.waitFor();
 			await page.waitForTimeout(300);
 			await app.picture(page, 'header-1280-panel-menu');
-			await page.evaluate(async () => (await import('/src/lib/socket.ts')).channels.update((list) => list.map((channel) => ({ ...channel }))));
+			const again = () => page.evaluate(async () => (await import('/src/lib/socket.ts')).channels.update((list) => list.map((channel) => ({ ...channel }))));
+			await again();
 			await page.waitForTimeout(400);
 			assert(await menu.isVisible(), '"More" shuts when the list of channels comes again');
 			await page.keyboard.press('Escape');
+			await page.locator('.search-project').click();
+			await page.getByRole('dialog').locator('input[type=search]').fill('paper bags');
+			await again();
+			await page.waitForTimeout(400);
+			assert.equal(await page.getByRole('dialog').locator('input[type=search]').inputValue({ timeout: 2000 }), 'paper bags', 'the search shuts when the list of channels comes again');
+			await page.keyboard.press('Escape');
+			await page.getByRole('dialog').waitFor({ state: 'detached' });
+
+			// With the room's own bar there is a switch in the row as soon as there is a second project: it needs its room.
+			await page.locator('.project-bar-toggle').click();
+			const others = await page.evaluate(async () => {
+				const { channels } = await import('/src/lib/socket.ts');
+				let all = [];
+				channels.update((list) => { all = list; return list.filter((channel) => !['planning', 'lore'].includes(channel.type) || channel.name === 'Stall website'); });
+				window.__all = all;
+				return all.length;
+			});
+			assert(others > 2);
+			await page.locator('.project-switch').waitFor({ state: 'detached' });
+			await page.waitForTimeout(300);
+			await page.evaluate(async () => (await import('/src/lib/socket.ts')).channels.set(window.__all));
+			await page.locator('.project-switch').waitFor();
+			await page.waitForTimeout(300);
+			await app.picture(page, 'header-1280-panel-bar');
+			const beside = await look(page);
+			if (beside.scrolls > 1 || beside.over.length || beside.last < -1) wrong.push(`1280-panel, a second project appears: ${JSON.stringify(beside)}`);
+			await page.locator('.project-bar-toggle').click();
 		}
 		if (width === 1440 && !panel) {
 			// Larger text needs more room, and gives it back.
@@ -171,10 +199,10 @@ try {
 	assert.deepEqual((await page.getByRole('menuitemradio').allTextContents()).map((name) => name.trim()), ['Calendar', 'Catch up', 'Decisions', 'Reviews', 'Workroom', 'Automations', 'Wiki', 'Forum', 'Gallery']);
 	await app.picture(page, 'header-more');
 	await page.getByRole('menuitemradio', { name: 'Decisions', exact: true }).click();
-	await strip.getByRole('button', { name: 'Decisions', exact: true }).waitFor();
+	await strip.getByRole('button', { name: 'More: Decisions', exact: true }).waitFor();
 	assert.equal(await strip.locator('[aria-current="page"]').count(), 1);
 	await page.setViewportSize({ width: 1920, height: 800 });
-	for (const name of ['Calendar', 'Catch up', 'Decisions', 'Resources']) await strip.getByRole('button', { name, exact: true }).waitFor();
+	for (const name of ['Calendar', 'Catch up', 'Project tools: Decisions', 'Resources']) await strip.getByRole('button', { name, exact: true }).waitFor();
 	assert.match(await page.locator('.project-name').getAttribute('title'), /^Stall website/);
 	await strip.getByRole('button', { name: 'Discussion', exact: true }).click();
 	await page.getByText(READERS).waitFor();

@@ -54,6 +54,13 @@ try {
 	await step('Print the price list');
 	await card('Ask for the permit', { priority: 'urgent', dueDateMillis: Date.now() + 40 * 86_400_000 });
 	await step('Ask for the permit');
+	// A card is due the whole of its day, whatever the hour: it is late from the next day on.
+	const day = (days) => { const at = new Date(); at.setHours(0, 0, 0, 0); at.setDate(at.getDate() + days); return at.getTime(); };
+	const today = await card('Pay the deposit', { priority: 'low', dueDateMillis: day(0) });
+	const yesterday = await card('Collect the keys', { priority: 'low', dueDateMillis: day(-1) });
+	await part('Needs attention').getByText('Collect the keys').waitFor();
+	assert.equal(await part('Needs attention').getByText('Pay the deposit').count(), 0, 'a card is late on its own day');
+	for (const row of [today, yesterday]) await send(`/${row.taskId}`, { expectedRevision: row.revision, title: row.title, description: '', status: 'done', priority: 'low' }, { method: 'PUT' });
 	const lights = await card('Hang the lights', { priority: 'low', assigneeUserId: mina.id });
 	await step('Hang the lights');
 	await app.picture(page, 'overview-next-step');
