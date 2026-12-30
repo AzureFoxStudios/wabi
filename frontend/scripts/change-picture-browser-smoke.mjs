@@ -113,14 +113,25 @@ try {
 		assert.deepEqual(said, []);
 	}
 	// The line with the day lies over the top of the list. A message under it comes out whole.
-	await wide.setViewportSize({ width: 1280, height: 800 });
-	const under = line("we don't know that"), day = wide.locator('.stream-float .stream-day');
-	const covers = async () => { const lower = await under.boundingBox(), upper = await day.count() ? await day.boundingBox() : null; return Boolean(upper) && upper.y + upper.height > lower.y + 1 && upper.y < lower.y + lower.height; };
-	await under.evaluate((node) => { node.style.scrollMarginTop = '4px'; node.scrollIntoView({ block: 'start' }); });
-	await day.waitFor();
-	assert(await covers(), 'the check has lost its case: nothing lies over the message');
+	// The window is low, so that the message gets up there also while the picture below it is not drawn.
+	await wide.setViewportSize({ width: 1280, height: 600 });
+	const under = line("we don't know that");
+	const places = () => under.evaluate((node) => {
+		const lower = node.getBoundingClientRect(), upper = document.querySelector('.stream-float .stream-day')?.getBoundingClientRect(), list = node.closest('.messages');
+		return { covered: Boolean(upper) && upper.bottom > lower.top + 1 && upper.top < lower.bottom, message: [lower.top, lower.bottom], day: upper && [upper.top, upper.bottom], scrolled: list.scrollTop, below: list.scrollHeight - list.scrollTop - list.clientHeight };
+	});
+	let now;
+	const end = Date.now() + 20_000;
+	do {
+		await under.evaluate((node) => { node.style.scrollMarginTop = '4px'; node.scrollIntoView({ block: 'start' }); });
+		await wide.waitForTimeout(200);
+		now = await places();
+	} while (!now.covered && Date.now() < end);
+	assert(now.covered, `the check has lost its case: nothing lies over the message ${JSON.stringify(now)}`);
 	await photograph(wide, under);
-	assert.equal(await covers(), false, 'the day lies over the message');
+	now = await places();
+	assert.equal(now.covered, false, `the day lies over the message ${JSON.stringify(now)}`);
+	await wide.setViewportSize({ width: 1280, height: 800 });
 	await go.settings('Appearance');
 	await assert.rejects(photograph(wide, wide.locator('.composer')), /Something lies over/);
 	await wide.keyboard.press('Escape');
