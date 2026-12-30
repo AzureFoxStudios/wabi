@@ -1,6 +1,8 @@
 import { normalizeServerUrl, setConfiguredServerUrl } from './serverUrl';
 import { forgetTunnelAddress } from './tunnelDoor';
-import { setAuthToken, setPersistentAuthToken, setStoredDbUserId, setStoredUsername } from './authSession';
+import { browserRemembersSignIn, clearAuthSession, clearStoredIdentity, getAuthToken, setAuthToken, setPersistentAuthToken, setStoredDbUserId, setStoredUsername } from './authSession';
+import { endSignInOnServer } from './endServerSignIn';
+import { dropAllShared } from './share/sharedInbox';
 import { setRefreshToken } from './api/authRefresh';
 import { keepDeviceProof } from './deviceProof';
 import { nativeAuthQueue } from './nativeAuthQueue';
@@ -20,10 +22,26 @@ export async function hostCommand<T>(name: string, args?: Record<string, unknown
 	return invoke<T>(name, args);
 }
 
+/**
+ * Somebody else takes over this device's place there, or a guest gets an account: whoever was signed
+ * in is signed out, here and on the server, with the pictures and files they left. Nothing waits for it.
+ */
+export function leaveCommunityAccount(server: string): void {
+	const token = getAuthToken(server);
+	if (!token) return;
+	void endSignInOnServer(server, token);
+	clearAuthSession(server);
+	clearStoredIdentity(server);
+	if (!browserRemembersSignIn(server)) localStorage.removeItem('wabi_has_logged_in');
+	void dropAllShared().catch(() => {});
+	if (typeof caches !== 'undefined') void caches.keys().then((all) => Promise.all(all.filter((name) => name.startsWith('media-cache-')).map((name) => caches.delete(name)))).catch(() => {});
+}
+
 export function useCommunityAccount(server: string, account: HostAccount, communityName?: string): void {
 	// The community this app runs itself may stand where a tunnel once was.
 	forgetTunnelAddress(server);
 	setConfiguredServerUrl(server, true);
+	leaveCommunityAccount(server);
 	setAuthToken(account.accessToken, server);
 	// Before the access token is remembered: the two are kept as a pair, and that one lasts 15 minutes.
 	setRefreshToken(account.refreshToken, server);
@@ -35,12 +53,14 @@ export function useCommunityAccount(server: string, account: HostAccount, commun
 	if (communityName) renameLocalSavedServer(server, communityName);
 }
 
-export async function openCommunity(server: string): Promise<void> {
+/** `instead`: the way back does not lead to this page again. */
+export async function openCommunity(server: string, instead = false): Promise<void> {
 	forgetTunnelAddress(server);
 	setConfiguredServerUrl(server, true);
 	// The app hands a new sign-in to the system's own store. Leaving before it is handed over would lose
 	// it; a store that asks for a password first goes on by itself.
 	await Promise.race([nativeAuthQueue.settled(normalizeServerUrl(server) || server), new Promise((resolve) => setTimeout(resolve, 2000))]);
 	// The root route reconnects through the existing scoped auth/socket bootstrap.
-	window.location.assign('/');
+	if (instead) window.location.replace('/');
+	else window.location.assign('/');
 }

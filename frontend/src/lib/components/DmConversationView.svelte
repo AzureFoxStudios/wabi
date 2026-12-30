@@ -457,7 +457,7 @@
     bindSocket();
     const poll = window.setInterval(() => {
       bindSocket();
-      if (channelId && worthAnotherLook(e2eeStatus, noKey) && !e2eeChecking && !e2eeBusy && looks.due()) void loadE2eeStatus(channelId);
+      if (channelId && worthAnotherLook(e2eeStatus && cachedE2eeStatus(channelId), noKey) && !e2eeChecking && !e2eeBusy && looks.due()) void loadE2eeStatus(channelId);
     }, 5000);
     return () => {
       document.removeEventListener('visibilitychange', markVisibleMessagesRead);

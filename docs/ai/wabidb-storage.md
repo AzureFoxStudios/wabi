@@ -53,7 +53,7 @@ Header fields:
 - Flags: u16 (must be 0)
 - Commit sequence: u64 (monotonic per stream)
 - Stream ID hash: [u8; 16] (first 16 bytes of BLAKE3(stream_id))
-- Payload length: u32 (max 16 MiB)
+- Payload length: u32 (max 256 MiB; a larger event is refused before it is written)
 - Header CRC32C: covers bytes 0-39
 - Payload CRC32C: covers the payload; `0` means "not checked" (encrypted records rely on the GCM tag instead)
 

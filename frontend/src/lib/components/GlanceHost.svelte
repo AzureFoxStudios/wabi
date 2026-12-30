@@ -24,6 +24,8 @@
  let error = $state('');
  let loading = $state(false);
  const channel = $derived($glance && 'ref' in $glance ? $channels.find(item => item.id === $glance.channelId) : undefined);
+ /** The kind alone: a room list that arrives again must not take the preview down and open it anew. */
+ const roomKind = $derived(channel?.type);
  const messages = $derived(channel ? ($channelMessages[channel.id] || []) : []);
  /** What is said in a live room is for those inside: from here there is only its promise. */
  const live = $derived(channel?.type === 'text' && isLiveRoom(channel));
@@ -36,8 +38,8 @@
   let active = true;
   if (!target || 'url' in target) { loading = false; return; }
   const id = target.channelId, ref = target.ref;
-  if (ref.kind !== 'place' && (!id || !channel)) { error = $_('glance.err_unavailable'); loading = false; return; }
-  const kind = channel?.type;
+  const kind = roomKind;
+  if (ref.kind !== 'place' && (!id || !kind)) { error = $_('glance.err_unavailable'); loading = false; return; }
   void (async () => {
    try {
     if (ref.kind === 'place') {

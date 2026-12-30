@@ -37,7 +37,7 @@ mock.module('$lib/authSession', () => ({ getAuthToken: () => token }));
 mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => SERVER }));
 
-const { E2EE_MESSAGE_PREFIX, decryptAttachmentBlob, enableE2eeRoom, encryptAttachmentForChannel, encryptMessageForChannel, getE2eeRoomStatus, prepareIncomingE2eeMessage, storedE2eeRoomStatus } = await import('./e2ee');
+const { E2EE_MESSAGE_PREFIX, decryptAttachmentBlob, enableE2eeRoom, encryptAttachmentForChannel, encryptMessageForChannel, forgetReadable, getE2eeRoomStatus, prepareIncomingE2eeMessage, storedE2eeRoomStatus } = await import('./e2ee');
 const { isE2eeObserved } = await import('./e2eeEnvelope');
 const { E2eeUnansweredError } = await import('./e2eeSendFailure');
 
@@ -398,6 +398,30 @@ test('an old "not encrypted" that comes late is not written down again', async (
 	await expect(late).rejects.toThrow('Failed to fetch');
 	expect(storedE2eeRoomStatus(channel)).toBeNull();
 	await expect(send()).rejects.toThrow('Failed to fetch');
+});
+
+test('somebody else turns it on while an old "not encrypted" is under way: what waits for that goes out sealed', async () => {
+	await seedRoomKey(1, crypto.getRandomValues(new Uint8Array(32)));
+	readable();
+	let going!: ReturnType<typeof send>;
+	const letGo = await holdBack(() => { going = send(); });
+	forgetReadable(channel);
+	setStatus({});
+	letGo();
+	expect((await going)?.epoch).toBe(1);
+	expect(storedE2eeRoomStatus(channel)).toMatchObject({ enabled: true });
+});
+
+test('what starts by itself leaves a conversation alone where somebody chose server-readable; the button goes on', async () => {
+	const chosen = { enabled: false, epoch: 0, serverReadableSelected: true };
+	setStatus(chosen);
+	let asked = 0;
+	await whileTurningOn(Promise.resolve(), async () => {
+		expect(await enableE2eeRoom(channel, [], { byItself: true })).toMatchObject(chosen);
+		expect(asked).toBe(0);
+		expect((await enableE2eeRoom(channel)).enabled).toBe(true);
+	}, () => { asked += 1; setStatus({}); });
+	expect(asked).toBe(1);
 });
 
 test('once the server has turned it on that stays known, whatever becomes of the next question', async () => {
