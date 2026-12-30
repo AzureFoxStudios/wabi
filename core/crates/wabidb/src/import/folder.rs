@@ -5,7 +5,7 @@ use super::KEPT;
 use crate::error::Result;
 use crate::storage::fsync::fsync_dir_sync;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// In the order in which they are put away. The index of the log is in `global`:
 /// as long as it is there, a start can tell whether these are the files that the
@@ -48,7 +48,7 @@ pub(super) fn put_away(data_dir: &Path) -> Result<()> {
     let kept = data_dir.join(KEPT);
     std::fs::create_dir_all(&kept)?;
     for name in old_files(data_dir) {
-        std::fs::rename(data_dir.join(name), kept.join(name))?;
+        std::fs::rename(data_dir.join(name), free_name(&kept, name))?;
         fsync_dir_sync(&kept)?;
         fsync_dir_sync(data_dir)?;
     }
@@ -56,4 +56,14 @@ pub(super) fn put_away(data_dir: &Path) -> Result<()> {
     sign.write_all(SIGN_TEXT.as_bytes())?;
     sign.sync_all()?;
     fsync_dir_sync(data_dir)
+}
+
+/// The name itself, unless it is taken. Some disks save the two ends of a move
+/// one after the other, and when the power goes in between it is in both places.
+fn free_name(folder: &Path, name: &str) -> PathBuf {
+    let numbered = (2..).map(|number| folder.join(format!("{name}-{number}")));
+    std::iter::once(folder.join(name))
+        .chain(numbered)
+        .find(|path| path.symlink_metadata().is_err())
+        .expect("the numbers do not end")
 }

@@ -1,0 +1,367 @@
+//! How the folders in `tests/fixtures/before_sqlite` were made. This ran as
+//! `src/tests/make_fixture.rs` in the last version that wrote a log (Git tag
+//! `before-sqlite`), and is kept here to be read: no later version can run it.
+//!
+//!     WABI_FIXTURE=<new folder> cargo test -p wabidb --lib make_fixture
+//!
+//! `stopped`   the folder after an ordinary end.
+//! `cut_off`   the same log, with the two other files as they were earlier: the
+//!             tables of an older commit, and messages of one in between. What a
+//!             power cut leaves.
+//! `expected.txt`  every row of the last state, as that version had it.
+
+use super::golden_records as sample;
+use crate::crypto::bootstrap::BootstrapSource;
+use crate::domain::{Channel, UserDeleted};
+use crate::engine::locks::ProjectionState;
+use crate::engine::{WabiDbConfig, WabiDbEngine};
+use crate::format::record::RecordKind;
+use crate::projections::channel_members::{self, ChannelMemberRecord, ChannelMembersChanged};
+use crate::projections::codec::RecordCodec;
+use crate::projections::friends::{FriendRelationship, FriendState};
+use crate::projections::messages::MessageRecord;
+use crate::projections::read_model::Table;
+use crate::projections::{
+    album_items, albums, dm_identities, dm_message_recipients, dm_messages, emotes, forum, gallery, incidents,
+    layouts, lore, messages, reactions, user_deletion, users, webhooks, whiteboard_docs, wiki,
+};
+use crate::sequencer::types::{CommandCommit, EventToWrite};
+use serde_json::json;
+use std::path::Path;
+
+const GENERAL: &str = "ch_general";
+/// The second command makes this one.
+const SECOND: &str = "ch_2";
+const T: i64 = 1_730_000_000_000_000;
+
+fn config(path: &Path) -> WabiDbConfig {
+    let mut config = WabiDbConfig::new(path.to_path_buf(), BootstrapSource::Provided([0x42; 32]));
+    config.allow_init = true;
+    config
+}
+
+fn event(stream_id: &str, stream_kind: u8, event_type: &str, plaintext: Vec<u8>) -> EventToWrite {
+    EventToWrite {
+        stream_id: stream_id.into(),
+        event_type: event_type.into(),
+        stream_kind,
+        record_kind: RecordKind::Event,
+        plaintext,
+    }
+}
+
+fn json_event(stream_id: &str, event_type: &str, payload: serde_json::Value) -> EventToWrite {
+    event(stream_id, 6, event_type, serde_json::to_vec(&payload).unwrap())
+}
+
+fn account(user_id: u64, name: &str) -> EventToWrite {
+    let record = users::UserRecord {
+        user_id,
+        username: name.into(),
+        handle: Some(format!("{name}#000{user_id}")),
+        ..sample::user()
+    };
+    event("users", 6, "user_registered", users::encode_record(&record))
+}
+
+fn member(channel: &str, user_id: u64) -> ChannelMemberRecord {
+    ChannelMemberRecord { channel_id: channel.into(), user_id, ..sample::channel_member() }
+}
+
+fn a_message(channel: &str, id: &str, author: u64, text: &str) -> MessageRecord {
+    MessageRecord {
+        message_id: id.into(),
+        channel_id: channel.into(),
+        author_user_id: author,
+        encrypted_body_ref: text.into(),
+        idempotency_key: None,
+        edit_history: vec![],
+        edited_at_micros: None,
+        is_spoiler: false,
+        files: vec![],
+        ..sample::message()
+    }
+}
+
+fn message_event(event_type: &str, record: &MessageRecord) -> EventToWrite {
+    event(&record.channel_id, 1, event_type, messages::encode_record(record))
+}
+
+fn vote(user_id: u64, thread: &str, direction: &str) -> EventToWrite {
+    let vote = forum::VotePayload {
+        post_id: thread.into(),
+        thread_id: thread.into(),
+        channel_id: "ch_forum".into(),
+        direction: direction.into(),
+        actor_user_id: user_id,
+    };
+    event("ch_forum", 6, "forum_post_voted", forum::encode_vote(&vote))
+}
+
+fn friends(state: FriendState) -> EventToWrite {
+    let row = FriendRelationship::new(7, 8, 7, state, T + 100);
+    json_event(&row.id(), crate::projections::friends::EVENT, serde_json::to_value(&row).unwrap())
+}
+
+/// The tables are saved after these.
+fn first_part() -> Vec<Vec<EventToWrite>> {
+    let channel = |id: &str, name: &str| {
+        let channel = Channel { channel_id: id.into(), ..Channel::new(id, name, 7) };
+        let channel = Channel { created_at_micros: T, ..channel };
+        serde_json::to_value(&channel).unwrap()
+    };
+    let everybody = ChannelMembersChanged {
+        channel_id: GENERAL.into(),
+        upserts: vec![member(GENERAL, 7), member(GENERAL, 8), member(GENERAL, 9)],
+        removals: vec![],
+    };
+    let mut commands = vec![
+        vec![json_event(GENERAL, "channel_created", channel(GENERAL, "general"))],
+        vec![
+            json_event("channels", "channel_created", channel("", "second")),
+            json_event(
+                "room-placement-initializations:v1",
+                "room_placement_initialized_v1",
+                json!({"schemaVersion": 1, "ownerNodeId": "node-1", "replicaNodeIds": []}),
+            ),
+        ],
+        vec![json_event("ch_old", "channel_created", channel("ch_old", "deleted later"))],
+        vec![account(7, "mira")],
+        vec![account(8, "tomo")],
+        vec![account(9, "sanna")],
+        vec![json_event("server_meta", "owner_claimed", json!({"owner_user_id": 7}))],
+        vec![event(&format!("channel_members:{GENERAL}"), 1, "channel_members_changed", everybody.encode())],
+        vec![event(
+            &format!("channel_members:{SECOND}"),
+            1,
+            "channel_member_added",
+            channel_members::encode_record(&member(SECOND, 9)),
+        )],
+        vec![message_event("message_created", &sample::message_with_extras())],
+        vec![message_event("message_created", &a_message(GENERAL, "m-edited", 8, "before the edit"))],
+        vec![message_event("message_created", &a_message(GENERAL, "m-deleted", 9, "deleted later"))],
+        // Its id comes from the number of the commit.
+        vec![message_event("message_created", &a_message(GENERAL, "", 8, "without an id"))],
+        vec![message_event("message_created", &a_message("ch_old", "m-old", 8, "in a room that is deleted later"))],
+    ];
+    let message = sample::message().message_id;
+    let by_8 = crate::projections::reactions::Reaction { user_id: 8, ..sample::reaction() };
+    let single = [
+        event(&format!("reactions:{message}"), 6, "reaction_added", reactions::encode_reaction(&sample::reaction())),
+        event(&format!("reactions:{message}"), 6, "reaction_added", reactions::encode_reaction(&by_8)),
+        event("emotes", 6, "emote_upserted", emotes::encode_record(&sample::emote())),
+        event("webhooks:ch_general", 1, "webhook_upserted", webhooks::encode_record(&sample::webhook())),
+        event("user_layouts:7", 6, "user_layout_upserted", layouts::encode_record(&sample::user_layout())),
+        event("whiteboard_docs:wb_1", 6, "whiteboard_doc_upserted", whiteboard_docs::encode_record(&sample::whiteboard_doc())),
+        event("albums:ch_general", 6, "album_created", albums::encode_record(&sample::album())),
+        event("album_items:alb_1", 6, "album_item_added", album_items::encode_record(&sample::album_item_spoiler())),
+        event(GENERAL, 6, "wiki_page_created", wiki::encode_record(&sample::wiki_page())),
+        event(GENERAL, 6, "wiki_revision_created", wiki::encode_revision_record(&sample::wiki_revision())),
+        event("ch_ops", 6, "incident_created", incidents::encode_record(&sample::incident())),
+        event("ch_art", 6, "gallery_work_uploaded", gallery::encode_record(&sample::gallery_work())),
+        event("ch_art", 6, "gallery_feedback_added", gallery::encode_feedback_record(&sample::gallery_feedback())),
+        event("-42", 6, "lore_repo_registered", lore::encode_repo_record(&sample::lore_repo())),
+        event("42", 6, "lore_commit", lore::encode_record(&sample::lore_commit())),
+        event("payments", 6, "payment_policy_upserted", sample::payment_policy().encode()),
+        event("dm_7_9", 2, "dm_message_created", dm_messages::encode_record(&sample::dm_message())),
+        event("dm_7_9", 2, "dm_message_recipient_added", dm_message_recipients::encode_record(&sample::dm_recipient())),
+        event("dm_identities:9", 6, "dm_identity_registered", dm_identities::encode_record(&sample::dm_identity())),
+        event("ch_forum", 6, "forum_thread_created", forum::encode_record(&sample::forum_post())),
+        friends(FriendState::Pending),
+        json_event("tally.a", "tally.added", json!("a=1")),
+    ];
+    commands.extend(single.map(|event| vec![event]));
+    commands
+}
+
+/// The messages, channels and members are saved after the first two parts and
+/// all but the last three commands of this one; those stay in the write-ahead log.
+fn second_part(thread: &str) -> Vec<Vec<EventToWrite>> {
+    let edited = MessageRecord {
+        edited_at_micros: Some(T + 200),
+        edit_history: vec![(T + 200, "before the edit".into())],
+        ..a_message(GENERAL, "m-edited", 8, "after the edit")
+    };
+    let deleted = MessageRecord { edited_at_micros: Some(T + 201), ..a_message(GENERAL, "m-deleted", 9, "") };
+    let by_8 = crate::projections::reactions::Reaction { user_id: 8, ..sample::reaction() };
+    let reply = forum::ForumPostRecord {
+        thread_id: thread.into(),
+        author_user_id: 8,
+        body: "With the button.".into(),
+        is_thread_starter: false,
+        ..sample::forum_post()
+    };
+    vec![
+        vec![message_event("message_edited", &edited)],
+        vec![message_event("message_deleted", &deleted)],
+        vec![event(&format!("reactions:{}", by_8.message_id), 6, "reaction_removed", reactions::encode_reaction(&by_8))],
+        vec![event("ch_forum", 6, "forum_post_created", forum::encode_record(&reply))],
+        vec![vote(8, thread, "up")],
+        vec![vote(9, thread, "up")],
+        vec![json_event("badges", "badge_assigned", json!({"user_id": 8, "badge_id": "founder", "assigned_by": 7}))],
+        vec![json_event("rbac", "role_assigned", json!({"workspace_id": "default", "user_id": 8, "role": "moderator"}))],
+        vec![json_event("voice", "user_muted", json!({"channel_id": GENERAL, "target_user_id": 8, "until_micros": i64::MAX, "actor_user_id": 7, "set_at_micros": T}))],
+        vec![json_event("voice", "user_deafened", json!({"channel_id": GENERAL, "target_user_id": 8, "actor_user_id": 7, "set_at_micros": T}))],
+        vec![json_event("channels:ch_general", "channel_updated", json!({"channel_id": GENERAL, "name": "lobby", "position": 3}))],
+        // Two events, one command.
+        vec![
+            message_event("message_created", &a_message(SECOND, "m-cleared-1", 9, "cleared later")),
+            message_event("message_created", &a_message(SECOND, "m-cleared-2", 9, "cleared later as well")),
+        ],
+        vec![event(
+            &format!("channel_members:{GENERAL}"),
+            1,
+            "channel_member_removed",
+            channel_members::encode_record(&member(GENERAL, 8)),
+        )],
+    ]
+}
+
+/// Neither file knows these.
+fn third_part(thread: &str) -> Vec<Vec<EventToWrite>> {
+    let page = wiki::WikiPageRecord { body: "# Rules\nBe kind!".into(), updated_at_micros: T + 300, ..sample::wiki_page() };
+    let revision = wiki::WikiRevisionRecord { revision_id: "rev_2".into(), ..sample::wiki_revision() };
+    let item = album_items::AlbumItemRecord { caption: Some("a fox".into()), is_deleted: false, ..sample::album_item_spoiler() };
+    vec![
+        // Takes the account, its keys and its place in both rooms.
+        vec![event("users", 6, "user_deleted", user_deletion::encode_payload(&UserDeleted { user_id: 9 }))],
+        vec![json_event(SECOND, "channel_messages_cleared", json!({"channel_id": SECOND, "cleared_at_micros": T + 301}))],
+        vec![message_event("message_created", &a_message(SECOND, "m-last", 7, "after the clearing ✿"))],
+        vec![vote(8, thread, "down")],
+        vec![json_event("voice", "user_unmuted", json!({"channel_id": GENERAL, "target_user_id": 8, "actor_user_id": 7, "set_at_micros": T + 302}))],
+        vec![
+            event(GENERAL, 6, "wiki_page_edited", wiki::encode_record(&page)),
+            event(GENERAL, 6, "wiki_revision_created", wiki::encode_revision_record(&revision)),
+        ],
+        vec![event("album_items:alb_1", 6, "album_item_updated", album_items::encode_record(&item))],
+        vec![friends(FriendState::Friends)],
+        vec![json_event("channels:ch_old", "channel_deleted", json!({"channel_id": "ch_old"}))],
+        vec![json_event("tally.a", "tally.added", json!("a=41"))],
+        vec![event(
+            &format!("channel_members:{GENERAL}"),
+            1,
+            "channel_member_added",
+            channel_members::encode_record(&member(GENERAL, 8)),
+        )],
+    ]
+}
+
+async fn write(engine: &WabiDbEngine, commands: impl IntoIterator<Item = Vec<EventToWrite>>) {
+    for events in commands {
+        for event in &events {
+            engine.get_or_create_stream_key(&event.stream_id).await.unwrap();
+        }
+        let what: Vec<_> = events.iter().map(|event| event.event_type.clone()).collect();
+        engine
+            .run_command(CommandCommit {
+                caller_user_id: 7,
+                caller_device_id: "fixture".into(),
+                command_name: "fixture".into(),
+                idempotency_key: None,
+                room_owner_precondition: None,
+                events,
+                essential: true,
+                response_tx: tokio::sync::oneshot::channel().0,
+            })
+            .await
+            .unwrap_or_else(|error| panic!("{what:?}: {error}"));
+    }
+}
+
+/// Every row: its table, then the columns in hex. The table `events` held the
+/// last event of every type that no part of the engine knew.
+fn rows(state: &ProjectionState) -> String {
+    let mut lines = Vec::new();
+    state
+        .for_each_index_row(|table, key, value| {
+            if table != "events" {
+                lines.push(format!("{table} {} {}", hex::encode(key), hex::encode(value)));
+            }
+            Ok(true)
+        })
+        .unwrap();
+    for table in Table::ALL {
+        state
+            .read_model()
+            .for_each_full_row(table, |columns| {
+                let columns: Vec<_> = columns.iter().map(hex::encode).collect();
+                lines.push(format!("{} {}", table.name(), columns.join(" ")));
+                Ok(())
+            })
+            .unwrap();
+    }
+    lines.sort();
+    lines.join("\n") + "\n"
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let (name, target) = (entry.file_name(), to.join(entry.file_name()));
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &target);
+        } else if name != ".lock" && !name.to_string_lossy().ends_with("-shm") {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+async fn open(path: &Path) -> WabiDbEngine {
+    super::reopen_after_drop(config(path), None).await.unwrap()
+}
+
+#[tokio::test]
+async fn make_fixture() {
+    let Some(root) = std::env::var_os("WABI_FIXTURE") else { return };
+    let root = Path::new(&root);
+    std::fs::create_dir_all(root).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let (data, aside) = (work.path().join("work"), work.path().join("aside"));
+    let projections = data.join("projections");
+
+    let engine = open(&data).await;
+    write(&engine, first_part()).await;
+    let threads = forum::ForumProjection::list_threads(engine.projection_state(), "ch_forum", false).unwrap();
+    let thread = threads[0].thread_id.clone();
+    engine.write_last_snapshot().unwrap();
+    std::fs::create_dir_all(&aside).unwrap();
+    std::fs::copy(projections.join("snapshot.json"), aside.join("snapshot.json")).unwrap();
+
+    drop(engine);
+    let mut second = second_part(&thread);
+    let last_three = second.split_off(second.len() - 3);
+    let engine = open(&data).await;
+    write(&engine, second).await;
+    drop(engine);
+    let engine = open(&data).await;
+    write(&engine, last_three).await;
+    for file in ["read-model.sqlite3", "read-model.sqlite3-wal"] {
+        std::fs::copy(projections.join(file), aside.join(file)).unwrap();
+    }
+    drop(engine);
+
+    let engine = open(&data).await;
+    write(&engine, third_part(&thread)).await;
+    engine.write_last_snapshot().unwrap();
+    copy(&data, &root.join("stopped"));
+    let expected = rows(&engine.projection_state());
+    std::fs::write(root.join("expected.txt"), &expected).unwrap();
+    let written = engine.projection_state().applied_commit_seq();
+    drop(engine);
+
+    copy(&root.join("stopped"), &root.join("cut_off"));
+    let _ = std::fs::remove_file(root.join("cut_off/projections/read-model.sqlite3-wal"));
+    copy(&aside, &root.join("cut_off/projections"));
+
+    // That version gets the same state from both.
+    for folder in ["stopped", "cut_off"] {
+        let tried = work.path().join(folder);
+        copy(&root.join(folder), &tried);
+        let engine = open(&tried).await;
+        let state = engine.projection_state();
+        assert_eq!(state.applied_commit_seq(), written, "{folder}");
+        assert_eq!(rows(&state), expected, "{folder}");
+    }
+    println!("{written} commits, {} rows", expected.lines().count());
+}

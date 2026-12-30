@@ -242,7 +242,7 @@ pub(super) fn write_seq(sql: &Connection, seq: u64) -> Result<()> {
 }
 
 /// The number of the last change in the file.
-pub(super) fn read_seq(sql: &Connection) -> Result<u64> {
+pub(crate) fn read_seq(sql: &Connection) -> Result<u64> {
     let seq = read_about::<i64>(sql, "seq")?;
     seq.and_then(|seq| u64::try_from(seq).ok()).filter(|seq| *seq <= MAX_COMMIT_SEQ).ok_or_else(|| {
         WabiError::Corrupt {

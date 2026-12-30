@@ -214,7 +214,6 @@ impl FakeDisk {
     /// number `n`.
     pub(crate) fn after_power_cut(&self, n: usize) -> FakeDisk {
         let left = FakeDisk::new();
-        let mut paths = vec![left.root.clone()];
         self.recorded(|disk| {
             let mut files: HashMap<Inode, &[u8]> = HashMap::new();
             let mut folders: HashMap<Inode, Names> = HashMap::new();
@@ -237,15 +236,27 @@ impl FakeDisk {
                         let bytes = files.get(inode).copied().unwrap_or_default();
                         std::fs::write(&path, bytes).unwrap();
                     }
-                    paths.push(path);
                 }
             }
         });
-        // All of this is on the new disk from the start.
-        for path in paths {
-            File::open(path).unwrap().sync_all().unwrap();
-        }
+        left.save_everything();
         left
+    }
+
+    /// Whatever is on the disk now was there from the start.
+    pub(crate) fn save_everything(&self) {
+        let mut folders = vec![self.root.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    File::open(path).unwrap().sync_all().unwrap();
+                }
+            }
+            File::open(folder).unwrap().sync_all().unwrap();
+        }
     }
 
     /// How many sectors fsync number `n` changed. None if it was of a folder,

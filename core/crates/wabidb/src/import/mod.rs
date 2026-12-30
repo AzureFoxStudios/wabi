@@ -46,10 +46,11 @@ pub(crate) const KEPT: &str = "before-sqlite";
 pub(crate) const VERSION_BEFORE: &str = "before-sqlite";
 /// The database while it is being filled.
 const UNFINISHED: &str = "wabi.sqlite3.new";
-/// Rows of `about`: when the data came over (microseconds since 1970), and the
-/// last change in the log it came from.
+/// Rows of `about`: when the data came over (microseconds since 1970), the last
+/// change in the log it came from, and that the older files are out of the way.
 const IMPORTED_AT: &str = "imported_at";
 const IMPORTED_LOG: &str = "imported_log";
+const PUT_AWAY: &str = "older_files_put_away";
 
 /// What the start knows.
 pub(crate) struct Start<'a> {
@@ -69,7 +70,7 @@ pub(crate) fn run(start: &Start) -> Result<()> {
     remove(&unfinished)?;
     let old = folder::old_files(data_dir);
     if database.try_exists()? {
-        return if folder::holds_data(&old) { finish(start, &database, &old) } else { Ok(()) };
+        return if folder::holds_data(&old) { finish(start, &database) } else { Ok(()) };
     }
     let kept = folder::in_the_way(data_dir);
     if old.is_empty() {
@@ -134,27 +135,40 @@ pub(crate) fn forget(data_dir: &Path, state: &ProjectionState, after: Duration) 
     Ok(true)
 }
 
-/// The database is there, and so are files of an older version. When they are
-/// the ones it was made from, a start was cut off while it put them away.
-fn finish(start: &Start, database: &Path, old: &[&str]) -> Result<()> {
-    let made_from = store::read_about_of::<i64>(database, IMPORTED_LOG)?;
+/// The database is there, and so are files of an older version. When it was made
+/// from them, a start was cut off while it put them away.
+fn finish(start: &Start, database: &Path) -> Result<()> {
     let newest = Log::open(start.data_dir, start.root_key)?.newest();
-    let moved = folder::in_the_way(start.data_dir);
-    if made_from != Some(newest as i64) || old.iter().any(|name| moved.contains(name)) {
-        return Err(refuse(
-            start.data_dir,
-            format!(
-                "there is a database, wabi.sqlite3, and there are files of an older version that it was not \
-                 made from (streams, global, projections). Only one of them can be the data of this server: \
-                 move the other away. {}",
-                match made_from {
-                    Some(made_from) => format!("The database was made from change {made_from}, these files end with change {newest}"),
-                    None => format!("The database was not made from older files; these end with change {newest}"),
-                }
-            ),
-        ));
+    let made_from = store::read_about_of::<i64>(database, IMPORTED_LOG)?;
+    let put_away = store::read_about_of::<i64>(database, PUT_AWAY)?;
+    let not_these = match made_from {
+        None => format!("The database was not made from older files. These end with change {newest}"),
+        Some(made_from) if made_from != newest as i64 => {
+            format!("The database was made from files that ended with change {made_from}, these end with change {newest}")
+        }
+        Some(_) if put_away.is_some() => "They were put here after the database was made".to_owned(),
+        Some(_) => return folder::put_away(start.data_dir),
+    };
+    Err(refuse(
+        start.data_dir,
+        format!(
+            "there is a database, wabi.sqlite3, and there are files of an older version (streams, global, \
+             projections). Only one of them can be the data of this server: move the other away. {not_these}"
+        ),
+    ))
+}
+
+/// The start got to the end: from now on, older files in the folder are not
+/// the ones that the database was made from.
+pub(crate) fn note_the_end(opened: &Opened) -> Result<()> {
+    let state = &opened.writer;
+    let about = |name| state.read(|sql| schema::read_about::<i64>(sql, name));
+    if about(IMPORTED_AT)?.is_none() || about(PUT_AWAY)?.is_some() {
+        return Ok(());
     }
-    folder::put_away(start.data_dir)
+    opened.change(opened.readers.applied_commit_seq(), |state| {
+        state.write(|sql| schema::write_about(sql, PUT_AWAY, 1).map_err(sql_error))
+    })
 }
 
 fn refuse(data_dir: &Path, detail: String) -> WabiError {

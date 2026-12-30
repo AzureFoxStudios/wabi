@@ -33,7 +33,7 @@ pub(crate) use connection::sql_error;
 pub(crate) use schema::MAX_COMMIT_SEQ;
 pub use state::{ProjectionContentFingerprint, ProjectionState};
 #[cfg(test)]
-pub(crate) use connection::fill_disk_for_tests;
+pub(crate) use connection::{fill_disk_for_tests, ROOM_FOR_PAGES};
 
 use crate::error::{DatabaseFault, Result, WabiError};
 use crate::projections::handler::DispatchTable;

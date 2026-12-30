@@ -4,7 +4,7 @@
 //! it: the folder and its lock, the root key, the fence that stops all writing
 //! to a copy, and the start and the end of the database.
 
-mod handlers;
+pub(crate) mod handlers;
 #[cfg(test)]
 mod message_admission_tests;
 pub mod node_identity;
@@ -160,6 +160,7 @@ impl WabiDbEngine {
                     handlers: &handlers,
                 })?;
                 let opened = store::open(&config.data_dir)?;
+                import::note_the_end(&opened)?;
                 check_root_key(&opened, &root_key, config.accept_unmatched_root_key)?;
                 let saved = opened.readers.applied_commit_seq();
                 if !modules.is_empty() {

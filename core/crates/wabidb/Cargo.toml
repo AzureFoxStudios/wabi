@@ -21,8 +21,6 @@ tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "macros", 
 serde = { version = "1", features = ["derive"] }
 # Structured logging
 tracing = "0.1"
-# Passphrase-based key derivation (Argon2id) for the bootstrap key
-argon2 = "0.5"
 # Random number generation
 rand = "0.8"
 # Zero-on-drop for sensitive key material and plaintext buffers
@@ -49,11 +47,7 @@ unicode-security = "0.1"
 unicode-normalization = "0.1"
 
 [[bench]]
-name = "commit_throughput"
-harness = false
-
-[[bench]]
-name = "projection_read"
+name = "store"
 harness = false
 
 [features]
@@ -62,14 +56,10 @@ harness = false
 test-harness = []
 
 [dev-dependencies]
-# Property-based testing
-proptest = "1"
 # Async test runtime
 tokio = { version = "1", features = ["test-util"] }
 # Temporary directories for storage tests
 tempfile = "3"
-# Capture warn logs in tests (already in the workspace lockfile)
-tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 
 # Benchmarking
 criterion = "0.8"

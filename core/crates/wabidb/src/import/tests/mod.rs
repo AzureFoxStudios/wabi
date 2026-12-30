@@ -1,0 +1,665 @@
+//! Folders that real older versions wrote, in `tests/fixtures`:
+//!
+//! - `before_sqlite`: the last version with a log. `stopped` is a folder after an
+//!   ordinary end, `cut_off` the same one as a power cut leaves it: its saved
+//!   tables are older than its messages, and those are older than its log. Both
+//!   hold the same changes, and `expected.txt` has every row as that version had
+//!   it. `make_fixture.rs.txt` says how they were made.
+//! - `pre_versioning_records`: a version from the summer of 2026 ([`old_records`]).
+
+mod old_records;
+
+use super::*;
+use crate::domain_modules::{DomainIndexes, DomainProjection};
+use crate::engine::WabiDbEngine;
+use crate::projections::messages::MessagesProjection;
+use crate::projections::test_poison;
+use crate::store::ROOM_FOR_PAGES;
+#[cfg(target_os = "linux")]
+use crate::tests::fake_disk::FakeDisk;
+use crate::tests::{command, config, event, open, ROOT_KEY};
+use rusqlite::types::ValueRef;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// How many changes `before_sqlite` holds.
+const WRITTEN: u64 = 60;
+const FOLDERS: [&str; 2] = ["stopped", "cut_off"];
+const SNAPSHOT: &str = "projections/snapshot.json";
+const MODEL: &str = "projections/read-model.sqlite3";
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// A copy of one of the folders, to be opened.
+fn old(name: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    copy(&fixture("before_sqlite").join(name), dir.path());
+    dir
+}
+
+/// Every file in a folder. The lock file and the index that SQLite makes while
+/// it reads a write-ahead log hold no data.
+fn files(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut folders = vec![folder.to_owned()];
+    while let Some(path) = folders.pop() {
+        for entry in std::fs::read_dir(path).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                folders.push(path);
+            } else if name != ".lock" && !name.ends_with("-shm") {
+                let bytes = std::fs::read(&path).unwrap();
+                found.insert(path.strip_prefix(folder).unwrap().to_owned(), bytes);
+            }
+        }
+    }
+    found
+}
+
+/// Every row: its table, then the columns in hex, as in `expected.txt`.
+fn rows(state: &ProjectionState) -> BTreeSet<String> {
+    // What the older version wrote for a table with columns of its own.
+    const COLUMNS: [(&str, &str); 5] = [
+        ("messages", "key, channel_id, message_id, author_user_id, record"),
+        ("message_versions", "key, channel_id, message_id, 0, record"),
+        ("channels", "key, record"),
+        ("channel_members", "key, user_id, record"),
+        ("channel_membership_versions", "key, record"),
+    ];
+    let mut found = BTreeSet::new();
+    state
+        .for_each_index_row(|table, key, value| {
+            found.insert(format!("{table} {} {}", hex::encode(key), hex::encode(value)));
+            Ok(true)
+        })
+        .unwrap();
+    for (table, columns) in COLUMNS {
+        state
+            .read(|sql| {
+                let mut query = sql.prepare(&format!("SELECT {columns} FROM {table}")).unwrap();
+                let width = query.column_count();
+                let mut rows = query.query([]).unwrap();
+                while let Some(row) = rows.next().unwrap() {
+                    let columns = (0..width).map(|column| match row.get_ref(column).unwrap() {
+                        ValueRef::Integer(number) => hex::encode(number.to_le_bytes()),
+                        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => hex::encode(bytes),
+                        other => panic!("{other:?} in {table}"),
+                    });
+                    found.insert(format!("{table} {}", columns.collect::<Vec<_>>().join(" ")));
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+    found
+}
+
+fn expected() -> BTreeSet<String> {
+    let text = std::fs::read_to_string(fixture("before_sqlite/expected.txt")).unwrap();
+    text.lines().map(str::to_owned).collect()
+}
+
+#[track_caller]
+fn assert_same(found: &BTreeSet<String>, expected: &BTreeSet<String>, what: &str) {
+    let missing: Vec<_> = expected.difference(found).collect();
+    let more: Vec<_> = found.difference(expected).collect();
+    assert!(missing.is_empty() && more.is_empty(), "{what}\nmissing: {missing:#?}\nnot expected: {more:#?}");
+}
+
+async fn send(engine: &WabiDbEngine, id: &str) -> Result<u64> {
+    let record = crate::projections::message_lookup::tests::record("ch_general", id);
+    let sent = event("message_created", "ch_general", messages::encode_record(&record));
+    engine.run_command(command(vec![sent])).await.map(|done| done.commit_seq)
+}
+
+/// The numbers of the changes in the log of a folder that `wanted` picks.
+fn changes(folder: &Path, wanted: impl Fn(&DurableEvent) -> bool) -> Vec<u64> {
+    let mut found = Vec::new();
+    let mut log = Log::open(folder, &ROOT_KEY).unwrap();
+    log.each_commit(|seq, events| {
+        found.extend(events.iter().any(&wanted).then_some(seq));
+        Ok(())
+    })
+    .unwrap();
+    found
+}
+
+/// Change `projections/snapshot.json` as a value.
+fn change_snapshot(folder: &Path, change: impl FnOnce(&mut serde_json::Value)) {
+    let path = folder.join(SNAPSHOT);
+    let mut json = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    change(&mut json);
+    std::fs::write(path, serde_json::to_vec(&json).unwrap()).unwrap();
+}
+
+/// The rows of one table in it.
+fn rows_of<'a>(json: &'a mut serde_json::Value, table: &str) -> &'a mut Vec<serde_json::Value> {
+    let tables = json["indexes"].as_array_mut().unwrap();
+    let found = tables.iter_mut().find(|entry| entry[0] == table).unwrap();
+    found[1].as_array_mut().unwrap()
+}
+
+fn remove_model(folder: &Path) {
+    std::fs::remove_file(folder.join(MODEL)).unwrap();
+    std::fs::remove_file(folder.join(format!("{MODEL}-wal"))).unwrap();
+}
+
+fn change_model(folder: &Path, sql: &str) {
+    let model = rusqlite::Connection::open(folder.join(MODEL)).unwrap();
+    model.execute_batch(sql).unwrap();
+}
+
+/// The events of one stream of a folder.
+fn segment(folder: &Path, stream: &str) -> PathBuf {
+    let found = files(folder).into_keys().find(|path| {
+        path.starts_with("streams") && path.iter().nth(2).is_some_and(|name| name == stream)
+    });
+    folder.join(found.unwrap())
+}
+
+/// Change one byte in the middle of a file.
+fn damage(file: PathBuf) {
+    let mut bytes = std::fs::read(&file).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 0xff;
+    std::fs::write(file, bytes).unwrap();
+}
+
+type Change = fn(&Path);
+
+#[tokio::test]
+async fn every_row_arrives_whatever_is_left_of_the_older_files() {
+    let shapes: [(&str, Change); 11] = [
+        ("all files", |_| {}),
+        ("without the saved tables", |folder| std::fs::remove_file(folder.join(SNAPSHOT)).unwrap()),
+        ("without the messages", remove_model),
+        // A backup that was made while the server ran.
+        ("the log alone", |folder| std::fs::remove_dir_all(folder.join("projections")).unwrap()),
+        ("the messages are damaged", |folder| {
+            // Not in one page, so that it does not matter which one is in use.
+            let mut bytes = std::fs::read(folder.join(MODEL)).unwrap();
+            bytes[4096..].iter_mut().for_each(|byte| *byte = !*byte);
+            std::fs::write(folder.join(MODEL), bytes).unwrap();
+            std::fs::remove_file(folder.join(format!("{MODEL}-wal"))).unwrap();
+        }),
+        ("the messages are in the layout of another version", |folder| {
+            change_model(folder, "UPDATE read_model_meta SET generation = 5; DELETE FROM messages");
+        }),
+        ("the older version wanted to build the messages again", |folder| {
+            change_model(folder, "DELETE FROM messages");
+            std::fs::write(folder.join("projections/read-model.rebuild"), "").unwrap();
+        }),
+        ("without the manifest", |folder| std::fs::remove_file(folder.join("storage-manifest.json")).unwrap()),
+        ("the last write to the index was cut off", |folder| {
+            let index = folder.join("global/commit-index/00000000.widx");
+            let mut bytes = std::fs::read(&index).unwrap();
+            // An entry of 80 bytes, of which three are there.
+            bytes.extend([80, 0, 0, 0, 1, 2, 3]);
+            std::fs::write(index, bytes).unwrap();
+        }),
+        ("a start was cut off while it made the database", |folder| {
+            std::fs::write(folder.join(UNFINISHED), "half of it").unwrap();
+        }),
+        ("folders of streams with the names from before Windows", |folder| {
+            for kind in std::fs::read_dir(folder.join("streams")).unwrap() {
+                for stream in std::fs::read_dir(kind.unwrap().path()).unwrap() {
+                    let stream = stream.unwrap().path();
+                    let name = stream.file_name().unwrap().to_str().unwrap().replace("%3A", ":");
+                    if cfg!(unix) {
+                        std::fs::rename(&stream, stream.with_file_name(name)).unwrap();
+                    }
+                }
+            }
+        }),
+    ];
+    let expected = expected();
+    for folder in FOLDERS {
+        for (shape, change) in shapes {
+            let dir = old(folder);
+            change(dir.path());
+            let engine = match WabiDbEngine::open(config(dir.path())).await {
+                Ok(engine) => engine,
+                Err(error) => panic!("{folder}, {shape}: {error}"),
+            };
+            assert_same(&rows(engine.projection_state()), &expected, &format!("{folder}, {shape}"));
+            assert_eq!(send(&engine, "the next one").await.unwrap(), WRITTEN + 1, "{folder}, {shape}");
+        }
+    }
+}
+
+/// After an ordinary end the two files hold everything, and damage in the log is
+/// no reason not to start.
+#[tokio::test]
+async fn a_server_that_was_stopped_needs_no_log() {
+    let changes: [(&str, Change); 3] = [
+        ("without the events", |folder| std::fs::remove_dir_all(folder.join("streams")).unwrap()),
+        ("a damaged event", |folder| damage(segment(folder, "ch_general"))),
+        ("a log that lost its beginning", |folder| {
+            std::fs::write(folder.join("global/incomplete-log.json"), r#"{"incomplete_below": 9}"#).unwrap();
+        }),
+    ];
+    for (what, change) in changes {
+        let dir = old("stopped");
+        change(dir.path());
+        let engine = open(dir.path()).await;
+        assert_same(&rows(engine.projection_state()), &expected(), what);
+    }
+}
+
+/// The same changes, written by this version: its projections make the same rows
+/// of them.
+#[tokio::test]
+async fn a_new_server_with_the_same_changes_has_the_same_rows() {
+    let mut log = Log::open(&fixture("before_sqlite/stopped"), &ROOT_KEY).unwrap();
+    let mut commits = Vec::new();
+    log.each_commit(|_, events| Ok(commits.push(events))).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    for events in commits {
+        // A type this version does not know is refused. The change still has a
+        // number there.
+        let events: Vec<_> = events
+            .into_iter()
+            .map(|written| match written.event_type.as_str() {
+                "tally.added" => event(test_poison::EVENT_TYPE, "tally", b"a number".to_vec()),
+                _ => event(&written.event_type, &written.stream_id, written.payload),
+            })
+            .collect();
+        engine.run_command(command(events)).await.unwrap();
+    }
+    let mut found = rows(engine.projection_state());
+    found.retain(|row| !row.starts_with(test_poison::INDEX));
+    assert_same(&found, &expected(), "a new server");
+    assert_eq!(engine.applied_commit_seq(), WRITTEN);
+}
+
+#[tokio::test]
+async fn the_older_files_stay_for_a_while() {
+    for folder in FOLDERS {
+        let dir = old(folder);
+        let engine = Arc::new(open(dir.path()).await);
+        send(&engine, "later").await.unwrap();
+        let before = files(&fixture("before_sqlite").join(folder));
+        assert_eq!(files(&dir.path().join(KEPT)), before, "{folder}: as they were");
+        let mut names: Vec<_> =
+            std::fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        names.sort();
+        assert_eq!(names[..3], [".lock", KEPT, "projections"], "{folder}");
+        assert!(names[3..].iter().all(|name| name.to_string_lossy().starts_with("wabi.sqlite3")), "{names:?}");
+        // An older version finds a file where it looks for a folder.
+        assert!(std::fs::read_to_string(dir.path().join("projections")).unwrap().contains("wabi.sqlite3"));
+
+        // The next start does not touch them.
+        drop(engine);
+        let engine = Arc::new(open(dir.path()).await);
+        assert!(MessagesProjection::get_message(engine.projection_state(), "ch_general", "later").unwrap().is_some());
+        assert!(!engine.forget_older_files(Duration::from_secs(3600)).await.unwrap(), "they are too new");
+        assert_eq!(files(&dir.path().join(KEPT)), before);
+        assert!(engine.forget_older_files(Duration::ZERO).await.unwrap());
+        assert!(!dir.path().join(KEPT).exists());
+        assert!(!engine.forget_older_files(Duration::ZERO).await.unwrap(), "there are none any more");
+        drop(engine);
+        assert_eq!(open(dir.path()).await.applied_commit_seq(), WRITTEN + 1);
+    }
+}
+
+/// A new server has nothing to forget.
+#[tokio::test]
+async fn a_new_server_has_no_older_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Arc::new(open(dir.path()).await);
+    assert!(!engine.forget_older_files(Duration::ZERO).await.unwrap());
+    assert!(!dir.path().join(KEPT).exists() && !dir.path().join("projections").exists());
+}
+
+/// The power goes after any fsync there is, from the first look at the older
+/// files to the first change that the new version saves.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_power_cut_at_any_moment_of_the_move_loses_nothing() {
+    let expected = expected();
+    for folder in FOLDERS {
+        let disk = FakeDisk::new();
+        copy(&fixture("before_sqlite").join(folder), disk.path());
+        disk.save_everything();
+        let before = disk.fsyncs();
+        drop(open(disk.path()).await);
+        assert!(disk.fsyncs() > before + 10);
+        for cut in before..=disk.fsyncs() {
+            let left = disk.after_power_cut(cut);
+            let what = format!("{folder}, {}", disk.moment(cut));
+            let engine = match WabiDbEngine::open(config(left.path())).await {
+                Ok(engine) => engine,
+                Err(error) => panic!("{what}: {error}"),
+            };
+            assert_same(&rows(engine.projection_state()), &expected, &what);
+            assert_eq!(send(&engine, "the next one").await.unwrap(), WRITTEN + 1, "{what}");
+            assert!(!left.path().join("streams").exists() && !left.path().join("global").exists(), "{what}");
+            drop(engine);
+            assert_eq!(open(left.path()).await.applied_commit_seq(), WRITTEN + 1, "{what}");
+        }
+    }
+}
+
+/// The same with a disk that is full, after any number of pages.
+#[test]
+fn a_full_disk_leaves_the_older_files_as_they_were() {
+    let handlers = crate::engine::handlers::all(&[]).unwrap();
+    for folder in FOLDERS {
+        let dir = old(folder);
+        let before = files(dir.path());
+        let start = Start {
+            data_dir: dir.path(),
+            root_key: &ROOT_KEY,
+            accept_unmatched_root_key: false,
+            modules: &[],
+            handlers: &handlers,
+        };
+        let mut pages = 1;
+        loop {
+            ROOM_FOR_PAGES.set(Some(pages));
+            let moved = run(&start);
+            ROOM_FOR_PAGES.set(None);
+            let Err(error) = moved else { break };
+            assert!(
+                matches!(error, WabiError::Database { fault: DatabaseFault::Full, .. })
+                    && error.to_string().contains("MB more are needed. Nothing was changed"),
+                "{folder}, {pages} pages: {error}"
+            );
+            assert_eq!(files(dir.path()), before, "{folder}, {pages} pages");
+            pages += 1;
+        }
+        assert!(pages > 30, "{folder}: it was full at {pages} different moments only");
+        let database = store::open(dir.path()).unwrap();
+        assert_same(&rows(&database.readers), &expected(), folder);
+    }
+}
+
+#[tokio::test]
+async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
+    /// The folder, what is wrong with it, how that is made, and what the
+    /// operator is told.
+    type Case = (&'static str, &'static str, Change, &'static str);
+    let cases: [Case; 12] = [
+        (
+            "cut_off",
+            "an event is missing",
+            |folder| std::fs::remove_file(segment(folder, "ch_general")).unwrap(),
+            "one of its events is missing",
+        ),
+        ("cut_off", "an event is damaged", |folder| damage(segment(folder, "ch_general")), "one of its events"),
+        (
+            "cut_off",
+            "the index is damaged",
+            |folder| damage(folder.join("global/commit-index/00000000.widx")),
+            "is damaged",
+        ),
+        (
+            "cut_off",
+            "the log lost its beginning",
+            |folder| std::fs::write(folder.join("global/incomplete-log.json"), r#"{"incomplete_below": 9}"#).unwrap(),
+            "the changes up to 9 are missing",
+        ),
+        (
+            "cut_off",
+            "the log lost its beginning, and only the manifest knows",
+            |folder| {
+                let path = folder.join("storage-manifest.json");
+                let mut manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                manifest["log_head_commit"] = 0.into();
+                std::fs::write(path, manifest.to_string()).unwrap();
+            },
+            "its log began with change 0, and now begins with change 1",
+        ),
+        (
+            "cut_off",
+            "the log lost its end",
+            |folder| {
+                // More was saved in the tables than the index names.
+                change_snapshot(folder, |json| json["watermark"] = (WRITTEN + 5).into());
+            },
+            "its log ends with change 60, but there were 65",
+        ),
+        (
+            "cut_off",
+            "the list of changes to leave out cannot be read",
+            |folder| std::fs::write(folder.join("global/quarantine.json"), "[4]").unwrap(),
+            "quarantine.json",
+        ),
+        (
+            "stopped",
+            "the saved tables are cut off",
+            |folder| {
+                let text = std::fs::read(folder.join(SNAPSHOT)).unwrap();
+                std::fs::write(folder.join(SNAPSHOT), &text[..text.len() / 2]).unwrap();
+            },
+            "snapshot.json: it cannot be read",
+        ),
+        (
+            "stopped",
+            "records of a module this version does not have",
+            |folder| change_snapshot(folder, |json| json["domains"] = serde_json::json!({"tally": 1})),
+            "the module \"tally\", which this build does not have",
+        ),
+        (
+            "stopped",
+            "mutes from a version that did not know them",
+            |folder| {
+                change_snapshot(folder, |json| {
+                    let row = serde_json::json!({"key": hex::encode("user_muted"), "value": "7b7d"});
+                    json["indexes"].as_array_mut().unwrap().push(serde_json::json!(["events", [row]]));
+                });
+            },
+            "it holds mutes from a version that did not know them yet",
+        ),
+        (
+            "stopped",
+            "a number that cannot be",
+            |folder| std::fs::write(folder.join("storage-manifest.json"), r#"{"highest_commit_seq": 9223372036854775807}"#).unwrap(),
+            "which cannot be",
+        ),
+        (
+            "stopped",
+            "the place for the older files is taken",
+            |folder| std::fs::create_dir_all(folder.join(KEPT).join("streams")).unwrap(),
+            "still holds files from an earlier move (streams)",
+        ),
+    ];
+    for (folder, what, change, says) in cases {
+        let dir = old(folder);
+        change(dir.path());
+        let before = files(dir.path());
+        let error = WabiDbEngine::open(config(dir.path())).await.expect_err(what).to_string();
+        assert!(error.contains(says), "{what}: {error}");
+        assert!(error.contains("Nothing was changed"), "{what}: {error}");
+        assert_eq!(files(dir.path()), before, "{what}");
+    }
+}
+
+/// With another root key nothing would be readable that the old one sealed.
+#[tokio::test]
+async fn another_root_key_is_refused_unless_the_operator_insists() {
+    for folder in FOLDERS {
+        let dir = old(folder);
+        let before = files(dir.path());
+        let mut other = config(dir.path());
+        other.root_key = [7; 32];
+        let refused = WabiDbEngine::open(other.clone()).await;
+        assert!(matches!(refused, Err(WabiError::WrongRootKey { .. })), "{folder}: {refused:?}");
+        assert_eq!(files(dir.path()), before, "{folder}");
+
+        // The two files are readable without a key, the log is not.
+        other.accept_unmatched_root_key = true;
+        match WabiDbEngine::open(other).await {
+            Ok(engine) => {
+                assert_eq!(folder, "stopped");
+                assert_same(&rows(engine.projection_state()), &expected(), "with another key");
+            }
+            Err(error) => {
+                assert_eq!(folder, "cut_off", "{error}");
+                assert!(error.to_string().contains("does not open with the root key"), "{error}");
+                assert_eq!(files(dir.path()), before);
+                assert_same(&rows(open(dir.path()).await.projection_state()), &expected(), "with its own key");
+            }
+        }
+    }
+}
+
+/// Nobody can tell which of them the server should go on with.
+#[tokio::test]
+async fn a_database_and_older_files_that_do_not_belong_together_are_refused() {
+    let refused = |folder: PathBuf, says: &'static str| async move {
+        let before = files(&folder);
+        let error = WabiDbEngine::open(config(&folder)).await.expect_err(says).to_string();
+        assert!(error.contains(says) && error.contains("Nothing was changed"), "{error}");
+        assert_eq!(files(&folder), before);
+    };
+    let older = fixture("before_sqlite/stopped");
+
+    let dir = tempfile::tempdir().unwrap();
+    drop(open(dir.path()).await);
+    copy(&older, dir.path());
+    refused(dir.path().to_owned(), "The database was not made from older files").await;
+
+    // The copy from before the update is put back, but the database is still there.
+    let dir = old("stopped");
+    drop(open(dir.path()).await);
+    std::fs::remove_file(dir.path().join("projections")).unwrap();
+    copy(&older, dir.path());
+    refused(dir.path().to_owned(), "They were put here after the database was made").await;
+
+    // The database is gone. Starting again from the kept files would lose what
+    // was written since, so somebody has to say so.
+    let dir = old("stopped");
+    drop(open(dir.path()).await);
+    std::fs::remove_file(store::path_in(dir.path())).unwrap();
+    refused(dir.path().to_owned(), "the database wabi.sqlite3 is missing").await;
+}
+
+/// `global/quarantine.json`: an operator took a change out, so that the server
+/// could start.
+#[tokio::test]
+async fn a_change_that_was_taken_out_does_not_come_back() {
+    let dir = old("cut_off");
+    let last = changes(dir.path(), |event| {
+        event.event_type == "message_created"
+            && messages::decode_record(&event.payload).is_ok_and(|record| record.message_id == "m-last")
+    });
+    let list = format!(r#"{{"version": 1, "commit_seqs": [{}]}}"#, last[0]);
+    std::fs::write(dir.path().join("global/quarantine.json"), list).unwrap();
+    let engine = open(dir.path()).await;
+    let mut wanted = expected();
+    wanted.retain(|row| !row.contains(&hex::encode("m-last")));
+    assert_eq!(wanted.len(), expected().len() - 2);
+    assert_same(&rows(engine.projection_state()), &wanted, "without m-last");
+}
+
+/// A change had a number, was never confirmed and is in no file. Its number may
+/// be on somebody's screen, so it is not given to another one.
+#[tokio::test]
+async fn a_number_that_was_used_is_not_used_again() {
+    let dir = old("stopped");
+    std::fs::write(dir.path().join("storage-manifest.json"), r#"{"highest_commit_seq": 500}"#).unwrap();
+    let engine = open(dir.path()).await;
+    assert_eq!(send(&engine, "the next one").await.unwrap(), 501);
+}
+
+/// A copy that was made to look at it, or as a backup, may not write. Its data
+/// moves all the same, and it stays a copy.
+#[tokio::test]
+async fn a_copy_that_may_not_write_moves_too() {
+    let dir = old("cut_off");
+    let marker = dir.path().join(crate::engine::LIVE_CHECKPOINT_MARKER);
+    std::fs::write(&marker, "").unwrap();
+    let engine = open(dir.path()).await;
+    assert_same(&rows(engine.projection_state()), &expected(), "a copy");
+    assert!(engine.durable_writer_fenced() && marker.exists());
+    send(&engine, "not here").await.unwrap_err();
+}
+
+/// Adds up what its events say.
+struct Tally;
+
+impl DomainProjection for Tally {
+    fn apply(&self, event: &DurableEvent, indexes: &DomainIndexes<'_>) -> Result<()> {
+        let text: String = serde_json::from_slice(&event.payload).unwrap();
+        let amount: u64 = text.strip_prefix("a=").unwrap().parse().unwrap();
+        let before = indexes.get("totals", b"a")?.map_or(0, |bytes| u64::from_be_bytes(bytes.try_into().unwrap()));
+        indexes.put("totals", b"a".to_vec(), (before + amount).to_be_bytes().to_vec())
+    }
+}
+
+/// The events of a module were in the log alone. They come over, and its tables
+/// are made from them.
+#[tokio::test]
+async fn the_events_of_a_module_come_over() {
+    let tally = DomainModule { id: "tally", version: 1, event_types: &["tally.added"], projection: Arc::new(Tally) };
+    for folder in FOLDERS {
+        let dir = old(folder);
+        for _start in 0..2 {
+            let modules = vec![tally.clone()];
+            let engine = WabiDbEngine::open_with_modules(config(dir.path()), "node-1".into(), modules).await.unwrap();
+            let total = engine.domain_reader("tally").unwrap().get("totals", b"a").unwrap();
+            assert_eq!(total, Some(42u64.to_be_bytes().to_vec()), "{folder}");
+            let mut found = rows(engine.projection_state());
+            found.retain(|row| !row.starts_with(domain_modules::INDEX_PREFIX));
+            assert_same(&found, &expected(), folder);
+        }
+    }
+}
+
+/// Until December every press of a vote button counted. The log says who
+/// pressed; an account has one vote now.
+#[tokio::test]
+async fn votes_that_counted_every_press_are_counted_again() {
+    const FORUM: &str = "forum_posts";
+    fn count_every_press(folder: &Path) {
+        change_snapshot(folder, |json| {
+            json.as_object_mut().unwrap().remove("core_projections");
+            for row in rows_of(json, FORUM) {
+                let mut post = forum::decode_record(&hex::decode(row["value"].as_str().unwrap()).unwrap()).unwrap();
+                post.votes_up += 9;
+                row["value"] = hex::encode(forum::encode_record(&post)).into();
+            }
+            json["indexes"].as_array_mut().unwrap().retain(|table| table[0] != "forum_votes");
+        });
+    }
+    let dir = old("stopped");
+    count_every_press(dir.path());
+    let engine = open(dir.path()).await;
+    assert_same(&rows(engine.projection_state()), &expected(), "counted again");
+
+    // Without the events nobody can count again. The posts stay as they are.
+    let dir = old("stopped");
+    count_every_press(dir.path());
+    std::fs::remove_file(segment(dir.path(), "ch_forum")).unwrap();
+    let engine = open(dir.path()).await;
+    let is_forum = |row: &String| row.starts_with("forum_");
+    let (mut found, mut wanted) = (rows(engine.projection_state()), expected());
+    let posts = found.iter().filter(|row| is_forum(row)).count();
+    assert_eq!(posts, engine.projection_state().index_len(FORUM).unwrap());
+    engine
+        .projection_state()
+        .for_each(FORUM, |_, value| assert!(forum::decode_record(value).unwrap().votes_up >= 9))
+        .unwrap();
+    found.retain(|row| !is_forum(row));
+    wanted.retain(|row| !is_forum(row));
+    assert_same(&found, &wanted, "everything else");
+}

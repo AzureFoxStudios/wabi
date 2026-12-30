@@ -81,9 +81,20 @@ pub(super) fn open_to_fill(path: &Path) -> Result<Connection> {
             sql.pragma_update(None, "journal_mode", "OFF")?;
             sql.pragma_update(None, "synchronous", "OFF")?;
             sql.pragma_update(None, "cache_size", -FILLING_CACHE_KIB)?;
+            #[cfg(test)]
+            if let Some(pages) = ROOM_FOR_PAGES.get() {
+                sql.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |_| Ok(()))?;
+            }
             Ok(sql)
         })
         .map_err(sql_error)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many pages a file may get while it is filled: a disk that is full at
+    /// that moment.
+    pub(crate) static ROOM_FOR_PAGES: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
 }
 
 /// Save changes in a log beside the file, so that reading and writing do not
