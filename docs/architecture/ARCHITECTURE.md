@@ -206,11 +206,7 @@ Current limitation: the path is HTTP-oriented; native WebSocket upgrade forwardi
 
 ### No copies between running servers
 
-One Authority holds the state. Copying the database to another computer and electing a new Authority were experiments and were taken out on 30 December 2026 (git tag `takeover-code-2026-12-30`).
-
-
-
-The required progression is real backup/export → tested restore → manual promotion → failure injection/no split-brain proof → only then consider automatic failover.
+One Authority holds the state. Copying the database to another computer and electing a new Authority were experiments and were taken out on 30 December 2026 (git tag `takeover-code-2026-12-30`). There are backups, and a stopped server can be moved to another machine by hand.
 
 See [`SERVER_MESH_PLAN.md`](SERVER_MESH_PLAN.md) and [`../deployment/BACKUP_AND_RECOVERY.md`](../deployment/BACKUP_AND_RECOVERY.md).
 

@@ -579,25 +579,19 @@
    "id": "gap-consensus-recovery-transport#1",
    "severity": "low",
    "was": "confirmed",
-   "end": "closed",
-   "proof": "Strangers no longer hold the places of real partners. A flood at the moment of publishing can still stop publishing until a restart, which is the safe side on purpose. Experimental, off by default.",
-   "test": [
-    "tests.rs::actual_handler_unauthenticated_idle_sockets_do_not_starve_enrolled_peer"
-   ],
-   "commit": "3835e8d, add4812",
-   "fails_without": "seen failing before the repair, see fix-results.json"
+   "end": "taken-out",
+   "proof": "The part of Wabi this was about, the copy to a second server, was taken out on 30 December 2026.",
+   "test": [],
+   "commit": "df84325f3"
   },
   {
    "id": "gap-consensus-recovery-transport#2",
    "severity": "low",
    "was": "unverified",
-   "end": "closed",
-   "proof": "A passing error is waited out.",
-   "test": [
-    "tests.rs::transient_accept_errors_are_not_fatal"
-   ],
-   "commit": "3835e8d",
-   "fails_without": "seen failing before the repair, see fix-results.json"
+   "end": "taken-out",
+   "proof": "The part of Wabi this was about, the copy to a second server, was taken out on 30 December 2026.",
+   "test": [],
+   "commit": "df84325f3"
   },
   {
    "id": "gap-guard-to-commit-atomicity#2",
@@ -1265,9 +1259,10 @@
    "severity": "info",
    "was": "inaccurate",
    "end": "never-true",
-   "proof": "The first sweep missed a test that was there: it asks as nobody and from outside and gets 403.",
+   "proof": "The first sweep missed a test that was there. The backup commands ask for the secret first, and answer 403 without it and from outside.",
    "test": [
-    "checkpoint_jobs.rs::full_router_publication_denials_precede_body_and_job_admission_during_pause"
+    "operator_door_contract.rs::operator_door_refusals_say_what_happened",
+    "operator_door_contract.rs::main_router_refuses_operator_paths_even_for_a_console_caller"
    ],
    "commit": ""
   },
@@ -1312,12 +1307,12 @@
    "severity": "info",
    "was": "unverified",
    "end": "closed",
-   "proof": "The copy never gets the sign-in key (owner, answer 43). It still gets other secrets, as the guide says; experimental.",
+   "proof": "A copy that is only for looking never gets the sign-in key (owner, answer 43). The copy to a second server, which this was about first, was taken out on 30 December 2026.",
    "test": [
-    "instance_sidecars.rs::signing_key_is_never_a_sidecar"
+    "mod.rs::inactive_restore_holds_no_signing_key"
    ],
-   "commit": "2caa109",
-   "fails_without": "seen failing before the repair, see fix-results.json"
+   "commit": "2caa109, df84325f3",
+   "fails_without": "not tried again after the change of 30 December"
   },
   {
    "id": "gap-consensus-recovery-transport#3",

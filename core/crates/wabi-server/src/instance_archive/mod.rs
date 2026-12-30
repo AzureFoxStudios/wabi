@@ -93,7 +93,7 @@ enum Command {
         controlled_move: bool,
         /// Only for looking at a backup: the copy holds no sign-in key and a
         /// server refuses to start on it.
-        #[arg(long, alias = "passive-replica")]
+        #[arg(long)]
         inactive: bool,
         /// Maximum cumulative extracted file bytes (default 4 GiB).
         #[arg(long, default_value_t = 4 * 1024 * 1024 * 1024)]

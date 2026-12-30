@@ -29,7 +29,7 @@ preempted by the timer; preparation also refuses a result that completes after
 the deadline. This is not a hard wall-clock bound for blocking work and does
 not bound a started copy, whose guards remain held until it actually finishes.
 
-The engine checks known application/replication health, flushes the commit-index
+The engine checks that the database is healthy, flushes the commit-index
 batcher and requires the indexed position to equal the applied position. The
 guard records that position and its commit-prefix fingerprint and retains the
 engine so shutdown cannot release its process lock during a copy. The existing

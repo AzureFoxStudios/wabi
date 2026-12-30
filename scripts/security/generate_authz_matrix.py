@@ -50,8 +50,8 @@ UNREACHED_API_FILES = {}
 # /.well-known discovery, covered by tests/ai_connections_contract.rs),
 # `checkpoint_jobs.rs` (operator checkpoint
 # routes merged in app_router after the /api nest; covered by
-# tests/checkpoint_operator_contract.rs), `websocket.rs` (/ws), the helper,
-# inbox and replica binaries (their own listeners), `socket.rs` (not compiled:
+# tests/checkpoint_operator_contract.rs), `websocket.rs` (/ws), the helper and
+# inbox binaries (their own listeners), `socket.rs` (not compiled:
 # no `mod socket` in lib.rs) and the test-fixture routers in anchor.rs,
 # rate_limit.rs, bot_delivery.rs and helper_client.rs.
 #
@@ -478,7 +478,7 @@ def main() -> None:
         f"{sum(r[7]=='API' for r in rows)} under `api/`)",
         "",
         "Rows marked `other` come from `app_router.rs` (operational endpoints),",
-        "the helper/inbox/replica binaries and `socket.rs`, plus test-fixture",
+        "the helper and inbox binaries and `socket.rs`, plus test-fixture",
         "routers in `anchor.rs`, `rate_limit.rs`, `bot_delivery.rs`,",
         "`checkpoint_jobs.rs` and `helper_client.rs`. They are listed so the",
         "inventory is complete; the `Guard evidence` column is a static token",

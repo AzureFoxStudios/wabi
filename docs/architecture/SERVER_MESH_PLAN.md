@@ -48,7 +48,7 @@ Current boundary:
 
 ### 3.3 Moving the Authority to another computer
 
-By hand, with the server stopped: the [offline tool](../deployment/BACKUP_AND_RECOVERY.md#candidate-encrypted-stopped-instance-tool) encrypts and restores the complete data and uploads. A [controlled move](../deployment/BACKUP_AND_RECOVERY.md#candidate-controlled-move-of-a-stopped-authority) marks the old machine so that it refuses to start, starts the new one, and can later [fill the old machine again as a passive copy](../deployment/BACKUP_AND_RECOVERY.md#rejoin-the-retired-machine-as-a-passive-copy). The mark (`writer-fenced-v1`) stops a machine you control. It cannot stop one you cannot reach.
+By hand, with the server stopped: the [offline tool](../deployment/BACKUP_AND_RECOVERY.md#candidate-encrypted-stopped-instance-tool) encrypts and restores the complete data and uploads. A [controlled move](../deployment/BACKUP_AND_RECOVERY.md#candidate-controlled-move-of-a-stopped-authority) marks the old machine so that it refuses to start, and starts the new one. The mark (`writer-fenced-v1`) stops a machine you control. It cannot stop one you cannot reach.
 
 A running server can also write [encrypted backups](../deployment/OPERATOR_CHECKPOINT_CONTROL.md) by itself. Those hold the core data and always restore as an inactive copy. There is no automatic take-over and no election.
 

@@ -64,6 +64,7 @@ them (Server Center tells you). Each closed finding has a test, and for 54 rows 
   [`findings-closing.json`](evidence/2026-12-authz/results/findings-closing.json) for programs.
   `scripts/tests/test_findings_closing.py` fails when a finding has no end, or when a test it names is gone. The old
   `findings.json` was not changed.
+- "Taken out" means: the part of Wabi it was about is gone since, so there is nothing left to test (since 30 December 2026, two rows).
 - "The rule" means: it is meant so, and the row says who decided it. An answer of the owner is quoted by its number in
   [the plan](../plans/2026-12-08-authorization-adjudication.md#answers-to-the-numbered-questions-owner-2026-12-10).
 - The proof of the tests: 54 rows had their protection taken out of the code in the night of this page, and their
@@ -143,8 +144,8 @@ Each of these can be changed again without loss.
 | gap-archive-export-restore-content#1 | low | the rule | The receipt guards the order of the steps and says nothing about where an archive comes from: docs/deployment/BACKUP_AND_RECOVERY.md. Whoever runs the command chooses the archive. |  |  |
 | gap-archive-export-restore-content#2 | low | closed | A restore writes a new sign-in key and signs everybody out at the first start (owner, answer 42). Bans made after the backup have to be set again; the guide says so. | `a_plain_restore_signs_everyone_out_with_an_unchanged_environment_key` | `e9c6e71` `9a5e52f` |
 | gap-archive-export-restore-content#3 | low | the rule | Without a profile there is no community to protect: this is the first restore on a new computer. Placing a foreign backup there takes the rights of the person at that computer. |  |  |
-| gap-consensus-recovery-transport#1 | low | closed | Strangers no longer hold the places of real partners. A flood at the moment of publishing can still stop publishing until a restart, which is the safe side on purpose. Experimental, off by default. | `actual_handler_unauthenticated_idle_sockets_do_not_starve_enrolled_peer` | `3835e8d` `add4812` |
-| gap-consensus-recovery-transport#2 | low | closed | A passing error is waited out. | `transient_accept_errors_are_not_fatal` | `3835e8d` |
+| gap-consensus-recovery-transport#1 | low | taken out | The part of Wabi this was about, the copy to a second server, was taken out on 30 December 2026. |  | `df84325f3` |
+| gap-consensus-recovery-transport#2 | low | taken out | The part of Wabi this was about, the copy to a second server, was taken out on 30 December 2026. |  | `df84325f3` |
 | gap-guard-to-commit-atomicity#2 | low | closed | Rights are asked again after each wait; nothing is announced for somebody banned meanwhile. | `a_promote_in_flight_when_the_author_is_banned_posts_no_announcement` `a_change_that_waited_for_another_one_is_asked_again` | `fb05935` `820ac47` |
 | gap-guard-to-commit-atomicity#3 | low | closed | Asked again when the file has arrived, on every route. | `ban_during_body_wait_refuses_emote_publication` `a_request_begun_before_a_ban_or_a_new_key_does_not_end_after_it` | `c20c75e` `408e7ee` |
 | gap-guard-to-commit-atomicity#4 | low | closed | The key is held until the message is stored. | `a_bot_post_admitted_before_disable_does_not_land_after_disable_returns` | `f40b859` |
@@ -200,11 +201,11 @@ Each of these can be changed again without loss.
 | unauthenticated#7 | low | the rule | Owner, answer 40: readable before sign-in and labelled so; a switch hides it. | `visitors_read_the_desk_until_it_is_switched_off_and_people_signed_in_always_do` | `2ccf710` |
 | workspace-present-conversion-notes#1 | low | closed | It asks for the right to write. | `timed_out_member_cannot_write_conversation_notes_but_can_read` | `c5d99dc` |
 | workspace-present-conversion-notes#2 | low | closed | The room is asked before the owner of the presentation. | `presentation_owner_banned_from_channel_cannot_read_new_questions` | `89240d9` |
-| checkpoint-jobs#1 | info | never true | The first sweep missed a test that was there: it asks as nobody and from outside and gets 403. | `full_router_publication_denials_precede_body_and_job_admission_during_pause` |  |
+| checkpoint-jobs#1 | info | never true | The first sweep missed a test that was there. The backup commands ask for the secret first, and answer 403 without it and from outside. | `operator_door_refusals_say_what_happened` `main_router_refuses_operator_paths_even_for_a_console_caller` |  |
 | dm-privacy#6 | info | closed | The list gives private chats as a number only (owner, answer 29). | `bot_channel_list_counts_private_chats_without_naming_them` | `3f0a147` |
 | dm-privacy#9 | info | closed | The reset stays the way back in; it is written down and the member is told (owner, answer 10). Whoever resets could still sign in as them. | `staff_reset_is_recorded_and_announced_until_the_member_sets_a_password` | `269aa26` |
 | field#1 | info | **repaired** | Somebody who is no admin any more sees no positions. They may still end the session. Off by default. | `a_demoted_leader_no_longer_sees_where_people_are` | `ba8468ce` |
-| gap-archive-export-restore-content#4 | info | closed | The copy never gets the sign-in key (owner, answer 43). It still gets other secrets, as the guide says; experimental. | `signing_key_is_never_a_sidecar` | `2caa109` |
+| gap-archive-export-restore-content#4 | info | closed | A copy that is only for looking never gets the sign-in key (owner, answer 43). The copy to a second server, which this was about first, was taken out on 30 December 2026. | `inactive_restore_holds_no_signing_key` | `2caa109` `df84325f3` |
 | gap-consensus-recovery-transport#3 | info | the rule | The design trusts enrolled partners, who may fail but do not cheat: docs/architecture/CHECKPOINT_AVAILABILITY_PROPOSAL.md. Experimental, off by default. |  |  |
 | gap-socketio-outside-rate-limit#3 | info | the rule | Blocked addresses are read from a file at the start, so no connection is open yet when a block begins. Nothing in the app writes one. |  |  |
 | gap-tauri-ipc-boundary#4 | info | the rule | Inside its own window the app is one program. What keeps foreign script out is the content policy, now held by a test. | `test_no_foreign_script` | `ba8468ce` |

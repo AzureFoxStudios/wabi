@@ -46,7 +46,7 @@ The product is deliberately **not a federated network**: one client may know man
 |---|---|
 | [deployment/FRESH_INSTALL.md](deployment/FRESH_INSTALL.md) | Canonical clean single-Authority install |
 | [deployment/BACKUP_AND_RECOVERY.md](deployment/BACKUP_AND_RECOVERY.md) | Conservative backup/restore procedure and HA non-claims |
-| [deployment/LEGACY_UPLOAD_BACKFILL.md](deployment/LEGACY_UPLOAD_BACKFILL.md) | Explicit stopped-Authority migration for older registered uploads before experimental byte catch-up |
+| [deployment/LEGACY_UPLOAD_BACKFILL.md](deployment/LEGACY_UPLOAD_BACKFILL.md) | Give older registered uploads a record in the database, with the server stopped |
 | [deployment/REGIONAL_UPLOAD_CACHE.md](deployment/REGIONAL_UPLOAD_CACHE.md) | Opt-in bounded Anchor upload cache, Authority revalidation, and field measurement limits |
 | [NETWORKING.md](NETWORKING.md) | LAN, VPN/private access, HTTPS, tunnels, call networking, multi-node boundary |
 | [deployment/TURN_SETUP.md](deployment/TURN_SETUP.md) | Optional coturn setup |

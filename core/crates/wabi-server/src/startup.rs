@@ -365,7 +365,7 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
     // creating upload directories, or opening any file-backed sidecar.
     state::ensure_authority_not_fenced(&args.data_dir)?;
 
-    if let Some(warning) = crate::config::removed_settings_warning(|key| std::env::var_os(key).is_some()) {
+    if let Some(warning) = crate::config::removed_settings_warning(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty())) {
         tracing::warn!("{warning}");
         eprintln!("{warning}");
     }

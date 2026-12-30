@@ -656,3 +656,33 @@ fn legacy_runtime_exclusions_remain_readable_but_new_exports_require_current_pat
         .push("data/arbitrary-secret".into());
     assert!(validate_metadata(&metadata).is_err());
 }
+
+#[test]
+fn a_damaged_projection_snapshot_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("snapshot.json");
+    let read = |text: &str| {
+        fs::write(&path, text).unwrap();
+        projection_watermark(&path).map_err(|error| error.to_string())
+    };
+    assert_eq!(read(r#"{"watermark":7,"indexes":[["a",[]],["b",[{"key":"00","value":"01"}]]]}"#), Ok(7));
+    for (text, why) in [
+        (r#"{"watermark":7}"#, "projection snapshot has no index list"),
+        (r#"{"watermark":7,"indexes":[["a"]]}"#, "invalid projection index pair"),
+        (r#"{"watermark":7,"indexes":[["a",{}]]}"#, "invalid projection index entries"),
+        (r#"{"watermark":7,"indexes":[[1,[]]]}"#, "invalid projection index name"),
+        (r#"{"watermark":7,"indexes":[["a",[]],["a",[]]]}"#, "duplicate projection index name"),
+        (r#"{"indexes":[]}"#, "projection snapshot has no watermark"),
+    ] {
+        assert_eq!(read(text), Err(why.to_string()), "{text}");
+    }
+    fs::remove_file(&path).unwrap();
+    assert_eq!(projection_watermark(&path).unwrap_err().to_string(), "projection snapshot is missing");
+    #[cfg(unix)]
+    {
+        let elsewhere = dir.path().join("elsewhere.json");
+        fs::write(&elsewhere, r#"{"watermark":7,"indexes":[]}"#).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        assert_eq!(projection_watermark(&path).unwrap_err().to_string(), "projection snapshot must be a regular file");
+    }
+}

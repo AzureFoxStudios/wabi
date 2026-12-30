@@ -285,7 +285,7 @@ See `references/message-storage-classes.md` for the full send-path split, defaul
 
 ## Pitfalls
 
-- **API surface drift (audited 2026-08-21):** `wabi-server/src/api/` now includes modules these skills never covered: `payments/` (dir), `jobs`, `mesh`, `nodes`, `standby`, `lan`, `push`, `operator`, `steam`, `whiteboard`, `calls`. When wiring anything new, read `routes.rs` for the current nest layout instead of assuming the older module list.
+- **API surface drift (audited 2026-08-21):** `wabi-server/src/api/` now includes modules these skills never covered: `payments/` (dir), `jobs`, `nodes`, `lan`, `push`, `operator`, `steam`, `whiteboard`, `calls`. When wiring anything new, read `routes.rs` for the current nest layout instead of assuming the older module list.
 
 - **Trait Object Limitations**: Ensure the WabiStore trait is object-safe
 - **Async Trait Implementation**: Properly handle async trait methods

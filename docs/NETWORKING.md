@@ -211,16 +211,7 @@ The call relay (TURN) is a different thing. It is set up on the server machine a
 
 ### No second server
 
-One Authority holds the state of a community. Wabi does not copy it to another running server and elects nobody when it is down. For a dead computer there are backups: [deployment/BACKUP_AND_RECOVERY.md](deployment/BACKUP_AND_RECOVERY.md).
-
-
-
-The future order is:
-
-1. real export/import;
-2. tested manual promotion;
-3. failure injection and no-split-brain proof;
-4. only then consider automatic failover.
+One Authority holds the state of a community. Wabi does not copy it to another running server and elects nobody when it is down. For a dead computer there are backups: [deployment/BACKUP_AND_RECOVERY.md](deployment/BACKUP_AND_RECOVERY.md). A stopped server can be [moved to another machine](deployment/BACKUP_AND_RECOVERY.md#candidate-controlled-move-of-a-stopped-authority) by hand.
 
 See [architecture/SERVER_MESH_PLAN.md](architecture/SERVER_MESH_PLAN.md).
 

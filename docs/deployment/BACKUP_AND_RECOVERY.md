@@ -661,13 +661,11 @@ If a release changes persistent record formats or WabiDB recovery semantics, its
 
 There are none. A server that copied itself to another one while running existed as an experiment and was taken out on 30 December 2026 (the git tag `takeover-code-2026-12-30`). Use backups.
 
-
-
 ### Filesystem copy of a running Authority
 
 A convenient live copy is not automatically crash-consistent across every file WabiDB and Wabi manage. Use the stopped-server procedure unless/until a documented hot snapshot path explicitly guarantees otherwise.
 
-The SQLite read model makes this more likely to go wrong: `read-model.sqlite3` and its `-wal` file are only consistent together, and a copy of a running engine can catch them at different moments. The live checkpoint export therefore leaves all three read-model files out; the restored copy has no read model and the engine builds one from the checkpoint's log at its first start (test: `core/crates/wabi-server/src/instance_archive/live/tests.rs::the_derived_read_model_is_not_exported`). Verification of a restored checkpoint does not pass when a read model is present and was not compared with the log (test: `core/crates/wabi-server/tests/checkpoint_operator_contract.rs`, through `tests/fixtures/checkpoint_peer_verify.rs`).
+The SQLite read model makes this more likely to go wrong: `read-model.sqlite3` and its `-wal` file are only consistent together, and a copy of a running engine can catch them at different moments. The live checkpoint export therefore leaves all three read-model files out; the restored copy has no read model and the engine builds one from the checkpoint's log at its first start (test: `core/crates/wabi-server/src/instance_archive/live/tests.rs::the_derived_read_model_is_not_exported`). Verification of a restored checkpoint does not pass when a read model is present and was not compared with the log (test: `core/crates/wabi-server/tests/live_checkpoint_archive_contract.rs`).
 
 ## Recovery priorities
 
