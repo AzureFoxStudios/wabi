@@ -92,7 +92,7 @@ describe('conditional formatting storage', () => {
     });
     test('invalid rules, missing rows and the rule cap are refused', () => {
         const b = book(), range = { r0: b.rows[0].id, r1: b.rows[0].id, c0: b.columns[0].id, c1: b.columns[0].id };
-        expect(() => addCfRule(b.data, b.id, { ...range, op: 'gt', a: 'x', fill: '#ffc7ce' }, 'test')).toThrow(/numeric/);
+        expect(() => addCfRule(b.data, b.id, { ...range, op: 'gt', a: 'x', fill: '#ffc7ce' }, 'test')).toThrow('office.sheets.rule_needs_number');
         expect(() => addCfRule(b.data, b.id, { ...range, r1: 'missing', op: 'empty', fill: '#ffc7ce' }, 'test')).toThrow(/removed/);
         for (let i = 0; i < 50; i++) addCfRule(b.data, b.id, { ...range, op: 'empty', fill: '#ffc7ce' }, 'test');
         expect(() => addCfRule(b.data, b.id, { ...range, op: 'empty', fill: '#ffc7ce' }, 'test')).toThrow(/up to 50/);
