@@ -9,6 +9,8 @@
  * `Data<serde_json::Value>` extractor silently drops binary attachments.
  */
 
+import { stableUserPrefix, videoStreamKey, type WabidbVideoSource } from './pictureStreams';
+
 export type WabidbMediaKind = 'audio' | 'video';
 
 export interface WabidbMediaEnvelope {
@@ -59,7 +61,6 @@ export interface WabidbMediaEnvelope {
   at?: number;
 }
 
-export type WabidbVideoSource = 'camera' | 'screen';
 const sourcesIn = (some: unknown[]) => (['camera', 'screen'] as const).filter(one => some.includes(one));
 
 const VIDEO_CHUNK_RAW_BYTES = 16 * 1024; // 16 KiB raw → ~21 KiB base64
@@ -201,26 +202,6 @@ export interface ReassembledFrame {
   again?: boolean;
 }
 
-/**
- * Stable stream key: `toStableUserKey(userId):source`. Absent source (video
- * from pre-P1 senders) defaults to 'camera' so old senders still render.
- */
-export function videoStreamKey(rawUserId: string, source?: WabidbVideoSource): string {
-  return `${stableUserPrefix(rawUserId)}:${source ?? 'camera'}`;
-}
-
-/** `user-2:screen` -> ['2', 'screen'] (raw form for reassembler.clearStream). */
-export function splitStreamKey(key: string): [string, WabidbVideoSource | undefined] {
-  const idx = key.lastIndexOf(':');
-  const source = key.slice(idx + 1);
-  const stable = key.slice(0, idx);
-  return [stable.replace(/^user-/, ''), source === 'camera' || source === 'screen' ? source : undefined];
-}
-
-export function stableUserPrefix(rawUserId: string): string {
-  return /^\d+$/.test(rawUserId) ? `user-${rawUserId}` : rawUserId;
-}
-
 export class WabidbVideoReassembler {
   // `${stableUserId}:${source}` -> seq -> ChunkSet
   private byStream = new Map<string, Map<number, ChunkSet>>();
@@ -301,17 +282,4 @@ interface ChunkSet {
   height: number;
   keyFrame: boolean;
   again: boolean;
-}
-
-// ============================================================================
-// Feature detection
-// ============================================================================
-
-export function hasWebCodecs(): boolean {
-  return (
-    typeof globalThis !== 'undefined' &&
-    !!(globalThis as any).VideoEncoder &&
-    !!(globalThis as any).VideoDecoder &&
-    !!(globalThis as any).VideoFrame
-  );
 }

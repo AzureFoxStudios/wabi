@@ -4,7 +4,7 @@
 	import Icon from './ui/Icon.svelte';
 	import { voiceAdmissions } from '$lib/voiceAdmissionState';
 	import { voiceRestrictionText } from '$lib/voiceRestrictionText';
-	import { wabidbPictureTrouble } from '$lib/wabidbVideoLane';
+	import { wabidbPictureTrouble } from '$lib/pictureTrouble';
 
 	let { channelId }: { channelId: string } = $props();
 	const text = $derived(voiceRestrictionText(channelId, $voiceAdmissions[channelId], $_));

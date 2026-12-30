@@ -2,18 +2,21 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { showPicturesAgain } from '$lib/callingWabidb';
-	import { wabidbPictureTrouble } from '$lib/wabidbVideoLane';
+	import { wabidbPictureTrouble } from '$lib/pictureTrouble';
 	import Icon from './ui/Icon.svelte';
 
 	/** `callId` as in callSessionManager. */
 	let { callId }: { callId: string } = $props();
-	const view = $derived($wabidbPictureTrouble.get(callId)?.get('own:view'));
+	const own = $derived($wabidbPictureTrouble.get(callId));
+	const words = $derived(own?.has('own:pictures') ? 'calls.pictures_away' : own?.has('own:sound') ? 'calls.screen_sound_away' : own?.has('own:cameras') ? 'calls.cameras_away' : null);
 </script>
 
-{#if view}
+<!-- A status that comes together with its words is not read out by most screen readers. This one is always there. -->
+<span class="sr-only" role="status">{words ? $_(words) : ''}</span>
+{#if words}
 	<div class="weak-line">
-		<p role="status"><Icon name="signal" size={14} /><span>{$_(view === 'off' ? 'calls.pictures_away' : 'calls.cameras_away')}</span></p>
-		<button type="button" class="w-btn w-btn--sm" onclick={() => showPicturesAgain(callId)}>{$_('calls.pictures_back')}</button>
+		<p aria-hidden="true"><Icon name="signal" size={14} /><span>{$_(words)}</span></p>
+		<button type="button" class="w-btn w-btn--sm" onclick={() => showPicturesAgain(callId)}>{$_(own?.has('own:sound') ? 'calls.all_back' : 'calls.pictures_back')}</button>
 	</div>
 {/if}
 

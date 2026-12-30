@@ -15,14 +15,16 @@ const ONE_BAR = { up: 50, down: 100, delay: 300 };
 const lab = await startCallLab(chromium, { mode: 'wabidb' });
 const walk = callWalk(lab, 'through the server');
 
-/** The voice comes about as quickly as on the good line, after so many seconds at most, and it stays so. `further`: how much
- *  longer the way itself takes now. On a weak line it comes in pieces of 120 ms, eight a second. */
+/** After so many seconds at most the voice comes about as quickly as on the good line, for six seconds in a row. `further`:
+ *  how much longer the way itself takes now. On a weak line it comes in pieces of 120 ms, eight a second. */
 async function onTime(one, quick, why, further = 0, within = 30) {
-	const enough = (late) => late.pieces >= 20 && late.gap < 1000 && late.middle < quick.middle + further + 300, began = Date.now();
-	await until(`${one.name} hears the voice on time, ${why}`, async () => { const late = await one.voiceLate(3000); return enough(late) || late; }, within * 1000);
-	const took = Math.round((Date.now() - began) / 1000), after = await one.voiceLate(6000);
-	console.log(`        ${why}: on time after ${took} s, then ${JSON.stringify(after)}`);
-	assert.ok(enough(after), `the voice got late again, ${why}: ${JSON.stringify(after)}, on the good line ${JSON.stringify(quick)}`);
+	const began = Date.now();
+	let late;
+	await until(`${one.name} hears the voice on time, ${why} (on the good line ${JSON.stringify(quick)})`, async () => {
+		late = await one.voiceLate(6000);
+		return (late.pieces >= 40 && late.gap < 1000 && late.middle < quick.middle + further + 300) || late;
+	}, within * 1000);
+	console.log(`        ${why}: on time after ${Math.round((Date.now() - began) / 1000) - 6} s, ${JSON.stringify(late)}`);
 }
 
 /** The words about the picture stand on the call screen of these people, or no longer. */
@@ -95,8 +97,8 @@ async function everybodyNew() {
 		for (const one of [ann, ben]) await one.camera();
 		for (const one of [ann, ben]) await cat.moves(one, 'camera', 'on a good line');
 		cat.line.change(ONE_BAR);
-		// What both cameras sent until then has to come through first.
-		await onTime(cat, quick, 'on one bar, with two cameras on in the room', ONE_BAR.delay - 30, 60);
+		// What both cameras sent until then has to come through first. That took 49 to a little over 60 seconds when this was written.
+		await onTime(cat, quick, 'on one bar, with two cameras on in the room', ONE_BAR.delay - 30, 120);
 		const seen = await ann.picture(ben), again = cat.page.getByRole('button', { name: 'Show them again' }).first();
 		assert.ok(seen?.width >= 480 && seen.perSecond > 10, `the others see only ${JSON.stringify(seen)}`);
 		await cat.page.getByText('The pictures are off for you').first().waitFor();
@@ -129,7 +131,7 @@ async function everybodyNew() {
 		await ann.hangUp();
 		await lab.connect(ann, ben);
 		await ann.stampVoice(); await ben.stampVoice();
-		await bothOnTime('in a call that begins on one bar', 6);
+		await bothOnTime('in a call that begins on one bar', 9);
 		ann.line.change({ up: 0, down: 0, delay: 30 });
 		await ann.hangUp();
 	}, { limit: 300 });

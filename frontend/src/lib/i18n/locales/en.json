@@ -1393,7 +1393,9 @@
     "strip_open": "Open the call",
     "pictures_away": "Your connection is weak. The pictures are off for you, so that the voices get through.",
     "cameras_away": "Your connection is weak. The cameras are off for you, so that the voices get through. The shared screen stays.",
+    "screen_sound_away": "Your connection is weak. Only the shared screen is left for you, without its sound, so that the voices get through.",
     "pictures_back": "Show them again",
+    "all_back": "Bring it all back",
     "no_signal": "No signal right now",
     "no_mic_http": "No calls here: a browser only gives the microphone to an https address, and this one starts with http. The Wabi app on a computer can call.",
     "no_mic_browser": "This browser gives Wabi no microphone and no camera. Try another browser, or the Wabi app on a computer."
