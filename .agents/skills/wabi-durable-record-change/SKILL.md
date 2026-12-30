@@ -65,8 +65,8 @@ before treating it as transient.
 8. **Docs**: update STORAGE_FORMAT.md §4.1 (it lists the record types with a
    version 2) and the relevant engine doc in the same PR.
 9. **Going back**: let the build that is live now open a database with the new record and write in
-   `BACKUP_AND_RECOVERY.md` what it does (rehearsal:
-   `scripts/authority-album-adder-restart-smoke.mjs`).
+   `BACKUP_AND_RECOVERY.md` what it does. `scripts/update-rehearsal/` does it with a made-up
+   community and two real programs, there and back, and compares every row.
 
 The change is one-way: a build from before a version cannot read records
 written with it. Roll back only with a matching stopped backup

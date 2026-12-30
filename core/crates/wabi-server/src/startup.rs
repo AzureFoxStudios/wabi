@@ -84,9 +84,10 @@ fn write_older_files(database: &Path, target: &Path) -> anyhow::Result<()> {
     })?;
     println!(
         "Written and compared, up to change {newest}: {target}\n\
-         To start the version before SQLite (Git tag before-sqlite) on it: move everything in {database} \
-         except .lock to another place, and what is in {target} to there. Files, keys and settings beside \
-         that folder stay where they are.",
+         To start the version before SQLite (Git tag before-sqlite) with it:\n\
+         1. In {database}, move wabi.sqlite3, projections and, if it is there, before-sqlite to another place.\n\
+         2. Move what is in {target} into {database}.\n\
+         The file root_key stays where it is, and so does everything beside that folder.",
         target = target.display(),
         database = database.display(),
     );

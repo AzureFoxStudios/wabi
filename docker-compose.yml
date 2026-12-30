@@ -83,8 +83,8 @@ services:
       - WABI_ADMIN_USER_IDS=${WABI_ADMIN_USER_IDS:-}
       - WABI_BLACKLIST_FILE=/data/blacklist.txt
     volumes:
-      # Engine data directory (wabidb streams, commit index, snapshots, blobs,
-      # plus the auto-generated jwt_secret and root_key)
+      # Everything the server keeps: the database (wabidb/wabi.sqlite3), blobs,
+      # settings and the two keys it makes for itself (jwt_secret and root_key)
       - ./data/wabi-server:/data:Z
       # Default uploads remain /data/uploads for existing deployments.
       # This external mount is used when WABI_UPLOADS_DIR=/app/uploads is set.
@@ -97,8 +97,8 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
-    # A stop lets a Lore change that runs end (up to 60 s) and writes the last
-    # snapshot. It is usually over in a few seconds.
+    # A stop lets a Lore change that runs end (up to 60 s) and closes the
+    # database. It is usually over in a second.
     stop_grace_period: 90s
     restart: unless-stopped
 

@@ -1,72 +1,135 @@
 // Every row the database holds, read from a STOPPED copy. The doors show at
 // most the last 100 messages of a community room, so a loss further back can
 // only be seen here.
+//
+// Two kinds of data folder: one SQLite file (`wabi.sqlite3`), and the one of the
+// versions before it, which kept a log with two files beside it. The same row
+// has the same name and the same fingerprint in both.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFile, readdir, rm, stat } from 'node:fs/promises';
-import { copyHome, fingerprints, start, stop, throwAway } from './server.mjs';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyHome, fingerprints, serverSettings, start, stop, throwAway } from './server.mjs';
 process.removeAllListeners('warning');
 const { DatabaseSync } = await import('node:sqlite');
 
 const print = value => createHash('sha256').update(value).digest('base64url').slice(0, 16);
+const engine = home => `${home}/data/wabidb`;
+/** Whether everything is in one file. Without it there is a log. */
+export const inOneFile = home => existsSync(`${engine(home)}/wabi.sqlite3`);
+const databaseOf = home => inOneFile(home) ? `${engine(home)}/wabi.sqlite3` : `${engine(home)}/projections/read-model.sqlite3`;
+const snapshotOf = home => `${engine(home)}/projections/snapshot.json`;
+/** What the server notes about the file itself, and what a version with a log kept only to find messages by. */
+const NOTES = ['about', 'read_model_meta', 'applied_commit_seq'];
+const WAYS_TO_FIND = ['messages_by_channel', 'messages_by_author', 'messages_by_channel_time', 'message_by_id_v1', 'events'];
 
-/** `table key` -> fingerprint of the row, for the message store and for the snapshot. */
+/** `table key` -> fingerprint of the row. */
 export async function storedRows(home) {
-	const rows = new Map(), folder = `${home}/data/wabidb/projections`;
-	const database = new DatabaseSync(`${folder}/read-model.sqlite3`, { readOnly: true });
-	for (const { name } of database.prepare("select name from sqlite_master where type = 'table' and name not in ('read_model_meta', 'applied_commit_seq')").all()) {
+	const rows = new Map(), database = new DatabaseSync(databaseOf(home), { readOnly: true });
+	const add = (table, key, value) => rows.set(`${table} ${Buffer.from(key).toString('latin1').replace(/[^\x20-\x7e]+/g, '~')} ${print(key)}`, print(value));
+	for (const { name } of database.prepare("select name from sqlite_master where type = 'table'").all()) if (!NOTES.includes(name)) {
 		for (const row of database.prepare(`select * from "${name}"`).iterate()) {
+			if (Object.keys(row).join() === 'k,v') add(name, row.k, row.v);
 			// Every column: the server searches by some of them, so a wrong one is a loss too.
-			const all = Object.entries(row).map(([column, value]) => `${column}=${value instanceof Uint8Array ? print(value) : value}`).join('|');
-			rows.set(`${name} ${Buffer.from(row.key).toString('latin1').replace(/[^\x20-\x7e]+/g, '~')} ${print(row.key)}`, print(all));
+			else add(name, row.key ?? JSON.stringify(row), Object.entries(row).map(([column, value]) => `${column}=${value instanceof Uint8Array ? print(value) : value}`).join('|'));
 		}
 	}
 	database.close();
-	const snapshot = JSON.parse(await readFile(`${folder}/snapshot.json`, 'utf8'));
-	for (const [index, entries] of snapshot.indexes) for (const { key, value } of entries) {
-		if (typeof key !== 'string' || typeof value !== 'string') throw new Error(`snapshot.json has a form this file does not know (index ${index}); teach it before trusting the comparison`);
-		rows.set(`${index} ${Buffer.from(key, 'hex').toString('latin1').replace(/[^\x20-\x7e]+/g, '~')} ${print(key)}`, print(value));
+	if (inOneFile(home)) return rows;
+	const snapshot = JSON.parse(await readFile(snapshotOf(home), 'utf8'));
+	for (const [table, entries] of snapshot.indexes) if (!WAYS_TO_FIND.includes(table)) for (const { key, value } of entries) {
+		if (typeof key !== 'string' || typeof value !== 'string') throw new Error(`snapshot.json has a form this file does not know (${table}); teach it before trusting the comparison`);
+		add(table, Buffer.from(key, 'hex'), Buffer.from(value, 'hex'));
 	}
 	return rows;
 }
 
 /**
- * Lets a program write its whole snapshot anew. It does that at a stop only when
- * nobody is connected; after any other stop the file is an older one, and
- * comparing it would compare the past with itself.
+ * Starts and stops a program once. A version with a log writes its whole snapshot
+ * anew only when nobody is connected at a stop; after any other stop the file is
+ * an older one, and comparing it would compare the past with itself.
  */
 export async function settle(program, home) {
-	const file = `${home}/data/wabidb/projections/snapshot.json`;
-	const before = await readFile(file, 'utf8').catch(() => '');
+	const height = async () => Number(/"watermark":(\d+)/.exec(await readFile(snapshotOf(home), 'utf8').catch(() => ''))?.[1] ?? -1);
+	const before = await height();
 	await stop(await start(program, home));
-	const height = text => Number(/^\{"watermark":(\d+)/.exec(text)?.[1] ?? -1);
-	const after = await readFile(file, 'utf8');
-	const database = new DatabaseSync(`${home}/data/wabidb/projections/read-model.sqlite3`, { readOnly: true });
+	if (inOneFile(home)) return;
+	const after = await height(), database = new DatabaseSync(databaseOf(home), { readOnly: true });
 	const { seq } = database.prepare('select max(seq) as seq from applied_commit_seq').get();
 	database.close();
-	if (height(after) < height(before) || height(after) !== seq) throw new Error(`the snapshot of ${home} stands at ${height(after)}, the messages at ${seq}: it was not written at the stop`);
+	if (after < before || after !== seq) throw new Error(`the snapshot of ${home} stands at ${after}, the messages at ${seq}: it was not written at the stop`);
 }
+/** Changes the entries of one table, `{ key, value }` in hex, as an update that forgot a record would. */
+export async function changeRows(home, table, change) {
+	if (!inOneFile(home)) {
+		const snapshot = JSON.parse(await readFile(snapshotOf(home), 'utf8'));
+		change(snapshot.indexes.find(([name]) => name === table)[1]);
+		await writeFile(snapshotOf(home), JSON.stringify(snapshot));
+		return;
+	}
+	const database = new DatabaseSync(databaseOf(home)), entries = await rowsOf(home, table);
+	change(entries);
+	database.exec(`begin; delete from "${table}"`);
+	const insert = database.prepare(`insert into "${table}" (k, v) values (?, ?)`);
+	for (const { key, value } of entries) insert.run(Buffer.from(key, 'hex'), Buffer.from(value, 'hex'));
+	database.exec('commit');
+	database.close();
+}
+/** The entries of one table, `{ key, value }` in hex. */
+export async function rowsOf(home, table) {
+	if (!inOneFile(home)) return JSON.parse(await readFile(snapshotOf(home), 'utf8')).indexes.find(([name]) => name === table)[1];
+	const database = new DatabaseSync(databaseOf(home), { readOnly: true });
+	const entries = database.prepare(`select k, v from "${table}" order by k`).all().map(({ k, v }) => ({ key: Buffer.from(k).toString('hex'), value: Buffer.from(v).toString('hex') }));
+	database.close();
+	return entries;
+}
+/** Runs one statement on the messages, rooms or members. */
+export function changeDatabase(home, statement, ...values) {
+	const database = new DatabaseSync(databaseOf(home));
+	const { changes } = database.prepare(statement).run(...values);
+	database.close();
+	if (!changes) throw new Error('nothing was spoiled');
+}
+
 /** Every row as this program itself writes it, from a copy that nobody was connected to. */
 export async function rowsWrittenBy(program, home) {
 	const copy = await copyHome(home, `${home}-rows`);
+	if (!inOneFile(copy)) await settle(program, copy);
+	const rows = await storedRows(copy);
+	await throwAway(copy);
+	return rows;
+}
+
+/** Every row as NEW reads it from the log alone, without the files beside it, in the folder of a version that had a log. */
+export async function rowsFromTheLog(program, home) {
+	const copy = await copyHome(home, `${home}-from-log`);
+	for (const name of await readdir(`${engine(copy)}/projections`)) await rm(`${engine(copy)}/projections/${name}`);
 	await settle(program, copy);
 	const rows = await storedRows(copy);
 	await throwAway(copy);
 	return rows;
 }
 
-/** Every row as NEW builds it again from the log alone: what a damaged log would no longer give back. */
-export async function rowsFromTheLog(program, home) {
-	const copy = await copyHome(home, `${home}-from-log`), folder = `${copy}/data/wabidb/projections`;
-	for (const name of await readdir(folder)) await rm(`${folder}/${name}`);
-	await settle(program, copy);
-	const rows = await storedRows(copy);
-	await throwAway(copy);
-	return rows;
+/**
+ * The way back that keeps everything (docs/deployment/BACKUP_AND_RECOVERY.md,
+ * "The move into one database"): the newer version writes the files of the one
+ * before it, and what it prints is then done. Returns where the newer data stands.
+ */
+export async function goBackToTheLog(program, home) {
+	const written = `${home}/older-files`, aside = `${home}/set-aside`;
+	const { status, stdout, stderr } = spawnSync(program, ['--data-dir', `${home}/data`, '--write-older-files', written], { cwd: home, env: serverSettings(home), encoding: 'utf8' });
+	assert.equal(status, 0, `the older files are not written: ${stderr}`);
+	assert.match(stdout, /Written and compared, up to change \d+/);
+	await mkdir(aside);
+	for (const name of await readdir(engine(home))) if (/^(wabi\.sqlite3.*|projections|before-sqlite)$/.test(name)) await rename(`${engine(home)}/${name}`, `${aside}/${name}`);
+	for (const name of await readdir(written)) await rename(`${written}/${name}`, `${engine(home)}/${name}`);
+	return aside;
 }
 
 /** Of these messages, those that a STOPPED copy does not hold with the text they were sent with. */
 export function notStored(home, messages) {
-	const database = new DatabaseSync(`${home}/data/wabidb/projections/read-model.sqlite3`, { readOnly: true });
+	const database = new DatabaseSync(databaseOf(home), { readOnly: true });
 	const find = database.prepare('select record from messages where message_id = ?');
 	const lost = messages.filter(({ id, text }) => { const row = find.get(id); return !row || !Buffer.from(row.record).includes(Buffer.from(text)); });
 	database.close();

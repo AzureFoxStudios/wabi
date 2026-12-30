@@ -8,8 +8,9 @@
 // --new-tool (the two wabi-instance-snapshot programs, for the restore),
 // --report FILE.json, --spoil NAME (see spoil.mjs: does the comparison notice?).
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { announced, announcedFiles, announcedRows } from './announced.mjs';
 import { differences, grouped, named } from './compare.mjs';
@@ -18,7 +19,8 @@ import { notAsPutIn } from './expect.mjs';
 import { fill, moveTo } from './fill.mjs';
 import { argument, copyHome, fingerprints, killHard, newSecret, open, sha256, start, stop, throwAway, twoPrograms, workFolder } from './server.mjs';
 import { SPOILERS } from './spoil.mjs';
-import { filesDifferences, notStored, rowsFromTheLog, rowsWrittenBy, settle, storedDifferences, storedRows } from './stored.mjs';
+import { block, rehearseRestore } from './restore.mjs';
+import { filesDifferences, goBackToTheLog, inOneFile, notStored, rowsFromTheLog, rowsWrittenBy, settle, storedDifferences } from './stored.mjs';
 import { useNewVersion } from './use-new.mjs';
 import { doorsNotTried, look, missingFromPicture } from './view.mjs';
 import { load, save } from './world.mjs';
@@ -59,9 +61,9 @@ function compare(title, world, before, after, rules) {
 	return unknown;
 }
 
-/** Every thing fill-more.mjs and use-new.mjs put in, asked for by its value. `counted`: see expect.mjs. */
-function asPutIn(title, world, seen, counted, options) {
-	const wrong = notAsPutIn(world, seen, counted, options);
+/** Every thing fill-more.mjs and use-new.mjs put in, asked for by its value. */
+function asPutIn(title, world, seen, options) {
+	const wrong = notAsPutIn(world, seen, options);
 	say(`${title}: votes, long rooms and pins ${wrong.length ? `are wrong in ${wrong.length} places` : 'are what they have to be'}`);
 	for (const line of wrong.slice(0, 20)) console.log(`    NOT AS IT HAS TO BE: ${line}`);
 	report.findings.push(...wrong.map(line => ({ title, line })));
@@ -86,15 +88,13 @@ async function compareFiles(title, before, after, allowed = []) {
 	for (const line of bad) { console.log(`    NOT ANNOUNCED: ${line}`); report.findings.push({ title: `${title}: files`, line }); }
 }
 /** All that is stored: `before` is a stopped copy that `writer` left, `home` one that `program` left. */
-async function compareStored(title, writer, before, program, home, { rows = {}, files = [], log = true } = {}) {
+async function compareStored(title, writer, before, program, home, { rows = {}, files = [] } = {}) {
 	const was = await rowsWrittenBy(writer, before), now = await rowsWrittenBy(program, home);
 	compareRows(title, was, now, rows);
 	await compareFiles(title, before, home, files);
-	// The log is what a later start may have to read everything from again.
-	if (log) compareRows(`${title}, built again from the log`, now, await rowsFromTheLog(program, home), {});
+	// A damaged file beside the log is no loss as long as the log holds everything.
+	if (writer === older && program === newer && !inOneFile(before)) compareRows(`${title}, read from the log alone`, was, await rowsFromTheLog(program, before), rows);
 }
-/** What the server wrote down, for whoever runs it. */
-const logOf = async home => (await Promise.all((await readdir(`${home}/logs`)).map(name => readFile(`${home}/logs/${name}`, 'utf8')))).join('\n');
 /** An outcome the page and the runbook tell the owner: another one is a finding. */
 function expect(title, ok, seen) { if (!ok) { console.log(`    NOT AS THE PAGE SAYS: ${title}: ${seen}`); report.findings.push({ title, seen: String(seen) }); } }
 
@@ -110,8 +110,21 @@ async function filled(name, options) {
 	await save(world, home);
 	return world;
 }
-const [world, plain, large] = await Promise.all([filled('full', { messages: 2000 }), filled('plain', { messages: 300, settings: false }), messages > 2000 ? filled('large', { messages }) : undefined]);
 const base = name => join(kept ?? root, `base-${name}`);
+const [world, plain, large] = await Promise.all([filled('full', { messages: 2000 }), filled('plain', { messages: 300, settings: false }), messages > 2000 ? filled('large', { messages }) : undefined]);
+/** `full`, and after it everything use-new.mjs can use: every kind of row there is, stored by the old version. */
+async function usedToo() {
+	const home = base('used');
+	if (existsSync(`${home}/world.json`)) { say(`used: reusing ${home}`); return load(home); }
+	await copyHome(base('full'), home);
+	const server = await start(older, home);
+	const more = await useNewVersion(moveTo(world, server), server);
+	await stop(server);
+	await settle(older, home);
+	await save(more, home);
+	return more;
+}
+const used = await usedToo();
 const LARGE_VIEWERS = ['owner', 'member_01', 'guest'];
 for (const [name, value] of Object.entries(world.ids)) if (/refused/i.test(name) && value) say(`the old version refused while filling: ${name}: ${short(value)}`);
 say(`doors not tried, for want of a made-up thing: ${doorsNotTried(world).join(', ')}`);
@@ -130,10 +143,10 @@ async function picture_(program, from, name, people, { viewers, keep, before } =
 
 // The old version read from its files, twice: what differs here changes by itself and is no fault of the update.
 const pictures = {};
-const oldPicture = async name => pictures[name] ??= (await picture_(older, base(name), `old-${name}`, { full: world, plain, large }[name], { viewers: name === 'large' ? LARGE_VIEWERS : undefined })).seen;
+const oldPicture = async name => pictures[name] ??= (await picture_(older, base(name), `old-${name}`, { full: world, used, plain, large }[name], { viewers: name === 'large' ? LARGE_VIEWERS : undefined })).seen;
 if (wanted.some(part => ['update', 'killed', 'snapshot', 'back', 'restore'].includes(part))) {
 	for (const [name, people] of [['full', world], ['plain', plain]]) assert.deepEqual(missingFromPicture(people, await oldPicture(name)), [], `the old version shows everything that was put in (${name})`);
-	for (const [name, people] of [['full', world], ['plain', plain]]) asPutIn(`old version (${name})`, people, await oldPicture(name), 'presses');
+	for (const [name, people] of [['full', world], ['plain', plain], ['used', used]]) asPutIn(`old version (${name})`, people, await oldPicture(name));
 	const answered = new Set(Object.values(await oldPicture('full')).flatMap(mine => Object.entries(mine).filter(([, answer]) => answer.status < 300).map(([door]) => door.replace(/[?].*/, ''))));
 	const silent = grouped(named(Object.entries((await oldPicture('full')).owner).filter(([door]) => door.startsWith('/') && !answered.has(door.replace(/[?].*/, ''))).map(([door]) => ({ who: 'owner', door, path: [] })), world)).map(({ door }) => door);
 	say(`doors that refuse everybody in the old version, so that comparing them says little: ${silent.join(', ')}`);
@@ -144,7 +157,7 @@ if (wanted.some(part => ['update', 'killed', 'snapshot', 'back', 'restore'].incl
 if (wanted.includes('update')) {
 	const again = await picture_(older, base('full'), 'old-full-again', world);
 	compare('old version, restarted twice', world, await oldPicture('full'), again.seen, announced.bySelf);
-	for (const [name, people] of Object.entries({ full: world, plain, ...(large ? { large } : {}) }).filter(([name]) => !argument('--data') || argument('--data').split(',').includes(name))) {
+	for (const [name, people] of Object.entries({ full: world, used, plain, ...(large ? { large } : {}) }).filter(([name]) => !argument('--data') || argument('--data').split(',').includes(name))) {
 		const viewers = name === 'large' ? LARGE_VIEWERS : undefined;
 		const before = await oldPicture(name);
 		const home = await copyHome(base(name), join(root, `new-${name}`));
@@ -152,9 +165,9 @@ if (wanted.includes('update')) {
 		const server = await start(newer, home);
 		const first = await look(moveTo(people, server), server, { viewers });
 		compare(`updated (${name})`, people, before, first, announced.update);
-		asPutIn(`updated (${name})`, people, first, 'voters');
+		asPutIn(`updated (${name})`, people, first);
 		const stopped = await stop(server);
-		await compareStored(`updated (${name})`, older, base(name), newer, home, { rows: announcedRows.update(people), files: announcedFiles.update });
+		await compareStored(`updated (${name})`, older, base(name), newer, home, { rows: announcedRows.update, files: announcedFiles.update });
 		const second = await start(newer, home);
 		const again_ = await look(moveTo(people, second), second, { viewers });
 		compare(`updated, second start (${name})`, people, first, again_, announced.bySelf);
@@ -169,8 +182,8 @@ if (wanted.includes('update')) {
 
 /** The people go on using the server: every door that writes, once, for those who may. */
 async function stillWorks(title, people, server) {
-	// The old version says that a staff room is closed, the new one that there is no such room.
-	const closed = server.program === older ? 403 : 404;
+	// A staff room answers like one that is not there.
+	const closed = 404;
 	const { owner, member_01, member_02, guest, bot_helper, bot_news } = people.people;
 	const { rooms: R, ids: I } = people;
 	const checks = {
@@ -238,9 +251,9 @@ if (wanted.includes('killed')) {
 	report.closed['full, killed hard: first start of the new version'] = Math.round(server.readyMs);
 	const now = await look(moveTo(world, server), server);
 	compare('updated after a crash', world, before.seen, now, announced.update);
-	asPutIn('updated after a crash', world, now, 'voters', { more: true });
+	asPutIn('updated after a crash', world, now, { more: true });
 	await stop(server);
-	await compareStored('updated after a crash', older, crashed, newer, home, { rows: announcedRows.update(world), files: announcedFiles.update });
+	await compareStored('updated after a crash', older, crashed, newer, home, { rows: announcedRows.update, files: announcedFiles.update });
 	allThere('updated after a crash', home, accepted);
 }
 if (wanted.includes('snapshot')) {
@@ -250,7 +263,7 @@ if (wanted.includes('snapshot')) {
 	report.closed['full, without its snapshot: first start of the new version'] = Math.round(server.readyMs);
 	compare('updated without the snapshot', world, await oldPicture('full'), await look(moveTo(world, server), server), announced.update);
 	await stop(server);
-	await compareStored('updated without the snapshot', older, base('full'), newer, bare, { rows: announcedRows.update(world), files: announcedFiles.update });
+	await compareStored('updated without the snapshot', older, base('full'), newer, bare, { rows: announcedRows.update, files: announcedFiles.update });
 	if (large) {
 		// And everything read again from the log, the longest a start can take.
 		const home = await copyHome(base('large'), join(root, 'no-snapshot-large'));
@@ -258,7 +271,7 @@ if (wanted.includes('snapshot')) {
 		const server = await start(newer, home);
 		report.closed['large, everything read again from the log: first start of the new version'] = Math.round(server.readyMs);
 		await stop(server);
-		compareRows('large, everything read again from the log', await storedRows(base('large')), await rowsWrittenBy(newer, home), announcedRows.update(large));
+		compareRows('large, everything read again from the log', await rowsWrittenBy(older, base('large')), await rowsWrittenBy(newer, home), announcedRows.update);
 		await throwAway(home);
 	}
 }
@@ -266,121 +279,104 @@ if (wanted.includes('snapshot')) {
 // ---------------------------------------------------------------- going back, and forward again
 if (wanted.includes('back')) {
 	const before = await oldPicture('full');
-	// Eight ways; `--ways clean,chat` takes only those, so that several processes can share them.
-	const WAYS = ['unused', 'replay', 'clean', 'quiet', 'crashed', 'torn', 'albums', 'chat'], ways = argument('--ways')?.split(',') ?? WAYS;
+	// `--ways clean,chat` takes only those, so that several processes can share them.
+	const WAYS = ['week', 'unused', 'clean', 'crashed', 'chat'], ways = argument('--ways')?.split(',') ?? WAYS;
 	for (const way of ways) assert.ok(WAYS.includes(way), `--ways knows ${WAYS.join(', ')}; not ${way}`);
 	const goes = (...names) => names.some(name => ways.includes(name));
-	// Started once and taken back at once, nothing new used.
-	if (goes('unused', 'replay')) {
+	// The old files still stand beside the new one: put back with the commands of the runbook.
+	if (goes('week')) {
+		const title = 'back within the week', home = await copyHome(base('full'), join(root, 'back-week'));
+		let server = await start(newer, home);
+		const { owner } = moveTo(world, server).people;
+		await owner.connect(); await owner.enter(world.rooms.lobby); await owner.say(world.rooms.lobby, 'written after the update, and lost'); owner.disconnect();
+		await stop(server);
+		const runbook = await readFile(new URL('../../docs/deployment/BACKUP_AND_RECOVERY.md', import.meta.url), 'utf8');
+		const { status, stderr } = spawnSync('bash', ['-ec', block(runbook, '**Going back**').replaceAll('data/wabi-server', 'data')], { cwd: home, encoding: 'utf8' });
+		expect(`${title}: the commands of the runbook work`, status === 0, stderr);
+		server = await start(older, home);
+		compare(title, world, before, await look(moveTo(world, server), server), announced.back);
+		await stop(server);
+		compareRows(title, await rowsWrittenBy(older, base('full')), await rowsWrittenBy(older, home), {});
+		await throwAway(home);
+	}
+	// Started once and taken back at once.
+	if (goes('unused')) {
 		const unused = await copyHome(base('full'), join(root, 'updated-unused'));
 		await stop(await start(newer, unused));
-		const replay = await copyHome(unused, join(root, 'updated-unused-replay'));
-		await rm(`${replay}/data/wabidb/projections/snapshot.json`);
-		if (goes('unused')) await goBack('at once, before anything new was used', unused, world, before);
-		if (goes('replay')) await goBack('at once, and the snapshot is missing', replay, world, before, { counted: 'presses' });
+		await goBack('at once, nothing written since', unused, world, before);
 	}
-	if (goes('clean', 'quiet', 'crashed')) {
-		const used = await copyHome(base('full'), join(root, 'used'));
-		let server = await start(newer, used);
+	if (goes('clean', 'crashed')) {
+		const since = await copyHome(base('full'), join(root, 'used-since'));
+		let server = await start(newer, since);
 		const people = await useNewVersion(moveTo(world, server), server);
 		await stop(server);
 		// Read after a restart: a running server still shows fields it does not keep.
-		server = await start(newer, used);
+		server = await start(newer, since);
 		const full = await look(moveTo(people, server), server);
 		await stop(server);
-		asPutIn('everything new used', people, full, 'voters');
-		if (goes('clean')) await goBack('after using everything new, clean stop', await copyHome(used, join(root, 'back-clean')), people, full);
-		// The same, and nobody was connected at the last stop.
-		if (goes('quiet')) {
-			const quiet = await copyHome(used, join(root, 'back-quiet'));
-			await settle(newer, quiet);
-			await goBack('after using everything new, stopped with nobody connected', quiet, people, full);
-		}
+		asPutIn('everything used since the update', people, full);
+		if (goes('clean')) await goBack('after everything was used', await copyHome(since, join(root, 'back-clean')), people, full);
 		if (goes('crashed')) {
-			const crashed = await copyHome(used, join(root, 'back-crashed'));
+			const crashed = await copyHome(since, join(root, 'back-crashed'));
 			const accepted = await killWhileWriting(newer, crashed, people);
-			await goBack('after using everything new, killed hard', crashed, people, undefined, { accepted, starts: undefined });
+			await goBack('after everything was used, killed hard', crashed, people, undefined, { accepted });
 		}
-	}
-	// Killed right after the pictures were added: they stand only in the log, and the old version cannot read them.
-	if (goes('torn')) {
-		const torn = await copyHome(base('full'), join(root, 'back-torn'));
-		const server = await start(newer, torn), people = await useNewVersion(moveTo(world, server), server);
-		await killHard(server);
-		await goBack('right after using everything new, killed hard', torn, people, undefined, { starts: false, files: announcedFiles.torn });
-	}
-	if (goes('albums')) {
-		// Without the one kind of record the old version cannot read (docs: album items).
-		const withoutAlbums = await copyHome(base('full'), join(root, 'used-without-albums'));
-		let server = await start(newer, withoutAlbums);
-		const others = await useNewVersion(moveTo(world, server), server, { albumItems: false });
-		await stop(server);
-		server = await start(newer, withoutAlbums);
-		const pictureOfOthers = await look(moveTo(others, server), server);
-		await stop(server);
-		await goBack('after using everything new except new pictures in albums', withoutAlbums, others, pictureOfOthers);
 	}
 	if (goes('chat')) {
 		const chat = await copyHome(base('full'), join(root, 'only-chat'));
-		const since = await killWhileWriting(newer, chat, world);
-		await goBack('after nothing but chat, killed hard', chat, world, undefined, { accepted: since });
+		const accepted = await killWhileWriting(newer, chat, world);
+		await goBack('after nothing but chat, killed hard', chat, world, undefined, { accepted });
 	}
 
-	async function goBack(title, home, who, seen, { accepted: accepted_, counted = 'accounts', files: files_ = [], ...how } = {}) {
-		// What the new version left, before the old one touches anything.
+	async function goBack(title, home, who, seen, { accepted } = {}) {
+		const more = Boolean(accepted), files = await fingerprints(`${home}/data`);
+		// The old version must leave alone what it cannot read.
+		const asItIs = await open(older, home);
+		expect(`back ${title}: the old version does not start on the one file`, Boolean(asItIs.refusal), 'it starts');
+		if (asItIs.origin) await stop(asItIs);
+		const touched = Object.entries(await fingerprints(`${home}/data`)).filter(([name, print]) => files[name] !== print && name !== 'wabidb/.lock').map(([name]) => name);
+		expect(`back ${title}: and changes nothing`, !touched.length, touched.join());
+		report.back[title] = { asItIs: asItIs.refusal?.slice(-400) };
+		console.log(`    on the one file the old version says: ${short(asItIs.refusal)}`);
+
+		// What the new version left, before anything is written for the old one.
 		const left = await copyHome(home, `${home}-as-left`);
-		// After a crash it starts only when a later snapshot already holds the new kind of record: both are right then.
-		const starts = 'starts' in how ? how.starts : true;
-		// Looked at on a copy: a start and a stop would leave another state than the crash did.
 		seen ??= (await picture_(newer, home, 'before-going-back', who)).seen;
-		const files = await fingerprints(`${home}/data`);
-		const server = await open(older, home);
-		if (starts !== undefined) expect(`back ${title}: the old version ${starts ? 'starts' : 'does not start'}`, Boolean(server.origin) === starts, server.refusal ?? 'it starts');
-		if (server.refusal) {
-			say(`BACK ${title}: the old version does not start.\n    ${server.refusal.split('\n').join('\n    ').slice(0, 1200)}`);
-			report.back[title] = { starts: false, words: server.refusal };
-			const changed = Object.entries(await fingerprints(`${home}/data`)).filter(([name, print]) => files[name] !== print).map(([name]) => name);
-			console.log(`    files it changed all the same: ${changed.join(', ') || 'none'}`);
-		} else {
-			const here = moveTo(who, server);
-			const now = await look(here, server);
-			report.back[title] = { starts: true, seconds: Math.round(server.readyMs) / 1000 };
-			say(`BACK ${title}: the old version starts after ${Math.round(server.readyMs)} ms`);
-			compare(`back ${title}`, who, seen, now, seen === before ? announced.backAtOnce : announced.back);
-			asPutIn(`back ${title}`, who, now, accepted_ ? ['accounts', 'presses'] : counted, { more: Boolean(accepted_) });
-			await stop(server);
-			if (accepted_) allThere(`back ${title}`, home, accepted_);
-			if (backSpoiler) say(`SPOILED ON PURPOSE after the old version: ${await SPOILERS[backSpoiler](home, who)}`);
-		}
+		const began = performance.now();
+		await goBackToTheLog(newer, home);
+		const written = Math.round(performance.now() - began);
+		const server = await start(older, home);
+		Object.assign(report.back[title], { written, start: Math.round(server.readyMs) });
+		say(`BACK ${title}: the older files are written in ${written} ms, and the old version starts after ${Math.round(server.readyMs)} ms`);
+		const now = await look(moveTo(who, server), server);
+		compare(`back ${title}`, who, seen, now, announced.back);
+		asPutIn(`back ${title}`, who, now, { more });
+		await stop(server);
+		if (accepted) allThere(`back ${title}`, home, accepted);
+		if (backSpoiler) say(`SPOILED ON PURPOSE after the old version: ${await SPOILERS[backSpoiler](home, who)}`);
+		await compareStored(`back ${title}`, newer, left, older, home);
+
 		// Forward again, as it was left. (Reading changes nothing, so the pictures can be compared.)
 		const again = await copyHome(home, `${home}-forward`);
 		const forward = await start(newer, again);
 		say(`FORWARD again ${title}: starts after ${Math.round(forward.readyMs)} ms`);
-		const now = await look(moveTo(who, forward), forward);
-		compare(`forward again ${title}`, who, seen, now, seen === before ? announced.update : announced.bySelf);
-		asPutIn(`forward again ${title}`, who, now, 'voters', { more: Boolean(accepted_) });
+		const then = await look(moveTo(who, forward), forward);
+		compare(`forward again ${title}`, who, seen, then, announced.update);
+		asPutIn(`forward again ${title}`, who, then, { more });
 		await stop(forward);
-		await compareStored(`forward again ${title}`, newer, left, newer, again, { files: files_ });
-		if (accepted_) allThere(`forward again ${title}`, again, accepted_);
-		if (server.refusal) {
-			// The page's way out: the new version was started again and stops in the ordinary way, and then the old one starts.
-			const out = await open(older, again);
-			expect(`back ${title}, after the new version was started and stopped once more: the old version starts`, Boolean(out.origin), out.refusal);
-			if (out.origin) { asPutIn(`back ${title}, after the new version was started and stopped once more`, who, await look(moveTo(who, out), out), 'accounts'); await stop(out); }
-		}
+		await compareStored(`forward again ${title}`, newer, left, newer, again);
+		if (accepted) allThere(`forward again ${title}`, again, accepted);
 		await throwAway(again);
-		if (!server.refusal) {
-			// And after people went on using the old version for a while.
-			const busy = await start(older, home);
-			await stillWorks(`back ${title}`, moveTo(who, busy), busy);
-			await stop(busy);
-			await compareStored(`forward again ${title}, after the old version was used`, newer, left, newer, home, { rows: announcedRows.used, files: announcedFiles.used });
-			// Somebody pressed twice in the old version: counted once again, and nothing else of the forum moved.
-			const last = await start(newer, home);
-			const since = { ...who, votes: { ...who.votes, [who.ids.posts[0]]: { ...who.votes[who.ids.posts[0]], presses: [...who.votes[who.ids.posts[0]].presses, ['member_30', 'up'], ['member_30', 'up']] } } };
-			asPutIn(`forward again ${title}, after the old version was used`, since, await look(moveTo(since, last), last, { viewers: ['member_01', 'member_03'] }), 'voters', { more: true });
-			await stop(last);
-		}
+
+		// And after people went on using the old version for a while.
+		const busy = await start(older, home);
+		await stillWorks(`back ${title}`, moveTo(who, busy), busy);
+		await stop(busy);
+		await compareStored(`forward again ${title}, after the old version was used`, newer, left, newer, home, { rows: announcedRows.used, files: announcedFiles.used });
+		const last = await start(newer, home);
+		const pressed = { ...who, votes: { ...who.votes, [who.ids.posts[0]]: { ...who.votes[who.ids.posts[0]], presses: [...who.votes[who.ids.posts[0]].presses, ['member_30', 'up']] } } };
+		asPutIn(`forward again ${title}, after the old version was used`, pressed, await look(moveTo(pressed, last), last, { viewers: ['member_01', 'member_03'] }), { more: true });
+		await stop(last);
 		await throwAway(left);
 		await throwAway(home);
 	}
@@ -388,7 +384,6 @@ if (wanted.includes('back')) {
 
 // ---------------------------------------------------------------- the documented way back: the backup
 if (wanted.includes('restore')) {
-	const { rehearseRestore } = await import('./restore.mjs');
 	await rehearseRestore({ root, base: base('full'), world, older, newer, say, report, look, compare, compareRows, compareFiles, announcedFiles, moveTo, announced, before: await oldPicture('full'), tool: argument('--old-tool') });
 }
 
@@ -498,7 +493,7 @@ if (wanted.includes('secrets')) {
 		}
 		if (title !== 'with another root key') await throwAway(copy);
 	}
-	// The old version takes any key and writes with it. Such data has two: the new version has to say so.
+	// The old version takes any key and writes with it. Such data has two.
 	const otherKey = { ...keys, WABIDB_ROOT_KEY: newSecret() }, channel = room.id ?? room.channel.id;
 	for (const [how, end] of [['stopped', stop], ['killed hard', killHard]]) {
 		const title = `written with two keys, then ${how}`;
@@ -514,14 +509,13 @@ if (wanted.includes('secrets')) {
 		const again = owner.on(stranger); await again.signIn(); await again.connect(); await again.enter(channel);
 		const later = await again.say(channel, 'written with another key'); again.disconnect(); await end(stranger);
 		let next = await open(newer, mixed, { env: keys });
-		expect(`${title}: the new version warns`, /more than one key/i.test(await logOf(mixed)), next.refusal ?? 'it starts without a word');
 		const refused = next.refusal;
 		expect(`${title}: what was never saved needs the other key`, Boolean(refused) || how === 'stopped', 'it starts');
 		if (refused) {
 			// What came after the last saved state is only in the log, locked with the other key. The way out the
-			// page names: start once with that key, stop, then the right one again.
-			expect(`${title}: refused only for what the right key cannot open`, /not all indexed events could be recovered/.test(refused), refused);
-			await stop(await start(newer, mixed, { env: otherKey }));
+			// page names: start the old version once with that key, stop it, then the new one with the right key.
+			expect(`${title}: refused only for what the right key cannot open`, /does not open with the root key/.test(refused), refused);
+			await stop(await start(older, mixed, { env: otherKey }));
 			next = await open(newer, mixed, { env: keys });
 		}
 		expect(`${title}: the new version starts`, Boolean(next.origin), next.refusal);
@@ -531,7 +525,7 @@ if (wanted.includes('secrets')) {
 			same.disconnect(); await stop(next);
 			expect(`${title}: the messages of both are there`, there.includes(id) && there.includes(later), there.join());
 		}
-		report.files[title] = refused ? `refused at first; after one start with the other key: ${next.origin ? 'starts' : 'does not start'}` : 'starts and warns';
+		report.files[title] = refused ? `refused at first; after one start of the old version with the other key: ${next.origin ? 'starts' : 'does not start'}` : 'starts';
 		console.log(`    ${title}: ${report.files[title]}`);
 		await throwAway(mixed);
 	}

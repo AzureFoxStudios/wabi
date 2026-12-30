@@ -286,7 +286,7 @@ export async function fill(server, { messages = 2000, settings = true, say = () 
 	for (const id of [I.thread, first, second]) world.votes[id] = { room: 'forum', thread: I.thread, presses: [] };
 	for (const name of ['member_01', 'member_03', 'member_05']) await press(world, first, name, 'up');
 	await press(world, second, 'member_06', 'down');
-	// The old version counts every press: here one person pressed four times, and one changed their mind.
+	// One person pressed four times, and one changed their mind.
 	for (let time = 0; time < 4; time++) await press(world, I.thread, 'member_07', 'up');
 	for (const direction of ['up', 'down']) await press(world, I.thread, 'member_03', direction);
 	await P.member_01.post(`/api/forum/${R.forum}/threads/${I.thread}/posts/${first}/solution`);

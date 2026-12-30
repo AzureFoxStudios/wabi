@@ -784,6 +784,7 @@ async fn badge_readback_failure_reports_uncertainty_without_empty_broadcast_or_s
     state.wdb.engine().change_tables(|state| state.insert("user_badges", key, "BADGE-CORRUPTION-CANARY")).await.unwrap();
     assert!(state.wdb.list_user_badges(member).await.is_err());
 
+    let projection = state.wdb.engine().projection_state();
     for (event, assigned) in [("assign-badge", true), ("remove-badge", false)] {
         let before = projection.applied_commit_seq();
         let request_id = format!("readback-{event}");

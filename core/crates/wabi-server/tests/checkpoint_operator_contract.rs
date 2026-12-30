@@ -550,7 +550,7 @@ async fn signed_source_route_uses_actual_capture_and_preserves_old_schemas_after
     );
     assert_eq!(
         verified.claims().bootstrap_fingerprint,
-        state.wdb.engine().replica_fingerprint()
+        state.wdb.engine().root_key_name()
     );
     assert_eq!(body["claims"]["allocation"], json!({"kind":"unknown"}));
     for private in [

@@ -6,16 +6,13 @@ import assert from 'node:assert/strict';
 import { idOf } from './fill.mjs';
 import { together } from './client.mjs';
 
-/**
- * Every press of a vote button is written down with who pressed. The old
- * version counts presses, the new one voters (expect.mjs works out both).
- */
+/** Every press of a vote button that changed something is written down with who pressed (expect.mjs counts them). */
 export async function press(world, post, who, direction) {
 	const { room, thread } = world.votes[post];
 	const answer = await world.people[who].post(`/api/forum/${world.rooms[room]}/threads/${thread}/posts/${post}/vote`, { direction });
-	// The new version answers with your vote, and stores nothing when you press the same again.
+	// Pressing the same again changes nothing.
 	const before = world.votes[post].presses.filter(([voter]) => voter === who).at(-1)?.[1];
-	if (!('my_vote' in answer && before === direction)) world.votes[post].presses.push([who, direction]);
+	if (before !== direction) world.votes[post].presses.push([who, direction]);
 	return answer;
 }
 
@@ -23,9 +20,8 @@ export async function fillVotes(world) {
 	const { people: P, rooms: R, ids: I } = world;
 	const thread = async (who, room, title) => { const id = idOf(await who.post(`/api/forum/${R[room]}/threads`, { title, body: 'A made-up vote.', tags: [], category: 'questions' }), 'thread', 'post'); world.votes[id] = { room, thread: id, presses: [] }; return id; };
 	const reply = async (who, room, inside, body) => { const id = idOf(await who.post(`/api/forum/${R[room]}/threads/${inside}/posts`, { body, tags: [] }), 'post'); world.votes[id] = { room, thread: inside, presses: [] }; return id; };
-	// Removed with its votes: no screen shows it, but its votes are still rows of the database.
-	world.votesGone = {};
-	const gone = id => { world.votesGone[id] = world.votes[id]; delete world.votes[id]; };
+	// Removed with its votes: no screen shows it any more.
+	const gone = id => { delete world.votes[id]; };
 
 	I.voteThread = await thread(P.member_02, 'forum', 'Which seeds?');
 	I.votePosts = [I.voteThread]; for (const body of ['Beans.', 'Peas.', 'Corn.', 'Nothing.']) I.votePosts.push(await reply(P.member_03, 'forum', I.voteThread, body));
@@ -58,7 +54,7 @@ export async function fillVotes(world) {
 
 /**
  * Files and where each is used. `upload(key, who, room, number)` puts a picture in, `item` one into an album.
- * What the new version does with them is in use-new.mjs; here they only have to be there.
+ * What happens to them is in use-new.mjs; here they only have to be there.
  */
 export async function fillUses(world, { upload, item, speak }) {
 	const { people: P, rooms: R, ids: I, files } = world;
@@ -94,13 +90,12 @@ export async function fillLongChats(world) {
 	far.dm_readable = await talk('dm_readable', ['member_01', 'member_03'], 230, plain('dm_readable'));
 	far.group_readable = await talk('group_readable', ['member_01', 'member_03', 'member_05'], 130, plain('group_readable'));
 	far.dm_secret = await talk('dm_secret', ['member_01', 'member_02'], 120, (who, text) => who.whisper(R.dm_secret, text));
-	// The beginning of the long community room, which the old version stores and never shows.
+	// The beginning of the long community room, far behind the page that everybody sees first.
 	far.long = await talk('long', ['member_01', 'member_02'], 12, plain('long'));
 	const change = async (room, ids) => {
 		await P.member_01.ask('edit-message', { channelId: R[room], messageId: ids[2], newText: `line 2 of ${room}, changed` }, 'message-edited', value => value.messageId === ids[2], 'edit-error');
 		await P.member_01.ask('delete-message', { channelId: R[room], messageId: ids[4] }, 'message-deleted', value => value.messageId === ids[4], 'delete-error');
 		await P.member_01.ask('add-emoji-reaction', { channelId: R[room], messageId: ids[6], emojiId: '1F44D' }, 'emoji-reaction-added', value => value.messageId === ids[6], 'reaction-error');
-		// In the old version members pin nothing, not even in their own chats.
 		if (room === 'long') await P.owner.ask('toggle-pin-message', { channelId: R[room], messageId: ids[8] }, 'message-pinned', value => value.messageId === ids[8], 'pin-error');
 	};
 	await P.owner.enter(R.long);

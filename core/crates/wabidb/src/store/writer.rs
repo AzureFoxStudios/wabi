@@ -19,10 +19,10 @@ use super::repeats::Repeats;
 use super::state::{ProjectionState, Undo};
 use super::{Shared, MAX_COMMIT_SEQ};
 use crate::command::{CommandCommit, CommandOutcome};
+use crate::engine::process_lock::ProcessLock;
 use crate::error::{DatabaseFault, Result, WabiError};
 use crate::projections::admission;
 use crate::projections::handler::DispatchTable;
-use std::fs::File;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -72,7 +72,7 @@ pub(crate) struct Writer {
     pub latest_time: LatestTime,
     /// Held until the thread ends: no other server opens the file while the
     /// last change is being saved.
-    pub process_lock: Arc<File>,
+    pub process_lock: ProcessLock,
     /// Since when the write-ahead log could not be emptied.
     pub waited_in_vain: Option<Instant>,
 }

@@ -539,6 +539,8 @@ Until then Wabi kept an encrypted log of every change, with several files beside
 
 **Data older than the summer of 2026**, or from a version that did not know voice mutes yet (before the end of September 2026): when the start refuses and asks for it, start the last version with a log once (Git tag `before-sqlite`), stop it in the ordinary way, and start this one again.
 
+**When the start says that a change does not open with the root key**, the server ran with another root key at the end (a `WABIDB_ROOT_KEY` that was added or changed). Start the version before once with that other key, stop it in the ordinary way, and start this one with the right key.
+
 **Going back**, to the state before the move, within the week:
 
 ```bash
@@ -549,10 +551,12 @@ mv before-sqlite/* .
 rmdir before-sqlite
 ```
 
-Then start the version from before the update. Everything written since is lost. To take it along, run this first, with the server stopped, and follow what it prints:
+Then start the version from before the update. Everything written since is lost. **To keep it**, run this instead, with the server stopped, and do what it prints; it also works after the week:
 
 ```bash
 wabi-server --data-dir data/wabi-server --write-older-files ../older
+# Docker: the new folder has to be inside the data folder, here data/wabi-server/older.
+docker compose run --rm wabi-server --data-dir /data --write-older-files /data/older
 ```
 
 ### What changes by itself with the update of December 2026

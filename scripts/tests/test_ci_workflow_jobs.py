@@ -79,12 +79,12 @@ class CiWorkflowJobsTest(unittest.TestCase):
         self.assertLess(build, block.index(check))
         self.assertLess(build, block.index(test))
 
-    def test_power_loss_job_runs_ignored_crash_injection_tests(self):
+    def test_power_loss_job_runs_the_tests_that_kill_a_process(self):
         block = job_blocks(SERVER).get('power-loss')
         self.assertIsNotNone(block, 'server-checks.yml has no power-loss job')
         self.assertPinnedLikeTestJob(block, (CHECKOUT, RUST))  # wabidb needs no Node
         self.assertIn(
-            'cargo test --locked -p wabidb --features test-harness --lib tests::power_loss -- --ignored',
+            'cargo test --locked -p wabidb --features test-harness --lib\n',
             block,
         )
 

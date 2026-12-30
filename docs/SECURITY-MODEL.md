@@ -100,13 +100,12 @@ in `private_chat_choices_contract.rs`.
   cleared, and nobody else has to wait for it. A bot keeps no copy of its own: a DM with a bot is
   erased when the person deletes it.
 - **This is housekeeping, not confidentiality.** Whoever runs the machine can
-  read the data until it is erased, and the event log and backups keep the
-  original records after that. An `/uploads/` address that somebody copied
+  read the data until it is erased, and backups keep it after that. An `/uploads/` address that somebody copied
   works until the file is erased; see [who can open an uploaded file](#who-can-open-an-uploaded-file).
 - **The record of a direct call** (who started it, when it began and ended) is not shown
   any more to a person who deleted the DM, nor to anybody once it is erased or when
   there is no DM, unless the two are in a call right now. The
-  record itself stays in the database, like the event log, and the next call of the
+  record itself stays in the database, and the next call of the
   two takes its place.
 - **Pins:** in a DM or group everyone who may write there pins any message they
   can see; server rank plays no part. Community channels keep the staff rule.
@@ -1933,8 +1932,8 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   sender's account and name, and the connection details with network
   addresses go only to the recipient's account room `user-<id>`, which staff
   cannot join. The server does not store them, list them, or show them to
-  staff in the app; the test reads the decoded WabiDB event log and scans
-  the plaintext read model and uploads (`realtime_security_contract.rs`
+  staff in the app; the test looks for them in every file of the database
+  and in the uploads (`realtime_security_contract.rs`
   `direct_transfer_offers_reach_only_the_recipient_not_staff`). At the default
   log level they are not logged; if whoever runs the machine turns on trace
   logging (`RUST_LOG=trace`), the WebSocket library (tungstenite's

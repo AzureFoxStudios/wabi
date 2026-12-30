@@ -61,19 +61,22 @@ Do not measure how long a start takes that way, and never the speed.
 
 ## What the rehearsal does
 
-1. **Fills** three servers of OLD through their real doors: `full` (everything,
-   every setting changed), `plain` (nothing changed), `large` (many messages).
+1. **Fills** servers of OLD through their real doors: `full` (everything,
+   every setting changed), `used` (after that also everything in `use-new.mjs`), `plain`
+   (nothing changed), `large` (many messages).
 2. **Looks** as 18 kinds of person: every reading door of
    `docs/audits/authz-routes.json`, every room over the live connection, every
    file. First it checks that what was put in is really shown.
 3. **Updates** a copy and compares every answer, every row of the database,
    every upload byte for byte and every side file value by value. Then again
    after a second start, after a hard kill, and without the snapshot file. Each
-   time the database is also built again from its log alone, which is what a
-   later start may have to do.
-4. **Uses NEW** for everything it can store, **goes back** to OLD, and forward again;
-   once as it was left, once after people used OLD for a while. Only what those
-   people wrote may be new.
+   time NEW also reads everything from the log alone, which is what a damaged
+   file beside the log needs.
+4. **Uses NEW** for everything it can store, **goes back** to OLD, and forward again:
+   once with the old files that still stand beside the new one (the commands are read
+   out of the runbook), and with `--write-older-files` at once, after use, and after a
+   hard kill. OLD has to leave the one file alone. Then people use OLD for a while, and
+   only what they wrote may be new.
 5. **Restores** the backup with the commands of the runbook, read out of the runbook.
 6. **Takes away** each side file and each key, one by one, and cuts each in half.
 7. **Changes the owner**: recovery codes, used and unused, and a handover, before the update, after it, and back.
@@ -88,11 +91,15 @@ ends with an error.
 
 ## Before every update
 
-The rules in `announced.mjs`, the list of new settings and the use of new things
-in `use-new.mjs`, the counts in `expect.mjs`, and the ways to do damage in `spoil.mjs` belong to one pair of
-versions. For the next update: move what is in `use-new.mjs` into `fill.mjs`
-(OLD can do it now), empty the rules `update` and `back`, run, and write a rule
-only for what a document announces.
+What is here now belongs to one pair of versions: OLD is the last one with a log (Git tag
+`before-sqlite`), NEW the first one with a single SQLite file. Both can do the same, so
+nothing may look different.
+
+For the next update: put the use of new things and settings into `use-new.mjs` (and when OLD
+cannot do them, take `used` out of the part `update`), empty the rules `update` and `back` in
+`announced.mjs`, run, and write a rule only for what a document announces. Between two
+versions with the one file, OLD opens what NEW left: take `goBackToTheLog` and the way
+`week` out of the part `back`, and the part `snapshot` as well.
 
 ## What it cannot tell
 

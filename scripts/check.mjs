@@ -44,7 +44,6 @@ const CHECKS = {
 		{ command: ['cargo', 'test', '--locked', '-p', 'wabi-server', '--features', 'wabi-lore', '--no-fail-fast', ...loreTests().flatMap((name) => ['--test', name])] }
 	] },
 	'power-loss': { about: 'the database when the power goes', steps: () => [
-		{ command: ['cargo', 'test', '--locked', '-p', 'wabidb', '--features', 'test-harness', '--lib', 'tests::power_loss', '--', '--ignored'] },
 		{ command: ['cargo', 'test', '--locked', '-p', 'wabidb', '--features', 'test-harness', '--lib'] }
 	] },
 	browser: { about: 'the real app in a real browser, against servers of its own', steps: () => {

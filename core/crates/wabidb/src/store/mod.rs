@@ -37,6 +37,7 @@ pub use state::{ProjectionContentFingerprint, ProjectionState};
 #[cfg(test)]
 pub(crate) use connection::{fill_disk_for_tests, ROOM_FOR_PAGES};
 
+use crate::engine::process_lock::ProcessLock;
 use crate::error::{DatabaseFault, Result, WabiError};
 use crate::projections::handler::DispatchTable;
 use rusqlite::Connection;
@@ -249,7 +250,7 @@ impl Opened {
         handlers: Arc<DispatchTable>,
         node_id: String,
         fence: Arc<tokio::sync::RwLock<bool>>,
-        process_lock: Arc<File>,
+        process_lock: ProcessLock,
         newest: u64,
     ) -> Result<Running> {
         let Self { path, writer, readers, shared } = self;

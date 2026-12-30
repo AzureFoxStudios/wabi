@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { Person } from './client.mjs';
 import { idOf } from './fill.mjs';
 import { copyHome, open, start, stop } from './server.mjs';
+import { goBackToTheLog } from './stored.mjs';
 
 const NEW_PASSWORD = 'Recovered-Made-Up-2026!';
 const recover = (server, body) => new Person('nobody', server).call('/api/auth/recover', { method: 'POST', body });
@@ -74,6 +75,7 @@ export async function rehearseOwner({ root, older, newer, say, report, spoil }) 
 	const later = await useOwner(world, server);
 	await stop(server);
 	const kept = await copyHome(home, join(root, 'owner-kept'));
+	await goBackToTheLog(newer, home);
 	server = await open(older, home);
 	if (server.refusal) { report.findings.push({ title: 'the owner, going back', line: server.refusal }); console.log(`    DOES NOT START: ${server.refusal}`); return; }
 	tell('the owner after going back', await asLeftByNew(later, server));

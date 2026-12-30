@@ -1,5 +1,5 @@
-// Uses what only the NEW version has: every new kind of stored thing at least
-// once. `world.fresh` keeps what was made, for the way back and forward again.
+// Uses what came into Wabi last: every such kind of stored thing at least once.
+// `world.fresh` keeps what was made, for the way back and forward again.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { signInApp } from './ai-app.mjs';
@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import { idOf, picture, resumable, room } from './fill.mjs';
 import { press } from './fill-more.mjs';
 
-/** The settings the new version adds, each with an answer it does not come with. */
+/** The settings that came last, each with an answer it does not come with. */
 export const NEW_SETTINGS = {
 	channel_deletion: { adminsMayDelete: true }, account_names: { refuseLookAlikes: false }, guest_access_opening: { adminsMayOpen: true },
 	bot_wake: { ownerBotsWakeEachOther: true, memberAisWakeOwnerBots: true }, member_ai_placement: { membersMayPlace: false },

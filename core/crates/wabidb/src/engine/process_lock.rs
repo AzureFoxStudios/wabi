@@ -5,16 +5,25 @@ use fs4::fs_std::FileExt;
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 
 /// How long an opening engine waits for the one before it, which may still be
 /// saving its last changes.
 const HANDOVER: Duration = Duration::from_millis(100);
 
-/// The lock on a data folder, held until the returned file is closed by
-/// everybody who has it.
-pub(super) async fn take(path: &Path) -> Result<Arc<File>> {
+/// The lock on a data folder, held until this is dropped.
+pub(crate) struct ProcessLock(File);
+
+impl Drop for ProcessLock {
+    fn drop(&mut self) {
+        // Closing the file is not enough: a program that is being started at
+        // this moment has a copy of every open file until it runs, and the
+        // folder would stay locked as long.
+        let _ = FileExt::unlock(&self.0);
+    }
+}
+
+pub(super) async fn take(path: &Path) -> Result<ProcessLock> {
     let deadline = std::time::Instant::now() + HANDOVER;
     loop {
         if let Some(lock) = try_take(path)? {
@@ -31,7 +40,7 @@ pub(super) async fn take(path: &Path) -> Result<Arc<File>> {
 /// process ends, also after a crash. What is written in the file is only for
 /// people. Never delete it: a new file at the same place would let a second
 /// writer in.
-pub(crate) fn try_take(path: &Path) -> Result<Option<Arc<File>>> {
+pub(crate) fn try_take(path: &Path) -> Result<Option<ProcessLock>> {
     match std::fs::symlink_metadata(path) {
         Ok(found) if !found.is_file() => {
             return Err(WabiError::Validation {
@@ -50,5 +59,5 @@ pub(crate) fn try_take(path: &Path) -> Result<Option<Arc<File>>> {
     file.set_len(0)?;
     write!(file, "{}", std::process::id())?;
     file.sync_all()?;
-    Ok(Some(Arc::new(file)))
+    Ok(Some(ProcessLock(file)))
 }

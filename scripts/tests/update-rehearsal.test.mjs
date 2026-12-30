@@ -2,7 +2,9 @@
 // what it notices, and that the runbook still has the commands it runs.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { announced } from '../update-rehearsal/announced.mjs';
 import { differences, grouped, named } from '../update-rehearsal/compare.mjs';
@@ -69,26 +71,40 @@ test('one odd round does not hide a slowdown, and noise is not called one', () =
 	assert.equal(median([3, 1, 2]), 2);
 });
 
-test('a new door that opens to somebody it is not for is not covered', () => {
-	const [entry] = named([{ who: 'nobody', door: '/api/server-center/members/5/timeouts', path: ['status'], was: 404, now: 200 }], world);
-	assert.ok(!announced.update.some(rule => rule.applies(entry, world)));
-	assert.ok(announced.update.some(rule => rule.applies({ ...entry, who: 'moderator' }, world)));
-	assert.ok(announced.update.some(rule => rule.applies({ ...entry, now: 401 }, world)));
-	assert.ok(!announced.update.some(rule => rule.applies({ ...entry, now: 500 }, world)));
-});
-
-test('only the answer to outsiders about the private album may change, an album that is gone is told', () => {
-	const covered = (door, was, now) => {
-		const [entry] = named([{ who: 'nobody', door, path: ['status'], was, now }], world);
-		return announced.update.some(rule => rule.applies(entry, world));
+test('the same row has the same name and fingerprint in both kinds of data folder', async context => {
+	const { DatabaseSync } = await import('node:sqlite');
+	const { changeRows, notStored, rowsOf, storedDifferences, storedRows } = await import('../update-rehearsal/stored.mjs');
+	const root = mkdtempSync(join(tmpdir(), 'wabi-rows-')), [log, file] = [`${root}/log`, `${root}/file`];
+	context.after(() => rmSync(root, { recursive: true }));
+	const messages = database => {
+		database.exec('create table messages (key blob primary key, channel_id text not null, message_id text not null, author_user_id integer not null, record blob not null) without rowid');
+		database.prepare('insert into messages values (?, ?, ?, ?, ?)').run(Buffer.from('ch_1/1'), 'ch_1', 'msg_1', 7, Buffer.from('..hello..'));
 	};
-	assert.ok(covered('/api/albums/album_9/items', 403, 404));
-	assert.ok(!covered('/api/albums/album_9/items', 200, 404), 'who could see it does not any more');
-	assert.ok(!covered('/api/albums/album_1/items', 403, 404), 'another album');
+	mkdirSync(`${log}/data/wabidb/projections`, { recursive: true });
+	const older = new DatabaseSync(`${log}/data/wabidb/projections/read-model.sqlite3`);
+	messages(older); older.exec('create table applied_commit_seq (projection text primary key, seq integer)'); older.close();
+	const hex = text => Buffer.from(text).toString('hex');
+	writeFileSync(`${log}/data/wabidb/projections/snapshot.json`, JSON.stringify({ watermark: 3, indexes: [['users', [{ key: hex('7'), value: hex('Ada') }]], ['events', [{ key: hex('member_joined'), value: '00' }]]] }));
+	mkdirSync(`${file}/data/wabidb`, { recursive: true });
+	const newer = new DatabaseSync(`${file}/data/wabidb/wabi.sqlite3`);
+	messages(newer); newer.exec('create table about (name text primary key, value); create table users (k blob primary key, v blob not null) without rowid');
+	newer.prepare('insert into users values (?, ?)').run(Buffer.from('7'), Buffer.from('Ada')); newer.close();
+
+	assert.equal((await storedRows(log)).size, 2);
+	assert.deepEqual(storedDifferences(await storedRows(log), await storedRows(file)), {});
+	for (const home of [log, file]) {
+		assert.deepEqual(notStored(home, [{ id: 'msg_1', text: 'hello' }, { id: 'msg_1', text: 'other' }, { id: 'msg_2', text: 'hello' }]).length, 2);
+		await changeRows(home, 'users', entries => { entries[0].value = hex('Eve'); });
+		assert.deepEqual(await rowsOf(home, 'users'), [{ key: hex('7'), value: hex('Eve') }]);
+	}
+	assert.deepEqual(storedDifferences(await storedRows(log), await storedRows(file)), {});
+	await changeRows(file, 'users', entries => { entries.pop(); });
+	assert.equal(storedDifferences(await storedRows(log), await storedRows(file)).users.gone.length, 1);
 });
 
 test('the runbook has the commands the rehearsal runs, and they bring the uploads back', () => {
 	const runbook = readFileSync(new URL('../../docs/deployment/BACKUP_AND_RECOVERY.md', import.meta.url), 'utf8');
 	assert.match(block(runbook, '### Binary (cargo) example'), /cp -a data\/wabi-server/);
+	assert.match(block(runbook, '**Going back**'), /mv before-sqlite\/\* \./);
 	for (const heading of ['restoring the example backup above into a new, empty directory is', '### Taking back an update on the same machine']) assert.match(block(runbook, heading), /uploads/, heading);
 });
