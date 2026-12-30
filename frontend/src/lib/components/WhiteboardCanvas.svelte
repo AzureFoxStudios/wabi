@@ -20,7 +20,8 @@
 	import { getRasterStrokeDirtyBounds } from '$lib/whiteboard/rasterLayers';
 	import { dequeueWhiteboardImport, queueWhiteboardImport, whiteboardPendingImports, type PendingWhiteboardImport } from '$lib/whiteboard/whiteboardSurface';
 	import { createWhiteboardImageElement, uploadWhiteboardImage } from '$lib/whiteboard/imageImports';
-	import { resolveWhiteboardLayerId, resolveWritableWhiteboardLayerId, MAX_WHITEBOARD_LAYERS } from '$lib/whiteboard/layers';
+	import { layerAllowsNewContent } from '$lib/whiteboard/layerEditingLocks';
+	import { resolveFlowLayerId, resolveWhiteboardLayerId, resolveWritableWhiteboardLayerId, MAX_WHITEBOARD_LAYERS } from '$lib/whiteboard/layers';
 	import { planPaste, stripDangerousClipboardText, suggestPasteLayerName } from '$lib/whiteboard/codePaste';
 	import { buildCodeElement, buildTextElement } from '$lib/whiteboard/textMetrics';
 	import { loadFontsForBoard, onFontsLoaded, setActiveFontScope } from '$lib/whiteboard/fontAssets';
@@ -221,7 +222,7 @@
 			if (bbox) {
 				renderSelectionBox(intCtx, bbox, vp);
 				// The flow tool does not size or turn; its own handles are there instead.
-				if (get(activeTool) !== 'flow') renderHandles(intCtx, getSelectionHandles(bbox, vp, 12));
+				if (get(activeTool) !== 'flow' && !readOnly) renderHandles(intCtx, getSelectionHandles(bbox, vp, 12));
 			}
 		}
 		renderFlowOverlay(intCtx, els, sel, vp);
@@ -368,7 +369,15 @@
 		const toolType = isSpacePanning ? 'pan' : get(activeTool);
 		if (readOnly && (drawingTools.has(toolType) || toolType === 'eraser')) return;
 		const editingLayer = get(boardStore).layers.find(layer => layer.id === get(boardStore).activeLayerId);
-		if ((drawingTools.has(toolType) || toolType === 'eraser') && (editingLayer?.locked || editingLayer?.lockPixels)) return;
+		if ((drawingTools.has(toolType) || toolType === 'eraser') && editingLayer) {
+			const { name, visible, locked, lockPixels, mode } = editingLayer;
+			// Shapes are erased on every layer that shows, and flow parts find one for themselves.
+			const all = get(boardStore).layers, flowLayer = toolType === 'flow' && all.find(({ id }) => id === resolveFlowLayerId(all, editingLayer.id));
+			const hidden = visible === false && !(flowLayer && layerAllowsNewContent(flowLayer)) && (toolType !== 'eraser' || mode === 'raster');
+			const why = hidden ? 'wb.layer_is_hidden' : locked ? 'wb.layer_is_locked' : lockPixels ? 'wb.layer_content_is_locked' : '';
+			// The pen says why nothing comes out of it.
+			if (why) return setImportError($_(why, { values: { name } }));
+		}
 		const handler = getToolHandler(toolType);
 		currentInteraction = handler.onPointerDown(makeToolEvent(e));
 		// Pen/eraser only mutate the base canvas mid-stroke on RASTER layers
@@ -716,7 +725,7 @@
 
 	$: cursorStyle = (() => {
 		if (isSpacePanning) return 'grab';
-		if ($activeTool === 'select' && $selection.size > 0) {
+		if ($activeTool === 'select' && $selection.size > 0 && !readOnly) {
 			// Check if pointer is over a resize/rotate handle
 			const selEls = movableOf($elements.filter((e) => $selection.has(e.id)));
 			const bbox = getSelectionBBox(selEls);

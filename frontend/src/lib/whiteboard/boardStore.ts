@@ -182,6 +182,7 @@ let _oneStep = false;
  * of the last one, or `none`.
  */
 function change(make: (s: BoardState) => BoardState, history: 'step' | 'more' | 'none' = 'step', store = activeStore()): void {
+	if (history !== 'none' && get(lookOnly)) return;
 	const before = _telling, told: Array<[PatchType, unknown]> = [];
 	_telling = told;
 	try {
@@ -196,6 +197,9 @@ function change(make: (s: BoardState) => BoardState, history: 'step' | 'more' | 
 	}
 	for (const [type, payload] of told) notifyPatch(type, payload);
 }
+
+/** This person may look at the board on screen and no more. Whatever would change it does nothing then; the server would refuse it. */
+export const lookOnly = writable(false);
 
 const historyOf = ({ recordHistory = true }: { recordHistory?: boolean }) => recordHistory ? 'step' : 'more';
 
@@ -344,6 +348,7 @@ function setWhiteboardPolicy(policy: WhiteboardPolicy): void {
 
 /** Changes with `recordHistory: false` that follow, like those of a drag, are one step. */
 function pushHistoryCheckpoint(): void {
+	if (get(lookOnly)) return;
 	activeStore().update((s) => ({ ...s, undoStack: remember(s, []) }));
 }
 
@@ -571,7 +576,7 @@ function tellStep(changes: Difference[]): void {
 /** One step of this person back, or done again. One that changes nothing, since others changed or erased the same, is passed over. */
 function take(way: Way): void {
 	// The stroke that is being painted would come on top of what goes, and nothing could be done again.
-	if (_painting()) return;
+	if (get(lookOnly) || _painting()) return;
 	const [from, to] = way === 'undo' ? ['undoStack', 'redoStack'] as const : ['redoStack', 'undoStack'] as const;
 	for (;;) {
 		const s = get(activeStore()), step = s[from].at(-1);

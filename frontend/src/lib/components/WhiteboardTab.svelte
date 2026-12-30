@@ -3,12 +3,13 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { get } from 'svelte/store';
 	import { channels, currentUser, users, serverMembers } from '$lib/socket';
+	import { layoutStore } from '$lib/layoutStore';
 	import {
 		getChannelBoardId,
 		type WhiteboardPresenceUser
 	} from '$lib/whiteboard/boardTypes';
 	import { boardFill, boardFlowRuns, boardRefused, createSyncSession, boardSyncError, boardSyncReady, emitFlowRun, tryBoardAgain, type SyncSession } from '$lib/whiteboard/boardSync';
-	import { boardStore, boardState, elements, isDirty, policy, selection } from '$lib/whiteboard/boardStore';
+	import { boardStore, boardState, elements, isDirty, lookOnly, policy, selection } from '$lib/whiteboard/boardStore';
 	import { generateElementId } from '$lib/whiteboard/elementTypes';
 	import { isFlowNode, readFlowMap } from '$lib/whiteboard/flowMap';
 	import { createFlowPlayer, type FlowPlayer } from '$lib/whiteboard/flowPlayer';
@@ -119,6 +120,7 @@
 		&& !composerPostingBlocked($channels.find((channel) => channel.id === channelId)?.type, $currentUser?.highestRole);
 	$: desktopToDraw = !isDesktopClient && $policy?.writeAccess === 'desktop';
 	$: readOnly = !roleCanDraw || desktopToDraw || $boardSyncError === 'READ_ONLY';
+	$: lookOnly.set(readOnly);
 	/** The board says that it fills up twice: early, and shortly before the end. */
 	$: almostFull = [95, 80].find((percent) => $boardFill * 100 >= percent) ?? 0;
 
@@ -358,6 +360,7 @@
 	onDestroy(() => {
 		mounted = false;
 		destroySyncSession();
+		lookOnly.set(false);
 		if (cursorCleanupTimer) {
 			clearInterval(cursorCleanupTimer);
 			cursorCleanupTimer = null;
@@ -411,9 +414,8 @@
 		</div>
 		<div class="wb-bar__actions">
 			{#if channelId && !desktopRequired}
-				{#if selectedStrokeCount > 0 && !readOnly}
-					<button type="button" class="w-btn w-btn--sm" title={$_('wb.recognize_math_tip')} onclick={handleRecognizeMath}>{$_('wb.recognize_math')}</button>
-				{/if}
+				<!-- The panel is beside the board, and a full screen shows nothing but the board. -->
+				{#if !fullscreen}<button type="button" class="w-ibtn" data-wb-action="layers" onclick={() => layoutStore.openRightPanel('whiteboard-layers')} aria-label={$_('wb.layers_label')} title={$_('wb.layers_label')}><Icon name="layers" size={18} /></button>{/if}
 				<button type="button" class="w-ibtn" data-wb-action="add-images" disabled={readOnly} onclick={triggerImportPicker} aria-label={$_('wb.add_images')} title={$_('wb.add_images')}><Icon name="image" size={18} /></button>
 				<button type="button" class="w-btn w-btn--quiet" disabled={exportBusy} onclick={handleExportPng} title={$_('wb.export_png')}><Icon name="download" size={16} /><span>PNG</span></button>
 				<button type="button" class="w-btn w-btn--quiet" disabled={exportBusy} onclick={handleExportJson} title={$_('wb.download_backup_title')} aria-label={$_('wb.download_backup')}><Icon name="box" size={16} /><span>{$_('wb.export_backup')}</span></button>
@@ -492,6 +494,10 @@
 					flow={$player}
 				/>
 				<WhiteboardToolbar {boardId} {readOnly} />
+				<!-- Over the board: in the bar it would push the board away under the finger that selects. -->
+				{#if selectedStrokeCount > 0 && !readOnly}
+					<button type="button" class="w-btn wb-recognize" data-wb-action="recognize" title={$_('wb.recognize_math_tip')} onclick={handleRecognizeMath}>{$_('wb.recognize_math')}</button>
+				{/if}
 				{#if flowOnBoard}<WhiteboardFlowBar {player} {readOnly} ready={flowReady} alone={!($boardSyncReady && $boardFlowRuns)} />{/if}
 			</div>
 		{/if}
@@ -673,6 +679,20 @@
 		background-color: var(--w-bg);
 		pointer-events: auto;
 	}
+	.wb-recognize {
+		position: absolute;
+		inset-block-start: 12px;
+		inset-inline-end: 12px;
+		z-index: 20;
+	}
+	/* The board under it has a colour of its own, also when the pointer is on it. */
+	.whiteboard-stage .wb-recognize {
+		background-color: var(--w-bg);
+	}
+	/* Under what is said there. */
+	.wb-notice ~ .wb-recognize {
+		inset-block-start: 132px;
+	}
 	.wb-state {
 		padding: 32px 20px;
 	}
@@ -688,6 +708,14 @@
 		}
 	}
 	@container wb (max-width: 560px) {
+		.wb-bar__who {
+			flex: 1 1 0;
+		}
+		.wb-bar__actions {
+			flex: 0 1 auto;
+			flex-wrap: wrap;
+			justify-content: flex-end;
+		}
 		.wb-notice {
 			inset-inline: 12px;
 		}
@@ -696,6 +724,16 @@
 		}
 		.has-flow .wb-notice {
 			inset-block: 70px auto;
+		}
+		.wb-recognize {
+			inset-inline: 12px auto;
+			min-height: 44px;
+		}
+		.has-flow .wb-recognize {
+			inset-block-start: 70px;
+		}
+		.has-flow .wb-notice ~ .wb-recognize {
+			inset-block-start: 190px;
 		}
 	}
 </style>

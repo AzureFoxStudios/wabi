@@ -1,7 +1,7 @@
 import { get } from 'svelte/store';
 import type { BoardElement, Point, StrokeElement, MathElement } from './elementTypes';
 import { generateElementId } from './elementTypes';
-import { boardStore, type BoardStyle, type ToolType } from './boardStore';
+import { boardStore, lookOnly, type BoardStyle, type ToolType } from './boardStore';
 import {
 	pickElement,
 	hitTestElement,
@@ -488,7 +488,7 @@ export function createSelectTool(): ToolHandler {
 					const vp = state.viewport;
 
 					// Check if clicking a resize/rotate handle on current selection
-					if (state.selection.size > 0) {
+					if (state.selection.size > 0 && !get(lookOnly)) {
 						const selectedEls = movableOf(state.elements).filter((el) => { const layer = state.layers.find(layer => layer.id === el.layerId); return state.selection.has(el.id) && !layer?.locked && !layer?.lockPosition && !layer?.lockPixels; });
 						const selBBox = getSelectionBBox(selectedEls);
 						if (selBBox) {
@@ -516,7 +516,7 @@ export function createSelectTool(): ToolHandler {
 						boardStore.select([hit.id]);
 					}
 				}
-				return createMoveInteraction(e);
+				return get(lookOnly) ? null : createMoveInteraction(e);
 			}
 
 			// Empty click: start rubber band selection
