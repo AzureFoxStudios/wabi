@@ -19,13 +19,25 @@ const ARRAY: u8 = 117;
 
 type Reading<T> = Result<T, Error>;
 
+/// Up to where an edit deletes, for each writer.
+pub(super) struct Deleted(HashMap<u64, u32>);
+impl Deleted {
+    /// Whether that is something a file in this state doesn't have. yrs forgets it without a word
+    /// when it doesn't know the writer at all.
+    pub(super) fn beyond(&self, state: &StateVector) -> bool {
+        self.0.iter().any(|(client, end)| state.get(client) < *end)
+    }
+}
 pub(super) fn update(bytes: &[u8]) -> Option<Update> {
+    Some(edit(bytes)?.0)
+}
+pub(super) fn edit(bytes: &[u8]) -> Option<(Update, Deleted)> {
     if !fits(bytes, 1) {
         return None;
     }
-    let mut reader = Reader { inner: DecoderV1::from(bytes), wrong: false, types: 0, clock: 0 };
+    let mut reader = Reader { inner: DecoderV1::from(bytes), wrong: false, types: 0, clock: 0, writer: 0, deleted: HashMap::new() };
     let update = Update::decode(&mut reader).ok()?;
-    (!reader.wrong).then_some(update)
+    (!reader.wrong).then_some((update, Deleted(reader.deleted)))
 }
 pub(super) fn state(bytes: &[u8]) -> Option<StateVector> {
     if !fits(bytes, 2) {
@@ -45,6 +57,9 @@ struct Reader<'a> {
     wrong: bool,
     types: usize,
     clock: u64,
+    /// Whose deleted ranges are being read.
+    writer: u64,
+    deleted: HashMap<u64, u32>,
 }
 impl Reader<'_> {
     fn counted(&mut self, more: u32) -> Reading<u32> {
@@ -106,7 +121,10 @@ impl Decoder for Reader<'_> {
     fn reset_ds_cur_val(&mut self) {
         let Ok(left) = self.inner.read_to_end() else { return };
         let mut ahead = Cursor::new(left);
-        self.wrong |= ahead.read_var::<u32>().is_err() || !fits(&left[ahead.next..], 2);
+        match ahead.read_var::<u32>() {
+            Ok(writer) if fits(&left[ahead.next..], 2) => self.writer = writer as u64,
+            _ => self.wrong = true,
+        }
         self.inner.reset_ds_cur_val();
     }
     fn read_ds_clock(&mut self) -> Reading<u32> {
@@ -116,7 +134,10 @@ impl Decoder for Reader<'_> {
     }
     fn read_ds_len(&mut self) -> Reading<u32> {
         let len = self.read_var()?;
-        self.counted(len)
+        self.counted(len)?;
+        let end = self.deleted.entry(self.writer).or_default();
+        *end = (*end).max(self.clock as u32);
+        Ok(len)
     }
     fn read_left_id(&mut self) -> Reading<ID> {
         self.inner.read_left_id()

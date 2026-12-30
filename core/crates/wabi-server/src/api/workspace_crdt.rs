@@ -97,8 +97,9 @@ pub(super) fn merge(artifact:&Artifact,update:Option<&str>,vector:&str,guarded:b
     let protects=artifact.kind=="sheets"&&!artifact.protected_ranges.is_empty();
     let seen=if guarded&&protects&&update.is_some(){Some(data(&doc)?)}else{None};
     if let Some(update)=update{
-        integrate(&doc,reader::update(&bytes(update,MAX_DOCUMENT)?).ok_or_else(||bad("Invalid collaborative update"))?)?;
-        if waiting(&doc).is_some(){return Err(AppError::Incomplete("This change builds on something this server never got. Your work is retained; send all of it together."));}
+        let(update,deleted)=reader::edit(&bytes(update,MAX_DOCUMENT)?).ok_or_else(||bad("Invalid collaborative update"))?;
+        integrate(&doc,update)?;let missing=waiting(&doc).is_some()||deleted.beyond(&doc.transact().state_vector());
+        if missing{return Err(AppError::Incomplete("This change builds on something this server never got. Your work is retained; send all of it together."));}
     }
     let mut title=validate(&doc,&artifact.kind)?;
     if let Some(seen)=seen{sheet_rules::enforce(&seen,&data(&doc)?,&artifact.protected_ranges)?;}
@@ -224,7 +225,7 @@ mod tests{
             let result=sent(&file,&edit).unwrap_or_else(|error|panic!("{round}: {error}"));assert_eq!(result.lost,0);
             if round%7==0{file.checkpoint=result.snapshot;file.updates.clear();}else{file.updates.push(STANDARD.encode(edit));}
             // The other one hears of it only sometimes, and sends more than is new.
-            if round%3==0{let other=&people[1-round%2];integrate(other,reader::update(&STANDARD.decode(&result.delta).unwrap()).unwrap()).unwrap();assert!(waiting(other).is_none());assert!(!sent(&file,&snapshot(&load(&file).unwrap())).unwrap().changed);}
+            if round%3==0{let other=&people[1-round%2];integrate(other,reader::update(&STANDARD.decode(&result.delta).unwrap()).unwrap()).unwrap();assert!(waiting(other).is_none());let again=sent(&file,&snapshot(&load(&file).unwrap())).unwrap();assert_eq!(text(&shown(&again.delta),"body"),text(&load(&file).unwrap(),"body"));}
         }
         let all=sent(&file,&snapshot(&people[0])).unwrap();let read=shown(&all.delta);integrate(&people[0],reader::update(&snapshot(&read)).unwrap()).unwrap();
         assert_eq!(text(&people[0],"body"),text(&read,"body"));
