@@ -119,7 +119,9 @@ export class CallLine {
 	private tell(): void { for (const goOn of [...this.waiting]) goOn(); }
 
 	private mark(): void {
-		if (this.marks.length >= MOST_MARKS) return; // the line is dead: the ones under way say so
+		// The line is dead: the oldest says for how long, and a new one has to tell when it is back. The server loses answers
+		// that it cannot send, so the ones under way may never come.
+		if (this.marks.length >= MOST_MARKS) this.marks.splice(1, 1);
 		const at = this.now();
 		const mark = { id: nextMark++, at, handed: this.handed, ahead: this.underWay };
 		this.marks.push(mark);
