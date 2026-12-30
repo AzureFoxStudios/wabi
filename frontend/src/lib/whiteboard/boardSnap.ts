@@ -1,8 +1,20 @@
+import { writable, get } from 'svelte/store';
 import type { WhiteboardLayer } from './boardTypes';
 import { getElementBBox, type BBox } from './coords';
 import type { BoardElement } from './elementTypes';
 
 // Things snap to each other: a side or the middle of what is dragged to a side or the middle of something near it.
+
+const KEPT = 'wabi:board:snap';
+const kept = (): boolean => { try { return localStorage.getItem(KEPT) !== 'off'; } catch { return true; } };
+/** Whether things snap for this person, on this device. */
+export const snapping = writable(kept());
+export function setSnapping(on: boolean): void {
+	snapping.set(on);
+	try { localStorage.setItem(KEPT, on ? 'on' : 'off'); } catch { /* then until the page is left */ }
+}
+/** Ctrl does the other thing for as long as it is held. */
+export const snapsNow = ({ ctrlKey }: { ctrlKey: boolean }): boolean => get(snapping) !== ctrlKey;
 
 /** A line that shows what is in line now. `axis` 'x': it stands upright at that x. */
 export interface Guide {

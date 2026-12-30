@@ -38,20 +38,55 @@ const wordsOf = (elements: BoardElement[]): string => elements
 let taken = { board: 0, pictures: new Set<string>() };
 const picturesOf = (elements: BoardElement[]): Set<string> => new Set(elements.map((el) => el.type === 'image' ? el.src : ''));
 
+/** What was copied on a board last. A button may not look for our own kind in the clipboard, so this page remembers it. */
+let copied: { carried: string; words: string } | null = null;
+/** Nothing else can have been copied since: this page was in front all the time. */
+let newest = false;
+/** Something else may be in the clipboard by now. */
+export const copiedElsewhere = (): void => { newest = false; };
+
 /** The answer is what it took. Nothing: nothing is selected, and the clipboard stays as it is. */
-export function putInClipboard(clipboard: DataTransfer, board: string, state: Parameters<typeof chosen>[0]): string[] {
+export function putInClipboard(clipboard: Pick<DataTransfer, 'setData'>, board: string, state: Parameters<typeof chosen>[0]): string[] {
 	const elements = chosen(state).slice(0, MOST);
 	if (!elements.length) return [];
 	taken = { board: placeOf(board), pictures: picturesOf(elements) };
-	clipboard.setData(KIND, JSON.stringify({ board: placeOf(board), elements } satisfies Carried));
-	const words = wordsOf(elements);
-	if (words) clipboard.setData('text/plain', words);
+	copied = { carried: JSON.stringify({ board: placeOf(board), elements } satisfies Carried), words: wordsOf(elements) };
+	newest = true;
+	clipboard.setData(KIND, copied.carried);
+	if (copied.words) clipboard.setData('text/plain', copied.words);
 	return elements.map(({ id }) => id);
 }
 
-export function takeFromClipboard(clipboard: DataTransfer): Carried | null {
+/** For a button. Where the browser does not let it copy like Ctrl+C, at least the words go into the clipboard, and what was there before goes. */
+export function copyByButton(board: string, state: Parameters<typeof chosen>[0]): string[] {
+	const ids = putInClipboard({ setData: () => undefined }, board, state);
+	if (ids.length) void navigator.clipboard?.writeText(copied!.words).catch(() => undefined);
+	return ids;
+}
+
+/**
+ * For a button: what was copied on a board, or a picture or words from elsewhere when those are newer. The browser asks
+ * the person before it shows the clipboard, so it is only looked into when something else can be in it. Null: there is nothing.
+ */
+export async function pasteByButton(): Promise<Carried | File | string | null> {
+	const ours = () => copied && readCarried(copied.carried);
+	if (newest && copied) return ours();
 	try {
-		const { board, elements } = JSON.parse(clipboard.getData(KIND) || 'null') ?? {}, read = readElements(elements, MOST);
+		for (const item of await navigator.clipboard.read()) {
+			const kind = item.types.find((type) => type.startsWith('image/'));
+			if (kind) return new File([await item.getType(kind)], `picture.${kind.slice(6).replace(/\W.*/, '')}`, { type: kind });
+			const words = item.types.includes('text/plain') ? await (await item.getType('text/plain')).text() : '';
+			if (words.trim() && words !== copied?.words) return words;
+		}
+	} catch { /* not on a plain http address, or the person said no */ }
+	return ours();
+}
+
+export const takeFromClipboard = (clipboard: DataTransfer): Carried | null => readCarried(clipboard.getData(KIND));
+
+function readCarried(text: string): Carried | null {
+	try {
+		const { board, elements } = JSON.parse(text || 'null') ?? {}, read = readElements(elements, MOST);
 		return read.length ? { board: Number(board), elements: read } : null;
 	} catch {
 		return null;

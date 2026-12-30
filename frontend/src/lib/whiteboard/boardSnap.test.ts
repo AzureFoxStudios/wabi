@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { get } from 'svelte/store';
+import { setSnapping } from './boardSnap';
 import { boardStore } from './boardStore';
 import { boardToScreen, frameOf, getSelectionHandles, type HandlePosition } from './coords';
 import { getToolHandler, type ToolInteraction, type ToolPointerEvent } from './tools';
@@ -142,5 +143,19 @@ describe('drawing and sizing', () => {
 		add(thing('still', 0, 0), thing('sized', 150, 200, { angle: 0.3 }));
 		boardStore.select(['sized']);
 		expect(pull('e', 20, 0).getGuides!()).toEqual([]);
+	});
+
+	test('switched off nothing snaps, and Ctrl does the other thing', () => {
+		add(thing('still', 0, 0), thing('sized', 150, 200));
+		boardStore.select(['sized']);
+		setSnapping(false);
+		try {
+			expect(pull('w', -47, 0).getGuides!()).toEqual([]);
+			expect(now('sized')).toEqual([103, 200, 147, 40]);
+			boardStore.undo();
+			expect(pull('w', -47, 0, { ctrlKey: true }).getGuides!()).toHaveLength(1);
+		} finally {
+			setSnapping(true);
+		}
 	});
 });

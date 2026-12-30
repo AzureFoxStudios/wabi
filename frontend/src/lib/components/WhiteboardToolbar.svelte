@@ -237,7 +237,7 @@
 	const inkTools: ReadonlySet<string> = new Set(['pen', 'line', 'rect', 'ellipse', 'arrow', 'text', 'math']);
 	const brushTools: ReadonlySet<string> = new Set(['pen', 'eraser']);
 	const widthTools: ReadonlySet<string> = new Set(['line', 'rect', 'ellipse', 'arrow']);
-	const dashTools: ReadonlySet<string> = new Set(['pen', 'line', 'arrow']);
+	const dashTools: ReadonlySet<string> = new Set(['line', 'arrow', 'rect', 'ellipse']);
 	$: hasInk = inkTools.has($activeTool);
 	$: hasBrush = brushTools.has($activeTool);
 	// A phone's board starts clear: its options card would cover half of it.

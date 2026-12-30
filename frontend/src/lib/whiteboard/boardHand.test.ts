@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { forBoard, putInClipboard, takeFromClipboard } from './boardClipboard';
+import { copiedElsewhere, copyByButton, forBoard, pasteByButton, putInClipboard, takeFromClipboard } from './boardClipboard';
 import { boxesOnBoard, nextZoom, someInView, viewOfAll, zoomedTo } from './boardFit';
 import { mayErase } from './boardElements';
 import { boardStore, setPatchListener } from './boardStore';
@@ -274,6 +274,38 @@ describe('copying', () => {
 		const carried = takeFromClipboard(held)!, font = async (one: typeof carried, to: string) => ((await forBoard(one, to)).elements[0] as Any).fontId;
 		expect(held.getData('application/x-wabi-board')).not.toContain('http');
 		expect([await font(carried, 'hand'), await font(carried, 'other'), await font({ ...carried, board: carried.board + 1 }, 'hand')]).toEqual(['font', undefined, undefined]);
+	});
+
+	test('with the buttons: what was copied here, unless something newer is in the clipboard', async () => {
+		const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+		const item = (kind: string, value: string) => ({ types: [kind], getType: async () => new Blob([value], { type: kind }) });
+		let inside: Any[] = [], asked = 0, may = true, written: string[] = [];
+		const system = { read: async () => { asked++; if (!may) throw new Error('no'); return inside; }, writeText: async (words: string) => { written.push(words); } };
+		const use = (clipboard: Any) => Object.defineProperty(globalThis, 'navigator', { value: { clipboard }, configurable: true });
+		const found = async () => { const got = await pasteByButton(); return got && typeof got === 'object' && 'elements' in got ? got.elements.map((el: Any) => el.id) : got; };
+		try {
+			use(system);
+			put(thing('words', { type: 'text', text: 'Hello', fontSize: 16 }));
+			expect(copyByButton('hand', get(boardStore))).toEqual(['words']);
+			expect([await found(), asked, written]).toEqual([['words'], 0, ['Hello']]);
+			// Somebody was elsewhere: only then is the clipboard looked into.
+			copiedElsewhere();
+			inside = [item('text/plain', 'Hello')];
+			expect([await found(), asked]).toEqual([['words'], 1]);
+			inside = [item('text/plain', 'from a letter')];
+			expect(await found()).toBe('from a letter');
+			inside = [item('image/png', 'dots')];
+			expect([(await found() as Any).name, (await found() as Any).type]).toEqual(['picture.png', 'image/png']);
+			may = false;
+			expect(await found()).toEqual(['words']);
+			// A plain http address has no clipboard for buttons.
+			use(undefined);
+			expect(await found()).toEqual(['words']);
+			boardStore.clearSelection();
+			expect([copyByButton('hand', get(boardStore)), await found()]).toEqual([[], ['words']]);
+		} finally {
+			if (before) Object.defineProperty(globalThis, 'navigator', before); else delete (globalThis as Any).navigator;
+		}
 	});
 
 	test('cut out is only what no lock holds', () => {

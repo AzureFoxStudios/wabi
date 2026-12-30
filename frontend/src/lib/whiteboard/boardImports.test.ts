@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { boardStore } from './boardStore';
-import { mayWorkLater, stepAside, uploadWhiteboardImage } from './imageImports';
+import type { WhiteboardLayer } from './boardTypes';
+import type { BoardElement } from './elementTypes';
+import { createWhiteboardImageElement, mayWorkLater, orderForNew, stepAside, uploadWhiteboardImage } from './imageImports';
+import { createDefaultWhiteboardLayer } from './layers';
 
 // Regression: every pasted or dropped picture gets a layer of its own, locked so it can be drawn
 // over. Once locked layers refused new content they refused that picture too, without a word:
@@ -55,24 +58,55 @@ describe('a picture that could not be uploaded', () => {
 	});
 });
 
-describe('a new picture lies behind the ones that are there', () => {
+describe('a new picture lands where one can see it', () => {
 	const box = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
 	const placed = (picture: ReturnType<typeof box>, ...others: ReturnType<typeof box>[]) => { stepAside(picture, others); return picture; };
+	const layer = (id: string, order: number, more = {}) => ({ ...createDefaultWhiteboardLayer(1), id, order, ...more }) as WhiteboardLayer;
+	const pasted = (id: string, order: number) => layer(id, order, { kind: 'reference', locked: true });
+	const thing = (layerId: string, more = {}) => ({ id: layerId, layerId, type: 'rect', fillColor: '#ff0000', opacity: 1, ...box(0, 0, 500, 500), ...more }) as unknown as BoardElement;
+	const small = box(100, 100, 80, 80);
 
-	test('and sticks out from under a larger one', () => {
-		const large = box(100, 100, 480, 360), small = placed(box(300, 240, 80, 80), large);
-		expect(small.x + 80 >= 580 + 32 || small.y + 80 >= 460 + 32).toBe(true);
-	});
-	test('and from under each of several of its size', () => {
+	test('a little aside of each one like it that is in its place', () => {
 		const first = box(100, 100, 480, 360), second = placed(box(100, 100, 480, 360), first), third = placed(box(100, 100, 480, 360), first, second);
 		expect([second, third]).toEqual([box(132, 132, 480, 360), box(164, 164, 480, 360)]);
+		expect(placed(box(100, 100, 480, 270), box(100, 100.07, 480, 269.86))).toEqual(box(132, 132, 480, 270));
 	});
-	test('and from under one of nearly its size', () => {
-		const wide = box(100, 100.07, 480, 269.86), next = placed(box(100, 100, 480, 270), wide);
-		expect(next).toEqual(box(132, 132, 480, 270));
-	});
-	test('and stays in the middle when it shows around the other, or nothing is there', () => {
+	test('and in the middle on a larger or a smaller one, or when nothing is there', () => {
+		expect(placed(box(300, 240, 80, 80), box(100, 100, 480, 360))).toEqual(box(300, 240, 80, 80));
 		expect(placed(box(100, 100, 480, 360), box(300, 240, 80, 80))).toEqual(box(100, 100, 480, 360));
 		expect(placed(box(100, 100, 480, 360), box(700, 100, 480, 360))).toEqual(box(100, 100, 480, 360));
+	});
+	test('and never far away, however many are there', () => {
+		const many = Array.from({ length: 40 }, (_, nth) => box(100 + nth * 32, 100 + nth * 32, 480, 360));
+		expect(placed(box(100, 100, 480, 360), ...many).x).toBeLessThan(100 + 480);
+	});
+
+	test('over the pictures before it, and under what is drawn', () => {
+		const layers = [pasted('old', -2), pasted('older', -3), layer('main', 0), layer('more', 1)];
+		const order = orderForNew(small, [thing('old', { type: 'image' })], layers);
+		expect(order).toBeGreaterThan(-2);
+		expect(order).toBeLessThan(0);
+		expect(orderForNew(small, [], [layer('main', 0)])).toBeLessThan(0);
+	});
+	test('and over everything when a drawing would hide it', () => {
+		const layers = [layer('main', 0), layer('sketch', 5)];
+		expect(orderForNew(small, [thing('main')], layers)).toBeGreaterThan(5);
+		for (const seen of [thing('main', { fillColor: 'transparent' }), thing('main', { opacity: 0.4 }), thing('main', { width: 120 })]) expect(orderForNew(small, [seen], layers)).toBeLessThan(0);
+		expect(orderForNew(small, [thing('main')], [layer('main', 0, { visible: false }), layer('sketch', 5)])).toBeLessThan(0);
+	});
+	test('and no order comes out twice, which would leave it to the clock', () => {
+		expect(orderForNew(small, [], [pasted('old', 0), layer('main', 0)])).toBeLessThan(0);
+	});
+
+	test('as large as the screen allows, and in the shape it has', () => {
+		const upload = { fileId: 'f', fileUrl: '/f', fileName: 'f', fileSize: 1, mimeType: 'image/png', naturalWidth: 4000, naturalHeight: 3000 };
+		for (const [zoom, width, height] of [[1, 360, 560], [4, 360, 560], [0.1, 1280, 720], [1, 1280, 720]]) {
+			const el = createWhiteboardImageElement(upload, { x: 50, y: 60, zoom }, width, height);
+			expect(el.width * zoom).toBeLessThanOrEqual(width);
+			expect(el.height * zoom).toBeLessThanOrEqual(height);
+			expect(el.width / el.height).toBeCloseTo(4 / 3);
+			expect(el.x + el.width / 2).toBeCloseTo(50 + width / zoom / 2);
+		}
+		expect(createWhiteboardImageElement(upload, { x: 0, y: 0, zoom: 1 }, 1280, 720).width).toBe(480);
 	});
 });

@@ -5,12 +5,12 @@
 	import { boardStore, elements, layers, viewport, activeTool, selection, canUndo, canRedo, policy } from '$lib/whiteboard/boardStore';
 	import { mayErase } from '$lib/whiteboard/boardElements';
 	import { boardOpened, forThisBoard, notForBoard, pressedAt } from '$lib/whiteboard/boardKeys';
-	import { forBoard, putInClipboard, takeFromClipboard, type Carried } from '$lib/whiteboard/boardClipboard';
+	import { copiedElsewhere, copyByButton, forBoard, pasteByButton, putInClipboard, takeFromClipboard, type Carried } from '$lib/whiteboard/boardClipboard';
 	import type { WhiteboardLayer } from '$lib/whiteboard/boardTypes';
 	import { renderPaperPattern } from '$lib/whiteboard/paperPattern';
 	import type { ToolType } from '$lib/whiteboard/boardStore';
 	import { renderElements, renderLayersWithBlend, renderSelectionBox, renderHandles, renderDrawPreview, renderSelectionRect, renderGuides, renderRemoteCursors, preloadImage } from '$lib/whiteboard/boardRenderer';
-	import { angleOf, boardToScreen, frameOf, getSelectionBBox, getSelectionHandles, handleCursor, hitTestElement, hitTestHandle, middleOf, movableOf, pickElement, screenToBoard, turned } from '$lib/whiteboard/coords';
+	import { type BBox, angleOf, boardToScreen, frameOf, getSelectionBBox, getSelectionHandles, handleCursor, hitTestElement, hitTestHandle, middleOf, movableOf, pickElement, screenToBoard, turned } from '$lib/whiteboard/coords';
 	import { roundFine } from '$lib/whiteboard/penLine';
 	import type { BoardElement, CodeElement } from '$lib/whiteboard/elementTypes';
 	import { generateElementId } from '$lib/whiteboard/elementTypes';
@@ -23,7 +23,7 @@
 	import { boardSyncReady, broadcastCursor } from '$lib/whiteboard/boardSync';
 	import { getRasterStrokeDirtyBounds } from '$lib/whiteboard/rasterLayers';
 	import { dequeueWhiteboardImport, queueWhiteboardImport, whiteboardPendingImports, type PendingWhiteboardImport } from '$lib/whiteboard/whiteboardSurface';
-	import { createWhiteboardImageElement, mayWorkLater, stepAside, uploadWhiteboardImage } from '$lib/whiteboard/imageImports';
+	import { createWhiteboardImageElement, mayWorkLater, orderForNew, stepAside, uploadWhiteboardImage } from '$lib/whiteboard/imageImports';
 	import { getChannelBoardId } from '$lib/whiteboard/boardTypes';
 	import { layerAllowsNewContent } from '$lib/whiteboard/layerEditingLocks';
 	import { resolveFlowLayerId, resolveWhiteboardLayerId, resolveWritableWhiteboardLayerId, MAX_WHITEBOARD_LAYERS } from '$lib/whiteboard/layers';
@@ -32,6 +32,7 @@
 	import { loadFontsForBoard, onFontsLoaded, setActiveFontScope } from '$lib/whiteboard/fontAssets';
 	import { accessibilityReducedMotion } from '$lib/accessibility';
 	import { profileOsReducedMotion } from '$lib/profileAppearance';
+	import WhiteboardSelectionBar from './WhiteboardSelectionBar.svelte';
 	import './WhiteboardCanvas.css';
 
 	export let remoteCursors: Array<{ userId: string; username: string; color: string; x: number; y: number }> = [];
@@ -479,15 +480,15 @@
 		if (importErrorTimer) clearTimeout(importErrorTimer);
 		importErrorTimer = setTimeout(() => { importError = ''; importErrorTimer = null; }, 6000);
 	}
-	function resolveImportLayer(item: PendingWhiteboardImport): { layerId: string } {
+	function resolveImportLayer(item: PendingWhiteboardImport, box: BBox): { layerId: string } {
 		const state = get(boardStore);
 		if (item.layerId) return { layerId: resolveWhiteboardLayerId(state.layers, item.layerId) };
 		if (item.layerMode === 'reference') { const layer = boardStore.ensureLayer({ id: 'layer-reference', name: 'Reference', kind: 'reference', visible: true, locked: true, opacity: 0.82 }); return { layerId: layer.id }; }
 		if (item.layerMode === 'background') { const layer = boardStore.ensureLayer({ id: 'layer-background', name: 'Background', kind: 'background', visible: true, locked: true, opacity: 1 }); return { layerId: layer.id }; }
-		// Default: every pasted/dropped image gets its OWN layer at the bottom,
-		// locked, so each import is independently toggleable and drawable-over.
+		// Default: every pasted/dropped image gets its OWN layer under what is
+		// drawn, locked, so each import is independently toggleable and drawable-over.
 		const name = item.file.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Image';
-		return { layerId: createPasteLayer(`Image — ${name}`) };
+		return { layerId: createPasteLayer(`Image — ${name}`, box) };
 	}
 	async function maybeProcessPendingImports(): Promise<void> {
 		const room = channelId;
@@ -503,10 +504,11 @@
 			if (!here()) return;
 			const state = get(boardStore);
 			boardStore.asOneStep(() => {
-				const targetLayer = resolveImportLayer(nextImport);
-				const imageEl = createWhiteboardImageElement(uploaded, state.viewport, canvasWidth || containerEl?.clientWidth || 960, canvasHeight || containerEl?.clientHeight || 640, state.elements.filter((element) => element.layerId === targetLayer.layerId).reduce((max, element) => Math.max(max, element.zIndex), 0), targetLayer.layerId);
+				const imageEl = createWhiteboardImageElement(uploaded, state.viewport, canvasWidth || containerEl?.clientWidth || 960, canvasHeight || containerEl?.clientHeight || 640);
 				stepAside(imageEl, state.elements.filter((element) => element.type === 'image'));
-				boardStore.placeImport(imageEl);
+				const { layerId } = resolveImportLayer(nextImport, imageEl);
+				const zIndex = 1 + state.elements.filter((element) => element.layerId === layerId).reduce((max, element) => Math.max(max, element.zIndex), 0);
+				boardStore.placeImport({ ...imageEl, layerId, zIndex });
 			});
 			preloadImage(uploaded.fileUrl);
 			dequeueWhiteboardImport(room, nextImport.id);
@@ -694,18 +696,16 @@
 	}
 
 	/**
-	 * Create a dedicated layer for a pasted item, inserted at the BOTTOM of the
-	 * stack (kind reference, locked) so the paste sits under the active content
-	 * layer — paste something, then draw on it. Falls back to the active layer
+	 * Create a dedicated layer for a pasted item (kind reference, locked), under
+	 * what is drawn — paste something, then draw on it. Falls back to the active layer
 	 * at the layer cap.
 	 */
-	function createPasteLayer(name: string): string {
+	function createPasteLayer(name: string, box: BBox): string {
 		const state = get(boardStore);
 		if (state.layers.length >= MAX_WHITEBOARD_LAYERS) {
 			return resolveWritableWhiteboardLayerId(state.layers, state.activeLayerId);
 		}
-		const minOrder = state.layers.reduce((min, layer) => Math.min(min, layer.order), 0);
-		const created = boardStore.addLayer({ name, kind: 'reference', visible: true, locked: true, opacity: 1, order: minOrder - 1 });
+		const created = boardStore.addLayer({ name, kind: 'reference', visible: true, locked: true, opacity: 1, order: orderForNew(box, state.elements, state.layers) });
 		return created.id;
 	}
 
@@ -717,40 +717,24 @@
 		const state = get(boardStore);
 		const vp = state.viewport;
 		pasteCount += 1;
+		const { fontSize = 16, fontFamily = 'sans-serif', fontId, strokeColor, strokeWidth, fillColor } = state.style;
+		const at = { id: generateElementId(), x: 0, y: 0, zIndex: 1, layerId: '' };
+		const el = plan.kind === 'code'
+			? buildCodeElement({ ...at, code: text, language: plan.language, fontSize: 13 })
+			: buildTextElement({ ...at, text: text.trim(), fontSize, fontFamily, fontId, strokeColor, strokeWidth, fillColor });
+		el.x = vp.x + (canvasWidth || containerEl?.clientWidth || 960) / vp.zoom / 2 - el.width / 2;
+		el.y = vp.y + (canvasHeight || containerEl?.clientHeight || 640) / vp.zoom / 2 - el.height / 2;
 		// One undo step for the whole paste (layer + element).
 		boardStore.asOneStep(() => {
-			const layerId = createPasteLayer(suggestPasteLayerName(plan, pasteCount));
-			const maxZ = state.elements
-				.filter((element) => element.layerId === layerId)
-				.reduce((max, element) => Math.max(max, element.zIndex), 0);
-			const centerX = vp.x + (canvasWidth || containerEl?.clientWidth || 960) / vp.zoom / 2;
-			const centerY = vp.y + (canvasHeight || containerEl?.clientHeight || 640) / vp.zoom / 2;
-			if (plan.kind === 'code') {
-				const el = buildCodeElement({
-					id: generateElementId(),
-					x: 0, y: 0, zIndex: maxZ + 1, layerId,
-					code: text, language: plan.language, fontSize: 13
-				});
-				el.x = centerX - el.width / 2;
-				el.y = centerY - el.height / 2;
-				boardStore.placeImport(el);
-			} else {
-				const style = state.style;
-				const el = buildTextElement({
-					id: generateElementId(),
-					x: 0, y: 0, zIndex: maxZ + 1, layerId,
-					text: text.trim(), fontSize: style.fontSize || 16, fontFamily: style.fontFamily || 'sans-serif', fontId: style.fontId,
-					strokeColor: style.strokeColor, strokeWidth: style.strokeWidth, fillColor: style.fillColor
-				});
-				el.x = centerX - el.width / 2;
-				el.y = centerY - el.height / 2;
-				boardStore.placeImport(el);
-			}
+			const layerId = createPasteLayer(suggestPasteLayerName(plan, pasteCount), el);
+			const zIndex = 1 + state.elements.filter((element) => element.layerId === layerId).reduce((max, element) => Math.max(max, element.zIndex), 0);
+			boardStore.placeImport({ ...el, layerId, zIndex });
 		});
 	}
 
 	/** Whoever marks words somewhere on the page wants those, and next to the board there can be a chat. */
 	function handleCopy(e: ClipboardEvent, cut = false) {
+		copiedElsewhere();
 		if (!e.clipboardData || textEditing || !forThisBoard(e) || window.getSelection()?.toString()) return;
 		let state = get(boardStore);
 		if (cut && !readOnly) {
@@ -764,6 +748,26 @@
 		if (!taken.length) return;
 		e.preventDefault();
 		if (cut && !readOnly) boardStore.deleteElements(taken);
+	}
+
+	function copySelected(): void {
+		// The same event as with Ctrl+C, where the browser gives one.
+		let went = false;
+		const ours = (e: ClipboardEvent) => { if (e.clipboardData) { went = putInClipboard(e.clipboardData, boardId, get(boardStore)).length > 0; e.preventDefault(); e.stopImmediatePropagation(); } };
+		window.addEventListener('copy', ours, true);
+		try { document.execCommand('copy'); } catch { /* not every browser has it */ }
+		window.removeEventListener('copy', ours, true);
+		if (!went) copyByButton(boardId, get(boardStore));
+	}
+	async function pasteCopied(): Promise<void> {
+		const forThis = boardId, found = await pasteByButton();
+		if (closed || boardId !== forThis || readOnly) return;
+		// The finger was on the button, and not where it should go.
+		[lastPointerX, lastPointerY] = [0, 0];
+		if (!found) setImportError($_('wb.paste_empty'));
+		else if (typeof found === 'string') pasteTextAsElement(found);
+		else if (found instanceof File) queueFiles([found], 'clipboard');
+		else void pasteThings(found);
 	}
 
 	/** Where the pointer is over the board, or else the middle of it. Pasted there again, it lies a bit aside. */
@@ -847,6 +851,7 @@
 	$: if (boardId) { setActiveFontScope(boardId); void loadFontsForBoard(boardId); boardOpened(); }
 	onDestroy(() => {
 		closed = true;
+		copiedElsewhere();
 		resizeObserver?.disconnect();
 		cancelAnimationFrame(animFrameId);
 		if (cursorAnimId) cancelAnimationFrame(cursorAnimId);
@@ -863,11 +868,13 @@
 	}
 </script>
 
-<svelte:window on:pointerdown|capture={(event) => pressedAt(event.target)} on:keydown={handleKeyDown} on:keyup={handleKeyUp} on:copy={handleCopy} on:cut={(event) => handleCopy(event, true)} on:paste={handlePaste} />
+<svelte:window on:blur={copiedElsewhere} on:pointerdown|capture={(event) => pressedAt(event.target)} on:keydown={handleKeyDown} on:keyup={handleKeyUp} on:copy={handleCopy} on:cut={(event) => handleCopy(event, true)} on:paste={handlePaste} />
 
 <div class="whiteboard-canvas-container" bind:this={containerEl} role="region" aria-label={$_('wb.canvas_label')} on:dragenter={handleDragEnter} on:dragover={handleDragOver} on:dragleave={handleDragLeave} on:drop={handleDrop} tabindex="-1">
 	<canvas bind:this={baseCanvas} class="whiteboard-layer base-layer"></canvas>
 	<canvas bind:this={interactionCanvas} class="whiteboard-layer interaction-layer" style="cursor: {cursorStyle}" on:pointerdown={handlePointerDown} on:pointermove={handlePointerMove} on:pointerup={handlePointerUp} on:pointercancel={handlePointerCancel} on:wheel|preventDefault={handleWheel} on:dblclick={handleDoubleClick} on:contextmenu|preventDefault></canvas>
+
+	<WhiteboardSelectionBar {readOnly} oncopy={copySelected} onpaste={() => void pasteCopied()} ondelete={() => boardStore.deleteElements([...get(selection)])} />
 
 	{#if textEditing}
 		<textarea bind:this={textOverlay} class="text-edit-overlay" class:is-code={textEditIsCode} style="left: {textEditX}px; top: {textEditY}px; transform: rotate({textEditAngle}rad); transform-origin: 0 0; font-size: {Math.max(11, textEditFontSize * get(viewport).zoom)}px;{textEditIsCode ? '' : ` color: ${textEditColor};`}" bind:value={textEditValue} on:blur={commitTextEdit} on:keydown={handleTextKeydown}></textarea>

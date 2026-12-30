@@ -30,6 +30,7 @@
 	import { exportBoardAsBackup, exportBoardAsPng, onlySelected } from '$lib/whiteboard/export';
 	import { BACKUP_BYTES, loadBackup, readBackup } from '$lib/whiteboard/boardBackup';
 	import { MAX_WHITEBOARD_LAYERS } from '$lib/whiteboard/layers';
+	import { setSnapping, snapping } from '$lib/whiteboard/boardSnap';
 	import type { MenuEntry } from './context-menu/ContextMenu.svelte';
 	import { queueWhiteboardImport } from '$lib/whiteboard/whiteboardSurface';
 	import { setWhiteboardPresence, clearWhiteboardPresence } from '$lib/presenceStore';
@@ -46,6 +47,7 @@
 	import Menu from './ui/Menu.svelte';
 	import Notice from './ui/Notice.svelte';
 	import Select from './ui/Select.svelte';
+	import Switch from './ui/Switch.svelte';
 
 	export let channelId = '';
 
@@ -507,6 +509,9 @@
 						<label class="wb-paper__slider"><span>{$_('wb.guide_spacing', { values: { px: paperSpacing } })}</span><input class="w-range" aria-label={$_('wb.guide_spacing_aria')} type="range" min="8" max="120" step="4" style="--w-range-fill: {((paperSpacing - 8) / 112) * 100}%" bind:value={paperSpacing} /></label>
 						<label class="wb-paper__slider"><span>{$_('wb.guide_opacity', { values: { pct: Math.round(paperGuideOpacity * 100) } })}</span><input class="w-range" aria-label={$_('wb.guide_opacity_aria')} type="range" min="0" max="1" step="0.05" style="--w-range-fill: {paperGuideOpacity * 100}%" bind:value={paperGuideOpacity} /></label>
 						<label class="wb-paper__row"><span>{$_('wb.guide_color')}</span><input aria-label={$_('wb.guide_color')} type="color" bind:value={paperGuideColor} /></label>
+					{/if}
+					{#if !readOnly}
+						<div class="wb-paper__row" title={$_('wb.snap_tip')}><label for="wb-snap">{$_('wb.snap')}</label><Switch id="wb-snap" label={$_('wb.snap')} checked={$snapping} onchange={setSnapping} /></div>
 					{/if}
 					{#if !readOnly && channelId && !desktopRequired}
 						<div class="w-kicker">{$_('wb.canvas_bg_everyone')}</div>

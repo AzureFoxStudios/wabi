@@ -20,7 +20,7 @@ import {
 	type HandlePosition,
 	type BBox
 } from './coords';
-import { canSnap, snapTo, type Guide } from './boardSnap';
+import { canSnap, snapsNow, snapTo, type Guide } from './boardSnap';
 import { placeFlowLinks } from './flowMap';
 import { createFlowTool } from './flowTool';
 import { resolveWritableWhiteboardLayerId } from './layers';
@@ -147,7 +147,8 @@ export function createPenTool(): ToolHandler {
 		onPointerDown(e) {
 			const state = get(boardStore);
 			const { zoom } = state.viewport;
-			const base = makeBase(state.style, 'stroke', e.boardX, e.boardY, state.elements);
+			// The line of a pen is as wide as it was pressed, and has no dashes.
+			const base = { ...makeBase(state.style, 'stroke', e.boardX, e.boardY, state.elements), strokeDash: undefined };
 			const how = { zoom, soft: isSoft(state.style) };
 			const MIN_POINT_DIST = 1.5 / Math.max(1, zoom); // thinning in board space
 			const raw: Point[] = [{ x: e.boardX, y: e.boardY, pressure: e.pressure }];
@@ -217,7 +218,7 @@ function createShapeTool(toolType: 'line' | 'rect' | 'ellipse' | 'arrow'): ToolH
 			/** The corner that is pulled. With Shift it is a square, and that stays one. */
 			const corner = (ev: ToolPointerEvent): { boardX: number; boardY: number } => {
 				guides = [];
-				if (!snap || ev.shiftKey || ev.ctrlKey) return ev;
+				if (!snap || ev.shiftKey || !snapsNow(ev)) return ev;
 				const { dx, dy, guides: lines } = snap({ x: ev.boardX, y: ev.boardY, width: 0, height: 0 }, [0], [0]);
 				// It never snaps shut.
 				const wide = Math.abs(ev.boardX + dx - startX) >= tiny, high = Math.abs(ev.boardY + dy - startY) >= tiny;
@@ -507,13 +508,12 @@ function dragging(from: ToolPointerEvent, change: (e: ToolPointerEvent) => Batch
 export function createMoveInteraction(startEvent: ToolPointerEvent): ToolInteraction {
 	const { elements, layers, selection, viewport: { zoom } } = get(boardStore), round = roundFor(zoom);
 	const moved = selectedToMove(), all = moved.map((el) => ({ id: el.id, move: moverOf(el) }));
-	// With Ctrl it goes anywhere.
 	const box = moved.some(canSnap) ? getSelectionBBox(moved) : null, snap = box && snapTo(elements, layers, selection, zoom);
 	let guides: Guide[] = [];
 	const drag = dragging(startEvent, (e) => {
 		let dx = round(e.boardX - startEvent.boardX), dy = round(e.boardY - startEvent.boardY);
 		guides = [];
-		if (box && snap && !e.ctrlKey) {
+		if (box && snap && snapsNow(e)) {
 			const snapped = snap({ ...box, x: box.x + dx, y: box.y + dy });
 			[dx, dy, guides] = [dx + snapped.dx, dy + snapped.dy, snapped.guides];
 		}
@@ -553,7 +553,7 @@ function createResizeInteraction(selectedEls: BoardElement[], frame: Frame, hand
 			const along = !toX ? byY : !toY ? byX : (byX * width ** 2 + byY * height ** 2) / (width ** 2 + height ** 2) || 1;
 			byX = byY = Math.max(legible, along);
 		}
-		if (snap && !e.ctrlKey) {
+		if (snap && snapsNow(e)) {
 			const w = width * byX, h = height * byY, x = toX < 0 ? frame.x + width - w : frame.x, y = toY < 0 ? frame.y + height - h : frame.y;
 			const onX = toX && width ? snap({ x: toX > 0 ? x + w : x, y, width: 0, height: h }, [0], []) : null;
 			const onY = toY && height ? snap({ x, y: toY > 0 ? y + h : y, width: w, height: 0 }, [], [0]) : null;
