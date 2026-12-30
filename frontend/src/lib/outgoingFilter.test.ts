@@ -42,6 +42,7 @@ test('every place that sends words asks the filter, or says here why not', () =>
 		'components/live/LiveChannelView.svelte': 'asks',
 		'components/media-albums/MediaAlbumsTabImpl.svelte': 'no: the line that tells the chat about a new album is Wabi’s own',
 		'directDm/directDmSession.ts': 'no: DirectDmDialog hands it words that were asked about',
+		'flow/FlowSend.svelte': 'asks',
 		'messageStore.ts': 'no: what comes in here has been asked about, and may be a message that waited'
 	};
 	const root = new URL('.', import.meta.url).pathname;
