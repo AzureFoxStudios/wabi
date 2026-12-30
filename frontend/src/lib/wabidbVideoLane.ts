@@ -147,7 +147,7 @@ export interface WabidbVideoLaneConfig {
 type PicturePlan = NonNullable<ReturnType<typeof stepFor>>;
 const smallest = (source: WabidbVideoSource): PicturePlan => { const step = STEPS[source][STEPS[source].length - 1]; return { step, kilobits: step.least }; };
 
-/** 150 ms are 2 to 4 pictures: nobody notices them, and pictures that come in bursts do not stutter. */
+/** So long a picture waits before it is shown. The voice waits about as long, and one that was overtaken still finds its place. */
 const SHOWN_AFTER_MS = 150;
 const GAP_RECOVERY_MS = 1500;
 /** The server may swap pieces that were sent at the same moment, also with the word that this picture ends. */
@@ -184,17 +184,12 @@ const OLD_MS = 1_000;
 const VOICE_WORDS = 200;
 /** With pictures on the line there is something else than the voices to give way. */
 const PICTURES_JUST_NOW_MS = 1_000;
-/** Pieces were cut for a better line when they are so many times as large as they would be now, as text. */
-const TOO_LARGE = 3;
 /** Nothing has come for so long: worth a word. */
 const NO_SIGNAL_MS = 3_000;
-/** In a call of two their app does not say what has come: so late, and full voices are too much as well. */
-const OVERDUE_MS = 600;
 /** Whoever watches says at most so often what has come. */
 const GOT_EVERY_MS = 150;
 /** After a stop as long as this the pictures begin slowly again. */
 const STOPPED_MS = 500;
-const THEIR_LINE = 'their line';
 /** Every picture is small for a moment when it begins. Only when that lasts it is worth a word. */
 const SMALL_FOR_MS = 3_000;
 /** So long after the line was full it is still the reason why a picture is small. Otherwise it is this computer. */
@@ -459,9 +454,7 @@ export class WabidbVideoLane {
     this.heed(now);
     let waiting = [...this.senders.values()].filter(sender => sender.waiting.length);
     if (!waiting.length) return;
-    const sends = this.canSend();
-    for (const sender of waiting) if (!sends || (this.line.tight && sender.waiting[0].payload.length > TOO_LARGE * this.host.pieceSize())) sender.drop();
-    waiting = waiting.filter(sender => sender.waiting.length);
+    if (!this.canSend()) { for (const sender of waiting) sender.drop(); return; }
     if (this.limit === 0) return;
     const perSecond = Math.min(this.pace, (this.limitForPictures ?? Infinity) * 1.2);
     this.purse = Math.min(perSecond / 4, this.purse + perSecond * (now - this.purseAt) / 1000);
@@ -572,7 +565,6 @@ export class WabidbVideoLane {
       this.askedThin = voices.thin ? now : null;
     }
     voices.tryAgain(now, (bytes, back) => line.tryWith(bytes, back));
-    if (!this.shared && this.arrival.overdue(now) > OVERDUE_MS) this.thinFor.set(THEIR_LINE, now + SAID_LASTS_MS);
     const asked = [...this.thinFor.values()].some(until => until > now);
     const shape = voices.thin || asked ? 'thin' : 'full';
     // On the own weak line every word counts, so it changes at once. For somebody else's it waits for a moment nobody hears.
@@ -624,9 +616,10 @@ export class WabidbVideoLane {
     this.got.at = Math.max(this.got.at, env.at ?? 0);
     this.sayWhatCame(now);
     this.viewer.piece(key, env.at, env.payload.length + PIECE_WORDS, now);
-    this.cameAt.set(key, now);
+    // While this one is left out it is only what was still under way.
+    if (!this.cameAt.has(key) || !(this.viewer.away || this.viewer.leftOut.includes(env.source ?? 'camera'))) this.cameAt.set(key, now);
     this.pictureAt = now;
-    if (!this.out.includes(env.source ?? 'camera')) tellTrouble(this, key, env.weak ?? null); // otherwise it is only what was still under way
+    if (!this.out.includes(env.source ?? 'camera')) tellTrouble(this, key, env.weak ?? null);
     const frame = this.reassembler.push(env);
     if (!frame) return;
     this.receiverOf(key, env).push(frame, now);

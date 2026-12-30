@@ -97,6 +97,25 @@ test('a line that has less room than the voices need gets nothing of a picture, 
 	stop();
 });
 
+test('no more is under way than the pictures of a moment, so words come soon when the line turns weak all of a sudden', () => {
+	const { talk, line, calls, stop } = world({ rate: 5_000_000, delay: 125 });
+	calls.carriesAtMost(100_000);
+	expect(talk(20_000).perSecond).toBeGreaterThan(100_000);
+	line.rate = 37_500;
+	expect(talk(10_000).late).toBeLessThan(1_500);
+	stop();
+});
+
+test('no piece of a picture goes while words wait, whatever they wait for', () => {
+	const { talk, line, calls, stop } = world({ rate: 100_000, delay: 50 });
+	talk(5_000, false);
+	expect(calls.hasRoom(1_000)).toBe(true);
+	line.rate = 10_000;
+	talk(3_000, false);
+	expect([calls.underWay, calls.hasRoom(1_000)]).toEqual([0, false]);
+	stop();
+});
+
 test('a dead line gets no more than one window of pictures, and a new connection starts anew', () => {
 	const { talk, line, calls, heard, stop } = world({ rate: 100_000, delay: 50 });
 	talk(5_000);

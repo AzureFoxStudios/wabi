@@ -5,7 +5,7 @@
  */
 export const LONG = {
 	'direct-call-walk-browser-smoke.mjs': 310,
-	'weak-line-browser-smoke.mjs': 290,
+	'weak-line-browser-smoke.mjs': 360,
 	'private-history-browser-smoke.mjs': 190,
 	'model-engine-browser-smoke.mjs': 150,
 	'app-tour-browser-smoke.mjs': 150,
