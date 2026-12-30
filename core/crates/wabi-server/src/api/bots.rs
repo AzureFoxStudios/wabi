@@ -1123,7 +1123,7 @@ struct Answer<'a> {
 /// What a post holds until it is stored. The last three are `None` for a question.
 struct Admitted<'a> {
     credential: crate::auth_extractor::CurrentAuthorizationGuard,
-    retention: Option<tokio::sync::MutexGuard<'a, ()>>,
+    retention: Option<tokio::sync::RwLockReadGuard<'a, ()>>,
     place: Option<Place<'a>>,
     /// A word filter that lets the post through and reports it.
     flag: Option<SafetyRule>,
@@ -1135,11 +1135,11 @@ async fn lock_and_credential<'a>(
     state: &'a AppState,
     auth: &AuthUser,
     member: Option<Member>,
-) -> Result<(tokio::sync::MutexGuard<'a, ()>, crate::auth_extractor::CurrentAuthorizationGuard)> {
+) -> Result<(tokio::sync::RwLockReadGuard<'a, ()>, crate::auth_extractor::CurrentAuthorizationGuard)> {
     // Each turn waits for a change to end, so many are only needed while keys or
     // sign-ins change without a pause.
     for _ in 0..200 {
-        let retention = state.retention_policy_lock.lock().await;
+        let retention = state.retention_policy_lock.read().await;
         let signed_in = match member {
             Some(member) => member.try_require_allowed(state).await.transpose()?,
             None => Some(()),

@@ -1985,7 +1985,7 @@ async fn an_answer_of_an_ai_never_waits_for_a_sign_in_while_it_keeps_messages_wa
     let args = json!({"roomId": r.chat, "messageId": r.called, "text": "Soup"});
     let state = r.w.state.clone();
     // The answer is under way, up to the lock.
-    let kept = state.retention_policy_lock.lock().await;
+    let kept = state.retention_policy_lock.write().await;
     let others = async {
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
         // Somebody's message, and somebody else who signs out.
@@ -1994,7 +1994,7 @@ async fn an_answer_of_an_ai_never_waits_for_a_sign_in_while_it_keeps_messages_wa
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         drop(kept);
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        let stored = tokio::time::timeout(std::time::Duration::from_secs(5), state.retention_policy_lock.lock()).await;
+        let stored = tokio::time::timeout(std::time::Duration::from_secs(5), state.retention_policy_lock.write()).await;
         assert!(stored.is_ok(), "the message, the sign-out and the AI wait for each other");
         drop((stored, message));
         drop(leaving.await.unwrap());

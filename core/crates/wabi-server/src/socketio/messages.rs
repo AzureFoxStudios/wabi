@@ -309,7 +309,7 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
 
     // Encryption transitions and durable message writes share one ordering
     // boundary, including the new-room pending state and explicit fallback.
-    let retention_guard = state.app.retention_policy_lock.lock().await;
+    let retention_guard = state.app.retention_policy_lock.read().await;
     if restricted().await { return; }
     if let Err(error) = state.app.wdb.require_local_room_owner(&channel_id, "send_message") {
         warn!("[sio] local room write refused: {error}");
@@ -799,7 +799,7 @@ async fn on_clear_channel_messages(socket: SocketRef, cmd: Value, state: SioStat
     }
     // Sends use this same boundary. Only clear the live cache and notify
     // clients after the durable channel tombstone has committed.
-    let _retention_guard = state.app.retention_policy_lock.lock().await;
+    let _retention_guard = state.app.retention_policy_lock.write().await;
     if let Err(error) = state.app.wdb.clear_channel_messages(&channel_id, user_id as u64).await {
         warn!("Failed to confirm channel message clear for {}: {}", channel_id, error);
         let _ = socket.emit("clear-channel-error", &json!({

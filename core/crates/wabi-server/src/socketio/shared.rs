@@ -2649,7 +2649,7 @@ mod socket_event_admission_tests {
         let (_directory, state, socket, io, channel, _) = fixture().await;
         let app = state.app.clone();
         let _membership = app.membership_gate.clone().read_owned().await;
-        let policy = app.retention_policy_lock.lock().await;
+        let policy = app.retention_policy_lock.write().await;
         // Match the production callback's credential context. The post-gate
         // channel check must reuse its first proof behind a queued denial,
         // rather than acquire a second fair reader while retaining the first.
@@ -2688,6 +2688,45 @@ mod socket_event_admission_tests {
         let messages = app.wdb.list_messages_typed(&channel, 100).await.unwrap();
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].content, "credential-canary");
+    }
+
+    /// Runs one event as the live connection does, with its own proof of who sent it.
+    async fn event<F: std::future::Future>(callback: F) -> F::Output {
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            SOCKET_EVENT_CREDENTIAL.scope(Arc::new(tokio::sync::OnceCell::new()), callback),
+        )
+        .await
+        .expect("the event must not wait for a save in another room")
+    }
+
+    /// Every room used to wait for the one save that was going on anywhere on
+    /// the server. The rules of a room still cannot change under a save.
+    #[tokio::test]
+    async fn a_save_in_one_room_does_not_hold_up_another_but_a_rule_change_waits() {
+        let (_directory, state, socket, io, channel, _) = fixture().await;
+        let app = state.app.clone();
+        let elsewhere = app.retention_policy_lock.read().await;
+        event(on_message(socket, json!({"channelId": channel, "text": "meanwhile", "clientMessageId": "meanwhile"}), state, io)).await;
+        assert_eq!(app.wdb.list_messages_typed(&channel, 100).await.unwrap().len(), 1);
+        assert!(futures::poll!(Box::pin(app.retention_policy_lock.write())).is_pending());
+        drop(elsewhere);
+    }
+
+    /// The room was told about an edit, and saw it until the next restart,
+    /// although the database had refused it.
+    #[tokio::test]
+    async fn an_edit_that_could_not_be_saved_changes_nothing() {
+        let (_directory, state, socket, io, channel, _) = fixture().await;
+        let app = state.app.clone();
+        event(on_message(socket.clone(), json!({"channelId": channel, "text": "first", "clientMessageId": "first"}), state.clone(), io.clone())).await;
+        let id = app.wdb.list_messages_typed(&channel, 1).await.unwrap()[0].message_id.clone();
+        let edit = |text: &str| json!({"channelId": channel, "messageId": id, "newText": text});
+        event(on_edit_message(socket.clone(), edit("second"), state.clone(), io.clone())).await;
+        app.wdb.engine().fence_local_writer().await.unwrap();
+        event(on_edit_message(socket, edit("third"), state, io)).await;
+        assert_eq!(app.wdb.get_message_typed(&id).await.unwrap().unwrap().content, "second");
+        assert_eq!(app.session_messages.read().await[&channel][0]["text"], "second");
     }
 
     #[tokio::test]

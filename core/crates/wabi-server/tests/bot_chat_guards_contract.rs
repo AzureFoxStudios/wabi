@@ -135,7 +135,7 @@ async fn two_bots_and_a_new_key_do_not_stop_everybodys_messages() {
         let w = w.clone();
         tokio::spawn(async move { w.call(Method::POST, &path, &key, body).await })
     };
-    let kept = w.state.retention_policy_lock.lock().await;
+    let kept = w.state.retention_policy_lock.write().await;
     let post = send("/bot/send-message".into(), helper.key.clone(), json!({"channel_id": room, "content": "soup", "replyTo": call}));
     tokio::time::sleep(Duration::from_millis(300)).await;
     let thread = send(format!("/forum/{group}/threads"), writer.key.clone(), json!({"title": "t", "body": "b"}));
