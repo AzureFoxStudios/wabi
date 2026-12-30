@@ -291,7 +291,7 @@ try {
 
 		// What a menu opens in a tab is the thing itself, in the same browser.
 		await page.goto(app.address);
-		for (const [kind, shows] of [['note', 'Shopping'], ['task', 'Water the plants'], ['event', 'Dentist'], ['day', 'Dentist']]) {
+		for (const [kind, shows] of [['note', 'Shopping'], ['task', 'Water the plants'], ['event', 'Dentist'], ['day', 'Add Event']]) {
 			const thing = await show(page, kind);
 			await page.evaluate(() => { window.open = (address) => { window.__asked = address; return null; }; });
 			await thing.click({ button: 'right', ...(kind === 'day' ? { position: { x: 6, y: 6 } } : {}) });

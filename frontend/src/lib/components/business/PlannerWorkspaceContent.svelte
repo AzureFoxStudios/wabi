@@ -15,6 +15,7 @@
 	 */
 	import '$lib/components/business/PlannerWorkspace.css';
 	import { onDestroy, onMount, tick } from 'svelte';
+	import { get } from 'svelte/store';
 	import { browser } from '$app/environment';
 	import { _ } from '$lib/i18n';
 	import { reloadFromStorage } from '$lib/business/store';
@@ -70,6 +71,10 @@
 	let moreOpen = false;
 	let mounted = false;
 
+	/** Read now: the Calendar stands here first and may take the request before this one is mounted. */
+	const askedFor = get(plannerOpenRequest);
+	const viewFor = (request: { what: string }): PlannerView => (request.what === 'task' ? 'board' : 'calendar');
+
 	onMount(() => {
 		reloadFromStorage();
 		let deepLink: string | null = null;
@@ -82,7 +87,7 @@
 		} catch {
 			// Storage blocked: the Planner opens on Calendar.
 		}
-		activeView = plannerViewFrom(deepLink) ?? plannerViewFrom(saved) ?? 'calendar';
+		activeView = askedFor ? viewFor(askedFor) : plannerViewFrom(deepLink) ?? plannerViewFrom(saved) ?? 'calendar';
 		mounted = true;
 		// A New request from elsewhere (the palette) waits until the Planner is here to take it.
 		const stopRequests = plannerNewRequest.subscribe((request) => {
@@ -91,7 +96,7 @@
 			if (taken) triggerNew(taken.view);
 		});
 		const stopOpening = plannerOpenRequest.subscribe((request) => {
-			if (request) setActiveView(request.what === 'task' ? 'board' : 'calendar');
+			if (request) setActiveView(viewFor(request));
 		});
 		return () => { stopRequests(); stopOpening(); };
 	});
