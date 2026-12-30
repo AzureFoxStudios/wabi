@@ -1,15 +1,15 @@
 import { derived } from 'svelte/store';
 import type { Readable } from 'svelte/store';
 import type { User, Channel } from './socket-types';
-import { users } from './presenceIdentity';
+import { serverMembers, users } from './presenceIdentity';
 import { resolveDmOtherUser } from './dmConversations';
 
 /*
  * userLookupStore.ts
  *
- * Centralized user lookup derived from the $users store.
- * Eliminates per-component Map rebuilds in MessageList, Chat,
- * PinnedMessages, and PinnedMessagesModal.
+ * Centralized lookup of everybody on the server: `users` holds only who is
+ * connected, `serverMembers` the rest as well. Eliminates per-component Map
+ * rebuilds in Chat, PinnedMessages, PinnedMessagesModal and Activity.
  *
  * Usage in a component:
  *   import { userLookup } from '$lib/socket';
@@ -57,8 +57,11 @@ export function createUserLookupStore(usersStore: Readable<User[]>): Readable<Us
 	return derived(usersStore, ($users) => buildUserLookup($users));
 }
 
-/* Pre-bound store for direct subscription */
-export const userLookup = createUserLookupStore(users);
+/* Pre-bound store for direct subscription. A later row replaces an earlier one, so somebody who
+   is online is found with their live row. */
+export const userLookup = createUserLookupStore(
+	derived([serverMembers, users], ([$members, $online]) => [...$members, ...$online])
+);
 
 /* ---------- Standalone helpers (pass $userLookup) ---------- */
 
@@ -99,7 +102,8 @@ export function getDMOtherUser(
 	currentUser: User | null,
 	lookup: UserLookup
 ): User | null {
-	return resolveDmOtherUser(channel, currentUser, [...lookup.bySocketId.values(), ...lookup.byDbId.values()]);
+	// By account first: there the live row has replaced the member's, whatever id it came with.
+	return resolveDmOtherUser(channel, currentUser, [...lookup.byDbId.values(), ...lookup.bySocketId.values()]);
 }
 
 export function getCurrentReactionIdentityIds(currentUser: User | null): string[] {
