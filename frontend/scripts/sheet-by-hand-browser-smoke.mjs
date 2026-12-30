@@ -139,6 +139,7 @@ try {
 	await shows(page, 'C2', '14');
 	await told.waitFor({ state: 'detached' });
 	// A whole list that goes with its sum is no news.
+	await choose(page, 'A1');
 	await drag(page, 'A1', 'A3'); await page.keyboard.press('Control+x');
 	await choose(page, 'F1'); await page.keyboard.press('Control+v');
 	await shows(page, 'F3', '4'); await shows(page, 'C1', '7');
