@@ -14,7 +14,7 @@
     import {download,Y,type ArtifactSession,type PrivateDraft} from '../session';
     import {request,WorkspaceError,type Meta,type ProtectedRange} from '../bridge';
     import {parseAnchor,rangeAnchor} from '../anchors';
-    import {axes,orderedSheets,snapshot,sheets,setCell,setCells,setStyle,styleOf,cfRules,addCfRule,removeCfRule,formatValue,addSheet,renameSheet,reorderSheet,removeSheet,restoreSheet,insertAxis,removeAxis,reorderRows,columnWidth,setColumnWidth,fill,recoverRemoved,cachedResultIsStale,cellKey,heads,inputOf,type CellStyle,type CellTarget,type Change} from './model';
+    import {axes,orderedSheets,snapshot,sheets,setCell,setCells,setStyle,styleOf,cfRules,addCfRule,removeCfRule,formatValue,addSheet,renameSheet,reorderSheet,removeSheet,restoreSheet,insertAxis,removeAxis,reorderRows,columnWidth,hasWidth,numberWidth,setColumnWidth,fill,recoverRemoved,cachedResultIsStale,cellKey,heads,inputOf,type CellStyle,type CellTarget,type Change} from './model';
     import {CF_OPS,cfResolve,cfStyleAt,type CfOp,type CfRule} from './conditional';
     import {columnName,literal,parseFormula,type CellVersion,type Scalar} from './formula';
     import {editInput,isoText,resultFormat,understand,wayOf} from './typing';
@@ -481,7 +481,21 @@
         else if(event.key==='Escape'){event.preventDefault();nameText=cellName;grid?.focus();}
     }
     // ---- column width: drag a header's right edge (a live preview, saved once on release); double click fits the text ----
-    const widthOf=(id:string)=>liveWidth?.id===id?liveWidth.width:ysheet?columnWidth(ysheet,id):100;
+    // Half a day or half an amount misleads. So a column nobody gave a width is on every screen as wide as its longest
+    // number there, in the language it is read in; nothing of that is stored.
+    const letters=typeof document==='undefined'?1:parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--w-fs'))||1;
+    const roomy=$derived.by(()=>{
+        const widths=new Map<string,number>();if(!current||!ysheet)return widths;
+        const open=new Set(current.columns.filter(({id})=>!hasWidth(ysheet!,id)).map(({id})=>id));let left=5000;
+        for(const[cell,versions]of Object.entries(current.cells)){
+            const[row,column]=cell.split('|');if(!open.has(column))continue;
+            const number=calculations.values[`${current.id}/${cell}`]??typed(heads(versions)[0]);if(typeof number!=='number')continue;
+            const look=styleOf(ysheet,row,column);if((!look.format||look.format==='general')&&String(number).length<10)continue;
+            widths.set(column,Math.max(widths.get(column)??0,numberWidth(formatValue(number,look,$dateLocale),letters)));if(!--left)break;
+        }
+        return widths;
+    });
+    const widthOf=(id:string)=>liveWidth?.id===id?liveWidth.width:Math.max(ysheet?columnWidth(ysheet,id):100,roomy.get(id)??0);
     // A fixed-layout table must be told its width, or the browser squeezes every column to fit the window.
     const tableWidth=$derived(52+(current?.columns??[]).reduce((sum,column)=>sum+widthOf(column.id),0));
     function resizeStart(event:PointerEvent,columnId:string){
@@ -968,7 +982,7 @@
     {#if formatOpen}
         <section class="sheet-panel" aria-label={$_('office.sheets.decimals_and_width')}>
             <label class="sheet-panel__field"><span class="w-label">{$_('office.sheets.decimals')}</span><input class="w-field" type="number" min="0" max="10" value={selectedStyle.precision??2} disabled={!allowSelected} onchange={event=>style({precision:Number(event.currentTarget.value)})} /></label>
-            {#if ysheet}<label class="sheet-panel__field"><span class="w-label">{$_('office.sheets.column_width')}</span><input class="w-field" type="number" min="60" max="600" value={columnWidth(ysheet,selectedColumn)} disabled={!editable} onchange={event=>attempt(()=>setColumnWidth(session.data,current!.id,selectedColumn,Number(event.currentTarget.value),session.origin))} /></label>{/if}
+            {#if ysheet}<label class="sheet-panel__field"><span class="w-label">{$_('office.sheets.column_width')}</span><input class="w-field" type="number" min="60" max="600" value={widthOf(selectedColumn)} disabled={!editable} onchange={event=>attempt(()=>setColumnWidth(session.data,current!.id,selectedColumn,Number(event.currentTarget.value),session.origin))} /></label>{/if}
             <button type="button" class="w-ibtn w-ibtn--sm sheet-panel__close" aria-label={$_('office.sheets.decimals_and_width_close')} onclick={()=>(formatOpen=false)}><Icon name="x" /></button>
         </section>
     {/if}
