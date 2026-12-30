@@ -636,7 +636,7 @@
                 if(cutFrom)setCells(data,cutFrom.id,left.filter(cell=>cutFrom.cells[cellKey(cell.row,cell.column)]).map(cell=>({...cell,input:''})),session.origin);
                 if(wentTo.length)sendAlong(data,follow(snapshot(data)).formulas);
             };
-            if(cutFrom||along||(isShared&&list.length>200))rehearse(session.data,isShared,write,$_('office.sheets.too_large'));
+            if(cutFrom||along||(isShared&&list.length>200))rehearse(session.data,isShared,write,new Error($_('office.sheets.too_large')));
             write(session.data);
             if(cutHome)lastClip=null;
             copied=new Set();
@@ -805,7 +805,7 @@
             if(cfList.some(changed))throw new Error($_('office.sheets.order_protected'));
             const now=snapshot(session.data),sheet=current.id,{formulas,apart}=followOrder(now,sheet,ids),followed=maySend(formulas);
             const count=[...followed.values()].reduce((sum,cells)=>sum+cells.length,0),write=(data:typeof session.data)=>{sendAlong(data,followed);reorderRows(data,sheet,ids,session.origin);};
-            rehearse(session.data,isShared,write,$_('office.sheets.order_too_large',{values:{count}}));
+            rehearse(session.data,isShared,write,new Error($_('office.sheets.order_too_large',{values:{count}})));
             const asked=[...new Set(apart.map(({sheet,row,column})=>[sheet,row,column,...heads(now.sheets.find(({id})=>id===sheet)!.cells[cellKey(row,column)]).map(({id})=>id)].join('|')))].sort().join();
             if(apart.length&&asked!==agreed){void askApart([...new Set(apart.map(cellAt))],ids,asked);return;}
             write(session.data);sort='none';

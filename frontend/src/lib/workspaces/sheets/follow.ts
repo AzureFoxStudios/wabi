@@ -54,7 +54,9 @@ function pairsIn(expr: Expr, from: (start: Ref, like: Range) => Range, found: Ra
  * text, and an imported formula keeps its last result. On another sheet it goes on counting as what it counted as.
  */
 export function carried(version: CellVersion, book: WorkbookSnapshot, from: SheetSnapshot, to: SheetSnapshot): Pick<Change, 'input' | 'keep'> {
-	const { input, expression, literal, cached } = version, same = from.id === to.id, imported = version.imported && same ? { imported: true } : {};
+	// `imported` on a formula makes a sheet one of an Excel file: the number-like texts of a CSV file would stop counting there.
+	const { input, expression, literal, cached } = version, same = from.id === to.id, texts = () => Object.values(to.cells).some((all) => all.some((one) => typeof one.literal === 'string'));
+	const imported = version.imported && (same || (expression && (!onlyText(to) || !texts()))) ? { imported: true } : {};
 	if (expression) {
 		const text = renderFormula(expression, book, to.id);
 		return { input: text, keep: { expression, ...(cached === undefined ? {} : { cached }), ...(text.includes('^') ? {} : imported) } };

@@ -261,12 +261,12 @@ test('thousands of running totals follow without counting every cell of each', (
 test('a change that would stop halfway changes nothing, and one that no longer fits its server neither', () => {
 	const one = book({ A1: '1' }), place = one.at('A1'), was = JSON.stringify(snapshot(one.data));
 	const twice = (data: Y.Map<unknown>) => { setCell(data, place.sheet, place.row, place.column, '2', {}); setCell(data, place.sheet, place.row, place.column, 'x'.repeat(9000), {}); };
-	expect(() => rehearse(one.data, false, twice, 'full')).toThrow('8,192');
+	expect(() => rehearse(one.data, false, twice, new Error('full'))).toThrow('8,192');
 	limitTo(one.data, null);
-	expect(() => rehearse(one.data, true, (data) => setCell(data, place.sheet, place.row, place.column, '2', {}), 'full')).not.toThrow();
-	expect(() => rehearse(one.data, true, (data) => setCell(data, place.sheet, place.row, place.column, '=TODAY()', {}), 'full')).toThrow('functions');
+	expect(() => rehearse(one.data, true, (data) => setCell(data, place.sheet, place.row, place.column, '2', {}), new Error('full'))).not.toThrow();
+	expect(() => rehearse(one.data, true, (data) => setCell(data, place.sheet, place.row, place.column, '=TODAY()', {}), new Error('full'))).toThrow('functions');
 	const many = (data: Y.Map<unknown>) => { (orderedSheets(data)[0].value.get('ops') as Y.Map<unknown>).set('many', Array(300_000).fill(0)); };
-	expect(() => rehearse(one.data, true, many, 'full')).toThrow('full');
-	expect(() => rehearse(one.data, false, many, 'full')).not.toThrow();
+	expect(() => rehearse(one.data, true, many, new Error('full'))).toThrow('full');
+	expect(() => rehearse(one.data, false, many, new Error('full'))).not.toThrow();
 	expect(JSON.stringify(snapshot(one.data))).toBe(was);
 });
