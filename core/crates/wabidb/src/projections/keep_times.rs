@@ -14,7 +14,8 @@
 //! Versions before layout 2 of the database had all this in a file beside it. Until
 //! that is taken over ([`take_over`]) nobody knows how long a room without a row
 //! keeps its messages: none of them gets an end. When somebody gives a room a time
-//! meanwhile, it counts for all messages of that room.
+//! meanwhile, it counts for all messages of that room, unless the file comes back
+//! after all: then for those from that moment on.
 
 use crate::command::EventToWrite;
 use crate::error::{Result, WabiError};
@@ -32,7 +33,8 @@ pub const CHANGED: &str = "keep_time_changed";
 pub const WITHOUT_A_CHOICE: &str = "24h";
 /// The longest time in milliseconds. Whoever wants longer takes "forever".
 const LONGEST: u64 = 365 * 86_400_000;
-/// So many times a row names at most.
+/// So many times a row names at most; twice as many when they come from the file of
+/// an older version and from the time while it was missing.
 const MOST_TIMES: usize = 2_048;
 
 /// The key of the row that says since when the times are here. No room has an empty
@@ -121,7 +123,7 @@ impl RoomTimes {
         self.times.iter().all(|time| canonical_label(&time.label).as_ref() == Some(&time.label))
             && self.times.first().is_none_or(|first| first.from_micros == 0)
             && self.times.windows(2).all(|two| two[0].from_micros < two[1].from_micros)
-            && self.times.len() <= MOST_TIMES
+            && self.times.len() <= 2 * MOST_TIMES
     }
 
     /// Give the room another time from this moment on. `has_messages` says whether
@@ -148,12 +150,47 @@ impl RoomTimes {
         self.times.retain(|_| keep.next() == Some(true));
         self.times.dedup_by(|next, before| next.label == before.label);
         self.times[0].from_micros = 0;
+        self.add(label, at)
+    }
+
+    fn add(&mut self, label: &str, at: i64) -> Result<()> {
         if self.times.len() >= MOST_TIMES {
             return Err(refuse("the time of this room was changed too often; delete its older messages first"));
         }
         let before = self.times.last().map_or(0, |time| time.from_micros);
         self.times.push(KeepTime { from_micros: at.max(before + 1), label: label.into() });
         Ok(())
+    }
+
+    /// Give it a time while nobody knows how long it kept its messages until now. The
+    /// first time of the row is then a guess, the same as what is said last. From the
+    /// second on they are what somebody said, also when it is the same again.
+    fn give_to_all(&mut self, label: &str, at: i64) -> Result<()> {
+        match self.times.first_mut() {
+            Some(guess) => guess.label = label.into(),
+            None => self.times.push(KeepTime { from_micros: 0, label: label.into() }),
+        }
+        if self.times.len() > 1 && self.label() == label { Ok(()) } else { self.add(label, at) }
+    }
+
+    /// What was given to all, now that it is known how long the room kept its messages
+    /// before: what somebody said holds from when they said it.
+    fn after(self, before: Option<RoomTimes>) -> RoomTimes {
+        let Some(RoomTimes { mut times, .. }) = before else {
+            return self.without_repeats();
+        };
+        if times.is_empty() {
+            times.push(KeepTime { from_micros: 0, label: WITHOUT_A_CHOICE.into() });
+        }
+        let said = self.times.into_iter().skip(1).collect::<Vec<_>>();
+        times.retain(|time| said.first().is_none_or(|first| time.from_micros < first.from_micros));
+        times.extend(said);
+        RoomTimes { times, follows: self.follows }.without_repeats()
+    }
+
+    fn without_repeats(mut self) -> RoomTimes {
+        self.times.dedup_by(|next, before| next.label == before.label);
+        self
     }
 }
 
@@ -197,9 +234,10 @@ pub fn as_above(room: &str, above: &str, at_micros: i64) -> EventToWrite {
 }
 
 /// Take over what an older version kept beside the database, once. Every message
-/// that has no end yet gets it: by `rooms`; in a room that is not named there by the
-/// time somebody gave it meanwhile, or else after a day. Messages of a room that was
-/// deleted stay as they are.
+/// that has no end yet gets it: by `rooms`, and from the moment on at which somebody
+/// gave the room another time, by that; in a room that is not named there by the time
+/// somebody gave it, or else after a day. Messages of a room that was deleted stay as
+/// they are.
 pub fn take_over(rooms: BTreeMap<String, RoomTimes>, at_micros: i64) -> EventToWrite {
     event("keep-times", &Change::TakeOver { rooms, at_micros })
 }
@@ -245,7 +283,7 @@ impl Projection for KeepTimesProjection {
                 })
             })?;
         } else {
-            row.times = vec![KeepTime { from_micros: 0, label }];
+            row.give_to_all(&label, at)?;
         }
         put(state, room, &row)
     }
@@ -266,7 +304,8 @@ fn bring_over(state: &ProjectionState, mut rooms: BTreeMap<String, RoomTimes>, a
         return Err(refuse("these are no times a room can have"));
     }
     for (room, said_meanwhile) in all(state)? {
-        rooms.entry(room).or_insert(said_meanwhile);
+        let from_the_file = rooms.remove(&room);
+        rooms.insert(room, said_meanwhile.after(from_the_file));
     }
     state.write(|sql| {
         for (room, span) in message_rows::rooms(sql)? {
@@ -571,22 +610,50 @@ mod tests {
         change(&state, set("voice", "5s", 6));
         change(&state, follow("breakout", "voice", 6));
         change(&state, messages::created(&made("voice", "for five seconds", 7)));
-        change(&state, set("voice", "forever", 8));
-        change(&state, as_above("breakout", "voice", 8));
-        change(&state, set("named", "forever", 8));
-        let forever = || times(&[(0, "forever")]);
-        assert_eq!(of(&state, "voice").unwrap(), RoomTimes { times: forever(), follows: None });
-        assert_eq!(of(&state, "breakout").unwrap(), RoomTimes { times: forever(), follows: Some("voice".into()) });
+        for label in ["forever", "forever"] {
+            change(&state, set("voice", label, 8));
+            change(&state, as_above("breakout", "voice", 8));
+            change(&state, set("named", label, 8));
+        }
+        change(&state, messages::created(&made("named", "for ever", 9)));
+        let since_then = [(0, "forever"), (6, "5s"), (8, "forever")];
+        assert_eq!(of(&state, "voice").unwrap(), RoomTimes { times: times(&since_then), follows: None });
+        assert_eq!(of(&state, "breakout").unwrap(), RoomTimes { times: times(&since_then), follows: Some("voice".into()) });
         assert_eq!(over(&state, i64::MAX), ["for five seconds"], "it was sent with that");
         assert!(apply(&state, set("voice", "soon", 9)).is_err());
 
-        // What the file says holds, if it came back after all.
-        let file = BTreeMap::from([("named".to_owned(), RoomTimes { times: times(&[(0, "1h")]), follows: None })]);
-        change(&state, take_over(file, 9));
+        // The file came back after all. It names one of the rooms: there each message
+        // goes by what held when it was made.
+        let file = BTreeMap::from([("named".to_owned(), RoomTimes { times: times(&[(0, "2h"), (4, "1h"), (9, "5s")]), follows: None })]);
+        change(&state, take_over(file, 10));
         assert_eq!(over(&state, i64::MAX), ["for five seconds", "named", "nobody spoke"]);
-        assert_eq!(of(&state, "named").unwrap().label(), "1h");
-        change(&state, set("voice", "1h", 10));
-        assert_eq!(of(&state, "voice").unwrap().times, times(&[(0, "forever"), (10, "1h")]), "from now on as ever");
+        assert_eq!(of(&state, "named").unwrap().times, times(&[(0, "2h"), (4, "1h"), (8, "forever")]));
+        change(&state, set("voice", "1h", 11));
+        assert_eq!(of(&state, "voice").unwrap().times, [times(&since_then), times(&[(11, "1h")])].concat(), "from now on as ever");
+    }
+
+    #[test]
+    fn a_time_given_once_before_they_are_here_is_the_only_one_of_the_room() {
+        let state = ProjectionState::new();
+        change(&state, room("lobby"));
+        change(&state, set("lobby", "1h", 6));
+        assert_eq!(of(&state, "lobby").unwrap().times, times(&[(0, "1h"), (6, "1h")]));
+        change(&state, take_over(BTreeMap::new(), 10));
+        assert_eq!(of(&state, "lobby").unwrap().times, times(&[(0, "1h")]));
+    }
+
+    #[test]
+    fn a_room_can_have_these_also_when_it_was_changed_as_often_as_possible() {
+        let label = |n: i64| if n % 2 == 0 { "1h" } else { "2h" };
+        let most = MOST_TIMES as i64;
+        let mut row = RoomTimes::default();
+        (1..most).for_each(|at| row.give_to_all(label(at), most + at).unwrap());
+        assert!(row.give_to_all(label(most), 2 * most).is_err(), "enough");
+        let file = (0..most).map(|at| KeepTime { from_micros: at, label: label(at).into() }).collect();
+        let mut both = row.after(Some(RoomTimes { times: file, follows: None }));
+        assert!(both.is_valid() && both.times.len() > MOST_TIMES);
+        both.give("3h", 4 * most, |_, _| Ok(false)).unwrap();
+        assert_eq!(both.times, times(&[(0, label(most - 1)), (4 * most, "3h")]));
     }
 
     #[test]
