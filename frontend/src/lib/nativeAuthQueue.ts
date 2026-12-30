@@ -16,6 +16,11 @@ export class NativeAuthQueue {
 		}).catch(() => {});
 		return pending;
 	}
+
+	/** What was asked for so far has been written, or was given up. Asks for nothing itself. */
+	async settled(scope: string): Promise<void> {
+		await this.tails.get(scope)?.catch(() => {});
+	}
 }
 
 export const nativeAuthQueue = new NativeAuthQueue();
