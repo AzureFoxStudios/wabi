@@ -204,7 +204,7 @@ export type PrivacyGlyph = 'lockOpen' | 'hourglass' | 'lock';
 export type PrivacyWordsOptions = {
 	/** 'phone' uses the short sentences (§7.20; phones and the phone shell up to 768px). */
 	surface?: PrivacySurface;
-	/** DMs and groups: "this channel" becomes "this conversation". */
+	/** DMs and groups: "this channel" becomes "this conversation" (not on the phone, where it is just "this"). */
 	conversation?: boolean;
 	/** The screen's `$_`: the words in the person's language. */
 	t?: Translate;
@@ -229,8 +229,8 @@ const WORDS: Record<PrivacyState, WordRow> = {
 	'server-readable': {
 		glyph: 'lockOpen',
 		word: 'Server-readable',
-		desktop: 'The server operator can read messages in this channel.',
-		phone: 'The operator can read this channel.'
+		desktop: 'Whoever runs this server can read the messages in this channel.',
+		phone: 'Whoever runs this server can read this.'
 	},
 	'server-readable-by-choice': {
 		glyph: 'lockOpen',
@@ -370,7 +370,7 @@ export const PRIVACY_LINK_HREF = '/privacy';
 
 /** What the server operator can read, per state. Written for a channel; see `inConversation`. */
 const BODY: Record<PrivacyState, string> = {
-	'server-readable': 'The server operator can read messages in this channel.',
+	'server-readable': 'Whoever runs this server can read the messages in this channel.',
 	'server-readable-by-choice':
 		'You chose to send without encryption in this conversation. The server operator can read messages sent this way.',
 	'encryption-pending': "Messages wait for everyone's devices. You can choose to send server-readable instead.",

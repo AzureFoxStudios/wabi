@@ -962,22 +962,22 @@
       "checking_short": "Checking…"
     },
     "sentence": {
-      "server_readable": "The server operator can read messages in this channel.",
-      "server_readable_conversation": "The server operator can read messages in this conversation.",
+      "server_readable": "Whoever runs this server can read the messages in this channel.",
+      "server_readable_conversation": "Whoever runs this server can read the messages in this conversation.",
       "server_readable_by_choice": "You chose to send without encryption in this conversation.",
       "encryption_pending": "Messages wait for everyone's devices. You can choose to send server-readable instead.",
       "experimental_encryption": "Not independently verified."
     },
     "phone": {
-      "server_readable": "The operator can read this channel.",
-      "server_readable_conversation": "The operator can read this conversation.",
+      "server_readable": "Whoever runs this server can read this.",
+      "server_readable_conversation": "Whoever runs this server can read this.",
       "server_readable_by_choice": "You chose server-readable.",
       "encryption_pending": "Waiting for devices.",
       "experimental_encryption": "Not independently verified."
     },
     "popover": {
-      "server_readable": "The server operator can read messages in this channel.",
-      "server_readable_conversation": "The server operator can read messages in this conversation.",
+      "server_readable": "Whoever runs this server can read the messages in this channel.",
+      "server_readable_conversation": "Whoever runs this server can read the messages in this conversation.",
       "server_readable_by_choice": "You chose to send without encryption in this conversation. The server operator can read messages sent this way.",
       "encryption_pending": "Messages wait for everyone's devices. You can choose to send server-readable instead.",
       "experimental_encryption": "New messages get experimental encryption on the sender's device before they reach the server. The server operator can still see who is in this conversation and when messages are sent. Most photos get a small preview with the same encryption. From it, the operator can tell which files are photos and how large each preview is. Earlier messages keep the protection they were sent with.",
@@ -11044,7 +11044,8 @@
     "connecting": "Connecting…",
     "reconnecting": "Reconnecting…",
     "unreachable": "Server unreachable",
-    "keeps_trying": "Wabi keeps trying and connects by itself when the server answers. What you typed stays here."
+    "keeps_trying": "Wabi keeps trying and connects by itself when the server answers. What you typed stays here.",
+    "home_hint": "Maybe the computer it runs on is off, or you're not on its Wi-Fi."
   },
   "rdw": {
     "discard_title": "Discard this draft?",
