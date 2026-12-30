@@ -2025,7 +2025,7 @@
   },
   "outside_link": {
     "failed": "No se pudo abrir el enlace en tu navegador.",
-    "system_failed": "Ningún programa de este equipo abrió ese enlace.",
+    "system_failed": "Ninguna aplicación de este dispositivo abrió ese enlace.",
     "refused": "Wabi no abre este tipo de enlace.",
     "file_saved": "El archivo se guardó.",
     "file_downloads": "El archivo va camino de tu carpeta de descargas.",
@@ -2034,10 +2034,10 @@
     "save_failed": "No se pudo guardar. Inténtalo de nuevo o elige otra carpeta."
   },
   "embed_notice": {
-    "title": "{name} no se puede mostrar dentro de la aplicación de escritorio",
+    "title": "{name} no se puede mostrar dentro de la aplicación",
     "text": "Se abre en tu propio navegador.",
     "open": "Abrir en el navegador",
-    "save_text": "Guárdalo para verlo en este equipo.",
+    "save_text": "Guárdalo para verlo en este dispositivo.",
     "save": "Guardar el archivo"
   },
   "error_page": {
@@ -10925,6 +10925,10 @@
     "by_you": "por ti",
     "room_gone": "en una sala que no está en tu lista ({id})",
     "unnamed": "Bot {id}"
+  },
+  "refused_on_phone": {
+    "microphone": "Wabi no puede usar el micrófono. Permítelo en los ajustes del teléfono: Aplicaciones › Wabi › Permisos.",
+    "camera": "Wabi no puede usar la cámara. Permítelo en los ajustes del teléfono: Aplicaciones › Wabi › Permisos."
   },
   "phone_share": {
     "title": "Compartir en Wabi",

@@ -4,6 +4,7 @@
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _ } from '$lib/i18n';
 	import { hasShareSheet, shareOutAndSay } from '$lib/share/shareOut';
+	import { isTauriRuntime } from '$lib/tauri-platform';
 	import { toast } from '$lib/toast';
 	import { buildReverseImageSearchUrl, staysOnDevice, getReverseImageSearchProvider } from '$lib/imageUtilities';
 	import MediaViewer from './message/MediaViewer.svelte';
@@ -192,7 +193,8 @@
 			{@render tool($_('messages.viewer.zoom_in'), 'plus', () => zoomTo(zoom + 0.25))}
 			<span class="part" aria-hidden="true"></span>
 			{#if !local}{@render tool($_('messages.viewer.forward_share'), 'share', () => void share())}{/if}
-			<a class="w-ibtn" href={shownUrl(shown)} target="_blank" rel="noopener noreferrer" aria-label={$_('messages.viewer.open_new_tab')} title={$_('messages.viewer.open_new_tab')}><Icon name="externalLink" /></a>
+			<!-- The app has no tab for something that exists only on this device. -->
+			{#if !(local && isTauriRuntime())}<a class="w-ibtn" href={shownUrl(shown)} target="_blank" rel="noopener noreferrer" aria-label={$_('messages.viewer.open_new_tab')} title={$_('messages.viewer.open_new_tab')}><Icon name="externalLink" /></a>{/if}
 			<Menu
 				label={$_('messages.viewer.more_actions')}
 				triggerLabel={$_('messages.viewer.more_actions')}

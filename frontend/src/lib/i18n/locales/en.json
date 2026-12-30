@@ -2025,7 +2025,7 @@
   },
   "outside_link": {
     "failed": "That link couldn’t be opened in your browser.",
-    "system_failed": "No program on this computer opened that link.",
+    "system_failed": "No app on this device opened that link.",
     "refused": "Wabi doesn’t open this kind of link.",
     "file_saved": "The file is saved.",
     "file_downloads": "The file is on its way to your downloads folder.",
@@ -2034,10 +2034,10 @@
     "save_failed": "That couldn’t be saved. Try again, or choose another folder."
   },
   "embed_notice": {
-    "title": "{name} can’t be shown inside the desktop app",
+    "title": "{name} can’t be shown inside the app",
     "text": "It opens in your own browser instead.",
     "open": "Open in browser",
-    "save_text": "Save it to look at it on this computer.",
+    "save_text": "Save it to look at it on this device.",
     "save": "Save the file"
   },
   "error_page": {
@@ -10925,6 +10925,10 @@
     "by_you": "by you",
     "room_gone": "in a room that is not in your list ({id})",
     "unnamed": "Bot {id}"
+  },
+  "refused_on_phone": {
+    "microphone": "Wabi may not use the microphone. Allow it in your phone's settings: Apps › Wabi › Permissions.",
+    "camera": "Wabi may not use the camera. Allow it in your phone's settings: Apps › Wabi › Permissions."
   },
   "phone_share": {
     "title": "Share to Wabi",
