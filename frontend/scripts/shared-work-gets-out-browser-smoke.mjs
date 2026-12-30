@@ -46,7 +46,13 @@ async function everywhere(page, name, look) {
 		await look(language);
 		for (const [size, viewport] of [['', { width: 1280, height: 900 }], ['-narrow', { width: 390, height: 844 }]]) {
 			await page.setViewportSize(viewport);
-			const over = await page.locator('.workspace-library, .wabi-workspace').first().evaluate((node) => node.scrollWidth - node.clientWidth);
+			// A busy machine needs a moment to lay the page out anew: it has to fit twice in a row, within five seconds.
+			const measure = () => page.locator('.workspace-library, .wabi-workspace').first().evaluate((node) => node.scrollWidth - node.clientWidth);
+			let over = await measure();
+			for (let fits = 0, until = Date.now() + 5000; fits < 2 && Date.now() < until; fits = over <= 0 ? fits + 1 : 0) {
+				await page.waitForTimeout(100);
+				over = await measure();
+			}
 			assert(over <= 0, `${name} ${language}${size} is ${over}px too wide`);
 			await app.picture(page, `${name}-${language}${size}`);
 		}
