@@ -126,7 +126,7 @@
 	// It cannot turn encryption on either, so it is not asked what that does to an AI.
 	$: noKey = whyNoKeyHere($e2eeStatusRevision);
 	$: noKeyError = noKey && (e2eeStatus?.enabled || e2eeStatus?.pendingDefault) ? dmEncryptionError('check', noKey) : null;
-	$: sendGate = noKey && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, noKey ? null : aiWords);
+	$: sendGate = $_ && (noKey && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, noKey ? null : aiWords));
 	// The pause itself says that the check failed, so there is no second notice for it.
 	$: checkFailed = noKeyError ?? (e2eeError?.action === 'check' && sendGate?.kind === 'checking' ? e2eeError : null);
 	// Standing choices (dm/dmSendPreferences.ts) that settle a pause without a click: one attempt
