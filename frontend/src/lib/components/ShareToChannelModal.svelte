@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { sendMessage } from '$lib/socket';
 	import { _ } from '$lib/i18n';
+	import { filterOutgoing } from '$lib/outgoingFilter';
 	import { showToast } from '$lib/toast';
 	import { buildSharePayload } from '$lib/shareToChannel';
 	import type { ObjectRefRecord } from '$lib/objectRefRegistry';
@@ -10,7 +11,9 @@
 	let { record, onclose, overlayZIndex }: { record: ObjectRefRecord; onclose: () => void; overlayZIndex?: string } = $props();
 
 	async function share(channelId: string, note: string): Promise<void> {
-		const { text, entities } = buildSharePayload(record, note);
+		const words = filterOutgoing(note);
+		if (words === null) return;
+		const { text, entities } = buildSharePayload(record, words);
 		const result = await sendMessage(channelId, text, 'text', { entities });
 		// Kept open on a failure, so the choice and the words are not lost.
 		if (result.ok) onclose();
