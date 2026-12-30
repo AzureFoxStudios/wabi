@@ -62,8 +62,9 @@ describe('Transfers', () => {
 		expect(buttons({ status: 'complete' })).toEqual([]);
 	});
 
-	test('a row says who, and how it ended', () => {
-		expect(said({ direction: 'send', status: 'requesting', transferredBytes: 0, progress: 0, note: { key: 'transfer.waiting_for', values: { name: 'kai' } } })).toBe('plan.txt 0 B / 100 B · 0% to kai Waiting Waiting for kai to accept.');
+	test('a row says who, how far it is, and how it ended', () => {
+		expect(said({ direction: 'send', speedBytesPerSec: 2048 })).toBe('plan.txt 50 B / 100 B to kai · 2.0 KB/s 50%');
+		expect(said({ direction: 'send', status: 'requesting', transferredBytes: 0, progress: 0, note: { key: 'transfer.waiting_for', values: { name: 'kai' } } })).toBe('plan.txt 0 B / 100 B to kai Waiting Waiting for kai to accept.');
 		expect(said({ status: 'failed', fileName: '', note: { key: 'transfer.why_lost', values: { name: 'kai' } } })).toBe('File 50 B / 100 B from kai Failed The connection to kai was lost. Ask kai to send it again.');
 	});
 

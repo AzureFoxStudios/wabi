@@ -40,22 +40,23 @@
 	].filter(Boolean).join(' ');
 
 	$: done = Math.min(100, Math.round(transfer.progress * 100));
+	/** While it moves, how far it is stands in the place of the state: the lines of a side panel are short. */
 	$: running = transfer.status === 'transferring';
 	$: ended = isTerminalStatus(transfer.status);
-	$: figures = [
-		transfer.status === 'complete' ? transferSize(transfer.fileSize) : `${transferSize(transfer.transferredBytes)} / ${transferSize(transfer.fileSize)}`,
-		...(ended ? [] : [`${done}%`]),
-		...(running && formatSpeed(transfer.speedBytesPerSec) ? [formatSpeed(transfer.speedBytesPerSec)] : [])
-	];
+	$: figures = transfer.status === 'complete' ? transferSize(transfer.fileSize) : `${transferSize(transfer.transferredBytes)} / ${transferSize(transfer.fileSize)}`;
+	$: speed = running ? formatSpeed(transfer.speedBytesPerSec) : '';
 </script>
 
 <article class="transfer" data-status={transfer.status}>
 	<span class="way" title={transfer.direction === 'send' ? $_('transfer.outgoing') : $_('transfer.incoming')}><Icon name={transfer.direction === 'send' ? 'upload' : 'download'} size={16} /></span>
 	<div class="what">
 		<strong title={name}>{name}</strong>
-		<span><b title="{$_('transfer.chunks')} {transfer.completedChunks} / {transfer.totalChunks}">{figures.join(' · ')}</b> {transfer.direction === 'send' ? $_('transfer.to', person) : $_('transfer_center.from', person)}</span>
+		<div class="about">
+			<span><b title="{$_('transfer.chunks')} {transfer.completedChunks} / {transfer.totalChunks}">{figures}</b> {transfer.direction === 'send' ? $_('transfer.to', person) : $_('transfer_center.from', person)}</span>
+			{#if speed}<span>· <b>{speed}</b></span>{/if}
+		</div>
 	</div>
-	<span class="state">{state}</span>
+	<span class="state" title={running ? state : undefined}>{running ? `${done}%` : state}</span>
 	<div class="acts">
 		{#if running}<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => dispatch('pause')} title={$_('transfer.pause_title')} aria-label={$_('transfer.pause_title')}><Icon name="pause" size={16} /></button>{/if}
 		{#if transfer.status === 'paused'}<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => dispatch('resume')} title={$_('transfer.resume_title')} aria-label={$_('transfer.resume_title')}><Icon name="play" size={16} /></button>{/if}
@@ -87,23 +88,35 @@
 		gap: 2px;
 		min-width: 0;
 	}
-	.what > * {
+	strong,
+	.about span {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	/* One line. Where there is no room for the speed it is not there, instead of half of it. */
+	.about {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 4px;
+		height: calc(16px * var(--w-fs));
+		overflow: hidden;
+	}
 	strong {
 		font: var(--w-t-label);
 	}
-	.what span,
+	.about,
 	.state,
 	.note {
 		color: var(--w-mute);
 		font: var(--w-t-caption);
 	}
-	.what b {
+	b {
 		margin-right: 4px;
 		font: var(--w-t-mono);
+	}
+	b,
+	.state {
 		font-variant-numeric: tabular-nums;
 	}
 	[data-status='failed'] :is(.state, .note) {

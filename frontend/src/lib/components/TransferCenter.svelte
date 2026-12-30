@@ -265,4 +265,10 @@
 		font: var(--w-t-mono);
 		text-align: center;
 	}
+	@media (pointer: coarse) {
+		.tabs {
+			box-sizing: content-box;
+			height: 44px;
+		}
+	}
 </style>
