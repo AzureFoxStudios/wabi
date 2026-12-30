@@ -15,10 +15,12 @@ export interface UploadedAlbumFile {
 export async function uploadAlbumFile(
 	channelId: string,
 	file: File,
-	isCurrent: () => boolean = () => true
+	isCurrent: () => boolean = () => true,
+	/** Aborted when somebody left: a request that hangs ends then too. */
+	signal?: AbortSignal
 ): Promise<UploadedAlbumFile> {
 	if (!channelId) throw new Error('Open a room first; files are uploaded to a room.');
-	const uploaded = await uploadFileResumable(file, channelId, () => {}, false, undefined, isCurrent, undefined, true);
+	const uploaded = await uploadFileResumable(file, channelId, () => {}, false, undefined, isCurrent, signal, true);
 	if (!uploaded.fileUrl) throw new Error('Upload did not return a file URL.');
 	return {
 		fileUrl: uploaded.fileUrl,

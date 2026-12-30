@@ -14,6 +14,7 @@ export const ALLOWED: { where: string; why: string }[] = [
 	{ where: 'lib/components/admin/FrontendMetadataPanel.svelte markup: source', why: 'Set just above with resolveFrontendMetadataAssetUrl.' },
 	{ where: 'lib/components/message/MessageFileContent.svelte markup: plainFileUrl', why: 'The model viewer remembers a file by its plain address and signs it when it loads.' },
 	{ where: 'lib/components/login/LaunchPanel.svelte markup', why: 'The banner of the server, which is public before sign-in.' },
+	{ where: 'routes/join/+page.svelte markup: face.picture', why: 'The icon of the server, which is public before sign-in.' },
 	{ where: 'lib/components/ProfileArtExamples.svelte', why: 'Pictures that come with the app.' },
 	{ where: 'lib/components/ZipPreviewPanel.svelte markup', why: 'A blob: address of a picture already unpacked here.' },
 	{ where: 'lib/payments/PaymentIntentCard.svelte markup', why: 'A QR picture from a payment provider, not a stored file.' },
