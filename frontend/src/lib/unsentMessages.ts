@@ -326,7 +326,7 @@ async function putRight({ channelId, clientMessageId, reason = 'refused' }: Mess
 		catch (error) { return await waits() ? null : noAnswer(error) ? 'no_answer' : reason; }
 	} else if (!sealed) forgetReadable(channelId);
 	if (!sameSession()) return reason;
-	const group = groupMembership.tracks(channelId) ? sealed ? sealedForGroup(wire) : action?.authority?.membershipRevision : undefined;
+	const group = groupMembership.tracks(channelId) ? action?.authority?.membershipRevision ?? sealedForGroup(wire) : undefined;
 	const result = await sendAgain(channelId, row, { group });
 	if (result?.ok) {
 		if (!result.queuedOffline) mended.add(result.clientMessageId);

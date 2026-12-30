@@ -362,6 +362,20 @@ export async function ensureE2eeDeviceRegistered(): Promise<LocalIdentity> {
 	finally { if (deviceRegistrationInFlight.get(key) === pending) deviceRegistrationInFlight.delete(key); }
 }
 
+/**
+ * The identity this device seals and opens with in a conversation. Where the list of its devices has this one,
+ * with exactly these keys, the server has nothing to add: that saves a request for every message, and it works
+ * without a line. The server looks at the device again when the message arrives.
+ */
+async function identityIn(status: E2eeRoomStatus): Promise<LocalIdentity> {
+	if (storedDeviceExists()) {
+		const mine = await loadLocalIdentity();
+		if (status.devices.some((device) => device.deviceId === mine.deviceId && !device.revokedAt &&
+			device.encryptionPublicKey === mine.encryptionPublicKey && device.signingPublicKey === mine.signingPublicKey)) return mine;
+	}
+	return ensureE2eeDeviceRegistered();
+}
+
 export async function allowServerReadableRoom(channelId: string): Promise<void> {
 	await responseJson(await authorizedFetch(`/api/e2ee/channels/${encodeURIComponent(channelId)}/allow-server-readable`, { method: 'POST' }));
 }
@@ -604,18 +618,11 @@ export async function getE2eeRoomStatus(channelId: string, allowCached = true): 
 	}
 }
 
-/**
- * One room-status request for reading messages (shared per conversation by hydrationRoomStatus).
- * A request that gets no answer in time falls back to this device's stored status, so a row is
- * never left waiting on the network forever. Sending and key changes do not use this: they ask
- * the server afresh.
- */
-const READ_STATUS_TIMEOUT_MS = 12_000;
-
-async function roomStatusForReading(channelId: string): Promise<E2eeRoomStatus> {
+/** Ask for the status, but go by what this device knows when no answer comes in time. */
+async function roomStatusWithin(channelId: string, patience: number): Promise<E2eeRoomStatus> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const late = new Promise<never>((_, reject) => {
-		timer = setTimeout(() => reject(new Error('Room status did not arrive in time.')), READ_STATUS_TIMEOUT_MS);
+		timer = setTimeout(() => reject(new Error('Room status did not arrive in time.')), patience);
 	});
 	try {
 		return await Promise.race([getE2eeRoomStatus(channelId), late]);
@@ -627,6 +634,22 @@ async function roomStatusForReading(channelId: string): Promise<E2eeRoomStatus> 
 		clearTimeout(timer);
 	}
 }
+
+/**
+ * One room-status request for reading messages (shared per conversation by hydrationRoomStatus): a row is
+ * never left waiting on the network forever.
+ */
+const READ_STATUS_TIMEOUT_MS = 12_000;
+const roomStatusForReading = (channelId: string) => roomStatusWithin(channelId, READ_STATUS_TIMEOUT_MS);
+
+/**
+ * Sealing asks first, because that saves a refusal. A conversation that this device knows to be encrypted is
+ * not held up for long by it: nothing goes out readable there, and the server checks the key, the members and
+ * their devices again when the message arrives. Where it is not known to be encrypted, only the answer counts.
+ */
+export const sealing = { patience: 4_000 };
+const roomStatusForSealing = (channelId: string) =>
+	cachedRoomStatus(channelId)?.enabled ? roomStatusWithin(channelId, sealing.patience) : getE2eeRoomStatus(channelId);
 
 function roomKeyCanonical(channelId: string, epoch: number, revision: string, envelope: Omit<WrappedRoomKey, 'signature'>): string {
 	return [
@@ -723,7 +746,7 @@ async function currentRoomKey(channelId: string, epoch: number, status?: E2eeRoo
 	if (!room.enabled || room.epoch !== epoch) {
 		throw new E2eeNoKeyError('This device does not have the historical E2EE key for that message epoch.');
 	}
-	const identity = await ensureE2eeDeviceRegistered();
+	const identity = await identityIn(room);
 	const envelope = room.keyEnvelopes.find((entry) => entry.recipientDeviceId === identity.deviceId);
 	if (!envelope) throw new E2eeNoKeyError('This device was not a recipient of the current E2EE room key. Rekey the room from a participant device.');
 	const sender = room.devices.find((device) => device.deviceId === envelope.senderDeviceId);
@@ -848,7 +871,7 @@ export async function encryptMessageForChannel(
 	channelId: string, text: string, type: string, options: Record<string, unknown> = {},
 ): Promise<null | { wireText: string; wireType: 'text'; wireOptions: Record<string, unknown>; epoch: number; membershipRevision: string }> {
 	await turnedOn(channelId);
-	let status = await getE2eeRoomStatus(channelId);
+	let status = await roomStatusForSealing(channelId);
 	if (!status.enabled) {
 		if (status.pendingDefault) throw new Error('Encryption is pending. Wait for participants to prepare their devices, or explicitly choose server-readable messages.');
 		if (status.serverReadableSelected && !status.serverReadableAllowedByMe) throw new Error('Confirm server-readable messages on your own device before sending.');
@@ -858,7 +881,7 @@ export async function encryptMessageForChannel(
 	// that appeared since the view last looked must not fail the send when the member chose to
 	// have keys updated for the devices the server lists.
 	if (status.needsRekey) status = await rekeyE2eeRoom(channelId, autoUpdateKeysChosen());
-	const identity = await ensureE2eeDeviceRegistered();
+	const identity = await identityIn(status);
 	const roomKeyBytes = await currentRoomKey(channelId, status.epoch, status);
 	const roomKey = await requireCrypto().importKey('raw', roomKeyBytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
 	const payload: E2eePayload = { v: 1, text, type, options: sealedFields(options) };

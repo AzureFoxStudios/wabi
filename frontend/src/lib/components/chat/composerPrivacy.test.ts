@@ -123,8 +123,10 @@ describe('the colophon never claims encryption that is not happening', () => {
 		expect(send).toContain("return { ok: false, reason: 'queue_failed', told };");
 		expect(send).not.toMatch(/encryptSend|options\.encrypt/);
 		const encryptAt = e2ee.indexOf('export async function encryptMessageForChannel(');
-		const encrypt = e2ee.slice(encryptAt, e2ee.indexOf('const identity = await ensureE2eeDeviceRegistered();', encryptAt));
-		expect(encrypt).toContain('let status = await getE2eeRoomStatus(channelId);');
+		const encrypt = e2ee.slice(encryptAt, e2ee.indexOf('const identity = await identityIn(status);', encryptAt));
+		expect(encrypt).toContain('let status = await roomStatusForSealing(channelId);');
+		// What this device remembers may only stand in for the answer where it says "encrypted".
+		expect(e2ee).toContain('cachedRoomStatus(channelId)?.enabled ? roomStatusWithin(channelId, sealing.patience) : getE2eeRoomStatus(channelId);');
 		expect(encrypt).toContain('if (status.pendingDefault) throw');
 	});
 
