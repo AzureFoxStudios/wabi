@@ -135,10 +135,10 @@ pub fn encode_key(user_id: u64) -> Vec<u8> {
 
 pub struct UsersProjection;
 
-/// The server-made service bot's username. Members are refused this name
-/// before it reaches WabiDB, so a new account with exactly this name comes
-/// from the server or the owner's bot API; for it only exact copies clash,
-/// and a member's look-alike name never blocks it.
+/// The username of the bot account every server made for itself until December
+/// 2026. Servers from then keep it, and wabi-server gives the name to nobody.
+/// For a new account with exactly this name only exact copies clash: a member's
+/// look-alike name never blocks it.
 pub const SERVICE_BOT_NAME: &str = "hermes-bot";
 
 /// How a new name clashes with an existing username or handle.
@@ -323,6 +323,13 @@ impl NameRule {
         names_clash(new, existing, self.refuse_lookalikes || protected)
             .or_else(|| (protected && name_keys(new)[0] == capitals_key(existing)).then_some(Clash::LookAlike))
     }
+}
+
+/// Whether a name is the service bot's or drawn like it. Nobody gets such a name, also on a
+/// server that never had the account: as closed as `clash` keeps it where there is one.
+pub fn is_service_bot_name(name: &str) -> bool {
+    let strict = NameRule { refuse_lookalikes: true, owner: None };
+    strict.clash(name, 0, SERVICE_BOT_NAME, SERVICE_BOT_NAME).is_some()
 }
 
 /// Existing accounts whose usernames or handles look alike, whatever the
@@ -878,6 +885,19 @@ mod tests {
         bot.user_id = 2;
         stored(&state, 2, &bot);
         refused(preflight_command(&[write("user_registered", &user("Hermes-Bot", None))], &state));
+    }
+
+    #[test]
+    fn the_service_bots_name_is_known_however_it_is_typed() {
+        for name in [
+            "hermes-bot", " Hermes-Bot ", "\u{ff48}\u{ff45}\u{ff52}\u{ff4d}\u{ff45}\u{ff53}-\u{ff42}\u{ff4f}\u{ff54}",
+            "hermes-b0t", "herm\u{0435}s-bot", "hermes\u{2010}bot",
+        ] {
+            assert!(is_service_bot_name(name), "{name:?}");
+        }
+        for name in ["hermes", "bot", "hermesbot", "hermes_bot", "Herman-Bot", ""] {
+            assert!(!is_service_bot_name(name), "{name:?}");
+        }
     }
 
     #[test]
