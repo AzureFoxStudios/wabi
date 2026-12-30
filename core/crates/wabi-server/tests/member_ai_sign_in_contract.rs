@@ -659,3 +659,84 @@ async fn the_owner_connects_their_computer_without_asking_themselves() {
     assert!(web.tool(&program, "sync_computer", report(40)).await.is_ok());
     assert_eq!(computer(&w, w.owner).await.1["botUserId"], json!(account.id));
 }
+
+// ── The chats on that computer, for its member's eyes ───────────────────────
+
+async fn look(w: &World, who: u64, asked: Value) -> (u16, Value) {
+    w.call(Method::POST, "/my-computer/look", &w.person(who), asked).await
+}
+
+fn with_chats(names: Value, pages: Value) -> Value {
+    let mut all = report(50);
+    all["chats"] = json!({"shown": true, "names": names, "pages": pages});
+    all
+}
+
+fn beans() -> Value {
+    json!({"base": null, "gone": [], "away": [], "chats": [{"key": "here|garden", "title": "Secret beans", "project": "Garden", "machine": null, "doing": "working", "model": "opus",
+        "by": "claudeAgent", "link": "https://app.t3.codes/threads/e/garden", "updatedAtMillis": 5}]})
+}
+
+#[tokio::test]
+async fn a_member_reads_the_chats_of_their_computer_and_nobody_else_does() {
+    let w = world().await;
+    let web = Web::of(&w);
+    assert_eq!(look(&w, w.hana, json!({})).await.1, json!({"state": "none"}));
+    let ai = approved(&w, w.hana, "hana-claude", &[]).await;
+    let claude = sign_in(&w, &web, w.hana, &ai, "claude").await;
+    let (program, _) = computer_in(&w, &web, w.hana).await;
+    assert_eq!(w.call(Method::GET, "/my-computer", &w.person(w.hana), Value::Null).await.1, json!({"computer": "hana-computer"}));
+    // A program from before this says nothing of chats, and still reports.
+    assert_eq!(web.tool(&program, "sync_computer", report(50)).await.unwrap()["chats"], Value::Null);
+    assert_eq!(look(&w, w.hana, json!({})).await.1["state"], "old");
+
+    let told = web.tool(&program, "sync_computer", with_chats(beans(), json!([]))).await.unwrap();
+    assert_eq!((&told["chats"]["looking"], &told["chats"]["open"]), (&json!(true), &json!([])));
+    let (_, seen) = look(&w, w.hana, json!({"chat": {"key": "here|garden"}})).await;
+    assert_eq!((&seen["state"], &seen["list"]["chats"][0]["title"], &seen["limits"][0]["provider"]), (&json!("connected"), &json!("Secret beans"), &json!("claudeAgent")));
+    let page = json!([{"key": "here|garden", "messages": [{"position": 3, "who": "ai", "text": "They are red", "atMillis": 1}], "earlier": false, "question": null, "trouble": null}]);
+    let told = web.tool(&program, "sync_computer", with_chats(Value::Null, page)).await.unwrap();
+    assert_eq!(told["chats"]["open"][0]["after"], 3);
+    assert_eq!(look(&w, w.hana, json!({"chat": {"key": "here|garden"}})).await.1["chat"]["messages"][0]["text"], "They are red");
+
+    // Not another member, not the owner of the server.
+    for other in [w.milo, w.owner] {
+        let (_, theirs) = look(&w, other, json!({"chat": {"key": "here|garden"}})).await;
+        assert_eq!(theirs, json!({"state": "none"}));
+    }
+    // Not the member's own AI: not in its list, not as somewhere to send work, not at the page's address.
+    let sessions = web.tool(&claude, "list_coding_sessions", json!({})).await.unwrap().to_string();
+    assert!(!sessions.contains("beans") && !sessions.contains("garden"), "{sessions}");
+    assert!(web.tool(&claude, "look", json!({})).await.is_err());
+    let with_token = |token: String| { let w = &w; async move { w.call(Method::POST, "/my-computer/look", &token, json!({})).await.0 } };
+    assert_ne!(with_token(claude.tokens["access_token"].as_str().unwrap().into()).await, 200);
+
+    // Closed: the text is gone at once.
+    assert_eq!(w.call(Method::POST, "/my-computer/close", &w.person(w.hana), json!({"key": "here|garden"})).await.0, 200);
+    let told = web.tool(&program, "sync_computer", with_chats(Value::Null, json!([]))).await.unwrap();
+    assert_eq!(told["chats"]["open"], json!([]));
+    assert_eq!(look(&w, w.hana, json!({"chat": {"key": "here|garden"}})).await.1["chat"]["messages"], json!([]));
+
+    // Paused by the owner: it says so. Retired: nothing is left.
+    assert_eq!(pause(&w, w.owner, &ai, true).await.0, 200);
+    assert_eq!(look(&w, w.hana, json!({})).await.1["state"], "paused");
+    assert_eq!(retire(&w, w.owner, &ai).await.1["computerRetired"], true);
+    assert_eq!(look(&w, w.hana, json!({})).await.1, json!({"state": "none"}));
+}
+
+#[tokio::test]
+async fn chats_that_cannot_be_read_cost_the_computer_no_report() {
+    let w = world().await;
+    let web = Web::of(&w);
+    approved(&w, w.hana, "hana-claude", &[]).await;
+    let (program, _) = computer_in(&w, &web, w.hana).await;
+    let mut odd = beans();
+    odd["chats"][0]["link"] = json!("javascript:alert(1)");
+    for names in [odd, json!({"what": 1}), json!({"base": null, "chats": [], "gone": ["x".repeat(160_000)], "away": []})] {
+        let told = web.tool(&program, "sync_computer", with_chats(names, json!([]))).await.unwrap();
+        assert!(told["chats"]["error"].is_string(), "{told}");
+        assert_eq!(told["requests"], json!([]));
+    }
+    let (_, page) = w.call(Method::GET, "/ai-connections/limits", &w.person(w.hana), Value::Null).await;
+    assert_eq!(page["providers"][0]["windows"][0]["leftPercent"], json!(50.0));
+}

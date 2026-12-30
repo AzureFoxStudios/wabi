@@ -52,6 +52,7 @@ pub(crate) mod voice_self_state;
 pub(crate) mod media_node_catalog;
 pub mod member_ai;
 pub mod member_ai_computer;
+mod my_computer;
 pub mod member_ai_connect;
 pub mod member_ai_log;
 pub mod member_ai_rooms;
