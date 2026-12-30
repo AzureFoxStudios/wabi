@@ -17,6 +17,7 @@ import decoderWorkerSource from 'opus-recorder/dist/decoderWorker.min.js?raw';
 import decoderWasmUrl from 'opus-recorder/dist/decoderWorker.min.wasm?url';
 import { parseWabidbMediaEnvelope, type WabidbVideoLane } from './wabidbVideoLane';
 import { attachSessionSource, ensureCallAudioGraph, resumeCallAudioGraph } from './callAudioGraph';
+import { SPEAKING_RMS_THRESHOLD } from './callingTypes';
 
 // Blob URL for the decoder worker. opus-recorder's decoderWorker.min.js is an
 // Emscripten module whose FIRST line is `var Module=typeof Module!=="undefined"?Module:{}`.
@@ -66,6 +67,11 @@ export function oggHasBosPage(pages: Uint8Array): boolean {
 		}
 	}
 	return false;
+}
+
+/** Loud enough to be marked as speaking: the measure of a direct connection (callingAudioMonitors.ts), not any sound at all. */
+export function loudAsSpeech(pcm: Float32Array): boolean {
+	return pcm.reduce((sum, sample) => sum + sample * sample, 0) / pcm.length > SPEAKING_RMS_THRESHOLD ** 2;
 }
 
 // addModule is per-AudioContext; the shared call graph registers the playback
@@ -171,6 +177,8 @@ export interface WabidbMediaRelayConfig {
   onRemoteAudioUnavailable?: (userId: string) => void;
   /** Direct calls: the other side says that it hangs up (`said`), or nothing is heard of it any more. */
   onPeerGone?: (said: boolean) => void;
+  /** Group calls: once per person, as soon as anything comes from them. Nobody else says who was there first. */
+  onPersonHeard?: (userId: string) => void;
   kind?: WabidbMediaRelayKind;
   peerStableUserId?: string;
   capture?: boolean;
@@ -234,6 +242,8 @@ export class WabidbMediaRelay {
   private onRemoteAudioReady?: (userId: string) => void;
   private onRemoteAudioUnavailable?: (userId: string) => void;
   private onPeerGone?: (said: boolean) => void;
+  private onPersonHeard?: (userId: string) => void;
+  private personsHeard = new Set<string>();
   /** The other person of a direct call. A muted app sends nothing by itself, so it is asked now and then. */
   private peer: string | null = null;
   private askTimer: ReturnType<typeof setInterval> | undefined;
@@ -346,6 +356,7 @@ export class WabidbMediaRelay {
     this.onRemoteAudioReady = cfg.onRemoteAudioReady;
     this.onRemoteAudioUnavailable = cfg.onRemoteAudioUnavailable;
     this.onPeerGone = cfg.onPeerGone;
+    this.onPersonHeard = cfg.onPersonHeard;
     if (cfg.kind === 'dm' && cfg.peerStableUserId) this.peer = normalizeStableUserId(cfg.peerStableUserId);
     this.captureEnabled = cfg.capture !== false;
   }
@@ -407,7 +418,9 @@ export class WabidbMediaRelay {
           this.counters.droppedSessionMismatch++;
           return;
         }
-        if (this.peer && normalizeStableUserId(String(msg.userId)) === this.peer) this.hearPeer(msg.here);
+        const from = normalizeStableUserId(String(msg.userId));
+        if (from === this.peer) this.hearPeer(msg.here);
+        else if (this.onPersonHeard) this.hearPerson(from, msg.here);
         if (msg.here) return;
         this.counters.recvEnvelopes++;
         if (!this.firstRecvLogged) {
@@ -500,15 +513,23 @@ export class WabidbMediaRelay {
     else if (here === 'gone') this.onPeerGone?.(true);
   }
 
+  private hearPerson(from: string, here: unknown): void {
+    if (from === normalizeStableUserId(this.userId)) return; // this person on another device
+    if (here === 'ask') this.sayHere('yes');
+    if (this.personsHeard.has(from)) return;
+    this.personsHeard.add(from);
+    this.onPersonHeard?.(from);
+  }
+
   /** Sent as the end of a picture that names no camera or screen: older apps pass over it. */
   private sayHere(here: 'ask' | 'yes' | 'gone'): void {
-    if (!this.peer || !this.isRoomReady()) return;
+    if (!this.isRoomReady()) return;
     this.socket.emit('wabidb-media', { sessionId: this.sessionId, userId: this.userId, kind: 'video', seq: 0, payload: '', ended: true, here });
   }
 
   /** This side hangs up. The server says so too, unless it was restarted and has forgotten the call. */
   sayGone(): void {
-    this.sayHere('gone');
+    if (this.peer) this.sayHere('gone');
   }
 
   private askPeer(): void {
@@ -528,10 +549,8 @@ export class WabidbMediaRelay {
   async setRoomReady(ready: boolean): Promise<void> {
     this.roomReady = ready && this.isActive;
     clearInterval(this.askTimer);
-    if (this.roomReady && this.peer) {
-      this.sayHere('ask');
-      this.askTimer = setInterval(() => this.askPeer(), ASK_PEER_MS);
-    }
+    if (this.roomReady && (this.peer || this.onPersonHeard)) this.sayHere('ask');
+    if (this.roomReady && this.peer) this.askTimer = setInterval(() => this.askPeer(), ASK_PEER_MS);
     if (!this.roomReady) {
       this.nativePlayback?.markAllUnavailable();
       for (const user of this.readyUsers) this.markAudioUnavailable(user);
@@ -707,7 +726,7 @@ export class WabidbMediaRelay {
       this.counters.decodeOk++;
       const audible = pcm.some(sample => Math.abs(sample) > 0.01);
       if (audible) this.counters.audibleChunks++;
-      if (!screen && audible) this.onRemoteAudioActivity?.(userId);
+      if (!screen && loudAsSpeech(pcm)) this.onRemoteAudioActivity?.(userId);
       state.pcm.push(pcm);
       state.pendingSamples += pcm.length;
       const limit = (this.audioContext?.sampleRate ?? 48000) / 2;

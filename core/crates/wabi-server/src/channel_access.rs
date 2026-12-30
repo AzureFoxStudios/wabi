@@ -29,10 +29,33 @@ use crate::{
 /// reader. Acquire after membership/credentials (and any message retention
 /// lock), before voice/group roster locks. Do not acquire recursively.
 pub fn publication_gate<'a>(state: &'a AppState, channel_id: &str) -> &'a tokio::sync::Mutex<()> {
+    gate_of(&state.channel_publication_gates, channel_id)
+}
+
+fn gate_of<'a>(gates: &'a [tokio::sync::Mutex<()>], channel_id: &str) -> &'a tokio::sync::Mutex<()> {
     let mut hash = DefaultHasher::new();
     channel_id.hash(&mut hash);
-    &state.channel_publication_gates
-        [(hash.finish() % state.channel_publication_gates.len() as u64) as usize]
+    &gates[(hash.finish() % gates.len() as u64) as usize]
+}
+
+/// Held by whoever writes text in a room, until the room was told.
+pub struct MessageTurn<'a> {
+    _publication: tokio::sync::MutexGuard<'a, ()>,
+    _message: tokio::sync::MutexGuard<'a, ()>,
+}
+
+/// The turn of one message, edit or pin in its room: they are saved and told one after
+/// another. Take it where `publication_gate` would be taken, and never with it in hand.
+///
+/// They wait among themselves, and only the first of them waits at the publication gate.
+/// The sound of a call, joining it and a mute need that gate too, and so they wait for
+/// one message at most, however many are on their way.
+///
+/// Whoever waited here asks again whether they may still write: a ban or a timeout can
+/// have come in between.
+pub async fn message_turn<'a>(state: &'a AppState, channel_id: &str) -> MessageTurn<'a> {
+    let _message = gate_of(&state.channel_message_gates, channel_id).lock().await;
+    MessageTurn { _publication: publication_gate(state, channel_id).lock().await, _message }
 }
 
 pub fn is_conversation(kind: ChannelKind) -> bool {

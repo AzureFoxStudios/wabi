@@ -1,15 +1,130 @@
+import { changedFields, pick, type Difference, type Thing } from './boardOwn';
 import type { WhiteboardLayer } from './boardTypes';
 import type { BoardElement } from './elementTypes';
-import { cloneWhiteboardLayers, createDefaultWhiteboardLayer, layerToDrawOn, normalizeWhiteboardLayer, normalizeWhiteboardLayers, resolveWhiteboardLayerId, sortWhiteboardLayers } from './layers';
+import { createDefaultWhiteboardLayer, layerToDrawOn, normalizeWhiteboardLayers, onSavedPicture, othersPainted, resolveWhiteboardLayerId, sortWhiteboardLayers } from './layers';
 
-const MAX_UNDO = 50;
-const MAX_UNDO_BYTES = 4 * 1024 * 1024;
+// What this person did to a board, one step after the other, to take it back and to do it again. A step holds what they
+// changed and nothing else: what somebody else draws, moves or paints meanwhile neither goes nor comes back with it.
 
-export interface UndoEntry {
-	elements: BoardElement[];
-	layers: WhiteboardLayer[];
-	activeLayerId: string;
-	estimatedBytes: number;
+export type Way = 'undo' | 'redo';
+
+interface DrawnStep {
+	/** Of each thing that changed how it was before and how it is after, by the key `differences` gives it. */
+	changes: Map<string, [was: Thing | null, is: Thing | null]>;
+	/** The layer this person drew on before. */
+	layerId: string;
+	at: number;
+	bytes: number;
+}
+
+/** A stroke on a paint layer. It takes itself back in the picture of the layer; false: not now, the pen is down there. */
+export interface PaintedStep {
+	layerId: string;
+	bytes: number;
+	run: (way: Way) => boolean;
+}
+
+export type Step = DrawnStep | PaintedStep;
+
+/** So much is kept. Everything older than what goes, goes too: nobody who steps back may find one missing in between. */
+const MOST_STEPS = 100, MOST_BYTES = 64 * 1024 * 1024;
+/** A slider and the colour field change something many times in one go. That is one step, until it pauses. */
+const SLIDES = ['opacity', 'canvasBgColor'], PAUSE_MS = 1000;
+
+export function withStep(steps: Step[], step: Step): Step[] {
+	const next = [...steps, step].slice(-MOST_STEPS);
+	let bytes = 0;
+	return next.slice(next.findLastIndex((one) => (bytes += one.bytes) > MOST_BYTES && one !== step) + 1);
+}
+
+/** About what it takes in memory. Points weigh the most, and a line that was moved has new ones. */
+const weigh = (changes: DrawnStep['changes']): number =>
+	[...changes.values()].reduce((sum, [was, is]) => sum + 500 + 80 * (((is ?? was)?.points as unknown[] | undefined)?.length ?? 0), 0);
+
+export const stepOf = (changes: Difference[], layerId: string): Step => {
+	const all: DrawnStep['changes'] = new Map(changes.map(([key, was, is]) => [key, [was, is]]));
+	return { changes: all, layerId, at: 0, bytes: weigh(all) };
+};
+
+function slidesOn({ changes, at }: DrawnStep, next: Difference[]): boolean {
+	const [[key, was, is]] = next, [then, now] = changes.get(key) ?? [];
+	return Date.now() - at < PAUSE_MS && next.length === 1 && changes.size === 1 && !!then && !!now && !!was && !!is
+		&& [changedFields(then, now), changedFields(was, is)].every((fields) => fields.length === 1 && SLIDES.includes(fields[0]));
+}
+
+/** This person's steps with what they changed just now: `more` of the last one, or a step of its own. No changes start an empty one. */
+export function remember(board: { undoStack: Step[]; redoStack: Step[]; activeLayerId: string }, changes: Difference[], more = false): Step[] {
+	const { undoStack, redoStack, activeLayerId } = board, last = undoStack.at(-1);
+	const goesOn = last && 'changes' in last && (!last.changes.size || (!redoStack.length && changes.length > 0 && (more || slidesOn(last, changes))));
+	const open = goesOn ? last : null, all: DrawnStep['changes'] = new Map(open?.changes);
+	for (const [key, was, is] of changes) {
+		const [first, left] = all.get(key) ?? [was, was];
+		// What somebody else changed on it since the step began does not go back with it.
+		const before = first && left && was ? { ...first, ...pick(was, changedFields(left, was)) } : first;
+		if (before || is) all.set(key, [before, is]);
+		else all.delete(key);
+	}
+	const step = { changes: all, layerId: open?.changes.size ? open.layerId : activeLayerId, at: Date.now(), bytes: weigh(all) };
+	return withStep(open ? undoStack.slice(0, -1) : undoStack, step);
+}
+
+/** Whether there is something to take back. A drag that moved nothing leaves an empty step, and a layer can be gone with its paint. */
+export const canTake = (steps: Step[], layers: WhiteboardLayer[]): boolean =>
+	steps.some((step) => 'changes' in step ? step.changes.size > 0 : layers.some(({ id }) => id === step.layerId));
+
+/**
+ * These go back one by one. The rest of a thing belongs together, like a text and its size or a line and its points, and
+ * goes back only as long as nobody else changed any of it.
+ */
+const BY_THEMSELVES = ['opacity', 'strokeColor', 'fillColor', 'strokeDash', 'zIndex', 'layerId', 'locked'];
+
+/** `now`, with what a step changed as it `was`. What somebody else changed since it was like `is` stays theirs. */
+function back<T extends { updatedAt: number }>(now: T, was: Thing, is: Thing, alone: (field: string) => boolean): T {
+	const theirs = changedFields(is, now as unknown as Thing), rest = theirs.every(alone);
+	const fields = changedFields(was, is).filter((field) => alone(field) ? !theirs.includes(field) : rest);
+	// The drawing of a layer is kept until `updatedAt` differs.
+	return fields.length ? { ...now, ...pick(was, fields), updatedAt: Math.max(Date.now(), now.updatedAt + 1) } as T : now;
+}
+
+type Board = { elements: BoardElement[]; layers: WhiteboardLayer[]; activeLayerId: string; canvasBgColor?: string };
+
+/** What a board without a colour of its own has. */
+export const BOARD_COLOUR = '#e6e6e6';
+
+/** The board without this step. `saved`: the layers of the saved board, with what others painted on them. */
+export function takeStep({ changes, layerId: before }: DrawnStep, board: Board & { saved: WhiteboardLayer[] }): Board {
+	const byId = <T extends { id: string }>(list: T[]) => new Map(list.map((one) => [one.id, one]));
+	const elements = byId(board.elements), layers = byId(board.layers);
+	const of = (list: string) => [...changes].filter(([key]) => key.startsWith(`${list}:`)).map(([key, [was, is]]) => ({ id: key.slice(list.length + 1), was, is }));
+	for (const { id, was, is } of of('layers')) {
+		const now = layers.get(id);
+		if (now && was && is) layers.set(id, back(now, was, is, () => true));
+		else if (!now && was && !is) layers.set(id, onSavedPicture(was as unknown as WhiteboardLayer, board.saved));
+	}
+	for (const { id, was, is } of of('elements')) {
+		const now = elements.get(id);
+		if (!was) elements.delete(id);
+		// Erased by somebody else, or there again.
+		if (!was || !now === !!is) continue;
+		const alone = (field: string) => BY_THEMSELVES.includes(field) || (now?.type !== 'stroke' && (field === 'x' || field === 'y'));
+		const next = now ? back(now, was, is!, alone) : was as unknown as BoardElement;
+		// The layer it was on can be gone.
+		if (next !== now) elements.set(id, layers.has(next.layerId) ? next : { ...next, layerId: now?.layerId ?? layerToDrawOn([...layers.values()], '') } as BoardElement);
+	}
+	for (const { id, was, is } of of('layers')) {
+		const now = layers.get(id), used = [...elements.values()].some(({ layerId }) => layerId === id);
+		// A layer goes again, unless somebody else has put something on it.
+		if (!was && now && layers.size > 1 && !used && !othersPainted(now, is as Partial<WhiteboardLayer>)) layers.delete(id);
+	}
+	const [was, is] = changes.get('board') ?? [];
+	// They stay on the layer they are on, except when the one they were on then comes back.
+	const returns = layers.has(before) && !board.layers.some(({ id }) => id === before), sorted = sortWhiteboardLayers([...layers.values()]);
+	return {
+		elements: [...elements.values()],
+		layers: sorted,
+		activeLayerId: layerToDrawOn(sorted, returns ? before : board.activeLayerId, before),
+		canvasBgColor: was && is && (board.canvasBgColor ?? BOARD_COLOUR) === (is.canvasBgColor ?? BOARD_COLOUR) ? was.canvasBgColor as string | undefined : board.canvasBgColor
+	};
 }
 
 export function cloneElement(el: BoardElement): BoardElement {
@@ -21,44 +136,6 @@ export function cloneElement(el: BoardElement): BoardElement {
 
 export function cloneElements(elements: BoardElement[]): BoardElement[] {
 	return elements.map(cloneElement);
-}
-
-export function estimateBytes(elements: BoardElement[]): number {
-	let bytes = 0;
-	for (const el of elements) {
-		bytes += 200;
-		if (el.type === 'stroke') bytes += el.points.length * 24;
-		if (el.type === 'code') bytes += el.code.length;
-		if (el.type === 'text') bytes += el.text.length * 2;
-	}
-	return bytes;
-}
-
-export function estimateLayerBytes(layers: WhiteboardLayer[]): number {
-	return layers.length * 128;
-}
-
-export function pushUndo(
-	elements: BoardElement[],
-	layers: WhiteboardLayer[],
-	activeLayerId: string,
-	undoStack: UndoEntry[]
-): UndoEntry[] {
-	const entry: UndoEntry = {
-		elements: cloneElements(elements),
-		layers: cloneWhiteboardLayers(layers),
-		activeLayerId,
-		estimatedBytes: estimateBytes(elements) + estimateLayerBytes(layers)
-	};
-	let stack = [...undoStack, entry];
-	while (stack.length > MAX_UNDO) stack.shift();
-	let total = 0;
-	for (let i = stack.length - 1; i >= 0; i--) total += stack[i].estimatedBytes;
-	while (total > MAX_UNDO_BYTES && stack.length > 1) {
-		total -= stack[0].estimatedBytes;
-		stack.shift();
-	}
-	return stack;
 }
 
 export function normalizeElementLayerId(element: BoardElement, layers: WhiteboardLayer[]): BoardElement {
@@ -91,44 +168,8 @@ export function buildBoardStateFromDocument(doc: BoardDocument) {
 		activeLayerId,
 		viewport: { ...doc.viewport },
 		selection: new Set<string>(),
-		undoStack: [] as UndoEntry[],
-		redoStack: [] as UndoEntry[],
+		undoStack: [] as Step[],
+		redoStack: [] as Step[],
 		isDirty: false
-	};
-}
-
-type Things = { id: string }[];
-const same = (a: unknown, b: unknown): boolean => a === b || JSON.stringify(a) === JSON.stringify(b);
-
-/** `kept` with what somebody else changed between `before` and `after`. */
-function carried<T extends { id: string }>(kept: T[], before: T[], after: T[]): T[] {
-	const was = new Map(before.map((one) => [one.id, one])), is = new Map(after.map((one) => [one.id, one]));
-	const held = new Set(kept.map((one) => one.id));
-	const next = kept.filter((one) => is.has(one.id) || !was.has(one.id))
-		.map((one) => { const now = is.get(one.id), then = was.get(one.id); return now && then && !same(now, then) ? now : one; });
-	// Something this person made later is not in an older step; only what is new to both belongs there.
-	for (const one of after) if (!was.has(one.id) && !held.has(one.id)) next.push(one);
-	return next;
-}
-
-/**
- * Undo steps are pictures of the whole board. What another person draws, changes or erases goes into
- * every one of them, so that stepping back takes away one's own last step and nothing of theirs.
- */
-export function carryOthersChanges(stack: UndoEntry[], before: Pick<UndoEntry, 'elements' | 'layers'>, after: Pick<UndoEntry, 'elements' | 'layers'>): UndoEntry[] {
-	if (!stack.length) return stack;
-	return stack.map((entry) => {
-		const elements = carried(entry.elements, before.elements, after.elements), layers = carried(entry.layers, before.layers, after.layers);
-		return { elements, layers, activeLayerId: layerToDrawOn(layers, entry.activeLayerId), estimatedBytes: estimateBytes(elements) + estimateLayerBytes(layers) };
-	});
-}
-
-/** The single changes that turn `before` into `after`, for those who watch. */
-export function stepChanges(before: BoardElement[], after: BoardElement[]): { made: BoardElement[]; changed: BoardElement[]; gone: string[] } {
-	const was = new Map(before.map((one) => [one.id, one])), ids = new Set((after as Things).map((one) => one.id));
-	return {
-		made: after.filter((one) => !was.has(one.id)),
-		changed: after.filter((one) => was.has(one.id) && !same(was.get(one.id), one)),
-		gone: before.filter((one) => !ids.has(one.id)).map((one) => one.id)
 	};
 }

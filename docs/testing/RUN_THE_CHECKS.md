@@ -14,7 +14,7 @@ It ends with "7 of 7 passed" or names what failed, shows the last lines and says
 | Name | What it looks at | Needs |
 |---|---|---|
 | `records` | Documents, set-up scripts and records say what the code does | Python 3 |
-| `changes` | Every change to the app has a [change note](../../changes/README.md), compared with `origin/main` | Node 22, git |
+| `changes` | Every change to the app has a [change note](../../changes/README.md), and a picture when people can see it, compared with `origin/main` | Node 22, git |
 | `scripts` | The helper programs in `scripts/` | Node 22 |
 | `private` | No private addresses, no data of a running server, no unpinned programs | Python 3 |
 | `languages` | Every text is there in English, Spanish and Thai | Node |
@@ -28,6 +28,8 @@ It ends with "7 of 7 passed" or names what failed, shows the last lines and says
 The first seven are the quick ones.
 
 **What a failure means.** Something is wrong until you know otherwise. A few tests cannot pass on some machines (no IPv6, signed in as root); `.agents/skills/wabi-run-tests/SKILL.md` lists them with the reason. The command does not hide them, so that a new failure is never mistaken for an old one.
+
+**On a bad signal.** `node scripts/one-bar/check.mjs --program target/release/wabi-server` opens the real app over a line as slow as one bar of phone signal and says when it got worse. Run it when you change how the page starts, the offline copy, the live connection or how a message is sent: [One bar of signal](ONE_BAR.md).
 
 **What it does not run.** The container install (`docker build`), the checks of the installed desktop app (`scripts/desktop-*-smoke.mjs`, see [Build the desktop client](../deployment/BUILD-NATIVE.md)), calls between real devices, and the Windows script tests where PowerShell 7 is missing. GitHub runs the last on every pull request, and the first on each one that changes more than the page.
 

@@ -3,7 +3,8 @@ import {
 	wabidbDmSessionKey,
 	wabidbChannelSessionKey,
 	resolveWabidbSessionKey,
-	oggHasBosPage
+	oggHasBosPage,
+	loudAsSpeech
 } from './wabidbMediaRelay';
 import {
 	parseWabidbMediaEnvelope,
@@ -42,6 +43,11 @@ describe('oggHasBosPage — BOS gating for the decoder', () => {
 		expect(oggHasBosPage(new Uint8Array([0x4f, 0x67, 0x67]))).toBe(false);
 		expect(oggHasBosPage(new Uint8Array(64).fill(0xff))).toBe(false);
 	});
+});
+
+test('a fan in the background is not marked as speaking, a voice is', () => {
+	const piece = (loudness: number) => Float32Array.from({ length: 960 }, (_, i) => loudness * Math.sin(i / 20));
+	expect([0, 0.02, 0.05, 0.1, 0.5].map((loudness) => loudAsSpeech(piece(loudness)))).toEqual([false, false, false, true, true]);
 });
 
 describe('wabidb media envelope — audio compatibility', () => {
