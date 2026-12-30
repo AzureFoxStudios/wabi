@@ -10,7 +10,8 @@ use yrs::{
 
 /// Boxes in boxes in one value, and in a whole file.
 pub(super) const MAX_DEPTH: usize = 64;
-/// Shared lists, maps and texts in one edit. A presentation as full as we allow has fewer.
+/// Shared lists, maps and texts in one edit. A presentation as full as we allow has fewer. A stored file is
+/// never refused for it: what it holds was looked at and isn't deep.
 const MAX_TYPES: usize = 100_000;
 /// yrs counts with a sign in places.
 const MAX_CLOCK: u64 = i32::MAX as u64;
@@ -28,14 +29,19 @@ impl Deleted {
         self.0.iter().any(|(client, end)| state.get(client) < *end)
     }
 }
+/// Something stored.
 pub(super) fn update(bytes: &[u8]) -> Option<Update> {
-    Some(edit(bytes)?.0)
+    Some(read(bytes, usize::MAX)?.0)
 }
+/// Something new.
 pub(super) fn edit(bytes: &[u8]) -> Option<(Update, Deleted)> {
+    read(bytes, MAX_TYPES)
+}
+fn read(bytes: &[u8], types: usize) -> Option<(Update, Deleted)> {
     if !fits(bytes, 1) {
         return None;
     }
-    let mut reader = Reader { inner: DecoderV1::from(bytes), wrong: false, types: 0, clock: 0, writer: 0, deleted: HashMap::new() };
+    let mut reader = Reader { inner: DecoderV1::from(bytes), wrong: false, types, clock: 0, writer: 0, deleted: HashMap::new() };
     let update = Update::decode(&mut reader).ok()?;
     (!reader.wrong).then_some((update, Deleted(reader.deleted)))
 }
@@ -55,6 +61,7 @@ struct Reader<'a> {
     inner: DecoderV1<'a>,
     /// Found where no answer is possible. The next read gives it.
     wrong: bool,
+    /// How many shared lists, maps and texts may still come.
     types: usize,
     clock: u64,
     /// Whose deleted ranges are being read.
@@ -167,10 +174,10 @@ impl Decoder for Reader<'_> {
     /// Lists, maps and texts. Nothing of ours is written as XML.
     fn read_type_ref(&mut self) -> Reading<u8> {
         let kind = self.read_u8()?;
-        self.types += 1;
-        if kind > 2 || self.types > MAX_TYPES {
+        if kind > 2 || self.types == 0 {
             return Err(Error::UnexpectedValue);
         }
+        self.types -= 1;
         Ok(kind)
     }
     fn read_len(&mut self) -> Reading<u32> {
