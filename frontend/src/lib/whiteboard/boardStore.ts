@@ -12,6 +12,7 @@ import { DEFAULT_STYLE, fromTransportElement, generateElementId, toTransportElem
 import {
 	cloneWhiteboardLayers,
 	createDefaultWhiteboardLayer,
+	DEFAULT_WHITEBOARD_LAYER_ID,
 	goesOnFrom,
 	layerToDrawOn,
 	normalizeWhiteboardLayers,
@@ -185,6 +186,11 @@ function setDocument(doc: WhiteboardDocument): void {
 	takeDocument(doc);
 }
 
+/** The layer this person draws on. While the board is still on its way: the one of the last visit, unless they took another. */
+function ownLayer(boardId: string, s: BoardState): string {
+	return s.opened || s.activeLayerId !== DEFAULT_WHITEBOARD_LAYER_ID ? s.activeLayerId : _places.get(boardId)?.activeLayerId ?? '';
+}
+
 /** Where whoever saved a board looked: where it opens. */
 function leftAt(doc: WhiteboardDocument): WhiteboardViewport {
 	const { x, y, zoom } = doc.viewport ?? {};
@@ -217,8 +223,8 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 		const own = unsaved ? noteOwn(new Map(), theirs, { elements, layers, canvasBgColor, policy }, s.ownAt + 1) : new Map();
 		showPictures(boardId, layers);
 		// Whoever comes back is where they were, and whoever drew before the board had arrived stays there.
-		const opened = sameBoard && s.opened, back = _places.get(boardId);
-		const ownLayer = opened ? s.activeLayerId : back?.activeLayerId ?? (unsaved ? s.activeLayerId : '');
+		const stays = unsaved || (sameBoard && s.opened) || _places.has(boardId);
+		const layer = (sameBoard && ownLayer(boardId, s)) || (unsaved ? s.activeLayerId : '');
 		return {
 			...s,
 			opened: true,
@@ -229,8 +235,8 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 			canvasBgColor,
 			elements,
 			layers,
-			activeLayerId: layerToDrawOn(layers, ownLayer, doc.activeLayerId),
-			viewport: opened || back || unsaved ? s.viewport : leftAt(doc),
+			activeLayerId: layerToDrawOn(layers, layer, doc.activeLayerId),
+			viewport: stays ? s.viewport : leftAt(doc),
 			selection: new Set<string>(sameBoard ? elements.filter((one) => s.selection.has(one.id)).map((one) => one.id) : []),
 			// The same board as others left it: this person's own steps can still be taken back.
 			undoStack: sameBoard ? carryOthersChanges(s.undoStack, s, { elements, layers }) : [],
@@ -257,9 +263,9 @@ function reset(): void {
 
 /** `left`: only for now. When this person comes back they are where they were. */
 function forget(boardId: string, left = false): void {
-	const { opened, viewport, activeLayerId } = get(getStore(boardId));
+	const s = get(getStore(boardId));
 	if (!left) _places.delete(boardId);
-	else if (opened) _places.set(boardId, { viewport, activeLayerId });
+	else if (s.opened || _places.has(boardId)) _places.set(boardId, { viewport: s.viewport, activeLayerId: ownLayer(boardId, s) });
 	getStore(boardId).set({ ...defaultState(), boardId });
 }
 
@@ -272,7 +278,7 @@ function setBoardId(id: string): void {
 		layers: s.layers.length > 0 ? s.layers : [createDefaultWhiteboardLayer()],
 		activeLayerId: resolveWhiteboardLayerId(s.layers.length > 0 ? s.layers : [createDefaultWhiteboardLayer()], s.activeLayerId),
 		// Whoever comes back looks where they did, also while the board is still on its way.
-		viewport: s.opened ? s.viewport : _places.get(id)?.viewport ?? s.viewport
+		viewport: s.opened || s.own.size > 0 ? s.viewport : _places.get(id)?.viewport ?? s.viewport
 	}));
 }
 

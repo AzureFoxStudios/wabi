@@ -247,7 +247,9 @@
 				const next = remoteCursors.filter((item) => item.userId !== payload.userId);
 				remoteCursors = [...next, entry];
 				movedAt.set(entry.userId, entry.lastSeenAt);
-				if (!active.some(({ userId }) => userId === entry.userId)) active = [...active, entry];
+				if (!active.some(({ userId, username, color }) => userId === entry.userId && username === entry.username && color === entry.color)) {
+					active = [...active.filter(({ userId }) => userId !== entry.userId), entry];
+				}
 			},
 			onPresence(payload) {
 				presence = payload.users || [];

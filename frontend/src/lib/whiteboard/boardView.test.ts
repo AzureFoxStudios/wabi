@@ -141,6 +141,37 @@ describe('the view, the layer and the selection of a person', () => {
 		expect(ann.place()).toEqual({ ...hers, selected: [] });
 	});
 
+	test('are what somebody chose last, also while the board was still on its way', async () => {
+		const { all, ann } = await annAndBen();
+		ann.leave();
+		await all.pass();
+		ann.disconnect();
+		await all.pass();
+		// She looks elsewhere, goes away again and comes back, and all of it without a connection.
+		const THERE = { x: -500, y: 0, zoom: 1 }, FURTHER = { x: -900, y: 70, zoom: 2 };
+		ann.open();
+		ann.app.boardStore.setViewport(THERE);
+		ann.leave();
+		ann.open();
+		expect(ann.place().viewport).toEqual(THERE);
+		ann.app.boardStore.setViewport(FURTHER);
+		ann.app.boardStore.addElement(rect('away', { layerId: undefined }));
+		ann.leave();
+		ann.open();
+		expect(ann.place().viewport).toEqual(FURTHER);
+		await ann.connect();
+		await all.pass();
+		expect(ids(ann)).toEqual(['a', 'away', 'b', 'c']);
+		expect(ann.place()).toEqual({ viewport: FURTHER, layer: 'main', selected: [] });
+		// A layer she makes before the board is here is the one she goes on with.
+		ann.leave();
+		await all.pass();
+		ann.open();
+		const { id } = ann.app.boardStore.addRasterLayer('Paint');
+		await all.pass();
+		expect(ann.place()).toEqual({ viewport: FURTHER, layer: id, selected: [] });
+	});
+
 	test('are not there for somebody else who signs in on the same page', async () => {
 		const { all, ann } = await annAndBen();
 		ann.leave();
@@ -173,7 +204,10 @@ describe('a layer that takes no stroke', () => {
 		expect(ben.place().layer).toBe('main');
 		await all.pass(1000);
 		expect(ann.place().layer).toBe('main');
+		// The pen was down on it while it went.
+		ann.app.boardStore.addElement(rect('under way', { layerId: 'sketch' }));
 		await all.pass();
+		expect(ben.board().elements.find(({ id }: Any) => id === 'under way')).toMatchObject({ layerId: 'main' });
 		cleo.open();
 		await all.pass();
 		expect([ann.place().layer, cleo.place().layer]).toEqual(['main', 'main']);
