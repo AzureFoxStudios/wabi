@@ -109,17 +109,26 @@ export function dropIdleStyles(data: Y.Map<unknown>, takes: Takes, origin: unkno
 /** Where a row or column lies in the sheet's own order; a removed one keeps its place. */
 export type Places = (kind: 'rows' | 'columns', id: string) => number | undefined;
 export const placesIn = (sheet: Y.Map<unknown>): Places => (kind, id) => (sheet.get(kind) as Y.Map<Axis>).get(id)?.position;
+type Corners = Pick<CfRule, 'r0' | 'r1' | 'c0' | 'c1'>;
+type Cells = Pick<ProtectedRange, 'rows' | 'columns'>;
+/** What is left of a protected range: a removed row or column has nothing to hide any more. */
+export function whatIsLeft(sheet: Y.Map<unknown>, range: Cells): Cells {
+    const left = (kind: 'rows' | 'columns') => range[kind].filter((id) => (sheet.get(kind) as Y.Map<Axis>).get(id)?.removed !== true);
+    return { rows: left('rows'), columns: left('columns') };
+}
 /**
- * Whether a colour rule's area takes in a protected cell. Then it belongs to the owner alone, because
- * it can make the protected number invisible. The server reckons the same way (`rules_over`): in the
- * sheet's own order, not in somebody's sorted view.
+ * The protected cells a colour rule's area takes in; '' for none. Over even one of them the rule belongs
+ * to the owner alone, because it can make the protected number invisible, and nobody else may change
+ * which ones it takes in. The server reckons the same way (`rules_over`): in the sheet's own order, not
+ * in somebody's sorted view, and every range for itself.
  */
-export function ruleOverRange(places: Places, rule: Pick<CfRule, 'r0' | 'r1' | 'c0' | 'c1'>, range: Pick<ProtectedRange, 'rows' | 'columns'>): boolean {
-    const reaches = (kind: 'rows' | 'columns', from: string, to: string, inside: string[]) => {
+export function protectedUnder(places: Places, rule: Corners, range: Cells): string {
+    const covered = (kind: 'rows' | 'columns', from: string, to: string, ids: string[]) => {
         const before = (a: string, b: string) => { const x = places(kind, a)!, y = places(kind, b)!; return x < y || (x === y && a <= b); };
-        if (places(kind, from) === undefined || places(kind, to) === undefined) return false;
+        if (places(kind, from) === undefined || places(kind, to) === undefined) return '';
         const [first, last] = before(from, to) ? [from, to] : [to, from];
-        return inside.some((id) => places(kind, id) !== undefined && before(first, id) && before(id, last));
+        return ids.filter((id) => places(kind, id) !== undefined && before(first, id) && before(id, last)).join();
     };
-    return reaches('rows', rule.r0, rule.r1, range.rows) && reaches('columns', rule.c0, rule.c1, range.columns);
+    const rows = covered('rows', rule.r0, rule.r1, range.rows), columns = covered('columns', rule.c0, rule.c1, range.columns);
+    return rows && columns && `${rows}|${columns}`;
 }
