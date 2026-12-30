@@ -2,7 +2,8 @@
 	import { bindMediaStream } from '$lib/mediaStreamBinding';
 	import { _ } from '$lib/i18n';
 	import { fade } from 'svelte/transition';
-	import { socket, getSocket, users, currentUser, currentChannel, channels, voiceChannelMembers } from '$lib/socket';
+	import { socket, getSocket, users, serverMembers, currentUser, currentChannel, channels, voiceChannelMembers } from '$lib/socket';
+	import { personById } from '$lib/callPeople';
 	import { brandName } from '$lib/branding';
 	import { layoutStore } from '$lib/layoutStore';
 	import {
@@ -1090,7 +1091,7 @@
 	function personOf(tile: RenderTile): { avatarUrl: string | null; color: string | undefined; initial: string } {
 		const user = tile.isLocal
 			? $currentUser
-			: $users.find((entry) => entry.id === tile.participantId) ?? $users.find((entry) => entry.username === tile.label);
+			: personById([...$users, ...$serverMembers], tile.participantId) ?? $users.find((entry) => entry.username === tile.label);
 		return { avatarUrl: user?.profilePicture || null, color: user?.color || undefined, initial: (user?.username || tile.label).charAt(0).toUpperCase() };
 	}
 

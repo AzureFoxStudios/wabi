@@ -196,8 +196,10 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 					...(text(one, '.away, .cstage-person__state') ? { says: text(one, '.away, .cstage-person__state') } : {}) })) };
 			}),
 			/** How often the mark of who speaks comes or goes on somebody's tile in a call, within four seconds. */
-			markChanges: (other) => page.evaluate((name) => new Promise((resolve) => {
-				const on = () => [...document.querySelectorAll('.call-stage .media-tile')].find((tile) => tile.querySelector('.name > span')?.textContent.trim() === name)?.classList.contains('speaking');
+			markChanges: (other) => page.evaluate((name) => new Promise((resolve, reject) => {
+				const shown = () => [...document.querySelectorAll('.call-stage :is(.media-tile, .cstage-person)')].find((one) => one.querySelector('.name > span, .cstage-person__name')?.textContent.trim() === name);
+				if (!shown()) return reject(new Error(`${name} is not on the call screen`));
+				const on = () => Boolean(shown()?.classList.contains('speaking'));
 				let last = on(), changes = 0;
 				const watch = new MutationObserver(() => { const now = on(); if (now !== last) { last = now; changes++; } });
 				watch.observe(document.querySelector('.call-stage'), { subtree: true, childList: true, attributeFilter: ['class'] });

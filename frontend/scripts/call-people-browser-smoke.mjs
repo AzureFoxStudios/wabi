@@ -21,6 +21,12 @@ try {
 		return shown.speaking === true && !shown.muted;
 	});
 
+	/** The mark stays between two words: it neither comes nor goes with every one of them. */
+	const steady = async (one, other) => {
+		const changes = await one.markChanges(other);
+		assert.ok(changes <= 4, `the mark on ${other.name} came or went ${changes} times in four seconds on ${one.name}'s screen`);
+	};
+
 	await step('a call of two: each sees the other, by name, and who speaks', async () => {
 		await lab.connect(ann, bob);
 		for (const [one, other] of [[ann, bob], [bob, ann]]) {
@@ -55,8 +61,7 @@ try {
 		await start(cat);
 		for (const [one, other] of [[ann, cat], [cat, ann]]) {
 			await speaks(one, other, 'after cat came back', [other, bob]);
-			const changes = await one.markChanges(other);
-			assert.ok(changes <= 4, `the mark on ${other.name} came or went ${changes} times in four seconds on ${one.name}'s screen`);
+			await steady(one, other);
 		}
 	}, { fresh: false });
 	await step('two connections break, one right after the other: everybody is back on every screen', async () => {
@@ -67,7 +72,7 @@ try {
 			}));
 		}, { channelId, id: bob.stable });
 		const bobIsBack = reconnects(bob);
-		await ann.page.evaluate(() => window.isGone);
+		await Promise.race([ann.page.evaluate(() => window.isGone), new Promise((_, reject) => setTimeout(reject, 20_000, new Error("bob did not leave ann's list")))]);
 		await reconnects(ann); await bobIsBack;
 		for (const [one, ...others] of [[ann, bob, cat], [bob, ann, cat], [cat, ann, bob]]) await shows(one, others, 'with new connections');
 		await bob.hangUp();
@@ -82,6 +87,7 @@ try {
 			const screen = await ann.screen();
 			return screen.people.some((shown) => shown.name === ann.name && shown.speaking) || screen;
 		});
+		await steady(ann, ann);
 	});
 } finally { await lab.stop(); }
 end();

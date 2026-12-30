@@ -67,11 +67,9 @@ import { clearActiveAudioCaptureSession,
 	assertMediaDevicesAvailable
 } from './audioCapture';
 import {
-	startAudioMonitoring,
 	startLocalSpeakingMonitor,
 	startRemoteSpeakingMonitor,
 	stopAllRemoteSpeakingMonitors,
-	stopAudioMonitoring,
 	stopLocalSpeakingMonitor,
 	stopRemoteSpeakingMonitor
 } from './callingAudioMonitors';
@@ -571,7 +569,7 @@ export function revokeGroupCall(channelId: string): void {
 		get(localStream)?.getTracks().forEach(track => track.stop());
 		localStream.set(null);
 		clearActiveAudioCaptureSession(); // disposes even a late getUserMedia result
-		stopLocalSpeakingMonitor(); stopAudioMonitoring('local'); stopPerformanceGuard();
+		stopLocalSpeakingMonitor(); stopPerformanceGuard();
 		isLocalSpeaking.set(false);
 		isInCall.set(false); callMode.set(null); channelCallPanelOpen.set(false);
 		connectionState.set('idle'); stopCallDiagnosticsPolling('idle');
@@ -1280,7 +1278,6 @@ function finalizeLocalCallEndState(): void {
 		localScreenStream.set(null);
 	}
 
-	stopAudioMonitoring('local');
 	isLocalSpeaking.set(false);
 
 	isInCall.set(false);
@@ -2537,10 +2534,7 @@ async function enterEstablishedGroupCall(
 		connectionState.set('signaling');
 		giveMicrophoneToCall();
 		isVideoOff.set(!Boolean(stream?.getVideoTracks()[0]));
-		if (stream) {
-			startLocalSpeakingMonitor(stream);
-			startAudioMonitoring('local', stream, true);
-		}
+		if (stream) startLocalSpeakingMonitor(stream);
 		startPerformanceGuard();
 		syncSpatialAudioGraph();
 		if (options.playJoinSound !== false) {
@@ -2759,10 +2753,7 @@ export function beginEstablishedDirectCall(): boolean {
 	});
 	connectionState.set('signaling');
 	outgoingCall.set(null);
-	if (stream) {
-		startLocalSpeakingMonitor(stream);
-		startAudioMonitoring('local', stream, true);
-	}
+	if (stream) startLocalSpeakingMonitor(stream);
 	startPerformanceGuard();
 	syncSpatialAudioGraph();
 	callSessionManager.setFocus(directCallSessionKey(pending.targetUserId || ''));
@@ -2840,9 +2831,6 @@ export async function answerCall(
 			startPerformanceGuard();
 			syncSpatialAudioGraph();
 			playCallActionSound('join', sessionSoundOptionsFor(directCallSessionKey(callerId)));
-
-			// Start monitoring local audio
-			startAudioMonitoring('local', stream, true);
 
 			const localName = options.localDisplayName?.trim() || `${brandName} User`;
 			if (plan) beginDirectRoute(socket, callerId, plan, localName);

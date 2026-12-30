@@ -27,6 +27,8 @@
 	import Icon from './ui/Icon.svelte';
 	import VideoSink from './VideoSink.svelte';
 
+	const STATE_WORDS = { Speaking: 'call_tile.speaking', Muted: 'call_stage.muted', Listening: 'call_stage.listening' } as const;
+
 	function streamOwner(key: string): string {
 		return key.replace(/:(camera|screen)$/, '');
 	}
@@ -249,7 +251,7 @@
 						</span>
 						<span class="cstage-person__name">{p.username || p.userId}</span>
 						<span class="cstage-person__state">
-							{#if state === 'Speaking'}<Icon name="voice" size={12} />{/if}{state ?? ''}
+							{#if state === 'Speaking'}<Icon name="voice" size={12} />{/if}{state ? $_(STATE_WORDS[state]) : ''}
 						</span>
 					</li>
 				{/each}

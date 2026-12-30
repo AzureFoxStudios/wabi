@@ -166,12 +166,6 @@ export interface SpeakingMonitor {
 	data: Uint8Array;
 }
 
-export interface AudioAnalyzer {
-	analyser: AnalyserNode;
-	source: MediaStreamAudioSourceNode;
-	data: Uint8Array;
-}
-
 // ============================================================================
 // Constants
 // ============================================================================
@@ -193,8 +187,6 @@ export const SPEAKING_RMS_THRESHOLD = 0.045;
 export const SPEAKING_POLL_INTERVAL_MS = 120;
 /** How long somebody stays marked after the last sound of theirs. */
 export const SPEAKING_HOLD_MS = 700;
-export const SPEAKING_THRESHOLD = 25;
-export const SPEAKING_DEBOUNCE_MS = 300;
 
 export const PERFORMANCE_GUARD_SAMPLE_MS = 1000;
 export const PERFORMANCE_GUARD_LAG_THRESHOLD_MS = 220;
