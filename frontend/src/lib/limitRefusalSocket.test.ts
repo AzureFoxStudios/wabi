@@ -24,16 +24,16 @@ test('what is too long is refused in the reader’s language: a send, an edit an
 	const stop = startUnsentMessages();
 	const mine = { user: 'me', userId: `user-${ME}`, timestamp: 1, type: 'text' };
 	channelMessages.set({ hall: [
-		{ ...mine, id: 'optimistic:a', clientMessageId: 'a', text: 'long', deliveryState: 'sending' },
-		{ ...mine, id: 'm1', text: 'before' }
+		{ ...mine, id: 'm1', text: 'before' },
+		{ ...mine, id: 'optimistic:a', clientMessageId: 'a', text: 'long', deliveryState: 'sending' }
 	] as never });
 
 	socket.receive('message-error', { channelId: 'hall', clientMessageId: 'a', code: 'send_too_large', outcome: 'rejected', error: 'English' });
-	expect(get(channelMessages).hall[0]).toMatchObject({ deliveryState: 'failed', deliveryOutcome: 'rejected', deliveryError: `No enviado: ${es.limit_refusal.send_too_large}` });
+	expect(get(channelMessages).hall[1]).toMatchObject({ deliveryState: 'failed', deliveryOutcome: 'rejected', deliveryError: `No enviado: ${es.limit_refusal.send_too_large}` });
 
 	await editMessage('hall', 'm1', 'after');
 	socket.receive('edit-error', { messageId: 'm1', code: 'message_too_long', error: 'English' });
-	expect(get(channelMessages).hall[1].text).toBe('before');
+	expect(get(channelMessages).hall[0].text).toBe('before');
 	expect(JSON.stringify(get(toasts))).toContain(`No se guardó el cambio. ${es.limit_refusal.message_too_long}`);
 
 	// One that was sent before the page was loaded again.
