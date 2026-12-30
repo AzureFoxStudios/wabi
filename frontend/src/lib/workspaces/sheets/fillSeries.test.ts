@@ -40,3 +40,9 @@ test('nothing to fill, nothing to write', () => {
 	expect(fillValues([], 3)).toEqual([]);
 	expect(fillValues(['1'], 0)).toEqual([]);
 });
+
+test('a single day goes on with the next one, two days keep their distance', () => {
+	expect(fillValues(['46386'], 3, true).map((cell) => cell.input)).toEqual(['46387', '46388', '46389']);
+	expect(fillValues(['46386', '46393'], 2, true).map((cell) => cell.input)).toEqual(['46400', '46407']);
+	expect(fillValues(['=TODAY()'], 1, true)).toEqual([{ input: '=TODAY()', shift: 1 }]);
+});

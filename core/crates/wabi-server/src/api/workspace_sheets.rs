@@ -689,6 +689,26 @@ mod tests {
             assert!(expression(&node, 0, &mut 0).is_err(), "{node}");
         }
         assert!(expression(&json!({"type":"value","value":4}), 0, &mut 0).is_ok());
+        let corner = json!({"type":"ref","sheet":SHEET,"row":ROWS[0],"column":COLUMN,"absoluteRow":false,"absoluteColumn":false});
+        let range = |whole: Value| {
+            expression(
+                &json!({"type":"range","from":corner,"to":corner,"whole":whole}),
+                0,
+                &mut 0,
+            )
+        };
+        for whole in [json!("columns"), json!("rows"), json!(null)] {
+            assert!(range(whole.clone()).is_ok(), "{whole}");
+        }
+        for whole in [json!("sheet"), json!(true), json!(["rows"]), json!("")] {
+            assert!(range(whole.clone()).is_err(), "{whole}");
+        }
+        for format in ["time", "datetime", "date", "general"] {
+            assert!(style(&json!({ "format": format })).is_ok(), "{format}");
+        }
+        for format in [json!("[h]:mm"), json!("Time"), json!(1)] {
+            assert!(style(&json!({ "format": format })).is_err(), "{format}");
+        }
     }
     /// `sharedSheet.test.ts` writes the file with the app's own code, so what
     /// the app can put into a sheet and what is accepted here cannot drift apart.

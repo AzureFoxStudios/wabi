@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import type { CellVersion, Expr } from './formula';
 import { addCfRule, addSheet, axes, cellKey, initialize, orderedSheets, removeAxis, removeSheet, setCell, setCells, setStyle, styleOf, type CellStyle } from './model';
-import { dropIdleStyles, fitsShared, limitTo, NotTaken, placesIn, protectedUnder, refusedIn, whatIsLeft, type Places, type Takes } from './sharedLimits';
+import { dropIdleStyles, fitsShared, limitTo, NotTaken, placesIn, protectedUnder, refusedIn, takesTimes, whatIsLeft, type Places, type Takes } from './sharedLimits';
 
-const NEWEST: Takes = new Set(['functions', 'underline', 'color', 'colorRules']), OLDER: Takes = new Set(), SILENT: Takes = null;
+const NEWEST: Takes = new Set(['functions', 'underline', 'color', 'colorRules', 'times', 'whole']), OLDER: Takes = new Set(), SILENT: Takes = null;
 function workbook(...takes: [] | [Takes]) {
 	const doc = new Y.Doc(), data = doc.getMap<unknown>('data');
 	initialize(data);
@@ -49,6 +49,11 @@ describe('a shared spreadsheet takes only what its server knows', () => {
 		expect(refused(book, () => book.paint(0, 0, { underline: true }))).toMatchObject({ what: 'underline', answered: true });
 		expect(refused(book, () => book.paint(0, 0, { color: '#9c0006' }))).toMatchObject({ what: 'color' });
 		expect(refused(book, book.rule)).toMatchObject({ what: 'colorRules' });
+		expect(refused(book, () => book.type(0, 2, '=SUM(A:A)'))).toMatchObject({ what: 'whole', answered: true });
+		expect(refused(book, () => book.paint(0, 0, { format: 'time' }))).toMatchObject({ what: 'times' });
+		// A look that is refused takes the number beside it along: neither half is written.
+		expect(refused(book, () => setCell(book.data, book.id, book.at(3, 0).row, book.at(3, 0).column, '0.5', 'test', undefined, undefined, { format: 'datetime' }))).toMatchObject({ what: 'times' });
+		expect([takesTimes(book.data), takesTimes(workbook(NEWEST).data), takesTimes(workbook().data)]).toEqual([false, true, true]);
 	});
 	test('what Wabi cannot read is stored as it was typed, so it goes to every server', () => {
 		const book = workbook(OLDER);
@@ -92,7 +97,9 @@ describe('before a private spreadsheet is shared', () => {
 		setStyle(book.data, second.id, [{ row: axes(second.sheet, 'rows')[0].id, column: axes(second.sheet, 'columns')[0].id }], { color: '#9c0006' }, 'test');
 		removeSheet(book.data, second.id, 'test');
 		book.rule();
-		expect(words(book, OLDER).sort()).toEqual(['color', 'colorRules', 'functions IFERROR', 'functions VLOOKUP']);
+		book.type(2, 1, '=IF(A1>1,SUM(A:A),0)');
+		book.paint(2, 0, { format: 'datetime' });
+		expect(words(book, OLDER).sort()).toEqual(['color', 'colorRules', 'functions IFERROR', 'functions VLOOKUP', 'times', 'whole']);
 		expect(words(book, NEWEST)).toEqual([]);
 	});
 	test('an underline that was taken off again is no obstacle', () => {

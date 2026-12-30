@@ -1,0 +1,9 @@
+---
+kind: new
+area: Sheets
+headline: Type a date and it is one
+---
+30/12/2026, 5 %, $5, 1,234 and 12:30 become a day, a percent, money, a number and a time, the way your language writes them. =SUM(A:A) adds up a whole column, and a sum of money is shown as money.
+
+## Hosts
+Shared spreadsheets that hold a time or a whole column like A:A don't open on an older server. After going back to one, they open again with the next update; nothing in them is lost.

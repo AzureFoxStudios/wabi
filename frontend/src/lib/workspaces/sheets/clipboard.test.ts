@@ -84,3 +84,15 @@ test('fill copies the source down or across, shifting relative references', () =
 	expect(across[0].input).toBe('=B$1+1');
 	expect(fillPlacements({ r: 0, c: 0, input: 'text' }, [{ r: 1, c: 0 }])[0].input).toBe('text');
 });
+
+test('cells bring their looks along, and only what a cell can really look like', () => {
+	const copied = { ...clip([['46386', '=A1']]), looks: [[{ format: 'date', bold: true }, { format: 'currency', currency: 'EUR', precision: 0 }]] };
+	const parsed = parseClip(JSON.stringify(copied))!;
+	expect(parsed.looks).toEqual(copied.looks as never);
+	expect(placeClip(parsed, { r: 1, c: 0 }, null).map((p) => [p.input, p.look])).toEqual([['46386', { format: 'date', bold: true }], ['=A2', { format: 'currency', currency: 'EUR', precision: 0 }]]);
+	const odd = parseClip(JSON.stringify({ ...clip([['1', '2']]), looks: [[{ format: 'blink', fill: 'url(x)', currency: 'euro', precision: 99, bold: 1, onclick: 'x', color: '#aabbcc' }, null]] }))!;
+	expect(odd.looks).toEqual([[{ color: '#aabbcc' }, {}]]);
+	// A page from before didn't say how its cells look.
+	expect(placeClip(parseClip(JSON.stringify(clip([['1']])))!, { r: 0, c: 0 }, null)).toEqual([{ r: 0, c: 0, input: '1' }]);
+	expect(fillPlacements({ r: 0, c: 0, input: '5', look: { format: 'percent' } }, [{ r: 1, c: 0 }])).toEqual([{ r: 1, c: 0, input: '5', look: { format: 'percent' } }]);
+});

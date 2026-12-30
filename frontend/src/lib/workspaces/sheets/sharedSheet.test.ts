@@ -18,7 +18,7 @@ const FILE = new URL('../../../../../core/crates/wabi-server/tests/fixtures/shar
 /** Written out in full: a new field or format doesn't compile until it is here. */
 const DRESSED: Required<CellStyle> = { bold: true, italic: true, underline: true, format: 'currency', align: 'right', fill: '#fff3b0', color: '#9C0006', wrap: true, border: true, precision: 10, currency: 'THB' };
 const PLAIN: CellStyle = { bold: false, italic: false, underline: false, fill: '', color: '', border: false, wrap: false, format: 'general' };
-const FORMATS = Object.keys({ general: 1, number: 1, percent: 1, currency: 1, text: 1, date: 1 } satisfies Record<NonNullable<CellStyle['format']>, 1>) as NonNullable<CellStyle['format']>[];
+const FORMATS = Object.keys({ general: 1, number: 1, percent: 1, currency: 1, text: 1, date: 1, time: 1, datetime: 1 } satisfies Record<NonNullable<CellStyle['format']>, 1>) as NonNullable<CellStyle['format']>[];
 const by = 'the app';
 
 function everything(): Y.Doc {
@@ -27,7 +27,7 @@ function everything(): Y.Doc {
 	data.set('sheets', new Y.Map());
 	const main = addSheet(data, 'Sheet 1', 12, 5), other = addSheet(data, 'Tom’s', 2, 2), gone = addSheet(data, 'Gone', 1, 1);
 	renameSheet(data, other.id, "Tom's ไทย", by);
-	limitTo(data, new Set(['functions', 'underline', 'color', 'colorRules']));
+	limitTo(data, new Set(['functions', 'underline', 'color', 'colorRules', 'times', 'whole']));
 	const rows = axes(main.sheet, 'rows').map((row) => row.id), columns = axes(main.sheet, 'columns').map((column) => column.id);
 	let filled = 0;
 	const next = () => ({ row: rows[filled % rows.length], column: columns[Math.floor(filled++ / rows.length)] });
@@ -46,6 +46,7 @@ function everything(): Y.Doc {
 	for (let at = 0; at < names.length; at += 40) formula(`=SUM(${names.slice(at, at + 40).map((name) => `${name}()`).join()})`);
 	formula('=SUM(A1+1,A1-1,A1*2,A1/2,A1^2,A1&"x",A1=1,A1<>1,A1<1,A1>1,A1<=1,A1>=1,-A1,+A1,5%,TRUE,FALSE,"say ""hi""",1.5E-7)');
 	formula(`=SUM($A$1,A$1,$A1,A1:B3,$A$1:B$3,'Tom''s ไทย'!B2)`);
+	formula(`=SUM(A:B,$C:$C,1:3,'Tom''s ไทย'!$1:2)`);
 	formula(longest((size) => '=' + Array(size).fill('1').join('+')));
 	formula(longest((size) => `=${'ABS('.repeat(size)}SUM(A1:B2)${')'.repeat(size)}`));
 	// What Wabi can't read stays as it was typed.
