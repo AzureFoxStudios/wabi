@@ -67,7 +67,7 @@
   import { groupRecipientSummary, livePresenceForUser, missingDeviceParticipantLabel } from '$lib/dmPresentation';
   import { mediaUrl } from '$lib/mediaUrl';
   import ProfileMedia from './ProfileMedia.svelte';
-  import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, prepareNewConversationEncryption, rekeyE2ee, turnOnE2ee, whyNoKeyHere, worthAnotherLook } from '$lib/dm/dmE2eeState';
+  import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, prepareNewConversationEncryption, rekeyE2ee, timesToLook, turnOnE2ee, whyNoKeyHere, worthAnotherLook } from '$lib/dm/dmE2eeState';
   import { changeConversation, conversationsChanging } from '$lib/dm/dmE2eeBusy';
   import { aiAccountsToLeaveOut, aiAccountsWithoutKey, peopleWaitedFor } from '$lib/dm/aiAccountsInEncryption';
   import { confirmAction } from '$lib/confirm';
@@ -235,6 +235,8 @@
   }
   $: e2eeBusy = $conversationsChanging.includes(channelId ?? '');
   let e2eeChecking = false;
+  const looks = timesToLook();
+  $: if ($connected) looks.again();
   let e2eeError: DmActionError | null = null;
 
   // One notice above the composer at a time, each closable (owner, 2026-12-03: "one closable
@@ -260,9 +262,10 @@
 
   $: e2eeEnabled = !!e2eeStatus?.enabled;
   // A device that was refused a key: what needs one stays shut here and says why, everything else is open.
+  // It cannot turn encryption on either, so it is not asked what that does to an AI.
   $: noKey = whyNoKeyHere($e2eeStatusRevision);
   $: noKeyError = noKey && (e2eeStatus?.enabled || e2eeStatus?.pendingDefault) ? dmEncryptionError('check', noKey) : null;
-  $: sendGate = noKey && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, aiWords);
+  $: sendGate = noKey && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, noKey ? null : aiWords);
   // Standing choices (dm/dmSendPreferences.ts) that settle a pause without a click: one attempt
   // per conversation state, and a failure leaves the gate and its button in place.
   const autoGateTried = new Set<string>();
@@ -301,7 +304,7 @@
     if (id === 'rekey') void updateEncryptionKeys();
     else if (id === 'server-readable') void useServerReadable();
     else if (id === 'enable') void enableE2ee(aiToLeaveOut);
-    else void loadE2eeStatus(channelId, { reportFailure: true });
+    else { looks.again(); void loadE2eeStatus(channelId, { reportFailure: true }); }
   }
 
   // Both flags are named here, so the buttons re-render when a request ends or fails.
@@ -317,9 +320,10 @@
       e2eeStatus = null;
       return;
     }
-    if (statusChannelId !== targetChannelId || e2eeStatus) {
+    if (statusChannelId !== targetChannelId) {
       statusChannelId = targetChannelId;
-      e2eeStatus = cachedE2eeStatus(targetChannelId) ?? null;
+      e2eeStatus = cachedE2eeStatus(targetChannelId);
+      looks.again();
     }
     e2eeChecking = true;
     try {
@@ -330,8 +334,12 @@
       }
     } catch (error) {
       if (channelId !== targetChannelId) return;
-      if (reportFailure || !e2eeStatus) e2eeError = failed('check', error);
-      else console.warn('[DM] background privacy check failed; keeping the known status:', error);
+      // Turning encryption on can fail after the server has said how things stand.
+      const wasKnown = Boolean(e2eeStatus);
+      e2eeStatus ??= cachedE2eeStatus(targetChannelId);
+      if (!e2eeStatus || (reportFailure && wasKnown)) { e2eeError = failed('check', error); return; }
+      console.warn('[DM] background privacy check failed; keeping the known status:', error);
+      if (!wasKnown) e2eeError = null;
     } finally {
       if (channelId === targetChannelId) e2eeChecking = false;
     }
@@ -443,12 +451,12 @@
       observedSocket?.on('e2ee-room-updated', onEncryptionUpdate);
       if (next && channelId) void loadE2eeStatus(channelId);
     };
-    const onFocus = () => { if (channelId) void loadE2eeStatus(channelId); };
+    const onFocus = () => { looks.again(); if (channelId) void loadE2eeStatus(channelId); };
     window.addEventListener('focus', onFocus);
     bindSocket();
     const poll = window.setInterval(() => {
       bindSocket();
-      if (channelId && worthAnotherLook(e2eeStatus, noKey) && !e2eeChecking && !e2eeBusy) void loadE2eeStatus(channelId);
+      if (channelId && worthAnotherLook(e2eeStatus, noKey) && !e2eeChecking && !e2eeBusy && looks.due()) void loadE2eeStatus(channelId);
     }, 5000);
     return () => {
       document.removeEventListener('visibilitychange', markVisibleMessagesRead);

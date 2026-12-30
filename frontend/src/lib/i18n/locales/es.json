@@ -1514,7 +1514,19 @@
       "export_xlsx": "XLSX · subconjunto compatible",
       "export_ods": "ODS · subconjunto compatible",
       "export_csv": "CSV · hoja activa",
-      "export_tsv": "TSV · hoja activa"
+      "export_tsv": "TSV · hoja activa",
+      "unchanged": "Tu hoja de cálculo no cambió.",
+      "server_older": "Este servidor usa una versión anterior de Wabi que aún no conoce {what}. Pide a quien lo administra que actualice Wabi.",
+      "server_silent": "Wabi aún no ha podido preguntar a este servidor si conoce {what}. Inténtalo de nuevo cuando haya conexión.",
+      "formula_long": "Esta fórmula es demasiado larga para una hoja de cálculo compartida. Repártela en dos celdas o suma un rango, como =SUM(A1:A50).",
+      "thing_underline": "el texto subrayado",
+      "thing_color": "los colores de texto",
+      "thing_color_rules": "el formato condicional",
+      "share_older": "Este servidor usa una versión anterior de Wabi que aún no conoce todo lo que hay en esta hoja de cálculo: {things}. Pide a quien lo administra que actualice Wabi y luego compártela.",
+      "share_long": "Una fórmula de {cell} es o fue demasiado larga para una hoja de cálculo compartida. Acórtala, descarga la hoja de cálculo como XLSX, abre ese archivo aquí y comparte esa.",
+      "rule_protected": "Parte de este rango está protegida. Solo el propietario puede darle color.",
+      "order_protected": "Este orden metería celdas protegidas en un rango con color o las sacaría de él. Solo el propietario puede aplicarlo.",
+      "restore_protected": "Esta hoja tiene celdas protegidas. Solo el propietario puede recuperarla."
     },
     "present": {
       "private_notes": "Notas privadas · este dispositivo",
@@ -1530,6 +1542,45 @@
     },
     "gate": {
       "turn_on": "Activar {tool}"
+    },
+    "trouble": {
+      "document": "este documento",
+      "sheets": "esta hoja de cálculo",
+      "present": "esta presentación",
+      "kept": "Tu trabajo sigue aquí, en este dispositivo.",
+      "export": "Exportar recuperación",
+      "refused": {
+        "title": "Este servidor no acepta algo de {file}",
+        "text": "Mientras tanto, lo que cambies se queda en este dispositivo y nadie más lo ve. Deshacer tus últimos pasos puede ayudar."
+      },
+      "protected": {
+        "title": "Cambiaste algo en un rango protegido",
+        "text": "Deshazlo o pide al propietario que quite la protección. Hasta entonces, lo que cambies se queda en este dispositivo y nadie más lo ve."
+      },
+      "readonly": {
+        "title": "Ahora no puedes cambiar {file}",
+        "text": "Lo que cambiaste se queda en este dispositivo y nadie más lo ve."
+      },
+      "later": {
+        "title": "Wabi no puede conectar con el servidor ahora",
+        "text": "Sigue trabajando. Tus cambios están guardados en este dispositivo y saldrán en cuanto el servidor responda."
+      },
+      "signin": {
+        "title": "Tu sesión está cerrada",
+        "text": "Vuelve a iniciar sesión. Hasta entonces, tus cambios se quedan en este dispositivo."
+      },
+      "gone": {
+        "title": "Ya no tienes acceso a {file}",
+        "text": "La copia de este dispositivo se queda, con todo lo que cambiaste."
+      },
+      "changed": {
+        "title": "Tus últimos cambios llegaron tarde",
+        "text": "El propietario congeló {file} o publicó una versión más nueva. Tus cambios siguen en este dispositivo. Haz una copia privada para conservarlos."
+      },
+      "device": {
+        "title": "Este dispositivo no pudo guardar tus últimos cambios",
+        "text": "No cierres esta ventana. Exportar recuperación te da un archivo con todo."
+      }
     }
   },
   "rail": {

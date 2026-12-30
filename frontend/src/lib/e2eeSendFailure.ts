@@ -22,6 +22,8 @@ export function encryptionFailureText(error: unknown, what: 'message' | 'edit'):
 	if (raw.includes('changed identity keys') || raw.includes('require verification') || raw.includes('needs verification')) {
 		return `A device in this conversation changed. ${nothing} Review the participant devices, then update the keys.`;
 	}
+	// No answer from the server, or one that is of no use.
+	if (/request failed|does not say whether|failed to fetch|networkerror|load failed|timed out|json/.test(raw)) return `Couldn’t check who can read this conversation. ${nothing} Try again.`;
 	return what === 'message'
 		? `This message couldn’t be sent with experimental encryption. ${nothing}`
 		: `This edit couldn’t be saved with experimental encryption. ${nothing}`;
