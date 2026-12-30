@@ -78,7 +78,7 @@ export const CHAT = {
 		['sofia', 'we don\'t know that', { react: { '😂': ['mira', 'jun', 'amara', 'theo'] } }],
 		['iris', 'tonight\'s weather in the game. good luck', { file: 'storm', react: { '⛈️': ['jun', 'nora'] } }],
 		['theo', 'who is in tonight? we have three, the boss wants four'],
-		['jun', 'me, after 9'],
+		['jun', 'me, after 10'],
 		['amara', 'me. new keyboard. you will hear it', { to: 'who is in tonight', react: { '💀': ['nora', 'theo'], '🔊': ['mira'] } }],
 		['mira', 'then you sit in the Loud Room']
 	],

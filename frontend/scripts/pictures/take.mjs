@@ -116,14 +116,15 @@ lendPackages(frontend);
 await alone();
 process.env.WABI_SMOKE_SERVER_BINARY = serverProgram();
 for (const folder of [extras, work]) mkdirSync(folder, { recursive: true });
-const stuck = join(extras, `${name}-stuck`);
-for (const kind of ['png', 'txt']) rmSync(`${stuck}.${kind}`, { force: true });
+/** What the whole window looked like, for a look around. */
+const windowOf = (old) => join(extras, `${name}-window${old ? '-before' : ''}`);
+for (const old of [true, false]) for (const kind of ['jpg', 'txt']) rmSync(`${windowOf(old)}.${kind}`, { force: true });
 const versions = [{ app: frontend, name: 'After' }];
 if (look.before) versions.unshift({ ...olderApp(look.before), name: 'Before' });
 const shots = [];
 for (const { app, id, name: version } of versions) {
 	if (look.before) console.log(id ? `Before, ${id.slice(0, 9)}:` : 'After:');
-	const out = join(work, version), job = { steps, look, old: Boolean(id), png: `${out}.png`, about: `${out}.json`, stuck };
+	const out = join(work, version), job = { steps, look, old: Boolean(id), png: `${out}.png`, about: `${out}.json`, window: windowOf(id) };
 	// Under Vite the first opening of a screen compiles it. The cache of the packages stays with the version, and two versions never share one.
 	const env = { ...process.env, WABI_SMOKE_VITE_CACHE: process.env.WABI_SMOKE_VITE_CACHE ?? join(id ? dirname(app) : work, 'vite') };
 	if (spawnSync(process.execPath, [fileURLToPath(new URL('./one-version.mjs', import.meta.url)), JSON.stringify(job)], { cwd: app, env, stdio: 'inherit' }).status !== 0) process.exit(1);
@@ -137,7 +138,8 @@ await browser.close();
 const forNote = note.startsWith('next/') && !Object.keys(wishes).length;
 const target = forNote ? `${path}.webp` : join(extras, `${[name, wishes.theme, wishes.phone && 'phone', wishes.before && 'before'].filter(Boolean).join('-')}.webp`);
 writeFileSync(target, picture.bytes);
-console.log(`\n${here(target)}  ${picture.width} × ${picture.height}, ${Math.round(picture.bytes.length / 1024)} KB, after ${Math.round((Date.now() - began) / 1000)} s. Look at it.`);
+console.log(`\n${here(target)}  ${picture.width} × ${picture.height}, ${Math.round(picture.bytes.length / 1024)} KB, after ${Math.round((Date.now() - began) / 1000)} s. Look at it.
+The whole window, with a frame around the picture: ${here(windowOf())}.jpg   All words and buttons there: the same name with .txt`);
 const { width, height } = picture.shown, small = Math.round(100 * Math.min(520 / width, 320 / height));
 if (small < 65) console.log(`What's new has room for 520 × 320 and shows this part, ${width} × ${height}, at ${small} % of its size. If its words matter, show a smaller part.`);
 const upper = Math.round((100 * 9 * width) / (16 * height));

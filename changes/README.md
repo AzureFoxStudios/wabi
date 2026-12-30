@@ -57,14 +57,19 @@ node scripts/changes.mjs picture crt-slider
 2. Run it again and look at `crt-slider.webp`.
 3. Put the two lines it prints into the note, and commit the note, the steps and the picture. With the steps anybody takes the same picture again later, after a redesign for example.
 
+**The way there.** `open.room('general')`, `open.project('Board')`, `open.chat('Nora Ellis')`, `open.workspace('Files')`, `open.settings('Appearance', 'Theme')`, `open.admin('Roles')` (the Server Center, needs `as: 'mira'`), `open.profile('sofia')`, `open.home()`, `open.rooms()`. A wrong name gets the right ones as an answer. From there on it is Playwright. Nothing has to wait: the picture is taken when nothing loads or moves.
+
+**The part.** One element, or the first and the last of several: `[rows.first(), rows.last()]`. Some of the page stays around it, and more around a small or a flat part. The edges move so that they cut through no words. If something is in the picture that doesn't belong, give back a taller or a narrower part.
+
+**Don't know the page yet?** After every run, also one that got stuck, `frontend/test-results/pictures/` has the whole window with a frame around the picture (`crt-slider-window.jpg`) and all words and buttons on it (`crt-slider-window.txt`).
+
 | | |
 |---|---|
-| `open.room('general')`, `open.chat('Nora Ellis')`, `open.settings('Appearance')` … | The ways to the screens; all of them are in `frontend/scripts/pictures/screens.mjs`. A wrong name gets the right ones as an answer |
 | `--phone`, `--theme aero` | Tries it on a phone or in another theme and leaves the picture of the note alone |
 | `--before` | Puts the same place in the older version beside it, for a change that is easier to get that way |
-| `export const look = { phone: true, before: '4c13ca81c' }` | The same for good, in the steps. There are also `theme`, `as: 'mira'` (she runs the server), `width`, `height` and `margin` |
+| `export const look = { phone: true, before: '4c13ca81c' }` | The same for good, in the steps. There are also `theme`, `as: 'mira'` (she runs the server), `width` and `height` of the window (1280 × 800) and `margin` around the part (20) |
 
-If it gets stuck, it leaves a picture of where, and the words on that page. It needs a browser (`npx playwright install chromium` in `frontend/`) and a server. The server comes from GitHub, which builds one for every pull request, with its changes in the Rust code: sign in with `gh auth login` once. Not on Linux x64? Build one and name it: `WABI_SMOKE_SERVER_BINARY=target/debug/wabi-server`.
+It needs a browser (`npx playwright install chromium` in `frontend/`) and a server. The server comes from GitHub, which builds one for every pull request, with its changes in the Rust code: sign in with `gh auth login` once. Not on Linux x64, or on one older than Ubuntu 24.04? Build one and name it: `WABI_SMOKE_SERVER_BINARY=target/debug/wabi-server`.
 
 ## Going live
 

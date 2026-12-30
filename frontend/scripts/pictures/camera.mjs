@@ -19,14 +19,18 @@ function quietPlace(wished, room, things, areas) {
 	return best.at ?? room;
 }
 
+/** From where to where all parts together go. */
+const hull = (parts) => ({
+	from: { x: Math.min(...parts.map((part) => part.x)), y: Math.min(...parts.map((part) => part.y)) },
+	to: { x: Math.max(...parts.map((part) => part.x + part.width)), y: Math.max(...parts.map((part) => part.y + part.height)) }
+});
+
 /**
  * The rectangle to cut out, in CSS pixels: around all parts, with a margin, and with more above and below a strip where the page has room.
  * `around` is what `lookAround` found: the edges do not run through it if they can help it. `widest`: so many times as wide as high at the most.
  */
 export function cutOut(parts, view, margin = MARGIN, around = { things: [], areas: [] }, widest = WIDEST) {
-	const from = { x: Math.min(...parts.map((part) => part.x)), y: Math.min(...parts.map((part) => part.y)) };
-	const to = { x: Math.max(...parts.map((part) => part.x + part.width)), y: Math.max(...parts.map((part) => part.y + part.height)) };
-	const width = Math.max(to.x - from.x + 2 * margin, SMALLEST.width);
+	const { from, to } = hull(parts), width = Math.max(to.x - from.x + 2 * margin, SMALLEST.width);
 	const size = { x: width, y: Math.max(to.y - from.y + 2 * margin, SMALLEST.height, Math.min(width, view.width) / widest) };
 	const room = { x: view.width, y: view.height }, length = { x: 'width', y: 'height' };
 	const wished = (axis) => {
@@ -80,6 +84,8 @@ export function watchLoading(context) {
 	underWay.set(context, requests);
 	context.on('request', (request) => { if (request.resourceType() !== 'eventsource' && !request.url().includes('/socket.io/')) requests.add(request); });
 	for (const end of ['requestfinished', 'requestfailed']) context.on(end, (request) => requests.delete(request));
+	// When the answer is a no, the app often doesn't read the rest of it, and then the browser never calls it finished.
+	context.on('response', (response) => { if (!response.ok()) requests.delete(response.request()); });
 }
 
 /** Waits until nothing loads and nothing moves for a moment, except what never ends. After a while it says what still does, and goes on. */
@@ -130,7 +136,7 @@ const tooTall = (part, margin) => part.evaluate((node, margin) => {
 	return Math.ceil(node.getBoundingClientRect().height + 2 * margin - (bottom - top));
 }, margin);
 
-/** A PNG of what the steps gave back, with its size in CSS pixels. What does not fit is not drawn, so the window grows for a tall part. */
+/** A PNG of what the steps gave back, where it was in the window, and how much of the page stands `around` the part. What does not fit is not drawn, so the window grows for a tall part. */
 export async function photograph(page, given, { margin = MARGIN, widest = WIDEST } = {}) {
 	const parts = [given].flat(), whole = parts.includes(page), found = parts.filter((part) => !whole && typeof part?.boundingBox === 'function');
 	const show = async () => {
@@ -151,7 +157,9 @@ export async function photograph(page, given, { margin = MARGIN, widest = WIDEST
 	const clip = whole ? boxes[0] : cutOut(boxes, page.viewportSize(), margin, await lookAround(page, boxes), widest);
 	const png = await page.screenshot({ clip, caret: 'hide' });
 	const colours = await page.evaluate(() => { const theme = getComputedStyle(document.documentElement); return { paper: theme.getPropertyValue('--w-bg'), ink: theme.getPropertyValue('--w-text') }; });
-	return { png, width: clip.width, height: clip.height, ...colours };
+	const { from, to } = hull(boxes);
+	const around = whole ? null : { left: from.x - clip.x, right: clip.x + clip.width - to.x, above: from.y - clip.y, below: clip.y + clip.height - to.y };
+	return { png, clip, around, width: clip.width, height: clip.height, ...colours };
 }
 
 /** Where the pictures go, in CSS pixels. One stands alone. Two get their names above them, beside each other, or one above the other when they are wide. */

@@ -1,5 +1,5 @@
 // The ways to the main screens, on a computer and on a phone, the way a person goes there.
-import { view as projectTab } from '../project-view.mjs';
+import { MENUS, view as projectTab } from '../project-view.mjs';
 import { WORKSPACES, openDmConversation, openDmHub, openWorkspace } from '../smoke-shell.mjs';
 import { settle } from './camera.mjs';
 
@@ -9,9 +9,20 @@ const FIRST = { timeout: 90_000 };
 const WORK = { ...Object.fromEntries(Object.values(WORKSPACES).map(({ label, view }) => [label, view])), Activity: 'notifications', Documents: 'documents', Sheets: 'sheets', Present: 'present' };
 
 /** A wrong name is said at once, together with the right ones. */
+const check = (known, name, kind) => {
+	if (!known.includes(name)) throw new Error(`There is no ${kind} "${name}". There are ${known.join(', ') || 'none'}.`);
+};
 const pick = (known, name, kind) => {
-	if (!Object.hasOwn(known, name)) throw new Error(`There is no ${kind} "${name}". There are ${Object.keys(known).join(', ')}.`);
+	check(Object.keys(known), name, kind);
 	return known[name];
+};
+/** What stands on these buttons, without their icons and marks. */
+const words = (buttons) => buttons.evaluateAll((all) => all.map((one) => (one.querySelector('span:not([aria-hidden])') ?? one).textContent.trim()));
+/** Presses the one with this name. */
+const press = async (buttons, name, kind) => {
+	const known = await words(buttons);
+	check(known, name, kind);
+	await buttons.nth(known.indexOf(name)).click();
 };
 
 /** `open` for one page: `open.room('general')`, `open.project('Calendar')` … Each ends when the screen is there and stands still. */
@@ -19,42 +30,56 @@ export function screensOf(page, world) {
 	const phone = page.viewportSize().width <= 768;
 	const seen = (selector) => page.locator(selector).filter({ visible: true });
 	const tap = (nav) => page.locator(`.mnav-tab[data-nav="${nav}"]`).click();
-	/** What lies over the app goes first: Settings, a profile, the Server Center, a panel on the phone. */
+	/** A window between a phone and a computer folds the list of rooms away, and it opens over the page. */
+	const list = (open) => seen(`.compact-sidebar-toggle[aria-expanded="${open}"]`);
+	const foldList = async () => { if (await list(true).count()) await list(true).click({ timeout: 2000 }).catch(() => {}); }; // or it just did so by itself
+	/** What lies over the app goes first: a menu, Settings, a profile, a search, the Server Center, the list of rooms, a panel on the phone. */
 	const uncover = async () => {
-		const dialog = seen('[role="dialog"]').first();
-		for (let tries = 0; tries < 3 && await dialog.isVisible(); tries++) {
+		const over = seen('[role="dialog"], [role="alertdialog"], [role="menu"], .stage-search.open').first();
+		for (let tries = 0; tries < 5 && await over.isVisible(); tries++) {
+			const search = seen('.stage-search.open input');
+			if (await search.count()) await search.focus();
 			await page.keyboard.press('Escape');
-			await dialog.waitFor({ state: 'hidden', timeout: 2000 }).catch(() => {});
+			await over.waitFor({ state: 'hidden', timeout: 1500 }).catch(() => {});
 		}
-		for (const leave of ['.admin-back-btn', '.mobile-right-overlay.visible [aria-label^="Close "]']) if (await seen(leave).count()) await seen(leave).first().click();
+		for (const leave of ['.admin-back-btn', '.owner-setup .leave button:last-child', '.mobile-right-overlay.visible [aria-label^="Close "]']) if (await seen(leave).count()) await seen(leave).first().click();
+		await foldList();
 	};
 	/** Work screens want the room of the panel beside them. */
 	const closePanel = async () => { for (const panel = seen('[data-panel-id][aria-pressed="true"]'); await panel.count();) await panel.first().click(); };
 
 	const ways = {
+		/** The list of rooms. A computer always shows it. */
+		async rooms() {
+			if (phone && !await seen('.channel-sidebar-container.mobile-visible').count()) await tap('channels');
+			else if (await list(false).count()) await list(false).click();
+		},
 		/** The page of the server itself. */
 		async home() {
-			if (phone) await tap('channels');
+			await ways.rooms();
 			await seen('.sb-home').click();
 			await page.locator('.server-hub').waitFor(FIRST);
 		},
 		/** A room by its name. */
 		async room(name) {
 			const id = pick(world.rooms, name, 'room');
-			if (phone) await tap('channels');
+			await ways.rooms();
 			await seen(`.channel-item[data-channel-id="${id}"] .channel-btn`).click();
 			await page.locator('.stage-bar, .project-tabs').first().waitFor(FIRST);
 		},
 		/** A page of the project Driftwood: Board, Calendar, Discussion, Decisions … */
 		async project(name = 'Board') {
 			await ways.room('Driftwood');
-			await page.locator('.project-tabs').waitFor(FIRST);
+			const strip = page.locator('.project-tabs');
+			await strip.waitFor(FIRST);
+			const here = await words(strip.getByRole('button')), folded = MENUS.flat();
+			check([...here.filter((one) => one !== 'More' && !folded.includes(one)), ...MENUS.flatMap(([, ...pages]) => pages)], name, 'page of the project');
 			await closePanel();
 			await projectTab(page, name);
 		},
 		/** A private chat: with a person ("Nora Ellis") or a group ("Secret level"). Without a name: the list of them. */
 		async chat(name) {
-			if (name) await openDmConversation(page, pick(world.rooms, name, 'private chat'));
+			if (name) await openDmConversation(page, pick(world.chats, name, 'private chat'));
 			else await openDmHub(page);
 		},
 		/** Activity, Files, Whiteboard, Media, Calls, Map, My Planner, Notes, Reader, 3D viewer, Documents, Sheets or Present. */
@@ -64,19 +89,23 @@ export function screensOf(page, world) {
 		},
 		/** A page of Settings by its name, and one of its parts. */
 		async settings(name = 'Appearance', part) {
-			if (phone) {
-				await tap('you');
-				await page.evaluate(() => dispatchEvent(new CustomEvent('wabi:open-settings')));
-			} else await page.getByRole('button', { name: 'Settings', exact: true }).click();
+			if (phone) await tap('you');
+			const button = page.getByRole('button', { name: 'Settings', exact: true });
+			if (!phone && await button.isVisible()) await button.click();
+			else await page.evaluate(() => dispatchEvent(new CustomEvent('wabi:open-settings')));
 			const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
-			await settings.getByRole('tab', { name, exact: true }).click(FIRST);
-			if (part) await settings.getByRole('tab', { name: part, exact: true }).click();
+			const pages = settings.locator('.settings-nav__item');
+			await pages.first().waitFor(FIRST);
+			await press(pages, name, 'page of Settings');
+			if (part) await press(settings.locator('.settings-parts__tab'), part, `part of ${name}`);
 		},
 		/** A page of the Server Center: Overview, Moderation, People, Roles … Only for staff: look = { as: 'mira' }. */
 		async admin(name = 'Overview') {
 			await ways.settings('Admin');
 			await page.locator('.admin-launcher .admin-destination').first().click(FIRST);
-			await page.locator('.admin-center-stage nav').getByRole('button', { name, exact: true }).click(FIRST);
+			const pages = page.locator('.admin-center-stage nav button');
+			await pages.first().waitFor(FIRST);
+			await press(pages, name, 'page of the Server Center');
 		},
 		/** The big profile of somebody, by their short name. */
 		async profile(who = 'sofia') {
@@ -96,6 +125,7 @@ export function screensOf(page, world) {
 	return Object.fromEntries(Object.entries(ways).map(([name, go]) => [name, async (...where) => {
 		await uncover();
 		await go(...where);
+		if (name !== 'rooms') await foldList();
 		await page.mouse.move(-1, -1); // or what was pressed last stays lit
 		await settle(page);
 	}]));

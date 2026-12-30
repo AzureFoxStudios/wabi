@@ -48,12 +48,13 @@ async function faces(browser) {
 }
 
 /**
- * `app` is what startApp gives. Gives back who is there (`people`), the ids of the rooms by name (`rooms`; a
- * private chat goes by the other person's name) and ways to add more: `say`, `card`, `upload`, `ask` for any
- * other request and `tell` for any other live event.
+ * `app` is what startApp gives. Gives back who is there (`people`), the ids of the rooms and of Theo's private
+ * chats by name (`rooms`, `chats`: a chat with one person goes by that name) and ways to add more: `say`, `card`,
+ * `upload`, `ask` for any other request and `tell` for any other live event.
  */
 export async function fillWorld({ api, server, browser }) {
-	const { origin } = server, everyone = Object.keys(PEOPLE), people = {}, online = {}, rooms = {}, said = {};
+	const { origin } = server, everyone = Object.keys(PEOPLE), people = {}, online = {}, folders = {}, rooms = {}, chats = {}, said = {};
+	const idOf = (room) => rooms[room] ?? chats[room] ?? room;
 
 	const ask = async (path, who, body, method = body === undefined ? 'GET' : 'POST') => {
 		const answer = await api(path, { token: people[who].token, body, method });
@@ -74,7 +75,7 @@ export async function fillWorld({ api, server, browser }) {
 	}), `${event} as ${who}`);
 	/** Puts a file into a room. Gives back what a message or an album takes. */
 	const upload = async (who, room, fileName, data, mimeType = 'image/webp', forAlbum = false) => {
-		const { uploadId, uploadToken } = await ask('/upload/resumable/init', who, { fileName, fileSize: data.length, mimeType, channelId: rooms[room] ?? room, forAlbum });
+		const { uploadId, uploadToken } = await ask('/upload/resumable/init', who, { fileName, fileSize: data.length, mimeType, channelId: idOf(room), forAlbum });
 		await bytes(`/upload/resumable/chunk?uploadId=${uploadId}&offset=0`, who, 'PUT', data, { 'x-upload-token': uploadToken });
 		const { fileUrl } = await ask('/upload/resumable/complete', who, { uploadId, uploadToken });
 		return { fileUrl, fileName, fileSize: data.length };
@@ -83,7 +84,7 @@ export async function fillWorld({ api, server, browser }) {
 
 	/** Somebody writes in a room, with `files` (from `upload`) and `to`, the start of the message it answers. Gives back its id. */
 	const say = async (who, room, text, { files = [], to, react = {} } = {}) => {
-		const channelId = rooms[room] ?? room;
+		const channelId = idOf(room);
 		const replyTo = to && said[Object.keys(said).find((known) => known.startsWith(to))];
 		// One file goes in the message itself, several in a list.
 		const parcel = files.length > 1 ? { type: 'file', files } : files.length ? { type: 'file', ...files[0] } : {};
@@ -121,9 +122,10 @@ export async function fillWorld({ api, server, browser }) {
 	}));
 
 	for (const [name, channel_type, description, folder] of ROOMS) {
-		const { id } = await ask('/channels', owner, { name, channel_type, description, ...(folder ? { parent_id: rooms[folder] } : {}) });
+		const { id } = await ask('/channels', owner, { name, channel_type, description, ...(folder ? { parent_id: folders[folder] } : {}) });
+		if (channel_type === 'category') { folders[name] = id; continue; }
 		rooms[name] = id;
-		if (channel_type !== 'category') await Promise.all(everyone.filter((who) => who !== owner).map((who) => ask(`/channels/${id}/join`, who, {})));
+		await Promise.all(everyone.filter((who) => who !== owner).map((who) => ask(`/channels/${id}/join`, who, {})));
 	}
 	await tell(owner, 'assign-role', { targetUserId: people.nora.id, roleName: 'moderator' }, 'assign-role-success', 'assign-role-error');
 
@@ -158,7 +160,7 @@ export async function fillWorld({ api, server, browser }) {
 		const { channelId } = name
 			? await tell('theo', 'create-group', { groupName: name, userIds: targets }, 'group-created', 'group-error')
 			: await tell('theo', 'create-dm', { targetUserId: targets[0] }, 'dm-created', 'dm-error');
-		rooms[name ?? PEOPLE[others[0]].name] = channelId;
+		chats[name ?? PEOPLE[others[0]].name] = channelId;
 		for (const who of ['theo', ...others]) await ask(`/e2ee/channels/${channelId}/allow-server-readable`, who, null);
 		for (const [who, text] of lines) await say(who, channelId, text);
 	}
@@ -173,5 +175,5 @@ export async function fillWorld({ api, server, browser }) {
 		if (away) online[who].socket.emit('set-presence', { presence: 'away' });
 		if (gone) online[who].socket.disconnect();
 	}
-	return { people, rooms, online, ask, tell, say, card, upload, drawing, day };
+	return { people, rooms, chats, online, ask, tell, say, card, upload, drawing, day };
 }
