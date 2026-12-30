@@ -51,10 +51,11 @@ pub enum WabiError {
         /// What was not found.
         what: String,
     },
-    /// SQLite could not read or write the projection read model: a full disk,
-    /// an I/O or permission fault, a damaged file. It says nothing about the
-    /// record being applied, which stays in the log.
-    ReadModelStorage {
+    /// The database file could not be read or written: a full disk, an I/O or
+    /// permission fault, a damaged file.
+    Database {
+        /// What kind of trouble it is.
+        fault: DatabaseFault,
         /// What SQLite reported.
         detail: String,
     },
@@ -254,7 +255,7 @@ impl fmt::Display for WabiError {
                 write!(f, "bad magic: expected {expected}, found {found}")
             }
             Self::NotFound { what } => write!(f, "not found: {what}"),
-            Self::ReadModelStorage { detail } => write!(f, "projection read model: {detail}"),
+            Self::Database { detail, .. } => write!(f, "database: {detail}"),
             Self::SegmentUnrecoverable { stream_id, offset } => {
                 write!(f, "segment for stream {stream_id} unrecoverable at offset {offset}")
             }
@@ -391,7 +392,7 @@ impl WabiError {
             | Self::Corrupt { .. }
             | Self::UnsupportedFormatVersion { .. }
             | Self::BadMagic { .. }
-            | Self::ReadModelStorage { .. }
+            | Self::Database { .. }
             | Self::SegmentUnrecoverable { .. } => ErrorCategory::Storage,
             Self::UnknownStreamKey { .. }
             | Self::AuthTagMismatch { .. }
@@ -444,10 +445,9 @@ impl WabiError {
         }
     }
 
-    /// Whether the storage underneath failed rather than a stored record: the
-    /// cure is a disk repair and another start, never skipping a commit.
+    /// Whether the disk or the file failed, and not the change itself.
     pub fn is_storage_fault(&self) -> bool {
-        matches!(self, Self::Io(_) | Self::ReadModelStorage { .. })
+        matches!(self, Self::Io(_) | Self::Database { .. })
     }
 
     /// Whether this error indicates the engine is in a degraded state

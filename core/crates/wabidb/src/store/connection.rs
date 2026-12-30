@@ -1,0 +1,179 @@
+//! Opening the file, and what SQLite is told about it.
+
+use crate::error::{DatabaseFault, Result, WabiError};
+use rusqlite::{Connection, ErrorCode, OpenFlags};
+use std::cell::Cell;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// How long a statement waits for a lock of another connection. Readers never
+/// need one and only one thread writes, so this is only reached when another
+/// program has the file open.
+const BUSY: Duration = Duration::from_secs(5);
+
+/// Prepared statements a connection keeps. A little more than the server uses
+/// all the time; each takes a few kilobytes.
+const STATEMENTS: usize = 128;
+
+/// What the writer keeps of the file in memory, in KiB. The system keeps the
+/// rest: its copy of the file is shared by all connections and given back when
+/// something else needs the memory.
+const WRITER_CACHE_KIB: i64 = 4096;
+const READER_CACHE_KIB: i64 = 1024;
+
+/// What SQLite reports, as an error of the engine.
+pub(crate) fn sql_error(error: rusqlite::Error) -> WabiError {
+    let code = error.sqlite_error_code();
+    // These say something about the row, everything else SQLite reports is
+    // about the file or the disk. What does not come from SQLite is a row that
+    // does not look as this build expects it.
+    if matches!(code, None | Some(ErrorCode::ConstraintViolation | ErrorCode::TypeMismatch | ErrorCode::TooBig)) {
+        return WabiError::InternalInvariantViolated { invariant: format!("database: {error}") };
+    }
+    let fault = match code {
+        Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => DatabaseFault::Damaged,
+        Some(ErrorCode::DiskFull) => DatabaseFault::Full,
+        _ => DatabaseFault::Other,
+    };
+    WabiError::Database { fault, detail: error.to_string() }
+}
+
+/// The one connection that writes. Creates the file, for its owner only.
+pub(super) fn open_for_writing(path: &Path) -> Result<Connection> {
+    make_private(path)?;
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let sql = Connection::open_with_flags(path, flags).map_err(sql_error)?;
+    prepare_writer(&sql).map_err(sql_error)?;
+    let mode: String =
+        sql.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0)).map_err(sql_error)?;
+    if !mode.eq_ignore_ascii_case("wal") {
+        return Err(WabiError::Database {
+            fault: DatabaseFault::Other,
+            detail: format!(
+                "{} cannot be opened with a write-ahead log. The folder must be on a disk of this \
+                 computer, not on a network share",
+                path.display()
+            ),
+        });
+    }
+    Ok(sql)
+}
+
+/// A database that is only in memory, for a single test or a comparison.
+pub(super) fn open_in_memory() -> Connection {
+    let sql = Connection::open_in_memory().expect("SQLite opens a database in memory");
+    prepare_writer(&sql).expect("SQLite takes its settings");
+    sql
+}
+
+fn prepare_writer(sql: &Connection) -> rusqlite::Result<()> {
+    sql.busy_timeout(BUSY)?;
+    sql.set_prepared_statement_cache_capacity(STATEMENTS);
+    // A change that was answered is on the disk, also after a power cut.
+    sql.pragma_update(None, "synchronous", "FULL")?;
+    // Freed space is overwritten with zeros: a deleted message must not stay
+    // readable in the file.
+    sql.pragma_update(None, "secure_delete", "ON")?;
+    // The log is folded in by `upkeep`, not in the middle of somebody's change.
+    sql.pragma_update(None, "wal_autocheckpoint", 0)?;
+    sql.pragma_update(None, "cache_size", -WRITER_CACHE_KIB)?;
+    sql.pragma_update(None, "temp_store", "MEMORY")
+}
+
+pub(super) fn open_for_reading(path: &Path) -> Result<Connection> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    Connection::open_with_flags(path, flags)
+        .and_then(|sql| {
+            sql.busy_timeout(BUSY)?;
+            sql.set_prepared_statement_cache_capacity(STATEMENTS);
+            sql.pragma_update(None, "cache_size", -READER_CACHE_KIB)?;
+            Ok(sql)
+        })
+        .map_err(sql_error)
+}
+
+/// A connection that only folds the log into the file.
+pub(super) fn open_for_upkeep(path: &Path) -> Result<Connection> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    Connection::open_with_flags(path, flags)
+        .and_then(|sql| {
+            sql.busy_timeout(BUSY)?;
+            sql.pragma_update(None, "synchronous", "FULL")?;
+            sql.pragma_update(None, "wal_autocheckpoint", 0)?;
+            sql.pragma_update(None, "cache_size", 16)?;
+            Ok(sql)
+        })
+        .map_err(sql_error)
+}
+
+/// Copy the write-ahead log into the file and empty it. Waits for readers of
+/// the log at most `patience`; `false`: they are not done yet.
+pub(super) fn empty_log(sql: &Connection, patience: Duration) -> Result<bool> {
+    // Readers are done within microseconds. SQLite's own way to wait sleeps for
+    // a millisecond first.
+    thread_local! {
+        static GIVE_UP_AT: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+    fn wait(_times: i32) -> bool {
+        let time_left = GIVE_UP_AT.get().is_some_and(|at| Instant::now() < at);
+        if time_left {
+            std::thread::sleep(Duration::from_micros(50));
+        }
+        time_left
+    }
+    GIVE_UP_AT.set(Some(Instant::now() + patience));
+    let emptied = sql
+        .busy_handler(Some(wait))
+        .and_then(|()| sql.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get::<_, i64>(0)));
+    sql.busy_timeout(BUSY).map_err(sql_error)?;
+    match emptied {
+        Ok(busy) => Ok(busy == 0),
+        Err(error) if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => Ok(false),
+        Err(error) => Err(sql_error(error)),
+    }
+}
+
+/// Copy into the file what no reader of the log needs any more. Waits for
+/// nobody and holds nobody up.
+pub(super) fn fold_log(sql: &Connection) -> Result<()> {
+    sql.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(())).map_err(sql_error)
+}
+
+/// The file is readable and writable by its owner only. SQLite gives its `-wal`
+/// and `-shm` files the same mode.
+fn make_private(path: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(found) if !found.is_file() => {
+            return Err(WabiError::Corrupt {
+                location: path.display().to_string(),
+                detail: "this is where the database belongs, and it is not a regular file".into(),
+            })
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        options.mode(0o600);
+        let file = options.open(path)?;
+        if file.metadata()?.permissions().mode() & 0o777 != 0o600 {
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    #[cfg(not(unix))]
+    drop(options.open(path)?);
+    Ok(())
+}
+
+/// Make SQLite itself report a full disk: the file may not grow, then more is
+/// written than it has room for.
+#[cfg(test)]
+pub(crate) fn fill_disk_for_tests(sql: &Connection) -> Result<()> {
+    sql.query_row("PRAGMA max_page_count = 1", [], |_| Ok(())).map_err(sql_error)?;
+    let filler = vec![0u8; 4 << 20];
+    super::rows::put_version(sql, b"filler", "ch_filler", "msg_filler", &filler)
+}
