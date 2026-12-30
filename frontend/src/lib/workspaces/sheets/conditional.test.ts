@@ -27,6 +27,12 @@ describe('conditional formatting conditions', () => {
         expect(cfMatches({ op: 'ends', a: '01' }, 'INV-0001')).toBe(true);
         expect(cfMatches({ op: 'contains', a: '' }, 'anything')).toBe(false);
     });
+    test('a rule about letters means what was typed, and one about size its number', () => {
+        const typed = (op: CfRule['op'], a: string, counts: number, shown: string) => cfMatches({ op, a }, counts, false, shown);
+        expect([typed('contains', '2024', 45448, '2024-06-05'), typed('begins', '202', 45448, '2024-06-05'), typed('ends', '05', 45448, '2024-06-05'), typed('notcontains', '2024', 45448, '2024-06-05')]).toEqual([true, true, true, false]);
+        expect([typed('eq', '2024-06-05', 45448, '2024-06-05'), typed('neq', '2024-06-05', 45448, '2024-06-05'), typed('eq', '1200', 1200, '1,200'), typed('eq', '1,200', 1200, '1,200')]).toEqual([true, false, true, true]);
+        expect([typed('gt', '1000', 1200, '1,200'), typed('lt', '1', 0.5, '50%'), cfMatches({ op: 'eq', a: '50%' }, 0.5)]).toEqual([true, true, true]);
+    });
     test('empty, not empty and error', () => {
         expect(cfMatches({ op: 'empty' }, null)).toBe(true);
         expect(cfMatches({ op: 'empty' }, '')).toBe(true);
@@ -109,6 +115,14 @@ describe('conditional formatting storage', () => {
         // Once more the other way round: a removed corner has not come back.
         reorderRows(b.data, b.id, now.toReversed(), 'test');
         expect(seen()).toEqual([[2, 3, 4, 5, 6], [8, 9]]);
+    });
+    test('a rule without any of its rows left colors no others after a kept sort order', () => {
+        const b = book(), ids = b.rows.map(row => row.id), column = b.columns[0].id;
+        addCfRule(b.data, b.id, { r0: ids[4], r1: ids[6], c0: column, c1: column, op: 'gt', a: '1', bold: true }, 'test');
+        for (const row of ids.slice(4, 7)) removeAxis(b.data, b.id, 'rows', row, 'test');
+        reorderRows(b.data, b.id, ids.filter((_, i) => i < 4 || i > 6).toReversed(), 'test');
+        const [{ covers }] = cfResolve(cfRules(b.sheet), placesIn(b.sheet));
+        expect(axes(b.sheet, 'rows').filter(row => covers('rows', row.id))).toEqual([]);
     });
     test('invalid rules, missing rows and the rule cap are refused', () => {
         const b = book(), range = { r0: b.rows[0].id, r1: b.rows[0].id, c0: b.columns[0].id, c1: b.columns[0].id };

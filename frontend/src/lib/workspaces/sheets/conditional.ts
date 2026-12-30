@@ -5,6 +5,7 @@
  * only for display - they never change a cell's value.
  */
 import { numberText, sameNumber } from './numbers';
+import { typedNumber } from './values';
 import { coveredBy, type Places } from './sharedLimits';
 
 export type CfOp = 'gt' | 'gte' | 'lt' | 'lte' | 'eq' | 'neq' | 'between' | 'contains' | 'notcontains' | 'begins' | 'ends' | 'empty' | 'notempty' | 'error';
@@ -56,21 +57,24 @@ export function validateCfRule(rule: Pick<CfRule, 'op' | 'a' | 'b' | 'fill' | 'c
     if (!rule.fill && !rule.color && !rule.bold) throw new Error('Pick a fill color, a text color or bold for matching cells.');
 }
 
-/** Does `value` (a cell's calculated value) satisfy the rule? `error` marks a formula error. */
-export function cfMatches(rule: Pick<CfRule, 'op' | 'a' | 'b'>, value: unknown, error = false): boolean {
+/**
+ * Does `value` (a cell's calculated value) satisfy the rule? `error` marks a formula error. `shown`: how a cell that
+ * counts as a number was typed, 1,200 or 2024-06-05. A rule about letters means these.
+ */
+export function cfMatches(rule: Pick<CfRule, 'op' | 'a' | 'b'>, value: unknown, error = false, shown?: string): boolean {
     if (rule.op === 'error') return error;
     if (error) return false;
     const blank = value === null || value === undefined || value === '';
     if (rule.op === 'empty') return blank;
     if (rule.op === 'notempty') return !blank;
-    const text = blank ? '' : (typeof value === 'number' ? numberText(value) : String(value)).toLowerCase(), needle = (rule.a ?? '').toLowerCase();
+    const text = shown !== undefined ? shown.toLowerCase() : blank ? '' : (typeof value === 'number' ? numberText(value) : String(value)).toLowerCase(), needle = (rule.a ?? '').toLowerCase();
     switch (rule.op) {
         case 'contains': return needle !== '' && text.includes(needle);
         case 'notcontains': return needle !== '' && !text.includes(needle);
         case 'begins': return needle !== '' && text.startsWith(needle);
         case 'ends': return needle !== '' && text.endsWith(needle);
         case 'eq': case 'neq': {
-            const a = asNumber(rule.a), same = typeof value === 'number' && a !== null ? sameNumber(value, a) : text === needle;
+            const a = asNumber(rule.a) ?? typedNumber(rule.a ?? ''), same = text === needle || (typeof value === 'number' && a !== null && sameNumber(value, a));
             return rule.op === 'eq' ? same : !same;
         }
         default: {
@@ -96,10 +100,10 @@ export interface CfStyle { fill?: string; color?: string; bold?: boolean; }
 export const cfResolve = (rules: CfRule[], places: Places): CfResolved[] => rules.map((rule) => ({ rule, covers: coveredBy(places, rule) }));
 
 /** The first matching rule that sets a property wins that property (rules run in their saved order). */
-export function cfStyleAt(resolved: CfResolved[], row: string, column: string, value: unknown, error: boolean): CfStyle | undefined {
+export function cfStyleAt(resolved: CfResolved[], row: string, column: string, value: unknown, error: boolean, shown?: string): CfStyle | undefined {
     let result: CfStyle | undefined;
     for (const item of resolved) {
-        if (!item.covers('columns', column) || !item.covers('rows', row) || !cfMatches(item.rule, value, error)) continue;
+        if (!item.covers('columns', column) || !item.covers('rows', row) || !cfMatches(item.rule, value, error, shown)) continue;
         result ??= {};
         if (item.rule.fill && result.fill === undefined) result.fill = item.rule.fill;
         if (item.rule.color && result.color === undefined) result.color = item.rule.color;

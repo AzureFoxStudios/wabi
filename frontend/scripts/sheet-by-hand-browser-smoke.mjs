@@ -156,6 +156,30 @@ try {
 	assert.equal(await bar(page), '');
 	console.log('- cut cells move to another sheet and keep their numbers');
 
+	// ---- A whole table moves, and what counts with it follows ----
+	await file('Table', { A1: '10', A2: '20', A3: '=SUM(A1:A2)', B6: '=A3*2' });
+	await drag(page, 'A1', 'A3'); await page.keyboard.press('Control+x');
+	await choose(page, 'D5'); await page.keyboard.press('Control+v');
+	await shows(page, 'D7', '30');
+	await shows(page, 'B6', '60');
+	await choose(page, 'D7');
+	assert.equal(await bar(page), '=SUM(D5:D6)');
+	await choose(page, 'F5'); await page.keyboard.press('Control+v');
+	await shows(page, 'F7', '30');
+	await choose(page, 'F7');
+	assert.equal(await bar(page), '=SUM(F5:F6)', 'pasted once more it is a copy');
+	await shows(page, 'D7', '30');
+	console.log('- a table that moves keeps its total');
+
+	// ---- A sort order that is kept for everybody ----
+	await file('Order', { A1: '10', A2: '30', A3: '40', A4: '20', C1: '=SUM(A1:A4)' });
+	await choose(page, 'A1'); await sort(page, 'Selected column: descending');
+	await shows(page, 'A1', '40');
+	await tool(page, 'More spreadsheet tools').click();
+	await page.getByRole('menuitem', { name: 'Apply row order to everyone' }).click();
+	await shows(page, 'C4', '100');
+	console.log('- a sum keeps its rows in a new order');
+
 	// ---- A finger on a cell while a formula is written ----
 	const phone = await app.tab(await app.device({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), anna);
 	await open(phone, SHEET, await create(phone, SHEET, 'Tap', { A1: '5', A2: '6', B2: '99' }));

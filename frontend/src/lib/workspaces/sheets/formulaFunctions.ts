@@ -200,7 +200,10 @@ export function formatText(n: number, format: string): string | null {
 
 interface Piece { star: boolean; any: boolean; ch: string }
 
-function pieces(pattern: string): Piece[] {
+/** COUNTIF holds one pattern against ten thousand cells. */
+let taken: { pattern: string; pieces: Piece[] } = { pattern: '', pieces: [] };
+const pieces = (pattern: string) => (taken.pattern === pattern ? taken : (taken = { pattern, pieces: takenApart(pattern) })).pieces;
+function takenApart(pattern: string): Piece[] {
 	const out: Piece[] = [];
 	for (let i = 0; i < pattern.length; i++) {
 		const c = pattern[i];
@@ -215,8 +218,7 @@ export const hasWildcard = (pattern: string) => /[*?~]/.test(pattern);
 
 /** Iterative * ? ~ matcher (polynomial, no regex backtracking). Callers lower-case both sides. */
 export function wildcardMatch(pattern: string, text: string, prefixOnly = false): boolean {
-	const p = pieces(pattern);
-	if (prefixOnly) p.push({ star: true, any: false, ch: '' });
+	const p = prefixOnly ? [...pieces(pattern), { star: true, any: false, ch: '' }] : pieces(pattern);
 	let pi = 0, ti = 0, starAt = -1, mark = 0;
 	while (ti < text.length) {
 		const piece = p[pi];

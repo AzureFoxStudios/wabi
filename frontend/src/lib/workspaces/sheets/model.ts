@@ -82,10 +82,12 @@ export function setCell(data:Y.Map<unknown>,sheetId:string,row:string,column:str
     const id=uid(),version:CellVersion={id,cell:cellKey(row,column),input,parents:expectedParents??versions(sheet,row,column).map(value=>value.id),...(expression?{expression}:{}),...(parseError?{parseError}:{}),...(prepared||{})};
     data.doc!.transact(()=>ops.set(id,version),origin);
 }
+/** `keep`: what is known already and carries along; `input` is its text. */
+export interface Change extends CellTarget{input:string;keep?:Pick<CellVersion,'expression'|'cached'|'imported'>;}
 /** Cells that travel together. A big paste goes out in steps, because a weak line can't carry it in one piece. */
 const STEP=200;
 /** Preflight the whole batch: Yjs transactions do not roll back thrown errors. */
-export function setCells(data:Y.Map<unknown>,sheetId:string,changes:(CellTarget&{input:string})[],origin:unknown){
+export function setCells(data:Y.Map<unknown>,sheetId:string,changes:Change[],origin:unknown){
     const sheet=activeSheet(data,sheetId),ops=map<CellVersion>(sheet,'ops');
     if(changes.length>20000||ops.size+changes.length>200000)throw new Error('Batch exceeds the supported edit-history limit; nothing was changed.');
     const rows=new Set(axes(sheet,'rows').map(row=>row.id)),columns=new Set(axes(sheet,'columns').map(column=>column.id));
@@ -93,7 +95,8 @@ export function setCells(data:Y.Map<unknown>,sheetId:string,changes:(CellTarget&
     for(const change of changes){
         if(!rows.has(change.row)||!columns.has(change.column)||change.input.length>8192)throw new Error('A target or value is invalid; nothing was changed.');
         const id=uid(),cell=cellKey(change.row,change.column),version:CellVersion={id,cell,input:change.input,parents:heads(current.cells[cell]||[]).map(item=>item.id)};
-        if(change.input.startsWith('=')){try{version.expression=parseFormula(change.input,book,sheetId);}catch(e){version.parseError=e instanceof Error?e.message:'#UNSUPPORTED!';}}
+        if(change.keep)Object.assign(version,change.keep);
+        else if(change.input.startsWith('=')){try{version.expression=parseFormula(change.input,book,sheetId);}catch(e){version.parseError=e instanceof Error?e.message:'#UNSUPPORTED!';}}
         admitFormula(data,version.expression);prepared.push(version);
     }
     if(new Set(prepared.map(version=>version.cell)).size!==prepared.length)throw new Error('Batch contains duplicate target cells; nothing was changed.');
@@ -123,7 +126,8 @@ export function removeAxis(data:Y.Map<unknown>,sheetId:string,kind:'rows'|'colum
  */
 export function cornersAfter(sheet:YSheet,ids:string[],corners:Corners):Corners {
     const covers=coveredBy(placesIn(sheet),corners),rows=axes(sheet,'rows'),first=rows.findIndex(row=>covers('rows',row.id)),last=rows.findLastIndex(row=>covers('rows',row.id));
-    return first<0?corners:{...corners,r0:ids[first],r1:ids[last]};
+    // All its rows were removed, and a removed row keeps an old number: over two of them it would color what then stands between.
+    return first<0?{...corners,r1:corners.r0}:{...corners,r0:ids[first],r1:ids[last]};
 }
 export function reorderRows(data:Y.Map<unknown>,sheetId:string,ids:string[],origin:unknown){
     const sheet=activeSheet(data,sheetId),list=axes(sheet,'rows');

@@ -1,0 +1,111 @@
+import { expect, test } from 'bun:test';
+import * as Y from 'yjs';
+import { calculate } from './calculate';
+import { followMove, followOrder, type Followed } from './follow';
+import { cellKey, columnIndex } from './formula';
+import { fromSheet } from './refText';
+import { addSheet, axes, initialize, inputOf, orderedSheets, reorderRows, setCell, setCells, snapshot, versions } from './model';
+
+function book(cells: Record<string, string>, more: Record<string, string> = {}) {
+	const doc = new Y.Doc(), data = doc.getMap<unknown>('data');
+	initialize(data);
+	const first = orderedSheets(data)[0], second = addSheet(data, 'Other', 20, 5);
+	const sheet = { 'Sheet 1': first.id, Other: second.id }, at = (name: string, on: keyof typeof sheet = 'Sheet 1') => {
+		const [, letters, row] = /^([A-Z]+)(\d+)$/.exec(name)!, own = orderedSheets(data).find(({ id }) => id === sheet[on])!.value;
+		return { sheet: sheet[on], row: axes(own, 'rows')[Number(row) - 1].id, column: axes(own, 'columns')[columnIndex(letters)].id };
+	};
+	const put = (name: string, input: string, on?: keyof typeof sheet) => { const place = at(name, on); setCell(data, place.sheet, place.row, place.column, input, {}); };
+	for (const [name, input] of Object.entries(cells)) put(name, input);
+	for (const [name, input] of Object.entries(more)) put(name, input, 'Other');
+	const write = (followed: Followed) => { for (const [id, list] of followed) setCells(data, id, list, {}); };
+	return {
+		data, at, put, write,
+		text: (name: string, on?: keyof typeof sheet) => { const place = at(name, on); return inputOf(versions(orderedSheets(data).find(({ id }) => id === place.sheet)!.value, place.row, place.column)[0], snapshot(data), place.sheet); },
+		value: (name: string, on?: keyof typeof sheet) => { const place = at(name, on), found = calculate(snapshot(data)), key = `${place.sheet}/${cellKey(place.row, place.column)}`; return found.errors[key] ?? found.values[key]; },
+		/** Cut and paste of the plain contents, then what follows. */
+		move(from: string[], to: string[], on?: keyof typeof sheet) {
+			const texts = from.map((name) => this.text(name)), sources = from.map((name) => at(name)), goals = to.map((name) => at(name, on));
+			from.forEach((name) => put(name, ''));
+			// As the grid does it: a formula that goes to another sheet names the one it came from.
+			to.forEach((name, i) => put(name, on ? fromSheet(texts[i], 'Sheet 1') : texts[i], on));
+			write(followMove(snapshot(data), sources[0].sheet, sources, goals));
+		},
+		/** "Keep this order for everybody": the rows that are there now, by number, from top to bottom. */
+		order(...rows: number[]) {
+			const all = axes(orderedSheets(data)[0].value, 'rows').map(({ id }) => id), ids = [...rows.map((row) => all[row - 1]), ...all.slice(rows.length)];
+			write(followOrder(snapshot(data), first.id, ids));
+			reorderRows(data, first.id, ids, {});
+		}
+	};
+}
+const numbers = { B1: '1', B2: '2', B3: '4', B4: '8' };
+
+test('a formula follows the cell that was cut and pasted', () => {
+	const one = book({ ...numbers, C1: '=B1*10', C2: '=$B$1+B2' }, { A1: "='Sheet 1'!B1" });
+	one.move(['B1'], ['E7']);
+	expect([one.text('C1'), one.text('C2'), one.text('A1', 'Other')]).toEqual(['=E7*10', '=$E$7+B2', "='Sheet 1'!E7"]);
+	expect([one.value('C1'), one.value('C2'), one.value('A1', 'Other')]).toEqual([10, 3, 1]);
+});
+test('also onto another sheet, together with the formulas that moved', () => {
+	const one = book({ ...numbers, C1: '=B1*10', D1: '=C1+B2' });
+	one.move(['B1', 'C1'], ['A3', 'B3'], 'Other');
+	expect(one.text('D1')).toBe("='Other'!B3+B2");
+	expect(one.text('B3', 'Other')).toBe('=A3*10');
+	expect(one.value('D1')).toBe(12);
+});
+test('a range moves as a whole, grows with an edge that is pulled on, and otherwise stays', () => {
+	const whole = book({ ...numbers, C1: '=SUM(B1:B4)' });
+	whole.move(['B1', 'B2', 'B3', 'B4'], ['D2', 'D3', 'D4', 'D5']);
+	expect([whole.text('C1'), whole.value('C1')]).toEqual(['=SUM(D2:D5)', 15]);
+	const last = book({ ...numbers, C1: '=SUM(B1:B4)' });
+	last.move(['B4'], ['B6']);
+	expect([last.text('C1'), last.value('C1')]).toEqual(['=SUM(B1:B6)', 15]);
+	const away = book({ ...numbers, C1: '=SUM(B1:B4)' });
+	away.move(['B4'], ['D9']);
+	expect([away.text('C1'), away.value('C1')]).toEqual(['=SUM(B1:B4)', 7]);
+	const middle = book({ ...numbers, C1: '=SUM(B1:B4)' });
+	middle.move(['B2'], ['D9']);
+	expect([middle.text('C1'), middle.value('C1')]).toEqual(['=SUM(B1:B4)', 13]);
+	const over = book({ ...numbers, C1: '=SUM(B2:B3)' });
+	over.move(['B3'], ['B1']);
+	expect(over.text('C1')).toBe('=SUM(B2:B3)');
+	const half = book({ ...numbers, C1: '3', D1: '=SUM(B1:C4)' });
+	half.move(['B4'], ['B6']);
+	expect(half.text('D1')).toBe('=SUM(B1:C4)');
+});
+test('a whole table keeps its total, wherever it goes', () => {
+	const table = { A1: '10', A2: '20', A3: '=SUM(A1:A2)' };
+	const here = book(table);
+	here.move(['A1', 'A2', 'A3'], ['D5', 'D6', 'D7']);
+	expect([here.text('D7'), here.value('D7')]).toEqual(['=SUM(D5:D6)', 30]);
+	const there = book(table);
+	there.move(['A1', 'A2', 'A3'], ['B2', 'B3', 'B4'], 'Other');
+	expect([there.text('B4', 'Other'), there.value('B4', 'Other')]).toEqual(['=SUM(B2:B3)', 30]);
+	const onto = book(table);
+	onto.move(['A1', 'A2', 'A3'], ['A2', 'A3', 'A4']);
+	expect([onto.text('A4'), onto.value('A4')]).toEqual(['=SUM(A2:A3)', 30]);
+});
+test('a sum keeps its rows when somebody keeps a sort order', () => {
+	const one = book({ A1: '10', A2: '30', A3: '40', A4: '20', C1: '=SUM(A1:A4)', C6: '=SUM(A1:A4)' }, { A1: "=SUM('Sheet 1'!A1:A4)" });
+	one.order(1, 4, 2, 3);
+	expect([one.text('C1'), one.value('C1'), one.value('C6'), one.value('A1', 'Other')]).toEqual(['=SUM(A1:A4)', 100, 100, 100]);
+	one.order(4, 3, 2, 1);
+	expect([one.text('C4'), one.value('C4'), one.value('C6'), one.value('A1', 'Other')]).toEqual(['=SUM(A1:A4)', 100, 100, 100]);
+});
+test('a sum under its numbers goes on covering them when the order puts it on top', () => {
+	const one = book({ A1: '10', A2: '30', A3: '20', A4: '=SUM(A1:A3)' });
+	one.order(4, 2, 3, 1);
+	expect([one.text('A1'), one.value('A1')]).toEqual(['=SUM(A2:A4)', 60]);
+});
+test('a sum within one row travels with it, and one over rows that now lie apart keeps its place', () => {
+	const one = book({ A1: '1', B1: '2', C1: '=SUM(A1:B1)', A2: '3', B2: '4', C2: '=SUM(A2:B2)', A3: '5', A4: '7', D9: '=SUM(A1:A2)' });
+	one.order(2, 3, 1, 4);
+	expect([one.text('C1'), one.value('C1'), one.text('C3'), one.value('C3')]).toEqual(['=SUM(A1:B1)', 7, '=SUM(A3:B3)', 3]);
+	expect([one.text('D9'), one.value('D9')]).toEqual(['=SUM(A1:A2)', 8]);
+});
+test('a running total adds up in the new order', () => {
+	const one = book({ A1: '1', A2: '2', A3: '4', B1: '=SUM(A$1:A1)', B2: '=SUM(A$1:A2)', B3: '=SUM(A$1:A3)' });
+	one.order(3, 2, 1);
+	expect(['B2', 'B3'].map((name) => [one.text(name), one.value(name)])).toEqual([['=SUM(A$1:A2)', 6], ['=SUM(A$1:A3)', 7]]);
+	expect(one.value('B1')).toBe(4);
+});

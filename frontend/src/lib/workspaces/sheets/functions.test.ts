@@ -175,6 +175,13 @@ describe('math', () => {
 		expect(f('STDEV(5)')).toBe('#DIV/0!');
 		expect(f('STDEV(A1:A3)', { A1: '1', A2: '3', A3: 'x' })).toBeCloseTo(1.414213562, 8);
 	});
+	test('COUNTIF with a pattern and LARGE in every row of a long list', () => {
+		const rows = 5000, cells: Record<string, string> = {};
+		for (let i = 0; i < rows; i++) Object.assign(cells, { [`A${i + 1}`]: `Name ${i}`, [`B${i + 1}`]: String((i * 7919) % rows), [`C${i + 1}`]: `=COUNTIF(A$1:A$${rows},"name 1*")`, [`D${i + 1}`]: `=LARGE(B$1:B$${rows},${i + 1})` });
+		const { values, errors } = calculate(book(cells, rows));
+		expect(errors).toEqual({});
+		expect([values['s1/r0|c2'], values[`s1/r${rows - 1}|c2`], values['s1/r0|c3'], values[`s1/r${rows - 1}|c3`]]).toEqual([1111, 1111, rows - 1, 0]);
+	}, 30000);
 	test('LARGE and SMALL', () => {
 		const d = { A1: '10', A2: '30', A3: '20', A4: 'x' };
 		expect(f('LARGE(A1:A4,1)', d)).toBe(30);

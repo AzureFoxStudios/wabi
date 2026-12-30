@@ -25,6 +25,7 @@
     import {FUNCTION_CATALOG,type FunctionInfo} from './functionCatalog';
     import {arrowAction,canPoint,liveSpan,pointInsert,type EditMode,type PointSpan} from './pointMode';
     import {fromSheet,cycleAbsolute,shiftFormulaText} from './refText';
+    import {followMove,followOrder,type Followed} from './follow';
     import {fillValues} from './fillSeries';
     import {findCells,replaceInput,stepHit,type FindCell,type FindOptions} from './sheetFind';
     import {autoSumRange,excelSerial,explainError} from './cellHelpers';
@@ -114,6 +115,13 @@
     $effect(()=>{if(!editing){resetPoint();suggestHidden=false;suggestionList?.reset();}});
     function isProtected(row:string,column:string){return $sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===current?.id&&range.rows.includes(row)&&range.columns.includes(column));}
     function permitted(cells:CellTarget[]){if(!editable)throw new Error('This workbook is read-only.');if(cells.some(cell=>isProtected(cell.row,cell.column)))throw new Error('This selection includes an owner-protected cell. Make a private copy or ask the owner to remove protection.');}
+    /** Formulas that change along with what somebody does. All of them or none: a protected one can't stay behind and count something else. */
+    function maySend(followed:Followed){
+        if($sessionState.meta&&$sessionState.meta.role!=='owner'&&[...followed].some(([sheet,cells])=>cells.some(({row,column})=>protections.some(range=>range.sheetId===sheet&&range.rows.includes(row)&&range.columns.includes(column)))))throw new Error($_('office.sheets.protected_formula'));
+        if([...followed.values()].some(cells=>cells.length>20000))throw new Error('Batch exceeds the supported edit-history limit; nothing was changed.');
+        return followed;
+    }
+    const sendAlong=(followed:Followed)=>{for(const[sheet,cells]of followed)setCells(session.data,sheet,cells,session.origin);};
     function attempt(fn:()=>void){error='';try{fn();}catch(e){error=say(e);}}
     // ---- a shared spreadsheet holds only what its server takes (see sharedLimits.ts) ----
     let asking=false;
@@ -581,8 +589,10 @@
             let clip=parseClip(event.clipboardData?.getData(WABI_CELLS_MIME));
             // Some browsers drop custom clipboard types: our own last copy is recognised by its text.
             if(!clip&&lastClip&&lastClip.tsv===plain)clip=lastClip.clip;
+            // What was cut moves once. Pasted again, or in another spreadsheet, it is a copy like any other.
+            if(clip?.cut&&!(lastClip?.clip.cut&&lastClip.tsv===plain))clip={...clip,cut:false};
             // Cut here, pasted on another sheet: the cells leave the first one, and their formulas keep pointing there.
-            const cutFrom=clip?.cut&&lastClip?.clip.cut&&lastClip.tsv===plain?book.sheets.find(other=>other.id===lastClip!.sheet&&other.id!==sheet.id):undefined;
+            const cutFrom=clip?.cut?book.sheets.find(other=>other.id===lastClip!.sheet&&other.id!==sheet.id):undefined;
             if(clip&&cutFrom){
                 const own=$sessionState.meta?.role==='owner';
                 if(!own&&lastClip!.cells.some(cell=>protections.some(range=>range.sheetId===cutFrom.id&&range.rows.includes(cell.row)&&range.columns.includes(cell.column))))throw new Error($_('office.sheets.cut_protected'));
@@ -595,11 +605,18 @@
             if(placements.some(place=>place.r>=rows.length||place.c>=columns.length))throw new Error('Add rows or columns before pasting. Nothing was changed.');
             const changes=new Map<string,CellTarget&{input:string}>();
             // A cut moves the cells: clear where they were first, then write over any overlap.
-            const moving=!!clip&&!!lastClip&&lastClip.clip.cut&&lastClip.tsv===plain&&lastClip.sheet===sheet.id;
-            if(moving)for(const cell of lastClip!.cells)changes.set(cellKey(cell.row,cell.column),{...cell,input:''});
+            const moving=!!clip?.cut&&lastClip!.sheet===sheet.id,home=moving?sheet:cutFrom,there=home&&{rows:new Set(home.rows.map(row=>row.id)),columns:new Set(home.columns.map(column=>column.id))};
+            // Somebody may have removed a row of them since.
+            const left=there?lastClip!.cells.filter(cell=>there.rows.has(cell.row)&&there.columns.has(cell.column)):[];
+            if(moving)for(const cell of left)changes.set(cellKey(cell.row,cell.column),{...cell,input:''});
             for(const place of placements){const row=rows[place.r].id,column=columns[place.c].id;changes.set(cellKey(row,column),{row,column,input:place.input});}
-            const list=[...changes.values()];permitted(list);setCells(session.data,sheet.id,list,session.origin);
-            if(cutFrom){const left=cutFrom;setCells(session.data,left.id,lastClip!.cells.filter(cell=>left.cells[cellKey(cell.row,cell.column)]).map(cell=>({...cell,input:''})),session.origin);}
+            const list=[...changes.values()];permitted(list);
+            const wentTo=moving||cutFrom?placements.slice(0,lastClip!.cells.length).map(place=>({sheet:sheet.id,row:rows[place.r].id,column:columns[place.c].id})):[];
+            const follow=()=>followMove(snapshot(session.data),lastClip!.sheet,lastClip!.cells,wentTo);
+            if(wentTo.length)maySend(follow());
+            setCells(session.data,sheet.id,list,session.origin);
+            if(cutFrom)setCells(session.data,cutFrom.id,left.filter(cell=>cutFrom.cells[cellKey(cell.row,cell.column)]).map(cell=>({...cell,input:''})),session.origin);
+            if(wentTo.length)sendAlong(follow());
             if(moving||cutFrom)lastClip=null;
             copied=new Set();
             // The pasted block becomes the selection, as in Excel (one cell over a selection keeps that selection).
@@ -726,7 +743,8 @@
     const cfArgs=$derived(CF_OPS.find(item=>item.op===cfOp)?.args??0);
     function cfAt(row:string,column:string){
         if(!cfResolved.length||!current)return undefined;
-        return cfStyleAt(cfResolved,row,column,raw(row,column),!!calculations.errors[`${current.id}/${cellKey(row,column)}`]);
+        const key=`${current.id}/${cellKey(row,column)}`,counted=calculations.counts?.[key]!==undefined;
+        return cfStyleAt(cfResolved,row,column,raw(row,column),!!calculations.errors[key],counted?String(calculations.values[key]):undefined);
     }
     function cfRangeLabel(rule:Corners){
         const covers=coveredBy(cfPlaces,rule),columns=(current?.columns??[]).filter(column=>covers('columns',column.id));
@@ -753,7 +771,8 @@
             // Only the owner may give a rule over a protected cell other corners, or other cells.
             const changed=(rule:typeof selectionCorners)=>{const then=cornersAfter(ysheet!,ids,rule),was=underRule(rule,before),is=underRule(then,after);return was!==is||(is!==''&&(then.r0!==rule.r0||then.r1!==rule.r1));};
             if(cfList.some(changed))throw new Error($_('office.sheets.order_protected'));
-            reorderRows(session.data,current.id,ids,session.origin);sort='none';
+            const followed=maySend(followOrder(snapshot(session.data),current.id,ids));
+            sendAlong(followed);reorderRows(session.data,current.id,ids,session.origin);sort='none';
         });
     }
     function addRule(){

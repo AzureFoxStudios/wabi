@@ -215,7 +215,7 @@
 		if (slides.length <= 1) throw new Error('Keep at least one slide.');
 		const at = slides.findIndex((s) => s.id === id);
 		const session = active;
-		session.doc.transact(() => removeSlide(session.data, id), session.origin);
+		session.doc.transact(() => removeSlide(session.data, id, counts), session.origin);
 		const next = readSlides(active.data);
 		const neighbour = next[Math.min(at, next.length - 1)];
 		if (neighbour) select(neighbour.id);
@@ -270,7 +270,7 @@
 		slideMenuOpen = true;
 	}
 	/** Somebody can undo a slide another person has already written on, so everybody can bring it back. */
-	const gone = $derived(active && slideMenuOpen && slides.length ? removedSlides(active.data).slice(-20) : []);
+	const gone = $derived(active && slideMenuOpen && slides.length ? removedSlides(active.data) : []);
 	function bringBack(id: string) {
 		if (!active || !editable) return;
 		const session = active;
