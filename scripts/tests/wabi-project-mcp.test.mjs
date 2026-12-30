@@ -437,3 +437,12 @@ test('wiki queries and source/history reads stay in the configured project and e
  await assert.rejects(call('list_wiki', {query, roomId:'other'}));
  assert.equal(requests.length, 4);
 });
+test('an AI hears that the server goes down, also while it is away, until it is back', async () => {
+ const words = 'This Wabi server goes down for an update.', cards = JSON.stringify({ tasks: [] });
+ const answers = [new Response(cards, { headers: { 'x-wabi-notice': words } }), new Response('', { status: 502 }), new Response(cards)];
+ const call = createConnector(config, async () => { const next = answers.shift(); if (!next) throw new Error('gone'); return next; });
+ assert.equal((await call('list_cards')).serverNotice, words);
+ await assert.rejects(call('list_cards'), error => error.message.endsWith(`\n\nLast notice from this server: ${words}`));
+ assert(!('serverNotice' in await call('list_cards')));
+ await assert.rejects(call('list_cards'), error => !error.message.includes('Last notice'));
+});

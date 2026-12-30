@@ -295,6 +295,8 @@ pub struct AppState {
     /// by startup when that listener is bound. Runtime-only: never a
     /// ServerConfig field and never persisted.
     pub operator_port: std::sync::OnceLock<u16>,
+    /// That this server goes down for an update soon. Runtime-only.
+    pub downtime: crate::downtime::Downtime,
 }
 
 /// Channel manager for broadcast channels
@@ -1022,6 +1024,7 @@ impl AppState {
             profile_media_cache: Arc::new(RwLock::new(HashMap::new())),
             composed_index: tokio::sync::RwLock::new(None),
             operator_port: std::sync::OnceLock::new(),
+            downtime: Default::default(),
         };
         crate::upload_uses::finish_closings(&state).await;
         state.seen_files.note();

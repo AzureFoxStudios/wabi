@@ -7,6 +7,7 @@ include!("socketio/guest_audience.rs");
 include!("socketio/room_audience.rs");
 include!("socketio/room_changes.rs");
 include!("socketio/ai_table.rs");
+include!("socketio/downtime.rs");
 include!("socketio/presence.rs");
 include!("socketio/messages.rs");
 include!("socketio/voice_channels.rs");

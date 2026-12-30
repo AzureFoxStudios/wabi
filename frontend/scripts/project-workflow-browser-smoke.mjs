@@ -56,7 +56,7 @@ async function open(name, viewport = { width: 1280, height: 860 }) {
 	await tabs.waitFor();
 	return tab;
 }
-const view = (tab, name) => tab.locator('.project-tabs').getByRole('button', { name, exact: true }).click();
+import { view } from './project-view.mjs';
 const part = (tab, name) => tab.locator('.briefing section').filter({ has: tab.getByRole('heading', { name, exact: true }) }).last();
 const fits = async (tab, what) => {
 	const wide = await tab.locator(what).evaluate((node) => node.scrollWidth - node.clientWidth);
@@ -96,11 +96,11 @@ try {
 	await form.getByRole('button', { name: 'Use “Plain white”' }).click();
 	assert.equal(await form.getByLabel('The answer').inputValue(), 'Plain white');
 	await form.getByLabel('The answer').fill('Sage green');
-	await form.getByLabel('Why').fill('It hides marks and suits the wood');
+	await form.getByLabel('Reason').fill('It hides marks and suits the wood');
 	await hana.screenshot({ path: `${shots}/3-answer.png` });
 	await form.getByRole('button', { name: 'Save as agreed' }).click();
 	await form.waitFor({ state: 'detached' });
-	await part(hana, 'Decided').getByText('Which colour for the walls?').waitFor();
+	await part(hana, 'What changed').getByText('Which colour for the walls?').waitFor();
 	assert.equal((await api(`${project}/tasks/${paint.taskId}`, owner)).decision ?? null, null);
 	ok('an answer on Catch up is kept as a decision and the question leaves the card');
 
@@ -116,26 +116,26 @@ try {
 	const suggested = await api(`${project}/decisions`, key, idea);
 	assert.equal((await ask(`${project}/decisions/${suggested.decisionId}/review`, key, { expectedRevision: 1, approve: true })).status, 403);
 	assert.equal((await ask(`${project}/tasks/${floor.taskId}/claim`, key, { expectedRevision: (await api(`${project}/tasks/${floor.taskId}`, owner)).revision })).status, 403);
-	const needs = part(hana, 'Needs a person');
+	const needs = part(hana, 'Needs attention');
 	await needs.getByText('The tile shop').waitFor();
 	await needs.getByText('Suggested by helperai (AI)', { exact: false }).waitFor();
 	await hana.screenshot({ path: `${shots}/4-suggestion.png` });
 	ok('an AI can suggest but not agree or start a blocked card, and its idea shows up without a reload');
 
 	await needs.getByRole('button', { name: 'Agree: Who lays the floor?' }).click();
-	await needs.getByText('No question is waiting.').waitFor();
+	await needs.getByText('No pending questions, reviews or suggestions.').waitFor();
 	await view(hana, 'Decisions');
 	const agreed = hana.locator('.decision[data-state="approved"]');
 	await agreed.filter({ hasText: 'The tile shop' }).getByText('Agreed by hana', { exact: false }).waitFor();
 	assert.equal(await agreed.count(), 2);
-	assert.equal(await agreed.getByRole('link', { name: /Where it was discussed/ }).getAttribute('href'), 'https://example.org/quote');
-	await agreed.filter({ hasText: 'Sage green' }).getByRole('button', { name: 'Change this decision' }).click();
+	assert.equal(await agreed.getByRole('link', { name: /View discussion/ }).getAttribute('href'), 'https://example.org/quote');
+	await agreed.filter({ hasText: 'Sage green' }).getByRole('button', { name: 'Revise decision' }).click();
 	await form.getByLabel('The answer').fill('Warm white');
 	await form.getByRole('button', { name: 'Save as agreed' }).click();
 	await agreed.filter({ hasText: 'Warm white' }).waitFor();
 	assert.equal(await agreed.filter({ hasText: 'Sage green' }).count(), 0);
 	await hana.screenshot({ path: `${shots}/5-decisions.png` });
-	await hana.getByRole('button', { name: /No longer or never 1/ }).click();
+	await hana.getByRole('button', { name: /Declined or replaced 1/ }).click();
 	await hana.locator('.decision[data-state="replaced"]').getByText('Sage green').waitFor();
 	ok('agreed decisions keep who and why, and a changed one stays readable');
 
@@ -146,7 +146,7 @@ try {
 	await view(phone, 'Catch up');
 	await part(phone, 'Ready to start').getByText('Lay the floor').waitFor();
 	const changed = part(phone, 'What changed');
-	await changed.locator('.row').filter({ hasText: 'Order the tiles' }).getByText('finished', { exact: false }).waitFor();
+	await changed.locator('.row').filter({ hasText: 'Order the tiles' }).getByText('Completed', { exact: false }).waitFor();
 	await fits(phone, '.briefing');
 	await phone.screenshot({ path: `${shots}/6-phone.png`, fullPage: true });
 	await part(phone, 'Ready to start').getByText('Lay the floor').click();

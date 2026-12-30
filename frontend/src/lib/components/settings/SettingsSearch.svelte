@@ -1,5 +1,5 @@
 <!--
-	"Search settings" (design contract §8.9): a 220px chrome field in the Settings header (or at
+	"Search settings" (design contract §8.9): a chrome field in the Settings navigation (or at
 	the top of the phone page list) that works as a combobox over settingsFrame's search index.
 
 	- Typing opens a listbox of results (label + page); ↑/↓ move, Enter or a click opens one.
@@ -11,7 +11,7 @@
 	import { _ as t } from '$lib/i18n';
 	import SuggestionList from '$lib/suggestions/SuggestionList.svelte';
 	import Icon from '../ui/Icon.svelte';
-	import { searchSettings, type ExtraPages, type SettingsSearchResult } from './settingsFrame';
+	import { SETTINGS_PAGES, searchDestinations, searchSettings, type ExtraPages, type SettingsSearchResult } from './settingsFrame';
 	import { searchLongLists } from './settingsLongLists';
 
 	interface Props {
@@ -31,12 +31,17 @@
 	let input: HTMLInputElement | null = $state(null);
 
 	const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-	const results = $derived([...searchSettings(query, canManageAdmin, undefined, extra), ...searchLongLists(query, mac)]);
+	const results = $derived.by(() => {
+		const direct = searchDestinations(query, canManageAdmin, extra ?? {}, $t);
+		const rows = searchSettings(query, canManageAdmin, undefined, extra)
+			.filter(row => !direct.some(hit => hit.tab === row.tab && hit.label === row.label && hit.part === row.part));
+		return [...direct, ...rows, ...searchLongLists(query, mac)];
+	});
 	const showResults = $derived(open && query.trim().length > 0);
 	const rows = $derived(results.map((result) => ({
-		key: `${result.tab} ${result.label} ${result.theme ?? ''}${result.within ? '?' : ''}`,
+		key: `${result.tab} ${result.part ?? ''} ${result.destination ?? false} ${result.label} ${result.theme ?? ''}${result.within ? '?' : ''}`,
 		label: result.within ? $t('settings.search_within', { values: { count: result.count ?? 0, query: result.within } }) : result.label,
-		hint: result.pageLabel
+		hint: result.destination && !result.part ? $t('settings.title') : translated(SETTINGS_PAGES[result.tab].labelKey, result.pageLabel)
 	})));
 	const placeholder = $derived(translated('settings.search', 'Search settings'));
 
