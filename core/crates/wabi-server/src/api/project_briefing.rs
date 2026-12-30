@@ -131,8 +131,10 @@ fn held(task: &ProjectTaskRecord, links: &Links) -> Option<Held> {
     }
 }
 
-/// The cards `me` could start now, the best one first: finish what is yours, then
-/// what is most urgent, due soonest and holds up most others.
+/// The cards `me` could start or go on with now, the best one first: finish what is
+/// yours, then what is most urgent, holds up most others and is due soonest, then the
+/// oldest. The overview of a board (boardNext.ts) has the same order, without putting
+/// started cards first.
 pub(crate) fn ready<'a>(tasks: &'a [ProjectTaskRecord], links: &Links, me: u64) -> Vec<&'a ProjectTaskRecord> {
     let mut cards: Vec<_> = tasks
         .iter()
@@ -147,8 +149,8 @@ pub(crate) fn ready<'a>(tasks: &'a [ProjectTaskRecord], links: &Links, me: u64) 
             task.assignee_user_id != Some(me),
             task.status != "in_progress",
             rank(&task.priority),
-            task.due_date_millis.unwrap_or(i64::MAX),
             std::cmp::Reverse(links.waited_for_by(task).len()),
+            task.due_date_millis.unwrap_or(i64::MAX),
             task.created_at_micros,
         )
     });
@@ -321,7 +323,8 @@ pub(super) async fn briefing(
         })
         .collect();
     let mut stuck: Vec<_> = open.iter().filter(|task| task.blocked_reason.is_some() || !links.still_waiting_on(task).is_empty()).collect();
-    stuck.sort_by_key(|task| (rank(&task.priority), task.due_date_millis.unwrap_or(i64::MAX)));
+    // Your own first in both: only the first ROWS of them are sent.
+    stuck.sort_by_key(|task| (task.assignee_user_id != Some(me), rank(&task.priority), task.due_date_millis.unwrap_or(i64::MAX)));
     let blocked = stuck
         .into_iter()
         .map(|task| {
@@ -332,7 +335,7 @@ pub(super) async fn briefing(
         })
         .collect();
     let mut working: Vec<_> = open.iter().filter(|task| task.status == "in_progress").collect();
-    working.sort_by_key(|task| std::cmp::Reverse(task.updated_at_micros));
+    working.sort_by_key(|task| (task.assignee_user_id != Some(me), std::cmp::Reverse(task.updated_at_micros)));
 
     let mut decisions = state.wdb.list_project_decisions(&channel_id)?;
     decisions.retain(|row| !is_hidden(cutoff, row.created_at_micros));
@@ -463,14 +466,15 @@ mod tests {
 
     #[test]
     fn the_next_card_is_your_own_then_urgent_then_the_one_that_frees_most() {
-        let mut tasks = vec![card("plain", "todo", &[]), card("frees", "todo", &[]), card("later", "todo", &["frees"]), card("urgent", "todo", &[]), card("mine", "todo", &[]), card("theirs", "todo", &[]), card("idea", "ideas", &[]), card("asks", "todo", &[]), card("stuck", "todo", &[])];
-        tasks[3].priority = "urgent".into();
-        tasks[4].assignee_user_id = Some(7);
-        tasks[5].assignee_user_id = Some(8);
-        tasks[7].decision = Some(wabidb::projections::project_tasks::TaskDecision { question: "Q".into(), fallback: String::new(), deadline_millis: None });
-        tasks[8].blocked_reason = Some("Rain".into());
+        let mut tasks = vec![card("plain", "todo", &[]), card("due", "todo", &[]), card("frees", "todo", &[]), card("later", "todo", &["frees"]), card("urgent", "todo", &[]), card("mine", "todo", &[]), card("theirs", "todo", &[]), card("idea", "ideas", &[]), card("asks", "todo", &[]), card("stuck", "todo", &[])];
+        tasks[1].due_date_millis = Some(1);
+        tasks[4].priority = "urgent".into();
+        tasks[5].assignee_user_id = Some(7);
+        tasks[6].assignee_user_id = Some(8);
+        tasks[8].decision = Some(wabidb::projections::project_tasks::TaskDecision { question: "Q".into(), fallback: String::new(), deadline_millis: None });
+        tasks[9].blocked_reason = Some("Rain".into());
         let (rows, held_up) = next_cards(&tasks, 7);
-        assert_eq!(ids(&rows), ["mine", "urgent", "frees", "plain"]);
+        assert_eq!(ids(&rows), ["mine", "urgent", "frees", "due", "plain"]);
         assert_eq!(held_up, json!({"waitForOtherCards": 1, "blocked": 1, "needADecision": 1, "heldByOthers": 1}));
     }
 

@@ -345,7 +345,7 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         connected.get(&socket.id.to_string()).map(|u| u.color.clone()).unwrap_or_else(|| "#98D8C8".to_string())
     };
     // Recheck current access after waiting and retain it through publication.
-    let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).lock().await;
+    let _turn = crate::channel_access::message_turn(&state.app, &channel_id).await;
     if require_socket_channel(&socket, &state, &channel_id, "message-error").await.is_none() { return; }
     if restricted().await { return; }
     let message_id;

@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import { _ } from '$lib/i18n';
+	import { _, dateLocale } from '$lib/i18n';
 	import { openChannel } from '$lib/channelNavigation';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { openMessage } from '$lib/messageLinks';
@@ -38,7 +38,7 @@
 	let field: HTMLInputElement;
 
 	const ICONS: Record<Hit['kind'], IconName> = { card: 'columns', decision: 'checkCircle', review: 'eye', page: 'book', post: 'forum', message: 'chat', file: 'file' };
-	const day = (micros: number) => new Date(micros / 1000).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
+	const day = (micros: number) => new Date(micros / 1000).toLocaleDateString($dateLocale, { year: 'numeric', month: 'short', day: 'numeric' });
 	function standing(hit: Hit): string {
 		if (!hit.state || hit.state === 'message') return '';
 		if (hit.state === 'spoiler') return $_('pflow.se_spoiler');

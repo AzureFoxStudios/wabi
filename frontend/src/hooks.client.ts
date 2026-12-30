@@ -1,6 +1,7 @@
 import type { ClientInit } from '@sveltejs/kit';
 import { hydrateNativePersistentAuthToken } from '$lib/nativeAuthPersistence';
 import { ensureFreshAccessToken } from '$lib/api/authRefresh';
+import { getAuthToken } from '$lib/authSession';
 import { isDetachedWindow, keepDetachedSessionAlive, startDetachedSession } from '$lib/detachedSession';
 import { installAuthKeepAlive } from '$lib/authKeepAlive';
 import { installOutsideLinks } from '$lib/outsideLinks';
@@ -27,7 +28,10 @@ export const init: ClientInit = async () => {
 		keepDetachedSessionAlive(address.get('server') || '');
 		return;
 	}
-	await hydrateNativePersistentAuthToken();
+	const remembered = hydrateNativePersistentAuthToken();
+	// After a reload the sign-in is there already, so a locked password store that asks the person first
+	// holds nothing up. At the start of the app there is nothing to open without it.
+	await (getAuthToken() ? Promise.race([remembered, new Promise((resolve) => setTimeout(resolve, 2000))]) : remembered);
 	// A remembered session may hold an expired 15-minute access token; renew it
 	// before the socket tries to connect so a relaunch never shows a login screen.
 	await ensureFreshAccessToken().catch(() => false);

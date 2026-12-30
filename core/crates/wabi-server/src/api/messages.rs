@@ -290,7 +290,7 @@ async fn send_message(
         }
 
         // Recheck admission after waiting, and keep it through write and publication.
-        let _channel = crate::channel_access::publication_gate(&state, &req.channel_id).lock().await;
+        let _turn = crate::channel_access::message_turn(&state, &req.channel_id).await;
         crate::channel_access::require_access(&state, auth.user_id, &req.channel_id).await?;
         crate::channel_access::require_unrestricted(&state, auth.user_id, &req.channel_id).await?;
         let sender_id = auth.user_id as u64;

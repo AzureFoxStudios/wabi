@@ -1697,9 +1697,7 @@ async fn promote_from_message(
     // meanwhile must still keep the announcement out: recheck under the
     // channel's publication gate, which eviction also takes. The commit has
     // landed, so a refusal here only skips the announcement.
-    let publication = crate::channel_access::publication_gate(&state, &message.channel_id)
-        .lock()
-        .await;
+    let publication = crate::channel_access::message_turn(&state, &message.channel_id).await;
     let may_post = still_admitted.is_ok()
         && crate::channel_access::require_chat_participation(&state, auth.user_id, &message.channel_id)
             .await
