@@ -23,6 +23,8 @@ async function everywhere(page, name) {
 			assert.doesNotMatch(await dialog(page).innerText(), /office\.sheets\.|\{\w+/, `${name} ${language}: every word is there`);
 			const over = await dialog(page).evaluate((node) => Math.round(node.getBoundingClientRect().right - innerWidth));
 			assert(over <= 0, `${name} ${language}${size} is ${over}px too wide`);
+			const outside = await dialog(page).evaluate((node) => { const box = node.getBoundingClientRect(); return [...node.querySelectorAll('button')].filter((button) => { const { left, right } = button.getBoundingClientRect(); return left < box.left || right > box.right; }).map((button) => button.textContent.trim()); });
+			assert.deepEqual(outside, [], `${name} ${language}${size}: every button is inside`);
 			await app.picture(page, `${name}-${language}${size}`);
 		}
 		await page.setViewportSize({ width: 1280, height: 900 });

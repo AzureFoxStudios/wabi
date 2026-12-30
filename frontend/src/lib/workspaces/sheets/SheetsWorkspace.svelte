@@ -291,7 +291,7 @@
 		<ul class="sheet-import__left">{#each ready?.left ?? [] as loss}<li>{lossText(loss)}</li>{/each}</ul>
 		<p class="sheet-import__limits">{$_('office.sheets.save_kept')}</p>
 	</div>
-	<div slot="footer" class="w-dialog__foot">
+	<div slot="footer" class="w-dialog__foot sheet-save__foot">
 		<button type="button" class="w-btn w-btn--quiet" onclick={() => (ready = null)}>{$_('common.cancel')}</button>
 		{#if active?.record.original}<button type="button" class="w-btn" onclick={saveOriginal}>{$_('office.sheets.save_original')}</button>{/if}
 		<button type="button" class="w-btn w-btn--primary" onclick={saveReady}>{$_('office.sheets.save_anyway')}</button>

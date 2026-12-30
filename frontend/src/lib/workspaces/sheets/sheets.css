@@ -709,6 +709,8 @@
 	color: var(--w-mute);
 	font: var(--w-t-small);
 }
+/* Three buttons: in a long language they take a second line instead of leaving the window. */
+.sheet-save__foot { flex-wrap: wrap; }
 .sheet-import__limits {
 	color: var(--w-faint);
 }
