@@ -112,7 +112,7 @@ function serviceWorker(old: Record<string, Response> = {}, own: Record<string, R
 	const pages = new Map<string, Response>();
 	vm.runInNewContext(readFileSync(new URL('../../static/sw.js', import.meta.url), 'utf8'), {
 		self: { location: { origin: 'https://wabi.test' }, clients: { claim: async () => {}, matchAll: async () => [] }, addEventListener: (name: string, handler: (event: unknown) => void) => handlers.set(name, handler) },
-		URL, Response, Request, Promise, console,
+		URL, Response, Request, Promise, console, setTimeout: () => 0,
 		fetch: async (request: { url: string }) => {
 			const page = pages.get(new URL(request.url).pathname);
 			if (!page) throw new TypeError('no connection');
