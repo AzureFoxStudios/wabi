@@ -1340,7 +1340,10 @@ export class SocketManager {
 				text: payload.newText,
 				isEdited: true,
 				// Marked places and pages are positions in the old text.
-				entities: undefined
+				entities: undefined,
+				deliveryState: undefined,
+				deliveryError: undefined,
+				deliveryOutcome: undefined
 			});
 		});
 

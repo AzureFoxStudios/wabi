@@ -464,8 +464,7 @@ export async function editMessage(channelId: string, messageId: string, newText:
 			type: 'edit-message',
 			payload: { channelId, messageId, newText: wireText }
 		});
-		updateOptimisticMessage(channelId, (m) => m.id === messageId,
-			{ deliveryState: 'failed', deliveryError: 'Queued — will send when online' });
+		updateOptimisticMessage(channelId, matches, { deliveryState: 'queued', deliveryError: undefined });
 		return;
 	}
 	sock.emit('edit-message', { channelId, messageId, newText: wireText });

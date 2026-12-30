@@ -112,6 +112,11 @@ async function drainOnce(): Promise<void> {
 			// Chat stays pending until message-accepted. Socket.IO emit is not
 			// a server acknowledgement. The attempt marker prevents unsafe retry.
 			if (eventName !== 'message') await db.markSynced(action.id);
+			// The room may not be joined yet, and then nobody tells this connection that the edit arrived.
+			if (action.type === 'edit-message') {
+				const { channelId, messageId } = action.payload as { channelId: string; messageId: string };
+				_updateOptimisticMessage(channelId, message => message.id === messageId && message.deliveryState === 'queued', { deliveryState: undefined });
+			}
 		} catch {
 			const payload = action.payload as { channelId?: string; clientMessageId?: string } | null;
 			if (eventName === 'message' && payload?.channelId && payload.clientMessageId) messageDeliveries.unconfirm(sock,
