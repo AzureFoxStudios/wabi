@@ -467,6 +467,33 @@ that sends them back to whoever speaks when a whole screen is shared with sound.
 
 Check in real pages: `call-devices-browser-smoke.mjs`.
 
+### Another camera during a call (2026-12-31)
+
+On a phone the bar of the call has a key that turns the camera around
+(`turnCamera`). It is there while the camera is on and says which way it looks
+(`facingMode`), which cameras of computers mostly do not. What this key chose
+holds for the call; the next one begins with the camera of the settings. The list
+"Camera and sound" offers the cameras too, and a choice there is the one of the
+settings.
+
+A phone opens only one camera at a time. So the running one is stopped first, with
+the copy that goes to the server, and then the other one is opened. When it does
+not start, `requestCameraStream` goes on with its usual attempts, which mostly
+gives the one from before, and the person reads it. When none starts, the camera is
+off for everybody.
+
+Nobody is told that the camera is off in between. A direct connection gets the new
+track in the place of the old one, and on the way through the server
+`wabidbStartVideo` leaves out the word that the picture has ended. Whoever watches
+keeps the last picture until the first one of the new camera is there.
+
+The own picture is mirrored, but not while the camera looks away from the person.
+The others never see it mirrored. In a LiveKit room LiveKit has the camera, and
+neither the key nor the list changes it.
+
+The same check does this with two made-up cameras of which only one opens at a
+time. No real phone has tried it yet.
+
 ## Receiving and handover
 
 Relay decoders are keyed by account, sender socket, and microphone/screen

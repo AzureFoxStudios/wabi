@@ -305,6 +305,17 @@
 	}
 }
 
+/* The narrowest phones: the key that turns the camera around has to fit as well. */
+@media (max-width: 340px) {
+	.call-dock {
+		gap: 2px;
+	}
+
+	.call-dock__sep {
+		display: none;
+	}
+}
+
 /* ---------- developer instrument: spatial seats and relay counters (dev builds only) ---------- */
 .spatial-debug-overlay {
 	position: absolute;
