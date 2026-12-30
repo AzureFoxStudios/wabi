@@ -6,9 +6,30 @@ on:
       - main
     tags:
       - 'v*'
+  # A pull request that only touches the page does not start this: these jobs have next to nothing to find there.
+  # Why, and what does run then: server-checks.yml, which has the same list.
   pull_request:
     branches:
       - main
+    paths:
+      - '**'
+      - '!frontend/src/**'
+      - '!frontend/static/**'
+      - '!frontend/scripts/**'
+      - '!frontend/test/**'
+      - '!changes/**'
+      - '!docs/**'
+      # Read by the server's tests, the desktop build or the Docker image, so they count as code of those.
+      - 'docs/audits/**'
+      - 'frontend/src/app.html'
+      - 'frontend/scripts/build-tauri.mjs'
+      - 'frontend/scripts/fetch-openmoji.sh'
+      # They build the page. The server's tests look for the file names they give, and only the
+      # desktop build runs them on Windows.
+      - 'frontend/scripts/build.mjs'
+      - 'frontend/scripts/on-demand-assets.mjs'
+      - 'frontend/scripts/first-visit-build.ts'
+      - 'frontend/scripts/ui-size-css.ts'
   workflow_dispatch:
 
 # A newer push to a pull request stops the older run of this workflow for it. Any other run
@@ -287,7 +308,7 @@ jobs:
       - name: Reject tracked operator state
         run: python3 scripts/check-runtime-files.py
 
-      # ci.yml runs this same suite for every pull request and every push to main. It does
+      # server-checks.yml runs this same suite for pull requests and every push to main. It does
       # not run for a release tag or a run by hand, so only those run it here.
       - name: Backend regression tests
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
@@ -336,65 +357,13 @@ jobs:
             target/release/wabi-server
             target/release/wabi-release-manifest.json
 
+  # ci.yml calls this for every pull request and every push to main. It does not run for a release
+  # tag or a run by hand, so only those call it here. The release below waits for it.
   frontend-checks:
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: install node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22.23.4
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: install bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-      - name: Runtime toolchain fingerprint (Node2Shell floor)
-        run: node scripts/security/toolchain-fingerprint.mjs --require-bun
-
-      # Deterministic install from the committed lockfile — no fallback.
-      # (bun install --frozen-lockfile with no bun.lock checked in resolves
-      # an unrestricted graph and exits 0, so it pins nothing.)
-      - name: install dependencies (locked)
-        run: cd frontend && npm ci --no-audit --no-fund
-
-      - name: unit tests
-        run: cd frontend && bun test --isolate src/lib
-
-      - name: Calendar daylight-saving regression tests
-        run: cd frontend && TZ=America/New_York bun test src/lib/business/calendarOccurrences.test.ts src/lib/business/calendarForm.test.ts
-
-      # Build the same static SPA the server embeds so the uploaded artifact
-      # matches production shape (index.html present).
-      - name: build (static SPA)
-        run: |
-          cd frontend
-          STATIC_BUILD=1 npm run build
-          test -f build/index.html
-
-      - name: Verify PWA installation and offline app assets
-        run: |
-          cd frontend
-          npx playwright install --with-deps chromium
-          WABI_SMOKE_CHROMIUM_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')" \
-            xvfb-run -a node scripts/pwa-production-smoke.mjs
-
-      # svelte-check gates the job: currently 0 errors / warnings only.
-      # Soft-failing (continue-on-error) hid real regressions that ci.yml
-      # already hard-gates.
-      - name: svelte-check
-        run: cd frontend && bun run check
-
-      - name: upload frontend build
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: frontend-build
-          path: frontend/build
+    uses: ./.github/workflows/frontend-checks.yml
 
   release:
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'

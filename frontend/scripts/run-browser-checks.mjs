@@ -51,7 +51,7 @@ const EXCLUDED = {
 	'shared-notes-end-to-end.mjs': { workflow: 'core-browser-smokes.yml' },
 	'storage-boundary-browser-smoke.mjs': { workflow: 'core-browser-smokes.yml' },
 	'unread-badge-browser-smoke.mjs': { workflow: 'core-browser-smokes.yml' },
-	'pwa-production-smoke.mjs': { workflow: 'build.yml' },
+	'pwa-production-smoke.mjs': { workflow: 'frontend-checks.yml' },
 	'office-workspace-browser-smoke.mjs': { workflow: 'office-workspace-checks.yml' }, // needs its Rust test host and converter
 	'office-worker-browser.mjs': { workflow: 'office-worker-resources.yml' }, // also needs Firefox and its scale fixture
 	'render-look-art.mjs': { reason: 'draws the art of the themes; it is not a check of the app' },
