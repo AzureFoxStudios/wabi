@@ -1920,10 +1920,6 @@ mod tests {
         assert_eq!(MessagesProjection::list_messages_expired(&state, "a", i64::MAX, 10).unwrap().len(), 1);
     }
 
-    fn index_count(state: &ProjectionState, index: &str, prefix: &[u8]) -> usize {
-        stored_entries(state, index, prefix).len()
-    }
-
     fn uuid_message() -> MessageRecord {
         MessageRecord {
             message_id: "0b9d6c1e-1111-4222-8333-444455556666".into(),
