@@ -542,6 +542,8 @@
       "no_room": "You cannot open the room this link points to.",
       "work_failed": "That work didn't load. Check your connection and try again.",
       "place_gone": "That place isn't on the map any more.",
+      "card_gone": "That card isn’t on the board any more.",
+      "nothing_here": "This link opens nothing here. Notes and what is in My Planner open only in the browser they were made in.",
       "show_in_room": "Show in conversation",
       "quoted": "Quoted message. Press to show it.",
       "hidden": "That message is not shown: it has just expired, or your word filter hides it."

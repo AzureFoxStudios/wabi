@@ -47,13 +47,15 @@ export function showThingMenu(thing: Thing, where: Where, from: HTMLElement | nu
 	return true;
 }
 
-/** What the wheel button and Ctrl do with a thing that has an address. */
+/** What the wheel button and Ctrl do with a thing that can stand in a tab of its own. */
 export function openInNewTab(thing: Thing): boolean {
 	const world = thingWorld();
-	const { href } = thing.actions();
+	const { href, newTab } = thing.actions();
 	const address = href && world.outside(href);
 	if (address) world.newTab(address);
-	return !!address;
+	else if (newTab && !href && !world.desktop) newTab();
+	else return false;
+	return true;
 }
 
 export const closeThingMenu = (): void => openThing.set(null);

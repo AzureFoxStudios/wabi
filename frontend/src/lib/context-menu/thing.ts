@@ -94,7 +94,9 @@ export function thing(node: HTMLElement, given: Thing | null) {
 	}
 	/** Without this the wheel button starts to scroll the page on Windows. */
 	function onWheelDown(event: MouseEvent): void {
-		if (event.button === 1 && mine(event.target) && !byItself(event.target) && current!.actions().href) event.preventDefault();
+		if (event.button !== 1 || !mine(event.target) || byItself(event.target)) return;
+		const { href, newTab } = current!.actions();
+		if (href || newTab) event.preventDefault();
 	}
 
 	/** A link that opens the thing is a button to whoever uses the keyboard: Space presses it too. */

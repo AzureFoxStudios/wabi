@@ -35,6 +35,7 @@
 	import { thing, type Thing } from '$lib/context-menu/thing';
 	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 	import { downloadThing, shareFile } from '$lib/context-menu/thingActs';
+	import { ownTab } from '$lib/context-menu/thingLinks';
 	import { _ } from '$lib/i18n';
 	import { setStageHeader, clearStageHeader, type StageHeaderAction } from '$lib/stageHeader';
 	import { isMobile } from '$lib/layoutStoreStates';
@@ -289,6 +290,7 @@
 			const inTrash = note.trashedAt !== null;
 			return {
 				open: () => openNote(note.id),
+				newTab: ownTab('note', note.id),
 				copyText: noteWritingText(text) || null,
 				share: shareFile(`${title}.md`, bytes),
 				download: () => downloadThing(`${title}.md`, bytes),

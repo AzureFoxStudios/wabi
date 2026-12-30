@@ -40,8 +40,8 @@ export interface ThingActions {
 	/** The whole address, with the server in front (thingLinks.ts). Gives "new tab" and "Copy link". */
 	href?: string | null;
 	/**
-	 * For a thing without an address to give away, such as a stored picture, whose link is a key:
-	 * shows it in a new tab. The desktop app has none, so the entry stays away there.
+	 * For a thing without an address to give away, such as a stored picture, whose link is a key, or an
+	 * own note, whose address opens nowhere else: shows it in a new tab. The desktop app has none, so the entry stays away there.
 	 */
 	newTab?: Run;
 	/** A panel or window of its own in Wabi. */

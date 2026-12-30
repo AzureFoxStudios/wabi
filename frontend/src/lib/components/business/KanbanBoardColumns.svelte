@@ -39,6 +39,7 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { thing } from '$lib/context-menu/thing';
 	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { cardLink, ownTab } from '$lib/context-menu/thingLinks';
 	import type { Thing } from '$lib/context-menu/openThing';
 	import type { Remove } from '$lib/context-menu/thingItems';
 	import { moveTo } from '$lib/business/plannerThings';
@@ -102,6 +103,8 @@
 	export let openTaskField: ((todo: Todo, field: TaskField, opener?: HTMLElement | null) => void) | null = null;
 	/** A task of one's own Planner, or a card everybody in the project sees. */
 	export let cardKind: 'task' | 'card' = 'task';
+	/** The room of the project, for the address of its cards. */
+	export let channelId = '';
 	/** What takes a card away here; without it the menu has no such entry. */
 	export let removeCard: ((todo: Todo) => Remove) | null = null;
 	export let onHideColumn: ((status: TodoStatus) => void) | null = null;
@@ -180,6 +183,7 @@
 		title: todo.title,
 		actions: () => ({
 			open: () => handleCardClick(todo),
+			...(cardKind === 'card' ? { href: cardLink(channelId, todo.id) } : { newTab: ownTab('task', todo.id) }),
 			copyText: [todo.title, todo.description?.trim()].filter(Boolean).join('\n\n'),
 			own: [
 				...(canClaim(todo) && !isReadOnly ? [{ id: 'claim', label: getClaimLabel(todo), icon: 'check', onSelect: () => claimTask(todo) } satisfies MenuEntry] : []),

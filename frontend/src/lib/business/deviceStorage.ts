@@ -2,7 +2,7 @@ import { writable } from 'svelte/store';
 import { browser } from '$app/environment';
 import { notebookOwner } from '../notes/scope';
 import { isPersonalWorkspace, personalPlannerOwner, personalWorkspace } from './personalWorkspace';
-import { plannerPersistence } from './persistence';
+import { plannerPersistence, type PlannerPersistence } from './persistence';
 import { PlannerSession, type PlannerOwner } from './session';
 import { getBusinessDataSnapshot, applyBusinessDataSnapshot } from './snapshot';
 import { hydratePlanner, setPlannerAdmission } from './writeGate';
@@ -29,6 +29,28 @@ function apply(data: BusinessDataSnapshot) {
 	applying = true;
 	try { hydratePlanner(() => applyBusinessDataSnapshot(structuredClone(data))); }
 	finally { applying = false; }
+}
+/** Tells the other tabs of this browser that the Planner was saved. */
+const news = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('wabi:planner:saved:v1');
+const saving: PlannerPersistence = {
+	read: (scope) => plannerPersistence.read(scope),
+	drafts: (scope) => plannerPersistence.drafts(scope),
+	async write(scope, revision, data, draftId) {
+		const next = await plannerPersistence.write(scope, revision, data, draftId);
+		news?.postMessage({ scope });
+		return next;
+	}
+};
+const typing = () => !!document.activeElement?.closest('input, textarea, [contenteditable]:not([contenteditable="false"])');
+/** Another tab may have saved. Never under the hands of somebody who writes, and never over what is not saved here. */
+async function catchUp(): Promise<void> {
+	const captured = session, ticket = epoch;
+	if (!captured || captured.dirty || typing()) return;
+	const record = await plannerPersistence.read(captured.scope).catch(() => null);
+	if (!record || session !== captured || epoch !== ticket || !owner?.isCurrent() || typing()) return;
+	if (!captured.adopt(record)) return;
+	apply(captured.data);
+	publish();
 }
 function changed() {
 	if (applying || isPersistSuppressed() || !session || !owner?.isCurrent()) return;
@@ -65,7 +87,7 @@ async function switchOwner(next: PlannerOwner | null) {
 			throw error;
 		});
 		if (ticket !== epoch || !next.isCurrent()) return;
-		session = existing?.dirty ? existing : new PlannerSession(scope, record?.data ?? empty(), record?.revision ?? 0, plannerPersistence, publish);
+		session = existing?.dirty ? existing : new PlannerSession(scope, record?.data ?? empty(), record?.revision ?? 0, saving, publish);
 		retained.set(scope, session);
 		apply(session.data);
 		let legacy = false;
@@ -90,7 +112,10 @@ export function reloadFromStorage(): void {
 	setPersistFlush(changed);
 	connectOwner();
 	window.addEventListener('pagehide', () => { void flushBusinessStorage(); });
-	document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void flushBusinessStorage(); });
+	document.addEventListener('visibilitychange', () => { void (document.visibilityState === 'hidden' ? flushBusinessStorage() : catchUp()); });
+	news?.addEventListener('message', (event) => { if (event.data?.scope === session?.scope) void catchUp(); });
+	// Whoever was writing when the other tab saved gets it as soon as they leave the field.
+	document.addEventListener('focusout', () => setTimeout(() => void catchUp()));
 	window.addEventListener('beforeunload', event => {
 		if ([...retained.values()].some(s => s.dirty)) { event.preventDefault(); event.returnValue = ''; }
 	});
@@ -135,7 +160,7 @@ export async function keepDraftAndReload(): Promise<void> {
 	if (!captured.isCurrent()) return;
 	// Download is explicit; conflicts also have independent durable recovery copies.
 	retained.delete(captured.session.scope);
-	session = new PlannerSession(captured.session.scope, record?.data ?? empty(), record?.revision ?? 0, plannerPersistence, publish);
+	session = new PlannerSession(captured.session.scope, record?.data ?? empty(), record?.revision ?? 0, saving, publish);
 	retained.set(session.scope, session); apply(session.data);
 	plannerStorage.update(s => ({ ...s, error: null })); publish();
 }

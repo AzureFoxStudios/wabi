@@ -12,14 +12,14 @@ const LANES = ['Move to:', 'Ideas', 'To do', 'In progress', 'Done'];
 const MENUS = {
 	file: ['Open', 'Open in a new tab', '-', 'Copy link', 'Download'],
 	folder: ['Open', '-', 'Upload into this folder'],
-	note: ['Open', '-', 'Copy text', 'Download', '-', 'Rename', 'Pin', 'Open a copy in Reader', '-', 'Move to Trash'],
+	note: ['Open', 'Open in a new tab', '-', 'Copy text', 'Download', '-', 'Rename', 'Pin', 'Open a copy in Reader', '-', 'Move to Trash'],
 	wiki_page: ['Open', 'Open in a new tab', '-', 'Copy link', 'Copy text', 'Share to a room…', '-', 'Edit', 'New subpage', 'Copy reference', '-', 'Delete page'],
 	thread: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Change labels…', 'Copy reference', '-', 'Remove thread'],
 	work: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Copy reference'],
-	event: ['Open', '-', 'Copy text', '-', 'Delete event'],
-	day: ['Open the day', '-', 'Add event'],
-	task: ['Open', '-', 'Copy text', '-', 'Due date…', 'Assignee…', 'Priority…', '-', ...LANES, '-', 'Delete task'],
-	card: ['Open', '-', 'Copy text', '-', 'Claim this task', '-', ...LANES, '-', 'Archive'],
+	event: ['Open', 'Open in a new tab', '-', 'Copy text', '-', 'Delete event'],
+	day: ['Open the day', 'Open in a new tab', '-', 'Add event'],
+	task: ['Open', 'Open in a new tab', '-', 'Copy text', '-', 'Due date…', 'Assignee…', 'Priority…', '-', ...LANES, '-', 'Delete task'],
+	card: ['Open', 'Open in a new tab', '-', 'Copy link', 'Copy text', '-', 'Claim this task', '-', ...LANES, '-', 'Archive'],
 	project: ['Open', '-', 'Edit', 'Add sub-project', '-', 'Delete project…'],
 	day_entry: ['Open', '-', 'Copy text', '-', 'Edit', '-', 'Delete entry'],
 	picture: ['Open', '-', 'Copy picture', 'Download'],
@@ -249,6 +249,72 @@ try {
 		const page = await open(context);
 		await (await show(page, 'link')).click({ button: 'right' });
 		assert.deepEqual(await menu(page), MENUS.link);
+		await context.close();
+	});
+
+	// Addresses: a card for whoever is in the room; notes and the Planner only in the browser that has them.
+	await right('addresses of cards, notes and dates', async () => {
+		const { body: { tasks: [card] } } = await api(`/projects/${rooms.project}/tasks`, { token: owner.token, method: 'GET' });
+		const context = await app.device({ deviceScaleFactor: 1 });
+		const page = await open(context);
+		const said = (tab, words) => tab.getByText(words).first().waitFor({ timeout: 20_000 });
+		const at = async (ref, room = '') => { await page.goto(`${app.address}/c/${room}?ref=${encodeURIComponent(ref)}`); return page; };
+		const dialog = page.getByRole('dialog').first();
+		await at(`project_card:${card.taskId}`, rooms.project);
+		await dialog.waitFor({ timeout: 20_000 });
+		assert.ok(await dialog.evaluate((node) => node.textContent.includes('Paint the fence') || [...node.querySelectorAll('input, textarea')].some((field) => field.value === 'Paint the fence')), 'the card opens');
+		await at('project_card:gone', rooms.project);
+		await said(page, 'That card isn’t on the board any more.');
+		assert.equal(await dialog.count(), 0);
+
+		// What a menu opens in a tab is the thing itself, in the same browser.
+		await page.goto(app.address);
+		for (const [kind, shows] of [['note', 'Shopping'], ['task', 'Water the plants'], ['event', 'Dentist'], ['day', 'Dentist']]) {
+			const thing = await show(page, kind);
+			await page.evaluate(() => { window.open = (address) => { window.__asked = address; return null; }; });
+			await thing.click({ button: 'right', ...(kind === 'day' ? { position: { x: 6, y: 6 } } : {}) });
+			await page.getByRole('menuitem', { name: 'Open in a new tab' }).click();
+			const asked = new URL(await page.evaluate(() => window.__asked));
+			assert.match(asked.searchParams.get('ref'), new RegExp(`^${kind}:`));
+			const tab = await app.tab(context, owner, { at: `${app.address}${asked.pathname}${asked.search}` });
+			await tab.waitForFunction((shows) => [...document.querySelectorAll(document.querySelector('[role=dialog]') ? '[role=dialog]' : '.main-content')]
+				.some((part) => part.textContent.includes(shows) || [...part.querySelectorAll('input, textarea')].some((field) => field.value === shows)), shows, { timeout: 20_000 });
+			if (kind !== 'note') await tab.getByRole('dialog').first().waitFor();
+			await app.picture(tab, `address-${kind}`);
+			if (kind === 'task') {
+				// One tab saves, the other has it without a reload, and can then save too.
+				const change = (where, title) => where.evaluate(async (title) => {
+					const store = await import('/src/lib/business/store.ts');
+					let id; store.todos.subscribe((all) => { id = all[0].id; })();
+					store.updateTodo(id, { title });
+				}, title);
+				const has = (where, title) => where.waitForFunction(async (title) => {
+					const store = await import('/src/lib/business/store.ts');
+					let now; store.todos.subscribe((all) => { now = all[0].title; })();
+					return now === title;
+				}, title, { timeout: 5000 });
+				await page.evaluate(() => document.activeElement?.blur());
+				await change(tab, 'Water the ferns');
+				await has(page, 'Water the ferns');
+				await tab.evaluate(() => document.activeElement?.blur());
+				await change(page, 'Water the plants');
+				await has(tab, 'Water the plants');
+			}
+			await tab.close();
+		}
+		const gone = 'This link opens nothing here.';
+		for (const ref of ['note:nobody-has-it', 'task:nobody-has-it', 'event:nobody-has-it']) { await at(ref); await said(page, gone); }
+
+		// Somebody else: the note that exists and the one that doesn't say the same, and so do the rooms.
+		const note = await page.evaluate(async () => {
+			const [{ captureNotebookOwner }, { LocalNotebook }] = await Promise.all([import('/src/lib/notes/scope.ts'), import('/src/lib/notes/db.ts')]);
+			return (await new LocalNotebook(await captureNotebookOwner()).list())[0].id;
+		});
+		const other = await app.tab(await app.device({ deviceScaleFactor: 1 }), await api.register('other_fixture'));
+		for (const id of [note, 'nobody-has-it']) { await other.goto(`${app.address}/c/?ref=note%3A${id}`); await said(other, gone); }
+		assert.equal(await other.getByText('Shopping').count(), 0);
+		for (const [room, id] of [['ch_nowhere', card.taskId], ['ch_nowhere', 'gone']]) { await other.goto(`${app.address}/c/${room}?ref=project_card%3A${id}`); await said(other, 'You cannot open the room this link points to.'); }
+		await other.context().close();
 		await context.close();
 	});
 

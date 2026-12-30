@@ -542,6 +542,8 @@
       "no_room": "No puedes abrir la sala a la que lleva este enlace.",
       "work_failed": "Esa obra no se cargó. Comprueba tu conexión e inténtalo de nuevo.",
       "place_gone": "Ese lugar ya no está en el mapa.",
+      "card_gone": "Esa tarjeta ya no está en el tablero.",
+      "nothing_here": "Este enlace no abre nada aquí. Las notas y lo que hay en Mi agenda solo se abren en el navegador donde se crearon.",
       "show_in_room": "Mostrar en la conversación",
       "quoted": "Mensaje citado. Pulsa para verlo.",
       "hidden": "Ese mensaje no se muestra: acaba de caducar o tu filtro de palabras lo oculta."

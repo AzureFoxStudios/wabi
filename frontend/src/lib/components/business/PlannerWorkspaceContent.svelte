@@ -26,7 +26,7 @@
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { activeWorkspaceView } from '$lib/workspaceNavigationState';
 	import { setStageHeader, clearStageHeader, type StageHeaderAction } from '$lib/stageHeader';
-	import { plannerNewRequest, plannerViewFrom, takePlannerNewRequest, type PlannerView } from '$lib/business/plannerBoard';
+	import { plannerNewRequest, plannerOpenRequest, plannerViewFrom, takePlannerNewRequest, type PlannerView } from '$lib/business/plannerBoard';
 	import { tasksPanelShown, togglePlannerTasksPanel } from '$lib/business/plannerTasksPanel';
 	import { projectCardsShown, toggleProjectCards } from '$lib/business/projectDeadlines';
 	import { personalWorkspace } from '$lib/business/personalWorkspace';
@@ -90,7 +90,10 @@
 			const taken = takePlannerNewRequest(request.seq);
 			if (taken) triggerNew(taken.view);
 		});
-		return stopRequests;
+		const stopOpening = plannerOpenRequest.subscribe((request) => {
+			if (request) setActiveView(request.what === 'task' ? 'board' : 'calendar');
+		});
+		return () => { stopRequests(); stopOpening(); };
 	});
 
 	onDestroy(() => clearStageHeader(HEADER_OWNER));
