@@ -18,6 +18,8 @@ use wabidb::engine::wabi_store::WabiStore;
 use yrs::{
     updates::decoder::Decode, Doc, GetString, Options, ReadTxn, StateVector, Text, Transact, Update,
 };
+#[path = "fixtures/writer_drain.rs"]
+mod writer_drain;
 async fn server(path: &Path) -> Arc<AppState> {
     Arc::new(
         AppState::new(ServerConfig {
@@ -1331,4 +1333,97 @@ async fn guest_cannot_start_a_presentation() {
         request(&app, Method::POST, "/workspace/presentations", &jwt(&state, presenter), start).await;
     assert_eq!(status, StatusCode::OK, "{value}");
     assert_eq!(value["artifactId"], deck_id);
+}
+
+/// A Thai letter takes three bytes, an emoji four. A person counts letters, so the limit does too.
+#[tokio::test]
+async fn text_limits_count_characters_in_every_script() {
+    const TITLE: usize = 2000;
+    const SLIDE: usize = 16_000;
+    const DOCUMENT: usize = 1024 * 1024;
+    // What may be written, not what one request may carry: a long text reaches a server in pieces, here in one.
+    let big = || axum::extract::DefaultBodyLimit::max(17 * 1024 * 1024);
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let owner = state.wdb.create_user("letters-owner", None, "hash").await.unwrap();
+    *state.owner_user_id.write().await = Some(owner as i64);
+    let token = jwt(&state, owner);
+    let app = create_api_router(state.clone()).with_state(state.clone()).layer(big());
+    let (status, on) = request(&app, Method::PUT, "/workspace/capabilities", &token, json!({"sheets":false,"present":true})).await;
+    assert_eq!(status, StatusCode::OK, "{on}");
+    assert_eq!(on["textCounts"], "characters");
+    let create = |kind: &'static str, doc: &Doc| {
+        let (id, update, app, token) = (uuid::Uuid::new_v4().to_string(), encoded(doc), app.clone(), token.clone());
+        async move {
+            let (status, made) = request(&app, Method::POST, "/workspace/artifacts", &token, json!({"id":id,"kind":kind,"format":"native","mode":"live","update":update})).await;
+            (id, status, made)
+        }
+    };
+    let written = |text: &str| {
+        let doc = empty();
+        doc.get_or_insert_text("title").insert(&mut doc.transact_mut(), 0, "ยาว");
+        doc.get_or_insert_text("body").insert(&mut doc.transact_mut(), 0, text);
+        doc
+    };
+    let deck = |title: &str, body: &str| {
+        use yrs::Map;
+        let doc = document();
+        let slides = json!({uuid::Uuid::new_v4().to_string():{"title":title,"body":body,"position":0}});
+        let data = doc.get_or_insert_map("data");
+        data.insert(&mut doc.transact_mut(), "schema", yrs::Any::from_json("1").unwrap());
+        data.insert(&mut doc.transact_mut(), "slides", yrs::Any::from_json(&slides.to_string()).unwrap());
+        doc
+    };
+    let mut kept = Vec::new();
+    for letter in ["ก", "🙂", "я", "a"] {
+        let (id, status, made) = create("document", &written(&letter.repeat(DOCUMENT))).await;
+        assert_eq!(status, StatusCode::OK, "{letter}: {made}");
+        kept.push((id, letter));
+        assert_eq!(create("document", &written(&letter.repeat(DOCUMENT + 1))).await.1, StatusCode::BAD_REQUEST, "{letter}");
+        let (_, status, made) = create("present", &deck(&letter.repeat(TITLE), &letter.repeat(SLIDE))).await;
+        assert_eq!(status, StatusCode::OK, "{letter}: {made}");
+        let (_, status, refused) = create("present", &deck("Our plan", &letter.repeat(SLIDE + 1))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{letter}");
+        assert!(refused["error"].as_str().unwrap().contains("Our plan"), "the slide has its name: {refused}");
+        assert_eq!(create("present", &deck(&letter.repeat(TITLE + 1), "")).await.1, StatusCode::BAD_REQUEST, "{letter}");
+    }
+
+    // A suggested wording has the limit of the document, and all of them together have one in bytes.
+    let (id, _, made) = create("document", &written("short")).await;
+    let sequence = made["meta"]["sequence"].clone();
+    let suggest = |proposal: String| {
+        let (app, token, path, sequence) = (app.clone(), token.clone(), format!("/workspace/artifacts/{id}/reviews"), sequence.clone());
+        async move { request(&app, Method::POST, &path, &token, json!({"action":"add","id":uuid::Uuid::new_v4().to_string(),"kind":"suggestion","body":"","proposal":proposal,"baseSequence":sequence})).await }
+    };
+    assert_eq!(suggest("ก".repeat(DOCUMENT + 1)).await.0, StatusCode::BAD_REQUEST);
+    for _ in 0..2 {
+        let (status, answer) = suggest("ก".repeat(DOCUMENT)).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    let (status, full) = suggest("ก".repeat(DOCUMENT)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(full["error"].as_str().unwrap().contains("as many suggested wordings as fit"), "{full}");
+    assert_eq!(suggest("Shorter".into()).await.0, StatusCode::OK);
+    // The document itself still takes changes.
+    let more = written("short");
+    more.get_or_insert_text("body").insert(&mut more.transact_mut(), 0, "Still open. ");
+    let (status, answer) = sync(&app, &id, &token, &more, 1).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    // All of it is there after a restart.
+    let config = state.config.clone();
+    drop(app);
+    drop(state);
+    let state = Arc::new(writer_drain::app_state(&config).await.unwrap());
+    let app = create_api_router(state.clone()).with_state(state.clone()).layer(big());
+    for (id, letter) in kept {
+        let (status, found) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), &token, json!({"vector":""})).await;
+        assert_eq!(status, StatusCode::OK);
+        let doc = empty();
+        apply(&doc, found["delta"].as_str().unwrap());
+        assert!(body(&doc) == letter.repeat(DOCUMENT), "{letter}");
+    }
+    let (status, reviewed) = request(&app, Method::POST, &format!("/workspace/artifacts/{id}/sync"), &token, json!({"vector":""})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reviewed["reviews"].as_array().unwrap().len(), 3);
 }

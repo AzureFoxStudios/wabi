@@ -114,8 +114,8 @@ pub(crate) fn account_username(raw: &str) -> std::result::Result<String, String>
     if name.starts_with(['@', '\u{FF20}', '\u{FE6B}']) {
         return Err("Username cannot start with @".into());
     }
-    // Reserved for the service bot, which is created directly, not through here.
-    if name.eq_ignore_ascii_case(crate::api::bots::HERMES_BOT_USERNAME) {
+    // Reserved: servers from before December 2026 have a bot account with this name.
+    if wabidb::projections::users::is_service_bot_name(name) {
         return Err("Username already taken".into());
     }
     Ok(name.to_owned())
