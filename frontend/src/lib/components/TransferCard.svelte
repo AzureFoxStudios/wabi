@@ -49,12 +49,10 @@
 
 <article class="transfer" data-status={transfer.status}>
 	<span class="way" title={transfer.direction === 'send' ? $_('transfer.outgoing') : $_('transfer.incoming')}><Icon name={transfer.direction === 'send' ? 'upload' : 'download'} size={16} /></span>
-	<div class="what">
-		<strong title={name}>{name}</strong>
-		<div class="about">
-			<span><b title="{$_('transfer.chunks')} {transfer.completedChunks} / {transfer.totalChunks}">{figures}</b> {transfer.direction === 'send' ? $_('transfer.to', person) : $_('transfer_center.from', person)}</span>
-			{#if speed}<span>· <b>{speed}</b></span>{/if}
-		</div>
+	<strong title={name}>{name}</strong>
+	<div class="about">
+		<span><b title="{$_('transfer.chunks')} {transfer.completedChunks} / {transfer.totalChunks}">{figures}</b> {transfer.direction === 'send' ? $_('transfer.to', person) : $_('transfer_center.from', person)}</span>
+		{#if speed}<span>· <b>{speed}</b></span>{/if}
 	</div>
 	<span class="state" title={running ? state : undefined}>{running ? `${done}%` : state}</span>
 	<div class="acts">
@@ -68,12 +66,14 @@
 </article>
 
 <style>
+	/* The state and the buttons stand beside the name; what is said about the file has a line of its own. */
 	.transfer {
 		position: relative;
 		display: grid;
 		grid-template-columns: 16px minmax(0, 1fr) auto auto;
+		align-content: center;
 		align-items: center;
-		gap: 0 10px;
+		gap: 2px 10px;
 		min-height: 56px;
 		padding: 8px 0;
 		border-bottom: var(--w-bw) solid var(--w-line);
@@ -81,12 +81,8 @@
 	}
 	.way {
 		display: grid;
+		grid-row: 1 / span 2;
 		color: var(--w-faint);
-	}
-	.what {
-		display: grid;
-		gap: 2px;
-		min-width: 0;
 	}
 	strong,
 	.about span {
@@ -94,10 +90,11 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	/* One line. Where there is no room for the speed it is not there, instead of half of it. */
+	/* Where there is no room for the speed it is not there, instead of half of it. */
 	.about {
 		display: flex;
 		flex-wrap: wrap;
+		grid-area: 2 / 2 / auto / -1;
 		gap: 0 4px;
 		height: calc(16px * var(--w-fs));
 		overflow: hidden;
@@ -128,14 +125,23 @@
 	[data-status='paused'] .state {
 		color: var(--w-warn);
 	}
+	/* As high as the name, so that a row with buttons is no higher than one without. */
 	.acts {
 		display: flex;
+		align-items: center;
+		height: calc(20px * var(--w-fs));
 		margin-right: -6px;
 	}
 	.note {
 		grid-column: 2 / -1;
-		margin: 4px 0 0;
+		margin: 2px 0 0;
 		overflow-wrap: anywhere;
+	}
+	/* A finger needs more: here the whole button is inside its row. */
+	@media (pointer: coarse) {
+		.transfer {
+			padding-block: 12px;
+		}
 	}
 	/* Progress runs along the row's own hairline. */
 	.line {
