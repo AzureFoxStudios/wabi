@@ -77,6 +77,15 @@ try {
 				if (seen.name < Math.min(seen.whole, width < 1000 ? 100 : seen.folded ? 160 : 200) - 1) bad('the name is hard to read');
 			}
 		}
+		if (phone) {
+			const strip = page.locator('.project-tabs');
+			await app.setLanguage(page, 'en');
+			await strip.getByRole('button', { name: 'Discussion', exact: true }).tap();
+			await page.waitForTimeout(250);
+			const [open, more] = await Promise.all(['Discussion', 'More'].map((name) => strip.getByRole('button', { name, exact: true }).boundingBox()));
+			await app.picture(page, 'header-390-discussion');
+			assert(open.x + open.width <= more.x + 1, 'the open page is under "More"');
+		}
 		await context.close();
 	}
 	assert.deepEqual(wrong, []);

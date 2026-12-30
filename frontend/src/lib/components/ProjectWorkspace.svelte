@@ -132,7 +132,15 @@
 	}
 	$effect(() => { void [mastWidth, ownMast, selected?.id, selected?.name, $_('pflow.tools')]; void refit(); });
 	// A menu wears the name of its open page. Folding is enough here: unfolding would take the focus off "More".
-	$effect(() => { void [tab, discussionActive]; const turn = fitting; void tick().then(() => { if (turn === fitting && !folded) folded = tooTight(); }); });
+	$effect(() => {
+		void [tab, discussionActive];
+		const turn = fitting;
+		void tick().then(async () => {
+			if (turn === fitting && !folded) folded = tooTight();
+			await tick();
+			strip?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+		});
+	});
 	onMount(() => {
 		const measure = () => { if (!mast?.querySelector('[aria-expanded="true"]')) void refit(); };
 		document.fonts?.addEventListener('loadingdone', measure);
@@ -323,7 +331,7 @@
 	.project-tabs :global(.view-group) { height: auto; align-self: stretch; display: inline-flex; align-items: center; gap: 4px; }
 	.project-tabs { padding-inline-end: 18px; }
 	/* "More" holds its place at the end while the pages pass under it. */
-	.project-tabs.folded { margin-inline-end: 0; padding-inline-end: 0; mask-image: none; }
+	.project-tabs.folded { margin-inline-end: 0; padding-inline-end: 0; scroll-padding-inline-end: 96px; mask-image: none; }
 	.project-tabs.folded :global(.view-group) { position: sticky; inset-inline-end: 0; z-index: 1; background: var(--w-bg); }
 	.project-tabs.folded .project-tabs__rule { display: none; }
 	.search-project { align-self: center; flex: none; }
@@ -331,7 +339,7 @@
 	@container stage (max-width: 920px) {
 		.project-mast--full { column-gap: 12px; }
 		.project-mast--full .project-name { font-size: 20px; }
-		.project-tabs { gap: 6px; }
+		.project-tabs { gap: 4px; }
 		.project-nav-row { gap: 4px; }
 		.search-project span { display: none; }
 	}
@@ -363,5 +371,7 @@
 
 	@media (max-width: 768px) {
 		.project-mast { grid-template-rows: 44px; }
+		.project-tabs.folded :global(.view-group) { margin-inline-start: 12px; }
+		.project-tabs.folded :global(.view-group)::before { content: ''; position: absolute; inset-block: 0; right: 100%; width: 22px; background: linear-gradient(to right, transparent, var(--w-bg)); pointer-events: none; }
 	}
 </style>
