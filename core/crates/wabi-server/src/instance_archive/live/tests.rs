@@ -101,6 +101,10 @@ impl Fixture {
     }
 
     fn export(&self, name: &str, metadata: LiveCheckpointMetadata) -> Result<LiveArchiveReceipt> {
+        self.export_while(name, metadata, false)
+    }
+
+    fn export_while(&self, name: &str, metadata: LiveCheckpointMetadata, went_on: bool) -> Result<LiveArchiveReceipt> {
         export_frozen(
             FrozenExport {
                 data: &self.data,
@@ -109,6 +113,7 @@ impl Fixture {
                 jwt_secret: "fixture-active-key",
                 root_key: &self.root,
                 metadata,
+                went_on: &Arc::new(AtomicBool::new(went_on)),
             },
             &self.recipient.to_string(),
             &self.temp.path().join(name),
@@ -495,6 +500,17 @@ fn invalid_and_elapsed_limits_refuse() {
     let mut budget = Budget::new(limits()).unwrap();
     budget.deadline = Instant::now();
     assert!(budget.check().is_err());
+}
+
+/// The server went on before everything was copied, so the files and the database
+/// need not belong together.
+#[test]
+fn a_backup_that_nobody_stood_still_for_is_not_made() {
+    let fixture = Fixture::new();
+    let refused = fixture.export_while("too-late.age", fixture.metadata(), true).unwrap_err();
+    assert!(refused.to_string().contains("deadline elapsed"), "{refused}");
+    let left = fs::read_dir(fixture.temp.path()).unwrap().map(|entry| entry.unwrap().file_name());
+    assert!(left.into_iter().all(|name| !name.to_string_lossy().contains(".age") && !name.to_string_lossy().contains(".tmp")));
 }
 
 #[test]

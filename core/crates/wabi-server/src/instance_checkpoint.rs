@@ -4,17 +4,40 @@
 //!
 //! No proof that a copy is complete for things outside the data and uploads
 //! folders, and no permission to run it: a restored copy stays inactive.
-use std::{sync::Arc, time::Duration};
+use std::{
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 use tokio::task::JoinHandle;
-use wabidb::engine::{ChangesHeld, TemporaryCopy};
+use wabidb::{
+    engine::{ChangesHeld, TemporaryCopy},
+    error::{Result, WabiError},
+};
 
 use crate::{instance_operations::Quiescent, state::AppState};
 
 /// The application and its database stand still until this value goes.
 pub struct StandingStill {
-    changes: ChangesHeld,
-    operations: Quiescent,
+    guards: Guards,
     state: Arc<AppState>,
+}
+
+struct Guards {
+    /// Set before anything goes on: what is read later does not belong to what was
+    /// read before.
+    went_on: Arc<AtomicBool>,
+    _changes: ChangesHeld,
+    _operations: Quiescent,
+}
+
+impl Drop for Guards {
+    fn drop(&mut self) {
+        self.went_on.store(true, Ordering::SeqCst);
+    }
 }
 
 impl StandingStill {
@@ -30,9 +53,14 @@ impl StandingStill {
         ) {
             anyhow::bail!("checkpoint boundary requires an Authority instance");
         }
+        // Nobody should stand still for a copy that is refused then.
+        if !state.wdb.engine().can_make_a_temporary_copy() {
+            anyhow::bail!("an earlier copy of the database is still being made or read; try again when it is done");
+        }
         let operations = state.instance_operations.quiesce().await?;
         let changes = state.wdb.engine_handle().hold_changes().await;
-        Ok(Self { changes, operations, state })
+        let guards = Guards { went_on: Arc::default(), _changes: changes, _operations: operations };
+        Ok(Self { guards, state })
     }
 
     /// [`begin`](Self::begin), but everybody goes on when what was running does not
@@ -48,12 +76,7 @@ impl StandingStill {
             anyhow::bail!("the database does not take changes, so what is on the disk is not sure enough for a backup");
         }
         let database = engine.temporary_copy().await?;
-        Ok(InstanceCheckpointBoundary {
-            database,
-            _changes: self.changes,
-            _operations: self.operations,
-            state: self.state,
-        })
+        Ok(InstanceCheckpointBoundary { database, guards: self.guards, state: self.state })
     }
 
     /// [`copy_database`](Self::copy_database) with a time limit. A copy that takes
@@ -78,10 +101,13 @@ async fn within<T>(
 
 pub struct InstanceCheckpointBoundary {
     database: TemporaryCopy,
-    _changes: ChangesHeld,
-    _operations: Quiescent,
+    guards: Guards,
     state: Arc<AppState>,
 }
+
+/// How much longer than its own limit a copy of the files is waited for. It looks at
+/// the time itself, but not while a disk does not answer.
+const DISK_DOES_NOT_ANSWER: Duration = Duration::from_secs(2);
 
 impl InstanceCheckpointBoundary {
     /// Let everything stand still ([`StandingStill`]) and copy the database, both
@@ -122,8 +148,10 @@ impl InstanceCheckpointBoundary {
         recipient: String,
         output: std::path::PathBuf,
         limits: crate::instance_archive::LiveExportLimits,
-    ) -> JoinHandle<wabidb::error::Result<crate::instance_archive::LiveArchiveReceipt>> {
-        self.with_files(move |state, database, seq, fingerprint| {
+    ) -> JoinHandle<Result<crate::instance_archive::LiveArchiveReceipt>> {
+        let at_most = limits.copy_timeout.saturating_add(DISK_DOES_NOT_ANSWER);
+        self.with_files(at_most, move |frozen| {
+            let state = frozen.state;
             let result = (|| -> anyhow::Result<_> {
                 let data = std::fs::canonicalize(&state.config.data_dir)?;
                 let uploads = std::fs::canonicalize(&state.config.uploads_dir)?;
@@ -179,8 +207,8 @@ impl InstanceCheckpointBoundary {
                         .duration_since(std::time::UNIX_EPOCH)?
                         .as_millis()
                         .try_into()?,
-                    seq,
-                    fingerprint,
+                    frozen.applied_seq(),
+                    frozen.content_fingerprint(),
                     state.wdb.engine().root_key_name(),
                     state.config.node_id.clone(),
                     serde_json::to_value(&state.config)?,
@@ -189,36 +217,88 @@ impl InstanceCheckpointBoundary {
                     crate::instance_archive::FrozenExport {
                         data: std::path::Path::new(&state.config.data_dir),
                         uploads: std::path::Path::new(&state.config.uploads_dir),
-                        database,
+                        database: frozen.database(),
                         jwt_secret: &state.config.jwt_secret,
                         root_key: state.wdb.engine().bootstrap_key(),
                         metadata,
+                        went_on: frozen.went_on,
                     },
                     &recipient,
                     &output,
                     limits,
                 )
             })();
-            result.map_err(|error| wabidb::error::WabiError::Validation {
-                command: "live_checkpoint_export".into(),
-                reason: error.to_string(),
-            })
+            result.map_err(|error| refused(error.to_string()))
         })
     }
 
-    /// Own all guards inside blocking I/O. Cancelling the caller or aborting a
-    /// started blocking JoinHandle cannot resume writers early. `copy` gets the
-    /// copy of the database, the number of its last change and its fingerprint.
+    /// Run `copy` on a thread for slow work. Everything stands still until it is
+    /// done, also when nobody waits for the answer any more, but not longer than
+    /// `at_most`: a disk that does not answer must not hold up the server for ever.
+    /// Then `copy` goes on to its end, and [`Frozen::check`] says that it was in
+    /// vain.
+    ///
     /// It must perform synchronous file work, never call admitted handlers or
     /// database writes. Its caller still owns the complete path inventory,
     /// encryption, cleanup and restore acceptance contract.
-    pub fn with_files<T, F>(self, copy: F) -> JoinHandle<wabidb::error::Result<T>>
+    pub fn with_files<T, F>(self, at_most: Duration, copy: F) -> JoinHandle<Result<T>>
     where
         T: Send + 'static,
-        F: FnOnce(&AppState, &std::path::Path, u64, &str) -> wabidb::error::Result<T> + Send + 'static,
+        F: FnOnce(Frozen<'_>) -> Result<T> + Send + 'static,
     {
-        tokio::task::spawn_blocking(move || {
-            copy(&self.state, self.database.path(), self.applied_seq(), self.content_fingerprint())
+        let Self { database, guards, state } = self;
+        let went_on = Arc::clone(&guards.went_on);
+        tokio::spawn(async move {
+            let _still = guards;
+            let work = tokio::task::spawn_blocking(move || {
+                copy(Frozen { state: &state, database: &database, went_on: &went_on })
+            });
+            match tokio::time::timeout(at_most, work).await {
+                Ok(Ok(done)) => done,
+                Ok(Err(stopped)) => match stopped.try_into_panic() {
+                    Ok(panic) => std::panic::resume_unwind(panic),
+                    Err(stopped) => Err(stopped.into()),
+                },
+                Err(_) => Err(refused("a disk did not answer in time. The server goes on without this backup".into())),
+            }
         })
+    }
+}
+
+fn refused(reason: String) -> WabiError {
+    WabiError::Validation { command: "live_checkpoint_export".into(), reason }
+}
+
+/// What a copy of the files works with while everything stands still.
+pub struct Frozen<'a> {
+    pub state: &'a AppState,
+    database: &'a TemporaryCopy,
+    went_on: &'a Arc<AtomicBool>,
+}
+
+impl Frozen<'_> {
+    /// The copy of the database.
+    pub fn database(&self) -> &Path {
+        self.database.path()
+    }
+
+    /// The number of the last change in it.
+    pub fn applied_seq(&self) -> u64 {
+        self.database.newest_change()
+    }
+
+    /// A number for everything it holds.
+    pub fn content_fingerprint(&self) -> &str {
+        self.database.content_fingerprint()
+    }
+
+    /// To be asked after the last look at a file, and before the copy counts as
+    /// one. An error: the server went on meanwhile, so the files and the database
+    /// need not belong together.
+    pub fn check(&self) -> Result<()> {
+        if self.went_on.load(Ordering::SeqCst) {
+            return Err(refused("the server went on before everything was copied".into()));
+        }
+        Ok(())
     }
 }

@@ -737,6 +737,9 @@ impl AppState {
                  and are deleted in a week."
             );
         }
+        if let Some(perhaps_lost) = wdb.engine().perhaps_lost() {
+            eprintln!("Wabi: {perhaps_lost}. If something is missing, a backup may have it.");
+        }
         wdb.set_clock_floor({
             let hidden = conversation_hidden.clone();
             Box::new(move |channel_id| hidden.first_free_micros(channel_id))

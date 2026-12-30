@@ -1093,7 +1093,6 @@ fn ensure_stopped(data: &Path) -> Result<StoppedAuthority> {
 
 fn ensure_persisted_keys(data: &Path) -> Result<()> {
     let is_there = |name: &str| data.join(name).is_file();
-    let has_database = wabidb::inspect::has_database(&data.join("wabidb"));
     let missing = |name: &str| -> Result<()> {
         bail!("required persisted state is missing: {}; this tool does not bundle external secret overrides", data.join(name).display())
     };
@@ -1102,8 +1101,12 @@ fn ensure_persisted_keys(data: &Path) -> Result<()> {
             return missing(name);
         }
     }
+    let folder = data.join("wabidb");
+    if let Some(gone) = wabidb::inspect::database_gone(&folder) {
+        bail!("this would not be a good backup: {gone}");
+    }
     // The manifest is what versions from before the database had.
-    if !has_database && !is_there("wabidb/storage-manifest.json") {
+    if !wabidb::inspect::has_database(&folder) && !is_there("wabidb/storage-manifest.json") {
         return missing("wabidb/wabi.sqlite3");
     }
     Ok(())
@@ -1830,6 +1833,19 @@ mod tests {
     fn a_folder_without_data_has_no_newest_change() {
         let temp = tempfile::tempdir().unwrap();
         assert_eq!(read_newest_recent_commit(temp.path()).unwrap(), None);
+    }
+
+    /// An older version that was started there by mistake left its manifest.
+    #[test]
+    fn a_stopped_backup_needs_the_database_that_the_folder_had() {
+        let (temp, data, uploads, recipient, _) = fixture();
+        let folder = data.join("wabidb");
+        let _ = fs::remove_dir_all(folder.join("streams"));
+        let archive = temp.path().join("snapshot.age");
+        fs::write(folder.join("projections"), "The data is in wabi.sqlite3").unwrap();
+        let error = export(&data, &uploads, &recipient, &archive).unwrap_err().to_string();
+        assert!(error.contains("not be a good backup") && error.contains("missing or empty"), "{error}");
+        assert!(!archive.exists());
     }
 
     /// The server deletes these files a week after the move, and SQLite makes the

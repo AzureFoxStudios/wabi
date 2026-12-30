@@ -534,7 +534,9 @@ Until then Wabi kept an encrypted log of every change, with several files beside
 - It takes seconds for a small community, and says on the screen when it is done. Do not stop it. If it is cut off all the same, nothing is lost: the next start begins again. With Docker the server counts as "starting" meanwhile, for five minutes at most (`start_period` in `docker-compose.yml`); with many gigabytes make that longer first.
 - Every row is compared with the old files before they are put away. When something does not fit, the server does not start, says why, and has changed nothing: the version before still runs on that folder.
 - It needs about as much room as the folder `wabidb/projections` has now. Without that room it says how much is missing, and changes nothing.
-- The old files are in `wabidb/before-sqlite` for a week, then the server deletes them. **What somebody deletes in that week is still in there.** If you do not need them, delete the folder yourself.
+- A folder with a part missing is not taken for a new server: when only `storage-manifest.json` is left of the older files, the start is refused. Put the complete folder back from a backup.
+- The old files are in `wabidb/before-sqlite` for a week, then the server deletes them. **What somebody deletes in that week is still in there.** If you do not need them, delete the folder yourself. They stay longer when the database has a row that nobody can read any more and that could be read at the move; the server's screen says so.
+- When one of the older folders cannot be moved there (it belongs to another user, for example), the server names it and does not start. The database is complete then: move the folder yourself and start again. A folder with something of its own mounted on it is noticed before anything is moved.
 - The database is not encrypted on the disk. Before, the log was, but the messages were also readable in the files beside it. If the disk can be stolen, encrypt the disk.
 
 **Backups from before** can be put back on this version: the first start moves them over in the same way. The other way round, the version before refuses a backup of this one: a live backup before it unpacks anything, the copy of a stopped server when it is started on it.
@@ -667,7 +669,7 @@ A power cut or a crash does not damage it. A failing disk can, or a program that
 
 **Never put a `wabi.sqlite3` beside the `wabi.sqlite3-wal` of another one**, also not when you take just that file out of a backup. SQLite would write the one into the other. Move all files whose name begins with `wabi.sqlite3` away first.
 
-A stopped server with a damaged database gives no backup: `wabi-instance-snapshot export` looks at every page first and refuses. To save what is left all the same, add `--even-if-damaged`.
+A stopped server with a damaged database gives no backup: `wabi-instance-snapshot export` looks at every page first and refuses. To save what is left all the same, add `--even-if-damaged`. It also refuses a folder whose database is gone, with or without that switch: a backup of it would start nowhere.
 
 ## Candidate first-boot and disposable restore gate
 

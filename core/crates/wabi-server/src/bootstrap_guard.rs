@@ -125,6 +125,7 @@ mod tests {
         for file in ["wabi.sqlite3", "storage-manifest.json"] {
             let t = Temp::new();
             t.file(file);
+            fs::create_dir(t.0.join("streams")).unwrap();
             let told = check(&t.0, false, false).unwrap_err().to_string();
             for part in ["root_key", "backup", "WABIDB_ROOT_KEY", "WABIDB_ACCEPT_LOST_ROOT_KEY=yes"] {
                 assert!(told.contains(part), "{file}: {part} is missing in: {told}");
@@ -164,6 +165,15 @@ mod tests {
         fs::create_dir_all(t.0.join("before-sqlite/streams")).unwrap();
         let told = check(&t.0, false, false).unwrap_err().to_string();
         assert!(told.contains("before-sqlite"), "{told}");
+
+        // An older version kept data here, and its folders are gone.
+        let t = Temp::new();
+        t.file("root_key");
+        for (manifest, says) in [(r#"{"highest_commit_seq": 51}"#, "there were changes"), ("{", "cannot be read")] {
+            fs::write(t.0.join("storage-manifest.json"), manifest).unwrap();
+            let told = check(&t.0, true, true).unwrap_err().to_string();
+            assert!(told.contains("a part of the folder is missing") && told.contains(says), "{told}");
+        }
 
         // Nobody knows where these come from.
         for name in ["copies", "wabi.sqlite3-wal", "wabi.sqlite3.new"] {

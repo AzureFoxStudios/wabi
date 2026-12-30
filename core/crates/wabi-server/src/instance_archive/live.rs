@@ -1,6 +1,10 @@
 //! Frozen core-instance archive lane. All file I/O is owned by the checkpoint
 //! blocking task. This is not a promotion certificate or external-store backup.
 use super::*;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::time::{Duration, Instant};
 
 /// Of live backups. The header says what kind of data follows (`schema_version`).
@@ -138,11 +142,14 @@ pub(crate) struct FrozenExport<'a> {
     pub jwt_secret: &'a str,
     pub root_key: &'a [u8; 32],
     pub metadata: LiveCheckpointMetadata,
+    /// The server goes on: what is read from now on does not belong to the rest.
+    pub went_on: &'a Arc<AtomicBool>,
 }
 
 struct Budget {
     deadline: Instant,
     limits: LiveExportLimits,
+    went_on: Arc<AtomicBool>,
 }
 impl Budget {
     fn new(limits: LiveExportLimits) -> Result<Self> {
@@ -157,10 +164,10 @@ impl Budget {
         let deadline = Instant::now()
             .checked_add(limits.copy_timeout)
             .context("live checkpoint copy timeout is out of range")?;
-        Ok(Self { deadline, limits })
+        Ok(Self { deadline, limits, went_on: Arc::default() })
     }
     fn check(&self) -> Result<()> {
-        if Instant::now() >= self.deadline {
+        if Instant::now() >= self.deadline || self.went_on.load(Ordering::SeqCst) {
             bail!("live checkpoint copy deadline elapsed");
         }
         Ok(())
@@ -431,7 +438,7 @@ pub(crate) fn export_frozen(
     output: &Path,
     limits: LiveExportLimits,
 ) -> Result<LiveArchiveReceipt> {
-    let budget = Budget::new(limits)?;
+    let budget = Budget { went_on: Arc::clone(input.went_on), ..Budget::new(limits)? };
     validate_metadata(&input.metadata)?;
     anyhow::ensure!(
         input.metadata.schema_version == WITH_A_DATABASE,
