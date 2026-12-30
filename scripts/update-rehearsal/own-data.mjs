@@ -190,13 +190,24 @@ if (argument('--check')) {
 comparePictures('the new version, started again', world, moved, await visit('the new version, started again', newer, home, everybody), anyway);
 say(`older files beside it: ${Math.round(megabytes(`${home}/data/wabidb/before-sqlite`))} MB; the database file alone: ${Math.round(megabytes(`${home}/data/wabidb/wabi.sqlite3`) * 10) / 10} MB`);
 
-// The log alone, as after a damaged file beside it.
-const fromLog = await copyOf(`${base}/data`, 'from-the-log');
-await rm(`${fromLog}/data/wabidb/projections`, { recursive: true });
-await mkdir(`${fromLog}/data/wabidb/projections`);
+// The log alone, as after a damaged file beside it. The saved tables have rows that
+// an earlier version made in another way, so this is compared with what the old
+// version makes of the same log.
+async function logAlone(name) {
+	const alone = await copyOf(`${base}/data`, name);
+	await rm(`${alone}/data/wabidb/projections`, { recursive: true });
+	await mkdir(`${alone}/data/wabidb/projections`);
+	return alone;
+}
+const oldFromLog = await logAlone('old-from-the-log'), fromLog = await logAlone('from-the-log');
+await visit('the old version, from the log alone', older, oldFromLog);
+await settle(older, oldFromLog, settings(oldFromLog));
 await visit('the new version, from the log alone', newer, fromLog);
 for (const line of await toldBy(fromLog)) console.log(`    it said: ${line}`);
-compareRows('from the log alone', rows, await storedRows(fromLog));
+const oldLogRows = await storedRows(oldFromLog);
+say(`what the old version makes of its log differs from its own saved tables in ${Object.keys(storedDifferences(oldRows, oldLogRows)).length} tables`);
+compareRows('from the log alone', oldLogRows, await storedRows(fromLog));
+await throwAway(oldFromLog);
 await throwAway(fromLog);
 
 // ---------------------------------------------------------------- the old version, and the way back

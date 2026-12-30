@@ -26,9 +26,10 @@ const WAYS_TO_FIND = ['messages_by_channel', 'messages_by_author', 'messages_by_
 
 /** `table key` -> fingerprint of the row. */
 export async function storedRows(home) {
-	const rows = new Map(), database = new DatabaseSync(databaseOf(home), { readOnly: true });
+	const rows = new Map(), database = new DatabaseSync(databaseOf(home), { readOnly: true }), withColumns = [];
 	const add = (table, key, value) => rows.set(`${table} ${Buffer.from(key).toString('latin1').replace(/[^\x20-\x7e]+/g, '~')} ${print(key)}`, print(value));
 	for (const { name } of database.prepare("select name from sqlite_master where type = 'table'").all()) if (!NOTES.includes(name)) {
+		withColumns.push(name);
 		for (const row of database.prepare(`select * from "${name}"`).iterate()) {
 			if (Object.keys(row).join() === 'k,v') add(name, row.k, row.v);
 			// Every column: the server searches by some of them, so a wrong one is a loss too.
@@ -38,7 +39,8 @@ export async function storedRows(home) {
 	database.close();
 	if (inOneFile(home)) return rows;
 	const snapshot = JSON.parse(await readFile(snapshotOf(home), 'utf8'));
-	for (const [table, entries] of snapshot.indexes) if (!WAYS_TO_FIND.includes(table)) for (const { key, value } of entries) {
+	// A server that is older than the database beside its log may still have the rooms of that day in here. Nobody reads them.
+	for (const [table, entries] of snapshot.indexes) if (!WAYS_TO_FIND.includes(table) && !withColumns.includes(table)) for (const { key, value } of entries) {
 		if (typeof key !== 'string' || typeof value !== 'string') throw new Error(`snapshot.json has a form this file does not know (${table}); teach it before trusting the comparison`);
 		add(table, Buffer.from(key, 'hex'), Buffer.from(value, 'hex'));
 	}
