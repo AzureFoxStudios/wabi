@@ -23,7 +23,7 @@ the old checkout to the new one keeps parts of the old version.
 
 ```bash
 # The rehearsal: about 25 minutes with 100,000 messages, 12 with --messages 2000.
-node scripts/update-rehearsal/rehearse.mjs --old ../wabi-server-OLD --new ../wabi-server-NEW --old-tool ../wabi-snapshot-OLD
+node scripts/update-rehearsal/rehearse.mjs --old ../wabi-server-OLD --new ../wabi-server-NEW --old-tool ../wabi-snapshot-OLD --new-tool ../wabi-snapshot-NEW
 
 # The speed check. Let nothing else run beside it. --long 600 adds ten minutes of use for each version.
 node scripts/update-rehearsal/speed.mjs --old ../wabi-server-OLD --new ../wabi-server-NEW --long 600
@@ -77,7 +77,9 @@ Do not measure how long a start takes that way, and never the speed.
    out of the runbook), and with `--write-older-files` at once, after use, and after a
    hard kill. OLD has to leave the one file alone. Then people use OLD for a while, and
    only what they wrote may be new.
-5. **Restores** the backup with the commands of the runbook, read out of the runbook.
+5. **Restores** the backup with the commands of the runbook, read out of the runbook. Then
+   the **encrypted backups**, stopped and live, and a planned move: made by one version,
+   unpacked and started by the other. OLD has to refuse what NEW made.
 6. **Takes away** each side file and each key, one by one, and cuts each in half.
 7. **Changes the owner**: recovery codes, used and unused, and a handover, before the update, after it, and back.
 

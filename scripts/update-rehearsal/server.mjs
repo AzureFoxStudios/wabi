@@ -46,7 +46,7 @@ export async function workFolder(prefix) {
 }
 
 /** Below the range that outgoing connections take theirs from, so a server gets its port back after a restart. */
-async function freePort() {
+export async function freePort() {
 	for (;;) {
 		const port = 20_000 + Math.floor(Math.random() * 12_000);
 		if (await isFree(port)) return port;

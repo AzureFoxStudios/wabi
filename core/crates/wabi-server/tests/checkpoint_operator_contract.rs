@@ -436,6 +436,8 @@ async fn bounded_failure_releases_job_and_restart_marks_interrupted_jobs_without
     assert!(reopened.status().active_job_id.is_none());
     assert!(!reopened.status().full_instance_ready);
     policy.max_stored_bytes = 1;
+    let records = || std::fs::read_dir(temp.path().join("checkpoints")).unwrap().count();
+    let before = records();
     let denied = CheckpointJobs::open(Some(policy), &state.config).unwrap();
     denied.start(state.clone()).unwrap();
     tokio::time::timeout(Duration::from_secs(2), async {
@@ -449,13 +451,7 @@ async fn bounded_failure_releases_job_and_restart_marks_interrupted_jobs_without
         denied.status().jobs.last().unwrap().failure_code.as_deref(),
         Some("storage_budget_failed")
     );
-    assert_eq!(
-        std::fs::read_dir(temp.path().join("checkpoints"))
-            .unwrap()
-            .count(),
-        1,
-        "a refused storage reservation must not allocate another disk record"
-    );
+    assert_eq!(records(), before, "a refused storage reservation must not allocate another disk record");
 }
 
 async fn context_call(

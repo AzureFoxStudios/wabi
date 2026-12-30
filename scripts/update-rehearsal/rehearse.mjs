@@ -5,7 +5,7 @@
 //
 // Optional: --messages 100000, --only update,back,... (parts), --data full,plain, --work FOLDER,
 // --keep FOLDER (reuse the data filled by an earlier run), --old-tool and
-// --new-tool (the two wabi-instance-snapshot programs, for the restore),
+// --new-tool (the two wabi-instance-snapshot programs, for the backups),
 // --report FILE.json, --spoil NAME (see spoil.mjs: does the comparison notice?).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -19,6 +19,7 @@ import { notAsPutIn } from './expect.mjs';
 import { fill, moveTo } from './fill.mjs';
 import { argument, copyHome, fingerprints, killHard, newSecret, open, sha256, start, stop, throwAway, twoPrograms, workFolder } from './server.mjs';
 import { SPOILERS } from './spoil.mjs';
+import { rehearseEncrypted } from './encrypted.mjs';
 import { block, rehearseRestore } from './restore.mjs';
 import { filesDifferences, goBackToTheLog, inOneFile, notStored, rowsFromTheLog, rowsWrittenBy, settle, storedDifferences } from './stored.mjs';
 import { useNewVersion } from './use-new.mjs';
@@ -27,7 +28,7 @@ import { load, save } from './world.mjs';
 
 const usage = 'Usage: node scripts/update-rehearsal/rehearse.mjs --old OLD_SERVER --new NEW_SERVER';
 const [older, newer] = await twoPrograms(usage);
-const PARTS = ['update', 'killed', 'snapshot', 'back', 'restore', 'files', 'damaged', 'secrets', 'owner'];
+const PARTS = ['update', 'killed', 'snapshot', 'back', 'restore', 'encrypted', 'files', 'damaged', 'secrets', 'owner'];
 const wanted = (argument('--only') ?? PARTS.join()).split(',');
 for (const part of wanted) assert.ok(PARTS.includes(part), `--only knows ${PARTS.join(', ')}; not ${part}`);
 const messages = Number(argument('--messages') ?? 100_000);
@@ -385,6 +386,13 @@ if (wanted.includes('back')) {
 // ---------------------------------------------------------------- the documented way back: the backup
 if (wanted.includes('restore')) {
 	await rehearseRestore({ root, base: base('full'), world, older, newer, say, report, look, compare, compareRows, compareFiles, announcedFiles, moveTo, announced, before: await oldPicture('full'), tool: argument('--old-tool') });
+}
+
+// ---------------------------------------------------------------- encrypted backups, stopped and live
+if (wanted.includes('encrypted')) {
+	const [oldTool, newTool] = [argument('--old-tool'), argument('--new-tool')];
+	if (oldTool && newTool) await rehearseEncrypted({ root, base: base('full'), world, older, newer, oldTool, newTool, say, expect, compareRows, compareFiles, moveTo });
+	else say('encrypted backups: left out, because it takes both tools (--old-tool, --new-tool)');
 }
 
 // ---------------------------------------------------------------- the files beside the database
