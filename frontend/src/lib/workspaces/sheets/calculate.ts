@@ -53,6 +53,8 @@ interface Page {
 	columnIds: string[];
 	/** The formulas on this sheet that may give more than one value. */
 	wide: Wide[];
+	/** The same ones by the column they stand in, each from top to bottom, with the most any of them gives. */
+	wideIn: { column: number; rows: number; columns: number; list: Wide[] }[];
 	/** Values a formula worked out on the way, instead of cells. */
 	made?: Item[];
 	/** How they look, where that differs: "1,200" sorted by a formula still says so. */
@@ -120,7 +122,7 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 		const page: Page = {
 			id: sheet.id, rows: sheet.rows.length, columns: sheet.columns.length,
 			rowAt: new Map(sheet.rows.map((row, i) => [row.id, i])), columnAt: new Map(sheet.columns.map((column, i) => [column.id, i])),
-			cells: [], found: [], rowIds: sheet.rows.map((row) => row.id), columnIds: sheet.columns.map((column) => column.id), wide: []
+			cells: [], found: [], rowIds: sheet.rows.map((row) => row.id), columnIds: sheet.columns.map((column) => column.id), wide: [], wideIn: []
 		};
 		pages.set(sheet.id, page);
 		const delimited = onlyText(sheet);
@@ -208,7 +210,7 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 	}
 	/** Writes the values of a formula into the cells below and beside it; the first one is the formula's own. */
 	function fill(cell: number, found: Area): Item {
-		const page = homes[cell], top = rowOf[cell], left = columnOf[cell], self = page.wide.find((one) => one.cell === cell);
+		const page = homes[cell], top = rowOf[cell], left = columnOf[cell], self = page.wideIn.find((one) => one.column === left)?.list.find((one) => one.cell === cell);
 		if (!self) return fail('#VALUE!');
 		if (top + found.rows > page.rows || left + found.columns > page.columns) fail('#SPILL!');
 		if (found.size > MOST_VALUES) fail('#LIMIT!');
@@ -237,13 +239,17 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 	}
 	/** Before somebody reads an area: the formulas that may write into it come first. */
 	function ready({ page, top, left, rows, columns }: Area) {
-		if (!page.wide.length) return;
-		spend(page.wide.length);
-		for (const one of page.wide) {
-			const row = rowOf[one.cell], column = columnOf[one.cell];
-			if (state[one.cell] >= DONE || row >= top + rows || column >= left + columns || row + one.rows <= top || column + one.columns <= left) continue;
-			if (state[one.cell] === NEW) settle(one.cell);
-			else if (rows * columns > 1 || row !== top || column !== left) one.read.push(new Area(page, top, left, rows, columns));
+		for (const { column, rows: high, columns: broad, list } of page.wideIn) {
+			if (column >= left + columns || column + broad <= left) continue;
+			let from = 0, to = list.length;
+			while (from < to) { const middle = (from + to) >> 1; if (rowOf[list[middle].cell] + high <= top) from = middle + 1; else to = middle; }
+			for (; from < list.length && rowOf[list[from].cell] < top + rows; from++) {
+				spend(1);
+				const one = list[from], row = rowOf[one.cell];
+				if (state[one.cell] >= DONE || row + one.rows <= top || column + one.columns <= left) continue;
+				if (state[one.cell] === NEW) settle(one.cell);
+				else if (rows * columns > 1 || row !== top || column !== left) one.read.push(new Area(page, top, left, rows, columns));
+			}
 		}
 	}
 	function settleAll(first: number) {
@@ -363,7 +369,7 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 	function made(rows: number, columns: number, list: Item[], looks?: (string | undefined)[]) {
 		if (list.length > MOST_VALUES) fail('#LIMIT!');
 		spend(list.length);
-		return new Area({ id: '', rows, columns, rowAt: new Map(), columnAt: new Map(), cells: [], found: [], rowIds: [], columnIds: [], wide: [], made: list, looks }, 0, 0, rows, columns);
+		return new Area({ id: '', rows, columns, rowAt: new Map(), columnAt: new Map(), cells: [], found: [], rowIds: [], columnIds: [], wide: [], wideIn: [], made: list, looks }, 0, 0, rows, columns);
 	}
 	/** Works something out cell by cell. A single row, column or value goes with every row or column of the others. */
 	function each(found: Value[], work: (items: Item[], looks: (string | undefined)[]) => Scalar): Area {
@@ -439,6 +445,8 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 	const valueOf = (expr: Expr) => single(evaluate(expr));
 	const numberOf = (expr: Expr) => number(valueOf(expr));
 	const wholeOf = (expr: Expr) => Math.trunc(numberOf(expr));
+	/** A part that was left out, as in XLOOKUP(A1,B:B,C:C,,-1), is as good as none. */
+	const given = (part: Expr | undefined): part is Expr => !!part && !(part.type === 'value' && part.value === null);
 	const textOf = (expr: Expr) => { const found = valueOf(expr); return looks ?? text(found); };
 	const short = (result: string) => (result.length > MAX_TEXT ? fail('#VALUE!') : result);
 	function areaOf(expr: Expr): Area {
@@ -735,8 +743,11 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 			let count = 0;
 			for (const arg of args) {
 				const found = attempt(() => evaluate(arg));
-				if ('value' in found && found.value instanceof Area) walk(found.value, (one) => { if (one !== null) count++; });
-				else count++;
+				if ('value' in found && found.value instanceof Area) {
+					// What a formula gives has no empty cells: UNIQUE of a list with a gap shows a 0 there.
+					const made = !!found.value.page.made;
+					walk(found.value, (one) => { if (one !== null || made) count++; }, made);
+				} else count++;
 			}
 			return count;
 		},
@@ -1031,11 +1042,11 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 		},
 		XLOOKUP: (args) => {
 			const target = lookupValue(args[0]), keys = line(areaOf(args[1]), '#VALUE!'), from = areaOf(args[2]);
-			const mode = args[4] ? wholeOf(args[4]) : 0, order = args[5] ? wholeOf(args[5]) : 1, across = keys.rows === 1 && keys.columns > 1;
+			const mode = given(args[4]) ? wholeOf(args[4]) : 0, order = given(args[5]) ? wholeOf(args[5]) : 1, across = keys.rows === 1 && keys.columns > 1;
 			if (![0, -1, 1, 2].includes(mode) || (order !== 1 && order !== -1)) fail('#VALUE!');
 			if ((across ? from.columns : from.rows) !== keys.size) fail('#VALUE!');
 			const at = mode === 0 || mode === 2 ? exactly(keys, target, mode === 2, order === -1) : nearest(keys, target, mode === 1 ? -1 : 1, order === -1);
-			if (at < 0) return args[3] ? evaluate(args[3]) : fail('#N/A');
+			if (at < 0) return given(args[3]) ? evaluate(args[3]) : fail('#N/A');
 			return across ? from.part(0, at, from.rows, 1) : from.part(at, 0, 1, from.columns);
 		},
 		LOOKUP: (args) => {
@@ -1047,9 +1058,9 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 			return at >= from.size ? fail('#REF!') : from.rows === 1 ? from.part(0, at) : from.part(at, 0);
 		},
 		OFFSET: (args) => {
-			const { page, top, left, rows, columns } = areaOf(args[0]), given = (i: number) => args[i] && !(args[i].type === 'value' && args[i].value === null);
+			const { page, top, left, rows, columns } = areaOf(args[0]);
 			if (page.made) fail('#VALUE!');
-			let row = top + wholeOf(args[1]), column = left + wholeOf(args[2]), high = given(3) ? wholeOf(args[3]) : rows, wide = given(4) ? wholeOf(args[4]) : columns;
+			let row = top + wholeOf(args[1]), column = left + wholeOf(args[2]), high = given(args[3]) ? wholeOf(args[3]) : rows, wide = given(args[4]) ? wholeOf(args[4]) : columns;
 			if (high < 0) { row += high + 1; high = -high; }
 			if (wide < 0) { column += wide + 1; wide = -wide; }
 			return !high || !wide || row < 0 || column < 0 || row + high > page.rows || column + wide > page.columns ? fail('#REF!') : new Area(page, row, column, high, wide);
@@ -1057,7 +1068,7 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 
 		TRANSPOSE: (args) => { const area = tableOf(args[0]), turned = <T>(list: T[]) => Array.from({ length: list.length }, (_, i) => list[(i % area.rows) * area.columns + Math.floor(i / area.rows)]); return made(area.columns, area.rows, turned(listOf(area)), turned(looksOf(area))); },
 		SEQUENCE: (args) => {
-			const rows = wholeOf(args[0]), columns = args[1] ? wholeOf(args[1]) || 1 : 1, start = args[2] ? numberOf(args[2]) : 1, step = args[3] ? numberOf(args[3]) : 1;
+			const [rows, columns] = [0, 1].map((i) => (given(args[i]) ? wholeOf(args[i]) : 1)), [start, step] = [2, 3].map((i) => (given(args[i]) ? numberOf(args[i]) : 1));
 			if (rows < 1 || columns < 1) fail('#VALUE!');
 			if (rows * columns > MOST_VALUES) fail('#LIMIT!');
 			return made(rows, columns, Array.from({ length: rows * columns }, (_, i) => seen(finite(start + i * step))));
@@ -1075,7 +1086,7 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 		SORTBY: (args) => {
 			const table = tableOf(args[0]), by: { keys: Item[]; order: number; across: boolean }[] = [];
 			for (let i = 1; i < args.length; i += 2) {
-				const area = line(tableOf(args[i]), '#VALUE!'), order = args[i + 1] ? wholeOf(args[i + 1]) || 1 : 1, across = area.rows === 1 && table.rows !== 1;
+				const area = line(tableOf(args[i]), '#VALUE!'), order = args[i + 1] ? wholeOf(args[i + 1]) || 1 : 1, across = area.rows === 1 && area.columns === table.columns && table.size > 1;
 				if (area.size !== (across ? table.columns : table.rows) || Math.abs(order) !== 1) fail('#VALUE!');
 				by.push({ keys: listOf(area), order, across });
 			}
@@ -1083,7 +1094,7 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 			return lines(args[0], known(by[0].across), (all) => sorted(all, by));
 		},
 		FILTER: (args) => {
-			const table = tableOf(args[0]), wanted = line(tableOf(args[1]), '#VALUE!'), across = wanted.rows === 1 && wanted.columns === table.columns && table.rows !== 1;
+			const table = tableOf(args[0]), wanted = line(tableOf(args[1]), '#VALUE!'), across = wanted.rows === 1 && wanted.columns === table.columns && table.size > 1;
 			if (wanted.size !== (across ? table.columns : table.rows)) fail('#VALUE!');
 			const keep = listOf(wanted).map((one) => truth(value(one)));
 			if (!keep.includes(true)) return args[2] ? evaluate(args[2]) : fail('#CALC!');
@@ -1189,6 +1200,11 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 	for (const cell of maybeWide) {
 		const size = attempt(() => reach(formulas[cell]));
 		if ('value' in size && size.value.some((one) => one > 1)) homes[cell].wide.push({ cell, rows: size.value[0], columns: size.value[1], read: [] });
+	}
+	for (const page of pages.values()) {
+		const places = new Map<number, Wide[]>();
+		for (const one of page.wide) { const list = places.get(columnOf[one.cell]); if (list) list.push(one); else places.set(columnOf[one.cell], [one]); }
+		for (const [column, list] of places) page.wideIn.push({ column, rows: list.reduce((most, one) => Math.max(most, one.rows), 1), columns: list.reduce((most, one) => Math.max(most, one.columns), 1), list: list.sort((a, b) => rowOf[a.cell] - rowOf[b.cell]) });
 	}
 	// These first: whoever reads an empty cell has to know what will stand there.
 	for (const page of pages.values()) for (const { cell } of page.wide) if (state[cell] === NEW) settleAll(cell);

@@ -69,8 +69,20 @@ describe('a formula with several values fills the cells below and beside it', ()
 		const { area } = sheet({ A1: '4', A2: '0', A3: 'x', C1: '=8/A1:A3', D1: '=IFERROR(8/A1:A3,"none")', E1: '=IF(A1:A3=0,"zero",A1:A3)' });
 		expect(area('C1', 'E3')).toEqual([[2, 2, 4], ['#DIV/0!', 'none', 'zero'], ['#VALUE!', 'none', 'x']]);
 	});
+	test('a row as well as a column, and parts that were left out', () => {
+		const { area, at } = sheet({ A1: '1', B1: '2', C1: '3', D1: '4', A2: 'x', B2: '', C2: 'z', A4: '=FILTER(A1:D1,A1:D1>2)', A5: '=SORTBY(A1:D1,A1:D1,-1)', A6: '=SEQUENCE(1,4,,2)', A7: '=SEQUENCE(,3)', A8: '=XLOOKUP("Eve",A2:C2,A1:C1,,0)', B8: '=XLOOKUP("z",A2:C2,A1:C1,,,)', A9: '=COUNTA(UNIQUE(A2:C2,TRUE))', B9: '=COUNTA(A2:C2)' });
+		expect(area('A4', 'D7')).toEqual([[3, 4, null, null], [4, 3, 2, 1], [1, 3, 5, 7], [1, 2, 3, null]]);
+		expect(['A8', 'B8', 'A9', 'B9'].map(at)).toEqual(['#N/A', 3, 3, 2]);
+	});
 	test('a file from Excel says itself which formulas do this; the others never fill cells', () => {
 		expect(sheet({ A1: '1', A2: '2', C1: '=A1:A2*2' }, 20, 8, true).area('C1', 'C2')).toEqual([['#VALUE!'], [null]]);
+	});
+	test('thousands of formulas that each give two values stay quick', () => {
+		const cells: Record<string, string> = {}, rows = 4000;
+		for (let i = 1; i <= rows; i++) { cells[`A${i}`] = `n${i}`; cells[`B${i}`] = String(i); cells[`C${i}`] = String(i * 2); cells[`E${i}`] = `=XLOOKUP(A${i},A:A,B:C)`; cells[`G${i}`] = `=E${i}+F${i}+B${rows + 1 - i}`; }
+		const start = performance.now(), { at } = sheet(cells, rows);
+		expect([at('E4000'), at('F4000'), at('G1'), at('G4000')]).toEqual([4000, 8000, 4003, 12001]);
+		expect(performance.now() - start).toBeLessThan(5000);
 	});
 	test('a long column stays quick', () => {
 		const cells: Record<string, string> = { C1: '=UNIQUE(A:A)', D1: '=SORT(B:B)', E1: '=SUMPRODUCT((A:A="name 3")*B:B)' };

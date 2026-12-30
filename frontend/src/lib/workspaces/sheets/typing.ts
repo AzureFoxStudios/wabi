@@ -220,6 +220,8 @@ export function resultFormat(expr: Expr, styleAt: (ref: Ref, whole?: 'columns' |
 				// So many pieces at a price each, or what a loan costs a month.
 				if (ANY.has(part.name)) return part.args.map(of).find((style) => style?.format === 'currency') ?? null;
 				if (!SAME.has(part.name)) return null;
+				// How many there are is no amount and no day.
+				if (part.name === 'SUBTOTAL' && !(part.args[0]?.type === 'value' && ![2, 3, 102, 103].includes(Number(part.args[0].value)))) return null;
 				const args = part.name === 'IF' || part.name === 'CHOOSE' || part.name === 'SUBTOTAL' ? part.args.slice(1)
 					: /^(SUM|AVERAGE)IF$/.test(part.name) ? [part.args[2] ?? part.args[0]]
 					: part.name === 'LOOKUP' ? part.args.slice(2)
