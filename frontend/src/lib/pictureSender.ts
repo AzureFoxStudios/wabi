@@ -279,7 +279,7 @@ export class PictureSender {
 				this.reshape(size);
 			} else if (this.changed) this.configure();
 			// A camera that was let go, because another one is about to come, gives black. The last picture stands here still.
-			if (this.stream?.getVideoTracks().some((track) => track.readyState !== 'ended')) ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+			if (!this.stream?.getTracks().some(({ kind, readyState }) => kind === 'video' && readyState === 'ended')) ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 			const full = this.fullWanted, timestamp = Math.round((now - this.startedAt) * 1000);
 			if (this.fresh) this.again = false;
 			else if (full) this.again = this.seq > 0;

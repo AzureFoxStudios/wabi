@@ -76,7 +76,7 @@ const plugIn = ({ page }) => page.evaluate(() => {
 	delete navigator.mediaDevices.getUserMedia; // the browser's own again
 	navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
 });
-/** From now on this person has the cameras of a phone, and only one of them opens at a time. The front one gives red pictures, the back one blue ones. */
+/** From now on this person has the cameras of a phone: only one of them opens at a time, and it takes a moment. The front one gives red pictures, the back one blue ones. */
 const phoneCameras = ({ page }) => page.evaluate(() => {
 	const media = navigator.mediaDevices, real = media.getUserMedia.bind(media), open = [];
 	const opened = (track, side) => {
@@ -87,6 +87,7 @@ const phoneCameras = ({ page }) => page.evaluate(() => {
 	media.getUserMedia = async (wanted) => {
 		if (!wanted.video) return real(wanted);
 		if (open.some(({ readyState }) => readyState === 'live')) throw new DOMException('Could not start video source', 'NotReadableError');
+		await new Promise((resolve) => setTimeout(resolve, 700));
 		const side = wanted.video.facingMode?.exact ?? 'user', canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 360 }), ink = canvas.getContext('2d');
 		const paint = () => {
 			ink.fillStyle = side === 'user' ? '#c00' : '#00c'; ink.fillRect(0, 0, 640, 360);

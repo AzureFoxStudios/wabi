@@ -469,23 +469,24 @@ Check in real pages: `call-devices-browser-smoke.mjs`.
 
 ### Another camera during a call (2026-12-31)
 
-On a phone the bar of the call has a key that turns the camera around
-(`turnCamera`). It is there while the camera is on and says which way it looks
-(`facingMode`), which cameras of computers mostly do not. What this key chose
-holds for the call; the next one begins with the camera of the settings. The list
-"Camera and sound" offers the cameras too, and a choice there is the one of the
-settings.
+On a phone or a tablet the bar of the call has a key that turns the camera around
+(`turnCamera`). It is there on a screen for fingers, while the camera is on and says
+which way it looks (`facingMode`; the camera of a laptop may say that too). What this
+key chose holds for the call; the next one begins with the camera of the settings.
+The list "Camera and sound" offers the cameras too, and a choice there is the one of
+the settings, once that camera has started.
 
 A phone opens only one camera at a time. So the running one is stopped first, with
 the copy that goes to the server, and then the other one is opened. When it does
-not start, `requestCameraStream` goes on with its usual attempts, which mostly
-gives the one from before, and the person reads it. When none starts, the camera is
-off for everybody.
+not start, the one from before is opened again, then any other, and the person reads
+it. When none starts, the camera is off for everybody. A press on "camera off" counts
+at once, also while another camera is on its way.
 
 Nobody is told that the camera is off in between. A direct connection gets the new
 track in the place of the old one, and on the way through the server
 `wabidbStartVideo` leaves out the word that the picture has ended. Whoever watches
-keeps the last picture until the first one of the new camera is there.
+keeps the last picture until the first one of the new camera is there: a camera that
+was let go gives black, so `PictureSender` repeats what it has until then.
 
 The own picture is mirrored, but not while the camera looks away from the person.
 The others never see it mirrored. In a LiveKit room LiveKit has the camera, and
