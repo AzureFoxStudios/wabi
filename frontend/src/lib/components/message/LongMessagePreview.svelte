@@ -3,6 +3,7 @@
 	import type { Message } from '$lib/socket';
 	import { openPostInReader } from '$lib/posts/openPost';
 	import { readPost } from '$lib/posts/postParts';
+	import { uncover } from '$lib/spoilers';
 	import { createLongMessageExcerpt, getLongMessageStats } from './longMessagePreview';
 
 	export let message: Message;
@@ -18,6 +19,7 @@
 	$: stats = getLongMessageStats(text);
 
 	function openInReader(): void {
+		if (spoiler) uncover(message.id);
 		openPostInReader(message, text, room, { keepOnDevice });
 	}
 </script>

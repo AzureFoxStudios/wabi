@@ -53,3 +53,84 @@ describe('a .blend file is a file like any other', () => {
 		}
 	});
 });
+
+describe('a spoiler room covers every message', () => {
+	const covered = (tag: string) => tag.includes('data-spoiler="true"') && tag.includes('spoiler');
+
+	test('plain words, and the words under a picture or a GIF', () => {
+		const messages = [
+			{ text: 'the butler did it' },
+			{ type: 'gif', gifUrl: '/uploads/a.gif', text: 'the butler did it' },
+			{ type: 'file', fileUrl: '/uploads/a.png', fileName: 'a.png', fileSize: 1, text: 'the butler did it' }
+		];
+		for (const message of messages) {
+			expect(covered(holder(row(message, SPOILER_ROOM), 'the butler'))).toBe(true);
+			expect(covered(holder(row(message), 'the butler'))).toBe(false);
+		}
+	});
+
+	test('a cover is a button with a name, for the keyboard and for a screen reader', () => {
+		const tag = holder(row({ text: 'the butler did it' }, SPOILER_ROOM), 'the butler');
+		expect(tag).toContain('role="button"');
+		expect(tag).toContain('tabindex="0"');
+		expect(tag).toContain('aria-label="Spoiler. Click to show it"');
+	});
+
+	test('nothing hangs below a covered message: no link card, no card of a linked page', () => {
+		const entities = [{ kind: 'wiki_page', targetId: 'p1', label: 'Who did it', previewTitle: 'Who did it', start: 0, end: 3 }];
+		const message = { text: 'see https://news.example/who', entities };
+		expect(row(message)).toContain('data-link-preview');
+		expect(row(message)).toContain('class="unfurl');
+		const html = row(message, SPOILER_ROOM);
+		expect(html).not.toContain('data-link-preview');
+		expect(html).not.toContain('class="unfurl');
+	});
+
+	test('a file that is no picture and a shared album do not even say their name', () => {
+		const pdf = { fileUrl: '/uploads/butler.pdf', fileName: 'butler.pdf', fileSize: 1 };
+		const photo = { fileUrl: '/uploads/butler.png', fileName: 'butler.png', fileSize: 1 };
+		const messages = [
+			{ type: 'file', text: 'Shared: butler.pdf', ...pdf },
+			{ type: 'file', text: 'the butler did it', files: [photo, pdf] },
+			{ type: 'file', text: 'Shared 2 photos in album "butler"', files: [photo, photo] },
+			{ type: 'text', text: 'Opened album "butler"' }
+		];
+		for (const message of messages) {
+			const html = row(message, SPOILER_ROOM);
+			expect(html).not.toContain('butler');
+			expect(html).toContain('data-spoiler="true"');
+			expect(row(message)).toContain('butler');
+			expect(row(message)).not.toContain('data-spoiler="true"');
+		}
+	});
+
+	test('once opened it is open, and somebody who shows everything sees it at once', async () => {
+		const { uncover } = await import('$lib/spoilers');
+		const message = { id: 'opened', text: 'see https://news.example/who' };
+		expect(row(message, SPOILER_ROOM)).toContain('data-covers="opened"');
+		uncover('opened');
+		const html = row(message, SPOILER_ROOM);
+		expect(html).toContain('data-link-preview');
+		expect(html).not.toContain('data-spoiler');
+	});
+});
+
+describe('a quote keeps a spoiler to itself', () => {
+	const quote = (message: Record<string, unknown>, props: Record<string, unknown> = {}) =>
+		render(MessageReplyPreview as any, {
+			props: { replyToMsg: { id: 'q', user: 'iris', userId: 'user-2', timestamp: 1, type: 'text', ...message }, onJumpToMessage: noop, ...props }
+		}).body;
+
+	test('of a covered message it says only that', () => {
+		for (const html of [quote({ text: 'the butler did it', isSpoiler: true }), quote({ text: 'the butler did it' }, { roomCovered: true })]) {
+			expect(html).not.toContain('butler');
+			expect(html).toContain('Spoiler');
+		}
+	});
+
+	test('hidden words in the middle stay hidden', () => {
+		const html = quote({ text: 'it was ||the butler||' });
+		expect(html).toContain('it was •••');
+		expect(html).not.toContain('butler');
+	});
+});

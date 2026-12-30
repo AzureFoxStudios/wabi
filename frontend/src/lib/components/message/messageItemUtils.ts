@@ -1,4 +1,4 @@
-import type { Message } from '$lib/socket';
+import type { FileAttachment, Message } from '$lib/socket';
 import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
 import { isModelAttachmentFile } from '$lib/modelAttachmentPolicy';
@@ -109,6 +109,12 @@ export function isEncryptedImageAttachment(attachment: {
 		!!encryption.iv &&
 		!!encryption.mimeType?.toLowerCase().startsWith('image/')
 	);
+}
+
+/** A covered message shows a picture or a film as a blur. Any other file would say its name. */
+export function hasOwnCover(file: Partial<FileAttachment>, kept: boolean): boolean {
+	if (isEncryptedAttachment(file)) return isEncryptedImageAttachment(file);
+	return isImage(file.fileName) || (!kept && isVideo(file.fileName));
 }
 
 export function getFileIcon(fileName?: string): string {

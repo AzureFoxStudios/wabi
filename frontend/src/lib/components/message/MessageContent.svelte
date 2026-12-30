@@ -19,11 +19,13 @@
 	import {
 		formatDirectionsExpiry,
 		getDirectionsMeta,
+		hasOwnCover,
 		isLocalDirectionsMessage,
 		parseAlbumAnnouncement,
 		parseRoleGateText
 	} from './messageItemUtils';
 	import { activeServerSpoilAll, activeServerUnspoilAll } from '$lib/serverSettings';
+	import { isCovered } from '$lib/spoilers';
 	import {
 		deletedAlbumNames,
 		isAlbumDeletedByNameSet
@@ -138,6 +140,23 @@
 	$: sentAsEmote = message.type === 'emoji' && Boolean(message.emojiUrl) && (!messageText?.trim() || named !== null);
 	$: sticker = sentAsEmote && (named === 'sticker' || Boolean(bundledSticker(message.emojiName, message.emojiUrl)) || isSticker(message.emojiName ?? '', $emojis));
 
+	// Hidden until this person opens it. Then the message is open, with what hangs below it and with
+	// its quotes (messageQuote.ts). Pictures, films and stickers have a cover of their own.
+	$: covered = $isCovered(message.id, effectiveSpoiler);
+	$: cover = covered
+		? { 'data-spoiler': 'true', 'data-covers': message.id, 'data-word': $_('gallery.spoiler'), role: 'button', tabindex: 0, title: $_('gallery.show_spoiler'), 'aria-label': $_('gallery.show_spoiler') }
+		: {};
+	// Any other file says its name and a card what it is about, so the cover takes their place.
+	$: coveredWhole = covered && (albumAnnouncement !== null || message.type === 'role_gate'
+		|| (message.type === 'file' && !(message.files?.length ? message.files : [message]).every((file) => hasOwnCover(file, contentOnDevice))));
+
+	/** Enter or Space on a cover is a press on it; the list opens it (MessageList.svelte). */
+	function pressCover(event: KeyboardEvent): void {
+		if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
+		event.preventDefault();
+		(event.currentTarget as HTMLElement).click();
+	}
+
 	const OBJECT_ENTITY_KINDS = new Set(['forum_post', 'wiki_page', 'gallery_work', 'place']);
 
 	$: firstObjectEntity = findFirstObjectEntity(message.entities ?? []);
@@ -183,7 +202,7 @@
 </script>
 
 <div class="message-content">
-	{#if chatCitations.length > 0}
+	{#if chatCitations.length > 0 && !covered}
 		<div class="chat-citation-list" aria-label={$_('message_content.code_citations')}>
 			{#each chatCitations as citation (`${citation.channelId}:${citation.path}:${citation.startLine ?? ''}-${citation.endLine ?? ''}`)}
 				<LoreChatCitation path={citation.path} startLine={citation.startLine} endLine={citation.endLine} channelId={citation.channelId} />
@@ -204,6 +223,8 @@
 				on:click|stopPropagation={() => (unreadableOpen = !unreadableOpen)}>{unreadableOpen ? 'See less' : 'See more'}</button>
 		</p>
 		{#if unreadableOpen}<p class="unreadable-row__detail">{unreadableDetail(message.e2eeUnreadable)}</p>{/if}
+	{:else if coveredWhole}
+		<button type="button" class="message-cover spoiler" {...cover}>{$_('gallery.spoiler')}</button>
 	{:else if isLocalDirectionsMessage(message)}
 		{@const directions = getDirectionsMeta(message)}
 		{#if directions}
@@ -376,11 +397,13 @@
 				<img src={shownUrl(message.gifUrl)} alt="GIF" class="gif {effectiveSpoiler ? 'spoiler' : ''}" data-spoiler={effectiveSpoiler ? 'true' : 'false'} loading="lazy" decoding="async" />
 			{/if}
 				{#if messageText}
-					<!-- svelte-ignore a11y-click-events-have-key-events -->
 					<!-- svelte-ignore a11y-no-static-element-interactions -->
 					<div
 					class="markdown-content gif-caption {gifCaptionStyleClass}"
+					class:spoiler={covered}
+					{...cover}
 					on:click={onHandleMarkdownContentClick}
+					on:keydown={pressCover}
 				>
 			{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice })}{/if}
 		</div>
@@ -438,9 +461,8 @@
 		/>
 		{/if}
 		{#if !albumAnnouncement && messageText && (message.files ? messageText !== `Shared ${message.files.length} files` : messageText !== `Shared: ${message.fileName}`)}
-			<!-- svelte-ignore a11y-click-events-have-key-events -->
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
-			<div class="markdown-content" on:click={onHandleMarkdownContentClick}>
+			<div class="markdown-content" class:spoiler={covered} {...cover} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
 				{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice })}{/if}
 			</div>
 		{/if}
@@ -464,19 +486,18 @@
 			{message}
 			text={messageText}
 			room={{ id: currentChannel, label: longMessageContextLabel, kind: currentChannelRecord?.type }}
-			spoiler={effectiveSpoiler}
+			spoiler={covered}
 			keepOnDevice={contentOnDevice}
 		/>
 	{:else}
 		{@const body = showTranslation ? '' : parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice })}
-		<div class="message-text" class:is-clamped={textCollapsible && !textExpanded} use:measureLongText>
-			<!-- svelte-ignore a11y-click-events-have-key-events -->
+		<div class="message-text" class:is-clamped={textCollapsible && !textExpanded && !covered} use:measureLongText>
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
-			<div class="markdown-content" data-emotes={largeEmotes(showTranslation ? (translatedText ?? '').replace(/</g, '&lt;') : body)} on:click={onHandleMarkdownContentClick}>
+			<div class="markdown-content" class:spoiler={covered} {...cover} data-emotes={largeEmotes(showTranslation ? (translatedText ?? '').replace(/</g, '&lt;') : body)} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
 				{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html body}{/if}
 			</div>
 		</div>
-		{#if textCollapsible}
+		{#if textCollapsible && !covered}
 			<button type="button" class="message-more w-btn w-btn--quiet w-btn--sm" aria-expanded={textExpanded} on:click={() => (textExpanded = !textExpanded)}>
 				{textExpanded ? $_('messages.show_less') : $_('messages.show_more')}
 			</button>
@@ -498,23 +519,25 @@
 		<div class="translation-attribution is-error" role="status">{$_('messages.translation_error', { values: { error: translationError } })}</div>
 	{/if}
 
-	{#if !isLongReaderMessage}
-		<MessageLinkEmbeds
-			{message}
-			{messageText}
-			{currentChannel}
-			{channels}
-			{displayEnhancementSettingsStore}
-			{LinkPreviewComponent}
-			{ensureLinkPreviewLoaded}
-		/>
-	{/if}
+	{#if !covered}
+		{#if !isLongReaderMessage}
+			<MessageLinkEmbeds
+				{message}
+				{messageText}
+				{currentChannel}
+				{channels}
+				{displayEnhancementSettingsStore}
+				{LinkPreviewComponent}
+				{ensureLinkPreviewLoaded}
+			/>
+		{/if}
 
-	{#if firstObjectEntity}
-		<UnfurlCard entity={firstObjectEntity} showThumb={!contentOnDevice} />
-	{/if}
+		{#if firstObjectEntity}
+			<UnfurlCard entity={firstObjectEntity} showThumb={!contentOnDevice} />
+		{/if}
 
-	<SteamJoinButton {messageText} />
+		<SteamJoinButton {messageText} />
+	{/if}
 	<style>
 	.unreadable-row { margin: 0; color: var(--w-mute); }
 	.unreadable-row__more { margin-inline-start: var(--space-2, 8px); padding: 0; border: 0; background: none; color: var(--w-accent); font: inherit; cursor: pointer; text-decoration: underline; }

@@ -57,6 +57,8 @@
 	} from '$lib/accessibility';
 	import '$lib/prism-theme.css';
 	import { spoilerKeepsClick } from './message/spoilerClick';
+	import { isCovered, uncover } from '$lib/spoilers';
+	import { quotedWords, quoteState } from '$lib/messageQuote';
 	import { longpress } from '$lib/actions/longpress';
 	import { activeServerUrl, getServerUrl } from '$lib/serverUrl';
 	import { resolveAttachmentUrl } from '$lib/privacy/remoteMedia';
@@ -1883,32 +1885,24 @@
 		enlargedVideo = null;
 	}
 
-	function toggleSpoiler(target: HTMLElement, event: MouseEvent): void {
-		if (canUseRevealAllSpoilers() && (event.ctrlKey || event.metaKey)) {
-			const shouldReveal = !target.classList.contains('revealed');
-			const messageContainer = target.closest('.message');
-			if (messageContainer) {
-				const relatedSpoilers = messageContainer.querySelectorAll<HTMLElement>(
-					'.spoiler[data-spoiler="true"]'
-				);
-				relatedSpoilers.forEach((item) => item.classList.toggle('revealed', shouldReveal));
-			} else {
-				target.classList.toggle('revealed', shouldReveal);
-			}
-			return;
-		}
-
-		target.classList.toggle('revealed');
+	/** Words and pictures open where they stand. A whole message stays open, and its quotes open with it. */
+	function showHidden(item: HTMLElement, show: boolean): void {
+		if (!item.dataset.covers) item.classList.toggle('revealed', show);
+		else if (show) uncover(item.dataset.covers);
 	}
 
+	// Every list on the page hears every click, and what is hidden outside a list opens here too: the
+	// first list answers, or a second one would close it again.
 	function handleCapturedSpoilerClick(event: MouseEvent): void {
 		const target = event.target as HTMLElement | null;
-		if (!target) return;
+		if (!target || event.defaultPrevented) return;
 		const spoiler = target.closest('.spoiler[data-spoiler="true"]');
 		if (!(spoiler instanceof HTMLElement)) return;
 		const revealAll = canUseRevealAllSpoilers() && (event.ctrlKey || event.metaKey);
-		if (spoilerKeepsClick(spoiler, revealAll)) return;
-		toggleSpoiler(spoiler, event);
+		if (spoilerKeepsClick(spoiler, revealAll, target)) return;
+		const show = !spoiler.classList.contains('revealed');
+		const together = (revealAll && spoiler.closest('.message')?.querySelectorAll<HTMLElement>('.spoiler[data-spoiler="true"]')) || [spoiler];
+		for (const item of together) showHidden(item, show);
 		event.preventDefault();
 		event.stopPropagation();
 	}
@@ -2343,8 +2337,6 @@
 			onHandleUtilityPinToggle={handleUtilityPinToggle}
 			onHandleUtilityEdit={handleUtilityEdit}
 			onHandleMarkdownContentClick={handleMarkdownContentClick}
-			onToggleSpoiler={toggleSpoiler}
-			onCapturedSpoilerClick={handleCapturedSpoilerClick}
 			onHandleUsernameClick={handleUsernameClick}
 			onHandleUsernameContextMenu={handleUsernameContextMenu}
 			onHandleAlbumAnnouncementKeydown={handleAlbumAnnouncementKeydown}
@@ -2352,7 +2344,7 @@
 		/>
 		{#if onShowResult}
 			<div class="stream-older__action stream-older__action--result">
-				<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => onShowResult?.(message.id)}>{$_('messages.jump.show_in_room')}<span class="sr-only">: {displayUsername}, {messageText.slice(0, 60)}</span></button>
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => onShowResult?.(message.id)}>{$_('messages.jump.show_in_room')}<span class="sr-only">: {displayUsername}, {quoteState(message, $isCovered, activeMessageChannel?.forceSpoiler) === 'covered' ? $_('gallery.spoiler') : quotedWords(messageText).slice(0, 60)}</span></button>
 			</div>
 		{/if}
 	{/if}

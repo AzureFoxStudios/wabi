@@ -323,7 +323,7 @@
 		/>
 		<!-- Reply Preview -->
 		{#if replyToMsg}
-			<MessageReplyPreview {replyToMsg} {onJumpToMessage} />
+			<MessageReplyPreview {replyToMsg} {onJumpToMessage} roomCovered={channels.find((channel) => channel.id === currentChannel)?.forceSpoiler === true} />
 		{:else if quoteCanLoad && message.replyTo}
 			<!-- The quoted message is not among the rows held here; pressing it loads it. -->
 			<MessageReplyPreview quotedId={message.replyTo} {onJumpToMessage} />

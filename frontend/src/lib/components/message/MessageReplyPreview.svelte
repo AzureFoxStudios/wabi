@@ -1,13 +1,16 @@
 <script lang="ts">
 	import type { Message } from '$lib/socket';
 	import { _ } from '$lib/i18n';
-	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
-	import { tablesAsText } from '$lib/messageTables';
+	import { quotedWords, quoteState } from '$lib/messageQuote';
+	import { isCovered } from '$lib/spoilers';
 
 	export let replyToMsg: Message | undefined = undefined;
 	/** The quoted message when it is not loaded: nothing is known but its id. */
 	export let quotedId = '';
-	$: words = tablesAsText(replyToMsg?.text ?? '');
+	/** The channel hides every message. */
+	export let roomCovered = false;
+	$: state = replyToMsg ? quoteState(replyToMsg, $isCovered, roomCovered) : 'open';
+	$: words = quotedWords(replyToMsg?.text);
 	$: targetId = replyToMsg?.id ?? quotedId;
 	export let onJumpToMessage: (messageId: string) => void;
 
@@ -36,8 +39,10 @@
 		<span class="reply-text">
 			{#if !replyToMsg}
 				{$_('messages.jump.quoted')}
-			{:else if isE2eeEnvelopeText(replyToMsg.text)}
-				<span class="sr-only">{$_('messages.opening_encrypted')}</span>
+			{:else if state === 'sealed'}
+				{$_('messages.opening_encrypted')}
+			{:else if state === 'covered'}
+				{$_('gallery.spoiler')}
 			{:else if replyToMsg.text}
 				{words.substring(0, 100)}{words.length > 100 ? '...' : ''}
 			{:else if replyToMsg.type === 'gif'}
