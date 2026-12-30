@@ -933,3 +933,94 @@ input.sheet-formula__name:focus {
 .sheet-cf-pick input[type='checkbox'] {
     width: auto;
 }
+
+/* ---------- on paper: only the copy that print.ts puts next to the page, dark on white ---------- */
+.sheet-print {
+    display: none;
+}
+@media print {
+    html:has(> body > .sheet-print) {
+        color-scheme: light !important;
+    }
+    html:has(> body > .sheet-print),
+    body:has(> .sheet-print) {
+        position: static !important;
+        display: block !important;
+        width: auto !important;
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: visible !important;
+        background: Canvas !important;
+    }
+    body:has(> .sheet-print) > :not(.sheet-print),
+    body:has(> .sheet-print)::before,
+    body:has(> .sheet-print)::after {
+        display: none !important;
+    }
+    .sheet-print {
+        display: block;
+        color: CanvasText;
+        font-family: var(--w-font, sans-serif);
+        /* Paper is light whatever the theme. */
+        --w-text: CanvasText;
+        --w-mute: color-mix(in srgb, CanvasText 72%, Canvas);
+        --w-line: color-mix(in srgb, CanvasText 24%, Canvas);
+        --w-line-strong: color-mix(in srgb, CanvasText 60%, Canvas);
+        --w-bg: Canvas;
+        --w-lift: Canvas;
+    }
+    .sheet-print,
+    .sheet-print * {
+        color-scheme: light;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+    .sheet-print table {
+        table-layout: fixed;
+        border-collapse: collapse;
+        line-height: 1.35;
+    }
+    .sheet-print table + table {
+        break-before: page;
+    }
+    .sheet-print thead {
+        display: table-header-group;
+    }
+    .sheet-print tr {
+        break-inside: avoid;
+    }
+    .sheet-print td,
+    .sheet-print th {
+        border: 1px solid var(--w-line);
+        vertical-align: bottom;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+    .sheet-print .num {
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+    }
+    .sheet-print .bordered {
+        border-color: var(--w-line-strong);
+    }
+    .sheet-print .old {
+        text-decoration: underline dotted;
+    }
+    .sheet-print .sheet-chart {
+        margin: 16px 0 0;
+        break-inside: avoid;
+    }
+    .sheet-print .sheet-chart__body > svg {
+        max-width: 100%;
+        height: auto;
+    }
+    .sheet-print__caption {
+        margin: 0;
+        padding: 6px 12px 0;
+        color: var(--w-mute);
+        font: var(--w-t-small);
+    }
+}

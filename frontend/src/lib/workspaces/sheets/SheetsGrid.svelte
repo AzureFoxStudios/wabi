@@ -35,6 +35,7 @@
     import {askTakes,rememberedTakes} from './serverRules';
     import {Told} from './told';
     import {joinCells,joinedCells,splitCells,type Joined} from './merges';
+    import {clearPaper,MOST_PRINTED,putOnPaper,type Paper,type PaperCell} from './print';
     import {MAX_CLIP_CELLS,WABI_CELLS_MIME,fillPlacements,parseClip,parseTsv,placeClip,valuesToTsv,type CellClip,type Placement} from './clipboard';
     let {session,onselection,onactivesheet,focusAnchor}:{session:ArtifactSession;onselection?:(anchor:string|null)=>void;onactivesheet?:(id:string)=>void;focusAnchor?:string|null}=$props();
     const sessionState=session.state;
@@ -153,7 +154,7 @@
         if(!commit())return;filter='';sort='none';sheetId=anchor.sheetId;selectedRow=anchor.rows[0];selectedColumn=anchor.columns[0];endRow=anchor.rows.at(-1)||'';endColumn=anchor.columns.at(-1)||'';
         const target=book.sheets.find(sheet=>sheet.id===anchor.sheetId),index=target?.rows.findIndex(row=>row.id===selectedRow)??-1;if(index>=0&&grid){grid.scrollTop=index*rowHeight;scrollTop=grid.scrollTop;grid.focus();}
     });
-    onDestroy(()=>{disposed=true;session.doc.off('update',changed);calculationId++;if(calculationTimer)clearTimeout(calculationTimer);engine.close();});
+    onDestroy(()=>{disposed=true;session.doc.off('update',changed);calculationId++;if(calculationTimer)clearTimeout(calculationTimer);engine.close();if(onPaper)dropPaper();});
     function value(row:string,column:string):string{
         if(!current||!ysheet)return'';const key=`${current.id}/${cellKey(row,column)}`,versions=heads(current.cells[cellKey(row,column)]||[]);
         if(versions.length>1)return'#CONFLICT!';if(calculations.errors[key])return calculations.errors[key];
@@ -845,6 +846,65 @@
         });
     }
     const joinItem=(id:string):MenuEntry=>({id,label:$_(joinedHere.length?'office.sheets.unmerge':'office.sheets.merge'),icon:'table',disabled:!allowSelected||(!joinedHere.length&&!multiCell()),onSelect:toggleJoined});
+    // ---- on paper, or as a PDF: this sheet as it is seen here, sorted and filtered too ----
+    let editor=$state<HTMLDivElement>();
+    let onPaper=false,windowOpened=false,paperTimer:ReturnType<typeof setTimeout>|undefined;
+    function forPaper():Paper{
+        const sheet=current,look=ysheet;if(!sheet||!look)throw new Told('office.sheets.sheet_gone');
+        let r1=-1,c1=-1;const upTo=(r:number|undefined,c:number|undefined)=>{if(r!==undefined&&c!==undefined){r1=Math.max(r1,r);c1=Math.max(c1,c);}};
+        const place=(key:string)=>{const[row,column]=key.split('|');return{row,column,r:rowIndex.get(row),c:colIndex.get(column)};};
+        for(const key of[...Object.keys(sheet.cells),...Object.keys(calculations.filled??{}).filter(id=>id.startsWith(`${sheet.id}/`)).map(id=>id.slice(sheet.id.length+1))]){const at=place(key);if(value(at.row,at.column)!=='')upTo(at.r,at.c);}
+        for(const one of joined)if(value(rows[one.r0].id,sheet.columns[one.c0].id)!=='')upTo(one.r1,one.c1);
+        // An empty box to fill in by hand belongs to it; a column coloured all the way down doesn't make blank pages.
+        const near={r:r1+20,c:c1+5},styles=look.get('styles');
+        if(r1>=0&&styles instanceof Y.Map)for(const[key,style]of styles as Y.Map<CellStyle>)if(style.fill||style.border){const at=place(key);if(at.r!==undefined&&at.c!==undefined&&at.r<=near.r&&at.c<=near.c)upTo(at.r,at.c);}
+        if((r1+1)*(c1+1)>MOST_PRINTED)throw new Told('office.sheets.print_large',{count:MOST_PRINTED});
+        const columns=sheet.columns.slice(0,c1+1);
+        return{widths:columns.map(({id})=>widthOf(id)),joined:joined.filter(one=>one.r0<=r1&&one.c0<=c1).map(one=>({...one,r1:Math.min(one.r1,r1),c1:Math.min(one.c1,c1)})),
+            rows:rows.slice(0,r1+1).map(row=>columns.map((column):PaperCell|undefined=>{
+                const text=value(row.id,column.id),own=lookAt(row.id,column.id),rule=cfAt(row.id,column.id);
+                if(!text&&!own.fill&&!own.border&&!rule?.fill)return undefined;
+                return{text,number:numeric(row.id,column.id),old:isOld(row.id,column.id),look:rule?{...own,fill:rule.fill||own.fill,color:rule.color||own.color,bold:rule.bold||own.bold}:own};
+            }))};
+    }
+    function dropPaper(){clearTimeout(paperTimer);paperTimer=undefined;onPaper=false;clearPaper();}
+    function fillPaper(){
+        clearTimeout(paperTimer);paperTimer=undefined;
+        const paper=forPaper(),drawings=[...chartList?.children??[]].filter(chart=>chart.querySelector('svg.sheet-chart__drawing'));
+        if(!paper.rows.length&&!drawings.length)throw new Told('office.sheets.print_empty');
+        putOnPaper(paper,drawings);onPaper=true;
+    }
+    /** Whether Ctrl+P means this sheet: not when the person is in the chat next to it, or in a document. */
+    function isMine(){
+        const at=document.activeElement,here=editor?.closest('.wabi-workspace');if(!here)return false;
+        return!at||at===document.body?!document.querySelector('.document-sheet'):here.contains(at);
+    }
+    export async function print(){
+        if(!commit())return;await tick();
+        // Never yesterday's numbers on paper.
+        for(let left=100;calculating&&left;left--)await new Promise(done=>setTimeout(done,100));
+        if(disposed)return;
+        attempt(()=>{
+            if(calculating)throw new Told('office.sheets.print_busy');
+            fillPaper();
+            // The browser suggests the title of the page as the name of the PDF.
+            const before=document.title,name=available.length>1?`${session.title}, ${current!.name}`:session.title;
+            document.title=name;windowOpened=false;
+            try{window.print?.();}finally{setTimeout(()=>{if(document.title===name)document.title=before;},1000);}
+            // An app without a print window does nothing at all, not even an error.
+            setTimeout(()=>{if(!windowOpened&&!disposed){dropPaper();error=$_('office.sheets.print_missing');}},1000);
+        });
+    }
+    /** Also when somebody prints from the menu of the browser. */
+    function beforePrint(){
+        windowOpened=true;if(onPaper&&!paperTimer)return;
+        if(isMine())attempt(fillPaper);else if(onPaper)dropPaper();
+    }
+    /** A phone says it is done while its print window still draws, so the copy stays a while. */
+    function afterPrint(){if(onPaper){clearTimeout(paperTimer);paperTimer=setTimeout(dropPaper,60_000);}}
+    function printKey(event:KeyboardEvent){
+        if((event.ctrlKey||event.metaKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='p'&&!event.defaultPrevented&&isMine()){event.preventDefault();void print();}
+    }
     const selectedColumns=$derived(new Set(selection.map(cell=>cell.column)));
     const selectedRows=$derived(new Set(selection.map(cell=>cell.row)));
     /** The cell's own value (calculated, else its literal) for the footer and number alignment. */
@@ -991,9 +1051,9 @@
     const PIE=['var(--w-accent)','var(--w-seal)','var(--w-online)','var(--w-sig)','color-mix(in srgb, var(--w-accent) 50%, var(--w-bg))','color-mix(in srgb, var(--w-seal) 50%, var(--w-bg))','color-mix(in srgb, var(--w-online) 50%, var(--w-bg))','color-mix(in srgb, var(--w-sig) 50%, var(--w-bg))'];
 </script>
 
-<svelte:window onpointerup={endDrag} onpointercancel={endDrag} onpointermove={dragTrack} />
+<svelte:window onpointerup={endDrag} onpointercancel={endDrag} onpointermove={dragTrack} onkeydown={printKey} onbeforeprint={beforePrint} onafterprint={afterPrint} />
 
-<div class="sheets-editor">
+<div class="sheets-editor" bind:this={editor}>
     <!-- One 44px toolbar (design contract §8.8); the rest is in ⋯ Spreadsheet tools. -->
     <!-- svelte-ignore a11y_interactive_supports_focus -->
     <div class="sheet-toolbar" role="toolbar" aria-label={$_('office.sheets.tools')} bind:this={toolbar} onkeydown={toolbarKeydown} onfocusin={event=>settleRoving(event.target as HTMLElement)}>

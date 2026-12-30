@@ -1846,7 +1846,13 @@
       "merge": "Combinar celdas",
       "unmerge": "Separar celdas",
       "merge_not_empty": "Las celdas combinadas solo conservan lo que hay en la primera. Mueve o borra antes el resto.",
-      "merge_own_order": "Las celdas solo se pueden combinar en el orden propio de la hoja. Quita antes el orden y el filtro."
+      "merge_own_order": "Las celdas solo se pueden combinar en el orden propio de la hoja. Quita antes el orden y el filtro.",
+      "print": "Imprimir o guardar como PDF",
+      "print_help": "Esta hoja, tal como la ves ahora",
+      "print_empty": "Esta hoja todavía no tiene nada que imprimir.",
+      "print_large": "Esta hoja tiene más de {count, number} celdas, demasiadas para imprimirlas de una vez. Muestra menos filas con el filtro o guárdala como archivo de Excel.",
+      "print_busy": "Wabi todavía está calculando. Vuelve a imprimir en un momento.",
+      "print_missing": "Esta aplicación no tiene ventana de impresión. Abre Wabi en un navegador para imprimir o guarda la hoja como archivo de Excel."
     },
     "present": {
       "private_notes": "Notas privadas · este dispositivo",

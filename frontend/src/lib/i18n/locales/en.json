@@ -1846,7 +1846,13 @@
       "merge": "Merge cells",
       "unmerge": "Unmerge cells",
       "merge_not_empty": "Merged cells keep only what is in the first one. Move or delete the rest first.",
-      "merge_own_order": "The cells can only be merged in the sheet’s own order. Turn off the sorting and the filter first."
+      "merge_own_order": "The cells can only be merged in the sheet’s own order. Turn off the sorting and the filter first.",
+      "print": "Print or save as PDF",
+      "print_help": "This sheet, as you see it now",
+      "print_empty": "There is nothing on this sheet to print yet.",
+      "print_large": "This sheet has more than {count, number} cells, too many to print at once. Show fewer rows with the filter, or save it as an Excel file.",
+      "print_busy": "Wabi is still calculating. Print again in a moment.",
+      "print_missing": "This app has no print window. Open Wabi in a browser to print, or save the sheet as an Excel file."
     },
     "present": {
       "private_notes": "Private notes · this device",

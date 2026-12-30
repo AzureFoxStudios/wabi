@@ -57,7 +57,8 @@ const SHEETS: ShortcutGroup[] = [
 			{ keys: 'Drag the corner handle', action: 'Fill a series or repeat a block' },
 			{ keys: 'Mod+B / Mod+I / Mod+U', action: 'Bold, italic, underline' },
 			{ keys: 'Mod+Shift+$ % ! # ~', action: 'Currency, percent, number, date, general' },
-			{ keys: 'Mod+F / Mod+H', action: 'Find / find and replace' }
+			{ keys: 'Mod+F / Mod+H', action: 'Find / find and replace' },
+			{ keys: 'Mod+P', action: 'Print this sheet, or save it as a PDF' }
 		]
 	}
 ];

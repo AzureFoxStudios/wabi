@@ -178,7 +178,9 @@
 		return value === undefined ? cell.input : formatValue(value, cell.style ?? {}, $dateLocale);
 	}
 	// What each format holds is its row's hint.
-	const exports = $derived<MenuEntry[]>(FORMATS.map((item) => ({ id: `export-${item.format}`, label: item.label, icon: 'download', keepCase: true, hint: $_(item.key).split(' · ')[1] ?? '', disabled: busy, onSelect: () => void exportFile(item.format) })));
+	let table = $state<SheetsGrid>();
+	const exports = $derived<MenuEntry[]>([...FORMATS.map((item) => ({ id: `export-${item.format}`, label: item.label, icon: 'download', keepCase: true, hint: $_(item.key).split(' · ')[1] ?? '', disabled: busy, onSelect: () => void exportFile(item.format) }) satisfies MenuEntry),
+		{ id: 'print', label: $_('office.sheets.print'), icon: 'print', shortcut: 'Ctrl P', hint: $_('office.sheets.print_help'), disabled: busy, onSelect: () => void table?.print() }]);
 	/** One thing this server doesn't take would hold up the whole spreadsheet, so the share dialog names it first. */
 	async function obstacle(): Promise<string | null> {
 		const source = active;
@@ -234,7 +236,7 @@
 			<div class="sheets-page">
 				<LoadLine active={busy} label={$_('office.sheets.working')} class="sheets-line" />
 				{@render status()}
-				<SheetsGrid session={active} onselection={(anchor) => (selectionAnchor = anchor)} onactivesheet={(id) => (activeSheetId = id)} {focusAnchor} />
+				<SheetsGrid bind:this={table} session={active} onselection={(anchor) => (selectionAnchor = anchor)} onactivesheet={(id) => (activeSheetId = id)} {focusAnchor} />
 			</div>
 		</ArtifactShell>
 	{/key}

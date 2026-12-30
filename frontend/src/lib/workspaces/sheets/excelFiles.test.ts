@@ -135,7 +135,7 @@ describe('a file and back', () => {
 	});
 	test('amounts and days that show as text leave as numbers, and no column is too narrow for them', async () => {
 		const book = fresh();
-		for (const [name, input] of Object.entries({ A1: '1,200.50', A2: '2026-12-30', A3: '50%', A4: "'640", A5: '00123', B1: '1234567', B2: '=SUM(A1,B1)' })) book.type(name, input);
+		for (const [name, input] of Object.entries({ A1: '1,200.50', A2: '2026-12-30', A3: '50%', A4: "'640", A5: '00123', B1: '1234567', B2: '=SUM(A1,B1)', C1: 'words' })) book.type(name, input);
 		book.look('B1', { format: 'currency', currency: 'THB' });
 		const { bytes } = await save(book), read = XLSX.read(bytes, { type: 'array', cellNF: true, cellStyles: true }).Sheets.Budget;
 		expect([read.A1.v, read.A2.v, read.A3.v, read.A4.v, read.A5.v]).toEqual([1200.5, 46386, 0.5, '640', '00123']);

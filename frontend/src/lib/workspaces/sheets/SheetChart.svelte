@@ -48,13 +48,13 @@
             <p class="sheet-chart__empty">{$_('office.sheets.chart_needs_long')}</p>
         {:else if kind==='pie'}
             <div class="sheet-chart__body sheet-chart__body--pie">
-                <svg viewBox="0 0 200 200" role="img" aria-label={summary}>{#each parts as part,index}{#if part.path}<path d={part.path} style:fill={colors[index%colors.length]} class="sheet-chart__slice"><title>{data.labels[index]}: {format(data.series[0].values[index]??0)} ({percent(part.share)})</title></path>{/if}{/each}</svg>
+                <svg class="sheet-chart__drawing" viewBox="0 0 200 200" role="img" aria-label={summary}>{#each parts as part,index}{#if part.path}<path d={part.path} style:fill={colors[index%colors.length]} class="sheet-chart__slice"><title>{data.labels[index]}: {format(data.series[0].values[index]??0)} ({percent(part.share)})</title></path>{/if}{/each}</svg>
                 <ul class="sheet-chart__legend">{#each parts as part,index}<li><span class="sheet-chart__key" style:background-color={colors[index%colors.length]}></span><span class="sheet-chart__name">{data.labels[index]}</span><span class="sheet-chart__value">{format(data.series[0].values[index]??0)}</span><span class="sheet-chart__share">{percent(part.share)}</span></li>{/each}{#if (data.series[0].values).some(value=>(value??0)<0)}<li class="sheet-chart__hint">{$_('office.sheets.chart_pie_note')}</li>{/if}</ul>
             </div>
         {:else}
             <div class="sheet-chart__body" bind:clientWidth={width}>
                 {#if data.series.length>1||data.series[0].name}<ul class="sheet-chart__names">{#each data.series as one,index}<li><span class="sheet-chart__key" style:background-color={colors[index%colors.length]}></span>{one.name||index+1}</li>{/each}</ul>{/if}
-                <svg viewBox={`0 0 ${width} ${HEIGHT}`} width={width} height={HEIGHT} role="img" aria-label={summary}>
+                <svg class="sheet-chart__drawing" viewBox={`0 0 ${width} ${HEIGHT}`} width={width} height={HEIGHT} role="img" aria-label={summary}>
                     {#each lines as line}<line x1={left} x2={width-8} y1={y(line)} y2={y(line)} class="sheet-chart__axis" class:zero={line===0}/><text x={left-8} y={y(line)+4} text-anchor="end">{format(line)}</text>{/each}
                     {#each data.labels as label,index}{#if index%every===0}<text x={middle(index)} y={HEIGHT-6} text-anchor="middle">{cut(label)}</text>{/if}{/each}
                     {#if kind==='bar'}
