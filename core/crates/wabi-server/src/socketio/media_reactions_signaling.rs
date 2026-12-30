@@ -918,7 +918,7 @@ async fn on_call_recording_set_active(
     }
     recording_presence_keep_told(&socket_id, audience.clone());
     let untold = broadcast_recording_presence(&io, &entry, true, audience.clone()).await;
-    let untold = untold_in_the_call(&state, &entry, untold).await;
+    let untold = untold_in_the_call(&state, &io, &entry, untold).await;
     let recording_id = entry.recording_id.clone();
     // What an earlier announcement named and this one doesn't (another room,
     // group → channel) ends for everyone who was told it started, so no stale
@@ -1019,7 +1019,8 @@ fn tell_when_there_is_room(device: SocketRef, entry: &RecordingPresenceEntry, ch
                     if emit_recording_presence(&device, &entry, channel_id.as_deref(), active) { untold_devices().remove(&one); }
                 });
             }
-            untold_devices().remove(&one);
+            // Told: that took it out already, and by now it may stand there again for the next word.
+            if !device.connected() { untold_devices().remove(&one); }
         });
     }
     one
@@ -1027,15 +1028,16 @@ fn tell_when_there_is_room(device: SocketRef, entry: &RecordingPresenceEntry, ch
 
 /// Those of `untold` that are in the recorded call themselves. Another device of
 /// the same person, asleep in a pocket, holds nothing up.
-async fn untold_in_the_call(state: &SioState, entry: &RecordingPresenceEntry, untold: Vec<(SocketRef, Untold)>) -> Vec<Untold> {
+async fn untold_in_the_call(state: &SioState, io: &SocketIo, entry: &RecordingPresenceEntry, untold: Vec<(SocketRef, Untold)>) -> Vec<Untold> {
     if untold.is_empty() { return Vec::new(); }
     let voice = state.voice_channels.read().await;
     let groups = state.group_call_sessions.read().await;
     untold.into_iter().filter(|(device, one)| {
         if one.person == entry.stable_id { return false; }
         if entry.scope == "direct" {
-            return device.extensions.get::<Answered>().is_some_and(|answered| answered.0 == entry.stable_id)
-                || device.extensions.get::<Ringing>().is_some_and(|ringing| ringing.0 == entry.stable_id);
+            // A device that came back over a new connection has no mark: then it may be any of them.
+            return in_direct_call_with(device, &entry.stable_id)
+                || !io.within(one.person.clone()).sockets().iter().any(|other| in_direct_call_with(other, &entry.stable_id));
         }
         voice.get(&one.channel).is_some_and(|members| members.iter().any(|member| member.socket_id == one.device))
             || groups.get(&one.channel).is_some_and(|group| group.connected_participants.contains_socket(&one.person, &one.device))
@@ -1108,7 +1110,11 @@ async fn broadcast_recording_presence(
         }
         for person in rooms {
             for device in io.within(person.clone()).sockets() {
-                if emit_recording_presence(&device, entry, channel_id, active) { continue; }
+                // Another device of the recorder may start or stop at this moment. What is true now
+                // is said, and said under the lock, so the last word is right.
+                let mut told = false;
+                recording_presence_now(entry, channel_id.unwrap_or(""), &person, |active| told = emit_recording_presence(&device, entry, channel_id, active));
+                if told { continue; }
                 let one = tell_when_there_is_room(device.clone(), entry, channel_id, &person);
                 untold.push((device, one));
             }

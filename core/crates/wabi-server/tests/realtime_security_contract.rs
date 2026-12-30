@@ -3471,6 +3471,41 @@ async fn a_direct_recording_is_told_to_the_person_in_that_call() {
     assert!(!elsewhere.events.iter().any(|event| event[0] == CHANGED), "told of a call they are not in");
 }
 
+/// Starts the same recording again and again until the server says no, because the line of somebody in
+/// the call is full.
+async fn start_until_no(recorder: &mut SocketClient, record: Value) {
+    for _ in 0..200 {
+        let answer = recorder.asked("call-recording-set-active", record.clone()).await;
+        if answer["ok"] != true { return assert_eq!(answer["error"], "not everybody could be told", "{answer}"); }
+        recorder.events.clear();
+    }
+    panic!("it always said yes");
+}
+
+/// The same in a direct call, whoever of the two records.
+#[tokio::test]
+async fn a_direct_recording_waits_for_the_other_one_in_the_call() {
+    let _alone = no_other_recordings().await;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    accounts(&state).await;
+    // Account numbers no other test here uses for a direct call.
+    let mut people = Vec::new();
+    for n in 0..64 { people.push(state.wdb.create_user(&format!("person {n}"), None, "registered-test-hash").await.unwrap()); }
+    let app = app(&state);
+    for (caller, called, caller_records) in [(people[60], people[61], false), (people[62], people[63], true)] {
+        let mut calls = SocketClient::connect(&app, &jwt(&state, &claims(caller, false))).await;
+        let mut takes = SocketClient::connect(&app, &jwt(&state, &claims(called, false))).await;
+        calls.emit("call-initiate", json!({"targetUserId": format!("user-{called}"), "requestId": "one"})).await;
+        calls.event("call-ringing").await;
+        takes.event("call-incoming").await;
+        takes.emit("call-answer", json!({"callerId": format!("user-{caller}")})).await;
+        calls.event("call-accepted").await;
+        let (recorder, peer) = if caller_records { (&mut calls, called) } else { (&mut takes, caller) };
+        start_until_no(recorder, json!({"active": true, "scope": "direct", "recordingId": format!("by-{peer}"), "peerId": format!("user-{peer}")})).await;
+    }
+}
+
 /// Somebody in the call has a line that takes nothing more: nothing is recorded before they are told.
 /// Afterwards they are told how things are by then. And a stop that came first keeps its start out.
 #[tokio::test]
@@ -3495,13 +3530,7 @@ async fn a_recording_waits_for_somebody_who_cannot_be_told() {
     let record = |id: &str, active: bool| json!({"active": active, "scope": "channel", "recordingId": id});
 
     // Nobody fetches for `other` meanwhile, so its line fills up.
-    let mut answer = json!(null);
-    for _ in 0..200 {
-        answer = recorder.asked("call-recording-set-active", record("one", true)).await;
-        if answer["ok"] != true { break; }
-        recorder.events.clear();
-    }
-    assert_eq!((&answer["ok"], &answer["error"]), (&json!(false), &json!("not everybody could be told")), "{answer}");
+    start_until_no(&mut recorder, record("one", true)).await;
     assert_eq!(recorder.asked("call-recording-set-active", record("one", false)).await["ok"], true);
     // Many old ones were waiting. The last word is that nobody records.
     async fn last_word(client: &mut SocketClient, active: bool) {

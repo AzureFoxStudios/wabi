@@ -427,6 +427,16 @@ struct Ringing(String);
 #[derive(Clone)]
 struct Answered(String);
 
+/// Who took the call this device made. The other devices of the account are not in it.
+#[derive(Clone)]
+struct Called(String);
+
+/// Whether this device is in a direct call with `peer`, or was in the last one of these two.
+fn in_direct_call_with(device: &SocketRef, peer: &str) -> bool {
+    device.extensions.get::<Answered>().is_some_and(|answered| answered.0 == peer)
+        || device.extensions.get::<Called>().is_some_and(|called| called.0 == peer)
+}
+
 /// One device of this account took or declined the call: the account's other devices stop ringing.
 /// The device that acted is left out, so its own call is never taken for a cancelled one.
 async fn stop_ringing_elsewhere(socket: &SocketRef, stable_id: &str, caller_id: &str, channel_id: Option<&str>) {
@@ -551,11 +561,17 @@ async fn on_call_answer(socket: SocketRef, data: Value, state: SioState, io: Soc
                 if device.extensions.get::<Answered>().is_some_and(|answered| answered.0 == *peer) {
                     device.extensions.remove::<Answered>();
                 }
+                if device.extensions.get::<Called>().is_some_and(|called| called.0 == *peer) {
+                    device.extensions.remove::<Called>();
+                }
             }
         }
         socket.extensions.insert(Answered(caller_id.clone()));
         stop_ringing_elsewhere(&socket, &my_stable_id, &caller_id, None).await;
         for device in io.within(caller_id.clone()).sockets() {
+            if device.extensions.get::<Ringing>().is_some_and(|ringing| ringing.0 == my_stable_id) {
+                device.extensions.insert(Called(my_stable_id.clone()));
+            }
             device.extensions.remove::<Ringing>();
         }
 
