@@ -186,8 +186,8 @@ export async function photograph(page, given, { margin = MARGIN, widest = WIDEST
 	const clip = whole ? boxes[0] : cutOut(boxes, page.viewportSize(), margin, await lookAround(page, boxes), widest);
 	const png = await page.screenshot({ clip, caret: 'hide' });
 	const colours = await page.evaluate(() => { const theme = getComputedStyle(document.documentElement); return { paper: theme.getPropertyValue('--w-bg'), ink: theme.getPropertyValue('--w-text') }; });
-	const { from, to } = hull(boxes);
-	const around = whole ? null : { left: from.x - clip.x, right: clip.x + clip.width - to.x, above: from.y - clip.y, below: clip.y + clip.height - to.y };
+	const { from, to } = hull(boxes), room = (length) => Math.max(0, length); // a part that goes on outside has no room there
+	const around = whole ? null : { left: room(from.x - clip.x), right: room(clip.x + clip.width - to.x), above: room(from.y - clip.y), below: room(clip.y + clip.height - to.y) };
 	return { png, clip, around, width: clip.width, height: clip.height, ...colours };
 }
 
