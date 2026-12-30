@@ -303,8 +303,7 @@ pub fn recording_presence_take_over(socket_id: &str, stable_id: &str, recording_
 }
 
 /// Tell somebody who comes in as `stable_id` of the recordings running in
-/// `channel_id`, each named for that room only. Their stop will tell them too:
-/// `tell` runs under the lock, so a stop at this moment comes after it.
+/// `channel_id`, each named for that room only. Their stop will tell them too.
 pub fn recording_presence_enter(channel_id: &str, stable_id: &str, mut tell: impl FnMut(&RecordingPresenceEntry)) {
     let mut map = recording_presence_map().write().expect("recording presence lock");
     for entry in map.values_mut().filter(|entry| entry.channel_ids.iter().any(|id| id == channel_id)) {

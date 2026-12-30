@@ -13,6 +13,7 @@ import { getStoredDbUserId } from './authSession';
 import { io } from 'socket.io-client';
 import type { Socket } from 'socket.io-client';
 import { browser } from '$app/environment';
+import { tick } from 'svelte';
 import { get } from 'svelte/store';
 import { authStore } from './authStore';
 import { getServerUrl, normalizeServerUrl } from './serverUrl';
@@ -552,7 +553,9 @@ export class SocketManager {
 			auth: {
 				token: token || undefined,
 				sessionId: !token ? sessionId || undefined : undefined,
-				presence: getStoredPresence()
+				presence: getStoredPresence(),
+				// This page answers when it has put up the sign that a call is recorded.
+				showsRecording: true
 			},
 			forceNew: true
 		});
@@ -1733,7 +1736,7 @@ export class SocketManager {
 			scope?: string;
 			channelIds?: string[];
 			recorder?: { userId?: string; username?: string; profilePicture?: string };
-		}) => {
+		}, isUp?: (up: boolean) => void) => {
 			if (typeof payload?.active !== 'boolean') return;
 			if (!payload.recorder?.userId) return;
 			const scope = payload.scope;
@@ -1744,6 +1747,8 @@ export class SocketManager {
 				channelIds: payload.channelIds ?? [],
 				recorder: payload.recorder
 			});
+			// Nobody records before every page in the call has said this.
+			if (isUp) void tick().then(() => isUp(true));
 		});
 
 		on('webrtc-offer', (payload: { channelId?: string; requestId?: string; senderId?: string; username?: string; offer?: RTCSessionDescriptionInit }) => {

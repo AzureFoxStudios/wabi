@@ -9,10 +9,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use socketioxide::{
+    ack::AckStream,
     extract::{AckSender, Data, SocketRef, State},
     handler::ConnectHandler,
     layer::SocketIoLayer,
-    SendError, SocketError, SocketIo,
+    AckError, SendError, SocketError, SocketIo,
 };
 use tokio::sync::{Mutex as TokioMutex, RwLock};
 use tracing::{info, warn};
@@ -689,6 +690,9 @@ async fn authorize_socket_identity(
     socket.extensions.insert(AuthToken(token));
     if let Some(presence) = auth.get("presence").and_then(Value::as_str) {
         socket.extensions.insert(HandshakePresence(UserPresence::parse(presence)));
+    }
+    if auth.get("showsRecording") == Some(&Value::Bool(true)) {
+        socket.extensions.insert(ConfirmsSigns);
     }
     Ok(())
 }

@@ -731,6 +731,7 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
     crate::api::voice_policy::remove_socket_admissions(&state.app.config.data_dir, &socket_id);
     crate::api::voice_self_state::remove_socket(&socket_id);
     wabidb_header_cache_forget_socket(&socket_id);
+    signs_forget_device(&socket_id);
     let departed_stable = get_my_stable_id(&socket, &state.app.config.jwt_secret);
     let account_still_connected = io.sockets().iter().any(|other|
         other.id != socket.id && other.connected()

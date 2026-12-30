@@ -114,6 +114,8 @@ struct SocketClient {
     sid: String,
     socket_id: String,
     events: Vec<Value>,
+    /// Answers what the server asks an answer to, as a page does.
+    answers: bool,
 }
 
 /// How long [`SocketClient::event`] waits for one named event, across every
@@ -165,6 +167,10 @@ impl SocketClient {
     }
 
     async fn namespace(app: &Router, token: &str) -> (Self, String) {
+        Self::namespace_as(app, json!({"token": token})).await
+    }
+
+    async fn namespace_as(app: &Router, auth: Value) -> (Self, String) {
         let open = Self::transport(
             app,
             Method::GET,
@@ -178,12 +184,13 @@ impl SocketClient {
             sid: open["sid"].as_str().unwrap().into(),
             socket_id: String::new(),
             events: vec![],
+            answers: false,
         };
         Self::transport(
             app,
             Method::POST,
             &client.path(),
-            format!("40{}", json!({"token": token})),
+            format!("40{auth}"),
         )
         .await;
         let result = client.namespace_answer().await;
@@ -214,7 +221,11 @@ impl SocketClient {
     }
 
     async fn connect(app: &Router, token: &str) -> Self {
-        let (mut client, result) = Self::namespace(app, token).await;
+        Self::connect_as(app, json!({"token": token})).await
+    }
+
+    async fn connect_as(app: &Router, auth: Value) -> Self {
+        let (mut client, result) = Self::namespace_as(app, auth).await;
         assert!(result.starts_with("40"), "{result}");
         client
             .emit("join", json!("client-supplied identity is ignored"))
@@ -276,7 +287,11 @@ impl SocketClient {
                     Self::exchange(&self.app, Method::GET, &self.path(), String::new()).await;
                 for packet in result.split('\u{1e}') {
                     if let Some(event) = packet.strip_prefix("42") {
+                        let (asked, event) = event.split_at(event.find('[').unwrap());
                         self.events.push(serde_json::from_str(event).unwrap());
+                        if self.answers && !asked.is_empty() {
+                            Self::transport(&self.app, Method::POST, &self.path(), format!("43{asked}[true]")).await;
+                        }
                     } else if let Some(answer) = packet.strip_prefix("437") {
                         let answer: Value = serde_json::from_str(answer).unwrap();
                         self.events.push(json!(["answer 7", answer[0]]));
@@ -3480,6 +3495,45 @@ async fn start_until_no(recorder: &mut SocketClient, record: Value) {
         recorder.events.clear();
     }
     panic!("it always said yes");
+}
+
+/// A page that can say so is asked whether the sign is up, and the one who records gets no yes before.
+#[tokio::test]
+async fn a_recording_begins_when_the_others_see_the_sign() {
+    let _alone = no_other_recordings().await;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let room = state.wdb.create_channel("room far away", ChannelKind::Voice, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&room, member, MemberRole::Member).await.unwrap();
+    let app = app(&state);
+    let showing = json!({"token": jwt(&state, &claims(owner, false)), "showsRecording": true});
+    let mut recorder = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut other = SocketClient::connect_as(&app, showing.clone()).await;
+    // It never answers, but isn't in the call.
+    let _asleep = SocketClient::connect_as(&app, showing).await;
+    for client in [&mut recorder, &mut other] {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        client.event("voice-channel-admitted").await;
+    }
+    const CHANGED: &str = "call-recording-presence-changed";
+    let record = |id: &str, active: bool| json!({"active": active, "scope": "channel", "recordingId": id});
+
+    let answer = recorder.asked("call-recording-set-active", record("one", true)).await;
+    assert_eq!((&answer["ok"], &answer["error"]), (&json!(false), &json!("not everybody could be told")), "{answer}");
+    recorder.asked("call-recording-set-active", record("one", false)).await;
+    for active in [true, false] { assert_eq!(other.event(CHANGED).await["active"], active); }
+
+    other.answers = true;
+    let (answer, sign) = tokio::join!(recorder.asked("call-recording-set-active", record("two", true)), other.event(CHANGED));
+    assert_eq!((&answer["ok"], &answer["rooms"], &sign["active"]), (&json!(true), &json!([room]), &json!(true)), "{answer}");
+
+    // It is up: announcing the same recording again waits for nobody.
+    other.answers = false;
+    assert_eq!(recorder.asked("call-recording-set-active", record("two", true)).await["ok"], true);
+    // After a stop it is down, and the next one asks again.
+    recorder.asked("call-recording-set-active", record("two", false)).await;
+    assert_eq!(recorder.asked("call-recording-set-active", record("three", true)).await["ok"], false);
 }
 
 /// The same in a direct call, whoever of the two records.

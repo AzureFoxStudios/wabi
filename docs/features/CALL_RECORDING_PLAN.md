@@ -35,8 +35,11 @@ Nothing is recorded while the others can't see who records.
   seconds it pauses, and goes on when the sign is confirmed again. If the call itself doesn't come back
   it ends, and what was recorded is saved. A direct call ends for the other person as soon as the server
   notices the loss and is not taken up again, so there the recording ends when the connection is back.
-- Is somebody's line so slow that the server can't put the word in it, it tries again until they are told.
-  The answer to the page waits up to four seconds for people in the call, and without them there is no yes.
+- **The others really see it.** Every page in the call says when it has put the sign up, and only then does the
+  one who records get a yes. The server waits four seconds for that; without it nothing is recorded. A page
+  from before this update shows the sign but can't say so: there it counts that the word was sent. Another
+  device of the same person that isn't in the call holds nothing up.
+- If somebody's line is so full that the word doesn't fit in, the server tries again until they are told.
 - Leaving a room or a group call takes the sign there down, whatever the page says.
 - A server from before this can't keep the sign up or tell people who come in later. There the page
   records nothing and says why (it goes by `signLastsMs` in the server's answer).
