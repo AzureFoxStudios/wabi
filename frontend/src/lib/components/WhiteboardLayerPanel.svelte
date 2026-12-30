@@ -2,11 +2,12 @@
 	import { _ } from '$lib/i18n';
 	import WhiteboardLayerThumbnail from './WhiteboardLayerThumbnail.svelte';
 	import { boardStore, layers, selection, activeLayerId } from '$lib/whiteboard/boardStore';
-	import { sortWhiteboardLayers, WHITEBOARD_BLEND_MODES, blendModeLabel } from '$lib/whiteboard/layers';
+	import { MAX_WHITEBOARD_LAYERS, sortWhiteboardLayers, WHITEBOARD_BLEND_MODES, blendModeLabel } from '$lib/whiteboard/layers';
 
 	$: stackLayers = [...sortWhiteboardLayers($layers)].reverse();
 	$: activeLayer = stackLayers.find((layer) => layer.id === $activeLayerId) || stackLayers[0] || null;
 	$: selectedCount = $selection.size;
+	$: noMore = stackLayers.length >= MAX_WHITEBOARD_LAYERS;
 	let draggedLayerId = '';
 	let renamingLayerId = '';
 	let renameValue = '';
@@ -101,10 +102,11 @@
 			<div class="layer-panel-subtitle">{stackLayers.length} {stackLayers.length === 1 ? 'layer' : 'layers'}</div>
 		</div>
 		<div class="layer-add-actions" role="group" aria-label={$_('wb.add_layer')}>
-			<button type="button" class="w-btn w-btn--sm" on:click={() => createLayer('vector')}>{$_('wb.add_vector')}</button>
-			<button type="button" class="w-btn w-btn--sm" on:click={() => createLayer('raster')}>{$_('wb.add_paint')}</button>
+			<button type="button" class="w-btn w-btn--sm" disabled={noMore} on:click={() => createLayer('vector')}>{$_('wb.add_vector')}</button>
+			<button type="button" class="w-btn w-btn--sm" disabled={noMore} on:click={() => createLayer('raster')}>{$_('wb.add_paint')}</button>
 		</div>
 	</header>
+	{#if noMore}<p class="layer-no-more" role="status">{$_('wb.no_more_layers', { values: { count: MAX_WHITEBOARD_LAYERS } })}</p>{/if}
 
 	{#if activeLayer}
 		<section class="layer-inspector" aria-label={$_('wb.selected_layer')}>
@@ -209,7 +211,11 @@
 	.layer-panel-title {
 		display: none;
 	}
+	.layer-no-more {
+		margin: 0;
+	}
 	.layer-panel-subtitle,
+	.layer-no-more,
 	.inspector-kind,
 	.inspector-row span:first-child {
 		color: var(--w-mute);

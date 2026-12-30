@@ -492,9 +492,11 @@ it does not: the mark goes 0.7 seconds after the last sound (`heard` in
 `callingAudioMonitors.ts`). For the same reason "Muted" goes by what arrives over a
 direct connection (`Call.isAudioEnabled`), not by whether Wabi plays it.
 
-Two limits. The mark belongs to a person, not to a call: somebody who talks in a
-group call is also marked in a voice room where they only listen. And LiveKit keeps
-who speaks in `activeCalls`, which the call window reads and a voice room does not.
+Three limits. The mark belongs to a person, not to a call: somebody who talks in a
+group call is also marked in a voice room where they only listen. LiveKit keeps who
+speaks in `activeCalls`, which the call window reads and a voice room does not. And
+the Linux app's own sound engine (`WABI_NATIVE_VOICE=1`) marks people at a quieter
+sound (`AUDIBLE` in `crates/wabi-voice`).
 
 `frontend/scripts/call-people-browser-smoke.mjs` checks this in real browser pages,
 without LiveKit. One of them has no `RTCPeerConnection`, as the Linux app.

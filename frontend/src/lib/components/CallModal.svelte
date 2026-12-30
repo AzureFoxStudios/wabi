@@ -2,7 +2,9 @@
 	import { bindMediaStream } from '$lib/mediaStreamBinding';
 	import { _ } from '$lib/i18n';
 	import { fade } from 'svelte/transition';
-	import { socket, getSocket, users, currentUser, currentChannel, channels, voiceChannelMembers } from '$lib/socket';
+	import { socket, getSocket, users, serverMembers, currentUser, currentChannel, channels, switchChannel, voiceChannelMembers } from '$lib/socket';
+	import { personById } from '$lib/callPeople';
+	import { authSessionGeneration } from '$lib/authSession';
 	import { brandName } from '$lib/branding';
 	import { layoutStore } from '$lib/layoutStore';
 	import {
@@ -37,6 +39,7 @@
 		listeningVoiceChannels,
 		connectionState,
 		callTransportState,
+		callConnectionDiagnostics,
 		spatialAudioRuntimeStatus,
 		spatialAudioDiagnostics,
 		speakingUsers,
@@ -88,7 +91,8 @@
 	} from '$lib/callRecordingPresence';
 	import { callRecordingState, startCallRecording, stopCallRecording, confirmLeaveWhileRecording } from '$lib/callRecording';
 	import { showCallNotification, playCallRingtone, stopCallRingtone } from '$lib/notifications';
-	import { openWhiteboardSurface, queueWhiteboardImport } from '$lib/whiteboard/whiteboardSurface';
+	import { queueWhiteboardImport } from '$lib/whiteboard/whiteboardSurface';
+	import { boardOfCall } from '$lib/callBoard';
 	import {
 		PRESENTER_OVERLAY_COLORS,
 		PRESENTER_OVERLAY_WIDTHS,
@@ -101,8 +105,10 @@
 	import { followStreamBottom, streamScrollerFor } from './chat/composerGeometry';
 	import CallStage from './CallStage.svelte';
 	import { callSessions, focusedCallSessionId } from '$lib/callSessionManager';
+	import { CALL_ROUTE_LABELS, callRoute } from '$lib/callRoute';
 	import { callConnectionDetailsOpen, leaveCall as leaveViewedCall, openConnectionDetails } from '$lib/callSurfaces';
-	import { activeWorkspaceView } from '$lib/workspaceNavigationState';
+	import { activeWorkspaceView, selectWorkspaceView } from '$lib/workspaceNavigationState';
+	import { workspaceViewSelect } from '$lib/workspaceViewBridge';
 	import CallControls from './CallControls.svelte';
 	import IncomingCallModal from './IncomingCallModal.svelte';
 	import OutgoingCallModal from './OutgoingCallModal.svelte';
@@ -221,6 +227,7 @@
 		return $focusedCallSessionId ? $callSessions.get($focusedCallSessionId) : null;
 	})();
 	$: hasChannelStage = Boolean(stageSession && stageSession.kind === 'channel');
+	$: stageRoute = callRoute(stageSession?.transport, $callConnectionDiagnostics);
 	// Channel stage counts as a live surface even when the legacy isInCall
 	// flag is false (listen-only joins never set it).
 	$: callSurfaceLive = $isInCall || hasChannelStage;
@@ -297,6 +304,7 @@
 			id: 'connection-details',
 			label: $_('call_modal.opt_connection_details'),
 			icon: 'signal',
+			hint: stageRoute ? $_(CALL_ROUTE_LABELS[stageRoute]) : undefined,
 			onSelect: openConnectionDetails
 		},
 		{ id: 'dev', type: 'kicker', label: $_('call_modal.opt_developer'), hidden: !isDevBuild },
@@ -454,14 +462,6 @@
 		(presenterOverlayRedoByTile[activePresenterOverlayTileId]?.length || 0) > 0;
 	$: presenterOverlayActiveLabel =
 		(activePresenterOverlayTileId && tileById.get(activePresenterOverlayTileId)?.label) || $_('call_modal.screen');
-	// Transport and route details are developer diagnostics (dev builds only, §9.4).
-	$: devRouteText = !isDevBuild
-		? ''
-		: $callMode === 'direct' && $isInCall
-			? $callTransportState.reason === 'direct_call_turn_unconfigured'
-				? $_('call_modal.dev_route_stun_only')
-				: $_('call_modal.dev_route_p2p')
-			: '';
 	$: ringingMenuItems = ringingMenuTarget
 		? ([
 			{
@@ -649,19 +649,32 @@
 		}
 	}
 
-	function resolveWhiteboardCaptureChannelId(): string {
-		return $activeVoiceChannel?.id || $currentChannel;
+	const NO_BOARD_WORDS = {
+		'no-chat': 'call_modal.board_no_chat', encrypted: 'call_modal.board_encrypted',
+		'not-readable': 'call_modal.board_not_readable', unknown: 'call_modal.board_unknown'
+	};
+	/** Whose board this call uses. Says why when it has none. `sends`: a picture is to go there. */
+	async function boardOfThisCall(session: typeof stageSession, sends = false): Promise<string | null> {
+		const signIn = authSessionGeneration();
+		const board = await boardOfCall(session, $channels, sends);
+		if (authSessionGeneration() !== signIn) return null;
+		if ('channelId' in board) return board.channelId;
+		setCaptureFeedback($_(NO_BOARD_WORDS[board.none]));
+		return null;
 	}
 
-	function openWhiteboardFromCall(): void {
-		const channelId = resolveWhiteboardCaptureChannelId();
-		if (!channelId) {
-			setCaptureFeedback($_('call_modal.open_channel_wb'));
-			return;
-		}
-		currentChannel.set(channelId);
-		openWhiteboardSurface(channelId);
-		setCaptureFeedback($_('call_modal.wb_opened'));
+	async function openWhiteboardFromCall(): Promise<void> {
+		const session = stageSession, place = stagePlace;
+		setCaptureFeedback($_('common.loading'));
+		const channelId = await boardOfThisCall(session);
+		if (!channelId) return;
+		setCaptureFeedback('');
+		// Whoever has hung up or gone somewhere else while the server was asked stays there.
+		if (stageSession?.id !== session?.id || stagePlace !== place) return;
+		switchChannel(channelId);
+		if ($currentChannel !== channelId) return; // no longer in that group
+		// The shell's own way: it comes in front of Calls, a private chat or Server home, and docks the call.
+		($workspaceViewSelect ?? selectWorkspaceView)('whiteboard');
 	}
 
 	function clearCaptureFeedbackTimer(): void {
@@ -684,7 +697,8 @@
 		if (!callStageElement) return null;
 		return (
 			callStageElement.querySelector('.media-tile.hero video.tile-video.contain') ||
-			callStageElement.querySelector('video.tile-video.contain')
+			callStageElement.querySelector('video.tile-video.contain') ||
+			callStageElement.querySelector('.cstage-hero-item video') // a voice room, see CallStage
 		) as HTMLVideoElement | null;
 	}
 
@@ -836,12 +850,7 @@
 
 	async function handleCaptureToWhiteboard() {
 		if (captureBusy) return;
-		const channelId = resolveWhiteboardCaptureChannelId();
-		if (!channelId) {
-			setCaptureFeedback($_('call_modal.open_channel_capture'));
-			return;
-		}
-
+		const session = stageSession;
 		const video = findScreenCaptureVideo();
 		if (!video || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
 			setCaptureFeedback($_('call_modal.no_frame'));
@@ -869,13 +878,16 @@
 						else reject(new Error('Unable to serialize captured frame.'));
 					}, 'image/png');
 				});
-			openWhiteboardSurface(channelId);
+			// Asked after the picture is taken: it is the one that was on the screen when the button was pressed.
+			const channelId = await boardOfThisCall(session, true);
+			if (!channelId) return;
 			queueWhiteboardImport(
 				channelId,
 				new File([blob], `whiteboard-capture-${Date.now()}.png`, { type: 'image/png' }),
 				'capture'
 			);
-			setCaptureFeedback($_('call_modal.capture_queued'));
+			// That board may lie open under the call: then the picture goes up now.
+			setCaptureFeedback($_($currentChannel === channelId && $activeWorkspaceView === 'whiteboard' ? 'call_modal.capture_goes_up' : 'call_modal.capture_queued'));
 		} catch (error) {
 			console.warn('[CallModal] capture to whiteboard failed:', error);
 			setCaptureFeedback(CAPTURE_FAILED_WORDS);
@@ -1091,7 +1103,7 @@
 	function personOf(tile: RenderTile): { avatarUrl: string | null; color: string | undefined; initial: string } {
 		const user = tile.isLocal
 			? $currentUser
-			: $users.find((entry) => entry.id === tile.participantId) ?? $users.find((entry) => entry.username === tile.label);
+			: personById([...$users, ...$serverMembers], tile.participantId) ?? $users.find((entry) => entry.username === tile.label);
 		return { avatarUrl: user?.profilePicture || null, color: user?.color || undefined, initial: (user?.username || tile.label).charAt(0).toUpperCase() };
 	}
 
@@ -1357,9 +1369,9 @@
 							<dd>{$callTransportState.activeTransport}{$callTransportState.isFallback ? ` (${$_('call_modal.dev_fallback')})` : ''}</dd>
 							<dt>{$_('call_modal.dev_spatial')}</dt>
 							<dd>{$spatialAudioRuntimeStatus.effectiveMode}, {$_('call_modal.dev_sources', { values: { count: $spatialAudioDiagnostics.totalSources } })}</dd>
-							{#if devRouteText}
+							{#if stageRoute}
 								<dt>{$_('call_modal.dev_route')}</dt>
-								<dd>{devRouteText}</dd>
+								<dd>{$_(CALL_ROUTE_LABELS[stageRoute])}</dd>
 							{/if}
 							{#if relayAudioDiag}
 								<dt>{$_('call_modal.dev_audio_relay')}</dt>

@@ -76,6 +76,18 @@ test('a dead line gets no more than one window of pictures, and a new connection
 	stop();
 });
 
+test('a server that loses its answers while the line is dead does not end the measuring', () => {
+	const { talk, line, calls, stop } = world({ rate: 100_000, delay: 50 });
+	talk(5_000);
+	line.answers = false; // what does not get out waits at the server, up to a limit
+	talk(30_000);
+	line.answers = true;
+	talk(3_000);
+	expect(calls.late()).toBeLessThan(400);
+	expect(talk(5_000).perSecond).toBeGreaterThan(20_000);
+	stop();
+});
+
 test('a server from before the marks still gets the pictures', () => {
 	const { talk, calls, stop } = world({ rate: 5_000_000, delay: 50, answers: false });
 	talk(7_000);

@@ -237,7 +237,10 @@
       "password_mismatch": "Las contraseñas no coinciden",
       "registration_failed": "No se pudo crear la cuenta",
       "username_password_required": "Usuario y contraseña son obligatorios",
-      "login_failed": "No se pudo iniciar sesión"
+      "login_failed": "No se pudo iniciar sesión",
+      "no_answer": "El servidor no respondió a tiempo. Puede que la señal sea débil: inténtalo otra vez.",
+      "no_answer_account": "El servidor no respondió a tiempo. Puede que tu cuenta ya exista: pulsa el botón otra vez y Wabi lo comprueba.",
+      "no_answer_guest": "El servidor no respondió a tiempo. Puede que la señal sea débil: inténtalo otra vez. Si tu nombre ya está ocupado, fuiste tú hace un momento: elige otro."
     },
     "qr": {
       "open_modal": "Unirse con código QR",
@@ -520,6 +523,7 @@
       "retrying": "Reintentando…",
       "retry": "Reintentar"
     },
+    "not_here_yet": "Ahora no hay conexión y los mensajes de esta sala no están en este dispositivo. Aparecerán en cuanto haya señal.",
     "pagination": {
       "loading": "Cargando…",
       "show_older_loaded": "Mostrar mensajes antiguos ya cargados",
@@ -584,7 +588,11 @@
     "new_kicker": "Nuevos",
     "sending": "Enviando…",
     "download_file": "Descargar {name}",
-    "opening_encrypted": "Abriendo este mensaje"
+    "opening_encrypted": "Abriendo este mensaje",
+    "no_crypto_send": "Este navegador no puede cifrar aquí, porque la dirección empieza por http. No se ha enviado nada.",
+    "no_crypto_edit": "Este navegador no puede cifrar aquí, porque la dirección empieza por http. El mensaje no ha cambiado.",
+    "no_crypto_locked_text": "Tiene cifrado experimental, y eso no funciona en una dirección que empieza por http. Usa un dispositivo en el que ya la hayas leído: uno nuevo solo abre lo que se envíe después de añadirlo.",
+    "no_crypto_browser": "A este navegador le falta lo que necesita el cifrado experimental. Usa otro navegador o la app de Wabi en un ordenador."
   },
   "context_menu": {
     "aria_label": "Acciones del mensaje",
@@ -1366,7 +1374,9 @@
     "show_connection_details": "Mostrar detalles de conexión durante las llamadas",
     "troubleshooting": "Solución de problemas",
     "route_server": "A través de este servidor",
-    "route_direct": "Directa (entre pares)",
+    "route_direct": "Directa entre vosotros",
+    "route_helper": "A través del ayudante de llamadas",
+    "route_unknown": "Todavía no se sabe",
     "empty_title": "No estás en una llamada",
     "empty_body": "Únete a una sala de voz desde la barra lateral o desde la lista de abajo.",
     "camera_no_relay": "Tu cámara no se pudo conectar. La llamada sigue sin ella.",
@@ -1376,7 +1386,9 @@
     "picture_off": "Conexión débil: sin imagen",
     "picture_gone": "No llega ninguna imagen",
     "picture_off_own": "Conexión débil: tu imagen está apagada para que pase la voz. Vuelve sola.",
-    "no_signal": "Sin señal ahora mismo"
+    "no_signal": "Sin señal ahora mismo",
+    "no_mic_http": "Aquí no hay llamadas: un navegador solo da el micrófono a una dirección https, y esta empieza por http. La app de Wabi en un ordenador sí puede llamar.",
+    "no_mic_browser": "Este navegador no le da a Wabi ni micrófono ni cámara. Prueba otro navegador o la app de Wabi en un ordenador."
   },
   "activity": {
     "all": "Todo",
@@ -1512,7 +1524,19 @@
       "export_xlsx": "XLSX · subconjunto compatible",
       "export_ods": "ODS · subconjunto compatible",
       "export_csv": "CSV · hoja activa",
-      "export_tsv": "TSV · hoja activa"
+      "export_tsv": "TSV · hoja activa",
+      "unchanged": "Tu hoja de cálculo no cambió.",
+      "server_older": "Este servidor usa una versión anterior de Wabi que aún no conoce {what}. Pide a quien lo administra que actualice Wabi.",
+      "server_silent": "Wabi aún no ha podido preguntar a este servidor si conoce {what}. Inténtalo de nuevo cuando haya conexión.",
+      "formula_long": "Esta fórmula es demasiado larga para una hoja de cálculo compartida. Repártela en dos celdas o suma un rango, como =SUM(A1:A50).",
+      "thing_underline": "el texto subrayado",
+      "thing_color": "los colores de texto",
+      "thing_color_rules": "el formato condicional",
+      "share_older": "Este servidor usa una versión anterior de Wabi que aún no conoce todo lo que hay en esta hoja de cálculo: {things}. Pide a quien lo administra que actualice Wabi y luego compártela.",
+      "share_long": "Una fórmula de {cell} es o fue demasiado larga para una hoja de cálculo compartida. Acórtala, descarga la hoja de cálculo como XLSX, abre ese archivo aquí y comparte esa.",
+      "rule_protected": "Parte de este rango está protegida. Solo el propietario puede darle color.",
+      "order_protected": "Este orden metería celdas protegidas en un rango con color o las sacaría de él. Solo el propietario puede aplicarlo.",
+      "restore_protected": "Esta hoja tiene celdas protegidas. Solo el propietario puede recuperarla."
     },
     "present": {
       "private_notes": "Notas privadas · este dispositivo",
@@ -1528,6 +1552,45 @@
     },
     "gate": {
       "turn_on": "Activar {tool}"
+    },
+    "trouble": {
+      "document": "este documento",
+      "sheets": "esta hoja de cálculo",
+      "present": "esta presentación",
+      "kept": "Tu trabajo sigue aquí, en este dispositivo.",
+      "export": "Exportar recuperación",
+      "refused": {
+        "title": "Este servidor no acepta algo de {file}",
+        "text": "Mientras tanto, lo que cambies se queda en este dispositivo y nadie más lo ve. Deshacer tus últimos pasos puede ayudar."
+      },
+      "protected": {
+        "title": "Cambiaste algo en un rango protegido",
+        "text": "Deshazlo o pide al propietario que quite la protección. Hasta entonces, lo que cambies se queda en este dispositivo y nadie más lo ve."
+      },
+      "readonly": {
+        "title": "Ahora no puedes cambiar {file}",
+        "text": "Lo que cambiaste se queda en este dispositivo y nadie más lo ve."
+      },
+      "later": {
+        "title": "Wabi no puede conectar con el servidor ahora",
+        "text": "Sigue trabajando. Tus cambios están guardados en este dispositivo y saldrán en cuanto el servidor responda."
+      },
+      "signin": {
+        "title": "Tu sesión está cerrada",
+        "text": "Vuelve a iniciar sesión. Hasta entonces, tus cambios se quedan en este dispositivo."
+      },
+      "gone": {
+        "title": "Ya no tienes acceso a {file}",
+        "text": "La copia de este dispositivo se queda, con todo lo que cambiaste."
+      },
+      "changed": {
+        "title": "Tus últimos cambios llegaron tarde",
+        "text": "El propietario congeló {file} o publicó una versión más nueva. Tus cambios siguen en este dispositivo. Haz una copia privada para conservarlos."
+      },
+      "device": {
+        "title": "Este dispositivo no pudo guardar tus últimos cambios",
+        "text": "No cierres esta ventana. Exportar recuperación te da un archivo con todo."
+      }
     }
   },
   "rail": {
@@ -1743,6 +1806,7 @@
     "add_layer": "Añadir capa",
     "add_vector": "+ Vectorial",
     "add_paint": "+ Pintura",
+    "no_more_layers": "Una pizarra puede tener {count} capas. Elimina una para añadir otra.",
     "selected_layer": "Capa seleccionada",
     "layer_opacity_percent": "Opacidad de la capa (%)",
     "blend": "Mezcla",
@@ -2513,7 +2577,7 @@
     "conn_hint": "Latencia, pérdida de paquetes y la ruta en la página de Llamadas, desde tu próxima llamada. Durante una llamada, ábrelos desde las opciones de la llamada.",
     "call_route": "Ruta de llamada",
     "route_hint": "Automático conecta las llamadas 1 a 1 directamente cuando ambas personas lo permiten, con este servidor como alternativa; las llamadas de grupo prueban primero este servidor. Una llamada directa muestra la dirección IP de cada persona a la otra. «Solo a través de este servidor» nunca conecta una llamada 1 a 1 directamente.",
-    "no_turn": "Este servidor no tiene relé TURN, así que las llamadas directas pueden fallar entre algunas redes.",
+    "no_turn": "Este servidor no tiene ayudante de llamadas (TURN), así que las llamadas directas pueden fallar entre algunas redes.",
     "srt_gateway": "Puerta de enlace SRT",
     "srt_hint": "Transmite a través de los trabajadores de la puerta de enlace que proporciona tu host."
   },
@@ -6985,14 +7049,14 @@
     "opt_developer": "Desarrollador",
     "opt_spatial_debug": "Superposición de depuración espacial",
     "screen": "Pantalla",
-    "dev_route_stun_only": "Llamada directa: solo STUN, no hay relé TURN configurado en este servidor",
-    "dev_route_p2p": "Llamada directa: punto a punto con respaldo TURN",
     "stop_ringing": "Dejar de sonar",
-    "open_channel_wb": "Abre o únete a un canal antes de usar la pizarra.",
-    "wb_opened": "Pizarra abierta para esta llamada.",
-    "open_channel_capture": "Abre un canal antes de capturar en la pizarra.",
+    "board_no_chat": "No tienes un chat privado con esta persona, así que esta llamada no tiene pizarra.",
+    "board_not_readable": "Las pizarras son legibles por el servidor, y no lo has permitido para este chat.",
+    "board_encrypted": "Este chat usa cifrado experimental. Las pizarras son legibles por el servidor, así que esta llamada no tiene ninguna.",
+    "board_unknown": "No se pudo saber si esta llamada tiene pizarra. Inténtalo de nuevo.",
     "no_frame": "No hay ningún fotograma de pantalla listo para capturar.",
-    "capture_queued": "Fotograma capturado en cola para la pizarra.",
+    "capture_queued": "Imagen tomada. Pasa a la pizarra cuando la abras durante esta llamada.",
+    "capture_goes_up": "Imagen tomada. Ya va a la pizarra.",
     "dismiss": "Descartar",
     "dismiss_notice": "Descartar aviso de la llamada",
     "open": "Abrir",
@@ -8108,6 +8172,8 @@
     "meta_title": "Wabi — habla, crea y trabaja en equipo",
     "meta_img_alt": "Interfaz del espacio de comunicación de Wabi",
     "update_title": "Wabi tiene una actualización",
+    "sign_in_first_title": "Así no se puede llegar al servidor",
+    "sign_in_first_text": "Algo delante de él quiere verte antes, como una página de acceso. Recarga para llegar allí.",
     "update_text": "Termina o copia cualquier borrador no enviado y luego recarga para obtener las últimas correcciones.",
     "update_aria": "Actualización de Wabi disponible",
     "dismiss_aria": "Descartar aviso de actualización",
@@ -8555,10 +8621,15 @@
     "send_sticker": "Enviar {name}",
     "favorite": "Añadir a favoritos",
     "unfavorite": "Quitar de favoritos",
-    "favorite_toggle": "Favorito: {name}"
+    "favorite_toggle": "Favorito: {name}",
+    "skin_tones": "Tonos de piel",
+    "skin_tones_of": "Tonos de piel de {name}"
   },
   "app_page": {
     "setting_up": "Configurando Wabi",
+    "app_coming": "Ya has entrado. Wabi está en camino.",
+    "app_coming_reload": "Cargar otra vez",
+    "app_coming_slow": "Con poca señal, la primera vez puede tardar dos minutos.",
     "bundle_failed": "Wabi no pudo cargar todo lo que necesita. Lo sigue intentando y se abrirá solo cuando vuelva la conexión.",
     "import_profile_1": "¿Importar tu nombre para mostrar y tu foto de perfil desde {source}?",
     "import_profile_2": "Si el nombre para mostrar no está disponible en este servidor, {brand} intentará igualmente importar la foto.",
@@ -8768,7 +8839,14 @@
     "messaging": "Estás escribiendo a {name}.",
     "send_message": "Enviar un mensaje",
     "jump_latest": "Ir a los mensajes más recientes",
-    "latest": "Último"
+    "latest": "Último",
+    "no_crypto_title": "Este navegador no puede cifrar aquí",
+    "no_crypto_text": "Esta dirección empieza por http. El cifrado experimental necesita https o la app de Wabi en un ordenador.",
+    "no_crypto_readable": "O envía mensajes legibles por el servidor: entonces puede leerlos quien lleva este servidor, y quizá también otros en esta Wi-Fi.",
+    "no_crypto_readable_https": "O envía mensajes legibles por el servidor: entonces puede leerlos quien lleva este servidor.",
+    "no_crypto_send": "Enviar legible por el servidor",
+    "no_crypto_sending": "Cambiando…",
+    "no_crypto_locked_title": "Este navegador no puede abrir esta conversación"
   },
   "project_tree": {
     "collapse_named": "Contraer {name}",

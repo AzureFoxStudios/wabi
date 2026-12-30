@@ -299,7 +299,7 @@ try {
 		const kem = await page.evaluate(() => typeof crypto.subtle.encapsulateBits === 'function');
 		pqLayer = kem ? 'on' : 'off';
 		assert.equal(await page.locator('.direct-dm__facts dd[data-pq]').getAttribute('data-pq'), pqLayer, `the ML-KEM layer is ${pqLayer} when the engine ${kem ? 'has' : 'lacks'} ML-KEM`);
-		assert.equal(await factValue(page, 'Route').innerText(), 'Direct (peer-to-peer)');
+		assert.equal(await factValue(page, 'Route').innerText(), 'Straight between you');
 	}
 	// The answering side speaks only when spoken to: what it sends first is sometimes lost.
 	const heard = (await bobPage.evaluate(() => window.__directDmRtc.channel)).map((line) => line.replace(/^\d+ms /, ''));
