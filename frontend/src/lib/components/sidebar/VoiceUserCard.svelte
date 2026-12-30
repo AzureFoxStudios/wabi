@@ -74,7 +74,7 @@
 
 	$: copy = makeCopy($_);
 	$: connectionLabel = copy('calls.connection_details');
-	$: optionsLabel = 'Call options';
+	$: optionsLabel = copy('sidebar.call_options');
 
 	$: sessionList = [...$callSessions.values()];
 	$: status = voiceStatusLine(sessionList, { micMuted: $callMuted, deafened: $callDeafened, transmitMode: $voiceTransmitMode, t: copy });
@@ -85,11 +85,12 @@
 	$: line = status
 		? status.line
 		: $voiceTransmitMode === 'all-listening'
-			? 'Mic in all rooms I hear'
+			? copy('calls.mic_everywhere')
 			: $callMuted
 				? copy('calls.muted')
 				: copy('sidebar.mic_here');
 	$: pending = status?.pending ?? false;
+	$: groupLabel = copy('sidebar.voice_room', { room: roomName });
 	$: leaveLabel = roomName ? `${copy('calls.leave')} ${roomName}` : $_('shell.call.leave_voice');
 
 	// The other rooms the line counts ("listening to 2 more"), from the same session list:
@@ -131,26 +132,26 @@
 
 	$: menuItems = ((): MenuEntry[] => {
 		const items: MenuEntry[] = [
-			{ id: 'mic-kicker', type: 'kicker', label: 'Send my mic to' },
-			{ id: 'mic-room', label: 'This room', role: 'menuitemradio', checked: $voiceTransmitMode !== 'all-listening', onSelect: () => chooseTransmit('primary') },
-			{ id: 'mic-all', label: 'All rooms I hear', role: 'menuitemradio', checked: $voiceTransmitMode === 'all-listening', onSelect: () => chooseTransmit('all-listening') }
+			{ id: 'mic-kicker', type: 'kicker', label: copy('sidebar.send_mic_to') },
+			{ id: 'mic-room', label: copy('sidebar.this_room'), role: 'menuitemradio', checked: $voiceTransmitMode !== 'all-listening', onSelect: () => chooseTransmit('primary') },
+			{ id: 'mic-all', label: copy('sidebar.all_rooms_heard'), role: 'menuitemradio', checked: $voiceTransmitMode === 'all-listening', onSelect: () => chooseTransmit('all-listening') }
 		];
 		if (listenedRooms.length > 0) {
-			items.push({ id: 'listen-kicker', type: 'kicker', label: 'Listening to' });
+			items.push({ id: 'listen-kicker', type: 'kicker', label: copy('sidebar.listening_to') });
 			for (const room of listenedRooms) {
 				items.push({ id: `listen-${room.id}`, label: room.name, keepCase: true, role: 'menuitemcheckbox', checked: true, onSelect: () => onToggleListenChannel(room.id) });
 			}
 		}
 		items.push(
-			{ id: 'time-kicker', type: 'kicker', label: 'Show time in call' },
-			{ id: 'time-off', label: 'Off', role: 'menuitemradio', checked: voiceDurationMode === 'off', onSelect: () => onSetVoiceDurationMode('off') },
-			{ id: 'time-others', label: 'For others', role: 'menuitemradio', checked: voiceDurationMode === 'others', onSelect: () => onSetVoiceDurationMode('others') },
-			{ id: 'time-all', label: 'For everyone', role: 'menuitemradio', checked: voiceDurationMode === 'all', onSelect: () => onSetVoiceDurationMode('all') },
+			{ id: 'time-kicker', type: 'kicker', label: copy('sidebar.time_in_call') },
+			{ id: 'time-off', label: copy('sidebar.time_off'), role: 'menuitemradio', checked: voiceDurationMode === 'off', onSelect: () => onSetVoiceDurationMode('off') },
+			{ id: 'time-others', label: copy('sidebar.time_others'), role: 'menuitemradio', checked: voiceDurationMode === 'others', onSelect: () => onSetVoiceDurationMode('others') },
+			{ id: 'time-all', label: copy('sidebar.time_everyone'), role: 'menuitemradio', checked: voiceDurationMode === 'all', onSelect: () => onSetVoiceDurationMode('all') },
 			{ id: 'media-sep', type: 'separator' },
 			{ id: 'camera', label: $isVideoOff ? $_('shell.call.turn_on_camera') : $_('shell.call.turn_off_camera'), icon: $isVideoOff ? 'video' : 'videoOff', onSelect: handleToggleVideo }
 		);
 		if (canScreenShare()) {
-			items.push({ id: 'screen', label: $isSharing ? 'Stop sharing your screen' : copy('calls.share_screen'), icon: 'screen', onSelect: handleToggleScreenShare });
+			items.push({ id: 'screen', label: $isSharing ? copy('sidebar.stop_share') : copy('calls.share_screen'), icon: 'screen', onSelect: handleToggleScreenShare });
 		}
 		items.push(
 			{ id: 'details-sep', type: 'separator' },
@@ -161,7 +162,7 @@
 </script>
 
 {#if visible}
-	<div class="voice-status" class:voice-status--pending={pending} role="group" aria-label={`Voice: ${roomName}`}>
+	<div class="voice-status" class:voice-status--pending={pending} role="group" aria-label={groupLabel}>
 		<div class="voice-status__text">
 			<span class="voice-status__room"><span class="voice-status__dot" aria-hidden="true"></span><span class="voice-status__name">{roomName}</span></span>
 			<span class="voice-status__line" role="status">{line}</span>
