@@ -8,11 +8,11 @@ export const SHARP = 3;
 /** So much of the page stands around the part. What's new shows a picture at most 520 × 320, and cuts one of a headline to 16:9. */
 export const MARGIN = 20, SMALLEST = { width: 420, height: 236 }, WIDEST = 2;
 
-/** From `wished` pixels outside the part, the nearest place where the edge cuts through the fewest words, pictures and buttons, and where no narrow strip of the area beside it stays. */
+/** From `wished` pixels outside the part, the nearest place where the edge cuts through or touches the fewest words, pictures and buttons, and where no narrow strip of the area beside it stays. */
 function quietPlace(wished, room, things, areas) {
 	let best = { cost: Infinity };
 	for (let at = Math.max(0, wished - 60); at <= Math.min(room, wished + 24); at++) {
-		const cost = things.filter(([near, far]) => near < at && at < far).length * 2 + areas.filter(([near, far]) => near > -2 && near < at && at < Math.min(far, near + 40)).length;
+		const cost = things.filter(([near, far]) => near < at && at < far + 4).length * 2 + areas.filter(([near, far]) => near > -2 && near < at && at < Math.min(far, near + 40)).length;
 		const off = Math.abs(at - wished);
 		if (cost < best.cost || (cost === best.cost && off < best.off)) best = { cost, off, at };
 	}
@@ -125,35 +125,64 @@ async function boxesOf(parts) {
 	return boxes;
 }
 
-/** How many pixels of a part, with its margin, do not fit where it stands: into the window, or into the list that scrolls it. */
-const tooTall = (part, margin) => part.evaluate((node, margin) => {
-	let top = 0, bottom = innerHeight;
-	for (let around = node.parentElement; around; around = around.parentElement) {
-		if (getComputedStyle(around).overflowY === 'visible') continue;
-		const box = around.getBoundingClientRect();
+/** The page the parts are on: the steps may have gone to somebody else's, with `visit`. */
+export function pageOf(given, first) {
+	const pages = new Set([given].flat().map((part) => typeof part?.page === 'function' ? part.page() : typeof part?.viewportSize === 'function' ? part : first));
+	assert.equal(pages.size, 1, 'These parts are on the pages of different people. One picture shows one page.');
+	return [...pages][0];
+}
+
+/** How much of a part people see where it stands, and how high that place is: the window, or the list that scrolls it. */
+const sightOf = (part) => part.evaluate((node) => new Promise((tell) => {
+	let solid = Number(node.checkVisibility({ visibilityProperty: true })), top = 0, bottom = innerHeight;
+	for (let one = node; one; one = one.parentElement) {
+		const look = getComputedStyle(one);
+		solid *= look.opacity;
+		if (one === node || look.overflowY === 'visible') continue;
+		const box = one.getBoundingClientRect();
 		top = Math.max(top, box.top); bottom = Math.min(bottom, box.bottom);
 	}
-	return Math.ceil(node.getBoundingClientRect().height + 2 * margin - (bottom - top));
-}, margin);
+	new IntersectionObserver(([{ boundingClientRect: all, intersectionRect: seen }], watcher) => {
+		watcher.disconnect();
+		tell({ solid, place: bottom - top, high: seen.height / all.height, wide: seen.width / all.width });
+	}).observe(node);
+}));
+
+/** What the picture would not show, although the steps gave it back. */
+function checkSights(parts, sights, say) {
+	for (const [at, { solid, high, wide }] of sights.entries()) {
+		const share = Math.round(100 * high * wide);
+		assert(solid >= 0.1, `Nobody sees ${parts[at]} now. If it only shows under the mouse, go there first: await page.locator('…').hover()`);
+		assert(share >= 5, `${parts[at]} is not on the picture: ${parts.length > 1 ? 'these parts are too far from each other. Show the place where the change is' : 'what stands around it hides it'}.`);
+		if (share < 98) say(`         Only ${share} % of ${parts[at]} is on the picture. ${wide < 0.98 ? 'It is wider than its place: look = { width: 1600 } makes more room on a computer.' : 'It is higher than a picture can be: show a smaller part.'}`);
+	}
+}
 
 /** A PNG of what the steps gave back, where it was in the window, and how much of the page stands `around` the part. What does not fit is not drawn, so the window grows for a tall part. */
-export async function photograph(page, given, { margin = MARGIN, widest = WIDEST } = {}) {
+export async function photograph(page, given, { margin = MARGIN, widest = WIDEST, say = console.log } = {}) {
 	const parts = [given].flat(), whole = parts.includes(page), found = parts.filter((part) => !whole && typeof part?.boundingBox === 'function');
 	const show = async () => {
-		await settle(page);
+		await settle(page, { say });
 		for (const part of found) await part.scrollIntoViewIfNeeded();
 		return whole ? [{ x: 0, y: 0, ...page.viewportSize() }] : boxesOf(parts);
 	};
-	let boxes = await show();
-	const { width, height } = page.viewportSize();
-	const all = Math.max(...boxes.map((box) => box.y + box.height)) - Math.min(...boxes.map((box) => box.y)) + 2 * margin - height;
-	const missing = whole ? 0 : Math.max(all, ...await Promise.all(found.map((part) => tooTall(part, margin))));
-	if (missing > 0) {
+	const look = () => Promise.all(found.map(sightOf)), high = ({ from, to }) => to.y - from.y + 2 * margin;
+	let boxes = await show(), sights = await look();
+	const { width, height } = page.viewportSize(), places = sights.filter((sight) => sight.high < 0.99).map(({ place }) => place);
+	const lacks = whole ? 0 : Math.max(high(hull(boxes)) - height, ...places.map((place) => high(hull(boxes)) - place));
+	if (lacks > 0) {
 		// A list keeps a line at its top while it scrolls, like the day in a chat: there is room for it too.
-		await page.setViewportSize({ width, height: Math.min(Math.ceil(height + missing) + 100, 2400) });
-		for (const part of found) await part.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+		await page.setViewportSize({ width, height: Math.min(Math.ceil(height + lacks) + 100, 2400) });
+		await settle(page, { say });
+		// The highest one goes so far down that all of them stand in the middle.
+		if (found.length) {
+			const now = await boxesOf(found), place = Math.min(...(await look()).map((sight) => sight.place));
+			await found[now.indexOf(now.toSorted((a, b) => a.y - b.y)[0])].evaluate((node, space) => { node.style.scrollMarginTop = `${space}px`; node.scrollIntoView({ block: 'start' }); }, Math.max(margin, (place - high(hull(now))) / 2 + margin));
+		}
 		boxes = await show();
+		sights = await look();
 	}
+	checkSights(found, sights, say);
 	const clip = whole ? boxes[0] : cutOut(boxes, page.viewportSize(), margin, await lookAround(page, boxes), widest);
 	const png = await page.screenshot({ clip, caret: 'hide' });
 	const colours = await page.evaluate(() => { const theme = getComputedStyle(document.documentElement); return { paper: theme.getPropertyValue('--w-bg'), ink: theme.getPropertyValue('--w-text') }; });

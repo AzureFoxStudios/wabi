@@ -19,7 +19,7 @@ const pick = (known, name, kind) => {
 /** What stands on these buttons, without their icons and marks. */
 const words = (buttons) => buttons.evaluateAll((all) => all.map((one) => (one.querySelector('span:not([aria-hidden])') ?? one).textContent.trim()));
 /** Presses the one with this name. */
-const press = async (buttons, name, kind) => {
+const pressNamed = async (buttons, name, kind) => {
 	const known = await words(buttons);
 	check(known, name, kind);
 	await buttons.nth(known.indexOf(name)).click();
@@ -48,6 +48,8 @@ export function screensOf(page, world) {
 	/** Work screens want the room of the panel beside them. */
 	const closePanel = async () => { for (const panel = seen('[data-panel-id][aria-pressed="true"]'); await panel.count();) await panel.first().click(); };
 
+	/** The voice room whose stage was opened last. */
+	let sitsIn;
 	const ways = {
 		/** The list of rooms. A computer always shows it. */
 		async rooms() {
@@ -60,12 +62,23 @@ export function screensOf(page, world) {
 			await seen('.sb-home').click();
 			await page.locator('.server-hub').waitFor(FIRST);
 		},
-		/** A room by its name. */
+		/** A room by its name. In a voice room you sit down, and its stage opens. */
 		async room(name) {
-			const id = pick(world.rooms, name, 'room');
+			const room = `.channel-item[data-channel-id="${pick(world.rooms, name, 'room')}"]`, button = seen(`${room} .channel-btn`), stage = page.locator('.cstage');
+			const press = async () => { await ways.rooms(); await button.click(); };
 			await ways.rooms();
-			await seen(`.channel-item[data-channel-id="${id}"] .channel-btn`).click();
-			await page.locator('.stage-bar, .project-tabs').first().waitFor(FIRST);
+			if (!await page.locator(`${room}.voice-channel-item`).count()) {
+				await press();
+				await page.locator(`${room} [aria-current]`).first().waitFor({ ...FIRST, state: 'attached' });
+				return page.locator('.stage-bar, .project-tabs').first().waitFor(FIRST);
+			}
+			// The first click joins, the next one opens the stage, and one more closes it again.
+			if (!await page.locator(`${room}.connected`).count()) await press();
+			await page.locator(`${room}.connected`).first().waitFor({ ...FIRST, state: 'attached' });
+			if (sitsIn === name && await stage.isVisible()) await press();
+			await press();
+			sitsIn = name;
+			await stage.waitFor(FIRST);
 		},
 		/** A page of the project Driftwood: Board, Calendar, Discussion, Decisions … */
 		async project(name = 'Board') {
@@ -96,8 +109,8 @@ export function screensOf(page, world) {
 			const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
 			const pages = settings.locator('.settings-nav__item');
 			await pages.first().waitFor(FIRST);
-			await press(pages, name, 'page of Settings');
-			if (part) await press(settings.locator('.settings-parts__tab'), part, `part of ${name}`);
+			await pressNamed(pages, name, 'page of Settings');
+			if (part) await pressNamed(settings.locator('.settings-parts__tab'), part, `part of ${name}`);
 		},
 		/** A page of the Server Center: Overview, Moderation, People, Roles … Only for staff: look = { as: 'mira' }. */
 		async admin(name = 'Overview') {
@@ -105,7 +118,7 @@ export function screensOf(page, world) {
 			await page.locator('.admin-launcher .admin-destination').first().click(FIRST);
 			const pages = page.locator('.admin-center-stage nav button');
 			await pages.first().waitFor(FIRST);
-			await press(pages, name, 'page of the Server Center');
+			await pressNamed(pages, name, 'page of the Server Center');
 		},
 		/** The big profile of somebody, by their short name. */
 		async profile(who = 'sofia') {

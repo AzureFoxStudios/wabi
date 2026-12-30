@@ -91,12 +91,10 @@ On the testing server, once `/api/public/build-info` names the new commit:
 | What went live | What people get |
 |---|---|
 | Only small fixes, no headline | Nothing in the room. What's new has them |
-| At least one headline | One post in Wabi Updates within the hour, without asking first |
+| At least one headline | One post in Wabi Updates that evening, without asking first, for everything that went live that day. Something really big: at once |
 | A numbered version (0.9 and later) | The big page: an opening picture, one section per part of Wabi, every change people can see with its own picture, the part for hosts, the downloads. The same text on GitHub. The post in the room is the short form and leads there |
 | Something broke and people felt it | Two or three honest lines: what, since when, whether anything was lost, that it is fixed |
 | A planned restart | Only the "going down" notice (`scripts/going-down.sh`) |
-
-Several updates on one day get one post for all of them, not one each.
 
 `node scripts/changes.mjs print --for room` prints the post and names its pictures. An announcement channel shows it as a card, and **Read it all** opens the rest in the Reader: at most four headlines and about 2,000 characters, the rest is behind that button. Attach the pictures in the printed order and under the printed names: the card puts a picture at the line it is named after. Read the channel before and after. It keeps its posts forever.
 

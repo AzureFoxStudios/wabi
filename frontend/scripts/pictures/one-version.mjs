@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { startApp } from '../signed-in-page.mjs';
-import { MARGIN, SHARP, WIDEST, photograph, watchLoading } from './camera.mjs';
+import { MARGIN, SHARP, WIDEST, pageOf, photograph, watchLoading } from './camera.mjs';
 import { screensOf } from './screens.mjs';
 import { EVENING, fillWorld } from './world.mjs';
 
@@ -22,8 +22,8 @@ for (const kind of ['log', 'warn', 'error']) {
 
 // The demo world goes into a server of its own, never into one that is there already.
 delete process.env.WABI_E2E_URL;
-// Letters with grey edges and in their exact places: the picture is shown at other sizes.
-const app = await startApp(chromium, { WABI_RATE_LIMIT_RPS: '1000', WABI_RATE_LIMIT_BURST: '2000' }, ['--disable-lcd-text', '--font-render-hinting=none'], process.cwd());
+// Letters with grey edges and in their exact places: the picture is shown at other sizes. And a microphone, for the voice rooms.
+const app = await startApp(chromium, { WABI_RATE_LIMIT_RPS: '1000', WABI_RATE_LIMIT_BURST: '2000' }, ['--disable-lcd-text', '--font-render-hinting=none', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'], process.cwd());
 const began = Date.now();
 const lap = (what) => console.log(`  ${String(Math.round((Date.now() - began) / 1000)).padStart(3)} s  ${what}`);
 let page, failed = false;
@@ -48,7 +48,7 @@ try {
 		if (!person) throw new Error(`There is no person "${who}". There are ${Object.keys(world.people).join(', ')}.`);
 		if (look.theme) await world.ask('/user/theme', who, { theme_id: look.theme, custom_theme: null, theme_ambient: null });
 		const context = await app.device({
-			viewport: window, deviceScaleFactor: SHARP, isMobile: phone, hasTouch: phone,
+			viewport: window, deviceScaleFactor: SHARP, isMobile: phone, hasTouch: phone, permissions: ['microphone', 'camera'],
 			reducedMotion: look.motion ? 'no-preference' : 'reduce', locale: 'en-GB', timezoneId: EVENING
 		});
 		watchLoading(context);
@@ -74,6 +74,7 @@ try {
 	const { default: steps } = await import(pathToFileURL(job.steps).href);
 	const part = await steps({ ...first, world, visit, old: job.old, phone });
 	if (!part) throw new Error('The steps gave nothing back. End them with the part that changed, like: return page.locator(\'.composer\')');
+	page = pageOf(part, page); // it may be somebody else's by now
 	if (phone) await page.mouse.move(-1, -1); // a finger leaves nothing lit
 	// Two flat strips stand one above the other, so each may be twice as flat.
 	const { margin = MARGIN } = look, { png, clip, around, ...about } = await photograph(page, part, { margin, widest: look.before ? 2 * WIDEST : WIDEST });

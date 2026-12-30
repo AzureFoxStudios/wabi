@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { MARGIN, SMALLEST, arrange, cutOut } from '../../frontend/scripts/pictures/camera.mjs';
-import { git, rustState } from '../../frontend/scripts/pictures/server-program.mjs';
+import { commit, twinOf } from '../../frontend/scripts/pictures/ready.mjs';
+import { git, isOurs, missing, rustState, serverProgram, statesOf } from '../../frontend/scripts/pictures/server-program.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const view = { width: 1280, height: 800 };
@@ -33,6 +36,8 @@ test('the edges go beside words, pictures and buttons, not through them', () => 
 	assert(cut.y >= bottom(above) || cut.y <= above.y, `${cut.y} cuts the line above`);
 	assert(right(cut) <= tall.x || right(cut) >= right(tall), `${right(cut)} cuts the picture beside`);
 	assert(cut.y <= part.y && right(cut) >= right(part), 'and the part stays whole');
+	const close = box(320, 632, 200, 18);
+	assert(bottom(cutOut([part], view, MARGIN, { things: [close], areas: [] })) <= close.y || bottom(cutOut([part], view, MARGIN, { things: [close], areas: [] })) >= bottom(close) + 4, 'nor right along them');
 	const everywhere = Array.from({ length: 90 }, (_, n) => box(300, n * 2, 600, 40));
 	assert(cutOut([part], view, MARGIN, { things: everywhere, areas: [] }).y <= part.y, 'also when there is no good place');
 });
@@ -65,4 +70,68 @@ test('the command says what is missing before it starts anything', () => {
 test('the same Rust code has the same name, as a commit and as what a merge would give', () => {
 	assert.match(rustState(), /^[0-9a-f]{16}$/);
 	assert.equal(rustState(git(['rev-parse', 'HEAD^{tree}'])), rustState());
+});
+
+test('a pull request finds the server GitHub built for it, also after main has moved on', () => {
+	const folder = mkdtempSync(join(tmpdir(), 'wabi-states-')), at = (...args) => git(['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], folder);
+	const write = (path, text, message) => { writeFileSync(join(folder, path), text); at('add', '-A'); at('commit', '-qm', message); };
+	try {
+		at('init', '-q', '-b', 'main');
+		for (const path of ['core', 'crates', 'frontend']) mkdirSync(join(folder, path));
+		for (const path of ['core/a.rs', 'crates/b.rs', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml']) writeFileSync(join(folder, path), 'one');
+		write('frontend/page', 'one', 'start');
+		at('switch', '-qc', 'work');
+		write('core/a.rs', 'mine', 'my Rust code');
+		const built = []; // what GitHub built at each place of main
+		for (const [path, text] of [['crates/b.rs', 'two'], ['frontend/page', 'two'], ['crates/b.rs', 'three']]) {
+			at('switch', '-q', 'main');
+			write(path, text, `${path} ${text}`);
+			at('switch', '-qd', 'work');
+			at('merge', '-q', '--no-edit', 'main');
+			built.push(rustState('HEAD', folder));
+		}
+		const names = statesOf('work', 'main', folder);
+		assert.deepEqual(names, [rustState('work', folder), built[2], built[0]], 'its own, then the newest merge first');
+		assert.equal(built[1], built[0], 'a change in the frontend needs no other server');
+		assert.deepEqual(statesOf('work', 'nowhere', folder), [rustState('work', folder)], 'also without a main');
+		at('switch', '-q', 'main');
+		write('core/a.rs', 'theirs', 'the same place');
+		assert.deepEqual(statesOf('work', 'main', folder), names, 'also when the two do not go together any more');
+	} finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+test('only a program from this repository is run, not one from a stranger', () => {
+	const from = (head) => ({ expired: false, workflow_run: { id: 1, repository_id: 7, head_repository_id: head } });
+	assert.deepEqual([isOurs(from(7)), isOurs(from(8)), isOurs({ ...from(7), expired: true }), isOurs({ expired: false })], [true, false, false, false]);
+});
+
+test('a named server is found from where it was typed, and says when it is not there', () => {
+	const kept = { ...process.env };
+	try {
+		process.env.WABI_SMOKE_SERVER_BINARY = 'scripts/changes.mjs';
+		assert(isAbsolute(serverProgram().path) && existsSync(serverProgram().path));
+		process.env.WABI_SMOKE_SERVER_BINARY_BEFORE = 'README.md';
+		assert.match(serverProgram('HEAD').path, /README\.md$/, 'the one for "before"');
+		assert.match(serverProgram().path, /changes\.mjs$/);
+		process.env.WABI_SMOKE_SERVER_BINARY = 'target/nothing/here';
+		assert.throws(() => serverProgram(), /There is no server at target\/nothing\/here/);
+	} finally { for (const key of ['WABI_SMOKE_SERVER_BINARY', 'WABI_SMOKE_SERVER_BINARY_BEFORE']) if (kept[key] === undefined) delete process.env[key]; else process.env[key] = kept[key]; }
+	assert.deepEqual([missing(undefined), missing('0123456789')], [[], []], 'nobody knows what it lacks');
+	assert.throws(() => commit('no-such-commit'), /Git knows no commit "no-such-commit" here/);
+});
+
+test('borrowed packages are a folder of their own: emptying it leaves the other one whole', () => {
+	const top = mkdtempSync(join(tmpdir(), 'wabi-twin-')), from = join(top, 'from'), to = join(top, 'to');
+	try {
+		for (const folder of ['vite/bin', '.bin', '.vite/deps']) mkdirSync(join(from, folder), { recursive: true });
+		writeFileSync(join(from, 'vite/bin/vite.js'), 'vite');
+		writeFileSync(join(from, '.vite/deps/x'), 'compiled there');
+		symlinkSync('../vite/bin/vite.js', join(from, '.bin/vite'));
+		twinOf(from, to);
+		assert.equal(statSync(join(to, 'vite/bin/vite.js')).ino, statSync(join(from, 'vite/bin/vite.js')).ino, 'it takes no room');
+		assert.equal(readlinkSync(join(to, '.bin/vite')), '../vite/bin/vite.js');
+		assert.equal(existsSync(join(to, '.vite')), false);
+		rmSync(to, { recursive: true });
+		assert.equal(readFileSync(join(from, 'vite/bin/vite.js'), 'utf8'), 'vite');
+	} finally { rmSync(top, { recursive: true, force: true }); }
 });
