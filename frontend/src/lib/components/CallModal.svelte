@@ -37,6 +37,7 @@
 		listeningVoiceChannels,
 		connectionState,
 		callTransportState,
+		callConnectionDiagnostics,
 		spatialAudioRuntimeStatus,
 		spatialAudioDiagnostics,
 		spatialSeatDebugState,
@@ -99,6 +100,7 @@
 	import { followStreamBottom, streamScrollerFor } from './chat/composerGeometry';
 	import CallStage from './CallStage.svelte';
 	import { callSessions, focusedCallSessionId } from '$lib/callSessionManager';
+	import { CALL_ROUTE_LABELS, callRoute } from '$lib/callRoute';
 	import { callConnectionDetailsOpen, leaveCall as leaveViewedCall, openConnectionDetails } from '$lib/callSurfaces';
 	import { activeWorkspaceView } from '$lib/workspaceNavigationState';
 	import CallControls from './CallControls.svelte';
@@ -219,6 +221,7 @@
 		return $focusedCallSessionId ? $callSessions.get($focusedCallSessionId) : null;
 	})();
 	$: hasChannelStage = Boolean(stageSession && stageSession.kind === 'channel');
+	$: stageRoute = callRoute(stageSession?.transport, $callConnectionDiagnostics);
 	// Channel stage counts as a live surface even when the legacy isInCall
 	// flag is false (listen-only joins never set it).
 	$: callSurfaceLive = $isInCall || hasChannelStage;
@@ -295,6 +298,7 @@
 			id: 'connection-details',
 			label: $_('call_modal.opt_connection_details'),
 			icon: 'signal',
+			hint: stageRoute ? $_(CALL_ROUTE_LABELS[stageRoute]) : undefined,
 			onSelect: openConnectionDetails
 		},
 		{ id: 'dev', type: 'kicker', label: $_('call_modal.opt_developer'), hidden: !isDevBuild },
@@ -463,14 +467,6 @@
 		(presenterOverlayRedoByTile[activePresenterOverlayTileId]?.length || 0) > 0;
 	$: presenterOverlayActiveLabel =
 		(activePresenterOverlayTileId && tileById.get(activePresenterOverlayTileId)?.label) || $_('call_modal.screen');
-	// Transport and route details are developer diagnostics (dev builds only, §9.4).
-	$: devRouteText = !isDevBuild
-		? ''
-		: $callMode === 'direct' && $isInCall
-			? $callTransportState.reason === 'direct_call_turn_unconfigured'
-				? $_('call_modal.dev_route_stun_only')
-				: $_('call_modal.dev_route_p2p')
-			: '';
 	$: ringingMenuItems = ringingMenuTarget
 		? ([
 			{
@@ -1366,9 +1362,9 @@
 							<dd>{$callTransportState.activeTransport}{$callTransportState.isFallback ? ` (${$_('call_modal.dev_fallback')})` : ''}</dd>
 							<dt>{$_('call_modal.dev_spatial')}</dt>
 							<dd>{$spatialAudioRuntimeStatus.effectiveMode}, {$_('call_modal.dev_sources', { values: { count: $spatialAudioDiagnostics.totalSources } })}</dd>
-							{#if devRouteText}
+							{#if stageRoute}
 								<dt>{$_('call_modal.dev_route')}</dt>
-								<dd>{devRouteText}</dd>
+								<dd>{$_(CALL_ROUTE_LABELS[stageRoute])}</dd>
 							{/if}
 							{#if relayAudioDiag}
 								<dt>{$_('call_modal.dev_audio_relay')}</dt>

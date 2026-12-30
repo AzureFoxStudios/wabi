@@ -64,7 +64,6 @@
 		activeCallSessionId,
 		voiceTransmitMode,
 		speakingUsers,
-		callTransportState,
 		callConnectionDiagnostics,
 		localScreenStream,
 		screenShares,
@@ -72,6 +71,7 @@
 	} from '$lib/calling';
 	import { callRecordingState, startCallRecording, stopCallRecording, formatRecordingElapsedForUi } from '$lib/callRecording';
 	import { voiceCallRecordingParticipants } from '$lib/callRecordingPresence';
+	import { CALL_ROUTE_LABELS, currentCallRoute } from '$lib/callRoute';
 	import { setStageHeader, clearStageHeader, type StageHeaderAction } from '$lib/stageHeader';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { inkFor } from '$lib/theme/identity';
@@ -271,11 +271,7 @@
 
 	// ---------- route (transport) ----------
 
-	const currentTransport = $derived($callTransportState.activeTransport);
-
-	const routeWord = $derived(
-		currentTransport === 'wabidb' ? t('calls.route_server') : currentTransport === 'p2p' ? t('calls.route_direct') : 'Through a media server'
-	);
+	const routeWord = $derived(t($currentCallRoute ? CALL_ROUTE_LABELS[$currentCallRoute] : 'calls.route_unknown'));
 
 	function measure(value: number | null | undefined, unit: string): string {
 		if (value == null || Number.isNaN(value)) return 'Not measured yet';
