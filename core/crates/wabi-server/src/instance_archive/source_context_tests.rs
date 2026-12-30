@@ -31,7 +31,7 @@ fn fixture() -> (SignedSourceContext, LiveArchiveReceipt) {
         prefix: receipt.commit_prefix_fingerprint.clone(),
     };
     let claims = identity.claims(&community, &receipt).unwrap();
-    let sig: Signature = key.sign(&wabi_consensus::source_context::signing_input(&claims).unwrap());
+    let sig: Signature = key.sign(&super::super::super::signed_source::signing_input(&claims).unwrap());
     let sig = sig.normalize_s().unwrap_or(sig);
     (
         SignedSourceContext {
@@ -134,13 +134,13 @@ fn archive_fixture(root: &Path, id: &str) -> PathBuf {
     archive
 }
 #[test]
-fn verified_archive_returns_same_held_descriptor_at_zero_and_ingests_signed_bytes() {
+fn verified_archive_returns_same_held_descriptor_at_zero() {
     let root = root();
     let directory = SourceDirectory::open(root.path()).unwrap();
     let id = uuid::Uuid::new_v4().to_string();
     let archive = archive_fixture(root.path(), &id);
     let original = fs::metadata(archive).unwrap();
-    let (context, receipt) = fixture();
+    let (_, receipt) = fixture();
     let observed_fd = std::cell::Cell::new(-1);
     let mut file = directory
         .verified_archive_file_hook(&id, &receipt, 3, Duration::from_secs(1), |held, _| {
@@ -159,43 +159,6 @@ fn verified_archive_returns_same_held_descriptor_at_zero_and_ingests_signed_byte
     let mut read = [0; 3];
     file.read_exact(&mut read).unwrap();
     assert_eq!(&read, b"abc");
-    // Consumes the same already-read File; the material API must rewind it.
-    // This is a synthetic signature/storage bridge, not a genuine export.
-    let material_root = root.path().join("material");
-    fs::create_dir(&material_root).unwrap();
-    fs::set_permissions(&material_root, fs::Permissions::from_mode(0o700)).unwrap();
-    // Takes the store flock: never while a sibling test's child is between
-    // clone and exec (see fork_gate).
-    let store = {
-        let _fork_gate = crate::fork_gate::acquire();
-        wabi_consensus::material::MaterialStore::open(
-            &material_root,
-            wabi_consensus::model::StoreBinding {
-                community_id: context.claims.community_id.clone(),
-                partition_id: "community/control".into(),
-                node_id: 1,
-            },
-            wabi_consensus::material::MaterialLimits {
-                min_free_bytes: 1,
-                ..Default::default()
-            },
-        )
-    }
-    .unwrap();
-    let verified = context
-        .verify(&context.claims.community_id, "node-1")
-        .unwrap();
-    let (_, local) = store
-        .ingest_checkpoint_file(
-            file,
-            &verified,
-            wabi_consensus::material::ChunkingLimits::default(),
-        )
-        .unwrap();
-    let view = serde_json::to_value(local).unwrap();
-    assert_eq!(view["requiredBytes"], 3);
-    assert_eq!(view["fullInstanceReady"], false);
-    assert_eq!(view["canonicalWriterPermitted"], false);
     directory
         .verify_archive(&id, &receipt, 3, Duration::from_secs(1))
         .unwrap();
@@ -382,96 +345,4 @@ fn publication_crash_child() {
         })
         .unwrap();
     panic!("missing crash point");
-}
-
-#[test]
-fn archive_lease_retains_original_directory_descriptor_and_checks_consumed_file_identity() {
-    let root = root();
-    let directory = Arc::new(SourceDirectory::open(root.path()).unwrap());
-    let weak = Arc::downgrade(&directory);
-    let id = uuid::Uuid::new_v4().to_string();
-    let archive = archive_fixture(root.path(), &id);
-    let (_, receipt) = fixture();
-    let (mut file, lease) = directory
-        .verified_archive_with_lease(&id, &receipt, 3, Duration::from_secs(1))
-        .unwrap();
-    let original = fs::metadata(&archive).unwrap();
-    assert_eq!(
-        (
-            file.metadata().unwrap().dev(),
-            file.metadata().unwrap().ino()
-        ),
-        (original.dev(), original.ino())
-    );
-    assert_eq!(file.stream_position().unwrap(), 0);
-    drop(directory);
-    assert!(
-        weak.upgrade().is_some(),
-        "lease must retain the actual directory"
-    );
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).unwrap();
-    assert_eq!(bytes, b"abc");
-    drop(file);
-    lease.verify().unwrap();
-    assert_eq!(lease.file.metadata().unwrap().ino(), original.ino());
-    drop(lease);
-    assert!(weak.upgrade().is_none());
-}
-
-#[test]
-fn archive_lease_refuses_post_consumption_name_metadata_and_directory_changes() {
-    // Deliberate post-consumption cut points, not concurrent mutation races.
-    for fault in 0..4 {
-        let root = root();
-        let directory = Arc::new(SourceDirectory::open(root.path()).unwrap());
-        let id = uuid::Uuid::new_v4().to_string();
-        let archive = archive_fixture(root.path(), &id);
-        let (_, receipt) = fixture();
-        let (file, lease) = directory
-            .verified_archive_with_lease(&id, &receipt, 3, Duration::from_secs(1))
-            .unwrap();
-        drop(file);
-        match fault {
-            0 => {
-                fs::rename(&archive, root.path().join("original.age")).unwrap();
-                fs::write(&archive, b"abc").unwrap();
-                fs::set_permissions(&archive, fs::Permissions::from_mode(0o600)).unwrap();
-            }
-            1 => fs::set_permissions(&archive, fs::Permissions::from_mode(0o644)).unwrap(),
-            2 => fs::write(&archive, b"bad").unwrap(),
-            _ => {
-                // Move only this fixture outside its replacement root, retaining
-                // original data for restoration after the negative observation.
-                let moved = root.path().with_extension("lease-original");
-                fs::rename(root.path(), &moved).unwrap();
-                fs::create_dir(root.path()).unwrap();
-                fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
-                assert!(lease.verify().is_err());
-                fs::remove_dir(root.path()).unwrap();
-                fs::rename(&moved, root.path()).unwrap();
-                continue;
-            }
-        }
-        assert!(lease.verify().is_err());
-    }
-}
-
-#[test]
-fn archive_lease_keeps_metadata_from_hash_verification_across_lease_creation() {
-    // Deliberate verified-return/pre-lease cut point, not a concurrent race.
-    // Both modes are private; a newly sampled baseline would miss this change.
-    let root = root();
-    let directory = Arc::new(SourceDirectory::open(root.path()).unwrap());
-    let id = uuid::Uuid::new_v4().to_string();
-    let archive = archive_fixture(root.path(), &id);
-    let (_, receipt) = fixture();
-    assert!(directory
-        .verified_archive_with_lease_hook(&id, &receipt, 3, Duration::from_secs(1), |file| {
-            assert_eq!(file.metadata().unwrap().mode() & 0o777, 0o600);
-            file.set_permissions(fs::Permissions::from_mode(0o400))
-                .unwrap();
-        })
-        .is_err());
-    assert_eq!(fs::metadata(archive).unwrap().mode() & 0o777, 0o400);
 }

@@ -11,7 +11,7 @@
 	 * it is listed underneath.
 	 */
 	import { onMount, tick } from 'svelte';
-	import { _ } from '$lib/i18n';
+	import { _, dateLocale } from '$lib/i18n';
 	import { watchRoom, type RoomWatch } from '$lib/roomChanges';
 	import { toast } from '$lib/toast';
 	import { AGENDA_BELOW, dayKey, dueDay, isGridKey, monthWeeks, moveDay, sameDay } from '$lib/business/plannerCalendar';
@@ -115,14 +115,13 @@
 	}
 
 	// ── words ──
-	const locale = document.documentElement.lang || undefined;
-	const words = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, options);
-	const fullDate = words({ weekday: 'long', day: 'numeric', month: 'long' });
-	const shortDate = words({ weekday: 'short', day: 'numeric', month: 'short' });
-	const dayMonth = words({ day: 'numeric', month: 'long' });
-	const monthName = words({ month: 'long', year: 'numeric' });
-	const weekName = words({ day: 'numeric', month: 'short', year: 'numeric' });
-	const weekdayShort = words({ weekday: 'short' }), weekdayLong = words({ weekday: 'long' });
+	const words = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat($dateLocale, options);
+	const fullDate = $derived(words({ weekday: 'long', day: 'numeric', month: 'long' }));
+	const shortDate = $derived(words({ weekday: 'short', day: 'numeric', month: 'short' }));
+	const dayMonth = $derived(words({ day: 'numeric', month: 'long' }));
+	const monthName = $derived(words({ month: 'long', year: 'numeric' }));
+	const weekName = $derived(words({ day: 'numeric', month: 'short', year: 'numeric' }));
+	const weekdayShort = $derived(words({ weekday: 'short' })), weekdayLong = $derived(words({ weekday: 'long' }));
 	const title = $derived(span === 'list' ? $_('project_calendar.all_cards') : span === 'week' ? weekName.formatRange(weeks[0][0], weeks[0][6]) : monthName.format(active));
 	const spans = CALENDAR_SPANS.map((value) => ({ value, label: $_(`project_calendar.${value}`) }));
 

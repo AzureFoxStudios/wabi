@@ -197,8 +197,8 @@ impl ChannelProjection {
     /// Remove the channel row from the `channels` table. Payload is
     /// `{"channel_id": "..."}` (what `WdbAdapter::delete_channel` emits).
     /// Deleting through a durable event (instead of a projection-only
-    /// overwrite) is what makes deletions survive event-log replay,
-    /// snapshot restores, and replication — the old overwrite-only path
+    /// overwrite) is what makes deletions survive event-log replay
+    /// and snapshot restores — the old overwrite-only path
     /// resurrected deleted channels on every restart ("zombie channels").
     fn apply_deleted(&self, event: &DurableEvent, state: &ProjectionState) -> Result<()> {
         let value: serde_json::Value = serde_json::from_slice(&event.payload).map_err(|e| {

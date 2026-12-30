@@ -140,6 +140,7 @@ Work that should be looked at before it counts as finished: a change, artwork, a
 - An AI account does not get decisions, reviews, handovers, wiki pages or threads that were made while the Project was a human space, here or in their own lists.
 - A card is listed once, with what is different between its version before that moment and now. Edits that undo each other are not listed.
 - "In progress" is what a card says. It does not show that somebody is working on it now.
+- Cards that can start come in one order, here and under "Next step" on the board's overview: `[JAM MUST]` in the title, your own, priority, how many open cards wait for them, due date, age. The AI tool `next_cards` puts started cards before the rest and does not read the tag. None of them offers a card that somebody else holds. The lists of blocked cards and of cards in progress begin with your own.
 - It does not cover the Discussion or the Gallery.
 - Human estimates are not in it, and that one changed is not mentioned.
 - The page keeps on this device, for each account and Project, when you last looked. The server is not told.

@@ -300,6 +300,22 @@ async fn encrypted_live_archive_preserves_active_keys_security_retained_state_an
     assert!(!public.contains(&hex::encode(active_root)));
     assert!(!public.contains(&data.to_string_lossy().to_string()));
 
+    // A pass must not stand for rows nobody looked at: a read model that is
+    // there but was not compared with the log refuses, and says why.
+    let read_model = restored_data.join("wabidb/projections/read-model.sqlite3");
+    assert!(!read_model.exists(), "a live backup carries no read model");
+    std::fs::write(&read_model, b"not a database").unwrap();
+    let refused = wabi_server::instance_archive::verify_inactive_live(
+        &target, &receipt, &output, &key_file,
+        wabidb::engine::offline_inspect::InspectionLimits::default(),
+    ).await.err().expect("a read model nobody compared was accepted").to_string();
+    assert!(refused.contains("the projection read model exists and was not compared with the log"), "{refused}");
+    std::fs::remove_file(&read_model).unwrap();
+    wabi_server::instance_archive::verify_inactive_live(
+        &target, &receipt, &output, &key_file,
+        wabidb::engine::offline_inspect::InspectionLimits::default(),
+    ).await.expect("the copy is whole again, so the refusals below have their own reasons");
+
     // Reject source mismatches, private-header tampering, damaged publication
     // and unknown state loss without repairing files or releasing live guards.
     let mut wrong_receipt = receipt.clone();

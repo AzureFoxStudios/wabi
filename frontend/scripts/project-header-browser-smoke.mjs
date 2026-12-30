@@ -1,12 +1,15 @@
 // A project's header is one row: its name, its pages, then search, settings and the arrow for the room's bar.
 // On a computer nothing wraps, nothing lies over anything else and no page is cut off, in every language,
 // with a long name, and beside the panel: where it gets tight, Project tools and Resources become one "More".
-// On a phone the pages scroll, and "More" stays in sight.
+// On a phone the pages scroll, and "More" stays in sight. Opened from another room there, the project wears its
+// name and changes to the next one. A tap on the name says what the project is about, and Discussion says who reads it.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
+import { openWorkspace, WORKSPACES } from './smoke-shell.mjs';
 
+const ABOUT = 'Everything for the stall on Saturday', READERS = 'Everyone in this project can read these messages.';
 const LONG = 'Autumn market with stalls, permits and everything for the opening weekend';
 const app = await startApp(chromium);
 const errors = [], wrong = [];
@@ -17,7 +20,7 @@ try {
 		assert.equal(status, 200, `${name}: ${status} ${JSON.stringify(body)}`);
 		return body.channelId ?? body.channel_id ?? body.id ?? body.channel?.channelId ?? body.channel?.id;
 	};
-	const room = await make('Market stall', 'planning', 'Everything for the stall on Saturday');
+	const room = await make('Market stall', 'planning', ABOUT);
 	await make(LONG, 'planning');
 	await make('Stall website', 'lore');
 	for (const title of ['Order paper bags', 'Paint the sign']) await app.api(`/projects/${room}/tasks`, { token: mina.token, body: { operationId: randomUUID(), title, status: 'todo', priority: 'medium' } });
@@ -85,6 +88,28 @@ try {
 			const [open, more] = await Promise.all(['Discussion', 'More'].map((name) => strip.getByRole('button', { name, exact: true }).boundingBox()));
 			await app.picture(page, 'header-390-discussion');
 			assert(open.x + open.width <= more.x + 1, 'the open page is under "More"');
+			await page.getByText(READERS).waitFor();
+
+			// From #general: the bar above does not name the project, so it does so itself, and another one is two taps away.
+			await page.locator('.mobile-bottom-nav').getByRole('button', { name: 'Channels', exact: true }).tap();
+			await page.locator('.channel-sidebar-container').getByText('general', { exact: true }).filter({ visible: true }).first().tap();
+			await openWorkspace(page, WORKSPACES.project);
+			const name = page.locator('.project-name__text'), board = page.locator('.project-content').getByText('Order paper bags', { exact: true });
+			await name.waitFor();
+			for (const [other, there] of [['Stall website', false], ['Market stall', true]]) {
+				await name.tap();
+				await page.waitForTimeout(250);
+				await app.picture(page, `header-390-general-menu-${there ? 'back' : 'to'}`);
+				await page.getByRole('menuitemradio', { name: other }).tap();
+				await name.getByText(other, { exact: true }).waitFor();
+				await (there ? board.first().waitFor() : board.first().waitFor({ state: 'detached' }));
+			}
+			await page.waitForTimeout(250);
+			await app.picture(page, 'header-390-general');
+			const seen = await look(page);
+			assert(!seen.tall.length && !seen.outside.length && seen.page <= 0 && seen.name === seen.whole && seen.height <= 90, JSON.stringify(seen));
+			await name.tap();
+			await page.getByRole('menuitemradio', { name: 'Market stall' }).getByText(ABOUT).waitFor();
 		}
 		await context.close();
 	}
@@ -108,6 +133,12 @@ try {
 	await strip.getByRole('button', { name: 'Resources', exact: true }).waitFor();
 	await strip.getByRole('button', { name: 'Decisions', exact: true }).waitFor();
 	assert.match(await page.locator('.project-name').getAttribute('title'), /^Stall website/);
+	await strip.getByRole('button', { name: 'Discussion', exact: true }).click();
+	await page.getByText(READERS).waitFor();
+	await go(page, 'Market stall');
+	await page.locator('.project-name__text').click();
+	await page.getByRole('menuitemradio', { name: 'Market stall' }).getByText(ABOUT).waitFor();
+	await app.picture(page, 'header-name-menu');
 	assert.deepEqual(errors, []);
 	console.log('ok  one row at every width, in English, Spanish and Thai, with nothing cut off');
 } catch (error) { await app.failed(); throw error; } finally { await app.stop(); }

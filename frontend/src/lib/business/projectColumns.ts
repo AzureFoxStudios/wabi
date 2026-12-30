@@ -1,10 +1,7 @@
-import { get } from 'svelte/store';
-import { _ } from '$lib/i18n';
 import type { KanbanColumn } from './types';
 
-/** The lanes of a shared project board, in the reader's language. */
-export function projectColumns(): KanbanColumn[] {
-	const t = get(_);
+/** The lanes of a shared project board in the reader's language: pass `$_`, so that they follow a change of it. */
+export function projectColumns(t: (key: string) => string): KanbanColumn[] {
 	return [
 		{ id: 'ideas', label: t('insights.status_ideas'), color: '#8b5cf6', visible: true },
 		{ id: 'todo', label: t('project_schedule.to_do'), color: '#3b82f6', visible: true },

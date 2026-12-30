@@ -22,7 +22,7 @@
 //! the existing `cargo test --workspace` step with no Docker daemon, no
 //! network beyond loopback, no browser and no new harness. Cargo hands the
 //! test the binary it just built (`CARGO_BIN_EXE_wabi-server`), the same way
-//! `first_boot_onboarding.rs` and `recovery_node_contract.rs` already start
+//! `first_boot_onboarding.rs` already starts
 //! it. The Compose path stays covered by `scripts/authority-compose-smoke.mjs`.
 //!
 //! Deliberate differences from a person following the guide, all of them

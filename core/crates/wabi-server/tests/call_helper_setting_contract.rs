@@ -212,7 +212,7 @@ async fn owner_alone_refuses_an_admins_call_helper_code_and_nothing_else() {
         assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some(NOT_THE_OWNER)));
     }
     assert_eq!(s.codes().await, before, "a refused code was stored");
-    for power in ["cpu_worker", "blob_cache", "standby"] {
+    for power in ["cpu_worker", "blob_cache"] {
         assert_eq!(s.make(&s.admin, &[power]).await.0, StatusCode::OK, "{power}");
     }
     assert_eq!(s.make(&s.owner, &["media_relay"]).await.0, StatusCode::OK);
