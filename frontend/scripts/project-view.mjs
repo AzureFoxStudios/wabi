@@ -1,10 +1,12 @@
-// The project strip has direct destinations and two menus, which are one "More" where the row is tight. A menu shows its current page.
+// The project strip has its pages and two menus. Where the row is tight the menus are one "More", which can hold pages
+// too. A menu wears the name of its open page.
 export async function view(tab, name) {
 	const strip = tab.locator('.project-tabs');
 	const groups = [['Project tools', 'Decisions', 'Reviews', 'Workroom', 'Automations', 'Connections'], ['Resources', 'Wiki', 'Forum', 'Gallery']];
 	const group = groups.find(names => names.includes(name));
-	if (!group) return strip.getByRole('button', { name, exact: true }).click();
-	const words = await strip.evaluate(node => node.classList.contains('folded')) ? ['More', ...groups.flat()] : group;
-	await strip.getByRole('button', { name: new RegExp('^(' + words.join('|') + ')$') }).click();
+	const page = strip.locator('button:not(.view-group)').filter({ hasText: new RegExp(`^\\s*${name}\\s*$`) });
+	if (!group && await page.count()) return page.click();
+	const menu = strip.locator('.view-group');
+	await (await menu.count() === 1 ? menu : menu.filter({ hasText: new RegExp('^\\s*(' + group.join('|') + ')\\s*$') })).click();
 	await tab.getByRole('menuitemradio', { name, exact: true }).click();
 }

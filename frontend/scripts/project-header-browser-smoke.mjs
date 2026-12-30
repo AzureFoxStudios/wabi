@@ -1,11 +1,13 @@
 // A project's header is one row: its name, its pages, then search, settings and the arrow for the room's bar.
 // On a computer nothing wraps, nothing lies over anything else and no page is cut off, in every language,
-// with a long name, and beside the panel: where it gets tight, Project tools and Resources become one "More".
+// with a long name, with larger text and beside the panel: where it gets tight, Project tools and Resources become one
+// "More", and pages that still do not fit go into it. New data about the same project does not shut an open menu.
 // On a phone the pages scroll, and "More" stays in sight. Opened from another room there, the project wears its
 // name and changes to the next one. A tap on the name says what the project is about, and Discussion says who reads it.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { chromium } from 'playwright';
+import { view } from './project-view.mjs';
 import { startApp } from './signed-in-page.mjs';
 import { openWorkspace, WORKSPACES } from './smoke-shell.mjs';
 
@@ -53,7 +55,7 @@ try {
 		}
 		assert.fail(`${name} does not open`);
 	}
-	for (const [width, height, panel] of [[1920, 1000, false], [1440, 900, false], [1440, 900, true], [1100, 800, false], [1100, 800, true], [820, 900, false], [390, 844, false]]) {
+	for (const [width, height, panel] of [[1920, 1000, false], [1440, 900, false], [1440, 900, true], [1280, 800, true], [1100, 800, false], [1100, 800, true], [820, 900, false], [390, 844, false]]) {
 		const phone = width < 600;
 		const context = await app.device({ viewport: { width, height }, deviceScaleFactor: 1, hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
 		const page = await app.tab(context, mina);
@@ -77,8 +79,45 @@ try {
 				if (seen.menus.length !== (seen.folded ? 1 : 2)) bad('the menus are not there');
 				if (phone) continue;
 				if (seen.scrolls > 1 || seen.over.length) bad('a page is cut off');
-				if (seen.name < Math.min(seen.whole, width < 1000 ? 100 : seen.folded ? 160 : 200) - 1) bad('the name is hard to read');
+				if (seen.name < Math.min(seen.whole, width < 1000 || seen.stage < 700 ? 100 : seen.folded ? 160 : 200) - 1) bad('the name is hard to read');
 			}
+		}
+		if (width === 1280) {
+			// Every page can be opened with a mouse, and Board stays in sight.
+			await app.setLanguage(page, 'en');
+			const strip = page.locator('.project-tabs');
+			for (const name of ['Discussion', 'Files', 'Automations', 'Calendar', 'Catch up', 'Gallery', 'Board']) {
+				await view(page, name);
+				await strip.locator('[aria-current="page"]').filter({ hasText: name }).waitFor();
+				await page.waitForTimeout(150);
+				const seen = await look(page);
+				if (seen.scrolls > 1 || seen.over.length || seen.last < -1 || !(await strip.getByRole('button', { name: 'Board', exact: true }).isVisible())) wrong.push(`1280-panel, ${name} open: ${JSON.stringify(seen)}`);
+				if (name === 'Automations') await app.picture(page, 'header-1280-panel-automations');
+			}
+			// A reconnect brings new objects for the same project.
+			const more = strip.getByRole('button', { name: 'More', exact: true });
+			await more.click();
+			const menu = page.getByRole('menuitemradio', { name: 'Reviews', exact: true });
+			await menu.waitFor();
+			await page.waitForTimeout(300);
+			await app.picture(page, 'header-1280-panel-menu');
+			await page.evaluate(async () => (await import('/src/lib/socket.ts')).channels.update((list) => list.map((channel) => ({ ...channel }))));
+			await page.waitForTimeout(400);
+			assert(await menu.isVisible(), '"More" shuts when the list of channels comes again');
+			await page.keyboard.press('Escape');
+		}
+		if (width === 1440 && !panel) {
+			// Larger text needs more room, and gives it back.
+			await app.setLanguage(page, 'en');
+			const strip = page.locator('.project-tabs'), size = (scale) => page.evaluate((scale) => document.documentElement.style.setProperty('--app-font-scale', scale), scale);
+			await strip.getByRole('button', { name: 'Resources', exact: true }).waitFor();
+			await size('1.6');
+			await page.waitForTimeout(400);
+			const seen = await look(page);
+			await app.picture(page, 'header-1440-large-text');
+			if (!seen.folded || seen.scrolls > 1 || seen.over.length || seen.outside.length) wrong.push(`1440 with large text: ${JSON.stringify(seen)}`);
+			await size('1');
+			await strip.getByRole('button', { name: 'Resources', exact: true }).waitFor();
 		}
 		if (phone) {
 			const strip = page.locator('.project-tabs');
@@ -88,6 +127,11 @@ try {
 			const [open, more] = await Promise.all(['Discussion', 'More'].map((name) => strip.getByRole('button', { name, exact: true }).boundingBox()));
 			await app.picture(page, 'header-390-discussion');
 			assert(open.x + open.width <= more.x + 1, 'the open page is under "More"');
+			await page.setViewportSize({ width: 340, height });
+			await page.waitForTimeout(400);
+			const [left, right] = await Promise.all([strip.getByRole('button', { name: 'Discussion', exact: true }).boundingBox(), strip.getByRole('button', { name: 'More', exact: true }).boundingBox()]);
+			assert(left.x >= 0 && left.x + left.width <= right.x + 1, `the open page is out of sight on a narrower phone: ${JSON.stringify([left, right])}`);
+			await page.setViewportSize({ width, height });
 			await page.getByText(READERS).waitFor();
 
 			// From #general: the bar above does not name the project, so it does so itself, and another one is two taps away.
@@ -115,7 +159,7 @@ try {
 	}
 	assert.deepEqual(wrong, []);
 
-	// Both menus are in "More", it opens a page and wears its name, and a wider window gives both back.
+	// Both menus and the pages without room are in "More", it opens a page and wears its name, and a wider window gives all back.
 	const context = await app.device({ viewport: { width: 1100, height: 800 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
 	const page = await app.tab(context, mina);
 	await app.setLanguage(page, 'es');
@@ -124,14 +168,13 @@ try {
 	await page.setViewportSize({ width: 1000, height: 800 });
 	const strip = page.locator('.project-tabs');
 	await strip.getByRole('button', { name: 'More', exact: true }).click();
-	assert.deepEqual((await page.getByRole('menuitemradio').allTextContents()).map((name) => name.trim()), ['Decisions', 'Reviews', 'Workroom', 'Automations', 'Wiki', 'Forum', 'Gallery']);
+	assert.deepEqual((await page.getByRole('menuitemradio').allTextContents()).map((name) => name.trim()), ['Calendar', 'Catch up', 'Decisions', 'Reviews', 'Workroom', 'Automations', 'Wiki', 'Forum', 'Gallery']);
 	await app.picture(page, 'header-more');
 	await page.getByRole('menuitemradio', { name: 'Decisions', exact: true }).click();
 	await strip.getByRole('button', { name: 'Decisions', exact: true }).waitFor();
 	assert.equal(await strip.locator('[aria-current="page"]').count(), 1);
 	await page.setViewportSize({ width: 1920, height: 800 });
-	await strip.getByRole('button', { name: 'Resources', exact: true }).waitFor();
-	await strip.getByRole('button', { name: 'Decisions', exact: true }).waitFor();
+	for (const name of ['Calendar', 'Catch up', 'Decisions', 'Resources']) await strip.getByRole('button', { name, exact: true }).waitFor();
 	assert.match(await page.locator('.project-name').getAttribute('title'), /^Stall website/);
 	await strip.getByRole('button', { name: 'Discussion', exact: true }).click();
 	await page.getByText(READERS).waitFor();

@@ -21,7 +21,7 @@
     import { fetchPluginInventory } from '$lib/addonInventory';
     import { getServerUrl } from '$lib/serverUrl';
     import { pendingNav } from '$lib/pendingNav';
-    import { onMount, tick } from 'svelte';
+    import { onMount, tick, untrack } from 'svelte';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import Icon from './ui/Icon.svelte';
 	import Menu from './ui/Menu.svelte';
@@ -97,7 +97,23 @@
 	const nameOnTop = $derived($isMobile && !discussionAvailable && projects.length > 1);
 	const glyph = $derived(selected?.type === 'lore' ? 'box' as const : 'columns' as const);
 	const topic = $derived(selected?.description?.trim() ?? '');
-	type Page = { id: View; label: string };
+	type Page = { id: View | 'discussion'; label: string };
+	/** The page in front. Discussion is the room's own conversation, shown by the chat around this. */
+	const here = $derived(discussionActive ? 'discussion' : tab);
+	function go(id: Page['id']): void {
+		if (id === 'discussion') onDiscussionChange(true);
+		else openView(id);
+	}
+	const pages = $derived.by(() => {
+		const list: Page[] = [
+			{ id: 'plan', label: $_('project_detail.tab_board') },
+			{ id: 'calendar', label: $_('project_calendar.heading') },
+			{ id: 'briefing', label: $_('pflow.catch_up') }
+		];
+		if (selected?.type === 'lore') list.push({ id: 'files', label: $_('places.files') });
+		if (discussionAvailable) list.push({ id: 'discussion', label: $_('pw.discussion') });
+		return list;
+	});
 	const tools = $derived.by(() => {
 		const list: Page[] = [
 			{ id: 'decisions', label: $_('pflow.decisions') },
@@ -115,58 +131,81 @@
 	]);
 	const about = $derived(topic ? `${selected?.name} · ${topic}` : selected?.name);
 
-	/** Where the row has no room for a readable name and every page, the two menus become one, "More". */
-	const READABLE_NAME = 200;
+	/**
+	 * Where the row has no room for a readable name and every page, the two menus become one, "More".
+	 * If that is not enough, pages go into it too, the first of LEAVING first; Board always stays. A mouse
+	 * cannot scroll the row. On a phone a finger can, so there the pages pass under "More" instead.
+	 */
+	const READABLE_NAME = 200, SHORT_NAME = 100;
+	const LEAVING: Page['id'][] = ['calendar', 'briefing', 'files', 'discussion'];
 	let mast = $state<HTMLElement>(), strip = $state<HTMLElement>();
 	let mastWidth = $state(0);
 	let folded = $state(false);
-	function tooTight(): boolean {
+	let inMore = $state<Page['id'][]>([]);
+	function tooTight(readable: number): boolean {
 		const name = mast?.querySelector('.project-name__text');
-		const cut = name ? Math.min(name.scrollWidth, READABLE_NAME) - name.clientWidth : 0;
+		const cut = name ? Math.min(name.scrollWidth, readable) - name.clientWidth : 0;
 		return cut > 1 || (!!strip && strip.scrollWidth - strip.clientWidth > 1);
 	}
 	let fitting = 0;
-	async function refit(): Promise<void> {
+	/** `keep`: "More" stays if it is there. Taking it away for a moment would take the focus off it. */
+	async function refit(keep = false): Promise<void> {
 		const turn = ++fitting;
-		folded = false;
-		await tick();
-		if (turn === fitting) folded = tooTight(); // an earlier turn would measure what a later one has already folded
+		// An earlier turn would measure what a later one has already changed.
+		const measured = async () => { await tick(); return turn === fitting; };
+		if (!keep) folded = false;
+		inMore = [];
+		if (!(await measured())) return;
+		if (!folded && tooTight(READABLE_NAME)) {
+			folded = true;
+			if (!(await measured())) return;
+		}
+		if (folded && !$isMobile) for (const id of LEAVING) {
+			if (!tooTight(SHORT_NAME)) break;
+			if (!pages.some(page => page.id === id)) continue;
+			inMore = [...inMore, id];
+			if (!(await measured())) return;
+		}
+		strip?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 	}
-	$effect(() => { void [mastWidth, ownMast, selected?.id, selected?.name, $_('pflow.tools')]; void refit(); });
-	// A menu wears the name of its open page. Folding is enough here: unfolding would take the focus off "More".
-	$effect(() => {
-		void [tab, discussionActive];
-		const turn = fitting;
-		void tick().then(async () => {
-			if (turn === fitting && !folded) folded = tooTight();
-			await tick();
-			strip?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-		});
-	});
+	// Plain text: every reconnect brings new objects for the same project, and measuring again would close an open menu.
+	const selectedId = $derived(selected?.id ?? ''), selectedName = $derived(selected?.name ?? '');
+	$effect(() => { void [mastWidth, ownMast, selectedId, selectedName, $_]; untrack(() => void refit()); });
+	// A menu wears the name of its open page, so another page can need more room or less.
+	$effect(() => { void here; untrack(() => void refit(true)); });
+	/** The same row with other letters: only while no menu in it is open. */
+	function lettersChanged(): void { if (!mast?.querySelector('[aria-expanded="true"]')) void refit(); }
 	onMount(() => {
-		const measure = () => { if (!mast?.querySelector('[aria-expanded="true"]')) void refit(); };
-		document.fonts?.addEventListener('loadingdone', measure);
-		return () => document.fonts?.removeEventListener('loadingdone', measure);
+		document.fonts?.addEventListener('loadingdone', lettersChanged);
+		return () => document.fonts?.removeEventListener('loadingdone', lettersChanged);
+	});
+	// The text size changes the words and not the row: Board is always there, and its own width tells.
+	$effect(() => {
+		const board = strip?.querySelector('button');
+		if (!board || typeof ResizeObserver === 'undefined') return;
+		let width = board.offsetWidth;
+		const observer = new ResizeObserver(() => {
+			if (board.offsetWidth === width) return;
+			width = board.offsetWidth;
+			lettersChanged();
+		});
+		observer.observe(board);
+		return () => observer.disconnect();
 	});
 	/** Rooms are made by the owner and admins, as in the sidebar. */
 	const mayCreate = $derived(['owner', 'admin'].includes($currentUser?.highestRole ?? ''));
 </script>
 
 {#snippet group(label: string, sections: { label: string; pages: Page[] }[])}
-	{@const active = !discussionActive && sections.flatMap(section => section.pages).find(page => page.id === tab)}
+	{@const active = sections.flatMap(section => section.pages).find(page => page.id === here)}
 	<Menu {label} heading={label} class={active ? 'view-group active' : 'view-group'}
 		aria-current={active ? 'page' : undefined}
 		items={sections.flatMap((section): MenuEntry[] => [
-			...(sections.length > 1 ? [{ id: section.label, type: 'kicker' as const, label: section.label }] : []),
-			...section.pages.map(page => ({ ...page, keepCase: true, role: 'menuitemradio' as const, checked: !discussionActive && page.id === tab, onSelect: () => openView(page.id) }))
+			...(section.label && sections.length > 1 ? [{ id: section.label, type: 'kicker' as const, label: section.label }] : []),
+			...section.pages.map(page => ({ ...page, keepCase: true, role: 'menuitemradio' as const, checked: page.id === here, onSelect: () => go(page.id) }))
 		])}>
 		{active ? active.label : label}<Icon name="chevDown" size={14} />
 	</Menu>
-{/snippet}
-
-{#snippet viewTab(id: View, label: string)}
-	{@const on = !discussionActive && tab === id}
-	<button type="button" class:active={on} aria-current={on ? 'page' : undefined} onclick={() => openView(id)}>{label}</button>
 {/snippet}
 
 <!-- In the row above the views its name goes beside it, or it would lie over the last one. -->
@@ -205,14 +244,12 @@
 			{/if}
 			<div class="project-nav-row">
 				<nav class="project-tabs" class:folded aria-label={$_('pw.views')} bind:this={strip}>
-					{@render viewTab('plan', $_('project_detail.tab_board'))}
-					{@render viewTab('calendar', $_('project_calendar.heading'))}
-					{@render viewTab('briefing', $_('pflow.catch_up'))}
-					{#if selected.type === 'lore'}{@render viewTab('files', $_('places.files'))}{/if}
-					{#if discussionAvailable}<button type="button" class:active={discussionActive} aria-current={discussionActive ? 'page' : undefined} onclick={() => onDiscussionChange(true)}>{$_('pw.discussion')}</button>{/if}
+					{#each pages as page (page.id)}
+						{#if !inMore.includes(page.id)}<button type="button" class:active={page.id === here} aria-current={page.id === here ? 'page' : undefined} onclick={() => go(page.id)}>{page.label}</button>{/if}
+					{/each}
 					<span class="project-tabs__rule" aria-hidden="true"></span>
 					{#if folded}
-						{@render group($_('common.more'), [{ label: $_('pflow.tools'), pages: tools }, { label: $_('pflow.resources'), pages: resources }])}
+						{@render group($_('common.more'), [{ label: '', pages: pages.filter(page => inMore.includes(page.id)) }, { label: $_('pflow.tools'), pages: tools }, { label: $_('pflow.resources'), pages: resources }])}
 					{:else}
 						{@render group($_('pflow.tools'), [{ label: $_('pflow.tools'), pages: tools }])}
 						{@render group($_('pflow.resources'), [{ label: $_('pflow.resources'), pages: resources }])}
@@ -342,7 +379,7 @@
 	.project-mast--full .search-project span { display: none; }
 	@container stage (max-width: 920px) {
 		.project-mast--full { column-gap: 12px; }
-		.project-mast--full .project-name { font-size: 20px; }
+		.project-mast--full .project-name { font-size: calc(20px * var(--w-fs)); }
 		.project-tabs { gap: 4px; }
 		.project-nav-row { gap: 4px; }
 		.search-project span { display: none; }
@@ -377,7 +414,7 @@
 		.project-mast { grid-template-rows: 44px; }
 		.project-mast--named { grid-template-rows: 44px 44px; }
 		.project-mast--named .project-name-row { max-width: none; }
-		.project-mast--named .project-name { font-size: 20px; }
+		.project-mast--named .project-name { font-size: calc(20px * var(--w-fs)); }
 		.project-mast--named :global(.project-name__switch) { height: 44px; }
 		.project-tabs.folded :global(.view-group) { margin-inline-start: 12px; }
 		.project-tabs.folded :global(.view-group)::before { content: ''; position: absolute; inset-block: 0; right: 100%; width: 22px; background: linear-gradient(to right, transparent, var(--w-bg)); pointer-events: none; }
