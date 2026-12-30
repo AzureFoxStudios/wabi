@@ -8,8 +8,10 @@ import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
 import { waitForAppShell } from './smoke-shell.mjs';
 
-const app = await startApp(chromium);
+// An invitation only leads to an address others can reach: the browser takes this made-up one for the machine itself.
+const app = await startApp(chromium, {}, ['--host-resolver-rules=MAP 192.168.77.7 127.0.0.1']);
 const { api, server } = app;
+const HOME = `http://192.168.77.7:${new URL(server.origin).port}`;
 const desktop = { width: 1280, height: 900 }, phone = { width: 390, height: 844 };
 const reminder = (page) => page.locator('.owner-reminder');
 const invite = (page) => page.locator('.sb-invite').filter({ visible: true });
@@ -82,13 +84,19 @@ try {
 	await window.waitFor({ state: 'detached' });
 	await page.context().close();
 
-	const small = await app.tab(await app.device({ viewport: phone }), owner);
+	// On an address of the home network, on a phone: one press makes the link.
+	const pocket = await app.device({ viewport: phone });
+	await pocket.addInitScript((origin) => sessionStorage.setItem('wabi.serverUrlSession', origin), HOME);
+	const small = await app.tab(pocket, { ...owner, origin: HOME });
 	await small.locator('.mobile-nav button, nav button').filter({ hasText: 'Channels', visible: true }).first().click();
 	await invite(small).waitFor();
 	await app.picture(small, 'invite-phone-list');
 	await invite(small).click();
 	const sheet = small.getByRole('dialog', { name: 'Invite a friend' });
 	await sheet.locator('.w-srow').waitFor();
+	await sheet.getByRole('button', { name: /create|make/i }).click();
+	await sheet.locator('input[readonly]').waitFor();
+	assert.match(await sheet.locator('input[readonly]').inputValue(), new RegExp(`^${HOME.replaceAll('.', '\\.')}/join#.*[0-9a-f]{64}`));
 	await inside(small, sheet.locator('.w-srow'), 'the invitation');
 	await app.picture(small, 'invite-phone');
 	await small.context().close();
@@ -104,7 +112,8 @@ try {
 	const host = { running: false, ready: false, setupRequired: null, localUrl: 'http://127.0.0.1:43129', sharing: 'local', error: null, dataDirectory: '', logDirectory: '', backupIds: [], binaryAvailable: true, buildRevision: 'fixture', testBuild: true, communityName: 'Den', hasCommunity: true, serverId: 'own-place' };
 	for (const [name, viewport, state, words] of [['closed', desktop, host, 'is closed'], ['alone', desktop, { ...host, running: true, ready: true }, 'Only you get into'], ['open', desktop, { ...host, running: true, ready: true, sharing: 'lan' }, null], ['closed-small', phone, host, 'is closed']]) {
 		const context = await app.device({ viewport });
-		await context.addInitScript((state) => {
+		await context.addInitScript(({ state, origin }) => {
+			sessionStorage.setItem('wabi.serverUrlSession', origin);
 			localStorage.setItem('wabi.host.shared.v1', JSON.stringify({ serverId: state.serverId, address: 'http://192.0.2.25:43129' }));
 			globalThis.__TAURI_INTERNALS__ = {
 				metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } }, transformCallback: () => 1, unregisterCallback: () => {},
@@ -114,7 +123,7 @@ try {
 					return null;
 				}
 			};
-		}, state);
+		}, { state, origin: server.origin });
 		const away = await app.tab(context, member);
 		if (!words) {
 			await away.waitForTimeout(2500);

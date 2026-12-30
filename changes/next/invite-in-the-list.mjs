@@ -4,5 +4,5 @@ export const look = { as: 'mira' };
 export default async ({ page, open }) => {
 	await open.room('general');
 	await page.locator('.sb-invite').hover();
-	return page.locator('.channel-sidebar').first();
+	return page.locator('.sb-invite');
 };
