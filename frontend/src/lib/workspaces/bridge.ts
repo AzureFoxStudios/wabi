@@ -3,6 +3,7 @@ import { mobileTabQueue } from '$lib/mobileTabQueue';
 import { captureNotebookOwner, notebookOwner } from '$lib/notes/scope';
 import { getServerUrl, activeServerUrl } from '$lib/serverUrl';
 import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
+import { tryRefresh } from '$lib/api/authRefresh';
 
 export type ArtifactKind = 'document' | 'sheets' | 'present';
 export type Tool = 'documents' | 'sheets' | 'present' | 'audience';
@@ -83,14 +84,19 @@ export class WorkspaceError extends Error {constructor(public status:number,mess
 export async function request<T>(scope:Scope,path:string,body?:unknown,method?:string,signal?:AbortSignal):Promise<T>{
     const current=()=>{if(!scope.isCurrent())throw new WorkspaceError(401,'Account or server changed. Local work is retained.');};
     current();
-    const token=getAuthToken(scope.server);
-    if(!token)throw new WorkspaceError(401,'Sign in to share work. Local editing remains available.');
     const controller=new AbortController();
     const cancel=()=>controller.abort(signal?.reason);
     if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
     const timer=setTimeout(()=>controller.abort(new DOMException('Workspace request timed out; local work is retained.','TimeoutError')),45000);
+    const send=()=>{
+        const token=getAuthToken(scope.server);
+        if(!token)throw new WorkspaceError(401,'Sign in to share work. Local editing remains available.');
+        return fetch(`${scope.server}/api/workspace${path}`,{method:method||(body===undefined?'GET':'POST'),headers:{Authorization:`Bearer ${token}`,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),signal:controller.signal});
+    };
     try {
-        const response=await fetch(`${scope.server}/api/workspace${path}`,{method:method||(body===undefined?'GET':'POST'),headers:{Authorization:`Bearer ${token}`,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),signal:controller.signal});
+        let response=await send();
+        // A device that slept wakes up with a sign-in that ran out. It is renewed once.
+        if(response.status===401&&await tryRefresh(scope.server)){current();response=await send();}
         current();
         const limit=32*1024*1024;
         if(Number(response.headers.get('content-length'))>limit)throw new WorkspaceError(413,'Workspace response exceeds the supported size.');

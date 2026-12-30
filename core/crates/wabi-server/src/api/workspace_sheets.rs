@@ -7,6 +7,15 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 type Result<T> = std::result::Result<T, AppError>;
 
+/// What this server takes in a shared spreadsheet beyond what every server has
+/// taken. `GET /workspace/capabilities` names it (`sheetRules`). One refused
+/// thing holds up everything typed after it, so the page leaves out of a shared
+/// spreadsheet what the server does not name here. New things need a new name.
+pub(super) const RULES: [&str; 4] = ["functions", "underline", "color", "colorRules"];
+/// Colour rules on one sheet. The page stops at 50; two people can add theirs
+/// at the same moment, and neither may end up with a sheet that is refused.
+const MAX_COLOR_RULES: usize = 100;
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(in crate::api) struct ProtectedRange {
@@ -95,6 +104,51 @@ fn reference(value: &Value) -> Result<()> {
     }
     Ok(())
 }
+/// Functions that fetch from the internet or start another program. No app
+/// stores them as a formula, only as text. They stay refused because the apps of
+/// 2026 write every stored formula into an Excel file as a live one: whoever
+/// opened that file would send the numbers in it to whoever planted the formula.
+const REACHES_OUT: [&str; 23] = [
+    "AI",
+    "CALL",
+    "COPILOT",
+    "DDE",
+    "DETECTLANGUAGE",
+    "EXEC",
+    "GEMINI",
+    "GOOGLEFINANCE",
+    "GOOGLETRANSLATE",
+    "HYPERLINK",
+    "IMAGE",
+    "IMPORTDATA",
+    "IMPORTFEED",
+    "IMPORTHTML",
+    "IMPORTRANGE",
+    "IMPORTXML",
+    "PY",
+    "REGISTER.ID",
+    "RTD",
+    "SQL.REQUEST",
+    "STOCKHISTORY",
+    "TRANSLATE",
+    "WEBSERVICE",
+];
+/// A function by the shape of its name: a capital, then capitals, digits, dots
+/// and underscores. The server calculates nothing, so a new function needs no
+/// new server; an app that does not know the name shows an error in the cell.
+fn function_name(name: &str) -> bool {
+    // OpenDocument puts the maker first: "COM.MICROSOFT.WEBSERVICE".
+    let reaches_out = |out: &&str| {
+        name.strip_suffix(*out)
+            .is_some_and(|maker| maker.is_empty() || maker.ends_with('.'))
+    };
+    name.len() <= 40
+        && name.starts_with(|first: char| first.is_ascii_uppercase())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'.' || b == b'_')
+        && !REACHES_OUT.iter().any(reaches_out)
+}
 fn expression(value: &Value, depth: usize, count: &mut usize) -> Result<()> {
     *count += 1;
     if depth > 48 || *count > 512 {
@@ -132,12 +186,7 @@ fn expression(value: &Value, depth: usize, count: &mut usize) -> Result<()> {
         }
         Some("call") => {
             allowed(value, &["type", "name", "args"])?;
-            if ![
-                "SUM", "AVERAGE", "MIN", "MAX", "COUNT", "COUNTA", "IF", "AND", "OR", "ROUND",
-                "COUNTIF", "SUMIF", "ABS", "NOT", "CONCAT",
-            ]
-            .contains(&value["name"].as_str().unwrap_or(""))
-            {
+            if !value["name"].as_str().is_some_and(function_name) {
                 return Err(bad("Unsupported formula function"));
             }
             let args = value["args"]
@@ -154,22 +203,41 @@ fn expression(value: &Value, depth: usize, count: &mut usize) -> Result<()> {
     }
     Ok(())
 }
+/// Nothing, an empty text (taken off again) or six hexadecimal digits.
+fn hex_color(value: &Value, problem: &str) -> Result<()> {
+    let known = match value.as_str() {
+        Some(color) => {
+            color.is_empty()
+                || (color.len() == 7
+                    && color.starts_with('#')
+                    && color[1..].bytes().all(|b| b.is_ascii_hexdigit()))
+        }
+        None => value.is_null(),
+    };
+    if known {
+        Ok(())
+    } else {
+        Err(bad(problem))
+    }
+}
 fn style(value: &Value) -> Result<()> {
     allowed(
         value,
         &[
             "bold",
             "italic",
+            "underline",
             "format",
             "align",
             "fill",
+            "color",
             "wrap",
             "border",
             "precision",
             "currency",
         ],
     )?;
-    for flag in ["bold", "italic", "wrap", "border"] {
+    for flag in ["bold", "italic", "underline", "wrap", "border"] {
         optional_bool(&value[flag])?;
     }
     if !value["format"].is_null()
@@ -183,17 +251,8 @@ fn style(value: &Value) -> Result<()> {
     {
         return Err(bad("Invalid alignment"));
     }
-    if let Some(fill) = value["fill"].as_str() {
-        if !fill.is_empty()
-            && !(fill.len() == 7
-                && fill.starts_with('#')
-                && fill[1..].bytes().all(|b| b.is_ascii_hexdigit()))
-        {
-            return Err(bad("Invalid fill color"));
-        }
-    } else if !value["fill"].is_null() {
-        return Err(bad("Invalid fill color"));
-    }
+    hex_color(&value["fill"], "Invalid fill color")?;
+    hex_color(&value["color"], "Invalid text color")?;
     if !value["precision"].is_null() && !integer(&value["precision"], 0.0, 10.0) {
         return Err(bad("Invalid decimal precision"));
     }
@@ -203,6 +262,64 @@ fn style(value: &Value) -> Result<()> {
         }
     } else if !value["currency"].is_null() {
         return Err(bad("Invalid currency code"));
+    }
+    Ok(())
+}
+/// Whether JavaScript's `Number()` reads the text as an ordinary number: the
+/// page compares with it, and it takes "0x1F" where Rust does not.
+fn number_text(text: &str) -> bool {
+    let text = text.trim();
+    let based = |digits: &str, base: u32| !digits.is_empty() && digits.chars().all(|c| c.is_digit(base));
+    match text.get(..2) {
+        Some("0x" | "0X") => based(&text[2..], 16),
+        Some("0o" | "0O") => based(&text[2..], 8),
+        Some("0b" | "0B") => based(&text[2..], 2),
+        _ => text.parse::<f64>().is_ok_and(f64::is_finite),
+    }
+}
+/// A colour rule, stored on its sheet as `cf:<id>`: what the page checks in
+/// `validateCfRule`, and a limit on every text. Its area is four row and column
+/// ids. A rule whose row or column is gone colours nothing.
+fn color_rule(id: &str, rule: &Value) -> Result<()> {
+    valid_id(id)?;
+    allowed(
+        rule,
+        &[
+            "id", "order", "r0", "r1", "c0", "c1", "op", "a", "b", "fill", "color", "bold",
+        ],
+    )?;
+    if rule["id"] != id || !finite(&rule["order"]) {
+        return Err(bad("Invalid color rule identity"));
+    }
+    for corner in ["r0", "r1", "c0", "c1"] {
+        valid_id(rule[corner].as_str().unwrap_or(""))?;
+    }
+    let (values, numeric) = match rule["op"].as_str() {
+        Some("gt" | "gte" | "lt" | "lte") => (1, true),
+        Some("between") => (2, true),
+        Some("eq" | "neq" | "contains" | "notcontains" | "begins" | "ends") => (1, false),
+        Some("empty" | "notempty" | "error") => (0, false),
+        _ => return Err(bad("Unknown color rule condition")),
+    };
+    for (index, name) in ["a", "b"].into_iter().enumerate() {
+        let needed = index < values;
+        let fits = match rule[name].as_str() {
+            Some(text) => {
+                text.chars().count() <= 200
+                    && (!needed || !text.is_empty() && (!numeric || number_text(text)))
+            }
+            None => !needed && rule[name].is_null(),
+        };
+        if !fits {
+            return Err(bad("Invalid color rule value"));
+        }
+    }
+    hex_color(&rule["fill"], "Invalid fill color")?;
+    hex_color(&rule["color"], "Invalid text color")?;
+    optional_bool(&rule["bold"])?;
+    let colored = |name: &str| rule[name].as_str().is_some_and(|color| !color.is_empty());
+    if !colored("fill") && !colored("color") && rule["bold"] != true {
+        return Err(bad("A color rule needs a color or bold"));
     }
     Ok(())
 }
@@ -226,9 +343,12 @@ pub(crate) fn validate(value: &Value) -> Result<()> {
     }
     for (sheet_id, sheet) in sheets {
         valid_id(sheet_id)?;
-        allowed(
-            sheet,
-            &[
+        let mut rules = 0;
+        for (key, item) in object(sheet)? {
+            if let Some(id) = key.strip_prefix("cf:") {
+                rules += 1;
+                color_rule(id, item)?;
+            } else if ![
                 "name",
                 "position",
                 "removed",
@@ -237,8 +357,15 @@ pub(crate) fn validate(value: &Value) -> Result<()> {
                 "ops",
                 "styles",
                 "structureEdits",
-            ],
-        )?;
+            ]
+            .contains(&key.as_str())
+            {
+                return Err(bad("Workbook contains an unsupported field"));
+            }
+        }
+        if rules > MAX_COLOR_RULES {
+            return Err(bad("Color rule limit exceeded"));
+        }
         text(&sheet["name"], 400)?;
         if !finite(&sheet["position"]) {
             return Err(bad("Invalid sheet position"));
@@ -387,6 +514,45 @@ pub(super) fn validate_ranges(data: &Value, ranges: &[ProtectedRange]) -> Result
     }
     Ok(())
 }
+/// The colour rules that reach into a protected range: one of them can make a
+/// protected number invisible. A rule covers what lies between its corners in
+/// the sheet's order, so moving a protected row into it counts too. Removed
+/// rows keep their place in that order: taking one out changes nothing here.
+fn rules_over(sheet: &Value, range: &ProtectedRange) -> BTreeMapCompat {
+    type Place<'a> = (f64, &'a str);
+    fn place<'a>(axis: &Value, id: &'a str) -> Option<Place<'a>> {
+        axis[id]["position"].as_f64().map(|position| (position, id))
+    }
+    fn reaches(axis: &Value, from: &Value, to: &Value, inside: &[Place]) -> bool {
+        let corner = |id| place(axis, id);
+        let (Some(from), Some(to)) = (
+            from.as_str().and_then(corner),
+            to.as_str().and_then(corner),
+        ) else {
+            return false;
+        };
+        let (first, last) = if from <= to { (from, to) } else { (to, from) };
+        inside.iter().any(|at| first <= *at && *at <= last)
+    }
+    let (rows, columns) = (&sheet["rows"], &sheet["columns"]);
+    let inside_rows: Vec<_> = range.rows.iter().filter_map(|id| place(rows, id)).collect();
+    let inside_columns: Vec<_> = range
+        .columns
+        .iter()
+        .filter_map(|id| place(columns, id))
+        .collect();
+    sheet
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, rule)| {
+            key.starts_with("cf:")
+                && reaches(rows, &rule["r0"], &rule["r1"], &inside_rows)
+                && reaches(columns, &rule["c0"], &rule["c1"], &inside_columns)
+        })
+        .map(|(key, rule)| (key.clone(), rule.clone()))
+        .collect()
+}
 fn protected_view(data: &Value, range: &ProtectedRange) -> Value {
     let sheet = &data["sheets"][&range.sheet_id];
     let contains = |cell: &str| {
@@ -433,7 +599,7 @@ fn protected_view(data: &Value, range: &ProtectedRange) -> Value {
                 .unwrap_or(false)
         })
         .collect();
-    json!({"exists":sheet.is_object()&&sheet["removed"]!=true,"rows":rows,"columns":columns,"ops":ops,"styles":styles})
+    json!({"exists":sheet.is_object()&&sheet["removed"]!=true,"rows":rows,"columns":columns,"ops":ops,"styles":styles,"rules":rules_over(sheet, range)})
 }
 type BTreeMapCompat = std::collections::BTreeMap<String, Value>;
 pub(crate) fn enforce(before: &Value, after: &Value, ranges: &[ProtectedRange]) -> Result<()> {
@@ -473,14 +639,198 @@ mod tests {
     }
     #[test]
     fn workspace_formula_validator_rejects_executable_and_unknown_nodes() {
-        assert!(expression(&json!({"type":"call","name":"FETCH","args":[]}), 0, &mut 0).is_err());
+        let call = |name: Value| {
+            expression(
+                &json!({"type":"call","name":name,"args":[]}),
+                0,
+                &mut 0,
+            )
+        };
+        for name in ["SUM", "VLOOKUP", "T.DIST.2T", "LOG10", "FOO_BAR", "LET"] {
+            assert!(call(json!(name)).is_ok(), "{name}");
+        }
+        assert!(call(json!("A".repeat(40))).is_ok());
+        for name in [
+            "", "sum", "Sum", "1SUM", "_SUM", ".SUM", "SUM ", "S UM", "SUM(", "SUM\"", "SUM'",
+            "SUM!A1", "SÜM", "SUM\n", "=SUM", "SUM-1",
+        ] {
+            assert!(call(json!(name)).is_err(), "{name:?}");
+        }
+        assert!(call(json!("A".repeat(41))).is_err());
+        for name in [json!(null), json!(4), json!(["SUM"]), json!({"SUM":1})] {
+            assert!(call(name.clone()).is_err(), "{name}");
+        }
+        for name in REACHES_OUT {
+            assert!(call(json!(name)).is_err(), "{name}");
+            assert!(call(json!(format!("COM.MICROSOFT.{name}"))).is_err(), "{name}");
+        }
+        for node in [
+            json!({"type":"script","value":1}),
+            json!({"type":"value","value":{"script":"evil"}}),
+            json!({"type":"call","name":"SUM"}),
+            json!({"type":"call","name":"SUM","args":[],"then":1}),
+            json!({"type":"binary","op":"||","left":{"type":"value","value":1},"right":{"type":"value","value":1}}),
+        ] {
+            assert!(expression(&node, 0, &mut 0).is_err(), "{node}");
+        }
         assert!(expression(&json!({"type":"value","value":4}), 0, &mut 0).is_ok());
-        assert!(expression(
-            &json!({"type":"value","value":{"script":"evil"}}),
-            0,
-            &mut 0
-        )
-        .is_err());
+    }
+    /// `sharedSheet.test.ts` writes the file with the app's own code, so what
+    /// the app can put into a sheet and what is accepted here cannot drift apart.
+    #[test]
+    fn workspace_takes_everything_the_app_can_put_into_a_sheet() {
+        let sheet: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/shared_sheet.json")).unwrap();
+        validate(&sheet).unwrap();
+    }
+    const ROWS: [&str; 5] = [
+        "00000000-0000-4000-8000-0000000000a1",
+        "00000000-0000-4000-8000-0000000000a2",
+        "00000000-0000-4000-8000-0000000000a3",
+        "00000000-0000-4000-8000-0000000000a4",
+        "00000000-0000-4000-8000-0000000000a5",
+    ];
+    const COLUMN: &str = "00000000-0000-4000-8000-0000000000c1";
+    const SHEET: &str = "00000000-0000-4000-8000-0000000000e1";
+    const RULE: &str = "00000000-0000-4000-8000-0000000000f1";
+    fn rule(from: usize, to: usize) -> Value {
+        json!({"id":RULE,"order":0,"r0":ROWS[from],"r1":ROWS[to],"c0":COLUMN,"c1":COLUMN,"op":"gt","a":"5","b":null,"fill":"#ffffff","color":"#FFFFFF","bold":null})
+    }
+    fn workbook() -> Value {
+        let rows: Map<String, Value> = ROWS
+            .iter()
+            .enumerate()
+            .map(|(at, id)| (id.to_string(), json!({"id":id,"position":at})))
+            .collect();
+        json!({"schema":1,"sheets":{SHEET:{"name":"Sheet 1","position":1,"rows":rows,"columns":{COLUMN:{"id":COLUMN,"position":0}},"ops":{},"styles":{},"structureEdits":{}}}})
+    }
+    fn with_rule(id: &str, rule: Value) -> Value {
+        let mut book = workbook();
+        book["sheets"][SHEET][format!("cf:{id}")] = rule;
+        book
+    }
+    #[test]
+    fn workspace_color_rules_are_checked_by_shape() {
+        validate(&with_rule(RULE, rule(0, 1))).unwrap();
+        let with = |changes: Value| {
+            let mut changed = rule(0, 1);
+            for (key, value) in changes.as_object().unwrap() {
+                changed[key] = value.clone();
+            }
+            validate(&with_rule(RULE, changed))
+        };
+        for changes in [
+            json!({"op":"between","a":"-1.5","b":" 2e3 "}),
+            json!({"op":"lte","a":"0x1F"}),
+            json!({"op":"contains","a":"ไทย".repeat(66)}),
+            json!({"op":"eq","a":"yes"}),
+            json!({"op":"empty","a":null}),
+            json!({"fill":"","color":null,"bold":true}),
+            json!({"order":1.5}),
+            // The row is gone: such a rule colours nothing, and undoing a new row must not hold up the sheet.
+            json!({"r0":"00000000-0000-4000-8000-0000000000af"}),
+        ] {
+            assert!(with(changes.clone()).is_ok(), "{changes}");
+        }
+        for changes in [
+            json!({"op":"script"}),
+            json!({"op":null}),
+            json!({"a":null}),
+            json!({"a":""}),
+            json!({"a":"many"}),
+            json!({"a":"inf"}),
+            json!({"a":"NaN"}),
+            json!({"a":5}),
+            json!({"op":"between"}),
+            json!({"op":"between","b":"x"}),
+            json!({"op":"contains","a":"x".repeat(201)}),
+            json!({"op":"empty","a":"x".repeat(201)}),
+            json!({"fill":"red"}),
+            json!({"fill":"#fff"}),
+            json!({"color":"#12345g"}),
+            json!({"color":{"css":"evil"}}),
+            json!({"bold":"yes"}),
+            json!({"fill":"","color":"","bold":false}),
+            json!({"order":"first"}),
+            json!({"order":null}),
+            json!({"id":ROWS[0]}),
+            json!({"r1":"A1"}),
+            json!({"c0":null}),
+            json!({"icon":"flame"}),
+        ] {
+            assert!(with(changes.clone()).is_err(), "{changes}");
+        }
+        assert!(validate(&with_rule("first", rule(0, 1))).is_err());
+        assert!(validate(&with_rule(RULE, json!("red"))).is_err());
+
+        let crowd = |rules: usize| {
+            let mut book = workbook();
+            for at in 0..rules {
+                let id = format!("00000000-0000-4000-8000-{at:012}");
+                let mut one = rule(0, 1);
+                one["id"] = json!(id);
+                book["sheets"][SHEET][format!("cf:{id}")] = one;
+            }
+            validate(&book)
+        };
+        assert!(crowd(MAX_COLOR_RULES).is_ok());
+        assert!(crowd(MAX_COLOR_RULES + 1).is_err());
+    }
+    #[test]
+    fn workspace_underline_and_text_color_are_style_fields() {
+        for ok in [
+            json!({"underline":true,"color":"#9c0006"}),
+            json!({"underline":null,"color":""}),
+            json!({"fill":"#FFF3b0","color":null}),
+        ] {
+            assert!(style(&ok).is_ok(), "{ok}");
+        }
+        for wrong in [
+            json!({"underline":"yes"}),
+            json!({"color":"red"}),
+            json!({"color":"#9c00066"}),
+            json!({"color":7}),
+            json!({"fill":"#9c000"}),
+            json!({"font":"Arial"}),
+        ] {
+            assert!(style(&wrong).is_err(), "{wrong}");
+        }
+    }
+    #[test]
+    fn workspace_protection_sees_color_rules_over_the_range() {
+        let range = ProtectedRange {
+            id: "range".into(),
+            sheet_id: SHEET.into(),
+            rows: vec![ROWS[2].into()],
+            columns: vec![COLUMN.into()],
+            label: "Protected".into(),
+        };
+        let changes = |before: &Value, after: &Value| {
+            enforce(before, after, std::slice::from_ref(&range)).is_err()
+        };
+        let plain = workbook();
+        // Somebody hides the protected number behind its own colour, from either corner.
+        assert!(changes(&plain, &with_rule(RULE, rule(2, 2))));
+        assert!(changes(&plain, &with_rule(RULE, rule(4, 1))));
+        assert!(!changes(&plain, &with_rule(RULE, rule(0, 1))));
+        assert!(!changes(&plain, &with_rule(RULE, rule(3, 4))));
+        // The owner's own rule over it can't be taken away, changed or pushed behind another.
+        let ruled = with_rule(RULE, rule(1, 3));
+        assert!(changes(&ruled, &plain));
+        for (field, value) in [("a", json!("6")), ("fill", json!("#000000")), ("order", json!(7))] {
+            let mut other = ruled.clone();
+            other["sheets"][SHEET][format!("cf:{RULE}")][field] = value;
+            assert!(changes(&ruled, &other), "{field}");
+        }
+        // Two harmless steps make the forbidden one: a rule beside the range, then the row moves into it.
+        let beside = with_rule(RULE, rule(0, 1));
+        let mut moved = beside.clone();
+        moved["sheets"][SHEET]["rows"][ROWS[2]]["position"] = json!(0.5);
+        assert!(changes(&beside, &moved));
+        // Other rows come and go as before.
+        let mut shorter = ruled.clone();
+        shorter["sheets"][SHEET]["rows"][ROWS[1]]["removed"] = json!(true);
+        assert!(!changes(&ruled, &shorter));
     }
     #[test]
     fn workspace_integer_fields_accept_equivalent_yjs_numbers_only() {

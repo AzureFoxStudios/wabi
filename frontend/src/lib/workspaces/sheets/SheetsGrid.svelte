@@ -26,6 +26,8 @@
     import {fillValues} from './fillSeries';
     import {findCells,replaceInput,stepHit,type FindCell,type FindOptions} from './sheetFind';
     import {autoSumRange,excelSerial,explainError} from './cellHelpers';
+    import {limitTo,NotTaken,placesIn,ruleOverRange,THINGS,type Places} from './sharedLimits';
+    import {askTakes,rememberedTakes} from './serverRules';
     import {MAX_CLIP_CELLS,WABI_CELLS_MIME,fillPlacements,parseClip,parseTsv,placeClip,valuesToTsv,type CellClip,type Placement} from './clipboard';
     let {session,onselection,onactivesheet,focusAnchor}:{session:ArtifactSession;onselection?:(anchor:string|null)=>void;onactivesheet?:(id:string)=>void;focusAnchor?:string|null}=$props();
     const sessionState=session.state;
@@ -108,7 +110,22 @@
     $effect(()=>{if(!editing){resetPoint();suggestHidden=false;suggestionList?.reset();}});
     function isProtected(row:string,column:string){return $sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===current?.id&&range.rows.includes(row)&&range.columns.includes(column));}
     function permitted(cells:CellTarget[]){if(!editable)throw new Error('This workbook is read-only.');if(cells.some(cell=>isProtected(cell.row,cell.column)))throw new Error('This selection includes an owner-protected cell. Make a private copy or ask the owner to remove protection.');}
-    function attempt(fn:()=>void){error='';try{fn();}catch(e){error=e instanceof Error?e.message:String(e);}}
+    function attempt(fn:()=>void){error='';try{fn();}catch(e){error=say(e);}}
+    // ---- a shared spreadsheet holds only what its server takes (see sharedLimits.ts) ----
+    let asking=false;
+    async function askServer(){
+        if(asking)return;asking=true;
+        try{const takes=await askTakes(session.scope);if(!disposed)limitTo(session.data,takes);}catch{/* What it said last time holds. */}finally{asking=false;}
+    }
+    const isShared=$derived(!!$sessionState.meta);
+    $effect(()=>{if(isShared){limitTo(session.data,rememberedTakes(session.scope.server));void askServer();}});
+    /** What went wrong, in words. The server may have been updated a minute ago: it is asked again, for the next try. */
+    function say(e:unknown):string{
+        if(!(e instanceof NotTaken))return e instanceof Error?e.message:String(e);
+        if(e.what==='long')return $_('office.sheets.formula_long');
+        void askServer();const what=e.what==='functions'?e.name:$_(THINGS[e.what]);
+        return $_(e.answered?'office.sheets.server_older':'office.sheets.server_silent',{values:{what}});
+    }
     $effect(()=>{if(current&&!current.rows.some(row=>row.id===selectedRow)){selectedRow=current.rows[0]?.id||'';endRow='';}if(current&&!current.columns.some(column=>column.id===selectedColumn)){selectedColumn=current.columns[0]?.id||'';endColumn='';}});
     $effect(()=>{if(!editing&&current)draft=selectedVersions.length===1?inputOf(selectedVersions[0],book,current.id):'';});
     $effect(()=>{
@@ -145,7 +162,7 @@
             if($sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===target.sheet&&range.rows.includes(target.row)&&range.columns.includes(target.column)))throw new Error('This cell is now protected. The draft is retained privately.');
             setCell(session.data,target.sheet,target.row,target.column,draft,session.origin,undefined,target.parents);
             session.stageDraft(bufferId,null);editing=false;editingTarget=null;error='';return true;
-        }catch(e){error=e instanceof Error?e.message:String(e);return false;}
+        }catch(e){error=say(e);return false;}
     }
     function cancelEdit(){if(!editingTarget)return;attempt(()=>{session.stageDraft(bufferId,null);editing=false;editingTarget=null;draft=selectedVersions.length===1&&current?inputOf(selectedVersions[0],book,current.id):'';grid?.focus();});}
     function choose(row:string,column:string,extend=false):boolean{if(!commit())return false;grid?.focus();inner=null;if(extend){endRow=row;endColumn=column;}else{selectedRow=row;selectedColumn=column;endRow='';endColumn='';}return true;}
@@ -615,7 +632,7 @@
             await session.sync();const ranges:ProtectedRange[]=removeId?protections.filter(range=>range.id!==removeId):[...protections,{id:crypto.randomUUID(),sheetId:current.id,rows:[...new Set(selection.map(cell=>cell.row))],columns:[...new Set(selection.map(cell=>cell.column))],label:`${current.name}: protected selection`}];
             const response=await request<{meta:Meta}>(session.scope,`/artifacts/${session.id}/protection`,{expectedRevision:session.record.meta!.revision,ranges});
             if(disposed)return;session.record.meta=response.meta;await session.flush();toast('Range protection saved on the server.',{tone:'info'});
-        }catch(e){if(!disposed)error=e instanceof Error?e.message:String(e);}finally{if(!disposed)protectBusy=false;}
+        }catch(e){if(!disposed)error=e===$sessionState.error?'':say(e);}finally{if(!disposed)protectBusy=false;}
     }
     const chartData=$derived.by(()=>{if(!current)return[];const rs=[...new Set(selection.map(cell=>cell.row))].slice(0,30),cs=[...new Set(selection.map(cell=>cell.column))];if(cs.length<2)return[];return rs.map(row=>({label:value(row,cs[0]),value:raw(row,cs[1])})).filter((item):item is{label:string;value:number}=>typeof item.value==='number'&&Number.isFinite(item.value));});
     const minimum=$derived(Math.min(0,...chartData.map(item=>item.value))),maximum=$derived(Math.max(1,...chartData.map(item=>item.value)));
@@ -662,11 +679,25 @@
         if(a===undefined||b===undefined||c===undefined||d===undefined)return'removed range';
         const first=cellLabel(Math.min(a,b),Math.min(c,d)),last=cellLabel(Math.max(a,b),Math.max(c,d));return first===last?first:`${first}:${last}`;
     }
-    const selectionLabel=$derived(bounds?cfRangeLabel({r0:selectedRow,r1:endRow||selectedRow,c0:selectedColumn,c1:endColumn||selectedColumn} as CfRule):'');
+    const selectionCorners=$derived({r0:selectedRow,r1:endRow||selectedRow,c0:selectedColumn,c1:endColumn||selectedColumn});
+    const selectionLabel=$derived(bounds?cfRangeLabel(selectionCorners as CfRule):'');
+    /** A rule over a protected cell can hide its number, so it belongs to the owner. The server checks the same. */
+    const ownersOnly=(rule:typeof selectionCorners,places:Places)=>$sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===current?.id&&ruleOverRange(places,rule,range));
+    const ownersRules=$derived.by(()=>{dataEpoch;const places=ysheet&&placesIn(ysheet);return new Set(places?cfList.filter(rule=>ownersOnly(rule,places)).map(rule=>rule.id):[]);});
+    const selectionOwnersOnly=$derived.by(()=>{dataEpoch;return!!ysheet&&ownersOnly(selectionCorners,placesIn(ysheet));});
+    function applyOrder(){
+        attempt(()=>{
+            if(!commit()||!current||!ysheet)return;
+            const before=placesIn(ysheet),after:Places=(kind,id)=>(kind==='rows'?rowIndex.get(id):undefined)??before(kind,id);
+            if(cfList.some(rule=>ownersOnly(rule,before)!==ownersOnly(rule,after)))throw new Error($_('office.sheets.order_protected'));
+            reorderRows(session.data,current.id,rows.map(row=>row.id),session.origin);sort='none';
+        });
+    }
     function addRule(){
         attempt(()=>{
             if(!current||!bounds)throw new Error('Select the cells to format first.');
-            addCfRule(session.data,current.id,{r0:selectedRow,r1:endRow||selectedRow,c0:selectedColumn,c1:endColumn||selectedColumn,op:cfOp,a:cfArgs>=1?cfA.trim():undefined,b:cfArgs===2?cfB.trim():undefined,fill:cfUseFill?cfFill:undefined,color:cfUseColor?cfColor:undefined,bold:cfBold||undefined},session.origin);
+            if(selectionOwnersOnly)throw new Error($_('office.sheets.rule_protected'));
+            addCfRule(session.data,current.id,{...selectionCorners,op:cfOp,a:cfArgs>=1?cfA.trim():undefined,b:cfArgs===2?cfB.trim():undefined,fill:cfUseFill?cfFill:undefined,color:cfUseColor?cfColor:undefined,bold:cfBold||undefined},session.origin);
             cfA='';cfB='';
         });
     }
@@ -727,13 +758,13 @@
             {id:'freeze',label:'Freeze headers',icon:'pin',role:'menuitemcheckbox',checked:freeze,onSelect:()=>{freeze=!freeze;}},
             {id:'sep-2',type:'separator',label:''},
             {id:'k-shared',type:'kicker',label:'For everyone'},
-            {id:'apply-order',label:$_('office.sheets.apply_row_order'),icon:'users',disabled:!editable||!!filter||sort==='none',hint:sort==='none'?'Sort your view first':filter?'Clear the filter first':'Reorders the rows for everyone',onSelect:()=>attempt(()=>{if(commit()){reorderRows(session.data,current!.id,rows.map(row=>row.id),session.origin);sort='none';}})},
+            {id:'apply-order',label:$_('office.sheets.apply_row_order'),icon:'users',disabled:!editable||!!filter||sort==='none',hint:sort==='none'?'Sort your view first':filter?'Clear the filter first':'Reorders the rows for everyone',onSelect:applyOrder},
             {id:'protect',label:protections.length?`Protected ranges (${protections.length})`:'Protected ranges…',icon:'lock',seal:true,onSelect:()=>{protectionOpen=true;}}
         ];
         if(cellDrafts.length||(ysheet&&recoverRemoved(ysheet).length)||removedSheets.length)items.push({id:'sep-3',type:'separator',label:''},{id:'k-recover',type:'kicker',label:'Recovery'});
         if(cellDrafts.length)items.push({id:'drafts',label:`Recover cell drafts (${cellDrafts.length})`,icon:'history',onSelect:()=>{recoveryOpen=true;}});
         if(ysheet&&recoverRemoved(ysheet).length)items.push({id:'removed',label:'Export removed content',icon:'download',hint:'Removed rows and columns',onSelect:()=>download('removed-sheet-content.json',JSON.stringify(recoverRemoved(ysheet!),null,2))});
-        for(const item of removedSheets)items.push({id:`restore-${item.id}`,label:`Restore ${item.name}`,keepCase:true,icon:'undo',disabled:!editable,onSelect:()=>attempt(()=>restoreSheet(session.data,item.id,session.origin))});
+        for(const item of removedSheets)items.push({id:`restore-${item.id}`,label:`Restore ${item.name}`,keepCase:true,icon:'undo',disabled:!editable,onSelect:()=>attempt(()=>{if($sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===item.id))throw new Error($_('office.sheets.restore_protected'));restoreSheet(session.data,item.id,session.origin);})});
         return items;
     });
 
@@ -837,7 +868,7 @@
     </form>
 
     {#if error}
-        <div class="sheet-notice"><Notice title={error} text="Your spreadsheet is unchanged." ondismiss={()=>(error='')} /></div>
+        <div class="sheet-notice"><Notice title={error} text={$_('office.sheets.unchanged')} ondismiss={()=>(error='')} /></div>
     {/if}
     {#if selectedVersions.length>1}
         <div class="sheet-notice">
@@ -868,7 +899,7 @@
         <section class="sheet-panel sheet-panel--stack" aria-label="Conditional formatting">
             <div class="sheet-panel__head"><h2 class="sheet-panel__title">Conditional formatting</h2><button type="button" class="w-ibtn w-ibtn--sm" aria-label="Close conditional formatting" onclick={()=>(cfOpen=false)}><Icon name="x" /></button></div>
             <p class="sheet-panel__text">Colors cells automatically when their value meets a condition. Rules apply for everyone on this sheet and never change a cell's value.</p>
-            {#each cfList as rule (rule.id)}<p class="sheet-panel__row"><span class="sheet-cf-swatch" style:background-color={rule.fill||'transparent'} style:color={rule.color||'inherit'} style:font-weight={rule.bold?'700':undefined}>Aa</span><span>{cfRangeLabel(rule)} · {cfSummary(rule)}</span><button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={!editable} onclick={()=>attempt(()=>removeCfRule(session.data,current!.id,rule.id,session.origin))}>Remove</button></p>{/each}
+            {#each cfList as rule (rule.id)}<p class="sheet-panel__row"><span class="sheet-cf-swatch" style:background-color={rule.fill||'transparent'} style:color={rule.color||'inherit'} style:font-weight={rule.bold?'700':undefined}>Aa</span><span>{cfRangeLabel(rule)} · {cfSummary(rule)}</span>{#if ownersRules.has(rule.id)}<span class="w-seal"><Icon name="lock" />{$_('office.sheets.protected')}</span>{:else}<button type="button" class="w-btn w-btn--quiet w-btn--sm" disabled={!editable} onclick={()=>attempt(()=>removeCfRule(session.data,current!.id,rule.id,session.origin))}>Remove</button>{/if}</p>{/each}
             {#if !cfList.length}<p class="sheet-panel__text">No rules yet.</p>{/if}
             <p class="sheet-panel__text">New rule for <strong>{selectionLabel||'(select cells first)'}</strong>, your current selection.</p>
             <div class="sheet-cf-form">
@@ -881,7 +912,8 @@
             <label class="sheet-panel__field sheet-cf-pick"><input type="checkbox" bind:checked={cfBold} disabled={!editable} /><span class="w-label">Bold</span></label>
             </div>
             <p class="sheet-panel__text"><span class="sheet-cf-swatch" style:background-color={cfUseFill?cfFill:'transparent'} style:color={cfUseColor?cfColor:'inherit'} style:font-weight={cfBold?'700':undefined}>Preview 1,234</span></p>
-            <div><button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={!editable||!bounds} onclick={addRule}>Add rule</button></div>
+            {#if selectionOwnersOnly}<p class="sheet-panel__text">{$_('office.sheets.rule_protected')}</p>{/if}
+            <div><button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={!editable||!bounds||selectionOwnersOnly} onclick={addRule}>Add rule</button></div>
         </section>
     {/if}
     {#if recoveryOpen}
