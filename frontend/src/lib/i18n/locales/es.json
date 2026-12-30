@@ -525,6 +525,7 @@
       "retry": "Reintentar"
     },
     "not_here_yet": "Ahora no hay conexión y los mensajes de esta sala no están en este dispositivo. Aparecerán en cuanto haya señal.",
+    "room_no_answer": "El servidor no respondió, así que esta sala no se abrió. Vuelve a intentarlo en un momento.",
     "pagination": {
       "loading": "Cargando…",
       "show_older_loaded": "Mostrar mensajes antiguos ya cargados",
@@ -8785,13 +8786,8 @@
     "duration_examples": "30 s, 10 m o 1 h",
     "live_cap_label": "Mensajes que se mantienen en vivo",
     "live_cap_hint": "Lo máximo que el servidor retiene a la vez",
-    "live_grace_label": "Ausente tras desconectarse",
-    "live_grace_hint": "Cuánto tiempo pasa antes de que alguien aparezca como ausente",
-    "live_attach_label": "Adjunto más grande",
     "live_window_label": "Mensajes dibujados en este dispositivo",
     "live_window_hint": "Menos ayuda a los ordenadores más lentos. El servidor no se ve afectado.",
-    "afk_label": "Anuncios de ausencia",
-    "afk_hint": "Se publica una línea cuando alguien se ausenta o vuelve. Siempre activado por ahora: este servidor aún no guarda una elección por sala.",
     "lifetime_pending": "La duración cambia al guardar",
     "entry_mode_label": "Cómo entra la gente",
     "entry_mode_hint": "Vale a partir de la próxima vez que alguien entre.",

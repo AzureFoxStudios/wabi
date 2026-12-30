@@ -12,7 +12,8 @@
  *   read itself (a DM or group opened in the channel stream). Display only: the send path in
  *   `messageStore.sendMessage` decides encryption from the server's room status on every send
  *   and never reads these.
- * - Retention: the masthead's member privacy summary, only when it is for this channel.
+ * - Retention: the masthead's member privacy summary, only when it is for this channel; else the
+ *   room's own row.
  */
 import { writable, type Readable } from 'svelte/store';
 import {
@@ -21,6 +22,7 @@ import {
 	type PrivacySubjectInput
 } from '../../privacy/privacyState';
 import { isLiveRetention } from '../../../../../shared/messageRetention.js';
+import { roomRetention } from '../../retentionDisplay';
 
 // ---------------------------------------------------------------- colophon presence
 
@@ -115,7 +117,8 @@ export type ChannelRetentionSummary = { channelId?: string | null; retention?: s
 
 /**
  * Retention for the colophon's chip: what the host passed, else the masthead's summary when it
- * describes this channel. Null when nothing authoritative is known (no chip, never a guess).
+ * describes this channel, else the room's own row (a room in a side panel, or one whose summary
+ * is still on its way). Null when nothing authoritative is known (no chip, never a guess).
  *
  * `mastheadSaysIt`: the masthead already shows this summary's retention on screen (the desktop
  * DM/group seal chip in ChatHeader), so the colophon does not repeat it: retention is said once
@@ -125,12 +128,12 @@ export function composerRetention(
 	given: PrivacyPolicy | string | null | undefined,
 	summary: ChannelRetentionSummary,
 	channelId: string | null | undefined,
-	options: { mastheadSaysIt?: boolean } = {}
+	options: { mastheadSaysIt?: boolean; room?: { autoDeleteAfter?: unknown } } = {}
 ): PrivacyPolicy | string | null {
 	if (given !== undefined) return given;
 	if (options.mastheadSaysIt) return null;
-	if (!summary || !channelId || summary.channelId !== channelId) return null;
-	return typeof summary.retention === 'string' ? summary.retention : null;
+	const told = channelId && summary?.channelId === channelId ? summary.retention : null;
+	return typeof told === 'string' ? told : roomRetention(options.room);
 }
 
 /** What the masthead knows about AI accounts in its room, and whether it says so on screen. */

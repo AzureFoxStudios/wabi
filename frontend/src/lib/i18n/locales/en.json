@@ -525,6 +525,7 @@
       "retry": "Retry"
     },
     "not_here_yet": "No connection right now, and this room's messages aren't on this device. They'll show up as soon as there's a signal.",
+    "room_no_answer": "The server did not answer, so this room did not open. Try again in a moment.",
     "pagination": {
       "loading": "Loading…",
       "show_older_loaded": "Show older loaded messages",
@@ -8785,13 +8786,8 @@
     "duration_examples": "30s, 10m or 1h",
     "live_cap_label": "Messages kept live",
     "live_cap_hint": "The most the server holds at once",
-    "live_grace_label": "Away after disconnecting",
-    "live_grace_hint": "How long before someone shows as away",
-    "live_attach_label": "Largest attachment",
     "live_window_label": "Messages drawn on this device",
     "live_window_hint": "Fewer helps slower computers. The server is unaffected.",
-    "afk_label": "Away announcements",
-    "afk_hint": "A line is posted when someone goes away or comes back. Always on for now: this server doesn't keep a per-room choice yet.",
     "lifetime_pending": "Lifetime changes when you save",
     "entry_mode_label": "How people come in",
     "entry_mode_hint": "Counts from the next time somebody joins.",

@@ -61,7 +61,7 @@
 	} from './channelSettingsModel';
 	import { inRuns, runsOf } from '$lib/historyRuns';
 	import { canDeleteCommunityChannel } from '$lib/channelDeletionPolicy';
-	import { liveRenderWindow, setLiveRenderWindow } from '$lib/liveRenderWindow';
+	import { FEWEST_DRAWN, MOST_DRAWN, liveRenderWindow, setLiveRenderWindow } from '$lib/liveRenderWindow';
 	import { LIVE_RETENTION, isLiveRetention, type MessageRetentionDuration } from '../../../../../shared/messageRetention.js';
 
 	export let channel: Channel;
@@ -487,9 +487,6 @@
 	let tempSpeakers = 'admins';
 	let tempLiveTtl = '';
 	let tempLiveCap = '';
-	let tempLiveGrace = '';
-	let tempLiveAttachMax = '';
-	let tempAfkAnnounce = true;
 	let tempLiveRenderWindow = liveRenderWindow();
 	let baseRenderWindow = tempLiveRenderWindow;
 
@@ -507,9 +504,6 @@
 		tempSpeakers = effectiveListenOnlySpeakers(channel.voiceSettings);
 		tempLiveTtl = '';
 		tempLiveCap = '';
-		tempLiveGrace = '';
-		tempLiveAttachMax = '';
-		tempAfkAnnounce = true;
 		tempLiveRenderWindow = liveRenderWindow();
 		baseRenderWindow = tempLiveRenderWindow;
 		draftRetention = undefined;
@@ -545,9 +539,7 @@
 		renderWindow: baseRenderWindow,
 		gate: gateBase,
 		aiSpace: aiBase,
-		announcementAis: posterBase,
-		// Nothing stores this yet (see the handoff), so the client default is the baseline.
-		afkAnnounce: true
+		announcementAis: posterBase
 	} satisfies ChannelDraftBaseline;
 	$: dirty = channelDraftDirty(
 		{
@@ -564,9 +556,8 @@
 			gate: gateStatus === 'ready' ? tempGate : null,
 			aiSpace: aiEditable ? tempAi : null,
 			announcementAis: posterStatus === 'ready' ? tempPosters : null,
-			afkAnnounce: liveActive ? tempAfkAnnounce : true,
 			retention: draftRetention,
-			liveFields: liveActive ? [tempLiveTtl, tempLiveCap, tempLiveGrace, tempLiveAttachMax] : []
+			liveFields: liveActive ? [tempLiveTtl, tempLiveCap] : []
 		},
 		baseline
 	);
@@ -632,15 +623,13 @@
 
 	function saveChannelSettings(autoDeleteAfter?: RetentionChoice): void {
 		const liveUpdates: Record<string, unknown> = {};
-		if (isLiveRetention(tempLiveTtl ? undefined : effectiveAutoDelete) || isLiveRetention(autoDeleteAfter)) {
+		if (liveActive) {
 			const ttlMs = parseDurationToMs(tempLiveTtl);
 			if (ttlMs !== null) liveUpdates.liveTtlMs = ttlMs;
 			const cap = parseNumberInput(tempLiveCap);
 			if (cap !== null) liveUpdates.liveCap = cap;
-			const grace = parseDurationToMs(tempLiveGrace);
-			if (grace !== null) liveUpdates.liveGraceMs = grace;
-			if (tempLiveAttachMax.trim()) liveUpdates.liveAttachMax = tempLiveAttachMax.trim();
-			liveUpdates.afkAnnounce = tempAfkAnnounce;
+			// The server takes these two only together with the time itself, also in a room that is live already.
+			if (autoDeleteAfter === undefined && Object.keys(liveUpdates).length > 0) autoDeleteAfter = LIVE_RETENTION;
 		}
 		dispatch('save', {
 			channelId: channel.id,
@@ -1326,31 +1315,9 @@
 								<p class="w-field-hint cs-hint" id="{uid}-live-cap-hint">{$_('chset.live_cap_hint')}</p>
 							</div>
 							<div class="cs-field">
-								<label class="w-label" for="{uid}-live-grace">{$_('chset.live_grace_label')}</label>
-								<input id="{uid}-live-grace" class="w-field" type="text" bind:value={tempLiveGrace} placeholder="60s" aria-describedby="{uid}-live-grace-hint" />
-								<p class="w-field-hint cs-hint" id="{uid}-live-grace-hint">{$_('chset.live_grace_hint')}</p>
-							</div>
-							<div class="cs-field">
-								<label class="w-label" for="{uid}-live-attach">{$_('chset.live_attach_label')}</label>
-								<input id="{uid}-live-attach" class="w-field" type="text" bind:value={tempLiveAttachMax} placeholder="8 MB" />
-							</div>
-							<div class="cs-field">
 								<label class="w-label" for="{uid}-live-window">{$_('chset.live_window_label')}</label>
-								<input id="{uid}-live-window" class="w-field" type="number" min="50" max="5000" step="50" bind:value={tempLiveRenderWindow} aria-describedby="{uid}-live-window-hint" />
+								<input id="{uid}-live-window" class="w-field" type="number" min={FEWEST_DRAWN} max={MOST_DRAWN} step="50" bind:value={tempLiveRenderWindow} aria-describedby="{uid}-live-window-hint" />
 								<p class="w-field-hint cs-hint" id="{uid}-live-window-hint">{$_('chset.live_window_hint')}</p>
-							</div>
-						</div>
-						<div class="w-srows cs-rows">
-							<div class="w-srow">
-								<div class="w-srow__text">
-									<p class="w-srow__label" id="{uid}-afk-label">{$_('chset.afk_label')}</p>
-									<!-- The server does not store a per-room choice yet (handed off), so the switch
-									     stays on and says so instead of offering a change that is never kept. -->
-									<p class="w-srow__hint" id="{uid}-afk-hint">{$_('chset.afk_hint')}</p>
-								</div>
-								<div class="w-srow__control">
-									<Switch labelledby="{uid}-afk-label" describedby="{uid}-afk-hint" bind:checked={tempAfkAnnounce} disabled />
-								</div>
 							</div>
 						</div>
 					</section>

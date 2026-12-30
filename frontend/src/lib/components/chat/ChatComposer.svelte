@@ -275,7 +275,7 @@ import type { MediaAlbum } from '$lib/api';
 	// A DM or group in the channel stream: on desktop the masthead's seal chip already says how
 	// long it is kept (ChatHeader), so the colophon does not say it again.
 	const mastheadSaysRetention = $derived(inConversation && !hostGaveStatus && !$isMobile);
-	const keptSource = $derived(composerRetention(retention, $stagePrivacySummary, effectiveChannel, { mastheadSaysIt: mastheadSaysRetention }));
+	const keptSource = $derived(composerRetention(retention, $stagePrivacySummary, effectiveChannel, { mastheadSaysIt: mastheadSaysRetention, room: roomChannel }));
 	const aiSpaceWords = $derived(composerAiSpaceWords($stageAiNotice, effectiveChannel));
 	// While this colophon is on screen it says the channel's retention, so the masthead does not.
 	$effect(() => {
@@ -339,6 +339,10 @@ import type { MediaAlbum } from '$lib/api';
 		return { ...$state.snapshot({ text: messageInput, gifCaption: gifCaptionInput, entities: composerEntities,
 			spoiler: markAsSpoiler, createAlbum: createAlbumFromUpload,
 			albumName: uploadAlbumName, reply: replyingTo, editing: editingMessage }), files: [...selectedFiles] };
+	}
+	/** What stays of a draft when somebody goes out of a live room: nothing that was already said there. */
+	function ownWords(draft: ComposerDraft): ComposerDraft {
+		return { ...draft, reply: null, ...(draft.editing ? { editing: null, text: '', entities: [] } : {}) };
 	}
 	function applySettledDraft(next: ComposerDraft): void {
 		if (selectedFiles.length !== next.files.length || selectedFiles.some((file, i) => file !== next.files[i])) {
@@ -789,9 +793,11 @@ import type { MediaAlbum } from '$lib/api';
 		if (postingBlocked || !operationCurrent()) return;
 		const shared = takeSharedIntoRoom(id, draftChannel);
 		if (!shared) return;
+		// Not for this room. It stays on the device, and they are asked again where it should go.
+		if (shared.files.length > 0 && refusesFiles()) { shared.back(); return; }
 		// All of it or nothing: getting files ready can take a while, and the person may leave meanwhile.
 		sharedOnItsWay = shared;
-		const files = shared.files.length > 0 && refusesFiles() ? [] : await prepareIncomingFiles(shared.files);
+		const files = await prepareIncomingFiles(shared.files);
 		if (sharedOnItsWay !== shared) return;
 		sharedOnItsWay = null;
 		if (!operationCurrent()) { shared.back(); return; }
@@ -948,7 +954,7 @@ import type { MediaAlbum } from '$lib/api';
 	}
 	onDestroy(() => {
 		sharedOnItsWay?.back(); sharedOnItsWay = null;
-		draftOwner.save(snapshotDraft());
+		draftOwner.save(wordsOnly ? ownWords(snapshotDraft()) : snapshotDraft());
 		draftOwner.release();
 		mounted = false;
 		arrival.drop();

@@ -235,8 +235,6 @@ export interface ChannelDraftBaseline {
 	aiSpace: string | null;
 	/** The AIs that may post in an announcement channel; null until known, and in other kinds. */
 	announcementAis: number[] | null;
-	/** Live rooms: post a line when someone goes away or comes back. The client default is on. */
-	afkAnnounce: boolean;
 }
 
 export type ChannelDraft = ChannelDraftBaseline & {
@@ -263,8 +261,7 @@ export function channelDraftDirty(draft: ChannelDraft, base: ChannelDraftBaselin
 		draft.voiceForceSolo !== base.voiceForceSolo ||
 		draft.voiceEntryMode !== base.voiceEntryMode ||
 		draft.voiceListenOnlySpeakers !== base.voiceListenOnlySpeakers ||
-		draft.renderWindow !== base.renderWindow ||
-		draft.afkAnnounce !== base.afkAnnounce
+		draft.renderWindow !== base.renderWindow
 	);
 }
 
