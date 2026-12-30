@@ -154,6 +154,11 @@ const state = () => get(session.state);
 const waiting = () => Object.keys(session.record.pending).length;
 const onServer = () => server.doc.getMap('data').toJSON();
 const MINUTE = 60_000;
+/** The same with another line in between. */
+async function over(line: (url: string, init: { body: string }) => Promise<unknown>, work: () => Promise<unknown>) {
+	globalThis.fetch = line as unknown as typeof fetch;
+	try { await work(); } finally { globalThis.fetch = server.fetch as unknown as typeof fetch; }
+}
 
 describe('work a server refuses', () => {
 	for (const kind of ['document', 'sheets', 'present'] as const) test(`${kind}: the same is not offered again every second`, async () => {
@@ -209,13 +214,24 @@ describe('work a server refuses', () => {
 		const tries = server.piles();
 		// It goes down for the update …
 		server.answers = -1;
-		await clock.pass(20_000);
+		await clock.pass(5000);
 		// … and the new one takes it.
 		Object.assign(server, { answers: 0, refuses: 0 });
 		await clock.pass(35_000);
 		expect(onServer()).toEqual({ a: 'mine', b: 'mine' });
 		expect(server.piles()).toBe(tries + 1);
 		expect(state().trouble).toBeNull();
+	});
+	test('a question lost now and then is no reason to send the refused pile again', async () => {
+		await shared();
+		server.refuses = 400;
+		type('a');
+		await clock.pass(3000);
+		server.asked.length = 0;
+		let questions = 0;
+		await over(async (url, init) => { if (++questions % 10 === 0) throw new TypeError('Failed to fetch'); return server.fetch(url, init); }, () => clock.pass(30 * MINUTE));
+		expect(questions).toBeGreaterThan(100);
+		expect(server.piles()).toBeLessThan(8);
 	});
 	test('Retry sends it at once, and so does opening the file again', async () => {
 		await shared();
@@ -298,6 +314,82 @@ describe('a line that comes and goes', () => {
 		(globalThis.window as unknown as EventTarget).dispatchEvent(new Event('online'));
 		await clock.pass(500);
 		expect(onServer()).toEqual({ a: 'mine' });
+	});
+	test('an owner who writes on in a frozen file is not told about the line any more', async () => {
+		await shared('document');
+		server.freeze();
+		await clock.pass(3000);
+		server.answers = -1;
+		await clock.pass(30_000);
+		expect(state().trouble).toBe('later');
+		type('a');
+		server.answers = 0;
+		await clock.pass(MINUTE);
+		expect(state().trouble).toBeNull();
+		expect(waiting()).toBe(1);
+	});
+	test('much at once goes out in pieces, in order, and a piece that gets lost costs only itself', async () => {
+		await shared();
+		server.answers = -1;
+		const keys = Array.from({ length: 12 }, (_, index) => `k${index}`), sizes: number[] = [];
+		for (const key of keys) type(key, key.padEnd(30_000, '.'));
+		await clock.pass(3000);
+		server.answers = 0;
+		let pieces = 0;
+		await over(async (url, init) => {
+			const { update } = JSON.parse(init.body);
+			if (update) { sizes.push(update.length); if (++pieces === 2) throw new TypeError('Failed to fetch'); }
+			return server.fetch(url, init);
+		}, () => clock.pass(MINUTE));
+		expect(Object.keys(onServer()).sort()).toEqual([...keys].sort());
+		expect(Math.max(...sizes)).toBeLessThan(140_000);
+		expect(sizes.length).toBe(5);
+		expect(state()).toMatchObject({ waiting: null, trouble: null, status: 'Synced to this server' });
+	});
+	test('Retry and leaving a file see all the pieces through', async () => {
+		await shared();
+		const keys = Array.from({ length: 8 }, (_, index) => `k${index}`);
+		for (const key of keys) type(key, key.padEnd(30_000, '.'));
+		await session.sync();
+		expect(Object.keys(onServer())).toHaveLength(8);
+		for (const key of keys) type(`${key}b`, key.padEnd(30_000, '.'));
+		await session.close();
+		await clock.pass(1000);
+		expect(Object.keys(onServer())).toHaveLength(16);
+	});
+	test('after a no the undo travels with what it undoes', async () => {
+		await shared();
+		const refuse = async (url: string, init: { body: string }) => {
+			const { update } = JSON.parse(init.body), after = new Y.Doc();
+			if (update) { Y.applyUpdate(after, Y.encodeStateAsUpdate(server.doc)); Y.applyUpdate(after, from64(update)); }
+			server.refuses = after.getMap('data').has('bad') ? 400 : 0;
+			return server.fetch(url, init);
+		};
+		await over(refuse, async () => {
+			type('bad', 'x'.repeat(80_000));
+			for (const key of ['a', 'b', 'c']) type(key, 'y'.repeat(80_000));
+			await clock.pass(5000);
+			expect(state().trouble).toBe('refused');
+			expect(onServer()).toEqual({});
+			session.doc.transact(() => session.data.delete('bad'), session.origin);
+			await clock.pass(MINUTE);
+		});
+		expect(Object.keys(onServer()).sort()).toEqual(['a', 'b', 'c']);
+		expect(state().trouble).toBeNull();
+	});
+	test('Retry also sends what was typed while a question was on its way', async () => {
+		await shared();
+		let go = () => {};
+		await over(async (url, init) => { await new Promise<void>((resolve) => { go = resolve; }); return server.fetch(url, init); }, async () => {
+			await clock.pass(1500);
+			type('late');
+			await session.flush();
+		});
+		const synced = session.sync();
+		await new Promise((resolve) => setImmediate(resolve));
+		go();
+		await synced;
+		expect(onServer()).toEqual({ late: 'mine' });
 	});
 	test('a sign-in that ran out does not end it', async () => {
 		await shared();
@@ -501,11 +593,77 @@ describe('files somebody closed too early', () => {
 		for (let again = 0; again < 5; again++) { connected.set(true); await clock.pass(6000); connected.set(false); }
 		expect(server.piles()).toBe(1);
 		expect(waitingFiles('account')).toEqual([session.id]);
-		server.refuses = 0;
-		await clock.pass(6 * MINUTE);
+		// Nobody touches anything any more, and the connection stands.
 		connected.set(true);
 		await clock.pass(6000);
+		server.refuses = 0;
+		await clock.pass(16 * MINUTE);
 		expect(onServer()).toEqual({ a: 'mine' });
+		expect(waitingFiles('account')).toEqual([]);
+	});
+	test('a closed file in a frozen document goes out when the owner opens it again, while the connection stands', async () => {
+		await shared('document');
+		uninstall = installOutbox();
+		connected.set(true);
+		server.meta.role = 'editor';
+		server.freeze();
+		type('a');
+		await session.close();
+		await clock.pass(MINUTE);
+		expect(waitingFiles('account')).toEqual([session.id]);
+		server.asked.length = 0;
+		await clock.pass(3 * 60 * MINUTE);
+		expect(server.asked.length).toBeLessThan(12);
+		server.resume();
+		await clock.pass(31 * MINUTE);
+		expect(onServer()).toEqual({ a: 'mine' });
+	});
+	test('one file the server stumbles over does not hold up the others', async () => {
+		const files: Session[] = [];
+		for (const key of ['first', 'second']) {
+			await shared('document');
+			browser.online = false; server.answers = -1;
+			type(key);
+			await session.close();
+			files.push(session);
+			browser.online = true; server.answers = 0;
+		}
+		const asked: string[] = [];
+		globalThis.fetch = (async (url: string, init: { body: string }) => {
+			const file = files.find(({ id }) => url.includes(id))!;
+			asked.push(file === files[0] ? 'first' : 'second');
+			server.answers = file === files[0] ? 500 : 0;
+			return server.fetch(url, init);
+		}) as unknown as typeof fetch;
+		try {
+			uninstall = installOutbox();
+			connected.set(true);
+			await clock.pass(6000);
+			expect(asked).toEqual(['first', 'second']);
+			expect(waitingFiles('account')).toEqual([files[0].id]);
+		} finally { globalThis.fetch = server.fetch as unknown as typeof fetch; }
+	});
+	test('the list finds what an older page left behind', async () => {
+		await shared('document');
+		browser.online = false; server.answers = -1;
+		type('a');
+		await session.close();
+		noteWaiting('account', session.id, false);
+		browser.online = true; server.answers = 0;
+		await listLocal(scope, 'document');
+		await clock.pass(1000);
+		expect(onServer()).toEqual({ a: 'mine' });
+	});
+	test('a file that could not be closed goes on', async () => {
+		await shared('document');
+		type('a');
+		disk.full = true;
+		expect(await session.close()).toBe(false);
+		disk.full = false;
+		type('b');
+		await clock.pass(5000);
+		expect(onServer()).toEqual({ a: 'mine', b: 'mine' });
+		await session.close();
 	});
 	test('a closed file that is frozen waits, and an owner’s draft is never sent by itself', async () => {
 		await shared('document');

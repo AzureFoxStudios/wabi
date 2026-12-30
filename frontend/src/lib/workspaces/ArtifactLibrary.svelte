@@ -93,8 +93,14 @@
 	const roleWord = (role: Meta['role']) => $_(role === 'owner' ? 'server_policy.role_owner' : `office.share.${role}`);
 	onMount(() => {
 		void refreshLocal().then(refreshShared);
-		// What waited goes out by itself while somebody looks at this list.
-		return onCommitted(() => void refreshLocal());
+		// What waited goes out by itself while somebody looks at this list. Reading it takes every file out of
+		// the database, so not at each pause of somebody who types in another window, and not where nobody looks.
+		let timer: ReturnType<typeof setTimeout> | undefined, stale = false;
+		const look = () => { clearTimeout(timer); timer = setTimeout(() => { stale = document.hidden; if (!stale) void refreshLocal(); }, 500); };
+		const seen = () => { if (stale && !document.hidden) look(); };
+		const stop = onCommitted(look);
+		document.addEventListener('visibilitychange', seen);
+		return () => { stop(); clearTimeout(timer); document.removeEventListener('visibilitychange', seen); };
 	});
 </script>
 

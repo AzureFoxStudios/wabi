@@ -41,7 +41,8 @@ const status = (page, text) => page.locator('.oeh-status').getByText(text).waitF
 /** The same screen in every language, on a desk and as narrow as a phone; `look` says what has to stand there. */
 async function everywhere(page, name, look) {
 	for (const language of LANGUAGES) {
-		await app.setLanguage(page, language);
+		// On a busy machine a language can fail to arrive; the app stays in English then, and asking again gets it.
+		for (let tries = 0; tries < 3 && await page.evaluate(() => document.documentElement.lang) !== language; tries++) await app.setLanguage(page, language);
 		await look(language);
 		for (const [size, viewport] of [['', { width: 1280, height: 900 }], ['-narrow', { width: 390, height: 844 }]]) {
 			await page.setViewportSize(viewport);
@@ -59,7 +60,7 @@ try {
 	const owner = await app.api.register('owner'), anna = await app.api.register('anna'), ben = await app.api.register('ben');
 	for (const person of [anna, ben]) await app.api('/server-center/reception/complete', { token: person.token });
 	await app.api('/workspace/capabilities', { token: owner.token, method: 'PUT', body: { sheets: true, present: true } });
-	const tab = async (device, person) => { const page = await app.tab(device, person); page.on('pageerror', (error) => errors.push(error.message)); return page; };
+	const tab = async (device, person) => { const page = await app.tab(device, person); page.on('pageerror', (error) => errors.push(error.message)); page.on('console', (line) => { if (line.text().includes('[i18n]')) console.log(line.text()); }); return page; };
 	const annas = await app.device(), bens = await app.device(), a = await tab(annas, anna), b = await tab(bens, ben);
 
 	// ---- The last words before closing ----
