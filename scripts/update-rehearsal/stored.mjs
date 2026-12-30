@@ -5,7 +5,8 @@
 // Two kinds of data folder: one SQLite file (`wabi.sqlite3`), and the one of the
 // versions before it, which kept a log with two files beside it. The same row
 // has the same name and the same fingerprint in both, and so has a message,
-// whichever form it is stored in.
+// whichever form it is stored in, and how long a room keeps its messages, which
+// was in `channel_retention.json` before it came into the database.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -24,6 +25,7 @@ const snapshotOf = home => `${engine(home)}/projections/snapshot.json`;
 /** What the server notes about the file itself, and what a version with a log kept only to find messages by. */
 const NOTES = ['about', 'read_model_meta', 'applied_commit_seq'];
 const TABLES_OF_MESSAGES = ['messages', 'message_versions', 'message_rooms', 'deleted_messages'];
+const KEEP_TIMES = 'keep_times';
 const WAYS_TO_FIND = ['messages_by_channel', 'messages_by_author', 'messages_by_channel_time', 'message_by_id_v1', 'events'];
 
 /** `table key` -> fingerprint of the row. */
@@ -32,7 +34,8 @@ export async function storedRows(home) {
 	const add = (table, key, value) => rows.set(`${table} ${Buffer.from(key).toString('latin1').replace(/[^\x20-\x7e]+/g, '~')} ${print(key)}`, print(value));
 	// Each with the one before it in its room, so that another order is another row.
 	for (const { room, id, ...message } of messagesIn(database)) add('messages', Buffer.from(`${room}\n${id}`), JSON.stringify(message));
-	for (const { name } of database.prepare("select name from sqlite_master where type = 'table'").all()) if (![...NOTES, ...TABLES_OF_MESSAGES].includes(name)) {
+	for (const [room, row] of await keepTimes(home, database)) add(KEEP_TIMES, room, JSON.stringify(row));
+	for (const { name } of database.prepare("select name from sqlite_master where type = 'table'").all()) if (![...NOTES, ...TABLES_OF_MESSAGES, KEEP_TIMES].includes(name)) {
 		withColumns.push(name);
 		for (const row of database.prepare(`select * from "${name}"`).iterate()) {
 			if (Object.keys(row).join() === 'k,v') add(name, row.k, row.v);
@@ -49,6 +52,35 @@ export async function storedRows(home) {
 		add(table, Buffer.from(key, 'hex'), Buffer.from(value, 'hex'));
 	}
 	return rows;
+}
+
+/** Room -> every time it had, `[from, label]`, and the voice room that it follows. */
+async function keepTimes(home, database) {
+	const canonical = label => ['never', 'off'].includes(label.trim().toLowerCase()) ? 'forever' : label.trim().toLowerCase();
+	const row = ({ times = [], follows = null }) => ({ times: times.map(({ fromMicros, label }) => [fromMicros, canonical(label)]), follows });
+	const table = database.prepare('select 1 from sqlite_master where name = ?').get(KEEP_TIMES);
+	const rows = new Map((table ? database.prepare(`select k, v from ${KEEP_TIMES}`).all() : []).map(({ k, v }) => [Buffer.from(k).toString(), JSON.parse(Buffer.from(v))]));
+	// The row without a room says that they are here.
+	if (rows.delete('')) return new Map([...rows].map(([room, value]) => [room, row(value)]));
+	const { channels = {}, epochs = {}, follows = {} } = JSON.parse(await readFile(`${home}/data/channel_retention.json`, 'utf8').catch(() => '{}'));
+	return new Map([...new Set([...Object.keys(channels), ...Object.keys(follows)])].map(room => [room, row({ times: epochs[room] ?? (channels[room] ? [{ fromMicros: 0, label: channels[room] }] : []), follows: follows[room] })]));
+}
+/** The ids of the messages in a STOPPED copy whose end is not the one that the times of their room give them. */
+export async function wrongEnds(home) {
+	const database = new DatabaseSync(databaseOf(home), { readOnly: true }), wrong = [];
+	const UNITS = { ms: 1n, s: 1000n, m: 60_000n, h: 3_600_000n, d: 86_400_000n };
+	const times = await keepTimes(home, database), listed = new Set(database.prepare('select key from channels').all().map(({ key }) => Buffer.from(key).toString()));
+	const messages = database.prepare('select messages.id, message_rooms.id as room, created, expires from messages join message_rooms on no = n >> 34');
+	messages.setReadBigInts(true);
+	// Nobody can say how long a room kept its messages that is gone.
+	for (const { id, room, created, expires } of messages.iterate()) if (times.has(room) || listed.has(room)) {
+		const label = times.get(room)?.times.findLast(([from]) => BigInt(from) <= created)?.[1] ?? '24h';
+		const [, number, unit] = /^(\d+)([a-z]+)$/.exec(label) ?? [];
+		if (unit && !UNITS[unit]) throw new Error(`a time this file does not know (${label}); teach it before trusting the comparison`);
+		if (expires !== (unit ? created + BigInt(number) * UNITS[unit] * 1000n : null)) wrong.push(typeof id === 'string' ? id : `msg_${Buffer.from(id).toString('hex')}`);
+	}
+	database.close();
+	return wrong;
 }
 
 /**
@@ -129,7 +161,7 @@ export async function goBackToTheLog(program, home) {
 	assert.match(stdout, /Written and compared, up to change \d+/);
 	await mkdir(aside);
 	for (const name of await readdir(engine(home))) if (/^(wabi\.sqlite3.*|projections|before-sqlite)$/.test(name)) await rename(`${engine(home)}/${name}`, `${aside}/${name}`);
-	for (const name of await readdir(written)) await rename(`${written}/${name}`, `${engine(home)}/${name}`);
+	for (const name of await readdir(written)) await rename(`${written}/${name}`, `${name === 'channel_retention.json' ? `${home}/data` : engine(home)}/${name}`);
 	return aside;
 }
 

@@ -54,6 +54,16 @@ pub async fn go_on_without_old_file(wdb: &WdbAdapter) -> Result<()> {
     Ok(())
 }
 
+/// For a version that had the times in a file (`startup::write_older_files`): write that
+/// file into `folder`. The database is one that nobody has open.
+pub fn write_old_file(database: &Path, folder: &Path) -> anyhow::Result<()> {
+    let tables = wabidb::inspect::tables(database)?;
+    if keep_times::are_here(&tables)? {
+        old_file::write(folder, keep_times::all(&tables)?)?;
+    }
+    Ok(())
+}
+
 /// Delete every message whose time is over, of all rooms or of one, and tell who sees
 /// them. Returns how many there were.
 ///

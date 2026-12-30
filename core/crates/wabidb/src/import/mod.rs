@@ -35,7 +35,7 @@ mod tests;
 use crate::domain_modules::{self, DomainModule};
 use crate::error::{DatabaseFault, Result, WabiError};
 use crate::projections::handler::{DispatchTable, DurableEvent, Projection};
-use crate::projections::{albums, channel_members, channels, forum, user_deletion, voice_restrictions};
+use crate::projections::{albums, channel_members, channels, forum, keep_times, user_deletion, voice_restrictions};
 use crate::storage::fsync::fsync_dir_sync;
 use crate::store::{self, schema, sql_error, Opened, ProjectionState, MAX_COMMIT_SEQ};
 use log::{KeyFits, Log};
@@ -492,8 +492,9 @@ fn check_root_key(start: &Start, log: &mut Log) -> Result<()> {
 
 /// Tables of an older version that do not come over. The first ones come from
 /// `read_model` or from the log; the others were ways to find a message, and the
-/// last event of every type that a version did not know.
-const LEFT_BEHIND: [&str; 10] = [
+/// last event of every type that a version did not know. How long the rooms keep
+/// their messages was in a file of the server, and goes back into it.
+const LEFT_BEHIND: [&str; 11] = [
     "messages",
     "message_versions",
     "channels",
@@ -504,6 +505,7 @@ const LEFT_BEHIND: [&str; 10] = [
     "messages_by_channel_time",
     "message_by_id_v1",
     "events",
+    keep_times::TABLE,
 ];
 
 fn comes_over(table: &str) -> bool {
@@ -538,8 +540,8 @@ fn tables_differ(state: &ProjectionState, snapshot: &Path) -> Result<Option<Stri
     if other.is_some() {
         return Ok(other);
     }
-    for table in state.table_names() {
-        let (before, now) = (rows.remove(&*table).unwrap_or(0), state.index_len(&table)?);
+    for table in state.table_names().iter().filter(|table| ***table != *keep_times::TABLE) {
+        let (before, now) = (rows.remove(&**table).unwrap_or(0), state.index_len(table)?);
         if before != now {
             return Ok(Some(format!("{table} had {before} rows and has {now}")));
         }

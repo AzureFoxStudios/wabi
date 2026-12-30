@@ -21,7 +21,7 @@ import { argument, copyHome, fingerprints, killHard, newSecret, open, sha256, st
 import { SPOILERS } from './spoil.mjs';
 import { rehearseEncrypted } from './encrypted.mjs';
 import { block, rehearseRestore } from './restore.mjs';
-import { filesDifferences, goBackToTheLog, inOneFile, notStored, rowsFromTheLog, rowsWrittenBy, settle, storedDifferences } from './stored.mjs';
+import { filesDifferences, goBackToTheLog, inOneFile, notStored, rowsFromTheLog, rowsWrittenBy, settle, storedDifferences, wrongEnds } from './stored.mjs';
 import { useNewVersion } from './use-new.mjs';
 import { doorsNotTried, look, missingFromPicture } from './view.mjs';
 import { load, save } from './world.mjs';
@@ -92,6 +92,10 @@ async function compareFiles(title, before, after, allowed = []) {
 async function compareStored(title, writer, before, program, home, { rows = {}, files = [] } = {}) {
 	const was = await rowsWrittenBy(writer, before), now = await rowsWrittenBy(program, home);
 	compareRows(title, was, now, rows);
+	if (program === newer) {
+		const wrong = await wrongEnds(home);
+		expect(`${title}: every message is over when the time of its room says so`, !wrong.length, `${wrong.length} are not, such as ${wrong[0]}`);
+	}
 	await compareFiles(title, before, home, files);
 	// A damaged file beside the log is no loss as long as the log holds everything.
 	if (writer === older && program === newer && !inOneFile(before)) compareRows(`${title}, read from the log alone`, was, await rowsFromTheLog(program, before), rows);
@@ -419,13 +423,13 @@ if (wanted.includes('files')) {
 	// The same after the update: the new version knows by then which files there were, and opens nothing they had closed.
 	const since = await copyHome(base('full'), join(root, 'lost-later'));
 	await stop(await start(newer, since));
-	for (const name of ['server_center.json', 'channel_retention.json', 'ai_spaces.json', 'admin_policies.json']) {
+	for (const name of ['server_center.json', 'ai_spaces.json', 'admin_policies.json']) {
 		const home = await copyHome(since, join(root, `later-without-${name}`));
 		await rm(`${home}/data/${name}`);
 		const server = await start(newer, home), { people: P, rooms: R } = moveTo(world, server);
 		const status = async (person, path) => (await person.call(path)).status;
 		const seen = { owner: await status(P.owner, '/api/channels'), member: await status(P.member_01, '/api/channels'), staffRoom: await status(P.member_01, `/api/messages/${R.mods_only}`), botInHumanRoom: await status(P.bot_helper, `/api/messages/${R.human}`) };
-		const ownerOnly = ['server_center.json', 'channel_retention.json'].includes(name);
+		const ownerOnly = name === 'server_center.json';
 		expect(`${name} lost after the update opens nothing${ownerOnly ? ', and only the owner is let in' : ''}`, seen.owner === 200 && seen.staffRoom !== 200 && seen.botInHumanRoom !== 200 && (seen.member === 200) === !ownerOnly, JSON.stringify(seen));
 		report.files[`${name}, lost after the update`] = seen;
 		console.log(`    ${name} lost after the update: ${JSON.stringify(seen)}`);

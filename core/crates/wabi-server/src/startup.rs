@@ -77,22 +77,31 @@ struct Args {
     lan_reachable_at: Option<String>,
 }
 
-fn write_older_files(database: &Path, target: &Path) -> anyhow::Result<()> {
-    let newest = wabidb::inspect::older_files_from_database(database, target).map_err(|error| match error {
+fn write_older_files(data: &Path, target: &Path) -> anyhow::Result<()> {
+    use api::retention_policy::{write_old_file, OLD_FILE};
+    let database = data.join("wabidb");
+    let newest = wabidb::inspect::older_files_from_database(&database, target).map_err(|error| match error {
         wabidb::error::WabiError::AlreadyRunning => anyhow::anyhow!("a server runs on this data; stop it first"),
         other => other.into(),
     })?;
+    if let Err(error) = write_old_file(&database.join("wabi.sqlite3"), target) {
+        // Half of it is of no use, and everybody who gets at it can read it.
+        std::fs::remove_dir_all(target)?;
+        return Err(error.context(format!("{OLD_FILE} cannot be written")));
+    }
     println!(
         "Written and compared, up to change {newest}: {target}\n\
          To start the version before SQLite (Git tag before-sqlite) with it:\n\
          1. In {database}, move every file whose name begins with wabi.sqlite3, the file projections and, if it is \
          there, the folder before-sqlite to another place.\n\
-         2. Move what is in {target} into {database}.\n\
-         The file root_key stays where it is, and so does everything beside that folder.\n\
+         2. Move the file {OLD_FILE} from {target} into {data}. It replaces the one that is there.\n\
+         3. Move everything else that is in {target} into {database}.\n\
+         The file root_key stays where it is, and so does everything else beside that folder.\n\
          {target} holds everything the server knows, and it is not encrypted. If you do not go back after all, \
          delete it: a backup takes it along when it is in the data folder.",
         target = target.display(),
         database = database.display(),
+        data = data.display(),
     );
     Ok(())
 }
@@ -166,7 +175,7 @@ pub async fn run_with_modules(
         return Ok(());
     }
     if let Some(target) = &args.write_older_files {
-        return write_older_files(&Path::new(&args.data_dir).join("wabidb"), target);
+        return write_older_files(Path::new(&args.data_dir), target);
     }
     // Earlier versions deleted messages without an author with it, and ended. A
     // script that still asks for that must not get a running server.

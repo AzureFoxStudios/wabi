@@ -73,7 +73,7 @@ test('one odd round does not hide a slowdown, and noise is not called one', () =
 
 test('the same row has the same name and fingerprint in every kind of data folder', async context => {
 	const { DatabaseSync } = await import('node:sqlite');
-	const { changeDatabase, changeRows, deletedSince, messagesOf, notStored, rowsOf, storedDifferences, storedRows } = await import('../update-rehearsal/stored.mjs');
+	const { changeDatabase, changeRows, deletedSince, messagesOf, notStored, rowsOf, storedDifferences, storedRows, wrongEnds } = await import('../update-rehearsal/stored.mjs');
 	const root = mkdtempSync(join(tmpdir(), 'wabi-rows-')), [log, first, file] = ['log', 'first', 'file'].map(name => `${root}/${name}`);
 	context.after(() => rmSync(root, { recursive: true }));
 	const usual = `msg_${'0a'.repeat(16)}`, sent = [
@@ -112,13 +112,20 @@ test('the same row has the same name and fingerprint in every kind of data folde
 		messages(newer); newer.exec('create table about (name text primary key, value); create table users (k blob primary key, v blob not null) without rowid');
 		newer.prepare('insert into users values (?, ?)').run(Buffer.from('7'), Buffer.from('Ada')); newer.close();
 	}
+	// How long the rooms keep their messages: in a file, and then in the database.
+	const times = [{ fromMicros: 0, label: '24h' }, { fromMicros: 11, label: '1h' }];
+	for (const home of [log, first, file]) writeFileSync(`${home}/data/channel_retention.json`, JSON.stringify({ channels: { ch_1: '1h', ch_2: 'Never' }, epochs: { ch_1: times }, follows: { ch_3: 'ch_1' } }));
+	const newer = new DatabaseSync(`${file}/data/wabidb/wabi.sqlite3`);
+	newer.exec('create table keep_times (k blob primary key, v blob not null) without rowid; create table channels (key blob primary key, record blob not null)');
+	for (const [room, row] of [['', 5], ['ch_1', { times }], ['ch_2', { times: [{ fromMicros: 0, label: 'forever' }] }], ['ch_3', { follows: 'ch_1' }]]) newer.prepare('insert into keep_times values (?, ?)').run(Buffer.from(room), Buffer.from(JSON.stringify(row)));
+	newer.close();
 
 	const nothing = { device: '', spoiler: false, pinned: false, files: [], answers: null, gif: null, emoji: null, emojiName: null, marked: null };
 	assert.deepEqual(messagesOf(file), [
 		{ room: 'ch_1', id: usual, author: '7', created: '10', text: 'hello', edited: null, after: null, ...nothing }, { room: 'ch_1', id: 'msg_1', author: '8', created: '11', deleted: '20', after: usual },
 		{ room: 'ch_1', id: 'msg_2', author: '7', created: '12', text: 'other', edited: '13', after: 'msg_1', ...nothing }
 	]);
-	assert.equal((await storedRows(log)).size, 4);
+	assert.equal((await storedRows(log)).size, 7);
 	for (const home of [log, first, file]) {
 		assert.deepEqual(storedDifferences(await storedRows(log), await storedRows(home)), {}, home);
 		assert.deepEqual(notStored(home, [{ id: usual, text: 'hello' }, { id: usual, text: 'other' }, { id: 'msg_1', text: 'gone' }, { id: 'msg_3', text: 'hello' }]).length, 3);
@@ -131,6 +138,13 @@ test('the same row has the same name and fingerprint in every kind of data folde
 	assert.deepEqual(storedDifferences(await storedRows(log), await storedRows(file)), {});
 	await changeRows(file, 'users', entries => { entries.pop(); });
 	assert.equal(storedDifferences(await storedRows(log), await storedRows(file)).users.gone.length, 1);
+	await changeRows(file, 'keep_times', entries => { entries.find(({ key }) => key === hex('ch_1')).value = hex(JSON.stringify({ times: times.slice(1) })); });
+	assert.equal(storedDifferences(await storedRows(log), await storedRows(file)).keep_times.changed.length, 1);
+	await changeRows(file, 'keep_times', entries => { entries.find(({ key }) => key === hex('ch_1')).value = hex(JSON.stringify({ times })); });
+	// Each message goes by the time that held when it was made.
+	assert.deepEqual(await wrongEnds(file), [usual, 'msg_2']);
+	changeDatabase(file, 'update messages set expires = created + case when created < 11 then 86400000000 else 3600000000 end');
+	assert.deepEqual(await wrongEnds(file), []);
 	// Every message is there, but one stands somewhere else.
 	changeDatabase(file, 'update messages set n = n + 9 where body = ?', 'hello');
 	const { gone, changed, added } = storedDifferences(await storedRows(log), await storedRows(file)).messages;

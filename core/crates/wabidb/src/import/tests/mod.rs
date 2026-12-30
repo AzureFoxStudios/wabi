@@ -475,6 +475,10 @@ async fn the_older_version_can_have_everything_back() {
         let engine = open(dir.path()).await;
         send(&engine, "since the move").await.unwrap();
         let expected = rows(engine.projection_state());
+        // The server had this in a file beside the database.
+        engine.run_command(command(vec![keep_times::take_over(Default::default(), 1)])).await.unwrap();
+        engine.run_command(command(vec![keep_times::set("ch_general", "7d", 2)])).await.unwrap();
+        let written = WRITTEN + 3;
         let elsewhere = tempfile::tempdir().unwrap();
         let target = elsewhere.path().join("older");
         let refused = older_files_from_database(dir.path(), &target).unwrap_err();
@@ -483,10 +487,10 @@ async fn the_older_version_can_have_everything_back() {
         drop(engine);
 
         let before = files(dir.path());
-        assert_eq!(older_files_from_database(dir.path(), &target).unwrap(), WRITTEN + 1);
+        assert_eq!(older_files_from_database(dir.path(), &target).unwrap(), written);
         assert_eq!(files(dir.path()), before, "{name}: the database stays as it was");
-        let written: Vec<_> = files(&target).into_keys().collect();
-        assert_eq!(written, [MODEL, SNAPSHOT, "storage-manifest.json"].map(PathBuf::from));
+        let names: Vec<_> = files(&target).into_keys().collect();
+        assert_eq!(names, [MODEL, SNAPSHOT, "storage-manifest.json"].map(PathBuf::from));
         assert!(older_files_from_database(dir.path(), &target).is_err(), "it never writes over anything");
         let half = elsewhere.path().join("half");
         ROOM_FOR_PAGES.set(Some(2));
@@ -495,10 +499,11 @@ async fn the_older_version_can_have_everything_back() {
         assert!(!half.exists(), "nothing readable is left behind");
 
         let header = snapshot::read_header(&target.join(SNAPSHOT)).unwrap().unwrap();
-        assert_eq!((header.watermark, header.forum_version), (WRITTEN + 1, Some(FORUM_VERSION)));
+        assert_eq!((header.watermark, header.forum_version), (written, Some(FORUM_VERSION)));
         let engine = open(&target).await;
         assert_same(&rows(engine.projection_state()), &expected, name);
-        assert_eq!(send(&engine, "after that").await.unwrap(), WRITTEN + 2);
+        assert!(!keep_times::are_here(engine.projection_state()).unwrap());
+        assert_eq!(send(&engine, "after that").await.unwrap(), written + 1);
     }
 }
 

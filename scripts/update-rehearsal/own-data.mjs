@@ -19,7 +19,7 @@ import { join, resolve } from 'node:path';
 import { Person } from './client.mjs';
 import { differences, grouped, named } from './compare.mjs';
 import { argument, fingerprints, newSecret, open, start, stop, throwAway, twoPrograms, workFolder } from './server.mjs';
-import { deletedSince, goBackToTheLog, registerOfUploads, roomsAndPeople, settle, storedDifferences, storedRows } from './stored.mjs';
+import { deletedSince, goBackToTheLog, inOneFile, registerOfUploads, roomsAndPeople, settle, storedDifferences, storedRows, wrongEnds } from './stored.mjs';
 import { POLICIES, look, reading } from './view.mjs';
 
 const usage = 'Usage: node scripts/update-rehearsal/own-data.mjs --old OLD_SERVER --new NEW_SERVER --data COPY_OF_THE_DATA_FOLDER';
@@ -135,11 +135,15 @@ function comparePictures(title, world, before, after, changesAnyway = new Set())
 	return new Set(groups.map(shape));
 }
 /** `home`: the later one of the two. Messages have a time to go, and it does not stop while this runs. */
-function compareRows(title, before, after, home) {
+async function compareRows(title, before, after, home) {
 	const tables = storedDifferences(before, after), found = [], ranOut = deletedSince(home, began), wentMeanwhile = row => ranOut.some(id => row.includes(id));
 	for (const [table, sorts] of Object.entries(tables)) for (const how of ['gone', 'changed', 'added']) {
 		const rows = table === 'messages' ? sorts[how].filter(row => !wentMeanwhile(row)) : sorts[how];
 		if (rows.length) found.push(`${rows.length} rows of ${table} ${how}`);
+	}
+	if (inOneFile(home)) {
+		const wrong = await wrongEnds(home);
+		if (wrong.length) found.push(`${wrong.length} messages are not over when the time of their room says so`);
 	}
 	report.rows[title] = { before: before.size, after: after.size, ranOut: ranOut.length, found };
 	say(`${title}: ${before.size} stored rows compared one by one; ${found.length ? `${found.length} kinds of difference` : 'nothing lost, nothing changed'}${ranOut.length ? `; ${ranOut.length} messages ran out while this was going on` : ''}`);
@@ -189,7 +193,7 @@ const moved = await visit('the new version, first start with the move', newer, h
 for (const line of await toldBy(home)) console.log(`    it said: ${line}`);
 comparePictures('after the move', world, second, moved, anyway);
 const rows = await storedRows(home);
-compareRows('after the move', oldRows, rows, home);
+await compareRows('after the move', oldRows, rows, home);
 await compareFiles('after the move', oldHome, home);
 if (argument('--check')) {
 	const { status, stdout, stderr } = spawnSync(resolve(argument('--check')), ['check', `${home}/data/wabidb`], { encoding: 'utf8' });
@@ -216,7 +220,7 @@ await visit('the new version, from the log alone', newer, fromLog);
 for (const line of await toldBy(fromLog)) console.log(`    it said: ${line}`);
 const oldLogRows = await storedRows(oldFromLog);
 say(`what the old version makes of its log differs from its own saved tables in ${Object.keys(storedDifferences(oldRows, oldLogRows)).length} tables`);
-compareRows('from the log alone', oldLogRows, await storedRows(fromLog), fromLog);
+await compareRows('from the log alone', oldLogRows, await storedRows(fromLog), fromLog);
 await throwAway(oldFromLog);
 await throwAway(fromLog);
 
@@ -232,7 +236,7 @@ await goBackToTheLog(newer, beforeBack);
 const back = await visit('the old version, after the way back', older, beforeBack, everybody);
 comparePictures('after the way back', world, moved, back, anyway);
 await settle(older, beforeBack, settings(beforeBack));
-compareRows('after the way back', newest, await storedRows(beforeBack), beforeBack);
+await compareRows('after the way back', newest, await storedRows(beforeBack), beforeBack);
 
 const place = argument('--report');
 if (place) await writeFile(place, JSON.stringify(report, null, '\t'), { mode: 0o600 });

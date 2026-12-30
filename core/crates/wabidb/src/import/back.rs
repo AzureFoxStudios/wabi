@@ -8,6 +8,7 @@
 
 use super::{domain_modules, old_messages, read_model, tables_differ, FORUM_VERSION};
 use crate::error::{Result, WabiError};
+use crate::projections::keep_times;
 use crate::storage::fsync::fsync_dir_sync;
 use crate::store::{self, at_rest, open_to_fill, schema, sql_error, ProjectionState};
 use std::io::Write;
@@ -60,6 +61,8 @@ CREATE TABLE channel_membership_versions (
 
 /// Write them into `folder`, which must not exist yet, and compare every row.
 /// Returns the number of the last change. No server may have the database open.
+/// How long the rooms keep their messages is not in them: the server had that in a
+/// file of its own, and writes it ([`keep_times::all`]).
 pub(crate) fn write(database: &Path, folder: &Path) -> Result<u64> {
     let (newest, layout) = store::look_at_rest(database, |sql| Ok((schema::read_seq(sql)?, schema::layout_of(sql)?)))?;
     if layout != schema::SCHEMA_VERSION {
@@ -147,6 +150,9 @@ fn every_other_table(state: &ProjectionState, target: &Path, newest: u64) -> Res
     // The rows come table after table.
     let mut table = String::new();
     state.for_each_index_row(|name, key, value| {
+        if name == keep_times::TABLE {
+            return Ok(true);
+        }
         if name != table {
             let before = if table.is_empty() { "" } else { "]]," };
             // The name of a table has nothing that JSON would write differently.
