@@ -123,6 +123,15 @@ for (const kind of ['chromium', 'safari', 'firefox'] as const) {
 	});
 }
 
+for (const kind of ['safari', 'firefox'] as const) test(`${kind}: a line that is weak for twenty seconds just after the camera went on: a minute and a half later all of it is back`, async () => {
+	const end = new End(3000, 40, kind);
+	await end.run(10, 'camera');
+	end.fits = 40; end.answer = 600;
+	expect(await end.run(20, 'camera')).toMatchObject({ held: ['camera'], most: 16 });
+	end.fits = 3000; end.answer = 40;
+	expect(await end.run(90, 'camera')).toMatchObject({ held: [], most: 64 });
+});
+
 test('chromium: on one bar of signal the two take turns to speak, and no picture is tried in between', async () => {
 	const end = new End(50, 600);
 	expect((await end.run(60, 'camera')).held).toEqual(['camera']);

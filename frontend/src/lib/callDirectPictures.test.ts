@@ -75,6 +75,14 @@ test('whoever hangs up while the camera is being held back reads nothing about i
 	expect(get(wabidbPictureTrouble).size).toBe(0);
 });
 
+test('signed out in the middle of it: no word about a picture stays for the next call', async () => {
+	line(await straight(connect(), true), WEAK);
+	await pass(10);
+	expect(get(wabidbPictureTrouble).size).toBe(1);
+	calling.cleanupAllConnections();
+	expect(get(wabidbPictureTrouble).size).toBe(0);
+});
+
 test('a look at the line that the browser never answers is not the last one', async () => {
 	const peer = await straight(connect(), true);
 	pictureOf(peer).setParameters = () => new Promise<void>(() => {});

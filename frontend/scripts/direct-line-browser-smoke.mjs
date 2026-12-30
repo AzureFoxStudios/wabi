@@ -97,7 +97,8 @@ try {
 		cat.line.change(ONE_BAR);
 		await until('the voice is small', async () => { const now = await voiceOf(cat); return now <= 16_000 || now; }, 30_000);
 		await ben.listens(25_000);
-		await hear('on one bar, made smaller by the app', [ben], ONE_BAR.delay, 1_800);
+		// Half a minute later the app tries whether the whole voice fits again, and then words are late for a moment. A voice that nobody makes smaller comes 3.7 s late here.
+		await hear('on one bar, made smaller by the app', [ben], ONE_BAR.delay, 2_800);
 		await cat.hangUp();
 	}, { fresh: false });
 	walk.end();

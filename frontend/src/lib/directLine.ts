@@ -122,8 +122,10 @@ export class DirectLine {
 	private holdBack(way: Way, what: GivesWay[]): void {
 		this.held.push(...what);
 		this.held.sort((one, other) => GIVES_WAY.indexOf(one) - GIVES_WAY.indexOf(other));
-		this.failed = way.at - this.begunAt < HOLDS_AFTER_MS;
-		this.wait = this.failed ? Math.min(LONGEST_MS, this.wait * 2) : FIRST_TRY_MS;
+		if (this.begunAt > this.heldAt) { // else it is the next step of the same trouble, and no other try that failed
+			this.failed = way.at - this.begunAt < HOLDS_AFTER_MS;
+			this.wait = this.failed ? Math.min(LONGEST_MS, this.wait * 2) : FIRST_TRY_MS;
+		}
 		this.heldAt = way.at;
 		this.strainedSince = Infinity;
 	}

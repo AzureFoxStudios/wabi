@@ -3850,6 +3850,7 @@ export function cleanupAllConnections() {
 	// Close all peer connections
 	peerConnections.forEach((state) => {
 		stopNegotiating(state);
+		forgetTroubles(state);
 		releasePeerMicrophones(state.pc);
 		releasePeerAudioReceivers(state.pc);
 		try {
