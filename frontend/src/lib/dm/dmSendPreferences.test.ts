@@ -19,6 +19,17 @@ test('an encrypted conversation only ever gets a key update, never a step toward
 	expect(automaticGateAction({ ...base, enabled: true, pendingDefault: true, serverReadableSelected: true }, both)).toBeNull();
 });
 
+test('without https this device has no key to update with, and what the person chose for new chats still holds', () => {
+	const { crypto } = globalThis;
+	const put = (value: unknown) => Object.defineProperty(globalThis, 'crypto', { configurable: true, writable: true, value });
+	put({});
+	try {
+		expect(automaticGateAction({ ...base, enabled: true, needsRekey: true }, both)).toBeNull();
+		expect(automaticGateAction({ ...base, pendingDefault: true }, both)).toBe('server-readable');
+		expect(automaticGateAction({ ...base, pendingDefault: true }, neither)).toBeNull();
+	} finally { put(crypto); }
+});
+
 test('server-readable is chosen automatically only by the standing choice, off by default', () => {
 	const pending = { ...base, pendingDefault: true };
 	const confirm = { ...base, serverReadableSelected: true };
