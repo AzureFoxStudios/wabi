@@ -22,7 +22,7 @@
 	import { inkFor } from '$lib/theme/identity';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { brandName } from '$lib/branding';
-	import { confirmAction } from '$lib/confirm';
+	import { confirmSignOut } from '$lib/signOut';
 	import { getStoredPresence, maskedStatus, selectPresence, type PresenceState } from '$lib/presenceControl';
 	import { clearActiveCustomStatusPreset } from '$lib/customStatusPresets';
 	import { _, currentLocale, getAvailableLocales, setAppLocale } from '$lib/i18n';
@@ -121,12 +121,7 @@
 	}
 
 	async function signOut(): Promise<void> {
-		const confirmed = await confirmAction({
-			title: word('settings.sign_out_confirm', 'Sign out?', { server: communityName }),
-			body: word('shell.you.sign_out_body', `This device will no longer be signed in to ${communityName}.`, { server: communityName }),
-			confirm: signOutWord
-		});
-		if (confirmed) onsignout();
+		if (await confirmSignOut()) onsignout();
 	}
 
 	// The page replaces what the stage showed: move the reading position to its title.
