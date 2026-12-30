@@ -21,7 +21,6 @@ use wabi_server::{
 use wabidb::{
     domain::{ChannelKind, MemberRole},
     engine::wabi_store::WabiStore,
-    command::{CommandCommit, EventToWrite},
 };
 
 async fn server(path: &Path) -> Arc<AppState> {
@@ -281,28 +280,10 @@ impl WebhookProbe {
     }
 }
 
-async fn poison_writer(state: &AppState) {
-    // Same real durable-then-projection failure as write_visibility_contract.
-    // The engine stops writes, but previously applied auth/channel reads work.
-    let engine = state.wdb.engine();
-    assert!(engine
-        .run_command(CommandCommit {
-            room_owner_precondition: None,
-            caller_user_id: 1,
-            command_name: "delivery-fault".into(),
-            idempotency_key: None,
-            essential: true,
-            events: vec![EventToWrite {
-                stream_id: "delivery-fault".into(),
-                // Malformed identity events are refused before durability. Use
-                // the audit projection to exercise durable application failure.
-                event_type: "role_assigned".into(),
-                payload: vec![]
-            }],
-        })
-        .await
-        .is_err());
-    assert!(!engine.is_healthy());
+/// From here on nothing can be saved, and reading still works.
+fn stop_saving(state: &AppState) {
+    state.wdb.engine().close();
+    assert!(!state.wdb.engine().is_healthy());
 }
 
 #[tokio::test]
@@ -400,7 +381,7 @@ async fn committed_text_is_accepted_but_failed_text_and_file_writes_have_no_succ
         "positive control proves webhook delivery is active"
     );
     let cached = state.session_messages.read().await.clone();
-    poison_writer(&state).await;
+    stop_saving(&state);
     let watermark = state.wdb.engine().projection_state().applied_commit_seq();
     for (nonce, kind) in [("failed-text", "text"), ("failed-file", "file")] {
         sender
@@ -452,18 +433,13 @@ async fn committed_text_is_accepted_but_failed_text_and_file_writes_have_no_succ
     );
 }
 
-fn segment_sizes(path: &Path) -> Vec<(PathBuf, u64)> {
-    let mut entries = Vec::new();
-    for entry in std::fs::read_dir(path).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            entries.extend(segment_sizes(&path));
-        } else if path.extension().is_some_and(|ext| ext == "wseg") {
-            entries.push((path.clone(), std::fs::metadata(path).unwrap().len()));
-        }
-    }
-    entries.sort();
-    entries
+fn database_files(data: &Path) -> Vec<PathBuf> {
+    let folder = data.join("wabidb");
+    let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).collect();
+    files.retain(|path| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("wabi.sqlite3")));
+    files.sort();
+    assert!(!files.is_empty());
+    files
 }
 
 #[tokio::test]
@@ -480,7 +456,8 @@ async fn live_text_is_accepted_and_broadcast_without_a_durable_write() {
     let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
     let mut recipient = Client::connect(&app, &token(&state, recipient_id)).await;
     recipient.join_channel(&channel).await;
-    let before = segment_sizes(dir.path());
+    let sizes = || database_files(dir.path()).iter().map(|path| std::fs::metadata(path).unwrap().len()).collect::<Vec<_>>();
+    let before = sizes();
     let watermark = state.wdb.engine().projection_state().applied_commit_seq();
     sender
         .emit(
@@ -509,11 +486,12 @@ async fn live_text_is_accepted_and_broadcast_without_a_durable_write() {
         state.wdb.engine().projection_state().applied_commit_seq(),
         watermark
     );
-    assert_eq!(
-        segment_sizes(dir.path()),
-        before,
-        "the real live handler neither creates nor appends a segment"
-    );
+    assert_eq!(sizes(), before, "nothing was written for it");
+    state.wdb.engine().close();
+    for file in database_files(dir.path()) {
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(!bytes.windows(12).any(|part| part == b"session only"), "it is in {}", file.display());
+    }
 }
 
 #[tokio::test]
