@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { createHostedCommunity, hostStateLabel, restoreHostedSnapshot, shouldOpenHosting, type HostCommand, type HostStatus } from './desktopHostFlow';
+import { createHostedCommunity, rememberSharedAddress, restoreHostedSnapshot, sharedAddress } from './desktopHostFlow';
+import { PlainProblem } from './hosting/plainProblem';
+import type { HostCommand, HostStatus } from './hosting/status';
 
 const fresh: HostStatus = {
 	running: false, ready: false, setupRequired: null, localUrl: null, sharing: 'local', error: null,
@@ -7,16 +9,29 @@ const fresh: HostStatus = {
 	buildRevision: 'test', testBuild: true, communityName: '', hasCommunity: false, serverId: null
 };
 const ready = { ...fresh, running: true, ready: true, setupRequired: true, localUrl: 'http://127.0.0.1:3001', hasCommunity: true };
-const input = { communityName: '  Our community  ', username: '  owner  ', password: 'unique-password', confirmation: 'unique-password' };
+const input = { communityName: '  Our community  ', username: '  owner  ', password: 'unique-password' };
+/** Which of the app's sentences somebody reads. */
+const told = (action: Promise<unknown>) => action.then(() => 'nothing', (cause: unknown) => cause instanceof PlainProblem ? cause.text : `raw: ${cause}`);
 
 describe('desktop owner onboarding', () => {
 	test('validates owner input before starting any process', async () => {
 		const calls: string[] = [];
 		const command: HostCommand = async name => { calls.push(name); throw new Error('must not start'); };
-		for (const bad of [{ ...input, communityName: '' }, { ...input, username: 'a' }, { ...input, confirmation: 'different' }]) {
-			await expect(createHostedCommunity(command, bad)).rejects.toThrow();
-		}
+		for (const [bad, text] of [
+			[{ communityName: ' ' }, 'host_page.problem_place_name'], [{ username: ' ' }, 'join_page.problem_name'],
+			// The server takes 32 characters; an emoji is one.
+			[{ username: 'a'.repeat(33) }, 'join_page.problem_name'], [{ password: 'seven77' }, 'join_page.problem_password_short'],
+			[{ starterChannels: [{ name: ' ', kind: 'text' }] }, 'host_page.problem_rooms']
+		] as Array<[Partial<Parameters<typeof createHostedCommunity>[1]>, string]>) expect(await told(createHostedCommunity(command, { ...input, ...bad }))).toBe(text);
 		expect(calls).toEqual([]);
+		expect(await told(createHostedCommunity(command, { ...input, username: '🦊'.repeat(32) }))).toContain('must not start');
+	});
+	test('the permanent @name goes along when there is one, so the server does not make one up', async () => {
+		const sent: unknown[] = [];
+		const command: HostCommand = async <T>(name: string, args?: Record<string, unknown>) => { if (name === 'host_account') sent.push(args?.handle); return ready as T; };
+		await createHostedCommunity(command, { ...input, username: 'María José', handle: 'mariajose' });
+		await createHostedCommunity(command, input);
+		expect(sent).toEqual(['mariajose', undefined]);
 	});
 	test('only registers after real ready status; passes name and credentials to native', async () => {
 		const calls: Array<[string, Record<string, unknown> | undefined]> = [];
@@ -42,22 +57,24 @@ describe('desktop owner onboarding', () => {
 	});
 });
 
-describe('desktop existing navigation and status', () => {
-	test('fresh install and selected stopped local profile show community chooser', () => {
-		expect(shouldOpenHosting(null, fresh)).toBe(true);
-		expect(shouldOpenHosting(ready.localUrl, { ...ready, running: false, ready: false, setupRequired: null })).toBe(true);
-		expect(shouldOpenHosting(ready.localUrl, ready)).toBe(true);
+describe('the address friends were given', () => {
+	const memory = () => { const kept = new Map<string, string>(); return { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }; };
+	const own = { ...ready, serverId: 'a' };
+	test('is known again after a restart, and only for this community', () => {
+		const store = memory();
+		expect(sharedAddress(store, own)).toBeNull();
+		rememberSharedAddress(store, own, ''); // just made: nobody was let in
+		expect(sharedAddress(store, own)).toBe('');
+		rememberSharedAddress(store, own, 'http://192.168.1.23:3001');
+		expect(sharedAddress(store, own)).toBe('http://192.168.1.23:3001');
+		expect(sharedAddress(store, { ...own, serverId: 'b' })).toBeNull();
+		expect(sharedAddress(store, { ...own, serverId: null })).toBeNull();
+		expect(sharedAddress(store, null)).toBeNull();
 	});
-	test('ready configured community and unrelated saved server preserve normal scoped navigation', () => {
-		expect(shouldOpenHosting(ready.localUrl, { ...ready, setupRequired: false })).toBe(false);
-		expect(shouldOpenHosting('https://another.example', { ...ready, running: false, ready: false })).toBe(false);
-	});
-	test('exposes four honest lifecycle states', () => {
-		expect(hostStateLabel(fresh)).toBe('Stopped');
-		expect(hostStateLabel(fresh, true)).toBe('Starting');
-		expect(hostStateLabel({ ...ready, ready: false })).toBe('Starting');
-		expect(hostStateLabel(ready)).toBe('Ready');
-		expect(hostStateLabel({ ...fresh, error: 'Cannot open storage' })).toBe('Failed');
+	test('a store that is damaged or shut never stops the page', () => {
+		expect(sharedAddress({ getItem: () => '{', setItem: () => {} }, own)).toBeNull();
+		expect(sharedAddress({ getItem: () => { throw new Error('shut'); }, setItem: () => {} }, own)).toBeNull();
+		rememberSharedAddress({ getItem: () => null, setItem: () => { throw new Error('full'); } }, own, 'http://192.168.1.23:3001');
 	});
 });
 

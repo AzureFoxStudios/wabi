@@ -11,7 +11,7 @@
 	 * - Truth labels (§9.3): "Only you · this device", or "Synced to server" when the backend
 	 *   actually syncs; the save state is "Changes not yet saved" / "Saved 09:41" (role=status).
 	 * - The New split creates the right item for the active view; its menu offers the other three.
-	 *   `requestPlannerNew()` (lib/business/plannerBoard.ts) starts one from elsewhere.
+	 *   `requestPlannerNew()` (lib/business/plannerView.ts) starts one from elsewhere.
 	 */
 	import '$lib/components/business/PlannerWorkspace.css';
 	import { onDestroy, onMount, tick } from 'svelte';
@@ -93,7 +93,8 @@
 		const stopRequests = plannerNewRequest.subscribe((request) => {
 			if (!request) return;
 			const taken = takePlannerNewRequest(request.seq);
-			if (taken) triggerNew(taken.view);
+			if (taken?.show) setActiveView(taken.view);
+			else if (taken) triggerNew(taken.view);
 		});
 		const stopOpening = plannerOpenRequest.subscribe((request) => {
 			if (request) setActiveView(viewFor(request));

@@ -57,12 +57,14 @@ const lane = (page, id) => page.locator(`.board-lanes [data-lane="${id}"]`);
 const face = (page, title) => page.locator('.board-lanes .kanban-card').filter({ has: page.getByRole('button', { name: title, exact: true }) });
 const dialog = (page) => page.getByRole('dialog').filter({ has: page.locator('#card-title') });
 const settle = (page) => page.evaluate(async () => { await document.fonts.ready; await Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => {}))); });
-async function open(name, viewport, theme = 'wabi-ink') {
+/** `late`: the names come well after the cards, as on a slow line. */
+async function open(name, viewport, theme = 'wabi-ink', late = false) {
 	// The account's own theme wins over the one this browser remembers.
 	await api('/api/user/theme', (name === 'Mina' ? mina : theo).accessToken, { theme_id: theme, custom_theme: null, theme_ambient: null });
 	const context = await browser.newContext({ viewport, hasTouch: viewport === phone, isMobile: viewport === phone, reducedMotion: 'reduce', permissions: ['clipboard-read', 'clipboard-write'] });
 	const page = await context.newPage();
 	page.setDefaultTimeout(15_000);
+	if (late) await page.route(/\/api\/(projects\/[^/]+\/members|users)$/, async (route) => { await new Promise((resolve) => setTimeout(resolve, 1500)); await route.continue().catch(() => {}); });
 	page.on('pageerror', (error) => errors.push(`${name}: ${error.message}`));
 	// The cards, not the overview above them.
 	await page.addInitScript(() => localStorage.setItem('wabi:projectOverview', '0'));
@@ -115,9 +117,10 @@ try {
 	ok('the cards and the form fit at both widths, dark and light');
 
 	if (!picturesOnly) {
-		page = await open('Mina', desktop);
+		page = await open('Mina', desktop, 'wabi-ink', true);
 		const words = async (title) => (await face(page, title).innerText()).replace(/\s+/g, ' ');
 		await face(page, 'Print the new price list').getByText('Mina').first().waitFor(); // the names come after the cards
+		await face(page, 'Print the new price list').locator('.planner-avatar[style*="--disc"]').waitFor(); // and so do the colours of the faces
 		const list = await words('Print the new price list');
 		for (const said of ['Blocked Waiting for the final soup prices', 'Overdue', 'Urgent', 'Mina']) assert(list.includes(said), `${said}: ${list}`);
 		const sign = await words('Paint the sign for the stall');
