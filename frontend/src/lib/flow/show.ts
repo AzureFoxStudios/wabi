@@ -2,7 +2,7 @@ import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
 import './flow.css';
 import { MOST_MAPS, hasFlow, sketchOf } from './fences';
-import { fetchQuietly, waitAfter } from './load';
+import { NotLoaded, fetchQuietly, waitAfter } from './load';
 
 // ---------------------------------------------------------------------------
 // The one door between a text and its flow maps. Every place that shows text
@@ -91,13 +91,15 @@ export function flowMaps(node: HTMLElement, place: FlowPlace) {
 }
 
 const fetchPlayer = () => fetchQuietly(() => Promise.all([import('svelte'), import('./FlowCard.svelte')]));
-/** One player for all maps, and one count of how often it did not come. */
+/** One player for all maps, one count of how often it did not come, and how often only a new page would help. */
 let player: ReturnType<typeof fetchPlayer> | null = null;
 let failures = 0;
+let old = 0;
 function getPlayer(): ReturnType<typeof fetchPlayer> {
 	return (player ??= fetchPlayer().catch((error) => {
 		player = null;
 		failures++;
+		if (error instanceof NotLoaded && error.old) old++;
 		throw error;
 	}));
 }
@@ -120,8 +122,8 @@ function show(pre: HTMLElement, mode: Mode, kept: () => string | null | undefine
 	let forget = () => {};
 	/** No line right now. The sketch stays and tries again by itself. */
 	const again = () => {
-		// With a line it is the server that has a new Wabi, and this page is still the old one.
-		if (failures >= 3 && navigator.onLine && !box.querySelector('.flow-sketch__lost')) box.append(Object.assign(document.createElement('span'), { className: 'flow-sketch__lost', textContent: get(_)('flow.reload') }));
+		// Twice, because a server that is being updated says so for a moment too.
+		if (old >= 2 && !box.querySelector('.flow-sketch__lost')) box.append(Object.assign(document.createElement('span'), { className: 'flow-sketch__lost', textContent: get(_)('flow.reload') }));
 		const retry = () => {
 			forget();
 			watch.observe(host);

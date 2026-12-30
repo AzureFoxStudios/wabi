@@ -20,12 +20,15 @@ export function amount(n: number, locale: string): string {
 
 export const percent = (n: number, locale: string): string => new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: n < 10 ? 1 : 0 }).format(n / 100);
 
-const UNIT = { s: 'second', min: 'minute', h: 'hour', day: 'day' } as const;
+const UNIT = { s: 'second', min: 'minute', h: 'hour', day: 'day', week: 'week', month: 'month', year: 'year' } as const;
 
-export function howLong(span: Span, { say, locale }: Words): string {
+/** `cycle`: what the map itself goes round in, in the words of who wrote it. */
+export function howLong(span: Span, { say, locale }: Words, cycle = 'day'): string {
 	const varies = span.to > span.from;
-	if (span.unit === 'round') return say('flow.rounds', { values: { n: varies ? `${amount(span.from, locale)}–${amount(span.to, locale)}` : span.from } });
-	const format = new Intl.NumberFormat(locale, { style: 'unit', unit: UNIT[span.unit], unitDisplay: 'long', maximumFractionDigits: 1 });
+	const unit = span.unit === 'cycle' && Object.hasOwn(UNIT, cycle) ? (cycle as keyof typeof UNIT) : span.unit;
+	if (unit === 'cycle') return varies || span.from !== 1 ? `${amount(span.from, locale)}${varies ? `–${amount(span.to, locale)}` : ''} × ${cycle}` : cycle;
+	if (unit === 'round') return say('flow.rounds', { values: { n: varies ? `${amount(span.from, locale)}–${amount(span.to, locale)}` : span.from } });
+	const format = new Intl.NumberFormat(locale, { style: 'unit', unit: UNIT[unit], unitDisplay: 'long', maximumFractionDigits: 1 });
 	if (!varies) return format.format(span.from);
 	const { formatRange } = format as unknown as { formatRange?: (from: number, to: number) => string };
 	return formatRange ? formatRange.call(format, span.from, span.to) : `${amount(span.from, locale)}–${format.format(span.to)}`;
@@ -51,7 +54,7 @@ export function noteOf(doc: FlowDoc, part: Part, choices: FlowChoices, words: Wo
 		const span = every !== undefined ? { from: every, to: every, unit: part.every?.unit ?? ('round' as const) } : part.every;
 		const n = edit('gives', part.gives, 1);
 		const lines: string[] = [];
-		if (span && roundsIn(doc, span.to, span.unit) > 1) lines.push(n === 1 ? say('flow.one_every', { values: { time: howLong(span, words) } }) : say('flow.many_every', { values: { n: amount(n, locale), time: howLong(span, words) } }));
+		if (span && roundsIn(doc, span.to, span.unit) > 1) lines.push(n === 1 ? say('flow.one_every', { values: { time: howLong(span, words, doc.cycle.name) } }) : say('flow.many_every', { values: { n: amount(n, locale), time: howLong(span, words, doc.cycle.name) } }));
 		else if (n !== 1) lines.push(say('flow.each_round', { values: { n: amount(n, locale) } }));
 		const odds = edit('odds', part.odds, 100);
 		if (odds < 100) lines.push(percent(odds, locale));
@@ -62,7 +65,7 @@ export function noteOf(doc: FlowDoc, part: Part, choices: FlowChoices, words: Wo
 		const limit = edit('limit', part.limit, 0);
 		return limit > 0 ? say('flow.at_most', { values: { n: amount(limit, locale) } }) : '';
 	}
-	if (part.kind === 'step' && part.takes) return say('flow.takes', { values: { time: howLong(part.takes, words) } });
+	if (part.kind === 'step' && part.takes) return say('flow.takes', { values: { time: howLong(part.takes, words, doc.cycle.name) } });
 	return '';
 }
 
@@ -78,7 +81,9 @@ export function wireWords(doc: FlowDoc, link: Link, choices: FlowChoices, words:
 	const thing = link.thing ? ` ${link.thing}` : '';
 	if (from.kind === 'chance') {
 		const share = choices.edits?.[`${link.id}.share`] ?? (link.share === undefined ? rest : valueOf(link.share, dials, 0));
-		return share === undefined ? '' : `${percent(share, locale)}${thing}`;
+		const many = valueOf(link.amount, dials, 1);
+		const wins = many === 1 ? thing : `${share === undefined ? '' : ', '}${amount(many, locale)}${thing}`;
+		return share === undefined ? wins.trim() : `${percent(share, locale)}${wins}`;
 	}
 	const n = valueOf(choices.edits?.[`${link.id}.amount`] ?? link.amount, dials, 1);
 	if (from.kind === 'choice' || (to.kind === 'step' && (link.first !== undefined || link.more !== undefined))) {
@@ -101,17 +106,17 @@ export function ruleWords(doc: FlowDoc, part: Part, count: number, choices: Flow
 	const now = amount(count, locale);
 	const verb = say(rule.then === 'slow' ? 'flow.slows' : rule.then === 'stop' ? 'flow.stops' : 'flow.opens');
 	const values = { now, verb, than, cycle: doc.cycle.name };
-	if (rule.when === 'today') return doc.cycle.name === 'day' ? say('flow.rule_today', { values }) : say('flow.rule_cycle', { values });
-	return say(rule.when === 'over' ? 'flow.rule_over' : rule.when === 'under' ? 'flow.rule_under' : 'flow.rule_has', { values });
+	if (rule.today) return say(`flow.rule_${doc.cycle.name === 'day' ? 'today' : 'cycle'}${rule.when === 'has' ? '' : `_${rule.when}`}`, { values });
+	return say(`flow.rule_${rule.when}`, { values });
 }
 
-/** "Day 3, 7:32 AM", or "Round 12", or "Fight 2, round 5". */
+/** "Day 3, 7:32 AM", or "Round 12", or "Fight 2, round 5". A round that is longer than a day has no time of day. */
 export function clockWords(doc: FlowDoc, round: number, { say, locale }: Words): string {
 	const whole = Math.floor(round + 1e-6);
 	const day = Math.floor(whole / doc.cycle.rounds) + 1;
 	const rest = whole - (day - 1) * doc.cycle.rounds;
+	if (doc.cycle.rounds <= 1 && (!doc.round || doc.round > 86400)) return say('flow.at_round', { values: { n: whole } });
 	if (!doc.round) {
-		if (doc.cycle.rounds <= 1) return say('flow.at_round', { values: { n: whole } });
 		return say('flow.at_cycle_round', { values: { cycle: capital(doc.cycle.name, locale), n: day, round: rest + 1 } });
 	}
 	const long = doc.cycle.rounds * doc.round;

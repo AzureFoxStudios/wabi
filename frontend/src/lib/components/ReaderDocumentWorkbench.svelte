@@ -20,6 +20,7 @@
 		acceptReaderSuggestion,
 		addReaderDocumentComment,
 		discardReaderDocument,
+		documentKept,
 		ensureReaderDocument,
 		findReaderDocumentForSelection,
 		flushReaderDocument,
@@ -261,7 +262,8 @@
 			content: document.content,
 			format: document.format,
 			language: document.language,
-			sourceDocKey: document.sourceDocKey
+			sourceDocKey: document.sourceDocKey,
+			kept: documentKept(document)
 		});
 	}
 

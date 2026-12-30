@@ -80,7 +80,8 @@ export interface FlowSpot {
 	lead: string;
 }
 
-const FENCE = /^((?:[ \t]|>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))*)(`{3,}|~{3,})([^`]*)$/;
+/** The start of a line that may open a fence. No more than that, so that a line of ten thousand ~ is looked at once. */
+const FENCE = /^((?:[ \t]|>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))*)(`{3,}|~{3,})/;
 
 /** A line without the marks of the quote or the list it stands in. Null when it stands outside. */
 function within(line: string, lead: string): string | null {
@@ -118,7 +119,8 @@ function blocks(text: string): FlowSpot[] {
 			else open.lines.push(inner!);
 		} else {
 			const start = line.match(FENCE);
-			if (start) open = { from: at + start[1].length, to: at + line.length, source: '', lead: start[1], mark: start[2], flow: /^[ \t]*flow(?:\s|$)/i.test(start[3]), lines: [] };
+			const says = start ? line.slice(start[0].length) : '';
+			if (start && !says.includes('`')) open = { from: at + start[1].length, to: at + line.length, source: '', lead: start[1], mark: start[2], flow: /^[ \t]*flow(?:\s|$)/i.test(says), lines: [] };
 		}
 		at += whole.length + 1;
 	}

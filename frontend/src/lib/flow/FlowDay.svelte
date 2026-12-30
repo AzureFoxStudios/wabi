@@ -50,21 +50,34 @@
 		}
 		return { count: Math.max(1, ends.length), pieces: pieces.filter((piece) => piece.to > piece.from).map((piece) => ({ ...piece, lane: lane.get(piece.name) ?? 0 })) };
 	}
+	/** Rounds that take up so many pixels. Marks closer than that are one. */
+	const across = (pixels: number) => (pixels / (width || 600)) * whole;
 	const rows = $derived(
 		doc.rows.map((row) => {
 			if (row.of) {
 				const { tape } = run;
 				const i = tape.net.index.get(row.of) ?? -1;
 				const marks: number[] = [];
+				const apart = across(3);
 				for (let f = 1; f < tape.frames; f++) {
 					const at = tape.at[f] - 1;
 					if (at < day * whole) continue;
 					if (at >= (day + 1) * whole) break;
-					for (let e = tape.from[f]; e < tape.from[f + 1]; e++) if (tape.what[e] >= 0 && tape.net.to[tape.what[e]] === i) marks.push(at - day * whole);
+					const here = at - day * whole;
+					if (marks.length && here - marks[marks.length - 1] < apart) continue;
+					for (let e = tape.from[f]; e < tape.from[f + 1]; e++) {
+						if (tape.what[e] < 0 || tape.net.to[tape.what[e]] !== i) continue;
+						marks.push(here);
+						break;
+					}
 				}
-				return { ...row, kind: 'marks' as const, marks: marks.slice(0, 80), count: 1, pieces: [] };
+				return { ...row, kind: 'marks' as const, marks, count: 1, pieces: [] };
 			}
-			if (row.every) return { ...row, kind: 'ticks' as const, marks: Array.from({ length: Math.min(96, Math.floor(whole / row.every)) }, (__, k) => k * row.every!), count: 1, pieces: [] };
+			if (row.every) {
+				// Too close together to tell apart: one long one, all day.
+				const every = row.every < across(6) ? whole : row.every;
+				return { ...row, every, kind: 'ticks' as const, marks: Array.from({ length: Math.max(1, Math.floor(whole / every)) }, (__, k) => k * every), count: 1, pieces: [] };
+			}
 			return { ...row, kind: 'bars' as const, marks: [] as number[], ...lanes(row.bars) };
 		})
 	);

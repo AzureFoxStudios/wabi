@@ -32,7 +32,7 @@
 		};
 		if (part.kind === 'source') {
 			add(part.id, 'gives', $_('flow.field_gives'), part.gives, 1, FLOW_LIMITS.count);
-			if (part.every) add(part.id, 'every', $_('flow.field_every'), Math.round(((part.every.from + part.every.to) / 2) * 10) / 10, 1, 10_000, $_(`flow.unit_${part.every.unit}`));
+			if (part.every) add(part.id, 'every', $_('flow.field_every'), Math.round(((part.every.from + part.every.to) / 2) * 10) / 10, 1, 10_000, part.every.unit === 'cycle' ? doc.cycle.name : $_(`flow.unit_${part.every.unit}`));
 			if (part.odds !== undefined) add(part.id, 'odds', $_('flow.field_odds'), Math.round((part.odds as number) * 10) / 10, 100, 100, '%');
 		} else if (part.kind === 'store' && !part.kinds) {
 			add(part.id, 'start', $_('flow.field_start'), part.start, 0, FLOW_LIMITS.count);

@@ -1,7 +1,7 @@
 <!-- A map into any channel: a message, a new post, or a wiki page. -->
 <script lang="ts">
 	import { get } from 'svelte/store';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { _ } from '$lib/i18n';
 	import { openChannel } from '$lib/channelNavigation';
 	import BaseModal from '$lib/components/BaseModal.svelte';
@@ -33,6 +33,9 @@
 	/** The wiki page that has a map with this name already. */
 	let old = $state.raw<{ channelId: string; note: string; page: WikiPage } | null>(null);
 	let busy = $state(false);
+	/** Closed while it was still on its way. */
+	let gone = false;
+	onDestroy(() => (gone = true));
 
 	const written = $derived(withTitle(source, name));
 	const title = $derived(name.trim() || sketchOf(source).way.slice(0, 3).join(' → ') || $_('flow.map'));
@@ -103,8 +106,11 @@
 		// Kept open on a failure, so nothing is lost.
 		if (!sent) return showToast(why || $_('channel_picker.not_sent'), 'error');
 		const channel = $channels.find((one) => one.id === channelId);
-		onclose();
-		onsent?.();
+		// Somebody who went back may have written on since then: what stands behind this window stays open.
+		if (!gone) {
+			onclose();
+			onsent?.();
+		}
 		toast($_('flow.sent', { values: { room: channel ? nameOf(channel) : '' } }), { action: $_('flow.go_there'), onAction: () => openChannel(channelId) });
 	}
 </script>

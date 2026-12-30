@@ -36,10 +36,10 @@ The words are English in every language of the app, like code, so a copied map a
 | Line | |
 |---|---|
 | `title: …`, `about: …` | Its name, and a sentence below it |
-| `round: 10 min` | Gives the map a clock. Then `every 2 h`, `7 days` and times like `12:30` work. Without it a map counts rounds |
+| `round: 10 min` | Gives the map a clock. Then `every 2 h`, `7 days`, `a month` (30 days) and times like `12:30` work. Without it a map counts rounds. A round may be longer than a day, but then there are no hours |
 | `length: 14 days` | How long one run lasts |
 | `day starts: 6:00` | When the day view begins |
-| `cycle: fight, 20 rounds` | What goes round and round when it is not a day. A rule with `gets 3 a fight` counts by it. On a map with a clock, opening hours and visits still come every day |
+| `cycle: fight, 20 rounds` | What goes round and round when it is not a day. `1 every fight` and a rule with `gets 3 a fight` count by it. `cycle: day, 24 rounds` says how long an hour is, too. On a map with a clock, opening hours and visits still come every day |
 | `start as: Ordinary` | The kind of player that is chosen first |
 | `show: map, chart` | Which views, in this order: `numbers`, `day`, `loop`, `map`, `chart`, `compare`. All that have something to show without it |
 | `seed: 7` | Another run of luck |
@@ -48,21 +48,21 @@ The words are English in every language of the app, like code, so a copied map a
 
 | Line | |
 |---|---|
-| `source Rain: 2 every 1-3 h` | Comes in by itself. Also `chance 1 in 4`, `while cook or play`, `between 9:00 and 17:00` |
+| `source Rain: 2 every 1-3 h` | Comes in by itself. Also `2 a week`, `once a month`, `every other day`, `chance 1 in 4`, `while cook or play`, `between 9:00 and 17:00` |
 | `store Barrel: limit 12, start 3` | Collects. `while cook or play`: gives something away only then. `18 kinds`: a collection, where only doubles leave |
 | `step Kitchen: takes 5 min` | Takes in what each link into it needs, gives out what each link out of it says |
-| `chance Tip?` | Luck. The links out of it say how often: `Tip? -> Coins: 45%` or `1 in 6` |
+| `chance Tip?` | Luck. The links out of it say how often: `Tip? -> Coins: 45%` or `1 in 6`. `1 in 6, 10 gems` gives ten for each one that wins |
 | `choice What next?` | Somebody decides what to pay for. Readers can pick one, or let it go round |
-| `rule Pace: when Coins gets 18 a day, slow Guests to 50%` | Watches a number. `over`, `under`, `has`, `gets … a day`; then `slow`, `stop` or `open` |
+| `rule Pace: when Coins gets 18 a day, slow Guests to 50%` | Watches a number. `over`, `under`, `has`, `gets … a day`, `gets under … a day`; then `slow`, `stop` or `open` |
 | `exit Rent`, `goal New stall` | Leaves here; what it is all for |
 
 Every part can also have `planned` (drawn dashed, and readers can leave it out), `at 2 3` (column and row) and `"small words below it"`. Give every part a place of its own, or none a place; on a narrow screen the map places them itself. Parts that are only used in a link need no line: the first is a source, the last a goal, one with shares a chance.
 
 ### Links
 
-Things come whole: what a source gives, amounts, prices, starts and limits have no fractions, and a slider used for one of them goes in whole steps. Shares and the number in a rule may have them. Nothing is quicker than a round, so `every 5 min` needs a round of 5 minutes or less.
+Things come whole: what a source gives, amounts, prices, starts and limits have no fractions, and a slider used for one of them goes in whole steps. Shares and the number in a rule may have them. `1,500` and `1 500` are one number. Nothing is quicker than a round, so `every 5 min` needs a round of 5 minutes or less.
 
-`A -> B: 5 coins` carries at most five at once. Into a step it is what the step needs; out of a choice it is the price, and `20 coins, first 5, then +10` makes it change. In a chain such as `Rain -> Lands? -> Field: 80%` the share belongs to the part that is a chance. `A ..> B: "helps"` is a dotted remark that does nothing; all of its line is words.
+`A -> B: 5 coins` carries at most five a round. Without a number it carries one, and out of a source all that it gives. Into a step it is what the step needs; out of a choice it is the price, and `20 coins, first 5, then +10` makes it change. In a chain such as `Rain -> Lands? -> Field: 80%` the share belongs to the part that is a chance. A share anywhere else is named as a mistake, and so is an arrow that can carry nothing, such as one out of a goal. `A ..> B: "helps"` is a dotted remark that does nothing; all of its line is words.
 
 ### For whoever looks at it
 
@@ -100,7 +100,7 @@ A whole run is worked out before it is shown (`tape.ts`). Every view reads the s
 3. `use:flowMaps={{ html, mode }}` (`show.ts`) stands on the element with the text. It hides the `<pre>` and puts a sketch there: title, sentence, the longest way through. `mode: 'card'` shows one view at a time, `'page'` all of them below each other.
 4. When somebody comes near, `FlowCard.svelte` is fetched and takes the place of the sketch. A room with a map in it costs no more than one without until then.
 
-Without a connection the sketch stays and tries again after 5 seconds, 15 seconds and then every minute, or as soon as the line is back. Many browsers never ask again for a script whose import failed, so `load.ts` brings the files by plain requests first and imports them once all are there. The page itself names them (`flow` and `flowWindows` in `scripts/first-visit-build.ts`).
+Without a connection the sketch stays and tries again after 5 seconds, 15 seconds and then every minute, or as soon as the line is back. Many browsers never ask again for a script whose import failed, so `load.ts` brings the files by plain requests first and imports them once all are there. A file that has not come after 90 seconds counts as lost. Only when the server says that a file is gone does the sketch say to reload Wabi, because then the page is older than the server. The page itself names them (`flow` and `flowWindows` in `scripts/first-visit-build.ts`).
 
 A new place that shows text needs only the marker from step 2 and the action from step 3. Previews of one line use `flowsAsWords`, which gives the name of the map.
 

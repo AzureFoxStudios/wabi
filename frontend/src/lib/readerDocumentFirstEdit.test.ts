@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { createReaderDocumentRecord } from './readerDocuments';
+import { createReaderDocumentRecord, documentKept } from './readerDocuments';
 import type { ReaderDocumentSelection } from './readerWorkspace';
 
 const base: ReaderDocumentSelection = {
@@ -25,5 +25,19 @@ describe('Reader first-edit contract', () => {
 		);
 		expect(first.sourceDocKey).toBe('chat:message-42');
 		expect(second.sourceDocKey).toBe('chat:message-43');
+	});
+
+	test('a document made from a kept message stays as private as the message', () => {
+		const post = { author: 'anna', at: 1, roomId: 'dm_1', room: 'anna', messageId: '42', pictures: [] };
+		const from = (selection: Partial<ReaderDocumentSelection>) => createReaderDocumentRecord({ ...base, ...selection }, 'draft', 10, 'server-a|user:1');
+		const kept = from({ remoteMedia: false, post: { ...post, kept: 'encryption-pending' } });
+		expect(documentKept(kept)).toEqual({ reason: 'encryption-pending', roomId: 'dm_1' });
+		expect(documentKept(from({ remoteMedia: false, post }))).toEqual({ reason: 'encrypted-message', roomId: 'dm_1' });
+		// Opened again as a document of its own, and copied from there.
+		expect(documentKept(from({ source: 'document', kept: documentKept(kept)! }))).toEqual({ reason: 'encryption-pending', roomId: 'dm_1' });
+		expect(documentKept(from({ post }))).toBeNull();
+		// From before this was written down.
+		expect(documentKept({ source: 'chat' })).not.toBeNull();
+		expect(documentKept({ source: 'pasted' })).toBeNull();
 	});
 });

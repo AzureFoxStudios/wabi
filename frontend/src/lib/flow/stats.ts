@@ -50,8 +50,7 @@ const WORK = 60_000;
 const at = (sorted: number[], share: number) => sorted[Math.min(sorted.length - 1, Math.floor(share * sorted.length))];
 
 export function perUnit(doc: FlowDoc, measure: Measure): number {
-	const unit = measure.unit ?? 'cycle';
-	return unit === 'cycle' ? doc.cycle.rounds : roundsIn(doc, 1, unit);
+	return roundsIn(doc, 1, measure.unit ?? 'cycle');
 }
 
 /**
@@ -77,6 +76,11 @@ export function countUp(doc: FlowDoc, choices: FlowChoices, players: readonly st
 		const note = (until: number) => {
 			for (; next <= RANGE_POINTS && (next * net.rounds) / RANGE_POINTS <= until; next++) lines.forEach((i, k) => job.points[k][next].push(i < 0 ? 0 : countOf(net, s, i)));
 		};
+		const reached = () => {
+			for (const goal of goals) if (goal.at < 0 && goal.i >= 0 && (goal.kind === 'time' || goal.kind === 'chance') && (net.kinds[goal.i] ? s.have[goal.i] : net.start[goal.i] + total(goal.i)) >= goal.need) goal.at = s.round;
+		};
+		// It may all be there from the start.
+		reached();
 		let busy = 0;
 		let breath = BITE;
 		while (s.round < net.rounds && s.work < FLOW_LIMITS.work) {
@@ -89,7 +93,7 @@ export function countUp(doc: FlowDoc, choices: FlowChoices, players: readonly st
 			}
 			if (moved) {
 				busy++;
-				for (const goal of goals) if (goal.at < 0 && goal.i >= 0 && (goal.kind === 'time' || goal.kind === 'chance') && (net.kinds[goal.i] ? s.have[goal.i] : net.start[goal.i] + total(goal.i)) >= goal.need) goal.at = s.round;
+				reached();
 			}
 			if (!moved) {
 				const quiet = Math.min(quietRounds(net, s), net.rounds - s.round);

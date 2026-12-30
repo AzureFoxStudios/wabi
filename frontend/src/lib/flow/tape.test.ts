@@ -181,6 +181,12 @@ describe('the big numbers', () => {
 		// On average 18 * (1 + 1/2 + ... + 1/18) = 63.
 		expect(Math.abs(work.stats().numbers[''][0].value - 63)).toBeLessThan(8);
 	});
+	test('what is there from the start took no time', () => {
+		const { doc } = readFlowText('length: 60 rounds\nstore Coins: start 100\nsource Work: 1 every 10 rounds\nWork -> Coins\nnumber so long: rounds to 70 Coins\nnumber for sure: chance of 70 Coins');
+		const count = countUp(doc, {});
+		while (count.more(50));
+		expect(count.stats().numbers[''].map((one) => one.value)).toEqual([0, 100]);
+	});
 	test('say so when it does not happen in time', () => {
 		const doc = readFlowText('round: 1 h\nlength: 2 days\nWork: source, one every 1 h\nCoins: store\nWork -> Coins\nnumber Far: days to 500 Coins').doc;
 		const work = countUp(doc, {});

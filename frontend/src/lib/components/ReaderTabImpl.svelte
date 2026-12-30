@@ -22,6 +22,7 @@
 		type ReaderAnchor, type ReaderHeading, type ReaderCodeBlock
 	} from './readerDocumentTools';
 	import { flowMaps } from '$lib/flow/show';
+	import { keptOf } from '$lib/readerDocuments';
 	import { forwardHint } from '$lib/privacy/contentEgress';
 	import { e2eeStatusRevision, roomContentKeepReason } from '$lib/dm/dmE2eeState';
 	import {
@@ -94,9 +95,10 @@
 	const horizontal = $derived(isImageMode ? $readerPreferences.readingDirection === 'horizontal' : textLayout === 'paged');
 	const post = $derived($readerSelection?.post);
 	// A map in a kept message is not sent on from here either, for the reason it has in its room right now.
-	const kept = $derived(!post || $readerSelection?.remoteMedia !== false ? null
-		: !post.kept || post.kept === 'encrypted-message' ? 'encrypted-message'
-			: roomContentKeepReason(post.roomId, $channels.find((channel) => channel.id === post.roomId)?.type, $e2eeStatusRevision));
+	const origin = $derived($readerSelection ? keptOf($readerSelection) : null);
+	const kept = $derived(!origin ? null
+		: origin.reason === 'encrypted-message' ? 'encrypted-message'
+			: roomContentKeepReason(origin.roomId, $channels.find((channel) => channel.id === origin.roomId)?.type, $e2eeStatusRevision));
 	const page = $derived($readerSelection && post ? renderPost($readerSelection.content, post.pictures, $_('messages.media.click_enlarge'), { remoteMedia: $readerSelection.remoteMedia !== false }) : null);
 	const html = $derived(page ? page.body : $readerSelection && !isImageMode ? renderReaderHtml($readerSelection.content, $readerSelection.format, { remoteMedia: $readerSelection.remoteMedia !== false }) : '');
 	const theme = $derived(post ? $readerPreferences.postTheme : $readerPreferences.theme === 'auto' ? (systemDark ? 'night' : 'paper') : $readerPreferences.theme);
@@ -509,7 +511,7 @@
 		}
 		if (event.ctrlKey || event.metaKey || event.altKey || target?.closest('input,textarea,select,[contenteditable="true"]')) return;
 		if (event.key.toLowerCase() === 'f' && $readerSelection) { focusMode = !focusMode; settingsOpen = false; return; }
-		if (target?.closest('button,a')) return;
+		if (target?.closest('button,a,summary')) return;
 		if (event.key === 'PageDown' || event.key === 'PageUp' || (horizontal && ['ArrowLeft', 'ArrowRight', ' '].includes(event.key))) {
 			event.preventDefault(); movePage(event.key === 'PageUp' || event.key === 'ArrowLeft' || event.shiftKey ? -1 : 1);
 		} else if (event.key === 'Home' || event.key === 'End') { event.preventDefault(); seek(event.key === 'Home' ? 0 : 100); }

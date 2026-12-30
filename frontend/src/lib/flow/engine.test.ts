@@ -96,7 +96,7 @@ function newMap(seed: number): FlowDoc {
 		links.push({ from: a.id, to: b.id, amount: 1 + pick(4), share: a.kind === 'chance' ? 20 + pick(40) : undefined, first: pick(4) ? undefined : 1, more: pick(4) ? undefined : 1 });
 	}
 	if (pick(2)) {
-		parts.push({ id: 'rule', kind: 'rule', rule: { of: 'p2', when: (['over', 'under', 'has', 'today'] as const)[pick(4)], than: pick(8), then: (['slow', 'stop', 'open'] as const)[pick(3)], speed: 25, on: ['p0', `p${pick(parts.length)}`] } });
+		parts.push({ id: 'rule', kind: 'rule', rule: { of: 'p2', when: (['over', 'under', 'has'] as const)[pick(3)], today: pick(2) === 1, than: pick(8), then: (['slow', 'stop', 'open'] as const)[pick(3)], speed: 25, on: ['p0', `p${pick(parts.length)}`] } });
 	}
 	return map(parts, links, {
 		cycle: { name: 'day', rounds: 60 }, length: 6, seed,
@@ -249,7 +249,7 @@ describe('prices and choices', () => {
 describe('rules', () => {
 	test('after 20 in a day everything comes in slower, and the next day it is over', () => {
 		const doc = map(
-			[{ id: 'work', kind: 'source' }, { id: 'coins', kind: 'store' }, { id: 'pace', kind: 'rule', rule: { of: 'coins', when: 'today', than: 20, then: 'slow', speed: 25, on: ['work'] } }],
+			[{ id: 'work', kind: 'source' }, { id: 'coins', kind: 'store' }, { id: 'pace', kind: 'rule', rule: { of: 'coins', when: 'has', today: true, than: 20, then: 'slow', speed: 25, on: ['work'] } }],
 			[{ from: 'work', to: 'coins' }],
 			{ cycle: { name: 'day', rounds: 100 }, length: 2 }
 		);
@@ -368,6 +368,44 @@ describe('maps people write', () => {
 		const { count, got } = run('length: 20 rounds\nsource Rain: 1000\nRain -> Lands?: 1000\nLands? -> A: 1 in 3\nLands? -> B: 1 in 3\nLands? -> C: 1 in 3');
 		expect(got('Lands?')).toBeGreaterThan(15_000);
 		expect(got('Lands?') - count('A') - count('B') - count('C')).toBeLessThanOrEqual(1000);
+	});
+	test('out of a source without a number goes all that it gives', () => {
+		expect(run('length: 60 rounds\nsource Rain: 2 every 3 rounds\nRain -> Barrel').count('Barrel')).toBe(40);
+		expect(run('round: 1 h\nlength: 10 days\nsource Guests: 12 a day\nGuests -> Shop').count('Shop')).toBe(120);
+		expect(run('length: 10 rounds\nsource Rain: 6\nRain -> A\nRain -> B').count('A')).toBe(30);
+		expect(run('length: 10 rounds\nsource Rain: 6\nRain -> A: 1').count('A')).toBe(10);
+		// Also when a reader turns it up.
+		expect(run('length: 10 rounds\nsource Rain: 1\nRain -> A', { edits: { 'Rain.gives': 5 } }).count('A')).toBe(50);
+		// A step still takes no more than it needs.
+		expect(run('length: 10 rounds\nsource Rain: 6\nstep Mill\nRain -> Mill -> Flour').count('Flour')).toBe(9);
+	});
+	test('a source that feeds two choices, or a choice and a store, gives nothing twice', () => {
+		const pay = run('length: 100 rounds\nsource Pay: 10 every 10 rounds\nPay -> Food?\nPay -> Fun?\nFood? -> Bread: 5\nFun? -> Games: 5');
+		// Ten times ten came in, half for each, and five buy one. The last ten came in the last round.
+		expect([pay.count('Pay'), pay.count('Bread'), pay.count('Games')]).toEqual([100, 9, 9]);
+		const work = run('length: 10 rounds\nsource Work: 5\nstore Purse\nWork -> Purse\nWork -> Next?\nNext? -> Hat: 4');
+		expect(work.count('Work')).toBeLessThanOrEqual(50);
+	});
+	test('"gets less than 5 a day" is on until the fifth one came', () => {
+		const { count } = run('round: 1 h\nlength: 3 days\nsource Work: 1 every 1 h\nsource Fair: 1 every 1 h\nWork -> Coins\nFair -> Seen\nrule Poor: when Coins gets less than 5 a day, open Fair');
+		expect(count('Seen')).toBe(15);
+		expect(run('round: 1 h\nlength: 3 days\nWork -> Coins\nrule Rich: when Coins gets over 5 a day, stop Work').count('Coins')).toBe(18);
+	});
+	test('"gets 3 a round" looks at the round before', () => {
+		expect(run('length: 40 rounds\nsource Tap: 5\nTap -> Pot\nrule Full: when Pot gets 3 a round, stop Tap').count('Pot')).toBe(100);
+	});
+	test('a chance can give ten for one that wins', () => {
+		const { count, got } = run('length: 600 rounds\nDice -> Lucky?\nLucky? -> Gems: 1 in 6, 10 gems\nLucky? -> Nothing');
+		expect(count('Gems') % 10).toBe(0);
+		expect(Math.abs(count('Gems') - 1000)).toBeLessThan(250);
+		expect(count('Gems') / 10 + count('Nothing')).toBe(got('Lucky?') - 1);
+	});
+	test('two steps before one shelf never stand still for good, whichever line comes first', () => {
+		const lines = ['Kitchen -> Shelf: 5 cake', 'Bakery -> Shelf: 5 bread'];
+		for (const order of [lines, [...lines].reverse()]) {
+			const { count } = run(`length: 60 rounds\nstore Flour: start 10\nstore Shelf: limit 10, start 5\nstore Bin: limit 3, start 3\nstep Kitchen\nstep Bakery\nFlour -> Kitchen\nFlour -> Bakery\n${order.join('\n')}\nBakery -> Bin: 1 crumbs`);
+			expect([count('Shelf'), count('Kitchen')]).toEqual([10, 1]);
+		}
 	});
 	test('"gets 12" without a day is how many are in it', () => {
 		expect(run('length: 100 rounds\nsource Rain\nstore Barrel\nRain -> Barrel\nrule Full: when Barrel gets 12, stop Rain').count('Barrel')).toBe(12);

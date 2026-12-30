@@ -143,6 +143,11 @@ describe('putting a map into a text', () => {
 		expect(flowAt(asBlock(odd), 0)?.source).toBe(odd);
 		expect(insideFence(asBlock(odd))).toBe(`${odd}\n`);
 	});
+	test('nor does an endless line that looks like a fence', () => {
+		const start = performance.now();
+		for (const sign of ['~', '`']) for (const end of ['`', 'x', '']) flowsAsWords(`\`\`\`flow\nA -> B\n\`\`\`\n${sign.repeat(200_000)}${end}`);
+		expect(performance.now() - start).toBeLessThan(500);
+	});
 	test('one endless line holds nobody up', () => {
 		const start = performance.now();
 		expect(sketchOf(`a->b${':'.repeat(190_000)}"`).way).toEqual(['a', 'b']);

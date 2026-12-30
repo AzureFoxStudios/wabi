@@ -10,8 +10,8 @@ export const PART_KINDS: readonly PartKind[] = ['source', 'store', 'step', 'chan
 /** A number, or the name of the dial that gives it. */
 export type Num = number | string;
 
-/** A stretch of time. `round` is for maps without a clock. */
-export type TimeUnit = 'round' | 's' | 'min' | 'h' | 'day';
+/** A stretch of time. `round` is for maps without a clock, `cycle` is what the map itself goes round in: a fight, a season. */
+export type TimeUnit = 'round' | 'cycle' | 's' | 'min' | 'h' | 'day' | 'week' | 'month' | 'year';
 export interface Span {
 	from: number;
 	/** The same as `from` unless it varies. */
@@ -19,13 +19,14 @@ export interface Span {
 	unit: TimeUnit;
 }
 
-export type RuleWhen = 'over' | 'under' | 'has' | 'today';
+export type RuleWhen = 'over' | 'under' | 'has';
 export type RuleThen = 'slow' | 'stop' | 'open';
 export interface Rule {
 	/** The part it looks at. */
 	of: string;
-	/** `today`: how many it got since the day (or fight, or week) began. */
 	when: RuleWhen;
+	/** It looks at how many came since the day (or fight, or week) began. */
+	today?: boolean;
 	than: Num;
 	then: RuleThen;
 	/** slow: how fast they still go, in percent. */
@@ -76,8 +77,10 @@ export interface Link {
 	id: string;
 	from: string;
 	to: string;
-	/** How many go along at once: the most in one round, what a step needs, or what is paid. */
+	/** How many go along at once: the most in one round, what a step needs, or what is paid. Out of a chance: how many it gives for one that wins. */
 	amount: Num;
+	/** Out of a source, when nobody wrote a number: all that it gives. */
+	all?: boolean;
 	/** Out of a chance: how often, in percent. Without it, what the others leave. */
 	share?: Num;
 	/** What it is: "coins". */
@@ -162,7 +165,7 @@ export interface Measure {
 	/** time, chance: how many. */
 	count?: Num;
 	/** per: a day unless it says otherwise. time: what it is counted in. */
-	unit?: TimeUnit | 'cycle';
+	unit?: TimeUnit;
 	/** As this kind of player, whoever is chosen. */
 	as?: string;
 }

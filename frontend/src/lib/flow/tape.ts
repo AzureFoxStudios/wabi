@@ -105,6 +105,7 @@ export function recordRun(doc: FlowDoc, choices: FlowChoices = {}): FlowTape {
 	let every = 1;
 	let skipped = 0;
 	let last = 0;
+	let before = false;
 	while (s.round < net.rounds && s.work < FLOW_LIMITS.work) {
 		const moved = playRound(net, s);
 		let news = moved;
@@ -117,7 +118,8 @@ export function recordRun(doc: FlowDoc, choices: FlowChoices = {}): FlowTape {
 		if (moved) for (let l = 0; l < m; l++) moves[l] += s.moved[l];
 		if (moved) for (let i = 0; i < n; i++) moves[m + i] += s.lost[i];
 		// The count of a rule starts over with the day.
-		if (net.usesToday && s.round % net.cycle === 1) news = true;
+		if (net.usesToday && (net.cycle === 1 ? before : s.round % net.cycle === 1)) news = true;
+		before = moved;
 		if (news) {
 			last = s.round;
 			if (++skipped >= every) {
@@ -164,7 +166,7 @@ export function recordRun(doc: FlowDoc, choices: FlowChoices = {}): FlowTape {
 /** What the rule on this part looks at. */
 function ruleCount(net: FlowNet, s: FlowState, i: number): number {
 	const rule = net.rules.find((one) => one.part === i);
-	return rule ? (rule.when === 'today' ? s.today[rule.of] : countOf(net, s, rule.of)) : 0;
+	return rule ? (rule.today ? s.today[rule.of] : countOf(net, s, rule.of)) : 0;
 }
 
 /** The last frame at or before this round. */

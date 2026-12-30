@@ -20,6 +20,8 @@ const MOST_ROWS = 24;
 export function boardToDoc(elements: readonly BoardElement[], title: string, nameOf: (role: FlowRole) => string, only?: ReadonlySet<string>): FlowDoc {
 	const nodes = elements.filter(isFlowNode).filter((node) => FLOW_ROLES.includes(node.role) && (!only || only.has(node.id)));
 	const wanted = new Set(nodes.map((node) => node.id));
+	/** One a round, and one goes along: nobody has to write that down. */
+	const plain = new Set(nodes.filter((node) => node.role === 'source' && flowRate(node) === 1).map((node) => node.id));
 	const things = new Map(elements.filter(isFlowLink).map((link) => [link.id, link.resource?.trim()]));
 	const names = new Map<string, string>();
 	const taken = new Set<string>();
@@ -35,7 +37,7 @@ export function boardToDoc(elements: readonly BoardElement[], title: string, nam
 		.links.filter((link) => wanted.has(link.from) && wanted.has(link.to))
 		.map((link, i): Link => {
 			const thing = things.get(link.id);
-			return { id: `l${i}`, from: names.get(link.from)!, to: names.get(link.to)!, amount: link.amount, ...(thing ? { thing } : {}) };
+			return { id: `l${i}`, from: names.get(link.from)!, to: names.get(link.to)!, amount: link.amount, ...(thing ? { thing } : {}), ...(link.amount === 1 && plain.has(link.from) ? { all: true } : {}) };
 		});
 	const places = arranged(nodes.map((node) => [node.x + node.width / 2, node.y + node.height / 2]));
 	const parts = nodes.map((node, i): Part => {

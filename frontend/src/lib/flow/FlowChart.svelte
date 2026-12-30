@@ -82,8 +82,15 @@
 		if (!lines.length) return [];
 		const i = lines[0].i;
 		let end = -Infinity;
+		const last = new Map<string, number>();
 		return marksOf(tape, chart.marks)
-			.slice(0, 200)
+			.filter((mark) => {
+				// Two of a kind on the same spot are one.
+				const px = x(mark.round);
+				if (px - (last.get(mark.part) ?? -Infinity) < 4) return false;
+				last.set(mark.part, px);
+				return true;
+			})
 			.map((mark) => {
 				let high = 0;
 				for (let f = mark.frame; f >= 0 && f > mark.frame - 4; f--) high = Math.max(high, countAt(tape, f, i));

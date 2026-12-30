@@ -4,7 +4,7 @@ import { onAuthSessionCleared } from '$lib/authSession';
 import { showToast } from '$lib/toast';
 import type { BoardElement, FlowRole } from '$lib/whiteboard/elementTypes';
 import { flowAt, putFlow } from './fences';
-import { fetchQuietly } from './load';
+import { NotLoaded, fetchQuietly } from './load';
 
 // ---------------------------------------------------------------------------
 // The door for whoever wants to write a map or send one somewhere. The windows
@@ -62,9 +62,13 @@ export function makeFlowIn(field: HTMLTextAreaElement | null | undefined, write:
 /** One window is on its way. A second press on a slow line must not bring a second one. */
 let coming = false;
 
+const stillComing = () => showToast(get(_)('common.loading'));
+
 async function open(load: () => Promise<{ default: unknown }>, props: Record<string, unknown>): Promise<void> {
-	if (coming) return;
+	if (coming) return stillComing();
 	coming = true;
+	// On a weak line nobody should wonder whether the button did anything.
+	const slow = setTimeout(stillComing, 1200);
 	let app: Record<string, unknown> | null = null;
 	let over = false;
 	let take = (_app: Record<string, unknown>): void => {};
@@ -86,11 +90,12 @@ async function open(load: () => Promise<{ default: unknown }>, props: Record<str
 		off();
 		noLine(error);
 	} finally {
+		clearTimeout(slow);
 		coming = false;
 	}
 }
 
 function noLine(error: unknown): void {
 	console.warn('[flow] the window did not load', error);
-	showToast(get(_)('flow.not_loaded'));
+	showToast(get(_)(error instanceof NotLoaded && error.old ? 'flow.reload' : 'flow.not_loaded'));
 }
