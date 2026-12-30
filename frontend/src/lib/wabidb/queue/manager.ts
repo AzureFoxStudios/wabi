@@ -80,11 +80,11 @@ export class QueueManager {
 		}
 	}
 
-	async claimMessage(actionId: string): Promise<boolean> {
+	async claimMessage(actionId: string, sentTo?: string): Promise<boolean> {
 		const item = (await this.listQueue()).find(action => action.id === actionId);
 		if (!item) return false;
 		return this.db.updateAction(`${item.scopeId}:${item.id}`, current =>
-			current.status !== 'pending' || current.attemptedAt !== undefined ? null : { ...current, attemptedAt: Date.now() });
+			current.status !== 'pending' || current.attemptedAt !== undefined ? null : { ...current, attemptedAt: Date.now(), sentTo });
 	}
 
 	async settleMessageReceipt(channelId: string, clientMessageId: string, realm: string | null, result: MessageSettlement): Promise<void> {

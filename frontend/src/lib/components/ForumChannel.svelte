@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { thing } from '$lib/context-menu/thing';
+	import { pictureThing, uploadThing } from '$lib/context-menu/pictureThing';
 	import { _ } from '$lib/i18n';
 	import ProfileMedia from './ProfileMedia.svelte';
 	import { mediaUrl } from '$lib/mediaUrl';
@@ -37,6 +39,9 @@
 	} from '$lib/forumView';
 	import { watchArrivals } from '$lib/arrivals';
 	import { forumShareItems } from '$lib/forumMenus';
+	import { toast } from '$lib/toast';
+	import { refActions, refEntry } from '$lib/context-menu/refThing';
+	import type { Thing } from '$lib/context-menu/openThing';
 	import { SUGGESTED_LABELS, countLabels, hasLabels, labelsAsSaved, labelsOf, sameLabel, uniqueLabels, type ForumLabel } from '$lib/forumLabels';
 	import { canGiveAward, type ForumAward } from '$lib/forumExtras';
 	import type { MenuEntry } from './context-menu/ContextMenu.svelte';
@@ -150,7 +155,10 @@
 		deletingPostId = post.post_id;
 		try {
 			const { failure } = await runAction(() => deleteForumPost(channel, post.thread_id, post.post_id), (ok) => ok);
-			if (failure) sayAtPost(post, reply ? 'delete-reply' : 'remove-thread', failure);
+			if (!failure) return;
+			// Removed from the list: there is no open post to say it at.
+			if (post.thread_id === selectedThreadId && !browsing && !showNewThread) sayAtPost(post, reply ? 'delete-reply' : 'remove-thread', failure);
+			else { const { title, text } = forumActionCopy('remove-thread'); toast(`${title}. ${text}`, { tone: 'error' }); }
 		} finally {
 			deletingPostId = null;
 		}
@@ -383,6 +391,37 @@
 	$: starterDown = forumVoteState('down', starterVote, starterVoting, threadStarter?.vote_final);
 	// One primary per view (§2.4): an open reply dock owns it, so "New thread" steps back.
 	$: dockOpen = replyDockOpen && Boolean(selectedThread) && !showNewThread && !browsing;
+
+	/** The menu of a thread in the list and under "Browse topics". */
+	const threadThing = (thread: ForumPost): Thing => ({
+		kind: 'thread',
+		title: thread.title,
+		actions: () => {
+			const record = {
+				kind: 'forum_post' as const, id: thread.post_id, slug: slugify(thread.title), title: thread.title,
+				channelId: effectiveChannel, subtitle: $forumAuthors.get(thread.author_user_id)?.username
+			};
+			return {
+				...refActions(record),
+				open: () => selectThread(thread),
+				own: [
+					...(canCurrentUserPost && canManageForumPost($currentUser, thread.author_user_id)
+						? [{ id: 'labels', label: $_('forum_labels.change'), icon: 'pencil', onSelect: () => void changeLabels(thread) } satisfies MenuEntry]
+						: []),
+					refEntry(record)
+				],
+				remove: canDeleteForumPost($currentUser, thread.author_user_id)
+					? { label: $_('forum_channel.remove_thread'), asks: 'itself', run: () => handleDeletePost(thread) }
+					: undefined
+			};
+		}
+	});
+
+	/** The labels are changed on the open thread. */
+	async function changeLabels(thread: ForumPost) {
+		if (thread.post_id !== selectedThreadId || showNewThread || browsing) await selectThread(thread);
+		if (selectedThreadId === thread.post_id) editLabels(thread);
+	}
 
 	async function selectThread(thread: ForumPost) {
 		if (thread.post_id !== selectedThreadId && replyComposer && !(await replyComposer.confirmDiscard())) return;
@@ -702,6 +741,7 @@
 			canEdit={extras?.canSetLabels ?? false}
 			onLabel={(name) => void chooseLabels([name])}
 			onOpen={(thread) => void selectThread(thread)}
+			{threadThing}
 			onSave={handleSaveLabels}
 		/>
 	{:else}
@@ -766,7 +806,7 @@
 									{chosenLabels}
 									awards={awardsOn(extras?.awards, thread.post_id).length}
 									onClick={() => void selectThread(thread)}
-									channelId={effectiveChannel}
+									itself={threadThing(thread)}
 								/>
 							</li>
 						{/each}
@@ -830,8 +870,8 @@
 								{#if starterAttachments.length > 0}
 									<div class="forum-files-gallery" class:has-more={starterAttachments.length > 4}>
 										{#each starterAttachments.slice(0, 4) as attachment, index}
-											<div class="forum-gallery-file-item" class:last-item={index === 3 && starterAttachments.length > 4}>
-												<a href={resolveForumFileUrl(attachment.url)} target="_blank" rel="noopener noreferrer" title={attachment.name}>
+											<div class="forum-gallery-file-item" use:thing={pictureThing({ title: attachment.name, url: attachment.url })} class:last-item={index === 3 && starterAttachments.length > 4}>
+												<a data-thing-link href={resolveForumFileUrl(attachment.url)} target="_blank" rel="noopener noreferrer" title={attachment.name}>
 													<img
 														src={resolveForumFileUrl(attachment.url)}
 														alt={attachment.name}
@@ -851,7 +891,7 @@
 									{#if starterAttachments.length > 4}
 										<div class="forum-file-card-list">
 											{#each starterAttachments.slice(4) as attachment}
-												<a class="forum-file-card" href={resolveForumFileUrl(attachment.url)} target="_blank" rel="noopener noreferrer">
+												<a class="forum-file-card" use:thing={uploadThing(attachment.name, attachment.url)} href={resolveForumFileUrl(attachment.url)} target="_blank" rel="noopener noreferrer">
 													<Icon name="file" size={18} />
 													<span class="forum-file-card-name">{attachment.name}</span>
 													{#if attachment.size}<span class="forum-file-card-size">{formatForumFileSize(attachment.size)}</span>{/if}

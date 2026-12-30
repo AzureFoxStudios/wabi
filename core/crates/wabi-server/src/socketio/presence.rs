@@ -192,7 +192,7 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
         Value::Object(map)
     };
 
-    let init = json!({
+    let mut init = json!({
         "channels": channels,
         "users": online_users,
         "serverMembers": server_members,
@@ -203,6 +203,7 @@ async fn on_join(socket: SocketRef, username: String, state: SioState, io: Socke
         "messagePurgeVersion": 0,
         "session": { "sessionId": socket.id.to_string() },
     });
+    crate::message_repeats::announce(&mut init);
 
     // Broadcast arrival to all other connected sockets, unless the account is
     // Invisible: a new tab must not reveal it is online. The presence is read

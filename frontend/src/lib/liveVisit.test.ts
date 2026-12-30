@@ -13,6 +13,7 @@ const { createHistoryReader } = await import('./historyView');
 const { goInto, goOutOf, visitOver } = await import('./liveVisit');
 const { composerDrafts } = await import('./composerDraftState');
 const { connected } = await import('./socketConnectionState');
+const { roomsNotOpened } = await import('./roomsNotOpened');
 const { toasts } = await import('./toast');
 
 const ROOMS = [
@@ -201,11 +202,21 @@ test('after a lost connection a room on screen is asked for until the server ans
 	await until(() => socket.all('join-channel').length > 1);
 	expect(socket.all('join-channel')).toEqual(['hall', 'tonight']);
 	// Over in a moment: nobody hears about it.
-	expect(said()).toBeUndefined();
+	expect([said(), get(roomsNotOpened).tonight]).toEqual([undefined, false]);
 
 	askingAgain.say = 0;
+	// With nothing on screen the room itself says that its messages did not come.
 	lets(silence, silence, silence, yes);
 	socket = await arrive();
+	expect([said(), get(roomsNotOpened).tonight]).toEqual([undefined, true]);
+	await until(() => socket.all('join-channel').length > 1);
+	expect(get(roomsNotOpened).tonight).toBe(false);
+
+	// What is on screen looks as if it were all.
+	socket.receive('channel-messages', { channelId: 'tonight', messages: [by(2, 'live_1')], hasMore: false });
+	lets(silence, silence, silence, silence, yes);
+	socket = await arrive();
+	await until(() => Boolean(said()));
 	expect(said()).toBe('The server has not answered yet, so messages can be missing here. Wabi keeps asking.');
 	// Nobody is in there any more, so nobody asks.
 	goOutOf('tonight');

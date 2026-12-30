@@ -269,7 +269,6 @@ export function dmRetentionPhrase(value: string | null, t?: Translate): string {
  *  control can target what it sees (WCAG 2.5.3), then says what choosing does. */
 export function dmRetentionControlLabel(value: string | null, t?: Translate): string {
 	const kept = dmRetentionPhrase(value, t);
-	if (value === null) return kept;
 	return t ? t('dmconv.change_kept', { values: { kept } }) : `${kept}. Change how long new messages are kept`;
 }
 

@@ -14,6 +14,7 @@ import { writable, get, type Writable } from 'svelte/store';
 import { tick } from 'svelte';
 import { getSocket } from './socketConnection';
 import { channelMessages, placeOwnMessages } from './messageStore';
+import { roomsNotOpened } from './roomsNotOpened';
 import { closeRun, inRuns, isRun, openRun, roomOf, rowsAt, runsOf } from './historyRuns';
 import { cutWindow, FOLLOWING_ROWS, FOLLOWING_SLACK, HISTORY_PAGE, OPENING_PAGE, isLocalRow, isStoredRow, replaceWindow, WINDOW_ROWS, WINDOW_SLACK } from './historyWindow';
 import type { Message } from './socket-types';
@@ -444,7 +445,7 @@ export function _completeHistoryRequest(channelId: string, requestId: string | n
 	return request;
 }
 
-type MergeRows = (existing: Message[], incoming: Message[], above?: boolean) => Message[];
+type MergeRows = (existing: Message[], incoming: Message[], older?: boolean) => Message[];
 
 /** Put an answered page among the rows of its room. */
 export function _applyHistoryPage(
@@ -641,6 +642,8 @@ export function _historyCleared(channelId: string): void {
 export function _restartHistoryRequests(): void {
 	const wanted = [...pendingHistoryRequests.values()].filter((request) => request.purpose.show);
 	_resetHistoryRequests();
+	// Somebody may have written in an empty room while there was no connection.
+	for (const key of Object.keys(get(channelHasMoreHistory))) if (!rowsOf(key).length) setFor(channelHasMoreHistory, key, undefined);
 	for (const { key, options, purpose } of wanted) loadHistory(key, options, purpose);
 }
 
@@ -649,6 +652,7 @@ export function _resetHistoryRequests(): void {
 	pendingHistoryRequests.clear();
 	channelHistoryLoading.set({});
 	channelHistoryFailed.set({});
+	roomsNotOpened.set({});
 }
 
 /** Nothing of this room, or of any, is known any more: another account or server, or access that ended. Its rows go too. */

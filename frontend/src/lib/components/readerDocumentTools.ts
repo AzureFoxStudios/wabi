@@ -58,10 +58,22 @@ export function findReaderMatches(text: string, query: string, limit = 1000): Re
 	return matches;
 }
 
+/** A flow map has its own buttons, headings and tables, and the lines it was written in are not shown. */
+const FLOW_MAP = '.flow-place,pre[data-reader-language="flow"]';
+const outsideMaps = (element: Element): boolean => !element.closest(FLOW_MAP);
+
+/** The words somebody reads, so without what stands in a flow map. */
+export function readerText(root: HTMLElement): string {
+	if (!root.querySelector(FLOW_MAP)) return root.textContent || '';
+	const copy = root.cloneNode(true) as HTMLElement;
+	copy.querySelectorAll(FLOW_MAP).forEach((map) => map.remove());
+	return copy.textContent || '';
+}
+
 /** Only genuine document headings enter the outline; never invent chapter names. */
 export function prepareReaderDocument(root: HTMLElement): ReaderHeading[] {
 	const used = new Set(Array.from(root.querySelectorAll<HTMLElement>('[id]'), (el) => el.id));
-	const outline = Array.from(root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')).map((el, index) => {
+	const outline = Array.from(root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')).filter(outsideMaps).map((el, index) => {
 		if (!el.id) {
 			let id = `reader-section-${index + 1}`;
 			while (used.has(id)) id += '-';
@@ -81,7 +93,7 @@ export function prepareReaderDocument(root: HTMLElement): ReaderHeading[] {
 		image.referrerPolicy = 'no-referrer';
 	});
 	root.querySelectorAll<HTMLElement>('pre').forEach((pre) => {
-		if (pre.querySelector('.reader-code-copy')) return;
+		if (!outsideMaps(pre) || pre.querySelector('.reader-code-copy')) return;
 		const button = document.createElement('button');
 		button.type = 'button';
 		button.className = 'reader-code-copy';
@@ -111,7 +123,7 @@ export function prepareReaderCodeBlocks(
 ): ReaderCodeBlock[] {
 	const codeBlocks: ReaderCodeBlock[] = [];
 
-	root.querySelectorAll<HTMLPreElement>('pre').forEach((pre, index) => {
+	Array.from(root.querySelectorAll<HTMLPreElement>('pre')).filter(outsideMaps).forEach((pre, index) => {
 		const code = pre.querySelector<HTMLElement>('code');
 		if (!code) return;
 
@@ -192,7 +204,8 @@ export async function highlightReaderCodeBlocks(root: HTMLElement): Promise<void
 }
 
 export function readerBlocks(root: HTMLElement): HTMLElement[] {
-	return Array.from(root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6,p,pre,li,figure,table'));
+	return Array.from(root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6,p,pre,li,figure,table,.flow-place'))
+		.filter((block) => block.classList.contains('flow-place') || outsideMaps(block));
 }
 
 export function captureReaderAnchor(viewport: HTMLElement, blocks: HTMLElement[], paged: boolean): ReaderAnchor {
@@ -260,8 +273,21 @@ export function scrollReaderToElement(viewport: HTMLElement, target: HTMLElement
 }
 
 export function clearReaderSearch(root: HTMLElement): void {
-	root.querySelectorAll<HTMLElement>('mark[data-reader-search]').forEach((mark) => mark.replaceWith(...mark.childNodes));
-	root.normalize();
+	const marked = new Set<Node>();
+	root.querySelectorAll<HTMLElement>('mark[data-reader-search]').forEach((mark) => {
+		if (mark.parentNode) marked.add(mark.parentNode);
+		mark.replaceWith(...mark.childNodes);
+	});
+	// Only the pieces of a split text go together again. root.normalize() would also take the empty
+	// text nodes that a flow map in the page is held together by.
+	for (const parent of marked) {
+		for (const node of Array.from(parent.childNodes)) {
+			const next = node.nextSibling;
+			if (node.nodeType !== Node.TEXT_NODE || next?.nodeType !== Node.TEXT_NODE) continue;
+			(next as Text).data = (node as Text).data + (next as Text).data;
+			node.remove();
+		}
+	}
 }
 
 /** Highlight text nodes, never HTML strings. Inline formatting and code remain intact. */
@@ -270,7 +296,7 @@ export function highlightReaderSearch(root: HTMLElement, query: string): HTMLEle
 	if (!query.trim()) return [];
 	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
 		acceptNode(node) {
-			return node.parentElement?.closest('button,script,style,.reader-code-header') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+			return node.parentElement?.closest(`button,script,style,.reader-code-header,${FLOW_MAP}`) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
 		}
 	});
 	const nodes: { node: Text; start: number; end: number }[] = [];

@@ -337,6 +337,16 @@ All primitives live in `styles/controls-kit.css` (controls) and the new `styles/
   - `role=menu` / `menuitemradio` / `menuitemcheckbox`; arrows, Home/End, typeahead; Esc returns focus to the trigger.
 - **Phones:** menus open as bottom sheets (§7.13) with 52px rows.
 - Built on the existing `lib/components/context-menu/ContextMenu.svelte`; one component serves right-click and button menus.
+- **The menu of a thing** (a file, a page, a date, a person, a picture: whatever a row or a card stands for). Right button, long press, the menu key or Shift+F10, and the three dots where there is room all open the same menu, in one order:
+  1. Open · Open in a new tab · Open in a window · Open beside
+  2. Copy link · Copy picture · Copy text · Share · Download
+  3. Edit · Rename · Move · Pin · its own entries, then lists to pick from ("Move to")
+  4. Report
+  5. Remove or delete: last, `--w-danger`, and it asks first unless it can be brought back
+  - What doesn't fit is left out. What the person may not do is left out too; what only a setting blocks is grey and says why. A menu gives no right the server doesn't give.
+  - Its address is a real link, so the wheel button and Ctrl work. A signed `/uploads/` address is a key and never the link.
+  - Text fields, marked text, links inside written text and Shift + right button keep the browser's own menu.
+  - A new kind needs one line, `use:thing={{ kind, title, actions }}` (`lib/context-menu/`), its name in `things.ts` and its place in `things.fixture.ts`. `right-click-browser-smoke.mjs` holds the list of what stands in each menu; `thingMenus.guard.test.ts` finds lists without one.
 
 ### 7.5 Segmented `.w-seg`
 Track `--w-bg2`, hairline, 2px padding, radius `--radius-md + 2px`. Options 26px tall, padding 0 12, `--w-t-label-sm`, `--w-mute`, radius `--radius-inner`. Selected = paper (§5.2). 2–5 options only; more use a select. `role=radiogroup` + `aria-checked`, or `aria-pressed` for view switches. Focus ring inset.

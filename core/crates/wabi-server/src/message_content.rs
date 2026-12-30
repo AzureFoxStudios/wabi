@@ -85,6 +85,14 @@ pub fn attachments(command: &Value) -> Result<Vec<FileAttachmentRecord>, &'stati
     }
 }
 
+/// The addresses of all files and pictures of a send: what makes two messages with the same words
+/// different ones. One that can't be read is refused later, so here it counts for nothing.
+pub fn carried(command: &Value) -> Vec<String> {
+    let pictures = ["gifUrl", "emojiUrl"].into_iter().filter_map(|key| command.get(key)?.as_str()).filter(|url| !url.is_empty());
+    attachments(command).unwrap_or_default().into_iter().map(|file| file.file_url)
+        .chain(pictures.map(str::to_owned)).collect()
+}
+
 /// The reply, GIF, emoji and marked references of a send, bounded because they
 /// are stored.
 pub fn extras(command: &Value) -> Result<MessageExtras, &'static str> {

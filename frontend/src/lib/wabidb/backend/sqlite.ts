@@ -57,7 +57,7 @@ export class SQLiteBackend implements WabiDB {
 		throw new Error('SQLite backend is not yet implemented in v1');
 	}
 
-	claimMessage(_actionId: string): Promise<boolean> {
+	claimMessage(_actionId: string, _sentTo?: string): Promise<boolean> {
 		throw new Error('SQLite backend is not yet implemented in v1');
 	}
 

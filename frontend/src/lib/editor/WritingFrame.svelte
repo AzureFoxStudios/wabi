@@ -33,12 +33,14 @@
 		blocks?: boolean;
 		oncomment?: () => void;
 		onimage?: () => void;
+		/** Write a flow map. Only where the page shows them. */
+		onflow?: () => void;
 		imageBusy?: boolean;
 		class?: string;
 		children: Snippet;
 	}
 
-	let { controller, readonly = false, hang = false, phone, blocks = true, oncomment, onimage, imageBusy = false, class: className = '', children }: Props = $props();
+	let { controller, readonly = false, hang = false, phone, blocks = true, oncomment, onimage, onflow, imageBusy = false, class: className = '', children }: Props = $props();
 
 	let host = $state<HTMLDivElement | null>(null);
 	const onPhone = $derived(phone ?? $isMobile);
@@ -50,7 +52,7 @@
 		<WritingSuggestions {controller} view={controller.view} />
 	{/if}
 	{#if blocks && !readonly && controller.markdown}
-		<InsertMenu {controller} {host} {hang} phone={onPhone} {onimage} {imageBusy} />
+		<InsertMenu {controller} {host} {hang} phone={onPhone} {onimage} {onflow} {imageBusy} />
 	{/if}
 	<SelectionBubble {controller} {host} {readonly} {oncomment} />
 </div>

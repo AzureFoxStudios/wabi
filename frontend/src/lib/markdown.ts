@@ -15,6 +15,7 @@ import { builtInEmojiUrl } from './builtInEmoji';
 import type { MessageEntity } from './socket-types';
 import { standardEmoji } from './emojiShortcodes';
 import { readableCodeReferences } from './codeReferences';
+import { flowBlock } from './flow/fences';
 import { readTable } from './messageTables';
 
 // Emote store (will be populated from server)
@@ -105,6 +106,9 @@ const renderer = {
   code(token: any) {
     const code = token.text;
     let lang = token.lang;
+    // A flow map: lib/flow/show.ts draws it over these lines.
+    const map = flowBlock(lang, code);
+    if (map) return map;
 
     // Map common aliases to full language names
     if (lang && languageAliases[lang.toLowerCase()]) {
