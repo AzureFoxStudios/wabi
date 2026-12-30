@@ -7,6 +7,7 @@
 	import { currentUser } from '$lib/socket';
 	import { getAuthToken } from '$lib/authSession';
 	import { getServerUrl } from '$lib/serverUrl';
+	import { withoutPlace } from '$lib/privacy/photoPlace';
 	import {
 		buildMapEmbedUrl,
 		buildMapExternalUrl,
@@ -781,7 +782,7 @@
 		loadError = '';
 		try {
 			const formData = new FormData();
-			formData.append('file', file);
+			formData.append('file', await withoutPlace(file));
 			const response = await fetch(`${getServerUrl()}/api/upload`, {
 				method: 'POST',
 				headers: {

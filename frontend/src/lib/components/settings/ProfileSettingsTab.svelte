@@ -19,6 +19,7 @@
 	import { getAuthToken, authSessionGeneration } from '$lib/authSession';
 	import { paymentAccessStore } from '$lib/payments/paymentAccessStore';
 	import { activeServerUrl, getServerUrl } from '$lib/serverUrl';
+	import { withoutPlace } from '$lib/privacy/photoPlace';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { changePassword, getUserSettings } from '$lib/api';
 	import { clearActiveCustomStatusPreset } from '$lib/customStatusPresets';
@@ -544,6 +545,7 @@
 
 	async function uploadProfileMedia(file: File): Promise<string> {
 		const server = getServerUrl();
+		file = await withoutPlace(file);
 		const fd = new FormData();
 		fd.append('file', file, file.name || 'artwork.png');
 		const res = await fetch(`${server}/api/upload-profile-media`, {

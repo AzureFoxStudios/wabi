@@ -12,6 +12,7 @@
 	import { emojis, getSocket, connected } from '$lib/socket';
 	import { getWabiDB } from '$lib/wabidb';
 	import { getServerUrl } from '$lib/serverUrl';
+	import { withoutPlace } from '$lib/privacy/photoPlace';
 	import { authSessionGeneration, getAuthToken, getStoredDbUserId } from '$lib/authSession';
 	import type { Emoji } from '$lib/socket-types';
 	import { emojiUploadError, emojiUploadFailureMessage } from '$lib/emojiUploadErrors';
@@ -163,7 +164,7 @@
 		uploadingEmoji = true;
 		try {
 			const formData = new FormData();
-			formData.append('file', uploadFile);
+			formData.append('file', await withoutPlace(uploadFile));
 			formData.append('name', emojiName.trim());
 			formData.append('displayName', emojiDisplayName.trim());
 			formData.append('artist', emojiArtist.trim());
@@ -276,7 +277,7 @@
 				}
 				try {
 					const formData = new FormData();
-					formData.append('file', item.file);
+					formData.append('file', await withoutPlace(item.file));
 					formData.append('name', item.name.trim());
 					formData.append('displayName', item.displayName.trim());
 					formData.append('artist', bulkEmojiArtist.trim());

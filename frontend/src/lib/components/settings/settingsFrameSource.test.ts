@@ -54,7 +54,7 @@ describe('Search settings', () => {
 	/** The sources that render each page (Settings.svelte draws the Privacy & security intro). */
 	const pageSources: Record<SettingsTab, string[]> = {
 		profile: ['./ProfileSettingsTab.svelte'],
-		privacy: ['../Settings.svelte', './ServerSettingsTab.svelte', './VolunteerBoostCard.svelte', './FileOfferPolicyRow.svelte'],
+		privacy: ['../Settings.svelte', './ServerSettingsTab.svelte', './VolunteerBoostCard.svelte', './FileOfferPolicyRow.svelte', './PhotoPlaceRow.svelte'],
 		notifications: ['./NotificationsSettingsTab.svelte'],
 		appearance: ['./AppearanceSettingsTab.svelte', './ChatBackdropSettings.svelte', '../UniformFontMode.svelte', '../../effects/MouseFeelerSettings.svelte', '../../effects/CRTSettings.svelte', '../../uploadArrival/UploadArrivalSettings.svelte', '../../projectNews/NewsSettings.svelte'],
 		chat: ['./ChatSettingsTab.svelte'],
