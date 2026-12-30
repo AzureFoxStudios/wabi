@@ -6,9 +6,30 @@ on:
       - main
     tags:
       - 'v*'
+  # A pull request that only touches the page does not start this: these jobs have next to nothing to find there.
+  # Why, and what does run then: server-checks.yml, which has the same list.
   pull_request:
     branches:
       - main
+    paths:
+      - '**'
+      - '!frontend/src/**'
+      - '!frontend/static/**'
+      - '!frontend/scripts/**'
+      - '!frontend/test/**'
+      - '!changes/**'
+      - '!docs/**'
+      # Read by the server's tests, the desktop build or the Docker image, so they count as code of those.
+      - 'docs/audits/**'
+      - 'frontend/src/app.html'
+      - 'frontend/scripts/build-tauri.mjs'
+      - 'frontend/scripts/fetch-openmoji.sh'
+      # They build the page. The server's tests look for the file names they give, and only the
+      # desktop build runs them on Windows.
+      - 'frontend/scripts/build.mjs'
+      - 'frontend/scripts/on-demand-assets.mjs'
+      - 'frontend/scripts/first-visit-build.ts'
+      - 'frontend/scripts/ui-size-css.ts'
   workflow_dispatch:
 
 # A newer push to a pull request stops the older run of this workflow for it. Any other run
@@ -287,7 +308,7 @@ jobs:
       - name: Reject tracked operator state
         run: python3 scripts/check-runtime-files.py
 
-      # ci.yml runs this same suite for every pull request and every push to main. It does
+      # server-checks.yml runs this same suite for pull requests and every push to main. It does
       # not run for a release tag or a run by hand, so only those run it here.
       - name: Backend regression tests
         if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
@@ -336,65 +357,13 @@ jobs:
             target/release/wabi-server
             target/release/wabi-release-manifest.json
 
+  # ci.yml calls this for every pull request and every push to main. It does not run for a release
+  # tag or a run by hand, so only those call it here. The release below waits for it.
   frontend-checks:
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     permissions:
       contents: read
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: install node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 22.23.4
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: install bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-      - name: Runtime toolchain fingerprint (Node2Shell floor)
-        run: node scripts/security/toolchain-fingerprint.mjs --require-bun
-
-      # Deterministic install from the committed lockfile — no fallback.
-      # (bun install --frozen-lockfile with no bun.lock checked in resolves
-      # an unrestricted graph and exits 0, so it pins nothing.)
-      - name: install dependencies (locked)
-        run: cd frontend && npm ci --no-audit --no-fund
-
-      - name: unit tests
-        run: cd frontend && bun test --isolate src/lib
-
-      - name: Calendar daylight-saving regression tests
-        run: cd frontend && TZ=America/New_York bun test src/lib/business/calendarOccurrences.test.ts src/lib/business/calendarForm.test.ts
-
-      # Build the same static SPA the server embeds so the uploaded artifact
-      # matches production shape (index.html present).
-      - name: build (static SPA)
-        run: |
-          cd frontend
-          STATIC_BUILD=1 npm run build
-          test -f build/index.html
-
-      - name: Verify PWA installation and offline app assets
-        run: |
-          cd frontend
-          npx playwright install --with-deps chromium
-          WABI_SMOKE_CHROMIUM_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')" \
-            xvfb-run -a node scripts/pwa-production-smoke.mjs
-
-      # svelte-check gates the job: currently 0 errors / warnings only.
-      # Soft-failing (continue-on-error) hid real regressions that ci.yml
-      # already hard-gates.
-      - name: svelte-check
-        run: cd frontend && bun run check
-
-      - name: upload frontend build
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: frontend-build
-          path: frontend/build
+    uses: ./.github/workflows/frontend-checks.yml
 
   release:
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
@@ -449,13 +418,18 @@ jobs:
 
   # Rolling development channel: every push to main replaces the assets of the
   # `dev` pre-release, which installs set to "Get development builds" poll.
+  # GitHub often has no Mac. The Mac's part of build-tauri then ends as cancelled after 15 to 30
+  # minutes, and without `!cancelled()` this job was skipped with it, for every system.
+  # What is there is checked below.
   dev-channel:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/main' && !cancelled() && github.event_name == 'push'
     needs: [build-tauri]
     runs-on: ubuntu-latest
     concurrency:
       group: wabi-dev-channel
       cancel-in-progress: false
+      # Without this only one may wait, and an older run that comes later would push out a newer one.
+      queue: max
     permissions:
       contents: write
     steps:
@@ -473,10 +447,14 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          if ! find artifacts -name '*.sig' | grep -q .; then
-            echo '::notice::No updater signatures in this build (signing key not configured); development channel unchanged.'
-            exit 0
-          fi
+          # Linux and Windows go out together or not at all. Only the Mac may be missing. Each part
+          # of build-tauri uploads its files as its last step, so what is there has passed its checks.
+          for system in linux windows; do
+            if ! find "artifacts/wabi-desktop-$system" -name '*.sig' -print -quit | grep -q .; then
+              echo "::notice::No signed installers for $system in this build (its part failed, or the signing key is not configured); development channel unchanged."
+              exit 0
+            fi
+          done
           VERSION=$(node scripts/updater-version.mjs "$GITHUB_RUN_NUMBER")
           node scripts/write-updater-manifest.mjs --artifacts artifacts --output dist \
             --base-url "https://github.com/$GH_REPO/releases/download/dev" \
@@ -485,14 +463,25 @@ jobs:
             gh release create dev --prerelease --target "$GITHUB_SHA" --title 'Wabi development builds' \
               --notes 'Rolling build of main for testers. Replaced on every push; not a release.'
           fi
+          # A run that got a Mac ends up to 45 minutes later than one that got none, so a newer
+          # push may be out already. Its files stay. The same version again is a run started anew.
+          # The installers carry the version in their names. latest.json is not asked: an upload that
+          # broke off leaves it empty, and then no later build could get past it.
+          PUBLISHED=$(gh release view dev --json assets --jq '.assets[].name')
+          NEWEST=$({ echo "$VERSION"; grep -oP '[_-]\K\d+\.\d+\.\d+(?=[_-])' <<< "$PUBLISHED" || true; } | sort -V | tail -n 1)
+          if [[ "$NEWEST" != "$VERSION" ]]; then
+            echo "::notice::Version $NEWEST is published already, and this is $VERSION; development channel unchanged."
+            exit 0
+          fi
           # Installers first and the manifest last, so the manifest never
           # points at a file that is not there yet. Then drop superseded files.
           shopt -s extglob
           gh release upload dev dist/!(latest.json) --clobber
           gh release upload dev dist/latest.json --clobber
-          gh release view dev --json assets --jq '.assets[].name' | while read -r name; do
-            # The Android workflow publishes its APK here on its own schedule.
-            [[ "$name" == *.apk ]] && continue
-            [[ -e "dist/$name" ]] || gh release delete-asset dev "$name" --yes
-          done
-
+          while read -r name; do
+            # Two files are never dropped. The Android workflow publishes its APK here on its own
+            # schedule. The Mac app has the same file name in every build, so a new one is in place
+            # already, and without one the last download stays. latest.json does not name that one:
+            # an old file under a new version would make the Mac app update again and again.
+            [[ "$name" == *.apk || "$name" == *.app.tar.gz || -e "dist/$name" ]] || gh release delete-asset dev "$name" --yes
+          done <<< "$PUBLISHED"

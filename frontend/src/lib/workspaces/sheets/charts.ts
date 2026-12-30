@@ -44,24 +44,49 @@ export function removeChart(data: Y.Map<unknown>, sheetId: string, id: string, o
 
 /* ---- What a chart draws ---- */
 
-export interface Series { name: string; values: (number | null)[] }
-export interface Drawn { labels: string[]; series: Series[]; /** Rows that didn't fit. */ left: number }
-export const MOST_ROWS = 60, MOST_SERIES = 6;
+/** `at`: the column its numbers stand in, or the row where the chart is turned. */
+export interface Series { name: string; values: (number | null)[]; at: number }
+export interface Drawn {
+	labels: string[];
+	series: Series[];
+	/** Whether each row is a line or a set of bars, instead of each column. */
+	turned: boolean;
+	/** What didn't fit. */
+	left: { rows: number; columns: number };
+}
+export const MOST_NAMES = 60, MOST_SERIES = 6;
+const upTo = (count: number) => Array.from({ length: count }, (_, i) => i);
 
 /**
- * The first column names the rows, each further one is a line or a set of bars, and words on top of the
- * numbers name them. A single column of numbers goes without names.
+ * The first column names the rows, each further one is a line or a set of bars, and the words, years or days on top
+ * of the numbers name them. Twelve months side by side are read the other way round, as in Excel: whichever there is
+ * more of goes along the bottom. A single column of numbers goes without names. `day`: whether a cell shows a day,
+ * which is a name for a number and never one to draw.
  */
-export function drawn(rows: number, columns: number, raw: (r: number, c: number) => Scalar | undefined, shown: (r: number, c: number) => string): Drawn {
-	const numeric = (r: number, c: number) => typeof raw(r, c) === 'number' && Number.isFinite(raw(r, c) as number), alone = columns === 1;
-	const list = Array.from({ length: columns }, (_, c) => c).slice(alone ? 0 : 1).filter((c) => Array.from({ length: rows }, (_, r) => r).some((r) => numeric(r, c))).slice(0, MOST_SERIES);
-	if (!list.length) return { labels: [], series: [], left: 0 };
-	const titled = rows > 1 && !list.some((c) => numeric(0, c)) && list.some((c) => shown(0, c).trim());
-	const used = Array.from({ length: rows }, (_, r) => r).slice(titled ? 1 : 0).filter((r) => list.some((c) => numeric(r, c))), kept = used.slice(0, MOST_ROWS);
+export function drawn(rows: number, columns: number, raw: (r: number, c: number) => Scalar | undefined, shown: (r: number, c: number) => string, day: (r: number, c: number) => boolean = () => false): Drawn {
+	const numeric = (r: number, c: number) => typeof raw(r, c) === 'number' && Number.isFinite(raw(r, c) as number), alone = columns === 1, words = (r: number, c: number) => shown(r, c).trim();
+	const year = (r: number, c: number) => { const found = raw(r, c); return typeof found === 'number' && Number.isInteger(found) && found >= 1900 && found <= 2100; };
+	const beside = upTo(columns).slice(alone ? 0 : 1), none: Drawn = { labels: [], series: [], turned: false, left: { rows: 0, columns: 0 } };
+	const inBody = (c: number, top: number) => upTo(rows).slice(top).filter((r) => numeric(r, c));
+	// Days or years on top, in a row of their own: 2025 and 2026 name what lies below them.
+	const top = beside.filter((c) => numeric(0, c)), namesOnTop = !alone && rows > 1 && top.length > 0
+		&& (top.every((c) => day(0, c) && !inBody(c, 1).every((r) => day(r, c)))
+			|| (top.length > 1 && !numeric(0, 0) && top.every((c, i) => year(0, c) && (!i || (raw(0, c) as number) === (raw(0, top[i - 1]) as number) + 1)) && top.some((c) => inBody(c, 1).some((r) => !year(r, c)))));
+	const list = beside.filter((c) => { const body = inBody(c, namesOnTop ? 1 : 0); return body.length > 0 && !body.every((r) => day(r, c)); });
+	if (!list.length) return none;
+	const first = Math.min(...list.map((c) => inBody(c, namesOnTop ? 1 : 0)[0]));
+	// The last row of words above the numbers names the columns; a title above that belongs to the sheet.
+	const head = namesOnTop ? 0 : upTo(first).reverse().find((r) => list.some((c) => words(r, c))) ?? -1;
+	// Somebody's empty month is a gap. Only a row with neither a name nor a number is no row at all.
+	const used = upTo(rows).slice(head + 1).filter((r) => list.some((c) => numeric(r, c)) || (!alone && words(r, 0)));
+	const turned = list.length > used.length, along = turned ? list : used, across = turned ? used : list;
+	const name = (at: number, isRow: boolean) => (isRow ? (alone ? '' : words(at, 0)) : head < 0 ? '' : words(head, at));
+	const kept = along.slice(0, MOST_NAMES), sets = across.slice(0, MOST_SERIES), over = [along.length - kept.length, across.length - sets.length];
 	return {
-		labels: kept.map((r, i) => (alone ? String(i + 1) : shown(r, 0).trim())),
-		series: list.map((c) => ({ name: titled ? shown(0, c).trim() : '', values: kept.map((r) => (numeric(r, c) ? (raw(r, c) as number) : null)) })),
-		left: used.length - kept.length
+		labels: kept.map((at, i) => name(at, !turned) || String(i + 1)),
+		series: sets.map((at) => ({ at, name: name(at, turned), values: kept.map((one) => { const [r, c] = turned ? [at, one] : [one, at]; return numeric(r, c) ? (raw(r, c) as number) : null; }) })),
+		turned,
+		left: turned ? { rows: over[1], columns: over[0] } : { rows: over[0], columns: over[1] }
 	};
 }
 

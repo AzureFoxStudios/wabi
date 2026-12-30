@@ -584,7 +584,11 @@
     "new_kicker": "Nuevos",
     "sending": "Enviando…",
     "download_file": "Descargar {name}",
-    "opening_encrypted": "Abriendo este mensaje"
+    "opening_encrypted": "Abriendo este mensaje",
+    "no_crypto_send": "Este navegador no puede cifrar aquí, porque la dirección empieza por http. No se ha enviado nada.",
+    "no_crypto_edit": "Este navegador no puede cifrar aquí, porque la dirección empieza por http. El mensaje no ha cambiado.",
+    "no_crypto_locked_text": "Tiene cifrado experimental, y eso no funciona en una dirección que empieza por http. Usa un dispositivo en el que ya la hayas leído: uno nuevo solo abre lo que se envíe después de añadirlo.",
+    "no_crypto_browser": "A este navegador le falta lo que necesita el cifrado experimental. Usa otro navegador o la app de Wabi en un ordenador."
   },
   "context_menu": {
     "aria_label": "Acciones del mensaje",
@@ -1368,7 +1372,9 @@
     "route_server": "A través de este servidor",
     "route_direct": "Directa (entre pares)",
     "empty_title": "No estás en una llamada",
-    "empty_body": "Únete a una sala de voz desde la barra lateral o desde la lista de abajo."
+    "empty_body": "Únete a una sala de voz desde la barra lateral o desde la lista de abajo.",
+    "no_mic_http": "Aquí no hay llamadas: un navegador solo da el micrófono a una dirección https, y esta empieza por http. La app de Wabi en un ordenador sí puede llamar.",
+    "no_mic_browser": "Este navegador no le da a Wabi ni micrófono ni cámara. Prueba otro navegador o la app de Wabi en un ordenador."
   },
   "activity": {
     "all": "Todo",
@@ -1526,8 +1532,8 @@
       "thing_underline": "el texto subrayado",
       "thing_color": "los colores de texto",
       "thing_color_rules": "el formato condicional",
-      "thing_times": "horas",
-      "thing_whole": "columnas o filas enteras como A:A",
+      "thing_times": "las horas",
+      "thing_whole": "las columnas o filas enteras como A:A",
       "share_older": "Este servidor usa una versión anterior de Wabi que aún no conoce todo lo que hay en esta hoja de cálculo: {things}. Pide a quien lo administra que actualice Wabi y luego compártela.",
       "share_long": "Una fórmula de {cell} es o fue demasiado larga para una hoja de cálculo compartida. Acórtala, descarga la hoja de cálculo como XLSX, abre ese archivo aquí y comparte esa.",
       "rule_protected": "Parte de este rango está protegida. Solo el propietario puede darle color.",
@@ -1770,6 +1776,8 @@
       "chart_change": "Otro tipo de gráfico",
       "chart_own": "solo tú ves este gráfico",
       "chart_left": "{count, plural, one {no cabe # fila más} other {no caben # filas más}}",
+      "chart_left_columns": "{count, plural, one {# columna más no cabe} other {# columnas más no caben}}",
+      "chart_pie_first": "un gráfico circular solo muestra la primera serie",
       "chart_rows_apart": "En esta vista las filas no están juntas en la hoja. Quita antes el orden o el filtro.",
       "most_charts": "Una hoja admite como máximo {count} gráficos.",
       "thing_charts": "los gráficos",
@@ -2144,6 +2152,7 @@
     "add_layer": "Añadir capa",
     "add_vector": "+ Vectorial",
     "add_paint": "+ Pintura",
+    "no_more_layers": "Una pizarra puede tener {count} capas. Elimina una para añadir otra.",
     "selected_layer": "Capa seleccionada",
     "layer_opacity_percent": "Opacidad de la capa (%)",
     "blend": "Mezcla",
@@ -9169,7 +9178,14 @@
     "messaging": "Estás escribiendo a {name}.",
     "send_message": "Enviar un mensaje",
     "jump_latest": "Ir a los mensajes más recientes",
-    "latest": "Último"
+    "latest": "Último",
+    "no_crypto_title": "Este navegador no puede cifrar aquí",
+    "no_crypto_text": "Esta dirección empieza por http. El cifrado experimental necesita https o la app de Wabi en un ordenador.",
+    "no_crypto_readable": "O envía mensajes legibles por el servidor: entonces puede leerlos quien lleva este servidor, y quizá también otros en esta Wi-Fi.",
+    "no_crypto_readable_https": "O envía mensajes legibles por el servidor: entonces puede leerlos quien lleva este servidor.",
+    "no_crypto_send": "Enviar legible por el servidor",
+    "no_crypto_sending": "Cambiando…",
+    "no_crypto_locked_title": "Este navegador no puede abrir esta conversación"
   },
   "project_tree": {
     "collapse_named": "Contraer {name}",

@@ -11,6 +11,7 @@
  * call.
  */
 import { allowServerReadableRoom, setAlbumsAgreement, e2eeClientRealmKey, enableE2eeRoom, ensureE2eeDeviceRegistered, getE2eeRoomStatus, rekeyE2eeRoom, storedE2eeRoomStatus, type E2eeRoomStatus } from '$lib/e2ee';
+import { canKeepKeys } from '$lib/canKeepKeys';
 import { roomKeepReason, type KeepReason } from '$lib/privacy/contentEgress';
 import { getServerUrl } from '$lib/serverUrl';
 import { writable } from 'svelte/store';
@@ -164,8 +165,11 @@ export async function refreshE2eeStatus(channelId: string): Promise<E2eeRoomStat
  * choice on a new room is respected. With an AI account in the conversation the
  * server keeps naming it as missing, so nothing is turned on here: it would shut the
  * AI out for good, and a person decides that (`dm/aiAccountsInEncryption.ts`).
+ * On plain http this device has no key and gets none: then it only asks how things stand, and
+ * `dmSendGate` says what the person can do.
  */
 export async function prepareNewConversationEncryption(channelId: string): Promise<E2eeRoomStatus> {
+	if (!canKeepKeys()) return refreshE2eeStatus(channelId);
 	await ensureE2eeDeviceRegistered();
 	let status = await refreshE2eeStatus(channelId);
 	if (status.enabled || status.serverReadableSelected || status.missingUserIds.length) return status;

@@ -6,7 +6,8 @@
     import {ticks,type ChartKind,type Drawn} from './charts';
 
     let {kind,data,range,colors,format,note='',mine=false,onkind,onremove}:{
-        kind:ChartKind;data:Drawn;range:string;colors:string[];format:(value:number)=>string;note?:string;
+        kind:ChartKind;data:Drawn;range:string;colors:string[];/** `which`: of which series; without it, for the numbers along the side. */
+        format:(value:number,which?:number)=>string;note?:string;
         /** Whether this person may change or remove it. */
         mine?:boolean;onkind:(kind:ChartKind)=>void;onremove:()=>void;
     }=$props();
@@ -37,7 +38,7 @@
 <section class="sheet-chart" class:collapsed={!open} aria-label={summary}>
     <div class="sheet-chart__head">
         <button type="button" class="w-btn w-btn--quiet w-btn--sm sheet-chart__toggle" aria-expanded={open} onclick={()=>(open=!open)}><Icon name={open?'chevDown':'chevRight'} size={16} />{name}</button>
-        <span class="sheet-chart__note">{range}{#if note} · {note}{/if}{#if data.left} · {$_('office.sheets.chart_left',{values:{count:data.left}})}{/if}</span>
+        <span class="sheet-chart__note">{range}{#if note} · {note}{/if}{#if data.left.rows} · {$_('office.sheets.chart_left',{values:{count:data.left.rows}})}{/if}{#if data.left.columns} · {$_('office.sheets.chart_left_columns',{values:{count:data.left.columns}})}{/if}{#if kind==='pie'&&data.series.length>1} · {$_('office.sheets.chart_pie_first')}{/if}</span>
         {#if mine}
             <Menu class="w-ibtn w-ibtn--sm" items={KINDS.map(item=>({id:item.value,label:$_(item.key),role:'menuitemradio' as const,checked:item.value===kind,onSelect:()=>onkind(item.value)}))} label={$_('office.sheets.chart_change')} triggerLabel={$_('office.sheets.chart_change')}><Icon name="chart" /></Menu>
             <button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('office.sheets.chart_remove')} onclick={onremove}><Icon name="x" /></button>
@@ -48,8 +49,8 @@
             <p class="sheet-chart__empty">{$_('office.sheets.chart_needs_long')}</p>
         {:else if kind==='pie'}
             <div class="sheet-chart__body sheet-chart__body--pie">
-                <svg class="sheet-chart__drawing" viewBox="0 0 200 200" role="img" aria-label={summary}>{#each parts as part,index}{#if part.path}<path d={part.path} style:fill={colors[index%colors.length]} class="sheet-chart__slice"><title>{data.labels[index]}: {format(data.series[0].values[index]??0)} ({percent(part.share)})</title></path>{/if}{/each}</svg>
-                <ul class="sheet-chart__legend">{#each parts as part,index}<li><span class="sheet-chart__key" style:background-color={colors[index%colors.length]}></span><span class="sheet-chart__name">{data.labels[index]}</span><span class="sheet-chart__value">{format(data.series[0].values[index]??0)}</span><span class="sheet-chart__share">{percent(part.share)}</span></li>{/each}{#if (data.series[0].values).some(value=>(value??0)<0)}<li class="sheet-chart__hint">{$_('office.sheets.chart_pie_note')}</li>{/if}</ul>
+                <svg class="sheet-chart__drawing" viewBox="0 0 200 200" role="img" aria-label={summary}>{#each parts as part,index}{#if part.path}<path d={part.path} style:fill={colors[index%colors.length]} class="sheet-chart__slice"><title>{data.labels[index]}: {format(data.series[0].values[index]??0,0)} ({percent(part.share)})</title></path>{/if}{/each}</svg>
+                <ul class="sheet-chart__legend">{#each parts as part,index}<li><span class="sheet-chart__key" style:background-color={colors[index%colors.length]}></span><span class="sheet-chart__name">{data.labels[index]}</span><span class="sheet-chart__value">{format(data.series[0].values[index]??0,0)}</span><span class="sheet-chart__share">{percent(part.share)}</span></li>{/each}{#if (data.series[0].values).some(value=>(value??0)<0)}<li class="sheet-chart__hint">{$_('office.sheets.chart_pie_note')}</li>{/if}</ul>
             </div>
         {:else}
             <!-- On paper the page around it is hidden and measures 0; the drawing keeps the width it had. -->
@@ -60,10 +61,10 @@
                     {#each data.labels as label,index}{#if index%every===0}<text x={middle(index)} y={HEIGHT-6} text-anchor="middle">{cut(label)}</text>{/if}{/each}
                     {#if kind==='bar'}
                         {@const wide=Math.max(1,step*.72/data.series.length)}
-                        {#each data.series as one,which}{#each one.values as value,index}{#if value!==null}<rect x={middle(index)-wide*data.series.length/2+wide*which} y={Math.min(y(0),y(value))} width={Math.max(1,wide-(wide>4?1:0))} height={Math.max(1,Math.abs(y(0)-y(value)))} rx={wide>6?2:0} style:fill={colors[which%colors.length]}><title>{data.labels[index]}{one.name?`, ${one.name}`:''}: {format(value)}</title></rect>{/if}{/each}{/each}
+                        {#each data.series as one,which}{#each one.values as value,index}{#if value!==null}<rect x={middle(index)-wide*data.series.length/2+wide*which} y={Math.min(y(0),y(value))} width={Math.max(1,wide-(wide>4?1:0))} height={Math.max(1,Math.abs(y(0)-y(value)))} rx={wide>6?2:0} style:fill={colors[which%colors.length]}><title>{data.labels[index]}{one.name?`, ${one.name}`:''}: {format(value,which)}</title></rect>{/if}{/each}{/each}
                     {:else}
                         {#each data.series as one,which}{#each pieces(one.values) as piece}<polyline points={piece.join(' ')} fill="none" style:stroke={colors[which%colors.length]} stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>{/each}
-                            {#each one.values as value,index}{#if value!==null}<circle cx={middle(index)} cy={y(value)} r={step>12?3.5:2} style:fill={colors[which%colors.length]}><title>{data.labels[index]}{one.name?`, ${one.name}`:''}: {format(value)}</title></circle>{/if}{/each}{/each}
+                            {#each one.values as value,index}{#if value!==null}<circle cx={middle(index)} cy={y(value)} r={step>12?3.5:2} style:fill={colors[which%colors.length]}><title>{data.labels[index]}{one.name?`, ${one.name}`:''}: {format(value,which)}</title></circle>{/if}{/each}{/each}
                     {/if}
                 </svg>
             </div>

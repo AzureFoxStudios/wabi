@@ -233,6 +233,19 @@ test('local keys cleared after a key was cached: the message is "no key", not a 
 	expectNoKey(await prepareIncomingE2eeMessage(channel, message(await envelopeText())));
 });
 
+test('a page on plain http can keep no key: that is "no key", and nobody changed the message', async () => {
+	const { crypto } = globalThis;
+	const put = (value: unknown) => Object.defineProperty(globalThis, 'crypto', { configurable: true, writable: true, value });
+	const sealed = message(await envelopeText());
+	const fromAStranger = message(await envelopeText({ room: 'dm-never-seen' }));
+	put({});
+	try {
+		expectNoKey(await prepareIncomingE2eeMessage(channel, sealed));
+		// Not even the sender's device is known: still nothing that failed.
+		expectNoKey(await prepareIncomingE2eeMessage('dm-never-seen', fromAStranger));
+	} finally { put(crypto); }
+});
+
 // ---- unchanged behaviour -------------------------------------------------------------------
 
 test('a message without the envelope prefix is left untouched', async () => {
