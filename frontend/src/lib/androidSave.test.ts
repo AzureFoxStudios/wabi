@@ -4,6 +4,7 @@ import { get } from 'svelte/store';
 
 let asked: [string, any][] = [], refuses = false;
 mock.module('$lib/tauri-platform', () => ({ getTauriPlatform: () => 'android', isDesktopTauri: () => false, isMobileTauri: () => true, isTauriRuntime: () => true, isMainWindow: () => true }));
+mock.module('./addonInventory', () => ({ hasAddonCapability: async () => false })); // looks for the add-ons in the way of the build
 mock.module('@tauri-apps/api/core', () => ({ Channel: class {}, invoke: async (command: string, args: unknown) => { if (refuses) throw new Error('no app takes this'); asked.push([command, args]); return command === 'phone_share_begin' ? 'one' : null; } }));
 (globalThis as any).FileReader ??= class {
 	result = ''; onload = () => {};
