@@ -109,9 +109,10 @@ const paste = (page, name, buffer) => page.evaluate(({ name, data }) => {
 	document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: files, bubbles: true, cancelable: true }));
 }, { name, data: buffer.toString('base64') });
 /** What can be pressed in there and is less than a finger wide or high. */
+// A hair under 44 counts as 44: while a dialog slides in, the browser gives 43.99999 for it.
 const tooSmall = (page, inside) => page.evaluate((inside) => [...document.querySelectorAll(`${inside} :is(button:not([role="switch"]), label:not([for]), a, textarea)`)].flatMap((node) => {
 	const { width, height } = node.getBoundingClientRect();
-	return width > 0 && (width < 44 || height < 44) ? [`${node.className} ${node.ariaLabel ?? node.textContent.trim()}: ${Math.round(width)} × ${Math.round(height)}`] : [];
+	return width > 0 && (width < 43.9 || height < 43.9) ? [`${node.className} ${node.ariaLabel ?? node.textContent.trim()}: ${Math.round(width)} × ${Math.round(height)}`] : [];
 }), inside);
 const closeViewer = async (page) => {
 	await viewer(page).getByRole('button', { name: 'Close image viewer', exact: true }).click();

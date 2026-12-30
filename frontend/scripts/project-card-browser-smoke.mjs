@@ -100,7 +100,7 @@ async function pictures(theme, look, viewport, width) {
 	await page.waitForTimeout(500);
 	await fits(page, `the board (${look}, ${width})`);
 	await shot(page, `card-${look}-${width}`);
-	await face(page, 'Paint the sign for the stall').getByRole('button', { name: 'Paint the sign for the stall' }).click();
+	await face(page, 'Paint the sign for the stall').getByRole('button', { name: 'Paint the sign for the stall', exact: true }).click();
 	await dialog(page).waitFor();
 	await page.waitForTimeout(300);
 	await fits(page, `the form (${look}, ${width})`);
