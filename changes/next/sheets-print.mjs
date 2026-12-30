@@ -8,5 +8,5 @@ export default async ({ page, open }) => {
 	await page.getByRole('button', { name: 'Sheets options', exact: true }).click();
 	const row = page.getByRole('menuitem', { name: /^Print or save as PDF/ });
 	await row.hover();
-	return [page.locator('.oeh-title'), page.getByRole('menu').last()];
+	return page.getByRole('menu').last();
 };
