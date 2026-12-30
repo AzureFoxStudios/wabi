@@ -36,7 +36,7 @@
 	import type { OfficeHeaderModes } from '../OfficeEditorHeader.svelte';
 	import { ArtifactSession, createArtifact, openArtifact, editText, download, readPrivateNotes, savePrivateNote, from64, Y } from '../session';
 	import { captureScope, request, targets, openWorkspace, presentationLink, registerWorkspaceDisposer, WorkspaceError, type Scope, type AudienceState, type AudienceSlide } from '../bridge';
-	import { initialize, readSlides, collection, addSlide, moveSlide, audienceSlides, validateNative, fromMarkdown, type DeckSlide } from './model';
+	import { initialize, readSlides, collection, addSlide, moveSlide, audienceSlides, validateNative, fromMarkdown, tooLong, type DeckSlide } from './model';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -48,6 +48,8 @@
 	import type { StageHeaderAction } from '$lib/stageHeader';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { toast } from '$lib/toast';
+	import { _ } from '$lib/i18n';
+	import { askCounts, SLIDE_BODY, SLIDE_TITLE, tooMany, typed, type Counts } from '../textLimits';
 	import '../workspace.css';
 	import '../slides.css';
 	import './present.css';
@@ -96,6 +98,7 @@
 	function select(id: string) {
 		selectedObject = null;
 		selectedId = id;
+		full = null;
 		note = notes[id] || '';
 		noteStatus = '';
 	}
@@ -158,6 +161,28 @@
 		const value = collection(active.data).get(current.id)?.get(field);
 		if (value instanceof Y.Text) editText(value, text, active.origin);
 		else fail(new Error('This imported text field is not editable in the native format.'), '');
+	}
+	/** The field the last text didn't fit into. */
+	let full = $state<'title' | 'body' | null>(null);
+	function write(event: { currentTarget: HTMLInputElement | HTMLTextAreaElement; isComposing?: boolean }, field: 'title' | 'body') {
+		const input = event.currentTarget, cut = typed(current?.[field] ?? '', input.value, LIMITS[field]);
+		// A letter that is still being put together (Chinese, Korean) is judged when it is finished.
+		if (cut && event.isComposing) return;
+		if (cut) { input.value = cut.text; input.setSelectionRange(cut.caret, cut.caret); }
+		full = cut ? field : null;
+		changeText(field, input.value);
+	}
+	const LIMITS = { title: SLIDE_TITLE, body: SLIDE_BODY };
+	// A server from before Wabi counted characters takes less in some scripts. It is asked only when that matters.
+	let counts = $state<Counts>('characters');
+	const near = $derived.by(() => { tick; return !!active?.record.meta && tooLong(slides, 'bytes').length > 0; });
+	$effect(() => { if (near && active) void askCounts(active.scope).then((answer) => { counts = answer; }, () => {}); });
+	const long = $derived(near ? tooLong(slides, counts) : []);
+	const cause = $derived(long.length ? $_('office.limits.slide', { values: long[0] }) : null);
+	async function obstacle(): Promise<string | null> {
+		if (!active || !tooLong(readSlides(active.data), 'bytes').length) return null;
+		const first = tooLong(readSlides(active.data), await askCounts(active.scope).catch((): Counts => 'characters'))[0];
+		return first ? $_('office.limits.slide', { values: first }) : null;
 	}
 	function set(field: string, value: unknown, id = current?.id) {
 		if (!active || !id || !editable) return;
@@ -441,6 +466,9 @@
 		const valid = () => !disposed && active === session && session.scope.isCurrent();
 		await session.flush();
 		if (!valid()) return;
+		const long = await obstacle();
+		if (!valid()) return;
+		if (long) throw new Error(long);
 		await session.publish(session.record.meta?.mode || 'snapshot');
 		if (!valid()) return;
 		if (approved !== editionFingerprint(audienceSlides(session.data), Number(session.data.get('aspect') || 16 / 9))) throw new Error('The deck changed while preparing the presentation. Review the new preview and start again.');
@@ -578,6 +606,12 @@
 	{/if}
 {/snippet}
 
+{#snippet room(field: 'title' | 'body')}
+	{@const over = near && current ? tooMany(current[field], LIMITS[field], counts) : 0}
+	{#if over}<span class="present-hint" role="status">{$_('office.limits.here', { values: { over } })}</span>
+	{:else if full === field}<span class="present-hint" role="status">{$_('office.limits.full', { values: { max: LIMITS[field] } })}</span>{/if}
+{/snippet}
+
 {#snippet slideFields()}
 	{#if current}
 		<label class="present-field">
@@ -592,11 +626,13 @@
 		{#if current.layout !== 'canvas'}
 			<label class="present-field">
 				<span class="w-label">Title</span>
-				<input class="w-field" aria-label="Slide title" value={current.title} maxlength="2000" disabled={!editable} oninput={(event) => changeText('title', event.currentTarget.value)} />
+				<input class="w-field" aria-label="Slide title" value={current.title} disabled={!editable} oninput={(event) => write(event as unknown as Parameters<typeof write>[0], 'title')} oncompositionend={(event) => write({ currentTarget: event.currentTarget }, 'title')} />
+				{@render room('title')}
 			</label>
 			<label class="present-field">
 				<span class="w-label">Text</span>
-				<textarea class="w-field present-area" aria-label="Slide text" value={current.body} maxlength="16000" disabled={!editable} oninput={(event) => changeText('body', event.currentTarget.value)}></textarea>
+				<textarea class="w-field present-area" aria-label="Slide text" value={current.body} disabled={!editable} oninput={(event) => write(event as unknown as Parameters<typeof write>[0], 'body')} oncompositionend={(event) => write({ currentTarget: event.currentTarget }, 'body')}></textarea>
+				{@render room('body')}
 			</label>
 			<div class="present-field">
 				<span class="w-label" id="present-image-label">Image</span>
@@ -658,6 +694,8 @@
 			{exports}
 			actions={presentActions}
 			tools={phoneTools}
+			beforeshare={obstacle}
+			{cause}
 		>
 			<div class="present" data-mode={mode} bind:clientWidth={stageWidth}>
 				{@render failure()}

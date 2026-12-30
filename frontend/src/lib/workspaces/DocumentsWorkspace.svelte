@@ -22,6 +22,7 @@
 	import ArtifactLibrary from './ArtifactLibrary.svelte';
 	import CollaborativeText from './CollaborativeText.svelte';
 	import type { OfficeHeaderModes } from './OfficeEditorHeader.svelte';
+	import { askCounts, bytes, characters, DOCUMENT_TEXT, tooMany, type Counts } from './textLimits';
 	import { ArtifactSession, createArtifact, openArtifact, listLocal, download, editText, Y, from64 } from './session';
 	import { captureScope, targets, WorkspaceError, type Scope, type Target } from './bridge';
 	import { currentHeading, documentFacts, documentHeadings, documentOutline, startedLine } from './documentPage';
@@ -31,6 +32,7 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import { toast } from '$lib/toast';
+	import { _ } from '$lib/i18n';
 	import './workspace.css';
 	import './documents.css';
 
@@ -166,6 +168,21 @@
 			if (current(own, owner)) { stop(); active = null; initialShare = undefined; selectionAnchor = null; focusAnchor = null; }
 		}, "Couldn't return to the library");
 	}
+	/** One document takes only so much text. Said before one is made. */
+	function fits(body: string) {
+		if (tooMany(body, DOCUMENT_TEXT)) throw new Error($_('office.limits.document_import', { values: { count: characters(body), max: DOCUMENT_TEXT } }));
+	}
+	// A server from before Wabi counted characters takes less in some scripts. It is asked only when that matters.
+	let counts = $state<Counts>('characters');
+	const near = $derived(shared && text.length * 3 > DOCUMENT_TEXT && bytes(text) > DOCUMENT_TEXT);
+	$effect(() => { if (near && active) void askCounts(active.scope).then((answer) => { counts = answer; }, () => {}); });
+	const over = $derived(near ? tooMany(text, DOCUMENT_TEXT, counts) : 0);
+	const cause = $derived(over ? $_('office.limits.document', { values: { over } }) : null);
+	async function obstacle(): Promise<string | null> {
+		if (!active || bytes(text) <= DOCUMENT_TEXT) return null;
+		const long = tooMany(text, DOCUMENT_TEXT, await askCounts(active.scope).catch((): Counts => 'characters'));
+		return long ? $_('office.limits.document', { values: { over: long } }) : null;
+	}
 	async function importFile(file: File) {
 		await run(async (owner, own) => {
 			if (file.size > 12 * 1024 * 1024) throw new Error('Document file exceeds the 12 MB import limit.');
@@ -174,7 +191,7 @@
 				const { docxToMarkdown } = await import('./docx/docxImport');
 				const imported = await docxToMarkdown(await file.arrayBuffer());
 				if (!current(own, owner)) return;
-				if (imported.markdown.length > 1048576) throw new Error('Document text exceeds the 1 MB editing limit.');
+				fits(imported.markdown);
 				initialShare = undefined;
 				focusAnchor = null;
 				await adopt(await createArtifact(owner, 'document', imported.title || file.name.replace(/\.docx$/i, ''), (doc) => doc.getText('body').insert(0, imported.markdown), 'markdown', undefined, { name: file.name, type: file.type, blob: file }), own, owner);
@@ -191,7 +208,7 @@
 				try { Y.applyUpdate(source, from64(value.update)); name = source.getText('title').toString(); body = source.getText('body').toString(); kind = value.format; }
 				finally { source.destroy(); }
 			}
-			if (body.length > 1048576) throw new Error('Document text exceeds the 1 MB editing limit.');
+			fits(body);
 			initialShare = undefined;
 			focusAnchor = null;
 			await adopt(await createArtifact(owner, 'document', name, (doc) => doc.getText('body').insert(0, body), kind, undefined, { name: file.name, type: file.type, blob: file }), own, owner);
@@ -206,6 +223,7 @@
 				const source = input.source, rows = await listLocal(owner, 'document');
 				if (!current(own, owner)) return;
 				const old = rows.find((row) => row.sourceKey === source.sourceKey);
+				if (!old) fits(source.content);
 				const candidate = old ? await openArtifact(owner, old.id, 'document') : await createArtifact(owner, 'document', source.title, (doc) => doc.getText('body').insert(0, source.content), source.format, source.sourceKey);
 				await adopt(candidate, own, owner);
 			}
@@ -263,7 +281,7 @@
 
 {#if scope && active}
 	{#key active.id}
-		<ArtifactShell bind:this={shell} session={active} onlibrary={library} {initialShare} {selectionAnchor} onanchor={(anchor) => (focusAnchor = anchor)} oncopy={useCopy} {modes} {exports}>
+		<ArtifactShell bind:this={shell} session={active} onlibrary={library} {initialShare} {selectionAnchor} onanchor={(anchor) => (focusAnchor = anchor)} oncopy={useCopy} beforeshare={obstacle} {cause} {modes} {exports}>
 			<div class="document-page document-page--{tier}" class:document-page--read={mode === 'read'} bind:clientWidth={pageWidth}>
 				<LoadLine active={loading} label="Opening document…" class="document-line" />
 				{@render failure()}
