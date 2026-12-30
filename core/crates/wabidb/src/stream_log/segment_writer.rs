@@ -230,7 +230,7 @@ async fn next_segment_id(dir: &Path) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format::record::{RecordKind, MAX_PAYLOAD_LEN};
+    use crate::format::record::RecordKind;
     use tempfile::tempdir;
 
     fn sample_header(commit_seq: u64, payload: &[u8]) -> RecordHeader {
@@ -454,22 +454,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn max_payload_size() {
+    async fn a_large_payload_is_written_whole() {
         let dir = tempdir().unwrap();
         let events_dir = dir.path().join("events");
         let mut writer = SegmentWriter::open(&events_dir, "ch_test".into())
             .await
             .unwrap();
 
-        let payload = vec![0x00u8; MAX_PAYLOAD_LEN as usize];
+        let payload = vec![0x00u8; 17 * 1024 * 1024];
         let header = sample_header(1, &payload);
         let offset = writer.append(&header, &payload).await.unwrap();
         assert_eq!(offset, 0);
 
         writer.close().await.unwrap();
 
-        // total_size should be: 48 + MAX_PAYLOAD_LEN + padding to 16 bytes.
-        // 48 + 16 MiB = 16,777,280. Padding = 0 since 48 + 16 MiB is 16-byte aligned.
+        // 48 + 17 MiB is a multiple of 16, so nothing is padded.
         let expected_size = header.total_size() as u64;
         let file_len = tokio::fs::metadata(&events_dir.join("00000001.wseg"))
             .await

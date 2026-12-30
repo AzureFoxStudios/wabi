@@ -72,14 +72,25 @@
 				const files = /*__WABI_VISIT_FILES__*/null;
 				// The desktop app has its files on the device: nothing gets lost there.
 				if (!files || !/^https?:$/.test(location.protocol)) return;
-				let words = files.languages.en;
+				const words = () => {
+					try { return files.languages[localStorage.getItem('wabi_locale')] || files.languages.en; }
+					catch (_) { return files.languages.en; }
+				};
 				let signedIn = false;
 				try {
-					words = files.languages[localStorage.getItem('wabi_locale')] || words;
 					signedIn = [sessionStorage, localStorage].some((storage) =>
 						Object.keys(storage).some((key) => /^wabi_(persisted_)?auth_token:/.test(key) && storage.getItem(key))
 					);
 				} catch (_) {}
+				// An invitation is opened once, on a phone, wherever somebody stands. A stylesheet of that page that
+				// got lost ended in an error page, and the invitation was gone. So they are asked for until they
+				// are in the browser's store, and the page starts when they are (__wabiLook).
+				const keepAsking = async (href) => {
+					for (;;) {
+						try { return await (await fetch(href)).arrayBuffer(); }
+						catch (_) { await new Promise((again) => setTimeout(again, 2000)); }
+					}
+				};
 				// What the page starts with itself.
 				const ask = (href) => {
 					const link = document.createElement('link');
@@ -94,29 +105,69 @@
 				// import or preload failed, until the page is reloaded. A plain request leaves no such mark and
 				// puts the file into the browser's store, where the import finds it: so these come this way,
 				// and nothing is imported before its file is there.
-				const coming = new Map();
-				const bring = (href, limit) => {
-					if (!coming.has(href)) {
-						const signal = limit && AbortSignal.timeout ? AbortSignal.timeout(limit) : null;
-						const arrived = fetch(href, { priority: 'low', signal }).then((response) => {
-							if (!response.ok) throw Object.assign(new Error(`${response.status} for ${href}`), { status: response.status });
-							return response.arrayBuffer();
-						}).then(() => {});
-						arrived.catch(() => coming.delete(href)); // who needs it asks again
-						coming.set(href, arrived);
+				const coming = new Map(); // for each address: when it is all here, and how much of it is
+				const listening = new Set();
+				// Over plain http a browser opens six connections to a server, and what somebody presses waits
+				// until one is free. Behind six of these files that was a quarter of a minute on a weak signal.
+				let free = location.protocol === 'http:' ? 4 : Infinity;
+				const waiting = [];
+				const load = async (href, file) => {
+					if (free) free--;
+					else await new Promise((turn) => waiting.push(turn));
+					// A phone that changes from Wi-Fi to mobile data leaves requests hanging that neither end nor
+					// fail. A minute without a byte counts as lost, and whoever needs the file asks again.
+					const hangs = new AbortController();
+					let timer;
+					const patience = () => { clearTimeout(timer); timer = setTimeout(() => hangs.abort(), 60_000); };
+					patience();
+					try {
+						const response = await fetch(href, { priority: 'low', signal: hangs.signal });
+						if (!response.ok) throw Object.assign(new Error(`${response.status} for ${href}`), { status: response.status });
+						const reader = response.body.getReader();
+						for (let part; !(part = await reader.read()).done; listening.forEach((tell) => tell())) {
+							file.bytes += part.value.length;
+							patience();
+						}
+					} finally {
+						clearTimeout(timer);
+						if (waiting.length) waiting.shift()();
+						else free++;
 					}
-					return coming.get(href);
 				};
-				window.__wabiFetchText = () => Promise.all(words.app.map((href) => bring(href)));
-				// The sign-in page calls this when somebody starts to type there.
-				window.__wabiFetchApp = () => Promise.all([...files.app, ...words.app].map((href) => bring(href)));
-				// Somebody comes near a flow map, or opens a window that makes or sends one. These are small: what
-				// has not come after a minute and a half is not coming, and may be asked for again.
-				window.__wabiFetchFlow = (windows) => Promise.all([...files.flow, ...(windows ? files.flowWindows : [])].map((href) => bring(href, 90_000)));
-				if (location.pathname !== '/') return;
+				const bring = (href) => {
+					let file = coming.get(href);
+					if (!file) {
+						coming.set(href, (file = { bytes: 0 }));
+						file.here = load(href, file);
+						file.here.catch(() => coming.delete(href)); // who needs it asks again
+					}
+					return file.here;
+				};
+				// The app itself, or a copied link into it (forumReferences.ts), or an invitation.
+				const page = /^\/(?:c\/.*)?$/.test(location.pathname) ? files.door : /^\/join\/?$/.test(location.pathname) ? files.join : null;
+				window.__wabiFetchText = () => Promise.all(words().app.map(bring));
+				// The sign-in page and an invitation call this when somebody starts to type there. `tell` hears
+				// how many of the bytes have arrived.
+				window.__wabiFetchApp = (tell) => {
+					const text = words(), more = page !== files.door;
+					const wanted = [...(more ? files.door : []), ...files.app, ...text.app];
+					const all = (more ? files.size.door : 0) + files.size.app + text.size;
+					const hear = () => tell && tell(wanted.reduce((sum, href) => sum + (coming.get(href)?.bytes || 0), 0), all);
+					listening.add(hear);
+					return Promise.all(wanted.map(bring)).finally(() => listening.delete(hear));
+				};
+				// Somebody comes near a flow map, or opens a window that makes or sends one.
+				window.__wabiFetchFlow = (windows) => Promise.all([...files.flow, ...(windows ? files.flowWindows : [])].map(bring));
+				if (!page) return;
+				window.__wabiStartSize = files.size.join; // for the line on the start screen of an invitation
 				// The door first: it opens the live connection while the others are still arriving.
-				for (const href of new Set([...files.door, ...words.door])) ask(href);
-				if (signedIn) window.__wabiFetchApp().catch(() => {});
+				const styles = [];
+				for (const href of new Set([...page, ...words().door])) {
+					if (page === files.join && href.endsWith('.css')) styles.push(keepAsking(href));
+					else ask(href);
+				}
+				window.__wabiPageStyles = Promise.all(styles);
+				if (signedIn && page === files.door) window.__wabiFetchApp().catch(() => {});
 			})();
 		</script>
 		<style>
@@ -192,6 +243,21 @@
 				text-align: center;
 				color: var(--boot-text);
 				font-family: var(--boot-sans);
+			}
+
+			/* Until this page knows whose place it is, and in the first quarter of a second (see the
+			   script below the markup). */
+			#wabi-boot-shell:is([data-boot-brand='pending'], [data-boot-early]) .wabi-boot-shell__center {
+				opacity: 0;
+			}
+
+			/* An invitation, or somebody who has just joined: a name, a line of text and the rail. */
+			#wabi-boot-shell[data-boot-calm] :is(.wabi-boot-shell__steps, #wabi-work-offline) {
+				display: none;
+			}
+			/* Behind this screen is nothing to work with until the app has started. */
+			#wabi-boot-shell:not([data-boot-started], [data-boot-state='reconnect']) #wabi-work-offline {
+				display: none;
 			}
 
 			.wabi-boot-shell__head {
@@ -632,6 +698,44 @@
 				}
 			})();
 		</script>
+		<script>
+			// The app's stylesheets would keep the whole screen empty until they are here: twenty seconds on a
+			// weak signal, while this page could already say whose place it is. scripts/build.mjs marks them:
+			// they come as if for printing and are switched on when they are here. The app waits for them
+			// (src/hooks.client.ts).
+			(() => {
+				const ours = (link) => link.dataset && 'wabiLook' in link.dataset;
+				let asked = false, ready;
+				const here = new Promise((resolve) => { ready = resolve; });
+				const look = () => { if (asked && !document.querySelector('link[data-wabi-look][media=print]')) ready(); };
+				document.addEventListener('load', ({ target }) => {
+					if (!ours(target)) return;
+					target.media = 'all';
+					look();
+				}, true);
+				// One that got lost on the way is asked for until it is in the browser's store, where a new link finds
+				// it. Without one that is gone from the server the app opens all the same.
+				const askAgain = async (link) => {
+					for (let refused = 0; ; ) {
+						await new Promise((again) => setTimeout(again, 2000));
+						try {
+							const answer = await fetch(link.href);
+							await answer.arrayBuffer();
+							const style = /css/.test(answer.headers.get('content-type'));
+							if (answer.ok && style) return link.replaceWith(link.cloneNode());
+							// Some hosts send the first page for a file they don't have. A server that is just being
+							// updated says 502 and has it a moment later; one that goes on refusing for half a minute has not.
+							if (!answer.ok && answer.status !== 404 && answer.status !== 410 && ++refused < 15) continue;
+							delete link.dataset.wabiLook;
+							link.media = 'all';
+							return look();
+						} catch (_) {}
+					}
+				};
+				document.addEventListener('error', ({ target }) => { if (ours(target)) askAgain(target); }, true);
+				window.__wabiLook = () => { asked = true; look(); return Promise.all([here, window.__wabiPageStyles]); };
+			})();
+		</script>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="tap">
@@ -677,12 +781,34 @@
 					th: { status: 'กำลังเปิดแอป', steps: ['เชลล์', 'เซสชัน', 'พื้นที่ทำงาน', 'เรียลไทม์'], retry: 'ลองอีกครั้ง', offline: 'ทำงานออฟไลน์' },
 					es: { status: 'Abriendo la aplicación', steps: ['Interfaz', 'Sesión', 'Espacio de trabajo', 'Tiempo real'], retry: 'Intentar de nuevo', offline: 'Trabajar sin conexión' }
 				};
+				// Somebody with an invitation has no session to check and nothing to work on offline, and neither
+				// has somebody who joined a second ago. They get these words instead of the steps of a start.
+				var calm = {
+					en: { invited: "You're invited. This page is loading.", joined: "You're in. One moment.", slow: 'Still loading. A weak signal makes this slow.', lost: 'Part of this page got lost on the way.' },
+					es: { invited: 'Te han invitado. Esta página se está cargando.', joined: 'Ya estás dentro. Un momento.', slow: 'Sigue cargando. Con poca señal tarda más.', lost: 'Una parte de esta página se ha perdido por el camino.' },
+					th: { invited: 'คุณได้รับคำเชิญ กำลังโหลดหน้านี้', joined: 'คุณเข้ามาแล้ว รอสักครู่', slow: 'ยังโหลดอยู่ สัญญาณอ่อนจึงใช้เวลานาน', lost: 'บางส่วนของหน้านี้หายไประหว่างทาง' }
+				};
+				var shell = document.getElementById('wabi-boot-shell');
+				// For a moment the start screen waits for the app's letters: a quick start would swap them in plain sight.
+				if (document.querySelector('link[data-wabi-look][media=print]')) {
+					shell.dataset.bootEarly = '';
+					var show = function () { delete shell.dataset.bootEarly; };
+					setTimeout(show, 250);
+					window.__wabiLook().then(show);
+				}
 				try {
 					var loc = localStorage.getItem('wabi_locale');
+					var set = function (id, text) { var el = document.getElementById(id); if (el) el.textContent = text; };
+					// src/routes/join/+page.svelte leaves the mark.
+					var kind = /^\/join\/?$/.test(location.pathname) ? 'invited' : sessionStorage.getItem('wabi.join.joined') ? 'joined' : '';
+					if (kind) {
+						shell.dataset.bootCalm = kind;
+						window.__wabiCalm = calm[loc] || calm.en;
+						set('wabi-boot-status', window.__wabiCalm[kind]);
+					}
 					var d = boot[loc];
 					if (!d) return;
-					var set = function (id, text) { var el = document.getElementById(id); if (el) el.textContent = text; };
-					set('wabi-boot-status', d.status);
+					if (!kind) set('wabi-boot-status', d.status);
 					set('wabi-boot-retry', d.retry);
 					set('wabi-work-offline', d.offline);
 					var items = document.querySelectorAll('#wabi-boot-steps li');
@@ -691,7 +817,6 @@
 				} catch (e) { /* storage unavailable: keep the English boot text */ }
 			})();
 		</script>
-		<div style="display: contents">%sveltekit.body%</div>
 		<script>
 			(() => {
 				const getShell = () => document.getElementById('wabi-boot-shell');
@@ -709,11 +834,13 @@
 				const SLOW_SUFFIX = ' is taking longer than expected.';
 				const SERVER_SILENT = "The server didn't answer. Your session may still be valid.";
 				const UNREACHABLE = 'Unable to reach the server. Your session may still be valid.';
+				// The words for an invitation and for whoever has just joined (the script above).
+				const calm = window.__wabiCalm;
 				// The strut under the status line holds the longest stall message, so the line
 				// (and with it everything that hangs below the mark) is already as tall as it will get.
 				const strut = document.getElementById('wabi-boot-strut');
 				if (strut) {
-					strut.textContent = [SERVER_SILENT, UNREACHABLE, ...GATE_STATUS.slice(1).map((gate) => gate + SLOW_SUFFIX)]
+					strut.textContent = [UNREACHABLE, ...(calm ? Object.values(calm) : [SERVER_SILENT, ...GATE_STATUS.slice(1).map((gate) => gate + SLOW_SUFFIX)])]
 						.reduce((longest, line) => (line.length > longest.length ? line : longest), '');
 				}
 				let activeGate = 1; // shell is done the instant this script runs
@@ -740,7 +867,7 @@
 						});
 					}
 					const status = getStatus();
-					if (status) status.textContent = GATE_STATUS[Math.min(index, GATE_STATUS.length - 1)];
+					if (status && !calm) status.textContent = GATE_STATUS[Math.min(index, GATE_STATUS.length - 1)];
 					const fill = getFill();
 					if (fill) fill.style.width = GATE_PCT[Math.min(index, GATE_PCT.length - 1)] + '%';
 				};
@@ -757,7 +884,7 @@
 						});
 					}
 					const status = getStatus();
-					if (status) status.textContent = 'Ready';
+					if (status && !calm) status.textContent = 'Ready';
 					const fill = getFill();
 					if (fill) fill.style.width = '100%';
 				};
@@ -788,8 +915,12 @@
 					const shell = getShell();
 					if (!shell || shell.classList.contains('is-hidden')) return;
 					if (shell.dataset.bootState === 'reconnect') return;
-					shell.dataset.bootState = 'stalled';
 					const status = getStatus();
+					if (calm) {
+						if (status && shell.dataset.bootState !== 'stalled') status.textContent = calm.slow;
+						return;
+					}
+					shell.dataset.bootState = 'stalled';
 					if (status) {
 						status.textContent = activeGate >= 3 ? SERVER_SILENT : GATE_STATUS[activeGate] + SLOW_SUFFIX;
 					}
@@ -806,12 +937,62 @@
 					getSteps()?.classList.add('is-visible');
 				};
 
-				const hideBootShell = () => {
+				const hideBootShell = (event) => {
 					const shell = getShell();
 					if (!shell || shell.classList.contains('is-hidden')) return;
+					// Behind this screen is an error page. It leads away from the invitation; asking again does not.
+					if (calm && event?.detail?.failed) return showLoss();
 					clearStall();
+					sessionStorage.removeItem('wabi.join.joined');
 					shell.classList.add('is-hidden');
 					window.setTimeout(() => shell.remove(), 300);
+				};
+
+				// A page with an invitation passes no gates, so the rail follows the files that have really
+				// arrived. One of them lost is the end of it: many browsers do not ask for it again.
+				const followFiles = () => {
+					const seen = new Set();
+					let here = 0;
+					new PerformanceObserver((list) => {
+						for (const { name, decodedBodySize } of list.getEntries()) {
+							if (!decodedBodySize || seen.has(name) || !/\/_app\/immutable\/.+\.(?:js|css)$/.test(name)) continue;
+							seen.add(name);
+							here += decodedBodySize;
+						}
+						const fill = getFill();
+						if (fill) fill.style.width = Math.min(96, 4 + (92 * here) / (window.__wabiStartSize || Infinity)) + '%';
+					}).observe({ type: 'resource', buffered: true });
+				};
+				const showLoss = () => {
+					const shell = getShell();
+					if (!shell || shell.classList.contains('is-hidden')) return;
+					shell.dataset.bootState = 'stalled';
+					const status = getStatus();
+					if (status) status.textContent = calm.lost;
+				};
+				// A minute without another file: then "Try again" may ask for the whole page, and an invitation, whose
+				// address still has the link, gets the button. Sooner that would throw away what is half here.
+				let standsStill = false;
+				const watchForStandstill = () => {
+					let last = performance.now();
+					new PerformanceObserver((list) => {
+						if (!list.getEntries().some(({ decodedBodySize, responseStatus = 200 }) => decodedBodySize && responseStatus < 400)) return;
+						last = performance.now();
+						const shell = getShell();
+						if (standsStill && calm && shell && getStatus()?.textContent !== calm.lost) shell.dataset.bootState = 'default';
+						standsStill = false;
+					}).observe({ type: 'resource' });
+					const timer = setInterval(() => {
+						const shell = getShell();
+						if (!shell || shell.classList.contains('is-hidden')) return clearInterval(timer);
+						if (performance.now() - last < 60_000) return;
+						standsStill = true;
+						if (calm) shell.dataset.bootState = 'stalled';
+					}, 5000);
+				};
+				const watchForLoss = () => {
+					window.addEventListener('error', ({ target }) => { if (target.rel === 'modulepreload') showLoss(); }, true);
+					window.addEventListener('unhandledrejection', ({ reason }) => { if (/import/i.test(reason?.message)) showLoss(); });
 				};
 
 				const enterReconnectMode = () => {
@@ -972,7 +1153,8 @@
 							title.textContent = snap.brandName || '';
 							title.dataset.empty = snap.brandName ? 'false' : 'true';
 						}
-						setLogo(snap.logoUrl, snap.brandName);
+						// Wabi's own logo is no picture somebody chose: the name's first letter says more.
+						setLogo(defaultWabiLogo ? '' : snap.logoUrl, snap.brandName);
 						setAccent(snap.accent);
 					} else {
 						shell.dataset.bootBrand = 'wabi';
@@ -1014,7 +1196,7 @@
 				// Apply any brand captured from localStorage in <head>
 				applyBootBrand(window.__WABI_BOOT_BRAND__);
 
-				window.addEventListener('wabi:boot-hide', hideBootShell, { once: true });
+				window.addEventListener('wabi:boot-hide', hideBootShell);
 				window.addEventListener('wabi:boot-reconnect', enterReconnectMode, { once: true });
 				window.addEventListener('wabi:boot-brand', (event) => {
 					applyBootBrand(event && event.detail ? event.detail : null);
@@ -1031,6 +1213,7 @@
 					const gi = gate === 'session' ? 1 : gate === 'workspace' ? 2 : gate === 'realtime' ? 3 : -1;
 					if (gi === -1 || gateDone[gi]) return;
 					gateDone[gi] = true;
+					shell.dataset.bootStarted = '';
 					clearStall();
 					if (shell.dataset.bootState === 'stalled') shell.dataset.bootState = 'default';
 					recomputeGate();
@@ -1044,6 +1227,7 @@
 				// Try again: let the app re-attempt the connection if it is listening,
 				// and clear the stall so the rail resumes if the socket recovers.
 				document.getElementById('wabi-boot-retry')?.addEventListener('click', () => {
+					if (calm || standsStill) return window.location.reload();
 					const shell = getShell();
 					if (shell && shell.dataset.bootState === 'stalled') shell.dataset.bootState = 'default';
 					armStall();
@@ -1052,10 +1236,16 @@
 
 				// First real paint: shell gate already done, session active. Reveal the
 				// step list only after a beat so a fast boot never sees the sequence.
-				paintGate(1);
+				if (calm) watchForLoss();
+				watchForStandstill();
+				if (getShell()?.dataset.bootCalm === 'invited') followFiles();
+				else paintGate(1);
 				armStall();
 				window.setTimeout(revealStepsSoon, 500);
 			})();
 		</script>
+		<!-- The app comes last. Its files may be on the device already while this page is still arriving on a
+		     weak signal: it started before the script above was here, and nobody took the start screen away. -->
+		<div style="display: contents">%sveltekit.body%</div>
 	</body>
 </html>

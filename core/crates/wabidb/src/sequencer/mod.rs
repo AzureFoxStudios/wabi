@@ -32,7 +32,7 @@ use crate::crypto::aes_gcm_record::{encrypt_record, TAG_LEN};
 use crate::crypto::stream_key_registry::StreamKeyRegistry;
 use crate::engine::locks::{DispatchCommit, DispatchItem, ProjectionState, SequencerPermit};
 use crate::error::{Result, WabiError};
-use crate::format::record::RecordHeader;
+use crate::format::record::{RecordHeader, MAX_PAYLOAD_LEN};
 pub use crate::sequencer::types::ReplayEnvelope;
 use crate::storage::fsync::create_dir_durable;
 use open_writers::OpenWriters;
@@ -654,6 +654,13 @@ struct PreparedCommand {
     command: CommandCommit,
 }
 
+/// The most bytes the record of an event can take. Its [`ReplayEnvelope`] is JSON: up to
+/// three digits and a comma for a byte of the payload, up to six characters for one of a
+/// name, and 45 around them.
+fn longest_record_of(event: &EventToWrite) -> usize {
+    64 + 6 * (event.event_type.len() + event.stream_id.len()) + 4 * event.plaintext.len() + TAG_LEN
+}
+
 async fn prepare_command(
     key_registry: &Arc<tokio::sync::Mutex<StreamKeyRegistry>>,
     writers: &mut OpenWriters,
@@ -668,6 +675,16 @@ async fn prepare_command(
     // would reuse that (key, nonce). Reject before writing any bytes.
     let mut streams = std::collections::HashSet::new();
     for event in &command.events {
+        // A record the reader refuses is a commit no start can recover.
+        if longest_record_of(event) > MAX_PAYLOAD_LEN as usize {
+            return Err(WabiError::Validation {
+                command: command.command_name.clone(),
+                reason: format!(
+                    "an event of {} bytes is larger than the log can read back",
+                    event.plaintext.len()
+                ),
+            });
+        }
         if !crate::stream_identity::is_safe_stream_id(&event.stream_id) {
             return Err(WabiError::Validation {
                 command: command.command_name.clone(),
@@ -1225,6 +1242,29 @@ mod tests {
             }
         }
         assert_eq!(completion.await.unwrap().commit_seq, 1);
+    }
+
+    /// Whatever stands in an event, its record is not longer than the check before writing says.
+    #[test]
+    fn no_record_is_longer_than_foretold() {
+        for payload in [vec![], (0..=255).collect::<Vec<u8>>(), vec![255; 1000]] {
+            for name in ["", "workspace:artifact", "\u{1}\u{7f}\"\\é👍"] {
+                let envelope = ReplayEnvelope {
+                    event_type: name.into(),
+                    stream_id: name.into(),
+                    payload: payload.clone(),
+                };
+                let event = EventToWrite {
+                    stream_id: name.into(),
+                    stream_kind: 6,
+                    event_type: name.into(),
+                    record_kind: RecordKind::Event,
+                    plaintext: payload.clone(),
+                };
+                let real = serde_json::to_vec(&envelope).unwrap().len() + TAG_LEN;
+                assert!(real <= longest_record_of(&event), "{real} bytes, {name:?}");
+            }
+        }
     }
 
     #[tokio::test]

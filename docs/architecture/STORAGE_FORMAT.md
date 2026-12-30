@@ -57,7 +57,7 @@ A stream segment file is a sequence of records. Each record has a 48-byte header
 | 10 | 2 | `flags` | `u16` | Reserved, must be `0` |
 | 12 | 8 | `commit_seq` | `u64` | Monotonic per stream; matches the global commit index entry |
 | 20 | 16 | `stream_id_hash` | `[u8; 16]` | First 16 bytes of `BLAKE3(stream_id)` |
-| 36 | 4 | `payload_len` | `u32` | Length of payload in bytes; max `16 MiB` (`0x0100_0000`) |
+| 36 | 4 | `payload_len` | `u32` | Length of payload in bytes; max `256 MiB` (`0x1000_0000`), `16 MiB` until 30 December 2026 |
 | 40 | 4 | `header_crc32c` | `u32` | CRC32C of header bytes `[0..40)` (i.e., the header up to but not including this field and the payload CRC) |
 | 44 | 4 | `payload_crc32c` | `u32` | CRC32C of the payload bytes that follow the 48-byte header; `0` means "not checked" |
 
@@ -67,7 +67,7 @@ Decoding rejects a header in which a bit of `commit_seq` (byte 12) was flipped (
 
 ### 2.2 Payload
 
-Immediately follows the header. Length is `payload_len` bytes (range `[0, 16 MiB]`).
+Immediately follows the header. Length is `payload_len` bytes (range `[0, 256 MiB]`). An event is kept as JSON numbers, up to four characters for a byte, so a shared file takes about 4.5 times its size. The sequencer refuses a command with an event that could go above the limit before it writes a byte (tests: `tests::large_events::a_large_shared_file_is_there_after_a_power_cut`, `tests::large_events::an_event_no_start_could_read_is_refused_before_a_byte_is_written`).
 
 For `record_kind = 1 (event)`: the payload is the encrypted event, AES-256-GCM under the stream's key. The 12-byte nonce is `commit_seq` as little-endian u64 padded to 12 bytes (zeros in the high 4 bytes) (test: `crypto::aes_gcm_record::tests::nonce_construction`). The AAD is the encoded record header passed to the cipher, and a flipped bit in it fails authentication (test: `crypto::aes_gcm_record::tests::bit_flip_in_aad_fails_auth` flips a bit in byte 10, inside the first 40 bytes; the AAD there is a zero-filled 48-byte vector). That the AAD covers all 48 bytes with `payload_crc32c` set to 0, and not only the first 40, is not shown by a test: I read `sequencer/mod.rs` (`RecordHeader::new(..., 0)` then `header.encode()` passed to `encrypt_record`) and `engine/replay.rs` (`decrypt_record(&key, commit_seq, &header_bytes, ...)`). `wrong_commit_seq_fails_auth` shows the nonce is bound to `commit_seq`, not the AAD. The GCM authentication tag (16 bytes) is appended to the payload; the on-disk payload length therefore includes the tag (test: `crypto::aes_gcm_record::tests::encrypt_decrypt_round_trip`). The plaintext is a record encoded by the projection that owns the event; §7.1 describes the version header that 30 record types carry.
 
@@ -87,7 +87,7 @@ The header decoder rejects a record unless all of these hold (tests in `format::
 3. The `header_len` equals 48 (`wrong_header_len_rejected`).
 4. The `header_crc32c` matches the CRC of bytes 0-39 (`format::record::tests::header_crc_mismatch_rejected` flips one bit of byte 12; no test flips a byte at the 39/40 boundary).
 5. The `record_kind` is one of `{1, 2, 3, 4}` (`unknown_record_kind_rejected`).
-6. The `payload_len` is in `[0, 16 MiB]` (`oversized_payload_rejected`).
+6. The `payload_len` is in `[0, 256 MiB]` (`oversized_payload_rejected`).
 7. The `flags` field is `0` (`non_zero_flags_rejected`).
 
 The payload CRC is checked separately when it is non-zero (`payload_crc_verification`).
