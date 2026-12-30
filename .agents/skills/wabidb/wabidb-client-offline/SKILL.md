@@ -12,7 +12,7 @@ metadata:
 # WabiDB Client Offline Layer
 
 This is the shared browser/Tauri **client queue**, not the Rust event-sourced
-engine. Source-verified 2026-09-08. The IndexedDB outbound queue is real, but
+engine. Source-verified 2026-12-31. The IndexedDB outbound queue is real, but
 `WabiDBImpl.put/get/delete/query` are still scaffolds. Do not claim complete
 offline projections or that every emit is safely queued. The SQLite backend
 file exists, throws unsupported errors and is not selected by default.
@@ -21,11 +21,19 @@ file exists, throws unsupported errors and is not selected by default.
 
 - `types.ts`: client interface, scopes and JSON/structured-cloned QueuedAction.
 - `index.ts`: `openWabiDB/getWabiDB` singleton and delegation.
-- `queue/manager.ts`: scoped enqueue, status changes, durable message claims.
+- `queue/manager.ts`: scoped enqueue, notes about what leaves online, durable
+  message claims, receipts, `onChange` for this tab and the others.
 - `queue/db.ts`: IndexedDB `wabi-queue/outbound_queue`, keyPath `key`.
 - `queue/groupPolicy.ts`: online-only membership and stale group intent policy.
-- `drain.ts`: serialized draining, connection/authority rechecks, message receipt
-  handling. Do not reintroduce parallel drains or emit-then-success for messages.
+- `drain.ts`: serialized draining of what waited, with connection/authority
+  rechecks. Do not reintroduce parallel drains or emit-then-success for messages.
+  Edits do not go out here.
+- `../unsentMessages.ts`: puts each unsent message into its room, finds out what
+  became of one without an answer, sends again, takes back. `../messageEdits.ts`
+  does the same for edits.
+- `../unsentActions.ts`, `../unsentNotice.ts`, `../components/UnsentMessagesList.svelte`:
+  the buttons beside such a row, the toast with the way to its room, the list in
+  Settings › Storage.
 - `scopes/registry.ts`: localStorage scope descriptors/preferences.
 - `StorageSettings.svelte`: queue counts, retry and scope UI.
 - `../storage.ts` / `../storageDb.ts`: settings-only access for existing
@@ -111,24 +119,64 @@ key; old unowned hints remain untouched and are not adopted. Upload work recheck
 its captured editor/realm/group before continuing after awaits.
 
 Records contain `id/type/scopeId/status/createdAt/payload` plus optional
-`retriedAt/error/retryable/authority/attemptedAt/deliveryOutcome`. These are client IndexedDB
-records, not Rust postcard records. Preserve `key: scopeId + ':' + id` on every
+`retriedAt/error/retryable/authority/attemptedAt/deliveryOutcome/reason/was`. These are client IndexedDB
+records, not Rust postcard records. `reason` is a code; its words come from `limitRefusal.ts`
+(`delivery.why_*`), so a reason kept here is read in the language of today. Preserve `key: scopeId + ':' + id` on every
 write: passing a separate put argument does not satisfy an inline keyPath.
 
 Resolve writes on **transaction completion**, not request success.
 `QueueDB.updateAction` does read-modify-write in a single transaction;
 `claimMessage` uses it so concurrent tabs cannot both send one queued message.
-Persist `attemptedAt` BEFORE emit, then recheck the socket and group access.
+For what waited, persist `attemptedAt` BEFORE emit, then recheck the socket and group
+access; if the line went in between, `releaseMessage` lets it wait again. What leaves
+over a live connection is noted right after the emit (`noteAttempt`), never before:
+a slow disk must not hold a message up. A receipt waits for that note.
+
 A crash/lost reply may leave an uncertain attempt. Never automatically replay it:
 the server currently echoes clientMessageId but does not use it as a durable
 deduplication key.
 
-A queued chat message becomes synced only after a complete `message-accepted`,
-via concrete `getWabiDB().settleMessageReceipt(channelId, clientMessageId, realm,
-result)`. It matches chat type, captured account/server realm, channel, nonce and
-a durable attempt marker inside the same status transaction. Never settle by a
-bare client ID or adopt unowned legacy chat rows; retain those as non-retryable
-failures. New chat enqueue requires an account realm.
+A chat message leaves the queue only after a complete `message-accepted` (or when its
+room comes from the server with it), via concrete
+`getWabiDB().settleMessageReceipt(channelId, clientMessageId, realm, result)`. It
+matches chat type, captured account/server realm, channel, nonce and a durable
+attempt marker inside the same status transaction. Accepted means deleted: nothing of
+a delivered message stays on the device. Never settle by a bare client ID or adopt
+unowned legacy chat rows; retain those as non-retryable failures. New chat enqueue
+requires an account realm.
+
+Nothing said in a live room is ever written down, and nothing at all while "Send chat
+messages later" is off: `_whyNotKept` in `messageStore.ts` says which, before every
+write. Without a line such a message is refused at once and stays in its field.
+
+### An attempt without an answer
+
+`unsentMessages.ts` owns this. The row says that Wabi is checking. After a reconnect the
+room comes by itself; a line that stands and gives no answer is asked for the room, once.
+The message is found by its client ID, or, because a restarted server has forgotten those,
+by the same words from the same account at that time. If it is not there after a short
+wait, the row says that nobody knows, and sending again is its writer's decision. That is
+a new message with a new client ID; the old entry goes once the new one is written down.
+
+### Refused
+
+A correlated refusal means the message is not on the server. The row stays, with the
+reason and what its writer can do, until they deal with it; what was not sent stands at
+the end of its room (`unsentLast`). Whoever reads "the last message" of a room uses
+`latestStored` or `latestNews` (`historyWindow.ts`). Two refusals the app puts right by
+itself, once: `e2ee_required` (sealed for how things stand now) and `access_denied` in a
+channel that was never entered. In a group only while the membership revision is the one it
+was written under. Do not add uncertain attempts to that list.
+
+### Edits
+
+One entry per message, `edit:<realm>:<message id>`; a newer edit takes its place. `was`
+holds what the server may have had. An edit goes out when its room is here again: if the
+message was changed elsewhere meanwhile, it is kept back and stands beside the message. It
+counts as saved only by `message-edited` or by the room itself. An edit may go out twice,
+because that changes nothing.
+
+### Deadlines
 
 `messageDelivery.ts` owns one deadline per socket/channel/client ID, shared by
 online and queued sends. Disconnect/timeout/transport exceptions are unknown,
@@ -154,7 +202,9 @@ because the user pressed the general Retry button.
 
 ## Verification
 
-- `bun test src/lib` for pure policy/receipt tests and existing frontend regressions.
+- `bun test --isolate src/lib` for pure policy/receipt tests and existing frontend regressions.
+  `test/lineFixture.ts` runs the real connection, sending and queue over a line that can
+  be cut: see `unsentMessages.test.ts`, `messageEdits.test.ts` and `putRight.test.ts`.
 - `node scripts/group-membership-browser-smoke.mjs`: real headful Chromium,
   production UI/socket/state helpers, scoped auth, actual IndexedDB transactions,
   desktop CSP; controlled HTTP/socket peer (not live users).

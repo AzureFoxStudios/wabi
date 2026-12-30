@@ -1,0 +1,5 @@
+---
+kind: better
+area: Messages
+---
+A message that did not go out stays at the end of its room, also after you close Wabi. It says why, and you can try again, edit, copy or remove it. When the connection drops in the middle of sending, Wabi finds out by itself whether the message arrived.
