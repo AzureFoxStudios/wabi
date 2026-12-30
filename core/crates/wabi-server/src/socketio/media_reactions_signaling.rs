@@ -729,9 +729,12 @@ async fn on_call_recording_set_active(
     }
     let active = data.get("active").and_then(|v| v.as_bool()).unwrap_or(false);
     let stable_id = format!("user-{}", identity.user_id);
+    let recording_id: String = data.get("recordingId").and_then(|v| v.as_str()).unwrap_or("").chars().take(64).collect();
 
     if !active {
-        if let Some(entry) = recording_presence_remove(&socket.id.to_string()) {
+        let socket_id = socket.id.to_string();
+        let earlier = recording_presence_take_over(&socket_id, &stable_id, &recording_id);
+        for entry in recording_presence_remove(&socket_id).into_iter().chain(earlier) {
             let told = entry.notified_rooms.clone();
             broadcast_recording_presence(&io, &entry, false, told).await;
         }
@@ -801,7 +804,7 @@ async fn on_call_recording_set_active(
     // Remembered before the people are looked up: somebody who comes in at this
     // moment is either among them, or finds this entry (`tell_who_records`).
     let socket_id = socket.id.to_string();
-    let entry = RecordingPresenceEntry { stable_id, username, scope, channel_ids, notified_rooms: Vec::new() };
+    let entry = RecordingPresenceEntry { stable_id, username, scope, channel_ids, notified_rooms: Vec::new(), recording_id };
     let previous = recording_presence_upsert(&socket_id, entry.clone());
     let audience: Vec<String> = recording_presence_rooms(&state, &entry).await.into_iter()
         .filter(|room| *room != entry.stable_id).collect();
@@ -813,25 +816,32 @@ async fn on_call_recording_set_active(
         "direct" => audience.is_empty(),
         _ => false,
     };
-    // A changed or refused scope first ends the previous one, for everyone who
-    // was told it started, so no stale REC badge survives (e.g. group →
-    // channel). Re-announcing the same recording keeps the people told earlier
-    // among those its stop will reach.
-    if let Some(previous) = previous {
-        if refused || previous.scope != entry.scope || previous.channel_ids != entry.channel_ids {
+    if refused {
+        // One announced over an earlier connection stays: the page asks again
+        // when it is back in the call.
+        recording_presence_remove(&socket_id);
+        if let Some(previous) = previous {
             let told = previous.notified_rooms.clone();
             broadcast_recording_presence(&io, &previous, false, told).await;
-        } else {
-            recording_presence_keep_notified(&socket_id, &previous.notified_rooms);
         }
-    }
-    if refused {
-        recording_presence_remove(&socket_id);
         let _ = ack.send(&json!({"ok": false, "error": "not in this call"}));
         return;
     }
     recording_presence_keep_notified(&socket_id, &audience);
     broadcast_recording_presence(&io, &entry, true, audience).await;
+    // What an earlier announcement named and this one doesn't (another room,
+    // group → channel) ends for everyone who was told it started, so no stale
+    // REC badge survives. The rest of them stay among those a stop will reach.
+    let earlier = recording_presence_take_over(&socket_id, &entry.stable_id, &entry.recording_id);
+    for mut previous in previous.into_iter().chain(earlier) {
+        let told = std::mem::take(&mut previous.notified_rooms);
+        if previous.scope == entry.scope {
+            recording_presence_keep_notified(&socket_id, &told);
+            previous.channel_ids.retain(|id| !entry.channel_ids.contains(id));
+            if previous.channel_ids.is_empty() { continue; }
+        }
+        broadcast_recording_presence(&io, &previous, false, told).await;
+    }
     let _ = ack.send(&json!({"ok": true}));
 }
 
@@ -844,6 +854,15 @@ async fn tell_who_records(io: &SocketIo, channel_id: &str, socket_id: &str, stab
     let Some(target) = io.sockets().into_iter().find(|socket| socket.id.to_string() == socket_id) else { return; };
     for entry in recordings {
         let _ = target.emit("call-recording-presence-changed", &recording_presence_payload(&entry, true));
+    }
+}
+
+/// Take down the sign of a recorder whose connection is gone, unless the
+/// recording was taken up over a new one meanwhile.
+async fn end_lost_recording(io: &SocketIo, socket_id: &str) {
+    if let Some(entry) = recording_presence_remove(socket_id) {
+        let told = entry.notified_rooms.clone();
+        broadcast_recording_presence(io, &entry, false, told).await;
     }
 }
 

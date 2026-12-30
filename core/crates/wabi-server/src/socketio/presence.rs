@@ -744,25 +744,27 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
         peers
     };
 
-    // Recording transparency cleanup (2026-08-27 round 5): a disconnected
-    // recorder stops recording — tell the members of every channel they
-    // recorded so no stale REC badge survives on other screens.
-    // A direct-call recorder's audience is the DM peer. The recorder's own
-    // stable-id room is always added, so this never becomes a namespace-wide
-    // emit (socketioxide treats an empty room list as "every socket").
-    if let Some(entry) = recording_presence_remove(&socket_id) {
+    // A lost connection does not end a recording at once: the page records on
+    // for a minute while it looks for a new one, so the sign has to stay as
+    // well. An older page cannot take its recording up again and is taken off
+    // now. The recorder's own stable-id room is always added, so this never
+    // becomes a namespace-wide emit (socketioxide treats an empty room list as
+    // "every socket").
+    if let Some(entry) = recording_presence_get(&socket_id) {
         let mut rooms = recording_presence_rooms(&state, &entry).await;
-        rooms.extend(entry.notified_rooms.iter().cloned());
-        if entry.scope == "direct" {
-            if account_still_connected {
-                rooms.extend(dm_link_peers(&departed_stable));
-            } else {
-                rooms.extend(direct_call_peers.iter().cloned());
-            }
+        if entry.scope == "direct" && !account_still_connected {
+            rooms.extend(direct_call_peers.iter().cloned());
         }
-        rooms.sort();
-        rooms.dedup();
-        broadcast_recording_presence(&io, &entry, false, rooms).await;
+        recording_presence_keep_notified(&socket_id, &rooms);
+        if entry.recording_id.is_empty() {
+            end_lost_recording(&io, &socket_id).await;
+        } else {
+            let (io, socket_id) = (io.clone(), socket_id.clone());
+            tokio::spawn(async move {
+                tokio::time::sleep(RECORDING_SIGN_OUTLIVES_CONNECTION).await;
+                end_lost_recording(&io, &socket_id).await;
+            });
+        }
     }
 
     let departed = {

@@ -3355,6 +3355,66 @@ async fn whoever_comes_in_is_told_who_records() {
     assert_eq!(speaker.event(CHANGED).await["active"], false);
 }
 
+/// The recorder's connection breaks: the sign stays for the others, and for whoever comes in
+/// meanwhile, until the recorder stops over a new connection or stays away too long.
+#[tokio::test]
+async fn the_recording_sign_outlives_a_short_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let late = state.wdb.create_user("late", None, "registered-test-hash").await.unwrap();
+    let room = state.wdb.create_channel("recorded room", ChannelKind::Voice, owner, false).await.unwrap();
+    for uid in [member, late] { state.wdb.add_channel_member(&room, uid, MemberRole::Member).await.unwrap(); }
+    let app = app(&state);
+    let token = jwt(&state, &claims(member, false));
+    const CHANGED: &str = "call-recording-presence-changed";
+    let recording = json!({"active": true, "scope": "channel", "recordingId": "one"});
+    let join = json!({"channelId": room});
+
+    let mut recorder = SocketClient::connect(&app, &token).await;
+    let mut other = SocketClient::connect(&app, &jwt(&state, &claims(owner, false))).await;
+    for client in [&mut recorder, &mut other] {
+        client.emit("voice-channel-join", join.clone()).await;
+        client.event("voice-channel-admitted").await;
+    }
+    recorder.emit("call-recording-set-active", recording.clone()).await;
+    assert_eq!(other.event(CHANGED).await["active"], true);
+    SocketClient::transport(&recorder.app, Method::POST, &recorder.path(), "41".into()).await;
+    other.event("voice-channel-user-left").await;
+    let mut newcomer = SocketClient::connect(&app, &jwt(&state, &claims(late, false))).await;
+    newcomer.emit("voice-channel-join", join.clone()).await;
+    assert_eq!(newcomer.event(CHANGED).await["active"], true, "told while the recorder is away");
+
+    // Back over a new connection: first not in the room yet, then in it.
+    let mut back = SocketClient::connect(&app, &token).await;
+    back.emit("call-recording-set-active", recording.clone()).await;
+    back.barrier().await;
+    for client in [&mut other, &mut newcomer] {
+        client.barrier().await;
+        assert!(!client.events.iter().any(|event| event[0] == CHANGED && event[1]["active"] == false), "the sign went off");
+    }
+    back.emit("voice-channel-join", join.clone()).await;
+    back.event("voice-channel-admitted").await;
+    back.emit("call-recording-set-active", recording).await;
+    for client in [&mut other, &mut newcomer] { assert_eq!(client.event(CHANGED).await["active"], true); }
+    // The old connection's time runs out: nothing happens to the recording that goes on.
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(91)).await;
+    tokio::time::resume();
+    for client in [&mut other, &mut newcomer] {
+        client.barrier().await;
+        assert!(!client.events.iter().any(|event| event[0] == CHANGED), "the sign went off");
+    }
+
+    // Away for good: it ends by itself, for everybody who was told.
+    SocketClient::transport(&back.app, Method::POST, &back.path(), "41".into()).await;
+    other.event("voice-channel-user-left").await;
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(91)).await;
+    tokio::time::resume();
+    for client in [&mut other, &mut newcomer] { assert_eq!(client.event(CHANGED).await["active"], false); }
+}
+
 #[tokio::test]
 async fn recording_stop_and_scope_change_reach_the_audience_that_saw_it_start() {
     let dir = tempfile::tempdir().unwrap();

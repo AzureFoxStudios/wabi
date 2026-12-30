@@ -183,7 +183,16 @@ pub struct RecordingPresenceEntry {
     /// Stable-id rooms told this recording started (in memory only), so a
     /// stop or scope change reaches everyone who saw the REC badge appear.
     pub notified_rooms: Vec<String>,
+    /// The page's own name for this recording, so that it can take it up again
+    /// over a new connection. Empty from an older page.
+    pub recording_id: String,
 }
+
+/// How long a recording stays announced after its recorder's connection is lost
+/// (`presence.rs`). The page goes on recording for a minute and then pauses
+/// (`SIGN_LASTS_MS` in callRecorder.ts). This is longer on purpose: the page may
+/// notice the loss up to one ping timeout after the server.
+pub const RECORDING_SIGN_OUTLIVES_CONNECTION: std::time::Duration = std::time::Duration::from_secs(90);
 
 fn recording_presence_map() -> &'static std::sync::RwLock<HashMap<String, RecordingPresenceEntry>> {
     static MAP: std::sync::OnceLock<std::sync::RwLock<HashMap<String, RecordingPresenceEntry>>> =
@@ -213,6 +222,22 @@ pub fn recording_presence_keep_notified(socket_id: &str, rooms: &[String]) {
         entry.notified_rooms.sort();
         entry.notified_rooms.dedup();
     }
+}
+
+/// The recording a socket has announced.
+pub fn recording_presence_get(socket_id: &str) -> Option<RecordingPresenceEntry> {
+    recording_presence_map().read().expect("recording presence lock").get(socket_id).cloned()
+}
+
+/// Take out the same recording as announced over an earlier connection of this
+/// person, which is gone.
+pub fn recording_presence_take_over(socket_id: &str, stable_id: &str, recording_id: &str) -> Option<RecordingPresenceEntry> {
+    if recording_id.is_empty() { return None; }
+    let mut map = recording_presence_map().write().expect("recording presence lock");
+    let earlier = map.iter()
+        .find(|(socket, entry)| *socket != socket_id && entry.stable_id == stable_id && entry.recording_id == recording_id)
+        .map(|(socket, _)| socket.clone())?;
+    map.remove(&earlier)
 }
 
 /// The recordings running in `channel_id`, each named for that room only, for
@@ -1058,6 +1083,7 @@ mod call_security_tests {
             scope: "channel".to_string(),
             channel_ids: vec!["ch-1".to_string()],
             notified_rooms: vec![],
+            recording_id: String::new(),
         };
         assert!(recording_presence_upsert(socket, entry.clone()).is_none());
         // A scope switch returns the previous entry so its deactivation can
@@ -1068,6 +1094,7 @@ mod call_security_tests {
             scope: "direct".to_string(),
             channel_ids: vec![],
             notified_rooms: vec![],
+            recording_id: String::new(),
         };
         assert_eq!(recording_presence_upsert(socket, next.clone()), Some(entry));
         assert_eq!(recording_presence_remove(socket), Some(next));
@@ -1083,6 +1110,7 @@ mod call_security_tests {
             scope: "channel".to_string(),
             channel_ids: vec!["ch-a".to_string(), "ch-b".to_string()],
             notified_rooms: vec![],
+            recording_id: String::new(),
         };
         recording_presence_upsert(socket, entry.clone());
         assert!(recording_presence_drop_channel(socket, "ch-c").is_none());
