@@ -67,7 +67,7 @@ export function drawn(rows: number, columns: number, raw: (r: number, c: number)
 
 /** Round numbers for the lines behind a chart, from below the smallest value to above the largest; 0 is always there. */
 export function ticks(low: number, high: number, about = 4): number[] {
-	const from = Math.min(0, low), to = Math.max(0, high), span = to - from || 1, rough = span / about, power = 10 ** Math.floor(Math.log10(rough));
+	const from = Math.min(0, low), to = Math.max(0, high) || (from ? 0 : 1), span = to - from, rough = span / about, power = 10 ** Math.floor(Math.log10(rough));
 	const step = [1, 2, 2.5, 5, 10].map((times) => times * power).find((size) => size >= rough * 0.999)!;
 	const first = Math.floor(from / step + 1e-9), last = Math.max(first + 1, Math.ceil(to / step - 1e-9));
 	return Array.from({ length: last - first + 1 }, (_, i) => Number(((first + i) * step).toPrecision(12)));
