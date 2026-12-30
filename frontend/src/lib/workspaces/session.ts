@@ -72,14 +72,26 @@ export function editText(text:Y.Text,value:string,origin:unknown){
     if(endOld<old.length&&/[\uDC00-\uDFFF]/.test(old[endOld])){endOld++;endNew++;}
     text.doc!.transact(()=>{if(endOld>start)text.delete(start,endOld-start);if(endNew>start)text.insert(start,value.slice(start,endNew));},origin);
 }
-export interface SessionState {tick:number;status:string;error:string|null;meta:Meta|null;reviews:Review[];drafts:Record<string,PrivateDraft>;}
+/** Why work isn't going out, or isn't being kept. ArtifactShell has the words for each. */
+export type Trouble='refused'|'protected'|'readonly'|'later'|'signin'|'gone'|'changed'|'device';
+/** `error` is what the server or the browser said: for the log, not for the screen. */
+interface Problem {trouble:Trouble;error:unknown;}
+export interface SessionState {tick:number;status:string;trouble:Trouble|null;error:unknown;meta:Meta|null;reviews:Review[];drafts:Record<string,PrivateDraft>;}
 interface SyncResponse {meta:Meta;delta:string;reviews:Review[];accepted?:boolean;}
+/** Pauses between two questions to the server, in milliseconds. */
+const SOON=1200,HIDDEN=6000,LONGEST=30_000,SAME_AGAIN=5*60_000;
+/**
+ * Changes this server said no to. It takes or refuses them as one, so they wait together, and the others'
+ * changes keep coming in meanwhile. `offer` is what was sent and under which rules: the same goes out again
+ * only at `again`, something else at `next`, and both at once when a server comes back.
+ */
+interface Refusal extends Problem {offer:string;wait:number;next:number;again:number;}
 const liveSessions=new Map<string,ArtifactSession>();
 const openings=new Map<string,Promise<ArtifactSession>>();
 
 export class ArtifactSession {
     readonly doc=new Y.Doc();readonly origin={};
-    readonly state=writable<SessionState>({tick:0,status:'Loading',error:null,meta:null,reviews:[],drafts:{}});
+    readonly state=writable<SessionState>({tick:0,status:'Loading',trouble:null,error:null,meta:null,reviews:[],drafts:{}});
     readonly undo:Y.UndoManager;
     private localEpoch=0;private persistedEpoch=0;private persistedMeta='';
     private added:Record<string,Uint8Array>={};private acked:string[]=[];
@@ -88,6 +100,8 @@ export class ArtifactSession {
     private closing:Promise<boolean>|null=null;
     private saveTimer:ReturnType<typeof setTimeout>|null=null;private poll:ReturnType<typeof setTimeout>|null=null;
     private polling=false;private closed=false;private references=1;
+    /** What went wrong at the last exchange, until one goes through. */
+    private problem:Problem|null=null;private refusal:Refusal|null=null;private failures=0;
     private abort=new AbortController();private bus:BroadcastChannel|null=null;private unregister:()=>void=()=>{};
     constructor(readonly scope:Scope,public record:LocalArtifact){
         if(record.update.length)Y.applyUpdate(this.doc,record.update,'initial');
@@ -97,7 +111,7 @@ export class ArtifactSession {
         this.bus=typeof BroadcastChannel==='undefined'?null:new BroadcastChannel('wabi-workspace-committed');
         if(this.bus)this.bus.onmessage=event=>{if(event.data===record.key&&!this.closed&&scope.isCurrent())void this.reloadCommitted();};
         this.unregister=registerWorkspaceDisposer(record.kind,async()=>{if(!(await this.close(true)))throw new Error('Save failed. Export recovery before disabling this addon.');});
-        window.addEventListener('beforeunload',this.beforeUnload);
+        window.addEventListener('beforeunload',this.beforeUnload);window.addEventListener('online',this.backOnline);
         this.persistedMeta=JSON.stringify(record.meta);this.show();if(record.meta)this.startPolling();
     }
     get id(){return this.record.id;}
@@ -127,16 +141,20 @@ export class ArtifactSession {
         if(!['initial','remote','storage'].includes(String(origin)))this.added[crypto.randomUUID()]=update;
         this.state.update(value=>({...value,tick:value.tick+1,status:Object.keys(this.added).length?'Saving on this device…':value.status}));this.scheduleSave();
     };
-    private show(error:string|null=null){
-        const pending=Object.keys(this.record.pending).length+Object.keys(this.added).length;
-        this.state.update(value=>({tick:value.tick,meta:this.record.meta,reviews:this.record.reviews,drafts:this.drafts,error,status:error?'Needs attention':!this.record.meta?'Saved on this device':pending?(navigator.onLine?'Saved here · waiting to sync':'Offline · changes saved here'):'Synced to this server'}));
+    /** `notSaved`: why this device could not keep the work just now. */
+    private show(notSaved?:unknown){
+        const pending=Object.keys(this.record.pending).length+Object.keys(this.added).length>0,offline=!navigator.onLine;
+        const problem:Problem|null=notSaved?{trouble:'device',error:notSaved}:this.problem??this.refusal??(pending&&!this.editable?{trouble:'readonly',error:null}:null);
+        const trouble=problem?.trouble==='later'&&offline?null:problem?.trouble??null;
+        const shared=offline&&(pending||this.failures>0)?'Offline · changes saved here':pending?'Saved here · waiting to sync':'Synced to this server';
+        this.state.update(value=>({tick:value.tick,meta:this.record.meta,reviews:this.record.reviews,drafts:this.drafts,trouble,error:problem?.error??null,status:trouble?'Needs attention':this.record.meta?shared:'Saved on this device'}));
     }
     private async reloadCommitted(){
         try {const record=await readLocal(this.scope,this.id);if(!record||!this.scope.isCurrent()||this.closed)return;
             Y.applyUpdate(this.doc,record.update,'storage');
             if(!this.record.meta||(record.meta&&record.meta.revision>=this.record.meta.revision)){this.record.meta=record.meta;this.record.reviews=record.reviews;}
             this.record.pending=record.pending;this.record.drafts=record.drafts;this.show();
-        }catch(error){this.show(String(error));}
+        }catch(error){this.show(error);}
     }
     flush():Promise<void>{
         if(this.saveTimer){clearTimeout(this.saveTimer);this.saveTimer=null;}
@@ -153,7 +171,7 @@ export class ArtifactSession {
                 for(const[id,draft]of Object.entries(draftChanges))if(this.draftChanges[id]===draft)delete this.draftChanges[id];
                 this.acked=this.acked.filter(id=>!ack.includes(id));this.record=saved;
                 Y.applyUpdate(this.doc,saved.update,'storage');this.bus?.postMessage(saved.key);this.show();
-            }catch(error){this.show(error instanceof Error?error.message:'Local storage failed');throw error;}
+            }catch(error){this.show(error);throw error;}
         };
         const result=this.saving.catch(()=>{}).then(action);this.saving=result;return result;
     }
@@ -174,30 +192,69 @@ export class ArtifactSession {
         const response=await request<SyncResponse>(this.scope,'/artifacts',{id:this.id,kind:this.record.kind,format:this.record.format,mode,update:to64(Y.encodeStateAsUpdate(this.doc))},undefined,this.abort.signal);
         this.accept(response,response.accepted?ids:[]);await this.flush();this.startPolling();
     }
+    /** Somebody asked for it: everything waiting goes out, also what was refused before. */
     async sync(publish=false):Promise<void>{
-        if(this.syncing){await this.syncing;if(!publish)return;}
+        while(this.syncing){const through=await this.syncing.then(()=>true,()=>false);if(through&&!publish&&!this.refusal)return;}
+        await this.exchange(publish);this.pollIn(SOON);
+    }
+    private exchange(publish:boolean,asked=true):Promise<void>{
         const action=async()=>{
             if(this.closed||this.closing||!this.record.meta)return;
             if(!this.scope.isCurrent()){this.stopPolling();return;}
             await this.flush();const meta=this.record.meta!,pending=this.record.pending,ids=Object.keys(pending);
             // A private snapshot draft keeps its base sequence until explicitly published.
-            if(meta.mode==='snapshot'&&ids.length&&!publish)return;
-            const sending=ids.length>0&&this.editable&&(meta.mode==='live'||publish);
+            if(meta.mode==='snapshot'&&ids.length&&!publish){
+                // Nothing is asked any more, so nothing would take this notice away.
+                if(this.problem?.trouble==='later'){this.problem=null;this.failures=0;this.show();}
+                return;
+            }
+            const ready=ids.length>0&&this.editable&&(meta.mode==='live'||publish);
+            const offer=()=>JSON.stringify([ids,meta.role,meta.generation,meta.protectedRanges]);
+            const held=!asked&&!!this.refusal&&Date.now()<(offer()===this.refusal.offer?this.refusal.again:this.refusal.next);
+            const sending=ready&&!held;
             const body:{vector:string;update?:string;generation?:number;publish?:boolean;baseSequence?:number}={vector:to64(Y.encodeStateVector(this.doc))};
             if(sending){body.update=to64(Y.mergeUpdates(ids.map(id=>pending[id])));body.generation=meta.generation;body.publish=publish;body.baseSequence=meta.sequence;}
-            const response=await request<SyncResponse>(this.scope,`/artifacts/${this.id}/sync`,body,undefined,this.abort.signal);
-            this.accept(response,sending?ids:[]);await this.flush();this.show();
+            try{
+                const response=await request<SyncResponse>(this.scope,`/artifacts/${this.id}/sync`,body,undefined,this.abort.signal);
+                this.accept(response,sending?ids:[]);
+            }catch(error){this.failed(error,asked,sending?offer():null);throw error;}
+            // It was away and is back, perhaps as a newer one that takes what the old one refused. One lost question isn't that.
+            if(this.refusal&&this.failures>1)this.refusal.next=this.refusal.again=0;
+            if(sending||!ready)this.refusal=null;
+            this.problem=null;this.failures=0;await this.flush();this.show();
         };
-        this.syncing=action().catch(error=>{
-            if(!(error instanceof DOMException&&error.name==='AbortError'))this.show(error instanceof Error?error.message:String(error));
-            if(error instanceof WorkspaceError&&[401,403,404,409].includes(error.status))this.stopPolling();throw error;
-        }).finally(()=>{this.syncing=null;});return this.syncing;
+        return this.syncing=action().finally(()=>{this.syncing=null;});
+    }
+    private failed(error:unknown,asked:boolean,offer:string|null){
+        if(error instanceof DOMException&&error.name==='AbortError')return;
+        const status=error instanceof WorkspaceError?error.status:0,meta=this.record.meta!;
+        const answered=status>=400&&status<500&&![408,425,429].includes(status);
+        const trouble:Trouble=!answered?'later':status===401?'signin':status===404?'gone':status===409?'changed':status!==403?'refused':
+            meta.role==='editor'&&this.record.kind==='sheets'&&meta.protectedRanges?.length?'protected':'readonly';
+        if(offer!==null&&['refused','protected','readonly'].includes(trouble)&&meta.mode==='live'){
+            const wait=Math.min(LONGEST,(this.refusal?.wait??SOON/2)*2),now=Date.now(),again=now+SAME_AGAIN;
+            // Too much at once only becomes more with the next change.
+            this.refusal={offer,trouble,error,wait,next:status===413?again:now+wait,again};
+        }else{
+            this.failures++;
+            if([403,404,409].includes(status))this.stopPolling();
+        }
+        // A lost question or two on a weak line is no news; the next one is on its way. So is a new sign-in.
+        if(!['later','signin'].includes(trouble)||asked||this.failures>2)this.problem={trouble,error};
+        this.show();
     }
     startPolling(){
-        if(this.closed||this.closing||!this.record.meta||this.polling)return;this.polling=true;
-        const run=async()=>{try{await this.sync();}catch{/* Error and durable outbox remain visible. */}if(this.polling&&!this.closed)this.poll=setTimeout(run,document.hidden?6000:1200);};
-        this.poll=setTimeout(run,100);
+        if(this.closed||this.closing||!this.record.meta||this.polling)return;this.polling=true;this.pollIn(100);
     }
+    private pollIn(wait:number){
+        if(this.poll)clearTimeout(this.poll);this.poll=null;if(!this.polling||this.closed)return;
+        this.poll=setTimeout(async()=>{
+            // Error and durable outbox remain visible.
+            await(this.syncing??this.exchange(false,false)).catch(()=>{});
+            this.pollIn(Math.max(document.hidden?HIDDEN:SOON,this.failures?Math.min(LONGEST,SOON*2**this.failures):0));
+        },wait);
+    }
+    private backOnline=()=>{this.pollIn(100);};
     stopPolling(){this.polling=false;if(this.poll)clearTimeout(this.poll);this.poll=null;}
     async access(grants:Record<string,string>,channelId:string|null,channelRole:string,mode:string,expectedRevision:number){
         if(!this.record.meta)throw new Error('Publish first');
@@ -206,7 +263,9 @@ export class ArtifactSession {
     }
     async review(action:Record<string,unknown>){
         const response=await request<{meta:Meta;reviews:Review[]}>(this.scope,`/artifacts/${this.id}/reviews`,action,undefined,this.abort.signal);
-        if(this.closed)return;this.record.meta=response.meta;this.record.reviews=response.reviews;await this.flush();await this.sync();
+        if(this.closed)return;this.record.meta=response.meta;this.record.reviews=response.reviews;await this.flush();
+        // The comment is on the server. If the rest doesn't go through now, the notice says so.
+        await(this.syncing??this.exchange(false,false)).catch(()=>{});
     }
     recovery(){return JSON.stringify({...this.record,drafts:this.drafts,update:to64(Y.encodeStateAsUpdate(this.doc)),pending:Object.fromEntries(Object.entries({...this.record.pending,...this.added}).map(([id,bytes])=>[id,to64(bytes)])),original:undefined},null,2);}
     async close(force=false):Promise<boolean>{
@@ -217,7 +276,7 @@ export class ArtifactSession {
             try {await this.syncing?.catch(()=>{});await this.flush();}
             catch {this.references=0;this.abort=new AbortController();return false;}
             this.closed=true;if(this.saveTimer)clearTimeout(this.saveTimer);
-            this.doc.off('update',this.changed);this.bus?.close();this.unregister();window.removeEventListener('beforeunload',this.beforeUnload);
+            this.doc.off('update',this.changed);this.bus?.close();this.unregister();window.removeEventListener('beforeunload',this.beforeUnload);window.removeEventListener('online',this.backOnline);
             this.undo.destroy();this.doc.destroy();if(liveSessions.get(this.record.key)===this)liveSessions.delete(this.record.key);return true;
         };
         this.closing=finish().finally(()=>{this.closing=null;});return this.closing;
