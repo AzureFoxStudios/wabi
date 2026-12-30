@@ -11082,6 +11082,9 @@
     "unread": "No se pudo cargar."
   },
   "pflow": {
+    "expand": "Mostrar los {n}",
+    "fold": "Mostrar menos",
+    "loaded": "Se cargaron {n} de {total}",
     "tools": "Herramientas del proyecto",
     "resources": "Recursos",
     "search_project": "Buscar en el proyecto",

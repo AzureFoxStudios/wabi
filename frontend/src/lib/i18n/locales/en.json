@@ -11082,6 +11082,9 @@
     "unread": "This could not be loaded."
   },
   "pflow": {
+    "expand": "Show all {n}",
+    "fold": "Show less",
+    "loaded": "Loaded {n} of {total}",
     "tools": "Project tools",
     "resources": "Resources",
     "search_project": "Search project",
