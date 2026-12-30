@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 process.env.WABI_T3_STATE = join(mkdtempSync(join(tmpdir(), 'wabi-t3-')), 's.json');
-const { chooseShown, Reader } = await import('../../frontend/static/computer/chats.mjs');
+const { chooseShown, Reader, Shown } = await import('../../frontend/static/computer/chats.mjs');
 const { Door } = await import('../../frontend/static/computer/wabi-t3.mjs');
 class SignedOut extends Error {}
 const refused = (text) => Object.assign(new Error(text), { refused: true });
@@ -12,7 +12,7 @@ const door = (tools) => ({ calls: [], async tool(name, args = {}) { this.calls.p
 const row = (threadId, more = {}) => ({ threadId, title: threadId, projectId: 'p', status: 'completed', model: 'opus', providerInstanceId: 'claudeAgent', link: `[x](t3-thread://v2/env-1/${threadId})`, updatedAt: '2026-12-30T10:00:30Z', ...more });
 const projects = () => ({ projects: [{ id: 'p', title: 'Garden' }, { id: 'q', title: 'Secret' }] });
 const one = (threads, more = {}) => door({ t3_thread_list: () => ({ threads: threads(), nextCursor: null }), t3_project_list: projects, ...more });
-const reader = (t3, show = 'all') => new Reader({ state: { show }, t3, log() {}, SignedOut });
+const reader = (t3, show = 'all') => new Reader({ shown: { read: () => ({ show, told: true }) }, t3, log() {}, SignedOut });
 const wants = (more = {}) => ({ list: null, looking: true, open: [], ...more });
 const open = (more = {}) => ({ key: 'here|a', after: null, before: null, question: null, trouble: null, ...more });
 
@@ -28,7 +28,7 @@ test('nothing is read or sent before somebody looks, and nothing at all when the
 
 test('names come once, then only what changed; after a lost answer the whole list again', async () => {
 	let threads = [row('a'), row('b', { status: 'running' }), row('c', { waitingForInput: true, settledAt: 'x' }), row('put-away', { settledAt: 'x' }), row('child', { relationshipToParent: 'subagent' })];
-	const it = reader(one(() => threads)); it.took(wants());
+	const it = reader(one(() => threads)); await it.bring(); it.took(wants());
 	assert(it.due);
 	const first = (await it.bring()).names;
 	assert.deepEqual([first.base, first.chats.map((chat) => [chat.key, chat.doing, chat.project])], [null, [['here|c', 'asks', 'Garden'], ['here|b', 'working', 'Garden'], ['here|a', 'finished', 'Garden']]]);
@@ -79,7 +79,7 @@ test('long words are spread over several reports', async () => {
 	const it = reader(one(() => [row('a')], { t3_thread_read: ({ afterPosition = 0 }) => ({ thread: {}, items: items.filter((item) => item.position > afterPosition), hasMore: false }) }));
 	it.took(wants({ open: [open()] }));
 	const brought = await it.bring(), [page] = brought.pages;
-	assert(JSON.stringify(brought).length < 100_000); assert.equal(page.messages.at(-1).position, 10); assert.equal(page.messages.at(-1).cut, true); assert.equal(page.earlier, true);
+	assert(Buffer.byteLength(JSON.stringify(brought)) < 150_000); assert.equal(page.messages.at(-1).position, 10); assert.equal(page.messages.at(-1).cut, true); assert.equal(page.earlier, true);
 	it.took(wants({ list: 'L', open: [open({ after: 1 })] })); assert.equal((await it.bring()).pages[0].messages[0].position, 2, 'the oldest news first, so that nothing is left out');
 });
 
@@ -96,13 +96,43 @@ test('a question is shown, and a chat that cannot be read says so once', async (
 });
 
 test('the choice on the computer: all, some or none', async () => {
-	const t3 = door({ t3_project_list: projects }), state = {};
+	const t3 = door({ t3_project_list: projects }), shown = new Shown(join(mkdtempSync(join(tmpdir(), 'wabi-t3-')), 'shown.json'));
+	assert.deepEqual(shown.read(), { show: null, told: true }, 'nobody asked yet');
 	const say = console.log; console.log = () => {};
 	try {
-		const with_ = async (...answers) => { await chooseShown(state, t3, SignedOut, async () => answers.shift(), () => {}); return state.show; };
+		const with_ = async (...answers) => { await chooseShown(shown, t3, SignedOut, async () => answers.shift()); assert.equal(shown.read().told, false); return shown.read().show; };
 		assert.equal(await with_(''), 'all'); assert.equal(await with_('none'), null);
 		assert.deepEqual(await with_('7', '2'), [{ id: 'q', title: 'Secret' }]);
 	} finally { console.log = say; }
+});
+
+test('a new choice holds while the program runs: Wabi drops the old list first, also when T3 Code is silent', async () => {
+	const shown = new Shown(join(mkdtempSync(join(tmpdir(), 'wabi-t3-')), 'shown.json')); shown.write('all', true);
+	let silent = false;
+	const it = new Reader({ shown, t3: one(() => { if (silent) throw new Error('silent'); return [row('a'), row('b', { projectId: 'q' })]; }), log() {}, SignedOut });
+	it.took(wants()); assert.equal((await it.bring()).names.chats.length, 2); it.took(wants({ list: 'L' }));
+	shown.write([{ id: 'q', title: 'Secret' }]); silent = true;
+	assert.deepEqual(await it.bring(), { shown: false, names: null, pages: [] });
+	assert.equal(shown.read().told, false, 'the call may still be lost');
+	it.took(wants({ looking: false })); assert.equal(shown.read().told, true);
+	it.took(wants({ open: [open()] })); assert.deepEqual(await it.bring(), { shown: true, names: null, pages: [] });
+	silent = false; it.lookedAt = 0;
+	const brought = await it.bring(); assert.deepEqual([brought.names.base, brought.names.chats.map((chat) => chat.key), brought.pages], [null, ['here|b'], []]);
+	// Chosen once more while the call was on its way.
+	shown.write('all'); await it.bring(); shown.write(null); it.took(wants()); assert.deepEqual(shown.read(), { show: null, told: false });
+});
+
+test('a call stays within what Wabi takes, in any script, and holds no half characters', async () => {
+	const items = Array.from({ length: 30 }, (_, n) => ({ position: n + 1, type: 'assistant_message', text: 'ก'.repeat(20_000), updatedAt: '2026-12-30T10:00:00Z' }));
+	const threads = Array.from({ length: 250 }, (_, n) => row(`t${n}`, { title: `${'ก'.repeat(199)}😀` }));
+	const it = reader(one(() => threads, { t3_thread_read: ({ afterPosition = 0 }) => ({ thread: { pendingRequestCount: 1 }, items: items.filter((item) => item.position > afterPosition), hasMore: false }), t3_pending_request: ({ action }) => action === 'list' ? { requestIds: ['q'] } : { questions: [{ question: 'ก'.repeat(9000) }] } }));
+	const size = (brought) => Buffer.byteLength(JSON.stringify(brought));
+	it.took(wants({ open: [open({ key: 'here|t0' }), open({ key: 'here|t1' })] }));
+	const first = await it.bring(); assert(first.names.chats.length > 50); assert(size(first) < 150_000);
+	assert.doesNotMatch(JSON.stringify(first), /\\ud8/); assert(it.due, 'what had no room comes at once');
+	it.took(wants({ list: 'L', open: [open({ key: 'here|t0' }), open({ key: 'here|t1' })] }));
+	const second = await it.bring(); assert.equal(second.pages[0].messages.at(-1).position, 30); assert(size(second) < 150_000);
+	const beside = await it.bring(200_000); assert(size(beside) < 60_000); assert.equal(beside.pages[0].messages[0].cut, true);
 });
 
 test('two calls at once renew a sign-in once', async () => {

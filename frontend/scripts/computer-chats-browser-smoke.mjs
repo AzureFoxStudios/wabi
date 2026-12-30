@@ -70,8 +70,8 @@ try {
 	const { returnUrl } = await done(api(`/ai-connections/${made.id}/allow`, { token: hana.token, headers: { 'X-Stepup-Token': await api.stepup(hana.token) }, body: Object.fromEntries(new URL(await program.start()).searchParams) }), 'the program signs in');
 	await program.finish(returnUrl);
 
-	const state = { show: 'all' };
-	const reader = new Reader({ state, t3, log: console.log, SignedOut: class extends Error {} });
+	const choice = { show: 'all', told: true };
+	const reader = new Reader({ shown: { read: () => ({ ...choice }), write: (show, told) => Object.assign(choice, { show, told }) }, t3, log: console.log, SignedOut: class extends Error {} });
 	const report = { computerId: 'c', projects: [], sessions: [], updates: [], limits: [{ provider: 'claudeAgent', checkedAtMillis: Date.now(), windows: [{ id: 'seven_day', windowMinutes: 10080, usedPercent: 62, resetsAtMillis: Date.now() + 3e8 }] }] };
 	computer = (async () => {
 		while (calling) {
@@ -185,7 +185,7 @@ try {
 	ok('a phone: list and chat one at a time, back goes one step each, every language fits');
 
 	// ── The person keeps them to themself; somebody else ────────────────────
-	state.show = null;
+	Object.assign(choice, { show: null, told: false });
 	await list(page).getByText('Your computer keeps its chats to itself').waitFor({ timeout: 40_000 });
 	assert.equal(await list(page).locator('.chat').count(), 0);
 	await list(page).getByRole('button', { name: 'Back to DMs' }).click();

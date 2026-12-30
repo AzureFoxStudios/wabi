@@ -432,7 +432,7 @@ mod tests {
         assert_eq!(desk.look(1, &has(&next), None, 12)["list"]["chats"], json!([]));
         desk.bring(1, names(None, vec![chat("c", "Corn")], vec![]), 12).unwrap();
         let last = desk.look(1, &has(&next), None, 12);
-        assert_eq!((last["list"]["chats"][0]["key"].as_str(), &last["list"]["gone"]), (Some("c"), &json!(["a", "b"])));
+        assert_eq!((last["list"]["chats"][0]["key"].as_str(), &last["list"]["gone"]), (Some("c"), &json!(["a"])), "b was told already");
     }
 
     #[test]

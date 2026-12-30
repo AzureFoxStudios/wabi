@@ -99,11 +99,11 @@ export async function lastWords(t3, threadId, run, after) {
 export const noOrders = (old = {}) => ({ jobs: old.jobs ?? [], told: old.told ?? [], computerId: old.computerId ?? randomUUID(), from: [], folders: [], model: null });
 
 export class Desk {
-	constructor({ state, wabi, t3, save, say, log, SignedOut, limits = readLimits }) {
+	constructor({ state, wabi, t3, save, say, log, SignedOut, limits = readLimits, shown = { read: () => ({ show: null, told: true }) } }) {
 		Object.assign(this, { state, wabi, t3, save: () => save(state), say, log, SignedOut, limits });
 		state.dispatch.jobs ??= [];
 		state.dispatch.told ??= [];
-		this.reader = new Reader({ state, t3, log, SignedOut });
+		this.reader = new Reader({ shown, t3, log, SignedOut });
 		this.updates = []; this.projects = []; this.sessions = []; this.lookedAt = 0;
 	}
 	get set() { return this.state.dispatch; }
@@ -141,10 +141,11 @@ export class Desk {
 		const limits = this.limits();
 		this.warn(limits);
 		const sent = this.updates.slice(0, 50);
-		const brought = await this.reader.bring();
+		const report = { computerId: this.set.computerId, projects: this.projects.slice(0, 50), sessions: this.sessions.slice(0, 100), limits, updates: sent };
+		const brought = await this.reader.bring(Buffer.byteLength(JSON.stringify(report)));
 		let requests, chats;
 		try {
-			({ requests, chats } = await this.wabi.tool('sync_computer', { report: { computerId: this.set.computerId, projects: this.projects.slice(0, 50), sessions: this.sessions.slice(0, 100), limits, updates: sent }, chats: brought }));
+			({ requests, chats } = await this.wabi.tool('sync_computer', { report, chats: brought }));
 		} catch (error) {
 			this.reader.unsure();
 			if (!error.refused) throw error;

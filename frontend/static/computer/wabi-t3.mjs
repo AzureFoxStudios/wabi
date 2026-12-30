@@ -11,9 +11,10 @@ import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { asObject, chooseDispatch, Desk, effortIn, effortNow, effortOf, limitsText, noOrders, readLimits, setEffort, webLink, withEffort } from './dispatch.mjs';
-import { chooseShown, everyChat, newestFirst, RUNNING, written } from './chats.mjs';
+import { chooseShown, everyChat, newestFirst, RUNNING, Shown, written } from './chats.mjs';
 
 const FILE = process.env.WABI_T3_STATE || join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'wabi-t3', 'state.json');
+const SHOWN = new Shown(join(dirname(FILE), 'shown.json'));
 const UNIT = 'wabi-t3.service';
 const SELF = fileURLToPath(import.meta.url);
 /** How this file is started again: nothing is put on the PATH. */
@@ -177,7 +178,7 @@ export class Bridge {
 		// Limits are reported from the start. Orders need `dispatch`: until then no AI may give one.
 		state.dispatch ??= noOrders();
 		this.busyUntil = Date.now();
-		this.desk = new Desk({ state, wabi, t3, save, log, SignedOut, say: (text) => this.say(text) });
+		this.desk = new Desk({ state, wabi, t3, save, log, SignedOut, shown: SHOWN, say: (text) => this.say(text) });
 	}
 	say(text) { this.state.outbox.push(...split(text)); save(this.state); }
 
@@ -600,12 +601,12 @@ async function main([command = 'help', ...rest]) {
 			if (given.trim() && !link) throw new Error('There is no Wabi address in that.');
 			// Before anything is asked in Wabi: without T3 Code there is nothing to connect.
 			const local = t3Address();
-			if (link) { const { t3, project, dispatch, show } = state; const wabi = await signIn(link, openPage); if (state.wabi?.url !== link) { for (const key of Object.keys(state)) delete state[key]; Object.assign(state, { t3, project, ...(dispatch ? { dispatch } : {}), ...(show ? { show } : {}) }); } state.wabi = wabi; save(state); console.log('Connected to Wabi.'); }
+			if (link) { const { t3, project, dispatch } = state; const wabi = await signIn(link, openPage); if (state.wabi?.url !== link) { for (const key of Object.keys(state)) delete state[key]; Object.assign(state, { t3, project, ...(dispatch ? { dispatch } : {}) }); SHOWN.write(null); } state.wabi = wabi; save(state); console.log('Connected to Wabi.'); }
 			if (!state.wabi) throw new Error('An address is needed.');
 			console.log('Now T3 Code. "Supervised" asks you before anything is changed. It cannot pass work to a session that has more rights than that; for those, choose "Auto".');
 			state.t3 = await signIn(local, openPage); save(state); console.log('Connected to T3 Code.');
 			if (!state.project) await chooseProject(state, null, ask);
-			await chooseShown(state, new Door('T3 Code', state, 't3'), SignedOut, ask, save);
+			await chooseShown(SHOWN, new Door('T3 Code', state, 't3'), SignedOut, ask);
 			if (process.platform === 'linux') { startWithComputer(); console.log('What is left of your AIs shows in Wabi within a minute.'); }
 			else console.log(`Leave a window open with this running:\n  ${RUN} run\nStarting by itself with the computer is there on Linux only for now.`);
 			console.log(`\nTo let one of your AIs pass work to the GPT sessions here:\n  ${RUN} dispatch`);
@@ -618,7 +619,7 @@ async function main([command = 'help', ...rest]) {
 			if (process.platform === 'linux' && existsSync(join(homedir(), '.config/systemd/user', UNIT))) service('try-restart', UNIT);
 		} else if (command === 'show') {
 			if (!state.wabi || !state.t3) throw new Error(`Run this first: ${RUN} setup`);
-			await chooseShown(state, new Door('T3 Code', state, 't3'), SignedOut, ask, save);
+			await chooseShown(SHOWN, new Door('T3 Code', state, 't3'), SignedOut, ask);
 			if (process.platform === 'linux' && existsSync(join(homedir(), '.config/systemd/user', UNIT))) service('try-restart', UNIT);
 		} else if (command === 'run') {
 			if (!state.wabi || !state.t3 || !state.project) throw new Error(`Run this first: ${RUN} setup`);

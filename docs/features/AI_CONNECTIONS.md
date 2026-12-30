@@ -333,7 +333,7 @@ The member's AIs, their own and the shared ones they signed in to, then have the
 - **Your computer** in the DMs shows the same chats as a list, who needs you on top, and reads one beside it. Reading only:
   you write in T3 Code. This is what holds there:
   - The program asks once, at setup, which projects may show (all, some, none). `wabi-t3.mjs show` changes it. Until it was
-    asked, none is shown. A chat that is not on the list cannot be read through Wabi, whoever asks.
+    asked, none is shown. A new choice holds from the next call on, also while the program runs: Wabi first drops the old list. A chat that is not on the list cannot be read through Wabi, whoever asks.
   - Names go to the server only while you have the list open, the text of a chat only while you have that chat open.
     Both are kept in memory and never written down. A text is dropped when you close its chat, or 75 seconds after
     the page stopped asking; the names when the server restarts or you hide them on the computer.
