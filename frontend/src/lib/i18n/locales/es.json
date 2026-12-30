@@ -1735,6 +1735,7 @@
     "add_layer": "Añadir capa",
     "add_vector": "+ Vectorial",
     "add_paint": "+ Pintura",
+    "no_more_layers": "Una pizarra puede tener {count} capas. Elimina una para añadir otra.",
     "selected_layer": "Capa seleccionada",
     "layer_opacity_percent": "Opacidad de la capa (%)",
     "blend": "Mezcla",
