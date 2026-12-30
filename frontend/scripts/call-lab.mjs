@@ -72,7 +72,8 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 		return { id: body.user.id, name: body.user.username, token: body.accessToken, refresh: body.refreshToken, origin: server.origin };
 	}
 
-	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false } = {}) {
+	/** `direct: false`: an app that has no connections from browser to browser, as the Linux app. */
+	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false, direct = true } = {}) {
 		if (old) {
 			assert.ok(oldRoot, 'WABI_CALL_TEST_OLD_APP names no older copy of the app');
 			oldApp ??= await serveOld(oldRoot);
@@ -80,7 +81,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 		// One after another: a new server refuses two first accounts at the same moment.
 		account ??= await (registering = registering.catch(() => undefined).then(() => guest ? visitor(name) : api.register(name)));
 		const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ['microphone', 'camera'] });
-		await context.addInitScript(({ account, route, guest, relayOnly }) => {
+		await context.addInitScript(({ account, route, guest, relayOnly, direct }) => {
 			const scope = encodeURIComponent(account.origin);
 			sessionStorage.setItem(`wabi_auth_token:${scope}`, account.token);
 			if (account.refresh) sessionStorage.setItem(`wabi_refresh_token:${scope}`, account.refresh);
@@ -96,7 +97,8 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 				constructor(config, ...rest) { super(relayOnly ? { ...config, iceTransportPolicy: 'relay' } : config, ...rest); window.__peers.push(this); }
 				setConfiguration(config) { super.setConfiguration(relayOnly ? { ...config, iceTransportPolicy: 'relay' } : config); }
 			};
-		}, { account, route, guest, relayOnly });
+			if (!direct) delete window.RTCPeerConnection;
+		}, { account, route, guest, relayOnly, direct });
 		const page = await context.newPage();
 		page.setDefaultTimeout(30_000);
 		page.setDefaultNavigationTimeout(90_000);
@@ -176,6 +178,22 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 				return [...new Set([...(c.callSessionManager.get(channelId)?.participants ?? []), ...read(c.activeCalls), ...read(c.screenShares)].map((one) => one.userId)
 					.concat([...read(selectedRemoteVideo).keys()].map((key) => key.split(':')[0])))];
 			}, channelId),
+			enter: (room) => me.call('joinVoiceChannel', room),
+			leave: (room) => me.call('leaveVoiceChannel', room),
+			/** What stands on this person's call screen: its title, the number of people it names, and everybody there with whether
+			 *  a picture of them moves and whether they are marked as speaking. */
+			screen: () => page.evaluate(async () => {
+				(await import('/src/lib/calling.ts')).openChannelCallPanel();
+				await new Promise((resolve) => setTimeout(resolve, 100));
+				const text = (within, what) => within.querySelector(what)?.textContent.trim().replace(/\s+/g, ' ') ?? null;
+				const all = [...document.querySelectorAll('.call-stage :is(.media-tile, .cstage-person, .cstage-chip, .cstage-tile)')];
+				const seen = (one) => one.querySelector('video')?.getVideoPlaybackQuality().totalVideoFrames ?? 0, before = all.map(seen);
+				await new Promise((resolve) => setTimeout(resolve, 500));
+				return { title: text(document, '.call-head__title'), count: text(document, '.call-head__meta'), people: all.map((one, i) => ({
+					name: text(one, '.name > span, .cstage-person__name, .cstage-chip__name, .cstage-tile-label'),
+					...(one.querySelector('video') ? { moves: seen(one) > before[i] + 2 } : {}), ...(one.classList.contains('speaking') ? { speaking: true } : {}),
+					...(text(one, '.away, .cstage-person__state') ? { says: text(one, '.away, .cstage-person__state') } : {}) })) };
+			}),
 			ring: (other, video = false) => me.call('startCall', other.stable, video, { scope: 'dm', displayName: other.name }),
 			incoming: page.locator('.incoming-call-modal'),
 			answer: () => me.incoming.getByRole('button', { name: 'Answer' }).click(),
@@ -232,6 +250,18 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 		return me;
 	}
 
+	/** A voice room of the first person's, with everybody a member. */
+	async function room(owner, ...others) {
+		const asked = async (one, path, body) => {
+			const { status, body: answer } = await api(path, { token: one.account.token, body });
+			assert.equal(status, 200, `${one.name} ${path}: ${JSON.stringify(answer)}`);
+			return answer;
+		};
+		const { id } = await asked(owner, '/channels', { name: `room-${Math.random().toString(36).slice(2, 8)}`, channel_type: 'voice' });
+		for (const one of others) await asked(one, `/channels/${id}/join`);
+		return id;
+	}
+
 	/** Two people in a connected direct call. */
 	async function connect(caller, callee, video = false) {
 		await caller.ring(callee, video);
@@ -247,7 +277,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 		});
 	}
 
-	return { server, api, browser, person, connect, ended,
+	return { server, api, browser, person, room, connect, ended,
 		stop: async () => { await browser.close(); await app.stop(); await oldApp?.stop(); await server.stop(); } };
 }
 
