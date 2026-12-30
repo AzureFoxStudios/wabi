@@ -897,6 +897,10 @@
 	.work__by:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 	@media (pointer: coarse) {
 		.creator-chip { height: 44px; }
+		.gallery-hide { min-height: 44px; }
+		.gallery-channel :global(.w-seg > button) { min-width: 44px; }
+		/* Room for what a finger can press under the picture, or the strip scrolls up and down as well. */
+		.strip { padding-bottom: 14px; }
 		.work__more { margin: -13px -8px; }
 		.work__by { min-width: 44px; margin-block: -14px; padding-block: 14px; text-align: start; }
 	}

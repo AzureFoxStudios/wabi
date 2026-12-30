@@ -464,6 +464,7 @@
 	.said__by b { color: var(--ink, var(--w-mute)); font: var(--w-t-caption); }
 	.compose { display: flex; flex: none; align-items: flex-end; gap: 8px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: var(--w-bw) solid var(--w-line); }
 	.compose textarea { min-height: 52px; font: var(--w-t-ui); }
+	.compose button { min-width: 44px; }
 
 	@media (max-width: 800px) {
 		.step { top: auto; bottom: 12px; translate: none; }

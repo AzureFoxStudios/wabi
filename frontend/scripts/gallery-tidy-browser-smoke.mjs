@@ -624,6 +624,7 @@ try {
 			await picture(phone, `phone-${language}`);
 			assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${language}: nothing sticks out`);
 			assert.deepEqual(await tooSmall(phone, '.gallery-channel'), [], language);
+			assert.ok(await phone.locator('.strip').evaluate((strip) => strip.scrollHeight <= strip.clientHeight), 'the newest works only scroll sideways');
 			await phone.locator('.works .gallery-card[data-work]').last().tap();
 			await viewer(phone).waitFor();
 			await picture(phone, `phone-viewer-${language}`);
