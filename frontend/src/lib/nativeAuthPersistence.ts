@@ -5,7 +5,7 @@ import { setRefreshToken } from '$lib/api/authRefresh';
 import {
 	clearPlaintextPersistentAuthTokenForMigration,
 	getPlaintextPersistentAuthTokenForMigration,
-	setAuthToken, getAuthToken, authSessionGeneration, markNativeAuthRemembered
+	setAuthToken, getAuthToken, authSessionGeneration, markNativeAuthRemembered, sameSignIn, setPersistentAuthToken
 } from '$lib/authSession';
 
 import { nativeAuthQueue } from './nativeAuthQueue';
@@ -68,7 +68,13 @@ export async function hydrateNativePersistentAuthToken(serverUrl?: string | null
 		}
 		if (!current()) return;
 		if (nativeBundle?.accessToken) {
-			if (accessBefore && accessBefore !== legacyToken) return;
+			if (accessBefore && accessBefore !== legacyToken) {
+				// The page was loaded again while the app runs. This is the sign-in the store remembers, so what
+				// it is renewed to belongs there too: a used refresh token would sign the person out at the next start.
+				if (accessBefore === nativeBundle.accessToken) markNativeAuthRemembered(serverScope);
+				else if (sameSignIn(accessBefore, nativeBundle.accessToken)) setPersistentAuthToken(accessBefore, serverScope);
+				return;
+			}
 			setAuthToken(nativeBundle.accessToken, serverScope);
 			setRefreshToken(nativeBundle.refreshToken || null, serverScope);
 			markNativeAuthRemembered(serverScope);

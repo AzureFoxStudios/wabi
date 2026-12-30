@@ -17,6 +17,7 @@ Object.defineProperty(globalThis, 'document', { value: {}, configurable: true })
 const { clearAuthSession, getAuthToken, setAuthToken, setPersistentAuthToken, setGuestSessionId, setTemporaryGuestSession, isTemporaryGuestSession, setGuestStaysUntil, guestStays } = await import('./authSession');
 const { getRefreshToken, setRefreshToken, tryRefresh } = await import('./api/authRefresh');
 const { hydrateNativePersistentAuthToken } = await import('./nativeAuthPersistence');
+const { nativeAuthQueue } = await import('./nativeAuthQueue');
 const scope = 'https://mobile.example';
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(r => resolve = r); return { promise, resolve }; }
 
@@ -80,6 +81,42 @@ test('remembered refresh rotation persists the pair to its original Authority', 
 	finally { globalThis.fetch = previousFetch; }
 	expect(writes).toEqual([{ serverScope: scope, accessToken: 'access-2', refreshToken: 'refresh-2' }]);
 	expect(localStorage.getItem(`wabi_persisted_auth_token:${encodeURIComponent(scope)}`)).toBeNull();
+});
+
+// REAL BUG. The page is loaded again with every change of server. After that the app no longer knew
+// that this sign-in is a remembered one, kept no renewal, and the next start of the app found a
+// refresh token that had been used: signed out, on every device of that sign-in.
+/** A token that names its sign-in, as the server makes them. */
+const tokenOf = (signIn: string, turn: number, sub = 1) => `h.${btoa(JSON.stringify({ sub, jti: `${signIn}.${turn}` })).replace(/=+$/, '')}.s`;
+async function afterAReload(server: string, session: [string, string], stored: [string, string]) {
+	const writes: unknown[] = [];
+	nativeCall = async (command, args) => {
+		if (command === 'secure_auth_get') return { accessToken: stored[0], refreshToken: stored[1] };
+		if (command === 'secure_auth_set') writes.push([args.accessToken, args.refreshToken]);
+		return null;
+	};
+	setAuthToken(session[0], server); setRefreshToken(session[1], server); // what a reload leaves
+	await hydrateNativePersistentAuthToken(server);
+	await nativeAuthQueue.settled(server);
+	const before = writes.splice(0);
+	const previousFetch = globalThis.fetch;
+	globalThis.fetch = (async () => Response.json({ accessToken: 'renewed', refreshToken: 'refresh-9' })) as unknown as typeof fetch;
+	try { expect(await tryRefresh(server)).toBe(true); } finally { globalThis.fetch = previousFetch; }
+	await nativeAuthQueue.settled(server);
+	expect(getAuthToken(server)).toBe('renewed');
+	return { before, renewal: writes };
+}
+test('after a reload, what the remembered sign-in is renewed to still reaches the store', async () => {
+	expect(await afterAReload('https://same.example', [tokenOf('a', 1), 'refresh-1'], [tokenOf('a', 1), 'refresh-1']))
+		.toEqual({ before: [], renewal: [['renewed', 'refresh-9']] });
+});
+test('a pair that was renewed without the store knowing is put there at the next load', async () => {
+	expect(await afterAReload('https://newer.example', [tokenOf('a', 2), 'refresh-2'], [tokenOf('a', 1), 'refresh-1']))
+		.toEqual({ before: [[tokenOf('a', 2), 'refresh-2']], renewal: [['renewed', 'refresh-9']] });
+});
+test('a second sign-in that was not to be remembered stays out of the store', async () => {
+	expect(await afterAReload('https://other.example', [tokenOf('b', 1), 'refresh-b'], [tokenOf('a', 1), 'refresh-1']))
+		.toEqual({ before: [], renewal: [] });
 });
 
 test('session cleanup retains the temporary guest cleanup', async () => {

@@ -84,7 +84,7 @@ function signInIdOf(claims: { jti?: unknown } | null): string | null {
  * belong to somebody else, or to a second sign-in. Tokens that do not say whose they are count as
  * the same, as they always did.
  */
-function sameSignIn(a: string, b: string): boolean {
+export function sameSignIn(a: string, b: string): boolean {
 	if (a === b) return true;
 	const [first, second] = [tokenClaims(a), tokenClaims(b)];
 	const [firstId, secondId] = [signInIdOf(first), signInIdOf(second)];
