@@ -1,0 +1,113 @@
+// A project's header is one row: its name, its pages, then search, settings and the arrow for the room's bar.
+// On a computer nothing wraps, nothing lies over anything else and no page is cut off, in every language,
+// with a long name, and beside the panel: where it gets tight, Project tools and Resources become one "More".
+// On a phone the pages scroll, and "More" stays in sight.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { chromium } from 'playwright';
+import { startApp } from './signed-in-page.mjs';
+
+const LONG = 'Autumn market with stalls, permits and everything for the opening weekend';
+const app = await startApp(chromium);
+const errors = [], wrong = [];
+try {
+	const mina = await app.api.register('Mina');
+	const make = async (name, channel_type, description) => {
+		const { status, body } = await app.api('/channels', { token: mina.token, body: { name, channel_type, description } });
+		assert.equal(status, 200, `${name}: ${status} ${JSON.stringify(body)}`);
+		return body.channelId ?? body.channel_id ?? body.id ?? body.channel?.channelId ?? body.channel?.id;
+	};
+	const room = await make('Market stall', 'planning', 'Everything for the stall on Saturday');
+	await make(LONG, 'planning');
+	await make('Stall website', 'lore');
+	for (const title of ['Order paper bags', 'Paint the sign']) await app.api(`/projects/${room}/tasks`, { token: mina.token, body: { operationId: randomUUID(), title, status: 'todo', priority: 'medium' } });
+
+	/** What the header looks like: its rows, what is cut off and what lies over something else. */
+	const look = (page) => page.locator('.project-mast').evaluate((mast) => {
+		const box = (node) => node.getBoundingClientRect();
+		const strip = mast.querySelector('.project-tabs');
+		const pages = [...strip.querySelectorAll('button')], tools = [...mast.querySelectorAll('.search-project, .project-tools button')];
+		const name = mast.querySelector('.project-name__text');
+		const parts = [name, ...pages, ...tools].filter(Boolean);
+		const label = (node) => node.getAttribute('aria-label') ?? node.textContent.trim();
+		return {
+			height: Math.round(box(mast).height), stage: Math.round(box(mast).width), name: name && name.clientWidth, whole: name && name.scrollWidth,
+			scrolls: strip.scrollWidth - strip.clientWidth, folded: strip.classList.contains('folded'), menus: pages.filter((node) => node.matches('.view-group')).map(label),
+			last: Math.round(box(strip).right - box(pages.at(-1)).right),
+			tall: parts.filter((node) => node.getClientRects().length > 1 || box(node).height > box(mast).height).map(label),
+			outside: [name, ...tools].filter(Boolean).filter((node) => box(node).right > box(mast).right || box(node).left < box(mast).left).map(label),
+			over: parts.slice(1).filter((node, n) => box(node).left < box(parts[n]).right - 1).map(label),
+			page: document.documentElement.scrollWidth - innerWidth
+		};
+	});
+	async function go(page, name) {
+		const strip = page.locator('.project-tabs');
+		for (let tries = 0; tries < 6; tries++) {
+			const channels = page.locator('.mobile-bottom-nav').getByRole('button', { name: 'Channels', exact: true });
+			if (await channels.isVisible()) await channels.click();
+			await page.locator('.channel-sidebar-container').getByText(name, { exact: true }).filter({ visible: true }).first().click({ timeout: 4000 }).catch(() => {});
+			if (await strip.waitFor({ timeout: 3000 }).then(() => true, () => false)) return;
+		}
+		assert.fail(`${name} does not open`);
+	}
+	for (const [width, height, panel] of [[1920, 1000, false], [1440, 900, false], [1440, 900, true], [1100, 800, false], [1100, 800, true], [820, 900, false], [390, 844, false]]) {
+		const phone = width < 600;
+		const context = await app.device({ viewport: { width, height }, deviceScaleFactor: 1, hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
+		const page = await app.tab(context, mina);
+		page.on('pageerror', (error) => errors.push(`${width}: ${error.message}`));
+		for (const [short, name] of [['short', 'Market stall'], ['long', LONG], ['lore', 'Stall website']]) {
+			await app.setLanguage(page, 'en');
+			await go(page, name);
+			const beside = page.locator('[data-panel-id][aria-pressed="true"]').first();
+			if (!phone && !panel && await beside.isVisible()) await beside.click();
+			if (!phone && panel && !(await beside.isVisible())) await page.locator('[data-panel-id]').first().click();
+			for (const code of ['en', 'es', 'th']) {
+				await app.setLanguage(page, code);
+				await page.waitForTimeout(250);
+				const at = `${width}${panel ? '-panel' : ''}-${short}-${code}`, seen = await look(page);
+				if (process.env.WABI_HEADER_SIZES) console.log(at, JSON.stringify(seen));
+				await app.picture(page, `header-${at}`);
+				const bad = (what) => wrong.push(`${at}: ${what} ${JSON.stringify(seen)}`);
+				if (seen.height > 57 || seen.tall.length) bad('more than one row');
+				if (seen.outside.length || seen.page > 0) bad('something runs off the side');
+				if (seen.last < -1) bad('the last menu is cut off');
+				if (seen.menus.length !== (seen.folded ? 1 : 2)) bad('the menus are not there');
+				if (phone) continue;
+				if (seen.scrolls > 1 || seen.over.length) bad('a page is cut off');
+				if (seen.name < Math.min(seen.whole, width < 1000 ? 100 : seen.folded ? 160 : 200) - 1) bad('the name is hard to read');
+			}
+		}
+		if (phone) {
+			const strip = page.locator('.project-tabs');
+			await app.setLanguage(page, 'en');
+			await strip.getByRole('button', { name: 'Discussion', exact: true }).tap();
+			await page.waitForTimeout(250);
+			const [open, more] = await Promise.all(['Discussion', 'More'].map((name) => strip.getByRole('button', { name, exact: true }).boundingBox()));
+			await app.picture(page, 'header-390-discussion');
+			assert(open.x + open.width <= more.x + 1, 'the open page is under "More"');
+		}
+		await context.close();
+	}
+	assert.deepEqual(wrong, []);
+
+	// Both menus are in "More", it opens a page and wears its name, and a wider window gives both back.
+	const context = await app.device({ viewport: { width: 1100, height: 800 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+	const page = await app.tab(context, mina);
+	await app.setLanguage(page, 'es');
+	await go(page, 'Stall website');
+	await app.setLanguage(page, 'en');
+	await page.setViewportSize({ width: 1000, height: 800 });
+	const strip = page.locator('.project-tabs');
+	await strip.getByRole('button', { name: 'More', exact: true }).click();
+	assert.deepEqual((await page.getByRole('menuitemradio').allTextContents()).map((name) => name.trim()), ['Decisions', 'Reviews', 'Workroom', 'Automations', 'Wiki', 'Forum', 'Gallery']);
+	await app.picture(page, 'header-more');
+	await page.getByRole('menuitemradio', { name: 'Decisions', exact: true }).click();
+	await strip.getByRole('button', { name: 'Decisions', exact: true }).waitFor();
+	assert.equal(await strip.locator('[aria-current="page"]').count(), 1);
+	await page.setViewportSize({ width: 1920, height: 800 });
+	await strip.getByRole('button', { name: 'Resources', exact: true }).waitFor();
+	await strip.getByRole('button', { name: 'Decisions', exact: true }).waitFor();
+	assert.match(await page.locator('.project-name').getAttribute('title'), /^Stall website/);
+	assert.deepEqual(errors, []);
+	console.log('ok  one row at every width, in English, Spanish and Thai, with nothing cut off');
+} catch (error) { await app.failed(); throw error; } finally { await app.stop(); }

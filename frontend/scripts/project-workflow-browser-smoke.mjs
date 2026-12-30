@@ -123,7 +123,7 @@ try {
 	ok('an AI can suggest but not agree or start a blocked card, and its idea shows up without a reload');
 
 	await needs.getByRole('button', { name: 'Agree: Who lays the floor?' }).click();
-	await needs.getByText('No pending questions, reviews or suggestions.').waitFor();
+	await needs.waitFor({ state: 'detached' });
 	await view(hana, 'Decisions');
 	const agreed = hana.locator('.decision[data-state="approved"]');
 	await agreed.filter({ hasText: 'The tile shop' }).getByText('Agreed by hana', { exact: false }).waitFor();
