@@ -45,6 +45,7 @@
 			{#if acts.edit}<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={acts.edit}>{$_('delivery.edit')}</button>{/if}
 			{#if acts.copy}<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={acts.copy}>{$_('delivery.copy')}</button>{/if}
 			{#if acts.remove}<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={acts.remove}>{$_('delivery.remove')}</button>{/if}
+			{#if acts.discard}<button type="button" class="w-btn w-btn--quiet w-btn--sm" onclick={acts.discard}>{$_('common.discard')}</button>{/if}
 		</div>
 	{/if}
 {/if}

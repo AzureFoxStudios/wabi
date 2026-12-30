@@ -11,8 +11,9 @@
   import { isTauriRuntime } from '$lib/tauri-platform';
   import { getWabiDB } from '$lib/wabidb';
   import { groupMembership } from '$lib/groupAccess';
+  import { refusedEdits } from '$lib/messageEdits';
   import { unsentMessages } from '$lib/unsentMessages';
-  import type { QueuedAction, ScopeStatus } from '$lib/wabidb/types';
+  import type { EditPayload, QueuedAction, ScopeStatus } from '$lib/wabidb/types';
   import Icon from './ui/Icon.svelte';
   import UnsentMessagesList from './UnsentMessagesList.svelte';
 
@@ -31,8 +32,9 @@
   /** The member-facing scopes: chat sends can be switched; required app actions are a fact. */
   const chatScope = $derived(scopes.find((scope) => scope.scopeId === 'corechat') ?? null);
   const otherScopes = $derived(scopes.filter((scope) => scope.scopeId !== 'corechat' && scope.scopeId !== 'system' && scope.userControl !== 'always'));
-  /** Everything but this account's messages, which have a list of their own. */
-  const actions = $derived(queue.filter((action) => !$unsentMessages.some(({ id }) => id === action.id)));
+  /** Everything but what has a place in the list below: this account's messages, and its edits that were not saved. */
+  const actions = $derived(queue.filter((action) => !$unsentMessages.some(({ id }) => id === action.id)
+    && !(action.type === 'edit-message' && action.status === 'failed' && (action.payload as EditPayload).messageId in $refusedEdits)));
   const failed = $derived(actions.filter((action) => action.status === 'failed'));
   const pending = $derived(actions.length - failed.length);
   const canRetry = $derived(failed.some((action) => action.retryable !== false && action.attemptedAt === undefined));

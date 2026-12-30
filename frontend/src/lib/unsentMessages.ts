@@ -4,7 +4,8 @@
  * became of one whose answer never came, and says so when nobody has that room open.
  *
  * It never sends anything by itself: the server does not recognise a message that comes twice, so
- * sending one again is its writer's decision (`sendAgain`).
+ * sending one again is its writer's decision (`sendAgain`). Edits can go twice; they have a module of
+ * their own (messageEdits.ts), which this one starts and which waits for the same rooms.
  */
 import { derived, get, writable, type Readable } from 'svelte/store';
 import type { Message } from './socket-types';
@@ -12,7 +13,7 @@ import type { MessageType } from '../../../packages/wabi-protocol/src/generated/
 import type { MessagePayload, QueuedAction } from './wabidb/types';
 import { getWabiDB, openWabiDB } from './wabidb';
 import { MESSAGE_QUEUE_ACTIONS } from './wabidb/queue/groupPolicy';
-import { getSocket } from './socketConnection';
+import { connected, getSocket } from './socketConnection';
 import { channels, currentChannel, joinChannel } from './channelStore';
 import { groupMembership } from './groupAccess';
 import { currentUser } from './presenceStore';
@@ -20,10 +21,11 @@ import { inRuns, roomsInView, runsOf } from './historyRuns';
 import { isLocalRow, isStoredRow } from './historyWindow';
 import { isOwnMessage, messageDeliveries, UNCONFIRMED_MESSAGE, type MessageSettlement } from './messageDelivery';
 import { prepareIncomingE2eeMessage } from './e2ee';
-import { E2EE_READ, isE2eeEnvelopeText, keepE2eeRead, sealedBesideWords, sealedFields } from './e2eeEnvelope';
+import { isE2eeEnvelopeText, keepE2eeRead, sealedBesideWords, sealedFields, wireTextOf } from './e2eeEnvelope';
 import { refusalReason, sendRefusalText } from './limitRefusal';
+import { _editsWithoutRoom, _readEdits, _repaintEdits, _roomsWithEdits, _withoutItsEdit } from './messageEdits';
 import {
-	channelMessages, NO_ANSWER_YET, sendMessage, whenUnanswered, _removeOptimisticMessage, _updateOptimisticMessage, type SendMessageResult
+	channelMessages, NO_ANSWER_YET, sendMessage, whenDeleting, whenUnanswered, _removeOptimisticMessage, _updateOptimisticMessage, type SendMessageResult
 } from './messageStore';
 
 /** How long is waited for what, in milliseconds. */
@@ -89,14 +91,16 @@ async function read(here: boolean): Promise<void> {
 /** Follow the queue from now on. Returns the way to stop. */
 export function followUnsentMessages(): () => void {
 	whenUnanswered(askTheRoom);
+	whenDeleting(_withoutItsEdit);
 	const failed = (error: unknown) => console.warn('[queue] Could not read what waits on this device', error);
 	/** Signed in just now, or the page is new: the rooms can be here before the queue has been read. */
-	const start = () => void read(false).then(_askAboutUnanswered).catch(failed);
+	const readAll = (here: boolean) => Promise.all([read(here), _readEdits(here)]);
+	const start = () => void readAll(false).then(_askAboutUnanswered).catch(failed);
 	let over = false;
 	let stop: Array<() => void> = [];
 	void openWabiDB().then((db) => {
 		if (over) return;
-		stop = [db.onChange((here) => void read(here).catch(failed)), groupMembership.onContextChanged(start)];
+		stop = [db.onChange((here) => void readAll(here).catch(failed)), groupMembership.onContextChanged(start), connected.subscribe(_repaintEdits)];
 		start();
 	}).catch(failed);
 	return () => { over = true; stop.forEach((end) => end()); };
@@ -180,7 +184,7 @@ const mediaOf = (message: Message): string => [...new Set([message.fileUrl, mess
 	...(message.files ?? []).map((file) => file.fileUrl)].filter(Boolean).map(lastPart))].sort().join('\n');
 /** Whether the server's copy is what this row was sent as. An envelope exists only once. */
 function isTheSame(stored: Message, row: Message): boolean {
-	const envelope = (row as { [E2EE_READ]?: { envelope: string } })[E2EE_READ]?.envelope ?? row.text;
+	const envelope = wireTextOf(row);
 	return stored.text === envelope && (isE2eeEnvelopeText(envelope) || mediaOf(stored) === mediaOf(row));
 }
 
@@ -237,20 +241,22 @@ function askTheRoom(channelId: string, sock: object): void {
 	}, patience.ask);
 }
 
-/** Signed in, and the list of rooms is here: find out about every message without an answer. */
+/** Signed in, and the list of rooms is here: find out about every message without an answer, and about every edit. */
 export function _askAboutUnanswered(): void {
 	if (!groupMembership.ready()) return;
 	const open = new Set([get(currentChannel), ...roomsInView()]);
 	const undecided = get(kept).filter(isUndecided).map(of);
-	for (const channelId of new Set(undecided.map((message) => message.channelId))) {
+	const edited = new Set(_roomsWithEdits());
+	for (const channelId of new Set([...undecided.map((message) => message.channelId), ...edited])) {
 		if (!get(channels).some((channel) => channel.id === channelId)) {
 			for (const message of undecided) if (message.channelId === channelId) notConfirmed(channelId, message.clientMessageId);
-		} else if (arrivedOver.sock === getSocket() && arrivedOver.rooms.has(channelId)) {
-			_roomArrived(channelId, (get(channelMessages)[channelId] ?? []).filter(isStoredRow));
-		} else if (!open.has(channelId)) {
-			// One that somebody has open comes by itself.
-			joinChannel(channelId);
+			_editsWithoutRoom(channelId);
+			continue;
 		}
+		const isHere = arrivedOver.sock === getSocket() && arrivedOver.rooms.has(channelId);
+		if (isHere) _roomArrived(channelId, (get(channelMessages)[channelId] ?? []).filter(isStoredRow));
+		// One that somebody has open comes by itself. An edit needs what the server has now.
+		if (isHere ? edited.has(channelId) : !open.has(channelId)) joinChannel(channelId);
 	}
 }
 

@@ -1,4 +1,4 @@
-import type { MessagePayload, WabiDB, WabiDBOptions, OfflineScopeDescriptor, ScopeStatus, QueuedAction, QueueFilter, StorageReport, Query } from './types';
+import type { EditPayload, MessagePayload, WabiDB, WabiDBOptions, OfflineScopeDescriptor, ScopeStatus, QueuedAction, QueueFilter, StorageReport, Query } from './types';
 import { initScopeRegistry, registerScope, enableScope, disableScope, listScopes } from './scopes/registry';
 import { QueueManager } from './queue/manager';
 import type { MessageSettlement } from '$lib/messageDelivery';
@@ -76,6 +76,8 @@ class WabiDBImpl implements WabiDB {
 	async claimMessage(actionId: string): Promise<boolean> { return this.queue.claimMessage(actionId); }
 	async releaseMessage(actionId: string): Promise<void> { return this.queue.releaseMessage(actionId); }
 	async noteAttempt(payload: MessagePayload): Promise<void> { return this.queue.noteAttempt(payload); }
+	async keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean): Promise<void> { return this.queue.keepEdit(payload, was, attempted); }
+	async settleEdit(payload: EditPayload, refused?: { error: string; reason?: string }): Promise<void> { return this.queue.settleEdit(payload, refused); }
 	async takeMessage(channelId: string, clientMessageId: string, options?: { onlyWaiting?: boolean }): Promise<QueuedAction | null> {
 		return this.queue.takeMessage(channelId, clientMessageId, options);
 	}

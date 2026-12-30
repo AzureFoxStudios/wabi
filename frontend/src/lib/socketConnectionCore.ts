@@ -39,6 +39,7 @@ import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
 import { isLocalRow } from './historyWindow';
 import { _askAboutUnanswered, _messageArrived, _roomArrived } from './unsentMessages';
+import { _editRefused, _messageEdited, _messageWithEditGone, _roomOfEdits } from './messageEdits';
 import { inRuns, isRun, roomsInView, rowsAt, runsOf, withoutRooms } from './historyRuns';
 import { channels, currentChannel, joinChannel, descendantIds, _updatePinnedChannels, readLastChannel, persistLastChannel, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
 import { accessPolicyUpdateRefreshesRooms, type ChannelAccessPolicyUpdate } from './channelAccessEvents';
@@ -47,7 +48,7 @@ import { refreshRoleHolders } from './serverRoles';
 import { upsertBreakoutRooms, removeBreakoutRooms } from './breakoutChannels';
 import { SURFACED_SOCKET_ERRORS } from './surfacedSocketErrors';
 import { roomLeftByModerator, VOICE_REMOVED_EVENT } from './voiceRemovedNotice';
-import { channelMessages, openEnvelopes, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingEdit, settlePendingEdit, rejectPendingDelete, settlePendingDelete, forgetFilesOfMessage } from './messageStore';
+import { channelMessages, openEnvelopes, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingDelete, settlePendingDelete, forgetFilesOfMessage } from './messageStore';
 import { forgetMediaCopies } from './fileLinks/mediaCopies';
 import {
 	loadDmPreview, _awaitsHistory, _completeHistoryRequest, _applyHistoryPage, _refuseHistoryRequest, _restartHistoryRequests, _forgetHistory, _noteArrival, _dropOwnBelowGap,
@@ -1143,6 +1144,7 @@ export class SocketManager {
 			});
 			for (const key of keys) _snapshotApplied(key, sanitized, payload.hasMore === true);
 			_roomArrived(channelId, sanitized, before);
+			_roomOfEdits(channelId, sanitized, true);
 		});
 
 		on('history-loaded', (payload: {
@@ -1155,7 +1157,9 @@ export class SocketManager {
 			);
 			const put = (page: Message[]) => {
 				const request = _completeHistoryRequest(channelId, payload.requestId);
-				if (request) _applyHistoryPage(request, page, payload, mergeHistoryMessages);
+				if (!request) return;
+				_applyHistoryPage(request, page, payload, mergeHistoryMessages);
+				_roomOfEdits(channelId, page, false);
 			};
 			// The page still counts as on its way while this device opens it: the room, the account or
 			// the server may change meanwhile, and then nobody waits for it.
@@ -1243,6 +1247,7 @@ export class SocketManager {
 			forgetFilesOfMessage(payload.channelId, payload.messageId);
 			settlePendingDelete(payload.messageId);
 			_removeOptimisticMessage(payload.channelId, payload.messageId);
+			_messageWithEditGone(payload.channelId, payload.messageId);
 			_noteHistoryChange(payload.channelId, payload.messageId, 'gone');
 			_notePin(payload.channelId, payload.messageId, 'gone');
 		});
@@ -1330,11 +1335,9 @@ export class SocketManager {
 		// The toast comes from SURFACED_SOCKET_ERRORS; this undoes the refused batch on screen.
 		on('reorder-channels-error', () => rejectPendingReorder());
 
-		on('edit-error', (payload: { messageId?: string; code?: string; error?: string }) => {
+		on('edit-error', (payload: { messageId?: string; channelId?: string; code?: string; error?: string; until?: string }) => {
 			console.warn('[socket] edit-error', payload?.messageId, payload?.code, payload?.error);
-			const error = editRefusalText(payload) ?? payload?.error;
-			// No pending edit (a queued edit sent on reconnect): still say it was refused.
-			if (!payload?.messageId || !rejectPendingEdit(payload.messageId, error)) surfaceSocketError('edit-error', { error });
+			if (!_editRefused(payload ?? {})) surfaceSocketError('edit-error', { error: editRefusalText(payload) ?? payload?.error });
 		});
 
 		on('delete-error', (payload: { messageId?: string; error?: string }) => {
@@ -1344,9 +1347,10 @@ export class SocketManager {
 
 		on('message-edited', (payload: { channelId?: string; messageId?: string; newText?: string }) => {
 			if (!payload?.channelId || !payload.messageId || payload.newText === undefined) return;
-			settlePendingEdit(payload.messageId);
 			_noteHistoryChange(payload.channelId, payload.messageId, 'changed');
 			_notePin(payload.channelId, payload.messageId, 'changed');
+			// The writer has corrected it once more since, and that is what they go on seeing.
+			if (_messageEdited(payload.messageId, payload.newText)) return;
 			_updateOptimisticMessage(payload.channelId, (message) => message.id === payload.messageId, {
 				text: payload.newText,
 				isEdited: true,

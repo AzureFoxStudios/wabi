@@ -3,22 +3,26 @@
 	let field: HTMLTextAreaElement | undefined;
 	let suggestions: TextSuggestions | undefined;
 	import { _ } from '$lib/i18n';
+	import { rememberTypedEdit, typedEdit } from '$lib/messageEdits';
 	import { pasteTable } from '$lib/tablePaste';
 
+	export let messageId: string;
 	/** Initial text when entering edit mode */
 	export let editText: string;
-	/** Receives the final draft so parent does not need two-way bind through rest-props. It closes this form once the edit is on its way. */
-	export let onSave: (text: string) => Promise<unknown>;
+	/** Receives the final draft so parent does not need two-way bind through rest-props. It closes this form once the edit is on its way, and says so. */
+	export let onSave: (text: string) => Promise<boolean>;
 	export let onCancel: () => void;
 
 	// Local draft — never relies on bind:editText through MessageItem rest props.
 	// Only reseed when the parent hands us a new seed (different message / reopen).
-	let draft = editText;
+	// The row can go and come back while somebody writes here: what they typed is still there then.
+	let draft = typedEdit(messageId) ?? editText;
 	let lastSeed = editText;
 	$: if (editText !== lastSeed) {
 		lastSeed = editText;
 		draft = editText;
 	}
+	$: rememberTypedEdit(messageId, draft === editText ? null : draft);
 
 	/** The key or menu that opened this has the focus, and the row may stand half under the message box. */
 	function begin(field: HTMLTextAreaElement) {
@@ -38,7 +42,11 @@
 		const next = draft.trim();
 		if (!next || saving) return;
 		saving = true;
-		try { await onSave(next); } finally { saving = false; }
+		try { if (await onSave(next)) rememberTypedEdit(messageId, null); } finally { saving = false; }
+	}
+	function cancel() {
+		rememberTypedEdit(messageId, null);
+		onCancel();
 	}
 </script>
 
@@ -61,13 +69,13 @@
 				commit();
 			} else if (e.key === 'Escape') {
 				e.preventDefault();
-				if (!saving) onCancel();
+				if (!saving) cancel();
 			}
 		}}
 	></textarea>
 	<TextSuggestions {field} bind:this={suggestions} bind:value={draft} />
 	<div class="edit-actions">
-		<button type="button" class="edit-cancel" disabled={saving} on:click={onCancel}>{$_('common.cancel')}</button>
+		<button type="button" class="edit-cancel" disabled={saving} on:click={cancel}>{$_('common.cancel')}</button>
 		<button type="button" class="edit-save" aria-busy={saving} on:click={commit}>{$_('common.save')}</button>
 	</div>
 </div>

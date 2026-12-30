@@ -24,13 +24,15 @@ export function limitRefusalText(answer: unknown): string | null {
 }
 
 /**
- * Why a message was not taken, by the server (socketio/messages.rs) or already on this device
- * (wabidb/drain.ts, messageStore.ts). Each has its words under `delivery.why_…`.
+ * Why a message or an edit was not taken, by the server (socketio/messages.rs, group_members_messages.rs)
+ * or already on this device (wabidb/drain.ts, messageStore.ts, messageEdits.ts). Each has its words under
+ * `delivery.why_…`.
  */
 const REASONS = new Set([
 	'access_denied', 'authentication_required', 'timed_out', 'muted', 'rules_ack_required', 'announcement_staff_only',
 	'e2ee_required', 'e2ee_attachment_invalid', 'rate_limited',
-	'left_group', 'group_changed', 'signed_out', 'no_account', 'needs_account', 'not_kept', 'live_offline', 'later_off'
+	'left_group', 'group_changed', 'signed_out', 'no_account', 'needs_account', 'not_kept', 'live_offline', 'later_off',
+	'no_answer', 'edited_elsewhere', 'message_gone'
 ]);
 /** Nothing was decided about the message: the server could not look it up. */
 const COULD_NOT_CHECK = new Set(['authorization_unavailable', 'rules_unavailable', 'safety_unavailable']);

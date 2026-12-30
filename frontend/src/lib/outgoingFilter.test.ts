@@ -42,6 +42,7 @@ test('every place that sends words asks the filter, or says here why not', () =>
 		'components/media-albums/MediaAlbumsTabImpl.svelte': 'no: the line that tells the chat about a new album is Wabi’s own',
 		'directDm/directDmSession.ts': 'no: DirectDmDialog hands it words that were asked about',
 		'forwardMessage.ts': 'asks',
+		'messageEdits.ts': 'no: both places an edit is written in have asked',
 		'messageStore.ts': 'no: what comes in here has been asked about, and may be a message that waited',
 		'unsentMessages.ts': 'no: it sends again what was asked about the first time'
 	};

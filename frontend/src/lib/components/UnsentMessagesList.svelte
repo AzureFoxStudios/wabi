@@ -1,12 +1,13 @@
 <script lang="ts">
   /**
    * Settings › Storage: what this account wrote and the server does not have. A message to a room
-   * that is gone can only be found here.
+   * that is gone can only be found here, and so can an edit of one.
    */
   import { channels } from '$lib/channelStore';
   import { _ } from '$lib/i18n';
   import type { Message } from '$lib/socket-types';
-  import { unsentActs } from '$lib/unsentActions';
+  import { refusedEdits } from '$lib/messageEdits';
+  import { refusedEditActs, unsentActs } from '$lib/unsentActions';
   import { isInItsRoom, unsentMessages, unsentRow } from '$lib/unsentMessages';
   import { roomOfUnsent } from '$lib/unsentNotice';
   import { userLookup } from '$lib/userLookupStore';
@@ -23,7 +24,7 @@
     return () => { over = true; };
   });
 
-  const roomFor = (channelId: string) => ($channels && $userLookup ? roomOfUnsent(channelId) : null);
+  const roomFor = (channelId: string, messageId?: string) => ($channels && $userLookup ? roomOfUnsent(channelId, messageId) : null);
   /** Its words, or what it is. A sealed file has a made-up name. */
   function said(message: Message): string {
     const files = message.files?.length ? message.files : message.fileUrl ? [message] : [];
@@ -51,13 +52,32 @@
         acts={actsHere(channelId, message, room !== null)}
       />
     </div>
-    {#if room && findable}
-      <div class="w-srow__control">
-        <button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={room.show}>{$_('panels.show')}</button>
-      </div>
-    {/if}
+    {#if room && findable}{@render way(room.show)}{/if}
   </div>
 {/each}
+{#each Object.values($refusedEdits) as edit (edit.messageId)}
+  {@const room = roomFor(edit.channelId, edit.messageId)}
+  <div class="w-srow">
+    <div class="w-srow__text">
+      <p class="w-srow__label">{room?.name ?? $_('storage_settings.room_gone')}</p>
+      <p class="unsent__words">{edit.words ?? $_('messages.message')}</p>
+      <MessageDeliveryRow
+        ownMessage
+        deliveryState="failed"
+        deliveryOutcome="rejected"
+        deliveryError={$_('delivery.edit_not_saved', { values: { reason: edit.reason } })}
+        acts={refusedEditActs(edit)}
+      />
+    </div>
+    {#if room && !edit.gone}{@render way(room.show)}{/if}
+  </div>
+{/each}
+
+{#snippet way(show: () => void)}
+  <div class="w-srow__control">
+    <button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={show}>{$_('panels.show')}</button>
+  </div>
+{/snippet}
 
 <style>
   .unsent__words {

@@ -57,6 +57,7 @@ const { SocketManager } = await import('../src/lib/socketConnectionCore');
 export const { channelMessages } = await import('../src/lib/messageStore');
 const { openWabiDB } = await import('../src/lib/wabidb');
 const { startUnsentMessages } = await import('../src/lib/unsentNotice');
+const { _forgetEdits } = await import('../src/lib/messageEdits');
 export const { toasts } = await import('../src/lib/toast');
 
 /** The rooms of this server, and the person's own account in it. */
@@ -86,7 +87,7 @@ export async function arrive(): Promise<FixtureSocket> {
 let unfollow = () => {};
 /** The page is loaded, or loaded again: it remembers nothing but what the device keeps, and no server has answered yet. */
 export async function load(rooms: Record<string, any[]> = {}): Promise<void> {
-	unfollow(); toasts.clear(); sockets.length = 0; device.during = null;
+	unfollow(); _forgetEdits(); toasts.clear(); sockets.length = 0; device.during = null;
 	manager?.reconnect.cancelReconnect(); manager?.heartbeat.stop();
 	await openWabiDB();
 	manager = new SocketManager();

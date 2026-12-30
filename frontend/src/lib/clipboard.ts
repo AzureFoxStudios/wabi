@@ -1,6 +1,6 @@
 import { get } from 'svelte/store';
 import { _ } from './i18n';
-import { showToast } from './toast';
+import { showToast, toast } from './toast';
 
 /**
  * The older way to copy. A server at home on plain http has nothing else: browsers keep
@@ -35,4 +35,9 @@ export async function copyOrSay(text: string): Promise<boolean> {
 		showToast(get(_)('image_viewer.copy_failed'), 'error');
 		return false;
 	}
+}
+
+/** For a button that looks the same afterwards: both are said. */
+export async function copyAndSay(text: string): Promise<void> {
+	if (await copyOrSay(text)) toast(get(_)('my_ai.copied'));
 }

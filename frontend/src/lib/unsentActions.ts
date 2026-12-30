@@ -1,8 +1,9 @@
-/** What the writer of a message that did not go out can do with it: the buttons under its row. */
+/** What the writer of a message or an edit that did not go out can do with it: the buttons under its row. */
 import { get } from 'svelte/store';
 import { _ } from './i18n';
-import { copyOrSay } from './clipboard';
+import { copyAndSay } from './clipboard';
 import { returnToComposer } from './composerHandoff';
+import { forgetRefusedEdit, putBackRefusedEdit, type RefusedEdit } from './messageEdits';
 import { showToast, toast } from './toast';
 import { canBeRead, sendAgain, takeUnsent } from './unsentMessages';
 import type { SendMessageResult } from './messageStore';
@@ -14,6 +15,8 @@ export interface UnsentActs {
 	edit?: () => void;
 	copy?: () => void;
 	remove?: () => void;
+	/** For an edit: the message itself stays. */
+	discard?: () => void;
 }
 const say = (key: string) => get(_)(key);
 
@@ -27,7 +30,7 @@ export function unsentActs(channelId: string, row: Message): UnsentActs | null {
 	return {
 		tryAgain: failed ? () => void tryAgain(channelId, row) : undefined,
 		edit: words && !row.gifUrl && !row.fileUrl && !row.files?.length ? () => void editUnsent(channelId, row) : undefined,
-		copy: failed && words ? () => void copyOrSay(row.text).then((copied) => { if (copied) toast(say('my_ai.copied')); }) : undefined,
+		copy: failed && words ? () => void copyAndSay(row.text) : undefined,
 		remove
 	};
 }
@@ -52,4 +55,17 @@ async function removeUnsent(channelId: string, row: Message): Promise<void> {
 	const putBack = await takeUnsent(channelId, row);
 	if (putBack) toast(say('delivery.removed'), { action: say('delivery.undo'), onAction: putBack });
 	else toast(say('delivery.on_its_way'));
+}
+
+/** The same for an edit that was not taken. `open`: where its words can be worked on again. */
+export function refusedEditActs(edit: RefusedEdit, open?: (words: string) => void): UnsentActs {
+	const { words } = edit;
+	return {
+		edit: words !== null && open ? () => open(words) : undefined,
+		copy: words !== null ? () => void copyAndSay(words) : undefined,
+		discard: () => {
+			forgetRefusedEdit(edit.messageId);
+			toast(say('delivery.edit_discarded'), { action: say('delivery.undo'), onAction: () => putBackRefusedEdit(edit) });
+		}
+	};
 }

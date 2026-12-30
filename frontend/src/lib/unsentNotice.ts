@@ -1,10 +1,13 @@
-/** A message that was not sent into a room nobody has open: its writer is told, and can go there. */
+/** A message or an edit that did not reach its room: its writer is told, and can go there. */
 import { get } from 'svelte/store';
 import { _ } from './i18n';
 import { channels } from './channelStore';
 import { isPrivateConversationType } from './privacy/privacyState';
 import { roomName } from './pickableRooms';
 import { currentUser } from './presenceStore';
+import { copyAndSay } from './clipboard';
+import { roomsInView } from './historyRuns';
+import { whenEditRefused, type RefusedEdit } from './messageEdits';
 import { askForPlace, type WabiNavTarget } from './pwa/deepLink';
 import { toast } from './toast';
 import { followUnsentMessages, whenNotSent } from './unsentMessages';
@@ -20,12 +23,12 @@ function wayTo(target: WabiNavTarget): () => void {
 	return way;
 }
 
-/** What the room of an unsent message is called, and the way there. Null when it is gone. */
-export function roomOfUnsent(channelId: string): { name: string; show: () => void } | null {
+/** What the room of an unsent message is called, and the way there, to one message in it if that is what it is about. Null when it is gone. */
+export function roomOfUnsent(channelId: string, messageId?: string): { name: string; show: () => void } | null {
 	const channel = get(channels).find((entry) => entry.id === channelId);
 	return channel ? {
 		name: roomName(channel, get(currentUser), get(userLookup)),
-		show: wayTo({ kind: isPrivateConversationType(channel.type) ? 'dm' : 'channel', channelId })
+		show: wayTo(isPrivateConversationType(channel.type) ? { kind: 'dm', channelId } : { kind: 'channel', channelId, ...(messageId ? { messageId } : {}) })
 	} : null;
 }
 
@@ -38,8 +41,18 @@ export function sayNotSent(action: QueuedAction, reason: string | null): void {
 	toast(words, { tone: 'error', timeout: 10_000, action: get(_)('panels.show'), onAction: room?.show ?? wayTo({ kind: 'settings', section: 'storage' }) });
 }
 
+/** Always said, also with the room open: an edited message can stand far above what is on the screen. */
+export function sayEditNotSaved({ channelId, messageId, words, reason, gone }: RefusedEdit): void {
+	const room = roomOfUnsent(channelId, messageId);
+	const text = get(_)(room && !roomsInView().includes(channelId) ? 'delivery.edit_not_saved_in' : 'delivery.edit_not_saved', { values: { room: room?.name ?? '', reason } });
+	const act = room && !gone ? { action: get(_)('panels.show'), onAction: room.show }
+		: words !== null ? { action: get(_)('delivery.copy'), onAction: () => void copyAndSay(words) } : {};
+	toast(text, { tone: 'error', timeout: 10_000, ...act });
+}
+
 /** For the app shell: rooms show what is kept on this device, and nobody has to look for a message that failed. */
 export function startUnsentMessages(): () => void {
 	whenNotSent(sayNotSent);
+	whenEditRefused(sayEditNotSaved);
 	return followUnsentMessages();
 }

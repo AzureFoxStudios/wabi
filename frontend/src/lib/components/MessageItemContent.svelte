@@ -26,7 +26,8 @@
 	import { inkFor } from '$lib/theme/identity';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { isUnsentRow } from '$lib/messageStore';
-	import { unsentActs } from '$lib/unsentActions';
+	import { refusedEditActs, unsentActs } from '$lib/unsentActions';
+	import type { RefusedEdit } from '$lib/messageEdits';
 
 	export let message: Message;
 	export let messageDomId = '';
@@ -64,6 +65,9 @@
 	export let emojis: Emoji[];
 	export let editingMessageId: string | null;
 	export let editText: string;
+	/** The last edit of this message, if the server did not take it. */
+	export let refusedEdit: RefusedEdit | undefined = undefined;
+	export let onEditAgain: (message: Message, words: string) => void = () => {};
 	export let mobileActionsMessageId: string | null;
 	export let albumAnnouncementUploadName: string | null;
 	export let highlightedMessageId: string | null;
@@ -321,6 +325,7 @@
 		<!-- Message Content or Edit Mode -->
 		{#if editingMessageId === message.id}
 			<MessageEditForm
+				messageId={message.id}
 				{editText}
 				onSave={(text) => onSaveEdit(message.id, text)}
 				onCancel={onCancelEdit}
@@ -368,6 +373,15 @@
 			deliveryError={message.deliveryError}
 			acts={notOnServer ? unsentActs(currentChannel, message) : null}
 		/>
+		{#if refusedEdit && editingMessageId !== message.id}
+			<MessageDeliveryRow
+				{ownMessage}
+				deliveryState="failed"
+				deliveryOutcome="rejected"
+				deliveryError={$_('delivery.edit_not_saved', { values: { reason: refusedEdit.reason } })}
+				acts={refusedEditActs(refusedEdit, canEdit ? (words) => onEditAgain(message, words) : undefined)}
+			/>
+		{/if}
 		{#if ownMessage && !message.deliveryState && message.persistenceState}
 			<MessagePersistenceRow
 				persistenceState={message.persistenceState}

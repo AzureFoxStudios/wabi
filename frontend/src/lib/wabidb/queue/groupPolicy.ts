@@ -15,9 +15,12 @@ export const CHANNEL_CLEAR_QUEUE_ERROR = 'Not sent: clearing channel history req
 export const MESSAGE_QUEUE_ACTIONS = new Set(['send-message', 'message']);
 export const MESSAGE_QUEUE_OWNERSHIP_ERROR = 'Not sent automatically: this message has no verified account and server ownership. Existing queued copies are kept for review.';
 
+/** What people write: a message, and a correction of one. */
+export const isWriting = (type: string): boolean => MESSAGE_QUEUE_ACTIONS.has(type) || type === 'edit-message';
+
 function isUnownedMessage(action: Pick<QueuedAction, 'type' | 'authority'>): boolean {
   const realm = action.authority?.realm;
-  return MESSAGE_QUEUE_ACTIONS.has(action.type) && (typeof realm !== 'string' || !realm.trim());
+  return isWriting(action.type) && (typeof realm !== 'string' || !realm.trim());
 }
 
 export const queueRejectionReason = (action: Pick<QueuedAction, 'type' | 'authority'>): string =>
@@ -25,7 +28,7 @@ export const queueRejectionReason = (action: Pick<QueuedAction, 'type' | 'author
 
 /** The same as a code, for whoever reads it later (limitRefusal.ts). Undefined where only the sentence above exists. */
 export function queueRejectionCode(action: QueuedAction, membership: GroupMembership): string | undefined {
-  if (!MESSAGE_QUEUE_ACTIONS.has(action.type)) return undefined;
+  if (!isWriting(action.type)) return undefined;
   if (isUnownedMessage(action)) return 'no_account';
   const id = (action.payload as { channelId?: unknown } | null)?.channelId;
   return typeof id === 'string' && membership.revision(id) !== null ? 'group_changed' : 'left_group';

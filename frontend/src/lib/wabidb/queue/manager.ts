@@ -1,7 +1,7 @@
-import type { MessagePayload, QueuedAction, QueueFilter } from '../types';
+import type { EditPayload, MessagePayload, QueuedAction, QueueFilter } from '../types';
 import { QueueDB } from './db';
 import { groupMembership } from '$lib/groupAccess';
-import { GROUP_QUEUE_ACTIONS, CALL_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ERROR, BAN_QUEUE_ERROR, CHANNEL_CLEAR_QUEUE_ERROR, MESSAGE_QUEUE_ACTIONS, MESSAGE_QUEUE_OWNERSHIP_ERROR } from './groupPolicy';
+import { GROUP_QUEUE_ACTIONS, CALL_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ACTIONS, ADMIN_ROLE_QUEUE_ERROR, BAN_QUEUE_ERROR, CHANNEL_CLEAR_QUEUE_ERROR, MESSAGE_QUEUE_ACTIONS, MESSAGE_QUEUE_OWNERSHIP_ERROR, isWriting } from './groupPolicy';
 import type { MessageSettlement } from '$lib/messageDelivery';
 
 const MAX_QUEUE_SIZE = 10000;
@@ -10,6 +10,13 @@ const MAX_FAILED_AGE_MS = 24 * 60 * 60 * 1000;
 type NewAction = Omit<QueuedAction, 'id' | 'status' | 'createdAt'>;
 
 const isWaiting = (action: QueuedAction): boolean => action.status === 'pending' && action.attemptedAt === undefined;
+
+/** What people write goes by a name of its own, so that its row, its entry and the server's answer find each
+ * other. A message has one edit at most: a newer one takes the place of the last. */
+function nameOf({ type, payload }: NewAction): string | undefined {
+	if (MESSAGE_QUEUE_ACTIONS.has(type)) return (payload as MessagePayload).clientMessageId;
+	return type === 'edit-message' ? `edit:${groupMembership.realm()}:${(payload as EditPayload).messageId}` : undefined;
+}
 
 export class QueueManager {
 	private db: QueueDB;
@@ -44,9 +51,8 @@ export class QueueManager {
 		if (GROUP_QUEUE_ACTIONS.has(action.type)) throw new Error('Group membership changes require a live server confirmation');
 		if (CALL_QUEUE_ACTIONS.has(action.type)) throw new Error('Voice actions belong to the current call, not the offline queue');
 		if (ADMIN_ROLE_QUEUE_ACTIONS.has(action.type)) throw new Error(ADMIN_ROLE_QUEUE_ERROR);
-		if (MESSAGE_QUEUE_ACTIONS.has(action.type) && !groupMembership.realm()) throw new Error(MESSAGE_QUEUE_OWNERSHIP_ERROR);
-		// A message goes by its own name here, so that its row, its entry and the server's answer find each other.
-		const id = (MESSAGE_QUEUE_ACTIONS.has(action.type) && (action.payload as MessagePayload).clientMessageId) || crypto.randomUUID();
+		if (isWriting(action.type) && !groupMembership.realm()) throw new Error(MESSAGE_QUEUE_OWNERSHIP_ERROR);
+		const id = nameOf(action) || crypto.randomUUID();
 		const record = this._serialize(this.owned(action), id);
 
 		let size = await this.db.getSize();
@@ -76,13 +82,42 @@ export class QueueManager {
 
 	/** A message that leaves over a live connection right now. It stays here until the server has it. */
 	async noteAttempt(payload: MessagePayload): Promise<void> {
-		const { clientMessageId } = payload;
-		const action = this.owned({ scopeId: 'corechat', type: 'send-message', payload, attemptedAt: Date.now() });
-		if (!action.authority) return;
-		const noted = this.db.put(`corechat:${clientMessageId}`, this._serialize(action, clientMessageId));
-		this.noting.set(clientMessageId, noted);
-		try { await noted; } finally { if (this.noting.get(clientMessageId) === noted) this.noting.delete(clientMessageId); }
+		await this.note({ scopeId: 'corechat', type: 'send-message', payload });
+	}
+	private async note(action: NewAction): Promise<void> {
+		const owned = this.owned({ ...action, attemptedAt: Date.now() });
+		const id = nameOf(action);
+		if (!owned.authority || !id) return;
+		const noted = this.db.put(`${action.scopeId}:${id}`, this._serialize(owned, id));
+		this.noting.set(id, noted);
+		try { await noted; } finally { if (this.noting.get(id) === noted) this.noting.delete(id); }
 		this.changed();
+	}
+
+	/** An edit, until the server has it. `attempted`: it leaves over a live connection right now. */
+	async keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean): Promise<void> {
+		const action: NewAction = { scopeId: 'corechat', type: 'edit-message', payload, was };
+		await (attempted ? this.note(action) : this.enqueue(action));
+	}
+
+	/** The server has an edit, or its writer gave it up. `refused`: it stays, with the reason. Only the one with these words. */
+	async settleEdit(payload: EditPayload, refused?: { error: string; reason?: string }): Promise<void> {
+		const realm = groupMembership.realm();
+		const matches = (item: QueuedAction) => {
+			const { messageId, newText } = (item.payload ?? {}) as Partial<EditPayload>;
+			return item.type === 'edit-message' && item.authority?.realm === realm && messageId === payload.messageId && newText === payload.newText;
+		};
+		if (!realm) return;
+		await this.noting.get(nameOf({ scopeId: 'corechat', type: 'edit-message', payload })!)?.catch(() => {});
+		let settled = false;
+		for (const item of await this.listQueue()) {
+			if (!matches(item)) continue;
+			const key = `${item.scopeId}:${item.id}`;
+			settled = (refused
+				? await this.db.updateAction(key, current => matches(current) ? { ...current, ...refused, status: 'failed', deliveryOutcome: 'rejected', retryable: false } : null)
+				: Boolean(await this.db.takeAction(key, matches))) || settled;
+		}
+		if (settled) this.changed();
 	}
 
 	async listQueue(filter?: QueueFilter): Promise<QueuedAction[]> {

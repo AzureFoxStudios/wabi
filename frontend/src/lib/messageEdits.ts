@@ -1,0 +1,430 @@
+/**
+ * Corrections of messages, until the server has them. A corrected message shows the new words at once, but
+ * they count as saved only when the server says so, or when the message comes from there with them. Until
+ * then the queue on this device holds them too (wabidb/queue), so they outlive the page.
+ *
+ * After a lost connection an edit goes out when its room is here again, never before: the room tells
+ * whether the last try arrived and whether the message was changed on another device since. An edit that is
+ * not taken stays beside its message, with the reason, until its writer has dealt with it.
+ */
+import { get, writable, type Readable } from 'svelte/store';
+import type { MessageType } from '../../../packages/wabi-protocol/src/generated/MessageType';
+import type { Message } from './socket-types';
+import type { EditPayload, QueuedAction } from './wabidb/types';
+import { getWabiDB } from './wabidb';
+import { groupQueueDecision, queueRejectionCode } from './wabidb/queue/groupPolicy';
+import { connected, getSocket } from './socketConnection';
+import { joinChannel } from './channelStore';
+import { groupMembership } from './groupAccess';
+import { currentUser } from './presenceStore';
+import { findRow, runsOf } from './historyRuns';
+import { isOwnMessage } from './messageDelivery';
+import { plainUploadText } from './fileLinks/uploadLinks';
+import { encryptMessageForChannel, prepareIncomingE2eeMessage } from './e2ee';
+import { E2EE_OBSERVED, E2EE_READ, isE2eeEnvelopeText, isE2eeObserved, keepE2eeRead, sealedBesideWords, wireTextOf } from './e2eeEnvelope';
+import { encryptionFailureText } from './e2eeSendFailure';
+import { editRefusalText, refusalReason } from './limitRefusal';
+import { showToast } from './toast';
+import { _ } from './i18n';
+import {
+	channelMessages, isUnsentRow, _plainOutgoing, _sameSession, _shouldAttemptE2ee, _updateOptimisticMessage, _whyNotKept
+} from './messageStore';
+
+/** On a connection that stands, in milliseconds: when the row says that its edit is on the way, and when the room is asked what became of it. */
+export const editPatience = { say: 2_000, ask: 15_000 };
+/** The longest message the server takes (message_content.rs). A longer one is refused here, while its words still stand in the field. */
+const MOST_CHARACTERS = 20_000;
+
+interface Edit extends EditPayload {
+	/** The words as they were written. Null for sealed ones that this device has not opened yet. */
+	words: string | null;
+	/** What the row shows for it, and what it showed of the server's version. */
+	shown: Partial<Message>;
+	before?: Partial<Message>;
+	/** What the server may have had when it was written, as it goes over the wire: an earlier edit too, if that was not answered yet. */
+	was?: string[];
+	/** For the group it was written in, see groupPolicy.ts. */
+	authority: QueuedAction['authority'];
+	/** The connection it went out over last, and what that one has not answered yet, an earlier edit of the message too. */
+	over: object | null;
+	unanswered: string[];
+	/** No answer for a while: the row says so. After a long while the room was asked, and then it went out once more. */
+	slow: boolean;
+	asked: boolean;
+	again: boolean;
+	/** The queue holds it. */
+	kept: boolean;
+	timer?: ReturnType<typeof setTimeout>;
+}
+
+/** An edit the server did not take. */
+export interface RefusedEdit extends EditPayload {
+	/** Null when this device cannot open them. */
+	words: string | null;
+	reason: string;
+	/** There is no message any more that it could stand beside. */
+	gone: boolean;
+	/** The queue holds it. */
+	kept: boolean;
+}
+
+const underWay = new Map<string, Edit>();
+const refused = writable<Record<string, RefusedEdit>>({});
+/** What was not taken, by the id of its message. */
+export const refusedEdits: Readable<Record<string, RefusedEdit>> = { subscribe: refused.subscribe };
+
+/** The connection that can carry something now. */
+function line(): NonNullable<ReturnType<typeof getSocket>> | null {
+	const sock = getSocket();
+	return sock && get(connected) && sock.connected !== false ? sock : null;
+}
+const warn = (error: unknown) => console.warn('[edit] Could not write down what became of an edit', error);
+const payloadOf = ({ channelId, messageId, newText }: EditPayload): EditPayload => ({ channelId, messageId, newText });
+
+// ---------------------------------------------------------------- what its row shows
+
+/** All that an edit changes in a row. */
+const standing = (row: Message): Partial<Message> => {
+	const { text, isEdited, entities, encrypted, e2ee, e2eeVerified, e2eeEpoch, e2eeUnreadable } = row as Message & Record<string, any>;
+	return {
+		text, isEdited, entities, encrypted, e2ee, e2eeVerified, e2eeEpoch, e2eeUnreadable,
+		[E2EE_OBSERVED]: (row as any)[E2EE_OBSERVED], [E2EE_READ]: (row as any)[E2EE_READ]
+	} as Partial<Message>;
+};
+const NOTHING_UNDER_WAY = { deliveryState: undefined, deliveryOutcome: undefined, deliveryError: undefined } satisfies Partial<Message>;
+
+const paint = ({ channelId, messageId }: EditPayload, patch: Partial<Message>): void =>
+	_updateOptimisticMessage(channelId, (message) => message.id === messageId, patch);
+
+function show(edit: Edit): void {
+	const sock = line();
+	const deliveryState = !sock ? 'queued' : edit.over === sock && !edit.slow ? undefined : 'sending';
+	paint(edit, { ...edit.shown, ...NOTHING_UNDER_WAY, deliveryState });
+}
+
+/** The connection came or went. */
+export function _repaintEdits(): void { for (const edit of underWay.values()) show(edit); }
+
+// ---------------------------------------------------------------- on its way
+
+function begin(next: Pick<Edit, 'channelId' | 'messageId' | 'newText' | 'words' | 'shown'>, more: Partial<Edit> = {}): Edit {
+	const earlier = underWay.get(next.messageId);
+	clearTimeout(earlier?.timer);
+	const row = findRow(get(channelMessages), next.channelId, next.messageId);
+	const realm = groupMembership.realm();
+	const revision = groupMembership.tracks(next.channelId) ? groupMembership.revision(next.channelId) ?? undefined : undefined;
+	const edit: Edit = {
+		authority: realm ? { realm, membershipRevision: revision } : undefined,
+		// A second edit before the first is answered: the server still has what it had.
+		was: earlier ? earlier.was && [...earlier.was, earlier.newText] : row && [wireTextOf(row)],
+		before: earlier?.before ?? (row && standing(row)),
+		over: earlier?.over ?? null,
+		unanswered: earlier?.unanswered ?? [],
+		slow: false, asked: false, again: false, kept: false,
+		...next, ...more
+	};
+	underWay.set(edit.messageId, edit);
+	return edit;
+}
+const isCurrent = (edit: Edit): boolean => underWay.get(edit.messageId) === edit;
+function end(edit: Edit): void {
+	clearTimeout(edit.timer);
+	if (isCurrent(edit)) underWay.delete(edit.messageId);
+}
+
+function send(edit: Edit, sock: NonNullable<ReturnType<typeof line>>): void {
+	if (edit.over !== sock) { edit.over = sock; edit.unanswered = []; edit.again = false; }
+	edit.slow = edit.asked = false;
+	edit.unanswered.push(edit.newText);
+	sock.emit('edit-message', payloadOf(edit));
+	show(edit);
+	const after = (ms: number, then: () => void) => {
+		clearTimeout(edit.timer);
+		edit.timer = setTimeout(() => { if (isCurrent(edit) && line() === sock) then(); }, ms);
+	};
+	after(editPatience.say, () => {
+		edit.slow = true;
+		show(edit);
+		after(editPatience.ask, () => askTheRoom(edit));
+	});
+}
+
+/** No answer, or one that decides nothing. The room says what it has. */
+function askTheRoom(edit: Edit): void {
+	edit.asked = true;
+	joinChannel(edit.channelId);
+}
+
+function saved(edit: Edit): void {
+	end(edit);
+	paint(edit, NOTHING_UNDER_WAY);
+	void getWabiDB()?.settleEdit(payloadOf(edit)).catch(warn);
+}
+
+type Answer = { code?: unknown; until?: unknown; error?: string };
+/** `known`: the queue has it already, maybe from another tab, and its writer was told there. */
+function refuse(edit: Edit, answer: Answer, known = false): void {
+	end(edit);
+	if (edit.before) paint(edit, { ...edit.before, ...NOTHING_UNDER_WAY });
+	const reason = refusalReason(answer) ?? answer.error?.trim() ?? '';
+	put({ ...payloadOf(edit), words: edit.words, reason, gone: answer.code === 'message_gone', kept: known || edit.kept });
+	if (known) return;
+	void getWabiDB()?.settleEdit(payloadOf(edit), { error: reason, reason: typeof answer.code === 'string' ? answer.code : undefined }).catch(warn);
+	tell(get(refused)[edit.messageId]);
+}
+
+function put(edit: RefusedEdit): void {
+	refused.update((all) => ({ ...all, [edit.messageId]: edit }));
+	if (edit.words !== null) return;
+	const account = JSON.parse(groupMembership.realm() ?? '[]')[1];
+	void prepareIncomingE2eeMessage(edit.channelId, { id: edit.messageId, userId: `user-${account}`, text: edit.newText } as Message).then((opened) => {
+		if (!sealedBesideWords(opened)) return;
+		refused.update((all) => all[edit.messageId]?.newText === edit.newText ? { ...all, [edit.messageId]: { ...all[edit.messageId], words: opened.text } } : all);
+	}).catch(() => {});
+}
+
+/** Its writer has dealt with it, or wrote a new one. */
+export function forgetRefusedEdit(messageId: string): void {
+	const edit = get(refused)[messageId];
+	if (!edit) return;
+	drop(messageId);
+	void getWabiDB()?.settleEdit(payloadOf(edit)).catch(warn);
+}
+const drop = (messageId: string): void => refused.update(({ [messageId]: _gone, ...rest }) => rest);
+/** Its writer did not mean that. It stays for as long as the page is open. */
+export function putBackRefusedEdit(edit: RefusedEdit): void {
+	if (!get(refused)[edit.messageId]) put({ ...edit, kept: false });
+}
+
+/** Said by the app shell, which knows names and places. */
+let tell: (edit: RefusedEdit) => void = () => {};
+export function whenEditRefused(say: typeof tell): void { tell = say; }
+
+// ---------------------------------------------------------------- writing one
+
+/** The id a message has now. It may have got its real one from the server after it was opened for editing. */
+function presentId(channelId: string, messageId: string): string {
+	if (!isUnsentRow({ id: messageId })) return messageId;
+	const state = get(channelMessages);
+	return runsOf(channelId).flatMap((key) => state[key] ?? [])
+		.find((row) => row.clientMessageId === messageId && isOwnMessage(row, get(currentUser)))?.id ?? messageId;
+}
+
+/** True once the new words are on their way or wait for the connection. False when nothing changed; the person has been told why. */
+export async function editMessage(channelId: string, messageId: string, newText: string): Promise<boolean> {
+	const no = (words: string | null) => {
+		showToast(words ?? get(_)('delivery.edit_offline'), 'error');
+		return false;
+	};
+	messageId = presentId(channelId, messageId);
+	if (isUnsentRow({ id: messageId })) return no(get(_)('delivery.edit_too_early'));
+	newText = plainUploadText(newText);
+	if (newText.length > MOST_CHARACTERS && [...newText].length > MOST_CHARACTERS) return no(editRefusalText({ code: 'message_too_long' }));
+	const sameSession = _sameSession();
+
+	let edit: Pick<Edit, 'channelId' | 'messageId' | 'newText' | 'words' | 'shown'> = {
+		// Marked places are positions in the old words.
+		channelId, messageId, newText, words: newText, shown: { text: newText, isEdited: true, entities: undefined }
+	};
+	if (await _shouldAttemptE2ee(channelId)) {
+		try {
+			const row = findRow(get(channelMessages), channelId, messageId);
+			const beside = sealedBesideWords(row);
+			if (!beside) return no(get(_)('delivery.edit_not_open'));
+			const options = _plainOutgoing(beside.options, true);
+			const sealed = await encryptMessageForChannel(channelId, newText, beside.type as MessageType, options);
+			if (sealed) {
+				// It marks the row (privacy/contentEgress.ts), also one from before the encryption: the new
+				// words must not reach previews or embeds before the server has the edit.
+				const marks = { encrypted: true, e2ee: true, e2eeVerified: true, e2eeEpoch: sealed.epoch, e2eeUnreadable: undefined };
+				const read = { envelope: sealed.wireText, fields: { ...options, type: beside.type, text: newText, ...marks } };
+				edit = { ...edit, newText: sealed.wireText, shown: { ...edit.shown, ...marks, [E2EE_OBSERVED]: true, [E2EE_READ]: read } as Partial<Message> };
+			} else if (isE2eeObserved(row)) throw new Error('A sealed message is never replaced by readable words.');
+		} catch (error) {
+			console.warn('[e2ee] edit not encrypted:', error);
+			return no(encryptionFailureText(error, 'edit'));
+		}
+	}
+	const notKept = await _whyNotKept(channelId);
+	if (!sameSession() || !groupMembership.acceptsContent(channelId)) return no(null);
+
+	const db = getWabiDB();
+	const sock = line();
+	if (!sock) {
+		if (!db) return no(null);
+		if (notKept || !groupMembership.realm()) return no(editRefusalText({ code: notKept ?? 'needs_account' }));
+	}
+	const now = begin(edit);
+	const written = notKept ? Promise.resolve() : db?.keepEdit(payloadOf(now), now.was, Boolean(sock)).then(() => { now.kept = groupMembership.realm() !== null; });
+	if (sock) {
+		send(now, sock);
+		void written?.catch(warn);
+	} else {
+		show(now);
+		try { await written; }
+		catch (error) {
+			console.warn('[queue] Could not keep an edit for later:', error);
+			if (isCurrent(now)) {
+				end(now);
+				if (now.before) paint(now, { ...now.before, ...NOTHING_UNDER_WAY });
+			}
+			return no(editRefusalText({ code: 'not_kept' }));
+		}
+	}
+	// In the queue the new one has taken its place.
+	if (notKept) forgetRefusedEdit(messageId);
+	else drop(messageId);
+	return true;
+}
+
+// ---------------------------------------------------------------- the server's side
+
+/** The server changed this message. True when a newer edit of ours is still on its way: the row goes on showing that one. */
+export function _messageEdited(messageId: string, newText: string): boolean {
+	if (get(refused)[messageId]?.newText === newText) forgetRefusedEdit(messageId);
+	const edit = underWay.get(messageId);
+	if (!edit) return false;
+	const answered = edit.unanswered.indexOf(newText);
+	edit.unanswered.splice(0, answered + 1);
+	if (edit.newText === newText) { saved(edit); return false; }
+	edit.before = { ...edit.before, text: newText, isEdited: true, entities: undefined };
+	return true;
+}
+
+/** The server did not take an edit. False when it is none of ours. */
+export function _editRefused({ messageId, channelId, ...answer }: Answer & { messageId?: string; channelId?: string }): boolean {
+	// Without a message it means the whole room: this account may not be in it.
+	if (!messageId) {
+		const all = [...underWay.values()].filter((edit) => edit.channelId === channelId && edit.over === getSocket());
+		for (const edit of all) refuse(edit, { code: 'access_denied' });
+		return all.length > 0;
+	}
+	const edit = underWay.get(messageId);
+	if (!edit) return messageId in get(refused);
+	edit.unanswered.shift();
+	// This was an earlier one. The newest has an answer of its own.
+	if (edit.unanswered.length) return true;
+	// Changed, but the server could not write everything down that belongs to it.
+	if (answer.code === 'safety_flag_unconfirmed') askTheRoom(edit);
+	else refuse(edit, answer.code ? answer : { ...answer, code: codeOf(answer.error) });
+	return true;
+}
+/** The server has no code for these. */
+const codeOf = (error = ''): string | undefined =>
+	/^message not found/i.test(error) ? 'message_gone' : /encrypt|e2ee/i.test(error) ? 'e2ee_required' : undefined;
+
+/** Messages of a room came from the server, its `latest` or older ones. That tells what it has. */
+export function _roomOfEdits(channelId: string, stored: Message[], latest: boolean): void {
+	const sock = line();
+	for (const edit of [...underWay.values()]) {
+		if (edit.channelId !== channelId) continue;
+		const there = stored.find((message) => message.id === edit.messageId);
+		if (there && wireTextOf(there) === edit.newText) { saved(edit); continue; }
+		if (there) edit.before = standing(keepE2eeRead(edit.before, there));
+		else if (!latest) continue;
+		if (!sock) { show(edit); continue; }
+		if (edit.over === sock) {
+			// It went out over this connection. The room can be older than that, unless it was asked after a long wait.
+			if (!edit.asked) show(edit);
+			else if (there) refuse(edit, { code: 'no_answer' });
+			else if (latest) {
+				// Too old to be among the latest. This device is in the room now, and hears the answer to another try.
+				if (edit.again) refuse(edit, { code: 'no_answer' });
+				else { edit.again = true; send(edit, sock); }
+			}
+			continue;
+		}
+		const action = { type: 'edit-message', payload: payloadOf(edit), authority: edit.authority } as QueuedAction;
+		const decision = edit.authority ? groupQueueDecision(action, groupMembership) : 'send';
+		if (decision === 'reject') refuse(edit, { code: queueRejectionCode(action, groupMembership) });
+		else if (there && edit.was && !edit.was.includes(wireTextOf(there))) refuse(edit, { code: 'edited_elsewhere' });
+		else if (decision === 'send') send(edit, sock);
+		else show(edit);
+	}
+}
+
+/** Rooms with an edit that has not gone out over this connection. It waits for them. */
+export const _roomsWithEdits = (): string[] =>
+	[...new Set([...underWay.values()].filter((edit) => edit.over !== getSocket()).map((edit) => edit.channelId))];
+
+/** The room is not there any more. */
+export function _editsWithoutRoom(channelId: string): void {
+	for (const edit of [...underWay.values()]) if (edit.channelId === channelId) refuse(edit, { code: 'access_denied' });
+}
+
+/** Somebody else removed the message, or its time was over: what was being written about it is not lost with it. */
+export function _messageWithEditGone(channelId: string, messageId: string): void {
+	const edit = underWay.get(messageId);
+	const words = typed.get(messageId);
+	typed.delete(messageId);
+	const gone = { code: 'message_gone' };
+	if (edit) { edit.before = undefined; refuse(edit, gone); }
+	else if (words) {
+		const lost: RefusedEdit = { channelId, messageId, newText: words, words, reason: refusalReason(gone) ?? '', gone: true, kept: false };
+		put(lost);
+		tell(lost);
+	}
+}
+/** Its writer removes the message, and the edit with it. */
+export function _withoutItsEdit(messageId: string): void {
+	typed.delete(messageId);
+	const edit = underWay.get(messageId);
+	if (edit) { end(edit); void getWabiDB()?.settleEdit(payloadOf(edit)).catch(warn); }
+	forgetRefusedEdit(messageId);
+}
+
+// ---------------------------------------------------------------- being written
+
+/** Words in an edit field that are not saved, by message. They outlive the field: a row that scrolls out of sight takes it along, and so does a visit to another room. */
+const typed = new Map<string, string>();
+export const typedEdit = (messageId: string): string | undefined => typed.get(messageId);
+export function rememberTypedEdit(messageId: string, words: string | null): void {
+	if (words?.trim()) typed.set(messageId, words);
+	else typed.delete(messageId);
+}
+
+// ---------------------------------------------------------------- what the queue holds
+
+let reading = 0;
+let owner: string | null | undefined;
+/** Another account or another server: nothing here is theirs. */
+export function _forgetEdits(): void {
+	for (const edit of underWay.values()) clearTimeout(edit.timer);
+	underWay.clear();
+	typed.clear();
+	refused.set({});
+}
+/** Edits kept on this device, from before the page was loaded or from another tab. `here`: this tab changed the queue. */
+export async function _readEdits(here: boolean): Promise<void> {
+	const turn = ++reading;
+	const realm = groupMembership.realm();
+	if (owner !== undefined && owner !== realm) _forgetEdits();
+	owner = realm;
+	const all = realm ? (await getWabiDB()?.listQueue() ?? []).filter((action) => action.type === 'edit-message' && action.status !== 'synced' && action.authority?.realm === realm) : [];
+	if (turn !== reading || groupMembership.realm() !== realm) return;
+	const holds = ({ messageId, newText }: EditPayload) => all.some(({ payload }) => (payload as EditPayload).messageId === messageId && (payload as EditPayload).newText === newText);
+	for (const action of all.sort((a, b) => a.createdAt - b.createdAt)) {
+		const payload = payloadOf(action.payload as EditPayload);
+		const { messageId, newText } = payload;
+		const words = isE2eeEnvelopeText(newText) ? null : newText;
+		const ours = underWay.get(messageId);
+		if (action.status === 'failed') {
+			const answer = { code: action.reason, error: action.error };
+			// Refused before it went out (wabidb/drain.ts), or in another tab.
+			if (ours?.newText === newText) refuse(ours, answer, !here);
+			// One without a name of its own is from an earlier Wabi, which did not say why. Settings counts it.
+			else if (!ours && !get(refused)[messageId] && action.id.startsWith('edit:')) {
+				put({ ...payload, words, reason: refusalReason(answer) ?? action.error ?? '', gone: action.reason === 'message_gone', kept: true });
+			}
+		} else if (!ours && !here && get(refused)[messageId]?.newText !== newText) {
+			const row = findRow(get(channelMessages), payload.channelId, messageId);
+			// Nothing of ours is painted on it, so the server has these words.
+			if (row && wireTextOf(row) === newText) { void getWabiDB()?.settleEdit(payload).catch(warn); continue; }
+			show(begin({ ...payload, words, shown: { text: newText, isEdited: true, entities: undefined, ...(words === null ? { encrypted: true } : {}) } },
+				{ authority: action.authority, was: action.was, kept: true }));
+		}
+	}
+	// Another tab has seen to these.
+	for (const edit of [...underWay.values()]) if (edit.kept && !holds(edit)) { end(edit); paint(edit, NOTHING_UNDER_WAY); }
+	if (!here) for (const edit of Object.values(get(refused))) if (edit.kept && !holds(edit)) drop(edit.messageId);
+}

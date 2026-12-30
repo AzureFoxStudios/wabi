@@ -18,6 +18,8 @@ export interface WabiDB {
 	claimMessage(actionId: string): Promise<boolean>;
 	releaseMessage(actionId: string): Promise<void>;
 	noteAttempt(payload: MessagePayload): Promise<void>;
+	keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean): Promise<void>;
+	settleEdit(payload: EditPayload, refused?: { error: string; reason?: string }): Promise<void>;
 	takeMessage(channelId: string, clientMessageId: string, options?: { onlyWaiting?: boolean }): Promise<QueuedAction | null>;
 	putBack(action: QueuedAction): Promise<void>;
 	onChange(listener: (here: boolean) => void): () => void;
@@ -83,6 +85,8 @@ export interface QueuedAction {
 	deliveryOutcome?: 'rejected' | 'unknown';
 	/** Why it was not sent, as a code: whoever reads it gets the words in their language (limitRefusal.ts). */
 	reason?: string;
+	/** For an edit: what the server may have had when it was written, as it goes over the wire. More than one when earlier edits were not answered yet. */
+	was?: string[];
 }
 
 /** What a message in the queue holds: exactly what goes out, sealed where the room is sealed. */
@@ -92,6 +96,13 @@ export interface MessagePayload {
 	text: string;
 	type: string;
 	[field: string]: unknown;
+}
+
+/** What an edit in the queue holds: the new words, or the envelope they are sealed in. */
+export interface EditPayload {
+	channelId: string;
+	messageId: string;
+	newText: string;
 }
 
 export interface QueueFilter {

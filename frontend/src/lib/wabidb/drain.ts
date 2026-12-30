@@ -10,9 +10,9 @@ import { authSessionGeneration } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
 import type { MessagePayload } from './types';
 
+/** An edit is not among them: it goes out when its room is here again, because the message may have been changed since (messageEdits.ts). */
 const DRAIN_DISPATCH: Record<string, string> = {
 	'send-message': 'message',
-	'edit-message': 'edit-message',
 	'delete-message': 'delete-message',
 	'toggle-pin-message': 'toggle-pin-message',
 	'add-reaction': 'add-emoji-reaction',
@@ -107,11 +107,6 @@ async function drainOnce(): Promise<void> {
 		try {
 			sock.emit(eventName, action.payload);
 			await db.markSynced(action.id);
-			// The room may not be joined yet, and then nobody tells this connection that the edit arrived.
-			if (action.type === 'edit-message') {
-				const { channelId, messageId } = action.payload as { channelId: string; messageId: string };
-				_updateOptimisticMessage(channelId, message => message.id === messageId && message.deliveryState === 'queued', { deliveryState: undefined });
-			}
 		} catch { break; }
 	}
 

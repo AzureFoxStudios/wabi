@@ -12,6 +12,7 @@
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
 	import { canPinIn } from '$lib/messagePinAccess';
 	import { canReactToMessages } from '$lib/messagePermissions';
+	import { refusedEdits } from '$lib/messageEdits';
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import MessageItem from './MessageItem.svelte';
 	import { announcementMenuLimits } from './chat/composerPrivacy';
@@ -807,6 +808,11 @@
 		editingMessageId = contextMenuMessage.id;
 		editText = contextMenuMessage.text;
 		contextMenuVisible = false;
+	}
+	/** Once more, with the words that were not saved. */
+	function editAgain(message: Message, words: string): void {
+		editingMessageId = message.id;
+		editText = words;
 	}
 	/** False while the edit has to stay open: the chat filter or the encryption kept it back, and said so. */
 	async function saveEdit(messageId: string, text?: string): Promise<boolean> {
@@ -2346,6 +2352,8 @@
 			personalPinnedMessageIdSet={personalPinnedMessageIdSet}
 			editingMessageId={editingMessageId}
 			editText={editText}
+			refusedEdit={$refusedEdits[message.id]}
+			onEditAgain={editAgain}
 			mobileActionsMessageId={mobileActionsMessageId}
 			{nowMs}
 			albumAnnouncementUploadName={albumAnnouncementUploadName}
