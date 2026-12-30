@@ -314,7 +314,6 @@
 
 	.project-content { flex: 1; display: flex; flex-direction: column; width: 100%; min-width: 0; min-height: 0; }
 	.project-content > :global(*) { flex: 1 1 auto; min-height: 0; }
-	.project-content > :global(.strip) { flex: none; }
 	.project-content :global(.wiki-channel), .project-content :global(.forum-channel), .project-content :global(.gallery-channel) { width: 100%; min-width: 0; }
 	.project-page { flex: 1 1 auto; box-sizing: border-box; min-height: 0; overflow-y: auto; padding: 24px var(--w-gutter) 40px; }
 
