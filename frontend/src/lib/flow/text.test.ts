@@ -121,3 +121,16 @@ describe('mistakes', () => {
 		}
 	});
 });
+
+// What an AI is told to write has to work as it stands there.
+test('the guide for AIs shows a map without a mistake, and every word in it is known', async () => {
+	const guide = await Bun.file(new URL('../../../../core/crates/wabi-server/assets/ai_connect/flow-map-guide.txt', import.meta.url)).text();
+	const source = guide.match(/```flow\n([\s\S]*?)\n```/)![1];
+	const { doc, mistakes } = readFlowText(source);
+	expect(mistakes).toEqual([]);
+	expect(new Set(doc.parts.map((part) => part.kind))).toEqual(new Set(['source', 'chance', 'store', 'step', 'choice', 'goal', 'rule']));
+	expect(doc.numbers).toHaveLength(2);
+	const more = `${source}\ncycle: day\ndoing cook: At the stove\nplayer Quick: 12:30 Lunch = look 1, cook 5\nsource Fans: 1 every 5 min, while cook\nFans -> Coins: 20 coins, first 5, then +10\nloop One visit:\n- Look -> Serve: who is here?`;
+	expect(readFlowText(more).mistakes).toEqual([]);
+	expect(readFlowText('length: 60 rounds\ncycle: fight, 20 rounds\nsource Rain: 2 every 3 rounds, at 2 3\nRain -> Barrel').mistakes).toEqual([]);
+});

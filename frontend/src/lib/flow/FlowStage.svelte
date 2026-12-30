@@ -17,14 +17,14 @@
 	import { viewsOf, type FlowRun } from './run.svelte';
 	import type { FlowViewName } from './types';
 
-	let { run, mode, actions, titled = true }: { run: FlowRun; mode: 'card' | 'page'; actions?: Snippet; titled?: boolean } = $props();
+	let { run, mode, actions, titled = true, view: chosen = $bindable() }: { run: FlowRun; mode: 'card' | 'page'; actions?: Snippet; titled?: boolean; view?: FlowViewName } = $props();
 
 	const { doc } = untrack(() => run);
 	const views = viewsOf(doc);
-	const big = views.filter((view) => view !== 'numbers');
+	const big: FlowViewName[] = views.filter((view) => view !== 'numbers');
 	const canTry = doc.dials.length > 0 || doc.parts.some((part) => part.rule || part.planned);
 	let trying = $state(untrack(() => mode === 'page') && canTry);
-	let tab = $state<FlowViewName>(doc.show ? big[0] : big.includes('map') ? 'map' : big[0]);
+	const tab = $derived<FlowViewName>(chosen && big.includes(chosen) ? chosen : !doc.show && big.includes('map') ? 'map' : big[0]);
 	const names: Record<FlowViewName, string> = $derived({ numbers: '', day: $_('flow.view_day'), loop: doc.loop?.name || $_('flow.view_loop'), map: $_('flow.map'), chart: $_('flow.view_chart'), compare: $_('flow.view_compare') });
 	const shown = $derived(mode === 'page' ? views : views.filter((view) => view === 'numbers' || view === tab));
 	const heading = (view: FlowViewName): string => (mode === 'card' ? (view === 'chart' ? doc.chart?.name ?? '' : '') : view === 'chart' ? doc.chart?.name || names.chart : view === (views.includes('numbers') ? 'numbers' : 'map') && big.length > 1 ? $_('flow.view_map') : view === 'map' || view === 'numbers' ? '' : names[view]);
@@ -48,7 +48,7 @@
 	{#if trying}<FlowTry {run} />{/if}
 	{#if mode === 'card' && big.length > 1}
 		<div class="tabs" role="group" aria-label={$_('flow.views')}>
-			{#each big as view (view)}<button type="button" aria-pressed={tab === view} onclick={() => (tab = view)}>{names[view]}</button>{/each}
+			{#each big as view (view)}<button type="button" aria-pressed={tab === view} onclick={() => (chosen = view)}>{names[view]}</button>{/each}
 		</div>
 	{/if}
 	{#each shown as view (view)}

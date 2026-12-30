@@ -1,0 +1,41 @@
+A flow map shows where things come from, where they gather, what they turn into and what it is all for. It runs, and people can turn its numbers for themselves. Write it as a code block with the language flow, in a chat message, a forum post or a wiki page. The words are English; names can be in any language.
+
+```flow
+title: The noodle stall
+about: Guests bring coins. A new stall costs 70.
+round: 10 min
+length: 14 days
+
+dial Price: 70 coins, 20-200 step 5
+
+source Guests: 1 every 1-2 h, between 9:00 and 21:00
+chance Tip?
+store Coins: start 5
+store Recipes: 18 kinds
+step Kitchen: takes 30 min
+choice What next?
+goal New stall
+goal Hats: planned, "not built yet"
+rule Tired: when Coins gets 12 a day, slow Guests to 50%
+
+Guests -> Tip?
+Tip? -> Coins: 60% coins
+Tip? -> Recipes: 40% recipes
+Recipes -> Kitchen: 2 recipes
+Kitchen -> Coins: 3 coins
+Coins -> What next?
+What next? -> New stall: {Price} coins, first 20
+What next? -> Hats: 12 coins
+New stall ..> Guests: "more people come by"
+
+number coins a day: Coins per day
+number days to a stall: days to {Price} Coins
+chart Coins: Coins, marks New stall, Hats
+```
+
+Parts: source (comes in by itself), store (gathers; limit 12, start 3), step (needs all that its links into it say, then gives what its links out of it say), chance (links out of it say how often: 45% or 1 in 6), choice (somebody decides what to pay for), rule (when X over, under, has or gets N a day, then slow, stop or open Y), exit, goal. Every part can have planned (dashed), "small words" and at COLUMN ROW, such as at 2 3; give a place to all parts or to none.
+Links: A -> B: 5 coins. Into a step it is what the step needs, out of a choice it is the price; 20 coins, first 5, then +10 lets it change. A ..> B: "words" is a dotted remark that does nothing.
+Without round: there is no clock, and the map counts rounds: source Rain: 2 every 3 rounds, length: 60 rounds. Of the ones above, only the links are needed; a part that has no line of its own is guessed from them.
+Also: cycle: fight, 20 rounds. doing cook: At the stove, player Quick: 12:30 Lunch = look 1, cook 5 (minutes) and source Fans: 1 every 5 min, while cook. loop One visit: followed by lines like - Look -> Serve: who is here?
+
+Keep it small: 4 to 15 parts read well, 60 are the most. A line Wabi cannot read is named below the map, and the rest still runs. A map counts for a message’s length. Show work, a game or an idea, never how much single people do. Say in the message what the map shows, because some people read it in a terminal or hear it. You cannot see the map yourself, so check the names in the links twice.

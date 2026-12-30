@@ -1,0 +1,8 @@
+[
+  {
+    "name": "flow_map_guide",
+    "description": "How to write a flow map: a small diagram that runs, right in a chat message, a forum post or a wiki page. Good for showing how a process, an economy or a game loop works and where it gets stuck. Read this before you write one. It changes nothing.",
+    "inputSchema": { "type": "object", "properties": {}, "required": [], "additionalProperties": false },
+    "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false }
+  }
+]

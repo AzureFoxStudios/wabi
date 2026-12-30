@@ -1,7 +1,8 @@
 <!-- What the shapes mean. Only the ones this map uses. -->
 <script lang="ts">
 	import { _ } from 'svelte-i18n';
-	import { FORM_OF, outline, thingsOf, tokenPath } from './look';
+	import FlowForm from './FlowForm.svelte';
+	import { outline, thingsOf, tokenPath } from './look';
 	import type { FlowDoc, PartKind } from './types';
 
 	let { doc }: { doc: FlowDoc } = $props();
@@ -13,7 +14,7 @@
 
 <ul class="key">
 	{#each kinds as kind (kind)}
-		<li><svg width="20" height="18" viewBox="-10 -9 20 18" aria-hidden="true"><path class="form" d={outline(FORM_OF[kind], kind === 'box' as never ? 9 : FORM_OF[kind] === 'box' ? 9 : 7.5, FORM_OF[kind] === 'box' ? 6 : 7.5)} />{#if kind === 'chance'}<path class="slice" d="M0 0L0 -3.6A3.6 3.6 0 0 1 2.1 2.9Z" />{:else if kind === 'step'}<path class="form" d="M-3 0H3M1 -2L3 0L1 2" />{/if}</svg>{$_(`flow.key_${kind}`)}</li>
+		<li><span class="kind"><FlowForm {kind} /></span>{$_(`flow.key_${kind}`)}</li>
 	{/each}
 	{#each thingsOf(doc) as thing (thing.name)}
 		<li><svg width="14" height="18" viewBox="-7 -9 14 18" aria-hidden="true"><path class="tok tok--{thing.token}" d={tokenPath(thing.token)} /></svg>{thing.name}</li>
@@ -44,6 +45,10 @@
 	.key li::marker {
 		content: none;
 	}
+	.kind {
+		display: contents;
+		color: var(--w-text);
+	}
 	.form {
 		fill: none;
 		stroke: var(--w-text);
@@ -58,9 +63,6 @@
 	.form--dots {
 		stroke-dasharray: 0.5 4.4;
 		stroke-width: 1.8;
-	}
-	.slice {
-		fill: var(--w-text);
 	}
 	.full {
 		fill: none;

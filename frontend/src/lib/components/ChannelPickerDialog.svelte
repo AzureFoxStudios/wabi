@@ -27,13 +27,15 @@
 		ready?: boolean;
 		/** Off where the search field would raise a phone's keyboard over the preview. */
 		focusSearch?: boolean;
+		/** The kinds of channel this can go to. All that show messages without it. */
+		takes?: (type: string | null | undefined) => boolean;
 		/** Leaves out channels this cannot go to. */
 		fits?: (channel: Channel) => boolean;
 		nameOf?: (channel: Channel) => string;
 		onpick: (channelId: string, note: string) => void | Promise<void>;
 		onclose: () => void;
 	}
-	let { title, what = '', action, except = null, note = false, overlayZIndex, preview, ready = true, focusSearch = true, fits = () => true, nameOf = (channel) => channel.name, onpick, onclose }: Props = $props();
+	let { title, what = '', action, except = null, note = false, overlayZIndex, preview, ready = true, focusSearch = true, takes = takesMessages, fits = () => true, nameOf = (channel) => channel.name, onpick, onclose }: Props = $props();
 
 	let query = $state('');
 	let words = $state('');
@@ -41,7 +43,7 @@
 	let busy = $state(false);
 	const rows = $derived.by(() => {
 		const wanted = query.trim().toLowerCase().replace(/^#/, '');
-		return $channels.filter((channel) => channel.id !== except && takesMessages(channel.type) && fits(channel) && nameOf(channel).toLowerCase().includes(wanted));
+		return $channels.filter((channel) => channel.id !== except && takes(channel.type) && fits(channel) && nameOf(channel).toLowerCase().includes(wanted));
 	});
 	const target = $derived(rows.find((channel) => channel.id === chosen) ?? null);
 

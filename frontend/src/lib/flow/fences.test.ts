@@ -4,7 +4,7 @@ import { plainWords } from '../forumPreview';
 import { documentMarked, messageMarked } from '../markdown';
 import { noteSnippet } from '../notes/snippet';
 import { FLOW_EXAMPLES } from './examples';
-import { flowBlock, flowsAsWords, hasFlow, outsideFlows, sketchOf } from './fences';
+import { flowAt, flowBlock, flowNamed, flowsAsWords, hasFlow, outsideFlows, putFlow, sketchOf, withTitle } from './fences';
 
 const stall = FLOW_EXAMPLES.find((one) => one.key === 'stall')!.text;
 const fenced = (source: string, mark = '```') => `${mark}flow\n${source}\n${mark}`;
@@ -84,5 +84,34 @@ describe('where text is shown', () => {
 			expect(words).not.toContain('->');
 			expect(words).not.toContain('flow');
 		}
+	});
+});
+
+describe('putting a map into a text', () => {
+	const map = 'Tap -> Bucket\n';
+	const block = '```flow\nTap -> Bucket\n```';
+	test('on lines of its own, wherever the cursor is', () => {
+		expect(putFlow('', 0, 0, map)).toEqual({ text: block, cursor: block.length });
+		expect(putFlow('Look at this', 12, 12, map).text).toBe(`Look at this\n\n${block}`);
+		expect(putFlow('One\nTwo', 3, 3, map).text).toBe(`One\n\n${block}\n\nTwo`);
+		expect(putFlow('One here two', 4, 8, map).text).toBe(`One \n\n${block}\n\n two`);
+	});
+	test('the map at the cursor is replaced, others stay', () => {
+		const text = `Hi\n\n\`\`\`flow\nA -> B\n\`\`\`\n\nand\n\n\`\`\`flow\nC -> D\n\`\`\``;
+		expect(flowAt(text, text.length)?.source).toBe('C -> D');
+		expect(flowAt(text, 8)?.source).toBe('A -> B');
+		expect(flowAt(text, 1)).toBeNull();
+		expect(putFlow(text, 8, 8, map).text).toBe(`Hi\n\n${block}\n\nand\n\n\`\`\`flow\nC -> D\n\`\`\``);
+		// What was just put in is what the next opening changes.
+		const put = putFlow('Hi', 2, 2, map);
+		expect(putFlow(put.text, put.cursor, put.cursor, 'E -> F').text).toBe('Hi\n\n```flow\nE -> F\n```');
+	});
+	test('a map is found by its name, and gets a new one', () => {
+		const page = `Text\n\n\`\`\`flow\ntitle: The $1 stall\nA -> B\n\`\`\`\n`;
+		const found = flowNamed(page, 'the $1 STALL')!;
+		expect(page.slice(found.from, found.to)).toBe('```flow\ntitle: The $1 stall\nA -> B\n```');
+		expect(flowNamed(page, '')).toBeNull();
+		expect(withTitle(found.source, ' New  $& name ')).toBe('title: New $& name\nA -> B\n');
+		expect(withTitle('A -> B', '')).toBe('A -> B\n');
 	});
 });

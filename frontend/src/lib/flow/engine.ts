@@ -17,7 +17,7 @@ import { FLOW_LIMITS, type FlowChoices, type FlowDoc, type Link, type Num, type 
 //  - A collection keeps one of each kind. What is there already is a double, and
 //    only doubles leave it.
 //  - Too little for every link: shared evenly in whole things. What is left over
-//    goes one each in link order, and that order moves on every round.
+//    goes one each in the order the links are written, and that order moves on every round.
 //  - A full store takes nothing. What leaves it in the same round counts as room.
 //    Steps come first there, because they cannot give a part of what they make.
 //  - Rules read the counts at the start of the round.
@@ -170,47 +170,22 @@ export function roll(seed: number, key: number, round: number, turn: number): nu
 export const canGiveTo = (from: Part, to: Part): boolean =>
 	from !== to && from.kind !== 'exit' && from.kind !== 'goal' && from.kind !== 'rule' && to.kind !== 'source' && to.kind !== 'rule';
 
-/**
- * Names that are used twice get a number, the same way wherever the map is read. Rolls and turns go
- * by these, so a map on a board and the same map in a message play alike.
- */
-export function partKeys(parts: readonly Pick<Part, 'id' | 'name'>[]): Map<string, string> {
-	const keys = new Map<string, string>();
-	const used = new Set<string>();
-	const sorted = [...parts].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1));
-	for (const part of sorted) {
-		const name = part.name.trim() || '?';
-		let key = name;
-		for (let n = 2; used.has(key.toLowerCase()); n++) key = `${name} ${n}`;
-		used.add(key.toLowerCase());
-		keys.set(part.id, key);
-	}
-	return keys;
-}
-
 const whole = (n: number, max: number = FLOW_LIMITS.count) => Math.min(max, Math.max(0, Math.floor(n)));
 
 export function readyToRun(doc: FlowDoc, choices: FlowChoices = {}): FlowNet {
 	const dials = dialValues(doc, choices);
 	const edited = (id: string, field: string, num: Num | undefined, fallback: number) => valueOf(choices.edits?.[`${id}.${field}`] ?? num, dials, fallback);
 	const off = new Set(choices.off ?? []);
-	const keys = partKeys(doc.parts);
 	const parts = doc.parts.filter((part) => !(choices.built && part.planned) && !(part.kind === 'rule' && off.has(part.id)));
 	const index = new Map(parts.map((part, i) => [part.id, i]));
 	const n = parts.length;
 
-	const links = doc.links
-		.filter((link) => {
-			if (link.remark) return false;
-			const from = parts[index.get(link.from) ?? -1];
-			const to = parts[index.get(link.to) ?? -1];
-			return !!from && !!to && canGiveTo(from, to) && (from.kind === 'chance' || edited(link.id, 'amount', link.amount, 1) >= 1);
-		})
-		.sort((a, b) => {
-			const x = `${keys.get(a.from)}\n${keys.get(a.to)}`;
-			const y = `${keys.get(b.from)}\n${keys.get(b.to)}`;
-			return x < y ? -1 : x > y ? 1 : a.id < b.id ? -1 : 1;
-		});
+	const links = doc.links.filter((link) => {
+		if (link.remark) return false;
+		const from = parts[index.get(link.from) ?? -1];
+		const to = parts[index.get(link.to) ?? -1];
+		return !!from && !!to && canGiveTo(from, to) && (from.kind === 'chance' || edited(link.id, 'amount', link.amount, 1) >= 1);
+	});
 	const m = links.length;
 
 	const cycle = Math.max(1, Math.round(doc.cycle.rounds));
@@ -220,7 +195,7 @@ export function readyToRun(doc: FlowDoc, choices: FlowChoices = {}): FlowNet {
 		index,
 		linkIndex: new Map(links.map((link, i) => [link.id, i])),
 		kind: Uint8Array.from(parts, (part) => KIND[part.kind]),
-		key: Int32Array.from(parts, (part) => hash(keys.get(part.id)!)),
+		key: Int32Array.from(parts, (part) => hash(part.id)),
 		from: Int32Array.from(links, (link) => index.get(link.from)!),
 		to: Int32Array.from(links, (link) => index.get(link.to)!),
 		amount: Float64Array.from(links, (link) => Math.max(1, whole(edited(link.id, 'amount', link.amount, 1)))),

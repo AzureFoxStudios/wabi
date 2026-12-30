@@ -4,6 +4,10 @@
 	margin: 10px 0;
 	white-space: normal;
 }
+/* On a page a map has no edge of its own, so it needs air: two in a row would run together. */
+.flow-place--page {
+	margin: 28px 0;
+}
 .flow-sketch {
 	box-sizing: border-box;
 	display: flex;

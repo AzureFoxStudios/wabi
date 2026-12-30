@@ -84,7 +84,7 @@ export function flowMaps(node: HTMLElement, place: FlowPlace) {
 function show(pre: HTMLElement, mode: Mode): Shown {
 	const source = pre.textContent ?? '';
 	const host = document.createElement('div');
-	host.className = 'flow-place';
+	host.className = `flow-place flow-place--${mode}`;
 	pre.style.display = 'none';
 	pre.after(host);
 	const { box, height } = sketch(source, host.clientWidth);

@@ -11,7 +11,7 @@ import type { FlowChoices, FlowDoc, FlowViewName } from './types';
 
 export const SPEEDS = [1, 3, 10] as const;
 
-/** Only one map on the screen runs by itself, so three in a row don't make a fairground. */
+/** Only one map on the screen runs by itself, the one that came last, so three in a row don't make a fairground. */
 let leader: FlowRun | null = null;
 const waiting = new Set<FlowRun>();
 
@@ -28,6 +28,8 @@ export class FlowRun {
 	#seen = $state(false);
 	#leads = $state(false);
 	#calm: boolean;
+	/** Somebody pressed Play on this one: another that comes along does not take over. */
+	#pressed = false;
 	tape: FlowTape = $derived.by(() => recordRun(this.doc, this.choices));
 	round: number = $derived(Math.min(this.tape.rounds, roundAt(this.tape.pace, this.seconds)));
 	frame: number = $derived(frameAt(this.tape, this.round));
@@ -54,26 +56,25 @@ export class FlowRun {
 	}
 
 	toggle(): void {
-		this.#wanted = !this.going;
+		this.#pressed = this.#wanted = !this.going;
 		if (this.#wanted) this.#lead();
 	}
 	pause(): void {
-		this.#wanted = false;
+		this.#pressed = this.#wanted = false;
 	}
-	/** Is it on the screen? */
-	see(seen: boolean): void {
+	/** Is it on the screen? `first`: it is what somebody just opened, so it runs and the others wait. */
+	see(seen: boolean, first = false): void {
 		if (seen === this.#seen) return;
 		this.#seen = seen;
 		if (seen) {
 			waiting.add(this);
-			if (!leader) this.#lead();
+			if (first || (this.#wanted && !leader?.#pressed)) this.#lead();
 		} else {
 			waiting.delete(this);
 			if (leader === this) {
 				leader = null;
 				this.#leads = false;
-				const next = [...waiting].at(-1);
-				if (next) next.#lead();
+				[...waiting].findLast((one) => one.#wanted)?.#lead();
 			}
 		}
 	}

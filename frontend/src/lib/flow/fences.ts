@@ -77,3 +77,37 @@ export function flowsAsWords(text: string): string {
 
 /** The words around the maps. A map is looked at, not read, so it does not make a message long. */
 export const outsideFlows = (text: string): string => (hasFlow(text) ? text.replace(FENCE, '') : text);
+
+export interface FlowSpot {
+	from: number;
+	to: number;
+	source: string;
+}
+const blocks = (text: string): FlowSpot[] => (hasFlow(text) ? [...text.matchAll(FENCE)].map((found) => ({ from: found.index, to: found.index + found[0].length, source: found[2] })) : []);
+
+/** The map somebody's cursor is in, or stands right behind. */
+export const flowAt = (text: string, cursor: number): FlowSpot | null => blocks(text).find((one) => cursor >= one.from && cursor <= one.to) ?? null;
+
+/** The map with this title in a longer text. */
+export const flowNamed = (text: string, title: string): FlowSpot | null => blocks(text).find((one) => title !== '' && sketchOf(one.source).title.toLowerCase() === title.toLowerCase()) ?? null;
+
+/** A map as it is written into a message or a page. */
+export const asBlock = (source: string): string => `\`\`\`flow\n${source.trim()}\n\`\`\``;
+
+/** Puts a map into a text: over the one at the cursor, or on lines of its own. */
+export function putFlow(text: string, from: number, to: number, source: string): { text: string; cursor: number } {
+	const here = from === to ? flowAt(text, from) : null;
+	const before = text.slice(0, here?.from ?? from);
+	const after = text.slice(here?.to ?? to);
+	const lead = !before.trim() || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+	const trail = !after || after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
+	const upTo = `${before.trim() ? before : ''}${lead}${asBlock(source)}`;
+	return { text: upTo + trail + after, cursor: upTo.length };
+}
+
+/** The same map under another name. */
+export function withTitle(source: string, title: string): string {
+	const name = title.replace(/\s+/g, ' ').trim();
+	const rest = source.replace(/^[ \t]*title:.*(?:\n|$)/im, '').trim();
+	return name ? `title: ${name}\n${rest}\n` : `${rest}\n`;
+}

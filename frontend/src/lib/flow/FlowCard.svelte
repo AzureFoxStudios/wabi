@@ -5,7 +5,9 @@
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { prefersReducedMotion } from '$lib/motion/reducedMotion';
+	import { asBlock } from './fences';
 	import FlowStage from './FlowStage.svelte';
+	import { openFlowMaker } from './make';
 	import { FlowRun } from './run.svelte';
 	import { readFlowText } from './text';
 
@@ -15,6 +17,8 @@
 	const empty = mistakes.some((one) => one.why === 'empty' || one.why === 'long');
 	const calm = prefersReducedMotion() || document.documentElement.dataset.motion === 'reduce';
 	const run = empty ? null : new FlowRun(doc, calm);
+	// Standing still it shows a moment in which something is going on, not a row of zeros.
+	if (run && calm) run.goTo(Math.round(run.tape.rounds * 0.3));
 
 	let host = $state<HTMLElement | null>(null);
 	let big = $state(false);
@@ -35,7 +39,7 @@
 	$effect(() => (run?.playing ? run.play() : undefined));
 
 	async function copy() {
-		await navigator.clipboard?.writeText(`\`\`\`flow\n${source.trim()}\n\`\`\``).then(() => {
+		await navigator.clipboard?.writeText(asBlock(source)).then(() => {
 			copied = true;
 			setTimeout(() => (copied = false), 1600);
 		}, () => {});
@@ -49,6 +53,7 @@
 			<FlowStage {run} {mode}>
 				{#snippet actions()}
 					<span class="actions">
+						<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('flow.own_copy')} title={$_('flow.own_copy')} onclick={() => void openFlowMaker({ source })}><Icon name="pencil" size={16} /></button>
 						<button type="button" class="w-ibtn w-ibtn--sm" aria-label={copied ? $_('flow.copied') : $_('flow.copy')} title={$_('flow.copy')} onclick={copy}><Icon name={copied ? 'check' : 'copy'} size={16} /></button>
 						{#if mode === 'card'}<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('flow.open_big')} title={$_('flow.open_big')} onclick={() => (big = true)}><Icon name="expand" size={16} /></button>{/if}
 					</span>

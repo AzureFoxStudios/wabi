@@ -825,6 +825,7 @@
 	$: insertItems = [
 		{ id: 'insert-source', label: $_('wiki.add_source'), icon: 'link', onSelect: () => void inWriteMode(() => { addingSource = true; }) },
 		...INSERT_KINDS.map(({ kind, label, icon }) => ({ id: `insert-${kind}`, label, icon, onSelect: () => insertBlock(kind) })),
+		{ id: 'insert-flow', label: $_('flow.map_dots'), icon: 'flow', onSelect: () => void inWriteMode(() => writer?.flowMap()) },
 		{ id: 'insert-sep', type: 'separator' },
 		{ id: 'insert-image', label: imageUploading ? 'Uploading image…' : 'Image…', icon: 'image', disabled: imageUploading, onSelect: () => imageInput?.click() }
 	] satisfies MenuEntry[];
