@@ -573,7 +573,7 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/my-access", axum::routing::get(my_access))
         .route("/health", axum::routing::get(health_check))
         // Call recording upload (auto-resolves the configured Recordings channel)
-        .route("/recordings", axum::routing::post(upload_recording))
+        .route("/recordings", axum::routing::get(recordings_room).post(upload_recording))
         // The Git backup, for the owner of the server
         .merge(super::lore_backup::routes())
         .with_state(state)
@@ -2821,6 +2821,29 @@ async fn admit_recording_upload(
         return Ok(None);
     }
     Ok(Some((lore, lore_channel_id)))
+}
+
+/// Where a call recording would go, and who can open it there: asked before the
+/// page offers to send one. Only somebody whose upload would be taken gets an
+/// answer, so a room somebody may not see stays unknown to them.
+async fn recordings_room(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<serde_json::Value>> {
+    let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
+    let operation_state = state.clone();
+    admission
+        .run(&operation_state, async move {
+            let Some((lore, lore_channel_id)) = admit_recording_upload(&state, &auth, "recording.webm").await? else {
+                return Err(AppError::NotFound("The recordings room takes no files".into()));
+            };
+            let channel_id = format!("ch_{lore_channel_id:x}");
+            let (min_role, roles) = crate::api::server_center::who_opens_room(&state, &channel_id).await;
+            Ok(Json(serde_json::json!({
+                "channelId": channel_id,
+                "name": lore.recordings_channel_name(),
+                "minRole": min_role,
+                "roles": roles,
+            })))
+        })
+        .await
 }
 
 /// Upload a finished call recording to the configured "Recordings" Asset Storage

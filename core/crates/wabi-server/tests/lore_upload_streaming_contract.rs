@@ -614,6 +614,26 @@ async fn view_only_member_recording_upload_is_403_before_any_body_byte_is_read()
     );
 }
 
+/// The page names the room and who can open it before it offers to send a recording there. Only
+/// somebody whose recording would be taken gets that answer.
+#[tokio::test]
+async fn the_recordings_room_is_named_only_to_somebody_who_may_send_there() {
+    let _serial = SERIAL.lock().await;
+    private_tmpdir();
+    let f = fixture().await;
+    let ask = |token: &str| upload_request(Method::GET, "/addons/lore/recordings", token, Body::empty());
+
+    let (status, room) = send(&f.app, ask(&f.member_token)).await;
+    assert_eq!(status, StatusCode::OK, "{room}");
+    assert_eq!((&room["name"], &room["minRole"], &room["roles"]), (&json!("Recordings"), &Value::Null, &json!([])));
+    assert!(room["channelId"].as_str().is_some_and(|id| id.starts_with("ch_")), "{room}");
+    for token in [&f.outsider_token, &f.viewer_token] {
+        let (status, refused) = send(&f.app, ask(token)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+        assert!(refused.get("channelId").is_none() && refused.get("roles").is_none(), "{refused}");
+    }
+}
+
 /// The filename is a single path component: separators are refused with 400
 /// and nothing is written, so a caller cannot choose subdirectories (or
 /// escape) under recordings/.
