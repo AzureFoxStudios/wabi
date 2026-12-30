@@ -422,7 +422,12 @@ impl RepoDir {
             // still validated strictly.
             // The kind comes with the directory entry. This runs before every
             // Lore command, so it asks for nothing more about each file.
-            let kind = entry.file_type()?;
+            let mut kind = entry.file_type()?;
+            if !(kind.is_dir() || kind.is_file() || kind.is_symlink()) {
+                // Some disks (older XFS, some network folders) do not put the
+                // kind into the listing. Ask for the file itself then.
+                kind = self.dir.symlink_metadata(&name)?.file_type();
+            }
             // Only a real directory is exempt: a symlink or file of that name
             // falls through to the checks below.
             if !importing && root && kind.is_dir() && name == OsStr::new(".mirror-cache") {

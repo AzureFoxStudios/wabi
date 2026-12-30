@@ -491,15 +491,20 @@ fn describe_files(
 ) -> Vec<LoreFileInfo> {
     let mut files = Vec::with_capacity(found.len());
     for file in found {
-        let etag = match etags.get(channel_id, &file.path, file.size, file.mtime_nanos) {
-            Some(etag) => Some(etag),
+        let (size, etag) = match etags.get(channel_id, &file.path, file.size, file.mtime_nanos) {
+            Some(etag) => (file.size, Some(etag)),
             None => match root.open_file(&file.path) {
-                Ok(opened) => etags.of(channel_id, &file.path, opened),
+                Ok(opened) => {
+                    // Size and etag of the same open file, also when somebody
+                    // replaced it since the walk.
+                    let size = opened.metadata().map_or(file.size, |meta| meta.len());
+                    (size, etags.of(channel_id, &file.path, opened))
+                }
                 Err(_) => continue,
             },
         };
         let status = status.remove(&file.path).unwrap_or_else(|| "clean".to_string());
-        files.push(LoreFileInfo { path: file.path, size: file.size, status, etag });
+        files.push(LoreFileInfo { path: file.path, size, status, etag });
     }
     files
 }
