@@ -565,7 +565,7 @@ fn check_root_key(start: &Start, log: &mut Log) -> Result<()> {
 /// `read_model` or from the log; the others were ways to find a message, and the
 /// last event of every type that a version did not know. How long the rooms keep
 /// their messages was in a file of the server, and goes back into it.
-const LEFT_BEHIND: [&str; 11] = [
+const LEFT_BEHIND: [&str; 12] = [
     "messages",
     "message_versions",
     "channels",

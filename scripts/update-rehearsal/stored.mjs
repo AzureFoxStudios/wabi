@@ -95,6 +95,14 @@ async function serverNotes(home, database) {
 	}
 	return found;
 }
+/** Whether what this file of an older version said is in the database of a STOPPED copy. A file that lies there as well is from before that. */
+function cameIntoTheDatabase(home, name) {
+	const database = new DatabaseSync(databaseOf(home), { readOnly: true });
+	const [table, marks] = name === 'channel_retention.json' ? [KEEP_TIMES, ['']] : [SERVER_NOTES, Object.keys(OLD_LISTS).filter(list => OLD_LISTS[list][0] === name).map(list => `${list}\0`)];
+	const here = database.prepare('select 1 from sqlite_master where name = ?').get(table) && marks.every(mark => database.prepare(`select 1 from ${table} where k = ?`).get(Buffer.from(mark)));
+	database.close();
+	return !!here;
+}
 /** The files that the server remembers to have had, without those whose content came into the database. */
 export async function rememberedFiles(home) {
 	const { seen, ...others } = JSON.parse(await readFile(`${home}/data/seen_files.json`, 'utf8').catch(() => '{}'));
@@ -307,6 +315,8 @@ export async function filesDifferences(before, after) {
 			if (await rememberedFiles(before) !== await rememberedFiles(after)) found.push(`${name} names other files`);
 			continue;
 		}
+		// Its rows are compared one by one, wherever they are (see storedRows).
+		if (MOVED_FILES.includes(name) && [before, after].some(home => cameIntoTheDatabase(home, name))) continue;
 		const [was, now] = [await read(before, name), await read(after, name)];
 		if (now === undefined || was === undefined) { if (now !== was) found.push(`${name} is ${now === undefined ? 'gone' : 'new'}`); }
 		else if (!name.endsWith('.json')) { if (now !== was) found.push(`${name} ${now.startsWith(was) ? 'has more lines' : 'lost or changed a line'}`); }
