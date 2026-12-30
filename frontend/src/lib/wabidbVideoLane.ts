@@ -310,7 +310,10 @@ export class WabidbVideoLane {
     } catch (error) {
       sender.stop();
       if (this.senders.get(source) === sender) this.senders.delete(source);
-      if (replaces && !this.senders.has(source)) this.say({ source }); // nothing follows the earlier picture
+      if (replaces && !this.senders.has(source)) { // nothing follows the earlier picture
+        this.say({ source });
+        setLocalPreview(this, source, null);
+      }
       this.fail(error);
       throw error;
     } finally {
@@ -346,7 +349,7 @@ export class WabidbVideoLane {
     if (source === 'screen') this.hasSound = false;
     if (!sender.step) this.cfg.onPaused?.(source, false);
     sender.stop();
-    setLocalPreview(this, source, null);
+    if (tell) setLocalPreview(this, source, null); // otherwise the next one is about to begin
     tellTrouble(this, `own:${source}`, null);
   }
 

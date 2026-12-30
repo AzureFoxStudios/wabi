@@ -1,7 +1,7 @@
 /* Call shell, part 2 (design contract §7.26, §7.14, §7.15, §8.12). Owner (wave 1): w1-call-shell.
    The call dock (CallControls): one floating pill, 40px keys (44 on touch and phones), a hairline,
    then the labelled danger "Leave"; above it the feedback line, the drawing tools and the
-   Microphone and speakers popover. Then the developer-only spatial debug overlay (dev builds).
+   Camera and sound popover. Then the developer-only spatial debug overlay (dev builds).
    Role tokens, type tokens and kit classes only; no raw colors. */
 
 /* ---------- placement: bottom centre of the call, 16px above the footer rule ---------- */
@@ -157,7 +157,7 @@
 	background: var(--w-line);
 }
 
-/* ---------- Microphone and speakers: a popover above the dock (§7.14) ---------- */
+/* ---------- Camera and sound: a popover above the dock (§7.14) ---------- */
 .device-picker {
 	box-sizing: border-box;
 	width: min(320px, 100%);

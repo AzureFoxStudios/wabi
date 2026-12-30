@@ -252,12 +252,13 @@ export function cornerBar(node: HTMLElement) {
  */
 export const DOCK_MENU_GAP = 14;
 
-export type DockControl = 'mic' | 'sound' | 'camera' | 'screen' | 'record';
+export type DockControl = 'mic' | 'sound' | 'camera' | 'turn' | 'screen' | 'record';
 
-/** The toggles on the dock bar itself; the rest live in More. Phones keep only Mic and Sound. */
-export function dockBarControls(compact: boolean, canScreenShare: boolean): DockControl[] {
-	if (compact) return ['mic', 'sound'];
-	return canScreenShare ? ['mic', 'sound', 'camera', 'screen', 'record'] : ['mic', 'sound', 'camera', 'record'];
+/** The toggles on the dock bar itself; the rest live in More. Phones keep only Mic and Sound, and the key that turns a running camera around. */
+export function dockBarControls(compact: boolean, canScreenShare: boolean, canTurnCamera = false): DockControl[] {
+	const turn: DockControl[] = canTurnCamera ? ['turn'] : [];
+	if (compact) return ['mic', 'sound', ...turn];
+	return ['mic', 'sound', 'camera', ...turn, ...(canScreenShare ? ['screen' as const] : []), 'record'];
 }
 
 /** A row of the dock's More menu (structurally a ContextMenu `MenuEntry`). */
@@ -344,7 +345,7 @@ export function dockMoreItems(state: DockMenuState, actions: DockMenuActions): D
 	}
 	items.push({ id: 'whiteboard', label: 'Open whiteboard', icon: 'whiteboard', onSelect: actions.onOpenWhiteboard });
 	items.push({ id: 'sep-devices', type: 'separator' });
-	items.push({ id: 'devices', label: 'Microphone and speakers…', icon: 'sliders', onSelect: actions.onOpenDevices });
+	items.push({ id: 'devices', label: 'Camera and sound…', icon: 'sliders', onSelect: actions.onOpenDevices });
 	return items;
 }
 

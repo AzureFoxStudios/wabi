@@ -32,6 +32,8 @@
 		toggleMute,
 		toggleDeafen,
 		toggleVideo,
+		turnCamera,
+		cameraFacing,
 		startScreenShare,
 		stopScreenShare,
 		canScreenShare,
@@ -1359,6 +1361,8 @@
 				onToggleMute={handleToggleMute}
 				onToggleDeafen={handleToggleDeafen}
 				onToggleVideo={handleToggleVideo}
+				canTurnCamera={$cameraFacing !== null}
+				onTurnCamera={() => void turnCamera()}
 				onToggleScreenShare={handleToggleScreenShare}
 				onTogglePresenterOverlay={togglePresenterOverlay}
 				onCaptureToWhiteboard={handleCaptureToWhiteboard}
@@ -1373,6 +1377,7 @@
 				devices={$callDevices.all}
 				selectedAudioInputId={$callDevices.microphone}
 				selectedAudioOutputId={$callDevices.speaker}
+				selectedCameraId={$callDevices.camera}
 				onOpenDevicePicker={() => void lookForCallDevices()}
 				onSelectDevice={(kind, deviceId) => void pickCallDevice(kind, deviceId)}
 			/>

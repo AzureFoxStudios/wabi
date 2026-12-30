@@ -192,7 +192,8 @@ export async function wabidbStartVideo(
 	}
 	const pending = videoStarts.get(source);
 	if (!providedStream && pending?.session === session) return pending.promise;
-	wabidbStopVideoSource(source);
+	// Another camera in the same call takes the place of this one: whoever watches keeps the last picture until the next one comes.
+	if (source === 'screen' || videoOwners.get(source)?.session !== session) wabidbStopVideoSource(source);
 	const epoch = (videoEpochs.get(source) ?? 0) + 1;
 	videoEpochs.set(source, epoch);
 	const current = () => videoEpochs.get(source) === epoch &&
@@ -246,6 +247,12 @@ export function wabidbStopVideoSource(source: 'camera' | 'screen', channelId?: s
 	videoOwners.delete(source);
 	owner?.session.lane.stopLocalVideoSource(source);
 	if (source === 'screen') void owner?.session.relay.stopScreenAudioCapture().catch(() => {});
+}
+
+/** Lets go of the camera of this call, because another one is about to be opened: a phone opens only one at a time. */
+export function wabidbReleaseCamera(channelId: string): void {
+	const owner = videoOwners.get('camera');
+	if (owner?.session.channelId === channelId) for (const track of owner.stream.getTracks()) track.stop();
 }
 
 /** Whether this camera or screen goes out in this call. */

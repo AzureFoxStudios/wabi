@@ -214,6 +214,8 @@ import {
 	spatialSeatDebugState,
 	sfuMediaActive,
 	callOfflineNotice,
+	cameraChanges,
+	cameraFacing,
 	incomingCall,
 	outgoingCall,
 	groupCallRingingTargets
@@ -507,9 +509,12 @@ async function resumeRoomCamera(channelId: string, wanted: () => boolean): Promi
 	if (scope?.channelId === channelId) await resumeRelayCamera(channelId, () => wanted() && scope.current());
 }
 
+/** The camera that somebody asked for in a call. The next call begins with the usual one. */
+const cameraWishes = new WeakMap<MediaStream, MediaTrackConstraints>();
+
 /** A camera that stops by itself, because it was unplugged or another app took it, is off for everybody, and its owner is told. */
 async function openCamera(): Promise<MediaStream> {
-	const stream = await requestCameraStream();
+	const call = get(localStream), stream = await requestCameraStream(call ? cameraWishes.get(call) : undefined);
 	for (const track of stream.getVideoTracks()) track.addEventListener('ended', () => {
 		const mine = get(localStream);
 		if (get(isVideoOff) || !mine?.getVideoTracks().includes(track)) return;
@@ -3421,7 +3426,8 @@ function emitVoiceSelfState(): void {
 }
 
 let cameraToggle: { scope: CallMediaScope; stream: MediaStream | null; promise: Promise<void> } | null = null;
-export function toggleVideo(socket?: Socket): Promise<void> {
+/** Camera on or off. `anew`: it is on, and another one takes over. */
+export function toggleVideo(socket?: Socket, anew = false): Promise<void> {
 	// The next call with the same person has another stream: a press left over from the last one is not its own.
 	if (cameraToggle?.scope.current() && cameraToggle.stream === get(localStream)) return cameraToggle.promise;
 	const scope = captureCallMediaScope();
@@ -3433,20 +3439,27 @@ export function toggleVideo(socket?: Socket): Promise<void> {
 	const cameraPeers = () => [...peerConnections].filter(([, state]) => state.type === 'call' &&
 		(scope.channelId ? state.channelId === scope.channelId : state.targetId === scope.peerUserId && !state.channelId)).map(([key]) => key);
 	const promise = (async () => {
-		let captured: MediaStream | null = null;
+		let captured: MediaStream | null = null, stopVideo: (() => void) | undefined;
 		try {
 			const room = getLivekitRoom();
 			if (room && get(sfuMediaActive) && getLivekitChannelId() === scope.channelId) {
+				if (anew) return; // LiveKit has the camera
 				const off = !get(isVideoOff);
 				await room.localParticipant.setCameraEnabled(!off);
 				if (scope.current() && getLivekitRoom() === room) isVideoOff.set(off);
 				return;
 			}
 			if (!stream) return;
-			const { wabidbStartVideo, wabidbStopVideoSource, wabidbVideoTransportLive } = await import('./callingWabidb');
+			const { wabidbReleaseCamera, wabidbStartVideo, wabidbStopVideoSource, wabidbVideoTransportLive } = await import('./callingWabidb');
 			if (!scope.current() || get(localStream) !== stream) return;
 			const destination = scope.channelId ?? scope.peerUserId;
-			if (!get(isVideoOff)) {
+			stopVideo = () => wabidbStopVideoSource('camera', destination);
+			if (anew) {
+				if (get(isVideoOff)) return; // it went off meanwhile
+				// A phone opens only one camera at a time.
+				wabidbReleaseCamera(destination);
+				for (const track of stream.getVideoTracks()) { stream.removeTrack(track); track.stop(); }
+			} else if (!get(isVideoOff)) {
 				wabidbStopVideoSource('camera', destination);
 				for (const track of stream.getVideoTracks()) { stream.removeTrack(track); track.stop(); }
 				if (scope.current()) isVideoOff.set(true);
@@ -3468,11 +3481,12 @@ export function toggleVideo(socket?: Socket): Promise<void> {
 				isVideoOff.set(false); // before the connections change: one that is made anew meanwhile takes the camera along
 				await Promise.all(cameraPeers().map(key => applyCamera(key, socket, mine, camera, stream)));
 			}
-			if (mine()) isVideoOff.set(false);
+			if (mine()) { isVideoOff.set(false); cameraChanges.update((n) => n + 1); }
 			else { stream.removeTrack(camera); camera.stop(); }
 		} catch (error) {
 			if (captured) for (const track of captured.getTracks()) { stream?.removeTrack(track); track.stop(); }
 			if (mine()) {
+				if (anew) stopVideo?.();
 				isVideoOff.set(!stream?.getVideoTracks().length);
 				// Some of a group may have got it already: take it back there, and say so.
 				if (stream && get(isVideoOff)) await Promise.allSettled(cameraPeers().map(key => applyCamera(key, socket, mine, null, stream)));
@@ -3485,6 +3499,23 @@ export function toggleVideo(socket?: Socket): Promise<void> {
 	cameraToggle = { scope, stream, promise };
 	void promise.finally(() => { if (cameraToggle?.promise === promise) cameraToggle = null; });
 	return promise;
+}
+
+/** Another camera for this call: at once when it is on, otherwise when it goes on. */
+export async function changeCamera(wish: MediaTrackConstraints): Promise<void> {
+	while (cameraToggle) await cameraToggle.promise; // it may just be starting
+	const stream = get(localStream);
+	if (!stream) return;
+	cameraWishes.set(stream, wish);
+	if (!get(isVideoOff) && stream.getVideoTracks().length) await toggleVideo(getSocket() ?? undefined, true);
+}
+
+/** The camera on the other side of the phone. */
+export async function turnCamera(): Promise<void> {
+	const before = get(cameraFacing);
+	if (!before || cameraToggle) return; // a second press while it turns is not one back
+	await changeCamera({ facingMode: { exact: before === 'environment' ? 'user' : 'environment' } });
+	if (get(cameraFacing) === before) showToast(get(_)('calls.no_other_camera'), 'info');
 }
 
 // ============================================================================

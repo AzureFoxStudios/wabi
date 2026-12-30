@@ -3,7 +3,7 @@
  * Svelte stores for call state management
  */
 
-import { writable } from 'svelte/store';
+import { derived, writable } from 'svelte/store';
 import { getStoredAudioProcessingMode, getStoredSpatialAudioSettings } from './mediaRuntime';
 import type {
 	Call,
@@ -37,6 +37,11 @@ export const isVideoOff = writable(false);
 export const isLocalSpeaking = writable(false);
 
 export const localStream = writable<MediaStream | null>(null);
+/** Counts up when another camera takes over in the middle of a call. */
+export const cameraChanges = writable(0);
+/** Which way the camera that is on looks: "user" or "environment" on a phone, null where the browser does not say. */
+export const cameraFacing = derived([localStream, isVideoOff, cameraChanges], ([stream, off]) =>
+	(off ? null : stream?.getVideoTracks()[0]?.getSettings().facingMode ?? null));
 export const localScreenStream = writable<MediaStream | null>(null);
 /** Session owning the preview; a background call must not display it. */
 export const localScreenShareSessionId = writable<string | null>(null);

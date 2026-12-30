@@ -144,6 +144,9 @@ describe('call dock', () => {
 		expect(dockBarControls(true, true)).toEqual(['mic', 'sound']);
 		expect(dockBarControls(false, true)).toEqual(['mic', 'sound', 'camera', 'screen', 'record']);
 		expect(dockBarControls(false, false)).toEqual(['mic', 'sound', 'camera', 'record']);
+		// The camera is on and there is one on the other side of the device.
+		expect(dockBarControls(true, true, true)).toEqual(['mic', 'sound', 'turn']);
+		expect(dockBarControls(false, true, true)).toEqual(['mic', 'sound', 'camera', 'turn', 'screen', 'record']);
 		const phone = dockMoreItems({ ...base, compact: true }, actions).map((item) => item.id);
 		expect(phone.slice(0, 5)).toEqual(['record', 'record-sound', 'sep-record', 'camera', 'screen']);
 		const desktop = dockMoreItems(base, actions).map((item) => item.id);
