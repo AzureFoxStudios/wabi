@@ -75,28 +75,39 @@ const TOO_SOON_MS = 10_000;
 export class Allowance {
 	private strained = 0;
 	private cutAt = -Infinity;
+	private calmSince = -Infinity;
 	private raisedAt = -Infinity;
 	private calmFor = FIRST_CALM_MS;
+	private lookedAt = -Infinity;
 
+	/** `growth`: so many times as much after half a second of being raised. */
 	constructor(public value: number, readonly least: number, public most: number, private readonly growth: number) {}
 
-	/** Twice a second. `strain`: 0 for none, 2 when it is so bad that one look is enough.
-	 *  `carries`: the bytes a second that get through now, when that is known. */
-	look(now: number, strain: 0 | 1 | 2, carries = Infinity): void {
+	/** A few times a second; says whether it was too much and is less now. `strain`: 0 for none, 2 when it is so bad that
+	 *  one look is enough. `carries`: the bytes a second that get through now, when that is known. */
+	look(now: number, strain: 0 | 1 | 2, carries = Infinity): boolean {
+		const since = Math.min(1_000, now - this.lookedAt);
+		this.lookedAt = now;
 		this.value = Math.min(this.value, this.most);
 		if (strain) {
 			this.strained += strain;
-			if (this.strained < 2 || now - this.cutAt < AFTER_A_CUT_MS) return;
+			if (this.strained < 2 || now - this.cutAt < AFTER_A_CUT_MS) return false;
 			this.calmFor = this.cutAt !== -Infinity && now - this.raisedAt < TOO_SOON_MS ? Math.min(LONGEST_CALM_MS, this.calmFor * 2) : FIRST_CALM_MS;
-			this.value = Math.max(this.least, Math.min(this.value * 0.7, carries * 0.9));
-			this.cutAt = now;
+			this.atMost(Math.min(this.value * 0.7, carries * 0.9));
+			this.cutAt = this.calmSince = now;
 			this.strained = 0;
-			return;
+			return true;
 		}
 		this.strained = 0;
-		if (this.value < this.most && now - this.cutAt >= this.calmFor) {
-			this.value = Math.min(this.most, this.value * this.growth);
+		if (this.value < this.most && now - this.calmSince >= this.calmFor) {
+			this.value = Math.min(this.most, this.value * this.growth ** (since / 500));
 			this.raisedAt = now;
 		}
+		return false;
 	}
+
+	atMost(value: number): void { this.value = Math.max(this.least, Math.min(this.value, value)); }
+
+	/** After a time without anything: whether this much is all right shows only from now on. */
+	goesOn(now: number): void { this.calmSince = now; }
 }

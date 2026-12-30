@@ -1,6 +1,60 @@
 import { expect, test } from 'bun:test';
 import { PictureViewer } from './pictureViewer';
 
+/** A call over a line that carries `carries(now)` bytes a second. A voice takes 15 500 of them; a camera would like
+ *  76 000 and gets what the viewer allows. Everything goes one after the other, as over the connection to the server. */
+function call(carries: (now: number) => number, ms: number) {
+	const viewer = new PictureViewer(), line: { sent: number; bytes: number; voice: boolean }[] = [];
+	const voice: { now: number; late: number }[] = [], picture: { now: number; bytes: number }[] = [];
+	let said: { now: number; room: number | null }[] = [{ now: 0, room: null }], credit = 0, purse = 0;
+	for (let now = 0; now < ms; now += 20) {
+		if (now % 40 === 0) line.push({ sent: now, bytes: 620, voice: true });
+		const room = said.findLast((one) => one.now <= now - 100)?.room ?? Infinity; // it takes a moment to get there
+		purse = room ? purse + Math.min(76_000, room) / 50 : 0;
+		for (; purse >= 1_500; purse -= 1_500) line.push({ sent: now, bytes: 1_500, voice: false });
+		credit += carries(now) / 50;
+		while (line.length && line[0].bytes <= credit) {
+			const { sent, bytes, ...one } = line.shift()!;
+			credit -= bytes;
+			if (one.voice) { voice.push({ now, late: now - sent }); viewer.voice(bytes, now); }
+			else { picture.push({ now, bytes }); viewer.piece('user-2:camera', sent, bytes, now); }
+		}
+		if (!line.length) credit = 0; // what a line does not carry now it cannot carry later
+		if (now % 200 === 0) said = [...said, { now, room: viewer.look(now, line.reduce((sum, { bytes }) => sum + bytes, 0) * 1000 / Math.max(1, carries(now))) }];
+	}
+	const between = <T extends { now: number }>(all: T[], from: number, to: number) => all.filter(({ now }) => now >= from && now < to);
+	return {
+		/** The share of the voice that came more than 300 ms late. */
+		late(from: number, to = ms) { const all = between(voice, from, to); return all.filter((one) => one.late > 300).length / all.length; },
+		pictures(from: number, to = ms) { return between(picture, from, to).reduce((sum, { bytes }) => sum + bytes, 0) * 1000 / (to - from); },
+		/** The longest time without any, in ms. */
+		without(from: number, to = ms) { const at = [from, ...between(picture, from, to).map(({ now }) => now), to]; return Math.max(...at.slice(1).map((now, i) => now - at[i])); },
+		room: said.at(-1)!.room
+	};
+}
+const GOOD = 200_000;
+
+test('a line that suddenly carries less has the voice on time again within seconds, and still a picture', () => {
+	const seen = call((now) => now < 10_000 ? GOOD : 30_000, 120_000);
+	expect(seen.late(14_000)).toBeLessThan(0.05);
+	expect(seen.pictures(14_000)).toBeGreaterThan(6_000);
+});
+
+test('when there is room for the voice alone, the pictures stay away, and come back with the line', () => {
+	const seen = call((now) => now < 10_000 || now > 200_000 ? GOOD : 17_000, 400_000);
+	// What was on its way when the line got weak still has to come through, in the little room beside the voice. That takes half a minute.
+	expect(seen.late(50_000, 200_000)).toBeLessThan(0.05);
+	expect(seen.without(16_000, 200_000)).toBeGreaterThan(60_000);
+	expect(seen.without(200_000)).toBeLessThan(125_000);
+	expect(seen.room).toBe(null);
+});
+
+test('a line that was dead for a moment is not a weak one', () => {
+	const seen = call((now) => now > 10_000 && now < 12_500 ? 0 : GOOD, 40_000);
+	expect(seen.without(12_500)).toBeLessThan(5_000);
+	expect(seen.room).toBe(null);
+});
+
 /** Somebody's pictures come in, `late(ms)` behind the time they need on a quiet line; their clock is an hour ahead. */
 function watch(viewer: PictureViewer, from: number, ms: number, late: (now: number) => number, line: (now: number) => number | null, bytes = 2_000) {
 	const said: (number | null)[] = [];

@@ -456,6 +456,7 @@ export class WabidbMediaRelay {
           this.videoLane?.handleRemoteEnvelope(msg);
           return;
         }
+        this.videoLane?.voiceCame(env.payload);
         // Screen-share audio (2026-09-04) is a SECOND opus stream from the
         // same sender. Key the whole audio path (seq accounting, jitter,
         // per-stream decoder, BOS gating) by a composite id so the two
