@@ -15,6 +15,17 @@ export function parseAlbumAnnouncement(text?: string): AlbumAnnouncement | null 
 	return null;
 }
 
+/** What the card of a shared album says: its state in a word, and what can be done with it. */
+export function albumCardWords(
+	t: (key: string, options?: { values: { count: number } }) => string,
+	card: { deleted: boolean; uploading: boolean; count: number }
+): { state: string; help: string } {
+	if (card.deleted) return { state: t('message_content.album_deleted_status'), help: t('message_content.album_deleted_support') };
+	if (card.uploading) return { state: t('message_content.album_uploading_status'), help: t('message_content.album_uploading_support') };
+	if (card.count > 0) return { state: t('message_content.album_items_count', { values: { count: card.count } }), help: t('message_content.album_open_browse') };
+	return { state: t('message_content.album_empty_status'), help: t('message_content.album_empty_support') };
+}
+
 export function isLocalDirectionsMessage(message: Message): boolean {
 	return message.userId === 'local-directions' && message.localCard?.kind === 'directions';
 }

@@ -134,3 +134,30 @@ describe('a quote keeps a spoiler to itself', () => {
 		expect(html).not.toContain('butler');
 	});
 });
+
+describe('words in the reader\'s language', () => {
+	test('the role after a name', () => {
+		locale.set('es');
+		const header = (tone: string) => render(MessageHeader as any, {
+			props: {
+				author: { id: 'user-2', dbUserId: 2, username: 'iris' }, displayUsername: 'iris', message: { id: 'm', user: 'iris', userId: 'user-2', timestamp: 1, type: 'text', text: '' },
+				deletionLabel: null, isPersonalPinned: false, groupedWithPrevious: false, displayEnhancementSettingsStore: {},
+				onUsernameClick: noop, getUserColor: () => '#888888', getTopRoleBadgeLabel: () => null, getTopRoleBadgeTone: () => tone,
+				shouldShowStaffTag: () => true, formatTime: () => '10:00', formatTimeTooltip: () => ''
+			}
+		}).body;
+		expect(header('mod')).toContain('title="Moderador"');
+		expect(header('admin')).toContain('title="Administrador de la comunidad"');
+		expect(header('owner')).toContain('title="Propietario de la comunidad"');
+	});
+
+	test('the card of a shared album', () => {
+		locale.set('es');
+		const files = [{ fileUrl: '/uploads/a.png', fileName: 'a.png', fileSize: 1 }, { fileUrl: '/uploads/b.png', fileName: 'b.png', fileSize: 1 }];
+		const message = { type: 'file', text: 'Shared 2 photos in album "Trip"', files };
+		const html = row(message);
+		for (const word of ['Álbum compartido', '2 elementos', 'Añadir medios', 'Abrir álbumes', 'Vista previa']) expect(html).toContain(word);
+		for (const word of ['Shared album', 'items', 'Add Media', 'Open Album', 'Preview<']) expect(html).not.toContain(word);
+		expect(row(message, ROOM, { albumAnnouncementUploadName: 'Trip' })).toContain('Subiendo...');
+	});
+});

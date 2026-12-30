@@ -17,6 +17,7 @@
 	import { postPictures, postWords } from '$lib/posts/openPost';
 	import { shouldPromoteLongMessage } from './longMessagePreview';
 	import {
+		albumCardWords,
 		formatDirectionsExpiry,
 		getDirectionsMeta,
 		hasOwnCover,
@@ -98,20 +99,6 @@
 	export let ensureLinkPreviewLoaded: () => void;
 	export let onHandleAlbumAnnouncementKeydown: (event: KeyboardEvent, meta: any, hasFiles: boolean, message?: Message) => void;
 
-	function getAlbumAnnouncementStatusLabel(meta: { name: string }, itemCount = 0): string {
-		if (isAlbumDeletedByNameSet($deletedAlbumNames, meta.name)) return $_('message_content.album_deleted_status');
-		if (albumAnnouncementUploadName === meta.name) return $_('message_content.album_uploading_status');
-		return itemCount > 0 ? $_('message_content.album_items_count', { values: { count: itemCount } }) : $_('message_content.album_empty_status');
-	}
-
-	function getAlbumAnnouncementSupportText(meta: { name: string }, itemCount = 0): string {
-		if (isAlbumDeletedByNameSet($deletedAlbumNames, meta.name))
-			return $_('message_content.album_deleted_support');
-		if (albumAnnouncementUploadName === meta.name) return $_('message_content.album_uploading_support');
-		if (itemCount > 0) return $_('message_content.album_open_browse');
-		return $_('message_content.album_empty_support');
-	}
-
 	// Content kept on the device (privacy/contentEgress.ts), derived here from the message and the
 	// room rather than handed down, so no parent can switch it off: nothing loads from another host
 	// without a click, no link previews, and no server-readable album actions.
@@ -134,6 +121,8 @@
 	$: albumAnnouncementDeleted = albumAnnouncement
 		? isAlbumDeletedByNameSet($deletedAlbumNames, albumAnnouncement.name)
 		: false;
+	$: albumUploading = albumAnnouncement !== null && albumAnnouncementUploadName === albumAnnouncement.name;
+	$: albumWords = albumCardWords($_, { deleted: albumAnnouncementDeleted, uploading: albumUploading, count: 0 });
 
 	// An edit changes the words and not the type: after one, the words are what the message says.
 	$: named = namesPicture(messageText ?? '', message.emojiName ?? '');
@@ -220,7 +209,7 @@
 		<p class="unreadable-row">
 			<span>{messageText}</span>
 			<button type="button" class="unreadable-row__more" aria-expanded={unreadableOpen}
-				on:click|stopPropagation={() => (unreadableOpen = !unreadableOpen)}>{unreadableOpen ? 'See less' : 'See more'}</button>
+				on:click|stopPropagation={() => (unreadableOpen = !unreadableOpen)}>{unreadableOpen ? $_('messages.show_less') : $_('messages.show_more')}</button>
 		</p>
 		{#if unreadableOpen}<p class="unreadable-row__detail">{unreadableDetail(message.e2eeUnreadable)}</p>{/if}
 	{:else if coveredWhole}
@@ -328,10 +317,10 @@
 		<div
 			class="album-message-card album-message-card--actionable album-message-card--empty"
 			class:album-message-card--deleted={albumAnnouncementDeleted}
-			class:is-uploading={!albumAnnouncementDeleted && albumAnnouncementUploadName === albumAnnouncement.name}
+			class:is-uploading={!albumAnnouncementDeleted && albumUploading}
 			role={albumAnnouncementDeleted || contentOnDevice ? undefined : 'button'}
 			tabindex={albumAnnouncementDeleted || contentOnDevice ? undefined : 0}
-			aria-disabled={albumAnnouncementDeleted || albumAnnouncementUploadName === albumAnnouncement.name}
+			aria-disabled={albumAnnouncementDeleted || albumUploading}
 			on:click={() => {
 				if (!albumAnnouncementDeleted && !contentOnDevice) onHandleAlbumActivate(albumAnnouncement, false, message);
 			}}
@@ -345,11 +334,11 @@
 						<div class="album-message-kicker">{$_('message_content.shared_album')}</div>
 						<div class="album-message-title">{albumAnnouncement.name}</div>
 					</div>
-					<span class="album-message-count">{getAlbumAnnouncementStatusLabel(albumAnnouncement)}</span>
+					<span class="album-message-count">{albumWords.state}</span>
 				</div>
 				{#if !keepReason}
 					<div class="album-message-empty">
-						{getAlbumAnnouncementSupportText(albumAnnouncement)}
+						{albumWords.help}
 					</div>
 				{/if}
 			</div>
@@ -366,10 +355,10 @@
 					<button
 						type="button"
 						class="album-message-btn"
-						disabled={albumAnnouncementUploadName === albumAnnouncement.name}
+						disabled={albumUploading}
 						on:click|stopPropagation={() => onTriggerAlbumUpload(albumAnnouncement, message)}
 					>
-						{albumAnnouncementUploadName === albumAnnouncement.name ? $_('message_content.uploading_ellipsis') : $_('message_content.album_add_media')}
+						{albumUploading ? $_('message_content.uploading_ellipsis') : $_('message_content.album_add_media')}
 					</button>
 					<button type="button" class="album-message-btn primary" on:click|stopPropagation={onOpenAlbumPanel}>
 						{$_('message_content.open_albums')}

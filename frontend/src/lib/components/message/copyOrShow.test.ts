@@ -3,6 +3,7 @@ import { afterEach, expect, mock, test } from 'bun:test';
 const shown: { title: string; value?: string }[] = [];
 mock.module('$lib/ask', () => ({ askText: async (what: { title: string; value?: string }) => (shown.push(what), null) }));
 const { copyOrShow } = await import('./copyOrShow');
+(await import('$lib/i18n')).initI18n();
 
 const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 const give = (value: unknown) => Object.defineProperty(navigator, 'clipboard', { value, configurable: true });

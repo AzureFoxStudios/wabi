@@ -4,7 +4,6 @@
 	import type { Message, FileAttachment } from '$lib/socket';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { _ } from '$lib/i18n';
-	import { parseMessage } from '$lib/markdown';
 	import MessageModelViewer from './MessageModelViewer.svelte';
 	import ZipPreviewPanel from '../ZipPreviewPanel.svelte';
 	import { resolveAttachmentUrl } from '$lib/privacy/remoteMedia';
@@ -12,6 +11,7 @@
 	import { deletedAlbumNames, isAlbumDeletedByNameSet } from '$lib/albumLifecycle';
 	import { promoteCacheStore } from '$lib/lorePromoteCache';
 	import {
+		albumCardWords,
 		formatFileSize,
 		fileExtLabel,
 		isAudio,
@@ -100,23 +100,11 @@
 		return parts.join(' · ');
 	}
 
-	function getAlbumAnnouncementStatusLabel(meta: { name: string }, itemCount = 0): string {
-		if (isAlbumDeletedByNameSet($deletedAlbumNames, meta.name)) return 'Deleted';
-		if (albumAnnouncementUploadName === meta.name) return 'Uploading';
-		return itemCount > 0 ? `${itemCount} items` : 'Click to upload';
-	}
-
-	function getAlbumAnnouncementSupportText(meta: { name: string }, itemCount = 0): string {
-		if (isAlbumDeletedByNameSet($deletedAlbumNames, meta.name))
-			return 'This album was deleted. The chat message remains for history.';
-		if (albumAnnouncementUploadName === meta.name) return 'Uploading files into this shared album now.';
-		if (itemCount > 0) return 'Open Albums to browse this shared album or add more files.';
-		return 'Click anywhere on this row to add the first image, or open Albums to manage it.';
-	}
-
 	$: albumAnnouncementDeleted = albumAnnouncement
 		? isAlbumDeletedByNameSet($deletedAlbumNames, albumAnnouncement.name)
 		: false;
+	$: albumUploading = albumAnnouncement !== null && albumAnnouncementUploadName === albumAnnouncement.name;
+	$: albumWords = albumCardWords($_, { deleted: albumAnnouncementDeleted, uploading: albumUploading, count: message.files?.length ?? 0 });
 </script>
 
 {#if message.type === 'file' && (message.fileUrl || message.files)}
@@ -145,10 +133,10 @@
 							<div class="album-message-main">
 								<div class="album-message-head">
 									<div class="album-message-copy">
-										<div class="album-message-kicker">Shared album</div>
+										<div class="album-message-kicker">{$_('message_content.shared_album')}</div>
 										<div class="album-message-title">{albumAnnouncement.name}</div>
 									</div>
-									<span class="album-message-count">{getAlbumAnnouncementStatusLabel(albumAnnouncement, message.files.length)}</span>
+									<span class="album-message-count">{albumWords.state}</span>
 								</div>
 								{#if albumPreviewFiles.length > 0}
 									<div class="album-message-grid">
@@ -179,26 +167,26 @@
 									</div>
 								{:else}
 									<div class="album-message-empty">
-										{getAlbumAnnouncementSupportText(albumAnnouncement, message.files.length)}
+										{albumWords.help}
 									</div>
 								{/if}
 							</div>
 							<div class="album-message-actions">
 								{#if albumAnnouncementDeleted}
-									<span class="album-message-deleted-note">Album deleted</span>
+									<span class="album-message-deleted-note">{$_('message_content.album_deleted_note')}</span>
 								{:else if keepReason}
 									<span class="album-message-deleted-note">{albumsHint(keepReason)}</span>
 								{:else}
 									<button
 										type="button"
 										class="album-message-btn"
-										disabled={albumAnnouncementUploadName === albumAnnouncement.name}
+										disabled={albumUploading}
 										on:click|stopPropagation={() => onTriggerAlbumUpload(albumAnnouncement, message)}
 									>
-										{albumAnnouncementUploadName === albumAnnouncement.name ? 'Uploading...' : 'Add Media'}
+										{albumUploading ? $_('message_content.uploading_ellipsis') : $_('message_content.album_add_media')}
 									</button>
 									<button type="button" class="album-message-btn primary" on:click|stopPropagation={onOpenAlbumPanel}>
-										Open Album
+										{$_('message_content.open_albums')}
 									</button>
 								{/if}
 								{#if albumPreviewFiles.length > 0}
@@ -207,7 +195,7 @@
 										class="album-message-btn"
 										on:click|stopPropagation={() => onOpenAlbumPreview(message, albumPreviewFiles[0])}
 									>
-										Preview
+										{$_('messages.zip_preview.preview.show')}
 									</button>
 								{/if}
 							</div>
