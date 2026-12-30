@@ -372,6 +372,8 @@ try {
   await button('Make it');
   await waitFor(() => execute('return document.body.innerText.includes("Invite a friend")'), 'community ready', 60_000);
   await button('I know, get on with it');
+  // The community is a new document: what `watch` puts into the page before that is gone with it.
+  await waitFor(() => execute('return location.pathname === "/"'), 'the community opens');
   await watch();
   await openRoom();
   ({ token, origin } = await execute('for (const store of [sessionStorage, localStorage]) for (const key of Object.keys(store)) if (key.startsWith("wabi_auth_token:")) return { token: store.getItem(key), origin: decodeURIComponent(key.slice(16)) }'));

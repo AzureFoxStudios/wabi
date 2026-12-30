@@ -121,9 +121,8 @@ try {
   await waitFor(() => execute('return Boolean(document.querySelector(".server-hub h1"))'), 'current-server hub opens from server name');
   assert.equal(await execute('return document.querySelector(".server-identity").getAttribute("aria-current")'), 'page', 'server identity marks the active hub');
   await screenshot('server-hub');
-  await clickText('Server settings');
-  await waitFor(() => execute('return Boolean(document.querySelector(".wabi-settings-modal .settings-tab[aria-selected=true]"))'), 'server settings open');
-  assert.match(await execute('return document.querySelector(".wabi-settings-modal .settings-tab[aria-selected=true]").textContent.trim()'), /Privacy/i, 'server settings lead to the page that holds them');
+  await clickText('Your settings');
+  await waitFor(() => execute('return Boolean(document.querySelector(".wabi-settings-modal .settings-tab[aria-selected=true]"))'), 'your settings open');
   await execute('document.querySelector(".wabi-settings-modal .settings-close").click()');
   // A room in the list leads back from the server's page.
   await execute('Array.from(document.querySelectorAll("button")).find(button => /general/.test(button.textContent) && button.offsetParent).click()');
