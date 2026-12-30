@@ -12,7 +12,7 @@ const MENUS = {
 	file: ['Open', 'Open in a new tab', '-', 'Copy link', 'Download'],
 	folder: ['Open', '-', 'Upload into this folder'],
 	note: ['Open', '-', 'Copy text', 'Download', '-', 'Rename', 'Pin', 'Open a copy in Reader', '-', 'Move to Trash'],
-	wiki_page: ['Open', 'Open in a new tab', '-', 'Copy link', 'Copy text', 'Share to a room…', '-', 'Edit', 'New sub-page', 'Copy reference', '-', 'Delete page'],
+	wiki_page: ['Open', 'Open in a new tab', '-', 'Copy link', 'Copy text', 'Share to a room…', '-', 'Edit', 'New subpage', 'Copy reference', '-', 'Delete page'],
 	thread: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Change labels…', 'Copy reference', '-', 'Remove thread'],
 	work: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Copy reference'],
 	event: ['Open', '-', 'Copy text', '-', 'Delete event'],
@@ -53,6 +53,7 @@ try {
 	const rooms = { wiki: await room('sabi-wiki', 'wiki'), forum: await room('sabi-forum', 'forum'), project: await room('sabi-project', 'planning'), lore: 'ch_9065' };
 	const made = async (path, body) => { const answer = await api(path, { token: owner.token, body }); assert.ok(answer.status < 300, `${path} ${JSON.stringify(answer.body)}`); };
 	await made(`/wiki/${rooms.wiki}/pages`, { title: 'Herons', body: 'They stand still.' });
+	await made(`/wiki/${rooms.wiki}/pages`, { title: 'Storks', body: 'They clap.' });
 	await made(`/forum/${rooms.forum}/threads`, { title: 'A quiet one', body: 'Nobody has answered this yet.' });
 	await made(`/projects/${rooms.project}/tasks`, { operationId: randomUUID(), title: 'Paint the fence', status: 'todo', priority: 'medium' });
 
@@ -84,6 +85,7 @@ try {
 	const menu = async (page) => {
 		const open = page.locator('[role=menu]');
 		await open.waitFor({ timeout: 4000 });
+		await open.evaluate((node) => Promise.all(node.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => {}))));
 		return open.evaluate((node) => [...node.querySelectorAll('[role=separator]:not(.menu-head + *), .w-menu__kicker, .w-kicker, [role^=menuitem]')].map((row) => {
 			if (row.getAttribute('role') === 'separator') return '-';
 			const words = (row.querySelector('.w-menu__label') ?? row).textContent.trim();
@@ -146,8 +148,9 @@ try {
 		});
 		// Ctrl and a click: a tab of its own, and the page here stays where it was.
 		await right('a new tab', async () => {
-			const thing = await show(page, 'wiki_page');
-			const here = await page.locator('#things').innerHTML();
+			await show(page, 'wiki_page');
+			const thing = page.locator('#things [role=treeitem][aria-selected=false]').first();
+			const other = await thing.getAttribute('data-page-id');
 			const goes = async (part, about, press) => {
 				const [asked, tab] = await Promise.all([
 					page.context().waitForEvent('request', { predicate: (request) => request.isNavigationRequest() && request.url().includes(about), timeout: 10_000 }),
@@ -159,7 +162,7 @@ try {
 			};
 			await goes(thing.locator('a[data-thing-link]').first(), 'wabiNav=wiki_page', { modifiers: ['Control'] });
 			await goes(thing.locator('a[data-thing-link]').first(), 'wabiNav=wiki_page', { button: 'middle' });
-			assert.equal((await page.locator('#things').innerHTML()).length, here.length, 'nothing changed here');
+			assert.equal(await page.locator(`#things [data-page-id="${other}"]`).getAttribute('aria-selected'), 'false', 'the page here stays open');
 			// A row that is no link itself, and the entry in the menu.
 			const thread = await show(page, 'thread');
 			await goes(thread.locator('[data-thing-link]').first(), `/c/${rooms.forum}?ref=forum_post`, { button: 'middle' });
