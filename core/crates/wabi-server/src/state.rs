@@ -1145,19 +1145,22 @@ impl AppState {
     /// admins, so a row without a password does not count, nor does one that
     /// cannot be read.
     pub async fn is_configured_admin(&self, user_id: i64) -> bool {
-        self.config.admin_user_ids.contains(&user_id)
-            && match self.wdb.get_user(user_id as u64).await {
-                Ok(Some(user)) => !user.password_hash.is_empty(),
-                Ok(None) => true,
-                Err(_) => false,
-            }
+        self.configured_admin(user_id).await.unwrap_or(false)
+    }
+
+    /// `None`: the account is named there, but it cannot be read.
+    async fn configured_admin(&self, user_id: i64) -> Option<bool> {
+        if !self.config.admin_user_ids.contains(&user_id) {
+            return Some(false);
+        }
+        let account = self.wdb.get_user(user_id as u64).await.ok()?;
+        Some(account.is_none_or(|user| !user.password_hash.is_empty()))
     }
 
     /// Staff rank of one account on the ladder owner 3 > admin 2 (configured
     /// admins included) > moderator 1 > everyone else 0. Bots, system authors
-    /// (`user_id <= 0`) and the Lore tiers rank 0. `None` when the role read
-    /// fails or the stored role record does not decode, so callers can fail
-    /// closed.
+    /// (`user_id <= 0`) and the Lore tiers rank 0. `None` when the role or the
+    /// account of a configured admin cannot be read, so callers can fail closed.
     ///
     /// Takes the owner from the caller and never reads `owner_user_id`, so a
     /// caller already holding that guard (payments admission) can use it.
@@ -1168,7 +1171,7 @@ impl AppState {
         if owner == Some(user_id) {
             return Some(3);
         }
-        if self.is_configured_admin(user_id).await {
+        if self.configured_admin(user_id).await? {
             return Some(2);
         }
         match self

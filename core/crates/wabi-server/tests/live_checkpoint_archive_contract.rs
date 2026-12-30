@@ -209,10 +209,7 @@ async fn encrypted_live_archive_preserves_active_keys_security_retained_state_an
     let key_file = temp.path().join("identity.txt");
     let recipient = identity(&key_file);
     let output = temp.path().join("checkpoint.age");
-    let boundary =
-        InstanceCheckpointBoundary::prepare_with_timeout(state.clone(), Duration::from_secs(3))
-            .await
-            .unwrap();
+    let boundary = InstanceCheckpointBoundary::prepare(state.clone()).await.unwrap();
     let seq = boundary.applied_seq();
     let receipt = boundary
         .export_encrypted(recipient, output.clone(), limits())

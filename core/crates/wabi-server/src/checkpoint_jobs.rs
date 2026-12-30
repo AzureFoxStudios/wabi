@@ -15,7 +15,7 @@ use crate::{
     instance_archive::signed_source::{SignedSourceContext, MAX_SOURCE_CONTEXT_BYTES},
     instance_archive::source_context::{valid_job_id, validate_receipt, SourceDirectory},
     instance_archive::{LiveArchiveReceipt, LiveExportLimits},
-    instance_checkpoint::InstanceCheckpointBoundary,
+    instance_checkpoint::StandingStill,
     state::AppState,
 };
 use anyhow::{bail, ensure, Context, Result};
@@ -443,6 +443,12 @@ impl CheckpointJobs {
     }
 }
 
+/// The operator's answer has the code, the log the reason.
+fn failed(code: &'static str, reason: impl std::fmt::Display) -> &'static str {
+    tracing::warn!("A live backup ended with {code}: {reason:#}");
+    code
+}
+
 async fn execute(
     manager: CheckpointJobs,
     state: Arc<AppState>,
@@ -504,13 +510,16 @@ async fn execute(
     manager
         .phase(policy.clone(), job.clone(), CheckpointPhase::Draining)
         .await?;
-    let boundary =
-        InstanceCheckpointBoundary::prepare_with_timeout(state.clone(), policy.drain_timeout)
-            .await
-            .map_err(|_| "checkpoint_drain_failed")?;
+    let standing_still = StandingStill::begin_within(state.clone(), policy.drain_timeout)
+        .await
+        .map_err(|error| failed("checkpoint_drain_failed", error))?;
     manager
         .phase(policy.clone(), job.clone(), CheckpointPhase::Copying)
         .await?;
+    let boundary = standing_still
+        .copy_database_within(policy.export_limits.copy_timeout)
+        .await
+        .map_err(|error| failed("checkpoint_database_failed", error))?;
     let source = manager
         .0
         .source_directory
@@ -523,8 +532,8 @@ async fn execute(
             policy.export_limits,
         )
         .await
-        .map_err(|_| "checkpoint_copy_failed")?
-        .map_err(|_| "checkpoint_copy_failed")?;
+        .map_err(|error| failed("checkpoint_copy_failed", error))?
+        .map_err(|error| failed("checkpoint_copy_failed", error))?;
     if let (Some(source), Some(directory)) = (source, manager.0.source_directory.clone()) {
         // The completed export is tied to the identity captured under both
         // guards. No caller can supply its own claims or signing bytes.

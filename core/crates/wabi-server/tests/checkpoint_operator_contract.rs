@@ -406,6 +406,20 @@ async fn bounded_failure_releases_job_and_restart_marks_interrupted_jobs_without
     assert_eq!(job.failure_code.as_deref(), Some("checkpoint_drain_failed"));
     drop(held);
     assert!(state.instance_operations.healthy_for_checkpoint());
+    // Nobody was busy, but the database could not be copied in time.
+    let mut hurried = policy.clone();
+    hurried.drain_timeout = Duration::from_secs(30);
+    hurried.export_limits.copy_timeout = Duration::from_nanos(1);
+    let jobs = CheckpointJobs::open(Some(hurried), &state.config).unwrap();
+    jobs.start(state.clone()).unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while jobs.status().active_job_id.is_some() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(jobs.status().jobs.last().unwrap().failure_code.as_deref(), Some("checkpoint_database_failed"));
     let mut record = serde_json::to_value(&job).unwrap();
     record["phase"] = json!("copying");
     record["finishedAtUnixMs"] = Value::Null;

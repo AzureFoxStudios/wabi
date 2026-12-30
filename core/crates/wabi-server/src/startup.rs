@@ -85,9 +85,12 @@ fn write_older_files(database: &Path, target: &Path) -> anyhow::Result<()> {
     println!(
         "Written and compared, up to change {newest}: {target}\n\
          To start the version before SQLite (Git tag before-sqlite) with it:\n\
-         1. In {database}, move wabi.sqlite3, projections and, if it is there, before-sqlite to another place.\n\
+         1. In {database}, move every file whose name begins with wabi.sqlite3, the file projections and, if it is \
+         there, the folder before-sqlite to another place.\n\
          2. Move what is in {target} into {database}.\n\
-         The file root_key stays where it is, and so does everything beside that folder.",
+         The file root_key stays where it is, and so does everything beside that folder.\n\
+         {target} holds everything the server knows, and it is not encrypted. If you do not go back after all, \
+         delete it: a backup takes it along when it is in the data folder.",
         target = target.display(),
         database = database.display(),
     );
@@ -164,6 +167,12 @@ pub async fn run_with_modules(
     }
     if let Some(target) = &args.write_older_files {
         return write_older_files(&Path::new(&args.data_dir).join("wabidb"), target);
+    }
+    // Earlier versions deleted messages without an author with it, and ended. A
+    // script that still asks for that must not get a running server.
+    if std::env::var_os("WABI_PURGE_ORPHANS").is_some() {
+        println!("WABI_PURGE_ORPHANS does nothing any more. The server was not started; start it without this setting.");
+        return Ok(());
     }
 
     // Initialize logging

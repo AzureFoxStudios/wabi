@@ -10,44 +10,20 @@ use wabidb::engine::{ChangesHeld, TemporaryCopy};
 
 use crate::{instance_operations::Quiescent, state::AppState};
 
-pub struct InstanceCheckpointBoundary {
-    database: TemporaryCopy,
-    fingerprint: String,
-    _changes: ChangesHeld,
-    _operations: Quiescent,
+/// The application and its database stand still until this value goes.
+pub struct StandingStill {
+    changes: ChangesHeld,
+    operations: Quiescent,
     state: Arc<AppState>,
 }
 
-impl InstanceCheckpointBoundary {
-    /// Set an async deadline for admission drain and the copy of the database.
-    /// On timeout pending preparation and its guards are dropped. Synchronous
-    /// validation cannot be preempted; a late result is refused too. This is
-    /// not a deadline for a started blocking copy of the files.
-    pub async fn prepare_with_timeout(
-        state: Arc<AppState>,
-        timeout: Duration,
-    ) -> anyhow::Result<Self> {
-        if timeout.is_zero() {
-            anyhow::bail!("checkpoint drain timeout must be positive");
-        }
-        let deadline = tokio::time::Instant::now()
-            .checked_add(timeout)
-            .ok_or_else(|| anyhow::anyhow!("checkpoint drain timeout is out of range"))?;
-        let boundary = tokio::time::timeout_at(deadline, Self::prepare(state))
-            .await
-            .map_err(|_| anyhow::anyhow!("checkpoint drain deadline elapsed"))??;
-        if tokio::time::Instant::now() >= deadline {
-            anyhow::bail!("checkpoint drain deadline elapsed");
-        }
-        Ok(boundary)
-    }
-
+impl StandingStill {
     /// Must run outside ordinary request/callback admission. Application work
     /// drains first, and nothing new begins until this value goes: a file that
     /// belongs to a change in the database is on the disk then. The database
     /// takes no changes meanwhile either, also not from work that goes past the
     /// admission, so the files that are copied later belong to its last change.
-    pub async fn prepare(state: Arc<AppState>) -> anyhow::Result<Self> {
+    pub async fn begin(state: Arc<AppState>) -> anyhow::Result<Self> {
         if !matches!(
             state.config.server_role,
             crate::config::ServerRole::Authority
@@ -55,20 +31,63 @@ impl InstanceCheckpointBoundary {
             anyhow::bail!("checkpoint boundary requires an Authority instance");
         }
         let operations = state.instance_operations.quiesce().await?;
-        let engine = state.wdb.engine_handle();
-        let changes = engine.hold_changes().await;
+        let changes = state.wdb.engine_handle().hold_changes().await;
+        Ok(Self { changes, operations, state })
+    }
+
+    /// [`begin`](Self::begin), but everybody goes on when what was running does not
+    /// end in time.
+    pub async fn begin_within(state: Arc<AppState>, limit: Duration) -> anyhow::Result<Self> {
+        within(limit, "drain", Self::begin(state)).await
+    }
+
+    /// Copy the database and look at every page of the copy.
+    pub async fn copy_database(self) -> anyhow::Result<InstanceCheckpointBoundary> {
+        let engine = self.state.wdb.engine_handle();
         if !engine.is_healthy() {
             anyhow::bail!("the database does not take changes, so what is on the disk is not sure enough for a backup");
         }
         let database = engine.temporary_copy().await?;
-        // Of the copy, which is what goes into the backup, and with a look at
-        // every page of it.
-        let (database, fingerprint) = tokio::task::spawn_blocking(move || {
-            let fingerprint = wabidb::inspect::fingerprint(database.path())?.blake3;
-            Ok::<_, wabidb::error::WabiError>((database, fingerprint))
+        Ok(InstanceCheckpointBoundary {
+            database,
+            _changes: self.changes,
+            _operations: self.operations,
+            state: self.state,
         })
-        .await??;
-        Ok(Self { database, fingerprint, _changes: changes, _operations: operations, state })
+    }
+
+    /// [`copy_database`](Self::copy_database) with a time limit. A copy that takes
+    /// longer ends by itself later and is deleted; everybody goes on at once.
+    pub async fn copy_database_within(self, limit: Duration) -> anyhow::Result<InstanceCheckpointBoundary> {
+        within(limit, "database copy", self.copy_database()).await
+    }
+}
+
+async fn within<T>(
+    limit: Duration,
+    what: &str,
+    work: impl std::future::Future<Output = anyhow::Result<T>>,
+) -> anyhow::Result<T> {
+    if limit.is_zero() {
+        anyhow::bail!("checkpoint {what} timeout must be positive");
+    }
+    tokio::time::timeout(limit, work)
+        .await
+        .map_err(|_| anyhow::anyhow!("checkpoint {what} deadline elapsed"))?
+}
+
+pub struct InstanceCheckpointBoundary {
+    database: TemporaryCopy,
+    _changes: ChangesHeld,
+    _operations: Quiescent,
+    state: Arc<AppState>,
+}
+
+impl InstanceCheckpointBoundary {
+    /// Let everything stand still ([`StandingStill`]) and copy the database, both
+    /// without a time limit.
+    pub async fn prepare(state: Arc<AppState>) -> anyhow::Result<Self> {
+        StandingStill::begin(state).await?.copy_database().await
     }
 
     /// The number of the last change in the backup.
@@ -78,7 +97,7 @@ impl InstanceCheckpointBoundary {
 
     /// A number for everything the database in the backup holds.
     pub fn content_fingerprint(&self) -> &str {
-        &self.fingerprint
+        self.database.content_fingerprint()
     }
 
     /// Read only, while the application stands still. The number of the last

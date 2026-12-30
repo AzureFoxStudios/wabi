@@ -38,6 +38,8 @@ pub fn check(data: &Path, external_key: bool, accept_lost_key: bool) -> io::Resu
             continue;
         }
         match name.to_str() {
+            // A first start that was cut off leaves an empty one.
+            Some("wabi.sqlite3") if kind.is_file() && entry.metadata()?.len() == 0 => {}
             Some("root_key") if kind.is_file() => key = true,
             Some("storage-manifest.json") if kind.is_file() => manifest = true,
             _ => others.push(name.to_string_lossy().into_owned()),
@@ -146,8 +148,13 @@ mod tests {
         let t = Temp::new();
         t.file("root_key");
         t.file("projections");
-        let told = check(&t.0, true, true).unwrap_err().to_string();
-        assert!(told.contains("wabi.sqlite3 is missing") && told.contains("backup"), "{told}");
+        for empty in [false, true] {
+            if empty {
+                fs::write(t.0.join("wabi.sqlite3"), "").unwrap();
+            }
+            let told = check(&t.0, true, true).unwrap_err().to_string();
+            assert!(told.contains("wabi.sqlite3 is missing or empty") && told.contains("backup"), "{told}");
+        }
         t.file("wabi.sqlite3");
         check(&t.0, false, false).unwrap();
 
@@ -165,6 +172,17 @@ mod tests {
             t.file(name);
             assert!(check(&t.0, true, true).is_err(), "{name}");
         }
+    }
+    #[test]
+    fn a_first_start_that_was_cut_off_may_go_on() {
+        let t = Temp::new();
+        fs::write(t.0.join("wabi.sqlite3"), "").unwrap();
+        check(&t.0, false, false).unwrap();
+        t.file("root_key");
+        check(&t.0, false, false).unwrap();
+        // Something that belongs to a server is there as well.
+        t.file("wabi.sqlite3-wal");
+        assert!(check(&t.0, true, true).is_err());
     }
     #[test]
     fn missing_manifest_with_storage_is_not_first_boot() {

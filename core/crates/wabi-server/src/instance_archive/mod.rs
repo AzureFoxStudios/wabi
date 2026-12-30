@@ -76,6 +76,9 @@ enum Command {
         recipient: String,
         #[arg(long)]
         output: PathBuf,
+        /// Take a database along that is damaged. Only to save what is left of it.
+        #[arg(long)]
+        even_if_damaged: bool,
     },
     /// Decrypt into a new directory; live V2 checkpoints always stay inactive and fenced.
     Restore {
@@ -176,7 +179,8 @@ pub fn run_cli() -> Result<()> {
             uploads_dir,
             recipient,
             output,
-        } => export(&data_dir, &uploads_dir, &recipient, &output),
+            even_if_damaged,
+        } => export(&data_dir, &uploads_dir, &recipient, &output, even_if_damaged),
         Command::Restore {
             input,
             identity_file,
@@ -442,7 +446,13 @@ fn keygen(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn export(data: &Path, uploads: &Path, recipient_text: &str, output: &Path) -> Result<()> {
+fn export(
+    data: &Path,
+    uploads: &Path,
+    recipient_text: &str,
+    output: &Path,
+    even_if_damaged: bool,
+) -> Result<()> {
     let data = canonical_directory(data)?;
     let uploads = canonical_directory(uploads)?;
     if data == uploads || data.starts_with(&uploads) {
@@ -462,6 +472,9 @@ fn export(data: &Path, uploads: &Path, recipient_text: &str, output: &Path) -> R
     }
     let stopped = ensure_stopped(&data)?;
     ensure_persisted_keys(&data)?;
+    if !even_if_damaged {
+        ensure_sound_database(&data)?;
+    }
     let uploads_inside_data = uploads.starts_with(&data);
     let embedded_uploads = if uploads_inside_data {
         uploads
@@ -1080,6 +1093,7 @@ fn ensure_stopped(data: &Path) -> Result<StoppedAuthority> {
 
 fn ensure_persisted_keys(data: &Path) -> Result<()> {
     let is_there = |name: &str| data.join(name).is_file();
+    let has_database = wabidb::inspect::has_database(&data.join("wabidb"));
     let missing = |name: &str| -> Result<()> {
         bail!("required persisted state is missing: {}; this tool does not bundle external secret overrides", data.join(name).display())
     };
@@ -1089,10 +1103,31 @@ fn ensure_persisted_keys(data: &Path) -> Result<()> {
         }
     }
     // The manifest is what versions from before the database had.
-    if !is_there("wabidb/wabi.sqlite3") && !is_there("wabidb/storage-manifest.json") {
+    if !has_database && !is_there("wabidb/storage-manifest.json") {
         return missing("wabidb/wabi.sqlite3");
     }
     Ok(())
+}
+
+/// A backup of a damaged database looks like any other until somebody needs it.
+/// The files of an older version are not looked at here: the first start with them
+/// compares everything.
+fn ensure_sound_database(data: &Path) -> Result<()> {
+    let folder = data.join("wabidb");
+    if !wabidb::inspect::has_database(&folder) {
+        return Ok(());
+    }
+    let wrong = match wabidb::inspect::problems_at_rest(&folder) {
+        Ok(found) => found.into_iter().next(),
+        Err(error) => Some(error.to_string()),
+    };
+    match wrong {
+        None => Ok(()),
+        Some(wrong) => bail!(
+            "the database is damaged ({wrong}), so this would not be a good backup. Keep the ones you have. \
+             To save what is left all the same, add --even-if-damaged"
+        ),
+    }
 }
 
 /// What a backup of a stopped server leaves out besides the locks: copies, a move
@@ -1309,7 +1344,7 @@ mod tests {
     // no sibling test's child is between clone and exec (see fork_gate).
     pub(super) fn export(data: &Path, uploads: &Path, recipient: &str, output: &Path) -> Result<()> {
         let _fork_gate = crate::fork_gate::acquire();
-        super::export(data, uploads, recipient, output)
+        super::export(data, uploads, recipient, output, false)
     }
     pub(super) fn fence_stopped(data: &Path) -> Result<()> {
         let _fork_gate = crate::fork_gate::acquire();
@@ -1816,7 +1851,13 @@ mod tests {
             fs::write(folder.join(name).join("file"), "text that somebody deleted since").unwrap();
         }
         let target = temp.path().join("restored");
-        export(&data, &uploads, &recipient, &archive).unwrap();
+        let error = export(&data, &uploads, &recipient, &archive).unwrap_err().to_string();
+        assert!(error.contains("damaged") && error.contains("--even-if-damaged"), "{error}");
+        assert!(!archive.exists());
+        {
+            let _fork_gate = crate::fork_gate::acquire();
+            super::export(&data, &uploads, &recipient, &archive, true).unwrap();
+        }
         restore(&archive, &identity, &target, false, true).unwrap();
         let mut names: Vec<_> = fs::read_dir(target.join("data/wabidb"))
             .unwrap()
@@ -1825,6 +1866,34 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, ["root_key", "wabi.sqlite3", "wabi.sqlite3-wal", WRITER_FENCE_MARKER]);
+    }
+
+    #[tokio::test]
+    async fn a_stopped_backup_looks_at_the_database_first() {
+        let (temp, data, uploads, recipient, _) = fixture();
+        let folder = data.join("wabidb");
+        let key = fs::read(folder.join("root_key")).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+        let mut config = wabidb::engine::WabiDbConfig::new(folder.clone(), [7; 32]);
+        config.allow_init = true;
+        {
+            let _fork_gate = crate::fork_gate::acquire();
+            drop(wabidb::engine::WabiDbEngine::open(config).await.unwrap());
+        }
+        fs::write(folder.join("root_key"), key).unwrap();
+        export(&data, &uploads, &recipient, &temp.path().join("good.age")).unwrap();
+        let database = folder.join("wabi.sqlite3");
+        let mut bytes = fs::read(&database).unwrap();
+        let last_page = bytes.len() - 4096;
+        bytes[last_page..].fill(0xA5);
+        fs::write(&database, bytes).unwrap();
+        let archive = temp.path().join("damaged.age");
+        let error = export(&data, &uploads, &recipient, &archive).unwrap_err().to_string();
+        assert!(error.contains("damaged") && !archive.exists(), "{error}");
+        // Somebody looked for it with `sqlite3`.
+        fs::write(&database, "").unwrap();
+        let error = export(&data, &uploads, &recipient, &archive).unwrap_err().to_string();
+        assert!(error.contains("missing") && !archive.exists(), "{error}");
     }
 
     #[test]

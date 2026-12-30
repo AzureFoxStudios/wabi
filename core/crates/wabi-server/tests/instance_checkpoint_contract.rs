@@ -9,7 +9,7 @@ use std::{
 };
 use wabi_server::{
     config::{LoreAddonConfig, ServerConfig, ServerRole},
-    instance_checkpoint::InstanceCheckpointBoundary,
+    instance_checkpoint::{InstanceCheckpointBoundary, StandingStill},
     state::AppState,
     upload_registry::UploadKind,
 };
@@ -428,11 +428,7 @@ async fn a_drain_deadline_releases_the_queued_pause_without_interrupting_admitte
         .await
         .unwrap(),
     );
-    assert!(
-        InstanceCheckpointBoundary::prepare_with_timeout(state.clone(), Duration::ZERO)
-            .await
-            .is_err()
-    );
+    assert!(StandingStill::begin_within(state.clone(), Duration::ZERO).await.is_err());
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel();
     let task = state.instance_operations.spawn(async move {
@@ -440,9 +436,7 @@ async fn a_drain_deadline_releases_the_queued_pause_without_interrupting_admitte
         release_rx.await.unwrap();
     });
     entered_rx.await.unwrap();
-    let result =
-        InstanceCheckpointBoundary::prepare_with_timeout(state.clone(), Duration::from_millis(10))
-            .await;
+    let result = StandingStill::begin_within(state.clone(), Duration::from_millis(10)).await;
     assert_eq!(
         result.err().unwrap().to_string(),
         "checkpoint drain deadline elapsed"
@@ -459,11 +453,13 @@ async fn a_drain_deadline_releases_the_queued_pause_without_interrupting_admitte
     .unwrap();
     release_tx.send(()).unwrap();
     task.await.unwrap();
-    drop(
-        InstanceCheckpointBoundary::prepare_with_timeout(state, Duration::from_secs(3))
-            .await
-            .unwrap(),
-    );
+    let still = async || StandingStill::begin_within(state.clone(), Duration::from_secs(3)).await.unwrap();
+    // The copy of the database has a limit of its own, and everybody goes on when
+    // it takes too long.
+    let result = still().await.copy_database_within(Duration::from_nanos(1)).await;
+    assert_eq!(result.err().unwrap().to_string(), "checkpoint database copy deadline elapsed");
+    state.wdb.create_user("after-the-limit", None, "fixture-hash").await.unwrap();
+    drop(still().await.copy_database_within(Duration::from_secs(30)).await.unwrap());
 }
 
 /// The copying does not touch the database itself, so nothing has to be repaired.

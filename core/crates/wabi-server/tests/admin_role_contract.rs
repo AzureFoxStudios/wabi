@@ -948,6 +948,35 @@ async fn staff_rank_fails_closed_when_the_stored_role_does_not_decode() {
     assert_eq!(state.staff_rank(moderator).await, Some(1), "a readable row still ranks");
 }
 
+/// An admin named in the server's settings has no stored role, so the account
+/// itself is what is read. When that fails, nobody but the owner may act on it.
+#[tokio::test]
+async fn staff_rank_is_unknown_when_the_account_of_a_configured_admin_does_not_decode() {
+    // The same steps give the same numbers, and the settings need the number first.
+    let (first, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let number = seed(&configured_server(first.path(), vec![]).await).await.1;
+    let state = configured_server(dir.path(), vec![number as i64]).await;
+    let (owner, configured, _) = seed(&state).await;
+    assert_eq!(configured, number);
+    let moderator = state.wdb.create_user("rank moderator", None, "registered-test-hash").await.unwrap();
+    state.wdb.ingest_event("rbac", "assign_role", &json!({
+        "userId": moderator, "workspaceId": "default-workspace", "role": "Moderator", "assignedBy": owner,
+    })).await.unwrap();
+    let (owner, configured, moderator) = (owner as i64, configured as i64, moderator as i64);
+    assert_eq!(state.staff_rank(configured).await, Some(2));
+
+    let key = (configured as u64).to_be_bytes().to_vec();
+    let engine = state.wdb.engine();
+    assert!(engine.projection_state().get("users", &key).unwrap().is_some(), "the key matches the stored row");
+    engine.change_tables(|state| state.insert("users", key, "not an account")).await.unwrap();
+
+    assert_eq!(state.staff_rank(configured).await, None, "unknown, not member");
+    assert!(!state.is_configured_admin(configured).await);
+    assert!(!state.outranks(moderator, configured).await, "a moderator cannot act on this account");
+    assert!(!state.outranks(configured, moderator).await, "nor can this account act on anyone");
+    assert!(state.outranks(owner, configured).await);
+}
+
 /// The owner can still act on, and repair, an account whose stored role no
 /// longer decodes; lower ranks still fail closed against it.
 #[tokio::test]
