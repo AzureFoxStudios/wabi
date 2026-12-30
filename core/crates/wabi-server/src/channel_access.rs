@@ -1048,6 +1048,28 @@ pub async fn require_channel_with_read_gate(
 mod tests {
     use super::*;
 
+    /// A message that could not be saved leaves without having waited for those before it.
+    #[tokio::test]
+    async fn nobody_is_told_of_a_message_before_the_earlier_ones() {
+        let (gate, line) = (RwLock::new(()), tokio::sync::Mutex::new(None));
+        let hand_over = || async {
+            let last = line.lock().await;
+            MessageTurn { publication: Publication::Shared(gate.read().await), last }.handed_over()
+        };
+        let mut first = hand_over().await;
+        let failed = [hand_over().await, hand_over().await];
+        let mut last = hand_over().await;
+        drop(failed);
+        assert!(futures::poll!(Box::pin(last.comes())).is_pending());
+        // Whoever takes the gate alone waits for all of them.
+        assert!(gate.try_write().is_err());
+        first.comes().await;
+        drop(first);
+        last.comes().await;
+        drop(last);
+        assert!(gate.try_write().is_ok());
+    }
+
     #[test]
     fn group_ownership_prefers_explicit_owner_then_persisted_join_order() {
         use wabidb::domain::{ChannelMember, MemberRole};

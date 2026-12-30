@@ -442,6 +442,68 @@ fn database_files(data: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// The messages of a busy room share a save. Nobody may notice: every open app gets each
+/// of them once and in the stored order, also one that opens the room in the middle.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_busy_room_shows_everybody_the_stored_order() {
+    use wabi_server::channel_access::{message_turn_beside_others, publication_gate};
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, recipient_id, channel) = seed(&state).await;
+    let app = router(&state);
+    let mut reader = Client::connect(&app, &token(&state, recipient_id)).await;
+    reader.join_channel(&channel).await;
+    let mut late = Client::connect(&app, &token(&state, recipient_id)).await;
+    let mut senders = Vec::new();
+    for _ in 0..4 {
+        senders.push(Client::connect(&app, &token(&state, sender_id)).await);
+    }
+    let send = |numbers: std::ops::Range<usize>| {
+        futures::future::join_all(numbers.map(|n| {
+            let text = format!("message {n}");
+            senders[n % 4].emit("message", json!({"channelId": channel, "text": text, "clientMessageId": text}))
+        }))
+    };
+
+    let slow_disk = state.wdb.engine().hold_changes().await;
+    send(0..20).await;
+    let gate = publication_gate(&state, &channel);
+    socket_connect::within_connect_deadline(async {
+        while gate.try_write().is_ok() {
+            tokio::task::yield_now().await;
+        }
+        // One of them is waiting for the disk, and the next one does not wait for it.
+        drop(message_turn_beside_others(&state, &channel).await);
+    })
+    .await;
+    late.emit("join-channel", json!(channel)).await;
+    send(20..40).await;
+    assert!(state.wdb.list_messages_typed(&channel, 100).await.unwrap().is_empty());
+    drop(slow_disk);
+
+    let mut seen = Vec::new();
+    while seen.len() < 40 {
+        seen.push(reader.event("message").await["message"]["id"].clone());
+    }
+    let mut seen_late: Vec<Value> = late.event("channel-messages").await["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].clone())
+        .collect();
+    while seen_late.len() < 40 {
+        seen_late.push(late.event("message").await["message"]["id"].clone());
+    }
+    let stored = state.wdb.list_messages_typed(&channel, 100).await.unwrap();
+    let ids: Vec<Value> = stored.iter().map(|message| json!(message.message_id)).collect();
+    assert_eq!(ids.len(), 40);
+    assert_eq!(seen, ids, "who had the room open");
+    assert_eq!(seen_late, ids, "who opened it in the middle");
+    assert!(stored.is_sorted_by_key(|message| message.created_at_micros));
+    reader.assert_no_delivery().await;
+    late.assert_no_delivery().await;
+}
+
 #[tokio::test]
 async fn live_text_is_accepted_and_broadcast_without_a_durable_write() {
     let dir = tempfile::tempdir().unwrap();
