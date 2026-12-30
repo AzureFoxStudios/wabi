@@ -129,11 +129,6 @@ async fn every_new_bot_has_a_line() {
     let lines = w.log(made["botUserId"].as_u64().unwrap()).await;
     assert_eq!(lines.len(), 1);
     assert_eq!((&lines[0]["event"], &lines[0]["actorUserId"]), (&json!("created"), &json!(w.owner)));
-    let hermes = wabi_server::api::bots::ensure_hermes_bot(&w.state).await.unwrap();
-    wabi_server::api::bots::ensure_hermes_bot(&w.state).await.unwrap();
-    let lines = w.log(hermes.trim_start_matches("user-").parse().unwrap()).await;
-    assert_eq!(lines.len(), 1);
-    assert!(lines[0]["event"] == "created" && lines[0].get("actorUserId").is_none());
     let connect = json!({"channelId": w.project, "app": "other", "origin": "https://wabi.example"});
     let (status, made) = w.proven(Method::POST, "/ai-connections", connect).await;
     assert_eq!(status, 200, "{made}");

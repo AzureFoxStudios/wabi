@@ -2,6 +2,7 @@ import type { WhiteboardLayer, WhiteboardLayerKind } from './boardTypes';
 import { layerAllowsNewContent } from './layerEditingLocks';
 
 export const DEFAULT_WHITEBOARD_LAYER_ID = 'layer-default';
+/** Nobody adds more: older apps show only the lowest 32, and their next save drops the rest. What a board has stays. */
 export const MAX_WHITEBOARD_LAYERS = 32;
 
 export const WHITEBOARD_BLEND_MODES = [
@@ -232,7 +233,6 @@ export function normalizeWhiteboardLayers(
 	}
 
 	const layers = candidates
-		.slice(0, MAX_WHITEBOARD_LAYERS)
 		.map((candidate, index) => normalizeWhiteboardLayer(candidate as Partial<WhiteboardLayer>, index))
 		.filter((layer): layer is WhiteboardLayer => Boolean(layer));
 
@@ -267,7 +267,7 @@ export function layerToDrawOn(layers: WhiteboardLayer[], own: string, leftOn = '
 	return (named(layers, own) ?? named(open, leftOn) ?? open.find((layer) => layer.mode !== 'raster') ?? open[0] ?? layers[0])?.id ?? DEFAULT_WHITEBOARD_LAYER_ID;
 }
 
-/** Where parts of a flow map go: a paint layer shows only paint. */
+/** Where parts of a flow map go: older apps show nothing but the paint of a paint layer. */
 export function resolveFlowLayerId(layers: WhiteboardLayer[], activeLayerId: string): string {
 	const drawable = layers.filter((layer) => layer.mode !== 'raster' && layer.visible !== false && !layer.locked && !layer.lockPixels);
 	return (drawable.find((layer) => layer.id === activeLayerId) ?? drawable[0])?.id ?? resolveWritableWhiteboardLayerId(layers, activeLayerId);

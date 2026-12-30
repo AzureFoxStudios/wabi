@@ -19,12 +19,12 @@ class OneRustSuiteTest(unittest.TestCase):
 
     def test_a_pull_request_and_main_run_it_once(self):
         always = [name for name, step in suite_steps() if RELEASE_OR_BY_HAND not in step]
-        self.assertEqual(always, ['ci.yml'])
+        self.assertEqual(always, ['server-checks.yml'])
 
     def test_a_release_candidate_is_still_built_only_after_it(self):
-        # ci.yml does not run for a tag, and the release job waits for build-server.
+        # server-checks.yml does not run for a tag, and the release job waits for build-server.
         self.assertIn('build.yml', [name for name, step in suite_steps() if RELEASE_OR_BY_HAND in step])
-        self.assertNotRegex((WORKFLOWS / 'ci.yml').read_text(), r'\n    tags:')
+        self.assertNotRegex((WORKFLOWS / 'server-checks.yml').read_text(), r'\n    tags:')
         self.assertRegex((WORKFLOWS / 'build.yml').read_text(), r'\n  release:\n(?:    .*\n)*?    needs: \[build-server\b')
 
 

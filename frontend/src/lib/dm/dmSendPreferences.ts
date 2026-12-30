@@ -14,6 +14,7 @@
  *   themselves, and a conversation that already has encryption on is never changed.
  */
 import { get, writable, type Writable } from 'svelte/store';
+import { canKeepKeys } from '$lib/canKeepKeys';
 import type { E2eeRoomStatus } from '$lib/e2ee';
 
 function stored(key: string, fallback: boolean): { store: Writable<boolean>; set: (value: boolean) => void } {
@@ -56,8 +57,8 @@ export function automaticGateAction(
 	if (!status) return null;
 	if (status.enabled) {
 		// Encryption on: the only automatic step is a key update, and only when every participant
-		// has a device to receive the new key. Never a step toward server-readable.
-		return status.needsRekey && choices.autoUpdateKeys && !status.missingUserIds?.length ? 'rekey' : null;
+		// has a device to receive the new key and this one can make it. Never a step toward server-readable.
+		return status.needsRekey && choices.autoUpdateKeys && !status.missingUserIds?.length && canKeepKeys() ? 'rekey' : null;
 	}
 	if (!choices.readableByDefault) return null;
 	if (status.pendingDefault) return 'server-readable';

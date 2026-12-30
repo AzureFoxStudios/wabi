@@ -60,6 +60,8 @@ async fn on_join_wabidb_call(socket: SocketRef, data: Value, state: SioState, _i
         Ok(()) => {
             let room_id = format!("wabidb-call-{}", session_id);
             let _ = socket.join(room_id.clone());
+            // A call starts with everything, also when it is joined anew.
+            set_media_left_out(&socket, &session_id, Vec::new());
             info!(
                 "[sio] Socket {} ({}) joined wabiDB call room {}",
                 socket.id, my_stable, room_id
@@ -235,6 +237,10 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
         }
     }
 
+    // Set for a picture or the sound of a screen, which some listeners do without
+    // (`wabidb-pictures`). It only ever takes receivers away.
+    let optional = optional_media(&data);
+
     // Current durable receive policy applies to every device, including idle
     // sockets already in the room when a deafen or corruption was published.
     // The outer membership reader and channel gate retain this check through
@@ -243,6 +249,7 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
         let mut recipients = Vec::new();
         for receiver in io.within(room_id.clone()).sockets() {
             if receiver.id == socket.id { continue; }
+            if optional.is_some_and(|part| is_media_left_out(&receiver, &session_id, part)) { continue; }
             let Some(target) = receiver.extensions.get::<SioIdentity>() else { continue; };
             if target.user_id <= 0
                 || !can_access_channel(&state, target.user_id, channel_id).await
@@ -265,11 +272,74 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
     }
 
     // Direct sessions retain their separate participant/consent boundary.
+    let mut except = vec![socket.id.to_string()];
+    if let Some(part) = optional {
+        except.extend(io.within(room_id.clone()).sockets().iter()
+            .filter(|receiver| is_media_left_out(receiver, &session_id, part))
+            .map(|receiver| receiver.id.to_string()));
+    }
     let _ = io
         .to(room_id)
-        .except(socket.id.clone())
+        .except(except)
         .emit("wabidb-media", &payload)
         .await;
+}
+
+/// `wabidb-pictures`: "no pictures for me right now". Everything for one listener goes
+/// through one connection, in order, so on a weak line the pictures of others hold up
+/// their voices. The protocol: docs/architecture/CALLING_TRANSPORT_ARCHITECTURE.md,
+/// "Leaving pictures out".
+async fn on_wabidb_pictures(socket: SocketRef, data: Value, state: SioState, ack: AckSender) {
+    let answer = match leave_media_out(&socket, &data, &state).await {
+        Ok(words) => json!({ "ok": true, "leaveOut": words }),
+        Err(error) => json!({ "ok": false, "error": error }),
+    };
+    // On a line that is full the answer gets lost. What was left out stays away all the
+    // same, and the app asks again.
+    let _ = ack.send(&answer);
+}
+
+async fn leave_media_out(socket: &SocketRef, data: &Value, state: &SioState) -> Result<Vec<&'static str>, &'static str> {
+    let identity = resolve_identity(socket, state).await.ok_or("authentication required")?;
+    let session_id = data.get("sessionId").and_then(Value::as_str).ok_or("sessionId is missing")?;
+    let asked = data.get("leaveOut").and_then(Value::as_array).ok_or("leaveOut is not a list")?;
+    let mut parts: Vec<VoiceMediaSource> = CAN_BE_LEFT_OUT.into_iter()
+        .filter(|(word, _)| asked.iter().any(|one| one.as_str() == Some(*word)))
+        .map(|(_, part)| part)
+        .collect();
+
+    // Whoever is not in the call does not wait in its queue either.
+    if !in_media_room(socket, session_id) { return Err("not in this call"); }
+    // In a room the relay holds this for each packet, so nothing that was left out comes
+    // after the answer. In a direct call one more packet can.
+    let _channel = match session_id.strip_prefix("channel:") {
+        Some(id) => Some(crate::channel_access::publication_gate(&state.app, id).lock().await),
+        None => None,
+    };
+    let before = set_media_left_out(socket, session_id, parts.clone()).ok_or("not in this call")?;
+
+    // A sound cannot be played from the middle, and one may have begun while it was left
+    // out. So its first packets are sent again, as on joining and under the same checks.
+    let sound = VoiceMediaSource::ScreenAudio;
+    if before.contains(&sound) && !parts.contains(&sound) {
+        let may_hear = match session_id.strip_prefix("channel:") {
+            Some(id) => can_access_channel(state, identity.user_id, id).await
+                && matches!(state.app.wdb.is_user_deafened(id, identity.user_id as u64).await, Ok(false))
+                && state.app.wdb.is_user_muted(id, identity.user_id as u64).await.is_ok()
+                && matches!(voice_timeout(state, id, identity.user_id).await, Ok(None)),
+            None => true,
+        };
+        let begins = may_hear && wabidb_header_cache_snapshot(session_id).iter()
+            .filter(|envelope| optional_media(envelope) == Some(sound))
+            .all(|envelope| socket.emit("wabidb-media", envelope).is_ok());
+        if !begins {
+            // The line is full, or staff deafened them. The sound stays left out, so that
+            // asking again sends them again.
+            parts.push(sound);
+            set_media_left_out(socket, session_id, parts.clone());
+        }
+    }
+    Ok(CAN_BE_LEFT_OUT.into_iter().filter(|(_, part)| parts.contains(part)).map(|(word, _)| word).collect())
 }
 
 /// Emoji identifiers the client sends: a custom emote id (`emo_<name>`, the
