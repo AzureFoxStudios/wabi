@@ -8,8 +8,8 @@
  * before an answered mark has arrived, and an answer that takes longer than this line needs on a quiet
  * moment says how long a word has to wait now. While that is too long no piece of a picture goes at all.
  *
- * How much may be under way gets less only when the answers themselves stay late. A lost packet holds all of them up for a
- * moment, and then they come in one go: that says nothing about how much the line carries.
+ * How much may be under way gets less only when the answers stay late, and a picture was in their way. A lost packet holds
+ * everything up for a moment, and then it comes in one go: that says nothing about how much the line carries.
  */
 
 /** A word may wait this much longer than on the quiet line before the picture has to give way. */
@@ -34,10 +34,12 @@ const SLOWER_AT_MOST_MS = 1_000;
 const VOICES_SLOWER_AT_MOST_MS = 250;
 const MARK_EVERY_MS = 200;
 const QUIET_MARK_EVERY_MS = 500;
-/** Answers that came within so long of each other are one look at the line, and the quickest of them counts. */
-const ONE_LOOK_MS = 300;
+/** Answers that came within so long of each other came in one go. That is one moment, and the quickest of them counts. */
+const ONE_MOMENT_MS = 40;
+/** The line is full when this many moments were late, one after the other. */
+const MOMENTS = 3;
 /** Older ones say nothing about the line as it is now. */
-const LAST_LOOK_MS = 1_000;
+const LAST_MOMENT_MS = 1_000;
 /** A piece that wanted to go had to wait, not longer ago than this. */
 const FULL_FOR_MS = 300;
 const MOST_MARKS = 32;
@@ -75,10 +77,10 @@ export class CallLine {
 	private itself = { late: 0, at: -Infinity };
 	private alone = false;
 	private othersAt = -Infinity;
-	private answers: Answer[] = [];
+	private moments: Answer[] = [];
 	private refusedAt = -Infinity;
 	private cutAt = -Infinity;
-	/** So much later than usual were all answers of the last moment, in ms. */
+	/** So much later than usual were the last moments, all of them, in ms. */
 	behind = 0;
 	private firstMarkAt = Infinity;
 	private answered = false;
@@ -140,7 +142,9 @@ export class CallLine {
 
 	/** For how long nothing at all has come, although an answer is due. On a line that is only full they come late, one after the other. */
 	silent(): number {
-		return this.answered && this.marks.length ? this.now() - Math.max(this.heardAt, this.marks[0].at) : 0;
+		if (!this.answered || !this.marks.length) return 0;
+		const due = this.marks[0].at + (this.quiet === Infinity ? 0 : this.quiet);
+		return Math.max(0, this.now() - Math.max(this.heardAt, due));
 	}
 
 	/** Something else came in over this line, so it is not dead. `picture`: something that can fill it. */
@@ -204,7 +208,9 @@ export class CallLine {
 		const came = Math.max(0, mark.handed - this.arrived), quiet = mark.ahead <= 0 && this.othersAt < mark.at;
 		this.arrived += came;
 		this.trips = [...this.trips.slice(-2), trip];
-		this.answers = [...this.answers.filter(({ at }) => now - at < ONE_LOOK_MS), answer];
+		const before = this.moments.at(-1);
+		if (!before || now - before.at >= ONE_MOMENT_MS) this.moments = [...this.moments.slice(1 - MOMENTS), answer];
+		else if (trip < before.trip) this.moments[this.moments.length - 1] = { ...answer, at: before.at };
 		if (mark.ahead > 0) this.rates = [...this.rates.slice(-4), mark.ahead * 1000 / trip];
 		this.noteQuiet(answer, quiet);
 		this.noteUneven(trip - this.quiet, quiet, now);
@@ -217,14 +223,15 @@ export class CallLine {
 		this.tell();
 	};
 
-	/** Whether the answers of the last moment were late, all of them. */
+	/** Whether the answers stay late, one moment after the other. */
 	private look(now: number): void {
-		const last = this.answers.at(-1), trip = quickestOf(this.answers);
-		this.behind = last && now - last.at < LAST_LOOK_MS ? Math.max(0, trip - this.quiet - this.uneven) : 0;
+		const last = this.moments.at(-1), trip = quickestOf(this.moments);
+		this.behind = this.moments.length === MOMENTS && now - last!.at < LAST_MOMENT_MS ? Math.max(0, trip - this.quiet - this.uneven) : 0;
 		// One cut for each trip: what is under way already cannot be taken back.
 		if (this.behind <= TOO_LATE_MS || last!.at <= this.cutAt || now - this.cutAt <= Math.max(MARK_EVERY_MS, trip)) return;
+		const { ahead } = this.moments.find((one) => one.trip === trip)!, got = ahead / trip;
+		if (ahead <= 0) return; // no picture was in its way
 		// When it was full, what got through says how much may be under way without anybody waiting for it.
-		const { ahead } = this.answers.find((one) => one.trip === trip)!, got = ahead / trip;
 		const fits = ahead > this.window / 2 ? got * (this.quiet + EASY_MS) : Infinity;
 		this.window = Math.max(SMALLEST, got * this.quiet, Math.min(this.window * 0.6, fits));
 		this.cutAt = now;
@@ -260,7 +267,7 @@ export class CallLine {
 
 	/** A new connection knows nothing of the one before. */
 	private readonly reset = (): void => {
-		Object.assign(this, { handed: 0, arrived: 0, window: FIRST, marks: [], marked: { at: -Infinity, handed: 0 }, trips: [], rates: [], answers: [],
+		Object.assign(this, { handed: 0, arrived: 0, window: FIRST, marks: [], marked: { at: -Infinity, handed: 0 }, trips: [], rates: [], moments: [],
 			quiet: Infinity, quickest: Infinity, slower: [], itself: { late: 0, at: -Infinity }, alone: false, othersAt: -Infinity, behind: 0,
 			refusedAt: -Infinity, cutAt: -Infinity, firstMarkAt: Infinity, heardAt: -Infinity });
 	};

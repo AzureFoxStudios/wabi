@@ -28,8 +28,8 @@ describe('a call over the server', () => {
 		}
 	});
 
-	test('from Thailand to Florida the picture stays whole although packets get lost, and a shared screen moves', async () => {
-		const { ann, ben } = callOf({ ann: FLORIDA, ben: {} });
+	test.each([1, 1001, 2001])('from Thailand to Florida the picture stays whole although packets get lost, and a shared screen moves (dice %i)', async (dice) => {
+		const { ann, ben } = callOf({ ann: FLORIDA, ben: {} }, { dice });
 		await ann.shows('camera');
 		await ben.shows('camera');
 		go(20);
@@ -49,8 +49,8 @@ describe('a call over the server', () => {
 		}
 	});
 
-	test('with one bar of signal the two hear every word in good time, and are told that the picture gives way', async () => {
-		const { ann, ben } = callOf({ ann: ONE_BAR, ben: {} });
+	test.each([1, 1001, 2001])('with one bar of signal the two hear every word in good time, and are told that the picture gives way (dice %i)', async (dice) => {
+		const { ann, ben } = callOf({ ann: ONE_BAR, ben: {} }, { dice });
 		await ann.shows('camera');
 		await ben.shows('camera');
 		expect(go(20).hears(ann).mostly).toBeLessThan(1_500);
@@ -150,7 +150,7 @@ describe('a call over the server', () => {
 		const { ann, ben } = callOf({ ann: { down: 400, delay: 60 }, ben: { older: true } });
 		await ben.shows('camera');
 		go(20);
-		const call = go(60);
+		const call = go(280); // now and then it is tried again, and each time the words are late for a moment
 		expect(call.hears(ann).mostly).toBeLessThan(150);
 		expect(call.hears(ann).oneInTwenty).toBeLessThan(1_000);
 		expect(ann.word('view')).toBe('off');
@@ -160,7 +160,7 @@ describe('a call over the server', () => {
 		const { ann, ben } = callOf({ ann: { up: 600, delay: 60 }, ben: {} });
 		await ann.shows('screen', { sound: true });
 		go(20);
-		const call = go(60);
+		const call = go(180);
 		expect(call.sees(ben, ann, 'screen').perSecond).toBeGreaterThan(1.5);
 		expect(call.hears(ben).most).toBeLessThan(600);
 		expect(ann.plays).toBe('on');

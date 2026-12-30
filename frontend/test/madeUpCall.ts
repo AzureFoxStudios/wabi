@@ -361,9 +361,10 @@ export class Person {
 
 interface CallOf { shared: boolean; serverLeavesOut: boolean }
 
-/** A call of these people, who have been in it for five seconds. `shared`: a voice room or a group. */
-export function callOf<Name extends string>(people: Record<Name, Choice>, { shared = Object.keys(people).length > 2, serverLeavesOut = true } = {}): Record<Name, Person> {
-	seed = 1;
+/** A call of these people, who have been in it for five seconds. `shared`: a voice room or a group. `dice`: another number, and
+ *  other packets get lost. */
+export function callOf<Name extends string>(people: Record<Name, Choice>, { shared = Object.keys(people).length > 2, serverLeavesOut = true, dice = 1 } = {}): Record<Name, Person> {
+	seed = dice;
 	const all: Person[] = [], call = { shared, serverLeavesOut };
 	const named = Object.fromEntries((Object.entries(people) as [Name, Choice][]).map(([name, choice], i) => {
 		all.push(new Person(all, i + 1, call, choice));

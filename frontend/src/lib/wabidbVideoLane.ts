@@ -188,13 +188,7 @@ const PICTURES_JUST_NOW_MS = 1_000;
 const TOO_LARGE = 3;
 /** Nothing has come for so long: worth a word. */
 const NO_SIGNAL_MS = 3_000;
-/** In a call of two: the other one's words come so late, and then on time again. */
-const THEIRS_LATE_MS = 600;
-const THEIRS_ON_TIME_MS = 200;
-/** By then they have said what their line has room for, if that is what is wrong. Otherwise it is only their way out. */
-const WAIT_FOR_THEM_MS = 5_000;
-const WAIT_AGAIN_MS = 60_000;
-/** Or their app does not say what has come: so late, and full voices are too much as well. */
+/** In a call of two their app does not say what has come: so late, and full voices are too much as well. */
 const OVERDUE_MS = 600;
 /** Whoever watches says at most so often what has come. */
 const GOT_EVERY_MS = 150;
@@ -272,10 +266,8 @@ export class WabidbVideoLane {
   private readonly known = new Set<string>();
   private limit: number | null = null;
   private stoppedAt = 0;
-  /** How late the words of the others come, and until when the pictures wait because of it. */
+  /** How late the words of the others come. */
   private readonly words = new VoicesOnTheirWay();
-  private waitsUntil = -Infinity;
-  private waitedAt = -Infinity;
   /** Which of the own pieces have come, in a call of two, and what of the other one's has come here. */
   private readonly arrival = new PictureArrival();
   private got = { at: 0, toldAt: -Infinity, told: 0 };
@@ -453,7 +445,6 @@ export class WabidbVideoLane {
       this.words.look(now, this.line.measured && this.line.late() < STRAINED_MS);
       this.sayWhatCame(now);
       this.lookAtOthers(now);
-      this.lookAtTheirLine(now);
       this.lookAtVoices(now);
       this.lookAtSound();
     }
@@ -568,21 +559,6 @@ export class WabidbVideoLane {
     if (now - this.stoppedAt > OLD_MS) for (const sender of this.senders.values()) sender.drop();
   }
 
-  /** In a call of two: their words come late although nothing waits on this line, so theirs has got weak. What they say about it
-   *  comes as late as their words. So the pictures wait until they are on time again, or had the time to say so. */
-  private lookAtTheirLine(now: number): void {
-    if (this.shared) return;
-    if (this.arrival.overdue(now) > OVERDUE_MS) this.thinFor.set(THEIR_LINE, now + SAID_LASTS_MS);
-    const late = this.line.measured && this.line.late() < STRAINED_MS ? this.words.late(now) : null;
-    if (late === null) return;
-    if (late > THEIRS_LATE_MS && now - this.waitedAt > WAIT_AGAIN_MS) {
-      this.waitedAt = now;
-      this.waitsUntil = now + WAIT_FOR_THEM_MS;
-      this.thinFor.set(THEIR_LINE, now + SAID_LASTS_MS);
-      this.heed(now);
-    } else if (late < THEIRS_ON_TIME_MS) this.waitsUntil = -Infinity;
-  }
-
   /** Whether the voices have room as they are, on this line and on those of the others. */
   private lookAtVoices(now: number): void {
     const { voices, line } = this, silent = line.silent(), theirs = this.words.late(now);
@@ -596,6 +572,7 @@ export class WabidbVideoLane {
       this.askedThin = voices.thin ? now : null;
     }
     voices.tryAgain(now, (bytes, back) => line.tryWith(bytes, back));
+    if (!this.shared && this.arrival.overdue(now) > OVERDUE_MS) this.thinFor.set(THEIR_LINE, now + SAID_LASTS_MS);
     const asked = [...this.thinFor.values()].some(until => until > now);
     const shape = voices.thin || asked ? 'thin' : 'full';
     // On the own weak line every word counts, so it changes at once. For somebody else's it waits for a moment nobody hears.
@@ -605,7 +582,7 @@ export class WabidbVideoLane {
   }
 
   private limitOf(live: WabidbVideoSource[], now: number): number | null {
-    if (now < this.waitsUntil || (!this.shared && this.arrival.overdue(now))) return 0;
+    if (!this.shared && this.arrival.overdue(now)) return 0;
     let limit = Infinity;
     for (const [from, { room, until, without }] of this.said) {
       if (until < now) { this.said.delete(from); continue; }
