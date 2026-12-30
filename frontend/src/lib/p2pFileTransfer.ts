@@ -714,8 +714,9 @@ export function restartTransfer(id: string): void {
 
 /** Names of files and people are not for the next person on this device, and nothing goes on without them. */
 onAuthSessionCleared((server) => {
-	// Another tab can sign out of another server, and that is heard here too.
-	if (here && server !== here) return;
+	// Another tab can sign out of another server, and that is heard here too. Who signs out in this one has
+	// hung up before, and that always counts: the server it names is the one another tab may have chosen since.
+	if (here && get(socket) && server !== here) return;
 	// Newest first: no place that gets free is given to one that is over in a moment.
 	for (const id of [...runs.keys()].reverse()) cancelTransfer(id);
 	for (const { id } of get(incomingFileOffers)) unlist(id);

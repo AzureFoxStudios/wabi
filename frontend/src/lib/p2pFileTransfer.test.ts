@@ -420,7 +420,6 @@ describe('a file that comes straight from another device', () => {
 		lost.channel.drop();
 		expect(row('lost')).toMatchObject({ status: 'failed', note: { key: 'transfer.why_lost', values: { name: 'kai' } } });
 	});
-
 });
 
 describe('a file that has arrived', () => {
@@ -861,6 +860,14 @@ test('signed out of is the server this line goes to, whichever another tab has c
 	expect(listed()).toEqual(['plan.txt']);
 	clearAuthSession('https://other.example');
 	expect(listed()).toEqual([]);
+});
+
+test('who signs out in this tab has hung up before: nothing of theirs stays, whichever server another tab has chosen meanwhile', async () => {
+	await received('on the disk');
+	offer('waiting');
+	socket.set(null);
+	clearAuthSession('https://other.example');
+	expect([get(activeTransfers), get(incomingFileOffers), get(transferHistory)]).toEqual([[], [], []]);
 });
 
 test('signing out stops what runs and leaves no names behind, but only here', async () => {
