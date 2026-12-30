@@ -2682,12 +2682,8 @@ async fn bot_key_cannot_register_an_encryption_device() {
     let app = http(&state);
     let room = encrypted_group(&app, &state, "bot-device", &["one", "two"]).await;
     let before = room_status(&app, &state, room.users[0], &room.ch).await;
-    let sidecar = || {
-        let files = files_containing(dir.path(), &room.devices[0]);
-        assert_eq!(files.len(), 1, "one file holds the devices: {files:?}");
-        std::fs::read(&files[0]).unwrap()
-    };
-    let stored = sidecar();
+    let stored = saved_notes::encryption_state(&state);
+    assert!(stored["devices"].to_string().contains(&room.devices[0]), "{stored}");
 
     let bot = user(&state, "device-bot").await;
     let (key, _) = state.bot_registry.create(bot).await.unwrap();
@@ -2700,7 +2696,7 @@ async fn bot_key_cannot_register_an_encryption_device() {
     let (status, body) =
         request(&app, Method::POST, "/e2ee/devices", &bearer(&state, bot), bundle("bot-device-two")).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
-    assert_eq!(sidecar(), stored, "a refused registration wrote something");
+    assert_eq!(saved_notes::encryption_state(&state), stored, "a refused registration wrote something");
 
     // The people's chat is as it was, and a person can still add a device.
     assert_eq!(room_status(&app, &state, room.users[0], &room.ch).await, before);
