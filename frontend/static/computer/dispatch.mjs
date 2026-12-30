@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
+import { Reader } from './chats.mjs';
 
 const LOOK = 20_000; // Between two looks at T3 Code's list of sessions.
 const GIVE_UP = 5 * 60_000; // T3 Code does not answer for this long: say so instead of waiting.
@@ -102,6 +103,7 @@ export class Desk {
 		Object.assign(this, { state, wabi, t3, save: () => save(state), say, log, SignedOut, limits });
 		state.dispatch.jobs ??= [];
 		state.dispatch.told ??= [];
+		this.reader = new Reader({ state, t3, log, SignedOut });
 		this.updates = []; this.projects = []; this.sessions = []; this.lookedAt = 0;
 	}
 	get set() { return this.state.dispatch; }
@@ -139,10 +141,12 @@ export class Desk {
 		const limits = this.limits();
 		this.warn(limits);
 		const sent = this.updates.slice(0, 50);
-		let requests;
+		const brought = await this.reader.bring();
+		let requests, chats;
 		try {
-			({ requests } = await this.wabi.tool('sync_computer', { report: { computerId: this.set.computerId, projects: this.projects.slice(0, 50), sessions: this.sessions.slice(0, 100), limits, updates: sent } }));
+			({ requests, chats } = await this.wabi.tool('sync_computer', { report: { computerId: this.set.computerId, projects: this.projects.slice(0, 50), sessions: this.sessions.slice(0, 100), limits, updates: sent }, chats: brought }));
 		} catch (error) {
+			this.reader.unsure();
 			if (!error.refused) throw error;
 			// An older Wabi, or bots are paused. The private chat goes on.
 			if (this.refusal !== error.message) this.log('Wabi does not take reports:', error.message);
@@ -150,6 +154,7 @@ export class Desk {
 			requests = [];
 			return this.follow(limits);
 		}
+		this.reader.took(chats);
 		this.refusal = null;
 		this.updates.splice(0, sent.length);
 		for (const request of requests) {

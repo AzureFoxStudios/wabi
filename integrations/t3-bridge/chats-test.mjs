@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { tmpdir } from 'node:os';
+import { mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
+process.env.WABI_T3_STATE = join(mkdtempSync(join(tmpdir(), 'wabi-t3-')), 's.json');
+const { chooseShown, Reader } = await import('../../frontend/static/computer/chats.mjs');
+const { Door } = await import('../../frontend/static/computer/wabi-t3.mjs');
+class SignedOut extends Error {}
+const refused = (text) => Object.assign(new Error(text), { refused: true });
+const door = (tools) => ({ calls: [], async tool(name, args = {}) { this.calls.push([name, args]); if (!tools[name]) throw new Error('Unknown tool'); return tools[name](args); } });
+const row = (threadId, more = {}) => ({ threadId, title: threadId, projectId: 'p', status: 'completed', model: 'opus', providerInstanceId: 'claudeAgent', link: `[x](t3-thread://v2/env-1/${threadId})`, updatedAt: '2026-12-30T10:00:30Z', ...more });
+const projects = () => ({ projects: [{ id: 'p', title: 'Garden' }, { id: 'q', title: 'Secret' }] });
+const one = (threads, more = {}) => door({ t3_thread_list: () => ({ threads: threads(), nextCursor: null }), t3_project_list: projects, ...more });
+const reader = (t3, show = 'all') => new Reader({ state: { show }, t3, log() {}, SignedOut });
+const wants = (more = {}) => ({ list: null, looking: true, open: [], ...more });
+const open = (more = {}) => ({ key: 'here|a', after: null, before: null, question: null, trouble: null, ...more });
+
+test('nothing is read or sent before somebody looks, and nothing at all when the person said no', async () => {
+	const t3 = one(() => [row('a')]), quiet = reader(t3);
+	assert.deepEqual(await quiet.bring(), { shown: true, names: null, pages: [] });
+	quiet.took(wants({ looking: false })); assert.equal((await quiet.bring()).names, null); assert.equal(quiet.due, false);
+	quiet.took(undefined); assert.equal((await quiet.bring()).names, null, 'an older Wabi');
+	const no = reader(t3, null); no.took(wants({ open: [open()] }));
+	assert.deepEqual(await no.bring(), { shown: false, names: null, pages: [] });
+	assert.equal(t3.calls.length, 0);
+});
+
+test('names come once, then only what changed; after a lost answer the whole list again', async () => {
+	let threads = [row('a'), row('b', { status: 'running' }), row('c', { waitingForInput: true, settledAt: 'x' }), row('put-away', { settledAt: 'x' }), row('child', { relationshipToParent: 'subagent' })];
+	const it = reader(one(() => threads)); it.took(wants());
+	assert(it.due);
+	const first = (await it.bring()).names;
+	assert.deepEqual([first.base, first.chats.map((chat) => [chat.key, chat.doing, chat.project])], [null, [['here|c', 'asks', 'Garden'], ['here|b', 'working', 'Garden'], ['here|a', 'finished', 'Garden']]]);
+	assert.equal(first.chats[2].link, 'https://app.t3.codes/threads/env-1/a');
+	it.took(wants({ list: 'L' })); assert.equal(it.due, false);
+	assert.equal((await it.bring()).names, null);
+	threads = [row('a', { title: 'New name' }), threads[1]]; it.lookedAt = 0;
+	const next = (await it.bring()).names;
+	assert.deepEqual([next.base, next.chats.map((chat) => chat.title), next.gone], ['L', ['New name'], ['here|c']]);
+	it.unsure(); assert.equal((await it.bring()).names.chats.length, 2);
+	// Wabi was restarted: its list is another one.
+	it.took(wants({ list: 'L' })); it.took(wants({ list: null }));
+	const again = (await it.bring()).names; assert.deepEqual([again.base, again.chats.length], [null, 2]);
+});
+
+test('only the chosen projects are shown, and a project of another machine is another one', async () => {
+	const t3 = door({ t3_environment_links: () => ({ links: [{ environmentId: 'z', label: 'Zephyr', status: 'reachable' }, { environmentId: 'o', label: 'Old', status: 'expired' }] }),
+		t3_thread_list: ({ environmentId }) => ({ threads: environmentId ? [row('far')] : [row('near'), row('hidden', { projectId: 'q' })] }), t3_project_list: projects, t3_thread_read: () => { throw new Error('not to be read'); } });
+	const all = reader(t3); all.took(wants());
+	const names = (await all.bring()).names;
+	assert.deepEqual([names.chats.map((chat) => [chat.key, chat.machine]), names.away], [[['here|near', null], ['here|hidden', null], ['z|far', 'Zephyr']], ['Old']]);
+	const some = reader(t3, [{ id: 'p' }]); some.took(wants({ open: [open({ key: 'here|hidden' }), open({ key: 'z|far' })] }));
+	const brought = await some.bring();
+	assert.deepEqual(brought.names.chats.map((chat) => chat.key), ['here|near']);
+	assert.deepEqual(brought.pages, [], 'what is not on the list is not read, whoever asks');
+});
+
+test('an open chat is read without what is still being written, then only its news', async () => {
+	let items = [{ position: 1, type: 'user_message', createdBy: 'user', text: 'Plant' }, { position: 2, type: 'user_message', createdBy: 'agent', text: 'From a chat' }, { position: 3, type: 'assistant_message', text: 'Done' }, { position: 4, type: 'assistant_message', status: 'running', runId: 'r', text: 'Half a sent' }, { position: 5, type: 'user_message', createdBy: 'user', text: 'And peas' }], earlierPosition = 1;
+	const t3 = one(() => [row('a')], { t3_thread_read: ({ afterPosition, beforePosition }) => ({ thread: { activeRunId: 'r', pendingRequestCount: 0 }, hasMore: false, nextPosition: null, ...(beforePosition !== undefined ? {} : { earlierPosition }), items: items.filter((item) => afterPosition !== undefined ? item.position > afterPosition : beforePosition !== undefined ? item.position < beforePosition : true).map((item) => ({ updatedAt: '2026-12-30T10:00:00Z', ...item })) }) });
+	const it = reader(t3); it.took(wants({ open: [open()] }));
+	const [first] = (await it.bring()).pages;
+	assert.deepEqual([first.messages.map((message) => [message.position, message.who]), first.earlier], [[[1, 'person'], [2, 'other'], [3, 'ai']], true]);
+	const went = { list: 'L', open: [open({ after: 3 })] };
+	it.took(wants(went)); assert.deepEqual((await it.bring()).pages, []); assert.equal(it.due, false);
+	items = items.map(({ status, ...item }) => item.position === 4 ? { ...item, text: 'A whole sentence' } : item);
+	const [news] = (await it.bring()).pages;
+	assert.deepEqual([news.messages.map((message) => message.text), news.earlier], [['A whole sentence', 'And peas'], null]);
+	it.took(wants({ list: 'L', open: [open({ after: 5, before: 2 })] })); assert(it.due);
+	const [before] = (await it.bring()).pages; assert.deepEqual([before.messages.map((message) => message.text), before.earlier], [['Plant'], false]);
+	// Words of a turn that broke off are all there will ever be.
+	items = [{ position: 6, type: 'assistant_message', status: 'running', runId: 'old', text: 'Broke off' }];
+	it.took(wants({ list: 'L', open: [open({ after: 5 })] })); assert.equal((await it.bring()).pages[0].messages[0].text, 'Broke off');
+});
+
+test('long words are spread over several reports', async () => {
+	const items = Array.from({ length: 10 }, (_, n) => ({ position: n + 1, type: 'assistant_message', text: 'x'.repeat(20_000), updatedAt: '2026-12-30T10:00:00Z', textTruncated: n === 9 }));
+	const it = reader(one(() => [row('a')], { t3_thread_read: ({ afterPosition = 0 }) => ({ thread: {}, items: items.filter((item) => item.position > afterPosition), hasMore: false }) }));
+	it.took(wants({ open: [open()] }));
+	const brought = await it.bring(), [page] = brought.pages;
+	assert(JSON.stringify(brought).length < 100_000); assert.equal(page.messages.at(-1).position, 10); assert.equal(page.messages.at(-1).cut, true); assert.equal(page.earlier, true);
+	it.took(wants({ list: 'L', open: [open({ after: 1 })] })); assert.equal((await it.bring()).pages[0].messages[0].position, 2, 'the oldest news first, so that nothing is left out');
+});
+
+test('a question is shown, and a chat that cannot be read says so once', async () => {
+	let broken = null;
+	const it = reader(one(() => [row('a')], { t3_thread_read: () => { if (broken) throw broken; return { thread: { pendingRequestCount: 1 }, items: [] }; }, t3_pending_request: ({ action }) => action === 'list' ? { requestIds: ['q'] } : { questions: [{ question: 'Red?', options: [{ label: 'Yes' }] }] } }));
+	it.took(wants({ open: [open()] }));
+	assert.equal((await it.bring()).pages[0].question, 'Red?\n1. Yes');
+	broken = refused('gone');
+	it.took(wants({ list: 'L', open: [open({ after: 3, question: 'Red?\n1. Yes' })] }));
+	const [page] = (await it.bring()).pages; assert.match(page.trouble, /did not give this chat: gone/);
+	it.took(wants({ list: 'L', open: [open({ after: 3, trouble: page.trouble })] })); assert.deepEqual((await it.bring()).pages, []);
+	broken = new SignedOut('over'); await assert.rejects(it.bring(), SignedOut);
+});
+
+test('the choice on the computer: all, some or none', async () => {
+	const t3 = door({ t3_project_list: projects }), state = {};
+	const say = console.log; console.log = () => {};
+	try {
+		const with_ = async (...answers) => { await chooseShown(state, t3, SignedOut, async () => answers.shift(), () => {}); return state.show; };
+		assert.equal(await with_(''), 'all'); assert.equal(await with_('none'), null);
+		assert.deepEqual(await with_('7', '2'), [{ id: 'q', title: 'Secret' }]);
+	} finally { console.log = say; }
+});
+
+test('two calls at once renew a sign-in once', async () => {
+	const real = globalThis.fetch; let renewed = 0;
+	globalThis.fetch = async (url, { body }) => {
+		if (url === 'token') { renewed += 1; await new Promise((done) => { setTimeout(done, 5); }); return Response.json({ access_token: 'new', refresh_token: 'r2', expires_in: 3600 }); }
+		const { id, method } = JSON.parse(body);
+		return id ? Response.json({ id, result: method === 'tools/call' ? { structuredContent: { ok: true } } : {} }) : new Response('');
+	};
+	try {
+		const it = new Door('T3 Code', { t3: { url: 'x', tokenUrl: 'token', refresh: 'r1', until: 0 } }, 't3');
+		await Promise.all([it.tool('a'), it.tool('b')]); assert.equal(renewed, 1);
+	} finally { globalThis.fetch = real; }
+});

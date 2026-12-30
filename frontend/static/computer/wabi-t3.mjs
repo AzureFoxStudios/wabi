@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { asObject, chooseDispatch, Desk, effortIn, effortNow, effortOf, limitsText, noOrders, readLimits, setEffort, webLink, withEffort } from './dispatch.mjs';
+import { chooseShown, everyChat, newestFirst, RUNNING, written } from './chats.mjs';
 
 const FILE = process.env.WABI_T3_STATE || join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'wabi-t3', 'state.json');
 const UNIT = 'wabi-t3.service';
@@ -24,7 +25,6 @@ const HELP = 'Write here and it goes to T3 Code; the answer comes back here.\n!n
 const QUIET = 5 * 60_000; // Nothing has happened for this long: ask less often.
 const LONG = 10 * 60_000; // Work that takes longer than this is mentioned once.
 /** Gives up on a machine that takes too long, so that the rest goes on. */
-const within = (work, ms) => { let timer; return Promise.race([work, new Promise((_, no) => { timer = setTimeout(() => no(new Error('No answer in time')), ms); })]).finally(() => clearTimeout(timer)); };
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const log = (...words) => console.log(new Date().toISOString(), ...words);
 
@@ -81,7 +81,9 @@ export async function signIn(url, show) {
 export class Door {
 	constructor(name, state, side) { this.name = name; this.state = state; this.side = side; }
 	get at() { return this.state[this.side]; }
-	async refresh() {
+	/** Once for everybody who waits for it: a second try with the same key would end the sign-in. */
+	refresh() { return this.renewing ??= this.renew().finally(() => { this.renewing = null; }); }
+	async renew() {
 		if (!this.at.refresh) throw new SignedOut(`The sign-in at ${this.name} has ended. Run: ${RUN} setup`);
 		const response = await fetch(this.at.tokenUrl, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20_000), body: new URLSearchParams({ grant_type: 'refresh_token', client_id: this.at.client, refresh_token: this.at.refresh }) });
 		if (response.status === 400 || response.status === 401) throw new SignedOut(`The sign-in at ${this.name} has ended. Run: ${RUN} setup`);
@@ -115,12 +117,13 @@ export class Door {
 		if (answer?.error) throw new Error(`${this.name}: ${answer.error.message}`);
 		return answer?.result;
 	}
+	async greet() {
+		await this.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'wabi-t3-bridge', version: '0.1.0' } });
+		await this.rpc('notifications/initialized', {});
+		this.open = true;
+	}
 	async tool(name, args = {}) {
-		if (!this.open) {
-			await this.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'wabi-t3-bridge', version: '0.1.0' } });
-			await this.rpc('notifications/initialized', {});
-			this.open = true;
-		}
+		if (!this.open) await (this.greeting ??= this.greet().finally(() => { this.greeting = null; }));
 		const result = await this.rpc('tools/call', { name, arguments: args });
 		const text = result.content?.filter((part) => part.type === 'text').map((part) => part.text).join('\n') ?? '';
 		if (result.isError) {
@@ -165,9 +168,6 @@ export function pick({ options = [], multiSelect }, text) {
 	return one ? value(one) : text;
 }
 const plain = (title) => title.replace(/[[\]\\\n]/g, ' ');
-const RUNNING = new Set(['preparing', 'queued', 'starting', 'running']);
-/** T3 Code hands out a message while it is still being written, and marks it. */
-const written = (item) => !['pending', 'running', 'waiting'].includes(item.status);
 /** T3 Code's word "waiting" is about work in the background, not about the person. */
 const doing = (thread) => thread.waitingForInput || thread.pendingRequestCount ? 'waits for you' : RUNNING.has(thread.status) ? 'working' : thread.status === 'waiting' ? 'waits for something in the background' : thread.status === 'failed' ? 'ended with an error' : 'finished';
 
@@ -378,43 +378,15 @@ export class Bridge {
 	/** Every chat that is not put away, on this computer and on those linked to it in T3 Code. Those that wait for the person come first. */
 	async chats(search) {
 		const { state } = this;
-		const of = async (env) => {
-			const all = [];
-			for (let cursor = 0; cursor != null && all.length < 500;) {
-				const page = await this.t3.tool('t3_thread_list', { allProjects: true, includeSubagents: false, limit: 100, cursor, ...(env ? { environmentId: env } : {}), ...(search ? { titleContains: search.slice(0, 200) } : {}) });
-				all.push(...page.threads);
-				cursor = page.nextCursor ?? null;
-			}
-			return all;
-		};
-		const all = await of(null), away = [];
-		for (const link of await within(this.links(), 15_000)) {
-			try {
-				if (link.status !== 'reachable') throw new Error(link.status);
-				all.push(...(await within(of(link.environmentId), 8000)).map((thread) => ({ ...thread, env: link.environmentId, on: plain(link.label) })));
-			} catch (error) {
-				if (error instanceof SignedOut) throw error;
-				away.push(plain(link.label));
-			}
-		}
-		const missing = away.length ? `\n${away.join(' and ')} ${away.length === 1 ? 'does' : 'do'} not answer, so the chats there are missing here.` : '';
-		const rank = (thread) => thread.waitingForInput ? 0 : RUNNING.has(thread.status) || thread.status === 'waiting' ? 1 : 2;
-		const found = all.filter((thread) => thread.relationshipToParent !== 'subagent' && !thread.movedTo && (thread.waitingForInput || !(thread.settledAt || thread.snoozedUntil)))
-			.sort((a, b) => rank(a) - rank(b) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+		const { threads, away } = await everyChat(this.t3, SignedOut, { search });
+		const missing = away.length ? `\n${away.map(plain).join(' and ')} ${away.length === 1 ? 'does' : 'do'} not answer, so the chats there are missing here.` : '';
+		const found = threads.sort(newestFirst);
 		const shown = found.slice(0, 60);
 		if (!shown.length) return this.say(search ? `No chat has “${search.slice(0, 200)}” in its name.${missing}` : `There is no chat in T3 Code that is still open.${missing}`);
 		// The numbers stay those of this list until the next one is asked for.
 		state.list = shown.map((thread) => ({ id: thread.threadId, title: plain(thread.title), ...(thread.env ? { env: thread.env } : {}) })); save(state);
 		const waiting = found.filter((thread) => thread.waitingForInput).length;
-		this.say(`${waiting ? `${waiting} ${waiting === 1 ? 'waits' : 'wait'} for you.` : 'None waits for you.'} Read one with !open and its number.\n\n${shown.map((thread, n) => `${n + 1}. ${plain(thread.title).slice(0, 90)} · ${doing(thread)}${thread.on ? ` · on ${thread.on}` : ''}${!thread.env && thread.threadId === state.thread ? ' · your own chat with me' : ''}`).join('\n')}${found.length > shown.length ? `\nAnd ${found.length - shown.length} more. !chats with a word behind it searches the names.` : ''}${missing}`);
-	}
-	/** The other machines that T3 Code here is linked to. An older T3 Code knows none. */
-	async links() {
-		try { return (await this.t3.tool('t3_environment_links')).links ?? []; } catch (error) {
-			// Said by T3 Code itself, and not a line that dropped: then chats would be missing without a word.
-			if (!error.refused && /unknown tool|not found/i.test(error.message)) return [];
-			throw error;
-		}
+		this.say(`${waiting ? `${waiting} ${waiting === 1 ? 'waits' : 'wait'} for you.` : 'None waits for you.'} Read one with !open and its number.\n\n${shown.map((thread, n) => `${n + 1}. ${plain(thread.title).slice(0, 90)} · ${doing(thread)}${thread.on ? ` · on ${plain(thread.on)}` : ''}${!thread.env && thread.threadId === state.thread ? ' · your own chat with me' : ''}`).join('\n')}${found.length > shown.length ? `\nAnd ${found.length - shown.length} more. !chats with a word behind it searches the names.` : ''}${missing}`);
 	}
 
 	/** Shows one chat: what it was told last and its newest words. Reads only. */
@@ -540,7 +512,8 @@ export class Bridge {
 	/** How long until the next look. An order waits twelve seconds until it is told as taken: that is two looks. */
 	pace() {
 		if (this.desk.updates.length) return 500;
-		if (this.state.run || this.busyUntil > Date.now()) return 2000;
+		if (this.desk.reader.due) return 700;
+		if (this.state.run || this.desk.reader.active || this.busyUntil > Date.now()) return 2000;
 		return Date.now() - this.busyUntil < QUIET || this.state.dispatch.jobs.some((job) => !job.over) ? 3000 : 5000;
 	}
 
@@ -628,11 +601,12 @@ async function main([command = 'help', ...rest]) {
 			if (given.trim() && !link) throw new Error('There is no Wabi address in that.');
 			// Before anything is asked in Wabi: without T3 Code there is nothing to connect.
 			const local = t3Address();
-			if (link) { const { t3, project, dispatch } = state; const wabi = await signIn(link, openPage); if (state.wabi?.url !== link) { for (const key of Object.keys(state)) delete state[key]; Object.assign(state, { t3, project, ...(dispatch ? { dispatch } : {}) }); } state.wabi = wabi; save(state); console.log('Connected to Wabi.'); }
+			if (link) { const { t3, project, dispatch, show } = state; const wabi = await signIn(link, openPage); if (state.wabi?.url !== link) { for (const key of Object.keys(state)) delete state[key]; Object.assign(state, { t3, project, ...(dispatch ? { dispatch } : {}), ...(show ? { show } : {}) }); } state.wabi = wabi; save(state); console.log('Connected to Wabi.'); }
 			if (!state.wabi) throw new Error('An address is needed.');
 			console.log('Now T3 Code. "Supervised" asks you before anything is changed. It cannot pass work to a session that has more rights than that; for those, choose "Auto".');
 			state.t3 = await signIn(local, openPage); save(state); console.log('Connected to T3 Code.');
 			if (!state.project) await chooseProject(state, null, ask);
+			await chooseShown(state, new Door('T3 Code', state, 't3'), SignedOut, ask, save);
 			if (process.platform === 'linux') { startWithComputer(); console.log('What is left of your AIs shows in Wabi within a minute.'); }
 			else console.log(`Leave a window open with this running:\n  ${RUN} run\nStarting by itself with the computer is there on Linux only for now.`);
 			console.log(`\nTo let one of your AIs pass work to the GPT sessions here:\n  ${RUN} dispatch`);
@@ -643,6 +617,10 @@ async function main([command = 'help', ...rest]) {
 			if (!state.wabi || !state.t3) throw new Error(`Run this first: ${RUN} setup`);
 			await chooseDispatch(state, new Door('Wabi', state, 'wabi'), new Door('T3 Code', state, 't3'), ask, save);
 			if (process.platform === 'linux' && existsSync(join(homedir(), '.config/systemd/user', UNIT))) service('try-restart', UNIT);
+		} else if (command === 'show') {
+			if (!state.wabi || !state.t3) throw new Error(`Run this first: ${RUN} setup`);
+			await chooseShown(state, new Door('T3 Code', state, 't3'), SignedOut, ask, save);
+			if (process.platform === 'linux' && existsSync(join(homedir(), '.config/systemd/user', UNIT))) service('try-restart', UNIT);
 		} else if (command === 'run') {
 			if (!state.wabi || !state.t3 || !state.project) throw new Error(`Run this first: ${RUN} setup`);
 			input.close(); log(`Wabi private chat <-> T3 Code project ${state.project.title}`);
@@ -651,7 +629,7 @@ async function main([command = 'help', ...rest]) {
 			startWithComputer();
 		} else if (command === 'uninstall') {
 			service('disable', '--now', UNIT); console.log(`Stopped. Your sign-ins are still in ${FILE}; end them in Wabi and in T3 Code (Settings > Sharing & access).`);
-		} else console.log(`${RUN} setup [address] | project [name] | dispatch | run | install | uninstall`);
+		} else console.log(`${RUN} setup [address] | project [name] | show | dispatch | run | install | uninstall`);
 	} finally { input.close(); }
 }
 
