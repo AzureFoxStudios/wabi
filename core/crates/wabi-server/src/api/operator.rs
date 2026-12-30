@@ -28,7 +28,11 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::state::AppState;
+use super::downtime::{take_back, tell_everyone};
+use crate::{
+    downtime::{Plan, WRONG_PLAN},
+    state::AppState,
+};
 use std::sync::Arc;
 use wabidb::engine::wabi_store::WabiStore;
 
@@ -273,11 +277,41 @@ async fn revoke_all(
     Json(json!({ "success": true })).into_response()
 }
 
+/// Tell everybody who is connected that this server goes down for an update soon. For the
+/// script that stops it; `scripts/going-down.sh` sends this.
+async fn announce_downtime(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    connect_info: ConnectInfo<SocketAddr>,
+    body: Result<Json<Plan>, JsonRejection>,
+) -> Response {
+    if let Err(resp) = operator_auth(&headers, connect_info) {
+        return resp;
+    }
+    match body.ok().and_then(|Json(plan)| tell_everyone(&state, plan)) {
+        Some(notice) => Json(json!({ "success": true, "downtime": notice })).into_response(),
+        None => json_error(StatusCode::BAD_REQUEST, WRONG_PLAN),
+    }
+}
+
+async fn call_off_downtime(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    connect_info: ConnectInfo<SocketAddr>,
+) -> Response {
+    if let Err(resp) = operator_auth(&headers, connect_info) {
+        return resp;
+    }
+    take_back(&state);
+    Json(json!({ "success": true, "downtime": null })).into_response()
+}
+
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/status", get(operator_status))
         .route("/reset-owner", post(reset_owner))
         .route("/revoke-all", post(revoke_all))
+        .route("/downtime", post(announce_downtime).delete(call_off_downtime))
         .with_state(state)
 }
 

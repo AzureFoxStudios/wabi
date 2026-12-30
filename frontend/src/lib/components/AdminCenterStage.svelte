@@ -19,6 +19,7 @@
 	import OwnerSetupWalkthrough from './admin/OwnerSetupWalkthrough.svelte';
 	import ReportHandlingRow from './admin/ReportHandlingRow.svelte';
 	import ServerHealthSection from './admin/ServerHealthSection.svelte';
+	import DowntimePanel from './admin/DowntimePanel.svelte';
 	import ModerationCenter from './admin/ModerationCenter.svelte';
 	import CommunityRulesPanel from './admin/CommunityRulesPanel.svelte';
 	import RaidModePanel from './admin/RaidModePanel.svelte';
@@ -199,6 +200,7 @@
 						{#key JSON.stringify([$activeServerUrl, accountId, role])}<InfrastructureCenter owner={role === 'owner'} />{/key}
 				{:else if section === 'runtime'}
 					<ServerHealthSection health={snapshot.stats?.extra?.health} loading={snapshot.loading && !snapshot.stats} {stale} expanded />
+					{#if role === 'owner'}<DowntimePanel />{/if}
 				{:else if section}
 				  {#key JSON.stringify([$activeServerUrl, accountId, role, section])}<AdminWorkspace section={workspaceSection} />{/key}
 				{:else}

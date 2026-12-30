@@ -24,6 +24,7 @@ pub mod community;
 pub(crate) mod community_setup;
 pub mod conversation_bots;
 pub mod conversation_notes;
+mod downtime;
 pub mod e2ee;
 pub mod emoji;
 pub mod field;

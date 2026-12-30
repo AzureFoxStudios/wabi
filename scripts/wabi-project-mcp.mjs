@@ -158,6 +158,9 @@ async function knownRefusal(response) {
 }
 export function createConnector(raw, fetcher = fetch, { wholeServer = false } = {}) {
   const config = validateConfig(raw, { wholeServer }), available = wholeServer ? wholeServerTools : tools, words = wholeServer ? roomWords : projectWords;
+  // With the header x-wabi-notice the server says that it goes down for an update soon. The words
+  // stay while it is away: then they explain the failure. The Rust helper does the same.
+  let notice = null;
   // `meanings` gives one status its own sentence, where the general one would mislead.
   async function request(method, path, body, signal, meanings = {}) {
     // Wabi may have stored a write whose answer was lost, cut off or replaced by a proxy on the way.
@@ -169,7 +172,10 @@ export function createConnector(raw, fetcher = fetch, { wholeServer = false } = 
         ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: stop });
     } catch { throw new Error(uncertain ?? unavailable); }
     // Do not return arbitrary error bodies, which could reflect credentials.
-    const { ok, status } = response;
+    const { ok, status } = response, said = response.headers.get('x-wabi-notice') ?? '';
+    // A proxy answers for a server that is away, and takes nothing back.
+    if (/^[\x20-\x7e]{1,600}$/.test(said)) notice = said;
+    else if (status < 500) notice = null;
     const known = await knownRefusal(response);
     if (known) throw new Error(known);
     if (!ok) throw new Error(meanings[status] ?? (status === 409 ? 'Conflict: reload the current revision before editing.' : status === 401 || status === 403 ? words.refused : status === 429 ? serverBusy
@@ -203,6 +209,12 @@ export function createConnector(raw, fetcher = fetch, { wholeServer = false } = 
       rooms: rooms.map(({ id, name, kind, readOnly }) => ({ roomId: id, name: typeof name === 'string' ? name.slice(0, 200) : null, kind, ...(readOnly === true && { readOnly }) })) };
   }
   return async function call(name, args = {}, signal) {
+    try {
+      const result = await answer(name, args, signal);
+      return notice && isObject(result) ? { ...result, serverNotice: notice } : result;
+    } catch (error) { throw notice ? new Error(`${error.message}\n\nLast notice from this server: ${notice}`) : error; }
+  };
+  async function answer(name, args, signal) {
     const definition = available.find(tool => tool.name === name);
     if (!definition) throw new Error('Unknown Project tool.');
     validateArguments(definition, args);
@@ -218,7 +230,7 @@ export function createConnector(raw, fetcher = fetch, { wholeServer = false } = 
     if (!room) throw new Error(roomNotOpen);
     const result = await run(name, rest, roomId, signal);
     return { ...result, roomId, roomName: room.name, serverUrl: config.serverUrl, contentTrust: name === 'project_brief' ? result.contentTrust : roomTrust };
-  };
+  }
   async function run(name, args, channelId, signal) {
     const project = encodeURIComponent(channelId);
     const refusedCard = wholeServer ? { 400: cardRefused } : {};

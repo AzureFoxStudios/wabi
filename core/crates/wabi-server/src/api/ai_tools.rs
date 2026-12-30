@@ -107,7 +107,12 @@ pub(super) async fn answer(state: Arc<AppState>, bot: AuthUser, member: Member, 
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or("");
             let args = params.get("arguments").filter(|v| !v.is_null()).cloned().unwrap_or(json!({}));
-            match call(state, bot, member, connection, name, args).await {
+            let mut done = call(state.clone(), bot, member, connection, name, args).await;
+            // Not a program that asks every few seconds for work.
+            if name != ai_dispatch::SYNC {
+                crate::downtime::tell(state.downtime.words(), &mut done);
+            }
+            match done {
                 Ok(value) => json!({"content": [{"type": "text", "text": value.to_string()}]}),
                 Err(words) => json!({"isError": true, "content": [{"type": "text", "text": words}]}),
             }

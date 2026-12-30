@@ -1008,6 +1008,26 @@ async fn an_ai_moves_between_the_rooms_with_one_sign_in() {
     assert!(r.refused("list_cards", &json!({"roomId": "../x"})).await.contains("Invalid argument"));
 }
 
+/// `src/downtime.rs`. One text part, which is JSON: programs that work for an AI read it as a whole.
+#[tokio::test]
+async fn an_ai_hears_with_its_next_answer_that_the_server_goes_down() {
+    let r = rooms().await;
+    let owner = token(&r.w.state, r.w.owner, false, false);
+    assert!(r.tool("list_rooms", json!({})).await.get("serverNotice").is_none());
+    let (status, _) = r.w.json(Method::PUT, "/api/downtime", &owner, json!({"inSeconds": 180, "forSeconds": 60})).await;
+    assert_eq!(status, StatusCode::OK);
+    for (tool, args) in [("list_rooms", json!({})), ("read_chat", json!({"roomId": r.chat}))] {
+        let words = r.tool(tool, args).await["serverNotice"].as_str().expect(tool).to_owned();
+        assert!(words.starts_with("This Wabi server goes down for an update in about 3 minutes ("), "{words}");
+        assert!(words.contains("read whether it is already there"), "{words}");
+    }
+    let refusal = r.refused("list_cards", &json!({"roomId": r.chat})).await;
+    assert!(refusal.contains("planning or lore") && refusal.contains("\n\nThis Wabi server goes down"), "{refusal}");
+    let (status, _) = r.w.json(Method::DELETE, "/api/downtime", &owner, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(r.tool("list_rooms", json!({})).await.get("serverNotice").is_none());
+}
+
 #[tokio::test]
 async fn a_bot_speaks_in_chat_only_when_a_person_calls_it() {
     let r = rooms().await;

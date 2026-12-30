@@ -94,6 +94,8 @@ pub fn create_api_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .nest("/cad", cad::routes(state.clone()))
         // Break-glass operator routes (loopback + WABI_OPERATOR_SECRET only)
         .nest("/operator", operator::routes(state.clone()))
+        // The owner says that the server goes down for an update soon
+        .nest("/downtime", super::downtime::routes())
         // Addon capability list/get + nested lore (when feature on).
         // Lore lives inside addons::routes as /addons/lore/... (A2).
         .nest("/addons", addons::routes(state.clone()))
@@ -162,6 +164,7 @@ pub fn create_api_router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .nest("/media-turn", media_routes(state.clone()))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::auth_extractor::signed_in_body_middleware))
         .layer(axum::middleware::from_fn_with_state(state.clone(), crate::instance_operations::middleware))
+        .layer(axum::middleware::map_response_with_state(state.clone(), crate::downtime::header))
 }
 
 /// Media routes (TURN credentials, file uploads)

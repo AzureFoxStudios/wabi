@@ -4,6 +4,7 @@
  */
 
 import { aiListChanged } from './aiListNews';
+import { awayForUpdate, setDowntime } from './downtime';
 import { endMember, hideMembers, mergeVisibleMembers, nameMembers, onlineSubset } from './guestMemberVisibility';
 import { roomsAfterAnswer } from './channelListAnswer';
 import { landingRoom } from './channelTypes';
@@ -386,8 +387,11 @@ export class SocketManager {
 		if (this.reconnect.hasExhaustedAttempts()) {
 			console.error('[SocketManager] Max reconnect attempts reached, trying on slowly');
 			this.transition('failed');
-			if (!this.lossTold) authStore.setAuthError('Connection lost after multiple attempts', 'connection_lost');
-			this.lossTold = true;
+			// Not while the server is away for an update it announced: the badge says that.
+			if (!awayForUpdate()) {
+				if (!this.lossTold) authStore.setAuthError('Connection lost after multiple attempts', 'connection_lost');
+				this.lossTold = true;
+			}
 			this.reconnect.setReconnectTimer(setTimeout(() => void this.retryConnection(), this.reconnect.getMaxDelay()));
 			return;
 		}
@@ -511,6 +515,7 @@ export class SocketManager {
 		}
 		if (this.currentServerUrl && (this.currentServerUrl !== nextServerUrl || this.username !== username)) {
 			this.clearAccountRoster();
+			setDowntime(null);
 		}
 
 		this.keepMessagesFor(`${nextServerUrl}|${username}`);
@@ -574,6 +579,7 @@ export class SocketManager {
 		this.shouldSyncAfterReconnect = false;
 		this.transition('disconnected');
 		this.clearAccountRoster();
+		setDowntime(null);
 	}
 
 	private forceReset(): void {
@@ -797,7 +803,9 @@ export class SocketManager {
 			roleDefinitions?: unknown[];
 			voiceState?: Record<string, unknown>;
 			ringing?: Ring[];
+			downtime?: unknown;
 		}) => {
+			setDowntime(payload?.downtime);
 			_restartHistoryRequests();
 			_resetPendingReorders();
 			void refreshRoleHolders();
@@ -1551,6 +1559,8 @@ export class SocketManager {
 		});
 		// To the owner: the table of AIs in Server Center reads differently now.
 		on('ai-list-changed', aiListChanged);
+		// The server goes down for an update soon, or does not after all.
+		on('server-downtime', (payload: { downtime?: unknown }) => setDowntime(payload?.downtime));
 
 		// To guests: who they started or stopped sharing a room with, and bare names. To everybody: an AI that was connected.
 		on('members-visible', (payload: unknown) => {
