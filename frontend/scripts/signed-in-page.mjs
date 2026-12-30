@@ -91,6 +91,14 @@ export async function startApp(chromium, env = {}, args = [], app = root) {
 				try { if (await ask() === code || !left) return; } catch (error) { if (!left) throw error; }
 			}
 		},
+		/**
+		 * Another window size, with the page's answer to it. The app swaps its desktop and phone layout itself, a frame
+		 * after the window changed; whoever measures before that finds the stage 0 wide between two side panels.
+		 */
+		resize: async (page, viewport) => {
+			await page.setViewportSize(viewport);
+			await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+		},
 		languages: (page) => page.evaluate(async () => (await import('/src/lib/i18n/index.ts')).getAvailableLocales().map(({ code }) => code)),
 		picture: async (target, name) => { if (pictures) await target.screenshot({ path: join(pictures, `${name}.png`) }); },
 		/** What was on screen when a check failed. */

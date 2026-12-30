@@ -43,7 +43,7 @@ try {
 	await page.evaluate(async (id) => { (await import('/src/lib/workspaces/bridge.ts')).openWorkspace('sheets', { id }); }, sheet.id);
 	for (const language of LANGUAGES) {
 		await app.setLanguage(page, language);
-		for (const [size, viewport] of SIZES) { await page.setViewportSize(viewport); await host.waitFor(); await looks('frame-gate', host, language, size); }
+		for (const [size, viewport] of SIZES) { await app.resize(page, viewport); await host.waitFor(); await looks('frame-gate', host, language, size); }
 	}
 	await app.setLanguage(page, 'en'); await page.setViewportSize(SIZES[0][1]);
 	await open(page, 'sheets', sheet);
@@ -53,7 +53,7 @@ try {
 	for (const language of LANGUAGES) {
 		await app.setLanguage(page, language);
 		for (const [size, viewport] of SIZES) {
-			await page.setViewportSize(viewport);
+			await app.resize(page, viewport);
 			await looks('frame-private', await menu(language), language, size);
 			await page.keyboard.press('Escape');
 			await pick(language, 'office.menu.shortcuts'); await dialog.waitFor();
@@ -87,7 +87,7 @@ try {
 	for (const language of LANGUAGES) {
 		await app.setLanguage(page, language);
 		for (const [size, viewport] of SIZES) {
-			await page.setViewportSize(viewport);
+			await app.resize(page, viewport);
 			// What people wrote themselves stays as they wrote it.
 			for (const own of ['Is this with heating?', 'I think so']) assert.equal(await comments.getByText(own, { exact: true }).count(), 1);
 			await comments.scrollIntoViewIfNeeded();

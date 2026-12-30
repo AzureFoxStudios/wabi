@@ -24,7 +24,7 @@ try {
 	for (const [language, words] of Object.entries(WORDS)) {
 		await app.setLanguage(page, language);
 		for (const [size, viewport] of SIZES) {
-			await page.setViewportSize(viewport);
+			await app.resize(page, viewport);
 			for (const [name, button] of [['tools', words.more], ['formats', words.format]]) {
 				await choose(page, 'B3');
 				await page.getByRole('button', { name: button, exact: true }).click();

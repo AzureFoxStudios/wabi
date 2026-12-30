@@ -69,7 +69,7 @@ try {
 	for (const [language, options, name] of [['en', 'Sheets options', 'Print or save as PDF'], ['es', 'Opciones de Hojas', 'Imprimir o guardar como PDF'], ['th', 'ตัวเลือกของชีต', 'พิมพ์หรือบันทึกเป็น PDF']]) {
 		await app.setLanguage(page, language);
 		for (const [size, viewport] of [['', { width: 1280, height: 900 }], ['-narrow', { width: 390, height: 844 }]]) {
-			await page.setViewportSize(viewport); await page.waitForTimeout(400);
+			await app.resize(page, viewport); await page.waitForTimeout(400);
 			await page.getByRole('button', { name: options, exact: true }).click();
 			const entry = page.getByRole('menuitem', { name: new RegExp(`^${name}`) });
 			await entry.scrollIntoViewIfNeeded(); await page.waitForTimeout(300);

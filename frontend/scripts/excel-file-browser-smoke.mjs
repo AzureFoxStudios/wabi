@@ -18,7 +18,7 @@ async function everywhere(page, name) {
 	for (const language of LANGUAGES) {
 		await app.setLanguage(page, language);
 		for (const [size, viewport] of [['', { width: 1280, height: 900 }], ['-narrow', { width: 390, height: 844 }]]) {
-			await page.setViewportSize(viewport);
+			await app.resize(page, viewport);
 			await page.waitForTimeout(400);
 			assert.doesNotMatch(await dialog(page).innerText(), /office\.sheets\.|\{\w+/, `${name} ${language}: every word is there`);
 			const over = await dialog(page).evaluate((node) => Math.round(node.getBoundingClientRect().right - innerWidth));
