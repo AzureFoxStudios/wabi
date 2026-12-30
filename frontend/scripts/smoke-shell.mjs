@@ -123,15 +123,16 @@ export function workspaceNavigation(page) {
 /**
  * Open a center-stage workspace the way a person would.
  * @param {import('playwright').Page} page
- * @param {{ view: string, label: string }} target  view id (data-view) and its visible label
+ * @param {{ view: string, label: string, channel?: string, patience?: number }} target  view id (data-view) and its
+ *   visible label; `patience` in ms for a page that is busy with something large
  */
-export async function openWorkspace(page, { view, label, channel = 'general' }) {
+export async function openWorkspace(page, { view, label, channel = 'general', patience = 5000 }) {
 	await waitForAppShell(page);
 	// Just after a sign-in the masthead shows for a moment and then gives way to the server
 	// Welcome hub. A try that loses it that way starts over; any other failure is final.
 	for (let tries = 1; ; tries++) {
 		try {
-			return await switchWorkspace(page, view, label, channel, tries < 3 ? 5000 : 15000);
+			return await switchWorkspace(page, view, label, channel, tries < 3 ? patience : Math.max(patience, 15000));
 		} catch (error) {
 			if (tries === 3 || await page.locator('.stage-bar').isVisible()) throw error;
 		}

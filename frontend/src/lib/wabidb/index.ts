@@ -72,7 +72,7 @@ class WabiDBImpl implements WabiDB {
 		return this.queue.markFailed(actionId, error, retryable);
 	}
 
-	async claimMessage(actionId: string): Promise<boolean> { return this.queue.claimMessage(actionId); }
+	async claimMessage(actionId: string, sentTo?: string): Promise<boolean> { return this.queue.claimMessage(actionId, sentTo); }
 
 	async settleMessageReceipt(channelId: string, clientMessageId: string, realm: string | null, result: MessageSettlement): Promise<void> {
 		return this.queue.settleMessageReceipt(channelId, clientMessageId, realm, result);
