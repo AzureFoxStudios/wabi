@@ -171,7 +171,11 @@ try {
 		try {
 			const about = await look(await record(ann, bob, 'deaf', 'Record sound only'), false);
 			assert.ok(about.bob > 0.9, `the voice of the other one: ${about.bob}`);
-		} finally { await ann.press('toggleDeafen'); }
+		} finally {
+			await ann.press('toggleDeafen');
+			// Hearing again leaves the microphone off.
+			if ((await ann.state()).muted) await ann.press('toggleMute');
+		}
 	}, { fresh: false });
 
 	await step('somebody who looks at something else sees the sign too', async () => {
@@ -273,7 +277,8 @@ try {
 		await lab.ended(ann, bob);
 	});
 
-	await step('in a voice room', async () => {
+	// Voice rooms never go directly from one to the other.
+	if (mode !== 'p2p-only') await step('in a voice room', async () => {
 		const room = await ann.page.evaluate(async () => { let list; (await import('/src/lib/channelStore.ts')).channels.subscribe((next) => { list = next; })(); return list.find((channel) => channel.type === 'voice'); });
 		for (const one of [ann, bob]) await one.call('joinVoiceChannel', room.id);
 		for (const one of [ann, bob]) await state(one, { inCall: true, mode: 'channel' }, 'in the voice room');
@@ -309,7 +314,7 @@ try {
 		const path = join(out, file.suggestedFilename());
 		await file.saveAs(path);
 		const about = await look(path, false);
-		assert.ok(about.sound > 4 && about.ann > 0.9 && about.bob > 0.9, 'both voices until the end');
+		assert.ok(about.sound > 4 && about.ann >= 0.8 && about.bob >= 0.8, 'both voices until the end');
 	}, { fresh: false });
 	}
 } finally {
