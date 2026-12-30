@@ -373,6 +373,12 @@ mod tests {
         assert_eq!(told[1].0, "whiteboard:error");
         assert_eq!((&told[1].1["boardId"], &told[1].1["code"]), (&json!("channel:a"), &json!("RATE_LIMITED")));
         assert!(!told[0].1.to_string().contains("xxx"));
+        // One that says only what changed names itself, so the app knows which of its saves it was.
+        let change = Event::new(Kind::Told, "whiteboard:save", &json!({"boardId": "channel:a", "saveId": "s1", "change": {}}));
+        let told = change.refusals();
+        assert_eq!((told[1].0, &told[1].1["saveId"], &told[1].1["code"]), ("whiteboard:error", &json!("s1"), &json!("RATE_LIMITED")));
+        assert_eq!(Event::new(Kind::Live, "whiteboard:patch", &json!({"boardId": "channel:a", "patch": {}})).left_out(), Some(("whiteboard:left-out", json!({"boardId": "channel:a"}))));
+        assert_eq!(Event::new(Kind::Live, "whiteboard:cursor", &json!({"boardId": "channel:a"})).left_out(), None);
         kept.remove(0).turn().await;
         assert!(matches!(budget.enter(&save), Entry::Goes(Some(_))));
 

@@ -476,6 +476,183 @@ async fn nobody_is_handed_a_board_file_on_another_server() {
     clean(&saved(&state, &board).await);
 }
 
+/// A page that sends and hears only what changed, or one from before that.
+async fn drawing(app: &Router, state: &AppState, uid: u64, board: &str, changes: bool) -> SocketClient {
+    let mut socket = SocketClient::connect(app, &jwt(state, &claims(uid, false))).await;
+    let mut join = json!({"boardId":board});
+    if changes { join["changes"] = json!(true); }
+    socket.emit("whiteboard:join", join).await;
+    let joined = socket.event("whiteboard:joined").await;
+    assert_eq!(joined["capability"]["changes"], changes);
+    assert_eq!(joined["capability"]["maxBytes"], 2 * 1024 * 1024);
+    socket
+}
+
+async fn save(socket: &mut SocketClient, board: &str, base: u64, change: Value) -> Value {
+    let id = uuid::Uuid::new_v4().to_string();
+    socket.emit("whiteboard:save", json!({"boardId":board, "saveId":id, "base":base, "change":change})).await;
+    for _ in 0..40 {
+        if let Some(at) = socket.events.iter().position(|event| {
+            matches!(event[0].as_str(), Some("whiteboard:ack" | "whiteboard:error")) && event[1]["saveId"] == id.as_str()
+        }) {
+            return socket.events.remove(at)[1].clone();
+        }
+        socket.barrier().await;
+    }
+    panic!("no answer to a save");
+}
+
+/// Two people save at once: each keeps what the other did, and only the same thing twice is a conflict.
+#[tokio::test]
+async fn a_saved_change_goes_into_the_stored_board_and_is_told_in_the_form_each_page_knows() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let board = board(&state, owner, &[owner, member]).await;
+    let app = app(&state);
+    let stored = json!({"version":0, "elements":[{"id":"a", "x":1, "note":"stays"}, {"id":"b", "x":1}], "layers":[{"id":"l", "blendMode":"multiply"}], "own":"field"});
+    assert_eq!(put_document(&app, &state, owner, &board, stored).await.0, StatusCode::OK);
+
+    let mut anna = drawing(&app, &state, owner, &board, true).await;
+    let mut ben = drawing(&app, &state, member, &board, true).await;
+    let mut old = drawing(&app, &state, member, &board, false).await;
+
+    let moved = json!({"elements":[{"id":"a", "set":{"x":5}}, {"id":"c", "put":{"id":"c", "x":9}}]});
+    let answer = save(&mut anna, &board, 1, moved.clone()).await;
+    assert_eq!((&answer["version"], &answer["patchId"], answer.get("differs")), (&json!(2), &Value::Null, None));
+    let heard = ben.event("whiteboard:saved").await;
+    assert_eq!(heard, json!({"boardId":board, "version":2, "change":moved}));
+    let whole = old.event("whiteboard:snapshot").await["document"].clone();
+    assert_eq!(whole, saved(&state, &board).await);
+    assert_eq!(whole["version"], 2);
+    assert_eq!(whole["own"], "field");
+    assert_eq!(whole["elements"], json!([{"id":"a", "x":5, "note":"stays"}, {"id":"b", "x":1}, {"id":"c", "x":9}]));
+
+    // Measured against the board before that, about another thing: both stay.
+    let answer = save(&mut ben, &board, 1, json!({"elements":[{"id":"b", "gone":true}], "board":{"set":{"backgroundColor":"#123456"}}})).await;
+    assert_eq!(answer["version"], 3);
+    let now = saved(&state, &board).await;
+    assert_eq!(now["elements"], json!([{"id":"a", "x":5, "note":"stays"}, {"id":"c", "x":9}]));
+    assert_eq!(now["backgroundColor"], "#123456");
+    assert_eq!(anna.event("whiteboard:saved").await["version"], 3);
+
+    // The same thing: nothing of it goes in, also not what would have fitted.
+    let answer = save(&mut ben, &board, 1, json!({"elements":[{"id":"a", "set":{"x":7}}, {"id":"d", "put":{"id":"d"}}]})).await;
+    assert_eq!(answer["code"], "VERSION_CONFLICT");
+    // Something that is gone, a version nobody had, and one this server does not remember.
+    assert_eq!(save(&mut ben, &board, 3, json!({"elements":[{"id":"b", "set":{"x":7}}]})).await["code"], "VERSION_CONFLICT");
+    assert_eq!(save(&mut ben, &board, 9, json!({"elements":[{"id":"d", "put":{"id":"d"}}]})).await["code"], "VERSION_CONFLICT");
+    assert_eq!(save(&mut ben, &board, 0, json!({"elements":[{"id":"d", "put":{"id":"d"}}]})).await["code"], "VERSION_CONFLICT");
+    assert_eq!(saved(&state, &board).await, now);
+    // The answer to the first got lost, so it is sent again: it is already there.
+    assert_eq!(save(&mut anna, &board, 1, moved).await["version"], 4);
+    assert_eq!(saved(&state, &board).await["elements"], now["elements"]);
+
+    // An old page saves its whole board in between. What it touched is not known.
+    old.event("whiteboard:snapshot").await;
+    let mut whole = old.event("whiteboard:snapshot").await["document"].clone();
+    whole["elements"].as_array_mut().unwrap().push(json!({"id":"old"}));
+    old.emit("whiteboard:snapshot", json!({"boardId":board, "document":whole})).await;
+    assert_eq!(old.event("whiteboard:ack").await["version"], 5);
+    assert_eq!(anna.event("whiteboard:snapshot").await["document"]["version"], 5);
+    assert_eq!(save(&mut anna, &board, 4, json!({"elements":[{"id":"e", "put":{"id":"e"}}]})).await["code"], "VERSION_CONFLICT");
+    assert_eq!(save(&mut anna, &board, 5, json!({"elements":[{"id":"e", "put":{"id":"e"}}]})).await["version"], 6);
+
+    // Whoever left hears nothing more, in no form.
+    for socket in [&mut ben, &mut old] {
+        socket.emit("whiteboard:leave", json!({"boardId":board})).await;
+        socket.event("whiteboard:left").await;
+        socket.events.clear();
+    }
+    assert_eq!(save(&mut anna, &board, 6, json!({"elements":[{"id":"e", "gone":true}]})).await["version"], 7);
+    for socket in [&mut ben, &mut old] {
+        socket.barrier().await;
+        assert!(!socket.events.iter().any(|event| event[0].as_str().is_some_and(|name| name.starts_with("whiteboard:"))), "{:?}", socket.events);
+    }
+}
+
+/// What a save of a change may do is what a save of the whole board may do, and every refusal names the save.
+#[tokio::test]
+async fn a_saved_change_is_held_to_the_rules_of_a_whole_board() {
+    const ELSEWHERE: &str = "https://other.example/api/whiteboard/boards/a/files/b";
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let stranger = state.wdb.create_user("stranger", None, "registered-test-hash").await.unwrap();
+    let place = unique_channel(&state, "closed place", ChannelKind::Whiteboard, owner).await;
+    for uid in [owner, member] {
+        state.wdb.add_channel_member(&place, uid, MemberRole::Member).await.unwrap();
+    }
+    let group = format!("group-{}", uuid::Uuid::new_v4());
+    state.wdb.create_group(&group, "private drawings", owner, &[owner, member]).await.unwrap();
+    let app = app(&state);
+    let board = format!("channel:{place}");
+    let mut anna = drawing(&app, &state, owner, &board, true).await;
+    let mut ben = drawing(&app, &state, member, &board, true).await;
+    let mut outside = SocketClient::connect(&app, &jwt(&state, &claims(stranger, false))).await;
+    let line = json!({"elements":[{"id":"line", "put":{"id":"line"}}]});
+
+    assert_eq!(save(&mut outside, &format!("channel:{group}"), 0, line.clone()).await["code"], "UNAUTHORIZED");
+    assert!(state.wdb.get_whiteboard_doc(&format!("channel:{group}")).await.unwrap().is_none());
+
+    assert_eq!(save(&mut ben, &board, 0, line.clone()).await["version"], 1);
+    for unreadable in [json!(null), json!({"elements":{}}), json!({"elements":[{"id":"line"}]}), json!({"board":{"set":{"version":99}}}), json!({"board":{"set":{"elements":[]}}})] {
+        assert_eq!(save(&mut ben, &board, 1, unreadable).await["code"], "INVALID_CHANGE");
+    }
+    // Who may draw is the owner's to say.
+    let closed = json!({"board":{"set":{"policy":policy("owner")}}});
+    let refused = save(&mut ben, &board, 1, closed.clone()).await;
+    assert_eq!((&refused["code"], &refused["boardId"]), (&json!("READ_ONLY"), &json!(board)));
+
+    // A full board says so, and by how much it may be filled.
+    let half = "x".repeat(1024 * 1024);
+    assert_eq!(save(&mut ben, &board, 1, json!({"elements":[{"id":"half", "put":{"id":"half", "text":half}}]})).await["version"], 2);
+    let refused = save(&mut ben, &board, 2, json!({"elements":[{"id":"other half", "put":{"id":"other half", "text":half}}]})).await;
+    assert_eq!((&refused["code"], &refused["maxBytes"]), (&json!("PAYLOAD_TOO_LARGE"), &json!(2 * 1024 * 1024)));
+    assert_eq!(save(&mut ben, &board, 2, json!({"elements":[{"id":"half", "gone":true}]})).await["version"], 3);
+
+    // An address of another server is taken out, and the sender is told that what is kept is not what was sent.
+    anna.events.clear();
+    let answer = save(&mut ben, &board, 3, json!({"elements":[{"id":"picture", "put":{"id":"picture", "src":ELSEWHERE}}]})).await;
+    assert_eq!((&answer["version"], &answer["differs"]), (&json!(4), &json!(true)));
+    let heard = anna.event("whiteboard:saved").await;
+    assert_eq!(heard["change"]["elements"][0]["id"], "picture");
+    assert!(!heard.to_string().contains("other.example") && !saved(&state, &board).await.to_string().contains("other.example"));
+
+    assert_eq!(save(&mut anna, &board, 4, closed).await["version"], 5);
+    assert_eq!(ben.event("whiteboard:saved").await["version"], 5);
+    let before = saved(&state, &board).await;
+    assert_eq!(before["policy"], policy("owner"));
+    assert_eq!(save(&mut ben, &board, 5, json!({"elements":[{"id":"line", "gone":true}]})).await["code"], "READ_ONLY");
+    assert_eq!(saved(&state, &board).await, before);
+}
+
+/// The marks on a drawing are a board of their own, and belong to the room the drawing is in.
+#[tokio::test]
+async fn marks_on_a_drawing_are_read_and_saved_by_the_people_of_its_room() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = server(directory.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let stranger = state.wdb.create_user("stranger", None, "registered-test-hash").await.unwrap();
+    let group = format!("group-{}", uuid::Uuid::new_v4());
+    state.wdb.create_group(&group, "private drawings", owner, &[owner, member]).await.unwrap();
+    let marks = format!("cad-review:{group}:asset-1");
+    let app = app(&state);
+    let read = |uid: u64| {
+        let request = Request::builder().uri(format!("/whiteboard/boards/{marks}/document"))
+            .header("authorization", format!("Bearer {}", jwt(&state, &claims(uid, false)))).body(Body::empty()).unwrap();
+        app.clone().oneshot(request)
+    };
+    let document = json!({"version":0, "elements":[{"id":"mark"}]});
+    assert_eq!(put_document(&app, &state, stranger, &marks, document.clone()).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(put_document(&app, &state, member, &marks, document).await.0, StatusCode::OK);
+    assert_eq!(read(stranger).await.unwrap().status(), StatusCode::FORBIDDEN);
+    let answer = read(owner).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::OK);
+    let answer: Value = serde_json::from_slice(&to_bytes(answer.into_body(), 1024 * 1024).await.unwrap()).unwrap();
+    assert_eq!(answer["elements"][0]["id"], "mark");
+}
+
 /// A played flow map reaches the others under the name this server knows, leaves the saved board
 /// alone, and is refused from whoever may not draw.
 #[tokio::test]
@@ -909,7 +1086,7 @@ async fn assert_no_board_updates(socket: &mut SocketClient, boards: &[String]) {
         !socket.events.iter().any(|event| {
             matches!(
                 event[0].as_str(),
-                Some("whiteboard:snapshot" | "whiteboard:patch" | "whiteboard:cursor")
+                Some("whiteboard:snapshot" | "whiteboard:saved" | "whiteboard:patch" | "whiteboard:cursor")
             ) && boards
                 .iter()
                 .any(|board| event[1]["boardId"] == board.as_str())
