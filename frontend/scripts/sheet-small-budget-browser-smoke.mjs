@@ -35,6 +35,13 @@ try {
 	}
 	await app.setLanguage(page, 'en');
 	await shows(page, 'B7', '1,234.5');
+	for (const language of ['en', 'es', 'th']) {
+		await app.setLanguage(page, language);
+		await page.waitForTimeout(500);
+		assert.deepEqual(await page.locator('.sheet-grid td.num').evaluateAll((cells) => cells.filter((node) => [node, ...node.children].some((part) => part.scrollWidth > part.clientWidth + 1)).map((node) => node.innerText)), [], `${language}: no number is cut off`);
+		await app.picture(page, `wide-${language}`);
+	}
+	await app.setLanguage(page, 'en');
 	console.log('- days, money, percent, numbers and times, the way each language writes them');
 
 	// ---- Everyday functions ----
