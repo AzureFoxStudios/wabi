@@ -409,7 +409,7 @@ describe('a weak line in a call', () => {
 	const time = () => spyOn(performance, 'now').mockImplementation(() => clock);
 	afterEach(() => { for (const lane of lanes.splice(0)) lane.stopAll(); (performance.now as any).mockRestore?.(); });
 
-	function inTheRoom({ olderServer = false, shared = true } = {}) {
+	function inTheRoom({ olderServer = false, shared = true, begun = true } = {}) {
 		clock = 10_000;
 		time();
 		const said: any[] = [], asked: string[] = [], voices = { thin: false, stuck: false, look() {}, tryAgain() {} };
@@ -422,7 +422,7 @@ describe('a weak line in a call', () => {
 			} })
 		} });
 		lanes.push(lane);
-		lane.begin();
+		if (begun) lane.begin();
 		return {
 			lane, voices, said, asked,
 			comes(user: string, source: 'camera' | 'screen', at = clock) {
@@ -445,7 +445,7 @@ describe('a weak line in a call', () => {
 		during(2);
 		expect(asked.at(-1)).toBe('camera,screen,screen-sound');
 		expect(['own:view', 'user-3:camera', 'user-4:screen'].map(word)).toEqual(['off', 'still', 'still']);
-		during(6); // an old face says nothing any more, an old text still does
+		for (let i = 0; i < 6; i++) { comes('3', 'camera'); during(1); } // these were still under way; an old face says nothing any more, an old text still does
 		expect(['own:view', 'user-3:camera', 'user-4:screen'].map(word)).toEqual(['off', 'off', 'still']);
 		expect(said.some(({ room }) => room === 0)).toBe(false);
 
@@ -538,6 +538,41 @@ describe('a weak line in a call', () => {
 		expect(sent()).toHaveLength(6); // it builds on one that nobody has
 		picture();
 		expect(sent()).toHaveLength(7);
+	});
+
+	test('whoever comes into a room with a line that is known to be weak asks for none of the pictures, before anybody knows whether the server can', () => {
+		const { voices, asked, lane } = inTheRoom({ begun: false });
+		voices.thin = true;
+		lane.begin();
+		expect(asked[0]).toBe('camera,screen,screen-sound');
+	});
+
+	test('the weak line of somebody else makes a picture small, but only the own line takes it away', async () => {
+		const { lane, hears, during, step } = inTheRoom({ shared: false });
+		await lane.startLocalVideo('camera', { getTracks: () => [{ stop() {} }] } as any);
+		during(10);
+		hears('3', { room: 300 });
+		during(1);
+		expect(step('camera')).toBe(STEPS.camera[STEPS.camera.length - 1]);
+	});
+
+	test('after a stop the pictures begin slowly again, because nobody knows what the line takes now', async () => {
+		const { lane, said, hears, during } = inTheRoom({ shared: false });
+		await lane.startLocalVideo('screen', { getTracks: () => [{ stop() {} }] } as any);
+		const encoder = FakeVideoEncoder.instances.at(-1)!;
+		/** How much of a large picture goes out in a second. */
+		const second = () => {
+			said.length = 0;
+			encoder.output({ byteLength: 150_000, type: 'key', copyTo() {} });
+			during(1);
+			return said.reduce((sum, { payload }) => sum + (payload?.length ?? 0), 0);
+		};
+		during(10);
+		const quick = second();
+		hears('3', { room: 0 });
+		during(2);
+		hears('3', { room: 260_000 });
+		expect(second()).toBeWithin(1, quick / 3);
 	});
 
 	test('an older server leaves nothing out, and is not asked forever', () => {

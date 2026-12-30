@@ -7,7 +7,7 @@ import { ensureVideoCodecGlDisplay } from './mediaCapabilities';
 import { hasWebCodecs, type ReassembledFrame } from './pictureWire';
 
 export interface PictureReceiverHost {
-	/** How long a picture waits before it is shown: it evens out what comes in bursts. 0: not at all. */
+	/** How long a picture waits before it is shown. 0: not at all. */
 	readonly waitMs: number;
 	/** After this long without a full picture the ones that wait for it are thrown away. */
 	readonly giveUpMs: number;

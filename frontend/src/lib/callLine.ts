@@ -227,8 +227,7 @@ export class CallLine {
 	private look(now: number): void {
 		const last = this.moments.at(-1), trip = quickestOf(this.moments);
 		this.behind = this.moments.length === MOMENTS && now - last!.at < LAST_MOMENT_MS ? Math.max(0, trip - this.quiet - this.uneven) : 0;
-		// One cut for each trip: what is under way already cannot be taken back.
-		if (this.behind <= TOO_LATE_MS || last!.at <= this.cutAt || now - this.cutAt <= Math.max(MARK_EVERY_MS, trip)) return;
+		if (this.behind <= TOO_LATE_MS) return;
 		const { ahead } = this.moments.find((one) => one.trip === trip)!, got = ahead / trip;
 		// When it was full, what got through says how much may be under way without anybody waiting for it.
 		const fits = ahead > this.window / 2 ? got * (this.quiet + EASY_MS) : Infinity;
