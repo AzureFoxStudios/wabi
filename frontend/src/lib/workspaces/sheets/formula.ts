@@ -12,10 +12,11 @@ export const cellKey=(row:string,column:string)=>`${row}|${column}`;
 export function columnName(index:number){let value=index+1,result='';while(value>0){value--;result=String.fromCharCode(65+value%26)+result;value=Math.floor(value/26);}return result;}
 export function columnIndex(name:string){let value=0;for(const c of name.toUpperCase())value=value*26+c.charCodeAt(0)-64;return value-1;}
 export function heads(versions:CellVersion[]){const superseded=new Set(versions.flatMap(v=>v.parents));return versions.filter(v=>!superseded.has(v.id)).sort((a,b)=>a.id.localeCompare(b.id));}
+/** The functions of the first version: every server takes them in a shared sheet (sharedLimits.ts). */
+export const FIRST_FUNCTIONS=['SUM','AVERAGE','MIN','MAX','COUNT','COUNTA','IF','AND','OR','ROUND','COUNTIF','SUMIF','ABS','NOT','CONCAT'];
 /** Every function the calculator knows. The autocomplete catalog is tested against this set. */
-const LEGACY=['SUM','AVERAGE','MIN','MAX','COUNT','COUNTA','IF','AND','OR','ROUND','COUNTIF','SUMIF','ABS','NOT','CONCAT'];
-export const FORMULA_FUNCTIONS=new Set([...LEGACY,...Object.keys(ARITY)]);
-const LEGACY_SET=new Set(LEGACY);
+export const FORMULA_FUNCTIONS=new Set([...FIRST_FUNCTIONS,...Object.keys(ARITY)]);
+const FIRST_SET=new Set(FIRST_FUNCTIONS);
 /** Rows and columns of a range result. The result stays a flat row-major array, so older code is unaffected. */
 const shapes=new WeakMap<Scalar[],{rows:number;cols:number}>();
 const EXCEL_ERRORS=new Set(['#VALUE!','#DIV/0!','#N/A','#NUM!','#NAME?','#REF!','#NULL!']);
@@ -170,7 +171,10 @@ export function calculate(book:WorkbookSnapshot,now?:Date):Calculation {
     const lookupKey=(v:Scalar):Scalar=>v===null?0:v;
     const vector=(g:Grid,what:string):Scalar[]=>{if(g.rows!==1&&g.cols!==1)fail(what);return g.cells;};
     function extended(expr:Extract<Expr,{type:'call'}>):Scalar|Scalar[]{
-        const {name,args}=expr,arity=ARITY[name];if(!arity||args.length<arity[0]||args.length>arity[1])fail('#ARGS!');
+        const {name,args}=expr,arity=ARITY[name];
+        // A shared sheet can hold functions of a newer app; the server checks only the shape of a name.
+        if(!arity)return fail('#UNSUPPORTED!');
+        if(args.length<arity[0]||args.length>arity[1])fail('#ARGS!');
         switch(name){
         // Logic and error handling. Branches that are not taken are never evaluated.
         case'IFERROR':case'IFNA':{const r=attempt(()=>evaluate(args[0]));if(r.ok)return r.value;return name==='IFNA'&&r.code!=='#N/A'?fail(r.code):evaluate(args[1]);}
@@ -285,7 +289,7 @@ export function calculate(book:WorkbookSnapshot,now?:Date):Calculation {
             if(expr.name==='COUNTIF'||expr.name==='SUMIF'){required(2,expr.name==='SUMIF'?3:2);const range=flatten(evaluate(args[0])),test=criterion(one(evaluate(args[1]))),sums=args[2]?flatten(evaluate(args[2])):range;if(range.length!==sums.length)throw new FormulaError('#VALUE!');return range.reduce<number>((n,v,i)=>n+(test(v)?expr.name==='COUNTIF'?1:number(sums[i]):0),0);}
             if(expr.name==='ROUND'){required(1,2);const x=number(one(evaluate(args[0]))),digits=args[1]?number(one(evaluate(args[1]))):0;if(!Number.isInteger(digits)||Math.abs(digits)>12)throw new FormulaError('#NUM!');const f=10**digits;return Math.sign(x)*Math.round((Math.abs(x)+Number.EPSILON)*f)/f;}
             if(expr.name==='ABS'||expr.name==='NOT'){required(1);const x=one(evaluate(args[0]));return expr.name==='ABS'?Math.abs(number(x)):!truth(x);}
-            if(!LEGACY_SET.has(expr.name))return extended(expr);
+            if(!FIRST_SET.has(expr.name))return extended(expr);
             required(1,128);const all=args.flatMap(arg=>flatten(evaluate(arg)));const nums=all.filter((v):v is number=>typeof v==='number');switch(expr.name){case'SUM':return nums.reduce((a,b)=>a+b,0);case'AVERAGE':if(!nums.length)throw new FormulaError('#DIV/0!');return nums.reduce((a,b)=>a+b,0)/nums.length;case'MIN':return nums.length?nums.reduce((a,b)=>Math.min(a,b)):0;case'MAX':return nums.length?nums.reduce((a,b)=>Math.max(a,b)):0;case'COUNT':return nums.length;case'COUNTA':return all.filter(v=>v!==null&&v!=='').length;case'AND':return all.every(truth);case'OR':return all.some(truth);case'CONCAT':return all.map(v=>String(v??'')).join('');default:throw new FormulaError('#UNSUPPORTED!');}}
     }}
     for(const sheet of book.sheets)for(const key of Object.keys(sheet.cells)){

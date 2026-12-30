@@ -11,6 +11,11 @@
 	import { initSocket, disconnect, dmPanelSignal, retryDecryptLoadedDmMessages, currentUser, joinChannel, socket } from '$lib/socket';
 	import { requestNotificationPermission } from '$lib/notifications';
 	import Login from '$lib/components/Login.svelte';
+	import AppLoading from '$lib/components/AppLoading.svelte';
+	import { keepLineFree } from '$lib/pwa/quietPage';
+	import { onceLineIsQuick } from '$lib/signingIn';
+	import { connected } from '$lib/socketConnectionState';
+	import ItRuns from '$lib/pwa/ItRuns.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import SharedInHost from '$lib/share/SharedInHost.svelte';
@@ -110,6 +115,16 @@
 	type LayoutRouterComponent = typeof import('$lib/components/LayoutRouter.svelte').default;
 	let LayoutRouterCmp: LayoutRouterComponent | null = null;
 	let layoutRouterPromise: Promise<unknown> | null = null;
+	// Signing in and the app itself come first. The copy for offline use is several times as big.
+	const lineIsFree = typeof window === 'undefined' ? () => {} : keepLineFree();
+	// On a quick line it does not have to wait until somebody at the sign-in form has made up their mind.
+	let stopJudging: (() => void) | undefined;
+	$: if (!loggedIn && !isBootstrapping) stopJudging ??= onceLineIsQuick(lineIsFree);
+	$: if (loggedIn) stopJudging?.();
+	// Signed in, the messages come right after the connection. The files of the app may have been on the device.
+	let lineTimer: ReturnType<typeof setTimeout> | undefined;
+	$: if (loggedIn && LayoutRouterCmp && $connected) lineTimer ??= setTimeout(lineIsFree, 5000);
+	onDestroy(() => { clearTimeout(lineTimer); stopJudging?.(); lineIsFree(); });
 	let appTries = 0;
 
 	/** The files of the app stayed away. Goes on by itself, less and less often, and at once when the connection is back. */
@@ -147,6 +162,8 @@
 					console.error('[App] App bundle failed to load:', err);
 					loginNoticeKey = 'app_page.bundle_failed';
 					layoutRouterPromise = null;
+					// This version may simply not work: then the next one has to get through.
+					if (appTries >= 3) lineIsFree();
 					tryAppAgainLater();
 				});
 		}
@@ -668,21 +685,26 @@
 			/>
 		</div>
 	{/if}
-	{#if !loggedIn || !LayoutRouterCmp}
-		<!-- Login path: also covers the brief loggedIn-but-module-still-loading window -->
+	{#if loggedIn && !LayoutRouterCmp}
+		<AppLoading notice={loginNotice} />
+	{:else if !loggedIn}
 		{#if isInitialLoad}
 			<Login on:login={handleLogin} notice={loginNotice} />
+			<ItRuns />
 		{:else}
 			<div transition:fade={{ duration: 300 }}>
 				<Login on:login={handleLogin} notice={loginNotice} />
+				<ItRuns />
 			</div>
 		{/if}
 	{:else}
 		{#if isInitialLoad}
 			<svelte:component this={LayoutRouterCmp} accountSecurityOpenRequest={accountSecurityOpenRequest} {newlyRegistered} on:logout={handleLogout} />
+			<ItRuns />
 		{:else}
 			<div transition:fade={{ duration: 300 }}>
 				<svelte:component this={LayoutRouterCmp} accountSecurityOpenRequest={accountSecurityOpenRequest} {newlyRegistered} on:logout={handleLogout} />
+				<ItRuns />
 			</div>
 		{/if}
 	{/if}
