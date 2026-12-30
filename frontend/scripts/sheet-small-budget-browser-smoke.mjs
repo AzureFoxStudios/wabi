@@ -1,8 +1,8 @@
-// A small budget typed from nothing, the way people write: days, money, percent, times and a whole column added up.
-// No cell may show that Wabi didn't understand.
+// A small budget typed from nothing, the way people write: days, money, percent, times, a whole column added up
+// and everyday functions. No cell may show that Wabi didn't understand.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { cell, create, open, shows, type } from './office-files.mjs';
+import { cell, choose, create, open, shows, type } from './office-files.mjs';
 import { startApp } from './signed-in-page.mjs';
 
 const app = await startApp(chromium);
@@ -43,6 +43,24 @@ try {
 	}
 	await app.setLanguage(page, 'en');
 	console.log('- days, money, percent, numbers and times, the way each language writes them');
+
+	// ---- Everyday functions ----
+	await file('Functions');
+	await write({ A1: 'pear', A2: 'apple', A3: 'pear', B1: '3', B2: '5', B3: '7', D1: '=UNIQUE(A1:A3)', E1: '=SUMPRODUCT(B1:B3,B1:B3)', E2: '=TEXTJOIN(", ",TRUE,SORT(A1:A3))', E3: '=NETWORKDAYS(DATE(2026,12,1),DATE(2026,12,31))', E4: '=IFERROR(VLOOKUP("kiwi",A1:B3,2,FALSE),"none")' });
+	await reads({ D1: 'pear', D2: 'apple', E1: '83', E2: 'apple, pear, pear', E3: '23', E4: 'none' });
+	await choose(page, 'D2');
+	await page.locator('.sheet-formula__tag').waitFor();
+	await app.picture(page, 'functions-en');
+	for (const language of ['en', 'es', 'th']) {
+		await app.setLanguage(page, language);
+		await choose(page, 'E6'); await page.keyboard.type('=SUMI');
+		await page.getByRole('option').first().waitFor();
+		await app.picture(page, `suggestions-${language}`);
+		if (language === 'en') await narrow(page, 'suggestions-en');
+		await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+	}
+	await app.setLanguage(page, 'en');
+	console.log('- everyday functions, and one whose results fill the cells below it');
 
 	assert.doesNotMatch(await words(page), /#UNSUPPORTED!|#NAME\?|#VALUE!/);
 	assert.deepEqual(errors.filter((error) => !error.includes('ResizeObserver loop')), []);
