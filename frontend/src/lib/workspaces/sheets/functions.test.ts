@@ -298,7 +298,7 @@ describe('text', () => {
 		expect(f('TEXT(-1,"yyyy-mm-dd")')).toBe('#VALUE!');
 	});
 	test('TEXT with an unknown format code is #VALUE!', () => {
-		expect(f('TEXT(1,"hh:mm")')).toBe('#VALUE!');
+		expect(f('TEXT(1,"# ?/?")')).toBe('#VALUE!');
 		expect(f('TEXT(1,"0.0.0")')).toBe('#VALUE!');
 		expect(f('TEXT(1,"abc")')).toBe('#VALUE!');
 		expect(f('TEXT(1,"")')).toBe('#VALUE!');
@@ -426,9 +426,9 @@ describe('position', () => {
 		expect(get('B2')).toBe(9);
 		expect(get('B3')).toBe(6);
 	});
-	test('ROW and COLUMN of a range give its top-left position and never read its cells', () => {
+	test('ROW and COLUMN give a number for every row or column, and never read a cell', () => {
 		expect(f('ROW(B3:D9)')).toBe(3);
-		expect(f('COLUMN(B3:D9)')).toBe(2);
+		expect(f('SUM(COLUMN(B3:D9))')).toBe(2 + 3 + 4);
 		expect(sheet({ A1: '=ROW(A1)' })('A1')).toBe(1); // not a cycle
 		expect(f('ROW(5)')).toBe('#VALUE!');
 	});
@@ -503,7 +503,8 @@ describe('lookup', () => {
 		expect(f('INDEX(A1:C3,4,1)', table)).toBe('#REF!');
 		expect(f('INDEX(A1:C3,1,9)', table)).toBe('#REF!');
 		expect(f('INDEX(A1:C3,-1,1)', table)).toBe('#VALUE!');
-		expect(f('INDEX(A1:C3,2)', table)).toBe('#VALUE!'); // a whole row cannot sit in one cell
+		expect(f('SUM(INDEX(A1:C3,2))', table)).toBe(f('SUM(A2:C2)', table)); // a whole row
+		expect(f('INDEX(A1:C3,2)', table)).toBe('#SPILL!'); // needs three columns, and Z is the last
 		expect(f('INDEX(A1:C3,MATCH(30,A1:A3,0),2)', table)).toBe('thirty');
 	});
 	test('XLOOKUP exact, not found, and if_not_found', () => {
@@ -544,7 +545,7 @@ describe('existing behavior is unchanged', () => {
 		expect(f('MAX(A1:B2)', d)).toBe(4);
 		expect(f('SUMIF(A1:B2,">1")', d)).toBe(9);
 		expect(f('COUNTIF(A1:B2,">1")', d)).toBe(3);
-		expect(f('A1:B2')).toBe('#VALUE!');
+		expect(f('A1:B2')).toBe('#SPILL!'); // needs two columns, and Z is the last
 	});
 	test('three thousand look-ups in three thousand rows', () => {
 		const cells: Record<string, string> = {};
@@ -567,7 +568,7 @@ describe('through the workbook model', () => {
 		put(2, 1, '=ROW()*100+COLUMN()');
 		put(3, 1, '=NOSUCHFUNCTION(1)');
 		put(4, 1, '=SUMIFS(A1:A3,A1:A3,">10")');
-		put(5, 1, '=SQRT(A1:A2)');
+		put(5, 1, '=SQRT(A1:A2)'); put(6, 1, 'in the way');
 		const calc = calculate(snapshot(data));
 		const at = (r: number) => { const key = `${id}/${cellKey(rows[r].id, cols[1].id)}`; return calc.errors[key] ?? calc.values[key]; };
 		expect(at(0)).toBe(20);
@@ -575,7 +576,7 @@ describe('through the workbook model', () => {
 		expect(at(2)).toBe(302);
 		expect(at(3)).toBe('#UNSUPPORTED!');
 		expect(at(4)).toBe(50);
-		expect(at(5)).toBe('#VALUE!');
+		expect(at(5)).toBe('#SPILL!');
 		doc.destroy();
 	});
 });

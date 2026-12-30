@@ -48,13 +48,19 @@ export function work(sheets: { cells: Record<string, string>; formulas: string[]
 
 if (import.meta.main) {
 	const found = work(ANSWERS.map(({ cells = {}, rows, several }) => ({ cells, several, formulas: rows.map((row) => row.formula) })));
-	let other = 0;
+	// These came with LibreOffice 24.8; an older one says #NAME?.
+	const young = /\b(XLOOKUP|FILTER|SORT|SORTBY|UNIQUE|SEQUENCE)\(/, knows = work([{ cells: {}, formulas: ['=XLOOKUP(1,1,2)'] }])[0][0] === 2;
+	let other = 0, left = 0;
 	ANSWERS.forEach(({ name, rows }, group) => rows.forEach((row, i) => {
 		const says = found[group][i], expected = row.libreOffice ?? row.is;
+		if (!knows && young.test(row.formula)) {
+			left++;
+			return;
+		}
 		if (says === expected) return;
 		other++;
 		console.log(`${name}: ${row.formula}  table ${JSON.stringify(expected)}  LibreOffice ${JSON.stringify(says)}`);
 	}));
-	console.log(`${ANSWERS.reduce((sum, { rows }) => sum + rows.length, 0)} formulas, ${other} with another answer than the table expects of LibreOffice`);
+	console.log(`${ANSWERS.reduce((sum, { rows }) => sum + rows.length, 0)} formulas, ${other} with another answer than the table expects of LibreOffice${left ? `, ${left} not compared: this LibreOffice is older than the function` : ''}`);
 	process.exit(other ? 1 : 0);
 }
