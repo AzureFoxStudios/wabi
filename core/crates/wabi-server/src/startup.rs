@@ -859,11 +859,11 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
             .expect("Socket.IO handle lock poisoned")
             .take();
         if let Some(io) = io {
-            if tokio::time::timeout(std::time::Duration::from_secs(5), io.close())
-                .await
-                .is_err()
-            {
-                tracing::warn!("Socket.IO close exceeded 5 seconds during shutdown");
+            // Everybody connected is told within milliseconds. A connection that
+            // its own person ends in that moment is waited for without an end:
+            // nobody reads what socketioxide 0.16 still sends it.
+            if tokio::time::timeout(std::time::Duration::from_secs(1), io.close()).await.is_err() {
+                info!("Somebody left while the server was closing the connections");
             }
         }
         shutdown_state.tailcat.shutdown().await;
