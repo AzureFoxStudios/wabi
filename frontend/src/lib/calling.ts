@@ -6,7 +6,7 @@
  * - callingTypes.ts: Type definitions and interfaces
  * - callingStateStores.ts: Svelte stores for state management
  * - audioCapture.ts: Audio capture, DSP, and constraints
- * - audioMonitoring.ts: Speaking detection and audio analysis
+ * - callingAudioMonitors.ts: Speaking detection
  * - callingLivekitTokenRefresh.ts: LiveKit token refresh logic
  * - calling_impl.ts: Implementation (temporary during refactoring)
  */
@@ -29,8 +29,7 @@ export type {
 	EffectiveAudioProcessingMode,
 	DspAudioPipeline,
 	LocalAudioCaptureSession,
-	SpeakingMonitor,
-	AudioAnalyzer
+	SpeakingMonitor
 } from './callingTypes';
 
 // Phase 2 — multi-session call model (CallSessionManager + shared audio graph)
@@ -65,8 +64,6 @@ export {
 	VIDEO_QUALITY_TIER_PARAMS,
 	SPEAKING_RMS_THRESHOLD,
 	SPEAKING_POLL_INTERVAL_MS,
-	SPEAKING_THRESHOLD,
-	SPEAKING_DEBOUNCE_MS,
 	PERFORMANCE_GUARD_SAMPLE_MS,
 	PERFORMANCE_GUARD_LAG_THRESHOLD_MS,
 	PERFORMANCE_GUARD_REQUIRED_STRIKES,
@@ -129,15 +126,12 @@ export {
 
 // Re-export audio monitoring functions
 export {
-	computeRms,
 	stopRemoteSpeakingMonitor,
 	stopAllRemoteSpeakingMonitors,
 	startRemoteSpeakingMonitor,
 	stopLocalSpeakingMonitor,
-	startLocalSpeakingMonitor,
-	startAudioMonitoring,
-	stopAudioMonitoring
-} from './audioMonitoring';
+	startLocalSpeakingMonitor
+} from './callingAudioMonitors';
 
 // Re-export LiveKit token functions
 export {

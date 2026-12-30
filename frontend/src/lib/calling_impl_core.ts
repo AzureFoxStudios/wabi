@@ -8,6 +8,8 @@ import { NoMediaHereError } from './noMediaHere';
 import { VoiceTimeoutError, voiceTimeoutText } from './voiceTimeout';
 import { registerCallSocketOwner } from './callSocketLifecycle';
 import { directCallName } from './callSessionTypes';
+import { personById } from './callPeople';
+import { serverMembers, users } from './presenceIdentity';
 import { OutgoingRingDeadline, noAnswerNotice, noteDecline } from './callRinging';
 import { captureGroupAccess, groupMembership } from './groupAccess';
 import { ensureChannelMembership } from './api/channelAccess';
@@ -65,11 +67,9 @@ import { clearActiveAudioCaptureSession,
 	assertMediaDevicesAvailable
 } from './audioCapture';
 import {
-	startAudioMonitoring,
 	startLocalSpeakingMonitor,
 	startRemoteSpeakingMonitor,
 	stopAllRemoteSpeakingMonitors,
-	stopAudioMonitoring,
 	stopLocalSpeakingMonitor,
 	stopRemoteSpeakingMonitor
 } from './callingAudioMonitors';
@@ -148,8 +148,7 @@ export type {
 	EffectiveAudioProcessingMode,
 	DspAudioPipeline,
 	LocalAudioCaptureSession,
-	SpeakingMonitor,
-	AudioAnalyzer
+	SpeakingMonitor
 } from './callingTypes';
 export {
 	activeCalls,
@@ -508,6 +507,8 @@ type GroupCallRun = {
 	answers?: boolean;
 	/** How often each person has left this call. */
 	departures: Map<string, number>;
+	/** When each person left it last. */
+	leftAt: Map<string, number>;
 };
 let groupCallRun: GroupCallRun | null = null;
 const outgoingRingDeadline = new OutgoingRingDeadline();
@@ -567,7 +568,7 @@ export function revokeGroupCall(channelId: string): void {
 		get(localStream)?.getTracks().forEach(track => track.stop());
 		localStream.set(null);
 		clearActiveAudioCaptureSession(); // disposes even a late getUserMedia result
-		stopLocalSpeakingMonitor(); stopAudioMonitoring('local'); stopPerformanceGuard();
+		stopLocalSpeakingMonitor(); stopPerformanceGuard();
 		isLocalSpeaking.set(false);
 		isInCall.set(false); callMode.set(null); channelCallPanelOpen.set(false);
 		connectionState.set('idle'); stopCallDiagnosticsPolling('idle');
@@ -625,6 +626,7 @@ async function resumeGroupCall(socket: Socket): Promise<void> {
 	const run: GroupCallRun = {
 		...previous, socket, socketId: socket.id, controller: new AbortController(),
 		access: captureGroupAccess(previous.channelId), suspended: false,
+		leftAt: new Map(), // a late sound of somebody who left came over the old connection
 		ready, prepared, rejectReady, entering: undefined,
 		disconnected: () => suspendGroupCall(socket)
 	};
@@ -635,6 +637,8 @@ async function resumeGroupCall(socket: Socket): Promise<void> {
 		checkGroupRun(run);
 		await ensureLocalAudioStream();
 		checkGroupRun(run);
+		// Nobody said who left meanwhile. Whoever is still here answers when the new connection asks.
+		callSessionManager.setParticipants(run.channelId, []);
 		run.prepared();
 		await enterEstablishedGroupCall(run.channelId, run.name, run.localName,
 			{ playJoinSound: false, socket, run });
@@ -1273,7 +1277,6 @@ function finalizeLocalCallEndState(): void {
 		localScreenStream.set(null);
 	}
 
-	stopAudioMonitoring('local');
 	isLocalSpeaking.set(false);
 
 	isInCall.set(false);
@@ -1445,7 +1448,6 @@ function addRemoteCallStream(userId: string, username: string, stream: MediaStre
 	activeCalls.update(calls => {
 		const existingIndex = calls.findIndex(c => c.userId === userId);
 
-		// Check actual track enabled states (not just existence)
 		const videoTrack = stream.getVideoTracks()[0];
 		const audioTrack = stream.getAudioTracks()[0];
 
@@ -1454,7 +1456,7 @@ function addRemoteCallStream(userId: string, username: string, stream: MediaStre
 			username: username || 'Unknown',
 			stream,
 			isVideoEnabled: videoTrack ? videoTrack.enabled && !remoteCameraOff(userId) : false,
-			isAudioEnabled: audioTrack ? audioTrack.enabled : false,
+			isAudioEnabled: Boolean(audioTrack),
 			isSpeaking: false
 		};
 
@@ -1511,7 +1513,7 @@ function handleRemoteTrackEnded(targetId: string, key: string, track: MediaStrea
 					if (track.kind === 'video') {
 						return { ...call, isVideoEnabled: false };
 					} else if (track.kind === 'audio') {
-						return { ...call, isAudioEnabled: false, isSpeaking: false };
+						return { ...call, isAudioEnabled: false };
 					}
 				}
 				return call;
@@ -1555,8 +1557,7 @@ function updateRemoteTrackState(targetId: string, track: MediaStreamTrack, type:
 				if (track.kind === 'video') {
 					return { ...call, isVideoEnabled: !track.muted && track.enabled && !remoteCameraOff(targetId) };
 				} else if (track.kind === 'audio') {
-					const isAudioEnabled = !track.muted && track.enabled;
-					return { ...call, isAudioEnabled, isSpeaking: isAudioEnabled ? call.isSpeaking : false };
+					return { ...call, isAudioEnabled: !track.muted };
 				}
 			}
 			return call;
@@ -2532,10 +2533,7 @@ async function enterEstablishedGroupCall(
 		connectionState.set('signaling');
 		giveMicrophoneToCall();
 		isVideoOff.set(!Boolean(stream?.getVideoTracks()[0]));
-		if (stream) {
-			startLocalSpeakingMonitor(stream);
-			startAudioMonitoring('local', stream, true);
-		}
+		if (stream) startLocalSpeakingMonitor(stream);
 		startPerformanceGuard();
 		syncSpatialAudioGraph();
 		if (options.playJoinSound !== false) {
@@ -2629,7 +2627,7 @@ function beginGroupCall(
 	void ready.catch(() => {}); // no peer may be waiting when capture is cancelled
 	const run: GroupCallRun = {
 		channelId, socket, socketId: socket.id, access, controller: new AbortController(),
-		ready, prepared, rejectReady, established: false, cameraTracks: new Set(), departures: new Map(),
+		ready, prepared, rejectReady, established: false, cameraTracks: new Set(), departures: new Map(), leftAt: new Map(),
 		operation: null as unknown as Promise<MediaStream>,
 		suspended: false, answers: callerId !== undefined, membershipRevision: groupMembership.revision(channelId) ?? '0',
 		name: channelName, localName: options.localDisplayName?.trim() || `${brandName} User`,
@@ -2749,14 +2747,12 @@ export function beginEstablishedDirectCall(): boolean {
 		channelId: null,
 		kind: 'direct',
 		name: pending.username || pending.targetUserId || 'Direct call',
-		direction: 'transmit'
+		direction: 'transmit',
+		participants: [{ userId: pending.targetUserId || '', username: pending.username }]
 	});
 	connectionState.set('signaling');
 	outgoingCall.set(null);
-	if (stream) {
-		startLocalSpeakingMonitor(stream);
-		startAudioMonitoring('local', stream, true);
-	}
+	if (stream) startLocalSpeakingMonitor(stream);
 	startPerformanceGuard();
 	syncSpatialAudioGraph();
 	callSessionManager.setFocus(directCallSessionKey(pending.targetUserId || ''));
@@ -2824,7 +2820,8 @@ export async function answerCall(
 				channelId: null,
 				kind: 'direct',
 				name: directCallName(ringing, callerId) ?? 'Direct call',
-				direction: 'transmit'
+				direction: 'transmit',
+				participants: [{ userId: callerId, username: directCallName(ringing, callerId) ?? '' }]
 			});
 			connectionState.set('signaling');
 			giveMicrophoneToCall();
@@ -2833,9 +2830,6 @@ export async function answerCall(
 			startPerformanceGuard();
 			syncSpatialAudioGraph();
 			playCallActionSound('join', sessionSoundOptionsFor(directCallSessionKey(callerId)));
-
-			// Start monitoring local audio
-			startAudioMonitoring('local', stream, true);
 
 			const localName = options.localDisplayName?.trim() || `${brandName} User`;
 			if (plan) beginDirectRoute(socket, callerId, plan, localName);
@@ -3120,6 +3114,24 @@ export function handleRemoteDirectCallEnded(userId: string): void {
 	wabidbStopRemoteVideo(userId);
 }
 
+/** This person is on the screen of the group call from now on, also when their voice comes over the server
+ *  and no connection of their own says so. */
+function showInGroupCall(channelId: string, userId: string, username?: string): void {
+	rememberVoiceParticipantLabel(userId, username);
+	const name = resolveVoiceParticipantLabel(userId) ?? personById([...get(users), ...get(serverMembers)], userId)?.username ?? '';
+	const shown = callSessionManager.get(channelId)?.participants.find((one) => one.userId === userId);
+	if (!shown || shown.username !== name) callSessionManager.upsertParticipant(channelId, { userId, username: name });
+}
+
+/** Something came from this person over the server: they were in the call before this side was. */
+export function handleGroupCallPersonHeard(channelId: string, userId: string): void {
+	const run = groupCallRun;
+	if (!run || run.channelId !== channelId || !groupRunCurrent(run)) return;
+	// The last sound of somebody who has just left can come after the word that they did.
+	if (Date.now() - (run.leftAt.get(userId) ?? 0) < 5_000) return;
+	showInGroupCall(channelId, userId);
+}
+
 export async function handleGroupCallParticipantJoined(
 	socket: Socket,
 	data: { channelId: string; channelName?: string; userId: string; username: string; stableUserId?: string }
@@ -3137,13 +3149,16 @@ export async function handleGroupCallParticipantJoined(
 	}
 
 	if (!isSameActiveGroup) {
-		await establishOwnedGroupCall(
+		const entering = establishOwnedGroupCall(
 			run,
 			data.channelName || pending?.channelName || pending?.username || data.channelId,
 			localDisplayName,
 			pending?.channelId === data.channelId
 		);
+		if (present()) showInGroupCall(data.channelId, data.stableUserId || data.userId, data.username);
+		await entering;
 	} else {
+		if (present()) showInGroupCall(data.channelId, data.stableUserId || data.userId, data.username);
 		handleVoiceParticipantJoined(data.userId, data.username);
 	}
 
@@ -3161,6 +3176,7 @@ export async function handleGroupCallParticipantJoined(
 export function handleGroupCallParticipantLeft(data: { channelId: string; userId: string }): void {
 	const run = groupCallRun?.channelId === data.channelId ? groupCallRun : null;
 	run?.departures.set(data.userId, (run.departures.get(data.userId) ?? 0) + 1);
+	run?.leftAt.set(data.userId, Date.now());
 	if (get(activeGroupCall)?.id !== data.channelId) {
 		return;
 	}
@@ -3596,6 +3612,7 @@ export async function handleCallOffer(
 		if (!run || run.channelId !== channelId || !groupRunCurrent(run)) return;
 		present = staysInCall(run, senderId);
 		try { await run.ready; } catch { return; }
+		if (present() && groupRunCurrent(run)) showInGroupCall(channelId, senderId, username);
 	}
 	const socketId = socket.id;
 	// An offer that waited for its turn must not be answered in the next call with the same person.
