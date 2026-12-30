@@ -341,7 +341,8 @@ impl ProjectionState {
     }
 
     /// Remove every row of a projection's table.
-    pub(crate) fn clear_table(&self, name: &str) -> Result<()> {
+    #[doc(hidden)]
+    pub fn clear_table(&self, name: &str) -> Result<()> {
         self.write_with(|writing| match writing.table(name, &self.shared) {
             Some(_) => writing.sql.execute_batch(&format!("DELETE FROM \"{name}\"")).map_err(sql_error),
             None => Ok(()),
