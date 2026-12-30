@@ -11,8 +11,8 @@ mock.module('../src/lib/callSounds', () => ({ playCallActionSound: () => {} }));
 export const SERVER = 'https://one.example';
 export const ME = 1;
 
-/** The microphones that are plugged in. A browser takes the first one unless it is asked for another; it cannot open a busy one. */
-export const microphones: { deviceId: string; label: string; busy?: boolean }[] = [{ deviceId: 'default', label: 'Fixture microphone' }];
+/** The microphones that are plugged in. A browser takes the first one unless it is asked for another; it cannot open a busy one, and a slow one takes a moment. */
+export const microphones: { deviceId: string; label: string; busy?: boolean; slow?: boolean }[] = [{ deviceId: 'default', label: 'Fixture microphone' }];
 const deviceChanges = new Set<() => void>();
 /** The browser says that something was plugged in or out. */
 export function devicesChanged(): void { for (const run of deviceChanges) run(); }
@@ -181,6 +181,7 @@ Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
 		if (id && !microphone) throw Object.assign(new Error(''), { name: 'OverconstrainedError', constraint: 'deviceId' });
 		if (wanted.audio && !microphone) throw new DOMException('Requested device not found', 'NotFoundError');
 		if (wanted.audio && microphone.busy) throw new DOMException('Could not start audio source', 'NotReadableError');
+		if (wanted.audio && microphone.slow) await new Promise((resolve) => setTimeout(resolve, 5));
 		return new FixtureStream([...(wanted.audio ? [new FixtureTrack('audio', microphone)] : []), ...(wanted.video ? [new FixtureTrack('video')] : [])]);
 	},
 	getDisplayMedia: async () => new FixtureStream([new FixtureTrack('video')]),

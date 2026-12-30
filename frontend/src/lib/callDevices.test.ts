@@ -84,6 +84,7 @@ test('the usual one does not start: the picked one stays in use and stays the ch
 });
 
 test('the settings are changed while the picked one is starting: it is used all the same, and nobody reads anything else', async () => {
+	plugged(LAPTOP, { ...HEADSET, slow: true });
 	await Promise.all([pickCallDevice('audioinput', 'headset'), calling.applyCurrentAudioProcessingToLocalTrack()]);
 	await settle();
 	expect([on().map(({ label }) => label), get(callDevices).microphone, getPreferredMicDeviceId(), said()]).toEqual([['Headset'], 'headset', 'headset', []]);
@@ -118,6 +119,17 @@ test('unplugged: another one takes over', async () => {
 	await settle();
 	expect(on().map(({ label }) => label)).toEqual(['Laptop']);
 	expect([heard(socket), get(callDevices).microphone, said()]).toEqual([true, 'default', [words('mic_gone_other', 'Laptop')]]);
+});
+
+test('the settings try another one, and that one is unplugged: the call goes on as it was', async () => {
+	const { createAudioCaptureSession } = await import('./audioCapture');
+	setPreferredMicDeviceId('headset');
+	await createAudioCaptureSession();
+	const [inCall, tried] = on();
+	expect([inCall.label, tried.label]).toEqual(['Laptop', 'Headset']);
+	tried.unplug();
+	await settle();
+	expect([on(), said()]).toEqual([[inCall], []]);
 });
 
 test('the only one is unplugged: people read that nobody hears them, and the next one is used at once', async () => {

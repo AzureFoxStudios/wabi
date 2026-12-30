@@ -94,12 +94,13 @@ test('something is plugged in while a speaker is being picked: the picked one co
 test('the speaker is gone, and a voice begins before the browser says so: all of them play on the usual one', async () => {
 	const voice = plays(new Player());
 	await pickCallSpeaker('headset');
-	const later = plays(new Player(['headset']));
+	const gone = ['headset'], later = plays(new Player(gone));
 	await settle();
 	expect([voice.on, later.on, callSpeaker()]).toEqual(['', '', '']);
+	gone.pop();
 	callSpeakersChanged(['default', 'laptop', 'headset']);
 	await settle();
-	expect(voice.on).toBe('headset');
+	expect([voice.on, later.on, callSpeaker()]).toEqual(['headset', 'headset', 'headset']);
 });
 
 test('where a page may choose the speaker only shortly after a click, a voice that begins later goes there at the next one', async () => {
@@ -120,6 +121,9 @@ test('where a page may choose the speaker only shortly after a click, a voice th
 		click();
 		await settle();
 		expect(later.on).toBe('headset');
+		allowed = false; // not even right after a click
+		expect(await pickCallSpeaker('monitor')).toBe(false);
+		expect(callSpeaker()).toBe('headset');
 	} finally { page.addEventListener = addEventListener; }
 });
 
