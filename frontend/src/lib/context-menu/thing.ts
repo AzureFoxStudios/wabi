@@ -65,8 +65,8 @@ export function thing(node: HTMLElement, given: Thing | null) {
 	const press = longpress(node, {
 		onLongPress(event) {
 			const touch = event.touches[0] ?? event.changedTouches[0];
-			if (!touch || !mine(event.target) || browsersOwn(node, event.target as Element)) return;
-			held = showThingMenu(current!, { x: touch.clientX, y: touch.clientY });
+			if (!touch || !mine(event.target) || browsersOwn(node, event.target)) return false;
+			return (held = showThingMenu(current!, { x: touch.clientX, y: touch.clientY }));
 		}
 	});
 	const onTouchStart = () => { held = false; };

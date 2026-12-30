@@ -164,14 +164,17 @@ try {
 
 	const phone = await open(await app.device({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }));
 	const touch = await phone.context().newCDPSession(phone);
+	const hold = async (x, y) => {
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+		await phone.waitForTimeout(700);
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+	};
 	for (const kind of kinds) await right(`${kind} on a phone`, async () => {
 		const thing = await show(phone, kind);
 		await thing.scrollIntoViewIfNeeded();
 		const box = await thing.boundingBox();
-		const [x, y] = ['day', 'day_entry'].includes(kind) ? [box.x + 6, box.y + 6] : [box.x + Math.min(box.width / 2, 90), box.y + Math.min(box.height / 2, 24)];
-		await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-		await phone.waitForTimeout(700);
-		await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+		if (['day', 'day_entry'].includes(kind)) await hold(box.x + 6, box.y + 6);
+		else await hold(box.x + Math.min(box.width / 2, 90), box.y + Math.min(box.height / 2, 24));
 		const rows = entries(await menu(phone));
 		await phone.waitForTimeout(350);
 		assert.equal(await phone.locator('[role=menu]').count(), 1, 'letting go neither closes the menu nor opens the thing');
@@ -179,6 +182,20 @@ try {
 		// A phone has one window, so nothing opens in a second one.
 		assert.deepEqual(rows.filter((row) => row !== 'Share…'), entries(MENUS[kind]).filter((row) => row !== 'Open in a window'));
 		await close(phone);
+	});
+	// A link card in a message: one press opens one menu, and beside the card the message still gets it.
+	await right('a thing in something else with a long press', async () => {
+		const box = await (await show(phone, 'link')).boundingBox();
+		await phone.evaluate(async () => {
+			window.__around = 0;
+			(await import('/src/lib/actions/longpress.ts')).longpress(document.querySelector('#things'), { onLongPress: () => { window.__around++; } });
+		});
+		await hold(box.x + 60, box.y + 20);
+		await menu(phone);
+		assert.equal(await phone.evaluate(() => window.__around), 0);
+		await close(phone);
+		await hold(box.x + 60, box.y + box.height + 80);
+		assert.equal(await phone.evaluate(() => window.__around), 1);
 	});
 
 	assert.deepEqual(wrong, []);
