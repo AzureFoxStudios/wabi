@@ -186,6 +186,18 @@ describe('work a server refuses', () => {
 		expect(server.piles()).toBe(tries + 1);
 		expect(state().trouble).toBeNull();
 	});
+	test('a question lost now and then is no reason to send the refused pile again', async () => {
+		await shared();
+		server.refuses = 400;
+		type('a');
+		await clock.pass(3000);
+		server.asked.length = 0;
+		let questions = 0;
+		globalThis.fetch = (async (url: string, init: { body: string }) => { if (++questions % 10 === 0) throw new TypeError('Failed to fetch'); return server.fetch(url, init); }) as unknown as typeof fetch;
+		try { await clock.pass(30 * MINUTE); } finally { globalThis.fetch = server.fetch as unknown as typeof fetch; }
+		expect(questions).toBeGreaterThan(100);
+		expect(server.piles()).toBeLessThan(8);
+	});
 	test('Retry sends it at once, and so does opening the file again', async () => {
 		await shared();
 		server.refuses = 400;
@@ -267,6 +279,19 @@ describe('a line that comes and goes', () => {
 		(globalThis.window as unknown as EventTarget).dispatchEvent(new Event('online'));
 		await clock.pass(500);
 		expect(onServer()).toEqual({ a: 'mine' });
+	});
+	test('an owner who writes on in a frozen file is not told about the line any more', async () => {
+		await shared('document');
+		Object.assign(server.meta, { mode: 'snapshot', generation: 2, revision: 9 });
+		await clock.pass(3000);
+		server.answers = -1;
+		await clock.pass(30_000);
+		expect(state().trouble).toBe('later');
+		type('a');
+		server.answers = 0;
+		await clock.pass(MINUTE);
+		expect(state().trouble).toBeNull();
+		expect(waiting()).toBe(1);
 	});
 	test('a sign-in that ran out does not end it', async () => {
 		await shared();

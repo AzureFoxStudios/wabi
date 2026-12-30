@@ -203,7 +203,11 @@ export class ArtifactSession {
             if(!this.scope.isCurrent()){this.stopPolling();return;}
             await this.flush();const meta=this.record.meta!,pending=this.record.pending,ids=Object.keys(pending);
             // A private snapshot draft keeps its base sequence until explicitly published.
-            if(meta.mode==='snapshot'&&ids.length&&!publish)return;
+            if(meta.mode==='snapshot'&&ids.length&&!publish){
+                // Nothing is asked any more, so nothing would take this notice away.
+                if(this.problem?.trouble==='later'){this.problem=null;this.failures=0;this.show();}
+                return;
+            }
             const ready=ids.length>0&&this.editable&&(meta.mode==='live'||publish);
             const offer=()=>JSON.stringify([ids,meta.role,meta.generation,meta.protectedRanges]);
             const held=!asked&&!!this.refusal&&Date.now()<(offer()===this.refusal.offer?this.refusal.again:this.refusal.next);
@@ -214,8 +218,8 @@ export class ArtifactSession {
                 const response=await request<SyncResponse>(this.scope,`/artifacts/${this.id}/sync`,body,undefined,this.abort.signal);
                 this.accept(response,sending?ids:[]);
             }catch(error){this.failed(error,asked,sending?offer():null);throw error;}
-            // It was away and is back, perhaps as a newer one that takes what the old one refused.
-            if(this.refusal&&this.failures)this.refusal.next=this.refusal.again=0;
+            // It was away and is back, perhaps as a newer one that takes what the old one refused. One lost question isn't that.
+            if(this.refusal&&this.failures>2)this.refusal.next=this.refusal.again=0;
             if(sending||!ready)this.refusal=null;
             this.problem=null;this.failures=0;await this.flush();this.show();
         };
