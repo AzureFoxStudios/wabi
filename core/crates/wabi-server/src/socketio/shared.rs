@@ -290,8 +290,8 @@ async fn evict_voice_roster_slots(
 /// browser shares and the stored call list. DM and group calls are not touched.
 /// Call it after the timeout was saved. Nobody is put back when it ends.
 ///
-/// The caller must hold no publication gate, no roster lock and not the
-/// retention lock (saving a board takes a gate and then that lock).
+/// The caller must hold no publication gate and no roster lock. Nor the
+/// retention lock: this waits for every room, and messages would wait with it.
 pub async fn remove_timed_out_from_voice(state: &Arc<AppState>, user_id: i64) {
     // Joining, the relay and the LiveKit token ask about the timeout while they
     // hold their channel's gate. Once every gate was free, whoever got past
@@ -2647,7 +2647,7 @@ mod socket_event_admission_tests {
         let (_directory, state, socket, io, channel, _) = fixture().await;
         let app = state.app.clone();
         let _membership = app.membership_gate.clone().read_owned().await;
-        let policy = app.retention_policy_lock.lock().await;
+        let policy = app.retention_policy_lock.write().await;
         // Match the production callback's credential context. The post-gate
         // channel check must reuse its first proof behind a queued denial,
         // rather than acquire a second fair reader while retaining the first.
@@ -2686,6 +2686,106 @@ mod socket_event_admission_tests {
         let messages = app.wdb.list_messages_typed(&channel, 100).await.unwrap();
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].content, "credential-canary");
+    }
+
+    /// Runs one event as the live connection does, with its own proof of who sent it.
+    async fn event<F: std::future::Future>(callback: F) -> F::Output {
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            SOCKET_EVENT_CREDENTIAL.scope(Arc::new(tokio::sync::OnceCell::new()), callback),
+        )
+        .await
+        .expect("the event must not wait for a save in another room")
+    }
+
+    fn message(channel: &str, text: &str) -> Value {
+        json!({"channelId": channel, "text": text, "clientMessageId": text})
+    }
+
+    /// Every room used to wait for the one save that was going on anywhere on
+    /// the server. The rules of a room still cannot change under a save.
+    #[tokio::test]
+    async fn a_save_in_one_room_does_not_hold_up_another_but_a_rule_change_waits() {
+        let (_directory, state, socket, io, channel, _) = fixture().await;
+        let app = state.app.clone();
+        let elsewhere = app.retention_policy_lock.read().await;
+        event(on_message(socket.clone(), message(&channel, "meanwhile"), state.clone(), io.clone())).await;
+        assert_eq!(app.wdb.list_messages_typed(&channel, 100).await.unwrap().len(), 1);
+        drop(elsewhere);
+
+        // Now nobody holds the lock but a message that waits for its turn.
+        let turn = crate::channel_access::publication_gate(&app, &channel).lock().await;
+        let mut waiting = Box::pin(event(on_message(socket, message(&channel, "its turn"), state, io)));
+        assert!(futures::poll!(waiting.as_mut()).is_pending());
+        assert!(futures::poll!(Box::pin(app.retention_policy_lock.write())).is_pending(), "the rules changed under a message");
+        drop(turn);
+        waiting.await;
+        assert_eq!(app.wdb.list_messages_typed(&channel, 100).await.unwrap().len(), 2);
+        assert!(app.retention_policy_lock.try_write().is_ok());
+    }
+
+    /// The sound of a call, joining it and a mute need the room's gate as well.
+    #[tokio::test]
+    async fn a_call_waits_for_one_message_of_its_room_and_not_for_all_of_them() {
+        let (_directory, state, socket, io, channel, _) = fixture().await;
+        let app = state.app.clone();
+        let gate = crate::channel_access::publication_gate(&app, &channel);
+        let held = gate.lock().await;
+        let mut messages: Vec<_> = ["one", "two", "three"]
+            .map(|text| Box::pin(event(on_message(socket.clone(), message(&channel, text), state.clone(), io.clone()))))
+            .into();
+        for sent in &mut messages {
+            assert!(futures::poll!(sent.as_mut()).is_pending());
+        }
+        let sound = async {
+            let _gate = gate.lock().await;
+            app.wdb.list_messages_typed(&channel, 100).await.unwrap().len()
+        };
+        tokio::pin!(sound);
+        assert!(futures::poll!(sound.as_mut()).is_pending());
+        drop(held);
+        let (_, stored_before) = tokio::join!(futures::future::join_all(messages), sound);
+        assert_eq!(stored_before, 1);
+        assert_eq!(app.wdb.list_messages_typed(&channel, 100).await.unwrap().len(), 3);
+    }
+
+    /// An edit or a pin may wait behind many messages, and a ban does not wait for them.
+    #[tokio::test]
+    async fn an_edit_or_a_pin_that_waited_asks_again_whether_it_may() {
+        let (_directory, state, socket, io, channel, claims) = fixture().await;
+        let app = state.app.clone();
+        event(on_message(socket.clone(), message(&channel, "first"), state.clone(), io.clone())).await;
+        let id = app.wdb.list_messages_typed(&channel, 1).await.unwrap()[0].message_id.clone();
+        let held = crate::channel_access::publication_gate(&app, &channel).lock().await;
+        let edit = json!({"channelId": channel, "messageId": id, "newText": "second"});
+        let pin = json!({"channelId": channel, "messageId": id});
+        let mut edit = Box::pin(event(on_edit_message(socket.clone(), edit, state.clone(), io.clone())));
+        let mut pin = Box::pin(event(on_toggle_pin(socket, pin, state, io)));
+        assert!(futures::poll!(edit.as_mut()).is_pending() && futures::poll!(pin.as_mut()).is_pending());
+        // Nobody can ban the owner, so this one stops being it first.
+        *app.owner_user_id.write().await = None;
+        let list = app.get_blacklist().await.unwrap();
+        list.restrict_channel_by_rule(&channel, claims.sub.parse().unwrap(), "out", None).await.unwrap();
+        drop(held);
+        tokio::join!(edit, pin);
+        assert_eq!(app.wdb.get_message_typed(&id).await.unwrap().unwrap().content, "first");
+        assert!(app.wdb.pinned_messages(&channel).await.unwrap().is_empty());
+    }
+
+    /// The room was told about an edit, and saw it until the next restart,
+    /// although the database had refused it.
+    #[tokio::test]
+    async fn an_edit_that_could_not_be_saved_changes_nothing() {
+        let (_directory, state, socket, io, channel, _) = fixture().await;
+        let app = state.app.clone();
+        event(on_message(socket.clone(), json!({"channelId": channel, "text": "first", "clientMessageId": "first"}), state.clone(), io.clone())).await;
+        let id = app.wdb.list_messages_typed(&channel, 1).await.unwrap()[0].message_id.clone();
+        let edit = |text: &str| json!({"channelId": channel, "messageId": id, "newText": text});
+        event(on_edit_message(socket.clone(), edit("second"), state.clone(), io.clone())).await;
+        app.wdb.engine().fence_local_writer().await.unwrap();
+        event(on_edit_message(socket, edit("third"), state, io)).await;
+        assert_eq!(app.wdb.get_message_typed(&id).await.unwrap().unwrap().content, "second");
+        assert_eq!(app.session_messages.read().await[&channel][0]["text"], "second");
     }
 
     #[tokio::test]

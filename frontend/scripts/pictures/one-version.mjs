@@ -3,27 +3,17 @@
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
-import { startApp } from '../signed-in-page.mjs';
-import { MARGIN, SHARP, WIDEST, pageOf, photograph, watchLoading } from './camera.mjs';
+import { MARGIN, SHARP, WIDEST, pageOf, photograph } from './camera.mjs';
+import { startEmpty, usedDevice } from './device.mjs';
 import { screensOf } from './screens.mjs';
-import { EVENING, fillWorld } from './world.mjs';
+import { fillWorld } from './world.mjs';
 
 /** @type {{ steps: string, look: { theme?: string, phone?: boolean, as?: string, width?: number, height?: number, margin?: number, motion?: boolean }, old: boolean, png: string, about: string, window: string }} */
 const job = JSON.parse(process.argv[2]);
 const { look } = job, phone = Boolean(look.phone);
 const window = phone ? { width: 390, height: 844 } : { width: look.width ?? 1280, height: look.height ?? 800 };
 
-/** SvelteKit's remarks about the set-up of the app look like errors and are none. */
-const REMARKS = /by SvelteKit:|SvelteKit's auto-generated|^\s*- root$|\/api\/public\/launch-page/;
-for (const kind of ['log', 'warn', 'error']) {
-	const say = console[kind];
-	console[kind] = (...words) => { if (!REMARKS.test(words.join(' ').replace(/\u001b\[\d+m/g, ''))) say(...words); };
-}
-
-// The demo world goes into a server of its own, never into one that is there already.
-delete process.env.WABI_E2E_URL;
-// Letters with grey edges and in their exact places: the picture is shown at other sizes. And a microphone, for the voice rooms.
-const app = await startApp(chromium, { WABI_RATE_LIMIT_RPS: '1000', WABI_RATE_LIMIT_BURST: '2000' }, ['--disable-lcd-text', '--font-render-hinting=none', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'], process.cwd());
+const app = await startEmpty(chromium, process.cwd());
 const began = Date.now();
 const lap = (what) => console.log(`  ${String(Math.round((Date.now() - began) / 1000)).padStart(3)} s  ${what}`);
 let page, failed = false;
@@ -44,23 +34,12 @@ try {
 	const world = await fillWorld(app);
 	lap('Night Crew is in');
 
-	/** The app as this person sees it, on a computer or phone they have used for a while: nothing asks or explains any more. */
+	/** The app as this person sees it. */
 	const visit = async (who = 'theo') => {
 		const person = world.people[who];
 		if (!person) throw new Error(`There is no person "${who}". There are ${Object.keys(world.people).join(', ')}.`);
 		if (look.theme) await world.ask('/user/theme', who, { theme_id: look.theme, custom_theme: null, theme_ambient: null });
-		const context = await app.device({
-			viewport: window, deviceScaleFactor: SHARP, isMobile: phone, hasTouch: phone, permissions: ['microphone', 'camera'],
-			reducedMotion: look.motion ? 'no-preference' : 'reduce', locale: 'en-GB', timezoneId: EVENING
-		});
-		watchLoading(context);
-		await context.addInitScript((still) => {
-			localStorage.setItem('wabi_locale', 'en');
-			localStorage.setItem('notificationsEnabled', 'false');
-			localStorage.setItem('wabi_perf_note_seen', '1');
-			localStorage.setItem('wabi.pwa.installBannerDismissedAt', String(Date.now()));
-			if (still) localStorage.setItem('accessibilitySettings', JSON.stringify({ reducedMotion: true }));
-		}, !look.motion);
+		const context = await usedDevice(app, { viewport: window, deviceScaleFactor: SHARP, isMobile: phone, hasTouch: phone }, { motion: look.motion });
 		const tab = await app.tab(context, person);
 		tab.setDefaultTimeout(30_000);
 		page ??= tab;
@@ -70,7 +49,7 @@ try {
 			if (!known.includes(look.theme)) throw new Error(`There is no theme "${look.theme}". There are ${known.join(', ')}.`);
 			await tab.waitForFunction((theme) => document.documentElement.dataset.theme === theme, look.theme);
 		}
-		return { page: tab, open: screensOf(tab, world) };
+		return { page: tab, open: screensOf(tab, world, who) };
 	};
 	const first = await visit(look.as);
 	lap(`${world.people[look.as ?? 'theo'].name} is signed in`);

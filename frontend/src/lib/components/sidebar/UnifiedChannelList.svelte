@@ -163,7 +163,7 @@
 		screenShareEnabled?: boolean;
 		isMuted?: boolean;
 		isDeafened?: boolean;
-		isListenOnly?: boolean;
+		isListeningOnly?: boolean;
 	}
 
 	/** One person under a voice room: you first (when connected), then everyone else. */
@@ -278,7 +278,7 @@
 					speaking,
 					isMuted: member.isMuted,
 					isDeafened: member.isDeafened,
-					isListenOnly: member.isListenOnly
+					isListenOnly: member.isListeningOnly
 				})
 			});
 		}

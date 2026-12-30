@@ -15,10 +15,10 @@
 	import { wabidbRemoteVideoSessions, wabidbLocalPreviewSessions } from '$lib/wabidbVideoLane';
 	import { localScreenShareSessionId } from '$lib/callingStateStores';
 	import { voiceChannelMembers } from '$lib/presenceStore';
-	import { applySpatialSeat, applySpatialSeatToAudio, clearSpatialSeat, localScreenStream, screenShares } from '$lib/calling';
+	import { applySpatialSeat, applySpatialSeatToAudio, clearSpatialSeat, isLocalSpeaking, isMuted, localScreenStream, screenShares, speakingUsers, voiceTransmitMode } from '$lib/calling';
 	import { computeSpatialPosition, loadSpatialSeats, sortByUserId } from '$lib/callingSpatialRuntime';
 	import { mergeScreenShareEntries } from '$lib/callRenderModel';
-	import type { CallSession, CallSpatialPosition } from '$lib/callSessionTypes';
+	import { micGoesTo, type CallSession, type CallSpatialPosition } from '$lib/callSessionTypes';
 	import { currentUser, users, serverMembers } from '$lib/socket';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { resolveUserDisplayColor } from '$lib/accessibility';
@@ -26,6 +26,8 @@
 	import { stampColumns, visibleStamps, voiceStateWord } from '$lib/callShell';
 	import Icon from './ui/Icon.svelte';
 	import VideoSink from './VideoSink.svelte';
+
+	const STATE_WORDS = { Speaking: 'call_tile.speaking', Muted: 'call_stage.muted', Listening: 'call_stage.listening' } as const;
 
 	function streamOwner(key: string): string {
 		return key.replace(/:(camera|screen)$/, '');
@@ -42,6 +44,13 @@
 		seatsOpen?: boolean;
 	} = $props();
 
+	/** The server says who is in the room. Who speaks is heard here, and only here. */
+	let speaks = $derived.by(() => {
+		const own = typeof $currentUser?.dbUserId === 'number' ? `user-${$currentUser.dbUserId}` : $currentUser?.id;
+		const ownVoice = $isLocalSpeaking && !$isMuted && micGoesTo(session, { transmitMode: $voiceTransmitMode });
+		return (id: string) => (id === own ? ownVoice : $speakingUsers.has(id));
+	});
+
 	// Live roster for this channel (speaking rings, avatars, mute chips);
 	// falls back to the session's snapshot when the roster is cold.
 	let roster = $derived(
@@ -53,11 +62,11 @@
 					userId: m.userId as string,
 					username: (m.username ?? '') as string,
 					isMuted: Boolean(m.isMuted),
-					isSpeaking: Boolean(m.isSpeaking),
+					isSpeaking: speaks(m.userId),
 					isListenOnly: Boolean(m.isListeningOnly),
 					avatarUrl: (m.profilePicture ?? null) as string | null
 				}))
-			: session.participants.map((p) => ({ ...p, isSpeaking: false, avatarUrl: null as string | null }))
+			: session.participants.map((p) => ({ ...p, isSpeaking: speaks(p.userId), avatarUrl: null as string | null }))
 	);
 
 	let participants = $derived(rawParticipants.map(person => {
@@ -242,7 +251,7 @@
 						</span>
 						<span class="cstage-person__name">{p.username || p.userId}</span>
 						<span class="cstage-person__state">
-							{#if state === 'Speaking'}<Icon name="voice" size={12} />{/if}{state ?? ''}
+							{#if state === 'Speaking'}<Icon name="voice" size={12} />{/if}{state ? $_(STATE_WORDS[state]) : ''}
 						</span>
 					</li>
 				{/each}

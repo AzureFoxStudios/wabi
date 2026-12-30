@@ -239,7 +239,7 @@ pub(crate) async fn apply_channel_retention(
     let breakouts = followers(dir, channel_id)?;
     let inside = if breakouts.is_empty() { vec![] } else { state.wdb.voice_descendants(channel_id).await? };
     let label = {
-        let guard = state.retention_policy_lock.lock().await;
+        let guard = state.retention_policy_lock.write().await;
         let label = apply_to_one_channel(state, &guard, channel_id, raw_label).await?;
         stop_following(dir, &[channel_id])?;
         label
@@ -247,7 +247,7 @@ pub(crate) async fn apply_channel_retention(
     let mut followed = vec![];
     // One that was moved out of the voice room does not follow it any more.
     for room in breakouts.iter().filter(|room| inside.contains(room)) {
-        let guard = state.retention_policy_lock.lock().await;
+        let guard = state.retention_policy_lock.write().await;
         // Somebody may have given it its own time just now.
         if retention_label(state, room).await? != label && followers(dir, channel_id)?.contains(room) {
             apply_to_one_channel(state, &guard, room, &label).await?;
@@ -265,7 +265,7 @@ pub(crate) async fn apply_channel_retention(
 
 /// The time of a new breakout room, which goes on following its voice room.
 pub(crate) async fn keep_breakout_as(state: &AppState, room: &str, label: &str) -> Result<String> {
-    let guard = state.retention_policy_lock.lock().await;
+    let guard = state.retention_policy_lock.write().await;
     apply_to_one_channel(state, &guard, room, label).await
 }
 
@@ -330,7 +330,7 @@ pub(crate) async fn forget_channel_retention(state: &AppState, channel_id: &str)
 }
 
 /// The caller holds `retention_policy_lock`.
-async fn apply_to_one_channel(state: &AppState, _guard: &tokio::sync::MutexGuard<'_, ()>, channel_id: &str, raw_label: &str) -> Result<String> {
+async fn apply_to_one_channel(state: &AppState, _guard: &tokio::sync::RwLockWriteGuard<'_, ()>, channel_id: &str, raw_label: &str) -> Result<String> {
     let raw = raw_label.trim().to_ascii_lowercase();
     let label = if matches!(raw.as_str(), "never" | "off") { "forever".to_string() } else { raw };
     let timer = if matches!(label.as_str(), "live" | "forever") { None } else {
