@@ -18,7 +18,7 @@ const TOO_LATE_MS = 120;
 /** Below this there is room for more. */
 const EASY_MS = 60;
 /** Some lines are late now and then although nothing of a picture is on them. A picture that gave way to that would never
- *  come back, so there a word may wait longer, but no more than this. */
+ *  come back, so there a word may wait longer, but no more than this; and not at all once the voices are packed thin. */
 const AT_MOST_LATE_MS = 250;
 const UNEVEN_FOR_MS = 300_000;
 /** Bytes under way: on a line that is nearly full of voice alone, each of them waits for a long time. */
@@ -87,6 +87,8 @@ export class CallLine {
 	private cutAt = -Infinity;
 	/** So much later than usual were the last moments, all of them, in ms. */
 	behind = 0;
+	/** The voices are packed thin. A line that needs that has nothing to give away for a picture. */
+	wordsFirst = false;
 	private firstMarkAt = Infinity;
 	private answered = false;
 	private readUntil = -Infinity;
@@ -165,7 +167,7 @@ export class CallLine {
 	}
 
 	/** How late the line is now and then without any picture on it. */
-	private get uneven(): number { return this.now() - this.itself.at < UNEVEN_FOR_MS ? this.itself.late : 0; }
+	private get uneven(): number { return !this.wordsFirst && this.now() - this.itself.at < UNEVEN_FOR_MS ? this.itself.late : 0; }
 
 	/** Bytes of pictures a second that the line carries, when it is tight. */
 	get carries(): number | undefined { return this.rates.length ? Math.max(...this.rates) : undefined; }

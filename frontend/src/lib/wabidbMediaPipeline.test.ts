@@ -49,7 +49,7 @@ async function fixture(suspended = false) {
 	await relay.setRoomReady(true);
 	const page = (socketId = 'remote', screen = false, bos = true, userId = '2') => socket.emit('wabidb-media', {
 		sessionId: 'channel:one', userId, senderSocket: socketId, kind: 'audio',
-		...(screen ? { source: 'screen' } : {}), seq: bos ? 0 : 2,
+		...(screen ? { source: 'screen' } : {}), seq: bos ? 0 : 900, // without a header it is somebody who has been talking for a while
 		payload: btoa(String.fromCharCode(79, 103, 103, 83, 0, bos ? 2 : 0))
 	});
 	return { relay, socket, workers, worklets, errors, page, rendered: () => rendered.length, readyUsers: rendered, unavailable };
@@ -141,10 +141,10 @@ describe('relay streaming media integration', () => {
 		const f = await fixture();
 		const piece = (seq: number, words = {}) => f.socket.emit('wabidb-media', { sessionId: 'channel:one', userId: '2', senderSocket: 'remote', kind: 'audio', seq,
 			payload: btoa(String.fromCharCode(79, 103, 103, 83, 0, seq ? 0 : 2)), ...words });
-		piece(0); piece(3);
+		piece(0); piece(1);
 		f.workers[0].onmessage({ data: [new Float32Array(960)] });
 		await tick();
-		piece(0, { goesOn: true, pieceMs: 120 }); piece(3);
+		piece(0, { goesOn: true, pieceMs: 120 }); piece(1);
 		expect([f.workers.length, f.workers[0].terminated]).toEqual([1, false]);
 		expect(f.workers[0].messages.filter((m: any) => m.command === 'decode')).toHaveLength(4);
 		expect(f.worklets[0].messages.slice(1)).toEqual([{ type: 'pieces', ms: 120 }]);

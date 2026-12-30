@@ -495,6 +495,7 @@ export class WabidbVideoLane {
     // An answer waits on the way out and on the way in, the words of the others only on the way in.
     const out = line.measured && theirs !== null ? line.late() - theirs : 0;
     voices.look(now, line.measured ? line.voicesLate() : 0, silent, now - this.pictureAt < PICTURES_JUST_NOW_MS, out);
+    line.wordsFirst = voices.thin;
 
     // The others hear it at once, and again and again while it holds, because somebody may have come later.
     if ((!voices.stuck || voices.full) && (voices.thin ? now - (this.askedThin ?? -Infinity) >= SAY_EVERY_MS : this.askedThin !== null)) {
