@@ -11744,6 +11744,7 @@
     "mistake_place": "«{what}» no tiene lugar. Dáselo a todas las partes o a ninguna",
     "mistake_short": "«{what}» dura menos que una ronda. Acorta la ronda",
     "mistake_uneven": "«{what}» no sale justo en rondas enteras. Acorta la ronda",
+    "mistake_late": "«{what}» es más largo que todo lo que dura el mapa. Añade una línea como «length: 60 days»",
     "mistake_clock": "«{what}» necesita un reloj. Añade una línea como «round: 10 min»",
     "mistake_whole": "«{what}» tiene que ser un número entero",
     "mistake_same": "«{what}» está encima de otra parte",

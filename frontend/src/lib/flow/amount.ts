@@ -27,19 +27,19 @@ const COUNTING = wordList<boolean>(
 	all(
 		'a an the and or but not no nor none nothing any all every everything each both either neither one two three four five six seven eight nine ten eleven twelve ' +
 			'thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety zero hundred hundreds thousand thousands million millions billion billions trillion trillions ' +
-			'dozen dozens k m b bn half halves quarter quarters thirds fourths fifths few couple several some many most much more less fewer max maximum minimum least total altogether only just left rest remaining remainder ' +
+			'dozen dozens k m b bn mio mln half halves quarter quarters third thirds fourth fourths fifth fifths sixth sixths eighth eighths tenth tenths few couple several some many most much more less fewer max maximum minimum least total altogether only just left leftover leftovers excess surplus rest remaining remainder ' +
 			'free unlimited infinite infinity endless once twice thrice times time double triple x per for from to until till up at in on by than without within before after during while when if unless except between ' +
-			'about around roughly approximately almost nearly over under above below minus plus then ago always never sometimes often usually is are was has have gets hourly daily weekly monthly yearly annually everyday nightly ' +
-			'biweekly bimonthly fortnightly quarterly bi semi night nights evening evenings morning mornings afternoon afternoons noon midnight weekend weekends weekday weekdays fortnight fortnights shift shifts season seasons payday paydays visit ' +
+			'about around roughly approximately almost nearly over under above below minus plus then ago always never sometimes often usually occasionally rarely maybe perhaps starting since today tomorrow yesterday is are was has have gets hourly daily weekly monthly yearly annually everyday nightly ' +
+			'biweekly bimonthly fortnightly quarterly bi semi night nights evening evenings morning mornings afternoon afternoons noon midnight weekend weekends weekday weekdays fortnight fortnights shift shifts season seasons payday paydays ' +
 			'monday mondays tuesday tuesdays wednesday wednesdays thursday thursdays friday fridays saturday saturdays sunday sundays ' +
 			// The other languages of the app: the words of a map are English, but nobody has to know that.
-			'cada por al y o d\u00eda d\u00edas dia dias semana semanas mes meses a\u00f1o a\u00f1os hora horas minuto minutos veces vez mitad resto',
+			'cada por al y o d\u00eda d\u00edas dia dias semana semanas mes meses a\u00f1o a\u00f1os hora horas minuto minutos veces vez mitad medio media tercio resto mil cien ciento cientos mill\u00f3n millones docena docenas diario diaria diarios diarias semanal semanales mensual mensuales anual anuales',
 		true
 	)
 );
-const COUNTING_THAI = /\u0e17\u0e38\u0e01|\u0e15\u0e48\u0e2d|\u0e41\u0e25\u0e30|(?:\u0e27\u0e31\u0e19|\u0e04\u0e23\u0e31\u0e49\u0e07|\u0e0a\u0e31\u0e48\u0e27\u0e42\u0e21\u0e07|\u0e2a\u0e31\u0e1b\u0e14\u0e32\u0e2b\u0e4c|\u0e40\u0e14\u0e37\u0e2d\u0e19|\u0e1b\u0e35)\u0e25\u0e30/;
-/** So many that nobody knows how many, when they come first: "a bit of coal", but not "a drill bit". */
-const VAGUE = wordList<boolean>(all('lot lots bit bits bunch pair pairs little part parts share percentage', true));
+const COUNTING_THAI = /^(?:\u0e2a\u0e34\u0e1a|\u0e23\u0e49\u0e2d\u0e22|\u0e1e\u0e31\u0e19|\u0e2b\u0e21\u0e37\u0e48\u0e19|\u0e41\u0e2a\u0e19|\u0e25\u0e49\u0e32\u0e19|\u0e42\u0e2b\u0e25|\u0e04\u0e23\u0e36\u0e48\u0e07)|\u0e17\u0e38\u0e01|\u0e15\u0e48\u0e2d|\u0e41\u0e25\u0e30|(?:\u0e27\u0e31\u0e19|\u0e04\u0e23\u0e31\u0e49\u0e07|\u0e0a\u0e31\u0e48\u0e27\u0e42\u0e21\u0e07|\u0e2a\u0e31\u0e1b\u0e14\u0e32\u0e2b\u0e4c|\u0e40\u0e14\u0e37\u0e2d\u0e19|\u0e1b\u0e35)\u0e25\u0e30/;
+/** Behind no number, or behind "a", nobody knows how many these are: "a bit of coal", but "2 bits" are two. */
+const VAGUE = wordList<boolean>(all('lot lots bit bits bunch pair little part parts share percentage', true));
 /** "500g" is 500 g. No "5m": that is five metres to some and five million to others. */
 const MEASURES = 'mg|g|kg|ml|mL|cl|dl|l|L|mm|cm|km|inch|ft|lb|lbs|oz|W|kW|KB|MB|GB';
 const MONEY = '$\u20ac\u00a3\u00a5\u0e3f\u20b9';
@@ -54,7 +54,7 @@ const outside = (text: string, change: (piece: string) => string) => text.split(
 
 const THOUSANDS = new RegExp(String.raw`(?<![\p{L}\d.]|\d,)(?:(\d{1,3}(?:,\d{3})+)(?![\d\p{L}]|,\d)|([1-9]\d{0,2}(?: \d{3})+)(?![\d\p{L}]|-\p{L}))`, 'gu');
 /** "2 200 g bags" are two bags, but "2 500 g" and "12 000 l water" are one number. */
-const PACKS = new RegExp(String.raw`^ (?:${MEASURES}|m) \p{L}`, 'u');
+const PACKS = new RegExp(String.raw`^ (?:${MEASURES}|m) (?!(?:every|each|per|an?|once|twice) )\p{L}`, 'u');
 /** "1,500" and "1 500" are one number. What stands in quotes is left alone. */
 export const asNumbers = (text: string): string =>
 	outside(text, (piece) => piece.replace(THOUSANDS, (found, _commas, spaces, at: number) => (spaces && !/ .* | 000$/.test(found) && PACKS.test(piece.slice(at + found.length)) ? found : found.replace(/[, ]/g, ''))));
@@ -83,16 +83,14 @@ interface Word {
 const wordsOf = (text: string): Word[] => [...text.matchAll(/"[^"]*"|\{[^{}]*\}|[/%"{}]|[^\s"{}/%]+/g)].map((found) => ({ text: found[0], low: found[0].toLowerCase(), from: found.index, to: found.index + found[0].length }));
 const slice = (text: string, words: readonly Word[]) => (words.length ? text.slice(words[0].from, words[words.length - 1].to) : '');
 
-/** Whether these words can only be what something is called. */
-function isName(words: readonly Word[]): boolean {
+/** Whether these words can only be what something is called. `counted`: there is a number before them. */
+function isName(words: readonly Word[], counted: boolean): boolean {
 	return words.every(({ low, text }, i) => {
 		if (/^"[^"]*"$/.test(text)) return true;
 		const pieces = low.replace(/[.!?]$/, '').split('-');
-		return PLAIN.test(text) && !COUNTING_THAI.test(text) && !/^x\d+$/.test(low) && !(i === 0 && VAGUE[pieces[0]]) && !pieces.some((piece) => COUNTING[piece]);
+		return PLAIN.test(text) && !COUNTING_THAI.test(text) && !/^x\d+$/.test(low) && !(i === 0 && !counted && VAGUE[pieces[0]]) && !pieces.some((piece) => COUNTING[piece]);
 	});
 }
-/** The same for a name that stands by itself. */
-export const isPlainName = (text: string): boolean => isName(wordsOf(text));
 
 /** "5", "{Price}", "ten", "a dozen", "2 dozen": the number at `i`, and where it ends. */
 function numberAt(words: readonly Word[], i: number): { n: Num; next: number } | null {
@@ -105,7 +103,7 @@ function numberAt(words: readonly Word[], i: number): { n: Num; next: number } |
 }
 
 /** "a coin" is one, and nobody knows how many "a few" are. */
-const oneOf = (words: readonly Word[]) => (words.length > 1 && /^an?$/.test(words[0].low) && isName(words.slice(1)) ? { n: 1, next: 1 } : null);
+const oneOf = (words: readonly Word[]) => (words.length > 1 && /^an?$/.test(words[0].low) && isName(words.slice(1), false) ? { n: 1, next: 1 } : null);
 
 export type UnitOf = (word: string) => TimeUnit | undefined;
 const plainUnit: UnitOf = (word) => UNIT_WORDS[word.toLowerCase()];
@@ -183,7 +181,7 @@ export function readSource(text: string, unitOf: UnitOf = plainUnit, exact = fal
 	// "every payday", "/ visit", "a day at noon", "5 days": a time, but which?
 	const isTime = ({ low }: Word, i: number) => /^(?:every|each|per|\/)$/.test(low) || (!!unitOf(low) && (i === name.length - 1 || /^an?$/.test(name[i - 1]?.low ?? '')));
 	if (name.some(isTime)) said.wrong = 'time';
-	else if ((left.length && !count) || !isName(name)) said.wrong = 'word';
+	else if ((left.length && !count) || !isName(name, !!count)) said.wrong = 'word';
 	return said;
 }
 
@@ -225,19 +223,19 @@ export function readCarries(piece: string, unitOf: UnitOf = plainUnit, isRound: 
 	// "3x swords" and "swords x3", the way games write it.
 	const text = piece.replace(/^(\d+) ?x (?=\p{L})/iu, '$1 ').replace(/^(\p{L}[^"{}]*) x ?(\d+)$/iu, '$2 $1');
 	/** The rest of the words are what it is called. In quotes that can be anything. */
-	const name = (words: readonly Word[]) => {
+	const name = (words: readonly Word[], counted: boolean) => {
 		if (!words.length) return;
 		const thing = slice(text, words);
 		const quoted = /^"[^"]*"$/.test(thing);
 		said.thing = (quoted ? thing.slice(1, -1) : thing).replace(/\s+/g, ' ').trim().slice(0, 40).trim();
 		// "5 min" of what?
-		if (!quoted && (!isName(words) || unitOf(words[words.length - 1].low))) said.wrong = true;
+		if (!quoted && (!isName(words, counted) || unitOf(words[words.length - 1].low))) said.wrong = true;
 	};
 	const words = wordsOf(text);
 	const share = shareAt(words);
 	if (share) {
 		said.share = share.share;
-		name(words.slice(share.next));
+		name(words.slice(share.next), true);
 		return said;
 	}
 	const { left, every } = takeTime(text, words, unitOf);
@@ -246,6 +244,6 @@ export function readCarries(piece: string, unitOf: UnitOf = plainUnit, isRound: 
 	const count = numberAt(left, 0) ?? oneOf(left);
 	if (count) said.amount = count.n;
 	else if (/^(?:all|everything)$/.test(left[0]?.low ?? '')) said.all = true;
-	name(left.slice(count ? count.next : said.all ? 1 : 0));
+	name(left.slice(count ? count.next : said.all ? 1 : 0), !!count);
 	return said;
 }

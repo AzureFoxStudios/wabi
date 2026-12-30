@@ -73,7 +73,7 @@ Nothing is quicker than a round, so `every 5 min` needs a round of 5 minutes or 
 | Line | |
 |---|---|
 | `dial Price: 20 coins, 5-50` | A slider. `{Price}` puts it in an amount, a price, a share, a limit, a start or a rule, not in a time, a place or a number of kinds |
-| `number coins a day: Coins per day` | A big number. Also `days to 70 Coins`, `chance of 5 Coins`, `Coins at the end`, and `, as All day` for one kind of player |
+| `number coins a day: Coins per day` | A big number, asked for in digits. Also `days to 70 Coins`, `chance of 5 Coins`, `Coins at the end`, and `, as All day` for one kind of player |
 | `chart Coins: Coins, marks New stall` | A line over time with a mark when something is reached |
 | `doing cook: At the stove`, `player Quick: 12:30 Lunch = look 1, cook 5` | Kinds of players: when they come and what they do, in minutes |
 | `row New song: every 1 h` | One more line in the day view |

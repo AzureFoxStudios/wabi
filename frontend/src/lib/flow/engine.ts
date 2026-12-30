@@ -135,7 +135,7 @@ export interface FlowState {
 	today: Float64Array;
 	got: Float64Array;
 	grew: Int32Array;
-	/** For how many rounds nothing moved while something only stood still because another one was first in line for the same room. Every round has another order. */
+	/** For how many rounds in a row something wanted to move and nothing could. Every round somebody else is first in line. */
 	crowded: number;
 	/** What wanted to move in the last round. Something else, and every order has to be tried again. */
 	wanted: number;
@@ -516,17 +516,20 @@ export function countOf(net: FlowNet, s: FlowState, i: number): number {
 	return kind === STEP ? s.worked[i] : kind === SOURCE || kind === CHANCE || kind === CHOICE ? s.got[i] : s.have[i];
 }
 
-/** How fast every part goes right now, in percent, and which rules are on. */
-function readRules(net: FlowNet, s: FlowState, speed: Float64Array): void {
+/** How fast every part goes right now, in percent, and which rules are on. True when that is not as it was. */
+function readRules(net: FlowNet, s: FlowState, speed: Float64Array): boolean {
+	let other = false;
 	speed.fill(100);
 	for (const rule of net.rules) {
 		const count = rule.today ? s.today[rule.of] : countOf(net, s, rule.of);
 		const on = rule.when === 'over' ? count > rule.than : rule.when === 'under' ? count < rule.than : count >= rule.than;
+		if (s.on[rule.part] !== (on ? 1 : 0)) other = true;
 		s.on[rule.part] = on ? 1 : 0;
 		if (rule.then === 'open' ? on : !on) continue;
 		const to = rule.then === 'slow' ? rule.speed : 0;
 		for (const i of rule.on) if (speed[i] > to) speed[i] = to;
 	}
+	return other;
 }
 
 function hasHours(net: FlowNet, i: number, round: number): boolean {
@@ -615,7 +618,7 @@ export function playRound(net: FlowNet, s: FlowState): boolean {
 	}
 
 	let wanted = 0;
-	for (let i = 0; i < n; i++) wanted = Math.imul(wanted ^ (works[i] * 2 + ready[i]), 16_777_619) + i;
+	for (let i = 0; i < n; i++) wanted = Math.imul(wanted ^ (offer[i] * 4 + works[i] * 2 + ready[i]), 16_777_619) + i;
 	const crowded = wanted === s.wanted ? s.crowded : 0;
 	s.wanted = wanted;
 	s.crowded = 0;
@@ -797,6 +800,9 @@ function settle(net: FlowNet, s: FlowState, x: Scratch, reuseRoom: boolean): boo
 			for (let k = 0; k < list.length; k++) if (kind[i] === SOURCE || kind[to[list[k]]] !== CHOICE) flow[list[k]] = shares[k];
 		}
 
+		// Whether any of it finds room can be up to who is first in line.
+		if (pass === 0) for (let l = 0; l < m; l++) if (flow[l] > 0) s.crowded = 1;
+
 		const roomIn = (i: number): number => {
 			if (kind[i] === CHANCE) {
 				for (const l of outs[i]) if (s.wait[l] > (reuseRoom ? flow[l] : 0)) return 0;
@@ -823,14 +829,12 @@ function settle(net: FlowNet, s: FlowState, x: Scratch, reuseRoom: boolean): boo
 			const list = ins[i];
 			if (!list.length) continue;
 			let room = roomIn(i);
-			const alone = room;
 			for (let k = 0; k < list.length; k++) {
 				const l = list[(t + k) % list.length];
 				if (kind[from[l]] !== STEP || !works[from[l]]) continue;
 				const fitsIn = (left: number) => (kind[i] === STEP ? roomOn(l) > 0 : kind[i] === CHOICE ? left > 0 : left >= net.amount[l]);
 				if (fitsIn(room)) room -= net.amount[l];
 				else {
-					if (fitsIn(alone)) s.crowded = 1;
 					works[from[l]] = 0;
 					stopped = true;
 				}
@@ -864,8 +868,6 @@ function settle(net: FlowNet, s: FlowState, x: Scratch, reuseRoom: boolean): boo
 				sum += wants[k];
 			}
 			if (sum <= room) continue;
-			// Who gets the last of it is another one in every round.
-			if (list.length > 1 && room > 0) s.crowded = 1;
 			const shares = shareOut(Math.max(0, room), wants, t, x.shares[list.length]);
 			for (let k = 0; k < list.length; k++) if (kind[from[list[k]]] !== STEP) lower(list[k], shares[k]);
 		}
@@ -884,7 +886,7 @@ export function quietRounds(net: FlowNet, s: FlowState): number {
 	if ((s.crowded && s.crowded <= net.turns) || (inCycle === 0 && net.cycle > 1)) return 0;
 	// Something opens or closes right now.
 	if (net.day > 1 && s.round > 0 && net.until[(s.round - 1) % net.day] === 1) return 0;
-	readRules(net, s, speed);
+	if (readRules(net, s, speed)) return 0;
 	let quiet = Math.min(net.cycle > 1 ? net.cycle - inCycle : Infinity, net.day > 1 ? net.until[s.round % net.day] : Infinity);
 	for (let i = 0; i < net.parts.length; i++) {
 		if (speed[i] <= 0) continue;

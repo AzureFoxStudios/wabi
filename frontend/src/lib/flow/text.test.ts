@@ -375,7 +375,7 @@ describe('what people type anyway', () => {
 		test('what a link cannot say is named', () => {
 			expect([link('2 every 3 rounds'), link('5 coins, 3 gems'), link('1 in {Sides}'), link('5 20')]).toEqual([['word 2 every 3 rounds'], ['word 3 gems'], ['word 1 in {Sides}'], ['word 5 20']]);
 			// It gets dearer only where somebody pays.
-			expect([link('20 coins, first 5, then +10'), link('+3 coins')]).toEqual([['word first 5'], ['word +3 coins']]);
+			expect([link('20 coins, first 5, then +10'), link('+3 coins'), link('0 coins')]).toEqual([['word first 5'], ['word +3 coins'], ['word 0']]);
 			expect(read('store Purse\nPurse -> What?\nWhat? -> Hat: first 20, then +10').mistakes).toEqual([{ line: 3, why: 'word', what: 'first 20, then +10' }]);
 			expect(read('store Purse\nPurse -> What?\nWhat? -> Hat: 20 coins, first 5, then +10').mistakes).toEqual([]);
 			expect(link('2 per round')).toEqual([2, undefined, undefined]);
@@ -410,7 +410,7 @@ describe('what people type anyway', () => {
 		expect(['Full', 'Busy', 'Slow'].map((name) => [part(doc, name).rule!.than, !!part(doc, name).rule!.today])).toEqual([[5000, false], [1500, true], [12, true]]);
 		for (const says of ['gets 12 every week', 'gets 12 weekly', 'gets 12 / week', 'gets 12 every hour', 'gets 12 every 2 days', 'gets 12 twice a day', 'has a few', 'gets 2 a night'])
 			expect({ says, why: read(`round: 1 h\nWork -> Purse\nrule R: when Purse ${says}, stop Work`).mistakes.map(({ why }) => why) }).toEqual({ says, why: ['word'] });
-		for (const says of ['limit 12, limit 20', 'start 3, start 5', 'start 20, limit 12', 'limit 12 a day', 'limit 1M']) expect({ says, why: read(`A -> B -> C\nstore B: ${says}`).mistakes.map(({ why }) => why) }).toEqual({ says, why: ['word'] });
+		for (const says of ['limit 12, limit 20', 'start 3, start 5', 'start 20, limit 12', 'limit 12 a day', 'limit 1M', 'limit 0']) expect({ says, why: read(`A -> B -> C\nstore B: ${says}`).mistakes.map(({ why }) => why) }).toEqual({ says, why: ['word'] });
 		expect(read('A -> B -> C\nstore B: limit a few, start 5 to 10').mistakes.map(({ why }) => why)).toEqual(['word', 'word']);
 		expect(read('A -> B\ndial P: 5 thousand coins, 0-10').mistakes).toEqual([{ line: 2, why: 'word', what: '5 thousand coins' }]);
 	});
@@ -462,7 +462,15 @@ describe('what people type anyway', () => {
 			expect({ line, why: why(line).length }).toEqual({ line, why: 1 });
 		}
 		for (const line of ['player Me: 12:30 Lunch = look 10, cook 30', 'player Me: 8 pm Dinner = look 1', 'row Shop: 9:00-17:00', 'source A: between 9:00 and 17:00']) expect({ line, why: why(line, 'cycle: day, 24 rounds') }).toEqual({ line, why: ['clock'] });
-		expect([why('source A: between 10 and 20', ''), why('A -> C', 'day starts: 6:00'), why('A -> C', 'length: 3-5 days'), why('A -> C', 'round: 1 h\nround: 2 h'), why('A -> C', 'seed: abc')]).toEqual([['clock'], ['clock'], ['time'], ['twice'], ['word']]);
+		expect([why('source A: between 10 and 20', ''), why('A -> C', 'day starts: 6:00'), why('A -> C', 'length: 3-5 days'), why('A -> C', 'round: 1 h\nround: 2 h'), why('A -> C', 'seed: abc'), why('source A: between 20 and 40', 'cycle: fight, 20 rounds'), why('A -> C', 'round: 10 min\ncycle: day, 24 rounds'), why('A -> C', 'length: 1.500 rounds')]).toEqual([['clock'], ['clock'], ['time'], ['twice'], ['word'], ['time'], ['time'], ['word']]);
+	});
+	test('what never comes in the whole run is named', () => {
+		const why = (text: string) => read(`${text}\nA -> B`).mistakes.map(({ why, what }) => `${why} ${what}`);
+		expect([why('round: 1 day\nlength: 12 months\nsource A: 1000 a year'), why('round: 1 week\nlength: 1 month\nsource A: 900 a month'), why('round: 1 day\nlength: 30 days\nsource A: 900 a month')]).toEqual([['late year'], ['late month'], []]);
+	});
+	test('a slider that says how often is no plain number', () => {
+		const why = (line: string) => read(`round: 1 h\ndial Rate: 5 a day, 1-20\nstore Pot\nA -> Pot\n${line}`).mistakes.map(({ why, what }) => `${why} ${what}`);
+		expect([why('source A: {Rate}'), why('Pot -> B: {Rate}'), why('source A: {Rate} a day')]).toEqual([['word {Rate}'], ['word {Rate}'], []]);
 	});
 	test('waiting for what nobody does is named', () => {
 		const why = (says: string) => read(`round: 10 min\nA -> B\nplayer Me: 8:00 = look 30, cook 30\nsource A: 1 every 1 h, while ${says}`).mistakes.map(({ why, what }) => `${why} ${what}`);
@@ -472,6 +480,8 @@ describe('what people type anyway', () => {
 		const why = (text: string) => read(text).mistakes.map(({ why }) => why);
 		for (const arrow of ['-->', '->>', '=->', '...>']) expect({ arrow, why: why(`Rain ${arrow} Barrel: 5\nTap -> Barrel`) }).toEqual({ arrow, why: ['link'] });
 		expect([why('source Rain 2 every 3 rounds\nRain -> Barrel'), why('goal One meal per person\nPot -> One meal per person')]).toEqual([['word'], []]);
+		for (const line of ['Purse -> Hat 20 coins', 'Purse -> Hat (20 coins)', 'source Guests 5 a day', 'store Barrel 12']) expect({ line, why: why(`store Purse\nRain -> Barrel\n${line}`) }).toEqual({ line, why: ['word'] });
+		expect([why('Purse -> Walk 5 km\ngoal Walk 5 km'), why('A -> B\nstore Level 2'), why('Purse -> "Hat 20 coins"')]).toEqual([[], [], []]);
 	});
 	test('a share needs a chance to come from', () => {
 		const says = (text: string) => read(text).mistakes.map(({ line, why, what }) => `${line} ${why} ${what}`);
@@ -520,7 +530,7 @@ describe('what people type anyway', () => {
 		expect(readFlowText(writeFlowText(doc)).doc).toEqual(doc);
 	});
 	test('names come back from the text the way they went in', () => {
-		for (const odd of ['#support', '// later', 'Raw → Clean', '5” pipe', 'a "b" c', 'x'.repeat(90)]) {
+		for (const odd of ['.NET', '- tasks', '<3 likes', 'Draft -', 'Walk 5 km', 'Hat (20 coins)', 'One meal per person', '#support', '// later', 'Raw → Clean', '5” pipe', 'a "b" c', 'x'.repeat(90)]) {
 			const text = writeFlowText({ ...emptyDoc(), parts: [{ id: 'one', kind: 'store', name: odd, limit: 12 }, { id: 'two', kind: 'goal', name: 'Team' }], links: [{ id: 'l', from: 'one', to: 'two', amount: 2 }] });
 			const { doc, mistakes } = readFlowText(text);
 			expect({ odd, mistakes }).toEqual({ odd, mistakes: [] });
@@ -598,5 +608,5 @@ test('300 made-up maps come back from their own text exactly as they were, and a
 		}
 	}
 	// What they are made of is meant to be right, so only what luck puts together is ever named.
-	expect([...seen].filter((why) => !['fed', 'whole', 'share', 'dial', 'word', 'odds', 'link', 'part', 'short', 'uneven', 'player'].includes(why))).toEqual([]);
+	expect([...seen].filter((why) => !['fed', 'whole', 'share', 'dial', 'word', 'odds', 'link', 'part', 'short', 'uneven', 'late', 'player'].includes(why))).toEqual([]);
 });

@@ -11744,6 +11744,7 @@
     "mistake_place": "“{what}” has no place. Give all parts one, or none",
     "mistake_short": "“{what}” is shorter than a round. Make the round shorter",
     "mistake_uneven": "“{what}” does not come out even in whole rounds. Make the round shorter",
+    "mistake_late": "“{what}” is longer than the whole map runs. Add a line like “length: 60 days”",
     "mistake_clock": "“{what}” needs a clock. Add a line like “round: 10 min”",
     "mistake_whole": "“{what}” has to be a whole number",
     "mistake_same": "“{what}” sits on top of another part",

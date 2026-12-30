@@ -68,17 +68,19 @@ describe('how many, and how often', () => {
 	test('what nobody can know is asked about, and never goes by in silence', () => {
 		// A name in front of it or not, on a link or out of a source.
 		const more = ['a night', 'a shift', 'a fortnight', 'every night', 'nightly', 'every payday', '/ visit', 'per guest', 'every full moon', 'or', 'an', 'or less', 'or so', 'max', 'at least', 'left', 'total', 'in total', 'altogether', 'one time', 'twice', 'x2', 'and a half', 'and 3 gems', '3 gems', 'and one gem', 'two gems', 'each', 'extra each', 'bi-weekly', '(monthly)', '(small)', '-> Garden', '+2', '- 2', '*2', '...', '\u00bd', '\u0e55', '1/2 full',
-			'except Sundays', 'on Friday', 'not always', 'for a year', 'while open', 'if open', 'thousand', 'million', 'k', 'M gold', 'hundred', 'dozens', '20 a day', 'al d\u00eda', 'cada semana', '\u0e15\u0e48\u0e2d\u0e27\u0e31\u0e19', '{coins', 'days', 'min'];
+			'except Sundays', 'on Friday', 'not always', 'for a year', 'while open', 'if open', 'thousand', 'million', 'k', 'mio', 'leftovers', 'today', 'occasionally', 'mil', 'mensuales', '\u0e1e\u0e31\u0e19', '\u0e25\u0e49\u0e32\u0e19\u0e1a\u0e32\u0e17', 'M gold', 'hundred', 'dozens', '20 a day', 'al d\u00eda', 'cada semana', '\u0e15\u0e48\u0e2d\u0e27\u0e31\u0e19', '{coins', 'days', 'min'];
 		for (const what of more)
 			for (const text of [`5 ${what}`, `5 coins ${what}`]) {
 				if (text === '5 (small)') continue;
 				expect({ text, wrong: !!source(text).wrong, gives: source(text).gives }).toEqual({ text, wrong: true, gives: 5 });
 				expect({ text, wrong: !!readCarries(tidy(text), units).wrong }).toEqual({ text, wrong: true });
 			}
-		for (const text of ['a couple of guests', 'a few', 'a lot of guests', 'a half dozen', 'several', 'some coins', 'half', 'half a coin', 'two thirds', 'twenty coins', 'the rest', 'unlimited', 'free', 'nothing', 'none', '1M gold', '2k', '1e6 coins', '\u0e55 coins', '\u00bd coin', '-5', '+5', '~5', '>5', '5-10', '5..10', '5+', '5coins', 'max 5', 'up to 5', '1 in {Sides}', '3 in 0', '% milk', '5 {A} b', '2 200 g bags']) {
+		for (const text of ['a couple of guests', 'a few', 'a lot of guests', 'a half dozen', 'several', 'some coins', 'half', 'half a coin', 'two thirds', 'a third', 'one fifth', 'a bit', 'little', 'leftovers', 'twenty coins', 'the rest', 'unlimited', 'free', 'nothing', 'none', '1M gold', '2k', '1e6 coins', '\u0e55 coins', '\u00bd coin', '-5', '+5', '~5', '>5', '5-10', '5..10', '5+', '5coins', 'max 5', 'up to 5', '1 in {Sides}', '3 in 0', '% milk', '5 {A} b', '2 200 g bags']) {
 			expect({ text, wrong: !!source(text).wrong }).toEqual({ text, wrong: true });
 			expect({ text, wrong: !!readCarries(tidy(text), units).wrong }).toEqual({ text, wrong: true });
 		}
+		// Behind a number these are things like any other.
+		for (const text of ['3 parts', '2 pairs', '2 bits', '1 share', '1 visit', '5 little fish']) expect({ text, wrong: readCarries(text).wrong ?? source(text).wrong }).toEqual({ text, wrong: undefined });
 		// Every round is every day on some maps, but nobody said so here.
 		for (const text of ['5 every day', '5 daily', '5 a night']) expect({ text, wrong: !!readCarries(tidy(text), units).wrong }).toEqual({ text, wrong: true });
 		for (const text of ['about 5', 'only 5']) expect([text, readSource(text).wrong, !!readSource(text, units, true).wrong]).toEqual([text, undefined, true]);

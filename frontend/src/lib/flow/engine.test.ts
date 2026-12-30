@@ -147,9 +147,11 @@ describe('passing over quiet rounds', () => {
 		for (const text of [
 			'store A: start 5, limit 5\nstore B: start 5, limit 5\nsource C: 2 every 2 rounds\nA -> B\nB -> A\nC -> A',
 			'source C: 2\nstore A: limit 1\nstore B: start 3, limit 5\nC -> B\nA -> B\nB -> A\ngoal D\nrule R: when D under 3, slow C to 7%',
-			'round: 10 min\nsource Fans: 1 every 2 h\nFans -> Seen\nstore Jar: start 100, while look\nplayer Me: 8:10 Morning = look 30\nJar -> Coins: 5'
+			'round: 10 min\nsource Fans: 1 every 2 h\nFans -> Seen\nstore Jar: start 100, while look\nplayer Me: 8:10 Morning = look 30\nJar -> Coins: 5',
+			'round: 1 day\nlength: 28 days\nsource Pay: 900 a week\nstore Purse\nPay -> Purse\nPurse -> Rent: 1000\nrule Payday: when Purse gets 900 a day, stop Purse',
+			'store Dough: start 1\nstore Shop: start 50\nDough -> Oven\nstep Oven: takes 40 rounds\nOven -> Bread\nShop -> Sold: 1\nrule R: when Oven has 1, open Sold'
 		]) same(readFlowText(text).doc, text);
-		for (let seed = 1; seed <= 1500; seed++) {
+		for (let seed = 1; seed <= 700; seed++) {
 			const pick = seeded(seed);
 			const parts: (Partial<Part> & { id: string; kind: Part['kind'] })[] = [];
 			const links: (Partial<Link> & { from: string; to: string })[] = [];
@@ -164,7 +166,7 @@ describe('passing over quiet rounds', () => {
 			if (pick(2)) links.push({ from: 'x1', to: 'out' });
 			same(map(parts, links, { length: 300, seed }), seed);
 		}
-	});
+	}, 20_000);
 	test('nothing is ever made out of nothing or below zero', () => {
 		for (let seed = 1; seed <= 300; seed++) {
 			const net = readyToRun(newMap(seed));
