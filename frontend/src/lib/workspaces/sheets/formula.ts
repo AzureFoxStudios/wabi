@@ -79,17 +79,22 @@ export function asImported(version:CellVersion):Expr|undefined{
     const stored=version.expression;if(!stored||!version.imported||!version.input.includes('^'))return stored;
     let expr=reread.get(stored);if(!expr){try{expr=parseFormula(version.input,{sheets:[]},'',referencesIn(stored));}catch{expr=stored;}reread.set(stored,expr);}return expr;
 }
+const numbered=new WeakMap<Axis[],Map<string,number>>();
+/** Where a row or column lies, without looking through all of them for every formula. */
+function placeOf(list:Axis[]|undefined,id:string):number{if(!list)return -1;let found=numbered.get(list);if(!found||found.size!==list.length)numbered.set(list,found=new Map(list.map((axis,i)=>[axis.id,i])));const place=found.get(id);return place!==undefined&&list[place]?.id===id?place:list.findIndex(axis=>axis.id===id);}
 export function renderFormula(expr:Expr,book:WorkbookSnapshot,currentSheet:string):string{
-    function ref(r:Ref){const sheet=book.sheets.find(s=>s.id===r.sheet),row=sheet?.rows.findIndex(x=>x.id===r.row)??-1,column=sheet?.columns.findIndex(x=>x.id===r.column)??-1;if(!sheet||row<0||column<0)return '#REF!';return(r.sheet===currentSheet?'':`'${sheet.name.replaceAll("'","''")}'!`)+(r.absoluteColumn?'$':'')+columnName(column)+(r.absoluteRow?'$':'')+(row+1);}
+    function ref(r:Ref){const sheet=book.sheets.find(s=>s.id===r.sheet),row=placeOf(sheet?.rows,r.row),column=placeOf(sheet?.columns,r.column);if(!sheet||row<0||column<0)return '#REF!';return(r.sheet===currentSheet?'':`'${sheet.name.replaceAll("'","''")}'!`)+(r.absoluteColumn?'$':'')+columnName(column)+(r.absoluteRow?'$':'')+(row+1);}
+    /** 'Other'!A1:B2 names its sheet once, as people type it. */
+    function block(from:string,to:string):string{const cut=from.lastIndexOf('!')+1;return `${from}:${cut&&from!=='#REF!'&&to.startsWith(from.slice(0,cut))?to.slice(cut):to}`;}
     function whole(e:Expr&{type:'range'}):string{
-        const columns=e.whole==='columns',sheet=book.sheets.find(s=>s.id===e.from.sheet),at=(r:Ref)=>(columns?sheet?.columns.findIndex(x=>x.id===r.column):sheet?.rows.findIndex(x=>x.id===r.row))??-1;
+        const columns=e.whole==='columns',sheet=book.sheets.find(s=>s.id===e.from.sheet),at=(r:Ref)=>columns?placeOf(sheet?.columns,r.column):placeOf(sheet?.rows,r.row);
         const name=(r:Ref)=>((columns?r.absoluteColumn:r.absoluteRow)?'$':'')+(columns?columnName(at(r)):at(r)+1);
         return !sheet||at(e.from)<0||at(e.to)<0?'#REF!':(sheet.id===currentSheet?'':`'${sheet.name.replaceAll("'","''")}'!`)+`${name(e.from)}:${name(e.to)}`;
     }
     // Brackets only where they change the meaning: "=A1*10" comes back as typed, not as "=(A1*10)". Powers get
     // them too where people read them in more than one way: "=-2^2" comes back as "=(-2)^2".
     const strength=(e:Expr)=>e.type==='binary'?STRENGTH[e.op]:e.type==='unary'?SIGN:99;
-    function print(e:Expr):string{switch(e.type){case'value':return typeof e.value==='string'?`"${e.value.replaceAll('"','""')}"`:e.value===null?'0':String(e.value).toUpperCase();case'ref':return ref(e);case'range':return e.whole?whole(e):`${ref(e.from)}:${ref(e.to)}`;
+    function print(e:Expr):string{switch(e.type){case'value':return typeof e.value==='string'?`"${e.value.replaceAll('"','""')}"`:e.value===null?'0':String(e.value).toUpperCase();case'ref':return ref(e);case'range':return e.whole?whole(e):block(ref(e.from),ref(e.to));
         case'unary':{const operand=print(e.value);return e.op+(strength(e.value)<SIGN?`(${operand})`:operand);}
         case'binary':{const p=STRENGTH[e.op],left=print(e.left),right=print(e.right),unclear=e.op==='^'&&strength(e.left)<=SIGN;return(strength(e.left)<p||unclear?`(${left})`:left)+e.op+(strength(e.right)<=p?`(${right})`:right);}
         case'call':return `${e.name}(${e.args.map(arg=>arg.type==='value'&&arg.value===null?'':print(arg)).join(',')})`;}}

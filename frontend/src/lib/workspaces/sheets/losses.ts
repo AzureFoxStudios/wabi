@@ -121,7 +121,7 @@ export function partsOf(zip: Zip): FileParts {
 		}
 		// The first one that fits counts, wherever on the sheet it stands.
 		const rules = found.sort((a, b) => a.priority - b.priority).map(({ area, rule }) => ({ area, rule }));
-		const joined = [...elements(rest, 'mergeCell')].flatMap(({ tag }) => blockOf(attribute(tag, 'ref') ?? '') ?? []), merges = usableMerges(joined);
+		const joined = [...elements(rest, 'mergeCell')].map(({ tag }) => blockOf(attribute(tag, 'ref') ?? '')).filter((one) => one !== null), merges = usableMerges(joined);
 		unmerged += joined.length - merges.length;
 		groups ||= /<(?:\w+:)?(?:row|col)\s[^>]*\boutlineLevel="[1-9]/.test(all);
 		view ||= /<(?:\w+:)?tabColor\s/.test(rest) || [...elements(rest, 'sheetView')].some(({ tag }) => /\s(?:showGridLines|showRowColHeaders)="(?:0|false)"|\srightToLeft="(?:1|true)"/.test(tag) || !['100', '0', undefined].includes(attribute(tag, 'zoomScale')));

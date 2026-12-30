@@ -217,7 +217,7 @@ export const ANSWERS: Group[] = [
 		name: 'Days in a condition',
 		cells: { A1: '2026-12-30', A2: '2026-12-31', B1: '5', B2: '7', C1: '07:30', C2: '08:15', C3: '10:00', D1: '(1,200.50)', D2: '(1)' },
 		rows: rows(
-			['=SUMIF(A1:A2,">=30/12/2026",B1:B2)', 12, 0, 'LibreOffice reads a day only the way its own language writes it.'], ['=SUMIF(A1:A2,">=2026-12-30",B1:B2)', 12], ['=COUNTIF(A1:A2,"<31 Dec 2026")', 1], ['=COUNTIF(A1:A2,"30 Dec 2026")', 1],
+			['=SUMIF(A1:A2,">=30/12/2026",B1:B2)', 12, 0, 'LibreOffice reads a day only the way its own language writes it.'], ['=SUMIF(A1:A2,">=2026-12-30",B1:B2)', 12], ['=COUNTIF(A1:A2,"<31 Dec 2026")', 1, 0, 'As above.'], ['=COUNTIF(A1:A2,"30 Dec 2026")', 1, 0, 'As above.'],
 			['=COUNTIF(A1:A2,">=3/4/2026")', '#VALUE!', 2, 'It could be a day in March or in April. Excel takes the one of the country it runs in, so two people would see two numbers in one shared sheet.'],
 			['=SUM(C1:C3)*24', 25.75], ['=COUNT(C1:C3)', 3], ['=SUM(D1:D2)', -1200.5]
 		)

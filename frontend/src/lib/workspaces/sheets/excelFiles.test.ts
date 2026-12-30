@@ -411,7 +411,8 @@ describe('OpenDocument files hold what they can', () => {
 		codes.forEach((code, i) => { book.type(`A${i + 1}`, '46386.5'); book.look(`A${i + 1}`, lookOfCode(code)); });
 		book.type('B1', `='My; "plan", 2'!A1+1`);
 		const file = await save(book, 'ods'), again = opened(await importBook(file.bytes, 'x.ods'));
-		expect(file.left).toEqual([]);
+		// Only a file brings codes, and this one isn't there any more.
+		expect(file.left).toEqual([{ what: 'elsewhere' }]);
 		for (const [i, code] of codes.slice(0, 7).entries()) { const { code: _, ...look } = lookOfCode(code); expect(again.styleOf(`A${i + 1}`)).toMatchObject(look); }
 		expect(again.styleOf('A8').format).toBe('date');
 		expect(again.shown.value('B1')).toBe(1);
@@ -424,7 +425,7 @@ describe('OpenDocument files hold what they can', () => {
 		book.look('A1', lookOfCode('"abc'));
 		book.type('A2', '5');
 		book.look('A2', lookOfCode('[>100]0;0.0'));
-		expect((await save(book, 'ods')).left.map(({ what }) => what)).toEqual(['formats']);
+		expect((await save(book, 'ods')).left.map(({ what }) => what)).toEqual(['elsewhere', 'formats']);
 	});
 	test('three ways to show a number', () => {
 		const said = openStyle('0;-0;"none"', 'N1')!;

@@ -1886,9 +1886,9 @@
       "protected_formula": "Con esto cambiaría una fórmula protegida. Solo el propietario puede hacerlo.",
       "move_apart": "Una fórmula usa estas celdas como un solo bloque. Con este orden o filtro quedarían colocadas de otra manera. Muestra primero la hoja en su propio orden.",
       "cut_conflict": "Dos personas escribieron a la vez en una de estas celdas. Elige qué entrada se queda y luego córtala.",
-      "too_large": "Con esto la hoja de cálculo sería demasiado grande para compartirla. No se cambió nada.",
+      "too_large": "Esta hoja de cálculo compartida está llena: con todo su historial de cambios sería demasiado grande para su servidor. No se cambió nada. Guárdala como archivo de Excel y ábrelo para seguir.",
       "formula_too_long": "Con esto la fórmula de {cell} sería demasiado larga. No se cambió nada.",
-      "order_too_large": "Habría que volver a escribir {count} fórmulas y la hoja de cálculo sería demasiado grande para compartirla. El orden se queda solo en tu vista.",
+      "formula_open": "Dos personas escribieron a la vez fórmulas distintas en {cell}. Elige primero cuál se queda.",
       "order_apart_title": "¿Aplicar este orden para todos?",
       "order_apart": "{count, plural, one {La fórmula de {cells} abarca filas que quedarán separadas. Después contará otras filas.} other {# fórmulas abarcan filas que quedarán separadas: {cells}. Después contarán otras filas.}}",
       "order_apart_yes": "Aplicar el orden"

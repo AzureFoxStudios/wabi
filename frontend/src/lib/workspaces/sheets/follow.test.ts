@@ -3,7 +3,7 @@ import * as Y from 'yjs';
 import { calculate } from './calculate';
 import { carried, followMove, followOrder, followRemoval, type Followed } from './follow';
 import { cellKey, columnIndex, heads, type CellVersion } from './formula';
-import { rehearse } from './rehearsal';
+import { asOneStep, rehearse } from './rehearsal';
 import { limitTo } from './sharedLimits';
 import { addSheet, axes, initialize, inputOf, orderedSheets, removeAxis, reorderRows, setCell, setCells, snapshot, versions } from './model';
 
@@ -37,7 +37,7 @@ function book(cells: Record<string, string>, more: Record<string, string> = {}) 
 			write(formulas);
 			return apart.length;
 		},
-		remove(kind: 'rows' | 'columns', name: string) { const place = at(name), id = kind === 'rows' ? place.row : place.column; write(followRemoval(snapshot(data), place.sheet, kind, id)); removeAxis(data, place.sheet, kind, id, {}); },
+		remove(kind: 'rows' | 'columns', name: string) { const place = at(name), id = kind === 'rows' ? place.row : place.column; write(followRemoval(snapshot(data), place.sheet, kind, id).formulas); removeAxis(data, place.sheet, kind, id, {}); },
 		/** "Keep this order for everybody": the rows that are there now, by number, from top to bottom. */
 		order(...rows: number[]) {
 			const all = axes(orderedSheets(data)[0].value, 'rows').map(({ id }) => id), ids = [...rows.map((row) => all[row - 1]), ...all.slice(rows.length)];
@@ -103,7 +103,7 @@ test('a last result from a file goes along, and formulas nobody touches are left
 	expect(made.text('C1')).toBe('=ROMAN(B1)');
 	setCell(data, place.sheet, place.row, place.column, '=ROMAN(SUM(B2:B3))', {}, { expression: { type: 'call', name: 'ROMAN', args: [expression] }, cached: 'VI', imported: true });
 	one.put('C3', '=B1');
-	const followed = followRemoval(snapshot(data), place.sheet, 'rows', one.at('B3').row).get(place.sheet)!;
+	const followed = followRemoval(snapshot(data), place.sheet, 'rows', one.at('B3').row).formulas.get(place.sheet)!;
 	expect(followed.map(({ input }) => input).sort()).toEqual(['=ROMAN(SUM(B2:B2))', '=SUM(B2:B2)']);
 	expect(followed.find(({ input }) => input.includes('ROMAN'))!.keep).toMatchObject({ cached: 'VI', imported: true });
 });
@@ -158,7 +158,7 @@ test('nothing falls out of a sum and nothing foreign gets in when its last or fi
 	expect([pair.text('C1'), pair.value('C1')]).toEqual(['=SUM(B1:B5)', 15]);
 	const up = book({ B1: '1', B4: '8', C1: '=SUM(B1:B4)' });
 	up.move(['B4'], ['B2']);
-	expect([up.text('C1'), up.value('C1')]).toEqual(['=SUM(B1:B2)', 9]);
+	expect([up.text('C1'), up.value('C1')]).toEqual(['=SUM(B1:B4)', 9]);
 });
 test('cells that move in a filtered or sorted view take the sum along only if they still lie together', () => {
 	const cut = book({ B1: '1', B2: '100', B3: '4', D5: '=SUM(B1:B3)' });
@@ -203,7 +203,7 @@ test('an empty sum stays empty in a new order', () => {
 });
 test('ranges that are read row by row follow a new order together, or Wabi asks', () => {
 	const names = { A1: 'Food', A2: 'Rent', A3: 'Zoo', B2: '20' };
-	for (const formula of ['=SUMIF(A1:A2,"Rent",B1:B2)', '=SUMIF(A1:A2,"Rent",B1)', '=SUMIFS(B1:B2,A1:A2,"Rent")', '=INDEX(B1:B2,MATCH("Rent",A1:A2,0))', '=XLOOKUP("Rent",A1:A2,B1:B2)']) {
+	for (const formula of ['=INDEX(B1:B2,IFERROR(MATCH("Rent",A1:A2,0),1))', '=SUMIF(A1:A2,"Rent",B1:B2)', '=SUMIF(A1:A2,"Rent",B1)', '=SUMIFS(B1:B2,A1:A2,"Rent")', '=INDEX(B1:B2,MATCH("Rent",A1:A2,0))', '=XLOOKUP("Rent",A1:A2,B1:B2)']) {
 		const one = book({ ...names, D9: formula });
 		expect([formula, one.value('D9')]).toEqual([formula, 20]);
 		expect([formula, one.order(3, 2, 1), one.value('D9')]).toEqual([formula, 0, 20]);
@@ -213,6 +213,35 @@ test('ranges that are read row by row follow a new order together, or Wabi asks'
 	expect(crooked.order(3, 2, 1)).toBe(1);
 	const still = book({ A1: 'Food', A2: 'Rent', B2: '5', B3: '20', A6: '2', A7: '1', D9: '=SUMIF(A1:A2,"Rent",B2:B3)' });
 	expect(still.order(1, 2, 3, 4, 5, 7, 6)).toBe(0);
+});
+test('each formula by itself goes the way of its whole rows', () => {
+	const two = book({ A1: 'Food', A2: 'Rent', A3: 'Zoo', B2: '20', D8: '=MATCH("Rent",A1:A2,0)', D9: '=INDEX(B1:B2,D8)' });
+	expect([two.order(3, 2, 1), two.value('D9')]).toEqual([0, 20]);
+	const cross = book({ B1: 'Jan', C1: 'Feb', A2: 'x', B2: '1', C2: '2', A3: 'y', B3: '4', C3: '5', D9: '=INDEX(B2:C3,MATCH("y",A2:A3,0),MATCH("Feb",B1:C1,0))' });
+	expect([cross.value('D9'), cross.order(1, 3, 2), cross.value('D9')]).toEqual([5, 0, 5]);
+	const short = book({ A1: 'x', A2: 'y', A3: 'x', B1: '1', B2: '2', B3: '4', B4: '8', B5: '16', D9: '=SUMIF(A1:A3,"x",B2:B2)' });
+	expect([short.value('D9'), short.order(1, 2, 3, 5, 4)]).toEqual([10, 1]);
+	const empty = { A1: '10', A2: '30', A3: '20', A6: '99' };
+	for (const formula of ['=COUNTIF(A1:A4,"")', '=COUNTIF(A1:A4,"<>10")', '=SUM(A1:A4)/ROWS(A1:A4)']) expect([formula, book({ ...empty, C9: formula }).order(1, 3, 2, 6, 4, 5)]).toEqual([formula, 1]);
+	expect(book({ ...empty, C9: '=COUNTIF(A1:A4,"")' }).order(1, 3, 2, 5, 6, 4)).toBe(0);
+});
+test('whatever order comes: the same result, or a question', () => {
+	let seed = 7;
+	const random = (below: number) => { seed = (seed * 1103515245 + 12345) % 2 ** 31; return Math.floor((seed / 2 ** 31) * below); };
+	let asked = 0;
+	for (let round = 0; round < 150; round++) {
+		const cells: Record<string, string> = {}, low = 1 + random(3), high = low + 1 + random(3), a = `A${low}:A${high}`, b = `B${low}:B${high}`;
+		for (let row = 1; row <= 7; row++) { if (random(3)) { cells[`A${row}`] = 'xyz'[random(3)]; cells[`C${row}`] = `only ${row}`; } if (random(3)) cells[`B${row}`] = String(2 ** random(9)); }
+		const formulas = [`=SUM(${b})`, `=SUMIF(${a},"x",${b})`, `=SUMIF(${a},"x",B${low})`, `=COUNTIF(${b},"")`, `=SUMIFS(${b},${a},"y",${b},"<20")`, `=IFERROR(INDEX(${b},MATCH("only ${high}",C${low}:C${high},0)),-1)`, `=ROWS(${b})`, `=MAX(${b})`];
+		formulas.forEach((formula, i) => { cells[`${'DEFGHIJK'[i]}20`] = formula; });
+		const one = book(cells), names = formulas.map((_, i) => `${'DEFGHIJK'[i]}20`), was = names.map((name) => one.value(name));
+		const rows = [1, 2, 3, 4, 5, 6, 7];
+		for (let swaps = 1 + random(3); swaps > 0; swaps--) { const i = random(7), j = random(7); [rows[i], rows[j]] = [rows[j], rows[i]]; }
+		if (one.order(...rows)) asked++;
+		else expect([round, rows, names.map((name) => one.value(name))]).toEqual([round, rows, was]);
+	}
+	expect(asked).toBeGreaterThan(20);
+	expect(asked).toBeLessThan(140);
 });
 test('… and a move', () => {
 	const table = { A1: 'Food', A2: 'Rent', A3: 'Bus', B1: '10', B2: '20', B3: '40' };
@@ -229,19 +258,37 @@ test('… and a move', () => {
 		const mixed = book({ ...table, D9: formula });
 		expect([formula, mixed.move(['B1', 'B2', 'B3'], ['F2', 'F3', 'F1'])]).toEqual([formula, 1]);
 	}
-	const both = book({ ...table, D9: '=SUMIF(A1:A3,"Rent",B1:B3)' });
-	expect([both.move(['A1', 'B1', 'A2', 'B2', 'A3', 'B3'], ['F2', 'G2', 'F3', 'G3', 'F1', 'G1']), both.value('D9')]).toEqual([0, 20]);
 });
-test('a sum follows everything that was in it, and takes its empty cells along', () => {
+test('a list that moves takes the room below it along, and anything else stays as in Excel', () => {
 	const one = book({ A1: '1', A2: '2', C1: '=SUM(A1:A3)', C2: '=SUM(A1:A2)' });
 	expect(one.move(['A1', 'A2'], ['D1', 'D2'])).toBe(0);
 	expect([one.text('C1'), one.value('C1'), one.text('C2')]).toEqual(['=SUM(D1:D3)', 3, '=SUM(D1:D2)']);
-	const middle = book({ A2: '2', C1: '=SUM(A1:A3)' });
-	expect([middle.move(['A2'], ['D5']), middle.text('C1'), middle.value('C1')]).toEqual([0, '=SUM(D4:D6)', 2]);
-	const edge = book({ A2: '2', C1: '=SUM(A1:A3)' });
-	expect([edge.move(['A2'], ['D1']), edge.text('C1'), edge.value('C1')]).toEqual([0, '=SUM(D1:D1)', 2]);
 	const beside = book({ A1: '1', A2: '2', D3: '9', C1: '=SUM(A1:A3)' });
 	expect([beside.move(['A1', 'A2'], ['D1', 'D2']), beside.text('C1'), beside.value('C1')]).toEqual([0, '=SUM(D1:D2)', 3]);
+	// The only number of a longer list, put somewhere else in it or beside it.
+	const only = book({ B5: '10', B13: '=SUM(B1:B12)' });
+	only.move(['B5'], ['B6']);
+	only.put('B3', '7');
+	expect([only.text('B13'), only.value('B13')]).toEqual(['=SUM(B1:B12)', 17]);
+	only.move(['B3', 'B4', 'B5', 'B6'], ['B7', 'B8', 'B9', 'B10']);
+	expect([only.text('B13'), only.value('B13')]).toEqual(['=SUM(B1:B12)', 17]);
+	const away = book({ B5: '10', B13: '=SUM(B1:B12)' });
+	away.move(['B5'], ['C5']);
+	expect([away.text('B13'), away.value('B13')]).toEqual(['=SUM(B1:B12)', 0]);
+	const inside = book({ A1: 'x', A2: 'y', A3: 'z', B2: '10', C9: '=SUMIF(A1:A3,"z",B1:B3)', B4: '=SUM(B1:B3)' });
+	expect([inside.move(['B2'], ['B3']), inside.value('C9'), inside.value('B4')]).toEqual([0, 10, 10]);
+	const free = book({ A1: 'x', A2: 'y', B2: '10', D1: '=SUMIF(A1:A3,"y",B1:B3)' });
+	expect([free.move(['B2'], ['F1']), free.value('D1')]).toEqual([0, 0]);
+	const place = book({ A2: '10', A3: '20', C1: '=INDEX(A1:A3,2)', C2: '=MATCH(20,A1:A3,0)' });
+	expect([place.move(['A2', 'A3'], ['A4', 'A5']), place.text('C1')]).toEqual([0, '=INDEX(A1:A5,2)']);
+});
+test('no cell counts twice in one formula, and one that stays where it was still belongs to its block', () => {
+	const one = book({ A1: '1', A2: '2', A3: '4', C1: '=SUM(A1:A3)+A5', C2: '=SUM(A1:A3,A5:A6)' });
+	expect([one.value('C1'), one.value('C2')]).toEqual([7, 7]);
+	one.move(['A3'], ['A5']);
+	expect([one.value('C1'), one.value('C2')]).toEqual([7, 7]);
+	const sorted = book({ B5: '1', B6: '2', D1: '=SUM(B5:B6)' });
+	expect([sorted.move(['B5', 'B6'], ['B7', 'B6']), sorted.value('D1')]).toEqual([0, 3]);
 });
 test('a cut cell stays what it was', () => {
 	const one = book({ D1: '=SUM(A1:A3)', D2: '=ISTEXT(B1)' });
@@ -265,7 +312,16 @@ test('a cut cell stays what it was', () => {
 });
 test('cells put down where they came from have not moved', () => {
 	const one = book({ ...numbers, C1: '=B1*2' }), place = one.at('B1');
-	expect(followMove(snapshot(one.data), place.sheet, [place], [place])).toEqual({ formulas: new Map(), apart: [] });
+	expect(followMove(snapshot(one.data), place.sheet, [place], [place])).toEqual({ formulas: new Map(), apart: [], open: [] });
+});
+test('a formula two people wrote at once is named, never changed or passed over', () => {
+	const one = book({ B1: '1', B2: '2', B3: '50' }), place = one.at('D9');
+	one.put('D9', '=SUM(B1:B2)');
+	setCell(one.data, place.sheet, place.row, place.column, '=SUM(B1:B2)*1', {}, undefined, []);
+	const ids = axes(orderedSheets(one.data)[0].value, 'rows').map(({ id }) => id), was = snapshot(one.data);
+	expect(followOrder(was, place.sheet, [ids[0], ids[2], ids[1], ...ids.slice(3)]).open).toEqual([place]);
+	expect(followOrder(was, place.sheet, [...ids.slice(0, 5), ids[6], ids[5], ...ids.slice(7)]).open).toEqual([]);
+	expect(followMove(was, place.sheet, ['B1', 'B2'].map((name) => one.at(name)), ['F1', 'F2'].map((name) => one.at(name))).open).toEqual([place]);
 });
 test('thousands of running totals follow without counting every cell of each', () => {
 	const doc = new Y.Doc(), data = doc.getMap<unknown>('data');
@@ -281,19 +337,42 @@ test('thousands of running totals follow without counting every cell of each', (
 	const before = snapshot(data), start = performance.now();
 	followMove(before, id, [{ row: line[0].id, column: columns[0].id }], [{ sheet: id, row: line[0].id, column: columns[5].id }]);
 	followMove(before, id, line.slice(0, 1000).map((row) => ({ row: row.id, column: columns[0].id })), line.slice(0, 1000).map((row) => ({ sheet: id, row: row.id, column: columns[5].id })));
-	expect(performance.now() - start).toBeLessThan(5000);
+	const totals = structuredClone(before), above = totals.sheets[0];
+	for (const versions of Object.values(above.cells)) for (const version of versions) if (version.expression) version.expression = { type: 'call', name: 'SUM', args: [{ type: 'range', from: ref(0, true), to: ref(Math.max(0, above.rows.findIndex((row) => version.cell.startsWith(`${row.id}|`)) - 1), false) }] };
+	const again = performance.now();
+	expect(followOrder(totals, id, [...line.filter((_, i) => i % 2), ...line.filter((_, i) => i % 2 === 0)].map((row) => row.id)).apart.length).toBeGreaterThan(3000);
+	expect([again - start < 5000, performance.now() - again < 5000]).toEqual([true, true]);
 });
 test('a change that would stop halfway changes nothing, and one that no longer fits its server neither', () => {
 	const one = book({ A1: '1' }), place = one.at('A1'), was = JSON.stringify(snapshot(one.data));
-	const twice = (data: Y.Map<unknown>) => { setCell(data, place.sheet, place.row, place.column, '2', {}); setCell(data, place.sheet, place.row, place.column, 'x'.repeat(9000), {}); };
-	expect(() => rehearse(one.data, false, twice, new Error('full'))).toThrow('cell_long');
+	const write = (input: string) => (data: Y.Map<unknown>) => setCell(data, place.sheet, place.row, place.column, input, {});
+	expect(() => rehearse(one.data, (data) => { write('2')(data); write('x'.repeat(9000))(data); })).toThrow('cell_long');
+	const ops = (data: Y.Map<unknown>) => orderedSheets(data)[0].value.get('ops') as Y.Map<unknown>, many = (data: Y.Map<unknown>) => { ops(data).set('many', Array(300_000).fill(0)); };
+	expect(() => rehearse(one.data, many)).not.toThrow();
 	limitTo(one.data, null);
-	expect(() => rehearse(one.data, true, (data) => setCell(data, place.sheet, place.row, place.column, '2', {}), new Error('full'))).not.toThrow();
-	expect(() => rehearse(one.data, true, (data) => setCell(data, place.sheet, place.row, place.column, '=TODAY()', {}), new Error('full'))).toThrow('functions');
-	const many = (data: Y.Map<unknown>) => { (orderedSheets(data)[0].value.get('ops') as Y.Map<unknown>).set('many', Array(300_000).fill(0)); };
-	expect(() => rehearse(one.data, true, many, new Error('full'))).toThrow('full');
-	expect(() => rehearse(one.data, false, many, new Error('full'))).not.toThrow();
+	expect(() => rehearse(one.data, write('2'))).not.toThrow();
+	expect(() => rehearse(one.data, write('=TODAY()'))).toThrow('functions');
+	expect(() => rehearse(one.data, many)).toThrow('full');
 	expect(JSON.stringify(snapshot(one.data))).toBe(was);
+	// Every single change asks as well.
+	many(one.data);
+	expect(() => write('3')(one.data)).toThrow('full');
+	expect(() => setCells(one.data, place.sheet, [{ row: place.row, column: place.column, input: '' }], {})).toThrow('full');
+});
+test('a long change is one step for Undo and a small one is one piece for the others', async () => {
+	const one = book({ A1: '1' }), place = one.at('A1'), origin = {}, undo = new Y.UndoManager(one.data, { trackedOrigins: new Set([origin]), captureTimeout: 1 });
+	const write = (data: Y.Map<unknown>) => { setCell(data, place.sheet, place.row, place.column, '2', origin); const until = performance.now() + 30; while (performance.now() < until); setCell(data, place.sheet, place.row, place.column, '3', origin); };
+	let pieces = 0;
+	one.data.doc!.on('update', () => pieces++);
+	asOneStep(one.data, undo, origin, 9999, write);
+	expect([one.text('A1'), pieces]).toEqual(['3', 2]);
+	undo.undo();
+	expect(one.text('A1')).toBe('1');
+	pieces = 0;
+	asOneStep(one.data, undo, origin, 2, write);
+	expect([one.text('A1'), pieces, undo.captureTimeout]).toEqual(['3', 1, 1]);
+	undo.undo();
+	expect(one.text('A1')).toBe('1');
 });
 test('the newer functions and whole columns keep their pairs as well', () => {
 	const table = { A1: 'Food', A2: 'Rent', A3: 'Bus', B1: '10', B2: '20', B3: '40' };
@@ -322,4 +401,38 @@ test('an imported formula moves to another sheet without turning its texts into 
 	odd.move(['B1'], ['B3']);
 	const goal = odd.at('B3'), [version] = versions(orderedSheets(odd.data)[0].value, goal.row, goal.column);
 	expect([version.cached, version.parseError, version.imported]).toEqual([9, '#UNSUPPORTED!', true]);
+});
+test('whole columns and rows go along when they are cut, and stay when only a piece of them moves', () => {
+	const table = { A1: 'Food', A2: 'Rent', A3: 'Bus', B1: '10', B2: '20', B3: '40' }, rows = Array.from({ length: 100 }, (_, i) => i + 1), column = (letter: string, down = 0) => rows.map((row) => `${letter}${row + down}`);
+	const cut = book({ ...table, D9: '=SUM(B:B)', D10: '=SUMIF(A:A,"Rent",B:B)', D11: '=INDEX(B:B,2)', D12: '=SUM(A:B)', D13: '=SUMIF(A:A,"Rent",B1)' });
+	expect(axes(orderedSheets(cut.data)[0].value, 'rows').length).toBe(100);
+	expect(cut.move(column('B'), column('F'))).toBe(0);
+	expect(['D9', 'D10', 'D11', 'D13'].map((name) => [cut.text(name), cut.value(name)])).toEqual([['=SUM(F:F)', 70], ['=SUMIF(A:A,"Rent",F:F)', 20], ['=INDEX(F:F,2)', 20], ['=SUMIF(A:A,"Rent",F1)', 20]]);
+	const across = book({ A1: '1', B1: '2', A2: '4', A9: '=SUM(1:1)' });
+	across.move(['A1', 'B1'], ['A5', 'B5']);
+	expect([across.text('A9'), across.value('A9')]).toEqual(['=SUM(5:5)', 3]);
+	const piece = book({ ...table, D9: '=SUM(B:B)' });
+	piece.move(['B3'], ['F3']);
+	expect([piece.text('D9'), piece.value('D9')]).toEqual(['=SUM(B:B)', 30]);
+	const within = book({ ...table, D9: '=SUM(B:B)' });
+	within.move(['B3'], ['B8']);
+	expect([within.text('D9'), within.value('D9')]).toEqual(['=SUM(B:B)', 70]);
+	const other = book({ ...table, D9: '=SUM(B:B)' });
+	other.move(['B1', 'B2', 'B3'], ['C4', 'C5', 'C6'], 'Other');
+	expect([other.text('D9'), other.value('D9')]).toEqual(["=SUM('Other'!C:C)", 70]);
+});
+test('a list that lands lower takes its whole columns along only together', () => {
+	const table = { A1: 'Food', A2: 'Rent', B1: '10', B2: '20' }, sumif = '=SUMIF(A:A,"Rent",B:B)';
+	const both = book({ ...table, H1: sumif, H2: '=VLOOKUP("Rent",A:B,2,FALSE)', H3: '=INDEX(B:B,MATCH("Rent",A:A,0))' });
+	expect(both.move(['A1', 'B1', 'A2', 'B2'], ['D4', 'E4', 'D5', 'E5'])).toBe(0);
+	expect(['H1', 'H2', 'H3'].map((name) => [both.text(name), both.value(name)])).toEqual([['=SUMIF(D:D,"Rent",E:E)', 20], ['=VLOOKUP("Rent",D:E,2,FALSE)', 20], ['=INDEX(E:E,MATCH("Rent",D:D,0))', 20]]);
+	expect(book({ ...table, H1: sumif }).move(['B1', 'B2'], ['E4', 'E5'])).toBe(1);
+	expect(book({ ...table, H1: '=INDEX(B:B,2)' }).move(['B1', 'B2'], ['E4', 'E5'])).toBe(1);
+	const order = book({ ...table, H9: sumif, H10: '=SUM(1:2)' });
+	expect([order.order(2, 1), order.text('H9'), order.value('H9'), order.text('H10'), order.value('H10')]).toEqual([0, sumif, 20, '=SUM(1:2)', 30]);
+});
+test('a row that goes takes nothing out of a sum but itself', () => {
+	const one = book({ A1: '1', A2: '2', A3: '4', C1: '=SUM(A2:A3)', C2: '=SUM(A:A)' }, { A1: "=SUM('Sheet 1'!A1:A3)" });
+	one.remove('rows', 'A3');
+	expect([one.text('C1'), one.text('C2'), one.value('C2'), one.text('A1', 'Other'), one.value('A1', 'Other')]).toEqual(['=SUM(A2:A2)', '=SUM(A:A)', 3, "=SUM('Sheet 1'!A1:A2)", 3]);
 });
