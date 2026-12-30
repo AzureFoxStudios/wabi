@@ -1,4 +1,4 @@
-import { writable, type Writable } from 'svelte/store';
+import { get, writable, type Writable } from 'svelte/store';
 import { getAuthToken, authSessionGeneration, onAuthSessionCleared, getStoredDbUserId } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
 import { fetchChannel } from './api/channelAccess';
@@ -17,6 +17,9 @@ export interface GalleryFeedback {
 	createdAtMicros: number;
 	isDeleted: boolean;
 }
+
+/** What went wrong, for the viewer to say in the person's own language. The cause goes to the console. */
+export type GalleryFeedbackFault = 'load' | 'add' | 'delete' | 'session' | 'context';
 
 /** A lightbox composer's unsent marker + text for one work. */
 export interface FeedbackDraftSnapshot {
@@ -56,7 +59,9 @@ export interface GalleryFeedbackDeps {
 export interface GalleryFeedbackSession {
 	feedbackItems: Writable<GalleryFeedback[]>;
 	feedbackLoading: Writable<boolean>;
-	feedbackError: Writable<string | null>;
+	feedbackError: Writable<GalleryFeedbackFault | null>;
+	/** The list of the work on screen is here, so what it lacks is not there. */
+	feedbackListed: Writable<boolean>;
 	onRetired: (listener: () => void) => () => void;
 	load: (channelId: string, workId: string) => Promise<void>;
 	add: (
@@ -130,9 +135,10 @@ function normalizeFeedback(raw: Record<string, unknown>): GalleryFeedback {
 	};
 }
 
-function normalizeFeedbackList(data: unknown): GalleryFeedback[] {
-	const rows = Array.isArray(data) ? data : (data as { feedback?: unknown })?.feedback;
-	if (!Array.isArray(rows)) return [];
+/** The comments in an answer; null when it holds no list, which is not the same as an empty one. */
+function readFeedbackList(data: unknown): GalleryFeedback[] | null {
+	const rows = Array.isArray(data) ? data : (data as { feedback?: unknown } | null)?.feedback;
+	if (!Array.isArray(rows)) return null;
 	return rows
 		.filter((row): row is Record<string, unknown> => typeof row === 'object' && row !== null)
 		.map(normalizeFeedback);
@@ -157,15 +163,31 @@ export function createGalleryFeedbackSession(
 	const deps: GalleryFeedbackDeps = { ...defaultDeps(), ...overrides };
 	const feedbackItems = writable<GalleryFeedback[]>([]);
 	const feedbackLoading = writable<boolean>(false);
-	const feedbackError = writable<string | null>(null);
+	const feedbackError = writable<GalleryFeedbackFault | null>(null);
+	const feedbackListed = writable(false);
 
 	let disposed = false;
 	let retirement = 0;
+	/** Counts the lists that arrived. */
+	let listings = 0;
 	let ownedScope: CapturedScope | null = null;
 	const retirementListeners = new Set<() => void>();
 	let seq = 0;
 	let currentKey: string | null = null;
 	let loadedKey: string | null = null;
+	/** Deleted here. A list that was read before that and arrives after it must not bring them back. */
+	const deleted = new Set<string>();
+
+	/** The comments as the server just listed them. An older list that is still on its way counts no more. */
+	function show(key: string, rows: GalleryFeedback[]): void {
+		seq += 1;
+		listings += 1;
+		loadedKey = key;
+		feedbackListed.set(true);
+		feedbackItems.set(rows.filter((row) => !deleted.has(row.feedbackId)));
+		feedbackError.set(null);
+		feedbackLoading.set(false);
+	}
 
 	function capture(channelId: string, workId: string): CapturedScope {
 		const server = deps.server();
@@ -201,12 +223,14 @@ export function createGalleryFeedbackSession(
 		return before !== null && after !== null && before === after;
 	}
 
-	function retire(reason: string): void {
+	function retire(reason: GalleryFeedbackFault | null): void {
 		retirement += 1;
 		seq += 1;
 		ownedScope = null;
 		currentKey = null;
 		loadedKey = null;
+		deleted.clear();
+		feedbackListed.set(false);
 		feedbackItems.set([]);
 		feedbackError.set(reason);
 		feedbackLoading.set(false);
@@ -214,17 +238,17 @@ export function createGalleryFeedbackSession(
 	}
 
 	const unsubscribeContext = deps.onContextChanged(() => {
-		if (!disposed) retire('Your context changed. Reload feedback.');
+		if (!disposed) retire('context');
 	});
 	const unsubscribeRevoked = deps.onRevoked((event) => {
 		if (!disposed && event.channelId === ownedScope?.channelId) {
-			retire('Channel access changed. Reload feedback.');
+			retire('context');
 		}
 	});
 	const unsubscribeSessionCleared = deps.onSessionCleared((clearedServer) => {
 		if (disposed) return;
 		if (clearedServer === (ownedScope?.server ?? deps.server())) {
-			retire('Your session changed. Sign in to load feedback.');
+			retire('session');
 		}
 	});
 
@@ -239,9 +263,11 @@ export function createGalleryFeedbackSession(
 		};
 	}
 
-	async function requestFeedback(scope: CapturedScope, init?: RequestInit): Promise<Response> {
+	/** Something about one work's comments; with `feedbackId`, about that one comment. */
+	async function requestFeedback(scope: CapturedScope, init?: RequestInit, feedbackId?: string): Promise<Response> {
 		if (!sessionAlive(scope)) throw new Error('Feedback session retired.');
-		const first = await deps.fetchChannel(scope.channelId, feedbackUrl(scope), {
+		const url = feedbackUrl(scope) + (feedbackId ? `/${encodeURIComponent(feedbackId)}` : '');
+		const first = await deps.fetchChannel(scope.channelId, url, {
 			...init,
 			headers: scopedHeaders(scope, scope.token)
 		});
@@ -257,7 +283,7 @@ export function createGalleryFeedbackSession(
 			refreshed = false;
 		}
 		if (!refreshed || disposed || !sessionAlive(scope)) return first;
-		return deps.fetchChannel(scope.channelId, feedbackUrl(scope), {
+		return deps.fetchChannel(scope.channelId, url, {
 			...init,
 			headers: scopedHeaders(scope, deps.token())
 		});
@@ -274,8 +300,9 @@ export function createGalleryFeedbackSession(
 		if (!scope.token) {
 			if (my !== seq || disposed) return;
 			loadedKey = null;
+			feedbackListed.set(false);
 			feedbackItems.set([]);
-			feedbackError.set('Sign in to load feedback.');
+			feedbackError.set('session');
 			feedbackLoading.set(false);
 			return;
 		}
@@ -283,21 +310,25 @@ export function createGalleryFeedbackSession(
 		feedbackError.set(null);
 		// Clear synchronously so a previous scope's items never render under
 		// the new key while its request is in flight.
-		if (loadedKey !== key) feedbackItems.set([]);
+		if (loadedKey !== key) {
+			feedbackListed.set(false);
+			feedbackItems.set([]);
+		}
 		try {
 			const res = await requestFeedback(scope);
 			if (disposed || my !== seq || currentKey !== key) return;
 			if (!sessionAlive(scope)) return;
 			if (!res.ok) throw new Error(`Failed to load feedback (${res.status}).`);
-			const data = await res.json().catch(() => null);
+			const rows = readFeedbackList(await res.json().catch(() => null));
 			if (disposed || my !== seq || currentKey !== key) return;
 			if (!sessionAlive(scope)) return;
-			feedbackItems.set(normalizeFeedbackList(data));
-			loadedKey = key;
+			if (!rows) throw new Error('Failed to load feedback: the answer holds no list.');
+			show(key, rows);
 		} catch (err) {
 			if (disposed || my !== seq || currentKey !== key) return;
 			if (!sessionAlive(scope)) return;
-			feedbackError.set(err instanceof Error ? err.message : 'Failed to load feedback.');
+			console.error('[gallery] comments did not load', err);
+			feedbackError.set('load');
 		} finally {
 			if (!disposed && my === seq) feedbackLoading.set(false);
 		}
@@ -316,15 +347,20 @@ export function createGalleryFeedbackSession(
 		const key = scopeKey(scope);
 		if (!scope.token) {
 			if (currentKey === null || currentKey === key) {
-				feedbackError.set('Sign in to add feedback.');
+				feedbackError.set('session');
 			}
 			return null;
 		}
+		const here = () => !disposed && sessionAlive(scope) && (currentKey === null || currentKey === key);
+		// The same words can stand there already, from an earlier time.
+		const known = loadedKey === key ? new Set(get(feedbackItems).map((row) => row.feedbackId)) : null;
+		let answered = false;
 		try {
 			const res = await requestFeedback(scope, {
 				method: 'POST',
 				body: JSON.stringify({ comment, xPercent, yPercent })
 			});
+			answered = true;
 			if (disposed || !sessionAlive(scope)) return null;
 			if (!res.ok) throw new Error(`Failed to add feedback (${res.status}).`);
 			const data = await res.json().catch(() => null);
@@ -334,18 +370,33 @@ export function createGalleryFeedbackSession(
 				((data as { feedbackId: string }).feedbackId.length > 0)
 					? (data as { feedbackId: string }).feedbackId
 					: null;
-			// The follow-up reload belongs to the saving view only. If the
+			// The answer brings the list along. It belongs to the saving view only: if the
 			// user navigated on, the new view's own load owns the list.
-			if (currentKey === key) await load(channelId, workId);
+			const rows = readFeedbackList(data);
+			if (currentKey === key) {
+				if (rows) show(key, rows);
+				else await load(channelId, workId);
+			}
 			return sessionAlive(scope) ? id : null;
 		} catch (err) {
-			if (!disposed && sessionAlive(scope) && (currentKey === null || currentKey === key)) {
-				feedbackError.set(err instanceof Error ? err.message : 'Failed to add feedback.');
+			if (!here()) return null;
+			console.error('[gallery] a comment was not sent', err);
+			if (!answered) {
+				// It may have arrived all the same. Look before asking for it a second time.
+				const before = listings;
+				await load(channelId, workId);
+				if (!here()) return null;
+				const near = (a: number, b: number) => Math.abs(a - b) < 0.01;
+				const sent = known && listings > before && get(feedbackItems).find((row) =>
+					!known.has(row.feedbackId) && row.comment === comment && String(row.authorUserId) === scope.account && near(row.xPercent, xPercent) && near(row.yPercent, yPercent));
+				if (sent) return sent.feedbackId;
 			}
+			feedbackError.set('add');
 			return null;
 		}
 	}
 
+	/** Delete a comment. True when it is gone; it leaves the list at once, without reading that again. */
 	async function remove(channelId: string, workId: string, feedbackId: string): Promise<boolean> {
 		if (disposed || !channelId || !workId || !feedbackId) return false;
 		const scope = capture(channelId, workId);
@@ -353,23 +404,25 @@ export function createGalleryFeedbackSession(
 		const key = scopeKey(scope);
 		if (!scope.token) {
 			if (currentKey === null || currentKey === key) {
-				feedbackError.set('Sign in to delete feedback.');
+				feedbackError.set('session');
 			}
 			return false;
 		}
 		try {
-			const first = await deps.fetchChannel(
-				scope.channelId,
-				`${feedbackUrl(scope)}/${encodeURIComponent(feedbackId)}`,
-				{ method: 'DELETE', headers: scopedHeaders(scope, scope.token) }
-			);
+			const res = await requestFeedback(scope, { method: 'DELETE' }, feedbackId);
 			if (disposed || !sessionAlive(scope)) return false;
-			if (!first.ok) throw new Error(`Failed to delete feedback (${first.status}).`);
-			if (currentKey === key) await load(channelId, workId);
+			// 404: it was deleted already, by an earlier press whose answer got lost or on another device.
+			if (!res.ok && res.status !== 404) throw new Error(`Failed to delete feedback (${res.status}).`);
+			deleted.add(feedbackId);
+			if (currentKey === key) {
+				feedbackItems.update((items) => items.filter((item) => item.feedbackId !== feedbackId));
+				if (get(feedbackError) === 'delete') feedbackError.set(null);
+			}
 			return true;
 		} catch (err) {
 			if (!disposed && sessionAlive(scope) && (currentKey === null || currentKey === key)) {
-				feedbackError.set(err instanceof Error ? err.message : 'Failed to delete feedback.');
+				console.error('[gallery] a comment was not deleted', err);
+				feedbackError.set('delete');
 			}
 			return false;
 		}
@@ -377,7 +430,7 @@ export function createGalleryFeedbackSession(
 
 	function dispose(): void {
 		if (disposed) return;
-		retire('');
+		retire(null);
 		disposed = true;
 		retirementListeners.clear();
 		unsubscribeContext();
@@ -393,6 +446,7 @@ export function createGalleryFeedbackSession(
 		feedbackItems,
 		feedbackLoading,
 		feedbackError,
+		feedbackListed,
 		onRetired: (listener) => {
 			retirementListeners.add(listener);
 			return () => { retirementListeners.delete(listener); };

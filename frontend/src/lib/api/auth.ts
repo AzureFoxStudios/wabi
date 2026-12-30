@@ -2,9 +2,9 @@ import { clearUploadLinks } from '../fileLinks/uploadLinkStore';
 import type { Message } from '../socket-types';
 import type { AuthResponse, FollowedChannelPollChannelResult as SharedFollowedChannelPollChannelResult, FollowedChannelPollRequest, FollowedChannelPollResponse as SharedFollowedChannelPollResponse, UserSettingsPayload, UserSettingsResponse } from '../../../../shared/userContracts';
 import { authStore } from '../authStore';
-import { getApiBase, getApiBaseFor, fetchWithTimeout, safeJsonParse } from './utils';
+import { getApiBase, getApiBaseFor, fetchWithTimeout, PATIENT_TIMEOUT_MS, RequestTimeoutError, safeJsonParse } from './utils';
 import { requestStepupToken } from './stepup';
-import { ensureFreshAccessToken, setRefreshToken } from './authRefresh';
+import { ensureFreshAccessToken, setRefreshToken, signInIsOver } from './authRefresh';
 import { authSessionGeneration, getAuthToken, persistRememberedAuthAfterRefresh, setAuthToken } from '../authSession';
 import { getServerUrl, normalizeServerUrl } from '../serverUrl';
 import { keepDeviceProof, signInRequest } from '../deviceProof';
@@ -15,24 +15,31 @@ export type FollowedChannelPollResponse = SharedFollowedChannelPollResponse<Mess
 
 export type StarterChannel = { name: string; kind: 'text' | 'voice' };
 
+/** The status goes with it: "not this password" and "not now" are different things to whoever asks. */
+const refusal = (status: number, words: string) => Object.assign(new Error(words), { status });
+
 export async function register(username: string, password: string, handle?: string, starterChannels?: StarterChannel[], defaultRetention?: string): Promise<AuthResponse> {
 	const res = await fetchWithTimeout(`${getApiBase()}/api/auth/register`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ username, password, handle, starterChannels, defaultRetention })
+		body: JSON.stringify({ username, password, handle, starterChannels, defaultRetention }),
+		timeoutMs: PATIENT_TIMEOUT_MS
 	});
 
 	if (!res.ok) {
 		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(error.error || 'Registration failed');
+		// Something in front of the server gave up on it, and the server may have made the account.
+		if (!error.error && res.status >= 502) throw new RequestTimeoutError();
+		throw refusal(res.status, error.error || 'Registration failed');
 	}
 
 	try {
 		const account = await res.json();
 		keepDeviceProof(account);
 		return account;
-	} catch {
-		throw new Error('Invalid response from server during registration');
+	} catch (error) {
+		// Cut off in the middle, or no answer of Wabi's at all.
+		throw error instanceof SyntaxError ? new Error('Invalid response from server during registration') : new RequestTimeoutError();
 	}
 }
 
@@ -40,7 +47,8 @@ export async function joinAsGuest(username: string): Promise<AuthResponse> {
 	const res = await fetchWithTimeout(`${getApiBase()}/api/auth/guest`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ username })
+		body: JSON.stringify({ username }),
+		timeoutMs: PATIENT_TIMEOUT_MS
 	});
 	if (!res.ok) {
 		const error = (await safeJsonParse(res)) as Record<string, any>;
@@ -58,12 +66,13 @@ export async function login(username: string, password: string): Promise<AuthRes
 	const res = await signInRequest(server, (proof) => fetchWithTimeout(`${getApiBase()}/api/auth/login`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json', ...proof },
-		body: JSON.stringify({ username, password })
+		body: JSON.stringify({ username, password }),
+		timeoutMs: PATIENT_TIMEOUT_MS
 	}));
 
 	if (!res.ok) {
 		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(passwordWaitText(res.status, error) || error.error || 'Login failed');
+		throw refusal(res.status, passwordWaitText(res.status, error) || error.error || 'Login failed');
 	}
 
 	try {
@@ -238,7 +247,7 @@ export async function getUserSettings(token: string | null | undefined): Promise
 	});
 
 	if (!res.ok) {
-		if (res.status === 401) {
+		if (res.status === 401 && signInIsOver()) {
 			authStore.setAuthError('Your session has expired. Please log in again.', 'session_expired');
 		}
 		throw new Error('Failed to load settings');
@@ -296,7 +305,7 @@ export async function saveUserSettings(token: string | null | undefined, setting
 	});
 
 	if (!res.ok) {
-		if (res.status === 401) {
+		if (res.status === 401 && signInIsOver()) {
 			authStore.setAuthError('Your session has expired. Please log in again.', 'session_expired');
 		}
 		throw new Error('Failed to save settings');

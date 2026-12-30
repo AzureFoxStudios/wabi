@@ -163,7 +163,7 @@ A risk read from the code, **not run**: the container runs as UID 1000 and the g
 
 None of these were changed in this PR. Items marked *owner* touch security or data-location defaults and need the owner's decision.
 
-1. **No invitation button in the browser app, and no "invite only" on the setup screen.** Add "Create invitation" to the owner's settings (the API, `POST /api/invites`, already exists and is owner-only) and an "Invite only" choice to the setup screen (the `invite` mode already exists in `auth_policy`).
+1. **No invitation button in the browser app, and no "invite only" on the setup screen.** Add "Create invitation" to the owner's settings (the API, `POST /api/invites`, already exists and is owner-only) and an "Invite only" choice to the setup screen (the `invite` mode already exists in `auth_policy`). *The button exists since: Settings › Admin › Who can join, while it is Invite only.*
 2. **Registration is open by default** (*owner*). With no policy saved, anyone who can reach the server registers. Once (1) exists, consider making the setup screen's default "Invite only". Not changed: it is an admission/security default.
 3. **No prebuilt server.** Every path compiles Rust and the frontend (≥10 minutes, a toolchain, and an npm dependency fetched from `cdn.sheetjs.com`). Publish the container image to a registry so Compose pulls instead of builds, and/or attach `wabi-server` binaries to releases, and say so in the guide.
 4. **Silent terminal, misleading empty page.** Print one line at startup with the address to open, the data directory, the log file and "the first account becomes the owner". Answer `503` with a plain message instead of an empty `200` when the frontend was not built.

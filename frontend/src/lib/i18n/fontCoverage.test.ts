@@ -1,40 +1,59 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
-import { inflateSync } from 'node:zlib';
+import { brotliDecompressSync } from 'node:zlib';
 import { basename, dirname, join } from 'node:path';
 import es from './locales/es.json';
 import th from './locales/th.json';
 import { SCRIPT_FONT_FILES, listLanguagePacks } from './packs';
 
-// Coverage is read from the font files themselves (the WOFF1 builds fontsource ships beside the
-// WOFF2 the packs load), not from hand-written ranges. Each file's cmap table lists the code
-// points it draws; a catalog character with no glyph in the faces its language loads fails.
+// Coverage is read from the font files the packs load, not from hand-written ranges. Each file's
+// cmap table lists the code points it draws; a catalog character with no glyph in the faces its language loads fails.
 const NODE_MODULES = join(import.meta.dir, '../../../node_modules');
 const LATIN_BASE = '@fontsource/zen-kaku-gothic-new/latin-400.css'; // ships with the app (fonts.css)
 const LATIN_SERIF = '@fontsource/shippori-mincho/latin-400.css'; // serif titles, also bundled in fonts.css
 
-/** Map a fontsource stylesheet path to its WOFF1 file: <pkg>/files/<pkg>-<subset>-<weight>-normal.woff */
-function woffFor(cssPath: string): string {
+/** Map a fontsource stylesheet path to its font file: <pkg>/files/<pkg>-<subset>-<weight>-normal.woff2 */
+function fontFile(cssPath: string): string {
 	const pkgDir = join(NODE_MODULES, dirname(cssPath));
 	const stem = basename(cssPath, '.css');
-	return join(pkgDir, 'files', `${basename(pkgDir)}-${stem}-normal.woff`);
+	return join(pkgDir, 'files', `${basename(pkgDir)}-${stem}-normal.woff2`);
 }
 
-/** Code points with a glyph in a WOFF1 file (cmap formats 4 and 12). */
-function glyphCodePoints(file: string): Set<number> {
+/** The cmap table of a WOFF2 file. All tables are packed into one Brotli stream, in the order of the list in front. */
+function cmapTable(file: string): Buffer {
 	const b = readFileSync(file);
-	if (b.toString('latin1', 0, 4) !== 'wOFF') throw new Error(`not a WOFF1 file: ${file}`);
-	let cmap: Buffer | null = null;
-	const tables = b.readUInt16BE(12);
-	for (let i = 0; i < tables; i++) {
-		const e = 44 + i * 20;
-		if (b.toString('latin1', e, e + 4) !== 'cmap') continue;
-		const off = b.readUInt32BE(e + 4), comp = b.readUInt32BE(e + 8), orig = b.readUInt32BE(e + 12);
-		const raw = b.subarray(off, off + comp);
-		cmap = comp < orig ? inflateSync(raw) : raw;
+	if (b.toString('latin1', 0, 4) !== 'wOF2') throw new Error(`not a WOFF2 file: ${file}`);
+	let at = 48;
+	/** A number in steps of seven bits; the top bit says that more follow. */
+	const number = () => {
+		let value = 0;
+		let byte: number;
+		do {
+			byte = b[at++];
+			value = value * 128 + (byte & 127);
+		} while (byte & 128);
+		return value;
+	};
+	let start = 0;
+	let cmap: [from: number, to: number] | null = null;
+	for (let left = b.readUInt16BE(12); left > 0; left--) {
+		const flags = b[at++];
+		const tag = flags & 63; // 0 is cmap, 10 and 11 are glyf and loca, 63 spells its name out
+		if (tag === 63) at += 4;
+		let length = number();
+		// These two are normally stored in another form, with a length of its own. For the rest that is marked.
+		const plain = tag === 10 || tag === 11 ? 3 : 0;
+		if (flags >> 6 !== plain) length = number();
+		if (tag === 0) cmap = [start, start + length];
+		start += length;
 	}
 	if (!cmap) throw new Error(`no cmap table in ${file}`);
+	return brotliDecompressSync(b.subarray(at, at + b.readUInt32BE(20))).subarray(...cmap);
+}
 
+/** Code points with a glyph in a font file (cmap formats 4 and 12). */
+function glyphCodePoints(file: string): Set<number> {
+	const cmap = cmapTable(file);
 	const cps = new Set<number>();
 	const subtables = cmap.readUInt16BE(2);
 	for (let s = 0; s < subtables; s++) {
@@ -95,23 +114,23 @@ const typography = readFileSync(join(import.meta.dir, '../../styles/typography.c
 
 describe('language catalogs have glyphs in the faces they load', () => {
 	test('Spanish is drawn by the bundled Latin face', () => {
-		const sans = glyphCodePoints(woffFor(LATIN_BASE));
-		const serif = glyphCodePoints(woffFor(LATIN_SERIF));
+		const sans = glyphCodePoints(fontFile(LATIN_BASE));
+		const serif = glyphCodePoints(fontFile(LATIN_SERIF));
 		expect(undrawn(es, [sans, serif])).toEqual([]);
 	});
 
 	test('Thai is drawn by the Latin face plus the Noto Thai faces the pack loads', () => {
 		const thaiFiles = (SCRIPT_FONT_FILES.thai ?? []).filter((f) => f.endsWith('.css'));
 		expect(thaiFiles.length).toBeGreaterThan(0);
-		const thaiFaces = thaiFiles.map((f) => glyphCodePoints(woffFor(f)));
-		expect(undrawn(th, [glyphCodePoints(woffFor(LATIN_BASE)), ...thaiFaces])).toEqual([]);
+		const thaiFaces = thaiFiles.map((f) => glyphCodePoints(fontFile(f)));
+		expect(undrawn(th, [glyphCodePoints(fontFile(LATIN_BASE)), ...thaiFaces])).toEqual([]);
 	});
 
 	test('every font file a script loads exists in node_modules', () => {
 		for (const files of Object.values(SCRIPT_FONT_FILES)) {
 			for (const file of files ?? []) {
 				expect(existsSync(join(NODE_MODULES, file)), `missing ${file}`).toBe(true);
-				expect(existsSync(woffFor(file)), `missing WOFF1 for ${file}`).toBe(true);
+				expect(existsSync(fontFile(file)), `missing font file of ${file}`).toBe(true);
 			}
 		}
 	});

@@ -190,7 +190,7 @@ describe('a whiteboard whose connection goes away and comes back', () => {
 		expect(dirty()).toBe(false);
 	});
 
-	test('a live change that is refused does not count as an answer to a save', async () => {
+	test('nothing is lost when a live change is refused while a save is under way', async () => {
 		connect();
 		await open('live', [rect('old')]);
 		boardStore.addElement(rect('one'));
@@ -198,8 +198,9 @@ describe('a whiteboard whose connection goes away and comes back', () => {
 		await wait(2100);
 		boardStore.addElement(rect('two'));
 		server.later = server.later.filter(([event]) => event !== 'whiteboard:patch');
-		socket.say('whiteboard:error', { boardId: 'channel:live', code: 'PAYLOAD_TOO_LARGE', message: 'refused' });
+		socket.say('whiteboard:error', { boardId: 'channel:live', code: 'RESTRICTED', message: 'refused' });
 		await wait(2100);
+		// The save can still arrive. Another one would only take the line a second time.
 		expect(saves()).toBe(1);
 		// Somebody else saves first, so the first save is refused as well.
 		others('live', (board) => board.elements.push(rect('theirs')));
@@ -220,6 +221,22 @@ describe('a whiteboard whose connection goes away and comes back', () => {
 		await wait(10_100);
 		expect(ids(kept('dropped').elements)).toEqual(['mine', 'old']);
 		await wait(2100);
+		expect(dirty()).toBe(false);
+	});
+
+	test('a large save is given the time it takes with one bar of signal before the server is asked for the board', async () => {
+		connect();
+		await open('large', [rect('old')]);
+		const asked = () => socket.sent.filter(([event]: [string]) => event === 'whiteboard:join').length;
+		server.slow = true;
+		boardStore.addElement(rect('one', { type: 'text', text: 'x'.repeat(400_000) }));
+		await wait(90_000);
+		expect([saves(), asked()]).toEqual([1, 1]);
+		await wait(20_000);
+		expect([saves(), asked()]).toEqual([1, 2]);
+		catchUp();
+		await wait(2200);
+		expect(ids(kept('large').elements)).toEqual(['old', 'one']);
 		expect(dirty()).toBe(false);
 	});
 
@@ -321,8 +338,9 @@ describe('a whiteboard whose connection goes away and comes back', () => {
 		const { seen } = await open('refused', [rect('old')]);
 		server.refuses = 'READ_ONLY';
 		boardStore.addElement(rect('mine'));
-		await wait(4400);
-		expect(saves()).toBe(1);
+		await wait(30_000);
+		// Once more, after asking the server who may draw here now. Then it waits for the next change.
+		expect(saves()).toBe(2);
 		expect(seen).toEqual(['READ_ONLY']);
 		expect(ids()).toEqual(['mine', 'old']);
 	});
