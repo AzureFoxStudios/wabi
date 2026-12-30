@@ -402,18 +402,18 @@ describe('wabidb video lane receiver display path', () => {
 	});
 });
 
-/** A voice room, seen from the one connection of user 2, whose server leaves pictures out for whoever asks. Its clock is this one. */
-describe('a weak line in a voice room', () => {
+/** A call, seen from the one connection of user 2, whose server leaves pictures out for whoever asks. Its clock is this one. */
+describe('a weak line in a call', () => {
 	let clock = 0;
 	const lanes: WabidbVideoLane[] = [];
 	const time = () => spyOn(performance, 'now').mockImplementation(() => clock);
 	afterEach(() => { for (const lane of lanes.splice(0)) lane.stopAll(); (performance.now as any).mockRestore?.(); });
 
-	function inTheRoom({ olderServer = false } = {}) {
+	function inTheRoom({ olderServer = false, shared = true } = {}) {
 		clock = 10_000;
 		time();
 		const said: any[] = [], asked: string[] = [], voices = { thin: false, stuck: false, look() {}, trial: () => 0, tried() {} };
-		const lane = new WabidbVideoLane({ sessionId: 'channel:c1', userId: '2', shared: () => true, voices: voices as any, jitterBufferTargetMs: 0, socket: {
+		const lane = new WabidbVideoLane({ sessionId: 'channel:c1', userId: '2', shared: () => shared, voices: voices as any, jitterBufferTargetMs: 0, socket: {
 			id: 'sock-self',
 			emit: (_event: string, words: any) => said.push(words),
 			timeout: () => ({ emit: (_event: string, { leaveOut }: any, answer: any) => {
@@ -425,9 +425,9 @@ describe('a weak line in a voice room', () => {
 		lane.begin();
 		return {
 			lane, voices, said, asked,
-			comes(user: string, source: 'camera' | 'screen') {
+			comes(user: string, source: 'camera' | 'screen', at = clock) {
 				const [piece] = splitFrameIntoChunks('channel:c1', user, 0, new Uint8Array([1, 2]), { codec: 'vp8', width: 640, height: 360, keyFrame: true, source });
-				lane.handleRemoteEnvelope({ ...piece, at: clock, senderSocket: `sock-${user}` });
+				lane.handleRemoteEnvelope({ ...piece, at, senderSocket: `sock-${user}` });
 			},
 			hears: (user: string, words: object) => lane.handleRemoteEnvelope({ sessionId: 'channel:c1', userId: user, kind: 'video', seq: 0, payload: '', ended: true, ...words, senderSocket: `sock-${user}` }),
 			during(seconds: number) { for (const end = clock + seconds * 1000; clock < end; clock += 200) (lane as any).goOn(); },
@@ -493,6 +493,51 @@ describe('a weak line in a voice room', () => {
 		hears('5', { room: 2_000, without: ['screen'] }); // they do not get it at all
 		during(1);
 		expect(step('screen').fps).toBe(12);
+	});
+
+	test('with two in the call this end says at once which pieces have come, also when two came the wrong way round', () => {
+		const { said, comes, during, hears } = inTheRoom({ shared: false }), got = () => said.filter((one) => one.got).map((one) => one.got);
+		comes('3', 'camera', 500);
+		expect(got()).toEqual([500]);
+		clock += 20;
+		comes('3', 'camera', 540); comes('3', 'camera', 520);
+		during(1);
+		expect(got()).toEqual([500, 540]);
+		hears('3', { ask: 'full' }); // they were there before
+		clock += 200;
+		comes('3', 'camera', 600);
+		expect(got()).toEqual([500, 540, 600]);
+
+		const room = inTheRoom();
+		room.comes('3', 'camera');
+		room.during(1);
+		expect(room.said.some((one) => one.got)).toBe(false);
+	});
+
+	test('with two in the call no piece goes out while word of the last ones is overdue, and what waited too long is not sent', async () => {
+		const { lane, said, hears, during } = inTheRoom({ shared: false }), sent = () => said.filter((one) => one.payload);
+		await lane.startLocalVideo('camera', { getTracks: () => [{ stop() {} }] } as any);
+		const encoder = FakeVideoEncoder.instances.at(-1)!;
+		const picture = (type = 'key') => encoder.output({ byteLength: 1, type, copyTo(bytes: Uint8Array) { bytes[0] = 1; } });
+		picture(); during(3); picture();
+		expect(sent()).toHaveLength(2); // an app that says nothing about it holds nothing up
+
+		lane.voiceCame({ payload: '', userId: '3', source: undefined, at: 1 }, 'sock-3');
+		picture(); clock += 100; hears('3', { got: sent().at(-1).at });
+		picture(); during(0.4); picture();
+		expect(sent()).toHaveLength(5);
+		during(0.4); picture();
+		expect(sent()).toHaveLength(5);
+		hears('3', { got: sent().at(-1).at }); during(0.2);
+		expect(sent()).toHaveLength(6);
+
+		during(0.8); picture(); during(1.6);
+		hears('3', { got: sent().at(-1).at }); during(0.4);
+		expect(sent()).toHaveLength(6);
+		picture('delta');
+		expect(sent()).toHaveLength(6); // it builds on one that nobody has
+		picture();
+		expect(sent()).toHaveLength(7);
 	});
 
 	test('an older server leaves nothing out, and is not asked forever', () => {

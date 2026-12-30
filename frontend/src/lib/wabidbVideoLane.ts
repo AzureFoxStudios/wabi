@@ -465,12 +465,12 @@ export class WabidbVideoLane {
 
   /** Sends pieces of pictures while there is room for them: on the own line, and on that of the weakest viewer. */
   private pump(now: number): void {
+    this.heed(now);
     let waiting = [...this.senders.values()].filter(sender => sender.waiting.length);
     if (!waiting.length) return;
     const sends = this.canSend();
     for (const sender of waiting) if (!sends || (this.line.tight && sender.waiting[0].payload.length > TOO_LARGE * this.host.pieceSize())) sender.drop();
     waiting = waiting.filter(sender => sender.waiting.length);
-    this.heed(now);
     if (this.limit === 0) return;
     const perSecond = Math.min(this.pace, (this.limitForPictures ?? Infinity) * 1.2);
     this.purse = Math.min(perSecond / 4, this.purse + perSecond * (now - this.purseAt) / 1000);
@@ -644,7 +644,7 @@ export class WabidbVideoLane {
     // Overtaken by the word that this picture ends. What follows that word begins with a full one.
     if (!env.keyFrame && now - (this.endedAt.get(key) ?? -Infinity) < OVERTAKEN_MS) return;
     this.deaf = env.at === undefined;
-    this.got.at = env.at ?? 0;
+    this.got.at = Math.max(this.got.at, env.at ?? 0);
     this.sayWhatCame(now);
     this.viewer.piece(key, env.at, env.payload.length + PIECE_WORDS, now);
     this.cameAt.set(key, now);
@@ -693,6 +693,7 @@ export class WabidbVideoLane {
       if (!this.known.has(from)) {
         this.pace = FIRST_PACE;
         this.arrival.forget();
+        this.got.at = 0; // and so does their clock
       }
       this.known.add(from);
       for (const [source, sender] of this.senders) if (!env.of || env.of === videoStreamKey(this.userId, source)) sender.askedForFull();
