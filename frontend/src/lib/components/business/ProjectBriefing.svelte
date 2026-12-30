@@ -206,7 +206,7 @@
 									<button type="button" class="row" onclick={onOpenDecisions}><span class="name">{event.row.question}</span><span class="meta">{$_('pflow.decided')} · {$_(`pflow.state_${event.row.state}`)}: {event.row.answer}</span></button>
 								{/if}
 							</div>
-						{:else}<p class="meta">{$_('pflow.nothing_changed')}</p>{/each}
+						{/each}
 						{@render toggle('feed', $_('pflow.changed'), feed.items.length, feed.total, 5)}
 					</section>
 					{/if}
@@ -223,7 +223,7 @@
 								<button type="button" class="link unlock" onclick={() => onOpenCard(other.taskId)}><Icon name="arrowRight" size={12} />{$_('pflow.first', { values: { title: other.title } })} <span class="meta">{stage(other.status)}{#if other.assigneeUserId != null}{' · '}{nameOf(other.assigneeUserId)}{/if}</span></button>
 							{/each}
 							</div>
-						{:else}<p class="meta">{$_('pflow.nothing_blocked')}</p>{/each}
+						{/each}
 						{@render toggle('blocked', $_('pflow.blocked'), data.blocked.items.length, data.blocked.total, 2)}
 					</section>
 					{/if}
@@ -232,7 +232,7 @@
 						<h3 tabindex="-1" id="catch-ready">{$_('pflow.ready')}<small aria-hidden="true">{ready.total}</small></h3>
 						{#each ready.items.slice(0, expanded.ready ? undefined : 3) as card (card.taskId)}
 							{@render cardRow(card, [card.priority === 'urgent' ? $_('project_map.urgent') : '', card.dueDateMillis != null ? $_('project_map.due', { values: { date: due(card.dueDateMillis) } }) : '', card.waitedForBy.length ? $_('pflow.unlocks', { values: { n: card.waitedForBy.length } }) : ''].filter(Boolean).join(' · '), card.yours)}
-						{:else}<p class="meta">{$_('pflow.nothing_ready')}</p>{/each}
+						{/each}
 						{@render toggle('ready', $_('pflow.ready'), ready.items.length, ready.total, 3)}
 					</section>
 					{/if}
@@ -241,7 +241,7 @@
 						<summary>{$_('project_map.in_progress')} · {data.inProgress.total}</summary>
 						{#each data.inProgress.items as card (card.taskId)}
 							{@render cardRow(card, `${card.assigneeUserId == null ? $_('kan.opt_unassigned') : nameOf(card.assigneeUserId)} · ${$_('pflow.card_changed_at', { values: { when: when(card.updatedAtMicros) } })}`)}
-						{:else}<p class="meta">{$_('pflow.nothing_doing')}</p>{/each}
+						{/each}
 						{@render toggle('doing', '', data.inProgress.items.length, data.inProgress.total, Infinity)}
 					</details>
 					{/if}

@@ -25,6 +25,7 @@
 	import { isMobile } from '$lib/layoutStoreStates';
 	import Icon from './ui/Icon.svelte';
 	import Menu from './ui/Menu.svelte';
+	import type { MenuEntry } from './context-menu/ContextMenu.svelte';
 	import Select from './ui/Select.svelte';
 	import EmptyState from './ui/EmptyState.svelte';
 	import Tooltip from './ui/Tooltip.svelte';
@@ -110,15 +111,45 @@
 		{ id: 'forum', label: $_('places.forum') },
 		{ id: 'gallery', label: $_('places.gallery') }
 	]);
+	const about = $derived(topic ? `${selected?.name} · ${topic}` : selected?.name);
+
+	/** Where the row has no room for a readable name and every page, the two menus become one, "More". */
+	const READABLE_NAME = 200;
+	let mast = $state<HTMLElement>(), strip = $state<HTMLElement>();
+	let mastWidth = $state(0);
+	let folded = $state(false);
+	function tooTight(): boolean {
+		const name = mast?.querySelector('.project-name__text');
+		const cut = name ? Math.min(name.scrollWidth, READABLE_NAME) - name.clientWidth : 0;
+		return cut > 1 || (!!strip && strip.scrollWidth - strip.clientWidth > 1);
+	}
+	let fitting = 0;
+	async function refit(): Promise<void> {
+		const turn = ++fitting;
+		folded = false;
+		await tick();
+		if (turn === fitting) folded = tooTight(); // an earlier turn would measure what a later one has already folded
+	}
+	$effect(() => { void [mastWidth, ownMast, selected?.id, selected?.name, $_('pflow.tools')]; void refit(); });
+	// A menu wears the name of its open page. Folding is enough here: unfolding would take the focus off "More".
+	$effect(() => { void [tab, discussionActive]; const turn = fitting; void tick().then(() => { if (turn === fitting && !folded) folded = tooTight(); }); });
+	onMount(() => {
+		const measure = () => { if (!mast?.querySelector('[aria-expanded="true"]')) void refit(); };
+		document.fonts?.addEventListener('loadingdone', measure);
+		return () => document.fonts?.removeEventListener('loadingdone', measure);
+	});
 	/** Rooms are made by the owner and admins, as in the sidebar. */
 	const mayCreate = $derived(['owner', 'admin'].includes($currentUser?.highestRole ?? ''));
 </script>
 
-{#snippet group(label: string, pages: Page[])}
-	{@const active = !discussionActive && pages.find(page => page.id === tab)}
+{#snippet group(label: string, sections: { label: string; pages: Page[] }[])}
+	{@const active = !discussionActive && sections.flatMap(section => section.pages).find(page => page.id === tab)}
 	<Menu {label} heading={label} class={active ? 'view-group active' : 'view-group'}
 		aria-current={active ? 'page' : undefined}
-		items={pages.map(page => ({ ...page, keepCase: true, role: 'menuitemradio' as const, checked: !discussionActive && page.id === tab, onSelect: () => openView(page.id) }))}>
+		items={sections.flatMap((section): MenuEntry[] => [
+			...(sections.length > 1 ? [{ id: section.label, type: 'kicker' as const, label: section.label }] : []),
+			...section.pages.map(page => ({ ...page, keepCase: true, role: 'menuitemradio' as const, checked: !discussionActive && page.id === tab, onSelect: () => openView(page.id) }))
+		])}>
 		{active ? active.label : label}<Icon name="chevDown" size={14} />
 	</Menu>
 {/snippet}
@@ -145,10 +176,10 @@
 
 <section class="project-workspace" class:discussion-active={discussionActive} aria-label={$_('pw.aria')}>
 	{#if selected}
-		<div class="project-mast" class:project-mast--full={ownMast}>
+		<div class="project-mast" class:project-mast--full={ownMast} bind:this={mast} bind:clientWidth={mastWidth}>
 			{#if ownMast}
 				<div class="project-name-row">
-					<h2 class="project-name" title={topic || selected.name} aria-label={topic ? selected.name + " · " + topic : selected.name}>
+					<h2 class="project-name" title={about} aria-label={about}>
 						<Icon name={glyph} class="project-name__glyph" />
 						{#if projects.length > 1}
 							<Menu
@@ -162,15 +193,19 @@
 				</div>
 			{/if}
 			<div class="project-nav-row">
-				<nav class="project-tabs" aria-label={$_('pw.views')}>
+				<nav class="project-tabs" class:folded aria-label={$_('pw.views')} bind:this={strip}>
 					{@render viewTab('plan', $_('project_detail.tab_board'))}
 					{@render viewTab('calendar', $_('project_calendar.heading'))}
 					{@render viewTab('briefing', $_('pflow.catch_up'))}
 					{#if selected.type === 'lore'}{@render viewTab('files', $_('places.files'))}{/if}
 					{#if discussionAvailable}<button type="button" class:active={discussionActive} aria-current={discussionActive ? 'page' : undefined} onclick={() => onDiscussionChange(true)}>{$_('pw.discussion')}</button>{/if}
 					<span class="project-tabs__rule" aria-hidden="true"></span>
-					{@render group($_('pflow.tools'), tools)}
-					{@render group($_('pflow.resources'), resources)}
+					{#if folded}
+						{@render group($_('common.more'), [{ label: $_('pflow.tools'), pages: tools }, { label: $_('pflow.resources'), pages: resources }])}
+					{:else}
+						{@render group($_('pflow.tools'), [{ label: $_('pflow.tools'), pages: tools }])}
+						{@render group($_('pflow.resources'), [{ label: $_('pflow.resources'), pages: resources }])}
+					{/if}
 				</nav>
 				<button bind:this={searchTrigger} class="w-btn w-btn--quiet search-project" type="button" aria-haspopup="dialog" aria-label={$_('pflow.search_project')} onclick={() => searchRoom = selected.id}>
 					<Icon name="search" size={16} /><span>{$_('pflow.search')}</span>
@@ -179,7 +214,8 @@
 					<div class="project-tools">{@render settingsButton('bottom')}{@render barToggle()}</div>
 				{:else}
 					<div class="project-tools">
-						{#if projects.length > 1}<Select class="project-switch" ariaLabel={$_('pw.choose')} heading={$_('pw.choose')} align="end" value={selected.id} options={projects.map((project) => ({ value: project.id, label: project.name }))} onchange={choose} />{/if}
+						<!-- On a phone the bar right above already names the project, and Channels goes to another. -->
+						{#if projects.length > 1 && !$isMobile}<Select class="project-switch" ariaLabel={$_('pw.choose')} heading={$_('pw.choose')} align="end" value={selected.id} options={projects.map((project) => ({ value: project.id, label: project.name }))} onchange={choose} />{/if}
 						{@render settingsButton('bottom')}
 						{@render barToggle()}
 					</div>
@@ -250,9 +286,12 @@
 		border-bottom: var(--w-bw) solid var(--w-line);
 		background: var(--w-bg);
 	}
-	.project-mast--full { grid-template: var(--w-head-a) / fit-content(20%) minmax(0, 1fr); column-gap: 24px; }
+	/* A long name gives way to the pages, down to a few letters; only then do the pages scroll. */
+	.project-mast--full { display: flex; column-gap: 24px; }
+	.project-mast--full > * { height: var(--w-head-a); }
+	.project-mast--full .project-nav-row { flex: 1 1 auto; }
 
-	.project-name-row { display: flex; align-items: center; gap: 14px; min-width: 0; }
+	.project-name-row { flex: 0 1000 auto; display: flex; align-items: center; min-width: 6.5rem; max-width: 40%; }
 	.project-name { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; font: var(--w-t-title); letter-spacing: 0.005em; }
 	.project-name :global(.project-name__glyph) { flex: none; color: var(--w-sig); }
 	.project-name__text { min-width: 0; margin-block: -4px; padding-block: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -283,6 +322,10 @@
 	.project-tabs { flex: 1 1 auto; display: flex; align-items: stretch; gap: 14px; min-width: 0; margin-inline: -6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; mask-image: linear-gradient(to right, var(--w-text) calc(100% - 16px), transparent); }
 	.project-tabs :global(.view-group) { height: auto; align-self: stretch; display: inline-flex; align-items: center; gap: 4px; }
 	.project-tabs { padding-inline-end: 18px; }
+	/* "More" holds its place at the end while the pages pass under it. */
+	.project-tabs.folded { margin-inline-end: 0; padding-inline-end: 0; mask-image: none; }
+	.project-tabs.folded :global(.view-group) { position: sticky; inset-inline-end: 0; z-index: 1; background: var(--w-bg); }
+	.project-tabs.folded .project-tabs__rule { display: none; }
 	.search-project { align-self: center; flex: none; }
 	.project-mast--full .search-project span { display: none; }
 	@container stage (max-width: 920px) {
@@ -319,6 +362,5 @@
 
 	@media (max-width: 768px) {
 		.project-mast { grid-template-rows: 44px; }
-		.project-tools :global(.project-switch) { max-width: 9rem; }
 	}
 </style>

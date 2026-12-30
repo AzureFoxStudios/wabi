@@ -1,3 +1,4 @@
+import { isJamMust } from './boardNext';
 import type { Briefing } from './projectWorkflow';
 
 /** Only combine returned records. Each source has its own server limit. */
@@ -29,8 +30,7 @@ export function starts(data: Briefing) {
 		...data.inProgress.items].map(row => row.taskId));
 	const items = data.ready.items.filter(card => card.status === 'todo' && !held.has(card.taskId)
 		&& (card.assigneeUserId == null || card.yours));
-	const jam = (title: string) => title.trimStart().startsWith('[JAM MUST]');
-	items.sort((a, b) => Number(jam(b.title)) - Number(jam(a.title)) || Number(b.yours) - Number(a.yours));
+	items.sort((a, b) => Number(isJamMust(b.title)) - Number(isJamMust(a.title)) || Number(b.yours) - Number(a.yours));
 	return { items, total: items.length === data.ready.items.length ? data.ready.total : items.length };
 }
 

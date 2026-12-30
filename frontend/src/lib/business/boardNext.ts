@@ -5,6 +5,9 @@ type Work = {
 };
 const priority: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
 
+/** Jam boards mark what the entry cannot do without in the card's title. The server reads the same tag for Catch up. */
+export const isJamMust = (title: string) => /^\s*\[JAM MUST\]/i.test(title);
+
 /** An actionable card that releases other work comes before a merely occupied lane.
  * The explicit title tag is used by jam boards. No stored priority or status changes. */
 export function boardNext<T extends Work>(cards: T[]): T | null {
@@ -13,7 +16,7 @@ export function boardNext<T extends Work>(cards: T[]): T | null {
 	for (const card of open) {
 		for (const id of new Set(card.stillWaitingOn)) unlocks.set(id, (unlocks.get(id) ?? 0) + 1);
 	}
-	const must = (card: Work) => Number(/^\[JAM MUST\]/i.test(card.title));
+	const must = (card: Work) => Number(isJamMust(card.title));
 	return open.filter(c => !c.blockedReason?.trim() && !c.decision && !c.stillWaitingOn?.length)
 		.sort((a, b) => must(b) - must(a)
 			|| (unlocks.get(b.taskId) ?? 0) - (unlocks.get(a.taskId) ?? 0)

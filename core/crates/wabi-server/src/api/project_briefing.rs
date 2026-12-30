@@ -150,7 +150,9 @@ fn next_cards_for(tasks: &[ProjectTaskRecord], me: u64, open_reviews: Option<&Ha
     if let Some(pending) = open_reviews {
         candidates.retain(|task| task.status == "todo" && !pending.contains(task.task_id.as_str()));
         // Stable within each group, before the per-section response limit.
-        candidates.sort_by_key(|task| !task.title.trim_start().starts_with("[JAM MUST]"));
+        // The page reads the same tag, in any case (boardNext.ts).
+        let must = |title: &str| title.trim_start().get(..10).is_some_and(|tag| tag.eq_ignore_ascii_case("[JAM MUST]"));
+        candidates.sort_by_key(|task| !must(&task.title));
     }
     let rows = candidates
         .into_iter()
@@ -421,11 +423,11 @@ mod tests {
     fn briefing_excludes_resumable_and_review_work_before_limiting() {
         let mut tasks = vec![card("active", "in_progress", &[]), card("review", "todo", &[])];
         tasks.extend((0..ROWS).map(|i| card(&i.to_string(), "todo", &[])));
-        tasks.push(card("[JAM MUST] export", "todo", &[]));
+        tasks.push(card("[Jam must] export", "todo", &[]));
         assert_eq!(ids(&next_cards(&tasks, 7).0)[0], "active");
         let (rows, _) = next_cards_for(&tasks, 7, Some(&HashSet::from(["review"])));
         assert_eq!(rows.len(), ROWS + 1);
-        assert_eq!(ids(&rows)[0], "[JAM MUST] export");
+        assert_eq!(ids(&rows)[0], "[Jam must] export");
         assert!(!ids(&rows).contains(&"review"));
         assert!(!ids(&rows).contains(&"active"));
     }
