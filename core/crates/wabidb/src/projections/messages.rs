@@ -1429,55 +1429,6 @@ mod tests {
         assert!(with_deleted.iter().any(|m| m.is_deleted));
     }
 
-    #[test]
-    fn compact_removes_deleted_messages() {
-        let state = ProjectionState::new();
-        let proj = MessagesProjection;
-        for seq in 1..=3 {
-            let r = MessageRecord {
-                message_id: String::new(),
-                channel_id: "ch_01".into(),
-                author_user_id: seq,
-                ..sample_msg()
-            };
-            let event = make_event(seq, "message_created", &r);
-            proj.apply(&event, &state).unwrap();
-        }
-        // Delete message 2.
-        let key = encode_key("ch_01", &format!("msg_{:x}", 2));
-        let stored = stored_value(&state, "messages", &key).unwrap();
-        let mut deleted = decode_record(&stored).unwrap();
-        deleted.is_deleted = true;
-        proj.apply(&make_event(4, "message_deleted", &deleted), &state)
-            .unwrap();
-
-        // Confirm 3 entries before compaction.
-        assert_eq!(
-            MessagesProjection::list_messages(&state, "ch_01", true)
-                .unwrap()
-                .len(),
-            3
-        );
-
-        let removed = MessagesProjection::compact(&state);
-        // The latest row and its one version: the delete already removed the
-        // version the create had stored.
-        assert_eq!(removed, 2);
-        // After compaction: only 2 entries remain.
-        assert_eq!(
-            MessagesProjection::list_messages(&state, "ch_01", true)
-                .unwrap()
-                .len(),
-            2
-        );
-        // The deleted message is gone even with include_deleted=true.
-        assert!(
-            MessagesProjection::get_message(&state, "ch_01", &format!("msg_{:x}", 2))
-                .unwrap()
-                .is_none()
-        );
-    }
-
     // --- Secondary index tests --------------------------------------------
 
     fn decode_msg_id(record: &MessageRecord, created: bool, commit_seq: u64) -> String {
@@ -2025,33 +1976,6 @@ mod tests {
             is_deleted: false,
             ..sample_msg()
         }
-    }
-
-    #[test]
-    fn uuid_message_leaves_no_index_entries_after_delete_and_compact() {
-        let state = ProjectionState::new();
-        let proj = MessagesProjection;
-        let mut rec = uuid_message();
-        proj.apply(&make_event(5, "message_created", &rec), &state)
-            .unwrap();
-        rec.encrypted_body_ref = "edited".into();
-        proj.apply(&make_event(6, "message_edited", &rec), &state)
-            .unwrap();
-        rec.is_deleted = true;
-        proj.apply(&make_event(7, "message_deleted", &rec), &state)
-            .unwrap();
-
-        MessagesProjection::compact(&state);
-
-        let mut ch_prefix = Vec::new();
-        ch_prefix.extend_from_slice(&("ch_01".len() as u64).to_le_bytes());
-        ch_prefix.extend_from_slice(b"ch_01");
-        assert_eq!(index_count(&state, "messages", &ch_prefix), 0);
-        assert_eq!(index_count(&state, "messages_by_channel", &ch_prefix), 0);
-        assert_eq!(
-            index_count(&state, "messages_by_author", &7u64.to_le_bytes()),
-            0
-        );
     }
 
     #[test]

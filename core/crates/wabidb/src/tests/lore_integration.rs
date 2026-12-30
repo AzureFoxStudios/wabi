@@ -1,19 +1,10 @@
-use crate::crypto::bootstrap::BootstrapSource;
-use crate::engine::{WabiDbConfig, WabiDbEngine};
+use crate::engine::WabiDbEngine;
 use crate::projections::lore::{self, LoreCommitProjection, LoreRepoProjection};
 use crate::command::{CommandCommit, EventToWrite};
 
 async fn setup_engine() -> (WabiDbEngine, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let config = WabiDbConfig {
-        data_dir: dir.path().to_path_buf(),
-        root_key: [0u8; 32],
-        allow_init: true,
-            accept_unmatched_root_key: false,
-            numbers_in_use: Vec::new(),
-    };
-    let engine = WabiDbEngine::open(config).await.unwrap();
-    (engine, dir)
+    (super::open(dir.path()).await, dir)
 }
 
 #[tokio::test]
@@ -30,7 +21,6 @@ async fn lore_repo_registered_via_command() {
     };
     let payload = lore::encode_repo_record(&record);
 
-    let (tx, _rx) = tokio::sync::oneshot::channel();
     let cmd = CommandCommit {
         room_owner_precondition: None,
         caller_user_id: 1,
@@ -73,7 +63,6 @@ async fn lore_commit_via_command() {
     };
     let payload = lore::encode_record(&record);
 
-    let (tx, _rx) = tokio::sync::oneshot::channel();
     let cmd = CommandCommit {
         room_owner_precondition: None,
         caller_user_id: 42,
@@ -112,7 +101,6 @@ async fn lore_full_flow() {
         created_by: 7,
         created_at_micros: 1_000_000_000,
     };
-    let (tx, _rx) = tokio::sync::oneshot::channel();
     let cmd = CommandCommit {
         room_owner_precondition: None,
         caller_user_id: 7,
@@ -137,7 +125,6 @@ async fn lore_full_flow() {
         author_user_id: 7,
         timestamp_micros: 1_000_000_001,
     };
-    let (tx, _rx) = tokio::sync::oneshot::channel();
     let cmd = CommandCommit {
         room_owner_precondition: None,
         caller_user_id: 7,

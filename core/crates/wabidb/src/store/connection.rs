@@ -54,13 +54,20 @@ fn prepare_sqlite() {
     });
 }
 
-/// The one connection that writes. Creates the file, for its owner only.
+/// The one connection that writes. Makes an empty file when there is none, for
+/// its owner only; the content of one that is there is not changed yet.
 pub(super) fn open_for_writing(path: &Path) -> Result<Connection> {
     prepare_sqlite();
     make_private(path)?;
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let sql = Connection::open_with_flags(path, flags).map_err(sql_error)?;
     prepare_writer(&sql).map_err(sql_error)?;
+    Ok(sql)
+}
+
+/// Save changes in a log beside the file, so that reading and writing do not
+/// wait for each other. The file remembers this.
+pub(super) fn use_write_ahead_log(sql: &Connection, path: &Path) -> Result<()> {
     let mode: String =
         sql.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0)).map_err(sql_error)?;
     if !mode.eq_ignore_ascii_case("wal") {
@@ -73,7 +80,7 @@ pub(super) fn open_for_writing(path: &Path) -> Result<Connection> {
             ),
         });
     }
-    Ok(sql)
+    Ok(())
 }
 
 /// A database that is only in memory, for a single test or a comparison.

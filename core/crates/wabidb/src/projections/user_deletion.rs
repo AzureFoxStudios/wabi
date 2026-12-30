@@ -150,8 +150,8 @@ mod tests {
             .apply(&deletion_event(42), &state)
             .unwrap();
 
-        assert!(!user_exists(&state, 42));
-        assert!(user_exists(&state, 43));
+        assert!(!user_exists(&state, 42).unwrap());
+        assert!(user_exists(&state, 43).unwrap());
     }
 
     #[test]
@@ -280,7 +280,7 @@ mod tests {
         UserDeletionProjection
             .apply(&deletion_event(12345), &state)
             .unwrap();
-        assert!(!user_exists(&state, 12345));
+        assert!(!user_exists(&state, 12345).unwrap());
     }
 
     #[test]

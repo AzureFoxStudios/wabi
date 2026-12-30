@@ -3,8 +3,8 @@
 //! When WabiDB writes to a file, the operating system keeps the bytes in its
 //! own memory and copies them to the disk later. `fsync` means "do not return
 //! until this is on the disk". If only WabiDB dies, the operating system still
-//! has the bytes. If the power goes, they are lost. The crash tests in
-//! `power_loss.rs` end a process, so they cannot notice a missing fsync.
+//! has the bytes. If the power goes, they are lost. A test that ends a process
+//! cannot notice a missing fsync.
 //!
 //! This disk follows two rules:
 //!
@@ -22,23 +22,20 @@
 //! fake disk it notes what was saved; any other file gets its real fsync.
 //! [`FakeDisk::after_power_cut`] then builds a disk with only what was saved.
 //!
+//! The disk can also fail ([`FakeDisk::fail`]): then fsync says so and saves
+//! nothing.
+//!
 //! Limits: a real disk may also keep some of what no fsync was asked to save;
 //! this one loses all of it. The data folder's own name is taken as
-//! saved. `File::sync_data` is not seen (WabiDB and its SQLite do not use it).
-//! Linux only, because it reads `/proc/self/fd`.
+//! saved. Linux only, because it reads `/proc/self/fd`.
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
-use std::ffi::{c_int, OsString};
+use std::ffi::{c_int, c_long, OsString};
 use std::fs::File;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-
-use crate::engine::{WabiDbConfig, WabiDbEngine};
-use crate::error::Result;
-use crate::projections::messages::{encode_record, MessageRecord, MessagesProjection};
-use crate::command::{CommandCommit, EventToWrite};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The number the file system gives a file or a folder. It stays the same when
 /// the name changes, so it shows which file a renamed name leads to.
@@ -62,6 +59,7 @@ struct Recording {
     /// Every file seen is kept open. Otherwise the number of a deleted file
     /// could be given to a new one, and the two would be mixed up.
     open: HashMap<Inode, File>,
+    broken: bool,
 }
 
 static RECORDINGS: Mutex<Vec<Recording>> = Mutex::new(Vec::new());
@@ -70,31 +68,59 @@ fn recordings() -> MutexGuard<'static, Vec<Recording>> {
     RECORDINGS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+unsafe extern "C" {
+    fn syscall(number: c_long, ...) -> c_long;
+    fn __errno_location() -> *mut c_int;
+}
+
+/// The number of the system call `fdatasync`, which the two functions below
+/// stand in front of.
+#[cfg(target_arch = "x86_64")]
+const FDATASYNC: c_long = 75;
+#[cfg(not(target_arch = "x86_64"))]
+const FDATASYNC: c_long = 83;
+
+const EIO: c_int = 5;
+
 /// Every fsync of this test program arrives here instead of in the C library.
 #[unsafe(no_mangle)]
 pub extern "C" fn fsync(fd: c_int) -> c_int {
-    unsafe extern "C" {
-        /// The real thing: what fsync does, minus the timestamps.
-        fn fdatasync(fd: c_int) -> c_int;
-    }
-    if noted_on_a_fake_disk(fd) {
-        return 0;
-    }
-    // SAFETY: the caller's descriptor is passed on unchanged.
-    unsafe { fdatasync(fd) }
+    saved(fd)
 }
 
-fn noted_on_a_fake_disk(fd: c_int) -> bool {
+/// The same without the times of the file. SQLite uses this one if it was built
+/// so (`HAVE_FDATASYNC`).
+#[unsafe(no_mangle)]
+pub extern "C" fn fdatasync(fd: c_int) -> c_int {
+    saved(fd)
+}
+
+fn saved(fd: c_int) -> c_int {
+    match on_a_fake_disk(fd) {
+        Some(true) => 0,
+        // SAFETY: the C library's place for this thread's error number.
+        Some(false) => unsafe {
+            *__errno_location() = EIO;
+            -1
+        },
+        // SAFETY: the caller's descriptor is passed on unchanged.
+        None => unsafe { syscall(FDATASYNC, fd) as c_int },
+    }
+}
+
+/// `None`: the file is not on a fake disk. Otherwise whether it was saved.
+fn on_a_fake_disk(fd: c_int) -> Option<bool> {
     let link = PathBuf::from(format!("/proc/self/fd/{fd}"));
     let path = std::fs::read_link(&link).unwrap_or_default();
     let mut disks = recordings();
-    let Some(disk) = disks.iter_mut().find(|disk| path.starts_with(&disk.root)) else {
-        return false;
-    };
+    let disk = disks.iter_mut().find(|disk| path.starts_with(&disk.root))?;
+    if disk.broken {
+        return Some(false);
+    }
     // What cannot be read counts as never saved: then a test fails, rather
     // than pass by mistake.
     let _ = disk.note(&link, path);
-    true
+    Some(true)
 }
 
 impl Recording {
@@ -146,6 +172,7 @@ impl FakeDisk {
             root: root.clone(),
             fsyncs: Vec::new(),
             open: HashMap::new(),
+            broken: false,
         });
         Self {
             root,
@@ -160,6 +187,11 @@ impl FakeDisk {
     fn recorded<T>(&self, read: impl FnOnce(&Recording) -> T) -> T {
         let disks = recordings();
         read(disks.iter().find(|disk| disk.root == self.root).unwrap())
+    }
+
+    /// From now on the disk saves nothing, and says so.
+    pub(crate) fn fail(&self) {
+        recordings().iter_mut().find(|disk| disk.root == self.root).unwrap().broken = true;
     }
 
     /// How many fsyncs there have been so far.
@@ -335,152 +367,4 @@ fn an_unfinished_fsync_saves_any_part_of_the_file() {
         std::fs::read(left.path().join("note")).unwrap(),
         [[1; SECTOR], [0; SECTOR], [3; SECTOR]].concat()
     );
-}
-
-// ---------------------------------------------------------------------------
-// WabiDB on the fake disk
-// ---------------------------------------------------------------------------
-
-/// Every message goes to both channels in one commit, so that a commit is only
-/// safe when both channels' files are.
-const CHANNELS: [&str; 2] = ["ch_a", "ch_b"];
-
-async fn open(data_dir: &Path) -> Result<WabiDbEngine> {
-    let engine = WabiDbEngine::open(WabiDbConfig {
-        data_dir: data_dir.into(),
-        root_key: [7; 32],
-        allow_init: true,
-        accept_unmatched_root_key: false,
-        numbers_in_use: Vec::new(),
-    })
-    .await?;
-    Ok(engine)
-}
-
-/// Returns once WabiDB has confirmed the message.
-async fn send(engine: &WabiDbEngine, n: usize) -> Result<()> {
-    let event = |channel: &str| EventToWrite {
-        stream_id: channel.into(),
-        event_type: "message_created".into(),
-        payload: encode_record(&MessageRecord {
-            message_id: format!("{channel}-{n}"),
-            channel_id: channel.into(),
-            author_user_id: 1,
-            author_device_id: "test".into(),
-            created_at_micros: n as i64,
-            encrypted_body_ref: format!("message {n}"),
-            idempotency_key: None,
-            edit_history: vec![],
-            edited_at_micros: None,
-            is_deleted: false,
-            is_spoiler: false,
-            files: vec![],
-            extras: Default::default(),
-        }),
-    };
-    let command = CommandCommit {
-        room_owner_precondition: None,
-        caller_user_id: 1,
-        command_name: "send".into(),
-        idempotency_key: None,
-        events: CHANNELS.map(event).into(),
-        essential: true,
-    };
-    engine.run_command(command).await.map(|_| ())
-}
-
-fn has(engine: &WabiDbEngine, n: usize) -> bool {
-    CHANNELS.iter().all(|channel| {
-        MessagesProjection::get_message(
-            engine.projection_state(),
-            channel,
-            &format!("{channel}-{n}"),
-        )
-        .unwrap()
-        .is_some_and(|message| message.encrypted_body_ref == format!("message {n}"))
-    })
-}
-
-/// Start WabiDB on what a power cut left. It must start, still have every
-/// message that was confirmed by then, and accept a new one.
-async fn check(left: FakeDisk, moment: &str, confirmed: impl Iterator<Item = usize>) {
-    let engine = match open(left.path()).await {
-        Ok(engine) => engine,
-        Err(error) => panic!("{moment}: WabiDB does not start: {error}"),
-    };
-    for n in confirmed {
-        assert!(
-            has(&engine, n),
-            "{moment}: message {n} was confirmed, but it is gone"
-        );
-    }
-    if let Err(error) = send(&engine, 999).await {
-        panic!("{moment}: WabiDB accepts no new message: {error}");
-    }
-    engine.close_for_tests().await.unwrap();
-}
-
-/// Run WabiDB twice, with a checkpoint in the middle of each run. Then go back
-/// and cut the power after every fsync there was.
-#[tokio::test]
-async fn confirmed_messages_survive_a_power_cut_between_any_two_fsyncs() {
-    let disk = FakeDisk::new();
-    // For each message, how many fsyncs had finished when it was confirmed.
-    let mut confirmed: Vec<usize> = Vec::new();
-    for _run in 0..2 {
-        let engine = open(disk.path()).await.unwrap();
-        for sent in 1..=4 {
-            send(&engine, confirmed.len()).await.unwrap();
-            confirmed.push(disk.fsyncs());
-            if sent == 2 {
-                engine
-                    .projection_state()
-                    .save_snapshot(disk.path())
-                    .unwrap();
-            }
-        }
-        engine.close_for_tests().await.unwrap();
-    }
-
-    for cut in 0..=disk.fsyncs() {
-        let by_then = (0..confirmed.len()).filter(|n| confirmed[*n] <= cut);
-        check(disk.after_power_cut(cut), &disk.moment(cut), by_then).await;
-    }
-}
-
-/// Send messages many at once, so that one fsync saves several commits, and one
-/// at a time. Then go back and cut the power during every fsync there
-/// was, each time with other parts of it saved.
-#[tokio::test]
-async fn confirmed_messages_survive_a_power_cut_during_any_fsync() {
-    let disk = Arc::new(FakeDisk::new());
-    let engine = Arc::new(open(disk.path()).await.unwrap());
-    // Each message, and how many fsyncs had finished when it was confirmed.
-    let mut confirmed: Vec<(usize, usize)> = Vec::new();
-    for burst in [12, 1, 1, 12] {
-        let mut sending = tokio::task::JoinSet::new();
-        for n in confirmed.len()..confirmed.len() + burst {
-            let (disk, engine) = (disk.clone(), engine.clone());
-            sending.spawn(async move {
-                send(&engine, n).await.unwrap();
-                (n, disk.fsyncs())
-            });
-        }
-        confirmed.extend(sending.join_all().await);
-    }
-    let engine = Arc::into_inner(engine).unwrap();
-    engine.close_for_tests().await.unwrap();
-
-    for n in 1..=disk.fsyncs() {
-        let sectors = disk.sectors_changed(n);
-        // Every combination of the first four sectors; the others follow them.
-        // All of them saved is a finished fsync, which the test above covers.
-        for saved in 0..(1_usize << sectors.min(4)).saturating_sub(1) {
-            let left = disk.after_power_cut_during(n, |sector| saved >> (sector % 4) & 1 == 1);
-            let moment =
-                format!("{}, sectors {saved:b}", disk.moment(n)).replace("after", "during");
-            let by_then = confirmed.iter().filter(|(_, at)| *at < n).map(|(m, _)| *m);
-            check(left, &moment, by_then).await;
-        }
-    }
 }

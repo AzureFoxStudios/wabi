@@ -83,7 +83,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn lookup_tracks_edits_and_deletion_and_compacts_all_time_versions() {
+    fn lookup_tracks_edits_and_deletion() {
         let state = ProjectionState::new();
         let mut row = record("ch_a", "msg_a");
         apply(&state, "message_created", &row, 1);
@@ -96,11 +96,8 @@ pub(crate) mod tests {
         apply(&state, "message_deleted", &row, 3);
         row.erase_content();
         assert_eq!(get(&state, "msg_a").unwrap(), Some(row), "a deleted message keeps no content");
-        assert_eq!(MessagesProjection::compact(&state), 2);
-        let rows = |table| state.read(|conn| rows::count(conn, table)).unwrap();
-        assert_eq!(rows(Table::Messages), 0);
-        assert_eq!(rows(Table::MessageVersions), 0);
-        assert_eq!(get(&state, "msg_a").unwrap(), None);
+        let versions = state.read(|sql| rows::count(sql, Table::MessageVersions)).unwrap();
+        assert_eq!(versions, 1, "its older versions are gone");
     }
 
     #[test]
@@ -121,31 +118,9 @@ pub(crate) mod tests {
         );
         a.is_deleted = true;
         apply(&state, "message_deleted", &a, 3);
-        MessagesProjection::compact(&state);
-        assert_eq!(get(&state, "shared").unwrap(), Some(b));
-    }
-
-    /// A snapshot saved while messages lived in the in-memory indexes still
-    /// lists them. They are not loaded: the read model is rebuilt from the
-    /// log, so nothing can be read from a stale copy.
-    #[test]
-    fn legacy_snapshot_message_indexes_are_not_loaded() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = ProjectionState::new();
-        let row = record("ch_a", "msg_a");
-        for index in crate::engine::locks::LEGACY_MESSAGE_INDEXES {
-            state.insert(index, encode_key("ch_a", "msg_a"), encode_record(&row)).unwrap();
-        }
-        state.insert("users", b"kept".to_vec(), b"row".to_vec()).unwrap();
-        state.set_applied_commit_seq(9);
-        state.save_snapshot(dir.path()).unwrap();
-        let (restored, watermark) = ProjectionState::load_snapshot(dir.path()).unwrap().unwrap();
-        assert_eq!(watermark, 9);
-        for index in crate::engine::locks::LEGACY_MESSAGE_INDEXES {
-            assert_eq!(restored.index_len(index).unwrap(), 0, "{index}");
-        }
-        assert_eq!(restored.get("users", b"kept").unwrap(), Some(b"row".to_vec()));
-        assert_eq!(get(&restored, "msg_a").unwrap(), None);
+        // The row of the deleted one stays, so the id still says too little.
+        assert!(get(&state, "shared").is_err());
+        assert_eq!(MessagesProjection::get_message(&state, "ch_b", "shared").unwrap(), Some(b));
     }
 
     #[test]

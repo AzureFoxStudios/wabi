@@ -522,7 +522,7 @@ mod tests {
                     &state
                 )
                 .is_err());
-            assert_eq!(owner::OwnerProjection::get_owner(&state), Some(2));
+            assert_eq!(owner::OwnerProjection::get_owner(&state).unwrap(), Some(2));
             assert!(state.get(auth_revocations::INDEX, b"global").unwrap().is_none());
             assert_eq!(
                 decode_value(
@@ -569,7 +569,7 @@ mod tests {
                 &state,
             )
             .unwrap();
-        assert_eq!(owner::OwnerProjection::get_owner(&state), Some(1));
+        assert_eq!(owner::OwnerProjection::get_owner(&state).unwrap(), Some(1));
         assert_eq!(
             auth_revocations::decode_value(
                 b"global",
@@ -659,12 +659,6 @@ mod tests {
         cmd.events[0].stream_id = "wrong".into();
         assert!(preflight(&cmd.events, &state).is_err());
         cmd.events[0].stream_id = STREAM.into();
-        cmd.events[0].stream_kind = 1;
-        assert!(preflight(&cmd.events, &state).is_err());
-        cmd.events[0].stream_kind = 6;
-        cmd.events[0].record_kind = RecordKind::Snapshot;
-        assert!(preflight(&cmd.events, &state).is_err());
-        cmd.events[0].record_kind = RecordKind::Event;
         cmd.events.push(EventToWrite {
             stream_id: "probe".into(),
             event_type: "probe".into(),
@@ -759,7 +753,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn queued_code_reuse_is_refused_before_commit_and_replay_keeps_the_whole_recovery() {
+    async fn a_waiting_second_use_of_a_code_is_refused_and_the_recovery_outlives_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let (engine, user_id) = engine(dir.path()).await;
         engine
@@ -772,46 +766,22 @@ mod tests {
             ))
             .await
             .unwrap();
-        let before =
-            crate::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
-                .unwrap()
-                .len();
-        let mut responses = vec![];
-        for epoch in [100, 101, 102] {
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            let mut cmd = command(
-                false,
-                vec![Operation::Recover {
-                    digest: digest(1),
-                    user_id,
-                    epoch,
-                }],
-            );
-            cmd.response_tx = tx;
-            engine.sequencer().unwrap().sender().try_send(cmd).unwrap();
-            responses.push(rx);
-        }
-        let accepted = responses.remove(0).await.unwrap().unwrap();
-        for response in responses {
-            assert!(response.await.unwrap().is_err());
-        }
-        assert_eq!(engine.barrier().current(), accepted.commit_seq);
-        assert_eq!(
-            crate::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
-                .unwrap()
-                .len(),
-            before + 1
-        );
+        let before = engine.applied_commit_seq();
+        let recover = |epoch| {
+            let operation = Operation::Recover { digest: digest(1), user_id, epoch };
+            engine.run_command(command(false, vec![operation]))
+        };
+        let (first, second, third) = tokio::join!(recover(100), recover(101), recover(102));
+        assert_eq!(first.unwrap().commit_seq, before + 1);
+        assert!(second.is_err() && third.is_err());
+        assert_eq!(engine.applied_commit_seq(), before + 1);
         drop(engine);
-        let stopped = crate::tests::wait_for_stopped_engine(dir.path()).await;
-        std::fs::remove_file(dir.path().join("projections/snapshot.json")).unwrap();
-        drop(stopped);
-        let reopened = crate::tests::reopen_after_drop(config(dir.path()), None)
+        let reopened = crate::engine::WabiDbEngine::open(config(dir.path()))
             .await
             .unwrap();
-        assert_eq!(reopened.barrier().current(), accepted.commit_seq);
+        assert_eq!(reopened.applied_commit_seq(), before + 1);
         assert_eq!(
-            owner::OwnerProjection::get_owner(&reopened.projection_state()),
+            owner::OwnerProjection::get_owner(reopened.projection_state()).unwrap(),
             Some(user_id as u64)
         );
         assert_eq!(
@@ -868,12 +838,8 @@ mod tests {
             .await
             .unwrap()
             .commit_seq;
-        let before =
-            crate::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
-                .unwrap()
-                .len();
-        let (owner_tx, owner_rx) = tokio::sync::oneshot::channel();
-        let mut change = raw_command(
+        let before = engine.applied_commit_seq();
+        let change = raw_command(
             "server_meta",
             "owner_claimed",
             serde_json::to_vec(&owner::OwnerRecord {
@@ -881,41 +847,21 @@ mod tests {
             })
             .unwrap(),
         );
-        change.response_tx = owner_tx;
-        engine
-            .sequencer()
-            .unwrap()
-            .sender()
-            .try_send(change)
-            .unwrap();
-        let (issue_tx, issue_rx) = tokio::sync::oneshot::channel();
-        let mut issue = command(
+        let issue = command(
             false,
             vec![Operation::Issue {
                 digest: digest(9),
                 user_id: original,
             }],
         );
-        issue.response_tx = issue_tx;
-        engine
-            .sequencer()
-            .unwrap()
-            .sender()
-            .try_send(issue)
-            .unwrap();
-        let accepted = owner_rx.await.unwrap().unwrap();
-        assert!(issue_rx.await.unwrap().is_err());
-        assert_eq!(engine.barrier().current(), accepted.commit_seq);
+        let (changed, issued) = tokio::join!(engine.run_command(change), engine.run_command(issue));
+        assert_eq!(changed.unwrap().commit_seq, before + 1);
+        assert!(issued.is_err());
+        assert_eq!(engine.applied_commit_seq(), before + 1);
         assert!(engine
             .projection_state()
             .get(INDEX, &code_key(&digest(9))).unwrap()
             .is_none());
-        assert_eq!(
-            crate::commit_index::batcher::read_all_entries(&dir.path().join("global/commit-index"))
-                .unwrap()
-                .len(),
-            before + 1
-        );
         engine
             .run_command(command(
                 false,
@@ -957,13 +903,7 @@ mod tests {
     #[cfg(feature = "test-harness")]
     #[tokio::test]
     async fn process_crashes_keep_code_owner_and_session_recovery_together() {
-        for (boundary, committed) in [
-            ("crash_before_any_write", false),
-            ("crash_mid_stream_write", false),
-            ("crash_before_index_fsync", false),
-            ("crash_after_index_fsync", true),
-            ("crash_after_projection_update", true),
-        ] {
+        for (boundary, committed) in [("before_save", false), ("after_save", true)] {
             let dir = tempfile::tempdir().unwrap();
             let (source, original) = engine(dir.path()).await;
             source
@@ -999,18 +939,8 @@ mod tests {
                 ))
                 .await
                 .unwrap();
-            let before = source.barrier().current();
-            let before_entries = crate::commit_index::batcher::read_all_entries(
-                &dir.path().join("global/commit-index"),
-            )
-            .unwrap()
-            .len();
-            source.close_for_tests().await.unwrap();
-            // Prove all parent disk writers released ownership before the
-            // synchronous child wait stops this current-thread runtime.
-            assert!(crate::engine::locks::try_acquire_process_lock(&dir.path().join(".lock"))
-                .unwrap()
-                .is_some());
+            let before = source.applied_commit_seq();
+            drop(source);
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
@@ -1029,9 +959,7 @@ mod tests {
                 "{boundary}: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
-            // Force actual log replay and require automatic reclamation of the
-            // dead child's engine lock; no manual lock deletion is allowed.
-            std::fs::remove_file(dir.path().join("projections/snapshot.json")).unwrap();
+            // The dead child's lock is free by itself; nothing is deleted.
             let recovered = crate::engine::WabiDbEngine::open(config(dir.path()))
                 .await
                 .unwrap();
@@ -1047,7 +975,7 @@ mod tests {
                 "{boundary}"
             );
             assert_eq!(
-                owner::OwnerProjection::get_owner(&state),
+                owner::OwnerProjection::get_owner(state).unwrap(),
                 Some(if committed { original as u64 } else { other }),
                 "{boundary}"
             );
@@ -1059,17 +987,8 @@ mod tests {
                 "{boundary}"
             );
             assert_eq!(
-                recovered.barrier().current(),
+                recovered.applied_commit_seq(),
                 before + u64::from(committed),
-                "{boundary}"
-            );
-            assert_eq!(
-                crate::commit_index::batcher::read_all_entries(
-                    &dir.path().join("global/commit-index")
-                )
-                .unwrap()
-                .len(),
-                before_entries + usize::from(committed),
                 "{boundary}"
             );
             let current_owner = if committed { original } else { other as i64 };

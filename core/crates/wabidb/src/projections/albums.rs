@@ -415,29 +415,19 @@ mod tests {
         assert_eq!(AlbumProjection::list_albums(&state, "channel", "ch_02", false).unwrap().len(), 1);
     }
 
+    /// Albums from before there was a lookup by id: the import makes it.
     #[test]
-    fn old_snapshot_rebuilds_album_id_lookup_without_changing_records() {
-        let temp = tempfile::tempdir().unwrap();
+    fn the_lookup_by_id_is_made_from_the_albums_without_changing_them() {
         let state = ProjectionState::new();
         let mut record = sample_album();
         record.album_id = "alb_9".into();
         let key = encode_key(&record.scope_type, &record.scope_id, &record.album_id);
         state.insert("albums", key.clone(), encode_record(&record)).unwrap();
-        state.set_applied_commit_seq(9);
-        state.save_snapshot(temp.path()).unwrap();
-
-        let (restored, watermark) = ProjectionState::load_snapshot(temp.path()).unwrap().unwrap();
-        assert_eq!(watermark, 9);
-        assert_eq!(restored.index_len(ID_INDEX).unwrap(), 0);
-        assert_eq!(AlbumProjection::rebuild_id_index(&restored).unwrap(), 1);
-        assert_eq!(AlbumProjection::get_album_by_id(&restored, "alb_9").unwrap(), Some(record.clone()));
-        restored.save_snapshot(temp.path()).unwrap();
-
-        let (reopened, watermark) = ProjectionState::load_snapshot(temp.path()).unwrap().unwrap();
-        assert_eq!(watermark, 9);
-        assert_eq!(reopened.get(ID_INDEX, b"alb_9").unwrap(), Some(key));
-        assert_eq!(AlbumProjection::get_album_by_id(&reopened, "alb_9").unwrap(), Some(record));
-        assert_eq!(AlbumProjection::rebuild_id_index(&reopened).unwrap(), 0);
+        assert_eq!(state.index_len(ID_INDEX).unwrap(), 0);
+        assert_eq!(AlbumProjection::rebuild_id_index(&state).unwrap(), 1);
+        assert_eq!(AlbumProjection::get_album_by_id(&state, "alb_9").unwrap(), Some(record));
+        assert_eq!(state.get(ID_INDEX, b"alb_9").unwrap(), Some(key));
+        assert_eq!(AlbumProjection::rebuild_id_index(&state).unwrap(), 0);
     }
 
     #[test]

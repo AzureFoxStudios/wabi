@@ -1,79 +1,61 @@
-#[cfg(test)]
-pub mod crash_tests;
-#[cfg(all(test, target_os = "linux"))]
-pub mod fake_disk;
-#[cfg(test)]
+//! Tests of the engine as a whole, and what the other tests of this crate
+//! share.
+
+#[cfg(target_os = "linux")]
+pub(crate) mod fake_disk;
 pub mod golden_records;
-#[cfg(test)]
-pub mod integration;
-#[cfg(test)]
-pub mod lore_integration;
-#[cfg(test)]
-pub mod power_loss;
-#[cfg(test)]
-pub mod pre_versioning_fixture;
-#[cfg(test)]
-pub mod property_tests;
-#[cfg(test)]
-pub mod read_model_messages;
-#[cfg(test)]
-pub mod read_model_channels;
-pub mod read_model_channel_members;
-#[cfg(test)]
-pub mod replay_test;
-#[cfg(test)]
-pub mod send_message_flow;
-#[cfg(test)]
-pub mod write_completion;
+mod lore_integration;
+#[cfg(target_os = "linux")]
+mod power_cut;
+mod store_flow;
 
-/// Hold the existing lock inode while changing a stopped fixture's files.
-pub(crate) async fn wait_for_stopped_engine(engine_dir: &std::path::Path) -> std::fs::File {
-    use fs4::fs_std::FileExt;
-    use std::time::Duration;
+use crate::command::{CommandCommit, EventToWrite};
+use crate::engine::{WabiDbConfig, WabiDbEngine};
+use std::path::{Path, PathBuf};
 
-    let lock = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(engine_dir.join(".lock"))
-        .expect("stopped fixture must retain its existing advisory-lock inode");
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        if FileExt::try_lock_exclusive(&lock).expect("could not lock stopped fixture") {
-            return lock;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "fixture writer did not release its advisory lock within five seconds"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
+pub(crate) const ROOT_KEY: [u8; 32] = [0x42; 32];
+
+pub(crate) fn config(data_dir: &Path) -> WabiDbConfig {
+    let mut config = WabiDbConfig::new(data_dir.to_path_buf(), ROOT_KEY);
+    config.allow_init = true;
+    config
+}
+
+/// Dropping the engine is a whole stop: the folder can be opened again right
+/// after it.
+pub(crate) async fn open(data_dir: &Path) -> WabiDbEngine {
+    WabiDbEngine::open(config(data_dir)).await.unwrap()
+}
+
+pub(crate) fn event(event_type: &str, stream_id: &str, payload: Vec<u8>) -> EventToWrite {
+    EventToWrite { stream_id: stream_id.into(), event_type: event_type.into(), payload }
+}
+
+pub(crate) fn command(events: Vec<EventToWrite>) -> CommandCommit {
+    CommandCommit {
+        caller_user_id: 1,
+        command_name: "test".into(),
+        idempotency_key: None,
+        room_owner_precondition: None,
+        events,
+        essential: true,
     }
 }
 
-/// Reopen a dropped fixture after its admitted disk work releases the same
-/// advisory-lock inode. Unrelated startup errors remain available to the test.
-pub(crate) async fn reopen_after_drop(
-    config: crate::engine::WabiDbConfig,
-    node_id: Option<&str>,
-) -> crate::error::Result<crate::engine::WabiDbEngine> {
-    use crate::engine::WabiDbEngine;
-    use crate::error::WabiError;
-    use std::time::Duration;
-
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        let result = match node_id {
-            Some(node_id) => WabiDbEngine::open_with_node_id(config.clone(), node_id.into()).await,
-            None => WabiDbEngine::open(config.clone()).await,
-        };
-        match result {
-            Err(WabiError::AlreadyRunning) => {
-                assert!(
-                    tokio::time::Instant::now() < deadline,
-                    "fixture writer did not release its advisory lock within five seconds"
-                );
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            result => return result,
+/// Every file below `folder` that has `text` in it.
+pub(crate) fn files_with(folder: &Path, text: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files_with(&path, text));
+        } else if contains(&std::fs::read(&path).unwrap(), text.as_bytes()) {
+            found.push(path);
         }
     }
+    found
+}
+
+fn contains(bytes: &[u8], wanted: &[u8]) -> bool {
+    bytes.windows(wanted.len()).any(|window| window == wanted)
 }

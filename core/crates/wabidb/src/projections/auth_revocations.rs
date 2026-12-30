@@ -789,7 +789,7 @@ mod tests {
     }
 
     #[test]
-    fn schema_stream_kind_size_and_readiness_are_checked_before_writing() {
+    fn schema_stream_size_and_readiness_are_checked_before_writing() {
         let state = initialized();
         assert!(decode(b"{}").is_err());
         assert!(decode(&vec![b' '; MAX_BYTES + 1]).is_err());
@@ -804,26 +804,6 @@ mod tests {
             ],
         );
         assert!(decode(&over_count.payload).is_err());
-        let valid = event(
-            false,
-            vec![Operation::Token {
-                jti: "valid".into(),
-                expires_at: 100,
-            }],
-        );
-        for (stream_kind, record_kind) in [
-            (1, RecordKind::Event),
-            (6, RecordKind::Snapshot),
-            (6, RecordKind::Tombstone),
-            (6, RecordKind::Checkpoint),
-        ] {
-            let record = EventToWrite {
-                stream_id: STREAM.into(),
-                event_type: EVENT.into(),
-                payload: valid.payload.clone(),
-            };
-            assert!(preflight(&[record], &state, 10_000).is_err());
-        }
         let mut mixed = command(
             false,
             vec![Operation::Token {
@@ -935,10 +915,6 @@ mod tests {
             ))
             .await
             .unwrap();
-        let before = crate::commit_index::batcher::read_all_entries(
-            &directory.path().join("global/commit-index"),
-        )
-        .unwrap();
         assert!(engine
             .run_command(command(
                 false,
@@ -957,19 +933,11 @@ mod tests {
             ))
             .await
             .is_err());
-        assert_eq!(engine.barrier().current(), accepted.commit_seq);
+        assert_eq!(engine.applied_commit_seq(), accepted.commit_seq);
         assert!(engine
             .projection_state()
             .get(INDEX, &token_key("partial")).unwrap()
             .is_none());
-        assert_eq!(
-            crate::commit_index::batcher::read_all_entries(
-                &directory.path().join("global/commit-index")
-            )
-            .unwrap()
-            .len(),
-            before.len()
-        );
         engine
             .run_command(command(
                 false,
@@ -983,10 +951,7 @@ mod tests {
             .await
             .unwrap();
         drop(engine);
-        let stopped = crate::tests::wait_for_stopped_engine(directory.path()).await;
-        std::fs::remove_file(directory.path().join("projections/snapshot.json")).unwrap();
-        drop(stopped);
-        let reopened = crate::tests::reopen_after_drop(config(directory.path()), None)
+        let reopened = crate::engine::WabiDbEngine::open(config(directory.path()))
             .await
             .unwrap();
         assert_eq!(
@@ -1054,11 +1019,6 @@ mod tests {
         );
         cmd.events = password_command(2, "new-hash", 100);
         let accepted = engine.run_command(cmd).await.unwrap();
-        let before = crate::commit_index::batcher::read_all_entries(
-            &directory.path().join("global/commit-index"),
-        )
-        .unwrap()
-        .len();
         let mut cmd = command(
             false,
             vec![Operation::Token {
@@ -1068,15 +1028,7 @@ mod tests {
         );
         cmd.events = password_command(2, "must-not-publish", 99);
         assert!(engine.run_command(cmd).await.is_err());
-        assert_eq!(engine.barrier().current(), accepted.commit_seq);
-        assert_eq!(
-            crate::commit_index::batcher::read_all_entries(
-                &directory.path().join("global/commit-index")
-            )
-            .unwrap()
-            .len(),
-            before
-        );
+        assert_eq!(engine.applied_commit_seq(), accepted.commit_seq);
         let record = super::super::users::decode_record(
             &engine
                 .projection_state()
@@ -1095,15 +1047,12 @@ mod tests {
         cmd.events = owner_command(2, 3, 101);
         engine.run_command(cmd).await.unwrap();
         drop(engine);
-        let stopped = crate::tests::wait_for_stopped_engine(directory.path()).await;
-        std::fs::remove_file(directory.path().join("projections/snapshot.json")).unwrap();
-        drop(stopped);
-        let reopened = crate::tests::reopen_after_drop(config(directory.path()), None)
+        let reopened = crate::engine::WabiDbEngine::open(config(directory.path()))
             .await
             .unwrap();
         let state = reopened.projection_state();
         assert_eq!(
-            super::super::owner::OwnerProjection::get_owner(&state),
+            super::super::owner::OwnerProjection::get_owner(state).unwrap(),
             Some(3)
         );
         assert_eq!(
@@ -1134,40 +1083,15 @@ mod tests {
             .run_command(command(true, vec![Operation::Initialize]))
             .await
             .unwrap();
-        let mut responses = vec![];
-        for floor in [100, 99, 101] {
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            let mut command = command(
-                false,
-                vec![Operation::UserFloor {
-                    user_id: 8,
-                    floor,
-                    exempt_jtis: vec![],
-                    clear_legacy: true,
-                }],
-            );
-            command.response_tx = tx;
-            engine
-                .sequencer()
-                .unwrap()
-                .sender()
-                .try_send(command)
-                .unwrap();
-            responses.push(rx);
-        }
-        let mut responses = responses.into_iter();
-        assert!(responses.next().unwrap().await.unwrap().is_ok());
-        assert!(responses.next().unwrap().await.unwrap().is_err());
-        let accepted = responses.next().unwrap().await.unwrap().unwrap();
-        assert_eq!(engine.barrier().current(), accepted.commit_seq);
-        assert_eq!(
-            crate::commit_index::batcher::read_all_entries(
-                &directory.path().join("global/commit-index")
-            )
-            .unwrap()
-            .len(),
-            3
-        );
+        let raise = |floor| {
+            let operation =
+                Operation::UserFloor { user_id: 8, floor, exempt_jtis: vec![], clear_legacy: true };
+            engine.run_command(command(false, vec![operation]))
+        };
+        let (first, lower, higher) = tokio::join!(raise(100), raise(99), raise(101));
+        assert!(first.is_ok() && lower.is_err());
+        assert_eq!(higher.unwrap().commit_seq, 3);
+        assert_eq!(engine.applied_commit_seq(), 3);
         assert_eq!(
             decode_value(
                 b"user:8",

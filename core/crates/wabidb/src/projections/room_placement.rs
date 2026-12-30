@@ -328,18 +328,15 @@ mod tests {
     }
 
     #[test]
-    fn placement_preflight_rejects_bad_record_kind_and_orphan_initialization() {
+    fn placement_preflight_rejects_a_foreign_stream_and_orphan_initialization() {
         let state = ProjectionState::new();
         let mut changed = EventToWrite {
-            stream_id: stream_id("ch_abc"),
+            stream_id: stream_id("ch_other"),
             event_type: EVENT.into(),
             payload: event(1, 1).payload,
         };
         assert!(preflight_command(std::slice::from_ref(&changed), 1, &state).is_err());
-        changed.record_kind = RecordKind::Event;
-        changed.stream_kind = 1;
-        assert!(preflight_command(std::slice::from_ref(&changed), 1, &state).is_err());
-        changed.stream_kind = 6;
+        changed.stream_id = stream_id("ch_abc");
         preflight_command(std::slice::from_ref(&changed), 1, &state).unwrap();
 
         let initial = EventToWrite {

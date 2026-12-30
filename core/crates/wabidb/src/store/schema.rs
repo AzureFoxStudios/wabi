@@ -171,8 +171,9 @@ impl TableSql {
     }
 }
 
-/// Fill a new file, or check that this build can use the one that is there.
-pub(super) fn create_or_check(sql: &Connection, path: &Path) -> Result<()> {
+/// Whether the file is still empty. An error, when it is a file that this build
+/// cannot use. Changes nothing.
+pub(super) fn is_empty(sql: &Connection, path: &Path) -> Result<bool> {
     let number = |pragma: &str| -> Result<i64> {
         sql.query_row(&format!("PRAGMA {pragma}"), [], |row| row.get(0)).map_err(sql_error)
     };
@@ -182,7 +183,7 @@ pub(super) fn create_or_check(sql: &Connection, path: &Path) -> Result<()> {
             .query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))
             .map_err(sql_error)?;
         if tables == 0 {
-            return create(sql);
+            return Ok(true);
         }
     }
     let refuse = |detail: String| WabiError::Corrupt { location: path.display().to_string(), detail };
@@ -198,11 +199,11 @@ pub(super) fn create_or_check(sql: &Connection, path: &Path) -> Result<()> {
     if version != SCHEMA_VERSION {
         return Err(refuse(format!("unknown layout {version}")));
     }
-    Ok(())
+    Ok(false)
 }
 
-/// All in one transaction: a start that is cut off leaves an empty file, which
-/// the next one fills.
+/// Fill a new file. All in one transaction: a start that is cut off leaves an
+/// empty file, which the next one fills.
 pub(super) fn create(sql: &Connection) -> Result<()> {
     let mark: [u8; 16] = rand::random();
     let fill = || -> rusqlite::Result<()> {

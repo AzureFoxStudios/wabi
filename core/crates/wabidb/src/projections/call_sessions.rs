@@ -350,7 +350,6 @@ mod tests {
 
     #[test]
     fn direct_call_creation_requires_matching_atomic_placement() {
-        use crate::format::record::RecordKind;
         use crate::projections::room_placement::{self, RoomPlacementRecord};
         let state = ProjectionState::new();
         let scope = "dm:user-1:user-2";
@@ -441,7 +440,6 @@ mod tests {
     #[test]
     fn call_admission_binds_each_event_to_its_stored_parent_and_stream() {
         use crate::domain::{CallParticipant, CallSignal};
-        use crate::format::record::RecordKind;
 
         let state = ProjectionState::new();
         let session = CallSession::new("s_1", "ch_1", "audio-call", 1, 10, "webrtc");
@@ -532,20 +530,6 @@ mod tests {
                 "{kind}"
             );
             event.stream_id = stream.into();
-            event.stream_kind = 0;
-            assert!(
-                preflight_room_writes(std::slice::from_ref(&event), Some(&condition), &state)
-                    .is_err(),
-                "{kind}"
-            );
-            event.stream_kind = 6;
-            event.record_kind = RecordKind::Tombstone;
-            assert!(
-                preflight_room_writes(std::slice::from_ref(&event), Some(&condition), &state)
-                    .is_err(),
-                "{kind}"
-            );
-            event.record_kind = RecordKind::Event;
             assert!(
                 preflight_room_writes(
                     std::slice::from_ref(&event),

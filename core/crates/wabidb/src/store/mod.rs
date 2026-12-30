@@ -153,7 +153,14 @@ pub(crate) fn open(data_dir: &Path) -> Result<Opened> {
 
 pub(crate) fn open_file(path: &Path) -> Result<Opened> {
     let mut sql = connection::open_for_writing(path)?;
-    schema::create_or_check(&sql, path)?;
+    let empty = schema::is_empty(&sql, path)?;
+    connection::use_write_ahead_log(&sql, path)?;
+    if empty {
+        schema::create(&sql)?;
+    }
+    // A server that ended in the middle of something left its last changes in
+    // the log, and with them rows as they were before.
+    connection::empty_log(&mut sql, Duration::ZERO)?;
     let shared = Shared::new(schema::read_seq(&sql)?);
     shared.add_tables(schema::tables_in(&sql)?);
     let counted = Arc::clone(&shared);

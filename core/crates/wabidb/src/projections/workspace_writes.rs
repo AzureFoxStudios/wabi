@@ -447,12 +447,6 @@ pub(crate) mod tests {
             let mut wrong = copy(&event);
             wrong.stream_id = "ch_other".into();
             assert!(preflight_command(&[wrong], Some(&guard("ch_actual")), &state).is_err());
-            let mut wrong = copy(&event);
-            wrong.record_kind = RecordKind::Snapshot;
-            assert!(preflight_command(&[wrong], Some(&guard("ch_actual")), &state).is_err());
-            let mut wrong = copy(&event);
-            wrong.stream_kind = 1;
-            assert!(preflight_command(&[wrong], Some(&guard("ch_actual")), &state).is_err());
             let mut wrong = event;
             wrong.payload.clear();
             assert!(preflight_command(&[wrong], Some(&guard("ch_actual")), &state).is_err());

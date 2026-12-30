@@ -1,0 +1,594 @@
+//! What the server relies on, tried on the whole engine.
+
+use super::{command, config, event, files_with, open};
+use crate::command::{CommandCommit, EventToWrite};
+use crate::engine::{WabiDbEngine, LIVE_CHECKPOINT_MARKER, PLAUSIBLE_AHEAD};
+use crate::error::{DatabaseFault, Result, WabiError};
+use crate::projections::message_lookup::tests::record;
+use crate::projections::messages::{
+    encode_record, ChannelMessagesCleared, MessageRecord, MessagesProjection,
+};
+use crate::projections::test_poison;
+use crate::store::{self, FILE_NAME, MAX_COMMIT_SEQ};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// A change that `test_poison` stores as it is, under its number.
+fn note(payload: &[u8]) -> CommandCommit {
+    command(vec![poison(payload)])
+}
+
+fn poison(payload: &[u8]) -> EventToWrite {
+    event(test_poison::EVENT_TYPE, "notes", payload.to_vec())
+}
+
+fn noted(engine: &WabiDbEngine, seq: u64) -> Option<Vec<u8>> {
+    engine.projection_state().get(test_poison::INDEX, &seq.to_be_bytes()).unwrap()
+}
+
+fn message(room: &str, id: &str, text: &str) -> MessageRecord {
+    MessageRecord { encrypted_body_ref: text.into(), ..record(room, id) }
+}
+
+async fn write(engine: &WabiDbEngine, kind: &str, row: &MessageRecord) -> u64 {
+    let change = command(vec![event(kind, &row.channel_id, encode_record(row))]);
+    engine.run_command(change).await.unwrap().commit_seq
+}
+
+fn text_of(engine: &WabiDbEngine, room: &str, id: &str) -> Option<String> {
+    MessagesProjection::get_message(engine.projection_state(), room, id)
+        .unwrap()
+        .filter(|row| !row.is_deleted)
+        .map(|row| row.encrypted_body_ref)
+}
+
+/// The names of the files in a data folder.
+fn files(folder: &Path) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Do something to the closed database file that no command does.
+fn meddle(folder: &Path, sql: &str) {
+    rusqlite::Connection::open(folder.join(FILE_NAME)).unwrap().execute_batch(sql).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answered_change_is_there_for_everybody() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Arc::new(open(dir.path()).await);
+    let mut writing = tokio::task::JoinSet::new();
+    for n in 0..300u32 {
+        let engine = Arc::clone(&engine);
+        writing.spawn(async move {
+            let outcome = engine.run_command(note(&n.to_be_bytes())).await.unwrap();
+            assert!(engine.applied_commit_seq() >= outcome.commit_seq);
+            assert_eq!(noted(&engine, outcome.commit_seq), Some(n.to_be_bytes().to_vec()));
+            (outcome.commit_seq, n)
+        });
+    }
+    let mut saved = writing.join_all().await;
+    saved.sort();
+    let numbers: Vec<u64> = saved.iter().map(|(seq, _)| *seq).collect();
+    assert_eq!(numbers, (1..=300).collect::<Vec<_>>(), "every change has its own number, without gaps");
+    drop(engine);
+    let engine = open(dir.path()).await;
+    assert_eq!(engine.applied_commit_seq(), 300);
+    for (seq, n) in saved {
+        assert_eq!(noted(&engine, seq), Some(n.to_be_bytes().to_vec()));
+    }
+}
+
+#[tokio::test]
+async fn a_failed_change_takes_nothing_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    let halves = |bad: &[u8]| {
+        let row = message("ch_a", "msg_half", "half of a change");
+        command(vec![event("message_created", "ch_a", encode_record(&row)), poison(bad)])
+    };
+    // They wait together, so they are saved together.
+    let (first, refused, stopped, unknown, last) = tokio::join!(
+        engine.run_command(note(b"first")),
+        engine.run_command(halves(test_poison::FAIL)),
+        engine.run_command(halves(test_poison::PANIC)),
+        engine.run_command(command(vec![poison(b"x"), event("nobody_knows_this", "s", vec![])])),
+        engine.run_command(note(b"last")),
+    );
+    assert_eq!((first.unwrap().commit_seq, last.unwrap().commit_seq), (1, 2));
+    assert!(matches!(refused, Err(WabiError::Validation { .. })), "{refused:?}");
+    let stopped = stopped.unwrap_err().to_string();
+    assert!(stopped.contains("test handler panics"), "{stopped}");
+    assert!(unknown.is_err());
+    let check = |engine: &WabiDbEngine| {
+        assert!(engine.is_healthy() && engine.halt_reason().is_none());
+        assert_eq!(engine.projection_state().index_len(test_poison::INDEX).unwrap(), 2);
+        assert_eq!(text_of(engine, "ch_a", "msg_half"), None);
+    };
+    check(&engine);
+    drop(engine);
+    check(&open(dir.path()).await);
+}
+
+/// The table that a change needed first goes with it, and the next one that
+/// needs it makes it again.
+#[tokio::test]
+async fn a_table_made_by_a_change_that_failed_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    let there = |engine: &WabiDbEngine| {
+        engine.projection_state().table_names().iter().any(|name| **name == *"brand_new")
+    };
+    let put = |fail: bool| {
+        engine.change_tables(move |state| {
+            state.insert("brand_new", b"k", b"v")?;
+            assert_eq!(state.get("brand_new", b"k")?, Some(b"v".to_vec()), "it sees its own rows");
+            if fail { Err(WabiError::WriterFenced) } else { Ok(()) }
+        })
+    };
+    assert!(put(true).await.is_err());
+    assert!(!there(&engine));
+    put(false).await.unwrap();
+    assert!(there(&engine));
+    assert_eq!(engine.projection_state().get("brand_new", b"k").unwrap(), Some(b"v".to_vec()));
+}
+
+#[tokio::test]
+async fn numbers_go_on_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let next = async |in_use: &[u64]| {
+        let mut config = config(dir.path());
+        config.numbers_in_use = in_use.to_vec();
+        let engine = WabiDbEngine::open(config).await.unwrap();
+        engine.run_command(note(b"next")).await.unwrap().commit_seq
+    };
+    assert_eq!((next(&[]).await, next(&[]).await), (1, 2));
+    assert_eq!(next(&[1, 40, 7]).await, 41, "a file beside the database names account 40");
+    assert_eq!(next(&[41 + PLAUSIBLE_AHEAD + 1]).await, 42, "nobody has that number");
+    assert_eq!(next(&[42 + PLAUSIBLE_AHEAD]).await, 43 + PLAUSIBLE_AHEAD);
+}
+
+#[tokio::test]
+async fn numbers_stop_at_the_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(open(dir.path()).await);
+    meddle(dir.path(), &format!("UPDATE about SET value = {} WHERE name = 'seq'", MAX_COMMIT_SEQ - 1));
+    let engine = open(dir.path()).await;
+    assert_eq!(engine.run_command(note(b"last")).await.unwrap().commit_seq, MAX_COMMIT_SEQ);
+    let over = engine.run_command(note(b"over")).await.unwrap_err().to_string();
+    assert!(over.contains("above 2^62"), "{over}");
+    assert!(engine.is_healthy());
+    assert_eq!(engine.projection_state().index_len(test_poison::INDEX).unwrap(), 1);
+    drop(engine);
+    for damage in [(MAX_COMMIT_SEQ + 1).to_string(), "-1".into(), "'many'".into()] {
+        meddle(dir.path(), &format!("UPDATE about SET value = {damage} WHERE name = 'seq'"));
+        assert!(WabiDbEngine::open(config(dir.path())).await.is_err(), "{damage}");
+    }
+}
+
+/// After the answer to an edit, a delete or a cleared room, neither the file
+/// nor SQLite's log has the old text, and there is no other file.
+#[tokio::test]
+async fn deleted_text_is_in_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    let gone = |text: &str| files_with(dir.path(), text).is_empty();
+    let long = "text that needs pages of its own. ".repeat(500);
+    let mut row = message("ch_a", "msg_short", "turnip soup");
+    write(&engine, "message_created", &row).await;
+    assert!(!gone("turnip soup"), "the test can find it");
+    row.encrypted_body_ref = "bean soup".into();
+    write(&engine, "message_edited", &row).await;
+    assert!(gone("turnip soup") && !gone("bean soup"));
+    row.is_deleted = true;
+    write(&engine, "message_deleted", &row).await;
+    assert!(gone("bean soup"));
+
+    let mut row = message("ch_a", "msg_long", &long);
+    write(&engine, "message_created", &row).await;
+    assert!(!gone("text that needs pages"));
+    row.is_deleted = true;
+    write(&engine, "message_deleted", &row).await;
+    assert!(gone("text that needs pages"));
+
+    for (room, text) in [("ch_a", "said here"), ("ch_b", "said there")] {
+        write(&engine, "message_created", &message(room, "msg_last", text)).await;
+    }
+    let cleared = ChannelMessagesCleared { channel_id: "ch_a".into(), cleared_at_micros: 9 };
+    let clear = event("channel_messages_cleared", "ch_a", serde_json::to_vec(&cleared).unwrap());
+    engine.run_command(command(vec![clear])).await.unwrap();
+    assert!(gone("said here") && !gone("said there"));
+    assert_eq!(text_of(&engine, "ch_b", "msg_last").as_deref(), Some("said there"));
+    assert_eq!(files(dir.path()), [".lock", FILE_NAME, "wabi.sqlite3-shm", "wabi.sqlite3-wal"]);
+}
+
+/// Whoever was cut off before the answer sends the same thing once more.
+#[tokio::test]
+async fn a_repeated_command_is_not_saved_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    let send = |caller, key: &str, payload: &[u8]| {
+        let mut change = note(payload);
+        (change.caller_user_id, change.idempotency_key) = (caller, Some(key.into()));
+        engine.run_command(change)
+    };
+    let (first, again) = tokio::join!(send(1, "k", b"soup"), send(1, "k", b"soup"));
+    assert_eq!(first.unwrap().commit_seq, 1);
+    assert!(matches!(again, Err(WabiError::IdempotentReplay { commit_seq: 1 })), "{again:?}");
+    assert_eq!(send(2, "k", b"somebody else's").await.unwrap().commit_seq, 2);
+    // What was refused did not happen, so it may come again.
+    assert!(send(1, "other", test_poison::FAIL).await.is_err());
+    assert_eq!(send(1, "other", b"now it works").await.unwrap().commit_seq, 3);
+    assert_eq!(engine.projection_state().index_len(test_poison::INDEX).unwrap(), 3);
+}
+
+#[tokio::test]
+async fn a_full_disk_saves_nothing_and_later_changes_work_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    engine.run_command(note(b"before")).await.unwrap();
+    test_poison::DISK_FULL.store(true, Ordering::SeqCst);
+    let (beside, full) =
+        tokio::join!(engine.run_command(note(b"beside it")), engine.run_command(note(test_poison::NEEDS_SPACE)));
+    test_poison::DISK_FULL.store(false, Ordering::SeqCst);
+    for answer in [beside, full] {
+        let Err(WabiError::Database { fault: DatabaseFault::Full, detail }) = answer else {
+            panic!("{answer:?}")
+        };
+        assert!(detail.starts_with("nothing was saved"), "{detail}");
+    }
+    assert!(engine.is_healthy(), "a full disk is no reason to stop for good");
+    assert_eq!(engine.applied_commit_seq(), 1);
+    // There is room again.
+    engine
+        .change_tables(|state| {
+            state.write(|sql| {
+                sql.query_row("PRAGMA max_page_count = 1000000", [], |_| Ok(())).map_err(store::sql_error)
+            })
+        })
+        .await
+        .unwrap();
+    assert_eq!(engine.run_command(note(b"after")).await.unwrap().commit_seq, 2);
+    assert_eq!(noted(&engine, 2), Some(b"after".to_vec()));
+}
+
+/// A reader that sees one row of a change sees all of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nobody_reads_half_of_a_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Arc::new(open(dir.path()).await);
+    let both = |n: u32| {
+        engine.change_tables(move |state| {
+            state.insert("left", n.to_be_bytes(), b"")?;
+            std::thread::sleep(Duration::from_micros(200));
+            state.insert("right", n.to_be_bytes(), b"")
+        })
+    };
+    both(0).await.unwrap();
+    let done = Arc::new(AtomicBool::new(false));
+    let readers: Vec<_> = (0..3)
+        .map(|_| {
+            let (engine, done) = (Arc::clone(&engine), Arc::clone(&done));
+            std::thread::spawn(move || {
+                let mut reads = 0;
+                while !done.load(Ordering::SeqCst) {
+                    let state = engine.projection_state();
+                    let counts: (i64, i64) = state
+                        .read(|sql| {
+                            sql.query_row("SELECT (SELECT count(*) FROM left), (SELECT count(*) FROM right)", [], |row| {
+                                Ok((row.get(0)?, row.get(1)?))
+                            })
+                            .map_err(store::sql_error)
+                        })
+                        .unwrap();
+                    assert_eq!(counts.0, counts.1);
+                    reads += 1;
+                }
+                reads
+            })
+        })
+        .collect();
+    for n in 1..200 {
+        both(n).await.unwrap();
+    }
+    done.store(true, Ordering::SeqCst);
+    for reader in readers {
+        assert!(reader.join().unwrap() > 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_copy_is_one_moment_while_changes_go_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Arc::new(open(dir.path()).await);
+    let done = Arc::new(AtomicBool::new(false));
+    let writing = tokio::spawn({
+        let (engine, done) = (Arc::clone(&engine), Arc::clone(&done));
+        async move {
+            while !done.load(Ordering::SeqCst) {
+                engine.run_command(note(&[7; 5_000])).await.unwrap();
+            }
+        }
+    });
+    while engine.applied_commit_seq() < 100 {
+        tokio::task::yield_now().await;
+    }
+    let target = tempfile::tempdir().unwrap();
+    let file = target.path().join(FILE_NAME);
+    let seq = engine.copy_to(file.clone()).await.unwrap();
+    assert!(engine.copy_to(file.clone()).await.is_err(), "it never writes over a file");
+    done.store(true, Ordering::SeqCst);
+    writing.await.unwrap();
+    assert!(seq >= 100);
+    assert_eq!(files(target.path()), [FILE_NAME]);
+    #[cfg(unix)]
+    assert_eq!(std::os::unix::fs::MetadataExt::mode(&std::fs::metadata(&file).unwrap()) & 0o777, 0o600);
+    let copy = open(target.path()).await;
+    assert_eq!(copy.applied_commit_seq(), seq);
+    assert_eq!(copy.projection_state().index_len(test_poison::INDEX).unwrap() as u64, seq);
+    assert_eq!(copy.run_command(note(b"goes on")).await.unwrap().commit_seq, seq + 1);
+}
+
+#[tokio::test]
+async fn closing_saves_what_waits_and_leaves_one_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    // Asked for and not waited for: whoever asks may be gone before the answer.
+    for n in 0..50u8 {
+        let mut asked = Box::pin(engine.run_command(note(&[n])));
+        assert!(futures_poll(asked.as_mut()).is_none());
+    }
+    engine.close();
+    assert_eq!(engine.applied_commit_seq(), 50);
+    assert_eq!(noted(&engine, 50), Some(vec![49]), "reading still works");
+    assert!(!engine.is_healthy());
+    assert_eq!(engine.halt_reason().as_deref(), Some("the database is closed"));
+    let late = engine.run_command(note(b"late")).await.unwrap_err().to_string();
+    assert!(late.contains("nothing was saved"), "{late}");
+    engine.close();
+    drop(engine);
+    assert_eq!(files(dir.path()), [".lock", FILE_NAME]);
+    assert_eq!(open(dir.path()).await.applied_commit_seq(), 50);
+}
+
+/// Polls once; `None`: not done yet.
+fn futures_poll<F: std::future::Future>(future: std::pin::Pin<&mut F>) -> Option<F::Output> {
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    match future.poll(&mut context) {
+        std::task::Poll::Ready(output) => Some(output),
+        std::task::Poll::Pending => None,
+    }
+}
+
+#[tokio::test]
+async fn a_folder_is_only_made_when_that_was_asked_for() {
+    let parent = tempfile::tempdir().unwrap();
+    let path = parent.path().join("deeper").join("data");
+    let mut config = config(&path);
+    config.allow_init = false;
+    let error = WabiDbEngine::open(config).await.unwrap_err();
+    assert!(matches!(error, WabiError::Corrupt { .. }), "{error}");
+    assert!(!path.exists());
+    open(&path).await;
+    assert_eq!(files(&path), [".lock", FILE_NAME]);
+}
+
+/// The file of a newer version, of another program, or something that is no
+/// database at all: refused, and not one byte of it changed.
+#[tokio::test]
+async fn a_file_this_build_cannot_use_is_refused_and_not_touched() {
+    let refused = async |folder: &Path| -> String {
+        let before = std::fs::read(folder.join(FILE_NAME)).unwrap();
+        let error = WabiDbEngine::open(config(folder)).await.unwrap_err().to_string();
+        assert_eq!(std::fs::read(folder.join(FILE_NAME)).unwrap(), before, "{error}");
+        error
+    };
+    let dir = tempfile::tempdir().unwrap();
+    drop(open(dir.path()).await);
+    meddle(dir.path(), "PRAGMA user_version = 99");
+    let error = refused(dir.path()).await;
+    assert!(error.contains("a newer version of Wabi") && error.contains("99"), "{error}");
+
+    let dir = tempfile::tempdir().unwrap();
+    meddle(dir.path(), "CREATE TABLE bookmarks (url TEXT); INSERT INTO bookmarks VALUES ('x')");
+    let error = refused(dir.path()).await;
+    assert!(error.contains("not a database of Wabi"), "{error}");
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(FILE_NAME), vec![b'x'; 9_000]).unwrap();
+    refused(dir.path()).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join(FILE_NAME)).unwrap();
+    let error = WabiDbEngine::open(config(dir.path())).await.unwrap_err().to_string();
+    assert!(error.contains("not a regular file"), "{error}");
+}
+
+#[tokio::test]
+async fn another_root_key_is_refused_until_it_is_accepted() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    engine.run_command(note(b"kept")).await.unwrap();
+    let name = engine.root_key_name();
+    drop(engine);
+    let mut other = config(dir.path());
+    other.root_key = [9; 32];
+    let error = WabiDbEngine::open(other.clone()).await.unwrap_err();
+    assert!(matches!(error, WabiError::WrongRootKey { .. }), "{error}");
+    assert_eq!(open(dir.path()).await.root_key_name(), name, "nothing was changed");
+    other.accept_unmatched_root_key = true;
+    let engine = WabiDbEngine::open(other.clone()).await.unwrap();
+    assert_eq!(noted(&engine, 1), Some(b"kept".to_vec()));
+    assert_ne!(engine.root_key_name(), name);
+    drop(engine);
+    other.accept_unmatched_root_key = false;
+    WabiDbEngine::open(other).await.unwrap();
+    assert!(WabiDbEngine::open(config(dir.path())).await.is_err(), "it belongs to the other key now");
+}
+
+#[tokio::test]
+async fn a_fence_stops_writing_for_good() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    let (before, fenced) = tokio::join!(engine.run_command(note(b"before")), engine.fence_local_writer());
+    fenced.unwrap();
+    assert_eq!(before.unwrap().commit_seq, 1, "a change from before the fence is still answered");
+    engine.fence_local_writer().await.unwrap();
+    let check = async |engine: &WabiDbEngine| {
+        assert!(engine.local_writer_fenced().await && engine.durable_writer_fenced());
+        assert!(matches!(engine.run_command(note(b"after")).await, Err(WabiError::WriterFenced)));
+        assert!(matches!(engine.change_tables(|_| Ok(())).await, Err(WabiError::WriterFenced)));
+        assert_eq!(engine.applied_commit_seq(), 1);
+        assert_eq!(noted(engine, 1), Some(b"before".to_vec()), "it can still be read");
+    };
+    check(&engine).await;
+    drop(engine);
+    check(&open(dir.path()).await).await;
+}
+
+/// A copy that is made on another machine is fenced from its first file on.
+#[tokio::test]
+async fn a_folder_that_says_it_is_a_copy_is_not_written() {
+    for (marker, content, durable) in [
+        ("activation-pending-v1", &b""[..], false),
+        (LIVE_CHECKPOINT_MARKER, b"{", false),
+        ("writer-fenced-v1", b"", true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(marker), content).unwrap();
+        let engine = open(dir.path()).await;
+        assert!(engine.local_writer_fenced().await, "{marker}");
+        assert_eq!(engine.durable_writer_fenced(), durable, "{marker}");
+        assert!(matches!(engine.run_command(note(b"x")).await, Err(WabiError::WriterFenced)));
+    }
+}
+
+/// Damage that nobody sees at the start: the server says so and writes nothing
+/// into the file any more.
+#[tokio::test]
+async fn damage_found_while_it_runs_stops_the_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    for _ in 0..50 {
+        engine.run_command(note(&[7; 3_000])).await.unwrap();
+    }
+    drop(engine);
+    let file = dir.path().join(FILE_NAME);
+    let mut bytes = std::fs::read(&file).unwrap();
+    // The first pages have the tables' names; the notes are at the end.
+    let from = bytes.len() - 20 * 4096;
+    bytes[from..].fill(0xEE);
+    std::fs::write(&file, bytes).unwrap();
+    let engine = open(dir.path()).await;
+    assert!(engine.is_healthy());
+    let error = engine.projection_state().for_each(test_poison::INDEX, |_, _| {}).unwrap_err();
+    assert!(matches!(error, WabiError::Database { fault: DatabaseFault::Damaged, .. }), "{error}");
+    assert!(!engine.is_healthy());
+    let why = engine.halt_reason().unwrap();
+    assert!(why.contains("damaged") && why.contains("backup"), "{why}");
+    let refused = engine.run_command(note(b"x")).await.unwrap_err().to_string();
+    assert!(refused.contains("takes no changes"), "{refused}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn only_its_owner_can_read_the_files() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let dir = tempfile::tempdir().unwrap();
+    let modes = || {
+        let files = std::fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap());
+        files
+            .filter(|file| file.file_name().to_string_lossy().starts_with(FILE_NAME))
+            .map(|file| file.metadata().unwrap().mode() & 0o777)
+            .collect::<Vec<_>>()
+    };
+    let engine = open(dir.path()).await;
+    engine.run_command(note(b"x")).await.unwrap();
+    assert_eq!(modes(), [0o600; 3], "the file, the log and its index");
+    drop(engine);
+    std::fs::set_permissions(dir.path().join(FILE_NAME), std::fs::Permissions::from_mode(0o644)).unwrap();
+    let engine = open(dir.path()).await;
+    engine.run_command(note(b"y")).await.unwrap();
+    assert_eq!(modes(), [0o600; 3]);
+}
+
+/// Changes that never leave a gap: the log is emptied all the same, and the
+/// file does not carry hundreds of megabytes beside it.
+#[tokio::test]
+async fn the_log_does_not_grow_for_ever() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    let log = dir.path().join("wabi.sqlite3-wal");
+    let mut largest = 0;
+    for n in 0..60u8 {
+        engine.run_command(note(&vec![n; 1 << 20])).await.unwrap();
+        largest = largest.max(std::fs::metadata(&log).unwrap().len());
+    }
+    assert!(largest < 40 << 20, "the log got {} MB", largest >> 20);
+    drop(engine);
+    assert_eq!(open(dir.path()).await.projection_state().index_len(test_poison::INDEX).unwrap(), 60);
+}
+
+/// More commands than the queue has places: the ones that can wait do, and the
+/// others are told to come again.
+#[tokio::test]
+async fn a_full_queue_refuses_only_what_is_not_essential() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    let (go, gone) = std::sync::mpsc::channel::<()>();
+    let mut busy = Box::pin(engine.change_tables(move |_| {
+        let _ = gone.recv();
+        Ok(())
+    }));
+    assert!(futures_poll(busy.as_mut()).is_none());
+    let mut waiting = Vec::new();
+    let refused = loop {
+        let mut change = note(b"x");
+        change.essential = false;
+        let mut asked = Box::pin(engine.run_command(change));
+        match futures_poll(asked.as_mut()) {
+            None => waiting.push(asked),
+            Some(answer) => break answer,
+        }
+        assert!(waiting.len() < 5_000);
+    };
+    assert!(matches!(refused, Err(WabiError::EngineBusy { .. })), "{refused:?}");
+    let mut patient = Box::pin(engine.run_command(note(b"patient")));
+    assert!(futures_poll(patient.as_mut()).is_none());
+    go.send(()).unwrap();
+    let seq = patient.await.unwrap().commit_seq;
+    busy.await.unwrap();
+    assert_eq!(seq as usize, waiting.len() + 1);
+    for asked in waiting {
+        asked.await.unwrap();
+    }
+}
+
+/// Old rooms may share a message id. Each keeps its own message.
+#[tokio::test]
+async fn the_same_message_id_in_two_rooms_stays_two_messages() -> Result<()> {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    engine
+        .change_tables(|state| {
+            for (seq, room) in ["ch_a", "ch_b"].iter().enumerate() {
+                let row = message(room, "msg_1", &format!("said in {room}"));
+                crate::projections::message_lookup::tests::apply(state, "message_created", &row, seq as u64 + 1);
+            }
+            Ok(())
+        })
+        .await?;
+    for _restart in 0..2 {
+        let engine = &engine;
+        assert_eq!(text_of(engine, "ch_a", "msg_1").as_deref(), Some("said in ch_a"));
+        assert_eq!(text_of(engine, "ch_b", "msg_1").as_deref(), Some("said in ch_b"));
+        assert!(crate::projections::message_lookup::get(engine.projection_state(), "msg_1").is_err());
+    }
+    Ok(())
+}
