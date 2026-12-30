@@ -245,6 +245,20 @@ describe('a call over the server', () => {
 		expect(missed).toBe(0);
 	});
 
+	test('a page is shared with its sound when the line falls to one bar: the sound gives way, and half a minute later the words are there', async () => {
+		const { ann, ben } = callOf({ ann: { delay: 60 }, ben: {} });
+		await ann.shows('screen', { perSecond: 0, sound: true });
+		go(30);
+		expect(ann.plays).toBe('on');
+		ann.up.change(50);
+		ann.down.change(100);
+		go(30);
+		expect(ann.plays).toBe('paused');
+		const { mostly, oneInTwenty } = go(90).hears(ben);
+		expect(mostly).toBeLessThan(1_000);
+		expect(oneInTwenty).toBeLessThan(3_000);
+	});
+
 	test('a shared screen with sound on a line that carries both: it moves, and the voice does not wait for it', async () => {
 		const { ann, ben } = callOf({ ann: { up: 600, delay: 60 }, ben: {} });
 		await ann.shows('screen', { sound: true });

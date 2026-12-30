@@ -242,10 +242,8 @@ export class CallLine {
 		const last = this.moments.at(-1), trip = quickestOf(this.moments);
 		this.behind = this.moments.length === MOMENTS && now - last!.at < LAST_MOMENT_MS ? Math.max(0, trip - this.quiet - this.uneven) : 0;
 		if (this.behind <= TOO_LATE_MS) return;
-		const { ahead } = this.moments.find((one) => one.trip === trip)!, got = ahead / trip;
-		// When it was full, what got through says how much may be under way without anybody waiting for it.
-		const fits = ahead > this.window / 2 ? got * (this.quiet + EASY_MS) : Infinity;
-		this.window = Math.max(SMALLEST, got * this.quiet, Math.min(this.window * 0.6, fits));
+		const { ahead } = this.moments.find((one) => one.trip === trip)!;
+		this.window = Math.max(SMALLEST, ahead / trip * this.quiet, this.window * 0.6); // no less than what gets through without a wait
 		this.cutAt = now;
 	}
 

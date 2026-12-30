@@ -20,7 +20,7 @@ function world(line: { rate: number; delay: number; answers?: boolean }) {
 		connected: true,
 		on: (event: string, run: (data?: unknown) => void) => heard.set(event, run),
 		off: (event: string) => heard.delete(event),
-		emit: (_event: string, data: unknown) => { send(60, () => { if (line.answers !== false) at(now + line.delay, () => heard.get('wabidb-pong')?.(data)); }); }
+		emit: (_event: string, data: { fill?: string }) => { send(60 + (data.fill?.length ?? 0), () => { if (line.answers !== false) at(now + line.delay, () => heard.get('wabidb-pong')?.(data)); }); }
 	};
 	const calls = new CallLine(socket, () => now);
 	const stop = calls.listen(() => {});
@@ -113,6 +113,29 @@ test.each([[null, true], [20, false]])('answers are late now and then, and pictu
 	expect(all.calls.hasRoom(1_000)).toBe(go);
 	all.calls.wordsFirst = true;
 	expect(all.calls.hasRoom(1_000)).toBe(false);
+	all.stop();
+});
+
+test('a try with something big says nothing about how late this line is by itself', () => {
+	const all = world({ rate: 20_000, delay: 50 });
+	let longer = 0;
+	watch(all, 3_000, null);
+	all.calls.tryWith(3_000, (one) => { longer = one; });
+	watch(all, 2_000, null);
+	expect(longer).toBeGreaterThan(100);
+	all.line.delay = 150;
+	watch(all, 2_400, 20);
+	expect(all.calls.hasRoom(1_000)).toBe(false);
+	all.stop();
+});
+
+test('the pictures get used to a way that became much longer, and the voices only to a part of that', () => {
+	const all = world({ rate: 1_000_000, delay: 50 });
+	watch(all, 5_000, null);
+	all.line.delay = 450;
+	watch(all, 10_000, null);
+	expect(all.calls.late()).toBeLessThan(60);
+	expect(all.calls.voicesLate()).toBeGreaterThan(400);
 	all.stop();
 });
 
