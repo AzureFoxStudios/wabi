@@ -43,6 +43,18 @@ test('a comma for decimals where people write it that way, and a point everywher
 	expect(typed('.5')).toEqual({ input: '0.5' });
 	expect(typed('+7')).toEqual({ input: '7' });
 });
+test('phone numbers, versions and birthdays', () => {
+	for (const way of [US, GB, ES, TH]) {
+		for (const text of ['612 345 678', '+34 612 345 678', '+66 812 345 678', '081 234 5678', '2.4.10', '1.10.22']) expect(typed(text, way)).toEqual({ input: text });
+		expect(typed('+66812345678', way)).toEqual({ input: "'+66812345678" });
+	}
+	// Beside a sign it is an amount.
+	expect(typed('1 234,50 €', ES).input).toBe('1234.50');
+	expect(typed('1 234 %').input).toBe('12.34');
+	const year = (text: string, way = GB) => new Date((Number(typed(text, way).input) - 25569) * 86400000).getUTCFullYear();
+	expect(['5/6/70', '5/6/47', '5/6/46', '5/6/26', '5/6/00'].map((text) => year(text))).toEqual([1970, 1947, 2046, 2026, 2000]);
+	expect(['5/6/69', '5/6/70', '5/6/26'].map((text) => year(text, TH))).toEqual([2026, 2027, 2026]);
+});
 test('times, and a time on a day', () => {
 	expect(typed('12:30')).toEqual({ input: String(12.5 / 24), style: { format: 'time' } });
 	expect(typed('9:05 pm').input).toBe(String((21 * 60 + 5) / 1440));

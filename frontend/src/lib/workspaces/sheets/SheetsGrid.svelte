@@ -16,7 +16,7 @@
     import {download,Y,type ArtifactSession,type PrivateDraft} from '../session';
     import {request,WorkspaceError,type Meta,type ProtectedRange} from '../bridge';
     import {parseAnchor,rangeAnchor} from '../anchors';
-    import {axes,orderedSheets,snapshot,sheets,setCell,setCells,setStyle,styleOf,cfRules,addCfRule,removeCfRule,formatValue,addSheet,renameSheet,reorderSheet,removeSheet,restoreSheet,insertAxis,removeAxis,reorderRows,columnWidth,hasWidth,numberWidth,setColumnWidth,fill,recoverRemoved,cachedResultIsStale,cellKey,heads,inputOf,type CellStyle,type CellTarget,type Change} from './model';
+    import {axes,orderedSheets,snapshot,sheets,setCell,setCells,setStyle,styleOf,cfRules,addCfRule,removeCfRule,formatValue,newSheet as addSheet,renameSheet,reorderSheet,removeSheet,restoreSheet,insertAxis,removeAxis,reorderRows,columnWidth,hasWidth,numberWidth,setColumnWidth,fill,recoverRemoved,cachedResultIsStale,cellKey,heads,inputOf,type CellStyle,type CellTarget,type Change} from './model';
     import {CF_OPS,cfResolve,cfStyleAt,type CfOp,type CfRule} from './conditional';
     import {columnName,literal,parseFormula,type CellVersion,type Scalar} from './formula';
     import {editInput,isoText,resultFormat,understand,wayOf} from './typing';
@@ -44,7 +44,8 @@
     let draft=$state(''),editing=$state(false),error=$state('');
     // The cell editor lives in the cell (Excel's Enter/Edit modes); the formula bar is a second view of the same draft.
     let editMode=$state<EditMode>('enter'),editSurface=$state<'cell'|'bar'>('bar'),caret=$state(0),suggestHidden=$state(false);
-    let pointSpan:PointSpan|null=null,pointAnchor:Pos|null=null,pointCursor:Pos|null=null,pointDragging=false,dragSelecting=false,pointerHandled=false;
+    let pointSpan:PointSpan|null=null,pointAnchor:Pos|null=null,pointCursor:Pos|null=null,pointDragging=false,dragSelecting=false,pointerHandled=false,dragTop=0;
+    let dragging=$state(false);
     let pointCells=$state<{r0:number;r1:number;c0:number;c1:number}|null>(null),popup=$state<{left:number;top:number}|null>(null);
     const suggestId='sheet-suggest-'+crypto.randomUUID();
     let nameText=$state(''),nameFocused=false,liveWidth=$state<{id:string;width:number}|null>(null);
@@ -188,7 +189,9 @@
                 });
                 return format&&(times()||format.format!=='time'&&format.format!=='datetime')?{input:text,look:{...style,...format}}:{input:text};}catch{return{input:text};}
         }
-        const read=understand(text,way,style,times());return read.style?{input:read.input,look:{...style,...read.style}}:{input:read.input};
+        const read=understand(text,way,style,times());if(!read.style)return{input:read.input};
+        // The decimals somebody chose were for the format before.
+        const{precision:_before,...rest}=style;return{input:read.input,look:{...rest,...read.style}};
     }
     /** A typed (non-formula) value shows at once, before the calculator answers or if it cannot. */
     function typed(version:CellVersion|undefined):Scalar{
@@ -199,13 +202,26 @@
     function stage(value:string){draft=value;if(!editingTarget)beginEdit();if(!editingTarget)return;const target=editingTarget;attempt(()=>session.stageDraft(bufferId,{kind:'cell',text:value,context:{...target},updatedAt:Date.now()}));}
     // The owner froze the file or took the access away in the middle of a cell: what was typed waits under "Recover cell drafts".
     $effect(()=>{if(editing&&!editable){editing=false;editingTarget=null;}});
+    /**
+     * Looking into a cell changes nothing: "3/4/2026" somebody else typed as text must not become a day because of it,
+     * and two entries waiting for a choice must not become an empty cell. Once more through the reader goes only what
+     * didn't work as a formula, and a number in a cell that is for text now.
+     */
+    function untouched({sheet,row,column,parents}:NonNullable<typeof editingTarget>):boolean{
+        if(parents.length!==1)return draft==='';
+        const version=sheet===current?.id?current.cells[cellKey(row,column)]?.find(version=>version.id===parents[0]):undefined;
+        if(!version||version.parseError||(ysheet&&styleOf(ysheet,row,column).format==='text'&&typeof typed(version)==='number'))return false;
+        return draft===asTyped(version);
+    }
     function commit():boolean{
         if(!editing)return true;if(!editingTarget)return false;const target=editingTarget;
         try{
             if(!editable)throw new Told('office.sheets.lost_editing');
             if($sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===target.sheet&&range.rows.includes(target.row)&&range.columns.includes(target.column)))throw new Told('office.sheets.now_protected');
-            const{input,look}=understood(draft,target.sheet,target.row,target.column);
-            setCell(session.data,target.sheet,target.row,target.column,input,session.origin,undefined,target.parents,look);
+            if(!untouched(target)){
+                const{input,look}=understood(draft,target.sheet,target.row,target.column);
+                setCell(session.data,target.sheet,target.row,target.column,input,session.origin,undefined,target.parents,look);
+            }
             session.stageDraft(bufferId,null);editing=false;editingTarget=null;error='';return true;
         }catch(e){error=say(e);return false;}
     }
@@ -335,7 +351,7 @@
     // One animation-frame loop serves every drag in the grid (selecting, writing a formula's range, the fill handle): it
     // scrolls when the pointer nears an edge, then reads the cell under the pointer, so the range keeps growing while the
     // mouse is held still at the edge, as in Excel.
-    function startDragLoop(event:PointerEvent){dragPoint={x:event.clientX,y:event.clientY};if(!dragFrame)dragFrame=requestAnimationFrame(dragLoop);}
+    function startDragLoop(event:PointerEvent){dragPoint={x:event.clientX,y:event.clientY};dragTop=grid.getBoundingClientRect().top;dragging=true;if(!dragFrame)dragFrame=requestAnimationFrame(dragLoop);}
     function dragTrack(event:PointerEvent){if(dragSelecting||pointDragging||fillDragging)dragPoint={x:event.clientX,y:event.clientY};}
     function dragLoop(){
         dragFrame=0;
@@ -349,9 +365,12 @@
         dragTo(dragPoint);
         dragFrame=requestAnimationFrame(dragLoop);
     }
-    /** The range reaches to the cell under this point. */
+    /**
+     * The range reaches to the cell under this point. A message above the grid can push it down in the middle of a
+     * drag; the drag stays with the cells it is on.
+     */
     function dragTo(point:{x:number;y:number}){
-        const box=grid.getBoundingClientRect(),x=Math.min(Math.max(point.x,box.left+54),box.right-14),y=Math.min(Math.max(point.y,box.top+rowHeight+2),box.bottom-14);
+        const box=grid.getBoundingClientRect(),x=Math.min(Math.max(point.x,box.left+54),box.right-14),y=Math.min(Math.max(point.y+box.top-dragTop,box.top+rowHeight+2),box.bottom-14);
         const cell=document.elementFromPoint(x,y)?.closest<HTMLElement>('td[data-row]');
         if(cell){
             const rowId=cell.dataset.row!,columnId=cell.dataset.col!,r=rowIndex.get(rowId),c=colIndex.get(columnId);
@@ -366,7 +385,7 @@
         // A quick drag is over before a frame came: the cell somebody let go on still belongs to it.
         if(event?.type==='pointerup'&&dragPoint&&grid&&(dragSelecting||pointDragging||fillDragging))dragTo({x:event.clientX,y:event.clientY});
         if(fillDragging)finishFill();
-        dragSelecting=false;pointDragging=false;fillDragging=false;dragPoint=null;
+        dragSelecting=false;pointDragging=false;fillDragging=false;dragPoint=null;dragging=false;
         if(dragFrame){cancelAnimationFrame(dragFrame);dragFrame=0;}
     }
     // ---- the fill handle: drag the selection's corner down or across to repeat or continue it ----
@@ -417,13 +436,15 @@
     }
     // ---- find and replace (Ctrl+F, Ctrl+H) ----
     const findOptions=$derived<FindOptions>({query:findQuery,caseSensitive:findCase,wholeCell:findWhole});
+    /** What the editor would show: somebody who looks for 30/12/2026 doesn't know the number the day is kept as. */
+    function findText(row:string,column:string):string{const versions=heads(current?.cells[cellKey(row,column)]||[]);return versions.length===1?asTyped(versions[0]):'';}
     const findHits=$derived.by(()=>{
         if(!findOpen||!findQuery||!current)return[];
         dataEpoch;const cells:FindCell[]=[];
         for(const[key,versions]of Object.entries(current.cells)){
             if(!heads(versions).some(version=>version.input!==''))continue;
-            const[rowId,columnId]=key.split('|'),r=rowIndex.get(rowId),c=colIndex.get(columnId),text=cellInputText(rowId,columnId);
-            if(r!==undefined&&c!==undefined&&text)cells.push({r,c,input:text});
+            const[rowId,columnId]=key.split('|'),r=rowIndex.get(rowId),c=colIndex.get(columnId),text=findText(rowId,columnId);
+            if(r!==undefined&&c!==undefined&&text)cells.push({r,c,input:text,shown:value(rowId,columnId)});
         }
         return findCells(cells,findOptions);
     });
@@ -440,8 +461,8 @@
         findInput?.focus();
     }
     function replaceChanges(hits:Pos[]){
-        const changes:(CellTarget&{input:string})[]=[];
-        for(const hit of hits){const row=rows[hit.r].id,column=current!.columns[hit.c].id,next=replaceInput(cellInputText(row,column),findOptions,findWith);if(next!==null)changes.push({row,column,input:next});}
+        const changes:Change[]=[];
+        for(const hit of hits){const row=rows[hit.r].id,column=current!.columns[hit.c].id,next=replaceInput(findText(row,column),findOptions,findWith);if(next!==null)changes.push({row,column,...understood(next,current!.id,row,column)});}
         return changes;
     }
     function replaceCurrent(){
@@ -652,7 +673,7 @@
             const cutFrom=clip?.cut&&lastClip?.clip.cut&&lastClip.tsv===plain?book.sheets.find(other=>other.id===lastClip!.sheet&&other.id!==sheet.id):undefined;
             if(clip&&cutFrom){
                 const own=$sessionState.meta?.role==='owner';
-                if(!own&&lastClip!.cells.some(cell=>protections.some(range=>range.sheetId===cutFrom.id&&range.rows.includes(cell.row)&&range.columns.includes(cell.column))))throw new Error($_('office.sheets.cut_protected'));
+                if(!own&&lastClip!.cells.some(cell=>protections.some(range=>range.sheetId===cutFrom.id&&range.rows.includes(cell.row)&&range.columns.includes(cell.column))))throw new Told('office.sheets.cut_protected');
                 clip={...clip,cells:clip.cells.map(line=>line.map(input=>fromSheet(input,cutFrom.name)))};
             }
             const placements:Placement[]=clip
@@ -839,8 +860,11 @@
     /** What a rule looks for: “cell is greater than 5”. */
     function ruleText(rule:CfRule){
         const spec=CF_OPS.find(item=>item.op===rule.op);if(!spec)return'';
-        const condition=$_(spec.key);
-        return spec.args===0?$_('office.sheets.rule_plain',{values:{condition}}):spec.args===1?$_('office.sheets.rule_one',{values:{condition,value:rule.a}}):$_('office.sheets.rule_two',{values:{condition,from:rule.a,to:rule.b}});
+        const condition=$_(spec.key),covers=coveredBy(cfPlaces,rule),looks=ysheet?(current?.rows??[]).filter(row=>covers('rows',row.id)).slice(0,200).map(row=>styleOf(ysheet!,row.id,rule.c0)):[];
+        // The way the cells show it: a day is a day here too.
+        const look=looks.find(style=>style.format&&style.format!=='general')??{},letters=['contains','notcontains','begins','ends'].includes(rule.op);
+        const shown=(text='')=>!letters&&text.trim()&&Number.isFinite(Number(text))?formatValue(Number(text),look,$dateLocale):text;
+        return spec.args===0?$_('office.sheets.rule_plain',{values:{condition}}):spec.args===1?$_('office.sheets.rule_one',{values:{condition,value:shown(rule.a)}}):$_('office.sheets.rule_two',{values:{condition,from:shown(rule.a),to:shown(rule.b)}});
     }
     const selectionCorners=$derived.by(()=>{
         // In a sorted view the first row somebody sees need not be the first one in the sheet.
@@ -863,12 +887,17 @@
             reorderRows(session.data,current.id,rows.map(row=>row.id),session.origin);sort='none';
         });
     }
+    /** 30/12/2026, 5 % and 1,5 mean the same in a rule as in a cell. The rules about letters keep what was typed. */
+    function ruleValue(text:string):string{
+        if(['contains','notcontains','begins','ends'].includes(cfOp))return text.trim();
+        const{input}=understand(text,way,{},times());return Number.isFinite(Number(input))?input.trim():text.trim();
+    }
     function addRule(){
         attempt(()=>{
             if(!current||!bounds)throw new Told('office.sheets.select_first');
             if(selectionOwnersOnly)throw new Told('office.sheets.rule_protected');
             if(selectionApart)throw new Told('office.sheets.rule_rows_apart');
-            addCfRule(session.data,current.id,{...selectionCorners,op:cfOp,a:cfArgs>=1?cfA.trim():undefined,b:cfArgs===2?cfB.trim():undefined,fill:cfUseFill?cfFill:undefined,color:cfUseColor?cfColor:undefined,bold:cfBold||undefined},session.origin);
+            addCfRule(session.data,current.id,{...selectionCorners,op:cfOp,a:cfArgs>=1?ruleValue(cfA):undefined,b:cfArgs===2?ruleValue(cfB):undefined,fill:cfUseFill?cfFill:undefined,color:cfUseColor?cfColor:undefined,bold:cfBold||undefined},session.origin);
             cfA='';cfB='';
         });
     }
@@ -878,7 +907,7 @@
         for(const cell of selection){const value=raw(cell.row,cell.column);if(value===undefined||value===null||value==='')continue;count++;if(typeof value==='number'&&Number.isFinite(value)){sum+=value;numbers++;}}
         return{count,numbers,sum,average:numbers?sum/numbers:null};
     });
-    const number=(value:number)=>new Intl.NumberFormat(undefined,{maximumFractionDigits:4}).format(value);
+    const number=(value:number)=>new Intl.NumberFormat($dateLocale,{maximumFractionDigits:4,numberingSystem:'latn'}).format(value);
     /** The address of the formula that fills the selected cell; somebody may wonder why the line above is empty. */
     const activeFilled=$derived.by(()=>{const[row,column]=filledBy(activeRow,activeColumn).split('|');return column?`${columnName(colIndex.get(column)??0)}${(sheetRow.get(row)??0)+1}`:'';});
     /** A cached result from an imported file (Wabi cannot recalculate its formula): say so where it is read. */
@@ -889,7 +918,7 @@
     });
 
     function switchSheet(id:string){if(id===current?.id)return;if(!commit())return;sheetId=id;scrollTop=0;filter='';sort='none';}
-    function newSheet(){attempt(()=>{if(!commit())return;session.doc.transact(()=>{sheetId=addSheet(session.data,$_('office.sheets.sheet_new_name',{values:{number:available.length+1}})).id;},session.origin);});}
+    function newSheet(){attempt(()=>{if(!commit())return;sheetId=addSheet(session.data,$_('office.sheets.sheet_new_name',{values:{number:available.length+1}}),session.origin);});}
     async function startRename(id:string){if(!editable)return;renamingSheet=id;await tick();toolbar?.closest('.sheets-editor')?.querySelector<HTMLInputElement>('.sheet-tab__rename')?.select();}
     function finishRename(id:string,value:string){renamingSheet=null;const name=value.trim();if(name)attempt(()=>renameSheet(session.data,id,name,session.origin));}
     function removeSheetById(id:string){attempt(()=>{if($sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===id))throw new Told('office.sheets.sheet_protected');if(commit())removeSheet(session.data,id,session.origin);});}
@@ -1089,7 +1118,7 @@
             <label class="sheet-panel__field sheet-cf-pick"><input type="checkbox" bind:checked={cfBold} disabled={!editable} /><span class="w-label">{$_('office.editor.bold')}</span></label>
             </div>
             <p class="sheet-panel__text"><span class="sheet-cf-swatch" style:background-color={cfUseFill?cfFill:'transparent'} style:color={cfUseColor?cfColor:'inherit'} style:font-weight={cfBold?'700':undefined}>{$_('office.sheets.rule_preview')}</span></p>
-            {#if selectionOwnersOnly}<p class="sheet-panel__text">{$_('office.sheets.rule_protected')}</p>{:else if selectionApart}<p class="sheet-panel__text">{$_('office.sheets.rule_rows_apart')}</p>{/if}
+            {#if selectionOwnersOnly}<p class="sheet-panel__text">{$_('office.sheets.rule_protected')}</p>{:else if selectionApart&&!dragging}<p class="sheet-panel__text">{$_('office.sheets.rule_rows_apart')}</p>{/if}
             <div><button type="button" class="w-btn w-btn--primary w-btn--sm" disabled={!editable||!bounds||selectionOwnersOnly||selectionApart} onclick={addRule}>{$_('office.sheets.rule_add')}</button></div>
         </section>
     {/if}

@@ -59,10 +59,13 @@ export function wayOf(tag: string): Way {
 /* ---- Numbers, parts and money ---- */
 
 interface Read { value: number; text: string; decimals: number; grouped: boolean }
-/** "1,234.50" as a number, with how it was written; null when it isn't one. */
-function readNumber(text: string, way: Way): Read | null {
+/**
+ * "1,234.50" as a number, with how it was written; null when it isn't one. `spaced`: whether 1 234 is one too. It is
+ * beside a currency or a percent sign; alone, 612 345 678 is somebody's phone number.
+ */
+function readNumber(text: string, way: Way, spaced = false): Read | null {
 	const m = /^([+-]?)(\d[\d.,'\u00a0\u202f ]*|[.,]\d+)((?:[eE][+-]?\d+)?)$/.exec(text.replaceAll('−', '-'));
-	if (!m) return null;
+	if (!m || (!spaced && m[2].includes(' '))) return null;
 	let body = m[2], grouped = false;
 	const spaces = body.replaceAll(/[\u00a0\u202f ']/g, ' ');
 	const separator = spaces.includes(' ') ? ' ' : way.groups;
@@ -81,18 +84,18 @@ function readMoney(text: string, way: Way): { read: Read; currency: string } | n
 	const m = /^([+-]?)\s*(US\$|MX\$|A\$|C\$|R\$|[$€£¥฿₹₩₫₱₽₺₴₪]|[A-Z]{3}(?=[\s\d+-]))?\s*([+-]?)\s*([\d.,][\d.,'\u00a0\u202f ]*?)\s*(US\$|[$€£¥฿₹₩₫₱₽₺₴₪]|บาท|[A-Z]{3})?$/.exec(text.replaceAll('−', '-'));
 	if (!m || !m[2] === !m[5] || (m[1] && m[3])) return null;
 	const mark = m[2] ?? m[5], currency = mark === '$' ? way.dollar : (MONEY[mark] ?? (CODES.has(mark) ? mark : null));
-	const read = currency && readNumber((m[1] || m[3]) + m[4], way);
+	const read = currency && readNumber((m[1] || m[3]) + m[4], way, true);
 	return read ? { read, currency } : null;
 }
 
 /* ---- Days and times ---- */
 
-/** The year somebody means with two digits, or with a Thai calendar on the wall: the one closest to today. */
+/** The year somebody means with two digits, or with a Thai calendar on the wall: a birthday lies behind us, a plan at most 20 years ahead. */
 function fullYear(year: string, way: Way, now: number): number {
 	const y = Number(year);
 	if (year.length === 4) return way.buddhist && y >= 2400 && y < 2700 ? y - 543 : y;
 	const close = [2000 + y, 1900 + y, ...(way.buddhist ? [2500 + y - 543] : [])];
-	return close.sort((a, b) => Math.abs(a - now) - Math.abs(b - now))[0];
+	return close.filter((year) => year <= now + 20).sort((a, b) => Math.abs(a - now) - Math.abs(b - now))[0];
 }
 function readDay(text: string, way: Way, now: number): number | null {
 	// Excel's calendar has a day too many in February 1900; what lies before it stays text.
@@ -100,6 +103,7 @@ function readDay(text: string, way: Way, now: number): number | null {
 	let m = /^(\d{4})([-/.])(\d{1,2})\2(\d{1,2})$/.exec(text);
 	if (m) return on(fullYear(m[1], way, now), Number(m[3]), Number(m[4]));
 	m = /^(\d{1,2})([-/.])(\d{1,2})\2(\d{4}|\d{2})$/.exec(text);
+	if (m?.[2] === '.' && m[4].length === 2) return null; // 2.4.10 is a version or a chapter
 	if (m) {
 		const first = Number(m[1]), second = Number(m[3]), year = fullYear(m[4], way, now), dayFirst = m[2] === '.' || way.order === 'dmy';
 		return dayFirst ? on(year, second, first) ?? on(year, first, second) : on(year, first, second) ?? on(year, second, first);
@@ -129,12 +133,13 @@ export function understand(typed: string, way: Way, style: CellStyle = {}, times
 	const number = readNumber(text, way);
 	if (number) {
 		// A number too long to calculate with is somebody's card or parcel; its last digits matter.
-		if (Number.isInteger(number.value) && !Number.isSafeInteger(number.value) && !/e/i.test(number.text)) return { input: `'${text}` };
+		// So does the plus of +66812345678: it is a phone number.
+		if ((Number.isInteger(number.value) && !Number.isSafeInteger(number.value) && !/e/i.test(number.text)) || /^\+\d{7,}$/.test(text)) return { input: `'${text}` };
 		if (format === 'percent' && Math.abs(number.value) >= 1) return as(movePoint(number.value, -2));
 		return as(number.text, number.grouped && format === 'general' ? { format: 'number', ...digits(number, 0) } : undefined);
 	}
 	if (text.endsWith('%')) {
-		const part = readNumber(text.slice(0, -1).trim(), way);
+		const part = readNumber(text.slice(0, -1).trim(), way, true);
 		return part ? as(movePoint(part.value, -2), { format: 'percent', ...digits(part, 2) }) : { input: typed };
 	}
 	const money = readMoney(text, way);
@@ -215,6 +220,8 @@ export function resultFormat(expr: Expr, styleAt: (ref: Ref, whole?: 'columns' |
 				// So many pieces at a price each, or what a loan costs a month.
 				if (ANY.has(part.name)) return part.args.map(of).find((style) => style?.format === 'currency') ?? null;
 				if (!SAME.has(part.name)) return null;
+				// How many there are is no amount and no day.
+				if (part.name === 'SUBTOTAL' && !(part.args[0]?.type === 'value' && ![2, 3, 102, 103].includes(Number(part.args[0].value)))) return null;
 				const args = part.name === 'IF' || part.name === 'CHOOSE' || part.name === 'SUBTOTAL' ? part.args.slice(1)
 					: /^(SUM|AVERAGE)IF$/.test(part.name) ? [part.args[2] ?? part.args[0]]
 					: part.name === 'LOOKUP' ? part.args.slice(2)
