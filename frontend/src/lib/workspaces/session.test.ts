@@ -12,7 +12,7 @@ mock.module('$lib/notes/scope', () => ({ notebookOwner: writable({ owner: null }
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => 'https://community.test', activeServerUrl: writable('https://community.test') }));
 mock.module('$lib/authSession', () => ({ getAuthToken: () => 'token', onAuthSessionCleared: () => () => {} }));
 mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
-const { createArtifact, from64, listLocal, onCommitted, openArtifact, to64 } = await import('./session');
+const { createArtifact, from64, listLocal, makePrivateCopy, onCommitted, openArtifact, to64 } = await import('./session');
 const { installOutbox, noteWaiting, waitingFiles } = await import('./waiting');
 const { connected } = await import('$lib/socketConnectionState');
 type Session = Awaited<ReturnType<typeof createArtifact>>;
@@ -72,6 +72,15 @@ function transaction(name: string) {
 	}
 	return tx;
 }
+/** Whether something of this change would wait for something the file doesn't have. */
+function builds(file: Y.Doc, update: Uint8Array) {
+	const doc = new Y.Doc();
+	Y.applyUpdate(doc, Y.encodeStateAsUpdate(file));
+	Y.applyUpdate(doc, update);
+	const waits = !!doc.store.pendingStructs || !!doc.store.pendingDs;
+	doc.destroy();
+	return waits;
+}
 /** A server with one file: it takes an update or refuses all of it, like the real one. */
 const server = {
 	doc: new Y.Doc(), meta: {} as Meta, refuses: 0, answers: 0, asked: [] as { at: number; update: boolean; keepalive?: boolean }[],
@@ -84,7 +93,7 @@ const server = {
 	write(key: string, value: string) { server.doc.getMap('data').set(key, value); server.meta.revision++; },
 	async fetch(url: string, init: { body: string; keepalive?: boolean }) {
 		if (url.endsWith('/capabilities')) return { ok: true, status: 200, headers: { get: () => null }, body: null, text: async () => '{"textCounts":"characters"}' };
-		const { id, kind, mode, vector, update, generation, publish, baseSequence } = JSON.parse(init.body), { meta } = server;
+		const { id, kind, mode, vector, update, state, generation, publish, baseSequence } = JSON.parse(init.body), { meta } = server;
 		const answer = (status: number, value: unknown) => ({ ok: status < 400, status, headers: { get: () => null }, body: null, text: async () => JSON.stringify(value) });
 		if (url.endsWith('/artifacts')) Object.assign(meta, { id, kind, mode });
 		else server.asked.push({ at: clock.now, update: !!update, keepalive: init.keepalive });
@@ -96,8 +105,9 @@ const server = {
 			if (generation !== meta.generation) return answer(409, { error: 'Editing mode changed' });
 			if (meta.mode === 'snapshot' && (meta.role !== 'owner' || !publish || baseSequence !== meta.sequence)) return answer(409, { error: 'Publishing requires the current snapshot revision' });
 		}
+		if (update && builds(server.doc, from64(update))) return answer(424, { error: 'This change builds on something this server never got' });
 		if (update) { Y.applyUpdate(server.doc, from64(update)); server.meta.revision++; server.meta.sequence++; }
-		return answer(200, { meta: { ...server.meta }, reviews: [], accepted: !!update, delta: to64(Y.encodeStateAsUpdate(server.doc, vector ? from64(vector) : undefined)) });
+		return answer(200, { meta: { ...server.meta }, reviews: [], accepted: !!update, delta: to64(Y.encodeStateAsUpdate(server.doc, vector ? from64(vector) : undefined)), ...(state ? { state: to64(Y.encodeStateVector(server.doc)) } : {}) });
 	}
 };
 const browser = { online: true, hidden: false };
@@ -649,6 +659,87 @@ describe('a file its owner freezes', () => {
 		look(false);
 		await clock.pass(200);
 		expect(session.data.get('b')).toBe('theirs');
+	});
+});
+
+/** The server was set back to a copy from before this device's work. */
+describe('a server that lost something', () => {
+	const older = (work: () => void) => { const doc = new Y.Doc(); Y.applyUpdate(doc, Y.encodeStateAsUpdate(server.doc)); return () => { server.doc.destroy(); server.doc = doc; work(); }; };
+
+	test('gets it back with the next change, and nobody else loses anything', async () => {
+		await shared();
+		const restore = older(() => server.write('c', 'theirs'));
+		type('a');
+		await clock.pass(3000);
+		expect(onServer()).toEqual({ a: 'mine' });
+		restore();
+		type('b');
+		await clock.pass(3000);
+		expect(onServer()).toEqual({ a: 'mine', b: 'mine', c: 'theirs' });
+		expect(session.data.toJSON()).toEqual({ a: 'mine', b: 'mine', c: 'theirs' });
+		expect(state()).toMatchObject({ trouble: null, status: 'Synced to this server' });
+		// Afterwards only the change itself goes out again.
+		const sent = server.piles();
+		type('d');
+		await clock.pass(3000);
+		expect(server.piles()).toBe(sent + 1);
+		expect(onServer()).toMatchObject({ d: 'mine' });
+	});
+	test('also from a file that is closed', async () => {
+		await shared('document');
+		const restore = older(() => {}), uninstall = installOutbox();
+		type('a');
+		await clock.pass(3000);
+		restore();
+		browser.online = false;
+		server.answers = -1;
+		type('b');
+		await clock.pass(1000);
+		await session.close();
+		server.answers = 0;
+		browser.online = true;
+		connected.set(true);
+		await clock.pass(6000);
+		uninstall();
+		expect(onServer()).toEqual({ a: 'mine', b: 'mine' });
+		expect(waitingFiles('account')).toEqual([]);
+	});
+	test('what waits on this device for something that never came stays out of it, of a copy and of a new shared file', async () => {
+		await shared();
+		const restore = older(() => {}), gone = new Y.Doc();
+		gone.getMap('data').set('first', 'never came');
+		const before = Y.encodeStateVector(gone);
+		gone.getMap('data').set('second', 'waits');
+		Y.applyUpdate(session.doc, Y.encodeStateAsUpdate(gone, before), 'remote');
+		expect(session.doc.store.pendingStructs).not.toBeNull();
+		type('a');
+		await clock.pass(3000);
+		restore();
+		type('b');
+		await clock.pass(3000);
+		expect(onServer()).toEqual({ a: 'mine', b: 'mine' });
+		expect(state()).toMatchObject({ trouble: null, status: 'Synced to this server' });
+		const copy = await makePrivateCopy(session);
+		expect(copy.doc.store.pendingStructs).toBeNull();
+		expect(copy.data.toJSON()).toEqual({ a: 'mine', b: 'mine' });
+		await copy.close(true);
+	});
+	test('says so when even all of it is refused, and does not ask for ever', async () => {
+		await shared();
+		const restore = older(() => {});
+		type('a');
+		await clock.pass(3000);
+		restore();
+		server.asked.length = 0;
+		await over(async (url, init) => {
+			const asked = JSON.parse(init.body);
+			return asked.update ? { ok: false, status: 424, headers: { get: () => null }, body: null, text: async () => { server.asked.push({ at: clock.now, update: true }); return '{"error":"Incomplete"}'; } } : server.fetch(url, init);
+		}, async () => { type('b'); await clock.pass(MINUTE); });
+		expect(state().trouble).toBe('refused');
+		expect(waiting()).toBe(1);
+		expect(server.piles()).toBeLessThan(5);
+		await session.sync();
+		expect(onServer()).toEqual({ a: 'mine', b: 'mine' });
 	});
 });
 

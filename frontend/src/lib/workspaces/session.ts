@@ -91,15 +91,26 @@ export type Trouble='refused'|'protected'|'readonly'|'later'|'signin'|'gone'|'ch
 /** `error` is what the server or the browser said: for the log, not for the screen. */
 interface Problem {trouble:Trouble;error:unknown;}
 export interface SessionState {tick:number;status:string;waiting:Waiting|null;trouble:Trouble|null;error:unknown;meta:Meta|null;reviews:Review[];drafts:Record<string,PrivateDraft>;}
-interface SyncResponse {meta:Meta;delta:string;reviews:Review[];accepted?:boolean;}
+interface SyncResponse {meta:Meta;delta:string;reviews:Review[];accepted?:boolean;/** What the server has, if asked for it. */state?:string;}
 /** Only the owner writes in a frozen file, and they decide when the others see it. */
 const mayWrite=(meta:Meta|null)=>!meta||meta.role==='owner'||meta.role==='editor'&&meta.mode==='live';
+/** What shows in a file, or the part of it a server in this state lacks. What waits in it for something that never came stays out: nobody sees it, and no server takes it. */
+export function settled(update:Uint8Array,state?:Uint8Array):Uint8Array{
+    const doc=new Y.Doc();
+    try {Y.applyUpdate(doc,update);doc.store.pendingStructs=null;doc.store.pendingDs=null;return Y.encodeStateAsUpdate(doc,state);}
+    finally {doc.destroy();}
+}
 /** One question to the server: what is new there? With `send`, changes go along. */
 async function converse(scope:Scope,record:LocalArtifact,vector:Uint8Array,send:{publish:boolean;update:Uint8Array}|null,signal?:AbortSignal):Promise<SyncResponse>{
-    const meta=record.meta!;
+    const meta=record.meta!,ask=(body:Record<string,unknown>)=>request<SyncResponse>(scope,`/artifacts/${record.id}/sync`,{vector:to64(vector),...body},undefined,signal);
+    let update=send?.update,whole=false;
     // Many pieces on a fast line: "too many requests" only means "in a moment".
-    for(let again=0;;again++)try{return await request<SyncResponse>(scope,`/artifacts/${record.id}/sync`,{vector:to64(vector),...(send?{update:to64(send.update),generation:meta.generation,publish:send.publish,baseSequence:meta.sequence}:{})},undefined,signal);}
-    catch(error){if(!(error instanceof WorkspaceError)||error.status!==429||again===5)throw error;await new Promise(resolve=>setTimeout(resolve,SOON*(again+1)));}
+    for(let again=0;;again++)try{return await ask(update?{update:to64(update),generation:meta.generation,publish:send!.publish,baseSequence:meta.sequence}:{});}
+    catch(error){
+        // The change builds on something the server doesn't have, perhaps since it was set back to an older copy. Then everything it lacks goes along.
+        if(update&&!whole&&error instanceof WorkspaceError&&error.status===424){const {state}=await ask({state:true});if(state===undefined)throw error;whole=true;update=settled(record.update,from64(state));continue;}
+        if(!(error instanceof WorkspaceError)||error.status!==429||again===5)throw error;await new Promise(resolve=>setTimeout(resolve,SOON*(again+1)));
+    }
 }
 function sameFile(record:LocalArtifact,response:SyncResponse){if(response.meta.id!==record.id||response.meta.kind!==record.kind)throw new WorkspaceError(502,'Server returned a different workspace.');}
 /** What would go out, and under which rules. */
@@ -229,7 +240,7 @@ export class ArtifactSession {
     async publish(mode:'snapshot'|'live'){
         if(this.record.meta){await this.sync(true);return;}
         await this.flush();const ids=Object.keys(this.record.pending);
-        const response=await request<SyncResponse>(this.scope,'/artifacts',{id:this.id,kind:this.record.kind,format:this.record.format,mode,update:to64(Y.encodeStateAsUpdate(this.doc))},undefined,this.abort.signal);
+        const response=await request<SyncResponse>(this.scope,'/artifacts',{id:this.id,kind:this.record.kind,format:this.record.format,mode,update:to64(settled(Y.encodeStateAsUpdate(this.doc)))},undefined,this.abort.signal);
         this.accept(response,response.accepted?ids:[]);await this.flush();this.startPolling();
     }
     /** Somebody asked for it: everything waiting goes out, also what was refused before. */
@@ -418,7 +429,7 @@ export async function allWaiting():Promise<Pick<LocalArtifact,'scopeId'|'id'>[]>
     });
 }
 export async function makePrivateCopy(session:ArtifactSession):Promise<ArtifactSession>{
-    await session.flush();const update=Y.encodeStateAsUpdate(session.doc),title=`${session.title.slice(0,185)} — copy`;
+    await session.flush();const update=settled(Y.encodeStateAsUpdate(session.doc)),title=`${session.title.slice(0,185)} — copy`;
     const copy=await createArtifact(session.scope,session.record.kind,title,doc=>{Y.applyUpdate(doc,update);editText(doc.getText('title'),title,'initial');},session.record.format,undefined,session.record.original);
     // Private notes stay on this device and retain their own permission boundary.
     if(session.record.kind==='present'){
