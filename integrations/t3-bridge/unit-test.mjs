@@ -115,13 +115,13 @@ test('a message written before the question was seen is not taken as its answer;
 const row = (threadId, more = {}) => ({ threadId, title: threadId, status: 'completed', updatedAt: '2026-12-30T10:00:00Z', settledAt: null, snoozedUntil: null, parentThreadId: null, ...more });
 test('all chats are listed, those that wait for the person first', async () => {
 	const pages = [[row('old', { parentThreadId: 'busy', relationshipToParent: 'fork', updatedAt: '2026-12-01T10:00:00Z' }), row('busy', { status: 'running' }), row('away', { settledAt: '2026-12-29T10:00:00Z' }), row('child', { parentThreadId: 'busy', relationshipToParent: 'subagent' }), row('later', { snoozedUntil: '2027-01-01T00:00:00Z' })], [row('background', { status: 'waiting', updatedAt: '2026-12-02T10:00:00Z' }), row('asks', { status: 'running', waitingForInput: true, updatedAt: '2026-11-01T10:00:00Z' }), row('new'), row('moved', { movedTo: {} })]];
-	const t3 = door({ t3_thread_list: ({ cursor }) => ({ threads: pages[cursor], nextCursor: cursor ? null : 1 }) });
+	const t3 = door({ t3_thread_list: ({ cursor }) => ({ threads: pages[cursor], nextCursor: cursor ? null : 1 }), t3_environment_links: () => { throw new Error("T3 Code: Tool 't3_environment_links' not found"); } });
 	const bridge = new Bridge({ ...base(), thread: 'new' }, door({}), t3), all = said(bridge);
 	await bridge.take('!open 1'); assert.match(all.at(-1), /!chats first/);
 	await bridge.take('!chats'); assert.deepEqual(bridge.state.list.map((chat) => chat.id), ['asks', 'busy', 'background', 'new', 'old']);
 	assert.match(all.at(-1), /^1 waits for you\.[\s\S]*1\. asks · waits for you\n2\. busy · working\n3\. background · waits for something in the background\n4\. new · finished · your own chat with me\n5\. old/);
 	await bridge.take('!open 9'); assert.match(all.at(-1), /1 to 5/);
-	pages.splice(0, 2, [], []); await bridge.take('!chats beans'); assert.match(all.at(-1), /No chat has “beans”/); assert.equal(t3.calls.at(-1)[1].titleContains, 'beans');
+	pages.splice(0, 2, [], []); await bridge.take('!chats beans'); assert.match(all.at(-1), /No chat has “beans”/); assert.equal(t3.calls.findLast(([name]) => name === 't3_thread_list')[1].titleContains, 'beans');
 });
 test('another chat is read and never written to', async () => {
 	const items = [{ position: 1, type: 'user_message', createdBy: 'user', text: 'Plant beans' }, { position: 2, type: 'assistant_message', text: 'Old words' }, { position: 3, type: 'assistant_message', text: 'Which beans?' }];
@@ -131,7 +131,7 @@ test('another chat is read and never written to', async () => {
 	await bridge.take('!open 2');
 	assert.equal(all.at(-1), '[Garden](https://app.t3.codes/threads/env-1/garden)\nReading only · waits for you\n\nIt asks:\nRed?\n1. Yes\nPlease answer in T3 Code.\n\nYou wrote last:\nPlant beans\n\nIts newest words:\nWhich beans?');
 	const before = t3.calls.length;
-	for (const text of ['1', 'Yes please', '!stop', '!new water them', '!effort high']) { await bridge.take(text); assert.match(all.at(-1), /reading “Garden”[\s\S]*sent nothing/); }
+	for (const text of ['1', 'Yes please', '!stop', '!new water them']) { await bridge.take(text); assert.match(all.at(-1), /reading “Garden”[\s\S]*sent nothing/); }
 	assert.equal(t3.calls.length, before, 'T3 Code hears nothing of it');
 	await bridge.follow(); assert.match(all.at(-1), /^From your own chat with me[\s\S]*Own work is done$/);
 	await bridge.take('!open'); assert.match(all.at(-1), /^\[Garden\]/);
@@ -160,4 +160,63 @@ test('when no word comes back about answers, the person is not told that they we
 	const t3 = door({ t3_pending_request: ({ action }) => { if (action === 'list') return { requestIds: pending }; if (action === 'read') return { questions: [{ id: 'a', question: 'Red?' }] }; pending = []; throw new Error('connection lost'); } });
 	const bridge = new Bridge({ ...base(), thread: 't', run: 'r', asked: 'q' }, door({}), t3), all = said(bridge);
 	await assert.rejects(bridge.take('yes')); await bridge.take('hello'); assert.match(all.at(-1), /do not know if your answers arrived/);
+});
+
+const MODELS = [{ providerInstanceId: 'claudeAgent', displayName: 'Claude', models: [{ id: 'opus', label: 'Opus', options: [{ id: 'effort', values: ['low', 'medium', 'high'], default: 'medium' }] }, { id: 'sonnet', label: 'Sonnet', options: [{ id: 'depth', values: ['low', 'medium', 'high'], default: 'low' }, { id: 'fast', values: [false, true] }] }, { id: 'haiku', label: 'Haiku' }] }, { providerInstanceId: 'codex', displayName: 'Codex', models: [{ id: 'gpt', label: 'GPT' }] }, { providerInstanceId: 'off', displayName: 'Off', constraints: ['Provider instance is disabled.'], models: [{ id: 'x' }] }];
+const caps = ({ search }) => ({ providers: MODELS.map((p) => ({ ...p, models: p.models.filter((m) => !search || `${m.id} ${m.label}`.toLowerCase().includes(search.toLowerCase())) })) });
+test('chats on a linked machine are listed, read and changed there; a machine that is away is named', async () => {
+	const selection = { instanceId: 'claudeAgent', model: 'opus', options: [{ id: 'effort', value: 'high' }, { id: 'fast', value: true }, { id: 'odd', value: 1 }] };
+	const t3 = door({
+		t3_environment_links: () => ({ links: [{ environmentId: 'z', label: 'Zephyr', status: 'reachable' }, { environmentId: 'o', label: 'Old [box]', status: 'expired' }] }),
+		t3_thread_list: ({ environmentId }) => ({ threads: environmentId ? [row('same', { title: 'Far', waitingForInput: true })] : [row('same', { title: 'Near' })], nextCursor: null }),
+		t3_thread_read: () => ({ thread: { title: 'Far', status: 'running', pendingRequestCount: 1, link: 'https://app.t3.codes/threads/z/same' }, items: [] }),
+		t3_pending_request: () => ({ requestIds: [] }), t3_thread_configure: () => ({ modelSelection: selection }), orchestrator_capabilities: caps,
+	});
+	const bridge = new Bridge({ ...base(), thread: 'same' }, door({}), t3), all = said(bridge);
+	await bridge.take('!chats');
+	assert.match(all.at(-1), /^1 waits for you\.[\s\S]*1\. Far · waits for you · on Zephyr\n2\. Near · finished · your own chat with me\nOld  box  does not answer/);
+	await bridge.take('!open 1'); assert.match(all.at(-1), /Reading only/); assert.equal(bridge.state.look.env, 'z');
+	assert(t3.calls.filter(([name]) => name === 't3_thread_read' || name === 't3_pending_request').every(([, args]) => args.environmentId === 'z'));
+	t3.calls.length = 0;
+	await bridge.take('!model'); assert.match(all.at(-1), /“Far” runs on opus[\s\S]*1\. Opus\n2\. Sonnet\n3\. Haiku$/, 'only those of its own AI');
+	await bridge.take('!model 2'); assert.match(all.at(-1), /“Far” runs on Sonnet from its next message on/);
+	assert.deepEqual(t3.calls.at(-1), ['t3_thread_configure', { threadId: 'same', environmentId: 'z', modelSelection: { instanceId: 'claudeAgent', model: 'sonnet', options: { fast: true, depth: 'high' } } }], 'the effort and what both have stay');
+	await bridge.take('!model opus'); assert.match(all.at(-1), /runs on Opus already/);
+	await bridge.take('!effort low'); assert.match(all.at(-1), /Effort of “Far” is low/);
+	assert(t3.calls.every(([, args]) => args.environmentId === 'z')); assert.equal(bridge.state.effort, undefined); assert.equal(bridge.state.model, undefined);
+	t3.calls.length = 0; await bridge.take('!status');
+	assert(t3.calls.every(([, args]) => !args.environmentId), 'the own chat is here');
+});
+test('the model of the own chat changes for this chat and for new ones; before there is one, every AI can be picked', async () => {
+	const selection = { instanceId: 'claudeAgent', model: 'opus', options: [] };
+	const t3 = door({ t3_thread_configure: () => ({ modelSelection: selection }), orchestrator_capabilities: caps, t3_project_list: () => ({ projects: [{ id: 'p', defaultModelSelection: selection }] }) });
+	const bridge = new Bridge({ ...base(), thread: 't' }, door({}), t3), all = said(bridge);
+	await bridge.take('!model 1'); assert.match(all.at(-1), /Send !model first/);
+	await bridge.take('!model haiku'); assert.match(all.at(-1), /^Haiku from your next message on/);
+	assert.deepEqual(t3.calls.at(-1)[1].modelSelection, { instanceId: 'claudeAgent', model: 'haiku', options: {} }); assert.deepEqual(bridge.state.model, { instanceId: 'claudeAgent', model: 'haiku' });
+	await bridge.take('!model gpt'); assert.match(all.at(-1), /no model called “gpt” that this chat can change to/);
+	await bridge.take('!model'); await bridge.take('!new'); await bridge.take('!model 2'); assert.match(all.at(-1), /Send !model first/, 'the numbers were for the other chat');
+	await bridge.take('!model'); assert.match(all.at(-1), /A new chat with me runs on haiku[\s\S]*4\. Codex: GPT$/);
+	await bridge.take('!model 4'); assert.deepEqual(bridge.state.model, { instanceId: 'codex', model: 'gpt' });
+});
+test('a chat with more rights than the helper is not changed, and the person hears why', async () => {
+	const t3 = door({ t3_thread_configure: ({ modelSelection }) => { if (modelSelection) throw refused('Thread "x" runs in full-access/default, above this caller\'s auto/default limit.'); return { modelSelection: { instanceId: 'claudeAgent', model: 'opus' } }; }, orchestrator_capabilities: caps });
+	const bridge = new Bridge({ ...base(), look: { id: 'x', title: 'X' } }, door({}), t3); said(bridge);
+	for (const text of ['!model haiku', '!effort high']) await assert.rejects(bridge.take(text), (error) => error.refused && /Please do it in T3 Code/.test(error.message));
+});
+test('a linked machine without full access says so', async () => {
+	const t3 = door({ t3_thread_configure: ({ modelSelection }) => { if (modelSelection) throw refused('It may change only threads that link started.'); return { modelSelection: { instanceId: 'claudeAgent', model: 'opus' } }; }, orchestrator_capabilities: caps });
+	const bridge = new Bridge({ ...base(), look: { id: 'x', title: 'X', env: 'z' } }, door({}), t3); said(bridge);
+	await assert.rejects(bridge.take('!model haiku'), /its link has no full access/);
+});
+test('long work is mentioned once, and quiet times are asked about less often', async () => {
+	const t3 = door({ t3_thread_wait: () => ({ status: 'running', timedOut: true }), t3_thread_read: () => ({ thread: { pendingRequestCount: 0 }, items: [] }) });
+	const bridge = new Bridge({ ...base(), thread: 't', run: 'r', since: Date.now() - 60_000 }, door({}), t3), all = said(bridge);
+	await bridge.follow(); assert.deepEqual(all, []);
+	bridge.state.since -= 600_000; await bridge.follow(); await bridge.follow(); assert.deepEqual(all, ['Still working on it.']);
+	assert.equal(bridge.pace(), 2000);
+	bridge.state.run = null; assert.equal(bridge.pace(), 3000);
+	bridge.busyUntil -= 400_000; assert.equal(bridge.pace(), 5000);
+	bridge.desk.updates.push({}); assert.equal(bridge.pace(), 500, 'an order is told as taken at once'); bridge.desk.updates.pop();
+	bridge.state.dispatch.jobs.push({ id: 'j' }); assert.equal(bridge.pace(), 3000);
 });

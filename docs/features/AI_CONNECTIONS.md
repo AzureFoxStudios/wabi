@@ -319,8 +319,16 @@ The member's AIs, their own and the shared ones they signed in to, then have the
 - In the same private chat, `!chats` lists every chat in T3 Code on that computer that is not put away, those that wait for you
   first (`!chats beans` searches the names). `!open 3` shows number 3: what it was told last, its newest words and what it asks.
   This covers all projects and all AIs, not only the approved ones, because you ask for it yourself. What is
-  shown becomes a message in that private chat: it stays there like any other, and whoever runs the server could read it. Other chats can only be read: while one is
+  shown becomes a message in that private chat: it stays there like any other, and whoever runs the server could read it. Nothing can be written into other chats: while one is
   open, nothing you write is sent anywhere, and `!back` returns to your own chat with the computer.
+- If T3 Code on that computer is linked to another machine of yours, `!chats` lists the chats there too and names the machine.
+  One that does not answer is named as missing.
+- `!model` shows which model a chat runs on and which it can change to, and `!model 2` or `!model haiku` changes it from the next message on.
+  A chat that has begun stays with the AI it has. `!model` and `!effort` are about the chat that is open. T3 Code refuses the change
+  when that chat has more rights than the program got at its sign-in, and on a linked machine unless its link has full access.
+  The program then says so.
+- Work that takes longer than ten minutes gets one line, "Still working on it". When nothing has happened for a while, the program
+  asks Wabi every five seconds instead of every three.
 - Several questions of the AI in your own chat are asked one after another, and the answers go to T3 Code together.
 - One computer per member at a time. An order nobody takes within 15 minutes is dropped.
 - The limits are those of the AIs on the computer. An AI that runs elsewhere, such as in ChatGPT, has its
