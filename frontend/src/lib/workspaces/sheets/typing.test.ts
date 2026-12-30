@@ -174,6 +174,8 @@ test('a new formula looks like the cells it uses', () => {
 	for (const text of ['=SUM(A1:A3)', '=A1+5', '=A1*2', '=2*A1', '=A1/3', '=-A1', '=SUM(A:A)', '=IF(A1>5,A1,0)', '=ROUND(A1,2)', '=SUMIF(B1:B3,">0",A1:A3)', '=MAX(A1:A3)', '=INDEX(A1:A3,2)']) expect([text, look(text)]).toEqual([text, euro]);
 	for (const text of ['=B1+7', '=TODAY()', '=EDATE(B1,1)', '=MIN(B1:B3)']) expect([text, look(text)]).toEqual([text, { format: 'date' }]);
 	for (const text of ['=B1-B2', '=A1/A2', '=COUNT(A1:A3)', '=A1*A2', '=LEN(A1)', '=A1>5', '=A1&"x"', '=5+5', '=YEAR(B1)']) expect([text, look(text)]).toEqual([text, null]);
+	// How many amounts there are is not an amount.
+	expect(['=SUBTOTAL(9,A1:A3)', '=SUBTOTAL(3,A1:A3)', '=SUBTOTAL(102,B1:B3)'].map(look)).toEqual([euro, null, null]);
 	expect(look('=B1+C1')).toEqual({ format: 'datetime' });
 	expect(look('=NOW()')).toEqual({ format: 'datetime' });
 });
