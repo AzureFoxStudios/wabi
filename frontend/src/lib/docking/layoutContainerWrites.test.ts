@@ -1,12 +1,14 @@
-import { describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 
 mock.module('$app/environment', () => ({ browser: false }));
 mock.module('@tauri-apps/api/core', () => ({ invoke: async () => null }));
 mock.module('$lib/api', () => ({ getApiBase: () => 'http://wabi.test' }));
-mock.module('$lib/authSession', () => ({ getAuthToken: () => 'token' }));
+let account = 7;
+mock.module('$lib/authSession', () => ({ getAuthToken: () => 'token', getStoredDbUserId: () => account }));
 mock.module('$lib/tauri-platform', () => ({ isTauriRuntime: () => false }));
 
-const { mergeIntoServerContainer } = await import('./layoutPersistence');
+const { loadLayoutState, mergeIntoServerContainer, queuePersist } = await import('./layoutPersistence');
+const { createDefaultLayoutState, getNavTabset } = await import('./layoutSchema');
 
 describe('the shared /api/user/layout container', () => {
 	test('overlapping writers run one GET-merge-PUT at a time, so no slot is lost', async () => {
@@ -77,5 +79,77 @@ describe('the shared /api/user/layout container', () => {
 				globalThis.fetch = realFetch;
 			}
 		}
+	});
+});
+
+describe('the layout after a reload', () => {
+	const layout = (width: number) => {
+		const state = createDefaultLayoutState();
+		getNavTabset(state.workspaces.default).size = width;
+		return state;
+	};
+	const width = async () => getNavTabset((await loadLayoutState())!.workspaces.default).size;
+	const moment = (ms = 15) => new Promise((over) => setTimeout(over, ms));
+	const { fetch: realFetch, setTimeout: realTimeout, localStorage: realStorage } = globalThis;
+	const { warn } = console;
+	/** What the account has, and when it got it. The server counts in microseconds. */
+	let server = { layoutJson: '', updatedAt: 0 };
+	let line = true;
+	const has = () => getNavTabset(JSON.parse(server.layoutJson).layout.workspaces.default).size;
+	const saveThere = (width: number, minutesAgo: number) => { server = { layoutJson: JSON.stringify({ layout: layout(width) }), updatedAt: (Date.now() - minutesAgo * 60_000) * 1000 }; };
+
+	beforeEach(() => {
+		const kept = new Map<string, string>();
+		globalThis.localStorage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); }, removeItem: (key: string) => { kept.delete(key); } } as unknown as Storage;
+		// Nobody waits here for the two seconds in which changes are gathered.
+		globalThis.setTimeout = ((run: () => void, ms?: number) => realTimeout(run, ms === 2000 ? 0 : ms)) as unknown as typeof setTimeout;
+		globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+			if (!line) throw new TypeError('Failed to fetch');
+			if (init?.method !== 'PUT') return new Response(JSON.stringify(server), { status: 200 });
+			server = { layoutJson: JSON.parse(String(init.body)).layoutJson, updatedAt: Date.now() * 1000 };
+			return new Response('{"ok":true}', { status: 200 });
+		}) as typeof fetch;
+		console.warn = () => {};
+		account = 7;
+		line = true;
+	});
+	afterEach(() => Object.assign(globalThis, { fetch: realFetch, setTimeout: realTimeout, localStorage: realStorage }) && Object.assign(console, { warn }));
+
+	test('a change made without a line is kept, and the account gets it as soon as it can', async () => {
+		saveThere(240, 10);
+		line = false;
+		queuePersist(layout(310));
+		await moment();
+		expect(await width()).toBe(310);
+		line = true;
+		expect(await width()).toBe(310);
+		await moment();
+		expect(has()).toBe(310);
+		// From here on the account's copy counts again.
+		saveThere(280, 1);
+		expect(await width()).toBe(280);
+	});
+
+	test('what another device saved after that comes first', async () => {
+		line = false;
+		queuePersist(layout(310));
+		await moment();
+		line = true;
+		saveThere(280, -1);
+		expect(await width()).toBe(280);
+		await moment();
+		expect(has()).toBe(280);
+	});
+
+	test('it stays with the account it was made for', async () => {
+		line = false;
+		queuePersist(layout(310));
+		await moment();
+		line = true;
+		saveThere(280, 10);
+		account = 8;
+		expect(await width()).toBe(280);
+		await moment();
+		expect(has()).toBe(280);
 	});
 });
