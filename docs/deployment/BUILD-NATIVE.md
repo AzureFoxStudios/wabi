@@ -61,6 +61,15 @@ Keep the platform-specific Android/iOS configuration files. Mobile build and dev
 
 `.github/workflows/mobile-native-build.yml` builds an **Android aarch64 debug APK** for client changes on `main`, matching pull requests, and manual runs. Download `wabi-android-aarch64-debug` from the workflow run's artifacts. It is suitable for device testing, not a signed store release. The run fails when the finished APK does not ask for the microphone, the camera and the state of the network, which a call needs. The Android Tauri configuration omits desktop Authority and Tailcat executables; a phone joins an existing server. iOS source/configuration exists, but this workflow does not build or sign an iOS app.
 
+**The key of the Android app.** Android installs a new version only over one that carries the same key. As long as Wabi has none of its own, GitHub makes one up for every build and forgets it, so each new file means removing the old Wabi first. The owner ends that once, on their own computer, with `scripts/make-android-key.sh`:
+
+- It keeps the key and its password in `~/wabi-android-key`, readable for the owner alone, and gives GitHub a copy in the environment `android-signing`, which lets only builds of `main` in. It shows neither. No AI runs it.
+- **Two copies are needed.** Without the key no update installs any more: everybody would have to remove the app. Whoever else gets it can make an app that installs over people's Wabi.
+- From then on the file in the `dev` release is signed with it (`publish-dev-apk`, `scripts/sign-android-apk.sh`). The run's summary says which key the file carries, and the run fails when it is another one than the repository variable `WABI_ANDROID_CERT_SHA256` names. By hand: `apksigner verify --print-certs FILE`.
+- Files of pull requests and branches never get it. They still install only after the old Wabi was removed.
+
+Removing the app takes with it, on that phone, the sign-in, the keys of encrypted chats, notes that were only kept there and messages that were not sent yet. So before the one last time: sign in on another device and look whether the encrypted chats open there. They stay readable there; the older messages in them no longer open on this phone ([why](../ENCRYPTION_STATUS.md#known-gaps-with-their-state)).
+
 The same static frontend is installable as a PWA from an HTTPS Wabi server. A successful service-worker install caches the shell and every built immutable application asset, including code for screens the user has not opened yet. On this build that is roughly 8 MiB of one-time cache storage. The shell and those screens can reopen without reaching the server; live server data and calls still require connectivity. A failed asset download leaves the previous complete worker active rather than claiming offline readiness with a partial cache. `frontend/scripts/pwa-production-smoke.mjs` verifies the full asset cache, an offline reload, and offline fetching of an unvisited code chunk in Chromium. The release workflow runs that check after the static build.
 
 ## What a page may do in the desktop app
