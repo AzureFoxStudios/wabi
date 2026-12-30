@@ -9,7 +9,7 @@
 -->
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
-	import { _ } from '$lib/i18n';
+	import { _, dateLocale } from '$lib/i18n';
 	import { confirmAction } from '$lib/confirm';
 	import type { KanbanColumn, TodoStatus } from '$lib/business/types';
 	import { laneLabel, priorityMark } from '$lib/business/plannerBoard';
@@ -143,7 +143,7 @@
 	const memberName = (id: number | null | undefined, unknown = $_('kan.opt_unassigned')) => members.find((member) => member.id === id)?.name ?? unknown;
 	const lastChange = $derived(card ? $_('spb.last_change', { values: {
 		name: memberName(card.updatedByUserId, $_('project_schedule.member_id', { values: { id: card.updatedByUserId } })),
-		date: new Date(card.updatedAtMicros / 1000).toLocaleDateString(document.documentElement.lang || undefined, { month: 'short', day: 'numeric' })
+		date: new Date(card.updatedAtMicros / 1000).toLocaleDateString($dateLocale, { month: 'short', day: 'numeric' })
 	} }) : '');
 	const candidates = $derived.by(() => {
 		const query = linkSearch.trim().toLowerCase();
