@@ -656,7 +656,8 @@
     "modal": {
       "title": "Mensajes fijados en #{channel}",
       "empty": "No hay mensajes fijados en este canal",
-      "hint": "Haz clic derecho en un mensaje y elige “Fijar mensaje” para fijarlo aquí."
+      "empty_chat": "No hay mensajes fijados en esta conversación",
+      "hint": "Haz clic derecho en un mensaje, o mantenlo pulsado en el teléfono, y elige “Fijar mensaje”."
     },
     "actions": {
       "jump": "Ir a",
@@ -7088,8 +7089,6 @@
     "dev_video_relay": "Relé de video"
   },
   "chan_sidebar": {
-    "thread_prompt": "Crear un hilo en #{name}",
-    "thread_default": "Hilo de {name}",
     "err_join_voice": "No se pudo unir al canal de voz",
     "err_voice_sub": "No se pudo actualizar la suscripción de voz",
     "err_leave_voice": "No se pudo salir del canal de voz",
@@ -7102,7 +7101,6 @@
     "open_side": "Abrir junto a la página",
     "open_window": "Abrir en una ventana nueva",
     "open_whiteboard": "Abrir pizarra",
-    "new_thread": "Nuevo hilo",
     "kick_follow": "Seguir",
     "follow_noun": "Seguir {noun}",
     "change_alerts": "Alertas cuando estoy en otro servidor",
@@ -8717,8 +8715,6 @@
     "focused_hint": "Al unirse a esta sala, escuchar y hablar se limitan solo a ella. Para una sala de una persona, pon la capacidad en 1.",
     "spoiler_label": "Canal de spoilers",
     "spoiler_hint": "Cada mensaje de aquí permanece oculto hasta que alguien lo revela, incluidos los anteriores.",
-    "queue_label": "Cola de reproducción de YouTube",
-    "queue_hint": "Añade una cola de reproducción compartida a este {noun}. Las vistas previas normales de enlaces de YouTube siguen funcionando.",
     "offline_label": "Copias sin conexión e historial anterior",
     "offline_hint": "Los navegadores pueden conservar los mensajes de este {noun} entre reinicios, y los miembros pueden cargar el historial anterior. Los ajustes de almacenamiento de cada dispositivo aún pueden borrarlos.",
     "lore_title": "Vinculación de Lore",
@@ -9035,7 +9031,6 @@
     "reason_threats": "Amenazas / comportamiento peligroso",
     "reason_rule": "Incumplimiento de las normas del servidor",
     "reason_other": "Otra cosa",
-    "no_text": "Este mensaje no tiene texto.",
     "what_wrong": "¿Qué pasa?",
     "anything_else": "¿Hay algo que el personal deba saber?",
     "comment_placeholder": "Añade contexto sin copiar el mensaje",

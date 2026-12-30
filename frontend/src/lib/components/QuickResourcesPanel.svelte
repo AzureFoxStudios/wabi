@@ -16,6 +16,7 @@
 	import { isOwnMessage as isOwnAccountMessage } from '$lib/userLookupStore';
 	import { filterOutgoing } from '$lib/outgoingFilter';
 	import { cachedE2eeStatus, refreshE2eeStatus } from '$lib/dm/dmE2eeState';
+	import { inFewWords } from '$lib/inFewWords';
 	import type { E2eeRoomStatus } from '$lib/e2ee';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
@@ -59,8 +60,8 @@
 	// finds or creates the "Scratchpad" note, which must never happen without the person asking.
 	// Until then the band states where the scratchpad lives; once it exists the band shows its real
 	// save state, collapsed or not.
-	const SAVED_HERE = $_('locality.saved_on_device');
-	const FAILED_STATES = new Set([$_('qsp.failed'), $_('qsp.conflict'), $_('server_health.not_available')]);
+	$: savedHere = $_('locality.saved_on_device');
+	$: failedStates = [$_('qsp.failed'), $_('qsp.conflict'), $_('server_health.not_available')];
 	let scratchpadOpened = false;
 	$: if (!collapsed && !showingDm && !$scratchpadOut) scratchpadOpened = true;
 	// Out as a panel of its own, it is not here too (one copy of a note's editor at a time).
@@ -69,10 +70,10 @@
 		if (!showingDm) collapsed = true;
 	}
 	$: padElsewhere = $scratchpadOut && !showingDm;
-	$: bandStatus = $scratchpadOut ? $_('qrp.pad_out') : scratchpadOpened ? scratchStatus || SAVED_HERE : SAVED_HERE;
+	$: bandStatus = $scratchpadOut ? $_('qrp.pad_out') : scratchpadOpened ? scratchStatus || savedHere : savedHere;
 	// Autosave flips between "Saving…" and "Saved" as someone types: only a failure is announced,
 	// and only while collapsed (expanded, the editor's own notice is the alert).
-	$: bandAlert = collapsed && FAILED_STATES.has(scratchStatus) ? $_('qrp.alert', { values: { status: scratchStatus } }) : '';
+	$: bandAlert = collapsed && failedStates.includes(scratchStatus) ? $_('qrp.alert', { values: { status: scratchStatus } }) : '';
 
 	$: maxHeight = Math.max(TRAY_MIN_HEIGHT, Math.floor(parentHeight * TRAY_MAX_RATIO));
 	$: shownHeight = Math.max(TRAY_MIN_HEIGHT, Math.min(maxHeight, trayHeight));
@@ -156,6 +157,7 @@
 	}
 
 	function handleDmKeydown(event: KeyboardEvent): void {
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key === 'Enter' && !event.shiftKey) {
 			event.preventDefault();
 			sendMicroDm();
@@ -271,8 +273,8 @@
 		}
 	}
 
-	function isOwnMessage(msg: Message): boolean {
-		return msg.senderStableId === $currentUser?.id || isOwnAccountMessage(msg, $currentUser);
+	function isOwnMessage(msg: Message, me: User | null): boolean {
+		return msg.senderStableId === me?.id || isOwnAccountMessage(msg, me);
 	}
 </script>
 
@@ -325,9 +327,10 @@
 						<p class="micro-dm-empty">{$_('qrp.no_messages')}</p>
 					{:else}
 						{#each recentDmMessages as msg (msg.id || msg.clientMessageId)}
-							<div class="micro-dm-row" class:own={isOwnMessage(msg)}>
+							{@const { words, own } = $inFewWords(msg, microDmChannelId ?? '')}
+							<div class="micro-dm-row" class:own={isOwnMessage(msg, $currentUser)}>
 								<span class="micro-dm-meta">{formatTime(msg.timestamp)}</span>
-								<span class="micro-dm-text">{msg.text}</span>
+								<span class="micro-dm-text" class:micro-dm-text--quiet={!own}>{words}</span>
 							</div>
 						{/each}
 					{/if}
@@ -589,6 +592,10 @@
 		font: var(--w-t-small);
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
+	}
+	/* Words about a message ("Image", "Spoiler"), not its own. */
+	.micro-dm-text--quiet {
+		color: var(--w-mute);
 	}
 	.micro-dm-compose {
 		display: flex;

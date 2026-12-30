@@ -656,7 +656,8 @@
     "modal": {
       "title": "Pinned messages in #{channel}",
       "empty": "No pinned messages in this channel",
-      "hint": "Right-click a message and choose “Pin message” to pin it here."
+      "empty_chat": "No pinned messages in this conversation",
+      "hint": "Right-click a message, or hold it on a phone, and choose “Pin message”."
     },
     "actions": {
       "jump": "Jump to",
@@ -7088,8 +7089,6 @@
     "dev_video_relay": "Video relay"
   },
   "chan_sidebar": {
-    "thread_prompt": "Create a thread in #{name}",
-    "thread_default": "{name} thread",
     "err_join_voice": "Could not join voice channel",
     "err_voice_sub": "Could not update voice subscription",
     "err_leave_voice": "Could not leave voice channel",
@@ -7102,7 +7101,6 @@
     "open_side": "Open beside the page",
     "open_window": "Open in a new window",
     "open_whiteboard": "Open whiteboard",
-    "new_thread": "New thread",
     "kick_follow": "Follow",
     "follow_noun": "Follow {noun}",
     "change_alerts": "Alerts while I'm on another server",
@@ -8717,8 +8715,6 @@
     "focused_hint": "Joining this room moves listening and talking to it alone. For a one-person room, set capacity to 1.",
     "spoiler_label": "Spoiler channel",
     "spoiler_hint": "Every message here stays hidden until someone reveals it, earlier messages included.",
-    "queue_label": "YouTube watch queue",
-    "queue_hint": "Adds a shared watch queue to this {noun}. Ordinary YouTube link previews keep working.",
     "offline_label": "Offline copies and older history",
     "offline_hint": "Browsers may keep this {noun}'s messages across restarts, and members can load older history. Storage settings on each device can still clear them.",
     "lore_title": "Lore binding",
@@ -9035,7 +9031,6 @@
     "reason_threats": "Threats / dangerous behavior",
     "reason_rule": "Server rule violation",
     "reason_other": "Something else",
-    "no_text": "This message has no text.",
     "what_wrong": "What is wrong?",
     "anything_else": "Anything staff should know?",
     "comment_placeholder": "Add context without copying the message",

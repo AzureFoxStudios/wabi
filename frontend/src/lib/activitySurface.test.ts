@@ -34,3 +34,16 @@ describe('both surfaces draw only with roles', () => {
 		expect(following).toContain('Previews of the latest messages, held in memory while Wabi is open.');
 	});
 });
+
+// Read as text, because a render on the server runs each `$:` once: a `$:` line does not see the
+// stores that are read inside a function declaration, so the rows kept an old name and colour.
+test('the rows of Activity follow a new name, a new colour and the preview switch', () => {
+	for (const name of ['colorOf', 'personName', 'previewOf']) {
+		expect([name, center.includes(`$: ${name} = `), center.includes(`function ${name}(`)]).toEqual([name, true, false]);
+	}
+});
+
+test('a group is named with the noun, in every language', () => {
+	// `panels.group` is what a button does ("Agrupar"), not what the place is ("Grupo").
+	expect(readFileSync(new URL('./components/NotificationsCenter.svelte', import.meta.url), 'utf8').includes("'panels.group'")).toBe(false);
+});

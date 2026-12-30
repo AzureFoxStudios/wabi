@@ -65,7 +65,6 @@
 
 	export let channel: Channel;
 	export let canTogglePersistMessages = false;
-	export let canManageWatchQueue = false;
 	export let canManageVoiceSettings = false;
 	/** The owner: only they choose "only the owner speaks", or leave it. */
 	export let canSetOwnerOnlySpeakers = false;
@@ -80,7 +79,6 @@
 				persistMessages?: boolean;
 				description: string;
 				name: string;
-				watchQueueEnabled?: boolean;
 				forceSpoiler?: boolean;
 				voiceSettings?: VoiceChannelSettings;
 			};
@@ -478,7 +476,6 @@
 	let tempPersistMessages = false;
 	let tempDescription = '';
 	let tempChannelName = '';
-	let tempWatchQueueEnabled = false;
 	let tempForceSpoiler = false;
 	let tempVoiceUserLimit = '';
 	let tempVoiceForceSolo = false;
@@ -498,7 +495,6 @@
 		tempPersistMessages = channel.persistMessages || false;
 		tempDescription = channel.description || '';
 		tempChannelName = channel.name || '';
-		tempWatchQueueEnabled = channel.watchQueueEnabled || false;
 		tempForceSpoiler = channel.forceSpoiler || false;
 		tempVoiceUserLimit = channel.voiceSettings?.userLimit ? String(channel.voiceSettings.userLimit) : '';
 		tempVoiceForceSolo = channel.voiceSettings?.forceSolo === true;
@@ -535,7 +531,6 @@
 		name: channel.name || '',
 		description: channel.description || '',
 		forceSpoiler: channel.forceSpoiler || false,
-		watchQueueEnabled: channel.watchQueueEnabled || false,
 		persistMessages: channel.persistMessages || false,
 		voiceUserLimit: channel.voiceSettings?.userLimit ? String(channel.voiceSettings.userLimit) : '',
 		voiceForceSolo: channel.voiceSettings?.forceSolo === true,
@@ -553,7 +548,6 @@
 			name: tempChannelName,
 			description: tempDescription,
 			forceSpoiler: tempForceSpoiler,
-			watchQueueEnabled: tempWatchQueueEnabled,
 			persistMessages: tempPersistMessages,
 			voiceUserLimit: tempVoiceUserLimit,
 			voiceForceSolo: tempVoiceForceSolo,
@@ -665,7 +659,6 @@
 				persistMessages: canTogglePersistMessages ? tempPersistMessages : channel.persistMessages,
 				description: tempDescription,
 				name: tempChannelName.trim() || channel.name,
-				watchQueueEnabled: canManageWatchQueue ? tempWatchQueueEnabled : channel.watchQueueEnabled,
 				forceSpoiler: tempForceSpoiler,
 				voiceSettings: canManageVoiceSettings ? buildDraftVoiceSettings() : channel.voiceSettings,
 				...liveUpdates
@@ -1038,20 +1031,6 @@
 							</div>
 							<div class="w-srow__control">
 								<Switch id="{uid}-spoiler" labelledby="{uid}-spoiler-label" describedby="{uid}-spoiler-hint" bind:checked={tempForceSpoiler} disabled={!isStaff} />
-							</div>
-						</div>
-					{/if}
-
-					{#if !isConversation && !isVoiceChannel && !isFolder}
-						<div class="w-srow">
-							<div class="w-srow__text">
-								<p class="w-srow__label" id="{uid}-queue-label">{$_('chset.queue_label')}</p>
-								<p class="w-srow__hint" id="{uid}-queue-hint">
-									{$_('chset.queue_hint', { values: { noun: kindNoun } })}{#if !canManageWatchQueue} {$_('chset_model.managers_only_hint')}{/if}
-								</p>
-							</div>
-							<div class="w-srow__control">
-								<Switch labelledby="{uid}-queue-label" describedby="{uid}-queue-hint" bind:checked={tempWatchQueueEnabled} disabled={!canManageWatchQueue} />
 							</div>
 						</div>
 					{/if}

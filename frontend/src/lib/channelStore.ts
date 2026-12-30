@@ -363,7 +363,6 @@ export async function updateChannelSettings(channelId: string, settings: {
 	minRole?: string;
 	autoDeleteAfter?: string | number | null;
 	persistMessages?: boolean;
-	watchQueueEnabled?: boolean;
 	forceSpoiler?: boolean;
 }): Promise<void> {
 	const sock = getSocket();
@@ -399,7 +398,6 @@ export async function updateChannelSettings(channelId: string, settings: {
 		...(settings.description !== undefined ? { description: settings.description } : {}),
 		...(settings.autoDeleteAfter !== undefined ? { autoDeleteAfter: settings.autoDeleteAfter as any } : {}),
 		...(settings.persistMessages !== undefined ? { persistMessages: settings.persistMessages } : {}),
-		...(settings.watchQueueEnabled !== undefined ? { watchQueueEnabled: settings.watchQueueEnabled } : {}),
 		...(settings.forceSpoiler !== undefined ? { forceSpoiler: settings.forceSpoiler } : {}),
 		...(settings.voiceSettings !== undefined ? { voiceSettings: settings.voiceSettings } : {})
 	} : ch));

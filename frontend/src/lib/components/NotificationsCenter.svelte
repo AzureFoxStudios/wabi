@@ -20,7 +20,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher, onDestroy, onMount } from 'svelte';
-	import { channels, channelMessages, channelUnreadCounts, currentUser, serverMembers, users, type User } from '$lib/socket';
+	import { channels, channelMessages, channelUnreadCounts, currentUser, getDMOtherUser, getUserByMessageAuthor, userLookup } from '$lib/socket';
 	import { friendships, startFriendshipSync, acceptFriendship, dismissFriendship } from '$lib/friendships';
 	import { followedChannelSnapshots, markFollowedChannelRead } from '$lib/followingSnapshots';
 	import { savedServers, switchToSavedServer, switchToSavedServerChannel } from '$lib/savedServers';
@@ -30,7 +30,7 @@
 	import { isNotificationPreviewEnabled } from '$lib/notificationSettings';
 	import { cardArrivals, cardTime, type ProjectArrivals } from '$lib/projectCards';
 	import { openRightPanel } from '$lib/layoutStoreRightPanel';
-	import { resolveDmOtherUser } from '$lib/dmConversations';
+	import { inFewWords, type Told } from '$lib/inFewWords';
 	import { inkFor } from '$lib/theme/identity';
 	import { clearStageHeader, setStageHeader, type StageHeaderAction } from '$lib/stageHeader';
 	import { isMobile } from '$lib/layoutStoreStates';
@@ -50,7 +50,7 @@
 	let filter: ActivityFilter = 'all';
 	let serverFilter = 'all';
 	let unreadOnly = false;
-	let showPreviews = false;
+	let showPreviews = isNotificationPreviewEnabled();
 	let actionError = '';
 	let actionDetail: unknown = null;
 	let busyRequest = '';
@@ -58,7 +58,6 @@
 
 	onMount(() => {
 		mounted = true;
-		showPreviews = isNotificationPreviewEnabled();
 		const refreshPreviews = () => { showPreviews = isNotificationPreviewEnabled(); };
 		window.addEventListener('wabi:notification-settings-changed', refreshPreviews);
 		// A request on another server switched here to be reviewed: it is in All.
@@ -96,7 +95,6 @@
 	$: currentServerUrl = normalizeServerUrl(resolveServerUrl().url) || resolveServerUrl().url;
 	$: currentServer = $savedServers.find((server) => server.url === currentServerUrl);
 	$: currentServerName = currentServer?.effectiveName || $_('notif.this_server');
-	$: people = [...$serverMembers, ...$users];
 	$: dmAlerts = $channels
 		.filter((channel) => (channel.type === 'dm' || channel.type === 'group') && ($channelUnreadCounts[channel.id] || 0) > 0)
 		.map((channel) => ({ channel, unread: $channelUnreadCounts[channel.id] || 0, last: ($channelMessages[channel.id] || []).at(-1) }));
@@ -112,23 +110,22 @@
 		return entry.requests.map((request) => ({ server, request }));
 	});
 
-	function colorOf(username: string | undefined): string | null {
-		if (!username) return null;
-		const person = people.find((user) => user.username === username);
-		return person?.color || null;
-	}
-	function personName(channelId: string): { name: string; color: string | null; group: boolean } {
+	// `$:` and not `function`: the rows below only follow a name, a colour, the language or the
+	// preview switch if these do, and Svelte does not see what a function reads.
+	$: colorOf = (accountId: number): string | null => $userLookup.byDbId.get(accountId)?.color || null;
+	$: personName = (channelId: string): { name: string; color: string | null; group: boolean } => {
 		const channel = $channels.find((item) => item.id === channelId);
 		if (!channel) return { name: $_('notif.conversation'), color: null, group: false };
 		if (channel.type === 'group') return { name: channel.name || $_('notif.group_conversation'), color: null, group: true };
-		const member = resolveDmOtherUser(channel, $currentUser, $users, $serverMembers);
+		const member = getDMOtherUser(channel, $currentUser, $userLookup);
 		return { name: member?.handle || member?.username || channel.name || $_('chat.dm.badge'), color: member?.color || null, group: false };
-	}
-	
+	};
+	$: previewOf = (message: Told | undefined, channelId: string): string | undefined =>
+		showPreviews && message ? $inFewWords(message, channelId).words : undefined;
 
 	$: requestRows = [
 		...$friendships.incoming.map((request): Row => ({
-			key: `request:${request.id}`, kind: 'request', name: request.username, color: colorOf(request.username), glyph: null,
+			key: `request:${request.id}`, kind: 'request', name: $userLookup.byDbId.get(request.user_id)?.username || request.username, color: colorOf(request.user_id) || request.color, glyph: null,
 			text: $_('notif.wants_friends'), place: currentServerName, time: request.created_at, unread: true, requestId: request.id
 		})),
 		...remoteRequests.map(({ server, request }): Row => ({
@@ -141,21 +138,22 @@
 		return {
 			key: `dm:${channel.id}`, kind: 'dm', name: who.name, color: who.color, glyph: who.group ? 'users' : null,
 			text: who.group ? $_(unread === 1 ? 'notif.has_new_one' : 'notif.has_new_many', { values: { count: unread } }) : $_(unread === 1 ? 'notif.sent_one' : 'notif.sent_many', { values: { count: unread } }),
-			place: `${currentServerName} · ${who.group ? $_('panels.group') : $_('chat.dm.badge')}`,
-			preview: showPreviews && last && !last.id.startsWith('live_') ? last.text || $_('panels.new_message') : undefined,
+			place: `${currentServerName} · ${who.group ? $_('channel_type.group') : $_('chat.dm.badge')}`,
+			preview: last?.id.startsWith('live_') ? undefined : previewOf(last, channel.id),
 			time: last?.timestamp, unread: true, open: () => dispatch('openDm', { channelId: channel.id })
 		};
 	});
 	$: mentionRows = mentionAlerts.map(({ channel, message }): Row => ({
-		key: `mention:${channel.id}`, kind: 'mention', name: message?.user || $_('notif.someone'), color: colorOf(message?.user), glyph: null,
+		key: `mention:${channel.id}`, kind: 'mention', name: message?.user || $_('notif.someone'), color: (message && getUserByMessageAuthor(message, $userLookup)?.color) || null, glyph: null,
 		text: $_('notif.mentioned_in'), where: `#${channel.name}`, place: currentServerName,
-		preview: showPreviews && message && !message.id.startsWith('live_') ? message.text : undefined,
+		preview: message?.id.startsWith('live_') ? undefined : previewOf(message, channel.id),
 		time: message?.timestamp, unread: true, open: () => dispatch('openChannel', { channelId: channel.id })
 	}));
 	$: followRows = followItems.map((item): Row => ({
 		key: `follow:${item.serverUrl}:${item.channelId}`, kind: 'follow', name: `#${item.channelName}`, color: null, glyph: 'hash',
 		text: item.unreadCount ? $_(item.unreadCount === 1 ? 'notif.has_new_one' : 'notif.has_new_many', { values: { count: item.unreadCount } }) : $_('notif.is_quiet'), place: item.serverName || item.serverUrl,
-		preview: showPreviews && item.previewMessages.length ? item.previewMessages.at(-1)?.text : undefined,
+		// A channel id says nothing about the channels of another server.
+		preview: previewOf(item.previewMessages.at(-1), item.serverUrl === currentServerUrl ? item.channelId : ''),
 		time: item.lastActivityAt, unread: item.unreadCount > 0, open: () => openFollow(item.serverUrl, item.channelId)
 	}));
 	// Cards being made while this page is open. They are company, not something that needs you: they
@@ -164,13 +162,12 @@
 		const person = project.people.find((entry) => entry.id === id);
 		return person ? `${person.name}${person.isBot ? $_('spb.bot_suffix') : ''}` : $_('project_schedule.member_id', { values: { id } });
 	};
-	$: cardColor = (id: number): string | null => people.find((user) => Number(user.dbUserId) === id)?.color || null;
 	$: cardRows = $cardArrivals.map((project): Row => {
 		const makers = [...new Set(project.cards.map((card) => card.createdByUserId))];
 		const many = project.cards.length > 1;
 		return {
 			key: `cards:${project.channelId}`, kind: 'card', name: makers.map((id) => cardName(project, id)).join(', '),
-			color: makers.length === 1 ? cardColor(makers[0]) : null, glyph: makers.length === 1 ? null : 'users',
+			color: makers.length === 1 ? colorOf(makers[0]) : null, glyph: makers.length === 1 ? null : 'users',
 			text: $_(many ? 'notif.added_cards_to' : 'notif.added_card_to', { values: { n: project.cards.length } }),
 			where: `#${$channels.find((channel) => channel.id === project.channelId)?.name ?? ''}`, place: currentServerName,
 			time: cardTime(project.cards[project.cards.length - 1]), unread: true, project
@@ -273,7 +270,7 @@
 							{#if row.time}<time class="activity-row__time" datetime={new Date(row.time).toISOString()}>{time(row.time)}</time>{/if}
 							{#if row.project}
 								{@const project = row.project}
-								<div class="activity-row__cards"><CardRow cards={project.cards} live={project} surface={`activity-${surface}`} nameOf={(id) => cardName(project, id)} colorOf={cardColor} /></div>
+								<div class="activity-row__cards"><CardRow cards={project.cards} live={project} surface={`activity-${surface}`} nameOf={(id) => cardName(project, id)} {colorOf} /></div>
 							{/if}
 							{#if row.open}
 								<button type="button" class="activity-row__hit" aria-label={row.where ? $_('notif.row_label_where', { values: { name: row.name, text: row.text, where: row.where, place: row.place } }) : $_('notif.row_label', { values: { name: row.name, text: row.text, place: row.place } })} on:click={row.open}></button>
