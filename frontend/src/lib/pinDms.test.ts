@@ -4,10 +4,13 @@ import { get, writable } from 'svelte/store';
 const OLD = 'wabi.pinDms.pinnedConversationIds';
 const before = JSON.stringify(['dm-user-1-user-2', 'group-a']);
 const kept = new Map<string, string>([[OLD, before]]);
+let full = false;
 globalThis.localStorage = {
 	getItem: (key: string) => kept.get(key) ?? null,
-	setItem: (key: string, value: string) => { kept.set(key, value); }
+	setItem: (key: string, value: string) => { if (full) throw new DOMException('full', 'QuotaExceededError'); kept.set(key, value); }
 } as unknown as Storage;
+const page = new EventTarget();
+(globalThis as { window?: unknown }).window = page;
 
 const account = writable('');
 mock.module('$app/environment', () => ({ browser: true, dev: false, building: false }));
@@ -48,4 +51,36 @@ test('somebody who took every pin away does not get the old ones back', () => {
 	account.set('');
 	account.set('home, 1');
 	expect(shown()).toEqual([]);
+});
+
+test('two windows of one device do not throw away each other’s pins', () => {
+	account.set('two windows');
+	const mine = `${OLD}.v2.two windows`;
+	kept.set(mine, JSON.stringify(['dm-anna']));
+	account.set('');
+	account.set('two windows');
+	expect(shown()).toEqual(['dm-anna']);
+	// The other window pins Lena. This one has not heard of it yet and pins Max.
+	kept.set(mine, JSON.stringify(['dm-anna', 'dm-lena']));
+	setPinnedDm('dm-max', true);
+	expect(JSON.parse(kept.get(mine)!)).toEqual(['dm-anna', 'dm-lena', 'dm-max']);
+	expect(shown()).toEqual(['dm-anna', 'dm-lena', 'dm-max']);
+	// And what the other one does next shows up here by itself, but not what belongs to another account.
+	kept.set(mine, JSON.stringify(['dm-lena', 'dm-max']));
+	page.dispatchEvent(Object.assign(new Event('storage'), { key: `${OLD}.v2.somebody else` }));
+	expect(shown()).toEqual(['dm-anna', 'dm-lena', 'dm-max']);
+	page.dispatchEvent(Object.assign(new Event('storage'), { key: mine }));
+	expect(shown()).toEqual(['dm-lena', 'dm-max']);
+});
+
+test('on a device that keeps nothing more, pins hold until the page closes', () => {
+	account.set('full device');
+	full = true;
+	setPinnedDm('dm-lena', true);
+	setPinnedDm('dm-max', true);
+	expect(shown().slice(-2)).toEqual(['dm-lena', 'dm-max']);
+	full = false;
+	setPinnedDm('dm-lena', false);
+	expect(shown()).toContain('dm-max');
+	expect(shown()).not.toContain('dm-lena');
 });

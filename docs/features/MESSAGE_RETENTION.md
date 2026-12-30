@@ -10,6 +10,8 @@ The Authority applies Live, timed, or Forever policies per channel. Changing the
 | Timed | Messages are durably written, then logically deleted after becoming eligible for the periodic sweep. Each message keeps the lifetime selected when it was sent, even after later policy changes. |
 | Forever | No timed expiry; members' permitted manual deletion still applies. |
 
+The policy covers messages, not what hangs on them: the Authority writes an uploaded file and a reaction to disk in a Live room as well, and they stay when the message goes. So the app offers neither there. The server does not refuse them, so another client can still send one.
+
 An app hears a room's policy together with the room, at sign-in and whenever a room turns up: `autoDeleteAfter` is `"live"`, a time such as `"7d"`, or `null` for Forever. An app that finds nothing there (an older server, or one whose `channel_retention.json` is missing) says no time at all. Rooms without a chat carry none, because what people put into a forum, a wiki or a gallery does not go by it.
 
 Timed expiry is not an exact delivery-time deadline. Channels with a timer of one minute or less have a one-second sweep; every channel also receives a full sweep once per minute. Each pass processes at most 1,000 eligible messages per policy generation. A backlog can take additional passes. The Tim release fixes the millisecond-to-microsecond conversion and selects expired records within each generation before limiting the batch, so earlier Forever history cannot hide newer eligible messages.

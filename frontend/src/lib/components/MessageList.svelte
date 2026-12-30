@@ -1443,8 +1443,8 @@
 	}
 
 	$: currentUserModeratorTools = userHasModeratorTools($currentUser);
-	// Guests see reactions but the server refuses theirs.
-	$: canReact = canReactToMessages($currentUser);
+	// Guests see reactions but the server refuses theirs; a live room has none.
+	$: canReact = canReactToMessages($currentUser, activeMessageChannel);
 	$: canUseDeletionMode = currentUserModeratorTools && !activeChannelIsPrivateConversation;
 	$: deletionModeEnabled = canUseDeletionMode && Boolean(activeChannelId) && $deletionModeChannel === activeChannelId;
 	// Leaving the channel ends it: one click there deletes for everyone.

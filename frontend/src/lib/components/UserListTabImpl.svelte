@@ -15,8 +15,8 @@
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import { attachUserBanListeners, bannedUserIds } from '$lib/presenceStore';
 	import { showToast } from '$lib/toast';
-	import { callRefusalKey, dmRefusalKey } from '$lib/guestAccount';
-	import { paymentAccessStore } from '$lib/payments/paymentAccessStore';
+	import { callRefusalKey, dmRefusalKey, isGuestAccount } from '$lib/guestAccount';
+	import { askPaymentAccess, paymentAccessStore } from '$lib/payments/paymentAccessStore';
 	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { layoutStore } from '$lib/layoutStore';
 	import { activeRightTab, activeWorkspace, centerDmChannelId, centerPanelView, rightPanelMode, selectedDmChannelId } from '$lib/layoutStoreStates';
@@ -71,9 +71,9 @@
 		isCurrentUserEntry,
 		matchesSearch,
 		buildUserMenuItems,
+		callMenuPerson,
 		queuePayment,
 		requestLiveRoleChange,
-		startDMCall,
 		type BuildMenuContext
 	} from './userListHelpers';
 	import { askAdminRoleStepup, roleChangeErrorText } from '$lib/adminRoleStepupPrompt';
@@ -355,8 +355,17 @@
 		showProfile = true;
 	}
 
+	// Whether this account may ask for money is asked for when somebody goes for the list, as at the paper
+	// clip of a message field. An open menu keeps its rows: an answer that comes late counts from the next time.
+	let offersPayment = false;
+	function askAboutPayments(): void {
+		if ($currentUser?.dbUserId && !isGuestAccount($currentUser) && !$paymentAccessStore.canCreate) void askPaymentAccess();
+	}
+
 	function openContextMenu(user: User, anchor: HTMLElement, x: number, y: number) {
 		closeProfile();
+		offersPayment = $paymentAccessStore.canCreate;
+		askAboutPayments();
 		contextMenuUser = user;
 		contextMenuAnchor = anchor;
 		contextMenuPosition = { x, y };
@@ -482,11 +491,8 @@
 	}
 
 	async function callContextUser(withVideo: boolean): Promise<void> {
-		const target = contextMenuUser;
-		closeContextMenu();
-		if (!target || !$socket || isCurrentUserEntry(target, $currentUser)) return;
 		try {
-			await startDMCall($socket, target, withVideo);
+			await callMenuPerson(() => contextMenuUser, closeContextMenu, $socket, $currentUser, withVideo);
 		} catch (error) {
 			// Every other failure was already said by startCall itself.
 			console.warn(`[Call] ${withVideo ? 'video' : 'voice'} call from People failed to start:`, error);
@@ -567,7 +573,7 @@
 		hasLocalNickname: Boolean(contextMenuUser && getLocalNickname(contextMenuUser)),
 		socket: $socket,
 		bannedUserIds: $bannedUserIds,
-		paymentsWork: $paymentAccessStore.loaded && $paymentAccessStore.canCreate,
+		paymentsWork: offersPayment,
 		roleDefinitions: $roleDefinitions,
 		adminsOnAdmins: $staffPeerActions.adminsOnAdmins
 	} satisfies BuildMenuContext);
@@ -611,7 +617,8 @@
 	$: profileKey = showProfile && profileUser ? personKey(profileUser) : null;
 </script>
 
-<div class="user-list-tab" bind:this={listRoot}>
+<!-- svelte-ignore a11y_no_static_element_interactions (nothing to press: it only asks ahead, for the menu of a person) -->
+<div class="user-list-tab" bind:this={listRoot} on:pointerenter={askAboutPayments} on:focusin={askAboutPayments}>
 	{#if isEnhanced}
 		<div class="people-rowb">
 			<label class="w-field w-field--chrome people-find">

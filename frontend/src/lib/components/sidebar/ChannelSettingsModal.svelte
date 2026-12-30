@@ -61,6 +61,7 @@
 	} from './channelSettingsModel';
 	import { inRuns, runsOf } from '$lib/historyRuns';
 	import { canDeleteCommunityChannel } from '$lib/channelDeletionPolicy';
+	import { liveRenderWindow, setLiveRenderWindow } from '$lib/liveRenderWindow';
 	import { LIVE_RETENTION, isLiveRetention, type MessageRetentionDuration } from '../../../../../shared/messageRetention.js';
 
 	export let channel: Channel;
@@ -489,7 +490,7 @@
 	let tempLiveGrace = '';
 	let tempLiveAttachMax = '';
 	let tempAfkAnnounce = true;
-	let tempLiveRenderWindow = getLiveRenderWindow();
+	let tempLiveRenderWindow = liveRenderWindow();
 	let baseRenderWindow = tempLiveRenderWindow;
 
 	$: if (channel && channel.id !== activeChannelId) {
@@ -509,7 +510,7 @@
 		tempLiveGrace = '';
 		tempLiveAttachMax = '';
 		tempAfkAnnounce = true;
-		tempLiveRenderWindow = getLiveRenderWindow();
+		tempLiveRenderWindow = liveRenderWindow();
 		baseRenderWindow = tempLiveRenderWindow;
 		draftRetention = undefined;
 		gateStatus = 'idle';
@@ -600,23 +601,6 @@
 		if (!trimmed) return null;
 		const val = parseInt(trimmed, 10);
 		return Number.isFinite(val) ? val : null;
-	}
-
-	function getLiveRenderWindow(): number {
-		try {
-			const v = localStorage.getItem('wabi:liveRenderWindow');
-			if (v !== null) {
-				const n = parseInt(v, 10);
-				if (Number.isFinite(n) && n > 0) return n;
-			}
-		} catch {}
-		return 250;
-	}
-
-	function setLiveRenderWindow(val: number): void {
-		try {
-			localStorage.setItem('wabi:liveRenderWindow', String(val));
-		} catch {}
 	}
 
 	function buildDraftVoiceSettings(): VoiceChannelSettings | undefined {

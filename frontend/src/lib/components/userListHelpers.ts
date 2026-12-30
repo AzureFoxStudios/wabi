@@ -250,7 +250,7 @@ export function buildUserMenuItems(ctx: BuildMenuContext): UserMenuItem[] {
 	}
 
 	if (!isSelf) {
-		if (ctx.friendsAvailable && canFriendUser(contextMenuUser)) {
+		if (!viewerIsGuest && ctx.friendsAvailable && canFriendUser(contextMenuUser)) {
 			const relation = ctx.friendRelation?.kind || 'none';
 			items.push({
 				id: 'friend-action',
@@ -344,9 +344,18 @@ export function queuePayment(user: User): void {
 	});
 }
 
-export async function startDMCall(socket: unknown, user: User, video: boolean): Promise<void> {
-	if (!socket) return;
-	await startCall(socket as any, getUserIdentityKey(user), video, { scope: 'dm', displayName: user.username });
+/** Rings the person a menu was opened for. They are read before the menu closes, because closing forgets them. */
+export async function callMenuPerson(
+	menuPerson: () => User | null,
+	closeMenu: () => void,
+	socket: unknown,
+	viewer: User | null,
+	video: boolean
+): Promise<void> {
+	const person = menuPerson();
+	closeMenu();
+	if (!person || !socket || isCurrentUserEntry(person, viewer)) return;
+	await startCall(socket as any, getUserIdentityKey(person), video, { scope: 'dm', displayName: person.username });
 }
 
 /** A guest is told why the list is short; everyone else sees every member and needs no line. */

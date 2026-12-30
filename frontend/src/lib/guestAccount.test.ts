@@ -21,8 +21,10 @@ const person = (dbUserId: number, highestRole: string) =>
 const menu = (viewer: User, target: User, paymentsWork = true) =>
 	buildUserMenuItems({
 		contextMenuUser: target, currentUser: viewer, rolePriority: buildRolePriority([]), localNicknamesEnabled: false,
-		hasLocalNickname: false, socket: null, bannedUserIds: null, roleDefinitions: null, paymentsWork
+		hasLocalNickname: false, socket: null, bannedUserIds: null, roleDefinitions: null, paymentsWork,
+		friendsAvailable: true, friendsReady: true
 	}).map((item) => item.id);
+
 describe('guests and private conversations', () => {
 	test('a guest is known by the role the server gives', () => {
 		expect(isGuestAccount(person(9, 'guest'))).toBe(true);
@@ -42,6 +44,12 @@ describe('guests and private conversations', () => {
 		const items = menu(person(5, 'member'), person(9, 'guest'));
 		for (const id of ['message', 'request-payment']) expect(items).not.toContain(id);
 		for (const id of ['voice', 'video', 'profile']) expect(items).toContain(id);
+	});
+
+	test('friends are for accounts: a guest finds no row about them that never wakes up', () => {
+		expect(menu(person(9, 'guest'), person(4, 'member'))).not.toContain('friend-action');
+		expect(menu(person(5, 'member'), person(9, 'guest'))).not.toContain('friend-action');
+		expect(menu(person(5, 'member'), person(4, 'member'))).toContain('friend-action');
 	});
 
 	test('asking for money is offered only where payments work', () => {

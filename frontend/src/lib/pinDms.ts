@@ -30,21 +30,20 @@ function readPinnedIds(scope: string): string[] {
  */
 export const pinnedDmIdsStore = writable<string[]>([]);
 
+let scope = '';
+/** The device did not take the last change, so only this window knows the list. */
+let onlyHere = false;
+
 if (browser) {
-	let scope = '';
 	expressionScope.subscribe((next) => {
 		if (next === scope) return;
-		scope = ''; // what is read now is not a choice to write back
-		pinnedDmIdsStore.set(readPinnedIds(next));
 		scope = next;
+		onlyHere = false;
+		pinnedDmIdsStore.set(readPinnedIds(next));
 	});
-	pinnedDmIdsStore.subscribe((ids) => {
-		if (!scope) return;
-		try {
-			localStorage.setItem(keyFor(scope), JSON.stringify(sanitizePinnedIds(ids)));
-		} catch {
-			// best-effort persistence
-		}
+	// The conversations can be open in a window of their own, or in a second tab. Only the other windows hear this.
+	window.addEventListener('storage', ({ key }) => {
+		if (scope && key === keyFor(scope)) pinnedDmIdsStore.set(readPinnedIds(scope));
 	});
 }
 
@@ -53,14 +52,19 @@ export function isPinnedDm(channelId: string, pinnedIds: string[] = get(pinnedDm
 }
 
 export function setPinnedDm(channelId: string, pinned: boolean): void {
-	const normalizedId = channelId.trim();
-	if (!normalizedId) return;
-	pinnedDmIdsStore.update((current) => {
-		const alreadyPinned = current.includes(normalizedId);
-		if (pinned && !alreadyPinned) return [...current, normalizedId];
-		if (!pinned && alreadyPinned) return current.filter((id) => id !== normalizedId);
-		return current;
-	});
+	const id = channelId.trim();
+	if (!id || !scope) return;
+	// Another window may have changed the list since this one read it.
+	const kept = onlyHere ? get(pinnedDmIdsStore) : readPinnedIds(scope);
+	const others = kept.filter((one) => one !== id);
+	const next = !pinned ? others : kept.includes(id) ? kept : [...others, id];
+	try {
+		localStorage.setItem(keyFor(scope), JSON.stringify(next));
+		onlyHere = false;
+	} catch {
+		onlyHere = true;
+	}
+	pinnedDmIdsStore.set(next);
 }
 
 export function togglePinnedDm(channelId: string): void {

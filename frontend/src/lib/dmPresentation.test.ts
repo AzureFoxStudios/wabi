@@ -57,9 +57,11 @@ test('the last message in a few words: never the envelope, never what a spoiler 
 	expect(words({ text: 'it was ||the butler||' })).toBe('it was •••');
 	expect(words({ text: 'the butler', isSpoiler: true })).toBe('Spoiler');
 	expect(words({ text: 'the butler' }, { forceSpoiler: true })).toBe('Spoiler');
-	// Encrypted and not opened yet, or this device could not open it.
+	// Encrypted and not opened yet, or it failed a check that opening it repeats.
 	expect(words({ text: 'wabi-e2ee-v1:{"c":"x"}', encrypted: true })).toBe('Open to read the latest message');
-	expect(words({ text: 'This device doesn’t have the key', encrypted: true, e2eeUnreadable: 'no-key' })).toBe('Open to read the latest message');
+	expect(words({ text: 'This message failed a check', encrypted: true, e2eeUnreadable: 'failed-check' })).toBe('Open to read the latest message');
+	// Opening it would show no more than this.
+	expect(words({ text: 'This device doesn’t have the key', encrypted: true, e2eeUnreadable: 'no-key' })).toBe('This device doesn’t have the key');
 	// Encrypted and opened on this device: its words, like in the conversation itself.
 	expect(words({ text: 'soup at seven', encrypted: true, e2ee: true })).toBe('soup at seven');
 	expect(words({ type: 'file', text: 'Shared: menu.pdf', fileName: 'menu.pdf' })).toBe('menu.pdf');

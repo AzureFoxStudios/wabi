@@ -20,6 +20,7 @@ import {
 	type PrivacyPolicy,
 	type PrivacySubjectInput
 } from '../../privacy/privacyState';
+import { isLiveRetention } from '../../../../../shared/messageRetention.js';
 
 // ---------------------------------------------------------------- colophon presence
 
@@ -75,6 +76,19 @@ export function announcementMenuLimits(
 ): { canEdit: boolean; canRespond: boolean; canPromote: boolean } {
 	const open = !composerPostingBlocked(roomType, highestRole);
 	return { canEdit: open, canRespond: open, canPromote: open };
+}
+
+/** A live room saves nothing, but the server would keep a file that is sent there: words only. */
+export function composerWordsOnly(roomType: string | null | undefined, autoDeleteAfter: unknown): boolean {
+	return !isPrivateConversationType(roomType) && isLiveRetention(autoDeleteAfter);
+}
+
+const FILE_ROWS = new Set(['file', 'gallery', 'photo', 'audio']);
+/** The attach menu where only words go, without a rule left over on top. */
+export function rowsWithoutFiles<Row extends { id: string; type?: string }>(rows: Row[]): Row[] {
+	const left = rows.filter((row) => !FILE_ROWS.has(row.id));
+	while (left[0]?.type === 'separator') left.shift();
+	return left;
 }
 
 /** DMs and groups are the only rooms whose policy the composer reads. */

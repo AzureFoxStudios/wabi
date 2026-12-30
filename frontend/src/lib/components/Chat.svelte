@@ -29,7 +29,7 @@
 	import { NO_ROOM_YET } from '$lib/channelStore';
 	import { followGrowth } from '$lib/actions/followGrowth';
 	import { isOwnMessage } from '$lib/messageDelivery';
-	import { channelFirstUnread, channelUnreadCounts, forgetFirstUnread } from '$lib/messageStore';
+	import { channelFirstUnread, channelUnreadCounts, forgetFirstUnread, leaveLiveRoom } from '$lib/messageStore';
 	import { layoutStore } from '$lib/layoutStore';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { callMode, isInCall } from '$lib/callingStateStores';
@@ -45,10 +45,13 @@
 	import { activeWorkspaceView } from '$lib/workspaceNavigationState';
 	import { isRoutedChannelType, isTextLikeChannelType } from '$lib/channelTypes';
 	import { isLiveRetention } from '../../../../shared/messageRetention.js';
+	import { liveRenderWindow } from '$lib/liveRenderWindow';
 	import Icon from './ui/Icon.svelte';
 	import ChannelModePlaceholder from './ChannelModePlaceholder.svelte';
 	import ChatComposer from './chat/ChatComposer.svelte';
 	import FileDropOverlay from './chat/FileDropOverlay.svelte';
+	import LiveDoor from './live/LiveDoor.svelte';
+	import LiveRoomBar from './live/LiveRoomBar.svelte';
 	import { fileDropZone } from './chat/fileDropZone';
 	// Row A of the stage masthead (StageBar) shows the channel header and owns the search field;
 	// this stream filters by its query and reports the result facts back.
@@ -133,7 +136,25 @@
 	$: discussionProjectId = projectChannelMode === 'chat' ? viewChannelId : '';
 	$: projectCards = discussionProjectId ? followProjectCards(discussionProjectId) : noProjectCards;
 	$: projectNews = discussionProjectId ? followProjectNews(discussionProjectId) : noProjectNews;
-	$: isLiveChannel = isLiveRetention(currentChannelData?.autoDeleteAfter);
+	// A room set to Live has a door that says nothing is saved. Behind it is the ordinary chat.
+	$: isLiveChannel = channelUsesChatStream && isLiveRetention(currentChannelData?.autoDeleteAfter);
+	/** Whether this person went in, or in and out again. Another room starts at its own door. */
+	let liveVisit: { room: string; inside: boolean } | null = null;
+	$: if (liveVisit && liveVisit.room !== viewChannelId) liveVisit = null;
+	$: atLiveDoor = isLiveChannel && !liveVisit?.inside;
+	async function enterLive(): Promise<void> {
+		// What is said there came with the room. Only who went out before has to ask for it again.
+		if (liveVisit) joinChannel(viewChannelId);
+		liveVisit = { room: viewChannelId, inside: true };
+		await scrollToBottom(true);
+		if (!$isMobile) chatComposer?.focus();
+	}
+	async function leaveLive(): Promise<void> {
+		liveVisit = { room: viewChannelId, inside: false };
+		leaveLiveRoom(viewChannelId);
+		await tick();
+		chatContainer?.querySelector<HTMLElement>('.live-door button')?.focus();
+	}
 	$: dmCallTargetUser = getDMOtherUser(currentChannelData, $currentUser, $userLookup);
 	$: paymentTargetLabel = (() => {
 		if (isDMChannel && dmCallTargetUser?.username) return $_('qrp.conv_with', { values: { name: dmCallTargetUser.username } });
@@ -198,9 +219,10 @@
 	const MAX_FULL_HISTORY_SEARCH_PAGES = 80;
 	let visibleTypingUsers: string[] = [];
 
-	function getWorkingSetLimit(): number {
+	function getWorkingSetLimit(live: boolean): number {
 		// A search looks through everything that was gathered for it.
 		if (searchInput.trim()) return Number.POSITIVE_INFINITY;
+		if (live) return liveRenderWindow();
 		if (currentChannelData?.persistMessages) return MESSAGE_WORKING_SET_LIMIT_PERSISTENT_IDLE;
 		return MESSAGE_WORKING_SET_LIMIT_EPHEMERAL;
 	}
@@ -223,7 +245,7 @@
 		setChatSearchQuery('');
 	}
 
-	$: filteredMessages = filterMessages(messages, searchInput, getWorkingSetLimit());
+	$: filteredMessages = filterMessages(messages, searchInput, getWorkingSetLimit(isLiveChannel));
 	$: visibleTypingUsers = getVisibleTypingUsers($typingUsers[viewChannelId] || [], $currentUser, $users as User[]);
 	$: if (!searchInput.trim()) fullHistorySearchStatus = '';
 	$: searchBackfillBusy =
@@ -422,6 +444,8 @@
 		</div>
 	{/if}
 
+	{#if isLiveChannel && !atLiveDoor && chatSurface === 'messages'}<LiveRoomBar onLeave={() => void leaveLive()} />{/if}
+
 	<!-- TEMPORARY: DMs now render in center like channels -->
 	<div
 		class="messages"
@@ -430,13 +454,8 @@
 		class:surface-hidden={chatSurface !== 'messages' || (!companion && (currentChannelType === 'lore' || currentChannelType === 'planning') && $activeWorkspaceView === 'messages' && projectChannelMode === 'files')}
 		on:scroll={(e) => handleConversationScroll(e.currentTarget)}
 	>
-		{#if isLiveChannel}
-			{#await import('./live/LiveChannelView.svelte') then module}
-				<!-- One view per room: who went in, and what was said there, belongs to that room only. -->
-				{#key viewChannelId}
-					<svelte:component this={module.default} channel={currentChannelData} />
-				{/key}
-			{/await}
+		{#if atLiveDoor && currentChannelData}
+			<LiveDoor channel={currentChannelData} onEnter={() => void enterLive()} />
 		{:else if currentChannelType === 'gallery'}
 			{#await import('./GalleryChannel.svelte') then module}
 				<svelte:component this={module.default} {...kindProps} />
@@ -490,7 +509,7 @@
 		{/if}
 	</div>
 
-		{#if $isMobile && !followLatestMessages && channelUsesChatStream && !isLiveChannel && chatSurface === 'messages'}
+		{#if $isMobile && !followLatestMessages && channelUsesChatStream && !atLiveDoor && chatSurface === 'messages'}
 			<button
 				type="button"
 				class="mobile-jump-latest"
@@ -506,7 +525,7 @@
 		{/if}
 
 		<!-- No field before the rooms have arrived, or where there is none: what was typed there went nowhere and was gone a moment later. -->
-		{#if (currentChannelData || (viewChannelId && viewChannelId !== NO_ROOM_YET)) && channelUsesChatStream && !isLiveChannel && chatSurface === 'messages' && !($isMobile && $isInCall && $callMode !== 'channel')}
+		{#if (currentChannelData || (viewChannelId && viewChannelId !== NO_ROOM_YET)) && channelUsesChatStream && !atLiveDoor && chatSurface === 'messages' && !($isMobile && $isInCall && $callMode !== 'channel')}
 			{#key `${$currentUser?.dbUserId || $currentUser?.id || ''}:${viewChannelId}`}
 			<ChatComposer
 				bind:this={chatComposer}

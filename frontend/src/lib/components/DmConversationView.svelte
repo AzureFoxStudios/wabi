@@ -36,6 +36,7 @@
   import { showToast } from '$lib/toast';
   import { inkFor } from '$lib/theme/identity';
   import { automaticGateAction, automaticGateKey, dmAutoUpdateKeys, dmReadableByDefault } from '$lib/dm/dmSendPreferences';
+  import { createRetentionPick } from '$lib/dm/retentionPick';
   import { dmCallStartError, dmEncryptionError, dmGateActionView, dmRetentionChoice, dmRetentionControlLabel, dmRetentionOptions, dmRetentionPhrase, dmSendGate, type DmActionError, type DmEncryptionAction, type DmSendGateActionId } from '$lib/dm/dmConversationCopy';
   import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
   import Icon from '$lib/components/ui/Icon.svelte';
@@ -133,19 +134,17 @@
   $: filteredMessages = filterMessages(messages, '', Number.POSITIVE_INFINITY);
   $: pinnedMessages = pinnedIn(messages, $channelPins[channelId ?? '']);
   $: channelDisplayName = isGroup ? (channel?.name || $_('dmconv.group_message')) : (otherUser?.username || otherUser?.handle || $_('dm_hub.recipient_unavailable'));
-  // The control shows what the server says about this chat, and a pick only while it is being saved.
-  // So one that fails to save snaps back, also to "not known" (null).
-  let pickedRetention: { id: string; value: string } | null = null;
-  let retentionValue: string | null = null;
-  $: retentionValue = pickedRetention && pickedRetention.id === channel?.id ? pickedRetention.value : dmRetentionChoice(channel);
-  $: retentionWords = dmRetentionPhrase(retentionValue, $_);
+  // The control shows what the server says about this chat (null: it has not said), never a pick that is
+  // not saved yet. The menu ticks the pick meanwhile.
+  const retentionPick = createRetentionPick((id, value) => updateChannelSettings(id, { autoDeleteAfter: normalizeMessageRetentionDuration(value) }));
+  $: savingRetention = $retentionPick?.id === channel?.id ? $retentionPick : null;
+  $: retentionValue = dmRetentionChoice(channel);
+  $: retentionTicked = savingRetention ? savingRetention.value : retentionValue;
+  $: retentionWords = savingRetention?.slow ? $_('profile_settings.saving') : dmRetentionPhrase(retentionValue, $_);
   $: retentionOptions = dmRetentionOptions($_);
 
-  async function setRetention(value: string): Promise<void> {
-    if (!channel || value === retentionValue) return;
-    const pick = pickedRetention = { id: channel.id, value };
-    await updateChannelSettings(pick.id, { autoDeleteAfter: normalizeMessageRetentionDuration(value) });
-    if (pickedRetention === pick) pickedRetention = null;
+  function setRetention(value: string): void {
+    if (channel && value !== retentionTicked) void retentionPick.pick(channel.id, value);
   }
 
   // "Keep new messages for": one radio menu, the same rows on desktop and in the phone sheet.
@@ -154,9 +153,9 @@
     id: `kept-${option.value || 'forever'}`,
     label: option.label,
     role: 'menuitemradio',
-    checked: option.value === retentionValue,
+    checked: option.value === retentionTicked,
     keepCase: true,
-    onSelect: () => void setRetention(option.value)
+    onSelect: () => setRetention(option.value)
   }) as MenuEntry);
 
   // Phones: the ⋯ sheet has one "Kept 24 hours" row that opens the choices as their own sheet.
@@ -701,7 +700,8 @@
               <Menu
                 items={retentionItems}
                 label={$_('dmconv.keep_new_for')}
-                triggerLabel={dmRetentionControlLabel(retentionValue, $_)}
+                triggerLabel={savingRetention?.slow ? retentionWords : dmRetentionControlLabel(retentionValue, $_)}
+                aria-busy={savingRetention?.slow || undefined}
                 class="w-select dm-header-kept"
                 align="end"
                 heading={$_('dmconv.keep_new_for')}

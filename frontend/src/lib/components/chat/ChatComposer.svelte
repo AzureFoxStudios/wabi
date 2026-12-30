@@ -60,7 +60,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { askPaymentAccess } from '$lib/payments/paymentAccessStore';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { getSocket } from '$lib/socket';
-	import { composerAiSpaceWords, composerChannelType, composerFieldLabel, composerPostingBlocked, composerPrivacyInput, composerReadsRoomStatus, composerRetention, composerRoomFact, holdComposerColophon } from './composerPrivacy';
+	import { composerAiSpaceWords, composerChannelType, composerFieldLabel, composerPostingBlocked, composerPrivacyInput, composerReadsRoomStatus, composerRetention, composerRoomFact, composerWordsOnly, holdComposerColophon, rowsWithoutFiles } from './composerPrivacy';
 	import { watchComposerRoomStatus, type RoomStatusSocket, type RoomStatusWatch } from './composerRoomStatus';
 	import { followStreamBottom, streamScrollerFor, streamScrollbarInset } from './composerGeometry';
 
@@ -224,6 +224,12 @@ import type { MediaAlbum } from '$lib/api';
 	const inConversation = $derived(isPrivateConversationType(roomType));
 	/** An Announcement channel for somebody who is not staff: a sentence instead of the field. */
 	const postingBlocked = $derived(composerPostingBlocked(roomType, $currentUser?.highestRole));
+	const wordsOnly = $derived(composerWordsOnly(roomType, roomChannel?.autoDeleteAfter));
+	/** Says why no file goes into a live room; false where one may. */
+	function refusesFiles(): boolean {
+		if (wordsOnly) toast($_('chat_composer.live_no_files'), { tone: 'warning' });
+		return wordsOnly;
+	}
 	const roomName = $derived.by(() => {
 		if (!roomChannel) return null;
 		if (roomChannel.type === 'dm') return getDMOtherUser(roomChannel, $currentUser, $userLookup)?.username || roomChannel.name || null;
@@ -310,6 +316,7 @@ import type { MediaAlbum } from '$lib/api';
 		}
 		return items;
 	});
+	const attachRows = $derived(wordsOnly ? rowsWithoutFiles(attachItems) : attachItems);
 	function openEmojiPicker(): void {
 		showEmojiPicker = true;
 		showMediaMenu = false;
@@ -364,7 +371,7 @@ import type { MediaAlbum } from '$lib/api';
 	});
 	// Files are sent with the send key or Enter, so staging them puts the cursor in the field: a
 	// caption can be typed and Enter sends. Not on phones, where focus would raise the keyboard.
-	export async function receiveFiles(files: File[], mode: 'replace' | 'append'): Promise<void> { if (postingBlocked) return; const prepared = await prepareIncomingFiles(files); if (!operationCurrent() || prepared.length === 0) return; applySelectedFiles(prepared, mode); if (!$isMobile) textareaElement?.focus(); }
+	export async function receiveFiles(files: File[], mode: 'replace' | 'append'): Promise<void> { if (postingBlocked || refusesFiles()) return; const prepared = await prepareIncomingFiles(files); if (!operationCurrent() || prepared.length === 0) return; applySelectedFiles(prepared, mode); if (!$isMobile) textareaElement?.focus(); }
 	export function insertQuickMention(username: string): void { if (postingBlocked) return; const token = `@${username}`; const needsSpace = messageInput.length > 0 && !/\s$/.test(messageInput); const next = needsSpace ? `${messageInput} ${token} ` : `${token} `; composerEntities = reconcileMessageEntities(messageInput, next, composerEntities); messageInput = next; previousComposerInput = messageInput; suggestions?.close(); textareaElement?.focus(); }
 	export function startEditingLastMessage(): void { if (postingBlocked) return; const messages = $channelMessages[effectiveChannel] || []; // A message carries the author's socket id or "user-<dbId>" (history loaded after a channel switch uses the latter), so use the same test the message list does.
 		const userMessages = messages.filter((m: Message) => isOwnMessage(m, $currentUser)); if (userMessages.length > 0) { const last = userMessages[userMessages.length - 1]; if (isUnsentRow(last) && last.deliveryState !== 'sending') return; editingMessage = last; messageInput = last.text; composerEntities = []; previousComposerInput = messageInput; } }
@@ -784,7 +791,7 @@ import type { MediaAlbum } from '$lib/api';
 		if (!shared) return;
 		// All of it or nothing: getting files ready can take a while, and the person may leave meanwhile.
 		sharedOnItsWay = shared;
-		const files = await prepareIncomingFiles(shared.files);
+		const files = shared.files.length > 0 && refusesFiles() ? [] : await prepareIncomingFiles(shared.files);
 		if (sharedOnItsWay !== shared) return;
 		sharedOnItsWay = null;
 		if (!operationCurrent()) { shared.back(); return; }
@@ -814,7 +821,7 @@ import type { MediaAlbum } from '$lib/api';
 		}
 	}
 	async function uploadSelectedFiles() {
-		if (selectedFiles.length === 0 || isUploading || isSending || !operationCurrent()) return;
+		if (selectedFiles.length === 0 || isUploading || isSending || !operationCurrent() || refusesFiles()) return;
 		const submitted = snapshotDraft();
 		const activeChannel = $channels.find(ch => ch.id === effectiveChannel);
 		const dmOtherUser = activeChannel?.type === 'dm' ? getDMOtherUser(activeChannel, $currentUser, $userLookup) : null;
@@ -1014,9 +1021,10 @@ import type { MediaAlbum } from '$lib/api';
 			<textarea class="composer__input" bind:this={textareaElement} bind:value={messageInput} onpaste={handlePaste} oninput={event => { handleInput(); if (!(event instanceof InputEvent && event.isComposing)) handleInputChange(); }} oncompositionend={handleInputChange} onkeydown={handleKeyDown} onfocus={() => { isTextareaFocused = true; composerVisible = true; recheckRoomPrivacy(); }} onblur={() => { isTextareaFocused = false; }} placeholder={fieldLabel} aria-label={fieldLabel} aria-describedby={showColophon && newlineHintShown ? hintId : undefined} maxlength={composerInputMaxLength} spellcheck={composerSpellcheckEnabled} enterkeyhint="send" rows="1"></textarea>
 			{#if composerCharCounterEnabled && composerCharCounterVisible}<span class="composer__counter" class:composer__counter--warn={composerCharCounterWarn}>{composerCharCount} / {composerInputMaxLength}</span>{/if}
 			<div class="composer__tools">
+				{#if attachRows.length > 0}
 				<Tooltip text={$_('chat.compose.attach')}>
 					<Menu
-						items={attachItems}
+						items={attachRows}
 						label={$_('chat.compose.add_media')}
 						triggerLabel={$_('chat.compose.attach')}
 						class="w-ibtn composer__tool"
@@ -1029,6 +1037,7 @@ import type { MediaAlbum } from '$lib/api';
 						<Icon name="clip" />
 					</Menu>
 				</Tooltip>
+				{/if}
 				{#if !$isMobile}
 					<Tooltip text={$_('chat.compose.add_emoji')}>
 						<button

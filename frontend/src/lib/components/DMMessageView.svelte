@@ -28,6 +28,7 @@
 	import { showToast } from '$lib/toast';
 	import { isLiveRetention, normalizeMessageRetentionDuration } from '../../../../shared/messageRetention.js';
 	import { automaticGateAction, automaticGateKey, dmAutoUpdateKeys, dmReadableByDefault } from '$lib/dm/dmSendPreferences';
+	import { createRetentionPick } from '$lib/dm/retentionPick';
 	import { dmEncryptionError, dmGateActionView, dmRetentionChoice, dmRetentionControlLabel, dmRetentionOptions, dmRetentionPhrase, dmSendGate, type DmActionError, type DmEncryptionAction, type DmSendGateActionId } from '$lib/dm/dmConversationCopy';
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -101,20 +102,22 @@
 	$: messages = $messagesForChannel || [];
 	$: filteredMessages = filterMessages(messages, '', Number.POSITIVE_INFINITY);
 	$: pinnedMessages = pinnedIn(messages, $channelPins[channelId]);
-	// The control shows what the server says about this chat, and a pick only while it is being saved.
-	// So one that fails to save snaps back, also to "not known" (null).
-	let pickedRetention: { id: string; value: string } | null = null;
-	let retentionValue: string | null = null;
-	$: retentionValue = pickedRetention && pickedRetention.id === activeChannel?.id ? pickedRetention.value : dmRetentionChoice(activeChannel);
+	// The control shows what the server says about this chat (null: it has not said), never a pick that is
+	// not saved yet. The menu ticks the pick meanwhile.
+	const retentionPick = createRetentionPick((id, value) => updateChannelSettings(id, { autoDeleteAfter: normalizeMessageRetentionDuration(value) }));
+	$: savingRetention = $retentionPick?.id === activeChannel?.id ? $retentionPick : null;
+	$: retentionValue = dmRetentionChoice(activeChannel);
+	$: retentionTicked = savingRetention ? savingRetention.value : retentionValue;
+	$: retentionWords = savingRetention?.slow ? $_('profile_settings.saving') : dmRetentionPhrase(retentionValue, $_);
 	$: retentionOptions = dmRetentionOptions($_);
 	let retentionItems: MenuEntry[] = [];
 	$: retentionItems = retentionOptions.map((option) => ({
 		id: `kept-${option.value || 'forever'}`,
 		label: option.label,
 		role: 'menuitemradio',
-		checked: option.value === retentionValue,
+		checked: option.value === retentionTicked,
 		keepCase: true,
-		onSelect: () => void setRetention(option.value)
+		onSelect: () => setRetention(option.value)
 	}) as MenuEntry);
 	// A device that was refused a key: what needs one stays shut here and says why, everything else is open.
 	$: noKey = whyNoKeyHere($e2eeStatusRevision);
@@ -254,11 +257,8 @@
 		return updated;
 	}
 
-	async function setRetention(value: string): Promise<void> {
-		if (!activeChannel || value === retentionValue) return;
-		const pick = pickedRetention = { id: activeChannel.id, value };
-		await updateChannelSettings(pick.id, { autoDeleteAfter: normalizeMessageRetentionDuration(value) });
-		if (pickedRetention === pick) pickedRetention = null;
+	function setRetention(value: string): void {
+		if (activeChannel && value !== retentionTicked) void retentionPick.pick(activeChannel.id, value);
 	}
 
 	/** The button in the header: with an AI account here the person first reads what it loses. */
@@ -378,8 +378,8 @@
 			{#if activeChannel}
 				<!-- Beside the panel: below it would lie on the tools when they stand in a second line. -->
 				<Tooltip text={$_('dmconv.apply_lifetime')} placement="left">
-					<Menu items={retentionItems} label={$_('dmconv.keep_new_for')} triggerLabel={dmRetentionControlLabel(retentionValue, $_)} class="w-select dm-tool-kept" heading={$_('dmconv.keep_new_for')}>
-						<Icon name="clock" size={14} /><span class="w-select__value">{dmRetentionPhrase(retentionValue, $_)}</span><Icon name="chevDown" size={16} />
+					<Menu items={retentionItems} label={$_('dmconv.keep_new_for')} triggerLabel={savingRetention?.slow ? retentionWords : dmRetentionControlLabel(retentionValue, $_)} aria-busy={savingRetention?.slow || undefined} class="w-select dm-tool-kept" heading={$_('dmconv.keep_new_for')}>
+						<Icon name="clock" size={14} /><span class="w-select__value">{retentionWords}</span><Icon name="chevDown" size={16} />
 					</Menu>
 				</Tooltip>
 			{/if}

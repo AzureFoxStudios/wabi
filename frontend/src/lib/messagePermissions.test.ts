@@ -19,6 +19,11 @@ describe('guests cannot react', () => {
 		expect(canReactToMessages(null)).toBe(true);
 	});
 
+	test('nobody reacts in a live room: the server would keep it after the message is gone', () => {
+		expect(canReactToMessages({ isRegistered: true }, { autoDeleteAfter: 'live' })).toBe(false);
+		for (const autoDeleteAfter of [undefined, null, '7d']) expect(canReactToMessages({ isRegistered: true }, { autoDeleteAfter })).toBe(true);
+	});
+
 	const actions = (canReact: boolean) => render(MessageItemActions as any, { props: {
 		message, ownMessage: false, quickReactionEmojis: [{ id: 'heart', name: 'heart', url: '/heart.png' }], mobileActionsMessageId: null,
 		displayEnhancementSettingsStore: {}, canReact, onReply: noop, onQuickMention: noop, onContextMenu: noop,
