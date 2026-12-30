@@ -2,7 +2,6 @@
 	import { VoiceTimeoutError } from '$lib/voiceTimeout';
 	import { openGlance } from '$lib/glance';
 	import { createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
-	import { askText } from '$lib/ask';
 	import { confirmLeaveWhileRecording } from '$lib/callRecording';
 	import { fly, slide } from 'svelte/transition';
 	import { flip } from 'svelte/animate';
@@ -12,7 +11,6 @@
 	import {
 		channels,
 		currentChannel,
-		createThread,
 		deleteChannel,
 		markMessagesAsRead,
 		markChannelAsRead,
@@ -445,10 +443,6 @@
 		glimpseChannelId = null;
 		(e.currentTarget as HTMLElement | null)?.blur?.();
 		handleChannelClick(id);
-	}
-	async function handleCreateThread(ch: Channel) {
-		const name = await askText({ title: $_('chan_sidebar.thread_prompt', { values: { name: ch.name } }), label: $_('ask.name'), value: $_('chan_sidebar.thread_default', { values: { name: ch.name } }), confirm: $_('ask.create'), cancel: $_('common.cancel') });
-		if (name) createThread(ch.id, name);
 	}
 	function getVoiceMembers(id: string) { return $voiceChannelMembers[id] || []; }
 	function isConnectedToVoice(id: string) { return connectedVoiceChannelIds.has(id); }
@@ -1121,9 +1115,6 @@
 			// The hover tray's whiteboard key, reachable on touch too (the tray is hidden there).
 			if (isVoiceRoom) {
 				items.push({ id: 'open-whiteboard', label: $_('chan_sidebar.open_whiteboard'), icon: 'whiteboard', onSelect: () => openVoiceChannelWhiteboard(ch.id) });
-			}
-			if (ch.type === 'text' || ch.type === 'public' || !ch.type) {
-				items.push({ id: 'create-thread', label: $_('chan_sidebar.new_thread'), icon: 'reply', onSelect: () => handleCreateThread(ch) });
 			}
 		}
 

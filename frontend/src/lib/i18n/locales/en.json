@@ -7016,8 +7016,6 @@
     "dev_video_relay": "Video relay"
   },
   "chan_sidebar": {
-    "thread_prompt": "Create a thread in #{name}",
-    "thread_default": "{name} thread",
     "err_join_voice": "Could not join voice channel",
     "err_voice_sub": "Could not update voice subscription",
     "err_leave_voice": "Could not leave voice channel",
@@ -7030,7 +7028,6 @@
     "open_side": "Open beside the page",
     "open_window": "Open in a new window",
     "open_whiteboard": "Open whiteboard",
-    "new_thread": "New thread",
     "kick_follow": "Follow",
     "follow_noun": "Follow {noun}",
     "change_alerts": "Alerts while I'm on another server",

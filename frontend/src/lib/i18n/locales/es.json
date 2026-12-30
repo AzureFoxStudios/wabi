@@ -7016,8 +7016,6 @@
     "dev_video_relay": "Relé de video"
   },
   "chan_sidebar": {
-    "thread_prompt": "Crear un hilo en #{name}",
-    "thread_default": "Hilo de {name}",
     "err_join_voice": "No se pudo unir al canal de voz",
     "err_voice_sub": "No se pudo actualizar la suscripción de voz",
     "err_leave_voice": "No se pudo salir del canal de voz",
@@ -7030,7 +7028,6 @@
     "open_side": "Abrir junto a la página",
     "open_window": "Abrir en una ventana nueva",
     "open_whiteboard": "Abrir pizarra",
-    "new_thread": "Nuevo hilo",
     "kick_follow": "Seguir",
     "follow_noun": "Seguir {noun}",
     "change_alerts": "Alertas cuando estoy en otro servidor",

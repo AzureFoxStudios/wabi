@@ -7016,8 +7016,6 @@
     "dev_video_relay": "ตัวรีเลย์วิดีโอ"
   },
   "chan_sidebar": {
-    "thread_prompt": "สร้างกระทู้ใน #{name}",
-    "thread_default": "กระทู้ของ {name}",
     "err_join_voice": "ไม่สามารถเข้าร่วมห้องเสียงได้",
     "err_voice_sub": "ไม่สามารถอัปเดตการติดตามห้องเสียงได้",
     "err_leave_voice": "ไม่สามารถออกจากห้องเสียงได้",
@@ -7030,7 +7028,6 @@
     "open_side": "เปิดข้างหน้า",
     "open_window": "เปิดในหน้าต่างใหม่",
     "open_whiteboard": "เปิดกระดานไวท์บอร์ด",
-    "new_thread": "กระทู้ใหม่",
     "kick_follow": "ติดตาม",
     "follow_noun": "ติดตาม{noun}",
     "change_alerts": "แจ้งเตือนขณะฉันอยู่เซิร์ฟเวอร์อื่น",
