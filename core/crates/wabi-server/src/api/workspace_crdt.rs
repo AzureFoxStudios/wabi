@@ -214,12 +214,14 @@ mod tests{
     /// Two people at work, pieces in the order they were made, deleting and putting back: nobody is ever sent away.
     #[test]fn everyday_work_builds_on_nothing_missing(){
         let base=plan();let mut file=stored("document",&base,&[]);let people=[fork(&base),fork(&base)];
+        // The page never cuts an emoji in two.
+        let near=|body:&yrs::TextRef,turn:&yrs::TransactionMut,at:u32|{let mut end=0;for letter in body.get_string(turn).chars(){if end>=at{break;}end+=letter.len_utf16() as u32;}end};
         for round in 0..60usize{
             let me=&people[round%2];
             let edit=match round%5{
                 0|1=>write(me,"body",&format!("คน 🙂 {round} ")),
-                2=>change(me,"body",|body,turn|{let length=body.len(turn);body.remove_range(turn,length/3,length/3);}),
-                3=>change(me,"body",|body,turn|{let length=body.len(turn);body.insert(turn,length/2,"middle ");body.remove_range(turn,0,2);}),
+                2=>change(me,"body",|body,turn|{let length=body.len(turn);let(from,to)=(near(body,turn,length/3),near(body,turn,length*2/3));body.remove_range(turn,from,to-from);}),
+                3=>change(me,"body",|body,turn|{let(first,middle)=(near(body,turn,2),near(body,turn,body.len(turn)/2));body.insert(turn,middle,"middle ");body.remove_range(turn,0,first);}),
                 _=>change(me,"title",|title,turn|{title.insert(turn,0,"T");title.remove_range(turn,0,1);}),
             };
             let result=sent(&file,&edit).unwrap_or_else(|error|panic!("{round}: {error}"));assert_eq!(result.lost,0);
