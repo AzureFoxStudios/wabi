@@ -1227,9 +1227,8 @@ mod sweep_lifetime_tests {
     // actual test process is terminal, including on panic. No lock is unlinked
     // to make an old Authority appear stopped.
     async fn fixture() -> (PathBuf, Arc<AppState>, axum::Router) {
-        for name in ["WABIDB_ROOT_KEY", "WABIDB_PEER_ENDPOINT", "WABI_CHECKPOINT_DIR",
-            "WABI_CHECKPOINT_RECIPIENT", "WABI_CHECKPOINT_SOURCE_CONTEXT",
-            "WABI_CHECKPOINT_PEER_VERIFY_CONFIG", "WABI_RECOVERY_PUBLISHER_CONFIG"] {
+        for name in ["WABIDB_ROOT_KEY", "WABI_CHECKPOINT_DIR",
+            "WABI_CHECKPOINT_RECIPIENT", "WABI_CHECKPOINT_SOURCE_CONTEXT"] {
             assert!(std::env::var_os(name).is_none(), "isolated sweep fixture required: {name}");
         }
         let root = tempfile::tempdir().unwrap().keep();
@@ -1269,7 +1268,6 @@ mod sweep_lifetime_tests {
     async fn close_transport(state: &AppState) {
         let io = state.sio.write().unwrap().take();
         if let Some(io) = io { io.close().await; }
-        state.checkpoint_jobs.shutdown_peer_verification().await;
         state.tailcat.shutdown().await;
     }
     async fn wait_retired(state: &std::sync::Weak<AppState>) {

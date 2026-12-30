@@ -59,7 +59,6 @@ const NON_ACCOUNT_OR_BODY_FIRST: &[Listed] = &[
     ("POST", "/jobs/claim", 422, Some((r#"{"capabilities":[],"nodeId":"n","nodeSecret":"wrong"}"#, 403)), "node id/secret in the body (api/jobs.rs:3-8)"),
     ("POST", "/jobs/{job_id}/result", 422, Some((r#"{"nodeId":"n","nodeSecret":"wrong","success":true}"#, 403)), "node id/secret in the body (api/jobs.rs:3-8)"),
     ("POST", "/media/rooms/{room_id}/active", 422, Some((r#"{"nodeId":"n","sfuEndpoint":"https://sfu.invalid"}"#, 403)), "node secret header + body node id (api/media.rs)"),
-    ("POST", "/standby/snapshots", 422, Some((r#"{"manifest":{"snapshotId":"s","authorityNodeId":"a","createdAt":"2026-01-01T00:00:00Z","schemaVersion":1,"snapshotKind":"live_state","retentionAppliedAt":"2026-01-01T00:00:00Z","includedTables":[],"excludedTables":[],"payloadSha256":"00","encryption":{"version":1,"algorithm":"x","recipientNodeId":"n"}},"encryptedPayloadB64":""}"#, 401)), "standby node id/secret headers; body parsed first (api/standby.rs:100-105)"),
     ("PUT", "/upload/resumable/chunk", 400, None, "per-upload token in the query, parsed before the token check (api/upload.rs upload_chunk)"),
     ("GET", "/steam/link/callback", 400, None, "Steam OpenID return URL, authenticated by a one-time connection ticket; answers the same 400 whether Steam is on or off (answer 39; tests/game_profile_contract.rs steam_callback_answers_an_anonymous_caller_the_same_whether_steam_is_on_or_off)"),
     // Account/admin guards that run after `Json(...)` has parsed the body.
@@ -78,7 +77,6 @@ const NON_ACCOUNT_OR_BODY_FIRST: &[Listed] = &[
     ("PUT", "/boosters/policy", 422, Some((r#"{"enabled":true}"#, 403)), "boosters::admin_gate after Json"),
     ("POST", "/invites", 422, Some((r#"{"expiresInHours":1}"#, 403)), "owner check after Json"),
     ("POST", "/nodes/pairing-tokens", 422, Some((r#"{"capabilities":[],"label":"l"}"#, 401)), "nodes::require_admin after Json (api/nodes.rs:102-107)"),
-    ("POST", "/standby/snapshots/export", 422, Some((r#"{"recipientNodeId":"n"}"#, 401)), "standby::require_admin after Json"),
     ("POST", "/payments/access", 422, Some((r#"{"policy":{}}"#, 401)), "admit_payment_admin after Json and policy validation"),
     ("POST", "/payments/account-links", 422, Some((r#"{"pluginId":"p","providerAccountRef":"r"}"#, 401)), "authenticate_account after Json"),
     ("POST", "/payments/donations", 422, Some((r#"{"config":{}}"#, 401)), "payment admin guard after Json"),
@@ -113,7 +111,6 @@ const OPEN_PENDING_OWNER_DECISION: &[(&str, &str, &str, &str)] = &[];
 /// route is probed like any other.
 const GATES: &[(&str, &str)] = &[
     ("feature:wabi-lore", "Lore add-on routes, compiled only with --features wabi-lore/addons (api/addons.rs:440-441)"),
-    ("env:WABIDB_EXPERIMENTAL_REPLICATION", "/sync/* is nested only when this is truthy at router build (api/routes.rs); tests never set it"),
     ("env:WABI_FIELD_PILOT", "field session routes exist only with WABI_FIELD_PILOT=1 (api/field.rs routes); tests never set it"),
     ("env-unset:WABI_FIELD_PILOT", "the disabled-pilot /field/capability stub replaces them otherwise; it and the /field fallback authenticate, then answer 404 (answer 39)"),
 ];
@@ -142,10 +139,6 @@ fn env_truthy(name: &str, accept: &[&str]) -> bool {
 fn gate_active(gate: &str) -> bool {
     match gate {
         "feature:wabi-lore" => cfg!(feature = "wabi-lore"),
-        // api/routes.rs experimental_replication_enabled()
-        "env:WABIDB_EXPERIMENTAL_REPLICATION" => {
-            env_truthy("WABIDB_EXPERIMENTAL_REPLICATION", &["1", "true", "yes"])
-        }
         // api/field.rs pilot_enabled()
         "env:WABI_FIELD_PILOT" => env_truthy("WABI_FIELD_PILOT", &["1"]),
         "env-unset:WABI_FIELD_PILOT" => !env_truthy("WABI_FIELD_PILOT", &["1"]),

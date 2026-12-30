@@ -169,14 +169,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_carried_file_is_in_the_list_once() {
+    fn every_file_is_in_the_list_once() {
         let mut names: Vec<_> = FILES.iter().map(|file| file.name).collect();
-        for name in crate::instance_sidecars::NAMES {
-            let moved_into_the_database = ["community_roster.json", "recovery_codes.json", "revocations.json"].contains(name);
-            // An empty mark, never read for its content.
-            let mark = *name == "ai_spaces.json.damaged";
-            assert!(moved_into_the_database || mark || names.contains(name), "{name} is damaged in silence");
-        }
         let all = names.len();
         names.sort_unstable();
         names.dedup();

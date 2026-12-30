@@ -16,7 +16,6 @@ use crate::config::ServerConfig;
 use crate::jobs::JobQueue;
 use crate::lore_roles::LoreRoleStore;
 use crate::nodes::NodeRegistry;
-use crate::replication_transport::ReqwestTransport;
 use crate::upload_registry::UploadRegistry;
 use wabidb::engine::wabi_store::WabiStore;
 
@@ -90,8 +89,6 @@ pub struct AppState {
     pub network_health: crate::api::network_health::Sampler,
     pub instance_operations: crate::instance_operations::InstanceOperations,
     pub checkpoint_jobs: crate::checkpoint_jobs::CheckpointJobs,
-    #[cfg(target_os = "linux")]
-    pub(crate) recovery_publication: Option<Arc<crate::recovery_publication_jobs::PublicationJobs>>,
     pub boosters: crate::api::boosters::Boosters,
     /// `forum_extras.json`: labels and awards of forums.
     pub forum_extras: crate::sidecar_store::SidecarStore<crate::forum_extras::Extras>,
@@ -719,71 +716,12 @@ impl AppState {
         // Read before the engine opens and writes to this data itself.
         let newest_change = crate::auth_revocations::newest_change_before_sign_out(&config.data_dir);
 
-        // If a peer endpoint is configured, enable replication.
-        let peer_endpoint = std::env::var("WABIDB_PEER_ENDPOINT")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        let sync_interval_micros = std::env::var("WABIDB_SYNC_INTERVAL_MS")
-            .ok()
-            .and_then(|s| s.parse::<u64>().ok())
-            .map(|ms| ms.saturating_mul(1_000))
-            .unwrap_or(30_000_000); // default 30s
-        let wdb: Arc<WdbAdapter> = if let Some(endpoint) = peer_endpoint {
-            let allow_private_http = std::env::var("WABIDB_ALLOW_PRIVATE_HTTP")
-                .ok()
-                .map(|value| value.trim().eq_ignore_ascii_case("true"))
-                .unwrap_or(false);
-            ReqwestTransport::validate_peer_endpoint(&endpoint, allow_private_http)?;
-            let mut wdb_config = WdbAdapter::resolved_config(&wdb_data_dir)?;
-            wdb_config.numbers_in_use = named_accounts.into_iter().collect();
-            let root_key = match &wdb_config.bootstrap_source {
-                wabidb::crypto::bootstrap::BootstrapSource::Provided(key) => key,
-                _ => unreachable!("resolved WabiDB config always provides the root key"),
-            };
-            let fingerprint = wabidb::replication::replica_fingerprint(root_key);
-            let mut transport = ReqwestTransport::new(wdb_data_dir.clone(), fingerprint)
-                .with_uploads_dir(PathBuf::from(&config.uploads_dir));
-            if std::env::var("WABIDB_REPLICATE_SIDECARS")
-                .ok()
-                .is_some_and(|value| {
-                    matches!(
-                        value.trim().to_ascii_lowercase().as_str(),
-                        "1" | "true" | "yes"
-                    )
-                })
-            {
-                transport = transport.with_instance_dir(PathBuf::from(&config.data_dir));
-            }
-            let transport = Arc::new(transport);
-            let rep_config = wabidb::replication::config::ReplicationConfig::new(
-                &endpoint,
-                sync_interval_micros,
-                5_000_000, // 5 second max lag
-            );
-            wdb_config.sync_transport = Some(transport);
-            wdb_config.replication_config = Some(rep_config);
-            tracing::info!(
-                "WabiDB replication enabled → peer {} (interval {}µs)",
-                endpoint,
-                sync_interval_micros
-            );
-            Arc::new(
-                WdbAdapter::open_with_modules(wdb_config, config.node_id.clone(), engine_modules)
-                    .await?,
-            )
-        } else {
-            let mut wdb_config = WdbAdapter::resolved_config(&wdb_data_dir)?;
-            wdb_config.numbers_in_use = named_accounts.into_iter().collect();
-            Arc::new(
-                WdbAdapter::open_with_modules(
-                    wdb_config,
-                    config.node_id.clone(),
-                    engine_modules,
-                )
+        let mut wdb_config = WdbAdapter::resolved_config(&wdb_data_dir)?;
+        wdb_config.numbers_in_use = named_accounts.into_iter().collect();
+        let wdb: Arc<WdbAdapter> = Arc::new(
+            WdbAdapter::open_with_modules(wdb_config, config.node_id.clone(), engine_modules)
                 .await?,
-            )
-        };
+        );
         wdb.set_clock_floor({
             let hidden = conversation_hidden.clone();
             Box::new(move |channel_id| hidden.first_free_micros(channel_id))
@@ -880,58 +818,6 @@ impl AppState {
         let lore_roles = LoreRoleStore::open(&config.data_dir);
         crate::api::server_center::spawn_evidence_expiry_loop(&server_center, instance_operations.clone());
         let checkpoint_jobs = crate::checkpoint_jobs::CheckpointJobs::from_environment(&config)?;
-        // Default-off trusted operator policy. Requests cannot select this
-        // path, roots, identity, enrollment, bind address or retry policy.
-        let publication_policy = std::env::var_os("WABI_RECOVERY_PUBLISHER_CONFIG");
-        #[cfg(not(target_os = "linux"))]
-        anyhow::ensure!(publication_policy.is_none(), "recovery publication requires Linux");
-        #[cfg(target_os = "linux")]
-        let recovery_publication = if let Some(path) = publication_policy {
-            anyhow::ensure!(config.server_role == crate::config::ServerRole::Authority,
-                "recovery publication requires Authority role");
-            anyhow::ensure!(checkpoint_jobs.source_publication_enabled(),
-                "recovery publication requires configured checkpoint source support");
-            ensure_authority_not_fenced(&config.data_dir)?;
-            anyhow::ensure!(!wdb.engine().local_writer_fenced().await,
-                "recovery publication refuses fenced Authority");
-            let community = community_roster.community_id().to_owned();
-            let node = config.node_id.clone();
-            let path = PathBuf::from(path);
-            let lifetime = Arc::clone(&wdb);
-            let data_dir = config.data_dir.clone();
-            // Dropping the startup waiter never aborts the actual private
-            // policy read; publisher supervision owns the original Wdb lease
-            // through actual runtime drain even for an unobserved result.
-            let startup = tokio::spawn(async move {
-                let loader_lifetime = Arc::clone(&lifetime);
-                let policy = tokio::task::spawn_blocking(move || {
-                    let _authority_lifetime = loader_lifetime;
-                    crate::recovery_node::load(&path)
-                }).await.map_err(anyhow::Error::from)??;
-                ensure_authority_not_fenced(&data_dir)?;
-                anyhow::ensure!(!lifetime.engine().local_writer_fenced().await,
-                    "Authority became fenced during publisher policy load");
-                let publisher = crate::recovery_publication_jobs::PublicationJobs::open(
-                    policy, community, node, Arc::clone(&lifetime),
-                ).await?;
-                let admission = async {
-                    ensure_authority_not_fenced(&data_dir)?;
-                    anyhow::ensure!(!lifetime.engine().local_writer_fenced().await,
-                        "Authority became fenced during publisher startup");
-                    Ok::<_, anyhow::Error>(())
-                }.await;
-                if let Err(error) = admission {
-                    // Await the real terminal outcome before releasing either
-                    // startup ownership or the publisher's storage keepalive.
-                    publisher.shutdown().await?;
-                    return Err(error);
-                }
-                Ok::<_, anyhow::Error>(Arc::new(publisher))
-            });
-            Some(startup.await.map_err(anyhow::Error::from)??)
-        } else {
-            None
-        };
         let game_art = Arc::new(crate::api::game_art::GameArt::new(crate::api::steam::shared_http_client(), &config.data_dir));
         let state = Self {
             domain_modules,
@@ -940,8 +826,6 @@ impl AppState {
             network_health: crate::api::network_health::Sampler::default(),
             instance_operations,
             checkpoint_jobs,
-            #[cfg(target_os = "linux")]
-            recovery_publication,
             boosters,
             forum_extras,
             wdb,

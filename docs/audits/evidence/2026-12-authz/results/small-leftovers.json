@@ -47,9 +47,8 @@
   "id": "bins#1",
   "was": "test-gap",
   "end": "test there",
-  "proof": "The two helper programs for copies and backups: the wrong account is refused, and a test fails when the protection is taken away.",
+  "proof": "The helper program for backups: the wrong account is refused, and a test fails when the protection is taken away. The other one, for copies to a second server, was taken out on 30 December 2026.",
   "test": [
-   "db_replica_process_contract::replica_missing_assets_and_sidecar_writes_refuse_a_missing_or_wrong_token",
    "instance_inbox_contract::encrypted_whole_instance_crosses_inbox_and_restores"
   ],
   "commit": [
@@ -548,13 +547,12 @@
  {
   "id": "standby-mesh#1",
   "was": "test-gap",
-  "end": "test there",
-  "proof": "Copies sent to a standby machine: the wrong account is refused, and a test fails when the protection is taken away.",
-  "test": [
-   "helper_admin_auth_contract::snapshot_receive_refuses_a_non_standby_node_and_an_envelope_for_another_node"
-  ],
+  "end": "taken out",
+  "proof": "Copies sent to a standby machine: that part of Wabi was taken out on 30 December 2026, and its test with it.",
+  "test": [],
   "commit": [
-   "6d4dcaee"
+   "6d4dcaee",
+   "df84325f3"
   ],
   "document": ""
  },

@@ -3,7 +3,7 @@ import { layerAllowsUpdate, layerAllowsNewContent } from './layerEditingLocks';
 import type { WhiteboardLayer } from './boardTypes';
 import type { BoardElement } from './elementTypes';
 import { generateElementId } from './elementTypes';
-import { resolveFlowLayerId, resolveWhiteboardLayerId, resolveWritableWhiteboardLayerId } from './layers';
+import { layerToDrawOn, resolveFlowLayerId, resolveWhiteboardLayerId, resolveWritableWhiteboardLayerId } from './layers';
 import { cloneElement, cloneElements, estimateBytes, estimateLayerBytes, pushUndo, type UndoEntry } from './boardUndo';
 import { cloneWhiteboardLayers } from './layers';
 
@@ -39,12 +39,14 @@ export function addElement(
 	/** What a layer was just made for (a pasted picture): it goes there although the layer is locked. */
 	ownLayer = false
 ): BoardState {
-	const selectedLayer = state.layers.find(layer => layer.id === (el.layerId || state.activeLayerId));
+	const named = (id: string) => state.layers.find(layer => layer.id === id);
+	// Somebody may delete a layer while the pen is down on it. The stroke then goes where the next one will.
+	const selectedLayer = named(el.layerId || state.activeLayerId) ?? named(layerToDrawOn(state.layers, state.activeLayerId));
 	if (!ownLayer && !layerAllowsNewContent(selectedLayer)) return state;
 	let committed: BoardElement | null = null;
 	const next = { ...state };
 	next.undoStack = pushUndo(state.elements, state.layers, state.activeLayerId, state.undoStack);
-	const targetLayerId = ownLayer && selectedLayer ? selectedLayer.id : resolveWritableWhiteboardLayerId(next.layers, el.layerId || next.activeLayerId);
+	const targetLayerId = selectedLayer?.id ?? resolveWritableWhiteboardLayerId(next.layers, el.layerId || next.activeLayerId);
 	committed = { ...el, layerId: targetLayerId } as BoardElement;
 	next.elements = [...next.elements, committed];
 	next.isDirty = true;

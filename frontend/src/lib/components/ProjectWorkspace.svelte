@@ -93,8 +93,10 @@
 	 * person asks for the channel's bar back, or on a phone, where the one 52px bar stays.
 	 */
 	const ownMast = $derived(discussionAvailable && !$isMobile && !$projectChannelBar);
+	/** On a phone the bar above names the room. Opened from any other room, the project needs its own name, and the way to the next one. */
+	const nameOnTop = $derived($isMobile && !discussionAvailable && projects.length > 1);
 	const glyph = $derived(selected?.type === 'lore' ? 'box' as const : 'columns' as const);
-	const topic = $derived(discussionActive ? $_('pw.discussion_desc') : selected?.description?.trim() ?? '');
+	const topic = $derived(selected?.description?.trim() ?? '');
 	type Page = { id: View; label: string };
 	const tools = $derived.by(() => {
 		const list: Page[] = [
@@ -184,18 +186,19 @@
 
 <section class="project-workspace" class:discussion-active={discussionActive} aria-label={$_('pw.aria')}>
 	{#if selected}
-		<div class="project-mast" class:project-mast--full={ownMast} bind:this={mast} bind:clientWidth={mastWidth}>
-			{#if ownMast}
+		<div class="project-mast" class:project-mast--full={ownMast} class:project-mast--named={nameOnTop} bind:this={mast} bind:clientWidth={mastWidth}>
+			{#if ownMast || nameOnTop}
 				<div class="project-name-row">
 					<h2 class="project-name" title={about} aria-label={about}>
 						<Icon name={glyph} class="project-name__glyph" />
-						{#if projects.length > 1}
+						<!-- A finger cannot hover: the menu under the name also says what the open project is about. -->
+						{#if projects.length > 1 || topic}
 							<Menu
 								class="project-name__switch"
-								label={$_('pw.choose')}
-								heading={$_('pw.choose')}
-								items={projects.map((project) => ({ id: project.id, label: project.name, keepCase: true, icon: project.type === 'lore' ? 'box' as const : 'columns' as const, role: 'menuitemradio' as const, checked: project.id === selected.id, onSelect: () => choose(project.id) }))}
-							><span class="project-name__text">{selected.name}</span><Icon name="chevUpDown" size={14} /></Menu>
+								label={projects.length > 1 ? $_('pw.choose') : selected.name}
+								heading={projects.length > 1 ? $_('pw.choose') : null}
+								items={projects.map((project) => ({ id: project.id, label: project.name, keepCase: true, icon: project.type === 'lore' ? 'box' as const : 'columns' as const, hint: project.id === selected.id ? topic : null, role: 'menuitemradio' as const, checked: project.id === selected.id, onSelect: () => choose(project.id) }))}
+							><span class="project-name__text">{selected.name}</span><Icon name={projects.length > 1 ? 'chevUpDown' : 'chevDown'} size={14} /></Menu>
 						{:else}<span class="project-name__text">{selected.name}</span>{/if}
 					</h2>
 				</div>
@@ -215,14 +218,15 @@
 						{@render group($_('pflow.resources'), [{ label: $_('pflow.resources'), pages: resources }])}
 					{/if}
 				</nav>
-				<button bind:this={searchTrigger} class="w-btn w-btn--quiet search-project" type="button" aria-haspopup="dialog" aria-label={$_('pflow.search_project')} onclick={() => searchRoom = selected.id}>
-					<Icon name="search" size={16} /><span>{$_('pflow.search')}</span>
-				</button>
+				<Tooltip text={$_('pflow.search_project')} placement="bottom">
+					<button bind:this={searchTrigger} class="w-btn w-btn--quiet search-project" type="button" aria-haspopup="dialog" aria-label={$_('pflow.search_project')} onclick={() => searchRoom = selected.id}>
+						<Icon name="search" size={16} /><span>{$_('pflow.search')}</span>
+					</button>
+				</Tooltip>
 				{#if ownMast}
 					<div class="project-tools">{@render settingsButton('bottom')}{@render barToggle()}</div>
 				{:else}
 					<div class="project-tools">
-						<!-- On a phone the bar right above already names the project, and Channels goes to another. -->
 						{#if projects.length > 1 && !$isMobile}<Select class="project-switch" ariaLabel={$_('pw.choose')} heading={$_('pw.choose')} align="end" value={selected.id} options={projects.map((project) => ({ value: project.id, label: project.name }))} onchange={choose} />{/if}
 						{@render settingsButton('bottom')}
 						{@render barToggle()}
@@ -235,7 +239,7 @@
 				<ProjectSearch channelId={selected.id} bind:filters={searchFilters} onNavigate={() => searchRoom = null} onOpenCard={openCard} onOpenDecisions={() => openView('decisions')} onOpenReviews={() => openView('reviews')} />
 			</BaseModal>
 		{/if}
-		{#if discussionActive && !ownMast}<p class="discussion-intro">{$_('pw.discussion_desc')}</p>{/if}
+		{#if discussionActive}<p class="discussion-intro">{$_('pw.discussion_desc')}</p>{/if}
 		{#if !discussionActive}<div class="project-content">
 			{#key selected.id}
 				{#if tab === 'plan'}
@@ -371,6 +375,10 @@
 
 	@media (max-width: 768px) {
 		.project-mast { grid-template-rows: 44px; }
+		.project-mast--named { grid-template-rows: 44px 44px; }
+		.project-mast--named .project-name-row { max-width: none; }
+		.project-mast--named .project-name { font-size: 20px; }
+		.project-mast--named :global(.project-name__switch) { height: 44px; }
 		.project-tabs.folded :global(.view-group) { margin-inline-start: 12px; }
 		.project-tabs.folded :global(.view-group)::before { content: ''; position: absolute; inset-block: 0; right: 100%; width: 22px; background: linear-gradient(to right, transparent, var(--w-bg)); pointer-events: none; }
 	}

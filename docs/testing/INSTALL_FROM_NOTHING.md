@@ -185,7 +185,7 @@ Ranked by steps removed from the journey above (commands + decisions, guesses we
 
 ## The automated test
 
-`core/crates/wabi-server/tests/install_from_nothing_contract.rs`, chosen over extending the `container-install` job because it needs no Docker daemon, runs in the existing `cargo test --workspace` step, and uses the real binary Cargo just built (`CARGO_BIN_EXE_wabi-server`), as `first_boot_onboarding.rs` and `recovery_node_contract.rs` already do. It uses only the command line, the HTTP API and Socket.IO polling, on loopback, with no browser or GPU.
+`core/crates/wabi-server/tests/install_from_nothing_contract.rs`, chosen over extending the `container-install` job because it needs no Docker daemon, runs in the existing `cargo test --workspace` step, and uses the real binary Cargo just built (`CARGO_BIN_EXE_wabi-server`), as `first_boot_onboarding.rs` already does. It uses only the command line, the HTTP API and Socket.IO polling, on loopback, with no browser or GPU.
 
 It starts the binary with `env_clear()` in an empty directory, then: owner registration; `POST /api/invites`; registration with the invitation (and refusal of a second use); both people post and read in `general`; a DM opened over Socket.IO, reported by the server as `pendingDefault: true`, plain text refused until each sender chooses server-readable, then exchanged; Ctrl+C (SIGINT), `cp -a` of the data directory, restart of the original, `cp -a` of the backup into a new empty directory, start, password sign-in, and both the channel and DM messages read back.
 

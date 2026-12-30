@@ -95,7 +95,7 @@ translator-assist) are always reported as available; backend-backed entries
 
 The retired `wabi-mesh` coordinator was removed from the tree (crate, routes, state,
 and inventory entry): multi-node work now goes through helper nodes
-(`/api/nodes`), WabiDB replication, or `WABI_SERVER_ROLE=anchor`.
+(`/api/nodes`) or `WABI_SERVER_ROLE=anchor`.
 
 ## Rules for new add-ons
 

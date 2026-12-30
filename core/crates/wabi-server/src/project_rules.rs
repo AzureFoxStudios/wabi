@@ -18,7 +18,7 @@ use wabidb::projections::{
     project_decisions::ProjectDecisionRecord,
     project_reviews::{ProjectReviewRecord, VerdictKind},
     project_rules::{ProjectRuleRecord, RuleOutcome, RuleTrigger},
-    project_tasks::ProjectTaskRecord,
+    project_tasks::ProjectTaskStep,
 };
 
 const EVERY: Duration = Duration::from_secs(30);
@@ -28,7 +28,7 @@ const MINUTE: i64 = 60 * 1_000_000;
 /// What a rule can go by, read once for a Project.
 pub struct Facts {
     /// Every saved version of every card, in the order they were saved.
-    pub history: Vec<ProjectTaskRecord>,
+    pub history: Vec<ProjectTaskStep>,
     pub reviews: Vec<ProjectReviewRecord>,
     pub decisions: Vec<ProjectDecisionRecord>,
 }
@@ -132,7 +132,7 @@ pub fn causes(rule: &ProjectRuleRecord, facts: &Facts, now: i64) -> Vec<Cause> {
             }
         }
         RuleTrigger::CardReady => {
-            let mut latest: HashMap<&str, &ProjectTaskRecord> = HashMap::new();
+            let mut latest: HashMap<&str, &ProjectTaskStep> = HashMap::new();
             for card in &facts.history {
                 latest.insert(&card.task_id, card);
             }
@@ -150,7 +150,7 @@ pub fn causes(rule: &ProjectRuleRecord, facts: &Facts, now: i64) -> Vec<Cause> {
             }
         }
         RuleTrigger::CardDue { days_before } => {
-            let mut latest: BTreeMap<&str, &ProjectTaskRecord> = BTreeMap::new();
+            let mut latest: BTreeMap<&str, &ProjectTaskStep> = BTreeMap::new();
             for card in &facts.history {
                 latest.insert(&card.task_id, card);
             }
@@ -182,8 +182,8 @@ pub fn causes(rule: &ProjectRuleRecord, facts: &Facts, now: i64) -> Vec<Cause> {
 }
 
 /// The versions in which a card was closed, with the one before.
-fn closings(facts: &Facts) -> Vec<(&ProjectTaskRecord, Option<&ProjectTaskRecord>)> {
-    let mut before: HashMap<&str, &ProjectTaskRecord> = HashMap::new();
+fn closings(facts: &Facts) -> Vec<(&ProjectTaskStep, Option<&ProjectTaskStep>)> {
+    let mut before: HashMap<&str, &ProjectTaskStep> = HashMap::new();
     let mut found = vec![];
     for card in &facts.history {
         let old = before.insert(&card.task_id, card);
@@ -199,6 +199,7 @@ fn closings(facts: &Facts) -> Vec<(&ProjectTaskRecord, Option<&ProjectTaskRecord
 mod tests {
     use super::*;
     use serde_json::json;
+    use wabidb::projections::project_tasks::ProjectTaskRecord;
 
     fn rule(trigger: serde_json::Value, since: i64) -> ProjectRuleRecord {
         serde_json::from_value(json!({
@@ -206,7 +207,7 @@ mod tests {
             "madeByUserId": 1, "turnedOnByUserId": 1, "sinceMicros": since, "createdAtMicros": 0, "updatedAtMicros": 0, "revision": 1
         })).unwrap()
     }
-    fn card(id: &str, revision: u64, status: &str, at: i64, more: serde_json::Value) -> ProjectTaskRecord {
+    fn card(id: &str, revision: u64, status: &str, at: i64, more: serde_json::Value) -> ProjectTaskStep {
         let mut row = json!({
             "taskId": id, "channelId": "c", "title": id, "description": "", "status": status, "priority": "medium", "dueDateMillis": null, "assigneeUserId": null,
             "createdByUserId": 1, "updatedByUserId": 1, "createdAtMicros": 0, "updatedAtMicros": at, "revision": revision, "isArchived": false
@@ -214,9 +215,9 @@ mod tests {
         for (key, value) in more.as_object().unwrap() {
             row[key] = value.clone();
         }
-        serde_json::from_value(row).unwrap()
+        serde_json::from_value::<ProjectTaskRecord>(row).unwrap().into()
     }
-    fn facts(history: Vec<ProjectTaskRecord>) -> Facts {
+    fn facts(history: Vec<ProjectTaskStep>) -> Facts {
         Facts { history, reviews: vec![], decisions: vec![] }
     }
     fn titles(rule: &ProjectRuleRecord, facts: &Facts, now: i64) -> Vec<String> {
