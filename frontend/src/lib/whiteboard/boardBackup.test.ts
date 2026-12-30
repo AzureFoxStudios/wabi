@@ -9,11 +9,14 @@ const SERVER = 'https://here.test';
 const files = new Map<string, string>();
 /** `refused`: so many uploads fail first. */
 let uploads = 0, refused = 0;
+/** How many files were asked for. */
+let asked = 0;
 const at = (file: string, board = 'a') => `/api/whiteboard/boards/${board}/files/${file}`;
 const urls = { ...await import('$lib/serverUrl') }, sessions = { ...await import('$lib/authSession') };
 mock.module('$lib/serverUrl', () => ({ ...urls, getServerUrl: () => SERVER }));
 mock.module('$lib/authSession', () => ({ ...sessions, getAuthToken: () => 'token', getGuestSessionId: () => null }));
 mock.module('../fileLinks/fetchSigned', () => ({ fetchUpload: async (url: string) => {
+	asked += 1;
 	const held = files.get(url.replace(SERVER, ''));
 	return held === undefined ? new Response('', { status: 404 }) : new Response(held, { headers: { 'content-type': 'application/octet-stream' } });
 } }));
@@ -199,6 +202,16 @@ describe('a backup of a board', () => {
 		const loading = loadBackup(readBackup(text)!, 'b', { room: () => room });
 		room = 10;
 		expect([await loading, now()]).toEqual(['full', []]);
+	});
+
+	test('fetches nothing more for somebody who left', async () => {
+		const elements = Array.from({ length: 40 }, (_, nth) => thing(`p${nth}`, { type: 'image', src: at(`p${nth}`) }));
+		for (const { src } of elements) files.set(src, 'GIF89a');
+		open('b');
+		const before = asked;
+		expect(await loadBackup(readBackup(JSON.stringify({ elements, layers: [] }))!, 'b', { may: () => asked === before })).toBe(null);
+		expect(asked - before).toBeLessThan(10);
+		expect(now()).toEqual([]);
 	});
 
 	test('leaves out what would make it too large to be loaded, and says so', async () => {

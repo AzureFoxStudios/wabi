@@ -185,6 +185,8 @@ export async function loadBackup(backup: Backup, boardId: string, { may = () => 
 	// The files of a board are its own. This one gets them once more, unless it has them.
 	const own = new Set(picturesOf(before.now.elements, before.now.layers)), files = new Map<string, { url: string; id: string }>();
 	await forEach(addresses.filter((address) => !own.has(address)), async (address) => {
+		// Whoever left does not wait for the rest.
+		if (!allowed()) return;
 		const picture = await pictureAt(pictures.get(address) ?? address);
 		if (!picture || !allowed()) return;
 		const file = await send(boardId, picture, allowed);
