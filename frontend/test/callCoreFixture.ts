@@ -93,9 +93,10 @@ export class FixturePeer {
 	constructor() { FixturePeer.all.push(this); }
 	addTrack(track: FixtureTrack) { return this.addTransceiver(track).sender; }
 	addTransceiver(track: FixtureTrack | string) {
-		const sender = { track: typeof track === 'string' ? null : track, getParameters: () => ({ encodings: [{}] }), setParameters: () => Promise.resolve(),
+		let settings: { encodings: { active?: boolean; maxBitrate?: number }[] } = { encodings: [{}] };
+		const sender = { track: typeof track === 'string' ? null : track, getParameters: () => structuredClone(settings), setParameters: (next: typeof settings) => { settings = next; return Promise.resolve(); },
 			replaceTrack: (next: FixtureTrack | null) => { sender.track = next; return Promise.resolve(); }, setStreams() {} };
-		const lane = { sender, receiver: { track: new FixtureTrack('video') }, direction: 'sendrecv', currentDirection: null, mid: String(this.lanes.length), setCodecPreferences() {} };
+		const lane = { sender, receiver: { track: new FixtureTrack(typeof track === 'string' ? track as 'audio' | 'video' : track.kind) }, direction: 'sendrecv', currentDirection: null, mid: String(this.lanes.length), setCodecPreferences() {} };
 		lane.receiver.track.stop();
 		this.lanes.push(lane);
 		return lane;

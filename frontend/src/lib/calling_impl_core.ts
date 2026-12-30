@@ -81,6 +81,7 @@ import {
 	startCallDiagnosticsPolling,
 	stopCallDiagnosticsPolling
 } from './callingDiagnostics';
+import { letPicturesGo } from './directLineWatch';
 import { prefetchTurnCredentials } from './turnConfig';
 import { getSocket } from './socketConnection';
 import { playCallActionSound, type CallSoundOptions } from './callSounds';
@@ -442,6 +443,8 @@ async function moveDirectCallToRelay(peerId: string, byPeer: boolean): Promise<v
 	if (!socket.connected) return waitForRelay(peerId, context.socket, true); // resumeDirectRelay does it
 	console.warn(`[Calling] Direct route unavailable (${byPeer ? 'the other side moved' : 'no direct connection'}); continuing through the server relay`);
 	cleanupPeerConnection(getConnectionKey(peerId, 'call'));
+	const screen = peerConnections.get(getConnectionKey(peerId, 'screen-out'));
+	if (screen) void letPicturesGo(screen.pc); // nobody looks at the line for it any more
 	noteDirectRoute('wabidb', true, 'fallback_wabidb_after_p2p');
 	connectionState.set('connecting');
 	pushVoiceChannelNotice('Direct connection unavailable. This call now goes through the server.');
@@ -908,7 +911,7 @@ function createPeerConnection(
 			getsPictures: ({ targetId, remoteCamera, remoteHeldBack }) => (remoteCamera === true && !remoteHeldBack?.includes('camera'))
 				|| (peerConnections.has(getConnectionKey(targetId, 'screen-in')) && !remoteHeldBack?.includes('screen')),
 			inTurn: (state, work) => workOn(getConnectionKey(state.targetId, 'call'), state, work),
-			say: (state) => sayWhatIsHeldBack(state, socket)
+			say: (state, more) => sayWhatIsHeldBack(state, socket, more)
 		});
 	}
 
@@ -1159,6 +1162,7 @@ async function tellPeer(
 	let message: CallDescription | null;
 	if (state.answersOffer || !wantsOffer) {
 		// An older app understands no words; it finds this camera with its own next offer.
+		if (!state.keepsConnection) state.tooMuchHere = false;
 		if (!state.keepsConnection || (!wantsOffer && saidAll(state))) return;
 		message = word(state, wantsOffer, options.iceRestart);
 	} else message = await makeOffer(state, options);
@@ -1472,15 +1476,15 @@ function teardownCallSessionOnly(): void {
 let toldPictureOffAt = -Infinity;
 
 /** This side's line is too weak for a picture, or carries it again: both people see why. */
-function sayWhatIsHeldBack(state: PeerConnectionState, socket: Socket): void {
-	const held = state.heldBack ?? [];
+function sayWhatIsHeldBack(state: PeerConnectionState, socket: Socket, more: boolean): void {
+	const key = getConnectionKey(state.targetId, 'call'), held = state.heldBack ?? [];
+	if (peerConnections.get(key) !== state) return; // the call ended while the browser was at it
 	tellTrouble(state, 'own:camera', held.includes('camera') ? 'off' : null);
 	tellTrouble(state, 'own:screen', held.includes('screen') ? 'still' : null);
-	if (held.length && Date.now() - toldPictureOffAt > 60_000) {
+	if (more && Date.now() - toldPictureOffAt > 60_000) {
 		toldPictureOffAt = Date.now();
 		showToast(get(_)('calls.picture_off_own'), 'warning');
 	}
-	const key = getConnectionKey(state.targetId, 'call');
 	void workOn(key, state, () => tellPeer(key, state, socket)).catch(error => console.warn('[WebRTC] Could not say why the picture is off:', error));
 }
 

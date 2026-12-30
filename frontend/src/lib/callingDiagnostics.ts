@@ -5,11 +5,15 @@ import { lookAtLine, wayOf, type CandidatePair, type LineHandlers } from './dire
 
 type CallStateProvider = () => PeerConnectionState[];
 
-let diagnosticsPollInterval: number | null = null;
+let diagnosticsPollInterval: number | null = null, pollEveryMs = 0;
+/** A straight line that gets weak costs seconds for each second in which nobody notices. */
+const STRAIGHT_EVERY_MS = 1_000, SERVER_EVERY_MS = 2_000;
 let diagnosticsPrevBytesSample: { bytesSent: number; bytesReceived: number; timestamp: number } | null = null;
 let getCallStates: CallStateProvider = () => [];
 let line: LineHandlers | null = null;
-let sampling = false;
+/** A look that a browser never answers must not be the last one. */
+const GIVES_UP_AFTER_MS = 10_000;
+let samplingSince = -Infinity;
 
 export function resetCallConnectionDiagnostics(state: ConnectionLifecycleState = 'idle'): void {
 	diagnosticsPrevBytesSample = null;
@@ -58,8 +62,9 @@ function goesThroughHelper(stats: RTCStatsReport): boolean | null {
 }
 
 async function sampleCallConnectionDiagnostics(): Promise<void> {
-	if (sampling) return;
-	sampling = true;
+	const since = Date.now();
+	if (since - samplingSince < GIVES_UP_AFTER_MS) return;
+	samplingSince = since;
 	try {
 		const callStates = getCallStates();
 		if (!callStates.length) {
@@ -164,7 +169,7 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 	} catch (error) {
 		console.warn('[WebRTC] Failed to sample connection diagnostics:', error);
 	} finally {
-		sampling = false;
+		if (samplingSince === since) samplingSince = -Infinity;
 	}
 }
 
@@ -288,11 +293,14 @@ async function sampleWabidbTransportDiagnostics(): Promise<{
 export function startCallDiagnosticsPolling(provider: CallStateProvider, handlers: LineHandlers | null = null): void {
 	getCallStates = provider;
 	line = handlers;
-	if (typeof window === 'undefined') return;
-	if (diagnosticsPollInterval !== null) return;
-	diagnosticsPollInterval = window.setInterval(() => {
-		void sampleCallConnectionDiagnostics();
-	}, 1000); // a line that gets weak costs seconds for each second in which nobody notices
+	poll(STRAIGHT_EVERY_MS);
+}
+
+function poll(everyMs: number): void {
+	if (typeof window === 'undefined' || (diagnosticsPollInterval !== null && pollEveryMs === everyMs)) return;
+	if (diagnosticsPollInterval !== null) clearInterval(diagnosticsPollInterval);
+	pollEveryMs = everyMs;
+	diagnosticsPollInterval = window.setInterval(() => { void sampleCallConnectionDiagnostics(); }, everyMs);
 	void sampleCallConnectionDiagnostics();
 }
 
@@ -306,20 +314,15 @@ let relayCallLive = false;
 export function noteRelayCallLive(live: boolean): void {
 	relayCallLive = live;
 	if (typeof window === 'undefined') return;
-	if (live) {
-		if (diagnosticsPollInterval !== null) return;
-		diagnosticsPollInterval = window.setInterval(() => {
-			void sampleCallConnectionDiagnostics();
-		}, 2000);
-		void sampleCallConnectionDiagnostics();
-	} else if (getCallStates().length === 0) {
+	if (live) poll(getCallStates().length ? STRAIGHT_EVERY_MS : SERVER_EVERY_MS);
+	else if (getCallStates().length === 0) {
 		stopCallDiagnosticsPolling('idle');
 	}
 }
 
 export function stopCallDiagnosticsPolling(state: ConnectionLifecycleState = 'idle'): void {
 	// The last peer connection closing must not blind a relay call that is still running.
-	if (relayCallLive) return;
+	if (relayCallLive) return poll(SERVER_EVERY_MS);
 	if (diagnosticsPollInterval !== null) {
 		clearInterval(diagnosticsPollInterval);
 		diagnosticsPollInterval = null;

@@ -11,16 +11,19 @@ import type { PictureKind } from './pictureBrake';
 export type CandidatePair = RTCStats & {
 	currentRoundTripTime?: number; availableOutgoingBitrate?: number; localCandidateId?: string; remoteCandidateId?: string;
 };
-type Voice = RTCStats & { kind?: string; fractionLost?: number; roundTripTime?: number; concealedSamples?: number; totalSamplesReceived?: number; targetBitrate?: number };
+type Voice = RTCStats & { kind?: string; fractionLost?: number; roundTripTime?: number; concealedSamples?: number; totalSamplesReceived?: number;
+	packetsReceived?: number; targetBitrate?: number; bytesSent?: number };
 
-interface Heard { made: number; all: number; well: boolean }
-const lines = new WeakMap<RTCPeerConnection, DirectLine>(), heard = new WeakMap<RTCPeerConnection, Heard>();
+interface Heard { made: number; all: number; packets: number; well: boolean }
+interface Said { bytes: number; at: number; most: number }
+const lines = new WeakMap<RTCPeerConnection, DirectLine>(), heard = new WeakMap<RTCPeerConnection, Heard>(), said = new WeakMap<RTCPeerConnection, Said>();
 /** When the words of the other one began to come in pieces, and when they were told so. */
 const piecesSince = new WeakMap<RTCPeerConnection, number>(), askedAt = new WeakMap<RTCPeerConnection, number>();
 /** What the other one was asked for takes a while to show. */
 const ASK_EVERY_MS = 6_000;
 /** With less than this of what it may take, the voice has been made smaller. */
 const WHOLE = 0.9;
+const voiceOf = (pc: RTCPeerConnection) => pc.getSenders().find((sender) => sender.track?.kind === 'audio');
 
 /** What the browser says about this line. `pair`: the addresses in use. */
 export function wayOf(pc: RTCPeerConnection, stats: RTCStatsReport, pair: CandidatePair | null, at: number): Way {
@@ -28,16 +31,30 @@ export function wayOf(pc: RTCPeerConnection, stats: RTCStatsReport, pair: Candid
 	const [voice, theirs, own] = ['remote-inbound-rtp', 'inbound-rtp', 'outbound-rtp'].map((type) => all.find((one) => one.type === type));
 	const trip = pair?.currentRoundTripTime ?? voice?.roundTripTime, room = pair?.availableOutgoingBitrate;
 	return { at, pair: pair?.id ?? '', room: room === undefined ? null : room / 1000, trip: trip === undefined ? null : trip * 1000, lost: voice?.fractionLost ?? null, madeUp: madeUp(pc, theirs),
-		voiceSmall: (own?.targetBitrate ?? Infinity) < getMediaRuntimeConfig().audioMaxBitrate * WHOLE };
+		...ownVoice(pc, own, at) };
 }
 
-/** Since the last look. A connection that has only just begun says nothing: before the first words everything is made up. */
+/**
+ * Since the last look. A connection that has only just begun says nothing: before the first words everything is made up. Neither
+ * does one without a packet: a microphone that was unplugged over there is no weak line.
+ */
 function madeUp(pc: RTCPeerConnection, theirs: Voice | undefined): number | null {
-	const all = theirs?.totalSamplesReceived, made = theirs?.concealedSamples, before = heard.get(pc);
+	const all = theirs?.totalSamplesReceived, made = theirs?.concealedSamples, packets = theirs?.packetsReceived ?? Infinity, before = heard.get(pc);
 	if (all === undefined || made === undefined) return null;
-	const part = before && all > before.all ? (made - before.made) / (all - before.all) : null, well = before?.well || (part !== null && part < 0.1);
-	heard.set(pc, { made, all, well });
+	const came = packets === Infinity || packets > (before?.packets ?? 0);
+	const part = before && came && all > before.all ? (made - before.made) / (all - before.all) : null, well = before?.well || (part !== null && part < 0.1);
+	heard.set(pc, { made, all, packets, well });
 	return well ? part : null;
+}
+
+/** What the browser gives the own voice, and whether that is used. Firefox does not say. */
+function ownVoice(pc: RTCPeerConnection, own: Voice | undefined, at: number): Pick<Way, 'voiceSmall' | 'silent'> {
+	const target = own?.targetBitrate, bytes = own?.bytesSent ?? 0, before = said.get(pc);
+	if (target === undefined) return {};
+	// No more than it ever got here, whatever it may take: a browser that never goes higher does not make it smaller.
+	const most = Math.max(target, before?.most ?? 0), may = voiceOf(pc)?.getParameters().encodings?.[0]?.maxBitrate ?? Infinity;
+	said.set(pc, { bytes, at, most });
+	return { voiceSmall: target < Math.min(most, may) * WHOLE, silent: before !== undefined && at > before.at && (bytes - before.bytes) * 8000 / (at - before.at) < target / 2 };
 }
 
 export interface LineHandlers {
@@ -47,8 +64,8 @@ export interface LineHandlers {
 	getsPictures: (state: PeerConnectionState) => boolean;
 	/** Changes this connection, in turn with everything else that does. */
 	inTurn: (state: PeerConnectionState, work: () => Promise<void>) => Promise<void>;
-	/** Other pictures are held back than before (`state.heldBack`), or the other side has to hold back its own. */
-	say: (state: PeerConnectionState) => void;
+	/** Other pictures are held back than before (`state.heldBack`), `more` of them, or the other side has to hold back its own. */
+	say: (state: PeerConnectionState, more: boolean) => void;
 }
 
 /** One look, every second. */
@@ -58,7 +75,7 @@ export async function lookAtLine(state: PeerConnectionState, way: Way, { screenO
 	way = { ...way, tooMuch: state.tooMuchThere === true };
 	state.tooMuchThere = false;
 	const screen = screenOf(state);
-	const voice = state.pc.getSenders().find((sender) => sender.track?.kind === 'audio');
+	const voice = voiceOf(state.pc);
 	const sends: GivesWay[] = [];
 	if (state.camera) sends.push('camera');
 	if (screen) sends.push('screen');
@@ -66,7 +83,7 @@ export async function lookAtLine(state: PeerConnectionState, way: Way, { screenO
 	line.look(way, sends);
 
 	const pictures = line.held.filter((one): one is PictureKind => one === 'camera' || one === 'screen');
-	const changed = pictures.join() !== (state.heldBack ?? []).join();
+	const before = state.heldBack ?? [], more = pictures.some((one) => !before.includes(one)), changed = more || pictures.length !== before.length;
 	state.heldBack = pictures;
 	// Which of the two lines is weak nobody can say here. So the pictures stop on both sides; and when there are none and it lasts,
 	// a browser that does not do that by itself makes its voice smaller.
@@ -79,8 +96,11 @@ export async function lookAtLine(state: PeerConnectionState, way: Way, { screenO
 	// At every look: a camera that was just switched on knows nothing of this, and what a browser refuses now it takes later.
 	await Promise.allSettled([hold(state.pc, pictures.includes('camera'), (work) => inTurn(state, work)), screen && hold(screen, pictures.includes('screen'), (work) => work()),
 		voice && sends.includes('voice-32') && size(voice, line.held)]);
-	if (changed || state.tooMuchHere) say(state);
+	if (changed || state.tooMuchHere) say(state, more);
 }
+
+/** Nothing on this connection is held back any more. */
+export const letPicturesGo = (pc: RTCPeerConnection): Promise<void> => hold(pc, false, (work) => work()).catch(() => undefined);
 
 /** This browser makes a voice smaller by itself when the line is weak (see optimizeSender). */
 const getsSmaller = (voice: RTCRtpSender) => (voice.getParameters().encodings?.[0] as { adaptivePtime?: boolean } | undefined)?.adaptivePtime === true;

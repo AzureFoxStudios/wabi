@@ -365,18 +365,24 @@ second how the connection does, and `directLine.ts` decides:
   make up more than half of what was heard since the last look: all pictures go at
   once. That shows after one or two seconds, how much room there is only after 6 to
   20. Which of the two lines is weak nobody can say then, so the other side is asked
-  to do the same (`tooMuch` in a description, see "Changing a running call").
-- Less than 70 kbit/s of room with a picture on, answers 0.7 seconds later than on
-  the quiet moments of this line, or 15 % lost, each for two seconds: first the
-  camera goes, then the shared screen.
+  to do the same (`tooMuch` in a description, see "Changing a running call"). Only
+  seconds in which packets came count: a microphone that gives nothing any more is
+  no weak line.
+- Less than 70 kbit/s of room with the camera on; or less than 150, and answers 0.7
+  seconds later than on the quiet moments of this line or 15 % lost. Each for two
+  seconds: first the camera goes, then the shared screen. The screen has a connection
+  of its own, so the room is no reason to take it away: what the browser says about
+  the connection of the call it learned from the voice alone.
 - They come back one after the other: ten seconds later when there is room for one,
   otherwise after half a minute, and after up to five minutes when the last try did
-  not hold. While the browser makes the own voice smaller than usual nothing is
+  not hold. While the browser makes the own voice smaller than it may be nothing is
   tried: a camera on one bar costs twenty seconds of words that are 2.5 to 3 seconds
-  late.
+  late. A browser learns from what is sent how much fits, so for somebody who is
+  muted or says nothing the voice stays small also on a good line. Their words cannot
+  be late, so after a minute of silence a picture is tried all the same.
 - A browser that keeps its voice as it is gets a limit for it once the pictures are
-  gone: 16 kbit/s, then 32, then the whole voice again. Firefox obeys that. Whether
-  Safari does is not known.
+  gone: 16 kbit/s, then 32, then the whole voice again, and only then a picture is
+  tried. Firefox obeys that. Whether Safari does is not known.
 
 A camera that is only switched off goes on for up to forty seconds: the browser
 repeats what got lost of its last pictures. It stops when the description of the
@@ -389,7 +395,9 @@ the camera off.
 `heldBack` in a description names the pictures that are on and held back. The other
 side takes the camera away and says why, and keeps the last picture of a screen. An
 older app passes that over and shows the last picture of the camera; it sends no
-`tooMuch`, so only what this side measures counts.
+`tooMuch`, so only what this side measures counts. When the call moves to the server
+a screen that is held back is let go: it stays on its own connection, and nobody looks
+after that one any more.
 
 One of the two on one bar of signal, the other on a good line, both cameras on, as
 they heard each other (`direct-line-browser-smoke.mjs`, Chromium 151; the way itself
