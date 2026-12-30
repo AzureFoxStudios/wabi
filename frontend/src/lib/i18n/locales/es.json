@@ -2507,7 +2507,7 @@
     "conn_hint": "Latencia, pérdida de paquetes y la ruta en la página de Llamadas, desde tu próxima llamada. Durante una llamada, ábrelos desde las opciones de la llamada.",
     "call_route": "Ruta de llamada",
     "route_hint": "Automático conecta las llamadas 1 a 1 directamente cuando ambas personas lo permiten, con este servidor como alternativa; las llamadas de grupo prueban primero este servidor. Una llamada directa muestra la dirección IP de cada persona a la otra. «Solo a través de este servidor» nunca conecta una llamada 1 a 1 directamente.",
-    "no_turn": "Este servidor no tiene relé TURN, así que las llamadas directas pueden fallar entre algunas redes.",
+    "no_turn": "Este servidor no tiene ayudante de llamadas (TURN), así que las llamadas directas pueden fallar entre algunas redes.",
     "srt_gateway": "Puerta de enlace SRT",
     "srt_hint": "Transmite a través de los trabajadores de la puerta de enlace que proporciona tu host."
   },

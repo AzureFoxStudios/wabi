@@ -2507,7 +2507,7 @@
     "conn_hint": "Latency, packet loss and the route on the Calls page, from your next call. During a call, open them from the call's options.",
     "call_route": "Call route",
     "route_hint": "Automatic connects 1:1 calls directly when both people allow it, with this server as the fallback; group calls try this server first. A direct call shows each person's IP address to the other. Through this server only never connects a 1:1 call directly.",
-    "no_turn": "This server has no TURN relay, so direct calls can fail between some networks.",
+    "no_turn": "This server has no call helper (TURN), so direct calls can fail between some networks.",
     "srt_gateway": "SRT gateway",
     "srt_hint": "Streams through gateway workers your host provides."
   },
