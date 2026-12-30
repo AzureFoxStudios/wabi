@@ -1,0 +1,190 @@
+<!--
+	A map with everything it has: day, visit, numbers, map, chart, comparison. On a page they stand
+	below each other. In a chat there is one at a time, with the rest a tap away.
+-->
+<script lang="ts">
+	import { _ } from 'svelte-i18n';
+	import { untrack, type Snippet } from 'svelte';
+	import FlowChart from './FlowChart.svelte';
+	import FlowCompare from './FlowCompare.svelte';
+	import FlowDay from './FlowDay.svelte';
+	import FlowKey from './FlowKey.svelte';
+	import FlowLoop from './FlowLoop.svelte';
+	import FlowMap from './FlowMap.svelte';
+	import FlowNumbers from './FlowNumbers.svelte';
+	import FlowPlayBar from './FlowPlayBar.svelte';
+	import FlowTry from './FlowTry.svelte';
+	import { viewsOf, type FlowRun } from './run.svelte';
+	import type { FlowViewName } from './types';
+
+	let { run, mode, actions, titled = true }: { run: FlowRun; mode: 'card' | 'page'; actions?: Snippet; titled?: boolean } = $props();
+
+	const { doc } = untrack(() => run);
+	const views = viewsOf(doc);
+	const big = views.filter((view) => view !== 'numbers');
+	const canTry = doc.dials.length > 0 || doc.parts.some((part) => part.rule || part.planned);
+	let trying = $state(untrack(() => mode === 'page') && canTry);
+	let tab = $state<FlowViewName>(doc.show ? big[0] : big.includes('map') ? 'map' : big[0]);
+	const names: Record<FlowViewName, string> = $derived({ numbers: '', day: $_('flow.view_day'), loop: doc.loop?.name || $_('flow.view_loop'), map: $_('flow.map'), chart: $_('flow.view_chart'), compare: $_('flow.view_compare') });
+	const shown = $derived(mode === 'page' ? views : views.filter((view) => view === 'numbers' || view === tab));
+	const heading = (view: FlowViewName): string => (mode === 'card' ? (view === 'chart' ? doc.chart?.name ?? '' : '') : view === 'chart' ? doc.chart?.name || names.chart : view === (views.includes('numbers') ? 'numbers' : 'map') && big.length > 1 ? $_('flow.view_map') : view === 'map' || view === 'numbers' ? '' : names[view]);
+
+	$effect(() => run.count());
+</script>
+
+<section class="flow flow--{mode}" aria-label={doc.title || $_('flow.map')}>
+	{#if titled || actions}
+		<header>
+			<div>
+				{#if titled}
+					<h3>{doc.title || $_('flow.map')}</h3>
+					{#if doc.about}<p>{doc.about}</p>{/if}
+				{/if}
+			</div>
+			{@render actions?.()}
+		</header>
+	{/if}
+	<div class="playbar"><FlowPlayBar {run} bind:trying {canTry} /></div>
+	{#if trying}<FlowTry {run} />{/if}
+	{#if mode === 'card' && big.length > 1}
+		<div class="tabs" role="group" aria-label={$_('flow.views')}>
+			{#each big as view (view)}<button type="button" aria-pressed={tab === view} onclick={() => (tab = view)}>{names[view]}</button>{/each}
+		</div>
+	{/if}
+	{#each shown as view (view)}
+		<div class="view view--{view}">
+			{#if heading(view)}<h4>{heading(view)}</h4>{/if}
+			{#if view === 'numbers'}<FlowNumbers {run} />
+			{:else if view === 'day'}<FlowDay {run} />
+			{:else if view === 'loop'}<FlowLoop {run} />
+			{:else if view === 'map'}
+				<FlowMap {run} />
+				<div class="under"><FlowKey {doc} /></div>
+			{:else if view === 'chart'}
+				<p class="small">{$_(run.stats ? 'flow.chart_note' : 'flow.chart_note_one', { values: { n: run.stats?.runs ?? 1 } })}</p>
+				<FlowChart {run} />
+			{:else if view === 'compare'}<FlowCompare {run} />{/if}
+		</div>
+	{/each}
+</section>
+
+<style>
+	.flow {
+		--flow-paper: var(--w-bg);
+		--flow-fill: color-mix(in srgb, var(--w-text) 5%, var(--flow-paper));
+		--flow-line: color-mix(in srgb, var(--w-text) 52%, var(--flow-paper));
+		--flow-1: var(--w-accent);
+		--flow-2: var(--w-online);
+		--flow-3: var(--w-seal);
+		--flow-4: var(--w-warn);
+		--flow-alert: var(--w-warn);
+		container: flow / inline-size;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 16px;
+		width: 100%;
+		color: var(--w-text);
+		text-align: start;
+	}
+	.flow--card {
+		--flow-paper: var(--w-bg2);
+		box-sizing: border-box;
+		gap: 12px;
+		padding: 14px 16px 16px;
+		border: var(--w-bw) solid var(--w-line);
+		border-radius: var(--radius-lg);
+		background: var(--flow-paper);
+	}
+	.flow--page {
+		gap: 28px;
+	}
+	header {
+		display: flex;
+		align-items: start;
+		justify-content: space-between;
+		gap: 12px;
+	}
+	h3 {
+		margin: 0;
+		color: var(--w-text);
+		font: var(--w-t-subhead);
+		text-wrap: balance;
+	}
+	.flow--page h3 {
+		font: var(--w-t-heading);
+	}
+	h4 {
+		margin: 0 0 12px;
+		color: var(--w-text);
+		font: var(--w-t-subhead);
+	}
+	p {
+		margin: 2px 0 0;
+		color: var(--w-mute);
+		font: var(--w-t-small);
+	}
+	h4 + .small {
+		margin: -10px 0 8px;
+	}
+	.flow--page .playbar {
+		position: sticky;
+		top: 0;
+		z-index: 2;
+		margin: -8px 0;
+		padding: 8px 0;
+		background: var(--flow-paper);
+	}
+	.tabs {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+	}
+	.tabs button {
+		margin: 0;
+		padding: 5px 11px;
+		border: var(--w-bw) solid transparent;
+		border-radius: 999px;
+		background: none;
+		color: var(--w-mute);
+		font: var(--w-t-label-sm);
+		cursor: pointer;
+	}
+	.tabs button:hover {
+		color: var(--w-text);
+	}
+	.tabs button[aria-pressed='true'] {
+		border-color: var(--w-line-strong);
+		background: var(--flow-fill);
+		color: var(--w-text);
+	}
+	.tabs button:focus-visible {
+		outline: 2px solid var(--flow-1);
+	}
+	.view {
+		min-width: 0;
+	}
+	.under {
+		margin-top: 16px;
+	}
+	/* What travels, on the lines and in the key. */
+	.flow :global(.tok) {
+		fill: var(--w-text);
+	}
+	.flow :global(.tok--dot) {
+		fill: var(--flow-1);
+	}
+	.flow :global(.tok--square) {
+		fill: var(--flow-2);
+	}
+	.flow :global(.tok--triangle) {
+		fill: var(--flow-3);
+	}
+	.flow :global(.tok--kite) {
+		fill: var(--flow-4);
+	}
+	@media (pointer: coarse) {
+		.tabs button {
+			padding-block: 9px;
+		}
+	}
+</style>

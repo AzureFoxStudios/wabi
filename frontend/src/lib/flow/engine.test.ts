@@ -1,0 +1,296 @@
+import { describe, expect, test } from 'bun:test';
+import { startFlow, step as oldStep } from '$lib/whiteboard/flowSim';
+import type { FlowMap } from '$lib/whiteboard/flowMap';
+import { copyState, passOver, playRound, quietRounds, readyToRun, roll, startRun, type FlowNet, type FlowState } from './engine';
+import { emptyDoc, type FlowChoices, type FlowDoc, type Link, type Part } from './types';
+
+const map = (parts: (Partial<Part> & Pick<Part, 'id' | 'kind'>)[], links: (Partial<Link> & Pick<Link, 'from' | 'to'>)[], more: Partial<FlowDoc> = {}): FlowDoc => ({
+	...emptyDoc(),
+	parts: parts.map((part) => ({ name: part.id, ...part })),
+	links: links.map((link, i) => ({ id: `l${String(i).padStart(3, '0')}`, amount: 1, ...link })),
+	...more
+});
+const play = (doc: FlowDoc, rounds: number, choices: FlowChoices = {}): { net: FlowNet; state: FlowState } => {
+	const net = readyToRun(doc, choices);
+	const state = startRun(net);
+	for (let i = 0; i < rounds; i++) playRound(net, state);
+	return { net, state };
+};
+const has = (run: { net: FlowNet; state: FlowState }, id: string) => run.state.have[run.net.index.get(id)!];
+const seeded = (seed: number) => {
+	let n = 0;
+	return (most: number) => Math.floor(roll(seed, 77, n++, 0) * most);
+};
+
+/** A random map of the five old kinds, both ways of writing it down. */
+function oldMap(seed: number): { doc: FlowDoc; old: FlowMap } {
+	const pick = seeded(seed);
+	const kinds = ['source', 'store', 'step', 'exit', 'goal'] as const;
+	const parts = Array.from({ length: 3 + pick(8) }, (_, i) => {
+		const kind = i === 0 ? 'source' : i === 1 ? 'store' : kinds[pick(5)];
+		return { id: `p${i}`, kind, start: kind === 'store' ? pick(6) : undefined, limit: kind === 'store' && pick(2) ? 1 + pick(9) : undefined, gives: kind === 'source' ? pick(5) : undefined };
+	});
+	const links: { from: string; to: string; amount: number }[] = [];
+	for (let i = 0; i < 2 + pick(14); i++) {
+		const a = parts[pick(parts.length)];
+		const b = parts[pick(parts.length)];
+		if (a === b || a.kind === 'exit' || a.kind === 'goal' || b.kind === 'source') continue;
+		if (links.some((link) => link.from === a.id && link.to === b.id)) continue;
+		links.push({ from: a.id, to: b.id, amount: 1 + pick(4) });
+	}
+	// The old game goes by link id, the new one by names.
+	links.sort((a, b) => (`${a.from}\n${a.to}` < `${b.from}\n${b.to}` ? -1 : 1));
+	const doc = map(parts, links);
+	const old: FlowMap = { parts: new Map(), links: [], outs: new Map(), ins: new Map() };
+	for (const part of parts) {
+		const limit = part.limit ?? Infinity;
+		old.parts.set(part.id, { id: part.id, role: part.kind, start: Math.min(part.start ?? 0, limit), limit, rate: part.gives ?? 1 });
+	}
+	for (const link of doc.links) {
+		const path = { id: link.id, from: link.from, to: link.to, amount: link.amount as number };
+		old.links.push(path);
+		(old.outs.get(path.from) ?? old.outs.set(path.from, []).get(path.from)!).push(path);
+		(old.ins.get(path.to) ?? old.ins.set(path.to, []).get(path.to)!).push(path);
+	}
+	return { doc, old };
+}
+
+describe('old maps', () => {
+	test('play exactly as they did', () => {
+		for (let seed = 1; seed <= 400; seed++) {
+			const { doc, old } = oldMap(seed);
+			const net = readyToRun(doc);
+			const state = startRun(net);
+			let before = startFlow(old);
+			for (let round = 1; round <= 40; round++) {
+				before = oldStep(old, before);
+				playRound(net, state);
+				const counts = Object.fromEntries([...before.have].map(([id]) => [id, state.have[net.index.get(id)!]]));
+				const moved = Object.fromEntries(net.links.map((link, l) => [link.id, state.moved[l]]).filter(([, n]) => n));
+				expect({ seed, round, counts, moved }).toEqual({ seed, round, counts: Object.fromEntries(before.have), moved: Object.fromEntries(before.moved) });
+			}
+		}
+	});
+});
+
+/** A random map with everything in it. */
+function newMap(seed: number): FlowDoc {
+	const pick = seeded(seed * 31 + 7);
+	const kinds = ['source', 'store', 'step', 'chance', 'choice', 'exit', 'goal', 'store'] as const;
+	const parts: (Partial<Part> & Pick<Part, 'id' | 'kind'>)[] = Array.from({ length: 5 + pick(7) }, (_, i) => {
+		const kind = i < 2 ? 'source' : i === 2 ? 'store' : kinds[pick(8)];
+		const long = 1 + pick(20);
+		return {
+			id: `p${i}`, kind,
+			...(kind === 'source' ? { gives: 1 + pick(3), every: { from: long, to: long + pick(3) * 5, unit: 'round' as const }, odds: pick(2) ? 100 : 30, hours: pick(3) ? undefined : ([10, 10 + pick(40)] as [number, number]), during: pick(3) ? undefined : ['a'] } : {}),
+			...(kind === 'store' ? { start: pick(4), limit: pick(2) ? 3 + pick(20) : 0, kinds: pick(4) ? undefined : 6 } : {}),
+			...(kind === 'step' && pick(2) ? { takes: { from: 2 + pick(9), to: 0, unit: 'round' as const } } : {})
+		};
+	});
+	const links: (Partial<Link> & Pick<Link, 'from' | 'to'>)[] = [];
+	for (let i = 0; i < 4 + pick(14); i++) {
+		const a = parts[pick(parts.length)];
+		const b = parts[pick(parts.length)];
+		if (a === b || a.kind === 'exit' || a.kind === 'goal' || b.kind === 'source' || links.some((link) => link.from === a.id && link.to === b.id)) continue;
+		links.push({ from: a.id, to: b.id, amount: 1 + pick(4), share: a.kind === 'chance' ? 20 + pick(40) : undefined, first: pick(4) ? undefined : 1, more: pick(4) ? undefined : 1 });
+	}
+	if (pick(2)) {
+		parts.push({ id: 'rule', kind: 'rule', rule: { of: 'p2', when: (['over', 'under', 'has', 'today'] as const)[pick(4)], than: pick(8), then: (['slow', 'stop', 'open'] as const)[pick(3)], speed: 25, on: ['p0', `p${pick(parts.length)}`] } });
+	}
+	return map(parts, links, {
+		cycle: { name: 'day', rounds: 60 }, length: 6, seed,
+		doings: [{ key: 'a', says: '' }, { key: 'b', says: '' }],
+		players: [{ name: 'One', visits: [{ at: 5, name: '', does: [{ doing: 'a', rounds: 8 }, { doing: 'b', rounds: 4 }] }, { at: 50, name: '', does: [{ doing: 'a', rounds: 15 }] }] }]
+	});
+}
+
+describe('passing over quiet rounds', () => {
+	test('gives the same run as playing them', () => {
+		let passed = 0;
+		for (let seed = 1; seed <= 500; seed++) {
+			const doc = newMap(seed);
+			const net = readyToRun(doc);
+			const slow = startRun(net);
+			const quick = startRun(net);
+			while (quick.round < 360) {
+				const moved = playRound(net, quick);
+				playRound(net, slow);
+				if (!moved) {
+					const quiet = Math.min(quietRounds(net, quick), 360 - quick.round);
+					if (quiet > 0) {
+						passOver(net, quick, quiet);
+						passed += quiet;
+						for (let i = 0; i < quiet; i++) expect({ seed, round: slow.round, moved: playRound(net, slow) }).toEqual({ seed, round: slow.round - 1, moved: false });
+					}
+				}
+				for (const field of ['have', 'spare', 'held', 'wait', 'paid', 'job', 'worked', 'today', 'got', 'need', 'clock', 'moved'] as const)
+					expect({ seed, round: slow.round, field, is: [...quick[field]] }).toEqual({ seed, round: slow.round, field, is: [...slow[field]] });
+			}
+		}
+		expect(passed).toBeGreaterThan(20_000);
+	});
+
+	test('nothing is ever made out of nothing or below zero', () => {
+		for (let seed = 1; seed <= 300; seed++) {
+			const net = readyToRun(newMap(seed));
+			const state = startRun(net);
+			for (let i = 0; i < 360; i++) {
+				playRound(net, state);
+				for (const field of ['have', 'spare', 'held', 'wait', 'paid', 'job', 'clock'] as const) for (const n of state[field]) expect(n).toBeGreaterThanOrEqual(0);
+				net.parts.forEach((part, p) => {
+					if (part.kind === 'store') expect(state.have[p]).toBeLessThanOrEqual(net.kinds[p] || net.limit[p]);
+				});
+			}
+		}
+	});
+});
+
+describe('chance', () => {
+	const doc = map(
+		[{ id: 'fish', kind: 'source' }, { id: 'pearl?', kind: 'chance' }, { id: 'pearls', kind: 'goal' }, { id: 'finds', kind: 'goal' }],
+		[{ from: 'fish', to: 'pearl?' }, { from: 'pearl?', to: 'pearls', share: 40 }, { from: 'pearl?', to: 'finds', share: 25 }]
+	);
+	test('gets close to its share over many rounds, and the rest is gone', () => {
+		const run = play(doc, 20_000);
+		expect(has(run, 'pearls') / 20_000).toBeCloseTo(0.4, 1);
+		expect(Math.abs(has(run, 'pearls') / 20_000 - 0.4)).toBeLessThan(0.015);
+		expect(Math.abs(has(run, 'finds') / 20_000 - 0.25)).toBeLessThan(0.015);
+	});
+	test('the same seed gives the same run, another seed another', () => {
+		expect(has(play(doc, 500), 'pearls')).toBe(has(play(doc, 500), 'pearls'));
+		const all = new Set([1, 2, 3, 4, 5, 6].map((seed) => has(play(doc, 500, { seed }), 'pearls')));
+		expect(all.size).toBeGreaterThan(3);
+	});
+	test('a full store does not get it to roll again', () => {
+		const full = map(
+			[{ id: 'in', kind: 'source' }, { id: 'q', kind: 'chance' }, { id: 'a', kind: 'store', limit: 3 }, { id: 'b', kind: 'goal' }],
+			[{ from: 'in', to: 'q' }, { from: 'q', to: 'a', share: 50 }, { from: 'q', to: 'b', share: 50 }]
+		);
+		const run = play(full, 400);
+		expect(has(run, 'a')).toBe(3);
+		expect(has(run, 'b')).toBeLessThan(20);
+	});
+	test('many at once still go by share', () => {
+		const many = map(
+			[{ id: 'in', kind: 'source', gives: 100_000 }, { id: 'q', kind: 'chance' }, { id: 'a', kind: 'goal' }],
+			[{ from: 'in', to: 'q', amount: 100_000 }, { from: 'q', to: 'a', share: 10 }]
+		);
+		expect(has(play(many, 3), 'a') / 200_000).toBeCloseTo(0.1, 2);
+	});
+});
+
+describe('time', () => {
+	const clocked = { round: 60, cycle: { name: 'day', rounds: 1440 }, length: 3 };
+	test('one every 6 hours into a store of 4 is full after 24 hours', () => {
+		const doc = map([{ id: 'pots', kind: 'source', every: { from: 6, to: 6, unit: 'h' } }, { id: 'waiting', kind: 'store', limit: 4 }], [{ from: 'pots', to: 'waiting' }], clocked);
+		expect(has(play(doc, 1439), 'waiting')).toBe(3);
+		expect(has(play(doc, 1440), 'waiting')).toBe(4);
+		expect(has(play(doc, 4000), 'waiting')).toBe(4);
+	});
+	test('a step works as long as it says, one after the other', () => {
+		const doc = map(
+			[{ id: 'wood', kind: 'store', start: 10 }, { id: 'saw', kind: 'step', takes: { from: 5, to: 5, unit: 'min' } }, { id: 'planks', kind: 'goal' }],
+			[{ from: 'wood', to: 'saw', amount: 2 }, { from: 'saw', to: 'planks' }],
+			clocked
+		);
+		const made: number[] = [];
+		const net = readyToRun(doc);
+		const state = startRun(net);
+		for (let i = 1; i <= 60; i++) {
+			const before = state.have[2];
+			playRound(net, state);
+			if (state.have[2] > before) made.push(i);
+		}
+		expect(made.length).toBe(5);
+		for (let i = 1; i < made.length; i++) expect(made[i] - made[i - 1]).toBeGreaterThanOrEqual(5);
+	});
+	test('opening hours, past midnight too', () => {
+		const doc = map([{ id: 'owls', kind: 'source', hours: [22 * 60, 2 * 60] }, { id: 'seen', kind: 'goal' }], [{ from: 'owls', to: 'seen' }], clocked);
+		expect(has(play(doc, 1440), 'seen')).toBe(240);
+	});
+	test('a source varies between its two ends', () => {
+		const doc = map([{ id: 'guests', kind: 'source', every: { from: 2, to: 6, unit: 'round' } }, { id: 'in', kind: 'goal' }], [{ from: 'guests', to: 'in' }]);
+		expect(Math.abs(has(play(doc, 40_000), 'in') - 10_000)).toBeLessThan(200);
+	});
+});
+
+describe('prices and choices', () => {
+	const shop = (choices: FlowChoices = {}, rounds = 400) =>
+		play(
+			map(
+				[{ id: 'work', kind: 'source' }, { id: 'coins', kind: 'store' }, { id: 'what', kind: 'choice' }, { id: 'land', kind: 'step' }, { id: 'fields', kind: 'goal' }, { id: 'hats', kind: 'goal' }],
+				[{ from: 'work', to: 'coins' }, { from: 'coins', to: 'what' }, { id: 'toLand', from: 'what', to: 'land', amount: 60, first: 20 }, { from: 'land', to: 'fields' }, { id: 'toHat', from: 'what', to: 'hats', amount: 15 }]
+			),
+			rounds,
+			choices
+		);
+	test('the first one is cheap and only the first', () => {
+		const run = shop({ picks: { what: 'toLand' } }, 200);
+		// 20 + 60 + 60 = 140, the next at 200 still has to be paid and built.
+		expect(has(run, 'fields')).toBe(3);
+		expect(has(run, 'hats')).toBe(0);
+	});
+	test('in turn takes one after the other', () => {
+		const run = shop({}, 300);
+		expect(Math.abs(has(run, 'fields') - has(run, 'hats'))).toBeLessThanOrEqual(1);
+		expect(has(run, 'fields')).toBeGreaterThan(2);
+	});
+	test('a price that goes up each time', () => {
+		const run = play(
+			map([{ id: 'coins', kind: 'store', start: 100 }, { id: 'stall', kind: 'step' }, { id: 'stalls', kind: 'goal' }], [{ from: 'coins', to: 'stall', amount: 10, more: 5 }, { from: 'stall', to: 'stalls' }]),
+			300
+		);
+		// 10 + 15 + 20 + 25 = 70, the next is 30.
+		expect(has(run, 'stalls')).toBe(5);
+	});
+});
+
+describe('rules', () => {
+	test('after 20 in a day everything comes in slower, and the next day it is over', () => {
+		const doc = map(
+			[{ id: 'work', kind: 'source' }, { id: 'coins', kind: 'store' }, { id: 'pace', kind: 'rule', rule: { of: 'coins', when: 'today', than: 20, then: 'slow', speed: 25, on: ['work'] } }],
+			[{ from: 'work', to: 'coins' }],
+			{ cycle: { name: 'day', rounds: 100 }, length: 2 }
+		);
+		expect(has(play(doc, 20), 'coins')).toBe(20);
+		expect(has(play(doc, 100), 'coins')).toBe(40);
+		expect(has(play(doc, 120), 'coins')).toBe(60);
+		expect(has(play(doc, 100, { off: ['pace'] }), 'coins')).toBe(100);
+	});
+	test('opens a part only when there is enough', () => {
+		const doc = map(
+			[{ id: 'work', kind: 'source' }, { id: 'coins', kind: 'store' }, { id: 'gate', kind: 'rule', rule: { of: 'coins', when: 'has', than: 30, then: 'open', speed: 100, on: ['fair'] } }, { id: 'fair', kind: 'source' }, { id: 'visitors', kind: 'goal' }],
+			[{ from: 'work', to: 'coins' }, { from: 'fair', to: 'visitors' }]
+		);
+		expect(has(play(doc, 30), 'visitors')).toBe(0);
+		expect(has(play(doc, 40), 'visitors')).toBe(10);
+	});
+});
+
+describe('collections and what is not built', () => {
+	test('a collection fills with new kinds and gives only doubles', () => {
+		const doc = map(
+			[{ id: 'dig', kind: 'source' }, { id: 'finds', kind: 'store', kinds: 16 }, { id: 'swap', kind: 'step' }, { id: 'coins', kind: 'goal' }],
+			[{ from: 'dig', to: 'finds' }, { from: 'finds', to: 'swap', amount: 2 }, { from: 'swap', to: 'coins' }]
+		);
+		const run = play(doc, 400);
+		expect(has(run, 'finds')).toBe(16);
+		expect(Math.abs(has(run, 'coins') - (400 - 16) / 2)).toBeLessThanOrEqual(3);
+	});
+	test('leaves out what is only planned', () => {
+		const doc = map([{ id: 'a', kind: 'source' }, { id: 'b', kind: 'source', planned: true }, { id: 'g', kind: 'goal' }], [{ from: 'a', to: 'g' }, { from: 'b', to: 'g' }]);
+		expect(has(play(doc, 10), 'g')).toBe(20);
+		expect(has(play(doc, 10, { built: true }), 'g')).toBe(10);
+	});
+});
+
+test('a copied state goes its own way', () => {
+	const net = readyToRun(newMap(5));
+	const a = startRun(net);
+	for (let i = 0; i < 50; i++) playRound(net, a);
+	const b = copyState(a);
+	for (let i = 0; i < 50; i++) playRound(net, a);
+	expect(b.round).toBe(50);
+	for (let i = 0; i < 50; i++) playRound(net, b);
+	expect([...b.have]).toEqual([...a.have]);
+});
