@@ -11,7 +11,6 @@ import {
 	albumsUnavailable,
 	clearTranslationConsent,
 	contentStaysOnDevice,
-	documentHint,
 	forwardHint,
 	keepReasonFor,
 	mayTranslate,
@@ -117,7 +116,6 @@ describe('wording never claims more than the reason', () => {
 	const words = (reason: KeepReason) => [
 		albumsHint(reason),
 		forwardHint(reason),
-		documentHint(reason),
 		albumsUnavailable(reason).title,
 		albumsUnavailable(reason).text,
 		translationConsentRequest('https://translate.example.org/translate', reason).body

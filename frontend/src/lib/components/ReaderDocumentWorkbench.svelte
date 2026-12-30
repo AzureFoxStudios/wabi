@@ -14,10 +14,11 @@
 		openReaderStableDocument,
 		readerSelection,
 		updateReaderSelectionDocument,
-		type ReaderDocumentSelection
+		type ReaderDocumentSelection,
+		type ReaderKept
 	} from '$lib/readerWorkspace';
-	import { documentHint } from '$lib/privacy/contentEgress';
 	import { keptNow } from '$lib/readerKept';
+	import { refreshE2eeStatus } from '$lib/dm/dmE2eeState';
 	import { channels } from '$lib/channelStore';
 	import {
 		acceptReaderSuggestion,
@@ -28,7 +29,7 @@
 		findReaderDocumentForSelection,
 		flushReaderDocument,
 		hydrateReaderDocuments,
-		keptOf,
+		learnReaderDocumentOrigin,
 		promoteReaderDocument,
 		readerDocuments,
 		readerDocumentsHydrated,
@@ -94,6 +95,7 @@
 		documentMap;
 		const existing = findReaderDocumentForSelection(selection);
 		if (existing && activeDocumentId !== existing.documentId) activeDocumentId = existing.documentId;
+		if (existing) learnReaderDocumentOrigin(existing, selection);
 		if (selection.source === 'document' && existing && mode === 'read' &&
 			(selection.content !== existing.content || selection.title !== existing.title)) {
 			updateReaderSelectionDocument({ title: existing.title, content: existing.content });
@@ -271,6 +273,29 @@
 		});
 	}
 
+	/**
+	 * Share, Collaborate and Make presentation each make a copy that no longer knows where it came from, and that copy
+	 * can be shared. So what came out of an encrypted chat stops here, and is told why.
+	 */
+	async function staysHere(origin: ReaderKept | null): Promise<boolean> {
+		let kept = keptNow(origin, get(channels));
+		if (!kept || !origin) return false;
+		const say = () => { remoteNotice = $_(origin.roomId ? `reader_doc.kept_${kept!.replaceAll('-', '_')}` : 'reader_doc.kept_unknown'); };
+		if (kept !== 'encrypted-message' && kept !== 'experimental-encryption') {
+			// This reason can be over, and nobody else asks while the chat itself is closed.
+			const id = selection?.id;
+			if (kept === 'status-unavailable') kept = 'checking';
+			say();
+			await refreshE2eeStatus(origin.roomId).catch(() => {});
+			if (get(readerSelection)?.id !== id) return true;
+			kept = keptNow(origin, get(channels));
+			if (!kept) { remoteNotice = ''; return false; }
+			if (kept === 'checking') kept = 'status-unavailable';
+		}
+		say();
+		return true;
+	}
+
 	async function prepareWorkspaceSource() {
         if (!activeDocumentId || !selection) return null;
         const id = activeDocumentId, selected = selection.id, scope = get(readerDocumentScope);
@@ -278,12 +303,8 @@
         if (get(readerDocumentScope) !== scope || get(readerSelection)?.id !== selected) return null;
         if (get(readerDocumentSaveState)[id] === 'error') { remoteNotice = $_('reader_doc.local_save_failed'); return null; }
         const document = get(readerDocuments)[id];
-        if (!document) return null;
-        // Share, Collaborate and Make presentation all come through here. Each makes a copy that no longer knows where it came
-        // from, and that copy can be shared. An older document that was opened from its chat again has a room after all.
-        const origin = document.kept === undefined && selection?.post ? keptOf(selection) : documentKept(document);
-        const kept = keptNow(origin, get(channels));
-        if (kept) { remoteNotice = origin?.roomId ? documentHint(kept) : $_('reader_doc.kept_unknown'); return null; }
+        if (!document || await staysHere(documentKept(document))) return null;
+        if (get(readerDocumentScope) !== scope || get(readerSelection)?.id !== selected) return null;
         return { title: document.title, content: document.content, format: document.format, sourceKey: `reader:${document.documentId}:revision:${document.revision}` };
     }
     async function explainRemoteState(action: 'share' | 'live'): Promise<void> {
