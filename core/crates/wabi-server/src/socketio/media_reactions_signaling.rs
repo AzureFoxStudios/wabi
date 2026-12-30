@@ -949,10 +949,11 @@ async fn on_call_recording_set_active(
     // The page goes by this: a server that doesn't say it takes the sign down as
     // soon as the connection drops, and tells nobody who comes in later.
     // The rooms are those whose people were told: the page may know of one more.
-    let answer = move |rooms: Vec<String>| {
-        let _ = ack.send(&json!({"ok": true, "signLastsMs": recording_sign_outlives_connection().as_millis() as u64, "rooms": rooms}));
-    };
-    if untold.is_empty() { return answer(now.map(|now| now.channel_ids).unwrap_or_default()); }
+    let yes = |rooms: Vec<String>| json!({"ok": true, "signLastsMs": recording_sign_outlives_connection().as_millis() as u64, "rooms": rooms});
+    if untold.is_empty() {
+        let _ = ack.send(&yes(now.map(|now| now.channel_ids).unwrap_or_default()));
+        return;
+    }
     // Somebody in the call has a line that is stuck. The answer waits a little for
     // them, but not in here, where others wait for this event to be over.
     tokio::spawn(async move {
@@ -965,9 +966,8 @@ async fn on_call_recording_set_active(
         let mut rooms = now.channel_ids;
         let missing: Vec<&Untold> = untold.iter().filter(|one| still_untold(one)).collect();
         rooms.retain(|room| !missing.iter().any(|one| one.channel == *room));
-        if missing.is_empty() || !rooms.is_empty() { return answer(rooms); }
-        warn!("[sio] a recording waits: somebody in the call cannot be reached");
-        let _ = ack.send(&json!({"ok": false, "error": "not everybody could be told"}));
+        let answer = if missing.is_empty() || !rooms.is_empty() { yes(rooms) } else { json!({"ok": false, "error": "not everybody could be told"}) };
+        let _ = ack.send(&answer);
     });
 }
 
