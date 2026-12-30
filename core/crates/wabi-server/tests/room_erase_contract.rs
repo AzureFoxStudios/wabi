@@ -8,8 +8,8 @@ mod socket_connect;
 
 use axum::http::StatusCode;
 use private_chat_server::Server;
+use rusqlite::types::ValueRef;
 use serde_json::{json, Value};
-use std::path::PathBuf;
 use wabi_server::room_erase::finish_pending;
 use wabidb::{
     domain::{ChannelKind, MemberRole},
@@ -93,27 +93,40 @@ async fn fill(server: &Server, room: &str, word: &str) {
     ok(server, "POST", &format!("{project}/workroom/me"), owner, json!({"state": "working", "note": word})).await;
 }
 
-/// Where this word stands in what the server keeps: the rows of the database, without
-/// corners that are free again, and the small files beside it. Uploaded files are not
-/// looked at: they stay, and only their links close.
+/// Where this word stands in what the server keeps: the tables of the database and the
+/// small files beside it. Uploaded files are not looked at: they stay, and only their
+/// links close.
 async fn places_with(server: &Server, word: &str) -> Vec<String> {
+    let holds = |bytes: &[u8]| bytes.windows(word.len()).any(|part| part.eq_ignore_ascii_case(word.as_bytes()));
     let copy = tempfile::tempdir().unwrap();
     let rows = copy.path().join("rows.sqlite3");
     server.state.wdb.engine().copy_to(rows.clone()).await.unwrap();
-    let mut files = vec![rows];
+    let database = rusqlite::Connection::open(&rows).unwrap();
+    let mut tables = database.prepare("select name from sqlite_master where type = 'table' order by name").unwrap();
+    let tables: Vec<String> = tables.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
+    let mut found: Vec<String> = tables.into_iter().filter(|table| {
+        let mut every = database.prepare(&format!("select * from \"{table}\"")).unwrap();
+        let columns = every.column_count();
+        let mut rows = every.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            if (0..columns).any(|column| matches!(row.get_ref(column).unwrap(), ValueRef::Text(bytes) | ValueRef::Blob(bytes) if holds(bytes))) {
+                return true;
+            }
+        }
+        false
+    }).collect();
     let mut folders = vec![server.dir.path().to_path_buf()];
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(folder).unwrap() {
-            let path: PathBuf = entry.unwrap().path();
-            if path.is_file() {
-                files.push(path);
-            } else if !path.ends_with("wabidb") && !path.ends_with("uploads") {
+            let path = entry.unwrap().path();
+            if path.is_file() && holds(&std::fs::read(&path).unwrap()) {
+                found.push(path.file_name().unwrap().to_string_lossy().into_owned());
+            } else if path.is_dir() && !path.ends_with("wabidb") && !path.ends_with("uploads") {
                 folders.push(path);
             }
         }
     }
-    let holds = |path: &PathBuf| std::fs::read(path).unwrap().windows(word.len()).any(|part| part.eq_ignore_ascii_case(word.as_bytes()));
-    files.iter().filter(|path| holds(path)).map(|path| path.file_name().unwrap().to_string_lossy().into_owned()).collect()
+    found
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -125,7 +138,7 @@ async fn a_word_from_a_deleted_room_is_nowhere_and_its_neighbour_is_whole() {
     assert_eq!(deleted_rooms::unlisted_tables(server.state.wdb.engine().projection_state()), Vec::<String>::new(), "say in deleted_rooms.rs whether something in them belongs to a room");
     let before = places_with(&server, "numbatlamp").await;
     assert_eq!(places_with(&server, "quokkaphone").await, before);
-    assert!(before.len() > 1, "the database and at least the labels: {before:?}");
+    assert!(before.len() > 20, "nearly every tool, and the labels: {before:?}");
 
     let answer = ok(&server, "DELETE", &format!("/channels/{gone}"), server.owner, Value::Null).await;
     assert_eq!((&answer["messagesErased"], &answer["stillErasing"]), (&json!(SAID), &json!(false)), "{answer}");

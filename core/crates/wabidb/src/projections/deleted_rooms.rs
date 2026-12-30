@@ -486,6 +486,7 @@ mod tests {
     async fn a_deleted_room_goes_with_everything_and_the_one_with_a_longer_name_stays() {
         let dir = tempfile::tempdir().unwrap();
         let mut engine = open(dir.path()).await;
+        let fresh = everything(engine.projection_state());
         room(&engine, "ch_8", MOST_AT_ONCE + 3).await;
         room(&engine, "ch_80", 3).await;
         run(&engine, vec![messages::deleted("ch_8", &["msg_ch_8_2".into()], 3, 1)]).await.unwrap();
@@ -526,7 +527,8 @@ mod tests {
         assert_eq!(get(state, "ch_8").unwrap(), Some(noted));
         let after = everything(state);
         assert_eq!(others.difference(&after).collect::<Vec<_>>(), Vec::<&String>::new());
-        let left: Vec<_> = after.difference(&others).filter(|row| !row.starts_with(TABLE) && !row.contains("ch_80")).collect();
+        let of_the_other = |row: &&String| row.starts_with(TABLE) || row.contains("ch_80") || fresh.contains(*row);
+        let left: Vec<_> = after.iter().filter(|row| !of_the_other(row)).collect();
         assert_eq!(left, Vec::<&String>::new());
         assert_eq!(messages::count_in(state, "ch_80").unwrap(), 3);
         // Who kept a copy of the room must still learn that this one was deleted by hand.
