@@ -76,7 +76,8 @@ describe('conditional formatting validation', () => {
 });
 
 import * as Y from 'yjs';
-import { addCfRule, axes, cfRules, initialize, orderedSheets, removeCfRule, setStyle } from './model';
+import { addCfRule, axes, cfRules, initialize, orderedSheets, removeAxis, removeCfRule, reorderRows, setStyle } from './model';
+import { placesIn } from './sharedLimits';
 
 describe('conditional formatting storage', () => {
     function book() {
@@ -94,6 +95,20 @@ describe('conditional formatting storage', () => {
         expect(cfRules(copied)).toHaveLength(2);
         removeCfRule(b.data, b.id, first.id, 'test');
         expect(cfRules(b.sheet).map(rule => rule.id)).toEqual([second.id]);
+    });
+    test('a rule keeps all its rows when somebody keeps a sort order for everybody', () => {
+        const b = book(), ids = b.rows.map(row => row.id), at = (from: number, to: number) => ({ r0: ids[from], r1: ids[to], c0: b.columns[2].id, c1: b.columns[2].id });
+        addCfRule(b.data, b.id, { ...at(1, 5), op: 'gt', a: '1', bold: true }, 'test');
+        addCfRule(b.data, b.id, { ...at(9, 7), op: 'gt', a: '1', bold: true }, 'test');
+        removeAxis(b.data, b.id, 'rows', ids[7], 'test');
+        // The two corners of the first rule end up side by side.
+        const now = [0, 3, 1, 5, 2, 4, 6, 9, 8, ...ids.keys()].filter((row, i, all) => row !== 7 && all.indexOf(row) === i).map(row => ids[row]);
+        reorderRows(b.data, b.id, now, 'test');
+        const seen = () => cfResolve(cfRules(b.sheet), placesIn(b.sheet)).map(({ covers }) => axes(b.sheet, 'rows').flatMap((row, i) => covers('rows', row.id) ? [i + 1] : []));
+        expect(seen()).toEqual([[2, 3, 4, 5, 6], [8, 9]]);
+        // Once more the other way round: a removed corner has not come back.
+        reorderRows(b.data, b.id, now.toReversed(), 'test');
+        expect(seen()).toEqual([[2, 3, 4, 5, 6], [8, 9]]);
     });
     test('invalid rules, missing rows and the rule cap are refused', () => {
         const b = book(), range = { r0: b.rows[0].id, r1: b.rows[0].id, c0: b.columns[0].id, c1: b.columns[0].id };
