@@ -85,7 +85,7 @@ test('the button tells "it is not on" apart from "nobody knows"', async () => {
 		answers = [next];
 		return dmEncryptionError('enable', await turnOnE2ee('dm-1').catch((error) => error));
 	};
-	expect(await said(readable)).toMatchObject({ title: "Couldn't turn on encryption", text: 'Messages stay server-readable. Try again.' });
+	expect(await said(readable)).toMatchObject({ title: "Couldn't turn on encryption", text: 'Nothing changed. Try again.' });
 	expect(await said(new TypeError('Failed to fetch'))).toMatchObject({ title: "Couldn't check whether encryption is on now", text: 'The server did not answer. Try again.' });
 });
 

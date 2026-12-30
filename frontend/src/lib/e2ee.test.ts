@@ -424,6 +424,17 @@ test('what starts by itself leaves a conversation alone where somebody chose ser
 	expect(asked).toBe(1);
 });
 
+test('the question of an attempt can be overtaken too: it asks again, and no old "not encrypted" stays behind', async () => {
+	setStatus({ enabled: false, epoch: 0, serverReadableSelected: true, serverReadableAllowedByMe: true });
+	let attempt!: ReturnType<typeof enableE2eeRoom>;
+	const letGo = await holdBack(() => { attempt = enableE2eeRoom(channel, [], { byItself: true }); });
+	forgetReadable(channel);
+	setStatus({});
+	letGo();
+	expect(await attempt).toMatchObject({ enabled: true });
+	expect(storedE2eeRoomStatus(channel)).toMatchObject({ enabled: true });
+});
+
 test('once the server has turned it on that stays known, whatever becomes of the next question', async () => {
 	readable();
 	const status = await whileTurningOn(Promise.resolve(), () => enableE2eeRoom(channel), () => { roomStatus = noAnswer; });

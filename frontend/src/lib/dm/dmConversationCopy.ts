@@ -175,7 +175,7 @@ const UNCHANGED: Record<DmEncryptionAction, string> = {
 	check: 'Sending stays paused until it can. Nothing was sent.',
 	'server-readable': 'Nothing changed. Try again.',
 	rekey: 'Nothing changed. Check participant devices and try again.',
-	enable: 'Messages stay server-readable. Try again.'
+	enable: 'Nothing changed. Try again.'
 };
 
 const FAILED: Record<DmEncryptionAction, string> = {
