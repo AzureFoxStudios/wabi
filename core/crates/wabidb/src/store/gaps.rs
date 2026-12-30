@@ -130,6 +130,7 @@ mod tests {
         let mut first = vec![0; 100];
         first.extend_from_slice(&page[..3996]);
         first[100] = 13;
+        first[112] = 1;
         assert_eq!(gap(&first, 1), Some(112..4080));
         // Nonsense is left alone.
         page[..8].copy_from_slice(&[13, 0, 0, 0xFF, 0xFF, 0x0F, 0xF0, 0]);

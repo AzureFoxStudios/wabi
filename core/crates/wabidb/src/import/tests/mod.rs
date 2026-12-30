@@ -243,15 +243,16 @@ async fn a_shared_file_too_large_for_the_older_version_comes_along() {
         "schema": 1, "key": key, "revision": 1, "ownerUserId": 1,
         "value": { "checkpoint": "w".repeat(4_300_000) },
     });
-    let file = serde_json::to_vec(&file).unwrap();
-    add_change(folder.path(), WRITTEN + 1, "workspace-large", workspace::EVENT, &file);
+    let payload = serde_json::to_vec(&file).unwrap();
+    add_change(folder.path(), WRITTEN + 1, "workspace-large", workspace::EVENT, &payload);
     let record = std::fs::metadata(segment(folder.path(), "workspace-large")).unwrap().len();
     assert!(record > 16 << 20, "{record} bytes are not above the old limit");
 
     let engine = open(folder.path()).await;
     assert_eq!(engine.applied_commit_seq(), WRITTEN + 1);
-    let row = engine.projection_state().get(workspace::INDEX, key.as_bytes()).unwrap();
-    assert!(row.is_some_and(|row| row == file), "the file is not what was saved");
+    let row = engine.projection_state().get(workspace::INDEX, key.as_bytes()).unwrap().unwrap();
+    let row = serde_json::from_slice::<serde_json::Value>(&row).unwrap();
+    assert!(row == file, "the file is not what was saved");
 }
 
 #[tokio::test]
