@@ -148,7 +148,7 @@
 		<div class="project-mast" class:project-mast--full={ownMast}>
 			{#if ownMast}
 				<div class="project-name-row">
-					<h2 class="project-name">
+					<h2 class="project-name" title={topic || selected.name} aria-label={topic ? selected.name + " · " + topic : selected.name}>
 						<Icon name={glyph} class="project-name__glyph" />
 						{#if projects.length > 1}
 							<Menu
@@ -159,8 +159,6 @@
 							><span class="project-name__text">{selected.name}</span><Icon name="chevUpDown" size={14} /></Menu>
 						{:else}<span class="project-name__text">{selected.name}</span>{/if}
 					</h2>
-					{#if topic}<p class="project-topic" title={topic}>{topic}</p>{/if}
-					<div class="project-tools">{@render settingsButton('left')}{@render barToggle()}</div>
 				</div>
 			{/if}
 			<div class="project-nav-row">
@@ -177,7 +175,9 @@
 				<button bind:this={searchTrigger} class="w-btn w-btn--quiet search-project" type="button" aria-haspopup="dialog" aria-label={$_('pflow.search_project')} onclick={() => searchRoom = selected.id}>
 					<Icon name="search" size={16} /><span>{$_('pflow.search')}</span>
 				</button>
-				{#if !ownMast}
+				{#if ownMast}
+					<div class="project-tools">{@render settingsButton('bottom')}{@render barToggle()}</div>
+				{:else}
 					<div class="project-tools">
 						{#if projects.length > 1}<Select class="project-switch" ariaLabel={$_('pw.choose')} heading={$_('pw.choose')} align="end" value={selected.id} options={projects.map((project) => ({ value: project.id, label: project.name }))} onchange={choose} />{/if}
 						{@render settingsButton('bottom')}
@@ -239,7 +239,7 @@
 	}
 	.project-workspace.discussion-active { flex: none; height: auto; }
 
-	/* The masthead: 56 + 40, one hairline level with the sidebar's and the side panel's. */
+	/* Keep project actions pinned while the view strip scrolls. */
 	.project-mast {
 		flex: none;
 		display: grid;
@@ -250,7 +250,7 @@
 		border-bottom: var(--w-bw) solid var(--w-line);
 		background: var(--w-bg);
 	}
-	.project-mast--full { grid-template-rows: var(--w-head-a) minmax(0, 1fr); height: var(--w-mast); }
+	.project-mast--full { grid-template: var(--w-head-a) / fit-content(20%) minmax(0, 1fr); column-gap: 24px; }
 
 	.project-name-row { display: flex; align-items: center; gap: 14px; min-width: 0; }
 	.project-name { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; font: var(--w-t-title); letter-spacing: 0.005em; }
@@ -276,16 +276,21 @@
 	.project-name :global(.project-name__switch > svg) { flex: none; color: var(--w-faint); }
 	.project-name :global(.project-name__switch:is(:hover, [aria-expanded='true'])) { background: var(--w-raise); }
 	.project-name :global(.project-name__switch:focus-visible) { outline: 2px solid var(--w-accent); outline-offset: -2px; }
-	.project-topic { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--w-mute); font: var(--w-t-small); text-overflow: ellipsis; white-space: nowrap; }
 	.project-tools { flex: none; display: flex; align-items: center; gap: 4px; margin-inline-start: auto; }
 
 	.project-nav-row { display: flex; align-items: stretch; gap: 12px; min-width: 0; }
 	/* Words only, on the rule; the row scrolls when a phone cannot hold every view. */
 	.project-tabs { flex: 1 1 auto; display: flex; align-items: stretch; gap: 14px; min-width: 0; margin-inline: -6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; mask-image: linear-gradient(to right, var(--w-text) calc(100% - 16px), transparent); }
-	.project-tabs :global(.view-group) { display: inline-flex; align-items: center; gap: 4px; }
+	.project-tabs :global(.view-group) { height: auto; align-self: stretch; display: inline-flex; align-items: center; gap: 4px; }
 	.project-tabs { padding-inline-end: 18px; }
 	.search-project { align-self: center; flex: none; }
-	@media (max-width: 760px) { .search-project span { display: none; } }
+	.project-mast--full .search-project span { display: none; }
+	@container stage (max-width: 920px) {
+		.project-mast--full { column-gap: 12px; }
+		.project-tabs { gap: 6px; }
+		.project-nav-row { gap: 4px; }
+		.search-project span { display: none; }
+	}
 	.project-tabs::-webkit-scrollbar { display: none; }
 	.project-tabs :global(button) {
 		position: relative;
