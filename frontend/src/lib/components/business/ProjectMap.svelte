@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { boardNext, isQueued } from '$lib/business/boardNext';
+	import { isLate } from '$lib/business/projectCalendar';
+	import type { ProjectCard } from '$lib/business/sharedCards';
 	import { _, dateLocale } from '$lib/i18n';
 	/**
 	 * The project at a glance: where the work is (the pipeline), what to pick up next, what needs a person,
@@ -7,7 +9,7 @@
 	 * nothing here is stored separately, so it is always as true as the board.
 	 */
 	type MapTask = {
-		taskId: string; title: string; status: string; priority: string;
+		taskId: string; title: string; status: ProjectCard['status']; priority: string;
 		dueDateMillis: number | null; assigneeUserId: number | null; createdAtMicros: number; updatedAtMicros: number; isArchived: boolean;
 		revision?: number; blockedReason?: string | null;
 		decision?: { question: string; fallback: string; deadlineMillis: number | null } | null;
@@ -41,7 +43,7 @@
 			.sort((a, b) => (a.decision!.deadlineMillis ?? Infinity) - (b.decision!.deadlineMillis ?? Infinity)).slice(0, 3)
 	);
 	const attention = $derived(
-		live.filter((task) => task.status !== 'done' && !task.decision && (task.blockedReason || (task.dueDateMillis != null && task.dueDateMillis < now) || task.priority === 'urgent'))
+		live.filter((task) => task.status !== 'done' && !task.decision && (task.blockedReason || isLate(task, now) || task.priority === 'urgent'))
 			.sort((a, b) => (a.dueDateMillis ?? Infinity) - (b.dueDateMillis ?? Infinity)).slice(0, 4)
 	);
 	// What actually changed, read from consecutive saved revisions of each card (not just "last touched").
@@ -118,7 +120,7 @@
 		<section>
 			<h3>{#if attention.length}<span class="w-dot w-dot--danger" aria-hidden="true"></span>{/if}{$_('project_map.needs_attention')}</h3>
 			{#each attention as task (task.taskId)}
-				<button type="button" class="map-row" onclick={() => onOpen(task.taskId)}><span>{task.title}{#if task.blockedReason}{' '}<em>{task.blockedReason}</em>{/if}</span><small>{task.blockedReason ? $_('project_map.blocked') : task.dueDateMillis != null && task.dueDateMillis < now ? $_('project_map.overdue', { values: { date: due(task.dueDateMillis) } }) : $_('project_map.urgent')}</small></button>
+				<button type="button" class="map-row" onclick={() => onOpen(task.taskId)}><span>{task.title}{#if task.blockedReason}{' '}<em>{task.blockedReason}</em>{/if}</span><small>{task.blockedReason ? $_('project_map.blocked') : isLate(task, now) ? $_('project_map.overdue', { values: { date: due(task.dueDateMillis!) } }) : $_('project_map.urgent')}</small></button>
 			{:else}<p class="meta">{$_('project_map.nothing_attention')}</p>{/each}
 		</section>
 		<section>

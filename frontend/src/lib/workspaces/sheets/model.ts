@@ -62,22 +62,25 @@ export function setCell(data:Y.Map<unknown>,sheetId:string,row:string,column:str
 }
 /** `look`: how the cell looks from now on, all of it; without it the cell keeps its look. */
 export interface Change extends CellTarget{input:string;look?:CellStyle;}
+/** Cells that travel together. A big paste goes out in steps, because a weak line can't carry it in one piece. */
+const STEP=200;
 /** Preflight the whole batch: Yjs transactions do not roll back thrown errors. */
 export function setCells(data:Y.Map<unknown>,sheetId:string,changes:Change[],origin:unknown){
     const sheet=activeSheet(data,sheetId),ops=map<CellVersion>(sheet,'ops');
     if(changes.length>20000||ops.size+changes.length>200000)throw new Told('office.sheets.history_full');
     const rows=new Set(axes(sheet,'rows').map(row=>row.id)),columns=new Set(axes(sheet,'columns').map(column=>column.id));
-    const book=snapshot(data),current=book.sheets.find(sheet=>sheet.id===sheetId)!,prepared:CellVersion[]=[],styles=map<CellStyle>(sheet,'styles'),looks:[string,CellStyle][]=[];
+    const book=snapshot(data),current=book.sheets.find(sheet=>sheet.id===sheetId)!,prepared:CellVersion[]=[],styles=map<CellStyle>(sheet,'styles'),looks=new Map<string,CellStyle>();
     for(const change of changes){
         if(!rows.has(change.row)||!columns.has(change.column)||change.input.length>8192)throw new Error('A target or value is invalid; nothing was changed.');
         const id=uid(),cell=cellKey(change.row,change.column),version:CellVersion={id,cell,input:change.input,parents:heads(current.cells[cell]||[]).map(item=>item.id)};
         if(change.input.startsWith('=')){try{version.expression=parseFormula(change.input,book,sheetId);}catch(e){version.parseError=e instanceof Error?e.message:'#UNSUPPORTED!';}}
         admitFormula(data,version.expression);prepared.push(version);
-        if(change.look)looks.push([cell,checkStyle(data,change.look)]);
+        if(change.look)looks.set(cell,checkStyle(data,change.look));
     }
     if(new Set(prepared.map(version=>version.cell)).size!==prepared.length)throw new Error('Batch contains duplicate target cells; nothing was changed.');
-    if(styles.size+looks.filter(([cell])=>!styles.has(cell)).length>200000)throw new Told('office.sheets.history_full');
-    data.doc!.transact(()=>{for(const version of prepared)ops.set(version.id,version);for(const[cell,look]of looks)styles.set(cell,look);},origin);
+    if(styles.size+[...looks.keys()].filter(cell=>!styles.has(cell)).length>200000)throw new Told('office.sheets.history_full');
+    // A cell and its look travel together.
+    for(let from=0;from<prepared.length;from+=STEP)data.doc!.transact(()=>{for(const version of prepared.slice(from,from+STEP)){ops.set(version.id,version);const look=looks.get(version.cell);if(look)styles.set(version.cell,look);}},origin);
 }
 export function paste(data:Y.Map<unknown>,sheetId:string,startRow:number,startColumn:number,values:string[][],origin:unknown){
     const sheet=activeSheet(data,sheetId),rows=axes(sheet,'rows'),columns=axes(sheet,'columns');

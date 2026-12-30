@@ -69,6 +69,7 @@
 	});
 
 let relayInitTimer: ReturnType<typeof setTimeout> | null = null;
+	let cleanupOutbox: (() => void) | null = null, gone = false;
 let onlineHandler: (() => void) | null = null;
 let cleanupInstallPrompt: (() => void) | null = null;
 let cleanupUploadKeeper: (() => void) | null = null;
@@ -300,6 +301,11 @@ function isLocalPreviewHost(): boolean {
 			});
 		});
 
+		// Shared documents somebody closed before everything in them had gone out.
+		scheduleNonCritical(() => {
+			void import('$lib/workspaces/waiting').then(({ installOutbox }) => { if (!gone) cleanupOutbox = installOutbox(); }, () => {});
+		});
+
 		// NOTE: Socket initialization is handled ONLY by +page.svelte
 		// This prevents duplicate connections when both layout and page mount
 
@@ -331,6 +337,8 @@ function isLocalPreviewHost(): boolean {
 		cleanupUploadKeeper?.();
 		cleanupEmojiPictures?.();
 		cleanupInlineMotion?.();
+		gone = true;
+		cleanupOutbox?.();
 		if (cleanupInstallPrompt) {
 			cleanupInstallPrompt();
 			cleanupInstallPrompt = null;
