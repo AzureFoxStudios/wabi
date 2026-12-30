@@ -11,10 +11,10 @@ const SHEET = 'sheets';
 const bar = (page) => page.locator('.sheet-formula__input').inputValue();
 const editor = (page) => page.locator('.sheet-cell-editor');
 const middle = async (page, name) => { const box = await cell(page, name).boundingBox(); return [box.x + box.width / 2, box.y + box.height / 2]; };
+/** As quick as a hand can be: it lets go before the page has drawn once more. */
 async function drag(page, from, to) {
 	await page.mouse.move(...await middle(page, from)); await page.mouse.down();
 	await page.mouse.move(...await middle(page, to), { steps: 4 });
-	await page.waitForTimeout(100); // the grid reads the pointer once per frame
 	await page.mouse.up();
 }
 const tool = (page, name) => page.getByRole('button', { name, exact: true });
@@ -134,7 +134,7 @@ try {
 	await shows(page, 'A2', '30');
 	await cell(page, 'C6').dblclick(); await page.keyboard.type('=SUM(2*');
 	await drag(page, 'A1', 'A2');
-	await page.getByText('These rows are too far apart for one formula').waitFor();
+	await page.getByText('these rows lie too far apart for one formula').waitFor();
 	assert.equal(await editor(page).inputValue(), '=SUM(2*', 'half a calculation is worse than none');
 	await page.keyboard.press('Escape');
 	await drag(page, 'A1', 'A3');

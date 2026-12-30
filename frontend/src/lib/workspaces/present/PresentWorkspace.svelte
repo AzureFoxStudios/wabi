@@ -179,6 +179,8 @@
 		if (cut) { input.value = cut.text; input.setSelectionRange(cut.caret, cut.caret); }
 		slide[field] = input.value;
 	}
+	/** The field often ends below the edge of the window, and nobody should lose the end of a paste without seeing why. */
+	const reveal = (node: HTMLElement) => node.scrollIntoView({ block: 'nearest' });
 	const LIMITS = { title: SLIDE_TITLE, body: SLIDE_BODY };
 	// A server from before Wabi counted characters takes less in some scripts. It is asked only when that matters.
 	let counts = $state<Counts>('characters');
@@ -617,7 +619,7 @@
 {#snippet room(field: 'title' | 'body')}
 	{@const over = near && current ? tooMany(current[field], LIMITS[field], counts) : 0}
 	{#if over}<span class="present-hint" role="status">{$_('office.limits.here', { values: { over } })}</span>
-	{:else if full === field}<span class="present-hint" role="status">{$_('office.limits.full', { values: { max: LIMITS[field] } })}</span>{/if}
+	{:else if full === field}<span class="present-hint" role="status" use:reveal>{$_('office.limits.full', { values: { max: LIMITS[field] } })}</span>{/if}
 {/snippet}
 
 {#snippet slideFields()}
