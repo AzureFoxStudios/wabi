@@ -37,7 +37,7 @@ mock.module('$lib/authSession', () => ({ getAuthToken: () => token }));
 mock.module('$lib/api/authRefresh', () => ({ tryRefresh: async () => false }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => SERVER }));
 
-const { E2EE_MESSAGE_PREFIX, prepareIncomingE2eeMessage } = await import('./e2ee');
+const { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, getE2eeRoomStatus, prepareIncomingE2eeMessage } = await import('./e2ee');
 const { isE2eeObserved } = await import('./e2eeEnvelope');
 
 const subtle = globalThis.crypto.subtle;
@@ -302,4 +302,29 @@ test('a device removed from the account registers again under a new identity', a
 	} finally {
 		(globalThis as any).fetch = original;
 	}
+});
+
+test('an answer that stops halfway is no answer: nobody takes it for "not encrypted", and nothing goes out', async () => {
+	const halfway = () => new Response(new ReadableStream({ start(body) { body.enqueue(enc.encode('{"ena')); body.error(new Error('timed out')); } }), { status: 200 });
+	for (const answer of [halfway, () => new Response('', { status: 200 }), () => new Response('{}', { status: 200 })]) {
+		roomStatus = answer;
+		await expect(getE2eeRoomStatus(channel, false)).rejects.toThrow();
+		await expect(encryptMessageForChannel(channel, 'hello', 'text')).rejects.toThrow();
+	}
+	expect([...store.keys()].filter((key) => key.includes('room-status'))).toEqual([]);
+});
+
+test('a browser with no room left goes on with what it knows, and never forgets that a conversation is encrypted', async () => {
+	await getE2eeRoomStatus(channel, false);
+	const { setItem } = localStorage;
+	localStorage.setItem = () => { throw new Error('QuotaExceededError'); };
+	try {
+		setStatus({ epoch: 2 });
+		expect(await getE2eeRoomStatus(channel, false)).toMatchObject({ enabled: true, epoch: 2 });
+		setStatus({ enabled: false });
+		expect(await getE2eeRoomStatus(channel, false)).toMatchObject({ enabled: true, epoch: 1 });
+		expect(await getE2eeRoomStatus(`${channel}-readable`, false)).toMatchObject({ enabled: false });
+		setStatus({});
+		await expect(getE2eeRoomStatus(`${channel}-new`, false)).rejects.toThrow('persist');
+	} finally { localStorage.setItem = setItem; }
 });

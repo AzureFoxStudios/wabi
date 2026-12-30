@@ -12,11 +12,16 @@
  */
 import { allowServerReadableRoom, setAlbumsAgreement, e2eeClientRealmKey, enableE2eeRoom, ensureE2eeDeviceRegistered, getE2eeRoomStatus, rekeyE2eeRoom, storedE2eeRoomStatus, type E2eeRoomStatus } from '$lib/e2ee';
 import { canKeepKeys } from '$lib/canKeepKeys';
+import { deviceGetsNoKey } from '$lib/e2eeSendFailure';
 import { roomKeepReason, type KeepReason } from '$lib/privacy/contentEgress';
 import { getServerUrl } from '$lib/serverUrl';
 import { writable } from 'svelte/store';
 
 const statusCache = new Map<string, E2eeRoomStatus>();
+/** Conversations whose encryption is being turned on: until that is through nobody may take them for readable ones. */
+const turningOn = new Set<string>();
+/** Why this device gets no key, by account: it has as many devices as it may, or this browser keeps none. */
+const refusals = new Map<string, unknown>();
 
 /**
  * Bumps whenever the cache above changes, so components that gate on a room's status
@@ -47,7 +52,7 @@ function remember(channelId: string, status: E2eeRoomStatus): E2eeRoomStatus {
  */
 export function cachedE2eeStatus(channelId: string): E2eeRoomStatus | null {
 	const key = cacheKey(channelId);
-	if (!key) return null;
+	if (!key || turningOn.has(key)) return null;
 	const cached = statusCache.get(key);
 	if (cached) return cached;
 	const stored = channelId ? storedE2eeRoomStatus(channelId) : null;
@@ -159,30 +164,59 @@ export async function refreshE2eeStatus(channelId: string): Promise<E2eeRoomStat
 	return remember(channelId, await getE2eeRoomStatus(channelId, false));
 }
 
+/** What stands in the way of a key on this device, or null. `_revision` is `$e2eeStatusRevision`. */
+export function whyNoKeyHere(_revision?: number): unknown {
+	return refusals.get(cacheKey('') ?? '') ?? null;
+}
+
+/** Asks for this device's key. False where it gets none; a line that dropped throws, and what was known stays. */
+async function deviceHasKey(): Promise<boolean> {
+	let refusal: unknown = null;
+	try { await ensureE2eeDeviceRegistered(); }
+	catch (error) {
+		if (!deviceGetsNoKey(error)) throw error;
+		console.warn('[E2EE] This device gets no key:', error);
+		refusal = error;
+	}
+	const key = cacheKey('');
+	if (key && Boolean(refusal) !== refusals.has(key)) {
+		if (refusal) refusals.set(key, refusal); else refusals.delete(key);
+		e2eeStatusRevision.update((value) => value + 1);
+	}
+	return !refusal;
+}
+
+/** Worth another look by itself: nothing is known yet, or encryption waits for somebody and this device could turn it on. */
+export const worthAnotherLook = (status: E2eeRoomStatus | null, noKey: unknown): boolean => !status || (!noKey && !status.enabled && !status.serverReadableSelected);
+
 /**
  * Encrypt future messages when every participant has an updated device.
  * Existing server-readable history remains readable; an explicit readable
  * choice on a new room is respected. With an AI account in the conversation the
  * server keeps naming it as missing, so nothing is turned on here: it would shut the
  * AI out for good, and a person decides that (`dm/aiAccountsInEncryption.ts`).
- * On plain http this device has no key and gets none: then it only asks how things stand, and
- * `dmSendGate` says what the person can do.
+ * A device that gets no key only asks how things stand, because plenty of conversations need none. What
+ * the person can do is said by `dmSendGate` on plain http, and by `whyNoKeyHere` for a device that was refused one.
  */
 export async function prepareNewConversationEncryption(channelId: string): Promise<E2eeRoomStatus> {
-	if (!canKeepKeys()) return refreshE2eeStatus(channelId);
-	await ensureE2eeDeviceRegistered();
+	if (!canKeepKeys() || !(await deviceHasKey())) return refreshE2eeStatus(channelId);
 	const found = await getE2eeRoomStatus(channelId, false);
 	if (found.enabled || found.serverReadableSelected || found.missingUserIds.length) return remember(channelId, found);
-	try {
-		// Nobody hears of a status that ends here: a message field would open for it, server-readable.
-		return remember(channelId, await enableE2eeRoom(channelId));
-	} catch (error) {
+	// Nobody hears of a status that ends here: a message field would open for it, server-readable.
+	const key = cacheKey(channelId) ?? '';
+	let status: E2eeRoomStatus;
+	let failure: unknown = null;
+	turningOn.add(key);
+	try { status = await enableE2eeRoom(channelId); }
+	catch (error) {
 		// Another participant may have enabled encryption or explicitly chosen
 		// server-readable mode while this device wrapped the room key.
-		const status = await refreshE2eeStatus(channelId);
-		if (!status.enabled && !status.serverReadableSelected) throw error;
-		return status;
-	}
+		status = await getE2eeRoomStatus(channelId, false);
+		if (!status.enabled && !status.serverReadableSelected) failure = error;
+	} finally { turningOn.delete(key); }
+	remember(channelId, status);
+	if (failure) throw failure;
+	return status;
 }
 
 export async function chooseServerReadable(channelId: string): Promise<E2eeRoomStatus> {
@@ -243,6 +277,7 @@ export async function rekeyE2ee(channelId: string): Promise<E2eeRoomStatus> {
 export function clearE2eeCache(): void {
 	statusCache.clear();
 	freshStatus.clear();
+	refusals.clear();
 	for (const state of statusRequests.values()) if (state.timer) clearTimeout(state.timer);
 	statusRequests.clear();
 	e2eeStatusRevision.update((value) => value + 1);

@@ -17,7 +17,7 @@
 	import { profileDecorationsVisible } from '$lib/profileAppearance';
 	import ProfileName from '$lib/components/ProfileName.svelte';
 	import { getAuthToken, authSessionGeneration } from '$lib/authSession';
-	import { paymentAccessStore } from '$lib/payments/paymentAccessStore';
+	import { askPaymentAccess, paymentAccessStore } from '$lib/payments/paymentAccessStore';
 	import { activeServerUrl, getServerUrl } from '$lib/serverUrl';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { changePassword, getUserSettings } from '$lib/api';
@@ -629,6 +629,8 @@
 	onMount(() => {
 		const token = getAuthToken();
 		if (!token) return;
+		// Nobody has asked yet where the app was opened on a private chat.
+		if ($currentUser?.dbUserId) void askPaymentAccess();
 		void getUserSettings(token)
 			.then((settings) => {
 				mustChangeOwnPassword = settings?.require_password_change === true;

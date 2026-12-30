@@ -65,12 +65,11 @@
   import { groupRecipientSummary, livePresenceForUser, missingDeviceParticipantLabel } from '$lib/dmPresentation';
   import { mediaUrl } from '$lib/mediaUrl';
   import ProfileMedia from './ProfileMedia.svelte';
-  import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, prepareNewConversationEncryption, rekeyE2ee, turnOnE2ee } from '$lib/dm/dmE2eeState';
+  import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, prepareNewConversationEncryption, rekeyE2ee, turnOnE2ee, whyNoKeyHere, worthAnotherLook } from '$lib/dm/dmE2eeState';
   import { changeConversation, conversationsChanging } from '$lib/dm/dmE2eeBusy';
   import { aiAccountsToLeaveOut, aiAccountsWithoutKey, peopleWaitedFor } from '$lib/dm/aiAccountsInEncryption';
   import { confirmAction } from '$lib/confirm';
   import type { E2eeRoomStatus } from '$lib/e2ee';
-  import { deviceGetsNoKey } from '$lib/e2eeSendFailure';
 
   export let context: 'center' | 'right' = 'right';
   export let channelIdProp: string | null = null;
@@ -240,8 +239,6 @@
   $: e2eeBusy = $conversationsChanging.includes(channelId ?? '');
   let e2eeChecking = false;
   let e2eeError: DmActionError | null = null;
-  /** This device was refused a key. What needs one stays shut here and says why, whatever is known about the conversation. */
-  let noKeyHere = false;
 
   // One notice above the composer at a time, each closable (owner, 2026-12-03: "one closable
   // warning"). A failed action outranks the outage notice, which outranks the missing-keys notice;
@@ -258,21 +255,24 @@
     closedRevision += 1;
   }
   // The pause itself says that the check failed: no second notice, and no chip that is still checking.
-  $: checkFailed = e2eeError?.action === 'check' && (sendGate?.kind === 'checking' || (noKeyHere && sendGate?.kind === 'pending')) ? e2eeError : null;
+  $: checkFailed = noKeyError ?? (e2eeError?.action === 'check' && sendGate?.kind === 'checking' ? e2eeError : null);
   $: errorNotice = Boolean(e2eeError && !checkFailed);
   $: dmNotice = (errorNotice ? 'error'
     : canTalkDirectly && noticeOpen(channelId, 'direct', closedRevision) ? 'direct'
     : 'albums') as DmNotice;
 
   $: e2eeEnabled = !!e2eeStatus?.enabled;
-  $: sendGate = noKeyHere && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, aiWords);
+  // A device that was refused a key: what needs one stays shut here and says why, everything else is open.
+  $: noKey = whyNoKeyHere($e2eeStatusRevision);
+  $: noKeyError = noKey && (e2eeStatus?.enabled || e2eeStatus?.pendingDefault) ? dmEncryptionError('check', noKey) : null;
+  $: sendGate = noKey && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, aiWords);
   // Standing choices (dm/dmSendPreferences.ts) that settle a pause without a click: one attempt
   // per conversation state, and a failure leaves the gate and its button in place.
   const autoGateTried = new Set<string>();
   function settleGateAutomatically(status: E2eeRoomStatus | null, busy: boolean, autoUpdateKeys: boolean, readableByDefault: boolean): void {
     if (!status || !channelId || busy) return;
     const action = automaticGateAction(status, { autoUpdateKeys, readableByDefault });
-    if (!action) return;
+    if (!action || (action === 'rekey' && whyNoKeyHere())) return;
     const key = automaticGateKey(channelId, action, status);
     if (autoGateTried.has(key)) return;
     autoGateTried.add(key);
@@ -313,8 +313,7 @@
   /**
    * Background checks (open, focus, reconnect, the poll) run often. A failed one changes nothing
    * while this device already knows the room's status, so it says nothing; it is reported only
-   * when there is no status at all (the gate shows it), when the person asked to check, or when
-   * this device gets no key for a conversation that needs one.
+   * when there is no status at all (the gate shows it) or when the person asked to check.
    */
   async function loadE2eeStatus(targetChannelId: string | null, { reportFailure = false } = {}): Promise<void> {
     if (!targetChannelId) {
@@ -331,12 +330,10 @@
       if (channelId === targetChannelId) {
         e2eeStatus = status;
         e2eeError = null;
-        noKeyHere = false;
       }
     } catch (error) {
       if (channelId !== targetChannelId) return;
-      noKeyHere = deviceGetsNoKey(error);
-      if (reportFailure || !e2eeStatus || (noKeyHere && (e2eeStatus.enabled || e2eeStatus.pendingDefault))) e2eeError = failed('check', error);
+      if (reportFailure || !e2eeStatus) e2eeError = failed('check', error);
       else console.warn('[DM] background privacy check failed; keeping the known status:', error);
     } finally {
       if (channelId === targetChannelId) e2eeChecking = false;
@@ -454,7 +451,7 @@
     bindSocket();
     const poll = window.setInterval(() => {
       bindSocket();
-      if (channelId && e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.serverReadableSelected && !e2eeChecking && !e2eeBusy) void loadE2eeStatus(channelId);
+      if (channelId && worthAnotherLook(e2eeStatus, noKey) && !e2eeChecking && !e2eeBusy) void loadE2eeStatus(channelId);
     }, 5000);
     return () => {
       document.removeEventListener('visibilitychange', markVisibleMessagesRead);

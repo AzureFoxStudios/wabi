@@ -209,9 +209,10 @@ async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Re
 }
 
 async function responseJson(response: Response): Promise<any> {
+	// A good answer cut off in the middle is no answer. Read as an empty one it would say "not encrypted".
+	if (response.ok) return response.json();
 	const value = await response.json().catch(() => ({}));
-	if (!response.ok) throw new Error(value?.error || `E2EE request failed (${response.status}).`);
-	return value;
+	throw new Error(value?.error || `E2EE request failed (${response.status}).`);
 }
 
 function deviceStorageKey(): string { return `wabi:e2ee-device:v${DEVICE_VERSION}:${realm().key}`; }
@@ -519,17 +520,18 @@ async function pinDevices(devices: E2eeDeviceBundle[], allowNew: boolean): Promi
 	if (unknown.length) throw new E2eeTrustError('New or changed E2EE devices require verification before rekeying.', unknown);
 }
 
-function cacheRoomStatus(channelId: string, status: E2eeRoomStatus): void {
-	const existing = safeLocalGet(roomStatusStorageKey(channelId));
-	if (existing) {
-		try {
-			const prior = JSON.parse(existing) as E2eeRoomStatus;
-			// E2EE has no downgrade endpoint. Never let a stale/lying disabled
-			// response erase a locally observed encrypted-room boundary.
-			if (prior.enabled && !status.enabled) return;
-		} catch {}
+/** Writes the answer down and returns the status that counts on this device. */
+function cacheRoomStatus(channelId: string, status: E2eeRoomStatus): E2eeRoomStatus {
+	const prior = cachedRoomStatus(channelId);
+	// E2EE has no downgrade endpoint. Never let a stale/lying disabled
+	// response erase a locally observed encrypted-room boundary.
+	if (prior?.enabled && !status.enabled) return prior;
+	try { safeLocalSet(roomStatusStorageKey(channelId), JSON.stringify(status)); }
+	catch (error) {
+		// No room left in this browser. The one thing it must not forget is that a conversation is encrypted.
+		if (status.enabled && !prior?.enabled) throw error;
 	}
-	safeLocalSet(roomStatusStorageKey(channelId), JSON.stringify(status));
+	return status;
 }
 
 function cachedRoomStatus(channelId: string): E2eeRoomStatus | null {
@@ -547,10 +549,8 @@ export async function getE2eeRoomStatus(channelId: string, allowCached = true): 
 	try {
 		const response = await authorizedFetch(`/api/e2ee/channels/${encodeURIComponent(channelId)}`);
 		const status = await responseJson(response) as E2eeRoomStatus;
-		cacheRoomStatus(channelId, status);
-		// cacheRoomStatus rejects a disabled response after this device has
-		// observed encryption. Return that pinned boundary to callers too.
-		return cachedRoomStatus(channelId) ?? status;
+		if (typeof status?.enabled !== 'boolean') throw new Error('The answer does not say whether this conversation is encrypted.');
+		return cacheRoomStatus(channelId, status);
 	} catch (error) {
 		if (allowCached) {
 			const cached = cachedRoomStatus(channelId);
