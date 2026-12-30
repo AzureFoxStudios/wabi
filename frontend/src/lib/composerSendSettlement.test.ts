@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { ComposerDraftMemory } from './composerDrafts';
 import { sendComposerBatch } from './composerSendBatch';
-import { captureDraft, settleComposerEdit, settleComposerUpload } from './composerSendSettlement';
+import { captureDraft, settleComposerEdit, settleComposerExtra, settleComposerUpload } from './composerSendSettlement';
 import type { ComposerDraft } from './composerDraftState';
 
 const attachment = () => new File(['same bytes'], 'attachment.txt', { type: 'text/plain', lastModified: 1 });
 const draft = (files: File[]): ComposerDraft => ({ text: 'caption', gifCaption: '', entities: [], files,
-  spoiler: true, createAlbum: true, albumName: 'Submitted album',
+  spoiler: true, createAlbum: true, albumName: 'Submitted album', album: { id: 7, name: 'Trips' },
   reply: { id: 'submitted-reply' } as ComposerDraft['reply'], editing: null });
 
 describe('attachment handoff settlement', () => {
@@ -17,8 +17,7 @@ describe('attachment handoff settlement', () => {
     expect(settled.text).toBe('');
     expect(settled.reply).toBeNull();
     expect(settled.spoiler).toBe(false);
-    expect(settled.createAlbum).toBe(false);
-    expect(settled.albumName).toBe('');
+    expect(settled).toMatchObject({ createAlbum: false, albumName: '', album: null });
     expect(submitted.files.length).toBe(1);
   });
 
@@ -41,7 +40,9 @@ describe('attachment handoff settlement', () => {
     const settled = settleComposerUpload({ ...submitted, files: [...submitted.files, appended] }, submitted, false);
     expect(settled.files).toEqual([appended]);
     expect(settled.spoiler).toBe(true);
-    expect(settled.createAlbum).toBe(true);
+    expect(settled).toMatchObject({ createAlbum: true, album: { id: 7 } });
+    // Another album was chosen while the files went up.
+    expect(settleComposerUpload({ ...submitted, album: null }, submitted, true)).toMatchObject({ files: [], createAlbum: true });
   });
 
   test('a pending attachment blocks the remounted editor and settles its files after acceptance', async () => {
@@ -94,7 +95,7 @@ describe('a photo or recording from its own dialog', () => {
     const sent = captureDraft(waiting, recording);
     expect(sent.files[0]).toBe(recording);
     expect(sent.files.length).toBe(1);
-    expect(sent).toMatchObject({ text: '', reply: null, createAlbum: false });
+    expect(sent).toMatchObject({ text: '', reply: null, createAlbum: false, album: null });
     // The card is covered, so the photo taken for it is too.
     expect(sent.spoiler).toBe(true);
     expect(settleComposerUpload({ ...waiting, files: [...waiting.files, recording] }, sent, true)).toEqual(waiting);
@@ -126,6 +127,25 @@ test('files that still wait in the card stay covered when the ones before them h
   const submitted = draft([attachment()]);
   const later = attachment();
   expect(settleComposerUpload({ ...submitted, files: [...submitted.files, later] }, submitted, true)).toMatchObject({ files: [later], spoiler: true });
+});
+
+describe('a GIF or a sticker', () => {
+  const sent = { replyId: 'submitted-reply', spoiler: true, clearSpoiler: true };
+
+  test('takes the words that went along, and their cover', () => {
+    expect(settleComposerExtra(draft([]), { ...sent, text: 'caption' })).toMatchObject({ text: '', reply: null, spoiler: false });
+    expect(settleComposerExtra({ ...draft([]), text: '', gifCaption: 'look' }, { ...sent, gifCaption: 'look' })).toMatchObject({ gifCaption: '', spoiler: false });
+  });
+
+  test('leaves what waits its words and its cover', () => {
+    const card = draft([attachment()]);
+    expect(settleComposerExtra(card, sent)).toMatchObject({ files: card.files, text: 'caption', spoiler: true });
+    expect(settleComposerExtra({ ...card, text: '' }, sent).spoiler).toBe(true);
+    // Its writer went on while it was on its way.
+    expect(settleComposerExtra({ ...draft([]), text: 'caption, and more' }, { ...sent, text: 'caption' })).toMatchObject({ text: 'caption, and more', reply: null, spoiler: true });
+    // In a room that covers everything the mark stays anyway.
+    expect(settleComposerExtra({ ...draft([]), text: '' }, { ...sent, clearSpoiler: false }).spoiler).toBe(true);
+  });
 });
 
 describe('an edit in the message box', () => {

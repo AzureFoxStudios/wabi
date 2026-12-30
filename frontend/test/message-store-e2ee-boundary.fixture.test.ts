@@ -21,6 +21,7 @@ mock.module('../src/lib/socketConnection', () => ({
 	connected: connection
 }));
 mock.module('$lib/wabidb', () => ({ getWabiDB: () => localQueue }));
+mock.module('../src/lib/api/channelAccess', () => ({ ensureChannelMembership: async () => {}, fetchChannel: async () => new Response('{}') }));
 mock.module('../src/lib/groupAccess', () => ({
 	groupMembership: {
 		acceptsContent: () => true,

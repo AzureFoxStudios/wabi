@@ -7,6 +7,14 @@ import { getServerUrl } from '$lib/serverUrl';
 export interface GameContext { server: string; userId: string; generation: number; token: string | null }
 /** Only the callable HTTP interface is required; Bun's optional fetch.preconnect is not. */
 export type GameFetch = (input: string, init?: RequestInit) => Promise<Response>;
+/** No answer, or none from Wabi. The message is for the log; `key` names the words for people. */
+export class NoGamesAnswer extends Error {
+  readonly key: 'games_ws.no_answer' | 'games_ws.not_confirmed';
+  constructor(reading: boolean) {
+    super(reading ? 'Could not load games.' : 'Could not confirm the result; reload before retrying a save.');
+    this.key = reading ? 'games_ws.no_answer' : 'games_ws.not_confirmed';
+  }
+}
 export function createGameClient(context: () => GameContext, fetcher: GameFetch = fetch) {
   // Capture primitives, not the caller's mutable context object.
   const origin = { ...context() }; const controllers = new Set<AbortController>(); let disposed = false;
@@ -36,9 +44,7 @@ export function createGameClient(context: () => GameContext, fetcher: GameFetch 
         return payload as T;
       } catch (error) {
         if (!active()) throw new Error('Session changed. Response discarded.');
-        if (controller.signal.aborted || error instanceof TypeError) throw new Error(method==='GET'
-          ? 'Could not load games. Check your connection.'
-          : 'Could not confirm the result. Your draft remains here; reload before retrying a save.');
+        if (controller.signal.aborted || error instanceof TypeError) throw new NoGamesAnswer(method==='GET');
         throw error;
       } finally {clearTimeout(timer);controllers.delete(controller);}
     },

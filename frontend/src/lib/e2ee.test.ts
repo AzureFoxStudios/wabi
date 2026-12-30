@@ -338,6 +338,14 @@ test('an older "not encrypted" counts without a line, but not beside an answer t
 	await expect(send()).rejects.toThrow('Failed to fetch');
 });
 
+test('a private chat where everybody is ready but nobody has been says so, and one that waits for people says that', async () => {
+	const waits = { enabled: false, epoch: 0, pendingDefault: true };
+	setStatus({ ...waits, missingUserIds: [] });
+	await expect(send()).rejects.toThrow('It starts when this conversation is opened.');
+	setStatus({ ...waits, missingUserIds: [9] });
+	await expect(send()).rejects.toThrow('Wait for participants');
+});
+
 /** The server turns encryption on when `asked` is over; without it the request gets no answer. */
 async function whileTurningOn<T>(asked: Promise<unknown> | null, run: () => Promise<T>): Promise<T> {
 	const original = (globalThis as any).fetch;

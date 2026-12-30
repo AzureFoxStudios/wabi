@@ -12,6 +12,12 @@ interface AlbumViewPrefs {
 
 const ALBUM_VIEW_PREFS_KEY = 'wabi.mediaAlbums.viewPrefs.v1';
 
+/** The pictures on an album's card are as good as this: another value, and there may be others by now. */
+export const albumState = ({ updatedAt, itemCount }: MediaAlbum): string => `${updatedAt}:${itemCount}`;
+/** Albums whose card has no pictures yet, or some from before the album changed (`states`: what it was when they were fetched). */
+export const cardsToFill = (albums: MediaAlbum[], pictures: Record<number, unknown>, states: Record<number, string>): MediaAlbum[] =>
+	albums.filter((album) => !pictures[album.id] || states[album.id] !== albumState(album)).slice(0, 18);
+
 export function sanitizeAlbumSortMode(value: unknown): AlbumItemSortMode {
 	if (value === 'manual') return 'manual';
 	if (value === 'oldest') return 'oldest';

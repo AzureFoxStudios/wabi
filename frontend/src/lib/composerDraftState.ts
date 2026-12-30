@@ -4,10 +4,13 @@ import { groupContext, groupMembership } from './groupAccess';
 import { getServerUrl, normalizeServerUrl } from './serverUrl';
 import { currentUser } from './presenceIdentity';
 import type { Message, MessageEntity } from './socket-types';
+import type { MediaAlbum } from './api';
 
 export type ComposerDraft = {
   text: string; gifCaption: string; entities: MessageEntity[];
   files: File[]; spoiler: boolean; createAlbum: boolean; albumName: string;
+  /** The album the files go into. Null for a new one called `albumName`. */
+  album: Pick<MediaAlbum, 'id' | 'name'> | null;
   reply: Message | null; editing: Message | null;
 };
 export function composerDraftRealm(): string | null {

@@ -815,7 +815,8 @@ export async function encryptMessageForChannel(
 	await turnedOn(channelId);
 	let status = await getE2eeRoomStatus(channelId);
 	if (!status.enabled) {
-		if (status.pendingDefault) throw new Error('Encryption is pending. Wait for participants to prepare their devices, or explicitly choose server-readable messages.');
+		// With every device ready it starts when somebody opens the conversation (dm/dmE2eeState.ts). Forwarding and sharing do not open it.
+		if (status.pendingDefault) throw new Error(status.missingUserIds.length ? 'Encryption is pending. Wait for participants to prepare their devices, or explicitly choose server-readable messages.' : 'Encryption is pending. It starts when this conversation is opened.');
 		if (status.serverReadableSelected && !status.serverReadableAllowedByMe) throw new Error('Confirm server-readable messages on your own device before sending.');
 		return null;
 	}

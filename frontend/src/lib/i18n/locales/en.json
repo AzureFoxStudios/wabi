@@ -591,6 +591,7 @@
     "opening_encrypted": "Opening this message",
     "no_crypto_send": "This browser can't encrypt here, because the address starts with http. Nothing was sent.",
     "no_crypto_edit": "This browser can't encrypt here, because the address starts with http. The message was not changed.",
+    "open_first_send": "Encryption starts once somebody opens this conversation. Nothing was sent. Open it, then try again.",
     "no_crypto_locked_text": "It has experimental encryption, and that doesn't work on an address that starts with http. Use a device you've read it on before: a new one only opens what is sent after it was added.",
     "no_crypto_browser": "This browser doesn't have what experimental encryption needs. Use another browser, or the Wabi app on a computer."
   },
@@ -4877,6 +4878,8 @@
   },
   "games_ws": {
     "could_not_complete": "Could not complete this action.",
+    "no_answer": "The server did not answer, so Games could not be loaded. Check your connection.",
+    "not_confirmed": "The server did not answer, so this may or may not have worked. What you changed is still here. Reload before you save again.",
     "confirm_discard_reload": "Discard your unsaved game edits and reload?",
     "confirm_discard": "Discard unsaved game changes?",
     "already_on_board": "That game is already on your board.",
@@ -10317,7 +10320,8 @@
     "note": "Add a few words (optional)",
     "share_title": "Share to a channel",
     "share": "Share",
-    "not_sent": "That was not sent. Try again."
+    "not_sent": "That was not sent. Try again.",
+    "not_opened": "That channel couldn't be opened, so nothing was sent. Try again."
   },
   "ask": {
     "name": "Name",

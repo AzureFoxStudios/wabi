@@ -14,21 +14,24 @@
 	export let roomId: string | null = null;
 
 	$: from = roomId || $currentChannel;
+	$: roomHides = Boolean($channels.find((channel) => channel.id === from)?.forceSpoiler);
+
+	const WHY: Record<string, string> = { files_stay: 'forward_dialog.file_stays', closed: 'channel_picker.not_opened' };
 
 	async function forwardTo(channelId: string) {
 		if (!message) return;
 		const sent = message;
-		const result = await forwardMessage(channelId, sent).catch((error) => { console.warn('[forward] not sent:', error); return null; });
+		const result = await forwardMessage(channelId, sent, roomHides).catch((error) => { console.warn('[forward] not sent:', error); return null; });
 		if (result?.ok) {
 			if (result.queuedOffline) showToast($_('delivery.queued'), 'info');
 			// On a slow line the person may have closed it meanwhile, and opened it for another message.
 			if (message === sent) visible = false;
 		}
 		// Kept open, so the choice is not lost.
-		else if (!result?.told) showToast($_(result?.reason === 'files_stay' ? 'forward_dialog.file_stays' : 'channel_picker.not_sent'), 'error');
+		else if (!result?.told) showToast($_(WHY[result?.reason ?? ''] ?? 'channel_picker.not_sent'), 'error');
 	}
 
-	$: state = message ? quoteState(message, $isCovered, Boolean($channels.find((channel) => channel.id === from)?.forceSpoiler)) : 'open';
+	$: state = message ? quoteState(message, $isCovered, roomHides) : 'open';
 	$: what = state === 'sealed' ? $_('messages.opening_encrypted') : state === 'covered' ? $_('gallery.spoiler')
 		: quotedWords(message?.text || message?.fileName).replace(/\s+/g, ' ').trim().slice(0, 160);
 </script>

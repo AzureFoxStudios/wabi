@@ -25,3 +25,10 @@ test('Enter saves an edit before it sends the files beside it', () => {
 	expect(submit.indexOf('uploadSelectedFiles()')).toBeLessThan(submit.indexOf('editMessage('));
 	expect(composer).toMatch(/const sendLabel = \$derived\(editingMessage && messageInput\.trim\(\) \? \$_\('common\.save'\)/);
 });
+
+test('files that are not going up stay in their card, and “Remove all” there leaves the ones that are', () => {
+	expect(composer).toContain('const waitingPreviews = $derived(filePreviews.filter(({ file }) => !goingUp.includes(file)));');
+	expect(composer).toContain('{#if waitingPreviews.length > 0}<FileUploadPreview filePreviews={waitingPreviews}');
+	expect(composer).toContain('onCancelUpload={() => { waitingFiles.forEach(removeFile); noAlbum(); }}');
+	expect(between('async function uploadDraft(', 'function stopUpload(')).toContain('goingUp = submitted.files;');
+});

@@ -591,6 +591,7 @@
     "opening_encrypted": "Abriendo este mensaje",
     "no_crypto_send": "Este navegador no puede cifrar aquí, porque la dirección empieza por http. No se ha enviado nada.",
     "no_crypto_edit": "Este navegador no puede cifrar aquí, porque la dirección empieza por http. El mensaje no ha cambiado.",
+    "open_first_send": "El cifrado empieza cuando alguien abre esta conversación. No se envió nada. Ábrela y vuelve a intentarlo.",
     "no_crypto_locked_text": "Tiene cifrado experimental, y eso no funciona en una dirección que empieza por http. Usa un dispositivo en el que ya la hayas leído: uno nuevo solo abre lo que se envíe después de añadirlo.",
     "no_crypto_browser": "A este navegador le falta lo que necesita el cifrado experimental. Usa otro navegador o la app de Wabi en un ordenador."
   },
@@ -4877,6 +4878,8 @@
   },
   "games_ws": {
     "could_not_complete": "No se pudo completar esta acción.",
+    "no_answer": "El servidor no respondió, así que no se pudo cargar Juegos. Revisa tu conexión.",
+    "not_confirmed": "El servidor no respondió, así que no se sabe si funcionó. Tus cambios siguen aquí. Recarga antes de volver a guardar.",
     "confirm_discard_reload": "¿Descartar tus cambios de juegos sin guardar y recargar?",
     "confirm_discard": "¿Descartar los cambios de juegos sin guardar?",
     "already_on_board": "Ese juego ya está en tu tablero.",
@@ -10317,7 +10320,8 @@
     "note": "Añade unas palabras (opcional)",
     "share_title": "Compartir en un canal",
     "share": "Compartir",
-    "not_sent": "No se envió. Inténtalo de nuevo."
+    "not_sent": "No se envió. Inténtalo de nuevo.",
+    "not_opened": "No se pudo abrir ese canal, así que no se envió nada. Inténtalo de nuevo."
   },
   "ask": {
     "name": "Nombre",

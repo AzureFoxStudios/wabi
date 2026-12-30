@@ -29,8 +29,8 @@ describe('game request ownership',()=>{
   test('an answer that is not from Wabi is a line that failed, not a riddle',async()=>{
     const answer=(body:string,status:number)=>createGameClient(initial,(async()=>new Response(body,{status})) as unknown as typeof fetch);
     for(const [body,status] of [['<html>Bad gateway</html>',502],['',502],['<html>Hello</html>',200]] as const) {
-      await expect(answer(body,status).request('/games/me')).rejects.toThrow('Could not load games');
-      await expect(answer(body,status).request('/games/me','PUT',{})).rejects.toThrow('reload before retrying');
+      await expect(answer(body,status).request('/games/me')).rejects.toMatchObject({key:'games_ws.no_answer'});
+      await expect(answer(body,status).request('/games/me','PUT',{})).rejects.toMatchObject({key:'games_ws.not_confirmed'});
     }
     // Refused for certain: nothing was saved.
     await expect(answer('Not Found',404).request('/games/me')).rejects.toMatchObject({message:'Request failed (404)',status:404});
