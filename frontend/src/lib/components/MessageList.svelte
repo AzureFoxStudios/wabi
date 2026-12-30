@@ -57,6 +57,7 @@
 	} from '$lib/accessibility';
 	import '$lib/prism-theme.css';
 	import { spoilerKeepsClick } from './message/spoilerClick';
+	import { saveAttachment, saveBlob } from './message/attachmentDownload';
 	import { isCovered, uncover } from '$lib/spoilers';
 	import { quotedWords, quoteState } from '$lib/messageQuote';
 	import { longpress } from '$lib/actions/longpress';
@@ -907,17 +908,11 @@
 
 	async function handleDownload() {
 		if (!contextMenuMessage) return;
-		try {
-			const attachmentItems = getMessageAttachmentActionItems(contextMenuMessage);
-			const selectedItems = await selectAttachmentActionItems(attachmentItems);
-			if (!selectedItems || selectedItems.length === 0) return;
-			for (const item of selectedItems) {
-				await downloadAttachment(item.fileUrl, item.fileName, item.attachmentEncryption);
-			}
-		} catch (error) {
-			console.error('Download failed:', error);
+		// The room the files are from: another one may be open by the time they are here.
+		const channelId = activeChannelId;
+		for (const item of (await selectAttachmentActionItems(getMessageAttachmentActionItems(contextMenuMessage))) ?? []) {
+			await downloadAttachment(item.fileUrl, item.fileName, item.attachmentEncryption, channelId);
 		}
-		contextMenuVisible = false;
 	}
 
 	/** What was covered in the conversation stays covered where it is copied to. */
@@ -1676,58 +1671,15 @@
 		return attachment?.attachmentEncryption?.scheme === 'dm-e2ee-v1' && !!attachment?.attachmentEncryption?.iv;
 	}
 
-	async function downloadAttachment(
-		fileUrl: string,
-		fileName: string,
-		attachmentEncryption?: { scheme: 'dm-e2ee-v1'; iv: string; mimeType?: string; originalSize?: number }
-	): Promise<void> {
-		const resolvedUrl = getFileUrl(fileUrl);
-		const blobDownload = await downloadWithBoosters(resolvedUrl);
-
-		if (!attachmentEncryption || attachmentEncryption.scheme !== 'dm-e2ee-v1') {
-			const blob = blobDownload;
-			const url = window.URL.createObjectURL(blob);
-			const link = document.createElement('a');
-			link.href = url;
-			link.download = fileName;
-			document.body.appendChild(link);
-			link.click();
-			document.body.removeChild(link);
-			window.URL.revokeObjectURL(url);
-			return;
-		}
-
-		if (!activeChannelId) {
-			showToast(get(_)('messages.errors.cannot_decrypt_session'), 'error');
-			return;
-		}
-
-		const encryptedBuffer = await blobDownload.arrayBuffer();
-		let decrypted: Blob | null = null;
-		try {
-			decrypted = await decryptAttachmentBlob(
-				activeChannelId,
-				new Blob([encryptedBuffer]),
-				attachmentEncryption
-			);
-		} catch (error) {
-			console.error('Attachment decrypt failed:', error);
-			decrypted = null;
-		}
-		if (!decrypted) {
-			showToast(get(_)('messages.errors.decrypt_failed'), 'error');
-			return;
-		}
-
-		const url = window.URL.createObjectURL(decrypted);
-		const link = document.createElement('a');
-		link.href = url;
-		link.download = fileName;
-		document.body.appendChild(link);
-		link.click();
-		document.body.removeChild(link);
-		window.URL.revokeObjectURL(url);
+	function downloadAttachment(fileUrl: string, fileName: string, attachmentEncryption?: MessageAttachmentActionItem['attachmentEncryption'], channelId = activeChannelId): Promise<void> {
+		return saveAttachment({ fileUrl: getFileUrl(fileUrl), fileName, attachmentEncryption }, {
+			fetchBlob: downloadWithBoosters,
+			decrypt: (blob, encryption) => decryptAttachmentBlob(channelId, blob, encryption),
+			save: saveBlob,
+			say: (key) => showToast(get(_)(key), 'error')
+		});
 	}
+
 	function getReplyToMessage(replyToId?: string): Message | undefined {
 		if (!replyToId) return undefined;
 		// Fast path: the memoized visible-list index (t_14d68056).

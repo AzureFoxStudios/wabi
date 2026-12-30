@@ -446,7 +446,6 @@
       "more": "More"
     },
     "errors": {
-      "cannot_decrypt_session": "This attachment can’t be decrypted in this session.",
       "decrypt_failed": "Couldn’t decrypt this attachment."
     },
     "media": {

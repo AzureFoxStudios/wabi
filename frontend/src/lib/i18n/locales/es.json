@@ -446,7 +446,6 @@
       "more": "Más"
     },
     "errors": {
-      "cannot_decrypt_session": "Este adjunto no se puede descifrar en esta sesión.",
       "decrypt_failed": "No se pudo descifrar este adjunto."
     },
     "media": {
