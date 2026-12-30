@@ -1,16 +1,16 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
-	import { activeTransfers, incomingFileOffers, isTerminalStatus, transferHistory, transfersTab, transferSize } from '$lib/fileTransfers';
+	import { activeTransfers, incomingFileOffers, isTerminalStatus, transferHistory, transfersTab, transferSize, type TransferPerson } from '$lib/fileTransfers';
+	import { getUserIdentityKey } from '$lib/localNicknames';
 	import {
-		transferSettings,
 		acceptFileTransfer,
 		rejectFileTransfer,
 		cancelTransfer,
 		pauseTransfer,
 		resumeTransfer,
-		restartTransfer,
-		type TransferSettings
+		restartTransfer
 	} from '$lib/p2pFileTransfer';
+	import { alwaysAcceptFrom, askAgainAbout, atOnce, changeTransferSettings, transferSettings } from '$lib/transferSettings';
 	import TransferCard from './TransferCard.svelte';
 	import Icon from './ui/Icon.svelte';
 	import Switch from './ui/Switch.svelte';
@@ -44,15 +44,24 @@
 		if (!$incomingFileOffers.length) $transfersTab = 'active';
 	}
 
-	function handleSettingsChange(field: keyof TransferSettings, value: boolean | number) {
-		transferSettings.update((s) => ({ ...s, [field]: value }));
+	/** What they have on the list already, and everything after it. */
+	function acceptAlways({ id }: TransferPerson) {
+		alwaysAcceptFrom(id);
+		for (const offer of incoming) if (offer.person.id === id) accept(offer.id);
 	}
 
-	/** Trusted senders by name; an id with no known person stays readable instead of a raw id. */
-	function trustedName(id: string): string {
-		const person = [...$serverMembers, ...$users].find((user) => String(user.dbUserId ?? '') === id || user.id === id || user.username === id);
-		return person?.username || $_('transfer_center.someone');
+	/** The field shows what holds, also after a number that is none. */
+	function setAtOnce(field: 'maxSimultaneousDownloads' | 'maxSimultaneousUploads', input: HTMLInputElement) {
+		const count = atOnce(input.valueAsNumber);
+		changeTransferSettings({ [field]: count });
+		input.value = String(count);
 	}
+
+	/** By name; somebody who is not known here stays readable instead of a number. */
+	$: trusted = settings.autoAcceptUsers.map((id) => ({
+		id,
+		name: [...$serverMembers, ...$users].find((user) => getUserIdentityKey(user) === id)?.username || $_('transfer_center.someone')
+	}));
 </script>
 
 <div class="transfers">
@@ -77,6 +86,7 @@
 						<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => rejectFileTransfer(offer.id)} title={$_('transfer_center.decline_title')}>{$_('transfer_center.reject')}</button>
 						<button type="button" class="w-btn w-btn--sm" on:click={() => accept(offer.id)} title={$_('transfer_center.accept_title')}>{$_('transfer_center.download')}</button>
 					</div>
+					<button type="button" class="w-btn w-btn--quiet w-btn--sm always" on:click={() => acceptAlways(offer.person)}>{$_('transfer_center.always_from', { values: { name: offer.person.name } })}</button>
 				</article>
 			{:else}
 				<p class="none">{$_('transfer_center.no_offers')}</p>
@@ -97,25 +107,27 @@
 			<h3 class="w-kicker">{$_('transfer_center.settings_heading')}</h3>
 			<div class="setting">
 				<span id="transfer-ask">{$_('transfer_center.ask_before')}</span>
-				<Switch labelledby="transfer-ask" checked={settings.askEveryTime} onchange={(on) => handleSettingsChange('askEveryTime', on)} />
+				<Switch labelledby="transfer-ask" checked={settings.askEveryTime} onchange={(askEveryTime) => changeTransferSettings({ askEveryTime })} />
 			</div>
 			<div class="setting">
 				<span id="transfer-trusted">{$_('transfer_center.auto_trusted')}</span>
-				<Switch labelledby="transfer-trusted" checked={settings.autoAcceptTrusted} onchange={(on) => handleSettingsChange('autoAcceptTrusted', on)} />
+				<Switch labelledby="transfer-trusted" checked={settings.autoAcceptTrusted} disabled={!settings.askEveryTime} onchange={(autoAcceptTrusted) => changeTransferSettings({ autoAcceptTrusted })} />
 			</div>
+			<p class="none">{$_('transfer.ip_note')}</p>
 			<label class="setting">
 				<span>{$_('transfer_center.max_downloads')}</span>
-				<input class="w-field" type="number" min="1" max="10" value={settings.maxSimultaneousDownloads} on:change={(e) => handleSettingsChange('maxSimultaneousDownloads', Math.max(1, Math.min(10, parseInt(e.currentTarget.value) || 1)))} />
+				<input class="w-field" type="number" min="1" max="10" value={settings.maxSimultaneousDownloads} on:change={(e) => setAtOnce('maxSimultaneousDownloads', e.currentTarget)} />
 			</label>
 			<label class="setting">
 				<span>{$_('transfer_center.max_uploads')}</span>
-				<input class="w-field" type="number" min="1" max="10" value={settings.maxSimultaneousUploads} on:change={(e) => handleSettingsChange('maxSimultaneousUploads', Math.max(1, Math.min(10, parseInt(e.currentTarget.value) || 1)))} />
+				<input class="w-field" type="number" min="1" max="10" value={settings.maxSimultaneousUploads} on:change={(e) => setAtOnce('maxSimultaneousUploads', e.currentTarget)} />
 			</label>
 			<p class="none">{$_('transfer_center.settings_note')}</p>
 
 			<h3 class="w-kicker">{$_('transfer_center.trusted_title')}</h3>
-			{#each settings.autoAcceptUsers as userId (userId)}
-				<p class="setting" title={userId}>{trustedName(userId)}</p>
+			{#each trusted as person (person.id)}
+				{@const remove = $_('common.remove_named', { values: { name: person.name } })}
+				<p class="setting">{person.name}<button type="button" class="w-ibtn w-ibtn--sm" title={remove} aria-label={remove} on:click={() => askAgainAbout(person.id)}><Icon name="x" size={16} /></button></p>
 			{:else}
 				<p class="none">{$_('transfer_center.trusted_empty')}</p>
 			{/each}
@@ -220,6 +232,18 @@
 	.acts .w-btn--quiet {
 		order: 2;
 	}
+	/* Its words stand under the name of the file. A long name goes on in the next line instead of out of the panel. */
+	.always {
+		grid-column: 2;
+		justify-self: start;
+		height: auto;
+		max-width: 100%;
+		margin-left: -10px;
+		padding-block: 5px;
+		overflow-wrap: anywhere;
+		text-align: left;
+		white-space: normal;
+	}
 	h3 {
 		margin: 0;
 		padding: 20px 0 8px;
@@ -234,6 +258,7 @@
 		margin: 0;
 		border-bottom: var(--w-bw) solid var(--w-line);
 		font: var(--w-t-ui);
+		overflow-wrap: anywhere;
 	}
 	.setting input {
 		width: 64px;

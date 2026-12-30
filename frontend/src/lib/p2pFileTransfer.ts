@@ -9,7 +9,7 @@
  * this device is known: the server drops what overtakes an offer, and the other person takes their time.
  * Once the two are connected the server is not needed any more, so everything after that is said there.
  */
-import { get, writable } from 'svelte/store';
+import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
 import { onAuthSessionCleared } from './authSession';
 import { livePresenceForUser } from './dmPresentation';
@@ -34,44 +34,12 @@ import type { User } from './socket-types';
 import { connected, socket } from './socketConnectionState';
 import { expressionScope } from './stickers/preferences';
 import { toast, type ToastHandle } from './toast';
+import { acceptsWithoutAsking, transferSettings } from './transferSettings';
 import { buildRTCConfig, prefetchTurnCredentials } from './turnConfig';
 import { saveToComputer } from './workspaces/fileExport';
 import { exportFileName } from './workspaces/fileExportCore';
 
 export { incomingFileOffers, transferHistory };
-
-export interface TransferSettings {
-	askEveryTime: boolean;
-	autoAcceptTrusted: boolean;
-	autoAcceptUsers: string[];
-	maxSimultaneousDownloads: number;
-	maxSimultaneousUploads: number;
-}
-
-/** Local transfer settings (UI scaffold — no server policy) */
-export const transferSettings = writable<TransferSettings>({
-	askEveryTime: true,
-	autoAcceptTrusted: false,
-	autoAcceptUsers: [],
-	maxSimultaneousDownloads: 3,
-	maxSimultaneousUploads: 3
-});
-
-// Persist settings to localStorage
-if (typeof localStorage !== 'undefined') {
-	try {
-		const saved = localStorage.getItem('wabi-transfer-settings');
-		if (saved) {
-			const parsed = JSON.parse(saved) as TransferSettings;
-			transferSettings.set(parsed);
-		}
-	} catch { /* ignore */ }
-	transferSettings.subscribe((s) => {
-		try {
-			localStorage.setItem('wabi-transfer-settings', JSON.stringify(s));
-		} catch { /* ignore */ }
-	});
-}
 
 const CHUNK_SIZE = 64 * 1024;
 /** With more than this waiting to leave, the next piece is not read yet. */
@@ -120,6 +88,12 @@ interface Run {
 	by?: string;
 	answered: boolean;
 	open: boolean;
+	/** The other side can take it. */
+	ready: boolean;
+	/** It has one of the places: only so many move at once. */
+	placed: boolean;
+	/** It has none, and both sides know. */
+	waiting: boolean;
 	paused: boolean;
 	/** The last piece has left; the other side says when it is there. */
 	sent: boolean;
@@ -150,7 +124,7 @@ function change(id: string, now: Partial<FileTransfer>): void {
 function begin(what: Pick<Run, 'id' | 'way' | 'person' | 'name' | 'size' | 'file' | 'by'>, row: Pick<FileTransfer, 'status' | 'source'>): Run {
 	const run: Run = {
 		...what, scope: get(expressionScope), pc: null, dc: null, moved: 0, out: false, answered: false,
-		open: false, paused: false, sent: false, over: false, late: [], chunks: [], blocks: [], speed: []
+		open: false, ready: what.way === 'receive', placed: false, waiting: false, paused: false, sent: false, over: false, late: [], chunks: [], blocks: [], speed: []
 	};
 	const { id, way, person, name, size } = run;
 	runs.set(id, run);
@@ -171,7 +145,7 @@ function say(to: { id: string; person: TransferPerson; scope: string }, event: '
 const reply = (to: Parameters<typeof say>[0], answer: Answer): boolean => say(to, 'p2p-answer', { answer });
 
 /** To the other side directly. False when the two are not connected. */
-function tell(run: Run, action: 'pause' | 'resume' | 'cancel' | 'received' | 'broken'): boolean {
+function tell(run: Run, action: 'ready' | 'wait' | 'pause' | 'resume' | 'cancel' | 'received' | 'broken'): boolean {
 	if (run.dc?.readyState !== 'open') return false;
 	run.dc.send(JSON.stringify({ type: 'transfer-control', action, transferId: run.id }));
 	return true;
@@ -275,6 +249,7 @@ function end(run: Run, afterWord = false): void {
 	hangUp(run, afterWord);
 	run.chunks = [];
 	run.blocks = [];
+	fillPlaces();
 }
 
 function finish(run: Run, status: Extract<TransferStatus, 'complete' | 'failed' | 'cancelled'>, note?: TransferNote, afterWord = false): void {
@@ -354,13 +329,41 @@ function attach(run: Run, dc: RTCDataChannel): void {
 function opened(run: Run): void {
 	if (run.open) return;
 	run.open = true;
-	clearTimeout(run.limit);
-	change(run.id, { status: 'transferring', note: undefined });
-	if (run.file) void stream(run, run.file);
+	change(run.id, { note: undefined });
+	fillPlaces();
 }
+
+/**
+ * As many move at once as the settings say, each way. The others are connected and wait, the oldest
+ * goes first. Who receives says that there is a place, and then the sender starts when it has one too.
+ */
+function fillPlaces(): void {
+	const { maxSimultaneousDownloads, maxSimultaneousUploads } = get(transferSettings);
+	for (const [way, most] of [['receive', maxSimultaneousDownloads], ['send', maxSimultaneousUploads]] as const) {
+		const all = [...runs.values()].filter((run) => run.way === way && run.open);
+		let free = most - all.filter((run) => run.placed).length;
+		for (const run of all) {
+			if (run.placed || run.paused || !run.ready) continue;
+			free -= 1;
+			if (free >= 0) {
+				run.placed = true;
+				if (run.file) void stream(run, run.file);
+				else tell(run, 'ready');
+			} else if (!run.waiting) {
+				run.waiting = true;
+				clearTimeout(run.limit);
+				change(run.id, { status: 'pending' });
+				tell(run, 'wait');
+			}
+		}
+	}
+}
+transferSettings.subscribe(fillPlaces);
 
 /** What the other device says. */
 function hear(run: Run, text: string): void {
+	// From the first word on they do their part. An older page says none, and then the time runs out.
+	clearTimeout(run.limit);
 	let said: { type?: unknown; action?: unknown; fileName?: unknown } | null;
 	try {
 		said = JSON.parse(text);
@@ -368,9 +371,18 @@ function hear(run: Run, text: string): void {
 		return;
 	}
 	switch (said?.type === 'transfer-control' ? said.action : said?.type) {
+		case 'ready':
+			run.ready = true;
+			fillPlaces();
+			break;
+		case 'wait':
+			change(run.id, { status: 'pending' });
+			break;
 		case 'file-meta':
+			if (run.way !== 'receive') break;
 			// The offered name is the one they accepted; only where none was offered does it come from here.
-			if (run.way === 'receive' && !run.name) change(run.id, { fileName: (run.name = exportFileName(String(said?.fileName ?? ''))) });
+			run.name ||= exportFileName(String(said?.fileName ?? ''));
+			change(run.id, { status: 'transferring', fileName: run.name });
 			break;
 		case 'file-complete':
 			if (run.way === 'receive') void arrived(run);
@@ -411,6 +423,7 @@ function progress(run: Run): void {
 
 /** Sends piece by piece, as fast as the line takes it. */
 async function stream(run: Run, file: File): Promise<void> {
+	change(run.id, { status: 'transferring' });
 	run.dc?.send(JSON.stringify({ type: 'file-meta', fileName: file.name, fileSize: file.size, transferId: run.id }));
 	while (run.moved < run.size) {
 		while (!run.over && (run.paused || run.dc!.bufferedAmount > LINE_FULL)) await new Promise<void>((wake) => { run.wake = wake; });
@@ -449,13 +462,15 @@ async function arrived(run: Run): Promise<void> {
 	else finish(run, saved === 'cancelled' ? 'cancelled' : 'complete');
 }
 
-/** Either side can pause it, and either can let it go on. */
+/** Either side can pause it, and either can let it go on. Its place is free meanwhile; when it goes on, it goes on at once. */
 function rest(run: Run, paused: boolean): void {
-	if (run.sent) return;
+	if (run.sent || run.paused === paused) return;
 	run.paused = paused;
+	run.placed = !paused;
 	run.speed = [];
 	change(run.id, { status: paused ? 'paused' : 'transferring', speedBytesPerSec: undefined });
 	run.wake?.();
+	fillPlaces();
 }
 
 // ---- what a person does
@@ -482,11 +497,14 @@ export async function sendFileP2P(person: TransferPerson, file: File, { nameless
 /** Also when they offer it once more after this: then it got lost. */
 const sayYes = (run: Run): boolean => reply(run, { type: 'answer', sdp: run.pc?.localDescription?.sdp ?? '', by: run.by });
 
+/** Why nothing can be accepted here right now. */
+const cannotAccept = (): string | null => (!hasPeerConnection() ? 'direct_dm.problem.no_webrtc' : !get(socket)?.connected ? 'wb.away' : null);
+
 export async function acceptFileTransfer(id: string): Promise<void> {
 	const offer = get(incomingFileOffers).find((listed) => listed.id === id);
 	if (!offer) return;
 	// The offer stays where it is, to be refused, or accepted when it can work.
-	const cannot = !hasPeerConnection() ? 'direct_dm.problem.no_webrtc' : !get(socket)?.connected ? 'wb.away' : null;
+	const cannot = cannotAccept();
 	if (cannot) return void toast(get(_)(cannot), { tone: 'warning' });
 	unlist(id);
 	const run = begin({ id, way: 'receive', person: offer.person, name: offer.fileName, size: offer.fileSize, by: Math.random().toString(36).slice(2) }, { status: 'connecting' });
@@ -541,7 +559,8 @@ export function restartTransfer(id: string): void {
 
 /** Names of files and people are not for the next person on this device, and nothing goes on without them. */
 onAuthSessionCleared(() => {
-	for (const id of [...runs.keys()]) cancelTransfer(id);
+	// Newest first: no place that gets free is given to one that is over in a moment.
+	for (const id of [...runs.keys()].reverse()) cancelTransfer(id);
 	for (const { id } of get(incomingFileOffers)) unlist(id);
 	activeTransfers.set([]);
 	transferHistory.set([]);
@@ -595,16 +614,21 @@ export function handleP2PIncomingOffer(data: { transferId: string; senderId: str
 	});
 	if (known) return;
 	incomingFileOffers.update((offers) => [...offers, offer]);
+	const unasked = acceptsWithoutAsking(get(transferSettings), offer.person.id) && !cannotAccept();
+	if (unasked) void acceptFileTransfer(id);
 	whenSeen(
-		() => get(incomingFileOffers).some((listed) => listed.id === id),
-		() => announced.set(id, toast(get(_)('transfer.offered', { values: { name: offer.person.name, size: transferSize(offer.fileSize) } }), {
-			action: get(_)('panels.show'),
-			onAction: () => {
-				transfersTab.set('incoming');
-				openRightPanel('transfers');
-			},
-			timeout: 30_000
-		}))
+		() => (unasked ? runs.has(id) : get(incomingFileOffers).some((listed) => listed.id === id)),
+		() => {
+			const said = toast(get(_)(unasked ? 'transfer.coming' : 'transfer.offered', { values: { name: offer.person.name, size: transferSize(offer.fileSize) } }), {
+				action: get(_)('panels.show'),
+				onAction: () => {
+					transfersTab.set(unasked ? 'active' : 'incoming');
+					openRightPanel('transfers');
+				},
+				timeout: unasked ? undefined : 30_000
+			});
+			if (!unasked) announced.set(id, said);
+		}
 	);
 }
 

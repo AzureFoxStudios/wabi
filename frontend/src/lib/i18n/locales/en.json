@@ -5277,6 +5277,7 @@
     "download": "Download",
     "decline_title": "Decline offer",
     "reject": "Reject",
+    "always_from": "Always accept from {name}",
     "no_active": "No active incoming transfers.",
     "no_outgoing": "No outgoing transfers.",
     "no_history": "No transfer history.",
@@ -5287,7 +5288,7 @@
     "max_downloads": "Max simultaneous downloads",
     "max_uploads": "Max simultaneous uploads",
     "trusted_title": "Trusted people (accepted without asking)",
-    "trusted_empty": "No one yet. Files from people you add here are accepted without asking."
+    "trusted_empty": "No one yet. When somebody offers you a file, you can choose to always accept theirs."
   },
   "lore_channel": {
     "upload_default": "Upload via API",
@@ -6250,6 +6251,7 @@
     "retry": "Retry",
     "to": "to {name}",
     "offered": "{name} wants to send you a file ({size}).",
+    "coming": "{name} is sending you a file ({size}).",
     "ip_note": "Connecting directly shows each of you the other's IP address.",
     "waiting_for": "Waiting for {name} to accept.",
     "why_declined": "{name} said no.",

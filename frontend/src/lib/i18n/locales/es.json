@@ -5277,6 +5277,7 @@
     "download": "Descargar",
     "decline_title": "Rechazar oferta",
     "reject": "Rechazar",
+    "always_from": "Aceptar siempre los de {name}",
     "no_active": "No hay transferencias entrantes activas.",
     "no_outgoing": "No hay transferencias salientes.",
     "no_history": "No hay historial de transferencias.",
@@ -5287,7 +5288,7 @@
     "max_downloads": "Máximo de descargas simultáneas",
     "max_uploads": "Máximo de subidas simultáneas",
     "trusted_title": "Personas de confianza (aceptadas sin preguntar)",
-    "trusted_empty": "Todavía nadie. Los archivos de las personas que añadas aquí se aceptan sin preguntar."
+    "trusted_empty": "Todavía nadie. Cuando alguien te ofrezca un archivo, puedes elegir aceptar siempre los suyos."
   },
   "lore_channel": {
     "upload_default": "Subir mediante API",
@@ -6250,6 +6251,7 @@
     "retry": "Reintentar",
     "to": "para {name}",
     "offered": "{name} quiere enviarte un archivo ({size}).",
+    "coming": "{name} te está enviando un archivo ({size}).",
     "ip_note": "Conectar directamente muestra a cada uno la dirección IP del otro.",
     "waiting_for": "Esperando a que {name} acepte.",
     "why_declined": "{name} dijo que no.",

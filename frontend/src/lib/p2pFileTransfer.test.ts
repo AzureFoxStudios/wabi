@@ -19,8 +19,10 @@ const { clearAuthSession } = await import('./authSession');
 const { connected, socket } = await import('./socketConnectionState');
 const { currentUser, users } = await import('./presenceIdentity');
 const { activeTransfers, incomingFileOffers, transferHistory } = await import('./fileTransfers');
+const { toasts } = await import('./toast');
+const { changeTransferSettings } = await import('./transferSettings');
 const transport = await import('./p2pFileTransfer');
-const { cancelTransfer, handleP2PAnswer, handleP2PIceCandidate, handleP2PIncomingOffer, handleP2PRefused, restartTransfer } = transport;
+const { cancelTransfer, handleP2PAnswer, handleP2PIceCandidate, handleP2PIncomingOffer, handleP2PRefused, pauseTransfer, restartTransfer, resumeTransfer } = transport;
 
 const KAI = { id: 'user-2', name: 'kai' };
 const MIRA = { id: 'socket-1', dbUserId: 1, username: 'mira' } as never;
@@ -28,6 +30,8 @@ const kaiIsHere = () => users.set([{ id: 'socket-2', dbUserId: 2, username: 'kai
 const send = (file: File, options?: { nameless?: boolean }) => transport.sendFileP2P(KAI, file, options);
 const accept = (id: string) => transport.acceptFileTransfer(id);
 const reject = (id: string) => transport.rejectFileTransfer(id);
+/** What this person chose; the rest is as it comes. */
+const choose = (change: Parameters<typeof changeTransferSettings>[0] = {}) => changeTransferSettings({ askEveryTime: true, autoAcceptTrusted: false, autoAcceptUsers: [], maxSimultaneousDownloads: 3, maxSimultaneousUploads: 3, ...change });
 
 /** What this device said to the server. */
 let said: { event: string; data: any }[] = [];
@@ -77,15 +81,18 @@ async function offered(what: File, options?: { nameless?: boolean }, runOn: () =
 	peer().gathered();
 	return going;
 }
-/** kai said yes and the two devices are connected. */
+const READY = { type: 'transfer-control', action: 'ready' };
+const RECEIVED = { type: 'transfer-control', action: 'received' };
+/** kai said yes, the two devices are connected, and his has room for it. */
 async function sending(what: File, options?: { nameless?: boolean }): Promise<{ id: string; pc: FakePeer; channel: FakeChannel }> {
 	const id = await offered(what, options);
 	const pc = peer();
 	await answer(id, { type: 'answer', sdp: 'his answer', by: 'phone' });
 	pc.channel!.open();
+	pc.channel!.receive(READY);
 	return { id, pc, channel: pc.channel! };
 }
-/** An offer from kai, accepted here, with his channel open. */
+/** An offer from kai, accepted here, with his channel open. He starts when this device has room for it. */
 async function receiving(id: string, change: Parameters<typeof offer>[1] = {}): Promise<{ pc: FakePeer; channel: FakeChannel }> {
 	offer(id, change);
 	const accepted = accept(id);
@@ -94,7 +101,7 @@ async function receiving(id: string, change: Parameters<typeof offer>[1] = {}): 
 	pc.gathered();
 	await accepted;
 	const channel = pc.arrive();
-	channel.receive({ type: 'file-meta', fileName: 'other.txt', fileSize: 999 });
+	if (channel.words().at(-1)?.action === 'ready') channel.receive({ type: 'file-meta', fileName: 'other.txt', fileSize: 999 });
 	return { pc, channel };
 }
 
@@ -110,6 +117,7 @@ beforeEach(() => {
 	connected.set(true);
 	kaiIsHere();
 	currentUser.set(MIRA);
+	choose();
 });
 afterEach(() => {
 	// Nothing of one test is still on its way in the next.
@@ -140,7 +148,7 @@ describe('a file sent straight to another device', () => {
 		await until(() => channel.words().some((word) => word.type === 'file-complete'));
 		expect(channel.bytes()).toBe(5);
 		expect(row(id)?.status).toBe('verifying');
-		channel.receive({ type: 'transfer-control', action: 'received' });
+		channel.receive(RECEIVED);
 		expect(row(id)?.status).toBe('complete');
 		expect(filed(id)?.status).toBe('complete');
 		expect(pc.connectionState).toBe('closed');
@@ -150,7 +158,7 @@ describe('a file sent straight to another device', () => {
 		const { id, channel } = await sending(file(''));
 		await until(() => channel.words().length > 1);
 		expect(channel.words().map((word) => word.type)).toEqual(['file-meta', 'file-complete']);
-		channel.receive({ type: 'transfer-control', action: 'received' });
+		channel.receive(RECEIVED);
 		expect(row(id)).toMatchObject({ status: 'complete', progress: 1 });
 	});
 
@@ -168,6 +176,7 @@ describe('a file sent straight to another device', () => {
 		await answer(id, { type: 'answer', sdp: 'his answer' });
 		channel.bufferedAmount = 2_000_000;
 		channel.open();
+		channel.receive(READY);
 		await settled();
 		await settled();
 		expect(channel.bytes()).toBe(0);
@@ -369,6 +378,84 @@ describe('a file that comes straight from another device', () => {
 	});
 });
 
+describe('what somebody chose about direct files', () => {
+	const lena = { senderId: 'user-3', senderUsername: 'lena' };
+	const asked = () => get(incomingFileOffers).map(({ id }) => id);
+	const lines = () => { const { current, queued } = toasts.snapshot(); return [current, ...queued].map((line) => line?.message); };
+
+	test('from the people on their list a file comes without a question, and they read that it does', async () => {
+		choose({ autoAcceptTrusted: true, autoAcceptUsers: [KAI.id] });
+		toasts.clear();
+		offer('theirs');
+		offer('somebody else', lena);
+		expect(asked()).toEqual(['somebody else']);
+		expect(lines()).toEqual(['kai is sending you a file (5 B).', 'lena wants to send you a file (5 B).']);
+		await settled();
+		peer().gathered();
+		await settled();
+		expect(words()).toEqual([['user-2', 'answer']]);
+		choose({ askEveryTime: false });
+		offer('from anybody', lena);
+		expect(asked()).toEqual(['somebody else']);
+	});
+
+	test('what cannot be accepted right now is asked as usual', () => {
+		choose({ askEveryTime: false });
+		const { RTCPeerConnection } = globalThis;
+		Reflect.deleteProperty(globalThis, 'RTCPeerConnection');
+		offer('later');
+		Object.assign(globalThis, { RTCPeerConnection });
+		expect(asked()).toEqual(['later']);
+	});
+
+	test('only so many leave at once; the next one goes on by itself', async () => {
+		choose({ maxSimultaneousUploads: 1 });
+		const first = await sending(file('hello'));
+		const second = await sending(file('hello'));
+		await until(() => row(first.id)?.status === 'verifying');
+		expect(second.channel.words()).toMatchObject([{ action: 'wait' }]);
+		expect(row(second.id)?.status).toBe('pending');
+		first.channel.receive(RECEIVED);
+		await until(() => row(second.id)?.status === 'verifying');
+		expect(second.channel.bytes()).toBe(5);
+	});
+
+	test('only so many arrive at once; a pause makes room, and so does a higher number', async () => {
+		choose({ maxSimultaneousDownloads: 1 });
+		const all = [await receiving('one'), await receiving('two'), await receiving('three')];
+		const last = () => all.map(({ channel }) => channel.words().at(-1).action);
+		expect(last()).toEqual(['ready', 'wait', 'wait']);
+		expect(['one', 'two', 'three'].map((id) => row(id)?.status)).toEqual(['transferring', 'pending', 'pending']);
+		pauseTransfer('one');
+		expect(last()).toEqual(['pause', 'ready', 'wait']);
+		// Going on is not waiting again.
+		resumeTransfer('one');
+		expect(row('one')?.status).toBe('transferring');
+		choose({ maxSimultaneousDownloads: 3 });
+		expect(last()).toEqual(['resume', 'ready', 'ready']);
+	});
+
+	test('the one that waits its turn may wait long; a device that connects and says nothing may not', async () => {
+		jest.useFakeTimers();
+		choose({ maxSimultaneousDownloads: 1 });
+		for (const id of ['first', 'second']) {
+			offer(id);
+			void accept(id);
+			await turns();
+			peer().gathered();
+			await turns();
+			const channel = peer().arrive();
+			if (id === 'first') channel.receive({ type: 'file-meta', fileName: 'plan.txt', fileSize: 5 });
+		}
+		const silent = await offered(file('hello'), {}, turns);
+		await answer(silent, { type: 'answer', sdp: 'his answer' });
+		peer().channel!.open();
+		jest.advanceTimersByTime(46_000);
+		expect([row('first')?.status, row('second')?.status]).toEqual(['transferring', 'pending']);
+		expect(row(silent)).toMatchObject({ status: 'failed', note: { key: 'direct_dm.problem.connect_failed' } });
+	});
+});
+
 describe('somebody who goes away while an offer waits', () => {
 	test('hears it again when they come back, and has left after half a minute', async () => {
 		const id = await offered(file('hello'));
@@ -435,7 +522,7 @@ describe('somebody who goes away while an offer waits', () => {
 		expect(listed()).toEqual([]);
 		expect(row(waiting)?.status).toBe('cancelled');
 		await until(() => row(running.id)?.status === 'verifying');
-		running.channel.receive({ type: 'transfer-control', action: 'received' });
+		running.channel.receive(RECEIVED);
 		expect(row(running.id)?.status).toBe('complete');
 		cancelTransfer(waiting);
 		expect(words()).toEqual([['user-2', 'settled']]);

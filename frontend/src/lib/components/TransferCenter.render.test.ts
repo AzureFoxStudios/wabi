@@ -8,7 +8,9 @@ mock.module('$app/environment', () => ({ browser: false, dev: false, building: f
 
 (await import('$lib/i18n')).initI18n();
 const { render } = await import('svelte/server');
-const { activeTransfers, incomingFileOffers } = await import('$lib/fileTransfers');
+const { activeTransfers, incomingFileOffers, transfersTab } = await import('$lib/fileTransfers');
+const { serverMembers } = await import('$lib/presenceIdentity');
+const { alwaysAcceptFrom, changeTransferSettings } = await import('$lib/transferSettings');
 const { default: TransferCenter } = await import('./TransferCenter.svelte');
 const { default: TransferCard } = await import('./TransferCard.svelte');
 
@@ -38,6 +40,7 @@ const source = { file: new File(['x'], 'plan.txt'), nameless: false, scope: '' }
 beforeEach(() => {
 	activeTransfers.set([]);
 	incomingFileOffers.set([]);
+	transfersTab.set('incoming');
 });
 
 describe('Transfers', () => {
@@ -66,6 +69,20 @@ describe('Transfers', () => {
 
 	test('an offer says who and how much, and what accepting shows the other one', () => {
 		incomingFileOffers.set([{ id: 'one', person: { id: 'user-2', name: 'kai' }, fileName: '', fileSize: 2048, offer: { type: 'offer' }, late: [], scope: '' }]);
-		expect(text(html(TransferCenter))).toContain("Connecting directly shows each of you the other's IP address. File 2.0 KB from kai Reject Download");
+		expect(text(html(TransferCenter))).toContain("Connecting directly shows each of you the other's IP address. File 2.0 KB from kai Reject Download Always accept from kai");
+	});
+
+	test('the settings say who comes without a question, and what that shows them', () => {
+		transfersTab.set('settings');
+		serverMembers.set([{ id: 'member-2', dbUserId: 2, username: 'kai' } as never]);
+		alwaysAcceptFrom('user-2');
+		const switches = () => [...html(TransferCenter).matchAll(/role="switch"[^>]*aria-checked="(\w+)"[^>]*/g)].map((match) => [match[1], / disabled/.test(match[0])]);
+		expect(text(html(TransferCenter))).toContain('Trusted people (accepted without asking) kai');
+		expect(text(html(TransferCenter))).toContain("the other's IP address.");
+		expect(html(TransferCenter)).toContain('aria-label="Remove kai"');
+		expect(switches()).toEqual([['true', false], ['true', false]]);
+		// When nobody is asked about, it makes no difference who is on the list.
+		changeTransferSettings({ askEveryTime: false });
+		expect(switches()).toEqual([['false', false], ['true', true]]);
 	});
 });
