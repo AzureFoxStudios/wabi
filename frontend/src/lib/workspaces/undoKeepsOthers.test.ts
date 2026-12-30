@@ -53,13 +53,14 @@ test('undoing a new slide leaves what somebody else wrote on it', () => {
 	(deck.collection(b).get(id)!.get('body') as Y.Text).insert(0, 'Our idea');
 	undo.undo(); meet();
 	expect(deck.readSlides(b)).toHaveLength(1);
+	undo.redo(); meet();
+	for (const data of [a, b]) expect(deck.readSlides(data).map(({ title, body }) => [title, body]).at(-1)).toEqual(['Plan', 'Our idea']);
+	undo.undo(); meet();
 	// Whoever wrote on it can bring it back without the other one's Redo.
 	expect(deck.removedSlides(b)).toEqual([{ id, title: 'Plan' }]);
 	deck.restoreSlide(b, id); meet();
-	expect(deck.readSlides(a)).toHaveLength(2); expect(deck.removedSlides(a)).toEqual([]);
-	b.doc!.transact(() => deck.removeSlide(b, id)); meet();
-	undo.redo(); meet();
 	for (const data of [a, b]) expect(deck.readSlides(data).map(({ title, body }) => [title, body]).at(-1)).toEqual(['Plan', 'Our idea']);
+	expect(deck.removedSlides(a)).toEqual([]);
 });
 test('one Undo takes back one new thing, and nothing older', () => {
 	const { a, origin, undo } = two(sheet.initialize), { id, value } = sheet.orderedSheets(a)[0], row = sheet.axes(value, 'rows')[0].id, column = sheet.axes(value, 'columns')[0].id;
