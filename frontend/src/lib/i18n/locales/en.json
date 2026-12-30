@@ -8547,7 +8547,9 @@
     "send_sticker": "Send {name}",
     "favorite": "Add to favorites",
     "unfavorite": "Remove from favorites",
-    "favorite_toggle": "Favorite: {name}"
+    "favorite_toggle": "Favorite: {name}",
+    "skin_tones": "Skin tones",
+    "skin_tones_of": "Skin tones of {name}"
   },
   "app_page": {
     "setting_up": "Setting up Wabi",

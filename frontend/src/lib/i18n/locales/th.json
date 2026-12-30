@@ -8547,7 +8547,9 @@
     "send_sticker": "ส่ง {name}",
     "favorite": "เพิ่มในรายการโปรด",
     "unfavorite": "นำออกจากรายการโปรด",
-    "favorite_toggle": "รายการโปรด: {name}"
+    "favorite_toggle": "รายการโปรด: {name}",
+    "skin_tones": "สีผิว",
+    "skin_tones_of": "สีผิวของ {name}"
   },
   "app_page": {
     "setting_up": "กำลังตั้งค่า Wabi",
