@@ -55,6 +55,7 @@ const linkedPackages = {
  *   before the first page load. Vite otherwise finds packages while the page runs, and then either
  *   reloads it in the middle of a check or leaves it blank ("504 Outdated Optimize Dep").
  *   The search follows a check's stand-ins, so the one behind the socket module is named.
+ *   It doesn't look into workers either, so the one that only the spreadsheet's worker imports is named.
  * - Packages behind a link are served too (fonts).
  * - No file watching. SvelteKit rewrites .svelte-kit whenever a full-app server starts, and a
  *   watching neighbour then reloads its page in the middle of a check.
@@ -72,7 +73,7 @@ export function createServer(options) {
 		...options,
 		...(ownPage && { resolve: { ...options.resolve, alias: [...aliasList(options.resolve?.alias), ...aliasList(appAliases)] } }),
 		plugins: [noWatching, linkedPackages, ...(ownPage ? [appPagePlugin] : []), ...(options.plugins ?? [])],
-		optimizeDeps: options.optimizeDeps ?? (ownPage ? { entries: ['src/routes/**/+*.svelte'], include: ['socket.io-client'] } : undefined),
+		optimizeDeps: options.optimizeDeps ?? (ownPage ? { entries: ['src/routes/**/+*.svelte'], include: ['socket.io-client'] } : { include: ['xlsx'] }),
 		cacheDir: options.cacheDir ?? (lane ? join(lane, name) : undefined)
 	});
 }

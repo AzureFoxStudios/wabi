@@ -15,7 +15,7 @@
 	import { serverMembers, currentUser } from '$lib/presenceIdentity';
 	import { channels } from '$lib/channelStore';
 	import { listedMembers } from '$lib/guestMemberVisibility';
-	import { workspaceLink, openWorkspace, type Role, type Review } from './bridge';
+	import { workspaceLink, openWorkspace, WorkspaceError, type Role, type Review } from './bridge';
 	import { ArtifactSession, download, editText, makePrivateCopy, type PrivateDraft } from './session';
 	import { describeAnchor, linkAnchor } from './anchors';
 	import { setWorkspaceAddonEnabled } from './addonState';
@@ -27,6 +27,7 @@
 	import { confirmAction } from '$lib/confirm';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { toast } from '$lib/toast';
+	import { _ } from '$lib/i18n';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
@@ -43,6 +44,7 @@
 		selectionAnchor = null,
 		onanchor,
 		oncopy,
+		beforeshare,
 		modes = null,
 		exports = [],
 		actions = [],
@@ -55,6 +57,8 @@
 		selectionAnchor?: string | null;
 		onanchor?: (anchor: string) => void;
 		oncopy?: (copy: ArtifactSession) => void | Promise<void>;
+		/** Why this file can't be shared yet, in one sentence; null when nothing stands in the way. */
+		beforeshare?: () => Promise<string | null>;
 		/** The tool's mode segment for row A (Documents: Write | Read). */
 		modes?: OfficeHeaderModes | null;
 		/** Tool exports for the ⋯ Export group, each with its format truth as the hint. */
@@ -70,6 +74,10 @@
 	const tool = $derived(session.record.kind === 'document' ? 'documents' : session.record.kind);
 	const toolName = $derived(tool === 'documents' ? 'Documents' : tool === 'sheets' ? 'Sheets' : 'Present');
 	const noun = $derived(tool === 'documents' ? 'document' : tool === 'sheets' ? 'spreadsheet' : 'presentation');
+	/** "this spreadsheet", for the sentences about syncing. */
+	const file = $derived($_(`office.trouble.${session.record.kind}`));
+	const trouble = $derived($sessionState.trouble);
+	const troubleTitle = $derived(trouble ? $_(`office.trouble.${trouble}.title`, { values: { file } }) : '');
 
 	let shareOpen = $state(false), error = $state(''), busy = $state(false), reviewOpen = $state(false), recoveryOpen = $state(false);
 	let moreAnchor = $state<HTMLElement | null>(null), moreOpen = $state(false);
@@ -97,8 +105,15 @@
 		if (busy) return;
 		busy = true;
 		error = '';
-		try { await fn(); } catch (e) { if (alive) error = e instanceof Error ? e.message : String(e); }
+		try { await fn(); } catch (e) { if (alive) error = say(e); }
 		finally { if (alive) busy = false; }
+	}
+	function say(e: unknown): string {
+		// What the session itself ran into has its own words in the notice.
+		if (e === $sessionState.error) return '';
+		// What the browser throws when no answer comes.
+		if (e instanceof TypeError || e instanceof DOMException) { console.error('[office]', e); return $_('office.trouble.later.title'); }
+		return e instanceof Error ? e.message : String(e);
 	}
 	/** A passing confirmation: a toast, never a band that moves the editor. */
 	function note(message: string) {
@@ -156,7 +171,16 @@
 	}
 	$effect(() => { if (initialShare && !openedInitial) { openedInitial = true; showSharing(); } });
 	async function share() {
-		await session.publish(mode);
+		if (!session.record.meta) {
+			const obstacle = await beforeshare?.();
+			if (obstacle) throw new Error(obstacle);
+		}
+		try { await session.publish(mode); }
+		catch (e) {
+			if (session.record.meta || !(e instanceof WorkspaceError) || ![400, 413, 422].includes(e.status)) throw e;
+			console.error('[office] sharing refused', e);
+			throw new Error($_('office.trouble.refused.title', { values: { file } }));
+		}
 		await session.access(grants, channelId || null, channelRole, mode, accessRevision || session.record.meta!.accessRevision);
 		if (alive) shareOpen = false;
 	}
@@ -386,11 +410,12 @@
 
 <svelte:window onkeydown={onOfficeKey} />
 <section class="wabi-workspace" aria-label={`${toolName} editor`} bind:this={root}>
-	{#if error || $sessionState.error}
-		<Notice class="workspace-notice" title={error || $sessionState.error} text="Your work is still here on this device.">
+	{#if error || trouble}
+		<Notice class="workspace-notice" tone={!error && trouble === 'later' ? 'warn' : 'danger'} title={error || troubleTitle} error={error ? undefined : $sessionState.error}
+			text={error ? $_('office.trouble.kept') : $_(`office.trouble.${trouble}.text`, { values: { file } })}>
 			{#snippet actions()}
-				<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => run(async () => { await session.flush(); await session.sync(); session.startPolling(); })}>Retry</button>
-				<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={backup}>Export recovery</button>
+				<button type="button" class="w-btn w-btn--sm" disabled={busy} onclick={() => run(async () => { await session.flush(); await session.sync(); session.startPolling(); })}>{$_('common.retry')}</button>
+				<button type="button" class="w-btn w-btn--sm w-btn--quiet" onclick={backup}>{$_('office.trouble.export')}</button>
 			{/snippet}
 		</Notice>
 	{/if}
@@ -534,7 +559,7 @@
 			{#if channelId}<p class="workspace-share__hint">Private conversation channels are not supported for server-readable files.</p>{/if}
 		</div>
 
-		{#if error}<p class="workspace-share__error" role="alert"><Icon name="alert" size={16} />{error}</p>{/if}
+		{#if error || trouble}<p class="workspace-share__error" role="alert"><Icon name="alert" size={16} />{error || troubleTitle}</p>{/if}
 	</form>
 	<div slot="footer" class="w-dialog__foot">
 		<button type="button" class="w-btn w-btn--quiet" disabled={busy} onclick={() => (shareOpen = false)}>Cancel</button>
