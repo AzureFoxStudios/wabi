@@ -605,11 +605,12 @@ async fn a_saved_change_is_held_to_the_rules_of_a_whole_board() {
     assert_eq!((&refused["code"], &refused["boardId"]), (&json!("READ_ONLY"), &json!(board)));
 
     // A full board says so, and by how much it may be filled.
-    let half = "x".repeat(1024 * 1024);
-    assert_eq!(save(&mut ben, &board, 1, json!({"elements":[{"id":"half", "put":{"id":"half", "text":half}}]})).await["version"], 2);
-    let refused = save(&mut ben, &board, 2, json!({"elements":[{"id":"other half", "put":{"id":"other half", "text":half}}]})).await;
+    let mut full = saved(&state, &board).await;
+    full["elements"].as_array_mut().unwrap().push(json!({"id":"large", "text":"x".repeat(2 * 1024 * 1024 - 50_000)}));
+    assert_eq!(put_document(&app, &state, member, &board, full).await.0, StatusCode::OK);
+    let refused = save(&mut ben, &board, 2, json!({"elements":[{"id":"more", "put":{"id":"more", "text":"x".repeat(60_000)}}]})).await;
     assert_eq!((&refused["code"], &refused["maxBytes"]), (&json!("PAYLOAD_TOO_LARGE"), &json!(2 * 1024 * 1024)));
-    assert_eq!(save(&mut ben, &board, 2, json!({"elements":[{"id":"half", "gone":true}]})).await["version"], 3);
+    assert_eq!(save(&mut ben, &board, 2, json!({"elements":[{"id":"large", "gone":true}]})).await["version"], 3);
 
     // An address of another server is taken out, and the sender is told that what is kept is not what was sent.
     anna.events.clear();
