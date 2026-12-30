@@ -320,6 +320,34 @@ last picture.
 When one device answers or declines, the Authority sends `call-cancelled` to
 the account's other devices only. A group call refused as `busy` does not.
 
+## The voice of a direct call on one bar of signal (2026-12-30)
+
+One bar of signal is about 50 kbit/s from a phone, 100 to it and 0.6 seconds there
+and back. A voice between two browsers takes up to 64 kbit/s, in the desktop and
+Android app up to 96, and the words around its 50 packets a second take some 25
+more. The browsers do not make it smaller by themselves. So `optimizeSender`
+(`callingWebrtcHelpers.ts`) sets `adaptivePtime` on it: while the line is weak the
+voice goes out smaller and in longer pieces, and 10 to 20 seconds after the line
+got better all of it is back.
+
+Voices only, one person on that line, the other on a good one, as they heard each
+other (`direct-line-browser-smoke.mjs`, Chromium 151):
+
+| | without | with it |
+|---|---|---|
+| How late, in the middle | 0.9 and 3.0 s | 0.3 and 0.8 s, later 0.1 and 0.3 s |
+| Tones of 35 to 41 that never came | 10 and 8 | 3 and 0 |
+| When the line is good again | still 1.2 and 2.8 s late | on time |
+
+What this does not do:
+
+- Firefox knows no `adaptivePtime` and passes over `maxBitrate` for a voice
+  ([1573726](https://bugzilla.mozilla.org/show_bug.cgi?id=1573726)). There the
+  voice stays as it is. Chrome, Edge, the desktop app on Windows and the Android
+  app have it. For Safari nobody has tried.
+- A camera on that line takes the room of the voice. The browser makes the picture
+  smaller, but never gives it up.
+
 ## Leaving pictures out (2026-12-30)
 
 Voices, pictures and chat reach a listener over one Socket.IO connection, in
