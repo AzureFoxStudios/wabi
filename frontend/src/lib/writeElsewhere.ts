@@ -2,6 +2,7 @@
 import { get } from 'svelte/store';
 import { ensureChannelMembership } from './api/channelAccess';
 import { channels } from './channelStore';
+import { isLiveRoom } from './channelTypes';
 import { isStoredRow } from './historyWindow';
 import { channelMessages } from './messageStore';
 import { isPrivateConversationType } from './privacy/privacyState';
@@ -23,3 +24,6 @@ export async function enterToWrite(channelId: string): Promise<boolean> {
 		return false;
 	}
 }
+
+/** A room set to Live: nothing said there is saved, but the server would keep a file. The message field refuses it too. */
+export const keepsNoFiles = (channelId: string): boolean => isLiveRoom(get(channels).find((channel) => channel.id === channelId));

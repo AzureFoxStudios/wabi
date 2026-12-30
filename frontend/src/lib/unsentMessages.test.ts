@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { arrive, back, channelMessages, device, kept, load, lose, mine, moment, openPage, ROOMS, row, rows, settle, sockets, told, waiting } from '../../test/lineFixture';
+import { arrive, back, channelMessages, device, kept, load, lose, mine, moment, openPage, ROOMS, row, rows, settle, sockets, told, until, waiting } from '../../test/lineFixture';
 
 const { sendMessage } = await import('./messageStore');
 const { messageDeliveries } = await import('./messageDelivery');
-const { editMessage } = await import('./messageEdits');
+const { askingAgain } = await import('./channelStore');
+const { editMessage, refusedEdits } = await import('./messageEdits');
 const { editRefusalText, sendRefusalText } = await import('./limitRefusal');
 const { composerHandoff, takeComposerHandoff } = await import('./composerHandoff');
 const { editUnsent, unsentActs } = await import('./unsentActions');
@@ -166,6 +167,36 @@ test('the page is loaded again before the answer came: the message is found, or 
 	expect(rows()).toMatchObject([{ id: 'm1', text: 'arrived' }]);
 	expect(rows('attic')).toMatchObject([{ text: 'lost', ...MAYBE_LOST }]);
 	expect(told()).toEqual(['Your message to attic may not have arrived.']);
+});
+
+test('a room nobody has open is asked for until the server gets to it. When it does not open, the writer decides', async () => {
+	const answers = fetch, { first } = askingAgain;
+	let replies: number[] = [];
+	globalThis.fetch = (async (input: string, init?: RequestInit) => {
+		const status = String(input).endsWith('/attic/join') ? replies.shift() : undefined;
+		return status ? Response.json({ error: 'English.' }, { status }) : answers(input, init);
+	}) as typeof fetch;
+	askingAgain.first = 1;
+	try {
+		for (const [refusals, joins] of [[[503, 429, 401], 1], [[503, 403], 0]] as const) {
+			await openPage();
+			await sendMessage('attic', 'hello');
+			await lose();
+			channelMessages.update((all) => ({ ...all, attic: [mine('a1', 'before'), ...all.attic] }));
+			await editMessage('attic', 'a1', 'after');
+			replies = [...refusals];
+			const line = await back();
+			await until(() => !replies.length && line.all('join-channel').filter((room) => room === 'attic').length === joins);
+			await settle();
+			expect(line.all('join-channel').filter((room) => room === 'attic')).toHaveLength(joins);
+			if (joins) line.receive('channel-messages', { channelId: 'attic', messages: [mine('a1', 'before')] });
+			await moment();
+			expect(line.all('edit-message')).toHaveLength(joins);
+			expect(get(refusedEdits).a1?.reason).toBe(joins ? undefined : "You can't write in this room.");
+			expect(rows('attic').at(-1)).toMatchObject({ text: 'hello', ...MAYBE_LOST });
+			expect(told()).toContain('Your message to attic may not have arrived.');
+		}
+	} finally { globalThis.fetch = answers; askingAgain.first = first; }
 });
 
 test('a server that was started anew has forgotten the names messages had here: the same words at that time are the message', async () => {

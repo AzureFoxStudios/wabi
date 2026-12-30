@@ -22,7 +22,6 @@ import type { MediaAlbum } from '$lib/api';
 	import { explainSettingsCommand, runSettingsCommand } from '$lib/commands/settingsCommandRun';
 	import { CommandRefusal, readRoomLine, type RoomLine } from '$lib/commands/roomCommands';
 	import { prepareRoomCommand } from '$lib/commands/roomCommandRun';
-	import { isLiveRoom } from '$lib/channelTypes';
 	import { expandInputWithChatAlias, isLoneAlias } from '$lib/chatEnhancements';
 	import { filterOutgoing } from '$lib/outgoingFilter';
 	import { getAuthToken } from '$lib/authSession';
@@ -355,10 +354,6 @@ import type { MediaAlbum } from '$lib/api';
 		return { ...$state.snapshot({ text: messageInput, gifCaption: gifCaptionInput, entities: composerEntities,
 			spoiler: markAsSpoiler, createAlbum: createAlbumFromUpload,
 			albumName: uploadAlbumName, album: uploadAlbum, reply: replyingTo, editing: editingMessage }), files: [...selectedFiles] };
-	}
-	/** What stays of a draft when somebody goes out of a live room: nothing that was already said there. */
-	function ownWords(draft: ComposerDraft): ComposerDraft {
-		return { ...draft, reply: null, ...(draft.editing ? { editing: null, text: '', entities: [] } : {}) };
 	}
 	function applySettledDraft(next: ComposerDraft): void {
 		if (selectedFiles.length !== next.files.length || selectedFiles.some((file, i) => file !== next.files[i])) {
@@ -961,7 +956,7 @@ import type { MediaAlbum } from '$lib/api';
 	}
 	onDestroy(() => {
 		sharedOnItsWay?.back(); sharedOnItsWay = null;
-		draftOwner.save(isLiveRoom(roomChannel) ? ownWords(snapshotDraft()) : snapshotDraft());
+		draftOwner.save(snapshotDraft());
 		draftOwner.release();
 		mounted = false;
 		arrival.drop();

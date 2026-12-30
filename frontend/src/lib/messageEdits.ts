@@ -154,7 +154,7 @@ function send(edit: Edit, sock: NonNullable<ReturnType<typeof line>>): void {
 /** No answer, or one that decides nothing. The room says what it has. */
 function askTheRoom(edit: Edit): void {
 	edit.asked = true;
-	joinChannel(edit.channelId);
+	void joinChannel(edit.channelId);
 }
 
 function saved(edit: Edit): void {
@@ -382,7 +382,9 @@ export function _roomOfEdits(channelId: string, stored: Message[], latest: boole
 export const _roomsWithEdits = (): string[] =>
 	[...new Set([...underWay.values()].filter((edit) => edit.over !== getSocket()).map((edit) => edit.channelId))];
 
-/** The room is not there any more. */
+export const _editsWait = (channelId: string): boolean => [...underWay.values()].some((edit) => edit.channelId === channelId);
+
+/** The room is not there any more, or does not open. */
 export function _editsWithoutRoom(channelId: string): void {
 	for (const edit of [...underWay.values()]) if (edit.channelId === channelId) refuse(edit, { code: 'access_denied' });
 }

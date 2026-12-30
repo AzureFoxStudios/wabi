@@ -527,6 +527,7 @@
     },
     "not_here_yet": "Ahora no hay conexión y los mensajes de esta sala no están en este dispositivo. Aparecerán en cuanto haya señal.",
     "room_no_answer": "El servidor no respondió, así que esta sala no se abrió. Vuelve a intentarlo en un momento.",
+    "room_behind": "El servidor aún no ha respondido, así que aquí pueden faltar mensajes. Wabi sigue preguntando.",
     "pagination": {
       "loading": "Cargando…",
       "show_older_loaded": "Mostrar mensajes antiguos ya cargados",
@@ -4185,7 +4186,8 @@
   "live": {
     "promise": "Vive el momento. No se guarda nada.",
     "join": "Entrar en la sala",
-    "connected": "En la sala"
+    "connected": "En la sala",
+    "over": "Esta sala guarda sus mensajes a partir de ahora. Lo que se dijo en vivo ya no está."
   },
   "notif": {
     "this_server": "Este servidor",

@@ -1,15 +1,18 @@
-/** A room set to Live: what this device asks for and holds before, during and after a visit. The real connection code, a made-up server. */
-import { beforeEach, expect, test } from 'bun:test';
+/** A room set to Live: what this device asks for and holds before, during and after a visit, and coming back to a room after a lost connection. The real connection code, a made-up server. */
+import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { get } from 'svelte/store';
 import { ME, SERVER, connect, settle, type FixtureSocket } from '../../test/callCoreFixture';
 
 const { SocketManager } = await import('./socketConnectionCore');
 const { channelMessages, channelUnreadCounts } = await import('./messageStore');
 const { channelHasMoreHistory } = await import('./messagePagination');
-const { channels, joinChannel, switchChannel } = await import('./channelStore');
+const { askAsMember, askingAgain, channels, currentChannel, enterForBoard, joinChannel, persistLastChannel, readLastChannel, switchChannel } = await import('./channelStore');
 const { currentUser } = await import('./presenceStore');
-const { roomsInView } = await import('./historyRuns');
+const { onSentAway, roomsInView } = await import('./historyRuns');
+const { createHistoryReader } = await import('./historyView');
 const { goInto, goOutOf, visitOver } = await import('./liveVisit');
+const { composerDrafts } = await import('./composerDraftState');
+const { connected } = await import('./socketConnectionState');
 const { toasts } = await import('./toast');
 
 const ROOMS = [
@@ -19,6 +22,19 @@ const ROOMS = [
 const by = (who: number, id: string, more: object = {}) => ({ id, user: `user ${who}`, userId: `user-${who}`, color: '', text: id, timestamp: 1, type: 'text', ...more });
 const held = (room: string) => (get(channelMessages)[room] ?? []).map((row) => row.id);
 const answer = fetch;
+const said = () => toasts.snapshot().current?.message;
+/** The server's answers to the question to be let into #tonight, one after the other; the last one stays. */
+function lets(...replies: (() => Promise<Response>)[]): void {
+	globalThis.fetch = ((input: unknown) => String(input) !== `${SERVER}/api/channels/tonight/join` ? answer(input as string)
+		: (replies.length > 1 ? replies.shift()! : replies[0])()) as typeof fetch;
+}
+const yes = async () => Response.json({ joined: true, channelId: 'tonight' });
+const no = async () => Response.json({ error: 'This room is closed to you' }, { status: 403 });
+const busy = async () => Response.json({}, { status: 503 });
+const silence = async () => { throw new TypeError('Failed to fetch'); };
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+/** Until it is so; on a slow machine that may take a moment. */
+async function until(so: () => boolean): Promise<void> { for (let left = 400; left && !so(); left--) await wait(5); }
 
 /** A connection on which the server has said hello, in #hall. */
 async function arrive(): Promise<FixtureSocket> {
@@ -43,6 +59,8 @@ beforeEach(async () => {
 	socket.sent.length = 0;
 	toasts.clear();
 });
+const patience = { ...askingAgain };
+afterEach(() => { Object.assign(askingAgain, patience); });
 
 test('at the door nothing is asked and nothing is held, and going in asks once', async () => {
 	switchChannel('tonight');
@@ -111,29 +129,155 @@ test('after a lost connection a live room in a side panel hears again, but one n
 	expect(socket.all('join-channel')).toEqual(['hall']);
 });
 
-test('a room that is not live any more keeps what was said, and hears more', async () => {
+test('when a room stops being live the visit is over: its words go, and the room is asked for what it keeps', async () => {
+	await goInto('tonight');
 	await goInto('tonight');
 	socket.receive('channel-messages', { channelId: 'tonight', messages: [by(2, 'live_1')], hasMore: false });
+	channelMessages.update((state) => ({ ...state, tonight: [...state.tonight, by(ME, 'optimistic:a', { clientMessageId: 'a', deliveryState: 'failed' }) as never] }));
 	channels.update((list) => list.map((room) => room.id === 'tonight' ? { ...room, autoDeleteAfter: '7d' } : room));
+	// From now on it can be read back, so the view gets rows of its own, which begin with those of the room.
+	const reader = createHistoryReader({ container: () => null, following: () => true, follow() {} });
+	const own = reader.read('tonight');
+	expect(held(own)).toEqual(['live_1', 'optimistic:a']);
+
+	socket.sent.length = 0;
 	visitOver('tonight');
+	expect(said()).toBeUndefined();
+	visitOver('tonight');
+	// Said once, by the last of two views. What this person could not send is still theirs.
+	expect(said()).toBe('This room keeps its messages from now on. What was said live is gone.');
+	expect([held('tonight'), held(own)]).toEqual([['optimistic:a'], ['optimistic:a']]);
+	await settle();
+	expect(socket.all('join-channel')).toContain('tonight');
+	socket.receive('channel-messages', { channelId: 'tonight', messages: [by(2, 'm1')], hasMore: true });
 	socket.receive('message', { channelId: 'tonight', message: by(3, 'm2') });
-	expect(held('tonight')).toEqual(['live_1', 'm2']);
+	expect(held(own).filter((id) => id.startsWith('m'))).toEqual(['m1', 'm2']);
+	expect(get(channelHasMoreHistory)[own]).toBe(true);
+	reader.stop();
+});
+
+test('a quote and an open edit do not outlive the visit. The words that were not said yet do', async () => {
+	const draft = (more: object) => ({ text: '', gifCaption: '', entities: [], files: [], spoiler: false, createAlbum: false, albumName: '', reply: null, editing: null, ...more });
+	const kept = () => Object.fromEntries(composerDrafts.all().map(({ surface, value }) => [surface, [value.text, value.reply, value.editing]]));
+	/** What a message field leaves when it closes. */
+	const leaves = (surface: string, what: object) => { const field = composerDrafts.open('tonight', () => true, surface); field.save(draft(what) as never); field.release(); };
+	leaves('main', { text: 'mine', reply: by(2, 'live_1') });
+	leaves('panel', { text: 'said diff', editing: by(ME, 'live_2') });
+	await goInto('tonight');
+	await goInto('tonight');
+	goOutOf('tonight');
+	await settle();
+	// Somebody looks at the whiteboard of the room, say: the visit goes on.
+	expect(kept()).toMatchObject({ main: ['mine', { id: 'live_1' }, null], panel: ['said diff', null, { id: 'live_2' }] });
+	goOutOf('tonight');
+	await settle();
+	expect(kept()).toEqual({ main: ['mine', null, null], panel: ['', null, null] });
+	composerDrafts.clear();
 });
 
 test('a join that is refused, or gets no answer, says so; one the line swallowed waits for it', async () => {
-	const said = () => toasts.snapshot().current?.message;
 	const join = (reply: () => Promise<Response>) => {
 		toasts.clear();
-		globalThis.fetch = ((input: unknown) => String(input) === `${SERVER}/api/channels/tonight/join` ? reply() : answer(input as string)) as typeof fetch;
+		lets(reply);
 		return goInto('tonight').finally(() => goOutOf('tonight'));
 	};
-	expect(await join(async () => new Response(JSON.stringify({ error: 'This room is closed to you' }), { status: 403 }))).toBe(false);
+	expect(await join(no)).toBe(false);
 	expect(said()).toBe('This room is closed to you');
-	expect(await join(async () => { throw new TypeError('Failed to fetch'); })).toBe(false);
-	expect(said()).toBe('The server did not answer, so this room did not open. Try again in a moment.');
-	expect(await join(async () => { socket.connected = false; throw new TypeError('Failed to fetch'); })).toBe(true);
+	for (const nothing of [silence, busy]) {
+		expect(await join(nothing)).toBe(false);
+		expect(said()).toBe('The server did not answer, so this room did not open. Try again in a moment.');
+	}
+	expect(await join(async () => { socket.connected = false; return silence(); })).toBe(true);
 	expect(said()).toBeUndefined();
 	expect(socket.all('join-channel')).toEqual([]);
+});
+
+test('after a lost connection a room on screen is asked for until the server answers', async () => {
+	askingAgain.first = 5;
+	await goInto('tonight');
+	lets(busy, silence, yes);
+	socket = await arrive();
+	expect(socket.all('join-channel')).toEqual(['hall']);
+	await until(() => socket.all('join-channel').length > 1);
+	expect(socket.all('join-channel')).toEqual(['hall', 'tonight']);
+	// Over in a moment: nobody hears about it.
+	expect(said()).toBeUndefined();
+
+	askingAgain.say = 0;
+	lets(silence, silence, silence, yes);
+	socket = await arrive();
+	expect(said()).toBe('The server has not answered yet, so messages can be missing here. Wabi keeps asking.');
+	// Nobody is in there any more, so nobody asks.
+	goOutOf('tonight');
+	await wait(60);
+	expect(socket.all('join-channel')).toEqual(['hall']);
+});
+
+test('only a real no takes the views of a live room back to its door', async () => {
+	askingAgain.first = 5;
+	const away: string[] = [];
+	const stop = onSentAway((room) => { away.push(room); });
+	await goInto('tonight');
+	lets(busy, no);
+	await arrive();
+	expect(away).toEqual([]);
+	await until(() => away.length > 0);
+	expect([away, said()]).toEqual([['tonight'], 'This room is closed to you']);
+	stop();
+});
+
+test('a join that hangs on the lost connection is not waited for on the next one', async () => {
+	lets(() => new Promise(() => {}), yes);
+	void goInto('tonight');
+	await settle();
+	connected.set(true);
+	connected.set(false);
+	socket = await arrive();
+	expect(socket.all('join-channel').sort()).toEqual(['hall', 'tonight']);
+});
+
+test('the open room stays open after a lost connection. The remembered one is where to begin', async () => {
+	// Another tab went on to another room.
+	persistLastChannel('tonight');
+	socket = await arrive();
+	expect([get(currentChannel), readLastChannel()]).toEqual(['hall', 'hall']);
+	persistLastChannel('tonight');
+	currentChannel.set('gone');
+	await arrive();
+	expect(get(currentChannel)).toBe('tonight');
+	// The first word of the server after signing in.
+	persistLastChannel('hall');
+	channels.set([]);
+	await arrive();
+	expect(get(currentChannel)).toBe('hall');
+});
+
+test('what only members are told is asked once more when the server has let this person in', async () => {
+	const asked: string[] = [];
+	let member = false;
+	const ask = async () => { asked.push(member ? 'in' : 'door'); return member ? 'an AI reads along' : null; };
+	const answered = askAsMember('tonight', ask, () => { asked.push('refused'); });
+	await settle();
+	expect(asked).toEqual(['door', 'refused']);
+	member = true;
+	await goInto('tonight');
+	expect(await answered).toBe('an AI reads along');
+	expect(asked).toEqual(['door', 'refused', 'in']);
+	// Answered at once, there is no second question.
+	await askAsMember('tonight', ask);
+	await joinChannel('tonight');
+	expect(asked).toHaveLength(4);
+});
+
+test('the whiteboard makes somebody at the door a member, and brings no word of the room', async () => {
+	let joins = 0;
+	lets(async () => { joins += 1; return yes(); });
+	await enterForBoard('tonight');
+	expect([joins, socket.all('join-channel')]).toEqual([1, []]);
+	await goInto('tonight');
+	await enterForBoard('tonight');
+	await enterForBoard('hall');
+	expect(joins).toBe(2);
 });
 
 test('a private chat set to Live has no door: it is asked for like any other', async () => {

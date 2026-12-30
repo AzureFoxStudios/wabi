@@ -53,21 +53,23 @@ export function missingDeviceParticipantLabel(userIds: number[], directory: User
 /**
  * The last message of a conversation in a few words, for both lists of conversations. `messages` is
  * what this device has already: nothing is asked for here. An encrypted message shows its words once
- * this device has opened it, and until then what to do, or that this device has no key for it.
+ * this device has opened it, and until then what to do, or that this device has no key for it. With
+ * `hideEncrypted` its words stay out of the list even then.
  */
 export function lastMessageWords(
 	messages: readonly Message[] | undefined,
 	channel: Pick<Channel, 'forceSpoiler'>,
 	self: User | null | undefined,
 	isCovered: Parameters<typeof quoteState>[1],
-	t: Translate
+	t: Translate,
+	{ hideEncrypted = false } = {}
 ): string {
 	if (!messages) return t('dm_hub.open_to_load');
 	const last = latestNews(messages);
 	if (!last) return t('dm_hub.no_messages');
 	const state = quoteState(last, isCovered, channel.forceSpoiler === true);
 	if (last.e2eeUnreadable === 'no-key') return t('dm_hub.no_key');
-	if (state === 'sealed' || last.e2eeUnreadable) return t('dm_hub.open_to_read');
+	if (state === 'sealed' || last.e2eeUnreadable || (hideEncrypted && last.encrypted)) return t('dm_hub.open_to_read');
 	const body = state === 'covered' ? t('gallery.spoiler') : wordsOf(last, t);
 	return isOwnMessage(last, self ?? null) ? t('dm.you_prefix', { values: { body } }) : body;
 }

@@ -17,7 +17,7 @@ import { drainOutboundQueue } from './wabidb/drain';
 import { MESSAGE_QUEUE_ACTIONS } from './wabidb/queue/groupPolicy';
 import { ensureChannelMembership } from './api/channelAccess';
 import { connected, getSocket } from './socketConnection';
-import { channels, currentChannel, joinChannel } from './channelStore';
+import { channels, joinChannel, roomsOnScreen, whenWordsWait } from './channelStore';
 import { groupMembership } from './groupAccess';
 import { currentUser } from './presenceStore';
 import { inRuns, roomsInView, runsOf } from './historyRuns';
@@ -28,7 +28,7 @@ import { isE2eeEnvelopeText, keepE2eeRead, sealedBesideWords, sealedFields, seal
 import { isPrivateConversationType } from './privacy/privacyState';
 import { noAnswer } from './signingIn';
 import { refusalReason, sendRefusalText } from './limitRefusal';
-import { _editsWithoutRoom, _readEdits, _repaintEdits, _roomsWithEdits, _withoutItsEdit } from './messageEdits';
+import { _editsWait, _editsWithoutRoom, _readEdits, _repaintEdits, _roomsWithEdits, _withoutItsEdit } from './messageEdits';
 import {
 	channelMessages, NO_ANSWER_YET, sendMessage, whenDeleting, whenUnanswered, _removeOptimisticMessage, _sameSession, _updateOptimisticMessage, type SendMessageResult
 } from './messageStore';
@@ -97,6 +97,7 @@ async function read(here: boolean): Promise<void> {
 export function followUnsentMessages(): () => void {
 	whenUnanswered(askTheRoom);
 	whenDeleting(_withoutItsEdit);
+	whenWordsWait({ wait: (channelId) => unanswered(channelId).length > 0 || _editsWait(channelId), noWay: noRoom });
 	const failed = (error: unknown) => console.warn('[queue] Could not read what waits on this device', error);
 	/** Signed in just now, or the page is new: the rooms can be here before the queue has been read. */
 	const readAll = (here: boolean) => Promise.all([read(here), _readEdits(here)]);
@@ -241,29 +242,36 @@ function notConfirmed(channelId: string, clientMessageId: string | null | undefi
 	settle(channelId, clientMessageId, { status: 'failed', error: UNCONFIRMED_MESSAGE, outcome: 'unknown', reason: 'unconfirmed' });
 }
 
+/** The messages of a room that nobody knows the end of, by the names they have here. */
+const unanswered = (channelId: string): string[] => [...new Set([
+	...keptIn(channelId).filter(isUndecided).map((action) => of(action).clientMessageId),
+	...openRows(channelId).filter((row) => row.deliveryState === 'sending').map((row) => String(row.clientMessageId))
+])];
+
+/** It is not there any more, or does not open for this person. So nobody finds out more. */
+function noRoom(channelId: string): void {
+	for (const clientMessageId of unanswered(channelId)) notConfirmed(channelId, clientMessageId);
+	_editsWithoutRoom(channelId);
+}
+
 /** After a reconnect the room comes by itself. A line that stands has given no answer, so the room is asked, once. */
 function askTheRoom(channelId: string, sock: object): void {
 	setTimeout(() => {
-		if (getSocket() === sock && openRows(channelId).some((row) => row.deliveryState === 'sending')) joinChannel(channelId);
+		if (getSocket() === sock && openRows(channelId).some((row) => row.deliveryState === 'sending')) void joinChannel(channelId);
 	}, patience.ask);
 }
 
 /** Signed in, and the list of rooms is here: find out about every message without an answer, and about every edit. */
 export function _askAboutUnanswered(): void {
 	if (!groupMembership.ready()) return;
-	const open = new Set([get(currentChannel), ...roomsInView()]);
-	const undecided = get(kept).filter(isUndecided).map(of);
+	const open = new Set(roomsOnScreen());
 	const edited = new Set(_roomsWithEdits());
-	for (const channelId of new Set([...undecided.map((message) => message.channelId), ...edited])) {
-		if (!get(channels).some((channel) => channel.id === channelId)) {
-			for (const message of undecided) if (message.channelId === channelId) notConfirmed(channelId, message.clientMessageId);
-			_editsWithoutRoom(channelId);
-			continue;
-		}
+	for (const channelId of new Set([...get(kept).filter(isUndecided).map((action) => of(action).channelId), ...edited])) {
+		if (!get(channels).some((channel) => channel.id === channelId)) { noRoom(channelId); continue; }
 		const isHere = arrivedOver.sock === getSocket() && arrivedOver.rooms.has(channelId);
 		if (isHere) _roomArrived(channelId, (get(channelMessages)[channelId] ?? []).filter(isStoredRow));
 		// One that somebody has open comes by itself. An edit needs what the server has now.
-		if (isHere ? edited.has(channelId) : !open.has(channelId)) joinChannel(channelId);
+		if (isHere ? edited.has(channelId) : !open.has(channelId)) void joinChannel(channelId);
 	}
 }
 

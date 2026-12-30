@@ -2,6 +2,7 @@ import { browser } from '$app/environment';
 import { writable } from 'svelte/store';
 import { mobileTabQueue } from '$lib/mobileTabQueue';
 import { onAuthSessionCleared } from '$lib/authSession';
+import { insideRoom } from '$lib/historyRuns';
 import { inferReaderCodeLanguage, isReaderCodeFile } from '$lib/readerCode';
 import { BookError } from '$lib/readerEpub';
 
@@ -246,7 +247,8 @@ function pushReaderHistory(entry: ReaderDocumentSelection): void {
 
 function openReaderSelection(next: ReaderDocumentSelection): void {
 	readerSelection.set(next);
-	pushReaderHistory(next);
+	// Said in a live room: closing it here is the end of it.
+	if (!next.post || !insideRoom(next.post.roomId)) pushReaderHistory(next);
 	mobileTabQueue.openAddonTab(READER_ADDON_ID);
 }
 

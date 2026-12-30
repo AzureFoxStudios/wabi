@@ -527,6 +527,7 @@
     },
     "not_here_yet": "No connection right now, and this room's messages aren't on this device. They'll show up as soon as there's a signal.",
     "room_no_answer": "The server did not answer, so this room did not open. Try again in a moment.",
+    "room_behind": "The server has not answered yet, so messages can be missing here. Wabi keeps asking.",
     "pagination": {
       "loading": "Loading…",
       "show_older_loaded": "Show older loaded messages",
@@ -4185,7 +4186,8 @@
   "live": {
     "promise": "Be here now. Nothing is saved.",
     "join": "Join the room",
-    "connected": "In the room"
+    "connected": "In the room",
+    "over": "This room keeps its messages from now on. What was said live is gone."
   },
   "notif": {
     "this_server": "This server",

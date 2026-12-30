@@ -73,6 +73,8 @@ export const waiting = () => [...kept.values()].filter(({ status }) => status ==
 export const moment = async (ms = 6) => {
 	for (let turn = 0; turn < 3; turn++) { await new Promise((resolve) => setTimeout(resolve, Math.ceil(ms / 3))); await settle(); }
 };
+/** Until it is so. */
+export async function until(so: () => boolean): Promise<void> { for (let left = 400; left && !so(); left--) await moment(); }
 /** Everything the person was told, by toast. */
 export const told = () => { const now = toasts.snapshot(); return [now.current, ...now.queued].flatMap((item) => (item ? [item.message] : [])); };
 

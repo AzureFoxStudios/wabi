@@ -34,6 +34,12 @@ describe('a room set to Live', () => {
 		expect(chat).toContain("$: searchInput = companion || isLiveChannel ? '' : $chatSearch.query;");
 	});
 
+	test('its whiteboard opens at the door too: the server only takes members', () => {
+		const board = readFileSync(new URL('../WhiteboardTab.svelte', import.meta.url), 'utf8');
+		expect(board).toMatch(/void enterForBoard\(nextChannelId\);\s*syncSession = createSyncSession\(nextChannelId,/);
+		expect(board).toContain('await enterForBoard(channelId); tryBoardAgain(boardId);');
+	});
+
 	test('the peek and the glance show its promise, not what is said inside', () => {
 		const sidebar = readFileSync(new URL('../ChannelSidebar.svelte', import.meta.url), 'utf8');
 		expect(sidebar).toMatch(/\{#if glimpseLive\}\s*<p class="channel-glimpse-empty">\{\$_\('live\.promise'\)\}<\/p>/);
@@ -93,7 +99,5 @@ describe('a room set to Live', () => {
 		expect(list.match(/if \(blockedForServerReadable\('album', message\)\) return;\s*if \(noFilesFromHere\(\)\) return;/g)).toHaveLength(2);
 		expect(field).toContain('!operationCurrent() || refusesFiles()) return;');
 		expect(field).toContain('items={attachRows}');
-		// Going out, a draft keeps the words that were not said yet, not the message it answers.
-		expect(field).toContain('draftOwner.save(isLiveRoom(roomChannel) ? ownWords(snapshotDraft()) : snapshotDraft());');
 	});
 });
