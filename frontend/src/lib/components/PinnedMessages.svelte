@@ -1,17 +1,14 @@
 <script lang="ts">
 	import type { Message } from '$lib/socket';
-	import { togglePinMessage, userLookup, getUserByUsername } from '$lib/socket';
+	import { togglePinMessage, userLookup, getUserByMessageAuthor } from '$lib/socket';
 	import { inkFor } from '$lib/theme/identity';
 	import Icon from './ui/Icon.svelte';
 	import { canPinIn } from '$lib/messagePinAccess';
 	import { _ } from '$lib/i18n';
-	import { tablesAsText } from '$lib/messageTables';
-	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
+	import { inFewWords } from '$lib/inFewWords';
 
 	export let pinnedMessages: Message[];
 	export let channelId: string;
-
-	$: inkOf = (username: string) => $inkFor(getUserByUsername(username, $userLookup)?.color);
 
 	function formatTime(timestamp: number): string {
 		const date = new Date(timestamp);
@@ -35,12 +32,13 @@
 		</div>
 		<ul>
 			{#each pinnedMessages as message (message.id)}
+				{@const { words, own } = $inFewWords(message, channelId)}
 				<li>
-					<span class="who" style={inkOf(message.user)}>{message.user}</span>
-					<span class="text">{#if isE2eeEnvelopeText(message.text)}<span class="sr-only">{$_('messages.opening_encrypted')}</span>{:else}{@const words = tablesAsText(message.text)}{words.substring(0, 100)}{words.length > 100 ? '…' : ''}{/if}</span>
+					<span class="who" style={$inkFor(getUserByMessageAuthor(message, $userLookup)?.color)}>{message.user}</span>
+					<span class="text" class:quiet={!own}>{words.length > 100 ? `${words.slice(0, 100)}…` : words}</span>
 					<time datetime={new Date(message.timestamp).toISOString()}>{formatTime(message.timestamp)}</time>
 					{#if $canPinIn(channelId, message)}
-						<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => handleUnpin(message.id)} title={$_('pinned.actions.unpin_title')} aria-label={$_('pinned.actions.unpin_title')}><Icon name="x" size={14} /></button>
+						<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => handleUnpin(message.id)} title={$_('pinned.actions.unpin_title')} aria-label={$_('chat_header.unpin_aria', { values: { user: message.user } })}><Icon name="x" size={14} /></button>
 					{/if}
 				</li>
 			{/each}
@@ -87,6 +85,10 @@
 		font: var(--w-t-ui);
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	/* Words about a pin ("Image", "Spoiler"), not its own. */
+	.quiet {
+		color: var(--w-mute);
 	}
 	time {
 		flex: none;

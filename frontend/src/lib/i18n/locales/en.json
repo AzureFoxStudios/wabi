@@ -656,7 +656,8 @@
     "modal": {
       "title": "Pinned messages in #{channel}",
       "empty": "No pinned messages in this channel",
-      "hint": "Right-click a message and choose “Pin message” to pin it here."
+      "empty_chat": "No pinned messages in this conversation",
+      "hint": "Right-click a message, or hold it on a phone, and choose “Pin message”."
     },
     "actions": {
       "jump": "Jump to",
@@ -8958,7 +8959,6 @@
     "reason_threats": "Threats / dangerous behavior",
     "reason_rule": "Server rule violation",
     "reason_other": "Something else",
-    "no_text": "This message has no text.",
     "what_wrong": "What is wrong?",
     "anything_else": "Anything staff should know?",
     "comment_placeholder": "Add context without copying the message",

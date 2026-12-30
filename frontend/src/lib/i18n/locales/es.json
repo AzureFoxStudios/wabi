@@ -656,7 +656,8 @@
     "modal": {
       "title": "Mensajes fijados en #{channel}",
       "empty": "No hay mensajes fijados en este canal",
-      "hint": "Haz clic derecho en un mensaje y elige “Fijar mensaje” para fijarlo aquí."
+      "empty_chat": "No hay mensajes fijados en esta conversación",
+      "hint": "Haz clic derecho en un mensaje, o mantenlo pulsado en el teléfono, y elige “Fijar mensaje”."
     },
     "actions": {
       "jump": "Ir a",
@@ -8958,7 +8959,6 @@
     "reason_threats": "Amenazas / comportamiento peligroso",
     "reason_rule": "Incumplimiento de las normas del servidor",
     "reason_other": "Otra cosa",
-    "no_text": "Este mensaje no tiene texto.",
     "what_wrong": "¿Qué pasa?",
     "anything_else": "¿Hay algo que el personal deba saber?",
     "comment_placeholder": "Añade contexto sin copiar el mensaje",

@@ -16,6 +16,7 @@
 	import Notice from './ui/Notice.svelte';
 	import { disclosedText, planReportRequest, reportRefusalKey, reportRequiresDisclosure } from './reportMessageRequest';
 	import { E2EE_MESSAGE_PREFIX } from '$lib/e2eeEnvelope';
+	import { inFewWords } from '$lib/inFewWords';
 
 	export let visible = false;
 	export let message: Message | null = null;
@@ -30,16 +31,16 @@
 	let busy = false;
 	let failure: Failure | null = null;
 	let sent = false;
-	const reasons = ['Spam', 'Harassment', 'Hate / abusive behavior', 'Sexual content', 'Threats / dangerous behavior', 'Server rule violation', 'Something else'];
-		const reasonLabels: Record<string, string> = {
-			'Spam': $_('report.reason_spam'),
-			'Harassment': $_('report.reason_harassment'),
-			'Hate / abusive behavior': $_('report.reason_hate'),
-			'Sexual content': $_('report.reason_sexual'),
-			'Threats / dangerous behavior': $_('report.reason_threats'),
-			'Server rule violation': $_('report.reason_rule'),
-			'Something else': $_('report.reason_other')
-		};
+	/** What the staff get, and the words for it here. */
+	const reasons: [value: string, key: string][] = [
+		['Spam', 'report.reason_spam'],
+		['Harassment', 'report.reason_harassment'],
+		['Hate / abusive behavior', 'report.reason_hate'],
+		['Sexual content', 'report.reason_sexual'],
+		['Threats / dangerous behavior', 'report.reason_threats'],
+		['Server rule violation', 'report.reason_rule'],
+		['Something else', 'report.reason_other']
+	];
 
 	// Experimental encryption: the server holds only ciphertext, so a report carries the decrypted
 	// text only when the reporter explicitly agrees to disclose it (reportMessageRequest.ts).
@@ -113,11 +114,11 @@
 			<div class="report-form">
 				<blockquote class="report-snapshot">
 					<span class="report-snapshot__author">@{message.user}</span>
-					<p class="report-snapshot__text">{message.text || $_('report.no_text')}</p>
+					<p class="report-snapshot__text">{$inFewWords(message, channelId || $currentChannel).words}</p>
 				</blockquote>
 				<div class="report-field">
 					<label class="w-label" for="report-reason">{$_('report.what_wrong')}</label>
-					<span class="w-field"><select id="report-reason" bind:value={reason} disabled={busy}>{#each reasons as item}<option value={item}>{reasonLabels[item]}</option>{/each}</select></span>
+					<span class="w-field"><select id="report-reason" bind:value={reason} disabled={busy}>{#each reasons as [value, key]}<option {value}>{$_(key)}</option>{/each}</select></span>
 				</div>
 				<div class="report-field">
 					<label class="w-label" for="report-comment">{$_('report.anything_else')} <span class="report-optional">{$_('payment_sheet.optional')}</span></label>

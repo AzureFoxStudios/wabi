@@ -1,0 +1,89 @@
+/**
+ * The places outside the stream that print a few words of a message, server-rendered: the pinned
+ * strip, the pinned window, a report and Activity. None of them may show the envelope of a message
+ * this device has not opened yet or the words of a spoiler, and a message without words says what
+ * it is instead of leaving an empty line.
+ */
+import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
+import { registerSvelteServerPlugin } from '../../test/svelteServerPlugin';
+
+registerSvelteServerPlugin();
+// Previews in Activity are off until somebody turns them on.
+const notificationSettings = await import('$lib/notificationSettings');
+mock.module('$lib/notificationSettings', () => ({ ...notificationSettings, isNotificationPreviewEnabled: () => true }));
+mock.module('$lib/addonInventory', () => ({ hasAddonCapability: async () => false }));
+
+const i18n = await import('$lib/i18n');
+i18n.initI18n();
+await i18n.loadAllMessages();
+const { render } = await import('svelte/server');
+const { channels, channelMessages, channelUnreadCounts, currentUser } = await import('$lib/socket');
+const { default: PinnedMessages } = await import('./components/PinnedMessages.svelte');
+const { default: PinnedMessagesModal } = await import('./components/PinnedMessagesModal.svelte');
+const { default: ReportMessageDialog } = await import('./components/ReportMessageDialog.svelte');
+const { default: NotificationsCenter } = await import('./components/NotificationsCenter.svelte');
+
+const ENVELOPE = 'wabi-e2ee-v1:{"alg":"A256GCM","c":"cmF3"}';
+type Fields = Record<string, unknown>;
+const message = (fields: Fields): any => ({ id: 'm-1', user: 'iris', userId: 'user-2', timestamp: 1_700_000_000_000, type: 'text', text: '', isPinned: true, ...fields });
+
+/** What a person sees of the markup: no tags, and not the words only a screen reader says. */
+const seen = (html: string) => html
+	.replace(/<span class="sr-only[^"]*">[^<]*<\/span>/g, '')
+	.replace(/<[^>]*>/g, ' ').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
+
+const strip = (fields: Fields, room = 'room') =>
+	seen(render(PinnedMessages as any, { props: { pinnedMessages: [message(fields)], channelId: room } }).body);
+const window = (fields: Fields, room = 'room') => {
+	channelMessages.set({ [room]: [message(fields)] });
+	return seen(render(PinnedMessagesModal as any, { props: { isOpen: true, channelId: room } }).body);
+};
+const report = (fields: Fields, room = 'room') =>
+	seen(render(ReportMessageDialog as any, { props: { visible: true, message: message(fields), channelId: room } }).body);
+const activity = (fields: Fields, room = 'talk') => {
+	channelMessages.set({ [room]: [message(fields)] });
+	channelUnreadCounts.set({ [room]: 1 });
+	return seen(render(NotificationsCenter as any, { props: {} }).body);
+};
+const PLACES = { 'the pinned strip': strip, 'the pinned window': window, 'a report': report, Activity: activity } as const;
+
+beforeAll(() => {
+	currentUser.set({ id: 'user-1', dbUserId: 1, username: 'mira', color: '#3366aa', status: 'active' } as any);
+	channels.set([
+		{ id: 'room', name: 'kitchen', type: 'text', createdAt: 1 },
+		{ id: 'finale', name: 'finale', type: 'text', createdAt: 1, forceSpoiler: true },
+		{ id: 'talk', name: 'Trip', type: 'group', createdAt: 1 }
+	] as any);
+});
+afterAll(() => { channels.set([]); channelMessages.set({}); channelUnreadCounts.set({}); currentUser.set(null); });
+
+for (const [place, show] of Object.entries(PLACES)) {
+	describe(place, () => {
+		test('a message this device has not opened yet says so', () => {
+			const words = show({ text: ENVELOPE, encrypted: true });
+			expect(words).not.toContain('wabi-e2ee');
+			expect(words).toContain('Opening this message');
+		});
+
+		test('a spoiler stays covered, whole or in part', () => {
+			const whole = show({ text: 'The butler did it', isSpoiler: true });
+			expect(whole).not.toContain('butler');
+			expect(whole).toContain('Spoiler');
+			expect(show({ text: 'It was ||the butler||, of course' })).toContain('It was •••, of course');
+		});
+
+		test('a message without words says what it is', () => {
+			expect(show({ type: 'file', fileUrl: '/uploads/a.png', fileName: 'a.png' })).toContain('Image');
+			expect(show({ type: 'gif', gifUrl: 'https://example.org/a.gif' })).toContain('GIF');
+			const sticker = show({ type: 'emoji', text: ':pals_tea:', emojiName: 'pals_tea', emojiUrl: '/stickers/parcel-pals/tea.webp' });
+			expect(sticker).not.toContain('pals_tea');
+			expect(sticker).toContain('Sticker');
+		});
+	});
+}
+
+test('a room that hides everything hides its pins too', () => {
+	expect(strip({ text: 'The butler did it' }, 'finale')).not.toContain('butler');
+	expect(window({ text: 'The butler did it' }, 'finale')).not.toContain('butler');
+	expect(report({ text: 'The butler did it' }, 'finale')).not.toContain('butler');
+});

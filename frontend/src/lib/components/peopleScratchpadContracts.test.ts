@@ -12,4 +12,18 @@ describe('Scratchpad tray', () => {
 		expect(tray).toContain('{#if dmCanSend}');
 		expect(tray).toContain('!dmPolicy.pendingDefault && !dmPolicy.needsRekey');
 	});
+
+	test('the chat in it prints messages by the rule for few words, never their raw text', () => {
+		expect(tray.includes('$inFewWords(msg, microDmChannelId')).toBe(true);
+		expect(tray.includes('{msg.text}')).toBe(false);
+	});
+
+	test('Enter that only takes a character from an input method does not send', () => {
+		const handler = tray.slice(tray.indexOf('function handleDmKeydown'), tray.indexOf('function openFullNotes'));
+		expect(handler).toMatch(/\{\s*if \(event\.isComposing \|\| event\.keyCode === 229\) return;/);
+	});
+
+	test('its words follow the language: none is read once, at the start', () => {
+		expect(tray.match(/\n\tconst \w+ = [^\n]*\$_\([^\n]*/g)).toBeNull();
+	});
 });

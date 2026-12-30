@@ -2,16 +2,15 @@
 	Pinned messages for one channel (design contract §7.13): a BaseModal md opened from the
 	channel menu. Each pin shows its author in identity ink, the time in mono, the text, and two
 	actions: "Jump to" (closes the dialog and highlights the message) and "Unpin". An empty channel
-	gets a real empty state.
+	or conversation gets a real empty state.
 -->
 <script lang="ts">
-	import type { User } from '$lib/socket';
-	import { users, channels, channelMessages, togglePinMessage } from '$lib/socket';
+	import { channels, channelMessages, currentUser, getUserByMessageAuthor, togglePinMessage, userLookup } from '$lib/socket';
 	import { canPinIn } from '$lib/messagePinAccess';
 	import { inkFor } from '$lib/theme/identity';
 	import { channelPins, loadPins, pinnedIn } from '$lib/channelPins';
 	import { openMessage } from '$lib/messageLinks';
-	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
+	import { inFewWords } from '$lib/inFewWords';
 	import { isRun, rowsAt } from '$lib/historyRuns';
 	import { showMessage } from '$lib/messagePagination';
 	import { _ } from '$lib/i18n';
@@ -27,7 +26,10 @@
 
 	$: pinnedMessages = pinnedIn(rowsAt($channelMessages, historyKey || channelId) || [], $channelPins[channelId]);
 	$: if (isOpen && channelId) loadPins(channelId);
-	$: channelName = $channels.find((c) => c.id === channelId)?.name || channelId;
+	$: channel = $channels.find((c) => c.id === channelId);
+	/** A private chat goes by its name alone. The sidebar opens a group without saying one. */
+	$: chatName = name || (channel?.type === 'group' && channel.name) || '';
+	$: roomName = channel?.name || channelId;
 
 	function closeModal() {
 		isOpen = false;
@@ -48,10 +50,6 @@
 		}, 100);
 	}
 
-	function getUserByUsername(username: string): User | undefined {
-		return $users.find((u) => u.username === username);
-	}
-
 	function formatTime(timestamp: number): string {
 		return new Date(timestamp).toLocaleString(undefined, {
 			month: 'short',
@@ -62,34 +60,30 @@
 	}
 </script>
 
-<BaseModal {isOpen} onClose={closeModal} size="md" padded title={$_('pinned.summary.title')} note={name || `#${channelName}`} panelClass="pins">
+<BaseModal {isOpen} onClose={closeModal} size="md" padded title={$_('pinned.summary.title')} note={chatName || `#${roomName}`} panelClass="pins">
 	{#if pinnedMessages.length === 0}
 		<div class="w-empty pins-empty">
 			<Icon name="pin" size={28} />
-			<p class="w-empty__title">{$_('pinned.modal.empty')}</p>
-			<p class="w-empty__text">{$_('pinned.modal.hint')}</p>
+			<p class="w-empty__title">{chatName ? $_('pinned.modal.empty_chat') : $_('pinned.modal.empty')}</p>
+			<!-- In a room only the staff pin: no advice that does not work. -->
+			{#if $canPinIn(channelId, { userId: $currentUser?.id })}<p class="w-empty__text">{$_('pinned.modal.hint')}</p>{/if}
 		</div>
 	{:else}
-		<ul class="pins-list" aria-label={$_('pinned.modal.title', { values: { channel: name || channelName } })}>
+		<ul class="pins-list" aria-label={chatName ? $_('ucl.pinned_in', { values: { name: chatName } }) : $_('pinned.modal.title', { values: { channel: roomName } })}>
 			{#each pinnedMessages as message (message.id)}
-				<li class="pins-item" style={$inkFor(getUserByUsername(message.user)?.color)}>
+				{@const { words, own } = $inFewWords(message, channelId)}
+				<li class="pins-item" style={$inkFor(getUserByMessageAuthor(message, $userLookup)?.color)}>
 					<p class="pins-head">
 						<span class="pins-author">{message.user}</span>
 						<time class="pins-time" datetime={new Date(message.timestamp).toISOString()}>{formatTime(message.timestamp)}</time>
 					</p>
-					{#if isE2eeEnvelopeText(message.text)}
-						<p class="pins-text pins-text--empty">{$_('messages.opening_encrypted')}</p>
-					{:else if message.text?.trim()}
-						<p class="pins-text">{message.text}</p>
-					{:else}
-						<p class="pins-text pins-text--empty">An attachment</p>
-					{/if}
+					<p class="pins-text" class:pins-text--quiet={!own}>{words}</p>
 					<div class="pins-actions">
 						<button type="button" class="w-btn w-btn--sm" title={$_('pinned.actions.jump_title')} on:click={() => jumpToMessage(message.id)}>
 							<Icon name="arrowUpRight" size={14} />{$_('pinned.actions.jump')}
 						</button>
 						{#if $canPinIn(channelId, message)}
-							<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label="{$_('pinned.actions.unpin_title')} from {message.user}" on:click={() => handleUnpin(message.id)}>
+							<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label={$_('chat_header.unpin_aria', { values: { user: message.user } })} on:click={() => handleUnpin(message.id)}>
 								<Icon name="pin" size={14} />{$_('pinned.actions.unpin')}
 							</button>
 						{/if}
@@ -146,7 +140,8 @@
 		-webkit-line-clamp: 4;
 		line-clamp: 4;
 	}
-	.pins-text--empty {
+	/* Words about a pin ("Image", "Spoiler"), not its own. */
+	.pins-text--quiet {
 		color: var(--w-mute);
 		font: var(--w-t-small);
 	}

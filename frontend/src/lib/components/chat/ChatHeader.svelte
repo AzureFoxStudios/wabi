@@ -100,7 +100,7 @@
 	import { onMount, tick, untrack, type Snippet } from 'svelte';
 	import { get } from 'svelte/store';
 	import { _ } from '$lib/i18n';
-	import { tablesAsText } from '$lib/messageTables';
+	import { inFewWords } from '$lib/inFewWords';
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { activeServerSettings, activeServerSpoilAll, activeServerUnspoilAll, toggleServerMutedChannelId } from '$lib/serverSettings';
 	import {
@@ -470,8 +470,8 @@
 	const pinned = $derived(pinnedIn(channelMessages, $channelPins[channelId ?? '']));
 	const pinnedLabel = $derived($_('stage.pinned'));
 
-	function excerpt(text: string | undefined): string {
-		const flat = tablesAsText(text || '').replace(/\s+/g, ' ').trim();
+	function excerpt(message: Message): string {
+		const flat = $inFewWords(message, channelId).words.replace(/\s+/g, ' ').trim();
 		return flat.length > 140 ? `${flat.slice(0, 140)}…` : flat;
 	}
 
@@ -923,7 +923,7 @@
 						<li class="stage-pop__pin">
 							<button type="button" class="stage-pop__jump" onclick={() => jumpTo(message.id)}>
 								<span class="stage-pop__meta"><span class="stage-pop__who">{message.user}</span><span class="w-count">{timeOf(message.timestamp)}</span></span>
-								<span class="stage-pop__text">{excerpt(message.text)}</span>
+								<span class="stage-pop__text">{excerpt(message)}</span>
 							</button>
 							{#if $canPinIn(channelId, message)}
 								<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('chat_header.unpin_aria', { values: { user: message.user } })} onclick={() => void togglePinMessage(channelId, message.id)}>

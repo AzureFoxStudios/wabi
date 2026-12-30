@@ -56,6 +56,7 @@
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import BreakoutRoomsModal from './BreakoutRoomsModal.svelte';
 	import { longpress } from '$lib/actions/longpress';
+	import { inFewWords } from '$lib/inFewWords';
 	import PinnedMessagesModal from './PinnedMessagesModal.svelte';
 	import UserPopout from './UserPopout.svelte';
 	import ChannelSettingsModal from './sidebar/ChannelSettingsModal.svelte';
@@ -73,8 +74,7 @@
 		formatGlimpseTime,
 		resolveDropGap,
 		resolveSidebarPlace,
-		sidebarWidthTier,
-		summarizeGlimpseMessage
+		sidebarWidthTier
 	} from './sidebar/channelSidebarHelpers';
 	import type { ChannelNoun } from './sidebar/channelSidebarHelpers';
 	import type { DragAnchor, DropGap } from './sidebar/channelSidebarHelpers';
@@ -1546,7 +1546,7 @@
 								<strong>{message.user}</strong>
 								<span>{formatGlimpseTime(message.timestamp)}</span>
 							</div>
-							<p>{summarizeGlimpseMessage(message)}</p>
+							<p>{$inFewWords(message, glimpseChannel.id).words}</p>
 						</div>
 					{/each}
 				</div>
