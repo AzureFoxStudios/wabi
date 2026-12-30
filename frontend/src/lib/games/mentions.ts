@@ -14,8 +14,10 @@ export async function loadSharedGamesForMentions(): Promise<GameSelection[]> {
 	try {
 		const result = board(await client.request('/games/me'));
 		return result.entries.filter((game) => game.visibility === 'server');
-	} catch {
-		return [];
+	} catch (error) {
+		// "No games for this account" is an answer. A line that failed is not: whoever asked may ask again.
+		if ([401, 403].includes((error as { status?: number }).status ?? 0)) return [];
+		throw error;
 	} finally {
 		client.dispose();
 	}

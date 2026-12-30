@@ -28,9 +28,11 @@ export function createGameClient(context: () => GameContext, fetcher: GameFetch 
           body: body === undefined ? undefined : JSON.stringify(body), cache:'no-store', credentials:'omit', signal:controller.signal
         });
         if (!active()) throw new Error('Session changed. Response discarded.');
-        const payload = await response.json() as Record<string, unknown>;
+        const payload = await response.json().catch(() => null) as Record<string, unknown> | null;
         if (!active()) throw new Error('Session changed. Response discarded.');
-        if (!response.ok) throw Object.assign(new Error(typeof payload.error === 'string' ? payload.error.slice(0,400) : `Request failed (${response.status})`), { status: response.status });
+        // A proxy's error page, or an answer that broke off: nobody can say what the server did.
+        if (!payload && (response.ok || response.status >= 500)) throw new TypeError('Not an answer from Wabi');
+        if (!response.ok) throw Object.assign(new Error(typeof payload?.error === 'string' ? payload.error.slice(0,400) : `Request failed (${response.status})`), { status: response.status });
         return payload as T;
       } catch (error) {
         if (!active()) throw new Error('Session changed. Response discarded.');
