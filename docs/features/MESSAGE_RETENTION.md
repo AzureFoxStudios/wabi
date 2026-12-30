@@ -55,7 +55,7 @@ These are bounded checks. They do not certify report-evidence expiry, every clie
 Until then the times were in `channel_retention.json`, beside the database. The first start of this version brings them into the database, once, and gives every message that is there its end. The file stays where it is and is not read again; it may go.
 
 - A file that is damaged or cannot be read stops that first start and is not touched. Put it back from a backup of the same day; do not delete it to get the server going, because every room would then keep a day.
-- A file that was there before and is gone: only the owner is let in and no message is deleted for its age, until the file is back or the owner goes on without it ([backup and recovery](../deployment/BACKUP_AND_RECOVERY.md#a-damaged-small-file)). A time that a room gets meanwhile counts for all messages in it, also the old ones; a room that gets none keeps a day.
+- A file that was there before and is gone: only the owner is let in and no message is deleted for its age, until the file is back or the owner goes on without it ([backup and recovery](../deployment/BACKUP_AND_RECOVERY.md#a-damaged-small-file)). A time that a room gets meanwhile counts for all messages in it, also the old ones; a room that gets none keeps a day. If the file comes back after all, its times count again for the messages from before that choice, and the choice for those after it (test: `projections::keep_times::tests`).
 - An older file that has only one time for each room is taken as if that time had held since the room was made.
 - Whoever goes back to an older version gets the file back too (`--write-older-files`, [the way back](../deployment/BACKUP_AND_RECOVERY.md#the-move-into-one-database)).
 

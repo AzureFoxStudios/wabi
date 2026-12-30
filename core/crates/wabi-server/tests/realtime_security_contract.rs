@@ -5463,15 +5463,15 @@ async fn server_with_admins(path: &Path, admins: Vec<i64>) -> Arc<AppState> {
 #[tokio::test]
 async fn staff_edit_reaches_only_authors_of_lower_rank() {
     let dir = tempfile::tempdir().unwrap();
-    // Accounts are numbered in creation order from 3; the fourth (6) is
+    // Accounts are numbered in creation order from 4; the fourth (7) is
     // the configured admin.
-    let state = server_with_admins(dir.path(), vec![6]).await;
+    let state = server_with_admins(dir.path(), vec![7]).await;
     let mut ids = Vec::new();
     for name in ["owner", "admin-a", "admin-b", "admin-c", "member-u"] {
         ids.push(state.wdb.create_user(name, None, "registered-test-hash").await.unwrap());
     }
     let [owner, admin_a, admin_b, admin_c, member_u] = [ids[0], ids[1], ids[2], ids[3], ids[4]];
-    assert_eq!(admin_c, 6, "fixture: the configured admin id");
+    assert_eq!(admin_c, 7, "fixture: the configured admin id");
     state.wdb.claim_owner(owner).await.unwrap();
     *state.owner_user_id.write().await = Some(owner as i64);
     for id in [admin_a, admin_b] {
