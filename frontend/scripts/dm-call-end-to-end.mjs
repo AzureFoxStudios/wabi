@@ -336,8 +336,10 @@ try {
 	for (const context of contexts) await context.close().catch(() => {});
 	await browser?.close();
 	await vite?.close();
-	authority.kill('SIGTERM');
-	await new Promise(resolve => authority.once('exit', resolve));
+	if (authority.exitCode === null && authority.signalCode === null) {
+		authority.kill('SIGTERM');
+		await new Promise(resolve => authority.once('exit', resolve));
+	}
 	log.end();
 	await relay?.stop();
 }

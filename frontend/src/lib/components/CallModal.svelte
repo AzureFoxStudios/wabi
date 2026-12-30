@@ -109,6 +109,7 @@
 	import { activeWorkspaceView, selectWorkspaceView } from '$lib/workspaceNavigationState';
 	import { workspaceViewSelect } from '$lib/workspaceViewBridge';
 	import CallControls from './CallControls.svelte';
+	import { stampInitial } from './userPopoutModel';
 	import IncomingCallModal from './IncomingCallModal.svelte';
 	import OutgoingCallModal from './OutgoingCallModal.svelte';
 	import Icon from './ui/Icon.svelte';
@@ -1103,7 +1104,7 @@
 		const user = tile.isLocal
 			? $currentUser
 			: personById([...$users, ...$serverMembers], tile.participantId) ?? $users.find((entry) => entry.username === tile.label);
-		return { avatarUrl: user?.profilePicture || null, color: user?.color || undefined, initial: (user?.username || tile.label).charAt(0).toUpperCase() };
+		return { avatarUrl: user?.profilePicture || null, color: user?.color || undefined, initial: stampInitial(user?.username || tile.label) };
 	}
 
 
@@ -1350,7 +1351,7 @@
 									style={debugSeatStyle(seat.position)}
 									title={$_('call_modal.dev_seat_title', { values: { name: seat.username, type: seat.sourceType, index: seat.seatIndex + 1, total: seat.slotCount } })}
 								>
-									{seat.username.charAt(0).toUpperCase()}
+									{stampInitial(seat.username)}
 								</div>
 							{/each}
 						</div>

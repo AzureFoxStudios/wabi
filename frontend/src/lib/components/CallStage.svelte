@@ -24,6 +24,7 @@
 	import { resolveUserDisplayColor } from '$lib/accessibility';
 	import { inkFor } from '$lib/theme/identity';
 	import { stampColumns, visibleStamps, voiceStateWord } from '$lib/callShell';
+	import { stampInitial } from './userPopoutModel';
 	import Icon from './ui/Icon.svelte';
 	import VideoSink from './VideoSink.svelte';
 
@@ -110,10 +111,6 @@
 	let screenEntries = $derived(
 		mergedScreenEntries.filter((entry) => entry.isLocal || participantIds.has(entry.ownerId))
 	);
-
-	function initial(username: string): string {
-		return (username || '?').trim().charAt(0).toUpperCase();
-	}
 
 	// --- Audio room: as many stamp columns as the stage holds, four rows at most ---
 	let hasMedia = $derived(screenEntries.length > 0 || cameraEntries.length > 0 || Boolean(localCamera));
@@ -241,7 +238,7 @@
 							{#if p.avatarUrl}
 								<img class="cstage-stamp__img" src={mediaUrl(p.avatarUrl)} alt="" />
 							{:else}
-								<span class="cstage-stamp__initial" aria-hidden="true">{initial(p.username || p.userId)}</span>
+								<span class="cstage-stamp__initial" aria-hidden="true">{stampInitial(p.username || p.userId)}</span>
 							{/if}
 							{#if p.isMuted}
 								<span class="cstage-mark cstage-mark--muted" aria-hidden="true"><Icon name="micOff" size={14} /></span>
@@ -272,7 +269,7 @@
 						{#if p.avatarUrl}
 							<img src={mediaUrl(p.avatarUrl)} alt="" />
 						{:else}
-							<span aria-hidden="true">{initial(p.username || p.userId)}</span>
+							<span aria-hidden="true">{stampInitial(p.username || p.userId)}</span>
 						{/if}
 					</span>
 					<span class="cstage-chip__name">{p.username || p.userId}</span>
@@ -369,7 +366,7 @@
 							{#if p.avatarUrl}
 								<img src={mediaUrl(p.avatarUrl)} alt="" />
 							{:else}
-								<span aria-hidden="true">{initial(p.username || p.userId)}</span>
+								<span aria-hidden="true">{stampInitial(p.username || p.userId)}</span>
 							{/if}
 						</span>
 						<span class="cstage-seat-name">{p.username || p.userId}</span>

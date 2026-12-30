@@ -1,6 +1,8 @@
 import type { Call, ScreenShare } from './calling';
 import type { CallSessionParticipant } from './callSessionTypes';
 
+export { stampInitial as getInitial } from './components/userPopoutModel';
+
 export type RenderTileKind = 'video' | 'screen' | 'avatar';
 
 export interface ParticipantMedia {
@@ -204,10 +206,6 @@ export function buildActiveSpeakerLevels(
 		levels[participant.id] = speaking.has(participant.id) || call?.isSpeaking ? 1 : 0;
 	}
 	return levels;
-}
-
-export function getInitial(label: string): string {
-	return label.trim().charAt(0).toUpperCase() || '?';
 }
 
 /**
