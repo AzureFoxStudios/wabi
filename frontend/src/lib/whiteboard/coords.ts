@@ -167,6 +167,12 @@ export function getSelectionHandles(bbox: BBox, vp: WhiteboardViewport, size: nu
 	];
 }
 
+/** The arrow over a handle points the way it is pulled. Only the one that turns has none of its own. */
+export const HANDLE_CURSORS: Record<Exclude<HandlePosition, 'rotate'>, string> = {
+	nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize',
+	n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize'
+};
+
 export function hitTestHandle(handles: Handle[], sx: number, sy: number, size: number): Handle | null {
 	let best: Handle | null = null;
 	let bestDist = Infinity;

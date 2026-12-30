@@ -3,7 +3,7 @@
 	import { onMount, onDestroy } from 'svelte';
 	import { get } from 'svelte/store';
 	import { boardStore, elements, layers, viewport, activeTool, selection, canUndo, canRedo, policy } from '$lib/whiteboard/boardStore';
-	import { hitTestHandle } from '$lib/whiteboard/coords';
+	import { HANDLE_CURSORS, hitTestHandle } from '$lib/whiteboard/coords';
 	import { renderPaperPattern } from '$lib/whiteboard/paperPattern';
 	import type { ToolType } from '$lib/whiteboard/boardStore';
 	import { renderElements, renderLayersWithBlend, renderSelectionBox, renderHandles, renderDrawPreview, renderSelectionRect, renderRemoteCursors, preloadImage } from '$lib/whiteboard/boardRenderer';
@@ -65,7 +65,7 @@
 	let isDragHover = false;
 	let pendingImportsForChannel: PendingWhiteboardImport[] = [];
 	let importPreviewUrls = new Map<string, string>();
-	let importPreviewCards: Array<{ id: string; fileName: string; previewUrl: string; source: PendingWhiteboardImport['source']; status: 'uploading' | 'queued' }> = [];
+	let importPreviewCards: Array<{ id: string; fileName: string; previewUrl: string; status: 'uploading' | 'queued' }> = [];
 	let textEditing = false;
 	let textEditX = 0;
 	let textEditY = 0;
@@ -81,6 +81,8 @@
 	let textEditFontFamily = 'sans-serif';
 	let pasteCount = 0;
 	let resizeObserver: ResizeObserver;
+	/** The board is no longer on screen here. What is still under way does nothing more. */
+	let closed = false;
 	let renderScheduled = false;
 	let baseDirty = false;
 	let overlayDirty = false;
@@ -281,17 +283,12 @@
 	const unsubEls = elements.subscribe(() => requestRender());
 	const unsubVp = viewport.subscribe(() => requestRender());
 	const unsubSel = selection.subscribe(() => requestRender());
-	const unsubPendingImports = whiteboardPendingImports.subscribe((pendingByChannel) => {
-		pendingImportsForChannel = channelId ? (pendingByChannel[channelId] || []) : [];
-		void maybeProcessPendingImports();
-	});
 	$: remoteCursors, syncCursorTargets();
-	$: channelId, void maybeProcessPendingImports();
-	$: boardId, void maybeProcessPendingImports();
-	$: syncReady, void maybeProcessPendingImports();
+	$: pendingImportsForChannel = $whiteboardPendingImports[channelId] ?? [];
+	$: pendingImportsForChannel, boardId, syncReady, readOnly, void maybeProcessPendingImports();
 	$: showGrid, paperPattern, paperColor, paperSpacing, paperGuideColor, paperGuideOpacity, requestRender();
 	$: syncImportPreviews(pendingImportsForChannel);
-	$: importPreviewCards = pendingImportsForChannel.slice(0, 3).map((item, index) => ({ id: item.id, fileName: item.file.name, previewUrl: importPreviewUrls.get(item.id) || '', source: item.source, status: importBusy && index === 0 ? 'uploading' : 'queued' }));
+	$: importPreviewCards = pendingImportsForChannel.slice(0, 3).map((item, index) => ({ id: item.id, fileName: item.file.name, previewUrl: importPreviewUrls.get(item.id) || '', status: importBusy && index === 0 ? 'uploading' : 'queued' }));
 
 	function syncCursorTargets(): void {
 		const seen = new Set<string>();
@@ -386,8 +383,9 @@
 		requestRender();
 	}
 	function handlePointerMove(e: PointerEvent) {
-		lastPointerX = e.clientX;
-		lastPointerY = e.clientY;
+		const here = makeToolEvent(e);
+		lastPointerX = here.screenX;
+		lastPointerY = here.screenY;
 		if (currentInteraction) {
 			// Coalesced events: browsers sample pointers faster than frames
 			// (~125-1000Hz vs 60fps). Feed every raw sample to the tool so
@@ -396,7 +394,7 @@
 			if (events.length > 0) {
 				for (const ce of events) currentInteraction.onPointerMove(makeToolEvent(ce));
 			} else {
-				currentInteraction.onPointerMove(makeToolEvent(e));
+				currentInteraction.onPointerMove(here);
 			}
 			if (rasterStrokeActive) {
 				requestRender();
@@ -407,7 +405,7 @@
 				requestOverlayRender();
 			}
 		}
-		if (boardId) { const te = makeToolEvent(e); broadcastCursor(boardId, { x: te.boardX, y: te.boardY, username, color: userColor }); }
+		if (boardId) broadcastCursor(boardId, { x: here.boardX, y: here.boardY, username, color: userColor });
 	}
 	function handlePointerUp(e: PointerEvent) {
 		if (currentInteraction) {
@@ -449,9 +447,6 @@
 		if (importErrorTimer) clearTimeout(importErrorTimer);
 		importErrorTimer = setTimeout(() => { importError = ''; importErrorTimer = null; }, 6000);
 	}
-	function describeImportSource(source: 'clipboard' | 'drop' | 'capture'): string {
-		switch (source) { case 'clipboard': return 'Clipboard'; case 'drop': return 'Drop'; case 'capture': return 'Capture'; default: return 'Import'; }
-	}
 	function resolveImportLayer(item: PendingWhiteboardImport): { layerId: string } {
 		const state = get(boardStore);
 		if (item.layerId) return { layerId: resolveWhiteboardLayerId(state.layers, item.layerId) };
@@ -462,13 +457,18 @@
 		const name = item.file.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Image';
 		return { layerId: createPasteLayer(`Image — ${name}`) };
 	}
+	const canPlaceImports = (): boolean => !closed && syncReady && !readOnly && !!channelId && !!boardId;
 	async function maybeProcessPendingImports(): Promise<void> {
-		if (!syncReady || readOnly || importBusy || !channelId || !boardId || pendingImportsForChannel.length === 0) return;
-		const nextImport = pendingImportsForChannel[0];
+		const nextImport = get(whiteboardPendingImports)[channelId]?.[0];
+		if (!nextImport || importBusy || !canPlaceImports()) return;
+		const forChannel = channelId, forBoard = boardId;
 		importBusy = true;
 		clearImportError();
 		try {
-			const uploaded = await uploadWhiteboardImage(boardId, nextImport.file);
+			nextImport.upload ??= uploadWhiteboardImage(boardId, nextImport.file);
+			const uploaded = await nextImport.upload;
+			// Another board is open now. The picture is put on its own when that is opened again.
+			if (!canPlaceImports() || boardId !== forBoard) return;
 			const state = get(boardStore);
 			boardStore.asOneStep(() => {
 				const targetLayer = resolveImportLayer(nextImport);
@@ -476,8 +476,16 @@
 				boardStore.placeImport(imageEl);
 			});
 			preloadImage(uploaded.fileUrl);
-		} catch (error) { const message = error instanceof Error ? error.message : 'Failed to import image'; setImportError(`Failed to import ${nextImport.file.name}: ${message}`); }
-		finally { dequeueWhiteboardImport(channelId, nextImport.id); importBusy = false; void maybeProcessPendingImports(); }
+			dequeueWhiteboardImport(forChannel, nextImport.id);
+		} catch {
+			if (closed || boardId !== forBoard) {
+				// It is tried once more when that board is open again, and said there.
+				nextImport.upload = undefined;
+				return;
+			}
+			dequeueWhiteboardImport(forChannel, nextImport.id);
+			setImportError($_('wb.import_failed', { values: { name: nextImport.file.name } }));
+		} finally { importBusy = false; void maybeProcessPendingImports(); }
 	}
 	function handleWheel(e: WheelEvent) {
 		e.preventDefault();
@@ -717,9 +725,7 @@
 				const hit = hitTestHandle(handles, lastPointerX, lastPointerY, 22);
 				if (hit) {
 					if (hit.position === 'rotate') return 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'16\' height=\'16\'%3E%3Ccircle cx=\'8\' cy=\'8\' r=\'6\' fill=\'none\' stroke=\'%236366f1\' stroke-width=\'1.5\'/%3E%3Cpath d=\'M8 2 L8 4 M8 12 L8 14 M2 8 L4 8 M12 8 L14 8\' stroke=\'%236366f1\' stroke-width=\'1.5\' fill=\'none\'/%3E%3C/svg%3E") 8 8, auto';
-					if (hit.position.includes('e') || hit.position.includes('w')) return 'ew-resize';
-					if (hit.position.includes('n') || hit.position.includes('s')) return 'ns-resize';
-					return 'nwse-resize';
+					return HANDLE_CURSORS[hit.position];
 				}
 			}
 		}
@@ -735,10 +741,11 @@
 	const unsubFontsLoaded = onFontsLoaded(() => requestRender());
 	$: if (boardId) { setActiveFontScope(boardId); void loadFontsForBoard(boardId); }
 	onDestroy(() => {
+		closed = true;
 		resizeObserver?.disconnect();
 		cancelAnimationFrame(animFrameId);
 		if (cursorAnimId) cancelAnimationFrame(cursorAnimId);
-		unsubEls(); unsubVp(); unsubSel(); unsubPendingImports(); unsubTextPlacement(); unsubFontsLoaded();
+		unsubEls(); unsubVp(); unsubSel(); unsubTextPlacement(); unsubFontsLoaded();
 		clearImportError();
 		for (const previewUrl of importPreviewUrls.values()) URL.revokeObjectURL(previewUrl);
 		importPreviewUrls.clear();
@@ -771,11 +778,11 @@
 							{#if importCard.previewUrl}<img class="whiteboard-import-thumb" src={importCard.previewUrl} alt="" />{:else}<div class="whiteboard-import-thumb whiteboard-import-thumb--empty"></div>{/if}
 							<div class="whiteboard-import-copy">
 								<div class="whiteboard-import-name">{importCard.fileName}</div>
-								<div class="whiteboard-import-meta">{describeImportSource(importCard.source)}<span aria-hidden="true">•</span>{importCard.status === 'uploading' ? 'Uploading' : 'Queued'}</div>
+								<div class="whiteboard-import-meta">{importCard.status === 'uploading' ? $_('wb.import_uploading') : $_('wb.import_queued')}</div>
 							</div>
 						</div>
 					{/each}
-					{#if pendingImportsForChannel.length > importPreviewCards.length}<div class="whiteboard-import-more">+{pendingImportsForChannel.length - importPreviewCards.length} more queued</div>{/if}
+					{#if pendingImportsForChannel.length > importPreviewCards.length}<div class="whiteboard-import-more">{$_('wb.import_more', { values: { count: pendingImportsForChannel.length - importPreviewCards.length } })}</div>{/if}
 				</div>
 			{/if}
 		</div>

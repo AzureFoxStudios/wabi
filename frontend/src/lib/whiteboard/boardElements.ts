@@ -68,6 +68,9 @@ export interface UpdateElementOptions {
 	emitPatch?: boolean;
 }
 
+/** The drawing of a layer is kept until this differs. Two changes can come within one millisecond. */
+const laterThan = (el: BoardElement, now = Date.now()): number => Math.max(now, (el.updatedAt || 0) + 1);
+
 export function updateElement(
 	state: BoardState,
 	id: string,
@@ -86,7 +89,7 @@ export function updateElement(
 		isDirty: true
 	};
 	const layerId = partial.layerId ? resolveWhiteboardLayerId(next.layers, partial.layerId) : next.elements[idx].layerId;
-	next.elements[idx] = { ...next.elements[idx], ...partial, layerId, updatedAt: Date.now() } as BoardElement;
+	next.elements[idx] = { ...next.elements[idx], ...partial, layerId, updatedAt: laterThan(next.elements[idx]) } as BoardElement;
 	if (emitPatch && patchListener) patchListener('update', { id, changes: partial });
 	return next;
 }
@@ -126,7 +129,7 @@ export function updateElementsBatch(
 		const partial = byId.get(el.id);
 		if (!partial) continue;
 		const layerId = partial.layerId ? resolveWhiteboardLayerId(next.layers, partial.layerId) : el.layerId;
-		next.elements[i] = { ...el, ...partial, layerId, updatedAt: Date.now() } as BoardElement;
+		next.elements[i] = { ...el, ...partial, layerId, updatedAt: laterThan(el) } as BoardElement;
 		if (emitPatch && patchListener) patchListener('update', { id: el.id, changes: partial });
 	}
 	return next;
@@ -255,8 +258,7 @@ export function updateElementSilent(state: BoardState, id: string, partial: Part
 		...els[idx],
 		...partial,
 		layerId: partial.layerId ? resolveWhiteboardLayerId(state.layers, partial.layerId) : els[idx].layerId,
-		// The drawing of a layer is kept until this differs.
-		updatedAt: Math.max(partial.updatedAt ?? Date.now(), els[idx].updatedAt + 1)
+		updatedAt: laterThan(els[idx], partial.updatedAt)
 	} as BoardElement;
 	return { ...state, elements: els };
 }

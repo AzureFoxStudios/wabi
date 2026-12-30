@@ -22,6 +22,8 @@
 	}
 
 	function commitRename(layerId: string) {
+		// With Escape the field goes, and tells that it lost the focus.
+		if (renamingLayerId !== layerId) return;
 		const value = renameValue.trim() || 'Layer';
 		boardStore.renameLayer(layerId, value);
 		renamingLayerId = '';

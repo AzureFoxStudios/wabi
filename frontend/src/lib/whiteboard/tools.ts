@@ -891,39 +891,30 @@ function createRasterEraserTool(): ToolHandler {
 	};
 }
 
+/** How far around the pointer it erases, in pixels of the screen. */
+const ERASER_RADIUS = 20;
+
 export function createEraserTool(): ToolHandler {
 	const activeState = get(boardStore);
 	const activeLayer = activeState.layers.find((layer) => layer.id === activeState.activeLayerId);
 	if (activeLayer?.mode === 'raster') return createRasterEraserTool();
-	const ERASER_RADIUS = 20; // board-space radius
-
 	return {
 		id: 'eraser',
 		cursor: 'cell',
 		onPointerDown(e) {
 			// Whatever one sweep erases comes back in one step.
 			boardStore.pushHistoryCheckpoint();
+			// Touching a shape deletes the whole element. What is hidden cannot be touched.
+			const erase = ({ boardX, boardY }: ToolPointerEvent) => {
+				const state = get(boardStore);
+				const hidden = new Set(state.layers.filter((layer) => layer.visible === false).map((layer) => layer.id));
+				const touched = placeFlowLinks(state.elements)
+					.filter((el) => !el.locked && !hidden.has(el.layerId) && hitTestElement(el, boardX, boardY, ERASER_RADIUS / state.viewport.zoom));
+				if (touched.length > 0) boardStore.deleteElements(touched.map((el) => el.id), { recordHistory: false });
+			};
+			erase(e);
 			return {
-				onPointerMove(ev) {
-					const state = get(boardStore);
-					const eraserX = ev.boardX;
-					const eraserY = ev.boardY;
-					const toDelete: string[] = [];
-
-					// hitTestElement covers every element type: stroke points,
-					// line/arrow segments, and bbox shapes (rect/ellipse/text/
-					// image/math). Touching a shape deletes the whole element.
-					for (const el of placeFlowLinks(state.elements)) {
-						if (el.locked) continue;
-						if (hitTestElement(el, eraserX, eraserY, ERASER_RADIUS)) {
-							toDelete.push(el.id);
-						}
-					}
-
-					if (toDelete.length > 0) {
-						boardStore.deleteElements(toDelete, { recordHistory: false });
-					}
-				},
+				onPointerMove: erase,
 				onPointerUp() {},
 				getPreview() { return null; },
 				getSelectionRect() { return null; }
