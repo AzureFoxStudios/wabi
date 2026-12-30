@@ -9,6 +9,7 @@ import { navigateToRef } from '$lib/navigateToRef';
 import { browser } from '$app/environment';
 import { layoutStore } from '$lib/layoutStore';
 import { joinChannel } from '$lib/socket';
+import { putCursorInRoom } from '$lib/cursorInRoom';
 import { openChannel } from '$lib/channelNavigation';
 import { noteAskedPlace, whenRoomsAreHere } from '$lib/askedPlace';
 import { consumePendingChannelNavigation } from '$lib/pendingServerNavigation';
@@ -157,6 +158,7 @@ export function startAskedPlaces(): () => void {
 			return;
 		}
 		applyWabiNavTarget(target);
+		putCursorInRoom();
 	});
 	return () => { stop(); shellReady = false; waiting = null; };
 }

@@ -12,7 +12,7 @@ Object.defineProperty(globalThis, 'sessionStorage', { value: memoryStorage(), co
 const page: { location: object; __WABI_SERVER_BRAND__?: object | null } = { location: { origin: 'http://192.168.1.23:3001', hostname: '192.168.1.23', protocol: 'http:', port: '3001' } };
 Object.defineProperty(globalThis, 'window', { value: page, configurable: true });
 Object.defineProperty(globalThis, 'document', { value: {}, configurable: true });
-const { checkCommunityForJoin, faceOnThisPage, firstRoom, skipWelcome, welcomeIsEmpty } = await import('./community');
+const { checkCommunityForJoin, faceOnThisPage, firstRoom, leadToRoom, skipWelcome, welcomeIsEmpty } = await import('./community');
 const { PlainProblem } = await import('./plainProblem');
 const { setAuthToken } = await import('../authSession');
 const { consumePendingChannelNavigation } = await import('../pendingServerNavigation');
@@ -104,4 +104,19 @@ describe('past the Welcome page', () => {
 		expect(await join(waiting, true)).toEqual({ done: [], room: null });
 		expect(await join({ ...empty, 'server-center/rules': undefined })).toEqual({ done: ['failed'], room: null });
 	});
+});
+
+test('the owner of a new place is led to the room they named, and without one nowhere special', async () => {
+	setAuthToken('access', server);
+	const previousFetch = globalThis.fetch;
+	const lead = async (page: object, channels: unknown[]) => {
+		globalThis.fetch = (async (url: string) => Response.json(url.endsWith('/channels') ? { channels } : page)) as unknown as typeof fetch;
+		await leadToRoom(server);
+		return consumePendingChannelNavigation(server);
+	};
+	try {
+		expect(await lead({}, rooms)).toBe('talk');
+		expect(await lead({ deskStartingRoomId: 'cats' }, rooms)).toBe('cats');
+		expect(await lead({}, [])).toBeNull();
+	} finally { globalThis.fetch = previousFetch; }
 });
