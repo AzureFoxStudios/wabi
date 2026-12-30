@@ -6,10 +6,10 @@
 //! (`ProjectionState` reads a page of rows, gives the connection back, and only
 //! then hands the rows out).
 
-use super::{connection, lock, Shared};
+use super::{lock, Shared};
 use crate::error::Result;
 use rusqlite::Connection;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,7 @@ const KEPT: usize = 1;
 
 pub(super) struct Readers {
     path: PathBuf,
+    open_one: fn(&Path) -> Result<Connection>,
     most: usize,
     held: Mutex<Held>,
     freed: Condvar,
@@ -34,10 +35,13 @@ struct Held {
 }
 
 impl Readers {
-    pub(super) fn new(path: PathBuf, shared: Arc<Shared>) -> Self {
+    /// `open_one` opens a connection to the file: one of `connection`'s two ways
+    /// to read.
+    pub(super) fn new(path: PathBuf, open_one: fn(&Path) -> Result<Connection>, shared: Arc<Shared>) -> Self {
         let cores = std::thread::available_parallelism().map_or(2, usize::from);
         Self {
             path,
+            open_one,
             most: cores.clamp(2, 8),
             held: Mutex::new(Held { idle: Vec::new(), open: 0 }),
             freed: Condvar::new(),
@@ -61,7 +65,7 @@ impl Readers {
                 drop(held);
                 // Without a connection the lease only gives the place back.
                 let mut lease = Lease { from: self, sql: None };
-                lease.sql = Some(connection::open_for_reading(&self.path)?);
+                lease.sql = Some((self.open_one)(&self.path)?);
                 self.shared.upkeep.reader_opened();
                 return Ok(lease);
             }

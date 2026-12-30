@@ -244,6 +244,12 @@ pub(crate) fn read_about<T: rusqlite::types::FromSql>(sql: &Connection, name: &s
         .map_err(sql_error)
 }
 
+/// Something that is different every time: SQLite writes nothing for a row that
+/// stays as it is.
+pub(crate) fn note_a_try(sql: &Connection) -> Result<()> {
+    write_about(sql, "tried", rand::random::<i64>()).map_err(sql_error)
+}
+
 pub(super) fn write_seq(sql: &Connection, seq: u64) -> Result<()> {
     write_about(sql, "seq", seq as i64).map_err(sql_error)
 }

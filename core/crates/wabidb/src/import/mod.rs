@@ -17,8 +17,12 @@
 //! Then they go into `before-sqlite/`, and the server deletes them a week later
 //! ([`forget`]).
 //!
+//! **And back.** Until then the version before can start on the old files again,
+//! without what was written since. With it: [`back`].
+//!
 //! Tests: `tests`, with folders that real older versions wrote.
 
+pub(crate) mod back;
 mod folder;
 mod log;
 mod read_model;
@@ -196,10 +200,12 @@ pub(crate) fn has_older_files(data_dir: &Path) -> bool {
     folder::holds_data(&folder::old_files(data_dir))
 }
 
-/// The number of the last change in the log.
+/// The number of the last change.
 pub(crate) fn newest_change(data_dir: &Path) -> Result<u64> {
     // The key is only needed for what is in the changes.
-    Ok(Log::open(data_dir, &[0; 32])?.newest())
+    let in_the_log = Log::open(data_dir, &[0; 32])?.newest();
+    let saved = snapshot::read_header(&data_dir.join("projections").join("snapshot.json"))?;
+    Ok(in_the_log.max(saved.map_or(0, |saved| saved.watermark)))
 }
 
 /// See `inspect::latest_change_time`.

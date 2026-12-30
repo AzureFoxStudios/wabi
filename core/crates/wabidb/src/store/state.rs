@@ -136,7 +136,14 @@ impl ProjectionState {
     }
 
     pub(super) fn readers(path: PathBuf, shared: Arc<Shared>) -> Self {
-        Self { side: Side::Readers(Readers::new(path, Arc::clone(&shared))), shared }
+        let readers = Readers::new(path, connection::open_beside_the_writer, Arc::clone(&shared));
+        Self { side: Side::Readers(readers), shared }
+    }
+
+    /// The tables of a file that nobody has open for writing. It stays as it is.
+    pub(super) fn of_a_finished_file(path: PathBuf, shared: Arc<Shared>) -> Self {
+        let readers = Readers::new(path, connection::open_at_rest, Arc::clone(&shared));
+        Self { side: Side::Readers(readers), shared }
     }
 
     /// Close connections that nobody used for so long. Returns whether there
@@ -168,6 +175,11 @@ impl ProjectionState {
     /// Why it does not take changes any more.
     pub fn halt_reason(&self) -> Option<String> {
         self.shared.halt_reason()
+    }
+
+    /// Whether the last change could not be saved because the disk is full.
+    pub fn disk_is_full(&self) -> bool {
+        self.shared.disk_full.load(Ordering::Relaxed)
     }
 
     /// Whether new account names that only look like another account's
@@ -274,20 +286,6 @@ impl ProjectionState {
         mut each: impl FnMut(&[u8], &[u8]) -> bool,
     ) -> Result<()> {
         self.scan(table, Scan::of_prefix(prefix, true), |key, value| Ok(each(key, value)))
-    }
-
-    /// Remove every row for which `gone` says so. Returns how many that were.
-    pub fn compact_index(&self, table: &str, gone: impl Fn(&[u8], &[u8]) -> bool) -> Result<usize> {
-        let mut keys = Vec::new();
-        self.for_each(table, |key, value| {
-            if gone(key, value) {
-                keys.push(key.to_vec());
-            }
-        })?;
-        for key in &keys {
-            self.remove(table, key)?;
-        }
-        Ok(keys.len())
     }
 
     /// Every row of every projection's own table, with the table's name, until

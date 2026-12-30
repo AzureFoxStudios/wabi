@@ -136,9 +136,20 @@ pub fn database_from_older_files(data_dir: &Path, root_key: &[u8; 32], target: &
     })
 }
 
+/// The way back: write what the database holds into `target`, a folder that does
+/// not exist yet, as the files that the last version before SQLite starts from
+/// (Git tag `before-sqlite`). Every row is compared afterwards. The data folder
+/// stays as it is, and no server may run on it. Returns the number of the last
+/// change.
+pub fn older_files_from_database(data_dir: &Path, target: &Path) -> Result<u64> {
+    let database = there(data_dir)?;
+    let _nobody_else = crate::engine::process_lock::try_take(&data_dir.join(".lock"))?.ok_or(WabiError::AlreadyRunning)?;
+    import::back::write(&database, target)
+}
+
 // ---- One database file, such as a copy -------------------------------------
 
-/// The tables of a file that nobody writes.
+/// The tables of a file that nobody has open for writing.
 pub fn tables(file: &Path) -> Result<ProjectionState> {
     store::read_only(file)
 }

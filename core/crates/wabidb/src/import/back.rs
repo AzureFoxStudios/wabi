@@ -1,0 +1,155 @@
+//! The way back: what is in the database, as the files that the last version with
+//! a log starts from ([`read_model`] and [`super::snapshot`]).
+//!
+//! For a server that has to go back to that version and keep what was written
+//! since the move. Its log cannot be made, because the database keeps no old
+//! events. That version starts without one when both files end with the same
+//! change, and writes down that its log begins there.
+
+use super::{domain_modules, read_model, tables_differ, FORUM_VERSION};
+use crate::error::{Result, WabiError};
+use crate::storage::fsync::fsync_dir_sync;
+use crate::store::{self, at_rest, open_to_fill, schema, sql_error, ProjectionState};
+use std::io::Write;
+use std::path::Path;
+
+/// The tables of that version. They stay as they are here when the ones of the
+/// database change.
+const TABLES: &str = "
+CREATE TABLE read_model_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 0),
+    schema_version INTEGER NOT NULL,
+    generation INTEGER NOT NULL,
+    sync_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE applied_commit_seq (
+    projection TEXT PRIMARY KEY,
+    seq INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE messages (
+    key BLOB PRIMARY KEY,
+    channel_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    author_user_id INTEGER NOT NULL,
+    record BLOB NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX messages_by_id ON messages (message_id);
+CREATE INDEX messages_by_author ON messages (author_user_id);
+CREATE TABLE message_versions (
+    key BLOB PRIMARY KEY,
+    channel_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    record BLOB NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX message_versions_by_message ON message_versions (channel_id, message_id);
+CREATE TABLE channels (
+    key BLOB PRIMARY KEY,
+    record BLOB NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE channel_members (
+    key BLOB PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    record BLOB NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX channel_members_by_user ON channel_members (user_id);
+CREATE TABLE channel_membership_versions (
+    key BLOB PRIMARY KEY,
+    record BLOB NOT NULL
+) WITHOUT ROWID;
+";
+
+/// Write them into `folder`, which must not exist yet, and compare every row.
+/// Returns the number of the last change. No server may have the database open.
+pub(crate) fn write(database: &Path, folder: &Path) -> Result<u64> {
+    let newest = store::look_at_rest(database, schema::read_seq)?;
+    store::make_new_private_folder(folder)?;
+    let projections = folder.join("projections");
+    store::make_new_private_folder(&projections)?;
+    let state = store::read_only(database)?;
+
+    messages_and_rooms(database, &read_model::path(folder), newest)?;
+    let snapshot = projections.join("snapshot.json");
+    every_other_table(&state, &snapshot, newest)?;
+    let manifest = serde_json::json!({
+        "schema_version": 1,
+        "format_version": 1,
+        "engine_version": "0.1.0",
+        "created_at_micros": super::now_micros(),
+        "highest_commit_seq": newest,
+    });
+    let mut file = store::make_new_private(&folder.join("storage-manifest.json"))?;
+    file.write_all(manifest.to_string().as_bytes())?;
+    file.sync_all()?;
+    fsync_dir_sync(&projections)?;
+    fsync_dir_sync(folder)?;
+
+    let other = match tables_differ(&state, &snapshot)? {
+        None => store::look_at_rest(database, |sql| read_model::difference(sql, folder))?,
+        some => some,
+    };
+    match other {
+        None => Ok(newest),
+        Some(difference) => Err(WabiError::Corrupt {
+            location: folder.display().to_string(),
+            detail: format!("what was written is not what the database holds: {difference}"),
+        }),
+    }
+}
+
+fn messages_and_rooms(database: &Path, target: &Path, newest: u64) -> Result<()> {
+    let sql = open_to_fill(target)?;
+    let fill = || -> rusqlite::Result<()> {
+        sql.execute("ATTACH DATABASE ?1 AS here", [at_rest(database).map_err(|error| {
+            rusqlite::Error::ToSqlConversionFailure(Box::new(error))
+        })?])?;
+        sql.execute_batch("BEGIN")?;
+        sql.execute_batch(TABLES)?;
+        for (table, columns) in read_model::TABLES {
+            let columns = columns.join(", ");
+            sql.execute_batch(&format!(
+                "INSERT INTO main.{table} ({columns}) SELECT {columns} FROM here.{table} ORDER BY key"
+            ))?;
+        }
+        let (layout, generation) = read_model::LAYOUT;
+        sql.execute(
+            "INSERT INTO read_model_meta (id, schema_version, generation) VALUES (0, ?1, ?2)",
+            [layout, generation],
+        )?;
+        sql.execute(
+            "INSERT INTO applied_commit_seq (projection, seq) \
+             VALUES ('messages', ?1), ('channels', ?1), ('channel_members', ?1)",
+            [newest as i64],
+        )?;
+        sql.execute_batch("COMMIT; DETACH DATABASE here")
+    };
+    fill().map_err(sql_error)?;
+    drop(sql);
+    std::fs::File::options().write(true).open(target)?.sync_all()?;
+    Ok(())
+}
+
+fn every_other_table(state: &ProjectionState, target: &Path, newest: u64) -> Result<()> {
+    let mut out = std::io::BufWriter::with_capacity(1 << 18, store::make_new_private(target)?);
+    let modules = serde_json::to_string(&domain_modules::versions(state)?).expect("names and numbers");
+    write!(
+        out,
+        r#"{{"watermark":{newest},"domains":{modules},"core_projections":{{"forum":{{"version":{FORUM_VERSION}}}}},"indexes":["#
+    )?;
+    // The rows come table after table.
+    let mut table = String::new();
+    state.for_each_index_row(|name, key, value| {
+        if name != table {
+            let before = if table.is_empty() { "" } else { "]]," };
+            // The name of a table has nothing that JSON would write differently.
+            write!(out, r#"{before}["{name}",["#)?;
+            name.clone_into(&mut table);
+        } else {
+            out.write_all(b",")?;
+        }
+        write!(out, r#"{{"key":"{}","value":"{}"}}"#, hex::encode(key), hex::encode(value))?;
+        Ok(true)
+    })?;
+    out.write_all(if table.is_empty() { b"]}" } else { b"]]]}" })?;
+    out.into_inner().map_err(std::io::IntoInnerError::into_error)?.sync_all()?;
+    Ok(())
+}

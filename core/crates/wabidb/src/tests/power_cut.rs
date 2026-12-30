@@ -60,7 +60,12 @@ async fn check(left: FakeDisk, moment: &str, stories: &[Story], cut: usize) {
         match story.deleted {
             Some((_, answered)) if answered <= cut => {
                 assert!(!there, "{moment}: message {n} was deleted, and is back");
-                let found = files_with(left.path(), &text(n));
+                let mut found = files_with(left.path(), &text(n));
+                // SQLite's index of its log. When the log begins with half an entry,
+                // SQLite fills this file with whatever was in the memory of the
+                // process. After a real power cut that is a new process, which never
+                // had the text; here it is the one that sent it.
+                found.retain(|file| !file.ends_with("wabi.sqlite3-shm"));
                 assert!(found.is_empty(), "{moment}: the text of deleted message {n} is in {found:?}");
             }
             Some((asked, _)) if asked < cut => {}

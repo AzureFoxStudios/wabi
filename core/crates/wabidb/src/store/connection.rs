@@ -70,7 +70,7 @@ pub(super) fn open_for_writing(path: &Path) -> Result<Connection> {
 /// For filling a new file. Nothing can be taken back and nothing waits for the
 /// disk, which makes it many times faster: when something goes wrong, the file is
 /// thrown away. Another database can be attached by a name with options (a URI).
-pub(super) fn open_to_fill(path: &Path) -> Result<Connection> {
+pub(crate) fn open_to_fill(path: &Path) -> Result<Connection> {
     prepare_sqlite();
     make_new_private(path)?;
     let flags =
@@ -137,24 +137,40 @@ fn prepare_writer(sql: &Connection) -> rusqlite::Result<()> {
     sql.pragma_update(None, "temp_store", "MEMORY")
 }
 
+/// For one look from outside, also into the database of a running server.
 pub(super) fn open_for_reading(path: &Path) -> Result<Connection> {
     prepare_sqlite();
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    Connection::open_with_flags(path, flags).and_then(prepare_reader).map_err(sql_error)
+}
+
+/// For reading from the database of a running server. It cannot change a row
+/// (`query_only`), but it is opened like one that can: the last connection that
+/// closes takes the write-ahead log away, and that may be this one.
+pub(super) fn open_beside_the_writer(path: &Path) -> Result<Connection> {
+    prepare_sqlite();
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     Connection::open_with_flags(path, flags)
         .and_then(|sql| {
-            sql.busy_timeout(BUSY)?;
-            sql.set_prepared_statement_cache_capacity(STATEMENTS);
-            sql.pragma_update(None, "cache_size", -READER_CACHE_KIB)?;
-            Ok(sql)
+            sql.pragma_update(None, "query_only", "ON")?;
+            prepare_reader(sql)
         })
         .map_err(sql_error)
 }
 
-/// Reads a file that no server has open.
+fn prepare_reader(sql: Connection) -> rusqlite::Result<Connection> {
+    sql.busy_timeout(BUSY)?;
+    sql.set_prepared_statement_cache_capacity(STATEMENTS);
+    sql.pragma_update(None, "cache_size", -READER_CACHE_KIB)?;
+    Ok(sql)
+}
+
+/// Reads a file that nobody has open. Another database can be attached by a name
+/// with options.
 pub(super) fn open_at_rest(path: &Path) -> Result<Connection> {
     prepare_sqlite();
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI;
-    Connection::open_with_flags(at_rest(path)?, flags).map_err(sql_error)
+    Connection::open_with_flags(at_rest(path)?, flags).and_then(prepare_reader).map_err(sql_error)
 }
 
 /// The write-ahead log of a database: changes that are not in the file yet.
@@ -268,14 +284,21 @@ fn make_private(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// An empty file for a copy, readable by its owner only. It must not exist.
-pub(super) fn make_new_private(path: &Path) -> Result<()> {
+/// An empty file, readable by its owner only. It must not exist yet.
+pub(crate) fn make_new_private(path: &Path) -> Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)?;
-    Ok(())
+    Ok(options.open(path)?)
+}
+
+/// The same for a folder.
+pub(crate) fn make_new_private_folder(path: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(path)
 }
 
 /// Make SQLite itself report a full disk: the file may not grow, then more is

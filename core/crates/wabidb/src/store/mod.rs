@@ -29,7 +29,9 @@ mod state;
 mod upkeep;
 pub(crate) mod writer;
 
-pub(crate) use connection::{at_rest, log_of, sql_error};
+pub(crate) use connection::{
+    at_rest, log_of, make_new_private, make_new_private_folder, open_to_fill, sql_error,
+};
 pub(crate) use schema::MAX_COMMIT_SEQ;
 pub use state::{ProjectionContentFingerprint, ProjectionState};
 #[cfg(test)]
@@ -70,6 +72,9 @@ pub(crate) struct Shared {
     /// running server cannot repair by itself.
     halt_reason: Mutex<Option<String>>,
     halted: AtomicBool,
+    /// The disk was full when something was to be saved, and nothing has been
+    /// saved since.
+    disk_full: AtomicBool,
     /// Whether a new account name that only looks like another account's name
     /// is refused. True until something sets it.
     lookalike_names_refused: AtomicBool,
@@ -85,6 +90,7 @@ impl Shared {
             applied: tokio::sync::watch::channel(applied).0,
             halt_reason: Mutex::new(None),
             halted: AtomicBool::new(false),
+            disk_full: AtomicBool::new(false),
             lookalike_names_refused: AtomicBool::new(true),
             log_pages: AtomicU64::new(0),
             upkeep: upkeep::Upkeep::default(),
@@ -125,6 +131,17 @@ impl Shared {
             return None;
         }
         lock(&self.halt_reason).clone()
+    }
+
+    fn note_disk(&self, full: bool) {
+        if self.disk_full.swap(full, Ordering::Relaxed) == full {
+            return;
+        }
+        if full {
+            tracing::error!("the disk is full: no change is saved until there is room. What was confirmed is not lost");
+        } else {
+            tracing::warn!("there is room on the disk again: changes are saved");
+        }
     }
 
     /// Hand a result on. When SQLite says that the file itself is damaged, no
@@ -193,13 +210,14 @@ pub(crate) fn look_at_rest<T>(path: &Path, look: impl FnOnce(&Connection) -> Res
     look(&sql)
 }
 
-/// The tables of a file that nobody writes, such as a copy.
+/// The tables of a file that nobody has open for writing, such as a copy.
 pub(crate) fn read_only(path: &Path) -> Result<ProjectionState> {
-    let sql = connection::open_for_reading(path)?;
-    not_empty(&sql, path)?;
-    let shared = Shared::new(schema::read_seq(&sql)?);
-    shared.add_tables(schema::tables_in(&sql)?);
-    Ok(ProjectionState::readers(path.to_path_buf(), shared))
+    let shared = look_at_rest(path, |sql| {
+        let shared = Shared::new(schema::read_seq(sql)?);
+        shared.add_tables(schema::tables_in(sql)?);
+        Ok(shared)
+    })?;
+    Ok(ProjectionState::of_a_finished_file(path.to_path_buf(), shared))
 }
 
 fn not_empty(sql: &Connection, path: &Path) -> Result<()> {

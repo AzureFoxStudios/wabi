@@ -31,7 +31,7 @@ use crate::error::{Result, WabiError};
 use crate::projections::handler::{DurableEvent, Projection};
 use crate::store::{self, ProjectionState};
 use rusqlite::params;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 /// Prefix of every domain index name in the projection state.
@@ -325,6 +325,15 @@ pub(crate) fn bring_up_to_date(state: &ProjectionState, modules: &[DomainModule]
         }
     }
     Ok(())
+}
+
+/// The modules with indexes in the database, with the versions that built them.
+pub(crate) fn versions(state: &ProjectionState) -> Result<BTreeMap<String, u32>> {
+    state.read(|sql| {
+        sql.prepare("SELECT substr(name, 8), value FROM about WHERE name LIKE 'module.%'")
+            .and_then(|mut query| query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect())
+            .map_err(store::sql_error)
+    })
 }
 
 fn next_event(state: &ProjectionState, module: &str, after: i64) -> Result<Option<(i64, DurableEvent)>> {

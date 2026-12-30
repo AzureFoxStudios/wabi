@@ -10,10 +10,11 @@
 mod old_records;
 
 use super::*;
+use crate::command::RoomOwnerPrecondition;
 use crate::domain_modules::{DomainIndexes, DomainProjection};
 use crate::engine::WabiDbEngine;
 use crate::projections::messages::MessagesProjection;
-use crate::projections::test_poison;
+use crate::projections::{room_placement, test_poison};
 use crate::store::writer::LatestTime;
 use crate::store::ROOM_FOR_PAGES;
 #[cfg(target_os = "linux")]
@@ -25,7 +26,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// How many changes `before_sqlite` holds.
-const WRITTEN: u64 = 60;
+const WRITTEN: u64 = 63;
 const FOLDERS: [&str; 2] = ["stopped", "cut_off"];
 const SNAPSHOT: &str = "projections/snapshot.json";
 const MODEL: &str = "projections/read-model.sqlite3";
@@ -187,7 +188,7 @@ type Change = fn(&Path);
 
 #[tokio::test]
 async fn every_row_arrives_whatever_is_left_of_the_older_files() {
-    let shapes: [(&str, Change); 11] = [
+    let shapes: [(&str, Change); 12] = [
         ("all files", |_| {}),
         ("without the saved tables", |folder| std::fs::remove_file(folder.join(SNAPSHOT)).unwrap()),
         ("without the messages", remove_model),
@@ -208,6 +209,8 @@ async fn every_row_arrives_whatever_is_left_of_the_older_files() {
             std::fs::write(folder.join("projections/read-model.rebuild"), "").unwrap();
         }),
         ("without the manifest", |folder| std::fs::remove_file(folder.join("storage-manifest.json")).unwrap()),
+        // `Value` sorts them: the number of the last change comes after the rows.
+        ("the fields of the saved tables in another order", |folder| change_snapshot(folder, |_| {})),
         ("the last write to the index was cut off", |folder| {
             let index = folder.join("global/commit-index/00000000.widx");
             let mut bytes = std::fs::read(&index).unwrap();
@@ -283,7 +286,17 @@ async fn a_new_server_with_the_same_changes_has_the_same_rows() {
                 _ => event(&written.event_type, &written.stream_id, written.payload),
             })
             .collect();
-        engine.run_command(command(events)).await.unwrap();
+        let mut change = command(events);
+        // The one room that says where it lives.
+        change.room_owner_precondition = change.events.iter().find_map(|event| {
+            let placed = engine.projection_state().get(room_placement::INDEX, event.stream_id.as_bytes()).unwrap();
+            placed.map(|_| RoomOwnerPrecondition {
+                channel_id: event.stream_id.clone(),
+                owner_node_id: engine.local_node_id().to_owned(),
+                expected_epoch: Some(1),
+            })
+        });
+        engine.run_command(change).await.unwrap();
     }
     let mut found = rows(engine.projection_state());
     found.retain(|row| !row.starts_with(test_poison::INDEX));
@@ -318,6 +331,39 @@ async fn the_older_files_stay_for_a_while() {
         assert!(!engine.forget_older_files(Duration::ZERO).await.unwrap(), "there are none any more");
         drop(engine);
         assert_eq!(open(dir.path()).await.applied_commit_seq(), WRITTEN + 1);
+    }
+}
+
+/// For a server that has to go back to the older version with what was written
+/// since the move. That this is what that version reads, only that version can say:
+/// `docs/architecture/STORAGE_FORMAT.md` has how it was tried.
+#[tokio::test]
+async fn the_older_version_can_have_everything_back() {
+    use crate::inspect::older_files_from_database;
+    for name in FOLDERS {
+        let dir = old(name);
+        let engine = open(dir.path()).await;
+        send(&engine, "since the move").await.unwrap();
+        let expected = rows(engine.projection_state());
+        let elsewhere = tempfile::tempdir().unwrap();
+        let target = elsewhere.path().join("older");
+        let refused = older_files_from_database(dir.path(), &target).unwrap_err();
+        assert!(matches!(refused, WabiError::AlreadyRunning), "{refused}");
+        assert!(!target.exists());
+        drop(engine);
+
+        let before = files(dir.path());
+        assert_eq!(older_files_from_database(dir.path(), &target).unwrap(), WRITTEN + 1);
+        assert_eq!(files(dir.path()), before, "{name}: the database stays as it was");
+        let written: Vec<_> = files(&target).into_keys().collect();
+        assert_eq!(written, [MODEL, SNAPSHOT, "storage-manifest.json"].map(PathBuf::from));
+        assert!(older_files_from_database(dir.path(), &target).is_err(), "it never writes over anything");
+
+        let header = snapshot::read_header(&target.join(SNAPSHOT)).unwrap().unwrap();
+        assert_eq!((header.watermark, header.forum_version), (WRITTEN + 1, Some(FORUM_VERSION)));
+        let engine = open(&target).await;
+        assert_same(&rows(engine.projection_state()), &expected, name);
+        assert_eq!(send(&engine, "after that").await.unwrap(), WRITTEN + 2);
     }
 }
 
@@ -361,7 +407,8 @@ async fn a_new_server_has_no_older_files() {
     let dir = tempfile::tempdir().unwrap();
     let engine = Arc::new(open(dir.path()).await);
     assert!(!engine.forget_older_files(Duration::ZERO).await.unwrap());
-    assert!(!dir.path().join(KEPT).exists() && !dir.path().join("projections").exists());
+    assert!(!dir.path().join(KEPT).exists());
+    assert!(dir.path().join("projections").is_file(), "an older version does not begin beside the database");
 }
 
 /// The power goes after any fsync there is, from the first look at the older
@@ -432,7 +479,7 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
     /// The folder, what is wrong with it, how that is made, and what the
     /// operator is told.
     type Case = (&'static str, &'static str, Change, &'static str);
-    let cases: [Case; 12] = [
+    let cases: [Case; 13] = [
         (
             "cut_off",
             "an event is missing",
@@ -470,7 +517,7 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
                 // More was saved in the tables than the index names.
                 change_snapshot(folder, |json| json["watermark"] = (WRITTEN + 5).into());
             },
-            "its log ends with change 60, but there were 65",
+            "its log ends with change 63, but there were 68",
         ),
         (
             "cut_off",
@@ -486,6 +533,12 @@ async fn what_cannot_come_over_whole_is_refused_and_stays_as_it_was() {
                 std::fs::write(folder.join(SNAPSHOT), &text[..text.len() / 2]).unwrap();
             },
             "snapshot.json: it cannot be read",
+        ),
+        (
+            "stopped",
+            "the saved tables do not say which change was their last",
+            |folder| change_snapshot(folder, |json| drop(json.as_object_mut().unwrap().remove("watermark"))),
+            "missing field `watermark`",
         ),
         (
             "stopped",
@@ -570,6 +623,7 @@ async fn a_database_and_older_files_that_do_not_belong_together_are_refused() {
 
     let dir = tempfile::tempdir().unwrap();
     drop(open(dir.path()).await);
+    std::fs::remove_file(dir.path().join("projections")).unwrap();
     copy(&older, dir.path());
     refused(dir.path().to_owned(), "The database was not made from older files").await;
 
@@ -625,7 +679,7 @@ async fn a_copy_that_may_not_write_moves_too() {
     std::fs::write(&marker, "").unwrap();
     let engine = open(dir.path()).await;
     assert_same(&rows(engine.projection_state()), &expected(), "a copy");
-    assert!(engine.durable_writer_fenced() && marker.exists());
+    assert!(engine.local_writer_fenced().await && marker.exists());
     send(&engine, "not here").await.unwrap_err();
 }
 

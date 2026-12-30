@@ -275,21 +275,6 @@ fn decode_unversioned(buf: &[u8]) -> Result<MessageRecord> {
     }
 }
 
-/// A message key as text, for error messages: `channel <id>, message <id>`.
-pub(crate) fn describe_key(key: &[u8]) -> String {
-    fn take(bytes: &[u8]) -> Option<(&str, &[u8])> {
-        let length = usize::try_from(u64::from_le_bytes(bytes.get(..8)?.try_into().ok()?)).ok()?;
-        let end = 8usize.checked_add(length)?;
-        Some((std::str::from_utf8(bytes.get(8..end)?).ok()?, bytes.get(end..)?))
-    }
-    take(key)
-        .and_then(|(channel, rest)| take(rest).map(|(message, _)| (channel, message)))
-        .map_or_else(
-            || format!("key {}", hex::encode(key)),
-            |(channel, message)| format!("channel {channel}, message {message}"),
-        )
-}
-
 pub fn encode_key(channel_id: &str, message_id: &str) -> Vec<u8> {
     let mut buf = Vec::new();
     buf.extend_from_slice(&(channel_id.len() as u64).to_le_bytes());
@@ -297,33 +282,6 @@ pub fn encode_key(channel_id: &str, message_id: &str) -> Vec<u8> {
     buf.extend_from_slice(&(message_id.len() as u64).to_le_bytes());
     buf.extend_from_slice(message_id.as_bytes());
     buf
-}
-
-/// Extract the commit sequence from a message id, if it encodes one.
-///
-/// Two id generations exist on disk:
-/// - `msg_{:x}` (legacy seq-hex, mixed width) — parseable
-/// - `msg_<uuid-simple>` (current) — NOT parseable; returns None
-///
-/// Used only by the bounded tail query to decide whether index order can be
-/// trusted for early exit (see `list_messages_tail`).
-fn parse_seq_from_message_id(message_id: &str) -> Option<u64> {
-    message_id
-        .strip_prefix("msg_")
-        .and_then(|h| u64::from_str_radix(h, 16).ok())
-}
-
-/// True when a message id belongs to the current UUID generation
-/// (`uuid::Uuid::simple()` = exactly 32 hex chars). Legacy seq-hex ids are at
-/// most 16 chars (`msg_{:x}` of a u64), so length is an unambiguous
-/// discriminator. UUID ids carry no ordering among themselves — the caller
-/// re-sorts by timestamp, so bounded walks must not early-exit while any
-/// remain.
-fn is_uuid_generation_id(message_id: &str) -> bool {
-    match message_id.strip_prefix("msg_") {
-        Some(rest) => rest.len() >= 32,
-        None => false,
-    }
 }
 
 pub struct MessagesProjection;
@@ -1139,8 +1097,10 @@ mod tests {
         let tail = MessagesProjection::list_messages_tail(&state, "ch_mix", 3, false).unwrap();
         assert_eq!(tail.len(), 3);
         let ids: Vec<String> = tail.iter().map(|m| m.message_id.clone()).collect();
+        // `msg_` and 32 hex digits; the older ids have at most 16.
+        let of_today = |message: &MessageRecord| message.message_id.len() == 36;
         assert!(
-            tail.iter().all(|m| is_uuid_generation_id(&m.message_id)),
+            tail.iter().all(of_today),
             "tail should be UUID-generation rows, got {ids:?}"
         );
 
@@ -1149,7 +1109,7 @@ mod tests {
         assert_eq!(tail.len(), 8);
         let legacy_count = tail
             .iter()
-            .filter(|m| !is_uuid_generation_id(&m.message_id))
+            .filter(|m| !of_today(m))
             .count();
         assert_eq!(legacy_count, 4);
 

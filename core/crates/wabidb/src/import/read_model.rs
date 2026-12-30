@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 
 /// The layout and the content the last version with a log wrote. A file with
 /// other numbers holds the same rows in another form.
-const LAYOUT: (i64, i64) = (3, 6);
+pub(super) const LAYOUT: (i64, i64) = (3, 6);
 
 /// The tables, with all their columns.
-const TABLES: [(&str, &[&str]); 5] = [
+pub(super) const TABLES: [(&str, &[&str]); 5] = [
     ("messages", &["key", "channel_id", "message_id", "author_user_id", "record"]),
     ("message_versions", &["key", "channel_id", "message_id", "record"]),
     ("channels", &["key", "record"]),

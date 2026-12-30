@@ -25,7 +25,7 @@ use crate::projections::{
     album_items, albums, dm_identities, dm_message_recipients, dm_messages, emotes, forum, gallery, incidents,
     layouts, lore, messages, reactions, user_deletion, users, webhooks, whiteboard_docs, wiki,
 };
-use crate::sequencer::types::{CommandCommit, EventToWrite};
+use crate::sequencer::types::{CommandCommit, EventToWrite, RoomOwnerPrecondition};
 use serde_json::json;
 use std::path::Path;
 
@@ -103,13 +103,13 @@ fn friends(state: FriendState) -> EventToWrite {
     json_event("friends:7:8", crate::projections::friends::EVENT, serde_json::to_value(&row).unwrap())
 }
 
+fn channel(id: &str, name: &str) -> serde_json::Value {
+    let channel = Channel { channel_id: id.into(), created_at_micros: T, ..Channel::new(id, name, 7) };
+    serde_json::to_value(&channel).unwrap()
+}
+
 /// The tables are saved after these.
 fn first_part() -> Vec<Vec<EventToWrite>> {
-    let channel = |id: &str, name: &str| {
-        let channel = Channel { channel_id: id.into(), ..Channel::new(id, name, 7) };
-        let channel = Channel { created_at_micros: T, ..channel };
-        serde_json::to_value(&channel).unwrap()
-    };
     let everybody = ChannelMembersChanged {
         channel_id: GENERAL.into(),
         upserts: vec![member(GENERAL, 7), member(GENERAL, 8), member(GENERAL, 9)],
@@ -185,6 +185,11 @@ fn second_part(thread: &str) -> Vec<Vec<EventToWrite>> {
     };
     let deleted = MessageRecord { edited_at_micros: Some(T + 201), ..a_message(GENERAL, "m-deleted", 9, "") };
     let by_8 = crate::projections::reactions::Reaction { user_id: 8, ..sample::reaction() };
+    let group = ChannelMembersChanged {
+        channel_id: "ch_group".into(),
+        upserts: vec![member("ch_group", 7), member("ch_group", 8)],
+        removals: vec![],
+    };
     let reply = forum::ForumPostRecord {
         thread_id: thread.into(),
         author_user_id: 8,
@@ -211,9 +216,11 @@ fn second_part(thread: &str) -> Vec<Vec<EventToWrite>> {
         vec![json_event("channels:ch_general", "channel_updated", json!({"channel_id": GENERAL, "name": "lobby", "position": 3}))],
         // Two events, one command.
         vec![
-            message_event("message_created", &a_message(SECOND, "m-cleared-1", 9, "cleared later")),
-            message_event("message_created", &a_message(SECOND, "m-cleared-2", 9, "cleared later as well")),
+            json_event("ch_group", "channel_created", channel("ch_group", "a group")),
+            event("channel_members:ch_group", 1, "channel_members_changed", serde_json::to_vec(&group).unwrap()),
         ],
+        vec![message_event("message_created", &a_message(SECOND, "m-cleared-1", 9, "cleared later"))],
+        vec![message_event("message_created", &a_message(SECOND, "m-cleared-2", 9, "cleared later as well"))],
         vec![event(
             &format!("channel_members:{GENERAL}"),
             1,
@@ -235,10 +242,8 @@ fn third_part(thread: &str) -> Vec<Vec<EventToWrite>> {
         vec![message_event("message_created", &a_message(SECOND, "m-last", 7, "after the clearing ✿"))],
         vec![vote(8, thread, "down")],
         vec![json_event("mutes:ch_general:8", "user_unmuted", json!({"channel_id": GENERAL, "target_user_id": 8, "actor_user_id": 7, "set_at_micros": T + 302}))],
-        vec![
-            event(GENERAL, 6, "wiki_page_edited", wiki::encode_record(&page)),
-            event(GENERAL, 6, "wiki_revision_created", wiki::encode_revision_record(&revision)),
-        ],
+        vec![event(GENERAL, 6, "wiki_revision_created", wiki::encode_revision_record(&revision))],
+        vec![event(GENERAL, 6, "wiki_page_edited", wiki::encode_record(&page))],
         vec![event("album_items:alb_1", 6, "album_item_updated", album_items::encode_record(&item))],
         vec![friends(FriendState::Friends)],
         vec![json_event("channels:ch_old", "channel_deleted", json!({"channel_id": "ch_old"}))],
@@ -265,7 +270,14 @@ async fn write(engine: &WabiDbEngine, commands: impl IntoIterator<Item = Vec<Eve
                 caller_device_id: "fixture".into(),
                 command_name: "fixture".into(),
                 idempotency_key: None,
-                room_owner_precondition: None,
+                // The one room that says where it lives.
+                room_owner_precondition: events.iter().any(|event| event.stream_id == SECOND).then(|| {
+                    RoomOwnerPrecondition {
+                        channel_id: SECOND.into(),
+                        owner_node_id: "node-1".into(),
+                        expected_epoch: Some(1),
+                    }
+                }),
                 events,
                 essential: true,
                 response_tx: tokio::sync::oneshot::channel().0,

@@ -66,7 +66,7 @@ pub(crate) struct Writer {
     pub fence: Arc<RwLock<bool>>,
     /// The thread ends when this is closed and empty.
     pub jobs: mpsc::Receiver<Job>,
-    pub repeats: Repeats,
+    pub(super) repeats: Repeats,
     /// The number of the last change.
     pub newest: u64,
     pub latest_time: LatestTime,
@@ -171,6 +171,7 @@ impl Writer {
             match self.state.save(self.newest, self.latest_time.saved()) {
                 Ok(()) => {
                     crash_point("after_save");
+                    self.shared.note_disk(false);
                     self.saved(answers, empty_log);
                 }
                 Err(why) => {
@@ -324,11 +325,15 @@ impl Writer {
         self.state.give_up();
         self.repeats.give_up();
         (self.newest, self.latest_time) = before;
-        tracing::error!("{} changes could not be saved: {why}", answers.len());
         let fault = match why {
             WabiError::Database { fault, .. } => *fault,
             _ => DatabaseFault::Other,
         };
+        if fault == DatabaseFault::Full {
+            self.shared.note_disk(true);
+        } else {
+            tracing::error!("{} changes could not be saved: {why}", answers.len());
+        }
         let detail = if self.shared.halt_reason().is_some() {
             format!("nobody can say whether this was saved: {why}")
         } else {

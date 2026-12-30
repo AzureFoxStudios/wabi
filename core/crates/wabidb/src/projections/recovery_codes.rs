@@ -966,7 +966,7 @@ mod tests {
             let state = recovered.projection_state();
             let key = code_key(&digest(1));
             assert_eq!(
-                decode_value(&key, &state.get(INDEX, &key).unwrap()).unwrap(),
+                decode_value(&key, &state.get(INDEX, &key).unwrap().unwrap()).unwrap(),
                 Value::Code {
                     digest: digest(1),
                     user_id: original,

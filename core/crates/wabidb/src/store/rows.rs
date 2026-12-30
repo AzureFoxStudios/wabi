@@ -109,7 +109,7 @@ pub(crate) fn scan(
     walk(sql, table.sql(), from, to, down, each)
 }
 
-/// Number of rows in `table`.
+#[cfg(test)]
 pub(crate) fn count(sql: &Connection, table: Table) -> Result<u64> {
     number_of_rows(sql, table.sql())
 }
@@ -181,11 +181,6 @@ pub(crate) fn messages_by_author(
         Ok(())
     })()
     .map_err(sql_error)
-}
-
-/// Remove the latest row under `key`. Returns the number of rows removed.
-pub(crate) fn delete_message(sql: &Connection, key: &[u8]) -> Result<usize> {
-    delete(sql, "DELETE FROM messages WHERE key = ?1", params![key])
 }
 
 /// Remove every stored version of one message. Returns the number removed.

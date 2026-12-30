@@ -10,7 +10,7 @@ mod message_admission_tests;
 pub mod node_identity;
 #[cfg(test)]
 mod node_identity_tests;
-mod process_lock;
+pub(crate) mod process_lock;
 #[cfg(test)]
 mod process_lock_tests;
 pub mod wabi_store;
@@ -306,7 +306,8 @@ impl WabiDbEngine {
     // ---- The fence --------------------------------------------------------
 
     /// Stop all writing to this copy of the data, for good: the next start sees
-    /// it too. Returns when every change from before is answered.
+    /// it too. When this returns, what was answered with `Ok` is all there will
+    /// ever be. A change that was still waiting is refused.
     pub async fn fence_local_writer(&self) -> Result<()> {
         use tokio::io::AsyncWriteExt;
 
@@ -382,6 +383,17 @@ impl WabiDbEngine {
         Some(known.unwrap_or_else(|| "the database is closed".into()))
     }
 
+    /// Whether the last change could not be saved because the disk is full. The
+    /// next one that can be saved ends it.
+    pub fn disk_is_full(&self) -> bool {
+        self.projection_state().disk_is_full()
+    }
+
+    /// Save something small, to find out whether the disk takes changes again.
+    pub async fn try_the_disk(&self) -> Result<()> {
+        self.change_tables(|state| state.write(schema::note_a_try)).await
+    }
+
     // ---- Copies, and the end -------------------------------------------------
 
     /// Write a copy of the database as it is at this moment to `target`, a file
@@ -401,7 +413,10 @@ impl WabiDbEngine {
         // answer.
         tokio::task::spawn_blocking(move || {
             let folder = engine.data_dir.join(COPIES);
-            make_private_folder(&folder)?;
+            match store::make_new_private_folder(&folder) {
+                Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(error.into()),
+                _ => {}
+            }
             let name = format!("{:032x}.sqlite3", rand::random::<u128>());
             let mut copy = TemporaryCopy { path: folder.join(name), newest_change: 0 };
             copy.newest_change = engine.database.copy_to(&copy.path)?;
@@ -463,16 +478,6 @@ impl Drop for TemporaryCopy {
             }
             _ => {}
         }
-    }
-}
-
-fn make_private_folder(folder: &Path) -> Result<()> {
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    match builder.create(folder) {
-        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => Err(error.into()),
-        _ => Ok(()),
     }
 }
 

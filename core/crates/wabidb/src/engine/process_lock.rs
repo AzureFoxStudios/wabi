@@ -27,11 +27,11 @@ pub(super) async fn take(path: &Path) -> Result<Arc<File>> {
     }
 }
 
-/// The lock belongs to the file itself, and the system gives it back when the
+/// `None`: another one has it. The lock belongs to the file itself, and the system gives it back when the
 /// process ends, also after a crash. What is written in the file is only for
 /// people. Never delete it: a new file at the same place would let a second
 /// writer in.
-pub(super) fn try_take(path: &Path) -> Result<Option<Arc<File>>> {
+pub(crate) fn try_take(path: &Path) -> Result<Option<Arc<File>>> {
     match std::fs::symlink_metadata(path) {
         Ok(found) if !found.is_file() => {
             return Err(WabiError::Validation {

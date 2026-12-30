@@ -10,7 +10,7 @@ use std::fs::File;
 use std::io::{BufReader, ErrorKind};
 use std::path::Path;
 
-/// What the file says about itself, before its rows.
+/// What the file says about itself, beside its rows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Header {
     /// The number of the last change that is in the rows.
@@ -43,29 +43,22 @@ fn read(path: &Path, rows: Option<Each<'_>>) -> Result<Option<Header>> {
         Err(error) => return Err(error.into()),
     };
     let mut json = serde_json::Deserializer::from_reader(BufReader::with_capacity(1 << 18, file));
-    let whole = rows.is_some();
-    let mut state = State { header: Header::default(), rows, stopped: false, failed: None };
-    let read = json.deserialize_map(Snapshot(&mut state)).and_then(|()| json.end());
+    let mut state = State { rows, failed: None };
+    let read = json.deserialize_map(Snapshot(&mut state)).and_then(|header| json.end().map(|()| header));
     match (read, state.failed) {
         (_, Some(error)) => Err(error),
-        (Err(_), None) if state.stopped => Ok(Some(state.header)),
+        (Ok(header), None) => Ok(Some(header)),
         (Err(error), None) if error.is_io() => Err(std::io::Error::from(error).into()),
         (Err(error), None) => Err(WabiError::Corrupt {
             location: path.display().to_string(),
             detail: format!("it cannot be read: {error}"),
         }),
-        (Ok(()), None) => {
-            debug_assert!(whole || state.header != Header::default());
-            Ok(Some(state.header))
-        }
     }
 }
 
 struct State<'a> {
-    header: Header,
+    /// `None`: only the header is wanted.
     rows: Option<Each<'a>>,
-    /// Only the header was wanted, and it is there.
-    stopped: bool,
     /// Why the caller did not want to go on.
     failed: Option<WabiError>,
 }
@@ -73,36 +66,44 @@ struct State<'a> {
 struct Snapshot<'s, 'a>(&'s mut State<'a>);
 
 impl<'de> Visitor<'de> for Snapshot<'_, '_> {
-    type Value = ();
+    type Value = Header;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("a snapshot of the tables")
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<(), A::Error> {
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Header, A::Error> {
         #[derive(serde::Deserialize)]
         struct Mark {
             version: u32,
         }
         let state = self.0;
+        let (mut header, mut watermark, mut tables) = (Header::default(), None, false);
         while let Some(name) = map.next_key::<String>()? {
             match name.as_str() {
-                "watermark" => state.header.watermark = map.next_value()?,
-                "incomplete_log_below" => state.header.incomplete_log_below = map.next_value()?,
-                "domains" => state.header.domains = map.next_value()?,
+                "watermark" => watermark = Some(map.next_value()?),
+                "incomplete_log_below" => header.incomplete_log_below = map.next_value()?,
+                "domains" => header.domains = map.next_value()?,
                 "core_projections" => {
                     let marks: BTreeMap<String, Mark> = map.next_value()?;
-                    state.header.forum_version = marks.get("forum").map(|mark| mark.version);
+                    header.forum_version = marks.get("forum").map(|mark| mark.version);
                 }
-                "indexes" if state.rows.is_none() => {
-                    state.stopped = true;
-                    return Err(A::Error::custom("enough"));
+                "indexes" => {
+                    tables = true;
+                    if state.rows.is_some() {
+                        map.next_value_seed(Tables(&mut *state))?;
+                    } else {
+                        map.next_value::<IgnoredAny>()?;
+                    }
                 }
-                "indexes" => map.next_value_seed(Tables(&mut *state))?,
                 _ => drop(map.next_value::<IgnoredAny>()?),
             }
         }
-        Ok(())
+        if !tables {
+            return Err(A::Error::missing_field("indexes"));
+        }
+        header.watermark = watermark.ok_or_else(|| A::Error::missing_field("watermark"))?;
+        Ok(header)
     }
 }
 

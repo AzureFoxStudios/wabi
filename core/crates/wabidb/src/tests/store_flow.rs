@@ -44,6 +44,10 @@ fn text_of(engine: &WabiDbEngine, room: &str, id: &str) -> Option<String> {
         .map(|row| row.encrypted_body_ref)
 }
 
+/// What a data folder has when nobody uses it. `projections` is the file that
+/// says there is a database, for a start of an older version.
+const CLOSED: [&str; 3] = [".lock", "projections", FILE_NAME];
+
 /// The names of the files in a data folder.
 fn files(folder: &Path) -> Vec<String> {
     let mut names: Vec<_> = std::fs::read_dir(folder)
@@ -197,15 +201,16 @@ async fn deleted_text_is_in_no_file() {
     write(&engine, "message_deleted", &row).await;
     assert!(gone("text that needs pages"));
 
-    for (room, text) in [("ch_a", "said here"), ("ch_b", "said there")] {
-        write(&engine, "message_created", &message(room, "msg_last", text)).await;
+    for (room, id, text) in [("ch_a", "msg_here", "said here"), ("ch_b", "msg_there", "said there")] {
+        write(&engine, "message_created", &message(room, id, text)).await;
     }
     let cleared = ChannelMessagesCleared { channel_id: "ch_a".into(), cleared_at_micros: 9 };
     let clear = event("channel_messages_cleared", "ch_a", serde_json::to_vec(&cleared).unwrap());
     engine.run_command(command(vec![clear])).await.unwrap();
     assert!(gone("said here") && !gone("said there"));
-    assert_eq!(text_of(&engine, "ch_b", "msg_last").as_deref(), Some("said there"));
-    assert_eq!(files(dir.path()), [".lock", FILE_NAME, "wabi.sqlite3-shm", "wabi.sqlite3-wal"]);
+    assert_eq!(text_of(&engine, "ch_b", "msg_there").as_deref(), Some("said there"));
+    assert_eq!(files(dir.path())[..3], CLOSED);
+    assert_eq!(files(dir.path())[3..], ["wabi.sqlite3-shm", "wabi.sqlite3-wal"], "and nothing else was made");
 }
 
 /// Whoever was cut off before the answer sends the same thing once more.
@@ -233,9 +238,14 @@ async fn a_full_disk_saves_nothing_and_later_changes_work_again() {
     let dir = tempfile::tempdir().unwrap();
     let engine = open(dir.path()).await;
     engine.run_command(note(b"before")).await.unwrap();
+    // Both wait for the writer, so they are saved together.
+    let held = engine.hold_changes().await;
     test_poison::DISK_FULL.store(true, Ordering::SeqCst);
-    let (beside, full) =
-        tokio::join!(engine.run_command(note(b"beside it")), engine.run_command(note(test_poison::NEEDS_SPACE)));
+    let (beside, full, ()) = tokio::join!(
+        engine.run_command(note(b"beside it")),
+        engine.run_command(note(test_poison::NEEDS_SPACE)),
+        async { drop(held) },
+    );
     test_poison::DISK_FULL.store(false, Ordering::SeqCst);
     for answer in [beside, full] {
         let Err(WabiError::Database { fault: DatabaseFault::Full, detail }) = answer else {
@@ -243,7 +253,7 @@ async fn a_full_disk_saves_nothing_and_later_changes_work_again() {
         };
         assert!(detail.starts_with("nothing was saved"), "{detail}");
     }
-    assert!(engine.is_healthy(), "a full disk is no reason to stop for good");
+    assert!(engine.is_healthy() && engine.disk_is_full(), "a full disk is no reason to stop for good");
     assert_eq!(engine.applied_commit_seq(), 1);
     // There is room again.
     engine
@@ -254,6 +264,8 @@ async fn a_full_disk_saves_nothing_and_later_changes_work_again() {
         })
         .await
         .unwrap();
+    engine.try_the_disk().await.unwrap();
+    assert!(!engine.disk_is_full());
     assert_eq!(engine.run_command(note(b"after")).await.unwrap().commit_seq, 2);
     assert_eq!(noted(&engine, 2), Some(b"after".to_vec()));
 }
@@ -353,7 +365,7 @@ async fn closing_saves_what_waits_and_leaves_one_file() {
     assert!(late.contains("nothing was saved"), "{late}");
     engine.close();
     drop(engine);
-    assert_eq!(files(dir.path()), [".lock", FILE_NAME]);
+    assert_eq!(files(dir.path()), CLOSED);
     assert_eq!(open(dir.path()).await.applied_commit_seq(), 50);
 }
 
@@ -376,7 +388,7 @@ async fn a_folder_is_only_made_when_that_was_asked_for() {
     assert!(matches!(error, WabiError::Corrupt { .. }), "{error}");
     assert!(!path.exists());
     open(&path).await;
-    assert_eq!(files(&path), [".lock", FILE_NAME]);
+    assert_eq!(files(&path), CLOSED);
 }
 
 /// The file of a newer version, of another program, or something that is no
@@ -462,16 +474,22 @@ async fn a_folder_that_lost_its_database_does_not_become_a_new_server() {
 async fn a_fence_stops_writing_for_good() {
     let dir = tempfile::tempdir().unwrap();
     let engine = open(dir.path()).await;
-    let (before, fenced) = tokio::join!(engine.run_command(note(b"before")), engine.fence_local_writer());
+    engine.run_command(note(b"before")).await.unwrap();
+    let (meanwhile, fenced) = tokio::join!(engine.run_command(note(b"meanwhile")), engine.fence_local_writer());
     fenced.unwrap();
-    assert_eq!(before.unwrap().commit_seq, 1, "a change from before the fence is still answered");
+    let last = match meanwhile {
+        Ok(saved) => saved.commit_seq,
+        Err(WabiError::WriterFenced) => 1,
+        Err(error) => panic!("{error}"),
+    };
     engine.fence_local_writer().await.unwrap();
     let check = async |engine: &WabiDbEngine| {
         assert!(engine.local_writer_fenced().await && engine.durable_writer_fenced());
         assert!(matches!(engine.run_command(note(b"after")).await, Err(WabiError::WriterFenced)));
         assert!(matches!(engine.change_tables(|_| Ok(())).await, Err(WabiError::WriterFenced)));
-        assert_eq!(engine.applied_commit_seq(), 1);
+        assert_eq!(engine.applied_commit_seq(), last, "what was answered is what is there");
         assert_eq!(noted(engine, 1), Some(b"before".to_vec()), "it can still be read");
+        assert_eq!(noted(engine, 2).is_some(), last == 2);
     };
     check(&engine).await;
     drop(engine);
