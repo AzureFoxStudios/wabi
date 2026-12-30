@@ -114,8 +114,9 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 		return { id: body.user.id, name: body.user.username, token: body.accessToken, refresh: body.refreshToken, origin: server.origin };
 	}
 
-	/** `line`: this person's own line to the server, see slow-line.mjs; `me.line.change` makes it worse or better. */
-	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false, line, viewport = { width: 1280, height: 800 } } = {}) {
+	/** `direct: false`: an app that has no connections from browser to browser, as the Linux app.
+	 *  `line`: this person's own line to the server, see slow-line.mjs; `me.line.change` makes it worse or better. */
+	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false, direct = true, line, viewport = { width: 1280, height: 800 } } = {}) {
 		if (old) {
 			assert.ok(oldRoot, 'WABI_CALL_TEST_OLD_APP names no older copy of the app');
 			oldApp ??= await serveOld(oldRoot);
@@ -125,7 +126,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 		const own = line && await slowLine(server.origin, line);
 		if (own) { lines.push(own); account = { ...account, origin: own.origin }; }
 		const context = await browser.newContext({ viewport, permissions: ['microphone', 'camera'] });
-		await context.addInitScript(({ account, route, guest, relayOnly, through }) => {
+		await context.addInitScript(({ account, route, guest, relayOnly, direct, through }) => {
 			const scope = encodeURIComponent(account.origin);
 			if (through) sessionStorage.setItem('wabi.serverUrlSession', through);
 			sessionStorage.setItem(`wabi_auth_token:${scope}`, account.token);
@@ -142,7 +143,8 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 				constructor(config, ...rest) { super(relayOnly ? { ...config, iceTransportPolicy: 'relay' } : config, ...rest); window.__peers.push(this); }
 				setConfiguration(config) { super.setConfiguration(relayOnly ? { ...config, iceTransportPolicy: 'relay' } : config); }
 			};
-		}, { account, route, guest, relayOnly, through: own?.origin });
+			if (!direct) delete window.RTCPeerConnection;
+		}, { account, route, guest, relayOnly, direct, through: own?.origin });
 		const page = await context.newPage();
 		page.setDefaultTimeout(30_000);
 		page.setDefaultNavigationTimeout(90_000);
@@ -285,6 +287,20 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 				const at = (part) => late[Math.min(late.length - 1, Math.floor(late.length * part))] ?? null;
 				return { pieces: late.length, middle: at(0.5), worst5: at(0.95), worst: at(1), gap: Math.round(Math.max(...came.slice(1).map((time, i) => time - came[i]))) };
 			}, ms),
+			/** What stands on this person's call screen: its title, the number of people it names, and everybody there with whether
+			 *  a picture of them moves and whether they are marked as speaking. */
+			screen: () => page.evaluate(async () => {
+				(await import('/src/lib/calling.ts')).openChannelCallPanel();
+				await new Promise((resolve) => setTimeout(resolve, 100));
+				const text = (within, what) => within.querySelector(what)?.textContent.trim().replace(/\s+/g, ' ') ?? null;
+				const all = [...document.querySelectorAll('.call-stage :is(.media-tile, .cstage-person, .cstage-chip, .cstage-tile)')];
+				const seen = (one) => one.querySelector('video')?.getVideoPlaybackQuality().totalVideoFrames ?? 0, before = all.map(seen);
+				await new Promise((resolve) => setTimeout(resolve, 500));
+				return { title: text(document, '.call-head__title'), count: text(document, '.call-head__meta'), people: all.map((one, i) => ({
+					name: text(one, '.name > span, .cstage-person__name, .cstage-chip__name, .cstage-tile-label'),
+					...(one.querySelector('video') ? { moves: seen(one) > before[i] + 2 } : {}), ...(one.classList.contains('speaking') ? { speaking: true } : {}),
+					...(text(one, '.away, .cstage-person__state') ? { says: text(one, '.away, .cstage-person__state') } : {}) })) };
+			}),
 			ring: (other, video = false) => me.call('startCall', other.stable, video, { scope: 'dm', displayName: other.name }),
 			incoming: page.locator('.incoming-call-modal'),
 			answer: () => me.incoming.getByRole('button', { name: 'Answer' }).click(),

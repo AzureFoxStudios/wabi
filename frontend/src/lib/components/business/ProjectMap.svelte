@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { boardNext } from '$lib/business/boardNext';
 	import { _ } from '$lib/i18n';
 	/**
 	 * The project at a glance: where the work is (the pipeline), what to pick up next, what needs a person,
@@ -23,8 +24,6 @@
 		{ id: 'done', label: $_('project_map.done') }
 	] as const;
 	const LABEL: Record<string, string> = { ideas: $_('project_map.ideas'), todo: $_('project_map.to_do'), in_progress: $_('project_map.in_progress'), done: $_('project_map.done'), scrapped: $_('project_schedule.set_aside') };
-	const PRIORITY_RANK: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
-
 	const live = $derived(tasks.filter((task) => !task.isArchived && task.status !== 'scrapped'));
 	const counts = $derived(Object.fromEntries(STAGES.map((stage) => [stage.id, live.filter((task) => task.status === stage.id).length])) as Record<string, number>);
 	const total = $derived(live.length);
@@ -36,13 +35,7 @@
 	// The line runs to the stage the work has reached.
 	const reached = $derived(Math.max(0, STAGES.findIndex((stage) => stage.id === here)) / (STAGES.length - 1));
 
-	const next = $derived(
-		[...live.filter((task) => (task.status === 'in_progress' || task.status === 'todo') && !task.stillWaitingOn?.length)].sort((a, b) =>
-			(a.status === 'in_progress' ? 0 : 1) - (b.status === 'in_progress' ? 0 : 1)
-			|| (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9)
-			|| (a.dueDateMillis ?? Infinity) - (b.dueDateMillis ?? Infinity)
-		)[0] ?? null
-	);
+	const next = $derived(boardNext(live));
 	const calls = $derived(
 		live.filter((task) => task.status !== 'done' && task.decision)
 			.sort((a, b) => (a.decision!.deadlineMillis ?? Infinity) - (b.decision!.deadlineMillis ?? Infinity)).slice(0, 3)
@@ -61,7 +54,12 @@
 			rows.sort((a, b) => (a.revision ?? 0) - (b.revision ?? 0));
 			rows.forEach((row, index) => {
 				const prev = rows[index - 1];
-				const push = (text: string) => out.push({ taskId: row.taskId, title: row.title, text, at: row.updatedAtMicros });
+				// A move and a claim in one save should occupy one row. Keep separate revisions.
+				const change = { taskId: row.taskId, title: row.title, text: '', at: row.updatedAtMicros };
+				const push = (text: string) => {
+					if (!change.text) out.push(change);
+					change.text += (change.text ? ' · ' : '') + text;
+				};
 				if (!prev) { push($_('project_map.added_to', { values: { status: LABEL[row.status] ?? row.status } })); return; }
 				if (prev.status !== row.status) push(`${LABEL[prev.status] ?? prev.status} → ${LABEL[row.status] ?? row.status}`);
 				if (!prev.blockedReason && row.blockedReason) push($_('project_map.blocked'));

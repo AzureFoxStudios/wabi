@@ -29,6 +29,8 @@ for (const [name, template, heroes] of [['the room', 'floating-bubbles', []], ['
 		const people = [tile('theo'), tile('nora', { stream: null, isMuted: true }), tile('local', { isLocal: true, stream: null })];
 		expect(count(stage(people, template, [...heroes]))).toBe(1);
 		expect(count(stage([tile('theo')], template, [...heroes]))).toBe(0);
+		// Over the server nobody has a stream of their own: the call says that this person is in it.
+		expect(count(stage([tile('theo'), tile('nora', { stream: null, listed: true })], template, [...heroes]))).toBe(0);
 	});
 }
 
