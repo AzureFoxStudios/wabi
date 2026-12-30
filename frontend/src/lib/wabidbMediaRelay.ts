@@ -113,6 +113,7 @@ function base64ToUint8Array(base64: string): Uint8Array {
 }
 
 const USUAL_PIECE_MS = pieceMsOf('full');
+const CHANGE_AGAIN_MS = 10_000;
 
 /** The other side of a direct call is asked this often, and gone when this many asks in a row bring nothing. */
 const ASK_PEER_MS = 10_000;
@@ -299,6 +300,7 @@ export class WabidbMediaRelay {
   private captureEnabled = true;
   private voiceShape: VoiceShape = 'full';
   private voiceHeld = false;
+  private voiceTimer: ReturnType<typeof setTimeout> | undefined;
   private playbackTimer: number | null = null;
   private videoLane: WabidbVideoLane | null = null;
   private counters = {
@@ -481,8 +483,7 @@ export class WabidbMediaRelay {
           if (last == null || env.seq > last) this.lastSeqByUser.set(streamKey, env.seq);
         }
         this.handleIncomingMedia(streamKey, env, isScreenAudio);
-        // Its pieces are numbered from the start, each as long as the others: that is its sender's clock.
-        this.videoLane?.voiceCame(streamKey, env.seq * (this.pieceMs.get(streamKey) ?? USUAL_PIECE_MS), env.payload);
+        this.videoLane?.voiceCame(env.payload);
       };
       this.socket.on('wabidb-media', this.onIncomingMediaHandler);
       this.socket.on('disconnect', this.onSocketDisconnect);
@@ -515,11 +516,21 @@ export class WabidbMediaRelay {
     }
   }
 
-  /** On a weak line the own voice goes out thin (thinVoice.ts). It goes on without a gap. The sound engine of the Linux app knows one shape. */
-  useVoice(shape: VoiceShape): void {
+  /** On a weak line the own voice goes out thin (thinVoice.ts). It goes on without a gap; `inAPause`: when nobody speaks, if that
+   *  comes soon. The sound engine of the Linux app knows one shape. */
+  useVoice(shape: VoiceShape, inAPause = false): void {
     if (this.nativePlayback || shape === this.voiceShape) return;
     this.voiceShape = shape;
-    void this.startCapture().catch(error => this.onError?.(error instanceof Error ? error : new Error(String(error))));
+    this.changeVoice(inAPause);
+  }
+
+  /** When the other shape does not come about, the voice goes on as it was and this tries again. */
+  private changeVoice(inAPause: boolean): void {
+    clearTimeout(this.voiceTimer);
+    void this.startCapture(inAPause).catch(error => {
+      this.onError?.(error instanceof Error ? error : new Error(String(error)));
+      if (this.isActive) this.voiceTimer = setTimeout(() => this.changeVoice(inAPause), CHANGE_AGAIN_MS);
+    });
   }
 
   /** Nothing gets out just now: what is said meanwhile is not kept. */
@@ -595,7 +606,7 @@ export class WabidbMediaRelay {
     this.videoLane = lane;
   }
 
-  private async startCapture(): Promise<void> {
+  private async startCapture(inAPause = false): Promise<void> {
     const track = this.localStream?.getAudioTracks().find(t => t.readyState === 'live');
     if (!this.isActive || !this.roomReady || !this.captureEnabled || !this.audioContext || !track) {
       this.micCapture.stop();
@@ -604,7 +615,7 @@ export class WabidbMediaRelay {
     const shape = this.voiceShape, pieceMs = pieceMsOf(shape);
     await this.micCapture.start(this.audioContext, track, (data, seq, goesOn) => {
       if (this.captureEnabled) this.emitAudio(data, seq, seq ? {} : { ...(goesOn && { goesOn }), ...(pieceMs !== USUAL_PIECE_MS && { pieceMs }) });
-    }, shape);
+    }, shape, inAPause);
   }
 
   private emitAudio(data: Uint8Array, seq: number, words: Partial<WabidbMediaEnvelope> = {}): void {
@@ -900,6 +911,7 @@ export class WabidbMediaRelay {
   stop(): void {
     this.isActive = false;
     clearInterval(this.askTimer);
+    clearTimeout(this.voiceTimer);
     for (const user of this.readyUsers) this.markAudioUnavailable(user);
     this.renderedMicSamples.clear();
     this.playbackHealth.clear();

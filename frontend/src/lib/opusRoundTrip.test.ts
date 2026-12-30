@@ -77,7 +77,7 @@ test('real Opus pages -> real decoder -> actual playback processor preserve a co
 	await encoder.send({ command: 'close' });
 });
 
-test('a thin voice takes an eighth of the room, and the same decoder goes on with it in the middle of a word', async () => {
+test('a thin voice takes much less room, and the same decoder goes on with it in the middle of a word', async () => {
 	/** So many seconds of something like a voice: a buzz with overtones that gets louder and quieter, and a hiss. */
 	const speak = async (shape: VoiceShape, seconds: number) => {
 		const encoder = await codec('encoder');

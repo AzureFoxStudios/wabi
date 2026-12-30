@@ -20,10 +20,13 @@
 const USUAL = { start: 120, max: 320, step: 40, headroom: 400, slack: 240, resume: 500 };
 // A thin voice comes in pages of 120 ms, because somebody's line is weak. Such a line stalls for a
 // second now and then. What was said meanwhile comes late in one go: it is played, not skipped.
+// And it leaves out the pages in which nobody speaks.
 const THIN = { start: 240, max: 480, step: 120, headroom: 1200, slack: 360, resume: 1500 };
 const THIN_PAGE_MS = 100; // pages from here on are those of a thin voice
 const KEPT_MS = 2000; // never more than this, whatever comes in one go
 const QUIET = 0.01; // below this peak a block is a pause between words
+const PAUSE_MS = 60; // running dry after so much quiet is one as well (the codec makes it a little louder)
+const LULL_MS = 20; // so much quiet ahead, and nobody hears that playback waits there for a longer reserve
 const CALM_MS = 30000; // this long without a hole gives one step back
 
 class WabidbAudioPlaybackWorklet extends AudioWorkletProcessor {
@@ -47,8 +50,10 @@ class WabidbAudioPlaybackWorklet extends AudioWorkletProcessor {
     this.hold = USUAL;
     this.target = this.samples(USUAL.start);
     this.waited = 0; // frames spent holding a part-filled reserve with nothing new arriving
-    this.sinceDry = Infinity; // frames since playback last ran dry
+    this.sinceDry = Infinity; // frames since playback last ran dry in the middle of a word
     this.calm = 0; // frames played since the last hole
+    this.quietFor = 0; // frames of quiet played just now
+    this.grows = false; // the pages got longer: the reserve still has to
     this.port.onmessage = ({ data }) => {
       if (data?.type === 'reset') {
         this.length = 0;
@@ -58,11 +63,14 @@ class WabidbAudioPlaybackWorklet extends AudioWorkletProcessor {
         this.playing = false;
         this.waited = 0;
         this.sinceDry = Infinity;
+        this.grows = false;
         return;
       }
       if (data?.type === 'pieces') {
+        const before = this.target;
         this.hold = data.ms >= THIN_PAGE_MS ? THIN : USUAL;
         this.target = Math.min(this.samples(this.hold.max), Math.max(this.samples(this.hold.start), this.target));
+        this.grows = this.playing && this.target > before;
         return;
       }
       const pcm = data?.pcm;
@@ -92,6 +100,13 @@ class WabidbAudioPlaybackWorklet extends AudioWorkletProcessor {
 
   samples(ms) {
     return Math.round((sampleRate * ms) / 1000);
+  }
+
+  /** Nothing is played until the reserve is in hand again. */
+  pause() {
+    this.playing = false;
+    this.waited = 0;
+    this.grows = false;
   }
 
   /** True when the next `frames` samples are a pause: no peak worth hearing. */
@@ -134,9 +149,14 @@ class WabidbAudioPlaybackWorklet extends AudioWorkletProcessor {
         this.length -= frames;
         this.trimmedSamples += frames;
       }
-      count = Math.min(frames, this.length);
+      // A longer reserve begins where nobody speaks, or with the next hole.
+      const lull = this.samples(LULL_MS);
+      if (this.grows && this.length < this.target && this.length >= lull && this.quietAhead(lull)) this.pause();
+      else count = Math.min(frames, this.length);
       for (let i = 0; i < count; i++) {
-        for (const channel of output) channel[i] = this.buffer[this.readIndex];
+        const sample = this.buffer[this.readIndex];
+        for (const channel of output) channel[i] = sample;
+        this.quietFor = sample > QUIET * 2 || sample < -QUIET * 2 ? 0 : this.quietFor + 1;
         this.readIndex = (this.readIndex + 1) % this.buffer.length;
       }
       this.length -= count;
@@ -147,12 +167,14 @@ class WabidbAudioPlaybackWorklet extends AudioWorkletProcessor {
         this.target = Math.max(this.samples(this.hold.start), this.target - this.samples(this.hold.step));
       }
       // Running dry after audio had been playing is one gap, however long the silence lasts.
-      // Playback then waits for the reserve again instead of stuttering page by page.
-      if (count < frames) {
-        this.gaps++;
-        this.playing = false;
-        this.waited = 0;
-        this.sinceDry = 0;
+      // Playback then waits for the reserve again instead of stuttering page by page. When a thin
+      // voice stops after a word it is no gap, and the one that a longer reserve begins with is
+      // not the fault of the link.
+      if (this.playing && count < frames) {
+        const paused = this.hold === THIN && this.quietFor >= this.samples(PAUSE_MS);
+        if (!paused) this.gaps++;
+        this.sinceDry = paused || this.grows ? Infinity : 0;
+        this.pause();
         ranDry = true;
       }
     }

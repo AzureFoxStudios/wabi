@@ -30,6 +30,7 @@ import {
 import type { WabidbVideoLaneDiagnostics } from './wabidbVideoLane';
 import { hasWebCodecs } from './wabidbVideoLane';
 import { joinRelayRoom } from './relayRoom';
+import { voiceRoom } from './thinVoice';
 import { selectRelayAudio } from './peerAudioPlayback';
 import { captureGroupAccess, groupMembership } from './groupAccess';
 import { noteRelayCallLive } from './callingDiagnostics';
@@ -670,8 +671,12 @@ async function doConnectWabidbCall(
 		}
 		relay = wabidbMediaRelays.get(targetChannelId);
 		sessionIds.set(targetChannelId, newSessionId);
+		const asked = performance.now();
 		await joinRelayRoom(socket, newSessionId, targetChannelId, signal);
 		check();
+		// On a weak line the first words go out thin already.
+		voiceRoom.begin(performance.now(), performance.now() - asked);
+		relay.useVoice(voiceRoom.thin ? 'thin' : 'full');
 		// Read CURRENT intent after all async setup, not the mute/routing
 		// snapshot from before permissions/HTTP/room authorization completed.
 		const { shouldSendAudioToChannel } = await import('./calling_impl_core');
@@ -693,7 +698,7 @@ async function doConnectWabidbCall(
 				sessionId: newSessionId, userId: String(userId), socket,
 				viewSessionId: audioSessionId,
 				shared: !isDirectCall,
-				onVoice: shape => relay.useVoice(shape),
+				onVoice: (shape, inAPause) => relay.useVoice(shape, inAPause),
 				onVoiceStuck: stuck => relay.holdVoice(stuck),
 				onScreenSound: paused => relay.pauseScreenAudio(paused),
 				onPaused: (_source, paused) => {

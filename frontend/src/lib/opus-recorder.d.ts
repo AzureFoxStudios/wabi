@@ -19,6 +19,7 @@ declare module 'opus-recorder' {
   export default class OpusRecorder {
     constructor(config?: OpusRecorderConfig);
     ondataavailable?: (data: Uint8Array) => void;
+    onstart?: () => void;
     onpause?: () => void;
     onstop?: () => void;
     /** Constructor's asynchronous encoder/worklet initialization. */
@@ -26,7 +27,8 @@ declare module 'opus-recorder' {
     start(): Promise<void>;
     stop(): Promise<void>;
     close(): Promise<void>;
-    pause(): void;
+    /** With `flush` and `streamPages` it sends what it has of a page, and resolves when every page has come. */
+    pause(flush?: boolean): Promise<void> | undefined;
     resume(): void;
   }
 }

@@ -36,7 +36,7 @@ interface Mark {
 	/** Bytes before it that were still under way. */
 	ahead: number;
 	/** Told how much longer than a small one it took. */
-	tried?: (longer: number) => void;
+	tried?: (longer: number, now: number) => void;
 }
 
 export class CallLine {
@@ -55,6 +55,7 @@ export class CallLine {
 	private cutAt = -Infinity;
 	private firstMarkAt = Infinity;
 	private answered = false;
+	private heardAt = -Infinity;
 	private readonly waiting = new Set<() => void>();
 	private timer: ReturnType<typeof setInterval> | null = null;
 
@@ -99,6 +100,14 @@ export class CallLine {
 		return Math.max(0, Math.max(Math.min(...this.trips), oldest) - this.quiet);
 	}
 
+	/** For how long nothing at all has come, although an answer is due. On a line that is only full they come late, one after the other. */
+	silent(): number {
+		return this.answered && this.marks.length ? this.now() - Math.max(this.heardAt, this.marks[0].at) : 0;
+	}
+
+	/** Something else came in over this line, so it is not dead. */
+	heard(): void { this.heardAt = this.now(); }
+
 	private get quiet(): number { return Math.min(this.quietNow, this.quietBefore); }
 
 	/** Bytes of pictures a second that the line carries, when it is tight. */
@@ -125,10 +134,8 @@ export class CallLine {
 	private tell(): void { for (const goOn of [...this.waiting]) goOn(); }
 
 	/** A mark that carries so many bytes there and back: whether the line takes more than it does now. `tried` hears nothing
-	 *  when there is nothing to compare it with yet, or when the connection ends before the answer. */
-	tryWith(bytes: number, tried: (longer: number) => void): void {
-		if (this.trips.length > 2) this.mark({ tried, fill: noise(bytes) });
-	}
+	 *  when the connection ends before the answer. */
+	tryWith(bytes: number, tried: NonNullable<Mark['tried']>): void { this.mark({ tried, fill: noise(bytes) }); }
 
 	private mark({ tried, fill }: { tried?: Mark['tried']; fill?: string } = {}): void {
 		// The line is dead: the oldest says for how long, and a new one has to tell when it is back. The server loses answers
@@ -148,14 +155,15 @@ export class CallLine {
 		if (index < 0) return;
 		const mark = this.marks[index], now = this.now(), trip = Math.max(1, now - mark.at);
 		this.marks.splice(0, index + 1);
-		mark.tried?.(trip - this.quiet);
+		mark.tried?.(trip - this.quiet, now);
 		this.answered = true;
+		this.heard();
 		const came = Math.max(0, mark.handed - this.arrived);
 		this.arrived += came;
 		this.trips = [...this.trips.slice(-2), trip];
 		const rate = mark.ahead * 1000 / trip;
 		this.rates = [...this.rates.slice(-4), rate];
-		this.noteQuiet(trip, mark.ahead <= QUIET && !mark.tried, now);
+		this.noteQuiet(trip, mark.ahead <= QUIET, now);
 
 		const late = this.late();
 		if (late > TOO_LATE_MS) {
@@ -185,7 +193,7 @@ export class CallLine {
 	/** A new connection knows nothing of the one before. */
 	private readonly reset = (): void => {
 		Object.assign(this, { handed: 0, arrived: 0, window: FIRST, marks: [], marked: { at: -Infinity, handed: 0 }, trips: [], rates: [],
-			quietNow: Infinity, quietBefore: Infinity, full: false, cutAt: -Infinity, firstMarkAt: Infinity });
+			quietNow: Infinity, quietBefore: Infinity, full: false, cutAt: -Infinity, firstMarkAt: Infinity, heardAt: -Infinity });
 	};
 
 	private start(): void {

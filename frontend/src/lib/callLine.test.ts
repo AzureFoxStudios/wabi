@@ -25,6 +25,8 @@ function world(line: { rate: number; delay: number; answers?: boolean }) {
 	const stop = calls.listen(() => {});
 	return {
 		calls, line, stop, heard,
+		/** The page did nothing for so long. */
+		sleep(ms: number) { now += ms; },
 		/** Somebody talks and there is always more of a picture: how late the voice came at worst, and the bytes of pictures a second. */
 		talk(ms: number, pictures = true) {
 			let late = 0, sent = 0;
@@ -88,10 +90,29 @@ test('a server that loses its answers while the line is dead does not end the me
 	stop();
 });
 
+test('only a line on which nothing comes at all is silent, not one that is full, and not a page that slept', () => {
+	const { talk, line, calls, sleep, stop } = world({ rate: 100_000, delay: 50 });
+	talk(5_000, false);
+	sleep(60_000);
+	calls.tick();
+	expect(calls.silent()).toBeLessThan(1_500);
+	talk(5_000);
+	line.rate = 10_000;
+	talk(10_000, false);
+	expect(calls.late()).toBeGreaterThan(2_000);
+	expect(calls.silent()).toBeLessThan(1_500);
+	line.rate = 0.001;
+	talk(10_000, false);
+	expect(calls.silent()).toBeGreaterThan(3_000);
+	calls.heard(); // the voice of somebody else, for example
+	expect(calls.silent()).toBe(0);
+	stop();
+});
+
 test('a server from before the marks still gets the pictures', () => {
 	const { talk, calls, stop } = world({ rate: 5_000_000, delay: 50, answers: false });
 	talk(7_000);
 	expect(talk(1_000, false).perSecond).toBe(0);
-	expect([calls.measured, calls.tight, calls.hasRoom(100_000)]).toEqual([false, false, true]);
+	expect([calls.measured, calls.tight, calls.hasRoom(100_000), calls.silent()]).toEqual([false, false, true, 0]);
 	stop();
 });

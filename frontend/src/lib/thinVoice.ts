@@ -14,68 +14,79 @@ const TOO_MUCH = 600;
 /** As long as there are pictures on the line, something else can give way. */
 const TOO_MUCH_WITH_PICTURES = 1_500;
 const PICTURES_FOR_MS = 2_000;
-/** After so long the line is tried: whether it takes more again. Each time that it does not, the next try waits twice as long. */
+/** Only a weak line, or one half around the world, needs this long until the server has let somebody into the call. */
+const SLOW_MS = 500;
+/** Whether the line takes more again is tried as soon as words are on time. Each time that it does not, the next try waits
+ *  twice as long: a minute, two, four, eight. */
 const TRY_AFTER_MS = 60_000;
 const TRY_LATEST_MS = 480_000;
-/** Not while words are late now and then. */
-const CALM_MS = 20_000;
-/** What a try sends there and back for each voice, and how much longer than a small mark it may take. */
+/** What a try sends there and back, and how much longer than a small mark it may take. */
 const TRIAL_BYTES = 3_000;
-const TRIAL_MOST = 12_000;
 const TRIAL_LATE_MS = 150;
-/** The own words wait this long to get out: from here on they are dropped, and below the second they go out again. */
+/** Nothing at all has come from the server for so long, although an answer is due: then nothing gets out either. */
 const STUCK_MS = 1_500;
-const OUT_AGAIN_MS = 600;
-const THEIRS_FOR_MS = 3_000;
+/** One look speaks for no longer than this: nobody knows how it was while the page slept, or between two calls. */
+const LOOK_FOR_MS = 400;
+
+type Send = (bytes: number, back: (longer: number, now: number) => void) => void;
 
 export class VoiceRoom {
 	/** The voices on this line are packed thin. */
 	thin = false;
 	/** The own words do not get out. */
 	stuck = false;
+	private late = false;
 	private strain = 0;
 	private lookedAt = -Infinity;
-	private lateAt = -Infinity;
 	private picturesAt = -Infinity;
 	private triedAt = -Infinity;
 	private fullAt = -Infinity;
 	private tryAfter = TRY_AFTER_MS;
-	private theirs = { late: 0, at: -Infinity };
 
-	/** A few times a second. `late`: how much later than on a quiet moment the line answers. `theirs`: how much later than
-	 *  the quickest the pieces of the others came just now, 0 when none did. `pictures`: some went over the line. */
-	look(now: number, late: number, theirs: number, pictures: boolean): void {
-		const since = Math.min(1_000, now - this.lookedAt);
+	/** A connection begins, maybe over another line than the last one. The server took so long to let this person in. */
+	begin(now: number, took: number): void {
+		this.thin = took > SLOW_MS || (this.thin && now - this.lookedAt < TRY_AFTER_MS);
+		this.trySoon();
+	}
+
+	/** A few times a second. `late`: how much later than on a quiet moment the line answers. `silent`: for how long nothing
+	 *  has come at all. `pictures`: some went over the line. */
+	look(now: number, late: number, silent: number, pictures: boolean): void {
+		const since = Math.min(LOOK_FOR_MS, now - this.lookedAt);
 		this.lookedAt = now;
 		if (pictures) this.picturesAt = now;
-		if (late > LATE_MS) this.lateAt = now;
-		this.strain = late > LATE_MS ? this.strain + late * since / 1_000 : 0;
-		if (!this.thin && this.strain > (now - this.picturesAt < PICTURES_FOR_MS ? TOO_MUCH_WITH_PICTURES : TOO_MUCH)) {
-			this.thin = true;
-			if (now - this.fullAt < TRY_AFTER_MS) this.waitLonger(); else this.tryAfter = TRY_AFTER_MS;
-			this.triedAt = now;
-		}
-		// An answer is late when either way is full. What the others send comes the same way as the answer: whatever is
-		// not late there waits at this end.
-		if (theirs >= this.theirs.late || now - this.theirs.at > THEIRS_FOR_MS) this.theirs = { late: theirs, at: now };
-		this.stuck = late - this.theirs.late > (this.stuck ? OUT_AGAIN_MS : STUCK_MS);
+		this.stuck = silent > STUCK_MS;
+		this.late = late > LATE_MS;
+		this.strain = this.late ? this.strain + late * since / 1_000 : 0;
+		if (this.thin || this.strain <= (now - this.picturesAt < PICTURES_FOR_MS ? TOO_MUCH_WITH_PICTURES : TOO_MUCH)) return;
+		this.thin = true;
+		if (now - this.fullAt < TRY_AFTER_MS) this.waitLonger(now); else this.trySoon();
 	}
 
-	/** The bytes to send there and back now, to see whether the line takes full voices again; 0: not now. `voices`: how many come. */
-	trial(now: number, voices: number): number {
-		if (!this.thin || now - this.triedAt < this.tryAfter || now - this.lateAt < CALM_MS) return 0;
+	/** Whether the line takes full voices again. `send` puts so many bytes on their way there and back, and `back` hears how
+	 *  much longer than a small mark they took. */
+	tryAgain(now: number, send: Send): void {
+		if (!this.thin || this.late || now - this.triedAt < this.tryAfter) return;
 		this.triedAt = now;
-		return Math.min(TRIAL_MOST, TRIAL_BYTES * Math.max(1, voices));
+		send(TRIAL_BYTES, (longer, then) => this.tried(longer, then));
 	}
 
-	/** They took so much longer than a small mark. */
-	tried(now: number, longer: number): void {
-		if (longer > TRIAL_LATE_MS) { this.waitLonger(); return; }
+	private tried(longer: number, now: number): void {
+		if (longer > TRIAL_LATE_MS) { this.waitLonger(now); return; }
 		this.thin = false;
 		this.fullAt = now;
 	}
 
-	private waitLonger(): void { this.tryAfter = Math.min(TRY_LATEST_MS, this.tryAfter * 2); }
+	private trySoon(): void {
+		this.triedAt = -Infinity;
+		this.tryAfter = TRY_AFTER_MS / 2;
+	}
+
+	/** It was too much. */
+	private waitLonger(now: number): void {
+		this.triedAt = now;
+		this.tryAfter = Math.min(TRY_LATEST_MS, this.tryAfter * 2);
+	}
 }
 
 /** This device has one line to the server, whatever call it is in, and it stays as weak as it is when a connection is replaced. */

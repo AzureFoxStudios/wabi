@@ -15,11 +15,11 @@ const ONE_BAR = { up: 50, down: 100, delay: 300 };
 const lab = await startCallLab(chromium, { mode: 'wabidb' });
 const walk = callWalk(lab, 'through the server');
 
-/** The voice comes about as quickly as on the good line, and it stays so. `further`: how much longer the way itself takes now.
- *  On a weak line it comes in pieces of 120 ms, eight a second. */
-async function onTime(one, quick, why, further = 0) {
+/** The voice comes about as quickly as on the good line, after so many seconds at most, and it stays so. `further`: how much
+ *  longer the way itself takes now. On a weak line it comes in pieces of 120 ms, eight a second. */
+async function onTime(one, quick, why, further = 0, within = 30) {
 	const enough = (late) => late.pieces >= 20 && late.gap < 1000 && late.middle < quick.middle + further + 300, began = Date.now();
-	await until(`${one.name} hears the voice on time, ${why}`, async () => { const late = await one.voiceLate(3000); return enough(late) || late; }, 30_000);
+	await until(`${one.name} hears the voice on time, ${why}`, async () => { const late = await one.voiceLate(3000); return enough(late) || late; }, within * 1000);
 	const took = Math.round((Date.now() - began) / 1000), after = await one.voiceLate(6000);
 	console.log(`        ${why}: on time after ${took} s, then ${JSON.stringify(after)}`);
 	assert.ok(enough(after), `the voice got late again, ${why}: ${JSON.stringify(after)}, on the good line ${JSON.stringify(quick)}`);
@@ -54,7 +54,7 @@ async function weakAndBack(one, other, weak, way, told) {
 	await usualAgain(one);
 }
 
-/** 25 pieces a second. A line that got better is tried after a minute. */
+/** 25 pieces a second. A line that got better is tried after a minute or two. */
 const usualAgain = (one) => until(`${one.name} hears the usual voice again`, async () => { const late = await one.voiceLate(3000); return late.pieces > 60 || late; }, 150_000);
 
 /** People do not update at the same moment. An older app knows nothing of a small voice: it plays one, and its own stays as it is. */
@@ -97,7 +97,7 @@ async function everybodyNew() {
 		await ann.press('openChannelCallPanel');
 		await ann.stampVoice(); await ben.stampVoice();
 		const quick = await ben.voiceLate(3000), noSignal = ann.page.locator('.call-head').getByText('No signal right now');
-		const bothOnTime = async (why) => { for (const one of [ben, ann]) await onTime(one, quick, `${why}, ${one.name} listens`, ONE_BAR.delay - 30); };
+		const bothOnTime = async (why, within) => { for (const one of [ben, ann]) await onTime(one, quick, `${why}, ${one.name} listens`, ONE_BAR.delay - 30, within); };
 		ann.line.change(ONE_BAR);
 		await bothOnTime('on one bar');
 		ann.line.change({ dead: true });
@@ -105,6 +105,10 @@ async function everybodyNew() {
 		ann.line.change({ dead: false });
 		await noSignal.waitFor({ state: 'hidden' });
 		await bothOnTime('on one bar again');
+		await ann.hangUp();
+		await lab.connect(ann, ben);
+		await ann.stampVoice(); await ben.stampVoice();
+		await bothOnTime('in a call that begins on one bar', 6);
 		ann.line.change({ up: 0, down: 0, delay: 30 });
 		await ann.hangUp();
 	}, { limit: 300 });
