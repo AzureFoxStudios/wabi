@@ -103,7 +103,7 @@ wabi-tui/
 
 ### 1. **ratatui** (TUI Framework)
 ```toml
-ratatui = "0.29"
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 ```
 **What it does:** Provides widgets, layouts, and rendering.
 
