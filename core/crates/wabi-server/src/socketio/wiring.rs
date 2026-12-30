@@ -58,6 +58,7 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
         .with(|socket: SocketRef, State(state): State<SioState>, io: SocketIo| {
             install_connect_gate(&socket);
             socket.extensions.insert(VoiceAdmissionEpochs::default());
+            socket.extensions.insert(MediaLeftOut::default());
             if let Some(account) = resolve_sio_identity(&socket) {
                 socket.extensions.insert(state.event_budgets.of(account.user_id));
             }
@@ -707,6 +708,15 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                 move |socket: SocketRef, Data(data): Data<Value>| {
                     let s = s.clone(); let io = io.clone();
                     scoped_socket_event(Event::new(Kind::Media, "wabidb-media", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_wabidb_media(socket, data, s, io).await })
+                }
+            });
+
+            // Answered with an ack. None comes from an older server, or when the line is full.
+            socket.on("wabidb-pictures", {
+                let s = state.clone();
+                move |socket: SocketRef, Data(data): Data<Value>, ack: AckSender| {
+                    let s = s.clone();
+                    scoped_socket_event(Event::new(Kind::Ordinary, "wabidb-pictures", &data), s.app.instance_operations.clone(), socket.clone(), async move { let _membership = s.app.membership_gate.clone().read_owned().await; on_wabidb_pictures(socket, data, s, ack).await })
                 }
             });
 
