@@ -205,6 +205,11 @@ fn recording_presence_map() -> &'static std::sync::RwLock<HashMap<String, Record
     MAP.get_or_init(|| std::sync::RwLock::new(HashMap::new()))
 }
 
+/// Only for tests, where many servers share one process.
+pub fn recording_presence_forget_all() {
+    recording_presence_map().write().expect("recording presence lock").clear();
+}
+
 /// Remember/replace a socket's active recording. Returns the previous entry
 /// when one existed so the caller can broadcast its deactivation first.
 pub fn recording_presence_upsert(

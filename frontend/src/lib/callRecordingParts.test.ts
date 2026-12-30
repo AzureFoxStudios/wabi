@@ -101,6 +101,17 @@ describe('the length of a .webm', () => {
 		}
 	});
 
+	test('Firefox leaves a zero there: that is filled, and nothing moves', async () => {
+		const zero = [0x44, 0x89, 0x88, 0, 0, 0, 0, 0, 0, 0, 0], head = [...start.slice(0, 20), 0x11, 0x4d, 0x9b, 0x74, 0x80];
+		const first = new Uint8Array([...head, 0x15, 0x49, 0xa9, 0x66, 0x80 + info.length + zero.length, ...info.slice(0, 7), ...zero, ...info.slice(7), 9, 9]);
+		const room = roomForLength(first)!, file = new Blob([room.first]);
+		expect([...room.first]).toEqual([...first]);
+		expect((await lengthSpotIn(file))?.at).toBe(room.spot.at);
+		const bytes = new Uint8Array(await withLength(file, room.spot, 90_000).arrayBuffer());
+		expect(new DataView(bytes.buffer).getFloat64(head.length + 5 + 7 + 3)).toBe(90_000);
+		expect(bytes.length).toBe(first.length);
+	});
+
 	test('any other file stays as it is', async () => {
 		expect(roomForLength(new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70]))).toBeNull();
 		expect(roomForLength(start.slice(0, 30))).toBeNull();

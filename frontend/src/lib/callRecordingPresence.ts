@@ -1,4 +1,4 @@
-import { writable } from 'svelte/store';
+import { derived, writable, type Readable } from 'svelte/store';
 
 export type CallRecordingScope = 'direct' | 'group' | 'channel';
 
@@ -117,4 +117,35 @@ export function applyRemoteRecordingPresence(payload: RemoteRecordingPresenceEve
 /** Drop one peer's direct-call REC badge (their call with us ended). */
 export function removeDirectRecordingParticipant(userId: string): void {
 	directCallRecordingParticipants.update((list) => list.filter((p) => p.userId !== userId));
+}
+
+const naming = writable<readonly (readonly string[])[]>([]);
+/** The recorders something on the screen names. CallRecordingSign.svelte names the others. */
+export const namedRecorders: Readable<Set<string>> = derived(naming, (lists) => new Set(lists.flat()));
+
+/** For an element that says who records: the ids of those it names. */
+export function namesRecorders(_node: HTMLElement, ids: readonly string[]): { update(next: readonly string[]): void; destroy(): void } {
+	let mine: readonly string[] | null = null;
+	const change = (next: readonly string[] | null): void => {
+		const old = mine;
+		mine = next;
+		naming.update((lists) => [...lists.filter((list) => list !== old), ...(next ? [next] : [])]);
+	};
+	change([...ids]);
+	return { update: (next) => change([...next]), destroy: () => change(null) };
+}
+
+/** Who records one of these calls, each person once. */
+export function recordersIn(
+	calls: Iterable<{ id: string; channelId: string | null; kind: CallRecordingScope }>,
+	direct: RecordingPresenceParticipant[],
+	groups: Record<string, RecordingPresenceParticipant[]>,
+	rooms: Record<string, RecordingPresenceParticipant[]>
+): RecordingPresenceParticipant[] {
+	const all = new Map<string, RecordingPresenceParticipant>();
+	for (const call of calls) {
+		const here = call.kind === 'direct' ? direct : ((call.kind === 'group' ? groups : rooms)[call.channelId ?? call.id] ?? []);
+		for (const one of here) all.set(one.userId, one);
+	}
+	return [...all.values()];
 }

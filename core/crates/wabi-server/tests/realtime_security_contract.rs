@@ -3169,7 +3169,7 @@ async fn staff_rank_cannot_rewrite_or_rename_a_server_readable_conversation() {
 
 #[tokio::test]
 async fn recorder_disconnect_tells_only_the_call_audience_and_own_devices() {
-    let _alone = ONE_RECORDING_AT_A_TIME.lock().await;
+    let _alone = no_other_recordings().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, owner, guest) = accounts(&state).await;
@@ -3297,7 +3297,7 @@ async fn one_device_answers_or_declines_and_the_others_stop_ringing() {
 /// room take the notice away with them.
 #[tokio::test]
 async fn whoever_comes_in_is_told_who_records() {
-    let _alone = ONE_RECORDING_AT_A_TIME.lock().await;
+    let _alone = no_other_recordings().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, owner, _) = accounts(&state).await;
@@ -3358,14 +3358,19 @@ async fn whoever_comes_in_is_told_who_records() {
 }
 
 /// Which recordings run is remembered once per process, and every test server calls its first room
-/// `ch_a`: two of these tests at once would hear of each other's.
-static ONE_RECORDING_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// `ch_a`: without this, one of these tests hears of another's, also of one that is over.
+async fn no_other_recordings() -> tokio::sync::MutexGuard<'static, ()> {
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let alone = ONE_AT_A_TIME.lock().await;
+    wabi_server::socketio::recording_presence_forget_all();
+    alone
+}
 
 /// The recorder's connection breaks: the sign stays for the others, and for whoever comes in
 /// meanwhile, until the recorder stops over a new connection or stays away too long.
 #[tokio::test]
 async fn the_recording_sign_outlives_a_short_drop() {
-    let _alone = ONE_RECORDING_AT_A_TIME.lock().await;
+    let _alone = no_other_recordings().await;
     const LASTS: Duration = Duration::from_secs(6);
     wabi_server::socketio::RECORDING_SIGN_OUTLIVES_CONNECTION_MS.store(LASTS.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
     let dir = tempfile::tempdir().unwrap();
@@ -3421,7 +3426,7 @@ async fn the_recording_sign_outlives_a_short_drop() {
 
 #[tokio::test]
 async fn recording_stop_and_scope_change_reach_the_audience_that_saw_it_start() {
-    let _alone = ONE_RECORDING_AT_A_TIME.lock().await;
+    let _alone = no_other_recordings().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, owner, _) = accounts(&state).await;
@@ -3476,7 +3481,7 @@ async fn recording_stop_and_scope_change_reach_the_audience_that_saw_it_start() 
 
 #[tokio::test]
 async fn recording_reannouncement_keeps_the_audience_told_earlier() {
-    let _alone = ONE_RECORDING_AT_A_TIME.lock().await;
+    let _alone = no_other_recordings().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, owner, _) = accounts(&state).await;
@@ -6041,6 +6046,7 @@ async fn assert_voice_slot_gone(
 
 #[tokio::test]
 async fn channel_ban_drops_voice_roster_consent_for_screen_share_and_recording() {
+    let _alone = no_other_recordings().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (_, owner, _) = accounts(&state).await;
@@ -6056,6 +6062,7 @@ async fn channel_ban_drops_voice_roster_consent_for_screen_share_and_recording()
 
 #[tokio::test]
 async fn raised_gate_drops_voice_roster_slot() {
+    let _alone = no_other_recordings().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (_, owner, _) = accounts(&state).await;
@@ -6072,7 +6079,7 @@ async fn raised_gate_drops_voice_roster_slot() {
 
 #[tokio::test]
 async fn channel_ban_withdraws_a_recording_announced_before_it() {
-    let _alone = ONE_RECORDING_AT_A_TIME.lock().await;
+    let _alone = no_other_recordings().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (_, owner, _) = accounts(&state).await;

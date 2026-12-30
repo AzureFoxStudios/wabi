@@ -71,7 +71,7 @@
 		channelCallPanelOpen
 	} from '$lib/calling';
 	import { callRecordingAbility, callRecordingState, pressRecord, formatRecordingElapsedForUi } from '$lib/callRecording';
-	import { voiceCallRecordingParticipants } from '$lib/callRecordingPresence';
+	import { namesRecorders, voiceCallRecordingParticipants } from '$lib/callRecordingPresence';
 	import { setStageHeader, clearStageHeader, type StageHeaderAction } from '$lib/stageHeader';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { inkFor } from '$lib/theme/identity';
@@ -500,7 +500,7 @@
 						{#if session.channelId}<VoiceRestrictionLine channelId={session.channelId} />{/if}
 
 						{#if recorders.length > 0}
-							<p class="call-card__rec"><span class="w-dot w-dot--danger" aria-hidden="true"></span>Recording · {recorders.join(', ')}</p>
+							<p class="call-card__rec" use:namesRecorders={($voiceCallRecordingParticipants[session.channelId ?? ''] ?? []).map((one) => one.userId)}><span class="w-dot w-dot--danger" aria-hidden="true"></span>Recording · {recorders.join(', ')}</p>
 						{/if}
 
 						{#if videos.length > 0 || ownScreen}

@@ -82,6 +82,7 @@
 	import {
 		directCallRecordingParticipants,
 		groupCallRecordingParticipants,
+		namesRecorders,
 		voiceCallRecordingParticipants
 	} from '$lib/callRecordingPresence';
 	import { callRecordingState, confirmLeaveWhileRecording } from '$lib/callRecording';
@@ -1258,7 +1259,7 @@
 			</header>
 
 			{#if showRecordingPresenceBanner && recordingPresenceCopy}
-				<p class="call-recording-note" role="status">{recordingPresenceCopy}</p>
+				<p class="call-recording-note" role="status" use:namesRecorders={activeScopeRecordingParticipants.map((one) => one.userId)}>{recordingPresenceCopy}</p>
 			{/if}
 
 			{#if $callMode === 'group' && $groupCallRingingTargets.length > 0}

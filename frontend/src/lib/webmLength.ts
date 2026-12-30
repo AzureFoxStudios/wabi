@@ -1,10 +1,12 @@
 /**
  * A browser writes a .webm without its length, because it can't know it yet: players then show no time
  * and can't jump. So the first piece gets eleven empty bytes in its Info part, and when the recording is
- * over the length is written into them. Nothing else in the file moves.
+ * over the length is written into them. Nothing else in the file moves. Firefox leaves a length of zero
+ * there, in eleven bytes too; then those are the ones.
  */
 const EBML = 0x1a45dfa3, SEGMENT = 0x18538067, INFO = 0x1549a966, SCALE = 0x2ad7b1, DURATION = 0x4489, SEEK = 0x114d9b74;
-const EMPTY = [0xec, 0x89, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const EMPTY = [0xec, 0x89, 0, 0, 0, 0, 0, 0, 0, 0, 0], ZERO = [0x44, 0x89, 0x88, 0, 0, 0, 0, 0, 0, 0, 0];
+const has = (bytes: Uint8Array, at: number, field: number[]) => field.every((byte, n) => bytes[at + n] === byte);
 
 export interface LengthSpot { at: number; bytes(ms: number): Uint8Array<ArrayBuffer> }
 
@@ -31,15 +33,21 @@ export function roomForLength(first: Uint8Array<ArrayBuffer>): { first: Uint8Arr
 	const segment = element(first, head.body + head.size);
 	// Only a file that is still being written: in any other, sizes and places further up would have to change too.
 	if (segment?.id !== SEGMENT || segment.size !== null) return null;
+	let places = false;
 	for (let at = segment.body, part; (part = element(first, at)); at = part.body + (part.size ?? 0)) {
-		if (part.id === SEEK || part.size === null || part.body + part.size > first.length) return null;
+		if (part.size === null || part.body + part.size > first.length) return null;
+		if (part.id === SEEK && part.size) places = true;
 		if (part.id !== INFO) continue;
 		const end = part.body + part.size;
-		let scale = 1_000_000;
+		let scale = 1_000_000, zero = -1;
 		for (let inside = part.body, field; inside < end && (field = element(first, inside)); inside = field.body + (field.size ?? 0)) {
-			if (field.id === DURATION || field.size === null) return null;
+			if (field.size === null) return null;
+			if (field.id === DURATION && has(first, inside, ZERO)) zero = inside;
+			else if (field.id === DURATION) return null;
 			if (field.id === SCALE) scale = first.subarray(field.body, field.body + field.size).reduce((value, byte) => value * 256 + byte, 0) || scale;
 		}
+		if (zero >= 0) return { first, spot: { at: zero, bytes: lengthField(scale) } };
+		if (places) return null;
 		const size = new Uint8Array(8);
 		new DataView(size.buffer).setBigUint64(0, BigInt(part.size + EMPTY.length));
 		size[0] = 0x01;
@@ -61,7 +69,7 @@ export function roomForLength(first: Uint8Array<ArrayBuffer>): { first: Uint8Arr
 /** The empty bytes of a file that was cut off, found again. */
 export async function lengthSpotIn(file: Blob): Promise<LengthSpot | null> {
 	const bytes = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
-	const at = bytes.findIndex((_, i) => EMPTY.every((byte, n) => bytes[i + n] === byte));
+	const at = bytes.findIndex((_, i) => has(bytes, i, EMPTY) || has(bytes, i, ZERO));
 	if (at < 0) return null;
 	const without = new Uint8Array([...bytes.subarray(0, at), ...bytes.subarray(at + EMPTY.length)]);
 	const scaleAt = without.findIndex((_, i) => without[i] === 0x2a && without[i + 1] === 0xd7 && without[i + 2] === 0xb1);

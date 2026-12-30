@@ -5,6 +5,9 @@ import {
 	clearAllRecordingPresence,
 	directCallRecordingParticipants,
 	groupCallRecordingParticipants,
+	namedRecorders,
+	namesRecorders,
+	recordersIn,
 	removeDirectRecordingParticipant,
 	voiceCallRecordingParticipants
 } from './callRecordingPresence';
@@ -80,5 +83,32 @@ describe('applyRemoteRecordingPresence — server delta reducer', () => {
 		applyRemoteRecordingPresence({ active: true, scope: 'direct', recorder: { userId: 'user-8' } });
 		removeDirectRecordingParticipant('user-7');
 		expect(get(directCallRecordingParticipants).map((p) => p.userId)).toEqual(['user-8']);
+	});
+});
+
+describe('the sign outside the call', () => {
+	const ann = { userId: 'user-1', username: 'Ann' };
+	const bob = { userId: 'user-2', username: 'Bob' };
+
+	test('who records one of my calls, not somebody in a room I am not in', () => {
+		const calls = [
+			{ id: 'voice-a', channelId: 'a', kind: 'channel' as const },
+			{ id: 'g', channelId: null, kind: 'group' as const }
+		];
+		expect(recordersIn(calls, [bob], { g: [ann] }, { a: [ann], elsewhere: [bob] })).toEqual([ann]);
+		expect(recordersIn([...calls, { id: 'd', channelId: null, kind: 'direct' as const }], [bob], {}, {})).toEqual([bob]);
+	});
+
+	test('only leaves out the ones something on the screen names, for as long as it does', () => {
+		const here = {} as HTMLElement;
+		const call = namesRecorders(here, ['user-1']);
+		const page = namesRecorders(here, ['user-1', 'user-2']);
+		expect([...get(namedRecorders)]).toEqual(['user-1', 'user-2']);
+		page.update(['user-1']);
+		expect([...get(namedRecorders)]).toEqual(['user-1']);
+		call.destroy();
+		expect([...get(namedRecorders)]).toEqual(['user-1']);
+		page.destroy();
+		expect(get(namedRecorders).size).toBe(0);
 	});
 });

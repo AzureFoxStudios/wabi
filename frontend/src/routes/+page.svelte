@@ -14,6 +14,7 @@
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import SharedInHost from '$lib/share/SharedInHost.svelte';
+	import CallRecordingSign from '$lib/components/CallRecordingSign.svelte';
 	import CallRecordingCard from '$lib/components/CallRecordingCard.svelte';
 	import { dropAllShared } from '$lib/share/sharedInbox';
 	import { showToast } from '$lib/toast';
@@ -656,6 +657,7 @@
 {#if !isBootstrapping}
 	<SharedInHost {loggedIn} />
 	<CallRecordingCard {loggedIn} />
+	<CallRecordingSign />
 	<!-- Performance auto-detect toast -->
 	{#if perfToastVisible && loggedIn}
 		<div class="perf-toast">

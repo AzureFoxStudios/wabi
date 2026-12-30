@@ -58,12 +58,14 @@ MP4 with H.264 and AAC where the browser can write it, because that opens everyw
 (VP9 or VP8, Opus), which opens in browsers, VLC, mpv and Windows 11. Chromium also puts VP9 and Opus into
 an .mp4; many players refuse that, so Wabi doesn't use it.
 
-Tried so far:
+Tried on 30 December 2026, all on Linux, with made-up cameras and microphones:
 
 | | |
 |---|---|
-| Chromium 1.x of Playwright, Linux, made-up cameras | see `frontend/scripts/call-recording-browser-smoke.mjs` |
-| Everything else (Chrome with H.264, Edge, Firefox, Safari, iPhone, Android, the desktop apps, real cameras) | not tried |
+| Whole calls between two people: `frontend/scripts/call-recording-browser-smoke.mjs` | Chromium 1234 of Playwright: .webm, VP9 and Opus |
+| Only the file, 8 seconds with two cameras and a screen | Brave 1.101: .webm, VP9 and Opus. Firefox 162: .webm, VP8 and Opus |
+| Writing an .mp4 | Not tried: none of these browsers can write H.264 with AAC |
+| Chrome, Edge, Safari, iPhone, Android, Windows, Mac, the desktop apps, real cameras | Not tried |
 
 ## What it can't do
 

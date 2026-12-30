@@ -113,7 +113,7 @@ try {
 
 	const start = async () => {
 		await ann.ring(bob); await bob.answer();
-		for (const one of [ann, bob]) await state(one, { inCall: true, connection: 'connected', route: 'wabidb' }, 'at the start');
+		for (const one of [ann, bob]) await state(one, { inCall: true, connection: 'connected', ...(mode === 'wabidb' ? { route: 'wabidb' } : {}) }, 'at the start');
 		await pause(3000);
 	};
 	const shares = async (sharer) => { await sharer.call('startScreenShare'); await pause(5000); };
@@ -142,6 +142,17 @@ try {
 			const about = await look(await record(ann, bob, 'deaf', 'Record sound only'), false);
 			assert.ok(about.bob > 0.9, `the voice of the other one: ${about.bob}`);
 		} finally { await ann.press('toggleDeafen'); }
+	}, { fresh: false });
+
+	await step('somebody who looks at something else sees the sign too', async () => {
+		await recorder(ann, 'startCallRecording', { mode: 'audio' });
+		await untilSaved(ann, bob, 'elsewhere', async () => {
+			await bob.page.getByRole('button', { name: 'Minimize call' }).click();
+			await bob.page.locator('[data-recording-sign]').getByText(`${ann.name} is recording this call`).waitFor();
+			if (pictures) await bob.page.screenshot({ path: join(pictures, 'sign-elsewhere.jpg'), type: 'jpeg', quality: 45 });
+			await recorder(ann, 'stopCallRecording');
+		}, 1);
+		await until('the sign is gone', async () => (await bob.page.locator('[data-recording-sign]').count()) === 0);
 	}, { fresh: false });
 
 	await step('Stop right after Record: nothing is recorded and no sign stays', async () => {
