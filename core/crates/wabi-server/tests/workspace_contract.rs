@@ -1122,6 +1122,79 @@ async fn editor_grantee_cannot_change_protected_ranges() {
     assert_eq!(value["error"], "Only spreadsheets have protected cell ranges", "{value}");
 }
 
+/// The page and the server have to agree on what goes into a spreadsheet: one
+/// refused thing holds up everything typed after it, for good.
+#[tokio::test]
+async fn shared_spreadsheet_takes_what_the_app_stores_and_keeps_colors_off_protected_cells() {
+    fn put(doc: &Doc, book: &Value) {
+        use yrs::Map;
+        let data = doc.get_or_insert_map("data");
+        let mut tx = doc.transact_mut();
+        for key in ["schema", "sheets"] {
+            let value = yrs::Any::from_json(&book[key].to_string()).unwrap();
+            data.insert(&mut tx, key, value);
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let (owner, friend, _, _) = editor_shared_document(&state, &app).await;
+    let (to, tf) = (jwt(&state, owner), jwt(&state, friend));
+    let (status, value) =
+        request(&app, Method::GET, "/workspace/capabilities", &tf, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    assert_eq!(
+        value["sheetRules"],
+        json!(["functions", "underline", "color", "colorRules"]),
+        "the page leaves out of a shared spreadsheet what is not named here"
+    );
+
+    // Written by the app's own code (sharedSheet.test.ts).
+    let mut book: Value =
+        serde_json::from_str(include_str!("fixtures/shared_sheet.json")).unwrap();
+    let sheet = document();
+    put(&sheet, &book);
+    let id = uuid::Uuid::new_v4().to_string();
+    let (status, created) = request(
+        &app,
+        Method::POST,
+        "/workspace/artifacts",
+        &to,
+        json!({"id":id,"kind":"sheets","format":"native","mode":"live","update":encoded(&sheet)}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let (status, shared) = request(
+        &app,
+        Method::POST,
+        &format!("/workspace/artifacts/{id}/access"),
+        &to,
+        json!({"expectedRevision":1,"grants":{friend.to_string():"editor"},"channelId":null,"channelRole":"viewer","mode":"live"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{shared}");
+
+    let named = |n: u64| format!("00000000-0000-4000-8000-{n:012}");
+    let (first, row, column, beside) = (named(1), named(10), named(16), named(17));
+    let (status, protected) = request(
+        &app,
+        Method::POST,
+        &format!("/workspace/artifacts/{id}/protection"),
+        &to,
+        json!({"expectedRevision":shared["meta"]["revision"],"ranges":[{"id":named(9001),"sheetId":first,"rows":[row],"columns":[column],"label":"Total"}]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{protected}");
+    let rule = named(9002);
+    for (column, expected) in [(column, StatusCode::FORBIDDEN), (beside, StatusCode::OK)] {
+        book["sheets"][&first][format!("cf:{rule}")] = json!({"id":rule,"order":99,"r0":row,"r1":row,"c0":column,"c1":column,"op":"notempty","fill":"#ffffff","color":"#ffffff"});
+        let theirs = fork(&sheet);
+        put(&theirs, &book);
+        let (status, value) = sync(&app, &id, &tf, &theirs, 1).await;
+        assert_eq!(status, expected, "{value}");
+    }
+}
+
 /// The server owner enables presentations, creates a one-slide deck, grants
 /// `viewer` "viewer" on it directly, and starts a presentation with no
 /// channel. Returns (presenter, viewer, deck id, deck sequence, session).
