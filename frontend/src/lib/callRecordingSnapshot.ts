@@ -1,0 +1,90 @@
+/** What a recording takes from the app: who is in the recorded call, and where their sound and pictures are. */
+import { get } from 'svelte/store';
+import {
+	activeCalls, activeCallSessionId, activeGroupCall, activeVoiceChannel, callMode, isInCall, isLocalSpeaking, isMuted, isSharing,
+	isVideoOff, listeningVoiceChannels, localScreenShareSessionId, localScreenStream, localStream, screenShares, speakingUsers
+} from './callingStateStores';
+import { callSessions } from './callSessionManager';
+import { currentUser } from './presenceIdentity';
+import { voiceChannelMembers } from './presenceStore';
+import { wabidbLocalPreviewSessions, wabidbRemoteVideoSessions } from './wabidbVideoLane';
+import type { CallRecordingSnapshot } from './callRecordingTypes';
+import type { RecordedCall } from './callRecorder';
+
+/** Everything that changes who or what is in the picture and in the mix. */
+export const recordingSources = [
+	activeCalls, activeCallSessionId, activeGroupCall, activeVoiceChannel, callMode, isInCall, isLocalSpeaking, isMuted, isSharing, isVideoOff,
+	listeningVoiceChannels, localScreenShareSessionId, localScreenStream, localStream, screenShares,
+	callSessions, voiceChannelMembers, wabidbLocalPreviewSessions, wabidbRemoteVideoSessions
+];
+
+/** The call a recording would belong to now. Null while there is none. */
+export function recordedCall(): RecordedCall | null {
+	const mode = get(callMode);
+	if (!get(isInCall) || !mode) return null;
+	if (mode === 'direct') {
+		const id = get(activeCallSessionId);
+		return id ? { key: id, scope: 'direct', rooms: [] } : null;
+	}
+	if (mode === 'group') {
+		const id = get(activeGroupCall)?.id;
+		return id ? { key: `group:${id}`, scope: 'group', channelId: id, rooms: [] } : null;
+	}
+	const rooms = new Set(get(listeningVoiceChannels)), active = get(activeVoiceChannel)?.id;
+	if (active) rooms.add(active);
+	return rooms.size ? { key: 'voice', scope: 'channel', rooms: [...rooms].sort() } : null;
+}
+
+const sessionIdsOf = (call: RecordedCall): string[] => (call.scope === 'channel' ? call.rooms : [call.channelId ?? call.key]);
+
+/** Another call can be heard beside this one. Its people see no sign, so nothing of theirs is taken. */
+export function getCurrentSnapshot(call = recordedCall()): CallRecordingSnapshot {
+	const sessionIds = call ? sessionIdsOf(call) : [];
+	const sessions = get(callSessions), members = get(voiceChannelMembers), me = get(currentUser);
+	const self = new Set([me?.id, me?.dbUserId ? `user-${me.dbUserId}` : undefined]);
+	const peopleOf = (id: string) => [...(sessions.get(id)?.participants ?? []), ...(members[id] ?? [])];
+	const people = new Map<string, { userId: string; username: string; isMuted?: boolean }>();
+	const meet = (userId: string, username?: string, isMuted?: boolean) => {
+		if (!self.has(userId) && !people.get(userId)?.username) people.set(userId, { userId, username: username ?? '', isMuted });
+	};
+	const remoteVideo = new Map<string, MediaStream>(), localVideo = new Map<'camera' | 'screen', MediaStream>();
+	for (const id of sessionIds) {
+		for (const person of peopleOf(id)) meet(person.userId, person.username, person.isMuted);
+		if (id.startsWith('direct:')) meet(id.slice('direct:'.length), sessions.get(id)?.name);
+		for (const [key, stream] of get(wabidbRemoteVideoSessions).get(id) ?? []) {
+			remoteVideo.set(key, stream);
+			meet(key.replace(/:(camera|screen)$/, ''));
+		}
+		for (const [source, stream] of get(wabidbLocalPreviewSessions).get(id) ?? []) localVideo.set(source, stream);
+	}
+	const joined = new Set([...sessions.keys(), ...(recordedCall()?.rooms ?? [])]);
+	const onlyElsewhere = new Set([...joined].filter((id) => !sessionIds.includes(id)).flatMap((id) => peopleOf(id).map((person) => person.userId)).filter((id) => !people.has(id)));
+	const shareOwner = get(localScreenShareSessionId);
+	const sharing = get(isSharing) && (shareOwner === null || sessionIds.includes(shareOwner));
+	return {
+		activeCalls: get(activeCalls).filter((one) => !onlyElsewhere.has(one.userId)),
+		screenShares: get(screenShares).filter((share) => sessionIds.includes(share.channelId ?? `direct:${share.userId}`)),
+		isInCall: call !== null,
+		isSharing: sharing,
+		isMuted: get(isMuted),
+		isVideoOff: get(isVideoOff),
+		isLocalSpeaking: get(isLocalSpeaking),
+		speaking: get(speakingUsers),
+		localStream: get(localStream),
+		localScreenStream: sharing ? get(localScreenStream) : null,
+		sessionIds,
+		people: [...people.values()],
+		myName: me?.username ?? '',
+		remoteVideo,
+		localVideo
+	};
+}
+
+/** "call with Bob" or "call in general": what the file is called after. */
+export function recordedCallName(call: RecordedCall, say: { with: (name: string) => string; in: (name: string) => string; plain: string }): string {
+	const names = sessionIdsOf(call).map((id) => get(callSessions).get(id)?.name).filter((name): name is string => Boolean(name) && !/^(direct:|user-|ch_)/.test(name!));
+	if (call.scope === 'direct') return names[0] ? say.with(names[0]) : say.plain;
+	const active = get(activeVoiceChannel)?.name ?? get(activeGroupCall)?.name;
+	const name = call.scope === 'channel' ? active || names[0] : names[0] || active;
+	return name ? say.in(name) : say.plain;
+}

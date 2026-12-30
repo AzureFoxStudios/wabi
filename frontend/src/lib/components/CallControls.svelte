@@ -1,12 +1,13 @@
 <!--
 	The call dock (design contract §7.26, §8.12): one floating pill at the bottom centre of the call.
-	- Desktop bar: Mic, Sound, Camera, Share screen, More, a hairline, then "Leave" (danger,
+	- Desktop bar: Mic, Sound, Camera, Share screen, Record, More, a hairline, then "Leave" (danger,
 	  labelled). Phones (the compact dock): Mic, Sound, More, Leave, and it never clips.
 	- Toggles keep one name and report their state with aria-pressed; a muted mic shows the
 	  mic-off glyph in --w-danger.
-	- More (one menu, a bottom sheet on phones) holds what is not on the bar: Camera and Share
-	  screen on phones, then Draw on shared screen, Capture frame to whiteboard, Open whiteboard,
-	  Start / Stop recording, Microphone and speakers… (dockMoreItems in $lib/callShell).
+	- Record opens two rows, with pictures or sound only; while it runs the same key stops it.
+	- More (one menu, a bottom sheet on phones) holds what is not on the bar: Record, Camera and
+	  Share screen on phones, then Draw on shared screen, Capture frame to whiteboard, Open
+	  whiteboard, Microphone and speakers… (dockMoreItems in $lib/callShell).
 	- Above the dock, in this order: the capture feedback line, the drawing tools while drawing,
 	  and the Microphone and speakers popover.
 -->
@@ -21,9 +22,12 @@
 	import type { PresenterOverlayTool } from '$lib/calling/presenterOverlay';
 	import { PRESENTER_OVERLAY_COLORS, PRESENTER_OVERLAY_WIDTHS } from '$lib/calling/presenterOverlay';
 	import { cornerBar, deviceIcon, dockBarControls, dockMoreItems, DOCK_MENU_GAP } from '$lib/callShell';
+	import { recordMenuItems } from '$lib/callRecordMenu';
+	import { callRecordingAbility, callRecordingState, pressRecord } from '$lib/callRecording';
 	import Icon from './ui/Icon.svelte';
 	import Menu from './ui/Menu.svelte';
 	import Segmented from './ui/Segmented.svelte';
+	import RecordKey from './RecordKey.svelte';
 	import Tooltip from './ui/Tooltip.svelte';
 
 	/** The phone dock: only Mic, Sound, More and Leave sit on the bar. */
@@ -38,7 +42,6 @@
 	export let canScreenShare: boolean = false;
 	export let captureAvailable: boolean = false;
 	export let captureBusy: boolean = false;
-	export let callRecordingStatus: 'idle' | 'recording' | 'saving' | 'error' = 'idle';
 
 	export let presenterOverlayVisible: boolean = false;
 	export let presenterOverlayAvailable: boolean = false;
@@ -56,7 +59,6 @@
 	export let onTogglePresenterOverlay: () => void = () => {};
 	export let onCaptureToWhiteboard: () => void = () => {};
 	export let onOpenWhiteboard: () => void = () => {};
-	export let onToggleRecording: () => void = () => {};
 	export let onEndCall: () => void = () => {};
 
 	// Device picker
@@ -94,6 +96,8 @@
 	let devicePickerEl: HTMLDivElement | null = null;
 
 	$: barControls = dockBarControls(compact, canScreenShare);
+	$: recordItems = recordMenuItems($_, { ...$callRecordingState, ...$callRecordingAbility }, (mode) => void pressRecord(mode));
+	$: recordOn = $callRecordingState.status === 'recording' || $callRecordingState.starting;
 	$: moreItems = dockMoreItems(
 		{
 			compact,
@@ -104,7 +108,7 @@
 			presenterOverlayAvailable,
 			captureAvailable,
 			captureBusy,
-			callRecordingStatus
+			recordItems
 		},
 		{
 			onToggleVideo,
@@ -112,15 +116,13 @@
 			onTogglePresenterOverlay,
 			onCaptureToWhiteboard,
 			onOpenWhiteboard,
-			onToggleRecording,
 			onOpenDevices: openDevicePicker
 		}
 	);
 	// The More key shows a dot while something inside it is on (camera on a phone, drawing, recording).
 	$: moreHasActive =
 		presenterOverlayVisible ||
-		callRecordingStatus === 'recording' ||
-		(compact && (!isVideoOff || isSharing));
+		(compact && (!isVideoOff || isSharing || recordOn));
 
 	async function openDevicePicker() {
 		onOpenDevicePicker();
@@ -335,6 +337,8 @@
 						on:click={onToggleScreenShare}
 					><Icon name="screen" /></button>
 				</Tooltip>
+			{:else if control === 'record'}
+				<RecordKey class="call-dock__btn" />
 			{/if}
 		{/each}
 		<Tooltip text={$_('call.more_controls')} placement="top">

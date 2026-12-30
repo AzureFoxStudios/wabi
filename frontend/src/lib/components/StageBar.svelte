@@ -170,7 +170,7 @@
 						type="button"
 						class={actionClass(action)}
 						class:stage-a__folds={action.folds && action.icon}
-						title={action.folds ? action.label : undefined}
+						title={action.title ?? (action.folds ? action.label : undefined)}
 						aria-label={action.accessibleName ?? (action.folds ? action.label : undefined)}
 						aria-pressed={action.pressed}
 						disabled={action.disabled}

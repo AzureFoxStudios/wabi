@@ -6,8 +6,9 @@
  *   plain words ("Reconnecting…"), never as a lifecycle enum or a transport name.
  * - The audio stage is a centered grid of 88px stamps, at most four rows, then "and N more".
  * - The dock keeps Mic and Sound on the bar everywhere; Camera and Share screen join them on
- *   desktop, and on phones they move into More, so the dock is Mic, Sound, More, Leave and fits
- *   a 390px screen. Everything else (draw, capture, whiteboard, recording, devices) is in More.
+ *   desktop, with Record beside them; on phones all three move into More, Record on top, so the dock is
+ *   Mic, Sound, More, Leave and fits a 390px screen. Everything else (draw, capture, whiteboard,
+ *   devices) is in More.
  */
 import { derived, writable, type Readable } from 'svelte/store';
 import type { IconName } from './components/ui/icons';
@@ -135,43 +136,18 @@ export function minimizedCallLabel(title: string): string {
 	return /\bcall\b/i.test(title) ? title : `Call: ${title}`;
 }
 
-/** What a finished recording left, in plain words: never a file path or a raw error (§7.16). */
-export function recordingResultWords(state: {
-	status: 'idle' | 'recording' | 'saving' | 'error';
-	savedFileCount?: number;
-	savedPath?: string | null;
-	lastError?: string | null;
-}): string {
-	if (state.status === 'recording') return '';
-	if (state.status === 'saving') return 'Saving recording…';
-	if (state.status === 'error') return 'Recording failed. Nothing was saved.';
-	const files = state.savedFileCount ?? 0;
-	if (files > 1) return `Recording saved on this device · ${files} files`;
-	if (files === 1 || state.savedPath) return 'Recording saved on this device';
-	return '';
-}
-
-/** Where the finished recording is going in this server's code space, if it has one. */
-export function recordingUploadWords(state: {
-	loreUploadStatus?: 'none' | 'uploading' | 'done' | 'error' | 'no-channel';
-}): string {
-	if (state.loreUploadStatus === 'uploading') return 'Saving to Lore…';
-	if (state.loreUploadStatus === 'done') return 'Saved to Lore Recordings';
-	if (state.loreUploadStatus === 'no-channel') return 'No Lore Recordings channel to save to';
-	if (state.loreUploadStatus === 'error') return "Couldn't save to Lore";
-	return '';
-}
-
 /** A failed "Capture frame to whiteboard": the cause and what is unchanged (§7.16). */
 export const CAPTURE_FAILED_WORDS = "Couldn't capture the frame. Nothing was added to the whiteboard.";
 
 /** "Recording 02:14" for your own recording, "Recording" when someone else records (§8.5, §9.5). */
 export function recordingReadout(
-	status: 'idle' | 'recording' | 'saving' | 'error',
+	status: 'idle' | 'recording' | 'saving',
 	elapsed: string,
-	othersRecording: number
+	othersRecording: number,
+	paused = false
 ): string {
 	if (status === 'saving') return 'Saving recording…';
+	if (paused) return `Recording paused ${elapsed}`;
 	if (status === 'recording') return `Recording ${elapsed}`;
 	if (othersRecording > 0) return 'Recording';
 	return '';
@@ -184,7 +160,7 @@ export function recordingReadout(
  * "starting" beside a running timer (local-only or offline recordings get no echo at all).
  */
 export function recordingNoteWords(
-	status: 'idle' | 'recording' | 'saving' | 'error',
+	status: 'idle' | 'recording' | 'saving',
 	elapsedMs: number,
 	presenceWords: string
 ): string {
@@ -276,12 +252,12 @@ export function cornerBar(node: HTMLElement) {
  */
 export const DOCK_MENU_GAP = 14;
 
-export type DockControl = 'mic' | 'sound' | 'camera' | 'screen';
+export type DockControl = 'mic' | 'sound' | 'camera' | 'screen' | 'record';
 
 /** The toggles on the dock bar itself; the rest live in More. Phones keep only Mic and Sound. */
 export function dockBarControls(compact: boolean, canScreenShare: boolean): DockControl[] {
 	if (compact) return ['mic', 'sound'];
-	return canScreenShare ? ['mic', 'sound', 'camera', 'screen'] : ['mic', 'sound', 'camera'];
+	return canScreenShare ? ['mic', 'sound', 'camera', 'screen', 'record'] : ['mic', 'sound', 'camera', 'record'];
 }
 
 /** A row of the dock's More menu (structurally a ContextMenu `MenuEntry`). */
@@ -307,7 +283,8 @@ export type DockMenuState = {
 	presenterOverlayAvailable: boolean;
 	captureAvailable: boolean;
 	captureBusy: boolean;
-	callRecordingStatus: 'idle' | 'recording' | 'saving' | 'error';
+	/** The rows of recordMenuItems (callRecordMenu.ts); on a phone they stand at the top of More, on a computer behind Record on the bar. */
+	recordItems: DockMenuEntry[];
 };
 
 export type DockMenuActions = {
@@ -316,7 +293,6 @@ export type DockMenuActions = {
 	onTogglePresenterOverlay: () => void;
 	onCaptureToWhiteboard: () => void;
 	onOpenWhiteboard: () => void;
-	onToggleRecording: () => void;
 	onOpenDevices: () => void;
 };
 
@@ -324,6 +300,7 @@ export type DockMenuActions = {
 export function dockMoreItems(state: DockMenuState, actions: DockMenuActions): DockMenuEntry[] {
 	const items: DockMenuEntry[] = [];
 	if (state.compact) {
+		items.push(...state.recordItems, { id: 'sep-record', type: 'separator' });
 		items.push({
 			id: 'camera',
 			label: 'Camera',
@@ -366,22 +343,7 @@ export function dockMoreItems(state: DockMenuState, actions: DockMenuActions): D
 		});
 	}
 	items.push({ id: 'whiteboard', label: 'Open whiteboard', icon: 'whiteboard', onSelect: actions.onOpenWhiteboard });
-	items.push({ id: 'sep-record', type: 'separator' });
-	items.push({
-		id: 'record',
-		label:
-			state.callRecordingStatus === 'saving'
-				? 'Saving recording…'
-				: state.callRecordingStatus === 'recording'
-					? 'Stop recording'
-					: 'Start recording',
-		icon: 'record',
-		role: 'menuitemcheckbox',
-		checked: state.callRecordingStatus === 'recording',
-		disabled: state.callRecordingStatus === 'saving',
-		hint: state.callRecordingStatus === 'recording' ? undefined : 'Everyone in the call sees it',
-		onSelect: actions.onToggleRecording
-	});
+	items.push({ id: 'sep-devices', type: 'separator' });
 	items.push({ id: 'devices', label: 'Microphone and speakers…', icon: 'sliders', onSelect: actions.onOpenDevices });
 	return items;
 }
