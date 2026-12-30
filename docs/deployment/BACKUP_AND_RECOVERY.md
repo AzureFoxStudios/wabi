@@ -70,13 +70,13 @@ The database knows which key it belongs to. With another one Wabi does not start
 
 Beside the database, small files in the data folder hold settings and lists. A damaged one is never written over without a copy and never switches something on. Admin › Rules overview names every damaged file to the owner and admins.
 
-**These stop the start**, because starting without them would open something: `bots.json`, `server_center.json`, `channel_retention.json`, `node_registry.json`, `ai_connections.json`, `upload_registry.json`, `blacklist.txt` (a line that is not understood, or cut off at the end), `jwt_secret` (when it is empty or shorter than 32 characters) and `wabidb/root_key`. The message on the screen and in the log names the file, what it holds and what to do:
+**These stop the start**, because starting without them would open something: `bots.json`, `server_center.json`, `channel_retention.json` (only at the first start of a version since 31 December 2026, which brings it into the database), `node_registry.json`, `ai_connections.json`, `upload_registry.json`, `blacklist.txt` (a line that is not understood, or cut off at the end), `jwt_secret` (when it is empty or shorter than 32 characters) and `wabidb/root_key`. The message on the screen and in the log names the file, what it holds and what to do:
 
 1. Copy the damaged file to a safe place.
 2. Put the one from the newest backup in its place, best together with the rest of that backup.
 3. Start again.
 
-If there is no backup: removing `ai_connections.json` ends every AI connection and costs nothing else. Do not remove the others to get the server going. Without `server_center.json` closed rooms are open, without `channel_retention.json` messages are kept longer or shorter than was promised, without `bots.json` no bot is known as one, and without `upload_registry.json` nobody knows whose a file is.
+If there is no backup: removing `ai_connections.json` ends every AI connection and costs nothing else. Do not remove the others to get the server going. Without `server_center.json` closed rooms are open, without `channel_retention.json` at that first start messages are kept longer or shorter than was promised, without `bots.json` no bot is known as one, and without `upload_registry.json` nobody knows whose a file is.
 
 **A `jwt_secret` that lost only a part** and still has 32 characters or more cannot be told from another key: the server starts, everybody is signed out once and signs in again, and nothing opens (seen in the [update rehearsal](../plans/2026-12-24-update-rehearsal.md)). Put the whole one back from a backup, or keep the new one.
 
@@ -88,12 +88,12 @@ If there is no backup: removing `ai_connections.json` ends every AI connection a
 
 **An empty `blacklist.txt`:** Wabi never writes one, so it does not know who was banned. It starts and lets in **only the owner**. Put a backup back. If nobody is banned, say so in one of two ways: the owner chooses "Nobody is banned" in Admin › Rules overview, or whoever runs the server writes one line that begins with `#` into the file, for example `# nobody is banned`, and restarts. To empty the list by hand, leave such a line in it.
 
-**A file that is gone.** Wabi remembers in `seen_files.json` which of these files it has had: `admin_policies.json`, `ai_spaces.json`, `upload_links.json`, `voice_policies.json`, `voice_listen_only_speakers.json`, `blacklist.txt`, `server_center.json` and `channel_retention.json`. When one of them is gone at a start, nothing it closed is opened:
+**A file that is gone.** Wabi remembers in `seen_files.json` which of these files it has had: `admin_policies.json`, `ai_spaces.json`, `upload_links.json`, `voice_policies.json`, `voice_listen_only_speakers.json`, `blacklist.txt`, `server_center.json` and, until its times are in the database, `channel_retention.json`. When one of them is gone at a start, nothing it closed is opened:
 
 - The first six are put back as a file that cannot be read (an empty one for `blacklist.txt`), and what is said about a damaged one holds: `upload_links.json`, for example, then opens no plain link. If even that cannot be written, on a full disk for example, only the owner is let in, as below.
 - Without `server_center.json` or `channel_retention.json` **only the owner is let in** and nobody can join. Stop the server, put the file back from a backup and start again. Or the owner closes the rooms and sets the times again, and then chooses "Go on without it" in Admin › Rules overview, which asks for the password.
 - Meanwhile everybody else is told "come again later" (503), not that their sign-in is over. Members, their connected AI apps and guests go on with the same sign-in as soon as the wait ends. A sign-in whose own time runs out meanwhile, as a guest's does, is over all the same.
-- While `channel_retention.json` is missing **no message is deleted for its age**, because a room that keeps everything would look like one that keeps a day. Once the owner goes on without the file, every room without a time of its own deletes what is older than 24 hours, and that cannot be undone. Set the rooms that keep their messages first.
+- While `channel_retention.json` is missing **no message is deleted for its age**, because a room that keeps everything would look like one that keeps a day. Once the owner goes on without the file, every room without a time of its own deletes what is older than a day, and that cannot be undone. **Set the rooms that keep their messages first**: a time that a room gets while the server waits counts for all its messages, also the old ones (test: `core/crates/wabi-server/tests/bad_moments_contract.rs::no_message_is_deleted_while_the_list_of_times_is_missing`).
 
 | What happened | What Wabi does |
 |---|---|
@@ -103,7 +103,7 @@ If there is no backup: removing `ai_connections.json` ends every AI connection a
 | A backup from before this version is restored | There is no list: starts as ever, and makes one |
 | `seen_files.json` is gone or damaged too | Starts as ever. Damage is said in the log |
 | Back to an older version and forward again | The older version does not know the list. A file lost there is noticed at the first start of the newer one |
-| `server_center.json` or `channel_retention.json` is put back while the server runs | It is neither read nor written over, and settings in it cannot be saved. Restart the server |
+| `server_center.json` or `channel_retention.json` is put back while the server runs | It is not read before the next start, and not written over. Restart the server |
 | The owner already saved settings in a new one, and then the old file is put back | Wabi cannot tell the two apart and still lets in only the owner, who chooses "Go on without it"; the file that was put back holds |
 | Back to an older version while one of the first six was put back as unreadable | It is a damaged file for that version too. Put the backup back first |
 | You remove a file on purpose | Stop the server and remove `seen_files.json` as well |
@@ -114,9 +114,9 @@ A file is remembered within a minute after it is first saved. Wabi replaces its 
 
 **Only the database was put back, and the small files are newer:** account numbers those files name are not given to new people. Restoring the whole folder is still the right way.
 
-## Exact retention policy
+## How long rooms keep their messages
 
-Include `channel_retention.json` in the stopped data-directory backup. It distinguishes Live mode and sub-day durations from WabiDB's whole-day compatibility policy, and records when each policy began so older messages keep their original lifetime. Startup validates and loads it before serving requests; damaged or unreadable state stops startup while preserving the file. Restore a matching backup rather than deleting the file or replacing it with an empty object. Removing it can change the storage mode or expiry of existing messages after restart. An older server binary does not understand the policy timeline: it can apply the latest setting to older messages and expire them early. Roll back the binary only with a matching stopped backup of both WabiDB and this sidecar, or migrate the timeline explicitly. See [message retention](../features/MESSAGE_RETENTION.md).
+That is in the database since 31 December 2026 (not in `main` yet), so every backup of the database has it. In a backup from before it is in `channel_retention.json`: put that back together with the database of the same day. The first start brings it over. See [message retention](../features/MESSAGE_RETENTION.md#the-file-of-older-versions).
 
 ## Server Center arrival and moderation state
 
@@ -562,6 +562,14 @@ wabi-server --data-dir data/wabi-server --write-older-files ../older
 # Docker: the new folder has to be inside the data folder, here data/wabi-server/older.
 docker compose run --rm wabi-server --data-dir /data --write-older-files /data/older
 ```
+
+### Every message once
+
+*Not in `main` yet (built 31 December 2026).*
+
+The version after the one that brought the database stores each message once instead of twice, and knows from the database how long a room keeps its messages. **Its first start writes all messages anew, once.** For a small community that takes a second or two; do not stop it. If it is cut off all the same, nothing is lost: it is one change, and the next start begins again. A message that cannot be read stops the start, which names it and changes nothing. A server that still has a log gets both moves in one start.
+
+It needs about as much room on the disk again as the messages take. The version before cannot open the database afterwards. **To go back**, write the older files as above (`--write-older-files`). With them starts every version from before the database, and also the first one with it, which moves them in once more.
 
 ### What changes by itself with the update of December 2026
 

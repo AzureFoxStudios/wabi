@@ -33,11 +33,15 @@ is not `a`+`bc`: `[room][page]`, `[room][thread][post]`. All rows of a room are 
 order *between* rooms means nothing. Numbers that have to be in order are big-endian.
 
 Messages, channels and channel members have tables with columns of their own, because they are
-asked for in several ways: by room and time, by id, by author, by account. Their SQL is in
-`store/rows.rs`, the layout in `store/schema.rs`.
+asked for in several ways: by room, by id, by author, by account. The tables are in
+`store/schema.rs`, the SQL for messages in `store/messages.rs`, the rest in `store/rows.rs`.
 
-- `messages` has the latest version of each message, `message_versions` the same in the order
-  they were written. An edit or a delete replaces the row in both.
+- A message is one row of `messages`. Its row number is the number of its room and a running number
+  in the room, so a new one goes to the end and a page is a few rows next to each other. An edit
+  replaces the text, a delete removes the row and leaves a line in `deleted_messages` that says who
+  wrote it, when it went and why.
+- `expires` says when a message goes by itself. The writer fills it in from the room's row in
+  `keep_times` when it stores the message, and a later change of the room's time does not touch it.
 - Very old rooms can share a message id. By room and id both are found; by id alone it is an
   error, not one of the two (test:
   `projections::message_lookup::tests::legacy_duplicate_ids_preserve_both_rooms_but_fail_id_only_resolution`).

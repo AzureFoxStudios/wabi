@@ -7,16 +7,16 @@ The Authority applies Live, timed, or Forever policies per channel. Changing the
 | Policy | Current behavior |
 |---|---|
 | Live | New member messages use the session path rather than the durable message write path. Changing a channel to Live does not purge its previous durable history, though that history may be hidden from chat until the room leaves Live mode. The durable bot-send endpoint and Lore promotion reject Live rooms. If a room changes to Live during a Lore promotion, the promotion succeeds without its optional durable chat announcement. |
-| Timed | Messages are saved, and deleted by the periodic sweep once their time is over. Each message keeps the lifetime selected when it was sent, even after later policy changes. |
+| Timed | Messages are saved together with the moment at which they are over, and deleted then. Each message keeps the time that held when it was sent, even after later changes. |
 | Forever | No timed expiry; members' permitted manual deletion still applies. |
 
-Timed expiry is not an exact delivery-time deadline. Channels with a timer of one minute or less have a one-second sweep; every channel also receives a full sweep once per minute. A sweep deletes up to 200 messages in one save and goes on until nothing is due; between two saves everybody else can send. A room for which nobody ever chose keeps its messages for a day. The Tim release fixes the millisecond-to-microsecond conversion and selects expired records within each generation before limiting the batch, so earlier Forever history cannot hide newer eligible messages.
+Timed expiry is not an exact delivery-time deadline. Once a second the server asks the database which messages are over, in all rooms at once, and deletes them, up to 200 in one turn, until none is left. Nobody who writes waits for that. A message that cannot be deleted is passed over, so that it does not keep the others, and tried again a minute later. A room for which nobody ever chose keeps its messages for a day.
 
-Policy changes append an effective-at generation to `channel_retention.json`. Sends and policy updates share an ordering lock: a message that selected the old policy completes its durable or session write before the new generation begins. Existing sidecars with only a `channels` map are accepted; their one saved label is treated as having applied since the channel began because no older changes were recorded. The authenticated timeline endpoint gives the browser each message's original deadline. Empty old generations are compacted during changes, and the number of generations per channel is bounded.
+How long a room keeps its messages is in the database (since 31 December 2026, not in `main` yet), in the same save as everything else: a row for each room that somebody gave a time, with every time it had before, as long as a message from then may be there. A new time counts from the moment in which it is saved. Whoever sends at that moment is finished first, with the old one. A breakout room takes on the time of its voice room until somebody gives it one of its own. The app asks for the times of a room and shows each message's own end. A room can have 2,048 times at most; ones that no message needs any more are left out at the next change.
 
 The Appearance setting controls only the small per-message badge: Static (the default) shows the original fixed lifetime, such as “30s retention”; Live shows a changing “Leaves chat in …” countdown; Off hides the badge. All three modes remove a message from active chat at its deadline, even while the server's sweep is catching up.
 
-**Upgrade effect:** corrected short-duration policies take effect much sooner than the previous faulty conversion. Preserve a stopped backup before upgrading an instance that already uses short retention. Future-only behavior starts with the first policy change on this version; an older sidecar cannot reconstruct policy changes that it never saved. An older binary ignores policy generations and can apply the latest timer to older messages, so rolling back requires a matching stopped backup of WabiDB and the sidecar or an explicit migration.
+**A room that was deleted:** its messages with a time still go when it is over. In a room that was deleted before this version they stay in the database, because nothing says any more how long they were meant to be kept.
 
 ## What a delete does
 
@@ -38,6 +38,7 @@ Run only against a test binary and disposable state:
 
 ```bash
 cargo test --locked -p wabidb --lib projections::messages
+cargo test --locked -p wabidb --lib projections::keep_times
 cargo test --locked -p wabi-server --test message_retention_contract
 cargo build --locked -p wabi-server --bin wabi-server --features addons
 node scripts/authority-retention-smoke.mjs --binary target/debug/wabi-server
@@ -49,14 +50,21 @@ The runtime script creates its own temporary data directory, account, channel an
 
 These are bounded checks. They do not certify report-evidence expiry, every client cache, external backups, debug logging, malicious plugins, what a disk keeps, or every failure during a multi-store policy update. See [backup and recovery](../deployment/BACKUP_AND_RECOVERY.md) and the [privacy stance](../PRIVACY_STANCE.md).
 
-## Damaged exact-policy file
+## The file of older versions
 
-The Authority loads `channel_retention.json` before it opens the database or serves requests. Invalid JSON, missing required fields, unsupported modes and unreadable files stop startup without replacing the file. This prevents Live storage behavior from briefly falling back to durable writes while a background task loads settings.
+Until then the times were in `channel_retention.json`, beside the database. The first start of this version brings them into the database, once, and gives every message that is there its end. The file stays where it is and is not read again; it may go.
 
-If the file becomes damaged while the server is running, existing in-memory policies remain in effect. Policy lookup reports an error and policy changes reject the damaged file before changing runtime policy. Preserve the bytes and restore a matching stopped-instance backup; do not delete the file to clear the error. A missing file is still accepted for a fresh installation and cannot distinguish accidental deletion from a never-configured instance. The exact file is authoritative: updates save it before changing runtime policy. Keep that file with every backup. Messages are sent side by side; a change of the rule, and each save of the sweep, waits until the sends that have begun are done, and holds up new ones for that moment. The rule and the messages are in two files, so a power cut between the two can leave the one without the other.
+- A file that is damaged or cannot be read stops that first start and is not touched. Put it back from a backup of the same day; do not delete it to get the server going, because every room would then keep a day.
+- A file that was there before and is gone: only the owner is let in and no message is deleted for its age, until the file is back or the owner goes on without it ([backup and recovery](../deployment/BACKUP_AND_RECOVERY.md#a-damaged-small-file)). A time that a room gets meanwhile counts for all messages in it, also the old ones; a room that gets none keeps a day.
+- An older file that has only one time for each room is taken as if that time had held since the room was made.
+- Whoever goes back to an older version gets the file back too (`--write-older-files`, [the way back](../deployment/BACKUP_AND_RECOVERY.md#the-move-into-one-database)).
 
-REST and realtime `update-channel-settings` now use the same exact-policy validation and persistence function. Realtime Live/short-duration choices no longer depend solely on memory, and an unrelated channel rename does not emit a fabricated retention reset. Optional per-channel Live TTL/cap runtime controls retain their existing separate lifecycle; this change does not certify their persistence.
+In the database there is no such case: when a room's times cannot be read, everything that asks for them says so, and nobody takes it for a day.
 
-First-owner setup validates defaults before creating the account and applies the configured exact policy to its starter channels. If a starter-channel policy save fails, setup logs the failure and attempts to remove that channel; owner creation is not rolled back. Operators can create channels after correcting storage access.
+## Where a time comes from
 
-New REST channel creation validates the saved server default and exact-policy file before creating state. If the initial exact-policy save fails, creation returns an error and attempts to remove the new channel. Cleanup failure is logged and requires operator inspection; creation is not an atomic transaction across the database and settings file. Damaged defaults must be restored, not silently replaced with a 24-hour policy.
+REST and realtime `update-channel-settings` use the same check and the same function (`api::channels::apply_channel_retention`). A change that has nothing to do with the time, such as a new name, does not touch it. The settings of Live rooms in the server's memory (how long, how many) are something else and are not saved with it.
+
+First-owner setup validates defaults before creating the account and gives the starter channels the configured time. If that cannot be saved for a channel, setup logs it and attempts to remove that channel; owner creation is not rolled back. Operators can create channels afterwards.
+
+New REST channel creation validates the saved server default before it creates anything. The room and its time are two saves: if the second fails, creation returns an error and attempts to remove the new channel, and a failure of that is logged. Damaged defaults must be restored, not silently replaced with a day.

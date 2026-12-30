@@ -25,13 +25,16 @@ One process has the folder at a time (test:
 
 ## 2. How long messages stay
 
-The server decides this for each room before it stores anything:
+The database knows this for each room (table `keep_times`), and the server looks at it
+before it stores anything:
 
 - **`live`**: the message goes to whoever is there, and is not written to the database
   (test:
-  `core/crates/wabi-server/tests/channel_access_contract.rs::exact_retention_loads_before_requests_and_corruption_cannot_change_live_mode`).
+  `core/crates/wabi-server/tests/channel_access_contract.rs::the_times_of_an_older_version_hold_from_the_first_request`).
   It is in the server's memory for a while.
-- **for a time**: it is stored, and deleted when the time is over.
+- **for a time**: it is stored together with the moment at which it is over, and deleted
+  then. When the room gets another time later, that moment stays (test:
+  `projections::keep_times::tests::a_new_time_counts_for_the_messages_made_from_then_on`).
 - **`forever`**: it is stored, and the server never deletes it by itself.
 
 A room for which nobody chose anything keeps its messages for a day (test:
@@ -72,7 +75,7 @@ structure of the file is found. A file system with checksums (btrfs, ZFS) notice
   disk as much as one.
 - **Everybody reads at the same time**, on a few connections of their own. Reading never
   waits for writing, and writing never waits for reading.
-- **There is one copy.** Nothing is built up in memory at a start, so a server with a
+- **There is one copy**, and every message is in it once. Nothing is built up in memory at a start, so a server with a
   million messages is there as fast as an empty one, and takes no more memory for them.
   What SQLite keeps in memory is limited (4 MB for the writer, 1 MB for each reader); the
   system keeps the rest of the file as long as nobody else needs the memory.

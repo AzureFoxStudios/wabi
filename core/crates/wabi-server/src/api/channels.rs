@@ -417,7 +417,6 @@ async fn create_channel(
     }
 
     // Reject damaged/invalid defaults before creating discoverable state.
-    state.wdb.can_set_keep_times()?;
     let default_retention = crate::api::server_center::privacy_default_retention(&state.config.data_dir)?;
     // The parent is part of the first stored event: a room made inside a human
     // voice room is never outside it, not even for a moment.

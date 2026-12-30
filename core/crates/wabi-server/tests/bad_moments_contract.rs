@@ -627,8 +627,8 @@ async fn sign_up(s: &Server, path: &str, body: Value) -> StatusCode {
 }
 
 /// Until the file is back or the owner has spoken nobody knows how long a room
-/// keeps its messages, so none is deleted for its age. No room gets a time either: it
-/// would be gone with the file.
+/// keeps its messages, so none is deleted for its age. A time that the owner gives a
+/// room meanwhile counts for all of its messages.
 #[tokio::test]
 async fn no_message_is_deleted_while_the_list_of_times_is_missing() {
     let s = Server::start().await;
@@ -644,17 +644,15 @@ async fn no_message_is_deleted_while_the_list_of_times_is_missing() {
     let there = async |id: &str| !s.state.wdb.get_message_typed(id).await.unwrap().unwrap().is_deleted;
     assert_eq!(sweep().await, 0);
     assert!(there(&message).await);
-    let rooms = async || s.state.wdb.list_channels(None).await.unwrap().len();
-    let count = rooms().await;
-    for (method, path, body) in [("PUT", format!("/channels/{room}/retention"), json!({"retention": "5s"})), ("POST", "/channels".into(), json!({"name": "another"}))] {
-        let (status, answer) = s.call(method, &path, s.owner, body).await;
-        assert!(!status.is_success(), "{path}: {answer}");
-    }
-    assert_eq!(rooms().await, count);
+    let saved = s.state.wdb.create_channel("saved", wabidb::domain::ChannelKind::Text, s.owner, false).await.unwrap();
+    let old = s.state.wdb.send_message(&saved, s.owner, "keep me", false, &[]).await.unwrap();
+    let forever = json!({"retention": "forever"});
+    assert_eq!(s.call("PUT", &format!("/channels/{saved}/retention"), s.owner, forever).await.0, StatusCode::OK);
     assert_eq!(confirmed(&s, AGAIN, json!({"file": TIMES})).await.0, StatusCode::OK);
     // Without a word from anybody a room keeps its messages for a day.
     assert_eq!(sweep().await, 2);
     assert!(!there(&message).await && !there(&before).await);
+    assert!(there(&old).await);
     assert_eq!(s.call("PUT", &format!("/channels/{room}/retention"), s.owner, json!({"retention": "5s"})).await.0, StatusCode::OK);
 }
 

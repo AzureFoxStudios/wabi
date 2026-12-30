@@ -46,8 +46,12 @@ typing. No telemetry.
 - SQLite leaves old copies of rows behind when it moves them. They are overwritten within a few
   minutes, not at once (`store/gaps.rs`). So say "within a few minutes" where you say anything
   about the server's disk.
-- The sweep for keep times runs every minute (`api/retention_policy.rs`). A room without a choice
-  keeps a day.
+- Each message has the moment at which it is over (`messages.expires`), given by its room's time
+  when it is stored. The sweep looks every second (`api/retention_policy.rs`). A room without a
+  choice keeps a day. Messages of a deleted room go like any other, except in rooms deleted before
+  31 December 2026, where nobody knows their time.
+- What stays of a deleted message is a line without text: whose, when, and why it went
+  (`deleted_messages`). For one whose time was over, 30 days.
 - **Not reached**: older backups, `wabidb/before-sqlite/` in the week after the move from an older
   version, what an SSD or a file system with snapshots keeps, other people's copies.
 - Other content is often only marked as deleted, and its text stays in the row (wiki pages, forum

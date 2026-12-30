@@ -45,8 +45,8 @@ pub async fn take_over(wdb: &WdbAdapter, data_dir: &str, seen: &SeenFiles) -> an
     Ok(())
 }
 
-/// The owner's word that the server goes on without the file: every room keeps its
-/// messages for a day until somebody says otherwise.
+/// The owner's word that the server goes on without the file: a room to which nobody
+/// gave a time since then keeps its messages for a day.
 pub async fn go_on_without_old_file(wdb: &WdbAdapter) -> Result<()> {
     if !keep_times::are_here(wdb.engine().projection_state())? {
         wdb.take_over_keep_times(BTreeMap::new()).await?;

@@ -16,15 +16,6 @@ impl WdbAdapter {
         Ok(self.keep_times(room)?.label() == "live")
     }
 
-    /// Not before what an older version kept beside the database is in it. For whoever
-    /// gives a new room its time: asked before the room is made.
-    pub fn can_set_keep_times(&self) -> Result<()> {
-        if keep_times::are_here(self.engine.projection_state())? {
-            return Ok(());
-        }
-        Err(keep_times::not_here_yet())
-    }
-
     /// Give a room a time from now on, and the same to those of `breakouts` that
     /// still take on its time.
     pub async fn set_keep_time(&self, room: &str, label: &str, breakouts: &[String], actor: u64) -> Result<()> {

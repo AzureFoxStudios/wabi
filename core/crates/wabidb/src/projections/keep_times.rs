@@ -12,8 +12,9 @@
 //! the writer when it stores it. Deleting it then is up to the server.
 //!
 //! Versions before layout 2 of the database had all this in a file beside it. Until
-//! that is taken over ([`take_over`]) nobody knows how long a room keeps its
-//! messages: none gets an end, and no room a new time.
+//! that is taken over ([`take_over`]) nobody knows how long a room without a row
+//! keeps its messages: none of them gets an end. When somebody gives a room a time
+//! meanwhile, it counts for all messages of that room.
 
 use crate::command::EventToWrite;
 use crate::error::{Result, WabiError};
@@ -196,19 +197,15 @@ pub fn as_above(room: &str, above: &str, at_micros: i64) -> EventToWrite {
 }
 
 /// Take over what an older version kept beside the database, once. Every message
-/// that is there gets its end, the ones of rooms that are not in `rooms` too: a
-/// day. Messages of a room that was deleted stay as they are.
+/// that has no end yet gets it: by `rooms`; in a room that is not named there by the
+/// time somebody gave it meanwhile, or else after a day. Messages of a room that was
+/// deleted stay as they are.
 pub fn take_over(rooms: BTreeMap<String, RoomTimes>, at_micros: i64) -> EventToWrite {
     event("keep-times", &Change::TakeOver { rooms, at_micros })
 }
 
 fn refuse(reason: impl Into<String>) -> WabiError {
     WabiError::Validation { command: "keep_time".into(), reason: reason.into() }
-}
-
-/// Why no room can get a time before [`take_over`].
-pub fn not_here_yet() -> WabiError {
-    refuse("how long the rooms keep their messages is not known yet: a file of the server is missing")
 }
 
 pub struct KeepTimesProjection;
@@ -227,9 +224,6 @@ impl Projection for KeepTimesProjection {
         if let Change::TakeOver { rooms, at_micros } = change {
             return bring_over(state, rooms, at_micros);
         }
-        if !are_here(state)? {
-            return Err(not_here_yet());
-        }
         let mut row = of(state, room)?;
         let (label, at, follows) = match change {
             Change::Set { label, at_micros } => (label, at_micros, None),
@@ -243,12 +237,16 @@ impl Projection for KeepTimesProjection {
             return Err(refuse(format!("{label:?} is no time a room can have")));
         }
         row.follows = follows;
-        row.give(&label, at, |from, to| {
-            state.read(|sql| match message_rows::room(sql, room)? {
-                Some(room) => Ok(!message_rows::made_between(sql, room, (from, to), 1)?.is_empty()),
-                None => Ok(false),
-            })
-        })?;
+        if are_here(state)? {
+            row.give(&label, at, |from, to| {
+                state.read(|sql| match message_rows::room(sql, room)? {
+                    Some(room) => Ok(!message_rows::made_between(sql, room, (from, to), 1)?.is_empty()),
+                    None => Ok(false),
+                })
+            })?;
+        } else {
+            row.times = vec![KeepTime { from_micros: 0, label }];
+        }
         put(state, room, &row)
     }
 }
@@ -260,12 +258,15 @@ fn put(state: &ProjectionState, room: &str, row: &RoomTimes) -> Result<()> {
     state.insert(TABLE, room, serde_json::to_vec(row).expect("texts and numbers"))
 }
 
-fn bring_over(state: &ProjectionState, rooms: BTreeMap<String, RoomTimes>, at_micros: i64) -> Result<()> {
+fn bring_over(state: &ProjectionState, mut rooms: BTreeMap<String, RoomTimes>, at_micros: i64) -> Result<()> {
     if are_here(state)? {
         return Err(refuse("the times of the rooms are here already"));
     }
     if !rooms.values().all(RoomTimes::is_valid) {
         return Err(refuse("these are no times a room can have"));
+    }
+    for (room, said_meanwhile) in all(state)? {
+        rooms.entry(room).or_insert(said_meanwhile);
     }
     state.write(|sql| {
         for (room, span) in message_rows::rooms(sql)? {
@@ -533,12 +534,9 @@ mod tests {
             put_message(&state, made(id, id, 5));
         }
         change(&state, room("asked for"));
-        change(&state, room("new"));
         change(&state, messages::created(&made("kept", "meanwhile", 6)));
         assert!(!are_here(&state).unwrap());
         assert_eq!(over(&state, i64::MAX), Vec::<String>::new());
-        assert!(apply(&state, set("kept", "5s", 7)).is_err());
-        assert!(apply(&state, follow("new", "kept", 7)).is_err());
 
         let rooms = BTreeMap::from([
             ("kept".to_owned(), RoomTimes { times: times(&[(0, "forever"), (6, "5s")]), follows: None }),
@@ -560,6 +558,35 @@ mod tests {
         change(&state, messages::created(&made("nobody chose", "one more", 5)));
         assert_eq!(over(&state, 5 + DAY), ["asked for", "meanwhile", "one more"]);
         assert!(apply(&state, take_over(rooms, 10)).is_err(), "only once");
+    }
+
+    /// Whoever goes on without the old file says first which rooms keep what they have.
+    #[test]
+    fn a_time_given_before_they_are_here_counts_for_all_messages_of_the_room() {
+        let state = ProjectionState::new();
+        for id in ["voice", "breakout", "named", "nobody spoke"] {
+            change(&state, room(id));
+            put_message(&state, made(id, id, 5));
+        }
+        change(&state, set("voice", "5s", 6));
+        change(&state, follow("breakout", "voice", 6));
+        change(&state, messages::created(&made("voice", "for five seconds", 7)));
+        change(&state, set("voice", "forever", 8));
+        change(&state, as_above("breakout", "voice", 8));
+        change(&state, set("named", "forever", 8));
+        let forever = || times(&[(0, "forever")]);
+        assert_eq!(of(&state, "voice").unwrap(), RoomTimes { times: forever(), follows: None });
+        assert_eq!(of(&state, "breakout").unwrap(), RoomTimes { times: forever(), follows: Some("voice".into()) });
+        assert_eq!(over(&state, i64::MAX), ["for five seconds"], "it was sent with that");
+        assert!(apply(&state, set("voice", "soon", 9)).is_err());
+
+        // What the file says holds, if it came back after all.
+        let file = BTreeMap::from([("named".to_owned(), RoomTimes { times: times(&[(0, "1h")]), follows: None })]);
+        change(&state, take_over(file, 9));
+        assert_eq!(over(&state, i64::MAX), ["for five seconds", "named", "nobody spoke"]);
+        assert_eq!(of(&state, "named").unwrap().label(), "1h");
+        change(&state, set("voice", "1h", 10));
+        assert_eq!(of(&state, "voice").unwrap().times, times(&[(0, "forever"), (10, "1h")]), "from now on as ever");
     }
 
     #[test]

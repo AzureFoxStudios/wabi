@@ -209,7 +209,6 @@ async fn build(state: &Arc<AppState>, mut run: Run, unchanged_roles: Option<u64>
     let plan = plan_of(&run)?;
     // Told before anything is made, as for a single new room.
     let retention = server_center::privacy_default_retention(&state.config.data_dir)?;
-    state.wdb.can_set_keep_times()?;
     let role_id = |key: &str| run_role(&run.role_ids, key);
 
     if run.step == Step::Roles {
