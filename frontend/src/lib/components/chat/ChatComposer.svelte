@@ -425,9 +425,9 @@ import type { MediaAlbum } from '$lib/api';
 		if (text && text.trim()) handleInput();
 	}
 	/**
-	 * Typed words as they go out, the same for a message, a caption and an edit: "/me" and "/spoiler" said
-	 * that way, capitals and emoji as set in Settings, and the chat filter over all of it. Null when the
-	 * filter keeps them back; the person has been told then, and their words stay where they are.
+	 * Typed words as they go out, the same for a message and for words sent with a file or a GIF: "/me" and
+	 * "/spoiler" said that way, capitals and emoji as set in Settings, and the chat filter over all of it.
+	 * Null when the filter keeps them back; the person has been told then, and their words stay where they are.
 	 */
 	function outgoing(typed: string) {
 		const said = readSaid(typed);

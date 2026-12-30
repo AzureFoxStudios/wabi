@@ -296,7 +296,11 @@
 		if (nextAmount !== null) amountInput = nextAmount;
 		if (nextCurrency !== null) currency = nextCurrency.toUpperCase();
 		if (nextCountryCode !== null) countryCode = nextCountryCode.toUpperCase();
-		if (nextDescription !== null) description = nextDescription;
+		if (nextDescription !== null) {
+			description = nextDescription;
+			// What comes along must not hide behind an empty tick box.
+			showOptionalNote = nextDescription.length > 0;
+		}
 		if (nextCustomerRef !== null) {
 			customerRef = nextCustomerRef;
 			showCustomCustomerRef = nextCustomerRef.length > 0;
