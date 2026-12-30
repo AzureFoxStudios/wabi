@@ -13,6 +13,8 @@
 // (STATIC_BUILD=1 bun run build) and put ownPage() between:  oneBar(await ownPage(server.origin, 'build'))
 // The address has a name (wabi.test) because Wabi keeps no offline copy on 127.0.0.1. Only the full Chromium takes that name for a
 // secure address, not Playwright's small one: hence `channel` in line.browser.
+// Without https a browser takes gzip and no Brotli, so the page's files are larger here than on a server with https. For times as
+// people have them, put a real web server at the end (--front).
 // No hole comes by itself here. More words go to the program: oneBar(origin, '--hole', '15/120'), oneBar(origin, '--line', 'far').
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -20,7 +22,7 @@ import http from 'node:http';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { brotliCompress, constants } from 'node:zlib';
+import { brotliCompress, constants, gzip } from 'node:zlib';
 
 export async function oneBar(origin, ...options) {
 	const holes = options.includes('--hole') ? [] : ['--steady'];
@@ -50,7 +52,7 @@ const TYPES = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'te
 
 /** Your own build in front of a server: its files come from `folder`, everything else from the server. Returns its address. */
 export async function ownPage(origin, folder) {
-	const target = new URL(origin), small = promisify(brotliCompress);
+	const target = new URL(origin), small = promisify(brotliCompress), zipped = promisify(gzip);
 	const file = async (path, headers) => {
 		if (path.startsWith('/api') || path.startsWith('/socket.io') || path.startsWith('/uploads') || path.includes('..')) return null;
 		const built = path.startsWith('/_app/immutable/');
@@ -60,9 +62,13 @@ export async function ownPage(origin, folder) {
 		if (!body) return null;
 		const type = TYPES[extname(place)] ?? 'application/octet-stream', fresh = /\/(index\.html|sw\.js|manifest\.webmanifest)$/.test(place);
 		const answer = { 'content-type': type, 'cache-control': fresh ? 'no-cache' : 'public, max-age=31536000, immutable', vary: 'accept-encoding' };
-		if (/\bbr\b/.test(headers['accept-encoding'] ?? '') && !/^(image\/(png|webp)|font)/.test(type)) {
+		const takes = headers['accept-encoding'] ?? '', packs = !/^(image\/(png|webp)|font)/.test(type);
+		if (packs && /\bbr\b/.test(takes)) {
 			body = await readFile(`${place}.br`).catch(() => small(body, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }));
 			answer['content-encoding'] = 'br';
+		} else if (packs && /\bgzip\b/.test(takes)) {
+			body = await zipped(body);
+			answer['content-encoding'] = 'gzip';
 		}
 		return { body, answer };
 	};
