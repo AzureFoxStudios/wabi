@@ -6,7 +6,7 @@
 <script lang="ts">
 	import { activity, starts, preview, orderedQuestions, personalFirst } from '$lib/business/briefingView';
 	import { onMount } from 'svelte';
-	import { _ } from '$lib/i18n';
+	import { _, dateLocale } from '$lib/i18n';
 	import { getStoredDbUserId } from '$lib/authSession';
 	import { isGuestAccount } from '$lib/guestAccount';
 	import { currentUser } from '$lib/presenceIdentity';
@@ -41,12 +41,12 @@
 	function when(micros: number): string {
 		const date = new Date(micros / 1000);
 		return date.toDateString() === new Date().toDateString()
-			? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-			: date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+			? date.toLocaleTimeString($dateLocale, { hour: '2-digit', minute: '2-digit' })
+			: date.toLocaleDateString($dateLocale, { month: 'short', day: 'numeric' });
 	}
-	const due = (millis: number) => new Date(millis).toLocaleDateString([], { month: 'short', day: 'numeric' });
+	const due = (millis: number) => new Date(millis).toLocaleDateString($dateLocale, { month: 'short', day: 'numeric' });
 	const spans = $derived([
-		...(looked == null ? [] : [{ value: 'look', label: $_('pflow.since_look', { values: { when: new Date(looked).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) } }) }]),
+		...(looked == null ? [] : [{ value: 'look', label: $_('pflow.since_look', { values: { when: new Date(looked).toLocaleString($dateLocale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) } }) }]),
 		{ value: 'day', label: $_('pflow.past_day') }, { value: 'days3', label: $_('pflow.past_3_days') },
 		{ value: 'week', label: $_('pflow.past_week') }, { value: 'month', label: $_('pflow.past_month') }
 	]);
@@ -58,9 +58,11 @@
 	const visible = $derived(expanded.feed ? feed.items : preview(feed.items));
 	const ready = $derived(data ? starts(data) : { items: [], total: 0 });
 	const waiting = $derived(data ? data.questions.total + data.suggestions.total + data.reviews.total : 0);
+	/** With nothing on one side, the other has the whole width. */
+	const oneSide = $derived(!data || !(waiting || feed.total) || !(data.blocked.total || ready.total || data.inProgress.total));
 	const mine = (card: CardLine) => account != null && card.assigneeUserId === account;
-	const day = (at: number) => new Date(at / 1000).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-	const clock = (at: number) => new Date(at / 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+	const day = (at: number) => new Date(at / 1000).toLocaleDateString($dateLocale, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+	const clock = (at: number) => new Date(at / 1000).toLocaleTimeString($dateLocale, { hour: '2-digit', minute: '2-digit' });
 	function jump(id: string) {
 		const target = document.getElementById(id);
 		target?.focus({ preventScroll: true });
@@ -137,9 +139,9 @@
 					{/if}
 				{/each}
 			</nav>
-			{:else}<p class="meta">{$_('pflow.nothing_changed')}</p>{/if}
+			{/if}
 
-			<div class="columns">
+			<div class="columns" class:one={oneSide}>
 				<div>
 					{#if waiting}
 					<section aria-labelledby="catch-needs">
@@ -184,7 +186,6 @@
 					</section>
 					{/if}
 
-					{#if feed.total}
 					<section aria-labelledby="catch-changed">
 						<h3 tabindex="-1" id="catch-changed">{$_('pflow.changed')}</h3>
 						{#each visible as event, i}
@@ -206,10 +207,9 @@
 									<button type="button" class="row" onclick={onOpenDecisions}><span class="name">{event.row.question}</span><span class="meta">{$_('pflow.decided')} · {$_(`pflow.state_${event.row.state}`)}: {event.row.answer}</span></button>
 								{/if}
 							</div>
-						{/each}
+						{:else}<p class="meta">{$_('pflow.nothing_changed')}</p>{/each}
 						{@render toggle('feed', $_('pflow.changed'), feed.items.length, feed.total, 5)}
 					</section>
-					{/if}
 				</div>
 
 				<div>
@@ -237,9 +237,10 @@
 					</section>
 					{/if}
 					{#if data.inProgress.total}
-					<details>
+					<!-- What you have started yourself is in sight at once. After that it stays the way a person leaves it. -->
+					<details open={expanded.doing ?? data.inProgress.items.some(mine)} ontoggle={(event) => { expanded.doing = event.currentTarget.open; }}>
 						<summary>{$_('project_map.in_progress')} · {data.inProgress.total}</summary>
-						{#each data.inProgress.items as card (card.taskId)}
+						{#each personalFirst(data.inProgress.items, mine) as card (card.taskId)}
 							{@render cardRow(card, `${card.assigneeUserId == null ? $_('kan.opt_unassigned') : nameOf(card.assigneeUserId)} · ${$_('pflow.card_changed_at', { values: { when: when(card.updatedAtMicros) } })}`)}
 						{/each}
 						{@render toggle('doing', '', data.inProgress.items.length, data.inProgress.total, Infinity)}
@@ -263,6 +264,9 @@
 	nav button.needs strong { color: var(--w-sig); }
 	.columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 48px; }
 	.columns > div { min-width: 0; }
+	.columns.one > div { display: contents; }
+	.columns.one section[aria-labelledby="catch-changed"] { order: 1; }
+	.columns.one details { order: 2; }
 	h3, summary { display: flex; align-items: center; gap: 8px; margin: 22px 0 6px; color: var(--w-text); font: var(--w-t-heading); scroll-margin-top: 12px; }
 	small, time, h4 { color: var(--w-faint); font: var(--w-t-mono); }
 	h4 { margin: 14px 0 0; }
@@ -295,7 +299,7 @@
 
 	.question .link { color: var(--w-accent); }
 	@container briefing (min-width: 48rem) {
-		.columns { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); }
+		.columns:not(.one) { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); }
 		.review { grid-template-columns: minmax(0,1fr) auto; gap: 12px; }
 	}
 	@container briefing (width < 48rem) {
@@ -304,6 +308,7 @@
 		details { order: 2; }
 	}
 	@container briefing (max-width: 36rem) {
+		h2 { flex: 1 0 100%; }
 		nav button { flex-direction: column; align-items: start; gap: 2px; font: var(--w-t-caption); padding-inline-end: 4px; overflow-wrap: anywhere; }
 		nav strong { font: var(--w-t-title); }
 		.question { flex-wrap: wrap; }

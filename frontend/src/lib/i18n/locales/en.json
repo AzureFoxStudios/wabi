@@ -4751,6 +4751,7 @@
     "next_step": "Next step",
     "due": "due {date}",
     "nothing_queued": "Nothing queued. Add a card to start.",
+    "nothing_free": "Nothing to start right now. Every card in To do and In progress is taken, blocked or waiting.",
     "needs_call": "Needs your call",
     "answer_by": "answer by {date}",
     "no_reply": "No reply → {fallback}",

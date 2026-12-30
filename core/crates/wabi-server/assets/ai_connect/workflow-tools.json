@@ -21,7 +21,7 @@
   },
   {
     "name": "next_cards",
-    "description": "The cards you could start now, best first: your own, then unassigned ones by priority, due date and how many cards wait for them. Left out are cards that wait for unfinished cards, are blocked, need a decision or are held by somebody else; heldUp counts those. Pick from here so that two workers do not take the same thing, then claim the card.",
+    "description": "The cards you could start or go on with now, best first: your own, then unassigned ones, in both started cards before the rest, then by priority, how many cards wait for them, due date and age. Left out are cards that wait for unfinished cards, are blocked, need a decision or are held by somebody else; heldUp counts those. Pick from here so that two workers do not take the same thing, then claim the card.",
     "inputSchema": {
       "type": "object",
       "properties": {
