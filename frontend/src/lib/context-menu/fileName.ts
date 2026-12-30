@@ -8,7 +8,7 @@ const ENDING = /\.([a-z][a-z0-9]{1,4}|7z|3mf)$/i;
  * none, such as "Image 3", gets it from the kind of file or from its address.
  */
 export function fileName(title: string, type = '', address = ''): string {
-	const name = title.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().replace(/^\.+|[. ]+$/g, '') || 'file';
+	const name = title.replace(/ *[\\/:*?"<>|\u0000-\u001f][\\/:*?"<>|\u0000-\u001f ]*/g, ' ').trim().replace(/^\.+|[. ]+$/g, '') || 'file';
 	if (ENDING.test(name)) return name;
 	const ending = ENDINGS[type] ?? ENDING.exec(address.replace(/[?#].*$/, ''))?.[1];
 	return ending ? `${name}.${ending}` : name;

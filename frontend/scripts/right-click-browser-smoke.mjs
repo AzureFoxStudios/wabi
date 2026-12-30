@@ -151,13 +151,16 @@ try {
 			const thing = page.locator('#things [role=treeitem][aria-selected=false]').first();
 			const other = await thing.getAttribute('data-page-id');
 			const goes = async (part, about, press) => {
-				const [asked, tab] = await Promise.all([
-					page.context().waitForEvent('request', { predicate: (request) => request.isNavigationRequest() && request.url().includes(about), timeout: 10_000 }),
-					page.context().waitForEvent('page', { timeout: 10_000 }),
-					part.click(press)
-				]);
+				const seen = [];
+				const note = (request) => { if (request.isNavigationRequest()) seen.push(request.url()); };
+				page.context().on('request', note);
+				const [tab] = await Promise.all([page.context().waitForEvent('page', { timeout: 10_000 }), part.click(press)]);
+				const at = Date.now();
+				while (!seen.some((address) => address.includes(about)) && !tab.url().includes(about) && Date.now() - at < 10_000) await page.waitForTimeout(100);
+				const url = tab.url();
+				page.context().off('request', note);
 				await tab.close();
-				return asked.url();
+				assert.ok([url, ...seen].some((address) => address.includes(about)), `${about} with ${JSON.stringify(press)}: the tab went to ${url}, asked for ${seen}`);
 			};
 			await goes(thing.locator('a[data-thing-link]').first(), 'wabiNav=wiki_page', { modifiers: ['Control'] });
 			await goes(thing.locator('a[data-thing-link]').first(), 'wabiNav=wiki_page', { button: 'middle' });
