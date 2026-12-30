@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { get } from 'svelte/store';
-import { FixturePeer, FixtureWebSocket, connect, liveTracks, lose, pass, reconnect, settle, speak, type FixtureSocket } from '../../test/callCoreFixture';
+import { FixturePeer, FixtureTrack, FixtureWebSocket, connect, liveTracks, lose, pass, reconnect, settle, speak, type FixtureSocket } from '../../test/callCoreFixture';
 
 const calling = await import('./calling_impl_core');
 const { groupMembership } = await import('./groupAccess');
@@ -114,6 +114,19 @@ describe('a call taken from a voice room', () => {
 			expect({ cameras: liveTracks('video'), off: get(calling.isVideoOff) }).toEqual({ cameras: 0, off: true });
 		});
 	}
+
+	test('a screen that somebody shows in the room is still there after the call', async () => {
+		const socket = await room();
+		await calling.handleScreenShareOffer(socket as never, 'user-3', 'Sam', { type: 'offer', sdp: '' }, 'room', 'theirs');
+		const track = new FixtureTrack('video');
+		(FixturePeer.all.at(-1) as unknown as RTCPeerConnection).ontrack!({ track, streams: [new MediaStream([track as never])] } as never);
+		const shown = () => get(calling.screenShares).map(({ userId }) => userId);
+		expect(shown()).toEqual(['user-3']);
+		await ways['a call I make'](socket);
+		calling.endCall(socket as never);
+		expect(shown()).toEqual(['user-3']);
+		track.stop();
+	});
 
 	test('and nothing connects it again later', async () => {
 		jest.useFakeTimers();

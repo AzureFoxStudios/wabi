@@ -101,6 +101,20 @@ describe('transport watchdog', () => {
 		transportWatchdog.stop();
 	});
 
+	test('a relay that came back by itself is left alone, also when the settings put the media server first', async () => {
+		(globalThis as any).__wabidbProbePrimary = (t: string) => t === 'wabidb';
+		const connectedVia: string[] = [];
+		transportWatchdog.start({
+			mode: 'sfu-preferred', active: 'wabidb', graceMs: 5, probeIntervalMs: 10,
+			connect: async transport => { connectedVia.push(transport); }
+		});
+		transportWatchdog.handleDisconnect();
+		await new Promise((r) => setTimeout(r, 40));
+		expect(connectedVia).toEqual([]);
+		expect(transportWatchdog.status).toBe('monitoring');
+		transportWatchdog.stop();
+	});
+
 	test('stop() clears everything', () => {
 		(globalThis as any).__wabidbProbePrimary = () => false;
 		transportWatchdog.start({ mode: 'auto', active: 'wabidb', connect: async () => {} });

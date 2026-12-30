@@ -118,6 +118,27 @@ describe('authenticated call-state lifecycle', () => {
     expect(fixture.sockets).toHaveLength(1); expect(fixture.client.isConnected).toBe(false);
   });
 
+  test('a lost connection is tried again at once when somebody asks for it, and they go on waiting when that fails', async () => {
+    const { client, sockets } = setup();
+    client.connect(); sockets[0].open(); sockets[0].acknowledge();
+    sockets[0].closed(); // the next try by itself comes in a second, later ones in up to thirty
+    let connected = false;
+    const asked = client.requestConnect().then(() => { connected = true; });
+    expect(sockets).toHaveLength(2);
+    sockets[1].onerror?.(); sockets[1].closed(); await tick();
+    const again = client.requestConnect();
+    expect(sockets).toHaveLength(3);
+    sockets[2].open(); sockets[2].acknowledge(); await Promise.all([asked, again]);
+    expect(connected).toBe(true);
+    client.disconnect();
+  });
+  test('without a connection before, the first failure is the answer: the call takes another way', async () => {
+    const { client, sockets } = setup();
+    const asked = client.requestConnect().catch((error: Error) => error.message);
+    sockets[0].closed();
+    expect(await asked).toBe('WebSocket closed during handshake');
+    client.disconnect();
+  });
   test('HTTP retry uses the live token; logout and account switches never revive captured credentials', async () => {
     const fixture = setup(); let n = 0;
     fixture.setResponse(async () => new Response('{}', { status: ++n === 1 ? 401 : 200 }));
