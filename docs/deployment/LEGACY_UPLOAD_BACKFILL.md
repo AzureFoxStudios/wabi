@@ -1,6 +1,6 @@
 # Legacy upload publication backfill
 
-**Status:** Explicit offline migration for upload files already registered before `upload_published_v1` existed. It does not complete whole-instance replication or authorize standby promotion.
+**Status:** Explicit offline migration for upload files already registered before `upload_published_v1` existed.
 
 Older `upload_registry.json` entries have ownership metadata but no canonical size/hash event for the fenced receiver to request. `wabi-upload-backfill` reads that registry and the matching upload tree, verifies each eligible regular file against its recorded size, hashes it, and can append the same `upload_published_v1` event used by new uploads. It skips revoked names using both the sidecar and canonical WabiDB denials. Missing files remain uncommitted. Files absent from the registry are never inferred or published.
 
@@ -32,4 +32,4 @@ wabi-upload-backfill \
 
 Repeat while `report.deferred` is nonzero. The command is resumable: already canonical entries are counted and not appended again. `complete: true` means no *registered legacy* entry was missing or deferred in that run; it does not inventory unregistered files or prove the second machine has complete state. `report.missing` includes unfinished or lost files. Resolve those through the normal upload/recovery procedure; do not invent an event for absent bytes. A mismatched size, symlink, malformed registry entry, or conflicting canonical record stops the batch. Preview does not append publication events, although opening WabiDB can perform its normal engine recovery.
 
-After applying, restart the Authority and verify its upload reads. With experimental replication explicitly configured, check that the fenced receiver catches the publication events and hash-verified bytes. It still lacks other sidecars, external stores, a complete consistency checkpoint, and safe promotion. Follow [Experimental DB Replica](EXPERIMENTAL_DB_REPLICA.md) and the [instance inventory](../architecture/INSTANCE_RECOVERY_INVENTORY.md) for those boundaries.
+After applying, restart the Authority and verify its upload reads. The [instance inventory](../architecture/INSTANCE_RECOVERY_INVENTORY.md) lists what else belongs to a server.

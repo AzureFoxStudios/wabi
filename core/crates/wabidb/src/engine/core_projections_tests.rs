@@ -127,7 +127,7 @@ fn set_scores(snapshot: &mut Value, (up, down): (u64, u64)) {
 async fn inspect(path: &Path) -> Result<InspectionReceipt> {
     let indexed = crate::commit_index::batcher::read_all_entries(&path.join("global/commit-index")).unwrap();
     let seq = indexed.iter().map(|entry| entry.commit_seq).max().unwrap();
-    let prefix = crate::replication::commit_prefix_fingerprint(&indexed, seq);
+    let prefix = crate::fingerprint::commit_prefix_fingerprint(&indexed, seq);
     inspect_frozen(path, &KEY, seq, &prefix, InspectionLimits::default()).await.map(|inspected| inspected.receipt)
 }
 

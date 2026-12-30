@@ -28,15 +28,6 @@ use wabidb::{
 };
 
 const SECRET: &str = "isolated-checkpoint-contract-operator-secret";
-#[cfg(target_os = "linux")]
-#[path = "fixtures/checkpoint_field_export.rs"]
-mod checkpoint_field_export;
-#[cfg(target_os = "linux")]
-#[path = "fixtures/checkpoint_peer_verify.rs"]
-mod checkpoint_peer_verify;
-#[cfg(target_os = "linux")]
-#[path = "fixtures/checkpoint_rpc.rs"]
-mod checkpoint_rpc;
 #[path = "fixtures/writer_drain.rs"]
 mod writer_drain;
 fn config(root: &Path) -> ServerConfig {
@@ -480,22 +471,6 @@ async fn context_call(
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn signed_source_route_uses_actual_capture_and_preserves_old_schemas_after_restart() {
-    signed_source_capture(None).await;
-}
-
-/// Explicit disposable field export. Only encrypted bytes and signed public
-/// metadata leave this fixture; its decryption identity stays in its TempDir.
-#[cfg(target_os = "linux")]
-#[tokio::test]
-#[ignore = "requires an exclusive private field-export directory and owner token"]
-async fn physical_checkpoint_ciphertext_export() {
-    let output = checkpoint_field_export::Output::from_environment();
-    signed_source_capture(Some(&output)).await;
-    output.completed();
-}
-
-#[cfg(target_os = "linux")]
-async fn signed_source_capture(export: Option<&checkpoint_field_export::Output>) {
     let temp = tempfile::tempdir().unwrap();
     let mut initial = AppState::new(config(temp.path())).await.unwrap();
     let key = age::x25519::Identity::generate();
@@ -554,7 +529,7 @@ async fn signed_source_capture(export: Option<&checkpoint_field_export::Output>)
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let signed: wabi_consensus::source_context::SignedSourceContext =
+    let signed: wabi_server::instance_archive::signed_source::SignedSourceContext =
         serde_json::from_value(body.clone()).unwrap();
     let verified = signed
         .verify(state.community_roster.community_id(), &state.config.node_id)
@@ -685,44 +660,6 @@ async fn signed_source_capture(export: Option<&checkpoint_field_export::Output>)
         .1,
         body
     );
-    // A real encrypted export, chunked and verified locally against its real
-    // community key. No encryption/replay/writer proof is inferred by storage.
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let material = temp.path().join("material");
-        std::fs::create_dir(&material).unwrap();
-        std::fs::set_permissions(&material, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let store = wabi_consensus::material::MaterialStore::open(
-            &material,
-            wabi_consensus::model::StoreBinding {
-                community_id: state.community_roster.community_id().into(),
-                partition_id: "community/root".into(),
-                node_id: 1,
-            },
-            wabi_consensus::material::MaterialLimits {
-                min_free_bytes: 1,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let (manifest, local) = store
-            .ingest_checkpoint(
-                &policy.directory.join(format!("{}.age", job.id)),
-                &verified,
-                Default::default(),
-            )
-            .unwrap();
-        assert!(manifest.objects.len() > 2);
-        assert_eq!(
-            serde_json::to_value(local).unwrap()["canonicalWriterPermitted"],
-            false
-        );
-        checkpoint_rpc::transfer_reseed(temp.path(), &store, &manifest, receipt, &identity).await;
-        if let Some(output) = export {
-            output.publish(&policy.directory.join(format!("{}.age", job.id)), &manifest);
-        }
-    }
     assert!(
         CheckpointJobs::open(Some(policy.clone()), &state.config).is_ok(),
         "old open ignores separately versioned contexts"

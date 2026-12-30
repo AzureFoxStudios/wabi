@@ -14,8 +14,6 @@ between database changes, file-backed policy and uploads.
 
 This is an in-process scheduling gate. It is not a durable writer fence,
 distributed lease, recovery-ready verdict or permission to start another writer.
-The standby exporter/importer/promotion endpoints remain unavailable, and a
-development receiver must still report `fullInstanceReady: false`.
 
 ## Participants
 

@@ -1,10 +1,10 @@
 import { layerAllowsUpdate, layerAllowsNewContent } from './layerEditingLocks';
 import type { WhiteboardLayer } from './boardTypes';
 import type { BoardElement } from './elementTypes';
-import { createDefaultWhiteboardLayer, createLayerId, createRasterWhiteboardLayer, normalizeWhiteboardLayer, resolveWhiteboardLayerId, sortWhiteboardLayers } from './layers';
+import { createDefaultWhiteboardLayer, createLayerId, createRasterWhiteboardLayer, layerToDrawOn, normalizeWhiteboardLayer, resolveWhiteboardLayerId, sortWhiteboardLayers } from './layers';
 import { pushUndo, type UndoEntry } from './boardUndo';
 
-type PatchType = 'layer:create' | 'layer:update' | 'layer:delete' | 'layer:reorder' | 'layer:select' | 'replace';
+type PatchType = 'layer:create' | 'layer:update' | 'layer:delete' | 'layer:reorder' | 'replace';
 type PatchListener = (type: PatchType, payload: unknown) => void;
 
 export interface BoardState {
@@ -145,7 +145,7 @@ export function deleteLayer(
 		elements: state.elements.map((element) =>
 			element.layerId === id ? { ...element, layerId: fallbackLayer.id } : element
 		),
-		activeLayerId: resolveWhiteboardLayerId(nextLayers, state.activeLayerId),
+		activeLayerId: layerToDrawOn(nextLayers, state.activeLayerId),
 		undoStack: pushUndo(state.elements, state.layers, state.activeLayerId, state.undoStack),
 		redoStack: [],
 		isDirty: true
@@ -166,7 +166,7 @@ export function deleteLayerSilent(state: BoardState, id: string): BoardState {
 		elements: state.elements.map((element) =>
 			element.layerId === id ? { ...element, layerId: fallbackLayer.id } : element
 		),
-		activeLayerId: resolveWhiteboardLayerId(nextLayers, state.activeLayerId)
+		activeLayerId: layerToDrawOn(nextLayers, state.activeLayerId)
 	};
 }
 
@@ -242,17 +242,6 @@ export function reorderLayerSilent(state: BoardState, id: string, dir: 'front' |
 		...state,
 		layers: sorted.map((candidate, order) => ({ ...candidate, order, updatedAt: Date.now() }))
 	};
-}
-
-export function setActiveLayerId(state: BoardState, id: string, patchListener: PatchListener | null): BoardState {
-	const nextLayerId = resolveWhiteboardLayerId(state.layers, id);
-	const next = { ...state, activeLayerId: nextLayerId };
-	if (patchListener) patchListener('layer:select', { id });
-	return next;
-}
-
-export function setActiveLayerIdSilent(state: BoardState, id: string): BoardState {
-	return { ...state, activeLayerId: resolveWhiteboardLayerId(state.layers, id) };
 }
 
 export function assignSelectionToLayer(
