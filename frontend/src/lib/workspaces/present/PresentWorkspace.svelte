@@ -36,7 +36,7 @@
 	import type { OfficeHeaderModes } from '../OfficeEditorHeader.svelte';
 	import { ArtifactSession, createArtifact, openArtifact, editText, download, readPrivateNotes, savePrivateNote, from64, Y } from '../session';
 	import { captureScope, request, targets, openWorkspace, presentationLink, registerWorkspaceDisposer, WorkspaceError, type Scope, type AudienceState, type AudienceSlide } from '../bridge';
-	import { initialize, readSlides, collection, addSlide, moveSlide, removeSlide, audienceSlides, validateNative, fromMarkdown, tooLong, type DeckSlide } from './model';
+	import { initialize, readSlides, collection, addSlide, newSlide as addShown, moveSlide, removeSlide, audienceSlides, validateNative, fromMarkdown, tooLong, type DeckSlide } from './model';
 	import BaseModal from '$lib/components/BaseModal.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
@@ -201,7 +201,7 @@
 	function newSlide(duplicate = false, from = current) {
 		if (!active || !editable) return;
 		const session = active;
-		session.doc.transact(() => { select(addSlide(session.data, duplicate && from ? from : { title: 'New slide', body: '', layout: 'text' }, from?.id)); }, session.origin);
+		select(addShown(session.data, duplicate && from ? from : { title: 'New slide', body: '', layout: 'text' }, from?.id, session.origin));
 		void focusFilm();
 	}
 	function move(direction: number, id = current?.id) {

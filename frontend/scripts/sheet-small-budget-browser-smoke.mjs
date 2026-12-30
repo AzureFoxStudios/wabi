@@ -61,6 +61,40 @@ try {
 	}
 	await app.setLanguage(page, 'en');
 	console.log('- everyday functions, and one whose results fill the cells below it');
+	// ---- Looking into a cell changes nothing ----
+	const other = await create(page, 'sheets', 'Kept', { A1: '3/4/2026', A2: ['5', '7'], A3: '1-2-26', B1: '612 345 678' });
+	await open(page, 'sheets', other);
+	const editor = page.locator('.sheet-cell-editor');
+	for (const name of ['A1', 'A2', 'A3', 'A4']) { await cell(page, name).dblclick(); await editor.waitFor(); await page.keyboard.press('Enter'); await editor.waitFor({ state: 'detached' }); }
+	await page.waitForTimeout(500);
+	await shows(page, 'A1', '3/4/2026'); await shows(page, 'A2', '#CONFLICT!'); await shows(page, 'A3', '1-2-26');
+	assert.equal(await cell(page, 'A1').evaluate((node) => getComputedStyle(node).textAlign === 'right'), false, 'what somebody left as text stays text');
+	await type(page, 'B2', '+34 612 345 678'); await shows(page, 'B2', '+34 612 345 678');
+	console.log('- looking into a cell changes nothing, and a phone number stays one');
+
+	// ---- Find, replace and color rules know what somebody typed ----
+	await file('Search');
+	await write({ A1: '12/30/2026', A2: '$640', A3: '38', A4: '=A3*2', B1: '12:30' });
+	await choose(page, 'C1'); await page.keyboard.press('Control+h');
+	const find = page.locator('.sheet-find'), count = find.locator('.sheet-find__count');
+	for (const [query, found] of [['12/30/2026', '1/1'], ['Dec 30', '1/1'], ['$640', '1/1'], ['76', '1/1'], ['46386', '']]) {
+		await find.getByLabel('Find', { exact: true }).fill(query); await page.waitForTimeout(300);
+		const text = (await count.innerText()).replace(/\s|of/g, (part) => (part === 'of' ? '/' : ''));
+		assert.equal(found ? text : /^1\//.test(text), found || false, `${query}: ${text}`);
+	}
+	await find.getByLabel('Find', { exact: true }).fill('38'); await find.getByLabel('Replace with', { exact: true }).fill('40');
+	await find.getByRole('button', { name: 'Replace all', exact: true }).click();
+	await shows(page, 'A3', '40'); await shows(page, 'A1', 'Dec 30, 2026');
+	await page.keyboard.press('Escape');
+	await choose(page, 'A1');
+	await page.getByRole('button', { name: 'More spreadsheet tools', exact: true }).click(); await page.getByRole('menuitem', { name: /^Conditional formatting/ }).click();
+	const rules = page.getByRole('region', { name: 'Conditional formatting', exact: true });
+	await rules.getByLabel('When the cell').selectOption('eq'); await rules.getByLabel('Value', { exact: true }).fill('12/30/2026');
+	await rules.getByRole('button', { name: 'Add rule', exact: true }).click();
+	await rules.getByText(/Dec 30, 2026/).waitFor();
+	assert.equal(await cell(page, 'A1').evaluate((node) => getComputedStyle(node).backgroundColor), 'rgb(255, 199, 206)');
+	await app.picture(page, 'day-rule');
+	console.log('- find, replace and color rules know a day when they see one');
 
 	assert.doesNotMatch(await words(page), /#UNSUPPORTED!|#NAME\?|#VALUE!/);
 	assert.deepEqual(errors.filter((error) => !error.includes('ResizeObserver loop')), []);
