@@ -323,6 +323,11 @@
 	outline: 2px solid var(--w-accent);
 	outline-offset: -2px;
 }
+/* Shows, or counts with, a result from an Excel file that may have changed since. The formula bar says it in words. */
+.sheet-grid td.old > span {
+	text-decoration: underline dotted var(--w-warn) 2px;
+	text-underline-offset: 3px;
+}
 .sheet-grid td.protected {
 	background-image: repeating-linear-gradient(135deg, transparent 0 7px, var(--w-seal-soft) 7px 9px);
 }
@@ -649,11 +654,6 @@
 	display: grid;
 	gap: 14px;
 }
-.sheet-import__truth {
-	margin: 0;
-	color: var(--w-mute);
-	font: var(--w-t-ui);
-}
 .sheet-import__field {
 	display: grid;
 	gap: 6px;
@@ -662,12 +662,14 @@
 .sheet-import__select {
 	width: 180px;
 }
-.sheet-import__warning {
+.sheet-import__left {
+	display: grid;
+	gap: 6px;
 	margin: 0;
-	padding-left: 10px;
-	border-left: 2px solid var(--w-warn);
+	padding-left: 18px;
 	color: var(--w-text);
-	font: var(--w-t-small);
+	font: var(--w-t-ui);
+	overflow-wrap: anywhere;
 }
 .sheet-import__sheet {
 	display: grid;

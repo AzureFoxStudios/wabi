@@ -11,13 +11,15 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import * as Y from 'yjs';
 import { addChart, CHART_KINDS } from './charts';
 import { CF_OPS } from './conditional';
+import { HARMLESS } from './excelFormulas';
 import { FORMULA_FUNCTIONS, parseFormula, type CellVersion } from './formula';
 import { addCfRule, addSheet, axes, fill, insertAxis, removeAxis, removeCfRule, removeSheet, renameSheet, reorderRows, reorderSheet, setCell, setCells, setColumnWidth, setStyle, snapshot, type CellStyle } from './model';
+import { joinCells } from './merges';
 import { fitsShared, limitTo } from './sharedLimits';
 
 const FILE = new URL('../../../../../core/crates/wabi-server/tests/fixtures/shared_sheet.json', import.meta.url);
 /** Written out in full: a new field or format doesn't compile until it is here. */
-const DRESSED: Required<CellStyle> = { bold: true, italic: true, underline: true, format: 'currency', align: 'right', fill: '#fff3b0', color: '#9C0006', wrap: true, border: true, precision: 10, currency: 'THB' };
+const DRESSED: Required<CellStyle> = { bold: true, italic: true, underline: true, format: 'currency', align: 'right', fill: '#fff3b0', color: '#9C0006', wrap: true, border: true, precision: 10, currency: 'THB', code: '[$฿-41E]#,##0.0000000000' };
 const PLAIN: CellStyle = { bold: false, italic: false, underline: false, fill: '', color: '', border: false, wrap: false, format: 'general' };
 const FORMATS = Object.keys({ general: 1, number: 1, percent: 1, currency: 1, text: 1, date: 1, time: 1, datetime: 1 } satisfies Record<NonNullable<CellStyle['format']>, 1>) as NonNullable<CellStyle['format']>[];
 const by = 'the app';
@@ -28,7 +30,7 @@ function everything(): Y.Doc {
 	data.set('sheets', new Y.Map());
 	const main = addSheet(data, 'Sheet 1', 12, 5), other = addSheet(data, 'Tom’s', 2, 2), gone = addSheet(data, 'Gone', 1, 1);
 	renameSheet(data, other.id, "Tom's ไทย", by);
-	limitTo(data, new Set(['functions', 'underline', 'color', 'colorRules', 'times', 'whole', 'charts']));
+	limitTo(data, new Set(['functions', 'underline', 'color', 'colorRules', 'times', 'whole', 'charts', 'merges', 'codes']));
 	const rows = axes(main.sheet, 'rows').map((row) => row.id), columns = axes(main.sheet, 'columns').map((column) => column.id);
 	let filled = 0;
 	const next = () => ({ row: rows[filled % rows.length], column: columns[Math.floor(filled++ / rows.length)] });
@@ -66,6 +68,7 @@ function everything(): Y.Doc {
 	const ops = main.sheet.get('ops') as Y.Map<CellVersion>;
 	const imported = (version: Partial<CellVersion>) => { const id = crypto.randomUUID(), { row, column } = next(); ops.set(id, { id, cell: `${row}|${column}`, input: '', parents: [], imported: true, ...version }); };
 	imported({ input: '=FOO(A1)', cached: 5, parseError: '#UNSUPPORTED!' });
+	imported({ input: '=XIRR(A1:A2,B1:B2)', cached: 0.1, expression: parseFormula('=XIRR(A1:A2,B1:B2)', snapshot(data), main.id, undefined, HARMLESS) });
 	imported({ input: '=A1', cached: null, expression: parseFormula('=A1', snapshot(data), main.id) });
 	for (const literal of ['=1+1', 0, false]) imported({ input: String(literal), literal });
 
@@ -83,6 +86,7 @@ function everything(): Y.Doc {
 	removeCfRule(data, main.id, addCfRule(data, main.id, { ...corners, op: 'error', bold: true }, by).id, by);
 
 	for (const kind of CHART_KINDS) addChart(data, main.id, { ...corners, kind }, by);
+	joinCells(data, main.id, corners, by);
 
 	insertAxis(data, main.id, 'rows', 0, by);
 	insertAxis(data, main.id, 'columns', 2, by);

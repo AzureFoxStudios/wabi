@@ -6,7 +6,7 @@
 import type { CellObject, WorkSheet } from 'xlsx';
 import { zipLimits } from '../zipLimits';
 import { calculate, type Calculation } from './calculate';
-import type { CfRule } from './conditional';
+import { validateCfRule, type CfRule } from './conditional';
 import { codeOf, lookOfCode } from './excelCodes';
 import { functionsNamed, leavesAs, nameStandsFor, writtenOut, type Names } from './excelFormulas';
 import { LookSheet, ruleOut } from './excelLooks';
@@ -68,20 +68,28 @@ function namesOf(parts: FileParts): Names {
 	}
 	return names;
 }
+/** The packages speak to programmers. A person gets one sentence, and the rest goes to the console. */
+function checked<T>(read: () => T): T {
+	try { return read(); }
+	catch (error) {
+		console.error('[sheets] file', error);
+		throw new Told('office.sheets.file_broken');
+	}
+}
 export async function importBook(buffer: ArrayBuffer, name: string, delimiter?: string): Promise<ImportedWorkbook> {
 	if (buffer.byteLength > 12 * MB) throw new Told('office.sheets.file_large', { size: 12 });
 	const ext = name.split('.').pop()?.toLowerCase();
 	if (!['csv', 'tsv', 'xlsx', 'ods'].includes(ext || '')) throw new Told('office.sheets.file_kind');
-	if (ext === 'xlsx' || ext === 'ods') zipLimits(buffer);
+	if (ext === 'xlsx' || ext === 'ods') checked(() => zipLimits(buffer));
 	const XLSX = await import('xlsx'), delimited = ext === 'csv' || ext === 'tsv', separator = delimiter || (ext === 'tsv' ? '\t' : ',');
 	let written: string | ArrayBuffer = buffer;
 	if (delimited) try { written = new TextDecoder('utf-8', { fatal: true }).decode(buffer); } catch { throw new Told('office.sheets.file_utf8'); }
-	const book = XLSX.read(written, { type: delimited ? 'string' : 'array', raw: delimited, cellFormula: true, cellDates: false, cellNF: true, cellStyles: !delimited, sheetStubs: !delimited, bookVBA: false, bookFiles: false, FS: separator, sheetRows: 10001, xlfn: true });
+	const book = checked(() => XLSX.read(written, { type: delimited ? 'string' : 'array', raw: delimited, cellFormula: true, cellDates: false, cellNF: true, cellStyles: !delimited, sheetStubs: !delimited, bookVBA: false, bookFiles: false, FS: separator, sheetRows: 10001, xlfn: true }));
 	const parts = ext === 'xlsx' ? partsOf(XLSX.CFB.read(new Uint8Array(buffer), { type: 'array' }) as Zip) : null, names = parts && namesOf(parts);
 	const sheetNames = book.SheetNames.filter((one) => (book.Sheets[one] as WorkSheet & { '!type'?: string })['!type'] !== 'chart');
 	if (!sheetNames.length || sheetNames.length > 20) throw new Told('office.sheets.file_sheets', { count: 20 });
 	const days = book.Workbook?.WBProps?.date1904 ? 1462 : 0;
-	let count = 0, blanks = 0;
+	let count = 0, blanks = 0, unruly = 0;
 	const sheets: ImportedSheet[] = sheetNames.map((sheetName) => {
 		const sheet = book.Sheets[sheetName], part = parts?.sheets.find((one) => one.name === sheetName), full = XLSX.utils.decode_range(sheet['!fullref'] || sheet['!ref'] || 'A1');
 		const cells: ImportedCell[] = [];
@@ -122,12 +130,14 @@ export async function importBook(buffer: ArrayBuffer, name: string, delimiter?: 
 		const rows = Math.max(100, lastRow + 1, ...merges.map(([, , r]) => r + 1)), columns = Math.max(20, lastColumn + 1, ...merges.map(([, , , c]) => c + 1));
 		const rules = (part?.rules ?? []).flatMap(({ area, rule }) => {
 			const at = blockOf(area);
-			return at ? [{ at: [Math.min(at[0], rows - 1), Math.min(at[1], columns - 1), Math.min(at[2], rows - 1), Math.min(at[3], columns - 1)] as Block, rule }] : [];
-		}).slice(0, MOST_RULES);
+			try { validateCfRule(rule); } catch { unruly++; return []; }
+			return at && at[0] < rows && at[1] < columns ? [{ at: [Math.min(at[0], rows - 1), Math.min(at[1], columns - 1), Math.min(at[2], rows - 1), Math.min(at[3], columns - 1)] as Block, rule }] : [];
+		});
+		unruly += rules.splice(MOST_RULES).length;
 		return { name: sheetName, rows, columns, cells: cells.filter((cell) => cell.r < rows && cell.c < columns), ...(widths?.some(Boolean) ? { widths } : {}), ...(merges.length ? { merges } : {}), ...(rules.length ? { rules } : {}) };
 	});
 	const results = ext === 'xlsx' || ext === 'ods' ? notWorkedOut(sheets) : [];
-	const left: Loss[] = [...(parts?.left ?? (ext === 'ods' ? [{ what: 'looks' as const }] : [])), ...(results.length ? [{ what: 'results' as const, count: results.length, where: placesNamed(results) }] : [])];
+	const left: Loss[] = [...(parts?.left.filter(({ what }) => what !== 'colors' || !unruly) ?? (ext === 'ods' ? [{ what: 'looks' as const }] : [])), ...(unruly ? [{ what: 'colors' as const, count: unruly + (parts?.left.find(({ what }) => what === 'colors')?.count ?? 0) }] : []), ...(results.length ? [{ what: 'results' as const, count: results.length, where: placesNamed(results) }] : [])];
 	return { sheets, left: inOrder(left) };
 }
 const ORDER = Object.keys(LOSSES);
@@ -222,7 +232,8 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 		XLSX.utils.book_append_sheet(output, ws, sheet.name);
 	}
 	if (!output.SheetNames.length) throw new Told('office.sheets.sheet_gone');
-	if (flat) return { type: 'text/plain;charset=utf-8', bytes: new TextEncoder().encode(XLSX.utils.sheet_to_csv(output.Sheets[output.SheetNames[0]], { FS: format === 'tsv' ? '\t' : ',', blankrows: false })).buffer as ArrayBuffer, left: [] };
+	if (flat) left = leftOutOfText(source, activeId);
+	if (flat) return { type: 'text/plain;charset=utf-8', bytes: new TextEncoder().encode(XLSX.utils.sheet_to_csv(output.Sheets[output.SheetNames[0]], { FS: format === 'tsv' ? '\t' : ',', blankrows: false })).buffer as ArrayBuffer, left };
 	let bytes = XLSX.write(output, { type: 'array', bookType: format as 'xlsx' | 'ods', compression: true }) as ArrayBuffer;
 	if (format === 'xlsx') bytes = withLooks(XLSX.CFB, bytes, looks, numbers, rules);
 	if (original) try { left = partsOf(XLSX.CFB.read(new Uint8Array(original), { type: 'array' }) as Zip).left; } catch { /* Not a file with parts: nothing to name. */ }
@@ -231,11 +242,21 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 	add('texts', texts); add('ranges', results); add('sheetNames', renamed);
 	if (charts) left.push({ what: 'ownCharts', count: charts });
 	if (format === 'ods') {
-		const seen = source.sheets.flatMap((sheet) => Object.values(sheet.styles ?? {}));
-		if (seen.some((style) => style.bold || style.italic || style.underline || style.color || style.fill || style.border || style.align || style.wrap)) left.push({ what: 'looks' });
+		if (source.sheets.some(isDressed)) left.push({ what: 'looks' });
 		if (source.sheets.some((sheet) => sheet.rules?.length)) left.push({ what: 'rules' });
 	}
 	return { type: 'application/octet-stream', bytes, left: inOrder(left) };
+}
+const LOOKS = ['bold', 'italic', 'underline', 'color', 'fill', 'border', 'align', 'wrap'] as const;
+const isDressed = (sheet: FileBook['sheets'][number]) => Object.values(sheet.styles ?? {}).some((style) => LOOKS.some((look) => style[look]));
+/** A text file holds the values of one sheet. */
+function leftOutOfText({ sheets }: FileBook, activeId: string): Loss[] {
+	const sheet = sheets.find((one) => one.id === activeId)!, others = sheets.filter((one) => one !== sheet).map((one) => one.name);
+	const formulas = Object.values(sheet.cells).filter((versions) => { const [version] = heads(versions); return version && version.literal === undefined && version.input.startsWith('='); }).length;
+	return inOrder([
+		...(others.length ? [{ what: 'otherSheets' as const, where: placesNamed(others) }] : []), ...(formulas ? [{ what: 'formulas' as const, count: formulas }] : []),
+		...(isDressed(sheet) ? [{ what: 'looks' as const }] : []), ...(sheet.merges?.length ? [{ what: 'merges' as const }] : []), ...(sheet.rules?.length ? [{ what: 'rules' as const }] : []), ...(sheet.charts ? [{ what: 'ownCharts' as const, count: sheet.charts }] : [])
+	]);
 }
 /** Days and times the way every program reads them; other numbers with the decimals they are shown with. */
 function numberInText(value: number, style: CellStyle): string {

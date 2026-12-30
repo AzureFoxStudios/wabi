@@ -148,7 +148,7 @@ export function fill(data:Y.Map<unknown>,sheetId:string,from:{r:number;c:number}
     const value=source[0],expression=value.expression?shiftFormula(value.expression,book,to.r-from.r,to.c-from.c):undefined;
     setCell(data,sheetId,sheet.rows[to.r].id,sheet.columns[to.c].id,expression?renderFormula(expression,book,sheetId):value.input,origin,expression?{expression}:value.literal!==undefined?{literal:value.literal}:undefined);
 }
-export function cachedResultIsStale(data:Y.Map<unknown>){for(const{value}of orderedSheets(data)){if(map<string>(value,'structureEdits').size)return true;for(const op of map<CellVersion>(value,'ops').values())if(!op.imported)return true;}return false;}
+export function cachedResultIsStale(data:Y.Map<unknown>){for(const{value}of orderedSheets(data)){if(map<string>(value,'structureEdits').size)return true;for(const op of map<CellVersion>(value,'ops').values())if(!op.imported&&op.cached===undefined)return true;}return false;}
 export function recoverRemoved(sheet:YSheet){const rows=new Set(axes(sheet,'rows').map(row=>row.id)),columns=new Set(axes(sheet,'columns').map(column=>column.id));return Array.from(map<CellVersion>(sheet,'ops').values()).filter(value=>{const[row,column]=value.cell.split('|');return !rows.has(row)||!columns.has(column);});}
 const intl=new Map<string,Intl.NumberFormat|Intl.DateTimeFormat>();
 /** Intl's formatters are slow to make and a grid asks for hundreds at once. */

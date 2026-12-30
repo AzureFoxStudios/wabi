@@ -40,14 +40,20 @@ export function joinedCells(sheet: Y.Map<unknown>, rows: { id: string }[], colum
 	}
 	return found;
 }
+/** The merges of a file. */
+export function storeMerges(sheet: Y.Map<unknown>, list: Corners[]): void {
+	for (const { r0, c0, r1, c1 } of list) {
+		const id = crypto.randomUUID();
+		sheet.set(PREFIX + id, { id, r0, c0, r1, c1 });
+	}
+}
 export function joinCells(data: Y.Map<unknown>, sheetId: string, corners: Corners, origin: unknown): void {
 	const sheet = activeSheet(data, sheetId), rows = axes(sheet, 'rows'), columns = axes(sheet, 'columns');
 	admitMerge(data);
 	const has = (list: { id: string }[], id: string) => list.some((one) => one.id === id);
 	if (!has(rows, corners.r0) || !has(rows, corners.r1) || !has(columns, corners.c0) || !has(columns, corners.c1)) throw new Told('office.sheets.rule_gone');
 	if (mergesOf(sheet).length >= MOST_MERGES) throw new Told('office.sheets.most_merges', { count: MOST_MERGES });
-	const { r0, c0, r1, c1 } = corners, id = crypto.randomUUID();
-	data.doc!.transact(() => sheet.set(PREFIX + id, { id, r0, c0, r1, c1 }), origin);
+	data.doc!.transact(() => storeMerges(sheet, [corners]), origin);
 }
 export function splitCells(data: Y.Map<unknown>, sheetId: string, ids: string[], origin: unknown): void {
 	const sheet = activeSheet(data, sheetId);

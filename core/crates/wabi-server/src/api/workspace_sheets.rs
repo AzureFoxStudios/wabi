@@ -11,7 +11,7 @@ type Result<T> = std::result::Result<T, AppError>;
 /// taken. `GET /workspace/capabilities` names it (`sheetRules`). One refused
 /// thing holds up everything typed after it, so the page leaves out of a shared
 /// spreadsheet what the server does not name here. New things need a new name.
-pub(super) const RULES: [&str; 7] = [
+pub(super) const RULES: [&str; 9] = [
     "functions",
     "underline",
     "color",
@@ -19,12 +19,16 @@ pub(super) const RULES: [&str; 7] = [
     "times",
     "whole",
     "charts",
+    "merges",
+    "codes",
 ];
 /// Colour rules on one sheet. The page stops at 50; two people can add theirs
 /// at the same moment, and neither may end up with a sheet that is refused.
 const MAX_COLOR_RULES: usize = 100;
 /// Charts on one sheet; the page stops at 10.
 const MAX_CHARTS: usize = 40;
+/// Merged cells on one sheet; the page stops at 1,000.
+const MAX_MERGES: usize = 2000;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -251,6 +255,7 @@ fn style(value: &Value) -> Result<()> {
             "border",
             "precision",
             "currency",
+            "code",
         ],
     )?;
     for flag in ["bold", "italic", "underline", "wrap", "border"] {
@@ -280,6 +285,11 @@ fn style(value: &Value) -> Result<()> {
         }
     } else if !value["currency"].is_null() {
         return Err(bad("Invalid currency code"));
+    }
+    // How an Excel file writes the number, kept for the next file: #,##0.00
+    let short = |code: &str| code.chars().count() <= 100 && !code.chars().any(char::is_control);
+    if !value["code"].is_null() && !value["code"].as_str().is_some_and(short) {
+        return Err(bad("Invalid number code"));
     }
     Ok(())
 }
@@ -357,6 +367,19 @@ fn chart(id: &str, chart: &Value) -> Result<()> {
     }
     Ok(())
 }
+/// Merged cells name their corners. The covered cells stay what they are: the
+/// page only joins them while they are empty, so a merge hides nothing.
+fn merge(id: &str, merge: &Value) -> Result<()> {
+    valid_id(id)?;
+    allowed(merge, &["id", "r0", "c0", "r1", "c1"])?;
+    if merge["id"] != id {
+        return Err(bad("Invalid merge identity"));
+    }
+    for corner in ["r0", "c0", "r1", "c1"] {
+        valid_id(merge[corner].as_str().ok_or_else(|| bad("Invalid merge range"))?)?;
+    }
+    Ok(())
+}
 fn cell_parts(cell: &str) -> Result<(&str, &str)> {
     let (row, column) = cell
         .split_once('|')
@@ -377,7 +400,7 @@ pub(crate) fn validate(value: &Value) -> Result<()> {
     }
     for (sheet_id, sheet) in sheets {
         valid_id(sheet_id)?;
-        let (mut rules, mut charts) = (0, 0);
+        let (mut rules, mut charts, mut merges) = (0, 0, 0);
         for (key, item) in object(sheet)? {
             if let Some(id) = key.strip_prefix("cf:") {
                 rules += 1;
@@ -385,6 +408,9 @@ pub(crate) fn validate(value: &Value) -> Result<()> {
             } else if let Some(id) = key.strip_prefix("chart:") {
                 charts += 1;
                 chart(id, item)?;
+            } else if let Some(id) = key.strip_prefix("merge:") {
+                merges += 1;
+                merge(id, item)?;
             } else if ![
                 "name",
                 "position",
@@ -405,6 +431,9 @@ pub(crate) fn validate(value: &Value) -> Result<()> {
         }
         if charts > MAX_CHARTS {
             return Err(bad("Chart limit exceeded"));
+        }
+        if merges > MAX_MERGES {
+            return Err(bad("Merge limit exceeded"));
         }
         text(&sheet["name"], 400)?;
         if !finite(&sheet["position"]) {
@@ -768,6 +797,36 @@ mod tests {
         let mut book = workbook();
         book["sheets"][SHEET][format!("cf:{id}")] = rule;
         book
+    }
+    #[test]
+    fn workspace_merges_and_number_codes_are_checked_by_shape() {
+        let with = |id: &str, changes: Value| {
+            let mut book = workbook();
+            let mut one = json!({"id":RULE,"r0":ROWS[0],"r1":ROWS[1],"c0":COLUMN,"c1":COLUMN});
+            for (key, value) in changes.as_object().unwrap() {
+                one[key] = value.clone();
+            }
+            book["sheets"][SHEET][format!("merge:{id}")] = one;
+            validate(&book)
+        };
+        assert!(with(RULE, json!({})).is_ok());
+        for changes in [json!({"id":ROWS[0]}), json!({"r0":"A1"}), json!({"c1":null}), json!({"text":"x"})] {
+            assert!(with(RULE, changes.clone()).is_err(), "{changes}");
+        }
+        assert!(with("first", json!({})).is_err());
+        let crowd = |count: usize| {
+            let mut book = workbook();
+            for at in 0..count {
+                let id = format!("00000000-0000-4000-8000-{at:012}");
+                book["sheets"][SHEET][format!("merge:{id}")] = json!({"id":id,"r0":ROWS[0],"r1":ROWS[1],"c0":COLUMN,"c1":COLUMN});
+            }
+            validate(&book)
+        };
+        assert!(crowd(MAX_MERGES).is_ok());
+        assert!(crowd(MAX_MERGES + 1).is_err());
+        for (code, fits) in [(json!("#,##0.00 \"฿\""), true), (json!("฿".repeat(100)), true), (json!(null), true), (json!("฿".repeat(101)), false), (json!("0\n0"), false), (json!(1), false)] {
+            assert_eq!(style(&json!({"format":"number","code":code})).is_ok(), fits, "{code}");
+        }
     }
     #[test]
     fn workspace_charts_are_checked_by_shape() {

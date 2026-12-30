@@ -14,7 +14,7 @@ export const LOSSES = {
 	links: 'office.sheets.loss_links', outside: 'office.sheets.loss_outside', results: 'office.sheets.loss_results', texts: 'office.sheets.loss_texts', ranges: 'office.sheets.loss_ranges', colors: 'office.sheets.loss_colors',
 	names: 'office.sheets.loss_names', tables: 'office.sheets.loss_tables', fonts: 'office.sheets.loss_fonts', lines: 'office.sheets.loss_lines', other: 'office.sheets.loss_other', rich: 'office.sheets.loss_rich',
 	heights: 'office.sheets.loss_heights', hidden: 'office.sheets.loss_hidden', panes: 'office.sheets.loss_panes', filters: 'office.sheets.loss_filters', locks: 'office.sheets.loss_locks', print: 'office.sheets.loss_print',
-	looks: 'office.sheets.loss_looks', rules: 'office.sheets.loss_rules', ownCharts: 'office.sheets.loss_own_charts', comments: 'office.sheets.loss_comments', sheetNames: 'office.sheets.loss_sheet_names'
+	otherSheets: 'office.sheets.loss_other_sheets', formulas: 'office.sheets.loss_formulas', looks: 'office.sheets.loss_looks', merges: 'office.sheets.loss_merges', rules: 'office.sheets.loss_rules', ownCharts: 'office.sheets.loss_own_charts', comments: 'office.sheets.loss_comments', protections: 'office.sheets.loss_protections', sheetNames: 'office.sheets.loss_sheet_names'
 } as const;
 /** "Budget!C4, Budget!C5 and more": the first few places are enough to find them. */
 export const placesNamed = (places: string[], most = 6) => places.slice(0, most).join(', ') + (places.length > most ? ' …' : '');
