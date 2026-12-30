@@ -73,8 +73,10 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
     // Staff rank gives no edit power inside a DM or group, as with delete.
     let is_private_conversation = crate::channel_access::is_conversation(channel.channel_kind);
 
-    // Keep edits ordered with encryption mode changes just like new sends.
-    let encryption_policy_guard = state.app.retention_policy_lock.lock().await;
+    // Keep edits ordered with encryption mode changes just like new sends, and
+    // with everything else that is written in this room until it was told.
+    let encryption_policy_guard = state.app.retention_policy_lock.read().await;
+    let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).lock().await;
     // Again after the wait: a timeout or mute may have come in between.
     if let Err(error) = crate::channel_access::require_unrestricted(&state.app, my_user_id, &channel_id).await {
         let _ = socket.emit("edit-error", &match error {
@@ -182,32 +184,26 @@ async fn on_edit_message(socket: SocketRef, data: Value, state: SioState, io: So
         }
     }
 
-    let mut found_in_session = false;
+    // Saved first: the copy in memory and what the room is told follow what is
+    // stored. A Live message is only in memory, and the store lets it pass.
+    if let Err(error) = state.app.wdb.edit_message(&message_id, my_user_id as u64, &new_text).await {
+        warn!("[sio] edit of message {message_id} not saved: {error}");
+        let refusal = match error {
+            wabidb::error::WabiError::NotFound { .. } => json!({ "messageId": message_id, "error": "Message not found" }),
+            _ => json!({ "messageId": message_id, "code": "persistence_unconfirmed", "error": "The change could not be saved. Try again." }),
+        };
+        let _ = socket.emit("edit-error", &refusal);
+        return;
+    }
     {
         let mut session = state.app.session_messages.write().await;
-        if let Some(msgs) = session.get_mut(&channel_id) {
-            for m in msgs.iter_mut() {
-                if m.get("id").and_then(|v| v.as_str()) == Some(message_id.as_str()) {
-                    m["text"] = json!(new_text);
-                    m["isEdited"] = json!(true);
-                    if let Some(message) = m.as_object_mut() { message.remove("entities"); }
-                    if e2ee { m["encrypted"] = json!(true); }
-                    found_in_session = true;
-                    break;
-                }
-            }
-        }
-    }
-
-    match state.app.wdb.edit_message(&message_id, my_user_id as u64, &new_text).await {
-        Ok(()) => {}
-        Err(e) => {
-            if !found_in_session {
-                warn!("[sio] edit-message: failed to edit message {} (not in session either): {}", message_id, e);
-                let _ = socket.emit("edit-error", &json!({ "messageId": message_id, "error": "Message not found" }));
-                return;
-            }
-            warn!("[sio] edit-message: WDB miss for {} (session updated): {}", message_id, e);
+        if let Some(m) = session.get_mut(&channel_id)
+            .and_then(|msgs| msgs.iter_mut().find(|m| m.get("id").and_then(Value::as_str) == Some(message_id.as_str())))
+        {
+            m["text"] = json!(new_text);
+            m["isEdited"] = json!(true);
+            if let Some(message) = m.as_object_mut() { message.remove("entities"); }
+            if e2ee { m["encrypted"] = json!(true); }
         }
     }
 
@@ -312,8 +308,10 @@ async fn on_toggle_pin(socket: SocketRef, data: Value, state: SioState, io: Sock
     }
 
     // Same boundary as sends and clears: a pin never rewrites a message that a
-    // history clear is removing.
-    let _retention_guard = state.app.retention_policy_lock.lock().await;
+    // history clear is removing. Two pins of one room are told in the order
+    // they were saved.
+    let _retention_guard = state.app.retention_policy_lock.read().await;
+    let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).lock().await;
     // The stored pin is the truth. Only a Live message, which is never stored,
     // keeps its pin in memory.
     let stored = match state.app.wdb.toggle_message_pin(&message_id, user_id as u64).await {

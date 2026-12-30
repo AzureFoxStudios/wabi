@@ -105,7 +105,13 @@ pub struct AppState {
     /// channel_id -> auto-delete duration in milliseconds (None/0 = off).
     /// In-memory for full preset support (5s..90d); also mirrored to WDB days when >= 1d.
     pub channel_auto_delete_ms: Arc<RwLock<HashMap<String, u64>>>,
-    pub retention_policy_lock: tokio::sync::Mutex<()>,
+    /// Orders the rules a room's text is stored under (how long it is kept,
+    /// whether it must be encrypted, who may read it) against the text itself.
+    /// Whoever stores text takes it with `read`, side by side with everybody
+    /// else who does; whoever changes a rule, or removes many messages at once,
+    /// takes it with `write` and is alone. Taken before a publication gate, and
+    /// never twice by one task: a waiting `write` stops every new `read`.
+    pub retention_policy_lock: tokio::sync::RwLock<()>,
     /// Channels with any sub-minute retention epoch. Hydrated before serving
     /// and updated with each policy change; the fast sweep never rereads the
     /// complete sidecar on every tick.
@@ -826,7 +832,7 @@ impl AppState {
             }),
             session_messages: Arc::new(RwLock::new(HashMap::new())),
             channel_auto_delete_ms: Arc::new(RwLock::new(retention_timers)),
-            retention_policy_lock: tokio::sync::Mutex::new(()),
+            retention_policy_lock: tokio::sync::RwLock::new(()),
             fast_retention_channels: Arc::new(RwLock::new(fast_retention_channels)),
             channel_auto_delete_label: Arc::new(RwLock::new(retention_labels)),
             live_channel_ttl_ms: Arc::new(RwLock::new(HashMap::new())),

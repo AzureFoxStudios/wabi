@@ -919,7 +919,7 @@ async fn switching_bots_off_waits_for_a_write_that_was_let_in() {
     assert_eq!(s.call("PUT", &switch, s.anna, json!({"allowed": true})).await.0, StatusCode::OK);
     // A note is let in first and saved under this lock: held here, the bot's
     // write stands exactly between the two.
-    let saving = s.state.retention_policy_lock.lock().await;
+    let saving = s.state.retention_policy_lock.write().await;
     let off = async {
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         let mut off = std::pin::pin!(s.call("PUT", &switch, s.anna, json!({"allowed": false})));
