@@ -73,11 +73,6 @@
       "reason": "unit-test fixtures: a private address the Windows script must not start the relay for"
     },
     {
-      "path": "frontend/src/lib/effects/connectionBadgeStatus.test.ts",
-      "values": ["192.168.1.25", "10.0.0.7", "172.16.4.2", "172.31.0.9", "100.87.1.2"],
-      "reason": "Made-up addresses: the rule under test tells a network at home from every other address."
-    },
-    {
       "path": "frontend/scripts/plain-words-browser-smoke.mjs",
       "values": ["192.168.77.7"],
       "reason": "A made-up home address that the browser of this check resolves to the machine itself. No real host."
