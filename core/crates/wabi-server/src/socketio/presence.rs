@@ -935,7 +935,7 @@ async fn on_join_channel(socket: SocketRef, channel_id: String, state: SioState)
 
     // A completed automatic ban must fence even a join already waiting here.
     // Retain ordering through history publication as well as room insertion.
-    let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).lock().await;
+    let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).write().await;
 
     // DM channel access → can_access_dm; regular channel → can_access_channel.
     // Point lookups (t_6bbbc52a): no full channel-table scans per join.

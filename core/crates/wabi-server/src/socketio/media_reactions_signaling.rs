@@ -14,7 +14,7 @@ async fn on_join_wabidb_call(socket: SocketRef, data: Value, state: SioState, _i
 
     if resolve_identity(&socket, &state).await.is_none() { return; }
     let _channel = match session_id.strip_prefix("channel:") {
-        Some(id) => Some(crate::channel_access::publication_gate(&state.app, id).lock().await),
+        Some(id) => Some(crate::channel_access::publication_gate(&state.app, id).write().await),
         None => None,
     };
 
@@ -166,7 +166,7 @@ async fn on_wabidb_media(socket: SocketRef, data: Value, state: SioState, io: So
         if !can_access_channel(&state, identity.user_id, channel_id).await { return; }
     }
     let _channel = match session_id.strip_prefix("channel:") {
-        Some(id) => Some(crate::channel_access::publication_gate(&state.app, id).lock().await),
+        Some(id) => Some(crate::channel_access::publication_gate(&state.app, id).write().await),
         None => None,
     };
     // This room and the voice rooms above it, read once for the whole packet: a
@@ -309,7 +309,7 @@ async fn leave_media_out(socket: &SocketRef, data: &Value, state: &SioState) -> 
     // In a room the relay holds this for each packet, so nothing that was left out comes
     // after the answer. In a direct call one more packet can.
     let _channel = match session_id.strip_prefix("channel:") {
-        Some(id) => Some(crate::channel_access::publication_gate(&state.app, id).lock().await),
+        Some(id) => Some(crate::channel_access::publication_gate(&state.app, id).write().await),
         None => None,
     };
     let before = set_media_left_out(socket, session_id, parts.clone()).ok_or("not in this call")?;

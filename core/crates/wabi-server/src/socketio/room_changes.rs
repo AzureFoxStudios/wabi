@@ -41,7 +41,7 @@ pub(crate) async fn tell_readers(state: &AppState, channel_id: &str, event: &str
     let Some(io) = state.socket_io().and_then(|io| io.of("/")) else { return };
     // Removals and bans finish either before this check or after the sending.
     let _membership = state.membership_gate.read().await;
-    let _channel = crate::channel_access::publication_gate(state, channel_id).lock().await;
+    let _channel = crate::channel_access::publication_gate(state, channel_id).write().await;
     let mut audience: HashMap<i64, bool> = HashMap::new();
     for device in io.sockets() {
         let Some(identity) = device.extensions.get::<SioIdentity>() else { continue };

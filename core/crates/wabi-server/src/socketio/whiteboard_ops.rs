@@ -203,7 +203,7 @@ async fn on_whiteboard_join(socket: SocketRef, data: Value, state: SioState) {
         whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "No channel membership");
         return;
     }
-    let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).lock().await;
+    let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).write().await;
     if !can_open_board(&state, user_id, &board_id).await {
         whiteboard_board_error(&socket, &board_id, "UNAUTHORIZED", "No channel membership");
         return;
@@ -343,7 +343,7 @@ async fn on_whiteboard_snapshot(socket: SocketRef, data: Value, state: SioState,
                 return;
             }
         };
-    let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).lock().await;
+    let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).write().await;
     // What was true before the wait is asked again.
     if !can_open_board(&state, user_id, &board_id).await
         || crate::channel_access::require_contribution(&state.app, user_id, false, &board_to_channel_id(&board_id)).await.is_err()
@@ -463,7 +463,7 @@ async fn on_whiteboard_patch(socket: SocketRef, data: Value, state: SioState, io
                 return;
             }
         };
-    let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).lock().await;
+    let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).write().await;
     // What was true before the wait is asked again.
     if !can_open_board(&state, user_id, &board_id).await
         || crate::channel_access::require_contribution(&state.app, user_id, false, &board_to_channel_id(&board_id)).await.is_err()
@@ -540,7 +540,7 @@ async fn on_whiteboard_cursor(socket: SocketRef, data: Value, state: SioState, i
     // Refuse a non-member before it can wait on the channel's publication
     // gate; the check under the gate stays as the recheck.
     if require_socket_channel(&socket, &state, &board_to_channel_id(&board_id), "whiteboard:error").await.is_none() { return; }
-    let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).lock().await;
+    let _board = crate::api::whiteboard_policy::write_gate(&state.app, &board_id).write().await;
     let Some(identity) = require_socket_channel(&socket, &state, &board_to_channel_id(&board_id), "whiteboard:error").await else { return; };
     let user_id = identity.user_id;
     // A member who is muted or timed out, who has not acknowledged the rules, or

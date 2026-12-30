@@ -172,7 +172,7 @@ async fn close_channel_for_user(io: &SocketIo, state: &AppState, channel_id: &st
     // Some automatic bans hold only a membership reader. Order their completed
     // eviction against receive admission/publication for this channel; those
     // operations recheck access after acquiring this same gate.
-    let channel = crate::channel_access::publication_gate(state, channel_id).lock().await;
+    let channel = crate::channel_access::publication_gate(state, channel_id).write().await;
     let media_room = format!("wabidb-call-channel:{channel_id}");
     let game_room = format!("game:{channel_id}");
     for device in io.sockets() {
@@ -298,7 +298,7 @@ pub async fn remove_timed_out_from_voice(state: &Arc<AppState>, user_id: i64) {
     // that question before the timeout is on the list below, and nobody else
     // gets on it.
     for gate in &state.channel_publication_gates {
-        drop(gate.lock().await);
+        drop(gate.write().await);
     }
     let cutoff_at_ms = chrono::Utc::now().timestamp_millis();
     // Lifted while waiting: leave them alone. Unreadable: they are refused
@@ -2714,7 +2714,7 @@ mod socket_event_admission_tests {
         drop(elsewhere);
 
         // Now nobody holds the lock but a message that waits for its turn.
-        let turn = crate::channel_access::publication_gate(&app, &channel).lock().await;
+        let turn = crate::channel_access::publication_gate(&app, &channel).write().await;
         let mut waiting = Box::pin(event(on_message(socket, message(&channel, "its turn"), state, io)));
         assert!(futures::poll!(waiting.as_mut()).is_pending());
         assert!(futures::poll!(Box::pin(app.retention_policy_lock.write())).is_pending(), "the rules changed under a message");
@@ -2730,7 +2730,7 @@ mod socket_event_admission_tests {
         let (_directory, state, socket, io, channel, _) = fixture().await;
         let app = state.app.clone();
         let gate = crate::channel_access::publication_gate(&app, &channel);
-        let held = gate.lock().await;
+        let held = gate.write().await;
         let mut messages: Vec<_> = ["one", "two", "three"]
             .map(|text| Box::pin(event(on_message(socket.clone(), message(&channel, text), state.clone(), io.clone()))))
             .into();
@@ -2738,7 +2738,7 @@ mod socket_event_admission_tests {
             assert!(futures::poll!(sent.as_mut()).is_pending());
         }
         let sound = async {
-            let _gate = gate.lock().await;
+            let _gate = gate.write().await;
             app.wdb.list_messages_typed(&channel, 100).await.unwrap().len()
         };
         tokio::pin!(sound);
@@ -2756,7 +2756,7 @@ mod socket_event_admission_tests {
         let app = state.app.clone();
         event(on_message(socket.clone(), message(&channel, "first"), state.clone(), io.clone())).await;
         let id = app.wdb.list_messages_typed(&channel, 1).await.unwrap()[0].message_id.clone();
-        let held = crate::channel_access::publication_gate(&app, &channel).lock().await;
+        let held = crate::channel_access::publication_gate(&app, &channel).write().await;
         let edit = json!({"channelId": channel, "messageId": id, "newText": "second"});
         let pin = json!({"channelId": channel, "messageId": id});
         let mut edit = Box::pin(event(on_edit_message(socket.clone(), edit, state.clone(), io.clone())));

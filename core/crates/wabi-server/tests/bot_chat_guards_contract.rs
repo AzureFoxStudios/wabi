@@ -162,7 +162,7 @@ async fn a_post_that_waited_is_refused_once_the_bot_was_stopped() {
     let soon = (chrono::Utc::now().timestamp() + 600) as u64;
     for (until, why) in [(Some(soon), "timed out"), (None, "Banned")] {
         let call = w.state.wdb.send_message(&room, w.milo, "@helper what now?", false, &[]).await.unwrap();
-        let held = wabi_server::channel_access::publication_gate(&w.state, &room).lock().await;
+        let held = wabi_server::channel_access::publication_gate(&w.state, &room).write().await;
         let (world, key, body) = (w.clone(), bot.key.clone(), json!({"channel_id": room, "content": "soup", "replyTo": call}));
         let post = tokio::spawn(async move { world.call(Method::POST, "/bot/send-message", &key, body).await });
         tokio::time::sleep(Duration::from_millis(300)).await;

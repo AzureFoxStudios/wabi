@@ -2192,7 +2192,7 @@ async fn persisted_channel_ban_denies_queued_ordinary_joins_and_idle_message_rec
     removed.events.clear();
     let mut waiting = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
 
-    let gate = publication_gate(&state, &channel).lock().await;
+    let gate = publication_gate(&state, &channel).write().await;
     removed.emit("join-channel", json!(channel)).await;
     waiting.emit("join-channel", json!(channel)).await;
     removed.barrier().await;
@@ -2372,7 +2372,7 @@ async fn persisted_channel_ban_denies_queued_relay_joins_header_replay_and_idle_
     removed.events.clear();
     waiting.events.clear();
 
-    let gate = publication_gate(&state, &channel).lock().await;
+    let gate = publication_gate(&state, &channel).write().await;
     for client in [&mut removed, &mut waiting] {
         client
             .emit(
@@ -5119,7 +5119,7 @@ async fn queued_self_move_is_refused_after_a_destination_channel_ban() {
     mover.barrier().await;
     mover.events.clear();
 
-    let gate = publication_gate(&state, &dest).lock().await;
+    let gate = publication_gate(&state, &dest).write().await;
     mover
         .emit(
             "move-user-to-voice-channel",
@@ -5653,7 +5653,7 @@ async fn non_member_whiteboard_join_does_not_wait_on_the_channel_gate() {
     let mut stranger = SocketClient::connect(&app, &jwt(&state, &claims(outsider, false))).await;
     let mut insider = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
 
-    let gate = publication_gate(&state, &channel).lock().await;
+    let gate = publication_gate(&state, &channel).write().await;
     stranger.emit("whiteboard:join", json!({"boardId": board})).await;
     let refused = tokio::time::timeout(Duration::from_secs(1), stranger.event("whiteboard:error"))
         .await
@@ -5695,7 +5695,7 @@ async fn non_member_whiteboard_snapshot_patch_and_cursor_do_not_wait_on_the_chan
     let app = app(&state);
     let mut stranger = SocketClient::connect(&app, &jwt(&state, &claims(outsider, false))).await;
 
-    let gate = publication_gate(&state, &channel).lock().await;
+    let gate = publication_gate(&state, &channel).write().await;
     stranger
         .emit("whiteboard:snapshot", json!({"boardId": board, "document": {"elements": []}}))
         .await;

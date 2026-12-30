@@ -52,7 +52,7 @@ async fn on_voice_channel_join(socket: SocketRef, data: Value, state: SioState, 
     let Some(identity) = require_call_channel(&socket, &state, &channel_id,
         wabidb::domain::ChannelKind::Voice, "voice-channel-error", data.get("requestId")).await else { return; };
     let user_id_num = identity.user_id;
-    let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).lock().await;
+    let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).write().await;
     if require_call_channel(&socket, &state, &channel_id, wabidb::domain::ChannelKind::Voice, "voice-channel-error", data.get("requestId")).await.is_none() { return; }
     let policy = match crate::api::voice_policy::get(&state.app.config.data_dir, &channel_id) {
         Ok(policy) => policy,
@@ -219,7 +219,7 @@ async fn on_voice_channel_subscribe(socket: SocketRef, data: Value, state: SioSt
     let Some(identity) = require_call_channel(&socket, &state, &channel_id,
         wabidb::domain::ChannelKind::Voice, "voice-channel-error", data.get("requestId")).await else { return; };
     let user_id_num = identity.user_id;
-    let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).lock().await;
+    let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).write().await;
     if require_call_channel(&socket, &state, &channel_id, wabidb::domain::ChannelKind::Voice, "voice-channel-error", data.get("requestId")).await.is_none() { return; }
     let policy = match crate::api::voice_policy::get(&state.app.config.data_dir, &channel_id) {
         Ok(policy) => policy,
@@ -356,7 +356,7 @@ async fn on_voice_channel_unsubscribe(socket: SocketRef, data: Value, state: Sio
     advance_voice_intent(&socket, &channel_id, true);
     let Some(identity) = resolve_identity(&socket, &state).await else { return; };
     let user_id_num = identity.user_id;
-    let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).lock().await;
+    let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).write().await;
     let _stable_id = if user_id_num > 0 {
         format!("user-{}", user_id_num)
     } else {
@@ -413,7 +413,7 @@ async fn on_voice_channel_leave(socket: SocketRef, data: Value, state: SioState,
     advance_voice_intent(&socket, &channel_id, false);
     let Some(identity) = resolve_identity(&socket, &state).await else { return; };
     let user_id_num = identity.user_id;
-    let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).lock().await;
+    let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).write().await;
     let stable_id = if user_id_num > 0 {
         format!("user-{}", user_id_num)
     } else {
@@ -652,7 +652,7 @@ async fn on_voice_channel_kick(socket: SocketRef, data: Value, state: SioState, 
         return;
     }
 
-    let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).lock().await;
+    let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).write().await;
     if require_call_channel(&socket, &state, &channel_id, wabidb::domain::ChannelKind::Voice, "voice-channel-kick-error", None).await.is_none() { return; }
     // Remove every socket of the target user from the channel roster — primary
     // and listen-only members alike.

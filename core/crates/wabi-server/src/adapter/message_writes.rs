@@ -1,7 +1,7 @@
 //! Every change of a stored message. Each says only what changes, so two of
 //! them at the same moment cannot undo each other.
 
-use super::{now_micros, WdbAdapter};
+use super::{now_micros, Saving, WdbAdapter};
 use wabidb::command::EventToWrite;
 use wabidb::engine::wabi_store::WabiStore;
 use wabidb::error::{Result, WabiError};
@@ -62,6 +62,28 @@ impl WdbAdapter {
         files: &[FileAttachmentRecord],
         extras: MessageExtras,
     ) -> Result<String> {
+        let (message_id, saving) = self.hand_over_message(channel_id, user_id, content, is_spoiler, files, extras).await?;
+        saving.saved().await?;
+        Ok(message_id)
+    }
+
+    /// Whether a new message of this room gets a time after the last stored one
+    /// instead of the time it is. Then the last one has to be stored already.
+    pub(crate) fn is_ahead_of_the_clock(&self, channel_id: &str) -> bool {
+        self.now_in(channel_id) > now_micros()
+    }
+
+    /// `send_message_with_extras`, but back as soon as the message has its place in
+    /// the line. The messages of a room are stored in the order they get it.
+    pub(crate) async fn hand_over_message(
+        &self,
+        channel_id: &str,
+        user_id: u64,
+        content: &str,
+        is_spoiler: bool,
+        files: &[FileAttachmentRecord],
+        extras: MessageExtras,
+    ) -> Result<(String, Saving<'_>)> {
         self.require_local_room_owner(channel_id, "send_message")?;
         // Ahead of the clock only in a DM deleted while the clock was wrong
         // (`now_in`); there each message still comes after the last.
@@ -81,8 +103,10 @@ impl WdbAdapter {
             extras,
             ..Default::default()
         };
-        self.change_messages(user_id, "send_message", messages::created(&message)).await?;
-        Ok(message.message_id)
+        let EventToWrite { stream_id: room, event_type, payload } = messages::created(&message);
+        let owner = self.room_owner_precondition(&room, "send_message")?;
+        let saving = self.hand_over(user_id, "send_message", room, &event_type, payload, true, Some(owner)).await?;
+        Ok((message.message_id, saving))
     }
 
     /// Pin a stored message, or take its pin off. Returns the new state, or

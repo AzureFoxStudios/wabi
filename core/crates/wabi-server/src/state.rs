@@ -239,10 +239,10 @@ pub struct AppState {
     pub channel_tree_lock: Mutex<()>,
     /// Bounded channel locks serialize receive admission, board policy/version
     /// writes, publication and completed eviction. See channel_access.
-    pub channel_publication_gates: [Mutex<()>; 64],
+    pub channel_publication_gates: [tokio::sync::RwLock<()>; 64],
     /// Where a room's messages wait for each other before one of them goes on to
     /// the gate above. Only `channel_access::message_turn` takes these.
-    pub(crate) channel_message_gates: [Mutex<()>; 64],
+    pub(crate) channel_message_gates: [Mutex<Option<crate::channel_access::Before>>; 64],
     /// Serialize each call's authorize/read/write/push boundary.
     pub call_session_locks: crate::call_access::SessionLocks,
     /// Channel that internal call-session handlers push (session_id, WsMessage) to.
@@ -892,8 +892,8 @@ impl AppState {
             writing_budget: Default::default(),
             file_offers,
             channel_tree_lock: Mutex::new(()),
-            channel_publication_gates: std::array::from_fn(|_| Mutex::new(())),
-            channel_message_gates: std::array::from_fn(|_| Mutex::new(())),
+            channel_publication_gates: std::array::from_fn(|_| Default::default()),
+            channel_message_gates: std::array::from_fn(|_| Default::default()),
             call_session_locks: Default::default(),
             call_session_push: {
                 let (tx, _) = broadcast::channel(1024);

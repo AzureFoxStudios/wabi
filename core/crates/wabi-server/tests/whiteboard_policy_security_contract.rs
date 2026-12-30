@@ -722,7 +722,7 @@ async fn queued_owner_restriction_orders_before_participant_rest_snapshot_and_li
     }
     let before = saved(&state, &board).await;
     let seq = state.wdb.engine().projection_state().applied_commit_seq();
-    let gate = write_gate(&state, &board).lock().await;
+    let gate = write_gate(&state, &board).write().await;
     let mut restriction = before.clone();
     restriction["policy"] = policy("owner");
     restriction["canary"] = json!("owner accepted restriction");
@@ -1140,7 +1140,7 @@ async fn persisted_channel_ban_orders_pending_board_joins_before_completed_evict
     // A second, never-admitted device also tries to enter while the transition
     // is queued; the old device tries to restore its existing rooms.
     let mut pending = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
-    let gate = write_gate(&state, &channel).lock().await;
+    let gate = write_gate(&state, &channel).write().await;
     for board in &boards {
         removed
             .emit("whiteboard:join", json!({"boardId":board}))

@@ -973,7 +973,7 @@ async fn a_board_save_and_a_message_in_one_dm_do_not_wait_for_each_other() {
     let s = Server::start().await;
     let dm = s.dm(s.anna, s.ben).await;
     let ben = s.socket(s.ben).await;
-    let gate = wabi_server::channel_access::publication_gate(&s.state, &dm).lock().await;
+    let gate = wabi_server::channel_access::publication_gate(&s.state, &dm).write().await;
     let path = format!("/whiteboard/boards/channel:{dm}/document");
     let both = async {
         let save = s.call("PUT", &path, s.anna, json!({"version": 0, "elements": []}));

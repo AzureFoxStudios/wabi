@@ -338,7 +338,7 @@ async fn upload_whiteboard_image(
             // The encryption-policy lock, then the board gate, as a message send does.
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, user_id, "Whiteboards").await?;
-            let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).lock().await;
+            let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).write().await;
             crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
             crate::api::whiteboard_policy::require_write(&state, user_id, &board_id, None).await?;
             crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
@@ -468,7 +468,7 @@ async fn upload_whiteboard_font(
             // The encryption-policy lock, then the board gate, as a message send does.
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, user_id, "Whiteboards").await?;
-            let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).lock().await;
+            let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).write().await;
             crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
             crate::api::whiteboard_policy::require_write(&state, user_id, &board_id, None).await?;
             crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
@@ -839,7 +839,7 @@ async fn put_board_document(
             let channel = crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
             let _encryption_policy =
                 crate::api::e2ee::admit_readable_text(&state, &channel, user_id, "Whiteboards").await?;
-            let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).lock().await;
+            let _board = crate::api::whiteboard_policy::write_gate(&state, &board_id).write().await;
             crate::channel_access::require_contribution(&state, user_id, auth.is_bot, &channel_id).await?;
             crate::api::whiteboard_policy::require_write(&state, user_id, &board_id, Some(&parsed)).await?;
 

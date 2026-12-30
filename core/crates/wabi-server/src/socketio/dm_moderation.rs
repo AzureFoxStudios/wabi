@@ -280,7 +280,7 @@ async fn delete_dm_for(state: &SioState, io: &SocketIo, user_id: i64, channel_id
     let mut boards = crate::api::whiteboard_policy::boards_in_use(app, channel_id).await?;
     boards.extend(boards_open_for_others(io, channel_id, user_id));
     {
-        let _publication = crate::channel_access::publication_gate(app, channel_id).lock().await;
+        let _publication = crate::channel_access::publication_gate(app, channel_id).write().await;
         // After everything written so far, also when the clock went back.
         let newest = app.wdb.list_messages_typed(channel_id, 1).await?.iter().map(|message| message.created_at_micros).max();
         let before = chrono::Utc::now().timestamp_micros().max(newest.map_or(0, |micros| micros.saturating_add(1)));

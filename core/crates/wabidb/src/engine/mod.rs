@@ -240,10 +240,17 @@ impl WabiDbEngine {
     ///
     /// Whoever stops waiting for the answer does not stop the change.
     pub async fn run_command(&self, command: CommandCommit) -> Result<CommandOutcome> {
+        self.hand_over(command).await?.saved().await
+    }
+
+    /// Give a change its place in the line, and come back before it is saved.
+    /// Changes are saved in the order they were handed over, those that wait at
+    /// the same moment in one save.
+    pub async fn hand_over(&self, command: CommandCommit) -> Result<Saving> {
         let essential = command.essential;
         let (to, answer) = oneshot::channel();
         self.submit(Job::Command(command, to), essential).await?;
-        answer.await.map_err(|_| ended_without_answer())?
+        Ok(Saving(answer))
     }
 
     /// Change the tables past the commands, for repairs and for tests that need
@@ -553,6 +560,17 @@ impl Drop for WabiDbEngine {
 
 fn closed() -> WabiError {
     WabiError::InternalInvariantViolated { invariant: "the database is closed; nothing was saved".into() }
+}
+
+/// A change that was handed over. Dropping this does not stop it.
+#[must_use]
+pub struct Saving(oneshot::Receiver<Result<CommandOutcome>>);
+
+impl Saving {
+    /// The same answer as that of `run_command`.
+    pub async fn saved(self) -> Result<CommandOutcome> {
+        self.0.await.map_err(|_| ended_without_answer())?
+    }
 }
 
 fn ended_without_answer() -> WabiError {

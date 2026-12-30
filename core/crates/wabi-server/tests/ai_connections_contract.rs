@@ -1531,7 +1531,7 @@ async fn an_answer_waiting_for_its_turn_does_not_outlive_its_members_access() {
     for ending in ["timeout", "ban from the room", "ban", "sign out everywhere", "leaves", "bot muted"] {
         let r = rooms().await;
         let w = &r.w;
-        let held = wabi_server::channel_access::publication_gate(&w.state, &r.chat).lock().await;
+        let held = wabi_server::channel_access::publication_gate(&w.state, &r.chat).write().await;
         let answer = json!({"name": "reply_in_chat", "arguments": {"roomId": r.chat, "messageId": r.called, "text": "Too late"}});
         let call = w.rpc(&r.id, &r.access, "tools/call", answer);
         tokio::pin!(call);

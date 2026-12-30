@@ -79,6 +79,44 @@ impl WdbAdapter {
     }
 }
 
+/// A change on its way into the database. Its place there is certain; that it is
+/// saved is what `saved` says.
+#[must_use]
+pub(crate) struct Saving<'a> {
+    waiting: wabidb::engine::Saving,
+    known: Known<'a>,
+    event_type: String,
+    room_id: Option<String>,
+}
+
+impl Saving<'_> {
+    /// The number of the change, as soon as it is on the disk.
+    pub(crate) async fn saved(self) -> Result<u64> {
+        let outcome = self.waiting.saved().await;
+        let wdb = self.known.wdb;
+        drop(self.known);
+        let outcome = outcome?;
+        wdb.note_room_change(&self.event_type, self.room_id.as_deref());
+        Ok(outcome.commit_seq)
+    }
+}
+
+/// What others can see of a change while it is being saved.
+struct Known<'a> {
+    wdb: &'a WdbAdapter,
+    changes_roster: bool,
+    _storing: Option<crate::room_news::Storing>,
+    _names_upload: Option<tokio::sync::RwLockReadGuard<'a, ()>>,
+}
+
+impl Drop for Known<'_> {
+    fn drop(&mut self) {
+        if self.changes_roster {
+            self.wdb.roster_revision.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+}
+
 fn changes_roster(event_type: &str) -> bool {
     matches!(
         event_type,
@@ -451,11 +489,30 @@ impl WdbAdapter {
         essential: bool,
         room_owner_precondition: Option<RoomOwnerPrecondition>,
     ) -> Result<u64> {
+        let handed_over = self.hand_over(
+            caller_user_id, command_name, stream_id, event_type, payload, essential, room_owner_precondition,
+        );
+        handed_over.await?.saved().await
+    }
+
+    /// Give a change its place in the line to the database, and come back before
+    /// it is saved. Changes are saved in the order they were handed over.
+    #[allow(clippy::too_many_arguments)]
+    async fn hand_over(
+        &self,
+        caller_user_id: u64,
+        command_name: &str,
+        stream_id: String,
+        event_type: &str,
+        payload: Vec<u8>,
+        essential: bool,
+        room_owner_precondition: Option<RoomOwnerPrecondition>,
+    ) -> Result<Saving<'_>> {
         // The room, not the stream: an album's stream is not its room's id.
         let room_id = room_owner_precondition.as_ref().map(|room| room.channel_id.clone());
         // Held until the write is saved, so a delete that is closing one of the
         // files named here sees this use.
-        let _names_upload = self.upload_writes.begin(event_type, &payload).await;
+        let names_upload = self.upload_writes.begin(event_type, &payload).await;
         let cmd = CommandCommit {
             room_owner_precondition,
             caller_user_id,
@@ -466,19 +523,17 @@ impl WdbAdapter {
         };
         // Mark both sides of the commit. A roster build racing a write must
         // never cache a pre-commit view under the post-commit revision.
-        let roster_change = changes_roster(event_type);
-        if roster_change {
+        let changes_roster = changes_roster(event_type);
+        if changes_roster {
             self.roster_revision.fetch_add(1, Ordering::AcqRel);
         }
-        let storing = crate::room_news::concerns(event_type).then(crate::room_news::Storing::begin);
-        let outcome = self.engine.run_command(cmd).await;
-        drop(storing);
-        if roster_change {
-            self.roster_revision.fetch_add(1, Ordering::AcqRel);
-        }
-        let outcome = outcome?;
-        self.note_room_change(event_type, room_id.as_deref());
-        Ok(outcome.commit_seq)
+        let known = Known {
+            wdb: self,
+            changes_roster,
+            _storing: crate::room_news::concerns(event_type).then(crate::room_news::Storing::begin),
+            _names_upload: names_upload,
+        };
+        Ok(Saving { waiting: self.engine.hand_over(cmd).await?, known, event_type: event_type.into(), room_id })
     }
 
     /// Serialize a JSON-serializable value into bytes for use as the

@@ -595,7 +595,7 @@ async fn create_livekit_token(
         .await
         .map_err(|_| MediaApiError::Forbidden)?;
     let channel_gate = crate::channel_access::publication_gate(&state, &req.channel_id)
-        .lock()
+        .write()
         .await;
     let channel = crate::channel_access::require_access(&state, auth.user_id, &req.channel_id)
         .await
@@ -725,7 +725,7 @@ async fn create_livekit_token(
                     .await
                     .map_err(|_| MediaApiError::Forbidden)?;
                 let _channel = crate::channel_access::publication_gate(&state, &req.channel_id)
-                    .lock()
+                    .write()
                     .await;
                 crate::channel_access::require_access(&state, auth.user_id, &req.channel_id)
                     .await

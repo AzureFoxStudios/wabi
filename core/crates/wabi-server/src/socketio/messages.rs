@@ -335,14 +335,8 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         let connected = state.connected_users.read().await;
         connected.get(&socket.id.to_string()).map(|u| u.color.clone()).unwrap_or_else(|| "#98D8C8".to_string())
     };
-    // Recheck current access after waiting and retain it through publication.
-    let _turn = crate::channel_access::message_turn(&state.app, &channel_id).await;
-    if require_socket_channel(&socket, &state, &channel_id, "message-error").await.is_none() { return; }
-    if restricted().await { return; }
-    let message_id;
     // Policy transitions and message commits share one ordering boundary.
     // Otherwise a message can select an old mode but land in a new epoch.
-    let timestamp = state.app.wdb.now_in(&channel_id) / 1000;
     let is_live = match state.app.wdb.room_is_live(&channel_id) {
         Ok(live) => live,
         Err(error) => {
@@ -351,6 +345,17 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
             return;
         }
     };
+    // Recheck current access after waiting and retain it through publication.
+    // Stored messages of a room share a save. A Live one is kept and told in one
+    // step, or somebody who joins in between gets it twice.
+    let turn = if is_live || state.app.wdb.is_ahead_of_the_clock(&channel_id) {
+        crate::channel_access::message_turn(&state.app, &channel_id).await
+    } else {
+        crate::channel_access::message_turn_beside_others(&state.app, &channel_id).await
+    };
+    if require_socket_channel(&socket, &state, &channel_id, "message-error").await.is_none() { return; }
+    if restricted().await { return; }
+    let timestamp = state.app.wdb.now_in(&channel_id) / 1000;
     let requested_spoiler = cmd.get("isSpoiler").and_then(|v| v.as_bool()).unwrap_or(false);
     let channel_force_spoiler = state.app.wdb.get_channel(&channel_id).await.ok().flatten().map(|c| c.force_spoiler).unwrap_or(false);
     let is_spoiler = if e2ee { false } else { requested_spoiler || channel_force_spoiler };
@@ -387,15 +392,24 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         }
     }
 
+    let (message_id, mut place);
     if is_live {
         message_id = format!("live_{}", uuid::Uuid::new_v4());
         if e2ee {
             state.app.live_encrypted_files.remember(&message_id, files.iter()
                 .filter_map(|file| crate::upload_uses::upload_name(&file.file_url)).map(str::to_owned).collect());
         }
+        place = turn.handed_over();
     } else {
-        match state.app.wdb.send_message_with_extras(&channel_id, user_id_num as u64, &text, is_spoiler, &files, extras).await {
-            Ok(wdb_id) => message_id = wdb_id,
+        let handed_over = state.app.wdb.hand_over_message(&channel_id, user_id_num as u64, &text, is_spoiler, &files, extras).await;
+        // From here on the next message of the room goes on, and is saved with this one.
+        place = turn.handed_over();
+        let saved = match handed_over {
+            Ok((id, saving)) => saving.saved().await.map(|_| id),
+            Err(error) => Err(error),
+        };
+        match saved {
+            Ok(id) => message_id = id,
             Err(wabidb::error::WabiError::Validation { command, .. })
                 if command == "room_owner_precondition" => {
                     fail("room_not_local", "rejected", "This room changed owners before the message could be saved. Reconnect and try again.");
@@ -409,14 +423,10 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         }
     }
 
-    if !e2ee && user_id_num > 0 {
-        crate::bot_delivery::deliver_unless_human_space(
-            &state.app, channel_id.clone(), crate::bot_delivery::MessageCreatedPayload {
-                channel_id: channel_id.clone(), message_id: message_id.clone(), content: text.clone(),
-                author: username.clone(), timestamp,
-            },
-        ).await;
-    }
+    let for_bots = (!e2ee && user_id_num > 0).then(|| crate::bot_delivery::MessageCreatedPayload {
+        channel_id: channel_id.clone(), message_id: message_id.clone(), content: text.clone(),
+        author: username.clone(), timestamp,
+    });
 
     let mut message_view = if e2ee {
         json!({
@@ -451,6 +461,8 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         if msgs.len() >= cap as usize { msgs.drain(0..msgs.len() - (cap as usize).saturating_sub(1)); }
         msgs.push(message_view.clone());
     }
+    // Somebody may delete it now, although the room was not told of it yet: they
+    // take the room's turn before they tell of that.
     drop(retention_guard);
 
     if let Some(rule) = safety_flag {
@@ -464,6 +476,11 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     let _ = socket.emit("message-accepted", &json!({
         "channelId": channel_id, "messageId": message_id, "clientMessageId": client_message_id, "timestamp": timestamp,
     }));
+    // In the order they were stored, also when an earlier one is slower.
+    place.comes().await;
+    if let Some(message) = for_bots {
+        crate::bot_delivery::deliver_unless_human_space(&state.app, channel_id.clone(), message).await;
+    }
     deliver_message(
         &state.app, &io, &blacklist, &channel_id, channel_kind.as_deref() == Some("dm"),
         user_id_num, &username, message_view,
@@ -776,6 +793,8 @@ impl DeletedMessage {
     }
 
     async fn tell(&self, state: &SioState, io: &SocketIo) {
+        // Whoever sent it tells the room about it first.
+        let _turn = crate::channel_access::message_turn(&state.app, &self.channel_id).await;
         let payload = json!({"channelId": self.channel_id, "messageId": self.message_id});
         let _ = self.socket.emit("message-deleted", &payload);
         emit_to_who_sees(io, &state.app, &self.channel_id, self.written, "message-deleted", &payload).await;
@@ -811,6 +830,8 @@ async fn on_clear_channel_messages(socket: SocketRef, cmd: Value, state: SioStat
         return;
     }
     state.app.session_messages.write().await.remove(&channel_id);
+    // Whoever sent one of them tells the room about it first.
+    let _turn = crate::channel_access::message_turn(&state.app, &channel_id).await;
     let payload = json!({ "channelId": channel_id });
     let _ = socket.emit("channel-messages-cleared", &payload);
     let _ = io.to(channel_id.clone()).emit("channel-messages-cleared", &payload).await;
