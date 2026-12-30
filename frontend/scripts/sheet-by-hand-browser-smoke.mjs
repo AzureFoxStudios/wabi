@@ -121,15 +121,20 @@ try {
 	// ---- A number pulled out of a sum: said, not found out by chance ----
 	await file('Pulled out', { A1: '1', A2: '2', A3: '4', C1: '=SUM(A1:A3)', C2: '=C1*2', E1: '=A1+D1' });
 	await shows(page, 'C2', '14');
-	const told = page.locator('.sheet-notice').filter({ hasText: 'C1, C2 show other results' });
+	const told = page.locator('.sheet-notice').filter({ hasText: 'C1, C2 show other results now' });
 	await choose(page, 'A3'); await page.keyboard.press('Control+x');
 	await choose(page, 'D9'); await page.keyboard.press('Control+v');
 	await told.waitFor();
 	await shows(page, 'C1', '3');
+	// It waits until somebody has read it, whatever they do next.
+	await choose(page, 'H1'); await page.keyboard.type('5'); await page.keyboard.press('Enter'); await shows(page, 'H1', '5');
+	await told.waitFor();
 	await app.picture(page, 'other-results');
 	const wide = page.viewportSize(); await page.setViewportSize({ width: 390, height: 844 });
 	await app.picture(page, 'other-results-narrow');
 	await page.setViewportSize(wide);
+	await choose(page, 'H1');
+	await page.waitForTimeout(600); await page.keyboard.press('Control+z'); await empties(page, 'H1');
 	await page.keyboard.press('Control+z');
 	await shows(page, 'C2', '14');
 	await told.waitFor({ state: 'detached' });

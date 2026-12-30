@@ -1,37 +1,35 @@
 /**
- * After cells were cut and pasted no formula should show another number. Where one does, the person is told, and
- * doesn't find it out by chance: a sum may have lost a number that was pulled out of it, as it would in Excel.
+ * After cells were cut and pasted a formula may show another number: one was pulled out of a sum, or joined another.
+ * Excel lets people find that out by chance. Here they are told which formulas it is. The workbook is calculated as it
+ * was and as it is right after, in the worker and by the same clock, so nothing anybody types meanwhile is mixed in.
  */
-import type { Calculation } from './calculate';
-import { cellKey, heads, type Expr, type WorkbookSnapshot } from './formula';
+import { calculate, type Calculation } from './calculate';
+import { named, type Place } from './follow';
+import { cellKey, heads, type Expr } from './formula';
+import type { Move } from './moves';
 
-interface Place { sheet: string; row: string; column: string }
-/** What each formula showed, by the place it stands in after the move. */
-export type Shown = Map<string, { place: Place; result: unknown }>;
 
-/** These give something else each time, or once a day. */
-const RESTLESS = new Set(['RAND', 'RANDBETWEEN', 'RANDARRAY', 'NOW', 'TODAY', 'ROW', 'COLUMN']);
-const restless = (expr: Expr): boolean => expr.type === 'call' ? RESTLESS.has(expr.name) || expr.args.some(restless) : expr.type === 'binary' ? restless(expr.left) || restless(expr.right) : expr.type === 'unary' && restless(expr.value);
 const keyOf = ({ sheet, row, column }: Place) => `${sheet}/${cellKey(row, column)}`;
 const result = (found: Calculation, key: string): unknown => found.errors[key] ?? found.values[key] ?? null;
-
-/**
- * Null when something is written over on the way: then other results are what one expects.
- * `found`: the results for this very workbook.
- */
-export function shownBefore(book: WorkbookSnapshot, found: Calculation, from: Place[], to: Place[]): Shown | null {
-	const moved = new Map(from.map((place, i) => [keyOf(place), to[i]])), targets = new Set(to.map(keyOf)), shown: Shown = new Map();
-	for (const sheet of book.sheets) for (const [cell, all] of Object.entries(sheet.cells)) {
-		const versions = heads(all), key = `${sheet.id}/${cell}`, [row, column] = cell.split('|');
-		if (targets.has(key) && !moved.has(key) && versions.some(({ input }) => input !== '')) return null;
-		if (versions.length !== 1 || !versions[0].expression || restless(versions[0].expression)) continue;
-		const place = moved.get(key) ?? { sheet: sheet.id, row, column };
-		shown.set(keyOf(place), { place, result: result(found, key) });
-	}
-	return shown;
-}
 const alike = (a: unknown, b: unknown) => a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b)));
-/** The formulas that show something else now. */
-export function otherResults(shown: Shown, found: Calculation): Place[] {
-	return [...shown].filter(([key, was]) => !alike(was.result, result(found, key))).map(([, { place }]) => place);
+/** These say where a formula stands, so they change when it moves. */
+const placed = (expr: Expr): boolean => expr.type === 'call' ? ['ROW', 'COLUMN'].includes(expr.name) || expr.args.some(placed) : expr.type === 'binary' ? placed(expr.left) || placed(expr.right) : expr.type === 'unary' && placed(expr.value);
+
+/** The formulas that show something else because of the move, by the place they stand in now. */
+export function otherResults({ before, after, from, to }: Move, now = new Date()): Place[] {
+	const moved = new Map(from.map((place, i) => [keyOf(place), to[i]])), targets = new Set(to.map(keyOf)), found: Place[] = [];
+	const filled = ({ sheet, row, column }: Place) => heads(before.sheets.find(({ id }) => id === sheet)?.cells[cellKey(row, column)] ?? []).some(({ input }) => input !== '');
+	// Written over: whatever counted that number shows another one now, as one expects. What lost a number that went away still counts.
+	const over = to.some((place) => !moved.has(keyOf(place)) && filled(place)), left = over ? from.filter(filled) : [];
+	const home = before.sheets.find(({ id }) => id === from[0]?.sheet), rows = new Map(home?.rows.map(({ id }, i) => [id, i])), columns = new Map(home?.columns.map(({ id }, i) => [id, i]));
+	const between = (places: Map<string, number>, id: string, a: string, b: string) => { const at = places.get(id) ?? NaN, one = places.get(a) ?? NaN, two = places.get(b) ?? NaN; return at >= Math.min(one, two) && at <= Math.max(one, two); };
+	const reads = (expr: Expr) => [...named(expr)].some((part) => { const [a, b] = part.type === 'range' ? [part.from, part.to] : [part, part]; return a.sheet === home?.id && left.some(({ row, column }) => between(rows, row, a.row, b.row) && between(columns, column, a.column, b.column)); });
+	const was = calculate(before, now), is = calculate(after, now);
+	for (const sheet of before.sheets) for (const [cell, all] of Object.entries(sheet.cells)) {
+		const versions = heads(all), key = `${sheet.id}/${cell}`, went = moved.get(key), [row, column] = cell.split('|'), expression = versions[0]?.expression;
+		if (versions.length !== 1 || !expression || (targets.has(key) && !went) || (went && placed(expression)) || (over && !reads(expression))) continue;
+		const place = went ?? { sheet: sheet.id, row, column };
+		if (!alike(result(was, key), result(is, keyOf(place)))) found.push(place);
+	}
+	return found;
 }

@@ -1560,9 +1560,9 @@
       "order_apart_title": "Apply this order to everyone?",
       "order_apart": "{count, plural, one {The formula in {cells} covers rows that will lie apart. It will then count other rows.} other {# formulas cover rows that will lie apart: {cells}. They will then count other rows.}}",
       "order_apart_yes": "Apply the order",
-      "move_twice": "The formula in {cell} uses the cells you cut and also the place you are pasting into. It would count them twice.",
-      "other_results": "{count, plural, one {{cells} shows another result since you moved these cells.} other {{cells} show other results since you moved these cells.}}",
-      "other_results_text": "A formula no longer counts everything it counted before. Undo puts the cells back."
+      "move_twice": "The formula in {cell} uses the cells you cut and also the place you are pasting into, so it could count them twice. Copy the cells instead, then delete the old ones.",
+      "other_results": "{count, plural, one {{cells} shows another result now, because you moved cells.} other {{cells} show other results now, because you moved cells.}}",
+      "other_results_text": "{count, plural, one {It counts} other {They count}} more or less than before. If you didn’t mean that, undo the move."
     },
     "present": {
       "private_notes": "Private notes · this device",
