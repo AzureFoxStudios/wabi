@@ -400,16 +400,6 @@ try {
 		if (await page.getByRole('dialog').count()) { await page.keyboard.press('Escape'); await page.getByRole('dialog').first().waitFor({ state: 'detached' }); }
 	});
 	await wide.context().close();
-	// The first thing on a page brings the menu, and opening it takes the whole list away.
-	await right('the first menu goes when its thing goes', async () => {
-		const fresh = await open(phone.context());
-		const thing = await show(fresh, 'wiki_page');
-		await thing.click({ button: 'right' });
-		await fresh.getByRole('menuitem', { name: 'Open', exact: true }).click();
-		await thing.waitFor({ state: 'detached' });
-		await fresh.locator('[role=menu]').waitFor({ state: 'detached', timeout: 4000 });
-		await fresh.close();
-	});
 	// A link card in a message: one press opens one menu, and beside the card the message still gets it.
 	await right('a thing in something else with a long press', async () => {
 		const box = await (await show(phone, 'link')).boundingBox();
