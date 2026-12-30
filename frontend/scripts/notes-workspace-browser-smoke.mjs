@@ -139,6 +139,11 @@ try {
 		element.innerHTML = renderNote('![Handwritten note](data:image/png;base64,iVBORw0KGgo=)\n\n![remote](https://images.example/pixel.png)\n\n<img src="https://images.example/pixel.png">');
 		return [...element.querySelectorAll('img')].map(image => image.getAttribute('src'));
 	}), ['data:image/png;base64,iVBORw0KGgo=']);
+	// From the list too: the first menu of the page, whose entry takes the list away, and the menu goes with it.
+	await center.locator('[data-thing=note]').filter({ hasText: 'Arrival' }).click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Open a copy in Reader', exact: true }).click();
+	await page.getByRole('button', { name: 'Return to note', exact: true }).click();
+	await page.waitForFunction(() => document.querySelector('.chat-surface input[aria-label="Note title"]')?.value === 'Arrival');
 	await noteAction('Open a copy in Reader');
 	await page.getByRole('button', { name: 'Return to note', exact: true }).click();
 	await page.waitForFunction(() => document.querySelector('.chat-surface input[aria-label="Note title"]')?.value === 'Arrival');
