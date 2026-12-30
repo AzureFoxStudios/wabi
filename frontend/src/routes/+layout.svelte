@@ -80,6 +80,9 @@ let cleanupMobileShell: (() => void) | null = null;
 let cleanupSwUpdate: (() => void) | null = null;
 /** What the notice is about: a new version, or that something in front of the server wants a sign-in. */
 let pwaUpdateReady: '' | 'version' | 'sign_in' = '';
+	/** What the notice is about. "Later" holds for that as long as this page is open. */
+	let pwaNews = '';
+	const pwaPutOff = new Set<string>();
 
 function reloadUpdatedApp(): void {
 	window.location.reload();
@@ -268,8 +271,15 @@ function isLocalPreviewHost(): boolean {
 			// Another version than this page is complete on the device, or the server has moved on so far
 			// that this page no longer fits it.
 			const onWorkerMessage = (event: MessageEvent) => {
-				if (event.data?.type === 'wabi-too-old' || (event.data?.type === 'wabi-version' && event.data.version !== pageVersion())) pwaUpdateReady = 'version';
-				else if (event.data?.type === 'wabi-sign-in-first') pwaUpdateReady ||= 'sign_in';
+				const news = event.data?.version ?? event.data?.type;
+				if (pwaPutOff.has(news)) return;
+				if (event.data?.type === 'wabi-too-old' || (event.data?.type === 'wabi-version' && event.data.version !== pageVersion())) {
+					pwaUpdateReady = 'version';
+					pwaNews = news;
+				} else if (event.data?.type === 'wabi-sign-in-first' && !pwaUpdateReady) {
+					pwaUpdateReady = 'sign_in';
+					pwaNews = news;
+				}
 			};
 			navigator.serviceWorker.addEventListener('message', onWorkerMessage);
 			askWorkerForNews();
@@ -401,7 +411,7 @@ function isLocalPreviewHost(): boolean {
 			<p class="w-notice__title">{$_(pwaUpdateReady === 'sign_in' ? 'layout.sign_in_first_title' : 'layout.update_title')}</p>
 			<p class="w-notice__text">{$_(pwaUpdateReady === 'sign_in' ? 'layout.sign_in_first_text' : 'layout.update_text')}</p>
 			<div class="w-notice__actions">
-				<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label={$_('layout.dismiss_aria')} on:click={() => (pwaUpdateReady = '')}>{$_('layout.later')}</button>
+				<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label={$_('layout.dismiss_aria')} on:click={() => { pwaPutOff.add(pwaNews); pwaUpdateReady = ''; }}>{$_('layout.later')}</button>
 				<button type="button" class="w-btn w-btn--primary w-btn--sm" on:click={reloadUpdatedApp}>{$_('community_roles.reload')}</button>
 			</div>
 		</div>

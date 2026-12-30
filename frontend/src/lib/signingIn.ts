@@ -22,11 +22,31 @@ export function appCanComeWhileTyping(pageTookMs: number): boolean {
  * Whether answers come quickly. A page that opened from the device says nothing about that, so then it
  * is what the server has answered so far. Nothing yet counts as slow.
  */
-export function lineIsQuick(): boolean {
+export function lineIsQuick(pageTookMs: number): boolean {
 	if (typeof performance === 'undefined') return false;
-	if (!navigator.serviceWorker?.controller) return appCanComeWhileTyping(performance.now());
+	if (!navigator.serviceWorker?.controller) return appCanComeWhileTyping(pageTookMs);
 	const answers = performance.getEntriesByType('resource').filter((one) => one.name.includes('/api/') && one.duration > 0);
 	return answers.length > 0 && answers.every((one) => one.duration < 1500);
+}
+
+/** Calls `run` once it is known that the line is quick: now, or when an answer of the server shows it. */
+export function onceLineIsQuick(run: () => void): () => void {
+	const pageTookMs = performance.now();
+	if (lineIsQuick(pageTookMs)) {
+		run();
+		return () => {};
+	}
+	try {
+		const observer = new PerformanceObserver(() => {
+			if (!lineIsQuick(pageTookMs)) return;
+			observer.disconnect();
+			run();
+		});
+		observer.observe({ type: 'resource' });
+		return () => observer.disconnect();
+	} catch {
+		return () => {}; // Not supported: the line counts as slow.
+	}
 }
 
 /**

@@ -13,7 +13,7 @@
 	import Login from '$lib/components/Login.svelte';
 	import AppLoading from '$lib/components/AppLoading.svelte';
 	import { keepLineFree } from '$lib/pwa/quietPage';
-	import { lineIsQuick } from '$lib/signingIn';
+	import { onceLineIsQuick } from '$lib/signingIn';
 	import { connected } from '$lib/socketConnectionState';
 	import ItRuns from '$lib/pwa/ItRuns.svelte';
 	import Notice from '$lib/components/ui/Notice.svelte';
@@ -118,11 +118,13 @@
 	// Signing in and the app itself come first. The copy for offline use is several times as big.
 	const lineIsFree = typeof window === 'undefined' ? () => {} : keepLineFree();
 	// On a quick line it does not have to wait until somebody at the sign-in form has made up their mind.
-	$: if (!loggedIn && !isBootstrapping && lineIsQuick()) lineIsFree();
+	let stopJudging: (() => void) | undefined;
+	$: if (!loggedIn && !isBootstrapping) stopJudging ??= onceLineIsQuick(lineIsFree);
+	$: if (loggedIn) stopJudging?.();
 	// Signed in, the messages come right after the connection. The files of the app may have been on the device.
 	let lineTimer: ReturnType<typeof setTimeout> | undefined;
 	$: if (loggedIn && LayoutRouterCmp && $connected) lineTimer ??= setTimeout(lineIsFree, 5000);
-	onDestroy(() => { clearTimeout(lineTimer); lineIsFree(); });
+	onDestroy(() => { clearTimeout(lineTimer); stopJudging?.(); lineIsFree(); });
 	let appTries = 0;
 
 	/** The files of the app stayed away. Goes on by itself, less and less often, and at once when the connection is back. */

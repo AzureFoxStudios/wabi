@@ -108,6 +108,10 @@ try {
   const unvisitedOfflineStatus = await page.evaluate(async (path) => (await fetch(path)).status, unvisitedAsset);
   assert.equal(unvisitedOfflineStatus, 200, 'an unvisited lazy chunk loads from cache offline');
   assert.ok(await page.locator('body').innerText(), 'offline shell rendered');
+  // The page says that it runs. Until then the next start would ask the server first.
+  const saidItRuns = () => page.evaluate(async () => !(await caches.match('/.wabi-opened')));
+  for (let waited = 0; waited < 15_000 && !await saidItRuns(); waited += 250) await page.waitForTimeout(250);
+  assert.ok(await saidItRuns(), 'the page told the worker that this version runs');
   // A new version on the server: Wabi opens from the device as it is, fetches the new one behind it,
   // offers it, and opens with it the next time.
   updated = true;

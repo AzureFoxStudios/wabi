@@ -76,8 +76,12 @@ const lineTaken = { busy: 0, call: 0 };
 if (typeof BroadcastChannel !== 'undefined') {
   new BroadcastChannel('wabi-line').onmessage = ({ data }) => { if (data in lineTaken) lineTaken[data] = Date.now() + 3000; };
 }
-/** A page that never gets done may be the broken version itself, so the next one waits for it only this long in all. */
-let patience = 60_000;
+/**
+ * A page that never gets done may be the broken version itself, so the next one waits for it only this
+ * long in all. With the pause at the start it has to leave Firefox time to fetch something: that stops
+ * a worker after about a minute, and the next try begins with all its patience again.
+ */
+let patience = 20_000;
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function lineFree() {
   while (Date.now() < lineTaken.call || (patience > 0 && Date.now() < lineTaken.busy)) {
@@ -131,6 +135,8 @@ self.addEventListener('install', (event) => {
       if (!isStartPage(page) || !(await page.clone().text()).includes(BUILD_ID)) throw new Error('The server hands out another version by now');
       await shell.put('/', page);
       await note(shell, SEEN);
+      // Left there when the server went back to a version this device had before.
+      await Promise.all([shell.delete(ASK_FIRST), shell.delete(OPENED)]);
       await self.skipWaiting();
     })()
   );
@@ -225,6 +231,9 @@ async function immutableAssetHandler(request, event) {
   // that page was stored here as the script. Drop it and ask again.
   if (cached) await Promise.all((await caches.keys()).map(async (key) => (await caches.open(key)).delete(request, ANY_COPY)));
   const response = await fetch(request);
+  // The server has moved on and the new version is not complete here yet: a screen that was never
+  // opened on this device is no longer to be had. The next start then comes from the server.
+  if (response.status === 404) event.waitUntil(askServerFirst('wabi-too-old').catch(() => {}));
   if (response.ok && response.type === 'basic' && !isPageInsteadOfAsset(response)) {
     // Not waited for: a full disk must not keep a file from a page that has it already.
     event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
@@ -262,6 +271,12 @@ async function tellWhatWasMissed(page, version) {
 /** The server's name, colour and icon change, this mark stays. */
 const isWabi = (page) => page.includes('data-wabi-theme-color');
 
+/** The next start comes from the server, and the open pages offer it. */
+async function askServerFirst(why) {
+  await (await caches.open(SHELL_CACHE)).put(ASK_FIRST, new Response(why));
+  await tellPages({ type: why });
+}
+
 const note = (cache, name) => cache.put(name, new Response(String(Date.now())));
 
 async function mayOpenCopy(cache, answersBack) {
@@ -296,20 +311,16 @@ async function startPageHandler(request, event, answersBack) {
 async function askForNewerPage(cache) {
   await pause(2000);
   const response = await fetch(new Request('/', { cache: 'no-cache', credentials: 'same-origin', redirect: 'manual' }));
-  const askFirst = async (why) => {
-    await cache.put(ASK_FIRST, new Response(why));
-    await tellPages({ type: why });
-  };
-  if (response.type === 'opaqueredirect' || response.status === 401 || response.status === 403) return askFirst('wabi-sign-in-first');
+  if (response.type === 'opaqueredirect' || response.status === 401 || response.status === 403) return askServerFirst('wabi-sign-in-first');
   if (!isStartPage(response)) return;
   const words = await response.clone().text();
   // Not a page of Wabi: a sign-in page or a "are you human" in front of the server.
-  if (!isWabi(words)) return askFirst('wabi-sign-in-first');
+  if (!isWabi(words)) return askServerFirst('wabi-sign-in-first');
   if (words.includes(BUILD_ID)) {
     await cache.put('/', response);
     return note(cache, SEEN);
   }
-  if (breaksThisVersion(words)) await askFirst('wabi-too-old');
+  if (breaksThisVersion(words)) await askServerFirst('wabi-too-old');
 }
 
 async function navigationHandler(request, event) {
@@ -324,7 +335,10 @@ async function navigationHandler(request, event) {
       const page = response.clone();
       event.waitUntil((async () => {
         const words = await page.text();
-        if (isWabi(words) && !breaksThisVersion(words)) await (await caches.open(SHELL_CACHE)).delete(ASK_FIRST);
+        const cache = await caches.open(SHELL_CACHE);
+        if (isWabi(words) && !breaksThisVersion(words)) await cache.delete(ASK_FIRST);
+        // Still the same version after a long time away: its copy is good again.
+        if (isWabi(words) && words.includes(BUILD_ID) && await cache.match('/')) await note(cache, SEEN);
       })().catch(() => {}));
     }
     return response;

@@ -108,6 +108,7 @@ function phone() {
 		return {
 			install: async () => { await send('install'); await send('activate'); },
 			open: (at = '/') => send('fetch', { request: { url: ORIGIN + at, method: 'GET', mode: 'navigate' } }),
+			file: (name: string) => send('fetch', { request: { url: `${ORIGIN}/_app/immutable/${name}`, method: 'GET', mode: 'cors' } }),
 			/** What a page of this version hears when it asks what it missed. */
 			async news(which: string) {
 				const heard: { type: string; version?: string }[] = [];
@@ -218,6 +219,41 @@ test('after two weeks without the server the copy is only for when there is no s
 	expect(await first.start()).toBe('one');
 });
 
+test('after two weeks away the same version opens from the phone again, once the server has shown it', async () => {
+	const { first, server, later } = await withVersionOne();
+	later(LATE + 1);
+	expect(await first.start()).toBe('one'); // from the server
+	server.inFront = new Page('not from the phone', { kind: 'basic', headers: { 'content-type': 'text/html' } });
+	expect(await first.start()).toBe('one');
+});
+
+test('a screen that only the old version has is gone: the next start comes from the server', async () => {
+	const { first, server, told } = await withVersionOne();
+	Object.assign(server, { version: 'two', assets: ['b.js', 'same.js'] });
+	expect((await first.file('viewer.js'))?.status).toBe(404);
+	expect(told.at(-1)).toEqual({ type: 'wabi-too-old' });
+	expect(await first.start()).toBe('two');
+});
+
+test('an update overtaken by the next one does not count as the version before', async () => {
+	const { server, worker, stores } = await withVersionOne();
+	Object.assign(server, { version: 'two', assets: ['b.js', 'c.js'], endsAfter: 1 });
+	await expect(worker().install()).rejects.toThrow('no signal');
+	Object.assign(server, { version: 'three', assets: ['d.js'], endsAfter: Infinity });
+	await worker().install();
+	expect([stores.has('app-assets-one'), stores.has('app-assets-two')]).toEqual([true, false]);
+});
+
+test('going back to a version this device had before starts without its old notes', async () => {
+	const { first, server, worker, stores } = await withVersionOne();
+	await first.open(); // never said that it runs
+	server.version = 'two';
+	await worker().install();
+	server.version = 'one';
+	await worker().install();
+	expect([...stores.get('shell-cache-one')!.keys()]).not.toContain('/.wabi-opened');
+});
+
 test('a server that no longer speaks with this version says so once, and is asked first until it is replaced', async () => {
 	const { first, server, worker, told } = await withVersionOne();
 	Object.assign(server, { version: 'two', breaks: 1 });
@@ -296,8 +332,9 @@ test('an update lets the start and a call go first, but not a page that never ge
 		return (clock() - began) / 1000;
 	};
 	expect(await update('two', '', 0)).toBe(8);
-	expect(await update('three', 'busy', 30)).toBeGreaterThanOrEqual(30);
-	expect(await update('four', 'busy', 100_000)).toBeLessThan(80);
+	expect(await update('three', 'busy', 20)).toBeGreaterThanOrEqual(20);
+	// Firefox stops a worker after a minute, and the files have to come in what is left of it.
+	expect(await update('four', 'busy', 100_000)).toBeLessThan(35);
 	expect(await update('five', 'call', 200)).toBeGreaterThanOrEqual(200);
 });
 

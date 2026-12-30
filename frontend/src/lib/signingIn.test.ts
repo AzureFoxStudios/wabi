@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { ApiRequestSessionChangedError, RequestTimeoutError } from './apiRequest';
-import { accountMaker, appCanComeWhileTyping, noAnswer } from './signingIn';
+import { accountMaker, appCanComeWhileTyping, onceLineIsQuick, noAnswer } from './signingIn';
 
 const account = { accessToken: 'token', user: { id: 1, username: 'nora' } } as never;
 
@@ -78,4 +78,33 @@ test('only silence counts as no answer', () => {
 test('the app waits for the sign-in only on a line that was slow to bring the page', () => {
 	expect(appCanComeWhileTyping(900)).toBe(true);
 	expect(appCanComeWhileTyping(45_000)).toBe(false);
+});
+
+test('a page that opened from the device waits for the first answer before it calls the line quick', () => {
+	const real = { performance: globalThis.performance, observer: globalThis.PerformanceObserver, navigator: globalThis.navigator };
+	const answers: { name: string; duration: number }[] = [];
+	let look = () => {};
+	const set = (name: string, value: unknown) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+	const tries = (duration: number) => {
+		answers.length = 0;
+		let quick = 0;
+		const stop = onceLineIsQuick(() => quick++);
+		expect(quick).toBe(0);
+		answers.push({ name: 'https://wabi.test/_app/a.js', duration: 1 });
+		look();
+		expect(quick).toBe(0);
+		answers.push({ name: 'https://wabi.test/api/setup/status', duration });
+		look();
+		stop();
+		return quick;
+	};
+	try {
+		set('performance', { now: () => 300, getEntriesByType: () => answers });
+		set('PerformanceObserver', class { constructor(run: () => void) { look = run; } observe() {} disconnect() { look = () => {}; } });
+		set('navigator', { serviceWorker: { controller: {} } });
+		expect(tries(80)).toBe(1);
+		expect(tries(4000)).toBe(0);
+	} finally {
+		set('performance', real.performance); set('PerformanceObserver', real.observer); set('navigator', real.navigator);
+	}
 });
