@@ -682,8 +682,11 @@ export function removeTransfer(id: string): void {
 
 export function cancelTransfer(id: string): void {
 	const run = runs.get(id);
-	// It is here already and waits for its save window.
-	if (!run) return removeTransfer(id);
+	if (!run) {
+		// It is here already, and waits for its save window.
+		if (rowOf(id)?.status === 'saving') removeTransfer(id);
+		return;
+	}
 	const told = tell(run, 'cancel');
 	if (!told && run.way === 'receive') sayLast(run, { type: 'declined', by: run.by });
 	else if (!told && run.out) reply(run, { type: 'withdrawn' });
