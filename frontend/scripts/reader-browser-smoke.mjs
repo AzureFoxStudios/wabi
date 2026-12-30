@@ -50,6 +50,8 @@ try {
 	await writeFile(path.join(fixture, 'channelStore.js'), `import { writable } from 'svelte/store'; export const currentChannel = writable('general'); export const channels = writable([]);`);
 	await writeFile(path.join(fixture, 'loreWorkspace.js'), 'export const openLoreSurface = () => {};');
 	await writeFile(path.join(fixture, 'messageLinks.js'), 'export const openMessage = (room, message) => { window.readerWentTo = [room, message]; };');
+	// The menus have a check of their own: right-click-browser-smoke.mjs.
+	await writeFile(path.join(fixture, 'thing.js'), 'export const thing = () => ({ update() {}, destroy() {} }); export const pictureThing = () => null;');
 	await writeFile(path.join(fixture, 'main.js'), `
 		import { mount } from 'svelte';
 		import { get } from 'svelte/store';
@@ -85,6 +87,8 @@ try {
 			{ find: '$lib/channelStore', replacement: path.join(fixture, 'channelStore.js') },
 			{ find: '$lib/loreWorkspace', replacement: path.join(fixture, 'loreWorkspace.js') },
 			{ find: '$lib/messageLinks', replacement: path.join(fixture, 'messageLinks.js') },
+			{ find: '$lib/context-menu/thing', replacement: path.join(fixture, 'thing.js') },
+			{ find: '$lib/context-menu/pictureThing', replacement: path.join(fixture, 'thing.js') },
 			{ find: '$lib', replacement: path.join(fixture, 'src/lib') }
 		] },
 		// Its own cache, and every package found before the page loads: Vite otherwise reloads a page

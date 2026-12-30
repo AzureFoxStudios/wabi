@@ -29,7 +29,7 @@
 	}
 
 	const placeThing = (place: PlaceRecord): Thing => {
-		const record = { kind: 'place' as const, id: place.id, slug: place.slug, title: place.name };
+		const record = { kind: 'place' as const, id: place.id, slug: place.slug, title: place.name, channelId: '' };
 		const manage = canManagePlaces && variant !== 'compact';
 		return {
 			kind: 'place',

@@ -48,7 +48,7 @@ try {
 		assert.equal(status, 200, JSON.stringify(body));
 		return body.id ?? body.channel_id;
 	};
-	const rooms = { wiki: await room('sabi-wiki', 'wiki'), forum: await room('sabi-forum', 'forum'), project: await room('sabi-project', 'tasks'), lore: 'ch_9065' };
+	const rooms = { wiki: await room('sabi-wiki', 'wiki'), forum: await room('sabi-forum', 'forum'), project: await room('sabi-project', 'planning'), lore: 'ch_9065' };
 	const made = async (path, body) => { const answer = await api(path, { token: owner.token, body }); assert.ok(answer.status < 300, `${path} ${JSON.stringify(answer.body)}`); };
 	await made(`/wiki/${rooms.wiki}/pages`, { title: 'Herons', body: 'They stand still.' });
 	await made(`/forum/${rooms.forum}/threads`, { title: 'A quiet one', body: 'Nobody has answered this yet.' });

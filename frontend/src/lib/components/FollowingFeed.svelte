@@ -8,7 +8,7 @@
 	import { _ } from '$lib/i18n';
 	import { thing, type Thing } from '$lib/context-menu/thing';
 	import { openHere, roomLink } from '$lib/context-menu/thingLinks';
-	import { canOpenDetachedPanel, canOpenInWindow, openChannelWindow } from '$lib/detachedPanels';
+	import { canOpenDetachedPanel, openChannelWindow } from '$lib/detachedPanels';
 	import { createEventDispatcher } from 'svelte';
 	import { channels, channelMessages, channelUnreadCounts, currentChannel, type Channel } from '$lib/socket';
 	import { openChannel as openChannelOnStage } from '$lib/channelNavigation';
@@ -84,7 +84,7 @@
 			return {
 				open,
 				href: roomLink(channelId, serverUrl),
-				window: here && canOpenDetachedPanel() && canOpenInWindow({ kind: 'chat', channelId }) ? () => openChannelWindow(here) : undefined,
+				window: here && canOpenDetachedPanel() ? () => openChannelWindow(here) : undefined,
 				choices: level ? [{
 					id: 'alerts',
 					label: $_('thing_menu.alerts'),
@@ -92,7 +92,7 @@
 						id: key, label: $_(FOLLOW_ALERT_LEVEL_KEYS[key]), checked: key === level, run: () => setChannelFollowAlertLevel(channelId, key, serverUrl)
 					}))
 				}] : [],
-				own: level ? [{ id: 'unfollow', label: $_('following.unfollow'), icon: 'bellOff', onSelect: () => unfollowChannel(channelId, serverUrl) }] : []
+				own: level ? [{ id: 'unfollow', label: $_('following.unfollow'), icon: 'feed', onSelect: () => unfollowChannel(channelId, serverUrl) }] : []
 			};
 		}
 	});
