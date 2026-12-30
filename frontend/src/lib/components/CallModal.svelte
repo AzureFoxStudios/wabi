@@ -39,6 +39,7 @@
 		callTransportState,
 		spatialAudioRuntimeStatus,
 		spatialAudioDiagnostics,
+		speakingUsers,
 		spatialSeatDebugState,
 		toggleSpatialAudioEnabled,
 		callOfflineNotice
@@ -48,7 +49,8 @@
 		selectedLocalVideo as wabidbLocalPreviewStreams,
 		selectedLocalVideoActive as wabidbLocalVideoActive,
 		selectedScreenShares as screenShares,
-		selectedLocalScreenStream as localScreenStream
+		selectedLocalScreenStream as localScreenStream,
+		mediaViewSessionId
 	} from '$lib/callingVideoState';
 	import ContextMenu from '$lib/components/context-menu/ContextMenu.svelte';
 	import type { ContextMenuItem } from '$lib/context-menu/types';
@@ -75,7 +77,6 @@
 		buildRenderTiles,
 		buildWabidbAwareParticipants,
 		buildWabidbScreenShares,
-		buildRosterParticipants,
 		buildShares,
 		type RenderTile
 	} from '$lib/callRenderModel';
@@ -244,16 +245,16 @@
 		? ($channels.find((channel) => channel.id === stageChannelId)?.name ?? stageSession.name ?? $_('call_modal.voice_room'))
 		: $callMode === 'group'
 			? ($activeGroupCall?.name || $_('call_modal.group_call'))
-			: $activeCalls[0]?.username
-				? $_('call_modal.call_with', { values: { name: $activeCalls[0].username } })
+			: others.length
+				? $_('call_modal.call_with', { values: { name: others[0].label } })
 				: $callMode === 'channel' && activeVoiceChannelName
 					? activeVoiceChannelName
 					: $_('call_modal.call');
 	$: callPeopleCount = stageChannelId && stageSession
 		? (($voiceChannelMembers[stageChannelId] ?? []).length || stageSession.participants.length)
 		: $callMode === 'channel' && $activeVoiceChannel?.id
-			? (($voiceChannelMembers[$activeVoiceChannel.id] ?? []).length || 1 + $activeCalls.length)
-			: 1 + $activeCalls.length;
+			? (($voiceChannelMembers[$activeVoiceChannel.id] ?? []).length || 1 + others.length)
+			: 1 + others.length;
 	$: callPeopleLabel = peopleCountLabel(callPeopleCount);
 	$: dockedRegionLabel = minimizedCallLabel(callTitle);
 	$: callStatusWords = connectionWords(
@@ -308,25 +309,16 @@
 		}
 	] satisfies MenuEntry[];
 
+	// Over the server nobody has a connection of their own: there the call's own list says who is in it.
+	$: shownCall = $callSessions.get($mediaViewSessionId ?? '');
 	$: participants = buildWabidbAwareParticipants(
-		buildParticipants($activeCalls, $isInCall, $localStream, $isVideoOff),
+		buildParticipants($activeCalls, $isInCall, $localStream, $isVideoOff, shownCall && shownCall.kind !== 'channel' ? shownCall.participants : []),
 		$wabidbRemoteVideoStreams,
 		$wabidbLocalVideoActive ? ($wabidbLocalPreviewStreams.get('camera') ?? null) : null,
 		$wabidbLocalVideoActive ? ($wabidbLocalPreviewStreams.get('screen') ?? null) : null,
 		$voiceChannelMembers
 	);
-	$: rosterParticipants = (() => {
-		const channelId = $activeVoiceChannel?.id;
-		if (!channelId) return [];
-		const members = $voiceChannelMembers[channelId] || [];
-		const selfId = $currentUser?.dbUserId ? `user-${$currentUser.dbUserId}` : ($currentUser?.id || '');
-		const existingIds = new Set($activeCalls.map((c) => c.userId));
-		existingIds.add(selfId);
-		return buildRosterParticipants(
-			members.filter((m) => m.userId !== selfId),
-			existingIds
-		);
-	})();
+	$: others = participants.filter((one) => !one.isLocal);
 	$: shares = (() => {
 		// Roster + call labels for wabidb share tiles ("Alice's Screen" instead
 		// of the generic "Shared Screen" — the lane keys carry only ids).
@@ -336,9 +328,7 @@
 				if (member.username) displayNames[member.userId] = member.username;
 			}
 		}
-		for (const call of $activeCalls) {
-			if (call.username) displayNames[call.userId] = call.username;
-		}
+		for (const one of others) displayNames[one.id] = one.label;
 		const base = buildShares($screenShares, $isSharing, $localScreenStream);
 		const wabidbShares = buildWabidbScreenShares(
 			$wabidbRemoteVideoStreams,
@@ -357,7 +347,7 @@
 	$: renderTiles = buildRenderTiles(participants, shares);
 	$: tileById = new Map(renderTiles.map((tile) => [tile.id, tile]));
 	$: captureAvailable = shares.length > 0;
-	$: activeSpeakerLevels = buildActiveSpeakerLevels(participants, $activeCalls, $isLocalSpeaking, $isMuted, $isDeafened);
+	$: activeSpeakerLevels = buildActiveSpeakerLevels(participants, $activeCalls, $isLocalSpeaking, $isMuted, $isDeafened, $speakingUsers);
 	// After a recording: plain words, never the file path or the raw error (§7.16); the error is
 	// logged once instead.
 	$: recordingLabel = recordingResultWords($callRecordingState);
@@ -1072,8 +1062,8 @@
 	function isTileSpeaking(tile: RenderTile): boolean {
 		if ($isDeafened) return false;
 		if (tile.isLocal) return $isLocalSpeaking && !$isMuted;
-		const call = $activeCalls.find((entry) => entry.userId === tileOwnerParticipantId(tile.id));
-		return Boolean(call?.isAudioEnabled && call?.isSpeaking);
+		const owner = tileOwnerParticipantId(tile.id), call = $activeCalls.find((entry) => entry.userId === owner);
+		return call ? call.isAudioEnabled && call.isSpeaking : $speakingUsers.has(owner);
 	}
 
 	function openRingingMenu(event: MouseEvent, target: { stableUserId: string; username: string }) {

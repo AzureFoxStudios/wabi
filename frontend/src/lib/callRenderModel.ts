@@ -1,4 +1,5 @@
 import type { Call, ScreenShare } from './calling';
+import type { CallSessionParticipant } from './callSessionTypes';
 
 export type RenderTileKind = 'video' | 'screen' | 'avatar';
 
@@ -10,6 +11,8 @@ export interface ParticipantMedia {
 	stream: MediaStream | null;
 	isMuted?: boolean;
 	isScreenSharing?: boolean;
+	/** The call knows this person, but no connection of their own: the voice comes over the server, or is still on its way. */
+	listed?: boolean;
 }
 
 export interface ShareMedia {
@@ -29,13 +32,16 @@ export interface RenderTile {
 	isLocal: boolean;
 	isMuted?: boolean;
 	isScreenSharing?: boolean;
+	listed?: boolean;
 }
 
+/** `people`: whom the call itself knows. Over the server that is all there is; `calls` holds only direct connections. */
 export function buildParticipants(
 	calls: Call[],
 	inCall: boolean,
 	myStream: MediaStream | null,
-	localVideoOff: boolean
+	localVideoOff: boolean,
+	people: CallSessionParticipant[] = []
 ): ParticipantMedia[] {
 	const list: ParticipantMedia[] = [];
 	if (inCall) {
@@ -61,6 +67,7 @@ export function buildParticipants(
 			isScreenSharing: false
 		});
 	}
+	list.push(...buildRosterParticipants(people, new Set(calls.map((call) => call.userId))));
 	return list.sort((a, b) => a.id.localeCompare(b.id));
 }
 
@@ -77,7 +84,8 @@ export function buildRosterParticipants(
 			hasVideo: false,
 			stream: null,
 			isMuted: m.isMuted ?? false,
-			isScreenSharing: false
+			isScreenSharing: false,
+			listed: true
 		}));
 }
 
@@ -117,10 +125,11 @@ export function buildRenderTiles(participantsList: ParticipantMedia[], shareList
 	const tiles: RenderTile[] = [];
 
 	const screenSharingIds = new Set(shareList.map((share) => share.participantId));
-	function tileFlags(participantId: string, participant?: ParticipantMedia): { isMuted?: boolean; isScreenSharing?: boolean } {
+	function tileFlags(participantId: string, participant?: ParticipantMedia): Pick<RenderTile, 'isMuted' | 'isScreenSharing' | 'listed'> {
 		return {
 			isMuted: participant?.isMuted,
-			isScreenSharing: screenSharingIds.has(participantId)
+			isScreenSharing: screenSharingIds.has(participantId),
+			...(participant?.listed ? { listed: true } : {})
 		};
 	}
 	const participantById = new Map(participantsList.map((participant) => [participant.id, participant]));
@@ -182,7 +191,8 @@ export function buildActiveSpeakerLevels(
 	calls: Call[],
 	localSpeaking: boolean,
 	muted: boolean,
-	deafened: boolean
+	deafened: boolean,
+	speaking: ReadonlySet<string> = new Set()
 ): Record<string, number> {
 	const levels: Record<string, number> = {};
 	for (const participant of participantsList) {
@@ -191,7 +201,7 @@ export function buildActiveSpeakerLevels(
 			continue;
 		}
 		const call = calls.find((entry) => entry.userId === participant.id);
-		levels[participant.id] = call?.isAudioEnabled && call?.isSpeaking ? 1 : 0;
+		levels[participant.id] = (call ? call.isAudioEnabled && call.isSpeaking : speaking.has(participant.id)) ? 1 : 0;
 	}
 	return levels;
 }

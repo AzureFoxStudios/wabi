@@ -36,6 +36,7 @@
 		type CallSession
 	} from '$lib/callSessionTypes';
 	import { joinFailureText, type CallJoinMode } from '$lib/callJoinState';
+	import { peopleInCall } from '$lib/callPeople';
 	import { voiceChannelMembers } from '$lib/presenceStore';
 	import { channels } from '$lib/channelStore';
 	import { users, serverMembers } from '$lib/socket';
@@ -59,7 +60,6 @@
 		isMuted,
 		isDeafened,
 		isVideoOff,
-		activeCalls,
 		activeVoiceChannel,
 		activeCallSessionId,
 		voiceTransmitMode,
@@ -173,6 +173,8 @@
 		isMuted?: boolean;
 		isDeafened?: boolean;
 		isListenOnly?: boolean;
+		/** The server's word for it, in the list of a voice room. */
+		isListeningOnly?: boolean;
 	}): Face {
 		const name = member.username || member.userId;
 		return {
@@ -184,7 +186,7 @@
 			speaking: Boolean(member.isSpeaking) || $speakingUsers.has(member.userId),
 			muted: Boolean(member.isMuted),
 			deafened: Boolean(member.isDeafened),
-			listenOnly: Boolean(member.isListenOnly)
+			listenOnly: Boolean(member.isListenOnly ?? member.isListeningOnly)
 		};
 	}
 
@@ -199,11 +201,7 @@
 	function sessionFaces(session: CallSession): Face[] {
 		const roster = session.channelId ? ($voiceChannelMembers[session.channelId] ?? null) : null;
 		if (roster && roster.length > 0) return roster.map((m) => face(m));
-		if (session.kind !== 'channel' && session.participants.length === 0) {
-			// DM/group sessions have no channel roster: fall back to the live call list (review F4).
-			return $activeCalls.map((call) => face({ userId: call.userId, username: call.username ?? call.userId }));
-		}
-		return session.participants.map((p) => face(p));
+		return (session.kind === 'channel' ? session.participants : $peopleInCall(session)).map((p) => face(p));
 	}
 
 	function roomFaces(channelId: string): Face[] {
