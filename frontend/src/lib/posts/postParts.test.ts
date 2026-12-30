@@ -67,6 +67,12 @@ describe('the parts of a post', () => {
 		});
 	});
 
+	test('a part that reads otherwise on its own never shows what the whole post hides', () => {
+		// The code in a title loses its `, and the end of a block of code has nothing to end without the title.
+		expect(readPost('# `a || b` and ||Rose||\nIt was late.').title).toBe('a || b and •••');
+		expect(readPost('# Lamp ```\na\n\nb ``` c\n\n||Rose|| ``` d').lead).toEqual([{ kind: 'text', text: 'a\n\nb ``` c\n\n••• ``` d' }]);
+	});
+
 	test('a label is bold and set off from its text', () => {
 		expect(readEntry('**Chat**: tables')).toEqual({ label: 'Chat', text: 'tables' });
 		expect(readEntry('**Chat:** tables')).toEqual({ label: 'Chat', text: 'tables' });

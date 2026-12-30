@@ -61,7 +61,7 @@ export function readPost(markdown: string): Post {
 	let started = false;
 	const { held, whole } = holdPieces(markdown.replace(/\r\n?/g, '\n'));
 	const addText = (raw: string) => {
-		const text = whole(raw.replace(/^\n+|\s+$/g, ''));
+		const text = raw.replace(/^\n+|\s+$/g, '');
 		if (!text) return;
 		const last = blocks.at(-1);
 		if (last?.kind === 'text') last.text += `\n\n${text}`;
@@ -86,6 +86,8 @@ export function readPost(markdown: string): Post {
 		}
 		started = true;
 	}
+	// Once all of a text is together: half a block of code in its last line may reach back to hidden words.
+	for (const block of [post.lead, ...post.sections.map((section) => section.blocks)].flat()) if (block.kind === 'text') block.text = whole(block.text);
 	return post;
 }
 

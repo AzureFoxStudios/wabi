@@ -5,7 +5,7 @@ import { expect, mock, test } from 'bun:test';
 mock.module('dompurify', () => ({ default: { sanitize: (html: string, { ALLOWED_TAGS }: { ALLOWED_TAGS: string[] }) =>
 	html.replace(/<\/?([a-z]\w*)(?:"[^"]*"|[^">])*>/gi, (tag, name) => (ALLOWED_TAGS.includes(name.toLowerCase()) ? tag : '')) } }));
 const { parseMessage } = await import('./markdown');
-const { COVER, coversIn, dressCovers, pieceLines, shownWords } = await import('./hiddenWords');
+const { COVER, coversIn, dressCovers, pieceLines, putPieces, shownWords } = await import('./hiddenWords');
 
 const words = (html: string) => html.replace(/<[^>]+>/g, '');
 
@@ -79,6 +79,22 @@ test('the words and the drawn message mean the same piece', () => {
 		['||```\nboat ||\nlake||\n\nafter', ['```\nboat ||\nlake']],
 		['||two||\n```\na ||\nb\n```', ['two']],
 		['||```\nboat\n```||\n\n```\na ||\nb\n```', ['```\nboat\n```']],
+		// Hidden blocks that nobody ended, and what stands beside them.
+		['||```\nboat\n```|| and ||```\nlake||', ['```\nboat\n```', '```\nlake']],
+		['||```\nboat||||```\nlake\n```||', ['```\nboat', '```\nlake\n```']],
+		['||```\nboat|| after\n||```\nlake||', ['```\nboat', '```\nlake']],
+		['||```\nboat|| after\n||\n```\nlake\n```\n||', ['```\nboat', '```\nlake\n```']],
+		['||```\nboat||\n\n```\nlake\n```||two||', ['```\nboat', 'two']],
+		['||\n```\nboat\n||\n||\n```\nlake\n||', ['```\nboat\n', '```\nlake\n']],
+		['||```\nboat|| after\n**look**:||```\nlake\n```||', ['```\nboat', '```\nlake\n```']],
+		// The last marks in front of the closing ``` instead of behind them.
+		['||```\nboat||```\n\n||two||', ['```\nboat```', 'two']],
+		['||```\nboat\n||```\nafter\n||```\nlake\n||```', ['```\nboat\n```', '```\nlake\n```']],
+		['||````\nboat\n||````\n\n||two||', ['````\nboat\n````', 'two']],
+		['||```\nif (boat || lake)\n||```\nafter ||two||', ['```\nif (boat || lake)\n```', 'two']],
+		// Rather too much of it than too little: the code may have || at the end of a line.
+		['||```\nif (boat||\n    lake)||\n\n```\nafter\n```\n||two||', ['```\nif (boat||\n    lake)', 'two']],
+		['||```\nboat(|| lake)\n||\n\n```\na || b\n```', ['```\nboat(|| lake)\n']],
 		['a || b', []],
 		['<span class="spoiler" data-spoiler="true">typed</span> ||two||', null],
 		['![||two||](/a.png)', null]
@@ -129,7 +145,7 @@ test('whatever stands around hidden words, all of them stay under the cover', ()
 });
 
 /** Both ways to draw words: a message, and a page of the wiki, the forum or the journal. */
-const MODES = [{}, { allowTables: true }];
+const MODES: { allowTables?: boolean }[] = [{}, { allowTables: true }];
 const blocksIn = (html: string) => [...html.matchAll(/<pre[^>]*><code[^>]*>(.*?)<\/code><\/pre>/gs)].map((block) => words(block[1]));
 
 test('whatever stands around a hidden block of code, it stays under its cover and takes nothing with it', () => {
@@ -164,17 +180,18 @@ test('whatever stands around a hidden block of code, it stays under its cover an
 		'without an end, on the line below its marks': 'Rose: ||\n```\nBUTLER||\n\nafter',
 		'without an end, its marks on lines of their own': '> ||\n> ```\n> BUTLER\n> ||\n\nafter',
 		'without an end, and another block below': '||```\nBUTLER||\n\n```\nboat\n```\nafter',
+		'without an end, words behind it, and another block below': '||```\nBUTLER|| after\n\n```\nboat\n```',
 		'with its marks before its end': 'after\n||```\nBUTLER||```',
 		'below a block without an end': 'after\n```\nboat\n||```\nBUTLER\n```||',
 		'with four signs, below a block of four without an end': 'after\n````\nboat\n||````\nBUTLER\n````||',
 		'with four signs and three at its end, above a block of four': '||````\nBUTLER\n```||\n\n````\nboat\n````\nafter'
 	};
-	for (const options of MODES) for (const [way, text] of Object.entries(ways)) {
+	const seen = MODES.flatMap((options) => Object.entries(ways).map(([way, text]) => {
 		const html = parseMessage(text, [], options);
 		const left = leftToRead(html);
-		expect({ way, options, covers: coversIn(html), code: blocksIn(html.slice(html.indexOf(COVER)))[0], left: /BUTLER|wabi|data-spoiler|\|\||```/i.exec(left)?.[0], after: words(left.replace(/<pre.*?<\/pre>/gs, '')).includes('after') })
-			.toEqual({ way, options, covers: 1, code: 'BUTLER', left: undefined, after: true });
-	}
+		return { way: `${way}, in a ${options.allowTables ? 'page' : 'message'}`, covers: coversIn(html), code: blocksIn(html.slice(html.indexOf(COVER)))[0], left: /BUTLER|wabi|data-spoiler|\|\||```/i.exec(left)?.[0] ?? 'nothing', after: words(left.replace(/<pre.*?<\/pre>/gs, '')).includes('after') };
+	}));
+	expect(seen.filter(({ covers, code, left, after }) => covers !== 1 || code !== 'BUTLER' || left !== 'nothing' || !after)).toEqual([]);
 });
 
 test('a hidden block of code stands where the same block stands without its marks', () => {
@@ -219,8 +236,17 @@ test('a message of very many hidden words or blocks of code holds nobody up', ()
 	const start = performance.now();
 	expect(coversIn(parseMessage('||a|| '.repeat(3000)))).toBe(3000);
 	expect(coversIn(parseMessage('- a: ||```\nb\n```||\n'.repeat(500)))).toBe(500);
-	for (const many of ['||```a ', '||```\na||\n', '```a|| ', '|| ```\n', 'a ||\n```\n', '`````a````', '``````````', '``a ', '>>>>>>>>```\n']) parseMessage(many.repeat(1500));
+	for (const many of ['||```\na||\n', '||```\na\n||```\n', '|| ```\n', 'a ||\n```\n', '`````a````', '``````````', '``a ', '>>>>>>>>```\n']) parseMessage(many.repeat(1500));
+	for (const many of ['||```a ', '```a|| ']) parseMessage(many.repeat(3000));
 	expect(performance.now() - start).toBeLessThan(6000);
+});
+
+test('a place knows which paragraph and which link it stands in, behind a table that has some of its own too', () => {
+	// As a browser writes it down once it has put typed tags right.
+	const page = (around: string, inside: string) => `<${around}>x <table><tbody><tr><td><${inside}></${inside[0]}></td></tr></tbody></table>&lt;wabi-hidden 0&gt;</${around[0]}>`;
+	expect(putPieces(page('p', 'p'), () => '<pre>y</pre>')).toEndWith(`</table></p>${COVER}<pre>y</pre></span><p></p>`);
+	expect(putPieces(page('a href="/x"', 'a href="/y"'), (_piece, inLink) => String(inLink))).toEndWith(`</table>${COVER}true</span></a>`);
+	expect(putPieces('<p>x</p>&lt;wabi-hidden 0&gt;', () => '<pre>y</pre>')).toBe(`<p>x</p>${COVER}<pre>y</pre></span>`);
 });
 
 test('a cover says which one it is, and only what can be pressed is a button', () => {

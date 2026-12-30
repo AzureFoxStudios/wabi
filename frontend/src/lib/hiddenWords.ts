@@ -37,19 +37,48 @@ function beforeBlanks(text: string, at: number): number {
 	return from;
 }
 
-/** Whether the ``` at `at` stand behind marks that begin something hidden. In "||a||" the second marks end it, and so do those behind a hidden block. */
-function isHidden(text: string, at: number): boolean {
-	const marks = beforeBlanks(text, at) - 2;
-	if (!text.startsWith('||', marks)) return false;
-	const before = beforeBlanks(text, marks);
-	if (text.endsWith('\n_X', before)) return !text.startsWith('||', beforeBlanks(text, text.lastIndexOf('WABI_CODE_', before)) - 2);
-	return text.slice(text.lastIndexOf('\n', marks - 1) + 1, marks).replace(/`[^`\n]+`/g, '').split('||').length % 2 === 1;
+/** Whether what stands in `front` of a block of code ends with marks that begin something hidden. In "||a||" the second marks end it, and so do those behind a hidden block. */
+function beginsHidden(front: string): boolean {
+	const marks = beforeBlanks(front, front.length) - 2;
+	if (!front.startsWith('||', marks)) return false;
+	// Marks count in their line, and from behind a hidden block that ends there.
+	const end = front.lastIndexOf('\n_X', marks - 3) + 3;
+	const hidden = end > 2 && front.startsWith('||', beforeBlanks(front, front.lastIndexOf('WABI_CODE_', end)) - 2);
+	const from = Math.max(front.lastIndexOf('\n', marks - 1) + 1, hidden ? end + (/^[\s>]*\|\|/.exec(front.slice(end))?.[0].length ?? 0) : 0);
+	return from <= marks && front.slice(from, marks).replace(/`[^`\n]+`/g, '').split('||').length % 2 === 1;
 }
 
-/** Whether the ``` at `at` end a block above them: its last line may end with ||, as in "if (a ||". */
-function endsBlock(text: string, at: number): boolean {
-	const line = text.slice(text.lastIndexOf('\n', beforeBlanks(text, at) - 1) + 1, at);
-	return /\p{L}.*\n/u.test(line) && text.slice(0, at).split('```').length % 2 === 0;
+/** Whether ``` behind `front` would end a block above: its last line may end with ||, as in "if (a ||". */
+function endsBlock(front: string): boolean {
+	const marks = beforeBlanks(front, front.length);
+	return front.includes('\n', marks) && /\p{L}/u.test(front.slice(front.lastIndexOf('\n', marks - 1) + 1, marks)) && front.split('```').length % 2 === 0;
+}
+
+/** Marks that can end a block: right behind words and in front of none, or alone in their line. In code || mostly stands otherwise. */
+const CLOSING = /\|\|(?:(?<=[^\s([{,=&|]\|\|)(?=[\s.,;:?)]|\|\||$)|(?<=^[ \t>]*\|\|)(?=[ \t\r]*$))/m;
+
+/**
+ * How far a hidden block goes that nobody ended: to the last marks above the next block of code, which
+ * `behind` begins with. Marks right in front of that one hide it if this one can end before them, but
+ * not behind a word at the end of a line.
+ */
+function endOfHidden(block: string, behind: string): number {
+	const first = block.search(CLOSING);
+	const next = first > 0 && behind.includes('||') && !/[^\s>|]\|\|[ \t>]*\n[\s>]*$/.test(block) && beginsHidden(`||WABI_CODE_\n_X${block.slice(first)}`);
+	return (next ? block.slice(0, beforeBlanks(block, block.length) - 2) : block).lastIndexOf('||');
+}
+
+/** Like `text.replace`, but what stands in `front` of a find has the ones before it replaced already. `instead` may take some of what stands `behind` it, too, and says how much. */
+function inTurn(text: string, what: RegExp, instead: (found: string, front: string, behind: string) => [put: string, more?: number]): string {
+	let front = '';
+	let from = 0;
+	for (let found: RegExpExecArray | null; (found = what.exec(text)); from = what.lastIndex) {
+		front += text.slice(from, found.index);
+		const [put, more = 0] = instead(found[0], front, text.slice(what.lastIndex));
+		front += put;
+		what.lastIndex += more;
+	}
+	return front + text.slice(from);
 }
 
 /** Blocks of code (``` ... ```) first, then `code` in a line, as they are drawn. */
@@ -62,25 +91,24 @@ export function takeCode(text: string): { text: string; code: TakenOut[] } {
 		return token;
 	};
 	if (!text.includes('`')) return { text, code };
-	const out = text
-		// `` ``` `` in a line is somebody writing about blocks
-		.replace(/(?<!`)``(?!`)[^\n]*?[^`\n]``(?!`)/g, take)
-		// A block of ```` may hold the ``` of another one. First the hidden ones: a block above them that has no
-		// end would end where they begin, and leave them there to read.
-		.replace(/(?=````)(?<=\|\|[\s>]*)(`{4,})(?!`|[\s>]*\|\|)(?:(?:(?!\1)[\s\S])+\1`*|(?:(?!\1)[\s\S])+?`{3,})(?=[\s>]*\|\|)/g, (block: string, _signs: string, at: number, all: string) =>
-			(isHidden(all, at) ? take(block) : block))
-		.replace(/(?<!`)(`{4,})(?!`)(?:(?!\|\|[\s>]*WABI_CODE_\d+\n)[\s\S])*?\1`*/g, (block: string, _signs: string, at: number, all: string) =>
-			(isHidden(all, at) ? block : take(block)))
-		// the same with ```
-		.replace(/(?=```)(?<=\|\|[\s>]*)`{3,}(?!`|[\s>]*\|\|)(?:(?!```)[\s\S])+`{3,}(?=[\s>]*\|\|)/g, (block: string, at: number, all: string) =>
-			(isHidden(all, at) ? take(block) : block))
-		// A hidden one that nobody ended goes as far as its marks: the last ones, or with more code below the first that end a line.
-		.replace(/(?=```)(?<=\|\|[\s>]*)`{3,}(?!`|[\s>]*\|\|)(?:(?!```)[\s\S])+/g, (rest: string, at: number, all: string) => {
-			const end = at + rest.length < all.length ? rest.search(/\|\|[ \t\r]*$/m) : rest.lastIndexOf('||');
-			return end > 0 && isHidden(all, at) && !endsBlock(all, at) ? take(rest.slice(0, end)) + rest.slice(end) : rest;
-		})
-		.replace(/`{3,}(?:(?!\|\|[\s>]*WABI_CODE_\d+\n)[\s\S])*?`{3,}/g, take)
-		.replace(/`[^`\n]+`/g, take);
+	// `` ``` `` in a line is somebody writing about blocks
+	let out = text.replace(/(?<!`)``(?!`)[^\n]*?[^`\n]``(?!`)/g, take);
+	// A block of ```` may hold the ``` of another one. First the hidden ones: a block above them that has no
+	// end would end where they begin, and leave them there to read.
+	out = inTurn(out, /(?=````)(?<=\|\|[\s>]*)(`{4,})(?!`|[\s>]*\|\|)(?:(?:(?!\1)[\s\S])+\1`*|(?:(?!\1)[\s\S])+?`{3,})(?:(?=[ \t>]*\|\|)|(?<!\|\|[ \t>]*`{4,})(?=[\s>]*\|\|))/g,
+		(block, front) => [beginsHidden(front) ? take(block) : block]);
+	out = inTurn(out, /(?<!`)(`{4,})(?!`)(?:(?!\|\|[\s>]*WABI_CODE_\d+\n)[\s\S])*?\1`*/g, (block, front) => [beginsHidden(front) ? block : take(block)]);
+	// The same with ```, and here the last marks may stand in front of the closing signs, or these are missing.
+	out = inTurn(out, /(?=```)(?<=\|\|[\s>]*)`{3,}(?!`|[\s>]*\|\|)(?:(?!```)[\s\S])+/g, (block, front, behind) => {
+		if (!beginsHidden(front)) return [block];
+		const signs = /^`+(?![`\p{L}\p{N}])/u.exec(behind)?.[0] ?? '';
+		const before = /\|\|[ \t>]*$/.test(block);
+		if ((before ? /^`+[ \t>]*\|\|/ : /^`+[\s>]*\|\|/).test(behind)) return [take(block + signs), signs.length];
+		const end = endsBlock(front) ? -1 : endOfHidden(block, behind);
+		if (end < 0) return [block];
+		return before && signs && end === block.lastIndexOf('||') ? [`${take(block.slice(0, end) + signs)}||`, signs.length] : [take(block.slice(0, end)) + block.slice(end)];
+	});
+	out = out.replace(/`{3,}(?:(?!\|\|[\s>]*WABI_CODE_\d+\n)[\s\S])*?`{3,}/g, take).replace(/`[^`\n]+`/g, take);
 	return { text: out, code };
 }
 
@@ -173,8 +201,15 @@ export function holdPieces(text: string): { held: string; whole: (part: string) 
 		pieces[index] = asTyped(typed);
 		return placeOf(index);
 	});
-	return pieces.length === 0 ? { held: text, whole: (part) => part }
-		: { held: asTyped(held), whole: (part) => part.replace(/<wabi-hidden (\d+)>/g, (place, piece) => pieces[piece] ?? place) };
+	if (pieces.length === 0) return { held: text, whole: (part) => part };
+	const put = (part: string, instead: (piece: string) => string) =>
+		part.replace(/<wabi-hidden (\d+)>/g, (place, piece) => (pieces[piece] === undefined ? place : instead(pieces[piece])));
+	return { held: asTyped(held), whole: (part) => {
+		const typed = put(part, (piece) => piece);
+		const covered = put(part, () => '•••');
+		// A part may read otherwise than the whole, as "a || b" in a title that lost its `. Then the hidden words stay out of it.
+		return veiled(typed) === covered ? typed : covered;
+	} };
 }
 
 /** The lines of a text as typed, for a list of what changed: each in turns what stands open and what is hidden, open first. */
@@ -233,21 +268,20 @@ const TAG_OR_PLACE = /<\/?([a-z][^\s>]*)(?: [^\s=>]+="[^"]*")*>|(```)?&lt;wabi-h
  * a tooltip, nothing can be covered.
  */
 export function putPieces(html: string, draw: (piece: number, inLink: boolean) => string | undefined): string {
-	let inLink = false;
-	let inParagraph = false;
+	// How many are open: a cleaned page may have a paragraph or a link in a table that stands in another one.
+	const open = { a: 0, p: 0 };
 	return html.replace(TAG_OR_PLACE, (found: string, tag?: string, before = '', piece?: string, behind = '') => {
 		if (tag) {
-			const begins = !found.startsWith('</');
-			if (/^a$/i.test(tag)) inLink = begins;
-			if (/^p$/i.test(tag)) inParagraph = begins;
+			const name = tag.toLowerCase();
+			if (name === 'a' || name === 'p') open[name] = Math.max(0, open[name] + (found.startsWith('</') ? -1 : 1));
 			return found.replace(/(?:<|&lt;)wabi-hidden \d+(?:>|&gt;)/g, '•••');
 		}
-		const words = draw(Number(piece), inLink);
+		const words = draw(Number(piece), open.a > 0);
 		if (words === undefined) return found;
 		const covered = `${COVER}${words}</span>`;
 		if (!/^<p(?:re)?\b/i.test(words)) return before + covered + behind;
 		// A block ends the paragraph it begins in, and every cover that began there: this one has to begin after it.
-		return inParagraph ? `</p>${covered}<p>` : covered;
+		return open.p > 0 ? `</p>${covered}<p>` : covered;
 	});
 }
 
