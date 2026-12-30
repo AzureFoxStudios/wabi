@@ -445,7 +445,7 @@ export function _completeHistoryRequest(channelId: string, requestId: string | n
 	return request;
 }
 
-type MergeRows = (existing: Message[], incoming: Message[]) => Message[];
+type MergeRows = (existing: Message[], incoming: Message[], older?: boolean) => Message[];
 
 /** Put an answered page among the rows of its room. */
 export function _applyHistoryPage(
@@ -473,7 +473,7 @@ export function _applyHistoryPage(
 
 	holding([view], () => {
 		if (kind === 'before') {
-			setRows(key, merge(rows, incoming));
+			setRows(key, merge(rows, incoming, true));
 			if (first) setFor(channelOldestMessageId, key, first);
 			setFor(channelHasMoreHistory, key, more);
 			if (incoming.length) cut(key, 'oldest');

@@ -37,7 +37,7 @@ import { editRefusalText, limitRefusalText, sendRefusalText } from './limitRefus
 import { messageDeliveries, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
 import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
-import { inTimeOrder, isLocalRow } from './historyWindow';
+import { isLocalRow, placePage } from './historyWindow';
 import { inRuns, isRun, roomsInView, rowsAt, runsOf, withoutRooms } from './historyRuns';
 import { channels, currentChannel, joinChannel, descendantIds, _updatePinnedChannels, readLastChannel, persistLastChannel, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
 import { accessPolicyUpdateRefreshesRooms, type ChannelAccessPolicyUpdate } from './channelAccessEvents';
@@ -119,14 +119,15 @@ function dedupeMessagesKeepOrder(items: Message[]): Message[] {
 	return out;
 }
 
-function mergeHistoryMessages(existing: Message[], incoming: Message[]): Message[] {
-	const held = [...existing], fresh: Message[] = [];
-	for (const message of incoming) {
+function mergeHistoryMessages(existing: Message[], incoming: Message[], older = false): Message[] {
+	const held = [...existing], shared = new Set<number>();
+	const page = incoming.map((message) => {
 		const index = held.findIndex((candidate) => isSameMessageRow(candidate, message));
-		if (index >= 0) held[index] = mergeMessageRow(held[index], message);
-		else fresh.push(message);
-	}
-	return dedupeMessagesKeepOrder(inTimeOrder(held, fresh));
+		if (index < 0) return message;
+		shared.add(index);
+		return (held[index] = mergeMessageRow(held[index], message));
+	});
+	return dedupeMessagesKeepOrder(placePage(held, shared, page, older));
 }
 
 /** Collapse list items that would crash Svelte keyed {#each} blocks. */
