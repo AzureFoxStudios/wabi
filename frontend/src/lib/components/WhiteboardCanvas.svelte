@@ -316,7 +316,8 @@
 			}
 		}
 		for (const id of [...cursorDisplay.keys()]) {
-			if (!seen.has(id)) cursorDisplay.delete(id);
+			// An arrow is off the board only when that is drawn again.
+			if (!seen.has(id) && cursorDisplay.delete(id)) requestOverlayRender();
 		}
 		if (cursorDisplay.size > 0 && !cursorAnimId) {
 			cursorAnimId = requestAnimationFrame(stepCursors);

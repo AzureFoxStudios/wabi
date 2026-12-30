@@ -52,9 +52,7 @@ would invite retries of an already committed command.
   malformed durable payloads must not be swallowed as successful application.
 - Dropping the caller does not cancel admitted durable work.
 - The idempotency table is in-memory and has a check/insert concurrency gap.
-  Do not promise restart-safe exactly-once retries. Replication ingestion is a
-  separate path; local command completion does not prove replica application
-  or distributed consensus.
+  Do not promise restart-safe exactly-once retries.
 
 ## Checkpoint and replay invariants
 

@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { addMessages, init } from 'svelte-i18n';
 import type { E2eeRoomStatus } from '../e2ee';
+import en from '../i18n/locales/en.json';
 import { privacyWords } from '../privacy/privacyState';
 import {
 	conversationMatches,
@@ -14,6 +16,9 @@ import {
 	DM_RETENTION_FOREVER,
 	type DmEncryptionAction
 } from './dmConversationCopy';
+
+addMessages('en', en as never);
+init({ fallbackLocale: 'en', initialLocale: 'en' });
 
 function status(overrides: Partial<E2eeRoomStatus> = {}): E2eeRoomStatus {
 	return {
@@ -90,8 +95,40 @@ describe('dmSendGate: the composer shows only when this member may send', () => 
 		expect(rekey && dmGateActionView(rekey, { checking: false, busy: false }).label).toBe('Trust devices and update keys');
 	});
 
+	test('without https a new conversation can go server-readable, and an encrypted one stays shut', () => {
+		const here = (room: Partial<E2eeRoomStatus>) => dmSendGate(status(room), 'Theo', null, false);
+		const fresh = here({ pendingDefault: true, missingUserIds: [2] });
+		expect(fresh).toMatchObject({ kind: 'no-encryption-here', title: "This browser can't encrypt here" });
+		expect(fresh?.actions).toEqual([{ id: 'server-readable', label: 'Send server-readable', busyLabel: 'Switching…' }]);
+		expect(fresh?.detail).toContain('whoever runs this server can read it');
+		for (const room of [{ enabled: true }, { enabled: true, needsRekey: true }, { enabled: true, pendingDefault: true, serverReadableSelected: true }]) {
+			const sealed = here(room);
+			expect(sealed).toMatchObject({ kind: 'no-encryption-here', title: "This browser can't open this conversation", detail: '', actions: [] });
+			expect(sealed?.text).not.toMatch(/server-readable/i);
+		}
+		// Whatever needs no key is as it is anywhere else.
+		expect(here({})).toBeNull();
+		expect(here({ serverReadableSelected: true, serverReadableAllowedByMe: true })).toBeNull();
+		expect(here({ serverReadableSelected: true })?.kind).toBe('confirm-readable');
+		expect(dmSendGate(null, '', null, false)?.kind).toBe('checking');
+	});
+
+	test('over https it is the browser that is to blame, not the address or the Wi-Fi', () => {
+		const page = globalThis as { isSecureContext?: boolean };
+		page.isSecureContext = true;
+		try {
+			for (const room of [{ pendingDefault: true }, { enabled: true }]) {
+				const gate = dmSendGate(status(room), '', null, false);
+				expect(`${gate?.text} ${gate?.detail}`).not.toMatch(/http|Wi-Fi/);
+				expect(gate?.text).toContain('another browser');
+			}
+		} finally { delete page.isSecureContext; }
+	});
+
 	test('no gate wording claims more than experimental encryption', () => {
 		const gates = [
+			dmSendGate(status({ pendingDefault: true }), '', null, false),
+			dmSendGate(status({ enabled: true }), '', null, false),
 			dmSendGate(null),
 			dmSendGate(status({ pendingDefault: true, missingUserIds: [1] }), 'Ana'),
 			dmSendGate(status({ serverReadableSelected: true })),
@@ -136,6 +173,12 @@ describe('dmEncryptionError: plain words, never the raw message', () => {
 		expect(copy.text).toContain('registered account');
 		expect(copy.text).toContain('Nothing was sent.');
 		expect(copy.action).toBe('check');
+	});
+
+	test('a page without https says so, not that the browser is a bad one', () => {
+		const copy = dmEncryptionError('check', new Error('This client does not provide WebCrypto required for E2EE.'));
+		expect(copy).toMatchObject({ action: 'check', title: "This browser can't encrypt here" });
+		expect(copy.text).toContain('starts with http');
 	});
 
 	test('each action says what stayed unchanged', () => {

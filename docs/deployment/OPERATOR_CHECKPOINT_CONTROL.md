@@ -109,9 +109,9 @@ retention cleanup; never treat them as recovery-ready merely because they exist.
 
 ## Transfer and inactive restore
 
-### Experimental signed source context — acceptance pending
+### Signed source of a backup — optional
 
-The October 2 local candidate optionally writes a separate private
+With `WABI_CHECKPOINT_SOURCE_CONTEXT=1` the server also writes a separate private
 `<id>.source-context.json`. Existing V2 archives, export receipts and job
 records keep their existing schema. This file binds the actual paused
 community/node/bootstrap identity and applied prefix to the completed
@@ -136,16 +136,6 @@ neither is a recovery permission. Retained stages stay quota charged and
 need explicit inspection/retention cleanup. Preserve matching archive, job
 record and sidecar together. No automatic cleanup or writer activation occurs.
 
-This producer/route passes [focused default server acceptance](../testing/geographic-2026-10-02/producer-focused-acceptance.json):
-three unit checks and sixteen real checkpoint/archive/boundary integration
-checks, including actual Authority reconstruction with the same community and
-lock inode. The [combined frozen workspace check](../testing/geographic-2026-10-02/producer-workspace-acceptance.json)
-passed 2,663 checks with no failures and 15 ignored entries. All source/build
-hashes remained unchanged; no UI rendering or physical byte-transfer acceptance
-is inferred.
-Incomplete notification hooks have been removed without adding dependencies.
-Local consumer/storage checks are recorded
-in [the consensus receipt](../testing/geographic-2026-10-02/source-context-consensus-acceptance.json).
 A signature proves historical community-key claims, not current source role,
 payload encryption, inactive replay, durable majority or complete recovery.
 
@@ -177,7 +167,7 @@ Sizes and cumulative path lengths are checked before writing the corresponding
 file/entry; ciphertext size is bounded before extraction; deadline checks occur
 between reads and before publication. Failure/unwind cleans the owned private
 staging directory. Raising limits is an explicit operator decision. Every live
-V2 restore remains inactive and fenced, even without `--passive-replica`.
+V2 restore remains inactive and fenced, even without `--inactive`.
 
 The inbox defaults to a 4 GiB per-archive limit, an 8 GiB stored-directory
 budget, and 1 GiB of free headroom after reserving the next archive. It accepts

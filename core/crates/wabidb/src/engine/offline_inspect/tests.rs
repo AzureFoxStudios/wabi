@@ -55,7 +55,7 @@ async fn fixture(root: &Path) -> (u64, String) {
         crate::commit_index::batcher::read_all_entries(&root.join("global/commit-index")).unwrap();
     (
         sequence,
-        crate::replication::commit_prefix_fingerprint(&indexed, sequence),
+        crate::fingerprint::commit_prefix_fingerprint(&indexed, sequence),
     )
 }
 
@@ -353,7 +353,7 @@ async fn fixture_with_message(root: &Path) -> (u64, String) {
         crate::commit_index::batcher::read_all_entries(&root.join("global/commit-index")).unwrap();
     (
         sequence,
-        crate::replication::commit_prefix_fingerprint(&indexed, sequence),
+        crate::fingerprint::commit_prefix_fingerprint(&indexed, sequence),
     )
 }
 

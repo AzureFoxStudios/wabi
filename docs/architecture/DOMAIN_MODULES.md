@@ -40,7 +40,7 @@ A host is its own executable, in its own repository, whose `main` is one call: `
 
 ## Not done yet
 
-- **Other start modes.** Only the normal server path loads modules. The helper, recovery-node and Planner modes and the `WABI_PURGE_ORPHANS` maintenance run open the data without them; the module's indexes are then rebuilt from the log at the next normal start.
+- **Other start modes.** Only the normal server path loads modules. The helper and Planner modes and the `WABI_PURGE_ORPHANS` maintenance run open the data without them; the module's indexes are then rebuilt from the log at the next normal start.
 - **SQL tables.** Indexes are ordered byte maps in memory, saved in the snapshot. Per-module tables in the SQLite read model are a later step.
 - **Admission inside the writer.** A module cannot yet reject a command at the point of sequencing (for example "stock would go negative"), and has no gap-free number series.
 - **Durable command ids.** `idempotency_key` de-duplicates only while the process lives.

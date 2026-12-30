@@ -620,11 +620,11 @@ mod tests {
         assert!(addon("addon_lore", true, None, true, Some(true)).blocked_by.is_empty());
     }
 
-    /// Files a copy of the server carries that hold what people did or made,
-    /// or what machines are paired: no setting is in them.
+    /// Files that hold what people did or made, or what machines are paired:
+    /// no setting is in them.
     const DATA_FILES: &[&str] = &[
-        "ai_spaces.json.damaged", "blacklist.txt", "blob_registry.json", "bots.json", "community_setup.json", "conversation_hidden.json", "job_queue.json",
-        "media_rooms.json", "node_registry.json", "owner_handover.json", "recovery_codes.json", "revocations.json", "staff-password-resets-v1.json",
+        "blacklist.txt", "blob_registry.json", "bots.json", "community_setup.json", "conversation_hidden.json", "field_sessions_v1.json", "job_queue.json",
+        "media_rooms.json", "node_registry.json", "owner_handover.json", "staff-password-resets-v1.json",
         "tailcat/keys.json", "upload_closings.json", "upload_registry.json",
     ];
     /// The same for fields of the files that hold settings too.
@@ -667,11 +667,11 @@ mod tests {
         found.extend(lore.snapshot().as_object().unwrap().keys().map(|field| format!("lore_roles.json#{field}")));
         let spaces = crate::ai_spaces::AiSpaces { default_since: Some(1), ..Default::default() };
         found.extend(serde_json::to_value(spaces).unwrap().as_object().unwrap().keys().map(|field| format!("{AI_SPACES}#{field}")));
-        // Every other file a copy of the server carries.
+        // Every other file beside the database.
         let split = [POLICIES, CENTER, "lore_roles.json", AI_SPACES];
-        found.extend(crate::instance_sidecars::NAMES.iter().filter(|name| !split.contains(name)).map(|name| name.to_string()));
-        // A setting that a copy does not carry, because it holds tokens (`instance_sidecars`).
-        found.insert("lore_backups.json".to_owned());
+        found.extend(crate::small_files::FILES.iter().map(|file| file.name).filter(|name| !split.contains(name)).map(str::to_owned));
+        // Lives in the database today, under its old name in the rows.
+        found.insert("community_roster.json".to_owned());
         found
     }
 

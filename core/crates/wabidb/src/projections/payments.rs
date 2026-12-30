@@ -3,7 +3,7 @@
 //! Phase 1 of the payments roadmap (docs/plans/2026-08-18-payments-p2p-audit-and-roadmap.md):
 //! moves the payment surface out of JSONL files and handler-local no-ops into
 //! the event-sourced projection engine, so account links / intents / policies
-//! are replayed from the stream log on restart and survive standby snapshots.
+//! are replayed from the stream log on restart.
 //!
 //! Event types (stream `payments`):
 //! - `payment_account_link_upserted` / `payment_account_link_deleted`

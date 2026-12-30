@@ -2,6 +2,7 @@
 import { browser } from '$app/environment';
 import { getAuthToken } from '$lib/authSession';
 import { tryRefresh } from '$lib/api/authRefresh';
+import { canKeepKeys } from '$lib/canKeepKeys';
 import { getServerUrl } from '$lib/serverUrl';
 import type { Message } from '$lib/socket-types';
 import { E2eeNoKeyError, classifyUnreadable, unreadableMessageText, type E2eeUnreadableClass } from './e2eeUnreadable';
@@ -132,7 +133,7 @@ export class E2eeTrustError extends Error {
 }
 
 function requireCrypto(): SubtleCrypto {
-	if (!browser || !globalThis.crypto?.subtle) throw new Error('This client does not provide WebCrypto required for E2EE.');
+	if (!browser || !canKeepKeys()) throw new E2eeNoKeyError('This client does not provide WebCrypto required for E2EE.');
 	return globalThis.crypto.subtle;
 }
 
@@ -385,7 +386,8 @@ export async function listMyE2eeDevices(): Promise<MyE2eeDevice[]> {
 	const mine = storedDeviceId();
 	const devices = (Array.isArray(body?.devices) ? body.devices : []) as E2eeDeviceBundle[];
 	const listed = await Promise.all(devices.filter((device) => !device.revokedAt).map(async (device) => ({
-		...device, fingerprint: await fingerprintDevice(device), current: device.deviceId === mine,
+		// On plain http there are no tools to work it out; the list is still worth seeing.
+		...device, fingerprint: canKeepKeys() ? await fingerprintDevice(device) : '', current: device.deviceId === mine,
 	})));
 	return listed.sort((a, b) => Number(b.current) - Number(a.current) || String(b.lastSeenAt).localeCompare(String(a.lastSeenAt)));
 }
@@ -867,6 +869,8 @@ export async function prepareIncomingE2eeMessage(channelId: string, message: Mes
 	// renderer. The store's contract is authenticated plaintext or a safe
 	// failure marker, never the encrypted bytes.
 	if (!envelope) return undecryptableMessage(message, 'envelope_did_not_parse', 'failed-check');
+	// Nothing can be checked here, so nothing has failed a check, and the server need not be asked.
+	if (!canKeepKeys()) return undecryptableMessage(message, 'no_webcrypto', 'no-key');
 	try {
 		if (envelope.room !== channelId) throw new Error('Encrypted message room mismatch.');
 		const senderUserId = normalizeMessageUserId(message.userId);

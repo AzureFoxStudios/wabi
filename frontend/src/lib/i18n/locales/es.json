@@ -588,7 +588,11 @@
     "new_kicker": "Nuevos",
     "sending": "Enviando…",
     "download_file": "Descargar {name}",
-    "opening_encrypted": "Abriendo este mensaje"
+    "opening_encrypted": "Abriendo este mensaje",
+    "no_crypto_send": "Este navegador no puede cifrar aquí, porque la dirección empieza por http. No se ha enviado nada.",
+    "no_crypto_edit": "Este navegador no puede cifrar aquí, porque la dirección empieza por http. El mensaje no ha cambiado.",
+    "no_crypto_locked_text": "Tiene cifrado experimental, y eso no funciona en una dirección que empieza por http. Usa un dispositivo en el que ya la hayas leído: uno nuevo solo abre lo que se envíe después de añadirlo.",
+    "no_crypto_browser": "A este navegador le falta lo que necesita el cifrado experimental. Usa otro navegador o la app de Wabi en un ordenador."
   },
   "context_menu": {
     "aria_label": "Acciones del mensaje",
@@ -1372,7 +1376,9 @@
     "route_server": "A través de este servidor",
     "route_direct": "Directa (entre pares)",
     "empty_title": "No estás en una llamada",
-    "empty_body": "Únete a una sala de voz desde la barra lateral o desde la lista de abajo."
+    "empty_body": "Únete a una sala de voz desde la barra lateral o desde la lista de abajo.",
+    "no_mic_http": "Aquí no hay llamadas: un navegador solo da el micrófono a una dirección https, y esta empieza por http. La app de Wabi en un ordenador sí puede llamar.",
+    "no_mic_browser": "Este navegador no le da a Wabi ni micrófono ni cámara. Prueba otro navegador o la app de Wabi en un ordenador."
   },
   "activity": {
     "all": "Todo",
@@ -1739,6 +1745,7 @@
     "add_layer": "Añadir capa",
     "add_vector": "+ Vectorial",
     "add_paint": "+ Pintura",
+    "no_more_layers": "Una pizarra puede tener {count} capas. Elimina una para añadir otra.",
     "selected_layer": "Capa seleccionada",
     "layer_opacity_percent": "Opacidad de la capa (%)",
     "blend": "Mezcla",
@@ -8782,7 +8789,14 @@
     "latest": "Último",
     "tools": "Herramientas de la conversación",
     "open_map": "Abrir mapa",
-    "wallpaper": "Fondo de la conversación"
+    "wallpaper": "Fondo de la conversación",
+    "no_crypto_title": "Este navegador no puede cifrar aquí",
+    "no_crypto_text": "Esta dirección empieza por http. El cifrado experimental necesita https o la app de Wabi en un ordenador.",
+    "no_crypto_readable": "O envía mensajes legibles por el servidor: entonces puede leerlos quien lleva este servidor, y quizá también otros en esta Wi-Fi.",
+    "no_crypto_readable_https": "O envía mensajes legibles por el servidor: entonces puede leerlos quien lleva este servidor.",
+    "no_crypto_send": "Enviar legible por el servidor",
+    "no_crypto_sending": "Cambiando…",
+    "no_crypto_locked_title": "Este navegador no puede abrir esta conversación"
   },
   "project_tree": {
     "collapse_named": "Contraer {name}",
@@ -10434,7 +10448,7 @@
     "intro_admins": "Los administradores te ayudan a llevar el servidor. Solo tú nombras a un administrador, así que también puedes decidir esto más tarde.",
     "intro_moderators": "Los moderadores cuidan las salas en el día a día y están por debajo de los administradores.",
     "intro_guests": "Los invitados son visitantes sin cuenta. Si pueden entrar o no se decide en {place}.",
-    "intro_bots": "Los bots son cuentas para programas. Un servidor nuevo tiene uno, hermes-bot, que no hace nada hasta que le conectes un programa.",
+    "intro_bots": "Los bots son cuentas para programas. Un servidor nuevo no tiene ninguno hasta que añadas uno.",
     "about_staff_peer_actions": "Desactivado: un administrador no puede silenciar ni suspender a otro administrador ni quitarle el rol; solo tú puedes. Activado: pueden hacérselo entre ellos, nunca a ti.",
     "about_channel_deletion": "Eliminar un canal lo quita, con sus mensajes, para todos, y la aplicación no puede recuperarlo.",
     "about_word_filters_for_admins": "Los filtros de palabras actúan sobre mensajes con palabras que apuntas en {place}. Un servidor nuevo no tiene ninguno, así que esto importa cuando añadas alguno.",

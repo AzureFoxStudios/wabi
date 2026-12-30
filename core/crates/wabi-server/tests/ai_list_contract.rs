@@ -169,7 +169,7 @@ async fn a_member_cannot_undo_read_only_for_their_own_ai() {
 async fn the_table_has_every_kind_of_ai_and_ends_each_the_right_way() {
     let w = world().await;
     let (helper, hers) = (w.bot("helper", &[&w.project]).await, ai_of(&w, w.hana, "robin", &[&w.project]).await);
-    // The account the server makes for itself is no AI anybody connected.
+    // The account servers made for themselves until December 2026 is no AI anybody connected.
     let hermes = w.bot("hermes-bot", &[]).await;
     let row = |rows: &[Value], bot: &Bot| rows.iter().find(|row| row["botUserId"] == bot.id).cloned();
     let rows = ais(&w).await;
@@ -198,6 +198,19 @@ async fn the_table_has_every_kind_of_ai_and_ends_each_the_right_way() {
     assert_eq!(reads(&w, &helper.key, &w.project).await, 401);
     let rows = ais(&w).await;
     assert!(row(&rows, &hers).is_none() && row(&rows, &helper).is_none(), "{rows:?}");
+}
+
+/// A new server has no such account, and still the owner makes no bot with its name.
+#[tokio::test]
+async fn no_new_bot_gets_the_name_servers_once_gave_their_own() {
+    let w = world().await;
+    let accounts = async || w.call(Method::GET, "/users", &w.person(w.owner), Value::Null).await.1.as_array().unwrap().len();
+    let before = accounts().await;
+    for name in ["hermes-bot", " Hermes-Bot ", "\u{ff48}ermes-bot", "hermes-b0t"] {
+        let (status, answer) = w.proven(Method::POST, "/bot/create", json!({"username": name})).await;
+        assert_eq!((status, &answer["error"]), (400, &json!("Username already taken")));
+    }
+    assert_eq!(accounts().await, before);
 }
 
 /// Switched off is gone from the table, also a member's. It cannot be switched on again, so its

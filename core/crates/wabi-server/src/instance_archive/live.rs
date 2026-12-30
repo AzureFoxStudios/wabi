@@ -379,7 +379,7 @@ pub(crate) fn export_frozen(
         bail!("active signing secret cannot round-trip the persisted resolver");
     }
     if input.metadata.bootstrap_fingerprint
-        != wabidb::replication::replica_fingerprint(input.root_key)
+        != wabidb::fingerprint::replica_fingerprint(input.root_key)
         || input
             .metadata
             .server_config
@@ -573,15 +573,45 @@ pub(super) fn read_metadata(reader: &mut impl Read) -> Result<LiveCheckpointMeta
     Ok(metadata)
 }
 
+/// The position of a restored projection snapshot, after a look at its shape:
+/// a plain file with a list of indexes, each of them there once.
+fn projection_watermark(path: &Path) -> Result<u64> {
+    let metadata = fs::symlink_metadata(path).context("projection snapshot is missing")?;
+    if !metadata.is_file() {
+        bail!("projection snapshot must be a regular file");
+    }
+    let record: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
+    let indexes = record
+        .get("indexes")
+        .and_then(|value| value.as_array())
+        .context("projection snapshot has no index list")?;
+    let mut names = HashSet::new();
+    for item in indexes {
+        let Some([name, entries]) = item.as_array().map(Vec::as_slice) else {
+            bail!("invalid projection index pair");
+        };
+        if !entries.is_array() {
+            bail!("invalid projection index entries");
+        }
+        if !names.insert(name.as_str().context("invalid projection index name")?) {
+            bail!("duplicate projection index name");
+        }
+    }
+    record
+        .get("watermark")
+        .and_then(|value| value.as_u64())
+        .context("projection snapshot has no watermark")
+}
+
 pub(super) fn seal_inactive_restore(stage: &Path, metadata: &LiveCheckpointMetadata) -> Result<()> {
     let data = stage.join("data");
     let entries =
         wabidb::commit_index::batcher::read_all_entries(&data.join("wabidb/global/commit-index"))?;
     let position = entries.last().map(|e| e.commit_seq).unwrap_or(0);
-    let (watermark, _) = canonical_projection_snapshot(&data)?;
+    let watermark = projection_watermark(&data.join("wabidb/projections/snapshot.json"))?;
     if position != metadata.applied_commit_seq
         || watermark != position
-        || wabidb::replication::commit_prefix_fingerprint(&entries, position)
+        || wabidb::fingerprint::commit_prefix_fingerprint(&entries, position)
             != metadata.commit_prefix_fingerprint
     {
         bail!("restored live checkpoint position/prefix disagrees with metadata");
@@ -590,7 +620,7 @@ pub(super) fn seal_inactive_restore(stage: &Path, metadata: &LiveCheckpointMetad
     let root: [u8; 32] = hex::decode(root.trim())?
         .try_into()
         .map_err(|_| anyhow::anyhow!("invalid restored root key"))?;
-    if wabidb::replication::replica_fingerprint(&root) != metadata.bootstrap_fingerprint
+    if wabidb::fingerprint::replica_fingerprint(&root) != metadata.bootstrap_fingerprint
         || metadata
             .server_config
             .get("jwt_secret")

@@ -104,16 +104,12 @@ const ROUTES: &[Line] = &[
     (Owner, "DELETE", "/server-center/reports/{report_id}/evidence", ""),
     (Admin, "GET", "/server-center/storage", ""),
     (Owner, "DELETE", "/server-center/storage/{filename}", ""),
-    // Helper machines and the experimental standby.
+    // Helper machines.
     (Admin, "GET", "/nodes", ""),
     (Admin, "GET", "/nodes/media-advertisements", ""),
     (Admin, "GET", "/nodes/pairing-tokens", ""),
     (Admin, "POST", "/nodes/pairing-tokens", r#"{"capabilities":["cpu_worker"],"label":"l"}"#),
     (Admin, "POST", "/nodes/{node_id}/revoke", "{}"),
-    (Admin, "POST", "/standby/promote", "{}"),
-    (Admin, "POST", "/standby/snapshots/export", r#"{"recipientNodeId":"n"}"#),
-    (Admin, "POST", "/standby/snapshots/import", "{}"),
-    (Admin, "GET", "/standby/status", ""),
     (Admin, "GET", "/jobs", ""),
     (Admin, "POST", "/jobs/{job_id}/cancel", "{}"),
     (Admin, "GET", "/media/rooms", ""),
@@ -156,13 +152,12 @@ const ROUTES: &[Line] = &[
 ];
 
 /// Under these a route is staff's unless `NOT_STAFF` says why it is not.
-const FENCED: &[&str] = &["/admin/", "/server-center/", "/nodes", "/standby", "/invites", "/jobs"];
+const FENCED: &[&str] = &["/admin/", "/server-center/", "/nodes", "/invites", "/jobs"];
 const NOT_STAFF: &[(&str, &str, &str)] = &[
     ("PUT", "/admin/service-access", "needs a revision read before; tests/service_access_contract.rs"),
     ("POST", "/nodes/join", "a helper with a pairing code"),
     ("POST", "/nodes/{node_id}/heartbeat", "a helper with its own secret"),
     ("POST", "/nodes/{node_id}/media-advertisement", "a helper with its own secret; tests/helper_resource_security_contract.rs"),
-    ("POST", "/standby/snapshots", "a standby helper with its own secret; tests/helper_admin_auth_contract.rs"),
     ("POST", "/jobs", "members may hand in some jobs; tests/helper_resource_security_contract.rs"),
     ("POST", "/jobs/claim", "a helper with its own secret"),
     ("POST", "/jobs/{job_id}/result", "a helper with its own secret"),

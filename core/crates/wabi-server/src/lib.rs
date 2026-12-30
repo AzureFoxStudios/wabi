@@ -45,17 +45,10 @@ pub mod forum_votes;
 pub mod guest_departure;
 pub(crate) mod guest_visibility;
 pub mod helper_api;
-pub mod instance_sidecars;
 pub mod instance_operations;
 pub mod instance_checkpoint;
 pub mod checkpoint_jobs;
 pub mod game_rooms;
-#[cfg(target_os = "linux")]
-pub mod recovery_peer_jobs;
-#[cfg(target_os = "linux")]
-pub mod recovery_node;
-#[cfg(target_os = "linux")]
-pub(crate) mod recovery_publication_jobs;
 pub mod instance_archive;
 pub(crate) mod helper_client;
 pub mod jobs;
@@ -77,7 +70,6 @@ pub mod private_file_removal;
 pub mod push_store;
 pub mod rate_limit;
 pub(crate) mod room_news;
-pub mod replication_transport;
 pub mod secret_compare;
 pub mod secrets;
 pub mod seen_files;
@@ -85,7 +77,6 @@ pub mod sidecar_store;
 pub mod small_copies;
 pub mod small_files;
 pub mod socketio;
-pub mod standby;
 pub mod startup;
 pub mod state;
 pub mod upload_links;
@@ -94,11 +85,10 @@ pub mod upload_uses;
 pub mod web_push;
 pub mod websocket;
 pub mod writing_limits;
-// Test binaries only: the one wabi-consensus fork gate source, included
-// rather than copied or exported. This crate's test child spawns and the
-// flock acquisitions racing them go through it (see that file).
+// Test binaries only: this crate's test child spawns and the flock
+// acquisitions racing them go through it (see that file).
 #[cfg(test)]
-#[path = "../../wabi-consensus/src/fork_gate.rs"]
+#[path = "../tests/fixtures/fork_gate.rs"]
 mod fork_gate;
 // Test binaries only: the Engine.IO polling reader the integration tests use,
 // included so the unit-test socket fixture reads the connect answer with the
