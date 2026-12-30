@@ -112,6 +112,15 @@ impl Place<'_> {
 
 impl Drop for Place<'_> {
     fn drop(&mut self) {
+        // Those that were told by now are left out, or a room in which nothing can be
+        // saved would keep all its failed messages in one long row.
+        while let Some(Before(told)) = &mut self.before {
+            match told.try_recv() {
+                Ok(earlier) => self.before = earlier,
+                Err(oneshot::error::TryRecvError::Closed) => self.before = None,
+                Err(oneshot::error::TryRecvError::Empty) => break,
+            }
+        }
         if let Some(told) = self.told.take() {
             let _ = told.send(self.before.take());
         }
@@ -1068,6 +1077,19 @@ mod tests {
         last.comes().await;
         drop(last);
         assert!(gate.try_write().is_ok());
+
+        let slow = hand_over().await;
+        for _ in 0..1000 {
+            drop(hand_over().await);
+        }
+        let mut waits = 0;
+        let mut before = line.lock().await.take();
+        while let Some(Before(mut told)) = before.take() {
+            waits += 1;
+            before = told.try_recv().ok().flatten();
+        }
+        assert_eq!(waits, 2, "the last failed one and the slow one, not a thousand");
+        drop(slow);
     }
 
     #[test]
