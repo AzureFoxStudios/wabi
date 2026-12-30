@@ -808,12 +808,17 @@ async fn on_call_recording_set_active(
 
     if !active {
         let socket_id = socket.id.to_string();
+        recording_over(&stable_id, &recording_id);
         let earlier = recording_presence_take_over(&socket_id, &stable_id, &recording_id);
         for mut entry in recording_presence_stop(&socket_id, &recording_id).into_iter().chain(earlier) {
             let told = std::mem::take(&mut entry.told);
             broadcast_recording_presence(&io, &entry, false, told).await;
         }
         let _ = ack.send(&json!({"ok": true}));
+        return;
+    }
+    if recording_is_over(&stable_id, &recording_id) {
+        let _ = ack.send(&json!({"ok": false, "error": "this recording is over"}));
         return;
     }
 
@@ -912,7 +917,9 @@ async fn on_call_recording_set_active(
         return;
     }
     recording_presence_keep_told(&socket_id, audience.clone());
-    broadcast_recording_presence(&io, &entry, true, audience.clone()).await;
+    let untold = broadcast_recording_presence(&io, &entry, true, audience.clone()).await;
+    let untold = untold_in_the_call(&state, &entry, untold).await;
+    let recording_id = entry.recording_id.clone();
     // What an earlier announcement named and this one doesn't (another room,
     // group → channel) ends for everyone who was told it started, so no stale
     // REC badge survives. The rest of them stay among those a stop will reach.
@@ -942,7 +949,97 @@ async fn on_call_recording_set_active(
     // The page goes by this: a server that doesn't say it takes the sign down as
     // soon as the connection drops, and tells nobody who comes in later.
     // The rooms are those whose people were told: the page may know of one more.
-    let _ = ack.send(&json!({"ok": true, "signLastsMs": recording_sign_outlives_connection().as_millis() as u64, "rooms": now.map(|now| now.channel_ids)}));
+    let answer = move |rooms: Vec<String>| {
+        let _ = ack.send(&json!({"ok": true, "signLastsMs": recording_sign_outlives_connection().as_millis() as u64, "rooms": rooms}));
+    };
+    if untold.is_empty() { return answer(now.map(|now| now.channel_ids).unwrap_or_default()); }
+    // Somebody in the call has a line that is stuck. The answer waits a little for
+    // them, but not in here, where others wait for this event to be over.
+    tokio::spawn(async move {
+        let until = Instant::now() + UNTOLD_WAIT;
+        while Instant::now() < until && untold.iter().any(still_untold) { tokio::time::sleep(Duration::from_millis(100)).await; }
+        let Some(now) = recording_presence_get(&socket_id).filter(|now| now.recording_id == recording_id) else {
+            let _ = ack.send(&json!({"ok": false, "error": "this recording is over"}));
+            return;
+        };
+        let mut rooms = now.channel_ids;
+        let missing: Vec<&Untold> = untold.iter().filter(|one| still_untold(one)).collect();
+        rooms.retain(|room| !missing.iter().any(|one| one.channel == *room));
+        if missing.is_empty() || !rooms.is_empty() { return answer(rooms); }
+        warn!("[sio] a recording waits: somebody in the call cannot be reached");
+        let _ = ack.send(&json!({"ok": false, "error": "not everybody could be told"}));
+    });
+}
+
+/// How long the answer to a start waits for those who could not be told at once.
+/// The page gives up after ten seconds (`SIGN_ANSWER_MS`).
+const UNTOLD_WAIT: Duration = Duration::from_secs(4);
+
+/// A device that could not be told whether `recorder` records `channel`: too much
+/// waits in its line already, and the library drops what comes on top. It is told
+/// as soon as there is room (`tell_when_there_is_room`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Untold {
+    device: String,
+    person: String,
+    recorder: String,
+    scope: String,
+    channel: String,
+}
+
+fn untold_devices() -> std::sync::MutexGuard<'static, HashSet<Untold>> {
+    static UNTOLD: std::sync::OnceLock<std::sync::Mutex<HashSet<Untold>>> = std::sync::OnceLock::new();
+    UNTOLD.get_or_init(Default::default).lock().expect("untold devices lock")
+}
+
+fn still_untold(one: &Untold) -> bool { untold_devices().contains(one) }
+
+/// Tell one device. False when its line is full.
+fn emit_recording_presence(device: &SocketRef, entry: &RecordingPresenceEntry, channel_id: Option<&str>, active: bool) -> bool {
+    !matches!(device.emit("call-recording-presence-changed", &recording_presence_payload(entry, channel_id, active)),
+        Err(SendError::Socket(SocketError::InternalChannelFull)))
+}
+
+/// Tries again until the device is told or gone. What it is told is how things are
+/// by then, not what was missed.
+fn tell_when_there_is_room(device: SocketRef, entry: &RecordingPresenceEntry, channel_id: Option<&str>, person: &str) -> Untold {
+    let one = Untold {
+        device: device.id.to_string(),
+        person: person.to_string(),
+        recorder: entry.stable_id.clone(),
+        scope: entry.scope.clone(),
+        channel: channel_id.unwrap_or("").to_string(),
+    };
+    if untold_devices().insert(one.clone()) {
+        let (one, entry, channel_id) = (one.clone(), entry.clone(), channel_id.map(String::from));
+        tokio::spawn(async move {
+            while device.connected() && still_untold(&one) {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                recording_presence_now(&entry, &one.channel, &one.person, |active| {
+                    if emit_recording_presence(&device, &entry, channel_id.as_deref(), active) { untold_devices().remove(&one); }
+                });
+            }
+            untold_devices().remove(&one);
+        });
+    }
+    one
+}
+
+/// Those of `untold` that are in the recorded call themselves. Another device of
+/// the same person, asleep in a pocket, holds nothing up.
+async fn untold_in_the_call(state: &SioState, entry: &RecordingPresenceEntry, untold: Vec<(SocketRef, Untold)>) -> Vec<Untold> {
+    if untold.is_empty() { return Vec::new(); }
+    let voice = state.voice_channels.read().await;
+    let groups = state.group_call_sessions.read().await;
+    untold.into_iter().filter(|(device, one)| {
+        if one.person == entry.stable_id { return false; }
+        if entry.scope == "direct" {
+            return device.extensions.get::<Answered>().is_some_and(|answered| answered.0 == entry.stable_id)
+                || device.extensions.get::<Ringing>().is_some_and(|ringing| ringing.0 == entry.stable_id);
+        }
+        voice.get(&one.channel).is_some_and(|members| members.iter().any(|member| member.socket_id == one.device))
+            || groups.get(&one.channel).is_some_and(|group| group.connected_participants.contains_socket(&one.person, &one.device))
+    }).map(|(_, one)| one).collect()
 }
 
 /// Tell somebody who has just come into a voice room or group call who is
@@ -951,7 +1048,7 @@ async fn on_call_recording_set_active(
 async fn tell_who_records(io: &SocketIo, channel_id: &str, socket_id: &str, stable_id: &str) {
     let Some(target) = io.sockets().into_iter().find(|socket| socket.id.to_string() == socket_id) else { return; };
     recording_presence_enter(channel_id, stable_id, |entry| {
-        let _ = target.emit("call-recording-presence-changed", &recording_presence_payload(entry, Some(channel_id), true));
+        if !emit_recording_presence(&target, entry, Some(channel_id), true) { tell_when_there_is_room(target.clone(), entry, Some(channel_id), stable_id); }
     });
 }
 
@@ -988,13 +1085,15 @@ fn recording_presence_payload(entry: &RecordingPresenceEntry, channel_id: Option
 
 /// Fan out one recording-state change, for each channel to the people `told` of
 /// it and to the recorder's own devices. The recorder's own room is always in the
-/// list, so this never becomes a namespace-wide emit.
+/// list, so this never becomes a namespace-wide emit. Gives back the devices that
+/// could not be told yet.
 async fn broadcast_recording_presence(
     io: &SocketIo,
     entry: &RecordingPresenceEntry,
     active: bool,
     mut told: RecordingTold,
-) {
+) -> Vec<(SocketRef, Untold)> {
+    let mut untold = Vec::new();
     let channels: Vec<Option<&str>> = if entry.scope == "direct" { vec![None] } else { entry.channel_ids.iter().map(|id| Some(id.as_str())).collect() };
     for channel_id in channels {
         let mut rooms = told.remove(channel_id.unwrap_or("")).unwrap_or_default();
@@ -1007,15 +1106,15 @@ async fn broadcast_recording_presence(
                 rooms.retain(|room| !still.contains(room));
             }
         }
-        if rooms.is_empty() { continue; }
-        let _ = io
-            .to(rooms.into_iter().collect::<Vec<_>>())
-            .emit(
-                "call-recording-presence-changed",
-                &recording_presence_payload(entry, channel_id, active),
-            )
-            .await;
+        for person in rooms {
+            for device in io.within(person.clone()).sockets() {
+                if emit_recording_presence(&device, entry, channel_id, active) { continue; }
+                let one = tell_when_there_is_room(device.clone(), entry, channel_id, &person);
+                untold.push((device, one));
+            }
+        }
     }
+    untold
 }
 
 /// The other people in the recorded call: everybody in each recorded channel, or

@@ -5,7 +5,7 @@
 
 import { isDesktopTauri } from './tauri-platform';
 import { callAudioRecordStream } from './callAudioGraph';
-import type { CallRecordingMode, CallRecordingPreset, CallRecordingSnapshot, RecordingAudioInput } from './callRecordingTypes';
+import type { CallRecordingMode, CallRecordingPreset, CallRecordingSnapshot, FinishedRecording, RecordingAudioInput } from './callRecordingTypes';
 
 export function extensionFromMimeType(mode: CallRecordingMode, mimeType: string): string {
 	if (mimeType.includes('mp4')) return mode === 'audio' ? 'm4a' : 'mp4';
@@ -55,6 +55,14 @@ export function hashString(value: string): number {
 export function colorFromLabel(label: string): string {
 	const colors = ['#2d5bff', '#0ea5a3', '#e17b2d', '#8b5cf6', '#dc2626', '#16a34a', '#ca8a04'];
 	return colors[hashString(label) % colors.length];
+}
+
+/**
+ * May the browser's copy go when the next recording begins? Of a recording that a crash cut off, the file
+ * in the folder can lack the last pieces, so there the copy stays until the person closes the card.
+ */
+export function copyMayGo(recording: Pick<FinishedRecording, 'files' | 'leftBehind'>): boolean {
+	return recording.files.every((file) => file.saved && !(recording.leftBehind && file.path));
 }
 
 export function triggerBrowserDownload(blob: Blob, fileName: string): void {

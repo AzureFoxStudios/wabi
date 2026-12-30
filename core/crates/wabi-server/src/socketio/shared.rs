@@ -2,7 +2,7 @@
 //
 // Implements the wabi-protocol event surface expected by the Svelte frontend.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -12,7 +12,7 @@ use socketioxide::{
     extract::{AckSender, Data, SocketRef, State},
     handler::ConnectHandler,
     layer::SocketIoLayer,
-    SocketIo,
+    SendError, SocketError, SocketIo,
 };
 use tokio::sync::{Mutex as TokioMutex, RwLock};
 use tracing::{info, warn};

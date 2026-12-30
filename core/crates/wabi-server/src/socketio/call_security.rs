@@ -215,6 +215,36 @@ fn recording_presence_map() -> &'static std::sync::RwLock<HashMap<String, Record
 /// Only for tests, where many servers share one process.
 pub fn recording_presence_forget_all() {
     recording_presence_map().write().expect("recording presence lock").clear();
+    recordings_stopped().lock().expect("stopped recordings lock").clear();
+}
+
+/// The recordings that were stopped lately, by person and the page's name for it.
+fn recordings_stopped() -> &'static std::sync::Mutex<VecDeque<(String, String)>> {
+    static STOPPED: std::sync::Mutex<VecDeque<(String, String)>> = std::sync::Mutex::new(VecDeque::new());
+    &STOPPED
+}
+
+/// A recording that was stopped never begins again: a start that arrives after its
+/// own stop would put up a sign that nobody takes down.
+pub fn recording_is_over(stable_id: &str, recording_id: &str) -> bool {
+    recordings_stopped().lock().expect("stopped recordings lock").iter().any(|(person, id)| person == stable_id && id == recording_id)
+}
+
+pub fn recording_over(stable_id: &str, recording_id: &str) {
+    if recording_id.is_empty() || recording_is_over(stable_id, recording_id) { return; }
+    let mut stopped = recordings_stopped().lock().expect("stopped recordings lock");
+    if stopped.len() >= 1000 { stopped.pop_front(); }
+    stopped.push_back((stable_id.to_string(), recording_id.to_string()));
+}
+
+/// Say to `person` how it is at this moment: whether the recorder of `entry`
+/// records `channel_id` with them told of it. `tell` runs under the lock, so a
+/// later start or stop is said after it.
+pub fn recording_presence_now(entry: &RecordingPresenceEntry, channel_id: &str, person: &str, tell: impl FnOnce(bool)) {
+    let map = recording_presence_map().read().expect("recording presence lock");
+    tell(map.values().any(|other| other.stable_id == entry.stable_id && other.scope == entry.scope
+        && (entry.scope == "direct" || other.channel_ids.iter().any(|id| id == channel_id))
+        && (person == entry.stable_id || other.told.get(channel_id).is_some_and(|people| people.contains(person)))));
 }
 
 /// Remember/replace a socket's active recording. Returns the previous entry

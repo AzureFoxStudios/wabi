@@ -233,6 +233,12 @@ impl SocketClient {
         .await;
     }
 
+    /// Emit and wait for the server's answer to it.
+    async fn asked(&mut self, name: &str, payload: Value) -> Value {
+        Self::transport(&self.app, Method::POST, &self.path(), format!("427{}", json!([name, payload]))).await;
+        self.event("answer 7").await
+    }
+
     async fn event(&mut self, name: &str) -> Value {
         self.event_within(name, EVENT_DEADLINE).await
     }
@@ -271,6 +277,9 @@ impl SocketClient {
                 for packet in result.split('\u{1e}') {
                     if let Some(event) = packet.strip_prefix("42") {
                         self.events.push(serde_json::from_str(event).unwrap());
+                    } else if let Some(answer) = packet.strip_prefix("437") {
+                        let answer: Value = serde_json::from_str(answer).unwrap();
+                        self.events.push(json!(["answer 7", answer[0]]));
                     } else if packet == "2" {
                         Self::transport(&self.app, Method::POST, &self.path(), "3".into()).await;
                     }
@@ -3460,6 +3469,56 @@ async fn a_direct_recording_is_told_to_the_person_in_that_call() {
     computer.barrier().await;
     elsewhere.barrier().await;
     assert!(!elsewhere.events.iter().any(|event| event[0] == CHANGED), "told of a call they are not in");
+}
+
+/// Somebody in the call has a line that takes nothing more: nothing is recorded before they are told.
+/// Afterwards they are told how things are by then. And a stop that came first keeps its start out.
+#[tokio::test]
+async fn a_recording_waits_for_somebody_who_cannot_be_told() {
+    let _alone = no_other_recordings().await;
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, owner, _) = accounts(&state).await;
+    let room = state.wdb.create_channel("slow room", ChannelKind::Voice, owner, false).await.unwrap();
+    state.wdb.add_channel_member(&room, member, MemberRole::Member).await.unwrap();
+    let app = app(&state);
+    let other_token = jwt(&state, &claims(owner, false));
+    let mut recorder = SocketClient::connect(&app, &jwt(&state, &claims(member, false))).await;
+    let mut other = SocketClient::connect(&app, &other_token).await;
+    // A second device of the other person, which is not in the call and never fetches anything.
+    let _asleep = SocketClient::connect(&app, &other_token).await;
+    for client in [&mut recorder, &mut other] {
+        client.emit("voice-channel-join", json!({"channelId": room})).await;
+        client.event("voice-channel-admitted").await;
+    }
+    const CHANGED: &str = "call-recording-presence-changed";
+    let record = |id: &str, active: bool| json!({"active": active, "scope": "channel", "recordingId": id});
+
+    // Nobody fetches for `other` meanwhile, so its line fills up.
+    let mut answer = json!(null);
+    for _ in 0..200 {
+        answer = recorder.asked("call-recording-set-active", record("one", true)).await;
+        if answer["ok"] != true { break; }
+        recorder.events.clear();
+    }
+    assert_eq!((&answer["ok"], &answer["error"]), (&json!(false), &json!("not everybody could be told")), "{answer}");
+    assert_eq!(recorder.asked("call-recording-set-active", record("one", false)).await["ok"], true);
+    // Many old ones were waiting. The last word is that nobody records.
+    async fn last_word(client: &mut SocketClient, active: bool) {
+        for _ in 0..20 {
+            client.barrier().await;
+            if client.events.iter().rev().find(|event| event[0] == CHANGED).is_some_and(|event| event[1]["active"] == active) { return; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("the last word is not {active}: {:?}", client.events.last());
+    }
+    last_word(&mut other, false).await;
+
+    assert_eq!(recorder.asked("call-recording-set-active", record("one", true)).await["error"], "this recording is over");
+    // The line is free again. The device that sleeps still can't be told, and holds nothing up.
+    let answer = recorder.asked("call-recording-set-active", record("two", true)).await;
+    assert_eq!((&answer["ok"], &answer["rooms"]), (&json!(true), &json!([room])), "{answer}");
+    last_word(&mut other, true).await;
 }
 
 /// Which recordings run is remembered once per process, and every test server calls its first room

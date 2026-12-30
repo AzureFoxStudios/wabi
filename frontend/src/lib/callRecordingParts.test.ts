@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { dateForFileName, extensionFromMimeType, recordingFileName } from './callRecordingUtils';
+import { copyMayGo, dateForFileName, extensionFromMimeType, recordingFileName } from './callRecordingUtils';
 import { mimeCandidates, PRESETS, type CallRecordingSnapshot } from './callRecordingTypes';
 import { KEEP_UNSAVED_MS, sortLeft, type KeptRecording } from './callRecordingKeep';
 import { placeTiles, whoIsInThePicture } from './callRecordingVideo';
@@ -57,6 +57,15 @@ describe('what a closed page left behind', () => {
 	test('without locks, a recording that got a piece just now is still running', () => {
 		expect(sortLeft([note('running', { lastAt: now - 2_000 })], 'me', now, null)).toEqual({ offer: [], drop: [] });
 	});
+});
+
+test('the next recording only clears what is surely in a file', () => {
+	const file = { id: 'a', fileName: 'a.webm', blob: new Blob(), path: null, saved: true };
+	expect(copyMayGo({ leftBehind: false, files: [file, { ...file, path: '/a.webm' }] })).toBe(true);
+	expect(copyMayGo({ leftBehind: false, files: [file, { ...file, saved: false }] })).toBe(false);
+	// The app stopped in the middle: the file in the folder may lack the end.
+	expect(copyMayGo({ leftBehind: true, files: [{ ...file, path: '/a.webm' }] })).toBe(false);
+	expect(copyMayGo({ leftBehind: true, files: [file] })).toBe(true);
 });
 
 describe('the picture', () => {

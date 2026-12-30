@@ -18,7 +18,7 @@ import { createCallRecorder, NotInCall, RecordingCancelled, type RecordedCall, t
 import { CallRecordingSession, type SavedRecording } from './callRecordingSession';
 import { NoRoom } from './callRecordingFile';
 import { getCurrentSnapshot, recordedCall, recordedCallName, recordingSources } from './callRecordingSnapshot';
-import { getDefaultMode, getDefaultPreset, triggerBrowserDownload } from './callRecordingUtils';
+import { copyMayGo, getDefaultMode, getDefaultPreset, triggerBrowserDownload } from './callRecordingUtils';
 import { unlockAudioContext } from './callRecordingAudio';
 import { lengthSpotIn, withLength } from './webmLength';
 import { dropKept, keptBlob, leftRecordings, markSaved, type KeptRecording } from './callRecordingKeep';
@@ -221,7 +221,7 @@ function handedOver(id: string, asDownload: boolean): void {
 
 /** Saved ones are only here for "save again" and for the recordings room. */
 function letGoOfSaved(): void {
-	for (const one of get(finishedRecordings)) if (one.files.every((file) => file.saved)) void forgetRecording(one);
+	for (const one of get(finishedRecordings)) if (copyMayGo(one)) void forgetRecording(one);
 }
 
 /** Takes it off the card and out of the browser's storage. A file that was saved stays where it is. */
