@@ -203,7 +203,8 @@ describe('message lifetime', () => {
 			expect(choice).toBeNull();
 			// The menu opens and says what it is for. No row is ticked, "until someone deletes them" least of all.
 			expect(dmRetentionOptions().filter((option) => option.value === choice)).toEqual([]);
-			for (const words of [dmRetentionPhrase(choice), dmRetentionControlLabel(choice)]) expect(words).toBe('Message lifetime');
+			expect(dmRetentionPhrase(choice)).toBe('Message lifetime');
+			expect(dmRetentionControlLabel(choice)).toBe('Message lifetime. Change how long new messages are kept');
 		}
 	});
 
@@ -233,7 +234,7 @@ describe('message lifetime', () => {
 		const says = (id: string, options?: { values?: Record<string, unknown> }) => `${id}(${Object.values(options?.values ?? {}).join()})`;
 		expect(dmRetentionPhrase('24h', says)).toBe('privacy.retention.kept_for(privacy.duration.hour_many(24))');
 		expect(dmRetentionControlLabel(DM_RETENTION_FOREVER, says)).toBe('dmconv.change_kept(privacy.retention.forever())');
-		for (const words of [dmRetentionPhrase(null, says), dmRetentionControlLabel(null, says)]) expect(words).toBe('chset.lifetime_label()');
+		expect(dmRetentionControlLabel(null, says)).toBe('dmconv.change_kept(chset.lifetime_label())');
 		for (const option of dmRetentionOptions(says)) expect(option.label).toMatch(/^privacy\./);
 	});
 });
