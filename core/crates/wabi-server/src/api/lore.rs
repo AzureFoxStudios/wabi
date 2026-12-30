@@ -2196,16 +2196,14 @@ fn unpack_set(archive: std::fs::File, max_bytes: u64) -> Result<Option<(ChangeSe
 /// What the caller must be allowed to do for this change. `None`: a read-only mirror.
 async fn admit_change_set(state: &AppState, auth: &AuthUser, channel_id: i64, head: Option<&ChangeSetHead>) -> Result<Option<Arc<wabi_lore::LoreService>>> {
     refuse_guest_lore_file_change(state, auth)?;
+    // Covers the files taken out too: it is the check of a deletion and more.
     ensure_channel_addition(state, channel_id, auth).await?;
     if !can_asset_write_lore(state, auth.user_id).await {
         return Err(AppError::Forbidden("Lore asset uploads require at least Artist role".into()));
     }
-    if let Some(head) = head.filter(|head| head.branch.is_none()) {
-        // It is in at once, so it needs what a snapshot needs, and what deleting needs.
-        if !can_edit_lore(state, auth.user_id).await {
-            return Err(AppError::Forbidden("Lore commits require Owner/Admin/Developer role".into()));
-        }
-        if !head.remove.is_empty() { ensure_channel_contributor(state, channel_id, auth).await?; }
+    // Without a review branch it is in at once, so it needs what a snapshot needs.
+    if head.is_some_and(|head| head.branch.is_none()) && !can_edit_lore(state, auth.user_id).await {
+        return Err(AppError::Forbidden("Lore commits require Owner/Admin/Developer role".into()));
     }
     let lore = lore_service(state).await?;
     Ok((!repo_read_only(&lore, channel_id).await).then_some(lore))

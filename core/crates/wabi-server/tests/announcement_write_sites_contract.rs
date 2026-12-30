@@ -71,6 +71,7 @@ const TABLE: &[(&str, &str, Class, &str)] = &[
     ("api/incidents.rs", "create_incident", Contribution, "adds or changes something others in the room see"),
     ("api/incidents.rs", "resolve_incident", Contribution, "adds or changes something others in the room see"),
     ("api/incidents.rs", "update_incident", Contribution, "adds or changes something others in the room see"),
+    ("api/lore.rs", "admit_change_set", Contribution, "adds, changes or removes files others in the room see, a review branch included"),
     ("api/lore.rs", "admit_file_upload", Contribution, "adds or changes something others in the room see"),
     ("api/lore.rs", "admit_recording_upload", Contribution, "adds or changes something others in the room see"),
     ("api/lore.rs", "approve_review_branch", Contribution, "adds or changes something others in the room see"),

@@ -54,8 +54,12 @@ struct Repo {
 }
 
 async fn repo() -> Repo {
+    repo_in(ChannelKind::Lore).await
+}
+
+async fn repo_in(kind: ChannelKind) -> Repo {
     let w = world().await;
-    let room = w.room("Repo", ChannelKind::Lore, &[w.owner, w.admin, w.hana]).await;
+    let room = w.room("Repo", kind, &[w.owner, w.admin, w.hana]).await;
     let number = i64::from_str_radix(room.strip_prefix("ch_").unwrap(), 16).unwrap();
     let program = w.file("lore-fixture");
     fake_program::install_program(&program, PROGRAM.replace("{f}", &w.dir.path().display().to_string()));
@@ -360,6 +364,28 @@ async fn who_may_not_publish_may_still_send_for_review() {
     let stranger = r.w.person(r.w.milo);
     assert_eq!(r.send(&stranger, json!({"message": "m", "branch": "uploads/milo"}), &[("a.txt", "a2")]).await.0, 403);
     assert_eq!(r.files(), map(&[("a.txt", "a1")]));
+}
+
+/// Answer 14: in an Announcement channel only staff change anything, whatever Lore role a member has.
+#[tokio::test]
+async fn in_an_announcement_channel_only_staff_send_a_change() {
+    let r = repo_in(ChannelKind::Announcement).await;
+    let start: &[(&str, &str)] = &[("a.txt", "a1"), ("b.txt", "b1")];
+    assert_eq!(r.send(&r.w.person(r.w.owner), json!({"message": "start"}), start).await.0, 200);
+    r.w.state.lore_roles.upsert(wabi_server::lore_roles::LoreRoleDef { id: "maker".into(), name: "maker".into(), description: String::new(), capabilities: vec!["lore.stage".into(), "lore.commit".into()] }).unwrap();
+    role(&r.w, r.w.hana, "maker").await;
+    let hana = r.w.person(r.w.hana);
+    let tries: [(Value, &[(&str, &str)]); 3] = [
+        (json!({"message": "m"}), &[("a.txt", "a2")]),
+        (json!({"message": "m", "remove": ["b.txt"]}), &[]),
+        (json!({"message": "m", "branch": "uploads/hana"}), &[("a.txt", "a2")]),
+    ];
+    for (head, files) in tries {
+        let (status, said) = r.send(&hana, head.clone(), files).await;
+        assert_eq!(status, 403, "{head}: {said}");
+        assert!(said.to_string().contains("announcement channels"), "{head}: {said}");
+    }
+    assert_eq!(r.files(), map(start));
 }
 
 /// R014.20: each deletion took the place of the one before in the history.
