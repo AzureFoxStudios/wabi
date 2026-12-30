@@ -165,12 +165,19 @@
 	/** The field the last text didn't fit into. */
 	let full = $state<'title' | 'body' | null>(null);
 	function write(event: { currentTarget: HTMLInputElement | HTMLTextAreaElement; isComposing?: boolean }, field: 'title' | 'body') {
-		const input = event.currentTarget, cut = typed(current?.[field] ?? '', input.value, LIMITS[field]);
+		const input = event.currentTarget, cut = typed(current?.[field] ?? '', input.value, LIMITS[field]), changed = input.value !== (current?.[field] ?? '');
 		// A letter that is still being put together (Chinese, Korean) is judged when it is finished.
 		if (cut && event.isComposing) return;
 		if (cut) { input.value = cut.text; input.setSelectionRange(cut.caret, cut.caret); }
-		full = cut ? field : null;
+		// Some browsers report the end of a composed letter twice. The sentence stays until something changes.
+		if (cut || changed) full = cut ? field : null;
 		changeText(field, input.value);
+	}
+	function writeProposed(event: { currentTarget: HTMLInputElement | HTMLTextAreaElement; isComposing?: boolean }, slide: { title: string; body: string }, field: 'title' | 'body') {
+		const input = event.currentTarget, cut = typed(slide[field], input.value, LIMITS[field]);
+		if (cut && event.isComposing) return;
+		if (cut) { input.value = cut.text; input.setSelectionRange(cut.caret, cut.caret); }
+		slide[field] = input.value;
 	}
 	const LIMITS = { title: SLIDE_TITLE, body: SLIDE_BODY };
 	// A server from before Wabi counted characters takes less in some scripts. It is asked only when that matters.
@@ -310,7 +317,7 @@
 			try {
 				Y.applyUpdate(source, from64(value.update));
 				const data = source.getMap('data');
-				validateNative(data);
+				validateNative(data, (long) => $_('office.limits.slide_import', { values: long }));
 				await use(await createArtifact(scope, 'present', source.getText('title').toString(), (doc) => {
 					const target = doc.getMap('data');
 					target.set('schema', 1);
@@ -830,8 +837,8 @@
 						<span class="present-proposal__thumb" aria-hidden="true"><AudienceSlideView slide={{ ...slide, id: String(i) }} aspect={proposed.aspect} /></span>
 						<div class="present-proposal__fields">
 							<span class="present-proposal__num">Slide {i + 1}</span>
-							<input class="w-field" aria-label={`Proposed slide ${i + 1} title`} bind:value={slide.title} maxlength="2000" disabled={busy} />
-							<textarea class="w-field present-area present-area--short" aria-label={`Proposed slide ${i + 1} text`} bind:value={slide.body} maxlength="16000" disabled={busy}></textarea>
+							<input class="w-field" aria-label={`Proposed slide ${i + 1} title`} value={slide.title} oninput={(event) => writeProposed(event, slide, 'title')} oncompositionend={(event) => writeProposed(event, slide, 'title')} disabled={busy} />
+							<textarea class="w-field present-area present-area--short" aria-label={`Proposed slide ${i + 1} text`} value={slide.body} oninput={(event) => writeProposed(event, slide, 'body')} oncompositionend={(event) => writeProposed(event, slide, 'body')} disabled={busy}></textarea>
 						</div>
 						<div class="present-proposal__actions">
 							<Tooltip text="Move earlier" placement="left"><button type="button" class="w-ibtn w-ibtn--sm" aria-label="Move earlier" disabled={busy || i === 0} onclick={() => moveProposed(i, -1)}><Icon name="chevUp" /></button></Tooltip>
