@@ -1,0 +1,826 @@
+#!/usr/bin/env python3
+"""one-bar: a line like one bar of phone signal, between a browser (or a terminal) and a server.
+
+  one-bar 3001                 your server on port 3001. Open the address it prints instead of the server's
+  one-bar drop 15              the signal is gone now, for 15 seconds, and comes back
+  one-bar meter --reset        what went over the line since the last time, then start at zero
+
+No root needed, Linux only. The page, its files, the live connection (WebSocket), ssh: everything that
+goes through the printed address shares this one line. Open a second person's browser at the server
+itself: they have good signal.
+
+How it works: two small private networks, real TCP of the kernel at both ends, and this program as the
+only way between them. It holds back every single packet, so a lost one costs what it really costs, and
+a big download really stands in the way of a small message.
+
+  one-bar check                measures itself (about 3 minutes) and says whether it does what it says
+
+  --steady                     no hole every two minutes
+  --plain                      the server is reached without https (ssh, a home network). Otherwise every
+                               new connection pays for the https greeting too: one more round trip
+  --front '<command>'          a real web server (Caddy, nginx) at the far end, so the line ends at it and not at this program.
+                               It finds where to listen in $ONE_BAR_HERE and your server's socket file in $ONE_BAR_SERVER.
+                               With https and HTTP/2 this matters: who goes first is decided by what the web server keeps back
+  --big-host                   with --front and nginx: the far end sends like a big web host (BBR, 16 kB waiting in the kernel)
+  --line far                   the other side of the world: fast, 250 ms there and back, 1 packet in 100 lost
+  --line edge                  an old phone network (WebPageTest's "Edge" with Facebook's 1 % loss)
+  --down 100 --up 50           kbit/s
+  --trip 600 --uneven 140      ms there and back in the middle, and how much of it comes and goes
+  --loss 1                     packets lost out of 100
+  --queue 5                    seconds of data that may stand in line before the rest is thrown away
+  --hole 15/120                gone for 15 s every 120 s
+  --port 4100                  where to listen (the port after it takes drop and meter)
+  --at 4100                    for drop and meter: which line, when several run
+  --listen 0.0.0.0             let a real phone in the same network use it. Everybody in that network can then, and the
+                               server takes them all for somebody on this machine
+  --seed 1                     another number: other packets get lost
+  --log                        one line for every connection that ends
+  --json                       say the address as one line of JSON, for scripts
+
+From a browser script: one-bar.mjs next to this file. From anything else:
+GET http://127.0.0.1:4101/drop?seconds=15 and GET http://127.0.0.1:4101/meter?reset=1
+"""
+import argparse
+import collections
+import ctypes
+import fcntl
+import json
+import os
+import random
+import resource
+import shutil
+import selectors
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+# One bar: kept between two presets others measure with, Firefox's "GPRS" (50/20 kbit/s, 500 ms) and
+# WebPageTest's "Edge" (240/200 kbit/s, 840 ms). The 1 % is Facebook's "Edge, lossy". Chrome's own
+# statistics put the middle 2G phone at 70 kbit/s and 1400 ms, the middle 3G one at 700 and 270.
+LINES = {
+    'one-bar': dict(down=100, up=50, trip=600, uneven=140, loss=1, queue=5, hole='15/120'),
+    'edge': dict(down=240, up=200, trip=840, uneven=0, loss=1, queue=5, hole=''),
+    'far': dict(down=50000, up=20000, trip=250, uneven=10, loss=1, queue=0.2, hole=''),
+}
+# What an https greeting (TLS 1.3) sends: hello, answer with certificate, finished. From the second
+# connection on the certificate is left out.
+FIRST_GREETING, LATER_GREETING = (1800, 4500, 80), (2000, 1400, 80)
+
+PHONE, SERVER, PORT = '192.0.2.1', '192.0.2.2', 9
+IPV4 = 0x0800
+READ, WRITE = selectors.EVENT_READ, selectors.EVENT_WRITE
+NEWUSER, NEWNET = 0x10000000, 0x40000000
+clock = time.monotonic
+
+
+def give_up(text):
+    print(f'one-bar: {text}', file=sys.stderr)
+    sys.exit(1)
+
+
+# ---------------------------------------------------------------------------- the line
+
+
+class Way:
+    """One direction. A packet waits its turn, travels, and comes out in order, or gets lost."""
+
+    def __init__(self, name, kbit, line, dice):
+        self.name = name
+        self.speed = kbit * 1000 / 8
+        self.uneven = line.uneven / 2000
+        self.delay = line.trip / 2000 - self.uneven
+        self.loss = line.loss / 100
+        self.queue = line.queue
+        self.dice = dice
+        self.exit = None
+        self.free_at = self.last_out = self.extra = self.extra_until = 0
+        self.travelling = collections.deque()  # (comes out at, was sent at, packet)
+        self.reset()
+
+    def reset(self):
+        self.said = self.bytes = self.packets = self.lost = self.no_room = self.in_hole = 0
+
+    def enter(self, packet, now, dead):
+        self.packets += 1
+        self.bytes += len(packet)
+        if dead:
+            self.in_hole += 1
+            return
+        if self.free_at - now > self.queue:
+            self.no_room += 1
+            return
+        self.free_at = max(now, self.free_at) + len(packet) / self.speed
+        if self.dice.random() < self.loss:
+            self.lost += 1
+            return
+        if self.uneven and now > self.extra_until:
+            self.extra = self.dice.expovariate(1 / self.uneven)
+            self.extra_until = now + 0.25
+        self.last_out = max(self.last_out, self.free_at + self.delay + self.extra)
+        self.travelling.append((self.last_out, self.free_at, packet))
+
+    def leave(self, now):
+        while self.travelling and self.travelling[0][0] <= now:
+            packet = self.travelling.popleft()[2]
+            try:
+                self.exit(packet)
+            except OSError:
+                pass
+
+    def cut(self, now):
+        """The signal is gone: what was still standing in line is lost with it."""
+        through = [entry for entry in self.travelling if entry[1] <= now]
+        self.in_hole += len(self.travelling) - len(through)
+        self.travelling = collections.deque(through)
+        self.free_at = now
+
+    def meter(self):
+        return {'said': self.said, 'line': self.bytes, 'packets': self.packets, 'lost': self.lost,
+                'no_room': self.no_room, 'in_hole': self.in_hole}
+
+
+# ---------------------------------------------------------------------------- the two ends
+
+
+class Side:
+    """One socket of a pair, and what still has to be written to it."""
+
+    def __init__(self, sock, connected=True, greeting=()):
+        sock.setblocking(False)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.sock = sock
+        self.connected = connected
+        self.greeting = collections.deque(greeting)  # ('send' or 'take', bytes)
+        self.todo = bytearray()
+        self.ended = self.finish = self.shut = False
+        self.mask = 0
+
+
+class Pair:
+    """Two sockets that belong together: what one says goes to the other."""
+
+    ROOM = 32768
+
+    def __init__(self, bar, left, right, seen=None, over=None):
+        self.bar, self.left, self.right, self.seen, self.over = bar, left, right, seen, over
+        self.gone = False
+        for side in (left, right):
+            if side.connected:
+                self.greet(side)
+        self.watch()
+
+    def greet(self, side):
+        while side.greeting and side.greeting[0][0] == 'send':
+            side.todo += bytes(side.greeting.popleft()[1])
+
+    def watch(self):
+        greeted = not self.left.greeting and not self.right.greeting
+        for side, other in ((self.left, self.right), (self.right, self.left)):
+            mask = 0
+            may_read = greeted or side.greeting
+            if side.connected and not side.ended and may_read and len(other.todo) < self.ROOM:
+                mask |= READ
+            if not side.connected or side.todo or (side.finish and not side.shut):
+                mask |= WRITE
+            if mask != side.mask:
+                handler = lambda events, side=side, other=other: self.ready(side, other, events)
+                if not side.mask:
+                    self.bar.selector.register(side.sock, mask, handler)
+                elif not mask:
+                    self.bar.selector.unregister(side.sock)
+                else:
+                    self.bar.selector.modify(side.sock, mask, handler)
+                side.mask = mask
+        if self.left.shut and self.right.shut:
+            self.close()
+
+    def ready(self, side, other, events):
+        if self.gone:
+            return
+        try:
+            if events & WRITE:
+                if not side.connected:
+                    trouble = side.sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                    if trouble:
+                        raise OSError(trouble, os.strerror(trouble))
+                    side.connected = True
+                    self.greet(side)
+                if side.todo:
+                    del side.todo[:side.sock.send(side.todo)]
+                if side.finish and not side.todo and not side.shut:
+                    side.shut = True
+                    side.sock.shutdown(socket.SHUT_WR)
+            if events & READ:
+                data = side.sock.recv(65536)
+                if not data:
+                    side.ended = other.finish = True
+                while data and side.greeting:
+                    want = side.greeting[0][1]
+                    if len(data) < want:
+                        side.greeting[0] = ('take', want - len(data))
+                        data = b''
+                    else:
+                        data = data[want:]
+                        side.greeting.popleft()
+                        self.greet(side)
+                if data:
+                    other.todo += data
+                    if self.seen:
+                        self.seen(side is self.left, data)
+        except BlockingIOError:
+            pass
+        except OSError:
+            self.close()
+            return
+        self.watch()
+
+    def close(self):
+        if self.gone:
+            return
+        self.gone = True
+        for side in (self.left, self.right):
+            if side.mask:
+                self.bar.selector.unregister(side.sock)
+            side.sock.close()
+        if self.over:
+            self.over()
+
+
+class Bar:
+    def __init__(self, options, target):
+        self.options, self.target = options, target
+        self.front = self.folder = None
+        self.selector = selectors.DefaultSelector()
+        self.connections = {}
+        self.order = []
+        self.first_contact = None
+        self.dead_until = 0
+        self.next_hole = None
+        self.greeted_before = False
+        self.since = clock()
+        self.waiting_for_target = collections.deque()
+
+    # -- setting up
+
+    def listen(self):
+        wanted = self.options.port
+        for port in [wanted] if wanted else range(4100, 4200, 2):
+            sockets = []
+            try:
+                for number in (port, port + 1):
+                    listener = socket.socket()
+                    sockets.append(listener)
+                    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 32768)
+                    listener.bind((self.options.listen if number == port else '127.0.0.1', number))
+                    listener.listen(512)
+                    listener.setblocking(False)
+            except OSError:
+                for listener in sockets:
+                    listener.close()
+                continue
+            self.port, (self.door, self.desk) = port, sockets
+            return
+        give_up(f'port {wanted} (or the one after it) is taken' if wanted else 'no free port from 4100 on')
+
+    def start_connector(self):
+        """A second process stays outside the private networks and opens the connections to the server."""
+        self.connector, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        if os.fork():
+            theirs.close()
+            self.connector.setblocking(False)
+            return
+        self.connector.close()
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        for fd in (self.door, self.desk):
+            fd.close()
+        while theirs.recv(1):
+            try:
+                made = socket.create_connection(self.target, timeout=30)
+                socket.send_fds(theirs, [b'k'], [made.fileno()])
+                made.close()
+            except OSError as trouble:
+                theirs.send(b'!' + str(trouble).encode()[:200])
+        os._exit(0)
+
+    def start_bridge(self):
+        """For --front: a process outside the private networks takes what the web server says on to your server, by a socket file."""
+        import threading
+        self.folder = tempfile.mkdtemp(prefix='one-bar-')
+        self.socket_file = f'{self.folder}/server.sock'
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(self.socket_file)
+        listener.listen(512)
+        if os.fork():
+            listener.close()
+            return
+        ctypes.CDLL(None).prctl(1, signal.SIGKILL)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        for fd in (self.door, self.desk, self.connector):
+            fd.close()
+
+        def carry(one, other):
+            try:
+                while data := one.recv(65536):
+                    other.sendall(data)
+                other.shutdown(socket.SHUT_WR)
+            except OSError:
+                for end in (one, other):
+                    try:
+                        end.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+
+        while True:
+            near = listener.accept()[0]
+            try:
+                far = socket.create_connection(self.target, timeout=30)
+                far.settimeout(None)
+                far.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError as trouble:
+                print(f'one-bar: the server does not answer: {trouble}', file=sys.stderr, flush=True)
+                near.close()
+                continue
+            for ends in ((near, far), (far, near)):
+                threading.Thread(target=carry, args=ends, daemon=True).start()
+
+    def start_front(self):
+        """The web server runs at the far end of the line and listens there itself."""
+        def inside():
+            self.libc.prctl(1, signal.SIGKILL)
+            self.libc.setns(self.server_side, NEWNET)
+        env, handed_on = {**os.environ, 'ONE_BAR_HERE': f'{SERVER}:{PORT}', 'ONE_BAR_SERVER': self.socket_file}, []
+        if self.options.big_host:
+            # As big web hosts do it: only 16 kB wait in the kernel, so what is urgent can still go first.
+            # The socket is made here and handed on (nginx takes it from $NGINX).
+            self.gate.setsockopt(socket.IPPROTO_TCP, 25, 16384)  # TCP_NOTSENT_LOWAT
+            self.gate.bind((SERVER, PORT))
+            self.gate.listen(512)
+            env['NGINX'], handed_on = f'{self.gate.fileno()};', [self.gate.fileno()]
+        front = subprocess.Popen(self.options.front, shell=True, preexec_fn=inside, stdout=sys.stderr, env=env, pass_fds=handed_on, start_new_session=True)
+        self.front = front.pid
+        for _ in range(300):
+            time.sleep(0.1)
+            try:
+                with socket.create_connection((SERVER, PORT), timeout=1) as knock:
+                    knock.sendall(b'GET / HTTP/1.1\r\nHost: one-bar\r\n\r\n')  # https answers this with an error or hangs up
+                    knock.recv(1)
+                    return
+            except OSError:
+                if front.poll() is not None:
+                    break
+        give_up('the web server behind --front does not answer')
+
+    def clean_up(self):
+        """A web server has helpers of its own, so its whole group goes."""
+        if self.front:
+            try:
+                os.killpg(self.front, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        if self.folder:
+            shutil.rmtree(self.folder, ignore_errors=True)
+
+    def build_line(self):
+        options = self.options
+        libc = ctypes.CDLL(None, use_errno=True)
+
+        def unshare(flag):
+            if libc.unshare(flag):
+                code = ctypes.get_errno()
+                give_up(f'this machine does not allow private networks without root ({os.strerror(code)}).\n'
+                        '  Ubuntu 24.04 and GitHub: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0')
+
+        def network():
+            unshare(NEWNET)
+            for name, value in (('ipv6/conf/all/disable_ipv6', '1'), ('ipv6/conf/default/disable_ipv6', '1'),
+                                ('ipv4/tcp_no_metrics_save', '1')):
+                try:
+                    with open(f'/proc/sys/net/{name}', 'w') as setting:
+                        setting.write(value)
+                except OSError:
+                    pass
+            return os.open('/proc/self/ns/net', os.O_RDONLY)
+
+        def ip(words, must=True):
+            done = subprocess.run(['ip', *words.split()], capture_output=True, text=True)
+            if done.returncode and must:
+                give_up(f'"ip {words}" failed: {done.stderr.strip()}')
+
+        def end_of_cable(name, address, card, other, control='cubic'):
+            """In the network we are in: a network card whose cable ends in the middle."""
+            ip(f'link add bar address {card} mtu 1500 type veth peer name {name} mtu 1500 netns /proc/{os.getpid()}/fd/{middle}')
+            # Whole packets with a real checksum, as they would go through the air: no 64 kB at once.
+            order = ctypes.create_string_buffer(struct.pack('II', 0x17, 0))
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as handle:
+                fcntl.ioctl(handle, 0x8946, struct.pack('16sP', b'bar', ctypes.addressof(order)))
+            ip(f'address add {address}/30 dev bar')
+            ip('link set dev bar up')
+            ip('link set dev lo up')
+            # How fast TCP dares to send. Phones and most servers use cubic, whatever this machine prefers.
+            ip(f'route replace 192.0.2.0/30 dev bar proto kernel scope link src {address} congctl {control}', must=False)
+            ip(f'neighbour add {other} lladdr 02:00:00:00:00:99 nud permanent dev bar')
+
+        def listen_in(name, card):
+            ip(f'link set dev {name} up')
+            tap = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(IPV4))
+            tap.bind((name, IPV4))
+            tap.setblocking(False)
+            to = (name, IPV4, 0, 0, bytes.fromhex(card.replace(':', '')))
+            return tap, lambda packet: tap.sendto(packet, to)
+
+        user, group = os.getuid(), os.getgid()
+        unshare(NEWUSER)
+        for name, text in (('setgroups', 'deny'), ('uid_map', f'0 {user} 1'), ('gid_map', f'0 {group} 1')):
+            with open(f'/proc/self/{name}', 'w') as setting:
+                setting.write(text)
+        self.libc = libc
+        middle = network()
+        phone_card, server_card = '02:00:00:00:00:01', '02:00:00:00:00:02'
+        self.phone_side = network()
+        end_of_cable('phone', PHONE, phone_card, SERVER)
+        self.server_side = network()
+        end_of_cable('server', SERVER, server_card, PHONE, 'bbr' if options.big_host else 'cubic')
+        libc.setns(middle, NEWNET)
+        from_phone, to_phone = listen_in('phone', phone_card)
+        from_server, to_server = listen_in('server', server_card)
+        libc.setns(self.server_side, NEWNET)
+        self.gate = socket.socket()
+        if options.front:
+            self.start_front()
+        else:
+            self.gate.bind((SERVER, PORT))
+            self.gate.listen(512)
+            self.gate.setblocking(False)
+
+        dice = random.Random(options.seed)
+        self.up, self.down = Way('up', options.up, options, dice), Way('down', options.down, options, dice)
+        self.up.exit, self.down.exit = to_server, to_phone
+        self.selector.register(from_phone, READ, lambda _: self.pick_up(from_phone, self.up, 20))
+        self.selector.register(from_server, READ, lambda _: self.pick_up(from_server, self.down, 22))
+        if not options.front:
+            self.selector.register(self.gate, READ, self.arrived)
+        self.selector.register(self.connector, READ, self.connected)
+        self.selector.register(self.door, READ, self.called)
+        self.selector.register(self.desk, READ, self.asked)
+
+    # -- packets
+
+    def pick_up(self, tap, way, port_at):
+        now = clock()
+        while True:
+            try:
+                packet = tap.recv(2048)
+            except BlockingIOError:
+                return
+            connection = self.connections.get(struct.unpack_from('!H', packet, port_at)[0]) if packet[9] == 6 else None
+            if connection:
+                connection[way.name] += len(packet)
+            way.enter(packet, now, now < self.dead_until)
+
+    # -- connections
+
+    def called(self, _):
+        """The browser opens a connection."""
+        try:
+            client = self.door.accept()[0]
+        except OSError:
+            return
+        now = clock()
+        if self.first_contact is None:
+            self.first_contact = now
+            if self.options.hole:
+                length, every = self.options.hole
+                self.next_hole = now + every - length
+        self.libc.setns(self.phone_side, NEWNET)
+        near = socket.socket()
+        near.setblocking(False)
+        near.connect_ex((SERVER, PORT))
+        greeting = ()
+        if not self.options.plain:
+            hello, answer, finished = LATER_GREETING if self.greeted_before else FIRST_GREETING
+            self.greeted_before = True
+            greeting = (('send', hello), ('take', answer), ('send', finished))
+        connection = {'first': '', 'live': False, 'opened': round(now - self.since, 2), 'closed': None, 'up': 0, 'down': 0,
+                      'greeting': greeting}
+        local = near.getsockname()[1]
+        self.connections[local] = connection
+        self.order.append(connection)
+
+        def seen(from_browser, data):
+            if from_browser:
+                self.up.said += len(data)
+                if not connection['first']:
+                    line = data.split(b'\r\n', 1)[0].split(b'?', 1)[0]
+                    connection['first'] = line[:120].decode('latin1') if data[:1].isalpha() else '(not http)'
+                if b'pgrade: websocket' in data[:4096]:
+                    connection['live'] = True
+            else:
+                self.down.said += len(data)
+
+        def over():
+            connection['closed'] = round(clock() - self.since, 2)
+            if self.options.log:
+                print(f"  {connection['first'] or '(nothing asked)'}{' (live)' if connection['live'] else ''}: "
+                      f"{connection['closed'] - connection['opened']:.1f} s, {connection['up']} bytes up, {connection['down']} down", flush=True)
+
+        Pair(self, Side(client), Side(near, False, greeting), seen, over)
+
+    def arrived(self, _):
+        """The connection has crossed the line and wants to go on to the server."""
+        try:
+            far, (_, port) = self.gate.accept()
+        except OSError:
+            return
+        self.waiting_for_target.append((far, port))
+        self.connector.send(b'c')
+
+    def connected(self, _):
+        try:
+            word, handles, _, _ = socket.recv_fds(self.connector, 256, 1)
+        except BlockingIOError:
+            return
+        far, port = self.waiting_for_target.popleft()
+        if not handles:
+            print(f'one-bar: the server does not answer: {word[1:].decode()}', file=sys.stderr, flush=True)
+            far.close()
+            return
+        greeting = self.connections.get(port, {}).get('greeting', ())
+        mirrored = [('take' if verb == 'send' else 'send', size) for verb, size in greeting]
+        Pair(self, Side(far, True, mirrored), Side(socket.socket(fileno=handles[0])))
+
+    # -- the hole, and the desk that takes orders
+
+    def drop(self, seconds):
+        now = clock()
+        for way in (self.up, self.down):
+            way.cut(now)
+        self.dead_until = max(self.dead_until, now + seconds)
+        print(f'{time.strftime("%H:%M:%S")} no signal for {seconds:g} s', flush=True)
+
+    def meter(self, reset=False):
+        now = clock()
+        answer = {'seconds': round(now - self.since, 2), 'signal': now >= self.dead_until,
+                  'up': self.up.meter(), 'down': self.down.meter(),
+                  'connections': [{key: value for key, value in one.items() if key != 'greeting'} for one in self.order]}
+        if reset:
+            self.since = now
+            self.up.reset()
+            self.down.reset()
+            self.order = [one for one in self.order if one['closed'] is None]
+            for one in self.order:
+                one.update(opened=0, up=0, down=0)
+        return answer
+
+    def asked(self, _):
+        try:
+            caller = self.desk.accept()[0]
+        except OSError:
+            return
+        caller.settimeout(1)
+        try:
+            words = caller.recv(4096).split(b' ')
+            path, _, query = (words[1].decode('latin1') if len(words) > 1 else '/').partition('?')
+            values = dict(part.partition('=')[::2] for part in query.split('&') if part)
+            if path == '/drop':
+                self.drop(max(0.0, min(3600.0, float(values.get('seconds') or 15))))
+                answer = {'gone_for_seconds': round(self.dead_until - clock(), 2)}
+            else:
+                answer = self.meter(reset=values.get('reset') in ('1', 'true', 'yes'))
+            text = json.dumps(answer).encode()
+            caller.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s' % (len(text), text))
+        except (OSError, ValueError):
+            pass
+        finally:
+            caller.close()
+
+    # -- running
+
+    def tell(self):
+        options = self.options
+        half = options.uneven / 2
+        low, high = options.trip - options.uneven + 0.53 * half, options.trip - options.uneven + 3.89 * half
+        trip = f'{options.trip:g} ms there and back' + (f' (mostly {low:.0f} to {high:.0f})' if options.uneven else '')
+        scheme = '' if options.plain and not self.http else 'http://'
+        host = '127.0.0.1' if options.listen in ('127.0.0.1', '0.0.0.0') else options.listen
+        if options.json:
+            print(json.dumps({'address': f'{scheme}{host}:{self.port}', 'desk': f'http://127.0.0.1:{self.port + 1}'}), flush=True)
+            return
+        print(f'''{options.line}, in front of {self.target[0]}:{self.target[1]}
+open this instead: {scheme}{host}:{self.port}
+  {options.down:g} kbit/s down, {options.up:g} up, {trip}, {options.loss:g} of 100 packets lost, at most {options.queue:g} s of queue
+  {'no https counted' if options.plain else 'https counted: every new connection pays for the greeting too'}
+  {'no hole by itself' if not options.hole else f'gone for {options.hole[0]:g} s every {options.hole[1]:g} s'}
+  {sys.argv[0]} drop 15 --at {self.port}
+  {sys.argv[0]} meter --at {self.port}''', flush=True)
+
+    def run(self):
+        while True:
+            now = clock()
+            if self.next_hole and now >= self.next_hole:
+                self.drop(self.options.hole[0])
+                self.next_hole += self.options.hole[1]
+            for way in (self.up, self.down):
+                way.leave(now)
+            next_times = [way.travelling[0][0] for way in (self.up, self.down) if way.travelling]
+            if self.next_hole:
+                next_times.append(self.next_hole)
+            wait = max(0, min(next_times) - clock()) if next_times else None
+            for key, events in self.selector.select(wait):
+                key.data(events)
+
+
+# ---------------------------------------------------------------------------- the check
+
+
+def check():
+    """Start a line in front of an echo and measure it."""
+    import threading
+
+    echo = socket.create_server(('127.0.0.1', 0))
+
+    def serve(client):
+        """'e' and 4 bytes: say them back. 'b' and a number: send that many bytes. 's' and a number: take them and say so."""
+        with client:
+            words = client.makefile('rb')
+            while kind := words.read(1):
+                number = words.read(4)
+                if kind == b'e':
+                    client.sendall(number)
+                elif kind == b'b':
+                    client.sendall(bytes(int.from_bytes(number, 'big')))
+                else:
+                    words.read(int.from_bytes(number, 'big'))
+                    client.sendall(b'done')
+
+    def welcome():
+        while True:
+            threading.Thread(target=serve, args=(echo.accept()[0],), daemon=True).start()
+
+    threading.Thread(target=welcome, daemon=True).start()
+    line = subprocess.Popen([sys.executable, __file__, str(echo.getsockname()[1]), '--steady', '--plain', '--json'], stdout=subprocess.PIPE, text=True)
+    first = line.stdout.readline() or give_up('the line did not start')
+    port = int(json.loads(first)['address'].rsplit(':', 1)[1])
+    good = True
+
+    def judge(what, value, unit, low, high):
+        nonlocal good
+        fine = low <= value <= high
+        good = good and fine
+        print(f"{'ok ' if fine else 'NO '} {what}: {value:.0f} {unit} (expected {low:g} to {high:g})", flush=True)
+
+    def read(sock, size):
+        while size:
+            data = sock.recv(min(size, 65536))
+            if not data:
+                raise OSError('closed')
+            size -= len(data)
+
+    def trips(sock, count, gap=0.0):
+        times = []
+        for number in range(count):
+            begin = clock()
+            sock.sendall(b'e' + number.to_bytes(4, 'big'))
+            read(sock, 4)
+            times.append((clock() - begin) * 1000)
+            time.sleep(gap)
+        return sorted(times)
+
+    try:
+        small, big = socket.create_connection(('127.0.0.1', port)), socket.create_connection(('127.0.0.1', port))
+        for sock in (small, big):
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        trips(small, 1), trips(big, 1)
+        quiet = trips(small, 40)
+        judge('a small message there and back, middle of 40', quiet[20], 'ms', 520, 720)
+        print(f'    fastest {quiet[0]:.0f}, slowest {quiet[-1]:.0f} ms (a lost packet shows here)')
+        size = 250_000
+        begin = clock()
+        big.sendall(b'b' + size.to_bytes(4, 'big'))
+        read(big, size)
+        judge('250 kB down', size * 8 / 1000 / (clock() - begin), 'kbit/s', 60, 100)
+        size = 100_000
+        begin = clock()
+        big.sendall(b's' + size.to_bytes(4, 'big') + bytes(size))
+        read(big, 4)
+        judge('100 kB up', size * 8 / 1000 / (clock() - begin), 'kbit/s', 28, 50)
+        size = 300_000
+        big.sendall(b'b' + size.to_bytes(4, 'big'))
+        time.sleep(3)
+        busy = trips(small, 6)
+        judge('the same small message beside a big download, middle of 6', busy[3], 'ms', 900, 6500)
+        read(big, size)
+        time.sleep(1)
+        begin = clock()
+        with urllib.request.urlopen(f'http://127.0.0.1:{port + 1}/drop?seconds=8') as answer:
+            answer.read()
+        after = trips(small, 1)[0] / 1000
+        judge('a message written into a hole of 8 s comes back after', after, 's', 8, 26)
+        with urllib.request.urlopen(f'http://127.0.0.1:{port + 1}/meter') as answer:
+            meter = json.load(answer)
+        print(f"    meter: {meter['down']['said']} bytes said and {meter['down']['line']} on the line down, "
+              f"{meter['up']['said']} and {meter['up']['line']} up; lost {meter['up']['lost'] + meter['down']['lost']}, "
+              f"no room {meter['up']['no_room'] + meter['down']['no_room']}, in the hole {meter['up']['in_hole'] + meter['down']['in_hole']}")
+    finally:
+        line.terminate()
+    print('one-bar does what it says' if good else 'one-bar does NOT do what it says', flush=True)
+    sys.exit(0 if good else 1)
+
+
+# ---------------------------------------------------------------------------- the command line
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ('-h', '--help', 'help'):
+        print(__doc__)
+        return
+    if sys.argv[1] == 'check':
+        check()
+    if sys.argv[1] in ('drop', 'meter'):
+        reader = argparse.ArgumentParser(prog='one-bar', add_help=False)
+        reader.add_argument('order')
+        reader.add_argument('seconds', nargs='?', type=float, default=15)
+        reader.add_argument('--at', type=int, default=4100)
+        reader.add_argument('--reset', action='store_true')
+        order = reader.parse_args()
+        path = f'drop?seconds={order.seconds}' if order.order == 'drop' else f'meter?reset={int(order.reset)}'
+        try:
+            with urllib.request.urlopen(f'http://127.0.0.1:{order.at + 1}/{path}', timeout=5) as answer:
+                print(json.dumps(json.load(answer), indent=1))
+        except OSError as trouble:
+            give_up(f'no line at {order.at}: {trouble}')
+        return
+
+    if not sys.platform.startswith('linux'):
+        give_up('Linux only')
+    reader = argparse.ArgumentParser(prog='one-bar', add_help=False)
+    reader.add_argument('server')
+    reader.add_argument('--line', choices=LINES, default='one-bar')
+    for name in ('down', 'up', 'trip', 'uneven', 'loss', 'queue'):
+        reader.add_argument(f'--{name}', type=float)
+    reader.add_argument('--hole')
+    reader.add_argument('--steady', action='store_true')
+    reader.add_argument('--plain', action='store_true')
+    reader.add_argument('--front')
+    reader.add_argument('--big-host', action='store_true')
+    reader.add_argument('--port', type=int)
+    reader.add_argument('--listen', default='127.0.0.1')
+    reader.add_argument('--seed', type=int, default=1)
+    reader.add_argument('--log', action='store_true')
+    reader.add_argument('--json', action='store_true')
+    options, parent = reader.parse_args(), os.getppid()
+    for name, value in LINES[options.line].items():
+        if getattr(options, name) is None:
+            setattr(options, name, value)
+    try:
+        length, every = (float(part) for part in options.hole.split('/')) if options.hole and not options.steady else (0, 0)
+    except ValueError:
+        give_up('--hole wants two numbers: 15/120')
+    if length and length >= every:
+        give_up('--hole 15/120: the first number has to be the smaller one')
+    options.hole = (length, every) if length else None
+    if min(options.down, options.up) <= 0 or options.trip < options.uneven:
+        give_up('--down and --up must be above 0, and --uneven at most as big as --trip')
+
+    scheme, _, rest = options.server.rpartition('://')
+    rest = rest.split('/')[0]
+    host, _, port = rest.rpartition(':')
+    if not port.isdigit():
+        host, port = rest, {'http': '80', 'https': '443', 'ssh': '22'}.get(scheme, '')
+    if not port:
+        give_up(f'which server? {options.server!r} has no port')
+    if scheme in ('https', 'ssh'):
+        options.plain = True  # its own greeting goes over the line, nothing to pretend
+    bar = Bar(options, (host or '127.0.0.1', int(port)))
+    bar.http = scheme == 'http'
+
+    for one in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(one, lambda *_: sys.exit(0))
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (hard if hard != resource.RLIM_INFINITY else 65536, hard))
+    bar.listen()
+    bar.start_connector()
+    if options.front:
+        options.plain = True
+        bar.start_bridge()
+    try:
+        bar.build_line()
+        if options.json:  # Started by a script: when that is killed, this ends too. (Only here, the private network takes it back.)
+            bar.libc.prctl(1, signal.SIGTERM)
+            if os.getppid() != parent:
+                sys.exit(0)
+        bar.tell()
+        bar.run()
+    except KeyboardInterrupt:
+        print()
+    finally:
+        bar.clean_up()
+
+
+if __name__ == '__main__':
+    main()

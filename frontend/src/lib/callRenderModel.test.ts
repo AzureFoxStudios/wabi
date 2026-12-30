@@ -1,9 +1,29 @@
 import { describe, expect, test } from 'bun:test';
-import { mergeScreenShareEntries } from './callRenderModel';
+import type { Call } from './calling';
+import { buildActiveSpeakerLevels, buildParticipants, buildRenderTiles, mergeScreenShareEntries } from './callRenderModel';
 
 function streamOf(label: string): MediaStream {
 	return { __label: label, getTracks: () => [] } as unknown as MediaStream;
 }
+
+describe('who has a tile in a call', () => {
+	const connected = { userId: 'user-2', username: 'Bob', stream: streamOf('voice of bob'), isAudioEnabled: true, isSpeaking: false } as unknown as Call;
+	const known = [{ userId: 'user-2', username: 'Bob' }, { userId: 'user-3', username: 'Cat' }];
+
+	test('everybody the call knows, once: with a connection of their own or over the server', () => {
+		const people = buildParticipants([connected], true, null, true, known);
+		expect(people.map((one) => [one.label, one.stream])).toEqual([['You', null], ['Bob', connected.stream], ['Cat', null]]);
+		// Cat's voice comes over the server. Without this word a tile with no stream reads "Disconnected".
+		expect(buildRenderTiles(people, []).map((tile) => Boolean(tile.listed))).toEqual([false, false, true]);
+	});
+
+	test('who speaks is marked, whichever way the voice comes', () => {
+		const people = buildParticipants([connected], true, null, true, known);
+		const marked = (...speaking: string[]) => buildActiveSpeakerLevels(people, [connected], false, false, false, new Set(speaking));
+		expect(marked('user-3')).toEqual({ local: 0, 'user-2': 0, 'user-3': 1 });
+		expect(marked('user-2')).toEqual({ local: 0, 'user-2': 1, 'user-3': 0 });
+	});
+});
 
 describe('mergeScreenShareEntries — cross-transport screen tiles', () => {
 	test('wabidb screen streams map to stable-owner entries with roster labels', () => {

@@ -24,7 +24,8 @@ export interface ShareOutParts {
 	/** The browser wants a fresh press after a long download: ask for one. */
 	askAgain: () => Promise<boolean>;
 	copy: (text: string) => Promise<void>;
-	save: (file: File) => void;
+	/** Null in the Android app: a download opens the share sheet there, which has just failed. */
+	save: ((file: File) => void) | null;
 }
 
 function webShare(): ShareOutParts['open'] {
@@ -57,7 +58,7 @@ const realParts = (): ShareOutParts => ({
 		return confirmAction({ title: t('phone_share.ready_title'), body: t('phone_share.ready_body'), confirm: t('channel_picker.share'), cancel: t('common.cancel') });
 	},
 	copy: (text) => navigator.clipboard.writeText(text),
-	save: saveFile
+	save: isAndroidApp() ? null : saveFile
 });
 
 const named = (error: unknown, name: string): boolean => (error as { name?: string } | null)?.name === name;
@@ -104,6 +105,7 @@ export async function shareOut(given: ShareOut, parts: ShareOutParts = realParts
 	// No share sheet, or it does not take this kind of file: the next best thing, and say so.
 	try {
 		if (what.files) {
+			if (!parts.save) return 'failed';
 			what.files.forEach(parts.save);
 			return 'saved';
 		}

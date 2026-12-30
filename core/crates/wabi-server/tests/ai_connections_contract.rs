@@ -1523,6 +1523,37 @@ async fn a_waiting_call_does_not_outlive_its_members_access() {
     }
 }
 
+/// The same while the answer waits behind the other messages of its room, with the AI's
+/// key already held.
+#[tokio::test]
+async fn an_answer_waiting_for_its_turn_does_not_outlive_its_members_access() {
+    use std::time::Duration;
+    for ending in ["timeout", "ban from the room", "ban", "sign out everywhere", "leaves", "bot muted"] {
+        let r = rooms().await;
+        let w = &r.w;
+        let held = wabi_server::channel_access::publication_gate(&w.state, &r.chat).lock().await;
+        let answer = json!({"name": "reply_in_chat", "arguments": {"roomId": r.chat, "messageId": r.called, "text": "Too late"}});
+        let call = w.rpc(&r.id, &r.access, "tools/call", answer);
+        tokio::pin!(call);
+        assert!(tokio::time::timeout(Duration::from_millis(400), call.as_mut()).await.is_err(), "the answer was not held up");
+        let list = w.state.get_blacklist().await.unwrap();
+        let member = w.member as i64;
+        match ending {
+            "timeout" => list.restrict_channel_by_rule(&r.chat, member, "later", Some(chrono::Utc::now().timestamp() as u64 + 600)).await.unwrap(),
+            "ban from the room" => list.restrict_channel_by_rule(&r.chat, member, "out", None).await.unwrap(),
+            "ban" => list.add_user(member, "out", None).await.unwrap(),
+            "sign out everywhere" => w.state.revoke_user(member).await.unwrap(),
+            "leaves" => { w.state.wdb.remove_channel_member(&r.chat, w.member).await.unwrap(); }
+            _ => { w.state.wdb.mute_user(&r.chat, w.owner, r.bot, i64::MAX).await.unwrap(); }
+        }
+        drop(held);
+        let (status, reply) = call.await;
+        assert_eq!((status, &reply["result"]["isError"]), (StatusCode::OK, &json!(true)), "{ending}: {reply}");
+        let chat = w.state.wdb.list_messages_typed(&r.chat, 10).await.unwrap();
+        assert!(!chat.iter().any(|message| message.content == "Too late"), "{ending}");
+    }
+}
+
 /// Repeating what is refused does not push the lines that name a member out of
 /// what the owner can read.
 #[tokio::test]
@@ -1985,7 +2016,7 @@ async fn an_answer_of_an_ai_never_waits_for_a_sign_in_while_it_keeps_messages_wa
     let args = json!({"roomId": r.chat, "messageId": r.called, "text": "Soup"});
     let state = r.w.state.clone();
     // The answer is under way, up to the lock.
-    let kept = state.retention_policy_lock.lock().await;
+    let kept = state.retention_policy_lock.write().await;
     let others = async {
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
         // Somebody's message, and somebody else who signs out.
@@ -1994,7 +2025,7 @@ async fn an_answer_of_an_ai_never_waits_for_a_sign_in_while_it_keeps_messages_wa
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         drop(kept);
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        let stored = tokio::time::timeout(std::time::Duration::from_secs(5), state.retention_policy_lock.lock()).await;
+        let stored = tokio::time::timeout(std::time::Duration::from_secs(5), state.retention_policy_lock.write()).await;
         assert!(stored.is_ok(), "the message, the sign-out and the AI wait for each other");
         drop((stored, message));
         drop(leaving.await.unwrap());

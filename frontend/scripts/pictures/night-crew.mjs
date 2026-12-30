@@ -232,3 +232,92 @@ export const WORKS = [
 	['storm', 'Storm chart', 'iris'],
 	['tower', 'The tower, third try', 'sofia']
 ];
+
+/** What Driftwood has agreed on: question, answer, why and who wrote it down. The last one is only suggested. */
+export const DECISIONS = [
+	['Where does the storm come from?', 'The west. Always.', 'People learn it once and feel clever for the rest of the game.', 'iris'],
+	['How many seats does the raft have?', 'Four.', 'We tried five. That was a swimming game.', 'jun'],
+	['What does Gary say at night?', 'Nothing. He points.', 'Amara wants to record wind, not Gary.', 'amara'],
+	['Can the seagull steal things?', 'Only shiny ones.', 'It needs a hobby. Maps stay yours, or people stop playing.', 'theo', true]
+];
+
+/** What waits for a look: `drawing` shows it as a sketch and finished, `says` what the others think of it. */
+export const REVIEWS = [
+	{ who: 'jun', title: 'Raft with a keel', kind: 'build', summary: 'It still tips over, but now you have time to say goodbye.', card: 'Raft tips over when four people stand on one side',
+		checks: [['Three people and the anvil', 'passed'], ['Four people, one side', 'failed', 'nine seconds, then wet'], ['In the storm', 'not_run']],
+		says: [['nora', 'comment', 'Nine seconds is a long goodbye. Can it be never?']] },
+	{ who: 'sofia', title: 'The tower, third try', kind: 'artwork', summary: 'Fewer windows, real colours, and one light is out. Like somebody forgot it.', drawing: 'tower',
+		checks: [['Fits beside the lighthouse', 'passed'], ['Still readable in the storm', 'passed'], ['On a small screen', 'not_run']],
+		says: [['iris', 'comment', 'That one dark window. Yes.']] }
+];
+
+/** Cards that make themselves: name, what starts it, and the card. */
+export const AUTOMATIONS = [
+	['Ask who is in', { kind: 'schedule', weekdays: [4], minuteOfDay: 18 * 60 }, { title: 'Ask who is in tonight', priority: 'medium' }],
+	['Put it in the news', { kind: 'card_finished' }, { title: 'Write it in news: {title}', priority: 'low' }],
+	['Something broke', { kind: 'form', questions: ['What happened?', 'Where on the map?', 'Who pulled the lever?'].map((label, at) => ({ label, required: !at })) }, { title: 'Fix: {title}', priority: 'high' }]
+];
+
+/** Who says what they are at, on which card, and a card that somebody wants to give away. */
+export const AT_WORK = [
+	['jun', 'working', 'Raft tips over when four people stand on one side', 'Testing with sandbags. The people were tired'],
+	['sofia', 'working', 'Draw the lighthouse', 'It blinks now. Too much'],
+	['amara', 'needs_person', 'Storm sounds', 'Who has a wooden door I may ruin?'],
+	['nora', 'free', null, 'An hour, if nobody needs rules']
+];
+export const HANDOVER = { who: 'leo', to: 'theo', card: 'Controller: A and B are swapped', done: 'Found it. Both work, on the wrong fingers.', left: 'Swap them, and then swap what I swapped.' };
+
+/** Driftwood has a wiki, a forum and a gallery of its own. */
+export const PROJECT_PAGES = [
+	['Controls', '| Key | What it does |\n|---|---|\n| W A S D | row |\n| E | pull the lever |\n| Q | say sorry for the lever |\n| Space | jump, also off the raft |'],
+	['Sounds we still need', '- Rope that is about to give up\n- A door in the wind\n- Gary, pointing\n\nAmara has the list and the microphone.']
+];
+export const PROJECT_THREADS = [
+	{ who: 'iris', title: 'Which island comes first?', category: 'Discussion', body: 'The small one teaches you to row. The big one has the tower, and everybody wants the tower.', up: ['jun', 'theo'],
+		replies: [['jun', 'Small one. Nobody can row yet.', { up: ['iris'] }], ['theo', 'I can row'], ['jun', 'I have seen you row']] }
+];
+export const PROJECT_WORKS = [['lanterns', 'Lantern lake, evening', 'iris'], ['whirlpool', 'Whirlpool, first colours', 'sofia'], ['tower', 'The tower, third try', 'sofia']];
+
+/** The whiteboard of Driftwood: a plan of the two islands. Each part: kind, place (left, top, width, height) and how it looks. */
+const ink = '#2b3a42', sea = '#6f9db3', sand = '#f1dfb4', wood = '#8a5a33', red = '#c4473a';
+const label = (text, x, y, fontSize = 22, strokeColor = ink) => ['text', [x, y, text.length * fontSize * 0.56, fontSize * 1.4], { text, fontSize, strokeColor, fontFamily: 'sans-serif', textAlign: 'left' }];
+export const BOARD = [
+	['ellipse', [40, 150, 470, 330], { fillColor: sand, strokeColor: wood }],
+	['ellipse', [690, 330, 250, 170], { fillColor: sand, strokeColor: wood }],
+	['ellipse', [150, 330, 130, 70], { fillColor: sea, strokeColor: sea }],
+	['rect', [330, 215, 44, 100], { fillColor: ink, strokeColor: ink, borderRadius: 4 }],
+	['rect', [800, 380, 26, 60], { fillColor: '#ffffff', strokeColor: red, borderRadius: 4 }],
+	['arrow', [690, 440, -175, -40], { strokeColor: red, strokeWidth: 5, arrowHead: 'end', strokeDash: [14, 10] }],
+	['arrow', [20, 60, 230, 70], { strokeColor: sea, strokeWidth: 8, arrowHead: 'end' }],
+	label('The storm, always from here', 30, 18, 26, sea), label('The tower. Knock first', 262, 180), label('Lake, not on the map', 120, 408, 18),
+	label('Lighthouse', 760, 345, 20, red), label('Start', 716, 445, 26), label('Row. It is 40 seconds, or 9 with Theo', 470, 520, 20, red), label('Second island', 160, 235, 28), label('What is under here?', 560, 180, 22, wood)
+];
+
+/** The rules of the server, the roles people pick themselves, and a report for the staff. */
+export const RULES = '1. No spoilers for the last boss, not even "no spoilers but wow".\n2. Whoever pulls the lever explains why.\n3. Mute yourself when you eat.\n4. The cat is always right.';
+export const ROLES = [['raft-crew', 'Raft crew', 'Works on Driftwood'], ['night-owls', 'Night owls', 'Still here after midnight'], ['players', 'Playtesters', 'Break it before we ship it']];
+export const HAS_ROLES = { mira: ['raft-crew', 'night-owls'], theo: ['raft-crew', 'night-owls'], jun: ['raft-crew'], sofia: ['raft-crew'], iris: ['raft-crew'], amara: ['raft-crew', 'night-owls'], leo: ['players'], nora: ['players'] };
+export const REPORT = { who: 'leo', room: 'game-night', about: 'there is always a lever', reason: 'Spoilers', comment: 'Rule 1. Now I know there is a lever.' };
+
+/** An AI that helps with Driftwood, and what it has done so far. */
+export const HELPER = { name: 'deckhand', card: 'Write down what the storm does', note: 'Reading the storm chart' };
+
+/** Friends of Theo's, and somebody who asks. */
+export const FRIENDS = { of: 'theo', yes: ['nora', 'jun', 'sofia'], asks: 'iris' };
+
+/** What Theo keeps for himself. Notes and planner live in the browser, so this goes in there and not into the server. */
+export const NOTES = [
+	['Names for the seagull', '- Captain Crumb\n- Steve\n- Invoice\n- Not Gary, we have a Gary\n\nNora says it is my card. See [[Things I said I would do]].', true],
+	['Things I said I would do', '- [x] Rowing goes backwards\n- [ ] The fishing line\n- [ ] Name the seagull\n- [ ] Learn to row'],
+	['Cake for Saturday', 'For Mira. Do not leave this open on the big screen.\n\n- Chocolate, no nuts\n- Candles: do not ask how many\n- Nora has the key']
+];
+export const SCRATCH = 'boss: left, left, wait, right. NOT the lever';
+/** Days from today, from and to (hours), title, colour, and whether it comes back every week. */
+export const EVENTS = [
+	[0, 21, 23, 'Goblin Tax, the last boss', '#9bbddb', true], [1, 20, 22, 'Driftwood playtest', '#bdd19b', true], [2, 15, 18, 'Board games at Nora\'s', '#c0b0e8'],
+	[-2, 18, 19, 'New chain for the bike', '#edba89'], [3, 9, 10, 'Dentist. Be brave', '#e5a9ad'], [4, 19, 20, 'Pick up the cake', '#dfc98f']
+];
+/** Theo's own tasks: title, column, days from today, how urgent. */
+export const TASKS = [['Pick up the cake', 'todo', 4, 'high'], ['Oil the bike', 'todo', 2, 'low'], ['Call the dentist back', 'in_progress', 0, 'medium'], ['Return Leo\'s anvil', 'ideas', null, 'low'], ['Buy a second chair', 'done', -3, 'medium']];
+/** Days from today, how it was, and what happened. */
+export const DIARY = [[-1, 'great', 'Three tries at the boss, then Jun fell off the raft laughing. We did not win. Best evening in weeks.'], [-3, 'good', 'Rowing works. It only took saying sorry to the code.'], [-6, 'neutral', 'Rain. Real rain, not ours.']];

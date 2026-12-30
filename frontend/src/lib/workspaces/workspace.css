@@ -171,7 +171,8 @@
 	color: var(--w-faint);
 	font: var(--w-t-mono);
 }
-.workspace-card__seal {
+.workspace-card__seal,
+.workspace-card__waiting {
 	flex: none;
 }
 .workspace-library__empty {
