@@ -38,11 +38,12 @@ async fn ban(s: &Server, room: &str, person: u64) {
     s.state.get_blacklist().await.unwrap().restrict_channel(room, person as i64, "banned here", None).await.unwrap();
 }
 
-// ── A file of a private chat whose closing is not saved ─────────────────────
+// ── A private chat that is deleted while the database takes no writes ───────
 
-/// The database takes no more writes, as after a full disk, while a chat is erased.
+/// The database takes no more writes, as after a full disk, when the second of the two
+/// deletes the chat. The delete says so, and nothing is erased until it is saved.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_file_whose_closing_was_not_saved_keeps_its_bytes() {
+async fn a_delete_that_was_not_saved_says_so_and_erases_nothing() {
     let s = apart().await;
     let dm = s.dm(s.anna, s.ben).await;
     let name = s.upload(&dm, s.ben, b"canary").await;
@@ -51,19 +52,22 @@ async fn a_file_whose_closing_was_not_saved_keeps_its_bytes() {
     s.state.wdb.engine().fence_local_writer().await.unwrap();
     // The next start may write again.
     std::fs::remove_file(s.file("wabidb/writer-fenced-v1")).unwrap();
-    delete(&mut ben, &dm).await;
+    let (event, answer) = ben.ask("delete-dm", json!({"channelId": dm}), &["dm-deleted", "dm-error"]).await;
+    assert_eq!(event, "dm-error", "{answer}");
     conversation_erase::finish_pending(&s.state).await;
-    conversation_erase::finish_pending(&s.state).await;
-    assert!(s.file("uploads").join(&name).exists(), "erased, and nothing says that it was closed");
+    assert!(s.file("uploads").join(&name).exists());
 
     let again = s.after_a_crash().await;
+    conversation_erase::finish_pending(&again.state).await;
+    assert!(again.file("uploads").join(&name).exists(), "only one of the two has deleted it");
+    delete(&mut again.socket(again.ben).await, &dm).await;
     conversation_erase::finish_pending(&again.state).await;
     assert!(!again.file("uploads").join(&name).exists());
     assert!(again.state.wdb.get_channel(&dm).await.unwrap().is_none());
     again.after_a_crash().await;
 }
 
-/// The same when the database takes writes again without a restart.
+/// A closing that was not saved, when the database takes writes again without a restart.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_closing_that_failed_once_is_saved_before_the_bytes_go() {
     let s = apart().await;
