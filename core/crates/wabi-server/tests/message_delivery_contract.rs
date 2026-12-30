@@ -2311,7 +2311,8 @@ async fn a_message_sent_again_is_there_once_in_a_room_that_keeps_nothing() {
     sender.emit("message", gone.clone()).await;
     let deleted = sender.event("message-accepted").await;
     sender.emit("delete-message", json!({"channelId": room, "messageId": deleted["messageId"]})).await;
-    assert_eq!(sender.event("message-deleted").await["messageId"], deleted["messageId"]);
+    // Whoever deletes hears it twice: as the answer, and with everybody in the room.
+    for _ in 0..2 { assert_eq!(sender.event("message-deleted").await["messageId"], deleted["messageId"]); }
     sender.emit("message", gone).await;
     assert_eq!(sender.event("message-accepted").await, deleted);
     assert_eq!(sender.event("message-deleted").await["messageId"], deleted["messageId"]);
