@@ -203,7 +203,9 @@ function giveUp(run: Run, note: TransferNote): void {
 function noWay(run: Run): void {
 	if (run.over) return;
 	if (run.way === 'receive') sayLast(run, { type: 'unreachable', by: run.by });
-	finish(run, 'failed', run.near ? named(run.way === 'send' ? 'transfer.no_way_upload' : 'transfer.no_way', run.person) : { key: 'direct_dm.problem.connect_failed' });
+	// Before both have looked for a way, nothing is known about their networks.
+	const looked = run.way === 'send' ? run.answered : run.out;
+	finish(run, 'failed', run.near && looked ? named(run.way === 'send' ? 'transfer.no_way_upload' : 'transfer.no_way', run.person) : { key: 'direct_dm.problem.connect_failed' });
 }
 
 // ---- who is there while somebody has to answer

@@ -830,8 +830,13 @@ describe('two that wait for each other', () => {
 	test('where the server has neither STUN nor a relay, both read that it only works in the same network', async () => {
 		help = [];
 		const id = await offered(file('hello'));
+		await answer(id, { type: 'answer', sdp: 'his answer' });
 		peer().state('failed');
 		expect(row(id)).toMatchObject({ status: 'failed', note: { key: 'transfer.no_way_upload', values: { name: 'kai' } } });
+		// His device took mine for gone, or could not start. Nobody has looked for a way yet, so it may well be the same network.
+		const early = await offered(file('hello'));
+		await answer(early, { type: 'unreachable' });
+		expect(row(early)).toMatchObject({ status: 'failed', note: { key: 'direct_dm.problem.connect_failed' } });
 		expect(get(expressionScope)).not.toBe('');
 		expect(get(sameNetworkOnly)).toBe(get(expressionScope));
 		offer('far');
