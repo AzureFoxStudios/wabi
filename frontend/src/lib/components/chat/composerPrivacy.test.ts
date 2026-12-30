@@ -98,7 +98,7 @@ describe('the colophon never claims encryption that is not happening', () => {
 		expect(privacyWords(dm.state, { conversation: dm.conversation }).sentence).toBe('Whoever runs this server can read the messages in this conversation.');
 		const channel = resolvePrivacySubject({ input: composerPrivacyInput({ channelType: 'text', hostGaveStatus: false }) });
 		expect(privacyWords(channel.state, { conversation: channel.conversation }).sentence).toBe('Whoever runs this server can read the messages in this channel.');
-		expect(privacyWords(channel.state, { surface: 'phone', conversation: channel.conversation }).sentence).toBe('Whoever runs this server can read this.');
+		expect(privacyWords(channel.state, { surface: 'phone', conversation: channel.conversation }).sentence).toBe('Whoever runs this server can read it all.');
 	});
 
 	test('the send path never reads the composer flag: encryption is decided from the server room status per send', () => {

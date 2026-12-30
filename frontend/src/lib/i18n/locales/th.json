@@ -969,8 +969,8 @@
       "experimental_encryption": "ยังไม่ผ่านการตรวจสอบโดยอิสระ"
     },
     "phone": {
-      "server_readable": "คนที่ดูแลเซิร์ฟเวอร์นี้อ่านข้อความนี้ได้",
-      "server_readable_conversation": "คนที่ดูแลเซิร์ฟเวอร์นี้อ่านข้อความนี้ได้",
+      "server_readable": "คนที่ดูแลเซิร์ฟเวอร์นี้อ่านได้ทั้งหมด",
+      "server_readable_conversation": "คนที่ดูแลเซิร์ฟเวอร์นี้อ่านได้ทั้งหมด",
       "server_readable_by_choice": "คุณเลือกให้เซิร์ฟเวอร์อ่านได้",
       "encryption_pending": "กำลังรออุปกรณ์",
       "experimental_encryption": "ยังไม่ผ่านการตรวจสอบโดยอิสระ"

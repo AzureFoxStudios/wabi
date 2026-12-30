@@ -441,13 +441,13 @@ Sizes 20 / 24 / 28 / 32 / 36 / 88. Fill `--disc`, initial `--on`. ≥28px: one i
 
 | State | Glyph | Desktop words | Phone short sentence |
 |---|---|---|---|
-| Server-readable | Open lock | **Server-readable** · Whoever runs this server can read the messages in this channel. | Whoever runs this server can read this. |
+| Server-readable | Open lock | **Server-readable** · Whoever runs this server can read the messages in this channel. | Whoever runs this server can read it all. |
 | Server-readable by choice | Open lock | **Server-readable by choice** · You chose to send without encryption in this conversation. | You chose server-readable. |
 | Encryption pending | Hourglass | **Encryption pending** · Messages wait for everyone's devices. You can choose to send server-readable instead. | Waiting for devices. |
 | Experimental encryption | Closed lock | **Experimental encryption** · Not independently verified. | Not independently verified. |
 | Checking | Hourglass | **Checking privacy…** | Checking… |
 
-  On phones the state word plus the short sentence stay visible; never a bare glyph. In DMs "this channel" becomes "this conversation"; the short sentence says only "this".
+  On phones the state word plus the short sentence stay visible; never a bare glyph. In DMs "this channel" becomes "this conversation"; the short sentence says "it all" in both.
 - **One state source:** `lib/privacy/privacyState.ts` exports `privacyStateFor({ channel, encryptSend, dmMode, policy })` → one of the states above. It produces only states the branch can actually derive (today: Server-readable from plaintext, Experimental encryption from `encryptSend`, Server-readable by choice when the sender turned encryption off in a room whose policy is encrypted, Encryption pending when the room policy reports pending devices, Checking while the policy request is in flight). It never infers encryption from retention. The composer, the DM header seal chip, the thread list chips and the palette all render from it (`PrivacyBadge.svelte`, variants `colophon | chip | popover`). The current composer label "End-to-end encrypted" is replaced by "Experimental encryption".
 - **Privacy popover** (click the colophon): title = state word with glyph; body: what the operator can read; facts `Room` (`#general · Common Ground`), `Kept` ("Until someone deletes them", "24 hours", "Live only · not saved"), `Encryption` ("Only for DMs and groups" in community channels; "Experimental · not independently verified" in encrypted rooms); footer link "How privacy works in Wabi" (opens `/privacy`).
 

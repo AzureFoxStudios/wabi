@@ -969,8 +969,8 @@
       "experimental_encryption": "Not independently verified."
     },
     "phone": {
-      "server_readable": "Whoever runs this server can read this.",
-      "server_readable_conversation": "Whoever runs this server can read this.",
+      "server_readable": "Whoever runs this server can read it all.",
+      "server_readable_conversation": "Whoever runs this server can read it all.",
       "server_readable_by_choice": "You chose server-readable.",
       "encryption_pending": "Waiting for devices.",
       "experimental_encryption": "Not independently verified."

@@ -34,7 +34,7 @@ function normalizeLocale(input: string | null | undefined): string {
 
 function getInitialLocale(): string {
 	if (!browser) return BASE_LOCALE;
-	return normalizeLocale(localStorage.getItem(LOCALE_STORAGE_KEY));
+	return localStorage.getItem(LOCALE_STORAGE_KEY) ?? BASE_LOCALE;
 }
 
 export function initI18n(): void {
@@ -126,7 +126,8 @@ export async function setAppLocale(nextLocale: string): Promise<void> {
 	chosen = normalizeLocale(nextLocale);
 	const pack = getLanguagePack(nextLocale);
 	if (!pack) {
-		keepChoice(BASE_LOCALE);
+		// A stored language whose pack is not here (yet) stays stored.
+		if (nextLocale === BASE_LOCALE) keepChoice(BASE_LOCALE);
 		locale.set(BASE_LOCALE);
 		appLocaleStore.set(BASE_LOCALE);
 		applyDocumentLanguage(BASE_LOCALE, 'latin');

@@ -28,7 +28,7 @@ const SPEC: Record<PrivacyState, { glyph: string; word: string; desktop: string;
 		glyph: 'lockOpen',
 		word: 'Server-readable',
 		desktop: 'Whoever runs this server can read the messages in this channel.',
-		phone: 'Whoever runs this server can read this.'
+		phone: 'Whoever runs this server can read it all.'
 	},
 	'server-readable-by-choice': {
 		glyph: 'lockOpen',
@@ -191,7 +191,7 @@ describe('privacyWords', () => {
 			'Whoever runs this server can read the messages in this conversation.'
 		);
 		expect(privacyWords('server-readable', { conversation: true, surface: 'phone' }).sentence).toBe(
-			'Whoever runs this server can read this.'
+			'Whoever runs this server can read it all.'
 		);
 		expect(privacyWords('server-readable-by-choice', { conversation: true }).sentence).toBe(SPEC['server-readable-by-choice'].desktop);
 	});
@@ -219,7 +219,7 @@ describe('resolvePrivacySubject (what a badge words)', () => {
 		const subject = resolvePrivacySubject({ state: 'server-readable', conversation: true });
 		expect(subject).toEqual({ state: 'server-readable', conversation: true });
 		expect(privacyWords(subject.state, subject).sentence).toBe('Whoever runs this server can read the messages in this conversation.');
-		expect(privacyWords(subject.state, { ...subject, surface: 'phone' }).sentence).toBe('Whoever runs this server can read this.');
+		expect(privacyWords(subject.state, { ...subject, surface: 'phone' }).sentence).toBe('Whoever runs this server can read it all.');
 		expect(privacyPopoverBody(subject.state, subject)).toBe('Whoever runs this server can read the messages in this conversation.');
 		expect(privacyFacts(subject.state, subject).at(-1)).toEqual({ term: 'Encryption', value: 'Off in this conversation' });
 		// The same state in a community channel.

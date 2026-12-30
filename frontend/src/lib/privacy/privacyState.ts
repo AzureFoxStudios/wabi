@@ -204,7 +204,7 @@ export type PrivacyGlyph = 'lockOpen' | 'hourglass' | 'lock';
 export type PrivacyWordsOptions = {
 	/** 'phone' uses the short sentences (§7.20; phones and the phone shell up to 768px). */
 	surface?: PrivacySurface;
-	/** DMs and groups: "this channel" becomes "this conversation" (not on the phone, where it is just "this"). */
+	/** DMs and groups: "this channel" becomes "this conversation" (not on the phone, where it is just "it all"). */
 	conversation?: boolean;
 	/** The screen's `$_`: the words in the person's language. */
 	t?: Translate;
@@ -230,7 +230,7 @@ const WORDS: Record<PrivacyState, WordRow> = {
 		glyph: 'lockOpen',
 		word: 'Server-readable',
 		desktop: 'Whoever runs this server can read the messages in this channel.',
-		phone: 'Whoever runs this server can read this.'
+		phone: 'Whoever runs this server can read it all.'
 	},
 	'server-readable-by-choice': {
 		glyph: 'lockOpen',

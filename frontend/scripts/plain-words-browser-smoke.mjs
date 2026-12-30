@@ -10,9 +10,9 @@ import { waitForAppShell } from './smoke-shell.mjs';
 const app = await startApp(chromium, {}, ['--host-resolver-rules=MAP 192.168.77.7 127.0.0.1']);
 const { api, server, address } = app;
 const WORDS = {
-	en: ['Whoever runs this server can read the messages in this channel.', 'Whoever runs this server can read this.'],
-	es: ['Quien lleva este servidor puede leer los mensajes de este canal.', 'Quien lleva este servidor puede leer esto.'],
-	th: ['คนที่ดูแลเซิร์ฟเวอร์นี้อ่านข้อความในช่องนี้ได้', 'คนที่ดูแลเซิร์ฟเวอร์นี้อ่านข้อความนี้ได้']
+	en: ['Whoever runs this server can read the messages in this channel.', 'Whoever runs this server can read it all.'],
+	es: ['Quien lleva este servidor puede leer los mensajes de este canal.', 'Quien lleva este servidor puede leerlo todo.'],
+	th: ['คนที่ดูแลเซิร์ฟเวอร์นี้อ่านข้อความในช่องนี้ได้', 'คนที่ดูแลเซิร์ฟเวอร์นี้อ่านได้ทั้งหมด']
 };
 const HOME = `http://192.168.77.7:${new URL(server.origin).port}`;
 let stopped = false;

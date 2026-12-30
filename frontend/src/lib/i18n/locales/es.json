@@ -969,8 +969,8 @@
       "experimental_encryption": "Sin verificación independiente."
     },
     "phone": {
-      "server_readable": "Quien lleva este servidor puede leer esto.",
-      "server_readable_conversation": "Quien lleva este servidor puede leer esto.",
+      "server_readable": "Quien lleva este servidor puede leerlo todo.",
+      "server_readable_conversation": "Quien lleva este servidor puede leerlo todo.",
       "server_readable_by_choice": "Elegiste legible por el servidor.",
       "encryption_pending": "Esperando dispositivos.",
       "experimental_encryption": "Sin verificación independiente."
