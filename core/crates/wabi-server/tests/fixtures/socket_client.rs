@@ -77,9 +77,14 @@ impl Client {
         Self::transport(&self.app, Method::POST, &self.path(), format!("42{}", json!([name, payload]))).await;
     }
 
+    /// An event that the server answers with an ack, without waiting for it.
+    pub async fn emit_for_answer(&self, name: &str, payload: Value) {
+        Self::transport(&self.app, Method::POST, &self.path(), format!("421{}", json!([name, payload]))).await;
+    }
+
     /// An event that the server answers with an ack, and that answer.
     pub async fn ask(&mut self, name: &str, payload: Value) -> Value {
-        Self::transport(&self.app, Method::POST, &self.path(), format!("421{}", json!([name, payload]))).await;
+        self.emit_for_answer(name, payload).await;
         let answer = tokio::time::timeout(Duration::from_secs(30), self.event("ack")).await;
         answer.unwrap_or_else(|_| panic!("no answer to {name}"))
     }

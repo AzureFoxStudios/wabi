@@ -279,11 +279,11 @@ async fn on_a_full_line_the_pictures_stop_and_asking_again_brings_what_was_lost(
         }
     }
 
-    // `emit` does not wait for the answer, which gets lost.
-    viewer.emit("wabidb-pictures", json!({"sessionId": call, "leaveOut": ["camera"]})).await;
+    viewer.emit_for_answer("wabidb-pictures", json!({"sessionId": call, "leaveOut": ["camera"]})).await;
     leave_out(&mut other, &call, json!([])).await;
     drop(s.state.membership_gate.write().await); // the server has done it
     viewer.event("wabidb-media").await; // collects what waits, so there is room again
+    assert!(viewer.events.iter().all(|event| event[0] != "ack"), "the line was not full");
     sender.emit("wabidb-media", packet("video", "camera", 5, "one more picture")).await;
     other.event("wabidb-media").await;
 

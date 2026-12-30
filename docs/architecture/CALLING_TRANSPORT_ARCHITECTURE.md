@@ -337,13 +337,16 @@ a connection can tell the Authority what it does without in a relayed call:
   either while the queue of the connection is full (128 packets), and on a line
   that is full of pictures it often is. What was left out stays away all the
   same. So ask again; that does no harm.
+- One at a time: send the next one after the answer, or when none has come for a
+  while. Two that arrive in one burst may be done in either order.
 
 It holds for one connection in one session, `channel:...` or `dm:...`, and is
 kept in memory only. It ends with the connection and when the connection leaves
 the media room, and each `join-wabidb-call` starts with everything. Everybody
 else, and the other devices of the same person, still get all of it.
 
-From then on the relay does not send this connection:
+From then on the relay does not send this connection the following (in a direct
+call one more packet can still come after the answer):
 
 - `camera`, `screen`: a `wabidb-media` packet of kind `video` with a payload.
   One without a source is a camera.
@@ -357,8 +360,9 @@ What was sent before still comes first, and the voices behind it wait that long:
 up to 128 packets in the queue of the connection, and what the operating system
 holds.
 
-A picture that is wanted again is back with the sender's next keyframe, about a
-second later. A sound cannot be played without the first two packets of its
+A picture that is wanted again starts with the sender's next full picture. On a
+screen where nothing moves that can take long, so the app has to ask the sender
+for one. A sound cannot be played without the first two packets of its
 stream, so when `screen-sound` is wanted again the Authority sends those once
 more, as it does on joining. When it cannot, because the queue is full or staff
 deafened the person, the sound stays left out, and the answer says so.

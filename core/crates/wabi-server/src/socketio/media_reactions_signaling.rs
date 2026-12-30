@@ -306,8 +306,8 @@ async fn leave_media_out(socket: &SocketRef, data: &Value, state: &SioState) -> 
 
     // Whoever is not in the call does not wait in its queue either.
     if !in_media_room(socket, session_id) { return Err("not in this call"); }
-    // The relay holds this for each packet, so nothing that was left out comes after the
-    // answer.
+    // In a room the relay holds this for each packet, so nothing that was left out comes
+    // after the answer. In a direct call one more packet can.
     let _channel = match session_id.strip_prefix("channel:") {
         Some(id) => Some(crate::channel_access::publication_gate(&state.app, id).lock().await),
         None => None,
