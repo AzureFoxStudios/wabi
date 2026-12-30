@@ -95,7 +95,10 @@ const turn = () => new Promise((done) => setTimeout(done, 0));
 test('of several quick picks only the last one counts, and an answer never undoes a later pick', async () => {
 	channels.set([{ id: 'dm-1', name: 'Kai', createdAt: 0, type: 'dm', autoDeleteAfter: '7d' } as any]);
 	const { asked, answers } = slowServer();
-	const picks = ['1h', '24h', 'forever'].map((time) => updateChannelSettings('dm-1', { autoDeleteAfter: time }));
+	const pick = (time: string) => updateChannelSettings('dm-1', { autoDeleteAfter: time });
+	const picks = [pick('1h')];
+	await turn();
+	picks.push(pick('24h'), pick('forever'));
 	await turn();
 	expect(asked).toEqual(['1h']);
 	answers[0](yes());

@@ -1459,9 +1459,6 @@
 		display: block;
 		margin: 6px 0 0;
 	}
-	.cs-lore + .cs-rows {
-		margin-top: 20px;
-	}
 	.cs-actions {
 		display: flex;
 		flex-wrap: wrap;

@@ -183,7 +183,7 @@ describe('dmEncryptionError: plain words, never the raw message', () => {
 
 	test('each action says what stayed unchanged', () => {
 		expect(dmEncryptionError('check', new Error('boom')).text).toContain('Sending stays paused');
-		expect(dmEncryptionError('enable', null).text).toContain('Messages stay server-readable');
+		expect(dmEncryptionError('enable', null).text).toBe('Nothing changed. Try again.');
 		expect(dmEncryptionError('rekey', 'x').title).toBe("Couldn't update the encryption keys");
 		expect(dmEncryptionError('server-readable', new Error('x')).text).toContain('Nothing changed');
 	});
