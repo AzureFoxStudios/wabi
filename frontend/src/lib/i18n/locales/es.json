@@ -528,6 +528,8 @@
     "not_here_yet": "Ahora no hay conexión y los mensajes de esta sala no están en este dispositivo. Aparecerán en cuanto haya señal.",
     "room_no_answer": "El servidor no respondió, así que esta sala no se abrió. Vuelve a intentarlo en un momento.",
     "room_behind": "El servidor aún no ha respondido, así que aquí pueden faltar mensajes. Wabi sigue preguntando.",
+    "time_unknown": "El servidor no respondió, así que el nuevo tiempo puede haberse guardado o no. Compruébalo antes de volver a intentarlo.",
+    "time_not_saved": "El cambio no se guardó. Sigue valiendo tu elección anterior.",
     "did_not_open": "Los mensajes de esta sala no llegaron.",
     "pagination": {
       "loading": "Cargando…",
@@ -9004,7 +9006,6 @@
     "apply_lifetime": "Se aplica a los mensajes nuevos. Los mensajes anteriores conservan su propia duración.",
     "keep_new_for": "Guardar los mensajes nuevos",
     "change_kept": "{kept}. Cambiar cuánto se conservan los mensajes nuevos",
-    "lifetime_unknown": "El servidor no respondió, así que el nuevo tiempo puede haberse guardado o no. Compruébalo antes de volver a intentarlo.",
     "ai_before": "Cuentas de IA aquí: {names}. Si activas el cifrado experimental, siguen en la lista de miembros pero no reciben clave: no pueden leer los mensajes nuevos ni publicar aquí.",
     "ai_choose": "Lo que se envió antes de forma legible por el servidor sigue siendo legible para ellas. El cifrado no se puede volver a desactivar.",
     "ai_after": "Cuentas de IA aquí: {names}. No tienen clave, así que no pueden leer los mensajes cifrados ni publicar aquí.",
