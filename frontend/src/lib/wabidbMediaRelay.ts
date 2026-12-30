@@ -17,6 +17,7 @@ import decoderWorkerSource from 'opus-recorder/dist/decoderWorker.min.js?raw';
 import decoderWasmUrl from 'opus-recorder/dist/decoderWorker.min.wasm?url';
 import { parseWabidbMediaEnvelope, type WabidbVideoLane } from './wabidbVideoLane';
 import { attachSessionSource, ensureCallAudioGraph, resumeCallAudioGraph } from './callAudioGraph';
+import { SPEAKING_RMS_THRESHOLD } from './callingTypes';
 
 // Blob URL for the decoder worker. opus-recorder's decoderWorker.min.js is an
 // Emscripten module whose FIRST line is `var Module=typeof Module!=="undefined"?Module:{}`.
@@ -66,6 +67,11 @@ export function oggHasBosPage(pages: Uint8Array): boolean {
 		}
 	}
 	return false;
+}
+
+/** Loud enough to be marked as speaking: the measure of a direct connection (callingAudioMonitors.ts), not any sound at all. */
+export function loudAsSpeech(pcm: Float32Array): boolean {
+	return pcm.reduce((sum, sample) => sum + sample * sample, 0) / pcm.length > SPEAKING_RMS_THRESHOLD ** 2;
 }
 
 // addModule is per-AudioContext; the shared call graph registers the playback
@@ -720,7 +726,7 @@ export class WabidbMediaRelay {
       this.counters.decodeOk++;
       const audible = pcm.some(sample => Math.abs(sample) > 0.01);
       if (audible) this.counters.audibleChunks++;
-      if (!screen && audible) this.onRemoteAudioActivity?.(userId);
+      if (!screen && loudAsSpeech(pcm)) this.onRemoteAudioActivity?.(userId);
       state.pcm.push(pcm);
       state.pendingSamples += pcm.length;
       const limit = (this.audioContext?.sampleRate ?? 48000) / 2;

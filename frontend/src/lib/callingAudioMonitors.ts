@@ -59,8 +59,8 @@ export function stopAllRemoteSpeakingMonitors(): void {
 
 /**
  * Relay audio-activity pulse: mark a remote user as speaking for a short
- * decay window. The wabidb relay calls this on every inbound audio packet —
- * it has no MediaStream to analyse, so activity = speaking.
+ * decay window. The wabidb relay has no MediaStream to analyse; it calls this
+ * for every piece of sound that is loud enough (`loudAsSpeech`).
  * The server names the speaker by number ("2"); the lists of people say "user-2".
  */
 let relaySpeakingDecay: Map<string, number> | null = null;
