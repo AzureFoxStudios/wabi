@@ -1,24 +1,29 @@
 <script lang="ts">
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
-	import { _ } from '$lib/i18n';
+	import { markOwnDrag } from '$lib/fileLinks/takeFile';
+	import { _, dateLocale } from '$lib/i18n';
 	import { onMount, onDestroy, tick } from 'svelte';
 	import type { GalleryItem, GalleryCreator } from '$lib/galleryStore';
 	import { getCreatorInitial, formatGalleryTime } from '$lib/galleryStore';
-	import { serverMembers, users } from '$lib/socket';
+	import { currentUser, serverMembers, users } from '$lib/socket';
 	import { inkFor } from '$lib/theme/identity';
 	import MediaViewer from './message/MediaViewer.svelte';
+	import ProfileMedia from './ProfileMedia.svelte';
 	import Icon from './ui/Icon.svelte';
 	import Notice from './ui/Notice.svelte';
 	import Menu from './ui/Menu.svelte';
 	import SpoilerCover from './ui/SpoilerCover.svelte';
+	import ContextMenu, { type MenuAnchor, type MenuEntry } from './context-menu/ContextMenu.svelte';
+	import { confirmAction, isConfirmOpen } from '$lib/confirm';
 	import { openShareModal } from '$lib/shareStore';
-	import { buildShareLink, buildShareRefText, copyToClipboard } from '$lib/shareToChannel';
 	import { galleryRef } from '$lib/galleryRef';
+	import { mediaUrl } from '$lib/mediaUrl';
 	import { uncover } from '$lib/spoilers';
 	import {
 		createGalleryFeedbackSession,
 		shouldClearFeedbackDraft,
 		type GalleryFeedback,
+		type GalleryFeedbackFault,
 		type FeedbackDraftSnapshot
 	} from '$lib/galleryFeedbackStore';
 
@@ -38,8 +43,21 @@
 	export let workId: string | null = null;
 	/** Whether a work is still under its spoiler cover for this person. */
 	export let covered: (item: GalleryItem) => boolean = () => false;
-	export let mayCover: (item: GalleryItem) => boolean = () => false;
-	export let onSpoiler: (item: GalleryItem, spoiler: boolean) => void = () => {};
+	/** What can be done with a work: the same list as on its tile, without Open. */
+	export let workActions: (item: GalleryItem) => MenuEntry[] = () => [];
+	/** Works that are being taken out of the gallery right now. */
+	export let leaving: ReadonlySet<string> = new Set();
+
+	/** A right-click on the open work: the menu of the three dots, where the pointer is. */
+	let menu: { id: string; x: number; y: number; under: MenuAnchor | null } | null = null;
+	$: if (menu && (!visible || menu.id !== currentItem?.id)) menu = null;
+	function openMenu(event: MouseEvent) {
+		if (!currentItem) return;
+		const { left, top, right, bottom } = (event.target as HTMLElement).getBoundingClientRect();
+		// The keyboard's menu key can come without a place of its own.
+		const atPointer = event.clientX > 0 || event.clientY > 0;
+		menu = { id: currentItem.id, x: event.clientX, y: event.clientY, under: atPointer ? null : { left, top, right, bottom } };
+	}
 
 	// One session per mounted lightbox: its own items/loading/error stores,
 	// request lifetime, and disposal. Nothing is shared across servers,
@@ -48,7 +66,8 @@
 	const {
 		feedbackItems: feedbackItemsStore,
 		feedbackLoading: feedbackLoadingStore,
-		feedbackError: feedbackErrorStore
+		feedbackError: feedbackErrorStore,
+		feedbackListed: feedbackListedStore
 	} = feedbackSession;
 
 	$: currentItem = items[currentIndex] || null;
@@ -74,10 +93,19 @@
 
 	let feedbackList: GalleryFeedback[] = [];
 	let feedbackLoading = false;
-	let feedbackError: string | null = null;
+	let feedbackError: GalleryFeedbackFault | null = null;
+	const FAULTS: Record<GalleryFeedbackFault, string> = {
+		load: 'gallery.comments_not_loaded',
+		add: 'gallery.comment_not_sent',
+		delete: 'gallery.comment_not_deleted',
+		session: 'gallery.comments_signed_out',
+		context: 'gallery.comments_context'
+	};
 	$: feedbackList = $feedbackItemsStore;
 	$: feedbackLoading = $feedbackLoadingStore;
 	$: feedbackError = $feedbackErrorStore;
+	/** Before the list is here, or when it does not come, nobody knows how many there are. */
+	$: countKnown = $feedbackListedStore;
 
 	$: if (visible && channelId && activeWorkId) {
 		void feedbackSession.load(channelId, activeWorkId);
@@ -142,9 +170,11 @@
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
-		if (!visible) return;
-		// The arrows move the caret while someone is writing feedback, not the picture.
-		if (e.target instanceof HTMLElement && e.target.closest('input, textarea, video')) return;
+		if (!visible || e.defaultPrevented) return;
+		// The arrows move the caret while someone is writing feedback, not the picture. Whatever lies on
+		// top of the viewer (a menu, a question, the share window) has the keys to itself.
+		const at = e.target instanceof HTMLElement && e.target !== document.body ? e.target : null;
+		if (isConfirmOpen() || (at && (!at.closest('.viewer') || at.closest('input, textarea, video')))) return;
 		if (e.key === 'ArrowLeft') navigate(-1);
 		if (e.key === 'ArrowRight') navigate(1);
 	}
@@ -173,9 +203,9 @@
 		const byKey = e.detail === 0 && e.clientX === 0 && e.clientY === 0;
 		const x = byKey ? 50 : ((e.clientX - rect.left) / rect.width) * 100;
 		const y = byKey ? 50 : ((e.clientY - rect.top) / rect.height) * 100;
+		// Words already typed stay: pressing again only moves the spot they are about.
 		pendingMarker = { x, y };
 		activeMarkerId = null;
-		composerText = '';
 		// The field is only writable once there is a marker to attach the words to.
 		void tick().then(() => composerEl?.focus());
 	}
@@ -189,13 +219,40 @@
 		}
 	}
 
+	/** Comments of one's own that are being deleted right now. */
+	let deleting: ReadonlySet<string> = new Set();
+	async function deleteComment(fb: GalleryFeedback, place: number) {
+		const room = channelId, work = activeWorkId, id = fb.feedbackId;
+		if (!room || !work || deleting.has(id)) return;
+		const sure = await confirmAction({
+			title: $_('gallery.delete_comment_title'),
+			body: fb.comment.length > 200 ? `${fb.comment.slice(0, 200).trimEnd()}…` : fb.comment,
+			confirm: $_('gallery.delete_comment'),
+			cancel: $_('common.cancel'),
+			danger: true
+		});
+		if (!sure || deleting.has(id)) return;
+		deleting = new Set(deleting).add(id);
+		const gone = await feedbackSession.remove(room, work, id);
+		deleting = new Set([...deleting].filter((other) => other !== id));
+		if (!gone) return;
+		if (activeMarkerId === id) activeMarkerId = null;
+		await tick();
+		// The button that had the keyboard went with the comment: go on at the next one.
+		const rest = feedbackEl?.querySelectorAll<HTMLElement>('.said');
+		if (document.activeElement === document.body) (rest?.[Math.min(place, rest.length - 1)] ?? feedbackEl)?.focus({ preventScroll: true });
+	}
+
 	function handleSidebarItemClick(fb: GalleryFeedback) {
 		activeMarkerId = activeMarkerId === fb.feedbackId ? null : fb.feedbackId;
 	}
 
+	/** Works whose comment is on its way: a second press must not send it twice. */
+	let sending: ReadonlySet<string> = new Set();
+	$: isSending = !!feedbackKey && sending.has(feedbackKey);
 	async function handleSend() {
 		const text = composerText.trim();
-		if (!text || !channelId || !activeWorkId || !feedbackKey) return;
+		if (!text || !channelId || !activeWorkId || !feedbackKey || sending.has(feedbackKey)) return;
 		const spot = pendingMarker ?? (isClip ? { x: 50, y: 50 } : null);
 		if (!spot) return;
 		// Capture the saving scope and draft. Only a completion for this
@@ -207,7 +264,9 @@
 			marker: pendingMarker ? { x: pendingMarker.x, y: pendingMarker.y } : null,
 			text: composerText
 		};
+		sending = new Set(sending).add(saveKey);
 		const id = await feedbackSession.add(channelId, activeWorkId, text, spot.x, spot.y);
+		sending = new Set([...sending].filter((key) => key !== saveKey));
 		if (!id || saveGeneration !== draftGeneration) return;
 		const current = drafts.get(saveKey) ?? (saveKey === feedbackKey ? snapshotDraft() : null);
 		if (shouldClearFeedbackDraft(saved, current)) {
@@ -220,12 +279,25 @@
 	}
 
 	function handleComposerKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter' && !e.shiftKey) {
+		if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 			e.preventDefault();
-			handleSend();
+			void handleSend();
 		}
 	}
 </script>
+
+{#if visible && currentItem}
+	<ContextMenu
+		open={!!menu}
+		x={menu?.x ?? 0}
+		y={menu?.y ?? 0}
+		anchor={menu?.under ?? null}
+		items={workActions(currentItem)}
+		ariaLabel={$_('messages.viewer.more_actions')}
+		headerLabel={isHidden ? $_('gallery.spoiler') : currentItem.attachmentName}
+		onClose={() => (menu = null)}
+	/>
+{/if}
 
 {#snippet media(item: GalleryItem)}
 	{#if item.attachmentMime?.startsWith('video/')}
@@ -246,16 +318,12 @@
 					label={$_('messages.viewer.more_actions')}
 					triggerLabel={$_('messages.viewer.more_actions')}
 					align="end"
-					items={[
-						{ id: 'link', label: $_('gallery.copy_link'), icon: 'link', onSelect: () => void copyToClipboard(buildShareLink(record)) },
-						{ id: 'ref', label: $_('gallery.copy_ref'), icon: 'at', onSelect: () => void copyToClipboard(buildShareRefText(record)) },
-						...(mayCover(item) ? [{ id: 'spoiler', label: $_(item.spoiler ? 'gallery.unmark_spoiler' : 'gallery.mark_spoiler'), icon: item.spoiler ? 'eye' as const : 'eyeOff' as const, onSelect: () => onSpoiler(item, !item.spoiler) }] : [])
-					]}
+					items={workActions(item)}
 				><Icon name="more" /></Menu>
 			{/if}
 		{/snippet}
 
-		<div class="stand">
+		<div class="stand" class:stand--leaving={leaving.has(item.id)} aria-busy={leaving.has(item.id)} role="group" on:contextmenu|preventDefault={openMenu} on:dragstart={markOwnDrag}>
 			{#if isHidden}
 				<button type="button" class="picture picture--hidden" aria-label={$_('gallery.show_spoiler')} on:click={() => uncover(item.id)}>
 					<SpoilerCover on hug>
@@ -299,10 +367,10 @@
 
 		{#snippet aside()}
 			<div class="maker">
-				<span class="stamp" style={$inkFor(currentCreator?.color)} aria-hidden="true">{currentCreator ? getCreatorInitial(currentCreator.username) : '?'}</span>
+				<span class="stamp" style={$inkFor(currentCreator?.color)} aria-hidden="true">{#if currentCreator?.profilePicture}<ProfileMedia src={mediaUrl(currentCreator.profilePicture)} decorative />{:else}{currentCreator ? getCreatorInitial(currentCreator.username) : '?'}{/if}</span>
 				<div>
 					<p>{currentCreator?.username ?? $_('gallery.unknown_creator')}</p>
-					<time>{formatGalleryTime(item.uploadedAt)}</time>
+					<time>{formatGalleryTime(item.uploadedAt, $dateLocale)}</time>
 				</div>
 				{#if currentCreator}<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => { handleFilterByCreator(); close(); }}>{$_('gallery.more_by', { values: { name: currentCreator.username } })}</button>{/if}
 			</div>
@@ -311,32 +379,39 @@
 				<!-- What people say about it can give it away as well. -->
 				<p class="quiet quiet--hidden">{$_('gallery.spoiler_hides')}</p>
 			{:else if feedbackMode}
-				<div class="feedback" bind:this={feedbackEl}>
-					<header><h3>{$_('gallery.feedback_count', { values: { count: feedbackList.length } })}</h3>{#if !isClip}<span>{pendingMarker ? $_('gallery.hint_type_send') : $_('gallery.hint_click_marker')}</span>{/if}</header>
-					{#if feedbackError}<div class="fault"><Notice title={feedbackError} /></div>{/if}
+				<div class="feedback" tabindex="-1" bind:this={feedbackEl}>
+					<header><h3>{countKnown ? $_('gallery.feedback_count', { values: { count: feedbackList.length } }) : $_('gallery.feedback')}</h3>{#if !isClip}<span>{pendingMarker ? $_('gallery.hint_type_send') : $_('gallery.hint_click_marker')}</span>{/if}</header>
+					{#if feedbackError}<div class="fault"><Notice title={$_(FAULTS[feedbackError])} onretry={(feedbackError === 'load' || (feedbackError !== 'session' && !countKnown)) && channelId && activeWorkId ? () => void feedbackSession.load(channelId, activeWorkId) : undefined} retryLabel={$_('common.retry')} /></div>{/if}
 					<div class="notes">
 						{#if feedbackLoading && feedbackList.length === 0}
 							<p class="quiet">{$_('gallery.loading_feedback')}</p>
+						{:else if !countKnown}
+							<!-- Said above. Nobody knows yet whether there are any. -->
 						{:else if feedbackList.length === 0}
 							<p class="quiet">{isClip ? $_('gallery.empty_clip') : pendingMarker ? $_('gallery.empty_type_comment') : $_('gallery.empty_click_marker')}</p>
 						{:else}
 							{#each feedbackList as fb, idx (fb.feedbackId)}
 								{@const author = feedbackAuthors.get(fb.authorUserId) || creators.find((c) => c.dbUserId === fb.authorUserId)}
-								<button
-									type="button"
-									class="said"
-									class:active={activeMarkerId === fb.feedbackId}
-									data-feedback-id={fb.feedbackId}
-									aria-label={$_('gallery.feedback_item', { values: { n: idx + 1 } })}
-									aria-pressed={activeMarkerId === fb.feedbackId}
-									on:click={() => handleSidebarItemClick(fb)}
-								>
-									<span class="said__n">{idx + 1}</span>
-									<span class="said__words">
-										<span class="lightbox-feedback-comment">{fb.comment}</span>
-										<span class="said__by"><b style={$inkFor(author?.color)}>{author?.username ?? $_('gallery.user_number', { values: { id: fb.authorUserId } })}</b> {formatGalleryTime(fb.createdAtMicros > 1e12 ? Math.floor(fb.createdAtMicros / 1000) : fb.createdAtMicros)}</span>
-									</span>
-								</button>
+								{@const going = deleting.has(fb.feedbackId)}
+								<div class="note" class:active={activeMarkerId === fb.feedbackId} class:note--leaving={going} aria-busy={going}>
+									<button
+										type="button"
+										class="said"
+										data-feedback-id={fb.feedbackId}
+										aria-label={$_('gallery.feedback_item', { values: { n: idx + 1 } })}
+										aria-pressed={activeMarkerId === fb.feedbackId}
+										on:click={() => handleSidebarItemClick(fb)}
+									>
+										<span class="said__n">{idx + 1}</span>
+										<span class="said__words">
+											<span class="lightbox-feedback-comment">{fb.comment}</span>
+											<span class="said__by"><b style={$inkFor(author?.color)}>{author?.username ?? $_('gallery.user_number', { values: { id: fb.authorUserId } })}</b> {formatGalleryTime(fb.createdAtMicros > 1e12 ? Math.floor(fb.createdAtMicros / 1000) : fb.createdAtMicros, $dateLocale)}</span>
+										</span>
+									</button>
+									{#if fb.authorUserId === $currentUser?.dbUserId}
+										<button type="button" class="w-ibtn note__delete" aria-label={$_('gallery.delete_comment')} title={$_('gallery.delete_comment')} on:click={() => void deleteComment(fb, idx)}><Icon name="trash" size={16} /></button>
+									{/if}
+								</div>
 							{/each}
 						{/if}
 					</div>
@@ -350,7 +425,7 @@
 							disabled={!pendingMarker && !isClip}
 							rows="2"
 						></textarea>
-						<button type="button" class="w-btn w-btn--primary" on:click={handleSend} disabled={!composerText.trim() || !(pendingMarker || isClip)} aria-label={$_('gallery.send_feedback')}><Icon name="send" size={16} /></button>
+						<button type="button" class="w-btn w-btn--primary" on:click={handleSend} aria-busy={isSending} disabled={isSending || !composerText.trim() || !(pendingMarker || isClip)} aria-label={$_('gallery.send_feedback')} title={$_('gallery.send_feedback')}><Icon name="send" size={16} /></button>
 					</div>
 				</div>
 			{/if}
@@ -361,7 +436,8 @@
 <style>
 	/* The box around the picture is exactly the picture: a marker is kept as a place within it, and
 	   drawn inside it, so it sits on the spot that was pressed. */
-	.stand { display: grid; place-items: center; width: 100%; height: 100%; min-width: 0; min-height: 0; container-type: size; }
+	.stand { display: grid; place-items: center; width: 100%; height: 100%; min-width: 0; min-height: 0; container-type: size; transition: opacity var(--w-dur-1) var(--w-ease); }
+	.stand--leaving { opacity: 0.45; }
 	.picture { position: relative; max-width: 100%; max-height: 100%; }
 	.picture :is(img, video) { display: block; max-width: 100cqw; max-height: 100cqh; object-fit: contain; }
 	.picture--hidden { margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; }
@@ -372,6 +448,8 @@
 	/* The layer never takes a press meant for the picture; the saved markers on it do. */
 	.lightbox-markers { position: absolute; inset: 0; pointer-events: none; }
 	.marker { position: absolute; display: grid; place-items: center; box-sizing: border-box; width: 24px; height: 24px; margin: 0; padding: 0; border: 2px solid var(--w-bg); border-radius: var(--w-avr); background: var(--w-text); color: var(--w-bg); font: 600 calc(11px * var(--w-fs)) / 1 var(--w-mono); translate: -50% -50%; cursor: pointer; pointer-events: auto; }
+	/* Small enough to leave the picture visible; the finger gets more than it sees. */
+	@media (pointer: coarse) { .marker::after { content: ''; position: absolute; inset: -12px; } }
 	.marker.active { background: var(--w-accent); color: var(--w-on-accent); }
 	.marker:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 	.marker--new { border: 2px solid var(--w-accent); background: color-mix(in srgb, var(--w-bg) 60%, transparent); pointer-events: none; }
@@ -385,19 +463,24 @@
 	.maker p { margin: 0; overflow: hidden; font: var(--w-t-label); text-overflow: ellipsis; white-space: nowrap; }
 	.maker time { color: var(--w-faint); font: var(--w-t-micro); }
 	.maker button { flex: 0 1 auto; min-width: 0; }
-	.stamp { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: var(--w-avr); background: var(--disc, var(--w-raise)); color: var(--on, var(--w-text)); font: 600 calc(14px * var(--w-fs)) / 1 var(--w-serif); }
+	.stamp { display: grid; flex: none; place-items: center; width: 32px; height: 32px; overflow: hidden; border-radius: var(--w-avr); background: var(--disc, var(--w-raise)); color: var(--on, var(--w-text)); font: 600 calc(14px * var(--w-fs)) / 1 var(--w-serif); }
+	.stamp > :global(:is(img, canvas)) { width: 100%; height: 100%; object-fit: cover; }
 	.caption { flex: none; max-height: 30%; margin: 0; padding: 14px 16px; overflow-y: auto; border-bottom: var(--w-bw) solid var(--w-line); font: var(--w-t-ui); white-space: pre-wrap; overflow-wrap: anywhere; }
 
-	.feedback { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+	.feedback { display: flex; flex: 1; flex-direction: column; min-height: 0; outline: none; }
 	.feedback header { display: flex; flex: none; align-items: baseline; justify-content: space-between; gap: 12px; padding: 14px 16px 8px; }
-	.feedback h3 { margin: 0; font: var(--w-t-label); }
+	.feedback h3 { flex: none; margin: 0; font: var(--w-t-label); }
+	.feedback header span { text-align: end; }
 	.feedback header span, .quiet { color: var(--w-mute); font: var(--w-t-small); }
 	.quiet { margin: 0; padding: 4px 16px; }
 	.quiet--hidden { padding-block: 14px; }
 	.fault { padding: 0 16px 8px; }
 	.notes { flex: 1; min-height: 0; overflow-y: auto; }
-	.said { display: flex; gap: 10px; width: 100%; margin: 0; padding: 10px 16px; border: 0; border-bottom: var(--w-bw) solid var(--w-line); background: none; color: var(--w-text); text-align: start; cursor: pointer; }
-	.said:is(:hover, .active) { background: var(--w-raise); }
+	.note { display: flex; align-items: flex-start; border-bottom: var(--w-bw) solid var(--w-line); }
+	.note:is(:hover, .active) { background: var(--w-raise); }
+	.note--leaving { opacity: 0.45; }
+	.note__delete { margin: 4px 8px 4px 0; }
+	.said { display: flex; flex: 1; gap: 10px; min-width: 0; margin: 0; padding: 10px 16px; border: 0; background: none; color: var(--w-text); text-align: start; cursor: pointer; }
 	.said:focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; }
 	.said__n { flex: none; min-width: 16px; padding-top: 1px; color: var(--w-sig); font: var(--w-t-mono); font-variant-numeric: tabular-nums; }
 	.said__words { display: grid; gap: 2px; min-width: 0; }
@@ -406,6 +489,7 @@
 	.said__by b { color: var(--ink, var(--w-mute)); font: var(--w-t-caption); }
 	.compose { display: flex; flex: none; align-items: flex-end; gap: 8px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: var(--w-bw) solid var(--w-line); }
 	.compose textarea { min-height: 52px; font: var(--w-t-ui); }
+	.compose button { min-width: 44px; }
 
 	@media (max-width: 800px) {
 		.step { top: auto; bottom: 12px; translate: none; }

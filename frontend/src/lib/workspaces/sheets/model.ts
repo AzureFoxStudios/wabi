@@ -1,6 +1,7 @@
 import * as Y from 'yjs';
 import {cellKey,heads,literal,parseFormula,renderFormula,shiftFormula,type Axis,type CellVersion,type Expr,type WorkbookSnapshot,type Scalar} from './formula';
 import {CF_MAX_RULES,validateCfRule,type CfRule} from './conditional';
+import {admitColorRule,admitFormula,admitStyle} from './sharedLimits';
 export interface CellStyle {
     bold?:boolean;italic?:boolean;underline?:boolean;format?:'general'|'number'|'percent'|'currency'|'text'|'date';
     align?:'left'|'center'|'right';fill?:string;color?:string;wrap?:boolean;border?:boolean;precision?:number;currency?:string;
@@ -48,9 +49,12 @@ export function setCell(data:Y.Map<unknown>,sheetId:string,row:string,column:str
     const ops=map<CellVersion>(sheet,'ops');if(ops.size>=200000)throw new Error('Workbook edit history has reached its supported limit. Export a copy before continuing.');
     let expression=prepared?.expression,parseError:string|undefined;
     if(input.startsWith('=')&&!expression&&prepared?.literal===undefined){try{expression=parseFormula(input,snapshot(data),sheetId);}catch(error){parseError=error instanceof Error?error.message:'#UNSUPPORTED!';}}
+    admitFormula(data,expression);
     const id=uid(),version:CellVersion={id,cell:cellKey(row,column),input,parents:expectedParents??versions(sheet,row,column).map(value=>value.id),...(expression?{expression}:{}),...(parseError?{parseError}:{}),...(prepared||{})};
     data.doc!.transact(()=>ops.set(id,version),origin);
 }
+/** Cells that travel together. A big paste goes out in steps, because a weak line can't carry it in one piece. */
+const STEP=200;
 /** Preflight the whole batch: Yjs transactions do not roll back thrown errors. */
 export function setCells(data:Y.Map<unknown>,sheetId:string,changes:(CellTarget&{input:string})[],origin:unknown){
     const sheet=activeSheet(data,sheetId),ops=map<CellVersion>(sheet,'ops');
@@ -61,10 +65,10 @@ export function setCells(data:Y.Map<unknown>,sheetId:string,changes:(CellTarget&
         if(!rows.has(change.row)||!columns.has(change.column)||change.input.length>8192)throw new Error('A target or value is invalid; nothing was changed.');
         const id=uid(),cell=cellKey(change.row,change.column),version:CellVersion={id,cell,input:change.input,parents:heads(current.cells[cell]||[]).map(item=>item.id)};
         if(change.input.startsWith('=')){try{version.expression=parseFormula(change.input,book,sheetId);}catch(e){version.parseError=e instanceof Error?e.message:'#UNSUPPORTED!';}}
-        prepared.push(version);
+        admitFormula(data,version.expression);prepared.push(version);
     }
     if(new Set(prepared.map(version=>version.cell)).size!==prepared.length)throw new Error('Batch contains duplicate target cells; nothing was changed.');
-    data.doc!.transact(()=>{for(const version of prepared)ops.set(version.id,version);},origin);
+    for(let from=0;from<prepared.length;from+=STEP)data.doc!.transact(()=>{for(const version of prepared.slice(from,from+STEP))ops.set(version.id,version);},origin);
 }
 export function paste(data:Y.Map<unknown>,sheetId:string,startRow:number,startColumn:number,values:string[][],origin:unknown){
     const sheet=activeSheet(data,sheetId),rows=axes(sheet,'rows'),columns=axes(sheet,'columns');
@@ -103,7 +107,8 @@ export function setStyle(data:Y.Map<unknown>,sheetId:string,cells:CellTarget[],p
     if(patch.color&&!/^#[0-9a-f]{6}$/i.test(patch.color))throw new Error('Use a six-digit hexadecimal text color.');
     if(patch.precision!==undefined&&(!Number.isInteger(patch.precision)||patch.precision<0||patch.precision>10))throw new Error('Decimal precision must be 0–10.');
     if(patch.currency!==undefined&&!/^[A-Z]{3}$/.test(patch.currency))throw new Error('Use a three-letter currency code.');
-    data.doc!.transact(()=>{for(const cell of cells){const key=cellKey(cell.row,cell.column);styles.set(key,{...(styles.get(key)||{}),...patch});}},origin);
+    const admitted=admitStyle(data,patch);
+    data.doc!.transact(()=>{for(const cell of cells){const key=cellKey(cell.row,cell.column);styles.set(key,{...(styles.get(key)||{}),...admitted});}},origin);
 }
 /** Conditional-formatting rules live on the sheet map as flat `cf:<id>` keys (no nested map to race on). */
 const CF_PREFIX='cf:';
@@ -112,7 +117,7 @@ export function cfRules(sheet:YSheet):CfRule[]{
     return rules.sort((a,b)=>a.order-b.order||a.id.localeCompare(b.id));
 }
 export function addCfRule(data:Y.Map<unknown>,sheetId:string,input:Omit<CfRule,'id'|'order'>,origin:unknown){
-    const sheet=activeSheet(data,sheetId);validateCfRule(input);
+    const sheet=activeSheet(data,sheetId);validateCfRule(input);admitColorRule(data);
     const rows=new Set(axes(sheet,'rows').map(row=>row.id)),columns=new Set(axes(sheet,'columns').map(column=>column.id));
     if(![input.r0,input.r1].every(id=>rows.has(id))||![input.c0,input.c1].every(id=>columns.has(id)))throw new Error('The range for this rule was removed.');
     const existing=cfRules(sheet);if(existing.length>=CF_MAX_RULES)throw new Error(`A sheet can hold up to ${CF_MAX_RULES} conditional formatting rules.`);

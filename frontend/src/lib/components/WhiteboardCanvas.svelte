@@ -20,10 +20,11 @@
 	import { FLOW_TRAVEL_MS, type FlowView } from '$lib/whiteboard/flowPlayer';
 	import { flowHandleParts, flowNameWanted, setFlowNames } from '$lib/whiteboard/flowTool';
 	import { getToolHandler, nudgeSelection, onTextPlacement, type ToolPointerEvent, type ToolInteraction, type TextPlacement } from '$lib/whiteboard/tools';
-	import { broadcastCursor } from '$lib/whiteboard/boardSync';
+	import { boardSyncReady, broadcastCursor } from '$lib/whiteboard/boardSync';
 	import { getRasterStrokeDirtyBounds } from '$lib/whiteboard/rasterLayers';
 	import { dequeueWhiteboardImport, queueWhiteboardImport, whiteboardPendingImports, type PendingWhiteboardImport } from '$lib/whiteboard/whiteboardSurface';
-	import { createWhiteboardImageElement, uploadWhiteboardImage } from '$lib/whiteboard/imageImports';
+	import { createWhiteboardImageElement, mayWorkLater, uploadWhiteboardImage } from '$lib/whiteboard/imageImports';
+	import { getChannelBoardId } from '$lib/whiteboard/boardTypes';
 	import { layerAllowsNewContent } from '$lib/whiteboard/layerEditingLocks';
 	import { resolveFlowLayerId, resolveWhiteboardLayerId, resolveWritableWhiteboardLayerId, MAX_WHITEBOARD_LAYERS } from '$lib/whiteboard/layers';
 	import { planPaste, stripDangerousClipboardText, suggestPasteLayerName } from '$lib/whiteboard/codePaste';
@@ -64,7 +65,10 @@
 	let animFrameId = 0;
 	let currentInteraction: ToolInteraction | null = null;
 	let isSpacePanning = false;
-	let importBusy = false;
+	/** The waiting picture that is being uploaded, whichever board it is for. */
+	let uploadingImportId = '';
+	/** How often the server was away when this waiting picture was to be uploaded, and until when nothing is tried. */
+	let misses = { id: '', times: 0 }, pausedUntil = 0;
 	let importError = '';
 	let importErrorTimer: ReturnType<typeof setTimeout> | null = null;
 	let isDragHover = false;
@@ -301,11 +305,11 @@
 	const unsubVp = viewport.subscribe(() => requestRender());
 	const unsubSel = selection.subscribe(() => requestRender());
 	$: remoteCursors, syncCursorTargets();
-	$: pendingImportsForChannel = $whiteboardPendingImports[channelId] ?? [];
-	$: pendingImportsForChannel, boardId, syncReady, readOnly, void maybeProcessPendingImports();
+	$: pendingImportsForChannel = $whiteboardPendingImports[channelId] || [];
+	$: $whiteboardPendingImports, channelId, boardId, syncReady, $boardSyncReady, readOnly, void maybeProcessPendingImports();
 	$: showGrid, paperPattern, paperColor, paperSpacing, paperGuideColor, paperGuideOpacity, requestRender();
 	$: syncImportPreviews(pendingImportsForChannel);
-	$: importPreviewCards = pendingImportsForChannel.slice(0, 3).map((item, index) => ({ id: item.id, fileName: item.file.name, previewUrl: importPreviewUrls.get(item.id) || '', status: importBusy && index === 0 ? 'uploading' : 'queued' }));
+	$: importPreviewCards = pendingImportsForChannel.slice(0, 3).map((item) => ({ id: item.id, fileName: item.file.name, previewUrl: importPreviewUrls.get(item.id) || '', status: item.id === uploadingImportId ? 'uploading' : 'queued' }));
 
 	function syncCursorTargets(): void {
 		const seen = new Set<string>();
@@ -485,35 +489,44 @@
 		const name = item.file.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Image';
 		return { layerId: createPasteLayer(`Image — ${name}`) };
 	}
-	const canPlaceImports = (): boolean => !closed && syncReady && !readOnly && !!channelId && !!boardId;
 	async function maybeProcessPendingImports(): Promise<void> {
-		const nextImport = get(whiteboardPendingImports)[channelId]?.[0];
-		if (!nextImport || importBusy || !canPlaceImports()) return;
-		const forChannel = channelId, forBoard = boardId;
-		importBusy = true;
-		clearImportError();
+		const room = channelId;
+		const nextImport = get(whiteboardPendingImports)[room]?.[0];
+		// This canvas may show another board by the time the upload is through. The picture then waits for its own.
+		const here = () => !closed && channelId === room && boardId === getChannelBoardId(room) && syncReady && !readOnly;
+		if (!nextImport || uploadingImportId || Date.now() < pausedUntil || !here() || !get(boardSyncReady)) return;
+		uploadingImportId = nextImport.id;
+		let pause = 0;
 		try {
 			nextImport.upload ??= uploadWhiteboardImage(boardId, nextImport.file);
 			const uploaded = await nextImport.upload;
-			// Another board is open now. The picture is put on its own when that is opened again.
-			if (!canPlaceImports() || boardId !== forBoard) return;
+			if (!here()) return;
 			const state = get(boardStore);
 			boardStore.asOneStep(() => {
 				const targetLayer = resolveImportLayer(nextImport);
 				const imageEl = createWhiteboardImageElement(uploaded, state.viewport, canvasWidth || containerEl?.clientWidth || 960, canvasHeight || containerEl?.clientHeight || 640, state.elements.filter((element) => element.layerId === targetLayer.layerId).reduce((max, element) => Math.max(max, element.zIndex), 0), targetLayer.layerId);
+				// Pictures that waited together would lie exactly on each other, and look like one.
+				const taken = () => state.elements.some((element) => element.type === 'image' && element.x === imageEl.x && element.y === imageEl.y);
+				for (let nth = 0; nth < 100 && taken(); nth++) { imageEl.x += 32; imageEl.y += 32; }
 				boardStore.placeImport(imageEl);
 			});
 			preloadImage(uploaded.fileUrl);
-			dequeueWhiteboardImport(forChannel, nextImport.id);
-		} catch {
-			if (closed || boardId !== forBoard) {
-				// It is tried once more when that board is open again, and said there.
-				nextImport.upload = undefined;
-				return;
-			}
-			dequeueWhiteboardImport(forChannel, nextImport.id);
-			setImportError($_('wb.import_failed', { values: { name: nextImport.file.name } }));
-		} finally { importBusy = false; void maybeProcessPendingImports(); }
+			dequeueWhiteboardImport(room, nextImport.id);
+		} catch (error) {
+			nextImport.upload = undefined;
+			// It keeps its place in the line while the server is away.
+			if (!here() || !get(boardSyncReady)) return;
+			if (misses.id !== nextImport.id) misses = { id: nextImport.id, times: 0 };
+			if (mayWorkLater(error) && ++misses.times < 5) { pause = misses.times * 1_500; return; }
+			const why = (error as { status?: number }).status === 413 ? 'wb.import_too_large' : 'wb.import_failed';
+			// The next one starts at once, and may be refused as well.
+			setImportError(`${importError} ${$_(why, { values: { name: nextImport.file.name } })}`.trim());
+			dequeueWhiteboardImport(room, nextImport.id);
+		} finally {
+			uploadingImportId = '';
+			pausedUntil = Date.now() + pause;
+			setTimeout(() => { pausedUntil = 0; void maybeProcessPendingImports(); }, pause);
+		}
 	}
 	function handleWheel(e: WheelEvent) {
 		e.preventDefault();

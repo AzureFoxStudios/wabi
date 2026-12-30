@@ -22,7 +22,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use wabi_lore::{LoreConfig, LoreRepoSeed, LoreService};
+use wabi_lore::{LoreConfig, LoreError, LoreRepoSeed, LoreService};
 
 const CHANNEL: i64 = 4242;
 const AUTHOR: i64 = 7;
@@ -628,4 +628,59 @@ async fn a_difference_shows_the_lines_that_changed() {
     assert!(changed.contains("@@") && changed.contains("\n-Tomatoes.\n") && changed.contains("\n+Beans.\n") && changed.contains("\n Herbs."), "{changed}");
     assert_eq!(diff(first, other).await.unwrap().trim(), "");
     assert!(diff("0".repeat(63) + "1", last).await.is_err(), "an unknown revision is not \"no differences\"");
+}
+
+fn set(repo: &Repo, files: &[(&str, &[u8])], removals: &[&str], branch: Option<&str>) -> wabi_lore::ChangeSet {
+    wabi_lore::ChangeSet {
+        files: files.iter().map(|(path, bytes)| wabi_lore::SetFile { path: path.to_string(), source: repo.source(bytes), sha256: wabi_lore::etag_for_bytes(bytes) }).collect(),
+        removals: removals.iter().map(|path| path.to_string()).collect(),
+        expected: Default::default(),
+        message: "several files".into(),
+        author_id: AUTHOR,
+        branch: branch.map(str::to_owned),
+    }
+}
+
+/// Several files as one change: the program stages a list with new, changed and removed files,
+/// a review branch leaves the mainline alone, and a refused change leaves no trace.
+#[tokio::test]
+#[ignore = "needs the real lore program: set WABI_LORE_REAL_BINARY"]
+async fn several_files_as_one_change() {
+    let repo = Repo::new().await;
+    let make = async |files: &[(&str, &[u8])], removals: &[&str], branch: Option<&str>| {
+        let made = repo.service.change_set(CHANNEL, set(&repo, files, removals, branch)).await;
+        if made.is_ok() { repo.service.end_set(CHANNEL).unwrap(); }
+        made
+    };
+    make(&[("dir/b.txt", b"b1"), ("ö n.txt", b"n1")], &[], None).await.expect("new files");
+    let before = repo.service.file_history(CHANNEL, "").await.unwrap().len();
+    let made = make(&[("a.txt", b"v2"), ("new/deep/c.txt", b"c1")], &["dir/b.txt"], None).await.expect("new, changed, removed");
+    assert_eq!(repo.service.file_history(CHANNEL, "").await.unwrap().len(), before + 1);
+    println!("OBSERVED sets: status after a change\n{}", repo.status().await);
+    assert!(!made.unchanged);
+    for (files, removals) in [(&[("a.txt", b"v9".as_slice())][..], &["never.txt"][..]), (&[("a.txt", b"v9".as_slice()), ("new", b"a file now".as_slice())][..], &["new/deep/c.txt"][..])] {
+        let refused = make(files, removals, None).await.expect_err("a path nobody knows; a file where a folder is");
+        assert!(matches!(LoreError::find(&refused), Some(LoreError::CannotRecord(_))), "{refused:#}");
+        assert_eq!((repo.read("a.txt").as_deref(), repo.read("new/deep/c.txt").as_deref()), (Some(&b"v2"[..]), Some(&b"c1"[..])));
+    }
+    println!("OBSERVED sets: status after two refused changes\n{}", repo.status().await);
+    assert!(make(&[("a.txt", b"v2")], &[], None).await.unwrap().unchanged);
+    println!("OBSERVED sets: a file where a folder was emptied before: {:?}\n{}", make(&[("dir", b"a file now")], &[], None).await, repo.status().await);
+
+    for (round, words) in [b"v3", b"v4"].into_iter().enumerate() {
+        // An empty file in a folder of its own: `lore reset` stumbled over one on 30 December.
+        make(&[("a.txt", words), ("only-there.txt", words), ("only/there/empty.txt", b"")], &["ö n.txt"][round..], Some("uploads/an-idea")).await.expect("for review");
+        assert_eq!(repo.current_branch().await, "main");
+        assert_eq!(repo.read("a.txt").as_deref(), Some(&b"v2"[..]));
+        assert_eq!(repo.read("ö n.txt").as_deref(), Some(&b"n1"[..]));
+        assert_eq!(repo.read("only-there.txt"), None);
+    }
+    println!("OBSERVED sets: status after a review change\n{}", repo.status().await);
+    let direct = repo.upload("beside.txt", b"x", "another change").await.expect("a change afterwards");
+    assert!(!direct.pending_review);
+
+    repo.service.reject_review_branch(CHANNEL, "uploads/an-idea").await.expect("put the branch away");
+    println!("OBSERVED sets: the name of a branch that was put away, again: {:?}", make(&[("a.txt", b"v5")], &[], Some("uploads/an-idea")).await.map(|made| made.revision).map_err(|error| format!("{error:#}")));
+    assert_eq!(repo.current_branch().await, "main");
+    assert_eq!(repo.read("a.txt").as_deref(), Some(&b"v2"[..]));
 }

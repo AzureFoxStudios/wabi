@@ -171,7 +171,8 @@
 	color: var(--w-faint);
 	font: var(--w-t-mono);
 }
-.workspace-card__seal {
+.workspace-card__seal,
+.workspace-card__waiting {
 	flex: none;
 }
 .workspace-library__empty {
@@ -221,7 +222,7 @@
 .wabi-workspace > .workspace-notice {
 	flex: none;
 	width: min(880px, 100% - 2 * var(--w-gutter, 32px));
-	margin: 16px auto 0;
+	margin: 16px auto 10px;
 }
 .workspace-body {
 	position: relative;
@@ -537,6 +538,13 @@ textarea.workspace-reviews__field--tall {
 	}
 	.workspace-gate {
 		padding-top: 10vh;
+	}
+	/* Beside two buttons the words would get a strip a few letters wide. */
+	.workspace-notice .w-notice__actions {
+		grid-area: 3 / 2;
+		justify-self: start;
+		flex-wrap: wrap;
+		margin-top: 8px;
 	}
 }
 @media (pointer: coarse) {

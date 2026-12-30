@@ -9,7 +9,7 @@ import type { SavedServerEntry } from './savedServers';
 import { getLaunchPageConfigFrom, getPublicFrontendAppMetadata } from './api';
 import { authSessionGeneration, getAuthToken, getGuestSessionId, getStoredDbUserId, getStoredUsername, setAuthToken, setStoredDbUserId, setStoredUsername } from './authSession';
 import { canCarrySessionTo, getPinnedCommunityRoster } from './communityRoster';
-import { getConfiguredServerRememberPreference, normalizeServerUrl, resolveServerUrl, setConfiguredServerUrl } from './serverUrl';
+import { getConfiguredServerRememberPreference, normalizeServerUrl, resolveServerUrl, setConfiguredServerUrl, useServerInThisTab } from './serverUrl';
 import { setPendingChannelNavigation } from './pendingServerNavigation';
 import { updateEntry, withMutableState, moveEntryInOrderedList, savedServersState, currentSavedServer, buildStateRailItems } from './savedServerStore';
 import { sortEntries, normalizeAlias, createFolderId, getLastFolderMemberUrl, getFolderMembers } from './savedServerUtils';
@@ -257,7 +257,8 @@ export function refreshSavedServer(url: string): void {
 
 let switchRequest = 0;
 
-export function switchToSavedServer(url: string): void {
+/** `onlyHere`: a link brought this tab there. The other tabs, and the next start, stay with the server they have. */
+export function switchToSavedServer(url: string, onlyHere = false): void {
 	const normalizedUrl = normalizeServerUrl(url);
 	if (!normalizedUrl || !browser) return;
 	const request = ++switchRequest;
@@ -282,8 +283,8 @@ export function switchToSavedServer(url: string): void {
 			}
 		}
 		if (request !== switchRequest) return;
-		const remember = getConfiguredServerRememberPreference();
-		setConfiguredServerUrl(normalizedUrl, remember);
+		if (onlyHere) useServerInThisTab(normalizedUrl);
+		else setConfiguredServerUrl(normalizedUrl, getConfiguredServerRememberPreference());
 		recordSuccessfulServerConnection({ url: normalizedUrl });
 		enterCommunityApp();
 	})();

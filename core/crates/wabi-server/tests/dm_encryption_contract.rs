@@ -2210,7 +2210,7 @@ async fn a_retention_holder_reading_the_bot_registry_does_not_deadlock_with_a_bo
     let call = call["id"].as_str().unwrap().to_string();
 
     // Party 1 holds retention, as a socket edit or a person's send does.
-    let retention = state.retention_policy_lock.lock().await;
+    let retention = state.retention_policy_lock.write().await;
     let baseline = Arc::strong_count(&state.membership_gate);
     // Party 2: the bot post, past its extractor and holding admission, then
     // given time to reach the retention lock.
