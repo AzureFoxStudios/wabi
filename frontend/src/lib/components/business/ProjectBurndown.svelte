@@ -3,7 +3,7 @@
 	people's planning only; the note above the chart says so.
 -->
 <script lang="ts">
-	import { _ } from '$lib/i18n';
+	import { _, dateLocale } from '$lib/i18n';
 	import { projectBurndown, type BurnRevision } from '$lib/business/projectBurndown';
 	import Notice from '$lib/components/ui/Notice.svelte';
 
@@ -37,8 +37,8 @@
 			<path d={line((point) => point.scopeMinutes)} class="scope" />
 			<path d={line((point) => point.remainingMinutes)} class="remaining" />
 			<text x="30" y="20">{$_('spb.hours_value', { values: { h: hours(maxBurn) } })}</text>
-			<text x="30" y="185">{new Date(start).toLocaleDateString()}</text>
-			<text x="670" y="185" text-anchor="end">{new Date(end).toLocaleDateString()}</text>
+			<text x="30" y="185">{new Date(start).toLocaleDateString($dateLocale)}</text>
+			<text x="670" y="185" text-anchor="end">{new Date(end).toLocaleDateString($dateLocale)}</text>
 		</svg>
 		<ul>
 			<li><span class="key key--remaining" aria-hidden="true"></span>{$_('spb.remaining_value', { values: { h: hours(last?.remainingMinutes) } })}</li>
