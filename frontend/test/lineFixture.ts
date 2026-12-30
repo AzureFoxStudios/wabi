@@ -55,7 +55,7 @@ mock.module('../src/lib/socketConnection', () => ({
 }));
 const { SocketManager } = await import('../src/lib/socketConnectionCore');
 export const { channelMessages } = await import('../src/lib/messageStore');
-const { openWabiDB } = await import('../src/lib/wabidb');
+const { getWabiDB, openWabiDB } = await import('../src/lib/wabidb');
 const { startUnsentMessages } = await import('../src/lib/unsentNotice');
 const { _forgetEdits } = await import('../src/lib/messageEdits');
 export const { toasts } = await import('../src/lib/toast');
@@ -101,6 +101,8 @@ let unfollow = () => {};
 export async function load(rooms: Record<string, any[]> = {}): Promise<void> {
 	unfollow(); _forgetEdits(); toasts.clear(); sockets.length = 0; device.during = device.slow = null;
 	manager?.reconnect.cancelReconnect(); manager?.heartbeat.stop();
+	// What was only in the memory of the page before is gone with it.
+	(getWabiDB() as any)?.queue.unwritten.clear();
 	await openWabiDB();
 	manager = new SocketManager();
 	connected.set(false); socket.set(null);

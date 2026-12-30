@@ -93,6 +93,7 @@ test('until the server has said what it can do, everything waits, also after the
 });
 
 test('one that left before the server had said what it can do goes again all the same', async () => {
+	kept.clear();
 	await load({ hall: [] });
 	const line = await reach();
 	await sendMessage('hall', 'early');
@@ -101,7 +102,6 @@ test('one that left before the server had said what it can do goes again all the
 	expect(texts(line)).toEqual(['early']);
 	await lose();
 	expect(texts(await back())).toEqual(['early']);
-	kept.clear();
 });
 
 test('the line stands, and the server cannot say what became of it: once more over the same line, then the room is asked', async () => {

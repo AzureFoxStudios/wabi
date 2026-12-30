@@ -20,6 +20,8 @@ import { ensureChannelMembership } from './api/channelAccess';
 import { onAuthSessionCleared } from './authSession';
 import { notReached } from './channelMembership';
 import { connected, getSocket } from './socketConnection';
+// The same store, from where it lives: `waitingMessages` is made while socketConnection.ts may still be loading.
+import { connected as lineStands } from './socketConnectionState';
 import { atLiveDoor, channels, joinChannel, roomsOnScreen, whenWordsWait } from './channelStore';
 import { groupMembership } from './groupAccess';
 import { currentUser } from './presenceStore';
@@ -55,8 +57,9 @@ const CLOCKS_MS = 10_000;
 const kept = writable<QueuedAction[]>([]);
 /** This account's messages on this device: waiting, on their way, or not sent. The oldest first. */
 export const unsentMessages: Readable<QueuedAction[]> = { subscribe: kept.subscribe };
-/** How many of them go by themselves as soon as there is a connection: also one that was sent, if its server posts it only once. */
-export const waitingMessages: Readable<number> = derived(kept, (all) => all.filter((action) => action.status === 'pending' && (action.attemptedAt === undefined || action.sentTo)).length);
+/** How many of them go by themselves as soon as there is a connection: also one without an answer, if its server posts it only once. */
+export const waitingMessages: Readable<number> = derived([kept, lineStands], ([all, stands]) =>
+	all.filter((action) => action.status === 'pending' && (action.attemptedAt === undefined || (!stands && action.sentTo))).length);
 
 const of = (action: QueuedAction): MessagePayload => action.payload as MessagePayload;
 const keptIn = (channelId: string): QueuedAction[] => get(kept).filter((action) => of(action).channelId === channelId);
@@ -194,6 +197,8 @@ export function _goesAgain(action: QueuedAction): boolean {
 const goesAgain = ({ channelId, clientMessageId }: MessageReceiptKey): boolean =>
 	keptIn(channelId).some((action) => of(action).clientMessageId === clientMessageId && _goesAgain(action));
 
+/** What is waited for before the room of a message is asked. A later try begins this anew. */
+const asking = new Map<string, ReturnType<typeof setTimeout>>();
 /**
  * No answer came. Over a line that still stands it goes again at once, where that can be. When that brings nothing
  * either, the room is asked. After a lost line, the next one does all this.
@@ -203,11 +208,13 @@ function nobodyAnswered({ channelId, clientMessageId }: MessageReceiptKey, sock:
 	const sentTo = serverKnowsRepeats(sock);
 	if (sentTo) void getWabiDB()?.noteSentTo(clientMessageId, sentTo).then(() => { if (stands()) return drainOutboundQueue(); })
 		.catch((error) => console.warn('[queue] Could not send a message again', error));
-	setTimeout(() => {
+	clearTimeout(asking.get(clientMessageId));
+	asking.set(clientMessageId, setTimeout(() => {
+		asking.delete(clientMessageId);
 		if (!stands() || !openRows(channelId).some((row) => row.deliveryState === 'sending')) return;
 		if (atLiveDoor(channelId)) noRoom(channelId);
 		else void joinChannel(channelId);
-	}, patience.ask);
+	}, patience.ask));
 }
 
 /** The rows of a room nobody knows the end of: they may stand in it already, or never have arrived. */
