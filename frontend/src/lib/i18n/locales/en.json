@@ -1516,7 +1516,11 @@
       "share_long": "A formula in {cell} is or was too long for a shared spreadsheet. Shorten it, download the spreadsheet as XLSX, open that file here and share that one.",
       "rule_protected": "Part of this range is protected. Only the owner can color it.",
       "order_protected": "This order would move protected cells into or out of a colored range. Only the owner can apply it.",
-      "restore_protected": "This sheet has protected cells. Only the owner can bring it back."
+      "restore_protected": "This sheet has protected cells. Only the owner can bring it back.",
+      "rows_apart": "These rows are too far apart for one formula. Sort or filter so they stand together, then pick them.",
+      "removed_range": "removed rows or columns",
+      "empty_cell": "Empty",
+      "rule_rows_apart": "With this sorting or filter, the selected rows lie apart in the sheet, and rows you didn’t pick would be colored too. Show the sheet in its own order first."
     },
     "present": {
       "private_notes": "Private notes · this device",

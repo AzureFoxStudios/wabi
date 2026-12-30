@@ -28,7 +28,7 @@
     import {fillValues} from './fillSeries';
     import {findCells,replaceInput,stepHit,type FindCell,type FindOptions} from './sheetFind';
     import {autoSumRange,excelSerial,explainError} from './cellHelpers';
-    import {limitTo,NotTaken,placesIn,ruleOverRange,THINGS,type Places} from './sharedLimits';
+    import {coveredBy,limitTo,NotTaken,placesIn,protectedUnder,whatIsLeft,THINGS,type Corners,type Places} from './sharedLimits';
     import {askTakes,rememberedTakes} from './serverRules';
     import {MAX_CLIP_CELLS,WABI_CELLS_MIME,fillPlacements,parseClip,parseTsv,placeClip,valuesToTsv,type CellClip,type Placement} from './clipboard';
     let {session,onselection,onactivesheet,focusAnchor}:{session:ArtifactSession;onselection?:(anchor:string|null)=>void;onactivesheet?:(id:string)=>void;focusAnchor?:string|null}=$props();
@@ -710,14 +710,15 @@
     const selectionApart=$derived(!!bounds&&stretches(sheetRowsOf(bounds.r0,bounds.r1)).length>1);
     const selectionLabel=$derived(bounds?cfRangeLabel(selectionCorners):'');
     /** A rule over a protected cell can hide its number, so it belongs to the owner. The server checks the same. */
-    const ownersOnly=(rule:typeof selectionCorners,places:Places)=>$sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===current?.id&&ruleOverRange(places,rule,range));
+    const underRule=(rule:typeof selectionCorners,places:Places)=>!ysheet||$sessionState.meta?.role==='owner'?'':protections.filter(range=>range.sheetId===current?.id).map(range=>protectedUnder(places,rule,whatIsLeft(ysheet,range))).join(';').replace(/^;+$/,'');
+    const ownersOnly=(rule:typeof selectionCorners,places:Places)=>underRule(rule,places)!=='';
     const ownersRules=$derived.by(()=>{dataEpoch;const places=ysheet&&placesIn(ysheet);return new Set(places?cfList.filter(rule=>ownersOnly(rule,places)).map(rule=>rule.id):[]);});
     const selectionOwnersOnly=$derived.by(()=>{dataEpoch;return!!ysheet&&ownersOnly(selectionCorners,placesIn(ysheet));});
     function applyOrder(){
         attempt(()=>{
             if(!commit()||!current||!ysheet)return;
             const before=placesIn(ysheet),after:Places=(kind,id)=>(kind==='rows'?rowIndex.get(id):undefined)??before(kind,id);
-            if(cfList.some(rule=>ownersOnly(rule,before)!==ownersOnly(rule,after)))throw new Error($_('office.sheets.order_protected'));
+            if(cfList.some(rule=>underRule(rule,before)!==underRule(rule,after)))throw new Error($_('office.sheets.order_protected'));
             reorderRows(session.data,current.id,rows.map(row=>row.id),session.origin);sort='none';
         });
     }
@@ -758,7 +759,7 @@
         {id:'remove',label:'Remove sheet',icon:'trash',danger:true,disabled:!editable||available.length<2,hint:'Kept for recovery',onSelect:()=>removeSheetById(tabMenuSheet)}
     ]);
 
-    const FORMATS:{value:NonNullable<CellStyle['format']>;label:string}[]=[{value:'general',label:'General'},{value:'number',label:'Number'},{value:'currency',label:'Currency'},{value:'percent',label:'Percent'},{value:'date',label:'Date (native serial)'},{value:'text',label:'Text'}];
+    const FORMATS:{value:NonNullable<CellStyle['format']>;label:string}[]=[{value:'general',label:'General'},{value:'number',label:'Number'},{value:'currency',label:'Currency'},{value:'percent',label:'Percent'},{value:'date',label:'Date'},{value:'text',label:'Text'}];
     const formatLabel=$derived(FORMATS.find(item=>item.value===(selectedStyle.format||'general'))?.label??'General');
     const formatItems=$derived<MenuEntry[]>(FORMATS.map(item=>({id:`format-${item.value}`,label:item.label,role:'menuitemradio',checked:(selectedStyle.format||'general')===item.value,disabled:!allowSelected,onSelect:()=>style({format:item.value})})));
     const CURRENCIES=['USD','THB','EUR','GBP','JPY'];

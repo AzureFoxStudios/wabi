@@ -108,7 +108,7 @@ fn reference(value: &Value) -> Result<()> {
 /// stores them as a formula, only as text. They stay refused because the apps of
 /// 2026 write every stored formula into an Excel file as a live one: whoever
 /// opened that file would send the numbers in it to whoever planted the formula.
-const REACHES_OUT: [&str; 23] = [
+const REACHES_OUT: [&str; 25] = [
     "AI",
     "CALL",
     "COPILOT",
@@ -120,10 +120,12 @@ const REACHES_OUT: [&str; 23] = [
     "GOOGLETRANSLATE",
     "HYPERLINK",
     "IMAGE",
+    "IMPORTCSV",
     "IMPORTDATA",
     "IMPORTFEED",
     "IMPORTHTML",
     "IMPORTRANGE",
+    "IMPORTTEXT",
     "IMPORTXML",
     "PY",
     "REGISTER.ID",
@@ -514,43 +516,43 @@ pub(super) fn validate_ranges(data: &Value, ranges: &[ProtectedRange]) -> Result
     }
     Ok(())
 }
-/// The colour rules that reach into a protected range: one of them can make a
-/// protected number invisible. A rule covers what lies between its corners in
-/// the sheet's order, so moving a protected row into it counts too. Removed
-/// rows keep their place in that order: taking one out changes nothing here.
+/// The colour rules that reach into a protected range, each with the rows and
+/// columns of the range it covers: one of them can make a protected number
+/// invisible. A rule covers what lies between its corners in the sheet's order,
+/// so moving a protected row into it counts too. A removed corner keeps its
+/// place in that order; a removed row of the range has nothing left to hide.
 fn rules_over(sheet: &Value, range: &ProtectedRange) -> BTreeMapCompat {
-    type Place<'a> = (f64, &'a str);
-    fn place<'a>(axis: &Value, id: &'a str) -> Option<Place<'a>> {
+    fn place<'a>(axis: &Value, id: &'a str) -> Option<(f64, &'a str)> {
         axis[id]["position"].as_f64().map(|position| (position, id))
     }
-    fn reaches(axis: &Value, from: &Value, to: &Value, inside: &[Place]) -> bool {
+    fn covered<'a>(axis: &Value, from: &Value, to: &Value, ids: &'a [String]) -> Vec<&'a str> {
         let corner = |id| place(axis, id);
         let (Some(from), Some(to)) = (
             from.as_str().and_then(corner),
             to.as_str().and_then(corner),
         ) else {
-            return false;
+            return Vec::new();
         };
         let (first, last) = if from <= to { (from, to) } else { (to, from) };
-        inside.iter().any(|at| first <= *at && *at <= last)
+        ids.iter()
+            .filter(|id| axis[id.as_str()]["removed"] != true)
+            .filter_map(|id| place(axis, id))
+            .filter(|at| first <= *at && *at <= last)
+            .map(|(_, id)| id)
+            .collect()
     }
-    let (rows, columns) = (&sheet["rows"], &sheet["columns"]);
-    let inside_rows: Vec<_> = range.rows.iter().filter_map(|id| place(rows, id)).collect();
-    let inside_columns: Vec<_> = range
-        .columns
-        .iter()
-        .filter_map(|id| place(columns, id))
-        .collect();
     sheet
         .as_object()
         .into_iter()
         .flatten()
-        .filter(|(key, rule)| {
-            key.starts_with("cf:")
-                && reaches(rows, &rule["r0"], &rule["r1"], &inside_rows)
-                && reaches(columns, &rule["c0"], &rule["c1"], &inside_columns)
+        .filter(|(key, _)| key.starts_with("cf:"))
+        .filter_map(|(key, rule)| {
+            let rows = covered(&sheet["rows"], &rule["r0"], &rule["r1"], &range.rows);
+            let columns = covered(&sheet["columns"], &rule["c0"], &rule["c1"], &range.columns);
+            (!rows.is_empty() && !columns.is_empty()).then(|| {
+                (key.clone(), json!({"rule":rule,"rows":rows,"columns":columns}))
+            })
         })
-        .map(|(key, rule)| (key.clone(), rule.clone()))
         .collect()
 }
 fn protected_view(data: &Value, range: &ProtectedRange) -> Value {
@@ -827,10 +829,51 @@ mod tests {
         let mut moved = beside.clone();
         moved["sheets"][SHEET]["rows"][ROWS[2]]["position"] = json!(0.5);
         assert!(changes(&beside, &moved));
-        // Other rows come and go as before.
+        // And out of it.
+        let mut out = ruled.clone();
+        out["sheets"][SHEET]["rows"][ROWS[2]]["position"] = json!(9);
+        assert!(changes(&ruled, &out));
+        // Other rows come and go as before, a corner of the rule too: it keeps its place.
         let mut shorter = ruled.clone();
         shorter["sheets"][SHEET]["rows"][ROWS[1]]["removed"] = json!(true);
         assert!(!changes(&ruled, &shorter));
+        // The owner removed the protected row: nothing is left there to hide.
+        let mut empty = plain.clone();
+        empty["sheets"][SHEET]["rows"][ROWS[2]]["removed"] = json!(true);
+        let mut free = empty.clone();
+        free["sheets"][SHEET][format!("cf:{RULE}")] = rule(1, 3);
+        assert!(!changes(&empty, &free));
+    }
+    #[test]
+    fn workspace_protection_counts_every_cell_a_color_rule_covers() {
+        let range = |rows: &[usize]| ProtectedRange {
+            id: "range".into(),
+            sheet_id: SHEET.into(),
+            rows: rows.iter().map(|at| ROWS[*at].into()).collect(),
+            columns: vec![COLUMN.into()],
+            label: "Protected".into(),
+        };
+        let mut before = with_rule(RULE, rule(3, 4));
+        let mut after = before.clone();
+        // The rule already covers one row of the range. Another one moves in.
+        after["sheets"][SHEET]["rows"][ROWS[1]]["position"] = json!(3.5);
+        assert!(enforce(&before, &after, &[range(&[1, 2, 3])]).is_err());
+        assert!(enforce(&before, &after, &[range(&[2, 3])]).is_ok());
+        // Two ranges under one rule: each is looked at for itself.
+        before = with_rule(RULE, rule(0, 2));
+        after = before.clone();
+        after["sheets"][SHEET]["rows"][ROWS[1]]["position"] = json!(9);
+        assert!(enforce(&before, &after, &[range(&[1]), range(&[2])]).is_err());
+        assert!(enforce(&before, &after, &[range(&[2]), range(&[0])]).is_ok());
+        // Columns count like rows.
+        let other = "00000000-0000-4000-8000-0000000000c2";
+        before = with_rule(RULE, rule(0, 2));
+        before["sheets"][SHEET]["columns"][other] = json!({"id":other,"position":1});
+        after = before.clone();
+        let mut wide = range(&[1]);
+        wide.columns.push(other.into());
+        after["sheets"][SHEET][format!("cf:{RULE}")]["c1"] = json!(other);
+        assert!(enforce(&before, &after, &[wide]).is_err());
     }
     #[test]
     fn workspace_integer_fields_accept_equivalent_yjs_numbers_only() {

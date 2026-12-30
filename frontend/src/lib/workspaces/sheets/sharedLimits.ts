@@ -109,15 +109,6 @@ export function dropIdleStyles(data: Y.Map<unknown>, takes: Takes, origin: unkno
 /** Where a row or column lies in the sheet's own order; a removed one keeps its place. */
 export type Places = (kind: 'rows' | 'columns', id: string) => number | undefined;
 export const placesIn = (sheet: Y.Map<unknown>): Places => (kind, id) => (sheet.get(kind) as Y.Map<Axis>).get(id)?.position;
-/**
- * Whether a colour rule's area takes in a protected cell. Then it belongs to the owner alone, because
- * it can make the protected number invisible. The server reckons the same way (`rules_over`): in the
- * sheet's own order, not in somebody's sorted view.
- */
-export function ruleOverRange(places: Places, rule: Corners, range: Pick<ProtectedRange, 'rows' | 'columns'>): boolean {
-    const covers = coveredBy(places, rule);
-    return range.rows.some((id) => covers('rows', id)) && range.columns.some((id) => covers('columns', id));
-}
 export type Corners = Pick<CfRule, 'r0' | 'r1' | 'c0' | 'c1'>;
 /** Which rows and columns lie between a rule's corners, also after one of the corners was removed. */
 export function coveredBy(places: Places, rule: Corners): (kind: 'rows' | 'columns', id: string) => boolean {
@@ -129,4 +120,20 @@ export function coveredBy(places: Places, rule: Corners): (kind: 'rows' | 'colum
     };
     const inside = { rows: between('rows', rule.r0, rule.r1), columns: between('columns', rule.c0, rule.c1) };
     return (kind, id) => inside[kind](id);
+}
+type Cells = Pick<ProtectedRange, 'rows' | 'columns'>;
+/** What is left of a protected range: a removed row or column has nothing to hide any more. */
+export function whatIsLeft(sheet: Y.Map<unknown>, range: Cells): Cells {
+    const left = (kind: 'rows' | 'columns') => range[kind].filter((id) => (sheet.get(kind) as Y.Map<Axis>).get(id)?.removed !== true);
+    return { rows: left('rows'), columns: left('columns') };
+}
+/**
+ * The protected cells a colour rule's area takes in; '' for none. Over even one of them the rule belongs
+ * to the owner alone, because it can make the protected number invisible, and nobody else may change
+ * which ones it takes in. The server reckons the same way (`rules_over`): in the sheet's own order, not
+ * in somebody's sorted view, and every range for itself.
+ */
+export function protectedUnder(places: Places, rule: Corners, range: Cells): string {
+    const covers = coveredBy(places, rule), rows = range.rows.filter((id) => covers('rows', id)).join(), columns = range.columns.filter((id) => covers('columns', id)).join();
+    return rows && columns && `${rows}|${columns}`;
 }
