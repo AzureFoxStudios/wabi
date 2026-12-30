@@ -755,8 +755,9 @@ async fn finalize_upload(
             )
             .await?;
     }
-    crate::upload_registry::sync_upload_directory(&PathBuf::from(&state.config.uploads_dir))
-        .await?;
+    let uploads_dir = PathBuf::from(&state.config.uploads_dir);
+    crate::upload_registry::sync_upload_directory(&uploads_dir).await?;
+    state.upload_registry.note_published(&uploads_dir, &final_name).await;
     tracing::info!(
         "Completed upload: {} -> {:?} ({} bytes)",
         session.file_name,

@@ -12,11 +12,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::Arc,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::RwLock;
 use wabidb::{
     engine::WabiDbEngine,
@@ -62,6 +62,17 @@ pub struct UploadMeta {
     pub kind: UploadKind,
     pub size: u64,
     pub created_at: DateTime<Utc>,
+    /// When the file was last written to, as it was when its bytes were known to
+    /// be the published ones. A start reads a file again only if that is another
+    /// moment now. A note of the registry; whoever asks for an entry gets none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unchanged_since: Option<DateTime<Utc>>,
+}
+
+impl UploadMeta {
+    fn without_note(&self) -> Self {
+        Self { unchanged_since: None, ..self.clone() }
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -211,6 +222,7 @@ impl UploadRegistry {
             kind,
             size,
             created_at: Utc::now(),
+            unchanged_since: None,
         };
         guard.files.insert(filename.to_string(), meta);
         self.persist_locked(&guard).await
@@ -286,7 +298,9 @@ impl UploadRegistry {
             )
             .await?;
             tokio::fs::rename(&staging_path, uploads_dir.join(filename)).await?;
-            sync_upload_directory(uploads_dir).await
+            sync_upload_directory(uploads_dir).await?;
+            self.note_published(uploads_dir, filename).await;
+            Ok(())
         }
         .await;
         // Even an ambiguous commit error may have durably published the
@@ -298,14 +312,14 @@ impl UploadRegistry {
     #[allow(dead_code)]
     pub async fn get(&self, filename: &str) -> Option<UploadMeta> {
         let guard = self.inner.read().await;
-        guard.files.get(filename).cloned()
+        guard.files.get(filename).map(UploadMeta::without_note)
     }
 
     /// List all recorded files.
     #[allow(dead_code)]
     pub async fn list(&self) -> Vec<UploadMeta> {
         let guard = self.inner.read().await;
-        let mut all: Vec<UploadMeta> = guard.files.values().cloned().collect();
+        let mut all: Vec<UploadMeta> = guard.files.values().map(UploadMeta::without_note).collect();
         all.sort_by(|a, b| a.created_at.cmp(&b.created_at));
         all
     }
@@ -318,7 +332,7 @@ impl UploadRegistry {
             .files
             .values()
             .filter(|m| m.channel_id.as_deref() == Some(channel_id))
-            .cloned()
+            .map(UploadMeta::without_note)
             .collect()
     }
 
@@ -486,6 +500,7 @@ impl UploadRegistry {
     /// Rebuild metadata that is in the database and not in the registry file.
     /// Refuse missing or changed nonrevoked bytes instead of making
     /// a restored Authority silently serve an incomplete upload tree.
+    /// A file is read when it is new here, or was written to since the last time.
     pub async fn reconcile_published_assets(
         &self,
         uploads_dir: &Path,
@@ -509,87 +524,30 @@ impl UploadRegistry {
                 "invalid canonical upload publication record",
             ));
         }
-        let mut guard = self.inner.write().await;
-        let mut restored = 0;
-        for record in records {
-            let kind = match record.kind.as_str() {
-                "attachment" => UploadKind::Attachment,
-                "avatar" => UploadKind::Avatar,
-                "profile" => UploadKind::Profile,
-                "branding" => UploadKind::Branding,
-                "whiteboard" => UploadKind::Whiteboard,
-                "other" => UploadKind::Other,
-                _ => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "invalid upload kind",
-                    ))
-                }
-            };
-            let created_at = DateTime::<Utc>::from_timestamp_micros(record.created_at_micros)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid upload time"))?;
-            let existing = guard.files.get(&record.filename);
-            if let Some(existing) = existing {
-                if existing.filename != record.filename
-                    || existing.original_name != record.original_name
-                    || existing.channel_id != record.channel_id
-                    || existing.uploader_id != record.uploader_id
-                    || existing.kind != kind
-                    || existing.size != record.size
-                    || existing.created_at.timestamp_micros() != record.created_at_micros
-                {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "upload registry conflicts with canonical publication record",
-                    ));
-                }
+        let mut registry = self.inner.clone().write_owned().await;
+        let (uploads_dir, data_path) = (uploads_dir.to_path_buf(), self.data_path.clone());
+        // Reading takes a second for every gigabyte or two, far longer on a hard
+        // disk. It has a thread of its own.
+        tokio::task::spawn_blocking(move || {
+            let (restored, read) = check_published(&mut registry, records, &uploads_dir)?;
+            if restored + read > 0 {
+                let bytes = serde_json::to_vec_pretty(&*registry).map_err(io::Error::other)?;
+                write_registry_atomically(&data_path, &bytes)?;
             }
-            if !guard.revoked.contains(&record.filename) {
-                let path = uploads_dir.join(&record.filename);
-                let metadata = match tokio::fs::symlink_metadata(&path).await {
-                    Ok(metadata) => metadata,
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                        recover_staged_upload(uploads_dir, &record).await?;
-                        tokio::fs::symlink_metadata(&path).await?
-                    }
-                    Err(error) => return Err(error),
-                };
-                if !metadata.is_file()
-                    || metadata.file_type().is_symlink()
-                    || metadata.len() != record.size
-                {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "published upload bytes are missing or changed",
-                    ));
-                }
-                if sha256_file(&path).await? != record.sha256 {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "published upload digest differs from its publication record",
-                    ));
-                }
-            }
-            if existing.is_none() {
-                guard.files.insert(
-                    record.filename.clone(),
-                    UploadMeta {
-                        filename: record.filename,
-                        original_name: record.original_name,
-                        channel_id: record.channel_id,
-                        uploader_id: record.uploader_id,
-                        kind,
-                        size: record.size,
-                        created_at,
-                    },
-                );
-                restored += 1;
-            }
+            Ok(restored)
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
+
+    /// The bytes at the public path were written or read just now and are the
+    /// published ones: the next start need not read them. The note is saved with
+    /// the next change of the registry; without it the file is read once more.
+    pub async fn note_published(&self, uploads_dir: &Path, filename: &str) {
+        let Ok(metadata) = tokio::fs::symlink_metadata(uploads_dir.join(filename)).await else { return };
+        if let Some(meta) = self.inner.write().await.files.get_mut(filename) {
+            meta.unchanged_since = written_at(&metadata);
         }
-        if restored > 0 {
-            self.persist_locked(&guard).await?;
-        }
-        Ok(restored)
     }
 
     /// Explicit stopped-Authority migration for older files whose metadata
@@ -857,23 +815,106 @@ fn resumable_staging_path(staging_dir: &Path, filename: &str) -> Option<PathBuf>
     Some(staging_dir.join(id))
 }
 
-async fn recover_staged_upload(
+/// Compares every published file with its record. Answers how many entries the
+/// registry did not have, and how many files had to be read.
+fn check_published(
+    registry: &mut UploadRegistryData,
+    records: Vec<asset_projection::UploadAssetRecord>,
+    uploads_dir: &Path,
+) -> io::Result<(usize, usize)> {
+    let refuse = |why: &str| Err(io::Error::new(io::ErrorKind::InvalidData, why));
+    let (mut restored, mut read) = (0, 0);
+    for record in records {
+        let kind = match record.kind.as_str() {
+            "attachment" => UploadKind::Attachment,
+            "avatar" => UploadKind::Avatar,
+            "profile" => UploadKind::Profile,
+            "branding" => UploadKind::Branding,
+            "whiteboard" => UploadKind::Whiteboard,
+            "other" => UploadKind::Other,
+            _ => return refuse("invalid upload kind"),
+        };
+        let created_at = DateTime::<Utc>::from_timestamp_micros(record.created_at_micros)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid upload time"))?;
+        let existing = registry.files.get(&record.filename);
+        if existing.is_some_and(|existing| {
+            existing.filename != record.filename
+                || existing.original_name != record.original_name
+                || existing.channel_id != record.channel_id
+                || existing.uploader_id != record.uploader_id
+                || existing.kind != kind
+                || existing.size != record.size
+                || existing.created_at.timestamp_micros() != record.created_at_micros
+        }) {
+            return refuse("upload registry conflicts with canonical publication record");
+        }
+        let known = existing.and_then(|existing| existing.unchanged_since);
+        let mut unchanged_since = known;
+        if !registry.revoked.contains(&record.filename) {
+            let path = uploads_dir.join(&record.filename);
+            // Asked before the bytes are read: whoever writes to the file after
+            // this is noticed at the next start.
+            let metadata = match std::fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    recover_staged_upload(uploads_dir, &record)?;
+                    std::fs::symlink_metadata(&path)?
+                }
+                Err(error) => return Err(error),
+            };
+            if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() != record.size {
+                return refuse("published upload bytes are missing or changed");
+            }
+            unchanged_since = written_at(&metadata);
+            if unchanged_since.is_none() || unchanged_since != known {
+                if sha256_of(&path)? != record.sha256 {
+                    return refuse("published upload digest differs from its publication record");
+                }
+                read += 1;
+            }
+        }
+        match registry.files.get_mut(&record.filename) {
+            Some(existing) => existing.unchanged_since = unchanged_since,
+            None => {
+                let meta = UploadMeta {
+                    filename: record.filename.clone(),
+                    original_name: record.original_name,
+                    channel_id: record.channel_id,
+                    uploader_id: record.uploader_id,
+                    kind,
+                    size: record.size,
+                    created_at,
+                    unchanged_since,
+                };
+                registry.files.insert(record.filename, meta);
+                restored += 1;
+            }
+        }
+    }
+    Ok((restored, read))
+}
+
+/// `None` where a file system does not say it, or says nonsense.
+fn written_at(metadata: &std::fs::Metadata) -> Option<DateTime<Utc>> {
+    let since_1970 = metadata.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    DateTime::from_timestamp(i64::try_from(since_1970.as_secs()).ok()?, since_1970.subsec_nanos())
+}
+
+fn recover_staged_upload(
     uploads_dir: &Path,
     record: &asset_projection::UploadAssetRecord,
 ) -> io::Result<()> {
     let staging_dir = uploads_dir.join(".tmp");
-    let staging_meta = tokio::fs::symlink_metadata(&staging_dir)
-        .await
-        .map_err(|error| {
-            if error.kind() == io::ErrorKind::NotFound {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "published upload bytes are missing",
-                )
-            } else {
-                error
-            }
-        })?;
+    let staging_meta = std::fs::symlink_metadata(&staging_dir).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "published upload bytes are missing",
+            )
+        } else {
+            error
+        }
+    })?;
     if !staging_meta.is_dir() || staging_meta.file_type().is_symlink() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -885,7 +926,7 @@ async fn recover_staged_upload(
         resumable_staging_path(&staging_dir, &record.filename),
     ];
     for candidate in candidates.into_iter().flatten() {
-        let metadata = match tokio::fs::symlink_metadata(&candidate).await {
+        let metadata = match std::fs::symlink_metadata(&candidate) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
@@ -893,7 +934,7 @@ async fn recover_staged_upload(
         if !metadata.is_file()
             || metadata.file_type().is_symlink()
             || metadata.len() != record.size
-            || sha256_file(&candidate).await? != record.sha256
+            || sha256_of(&candidate)? != record.sha256
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -901,14 +942,14 @@ async fn recover_staged_upload(
             ));
         }
         // Read-only handles cannot be flushed on Windows (Access is denied);
-        // the staged bytes were synced when written, as sync_upload_directory
-        // is also Unix-only.
+        // the staged bytes were synced when written, as sync_directory is also
+        // Unix-only.
         #[cfg(unix)]
-        tokio::fs::File::open(&candidate).await?.sync_all().await?;
-        sync_upload_directory(&staging_dir).await?;
-        tokio::fs::rename(&candidate, uploads_dir.join(&record.filename)).await?;
-        sync_upload_directory(uploads_dir).await?;
-        sync_upload_directory(&staging_dir).await?;
+        std::fs::File::open(&candidate)?.sync_all()?;
+        sync_directory(&staging_dir)?;
+        std::fs::rename(&candidate, uploads_dir.join(&record.filename))?;
+        sync_directory(uploads_dir)?;
+        sync_directory(&staging_dir)?;
         return Ok(());
     }
     Err(io::Error::new(
@@ -918,17 +959,23 @@ async fn recover_staged_upload(
 }
 
 pub async fn sha256_file(path: &Path) -> io::Result<String> {
-    let mut file = tokio::fs::File::open(path).await?;
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || sha256_of(&path)).await.map_err(io::Error::other)?
+}
+
+/// Reads the whole file; not for a thread that answers requests.
+fn sha256_of(path: &Path) -> io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
     let mut digest = Sha256::new();
     let mut buffer = vec![0_u8; 1024 * 1024];
     loop {
-        let count = file.read(&mut buffer).await?;
-        if count == 0 {
-            break;
+        match file.read(&mut buffer) {
+            Ok(0) => return Ok(hex::encode(digest.finalize())),
+            Ok(count) => digest.update(&buffer[..count]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
         }
-        digest.update(&buffer[..count]);
     }
-    Ok(hex::encode(digest.finalize()))
 }
 
 fn revocation_is_saved(engine: &WabiDbEngine, filename: &str) -> io::Result<bool> {
@@ -969,18 +1016,15 @@ async fn commit_revocations(engine: &WabiDbEngine, filenames: &[&str], actor_use
 /// Sync a published upload's directory entry on Unix before acknowledging it.
 /// The file bytes and registry were synced earlier in the publication path.
 pub async fn sync_upload_directory(path: &Path) -> io::Result<()> {
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || sync_directory(&path)).await.map_err(io::Error::other)?
+}
+
+fn sync_directory(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
-    {
-        let path = path.to_path_buf();
-        tokio::task::spawn_blocking(move || std::fs::File::open(path)?.sync_all())
-            .await
-            .map_err(io::Error::other)?
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        Ok(())
-    }
+    std::fs::File::open(path)?.sync_all()?;
+    let _ = path;
+    Ok(())
 }
 
 fn write_registry_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -1350,6 +1394,65 @@ mod tests {
             .reconcile_published_assets(&uploads, &engine)
             .await
             .is_err());
+    }
+
+    /// A server with a terabyte of films starts as fast as one with a picture.
+    #[tokio::test]
+    async fn a_start_reads_only_files_that_are_new_or_were_written_to() {
+        let temp = tempfile::tempdir().unwrap();
+        let (data, uploads) = (temp.path().join("data"), temp.path().join("uploads"));
+        let engine = test_engine(&data.join("wabidb")).await;
+        let start = || async { UploadRegistry::new_persistent(&data).unwrap().reconcile_published_assets(&uploads, &engine).await };
+        let register = data.join("upload_registry.json");
+        let noted = || std::fs::read_to_string(&register).unwrap().matches("unchangedSince").count();
+        let registry = UploadRegistry::new_persistent(&data).unwrap();
+        for name in ["one.bin", "two.bin"] {
+            let kind = UploadKind::Avatar;
+            registry.publish_bytes(&uploads, &engine, name, name, None, None, Some(7), kind, b"right").await.unwrap();
+        }
+        assert_eq!(noted(), 1, "the note about the last file waits for the next change");
+        assert!(!serde_json::to_string(&registry.list().await).unwrap().contains("unchangedSince"));
+        assert_eq!(start().await.unwrap(), 0);
+        assert_eq!(noted(), 2);
+
+        // The same size and moment: nothing is read. So this is not noticed.
+        let file = uploads.join("one.bin");
+        let written = std::fs::metadata(&file).unwrap().modified().unwrap();
+        let write = |bytes: &[u8], at| {
+            std::fs::write(&file, bytes).unwrap();
+            std::fs::File::options().write(true).open(&file).unwrap().set_modified(at).unwrap();
+        };
+        write(b"wrong", written);
+        let before = std::fs::read(&register).unwrap();
+        assert_eq!(start().await.unwrap(), 0);
+        assert_eq!(std::fs::read(&register).unwrap(), before, "nothing is new, so nothing is saved");
+        // Anything else is, however the file came there.
+        for at in [written + std::time::Duration::from_nanos(1000), written - std::time::Duration::from_secs(9)] {
+            write(b"wrong", at);
+            assert!(start().await.unwrap_err().to_string().contains("digest differs"));
+            assert_eq!(std::fs::read(&register).unwrap(), before);
+        }
+        write(b"longer", written);
+        assert!(start().await.unwrap_err().to_string().contains("missing or changed"));
+        // The right bytes again, as from a backup: read once.
+        write(b"right", written + std::time::Duration::from_secs(9));
+        assert_eq!(start().await.unwrap(), 0);
+        let after = std::fs::read(&register).unwrap();
+        assert_ne!(after, before);
+        assert_eq!(start().await.unwrap(), 0);
+        assert_eq!(std::fs::read(&register).unwrap(), after);
+
+        // A register of a version without these notes: every file is read.
+        let mut old: serde_json::Value = serde_json::from_slice(&after).unwrap();
+        for file in old["files"].as_object_mut().unwrap().values_mut() {
+            file.as_object_mut().unwrap().remove("unchangedSince").unwrap();
+        }
+        write(b"wrong", written);
+        std::fs::write(&register, old.to_string()).unwrap();
+        assert!(start().await.is_err());
+        write(b"right", written);
+        assert_eq!(start().await.unwrap(), 0);
+        assert_eq!(noted(), 2);
     }
 
     #[tokio::test]

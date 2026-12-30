@@ -19,7 +19,7 @@ import { join, resolve } from 'node:path';
 import { Person } from './client.mjs';
 import { differences, grouped, named } from './compare.mjs';
 import { argument, fingerprints, newSecret, open, start, stop, throwAway, twoPrograms, workFolder } from './server.mjs';
-import { deletedSince, goBackToTheLog, roomsAndPeople, settle, storedDifferences, storedRows } from './stored.mjs';
+import { deletedSince, goBackToTheLog, registerOfUploads, roomsAndPeople, settle, storedDifferences, storedRows } from './stored.mjs';
 import { POLICIES, look, reading } from './view.mjs';
 
 const usage = 'Usage: node scripts/update-rehearsal/own-data.mjs --old OLD_SERVER --new NEW_SERVER --data COPY_OF_THE_DATA_FOLDER';
@@ -147,7 +147,11 @@ function compareRows(title, before, after, home) {
 }
 /** Everything beside the database, by name only. */
 async function compareFiles(title, before, after) {
-	const list = async home => Object.fromEntries(Object.entries(await fingerprints(`${home}/data`)).filter(([name]) => !name.startsWith('wabidb/') || name === 'wabidb/root_key'));
+	const list = async home => {
+		const prints = Object.fromEntries(Object.entries(await fingerprints(`${home}/data`)).filter(([name]) => !name.startsWith('wabidb/') || name === 'wabidb/root_key'));
+		if (prints['upload_registry.json']) prints['upload_registry.json'] = await registerOfUploads(home);
+		return prints;
+	};
 	const [was, now] = [await list(before), await list(after)];
 	const changed = [...new Set([...Object.keys(was), ...Object.keys(now)])].filter(name => was[name] !== now[name]), folder = name => name.includes('/') ? `${name.split('/')[0]}/` : name;
 	say(`${title}: ${Object.keys(was).length} other files compared; ${changed.length} differ`);
