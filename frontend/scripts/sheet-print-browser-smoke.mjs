@@ -66,11 +66,11 @@ try {
 	console.log(`- a budget on one page, with what was just typed and its chart (the tab said "${before}")`);
 
 	// ---- From the menu, in every language and on a phone ----
-	for (const [language, name] of [['en', 'Print or save as PDF'], ['es', 'Imprimir o guardar como PDF'], ['th', 'พิมพ์หรือบันทึกเป็น PDF']]) {
+	for (const [language, options, name] of [['en', 'Sheets options', 'Print or save as PDF'], ['es', 'Opciones de Hojas', 'Imprimir o guardar como PDF'], ['th', 'ตัวเลือกของชีต', 'พิมพ์หรือบันทึกเป็น PDF']]) {
 		await app.setLanguage(page, language);
 		for (const [size, viewport] of [['', { width: 1280, height: 900 }], ['-narrow', { width: 390, height: 844 }]]) {
 			await page.setViewportSize(viewport); await page.waitForTimeout(400);
-			await page.getByRole('button', { name: 'Sheets options', exact: true }).click();
+			await page.getByRole('button', { name: options, exact: true }).click();
 			const entry = page.getByRole('menuitem', { name: new RegExp(`^${name}`) });
 			await entry.scrollIntoViewIfNeeded(); await page.waitForTimeout(300);
 			await app.picture(page, `menu-${language}${size}`);

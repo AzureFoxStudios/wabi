@@ -86,13 +86,14 @@ export function looksIn(styles: string, theme: string[]): FileLooks {
 	};
 	const list = (outer: string, name: string) => [...elements(first(styles, outer)?.inner ?? '', name)];
 	const fonts = list('fonts', 'font').map(({ inner }) => fontOf(inner)), fills = list('fills', 'fill').map(({ inner }) => fillOf(inner));
-	const borders = list('borders', 'border').map(({ inner }) => ['left|start', 'right|end', 'top', 'bottom', 'diagonal'].map((side) => {
-		const found = first(inner, `(?:${side})`);
-		return !!found && !['none', undefined].includes(attribute(found.tag, 'style'));
-	}));
+	const borders = list('borders', 'border').map(({ inner }) => {
+		const sides = ['left|start', 'right|end', 'top', 'bottom', 'diagonal'].map((side) => first(inner, `(?:${side})`)), style = (one: (typeof sides)[number]) => attribute(one?.tag ?? '', 'style') ?? 'none';
+		// Wabi's frame is thin and has the colour of the text.
+		return { sides: sides.map((one) => style(one) !== 'none'), fancy: sides.some((one) => !['none', 'thin', 'hair'].includes(style(one)) || (style(one) !== 'none' && ![undefined, '#000000'].includes(colorOf(first(one!.inner, 'color')?.tag, theme)))) };
+	});
 	const looks: CellStyle[] = [], missing: LeftLooks[] = [];
 	for (const { tag, inner } of list('cellXfs', 'xf')) {
-		const font = fonts[Number(attribute(tag, 'fontId') ?? 0)], fill = fills[Number(attribute(tag, 'fillId') ?? 0)], sides = borders[Number(attribute(tag, 'borderId') ?? 0)] ?? [];
+		const font = fonts[Number(attribute(tag, 'fontId') ?? 0)], fill = fills[Number(attribute(tag, 'fillId') ?? 0)], { sides, fancy } = borders[Number(attribute(tag, 'borderId') ?? 0)] ?? { sides: [], fancy: false };
 		const placed = first(inner, 'alignment')?.tag ?? '', across = attribute(placed, 'horizontal') ?? '', framed = sides.slice(0, 4).every(Boolean) && sides.length > 0;
 		// White is what an empty sheet looks like anyway, and in a dark theme it would be a bright patch.
 		const color = fill?.fill && fill.fill !== '#ffffff' ? fill.fill : undefined;
@@ -101,8 +102,8 @@ export function looksIn(styles: string, theme: string[]): FileLooks {
 			...(['left', 'center', 'right'].includes(across) ? { align: across as CellStyle['align'] } : across === 'centerContinuous' ? { align: 'center' as const } : {})
 		});
 		missing.push({
-			...(font && fonts[0] && font.face !== fonts[0].face ? { fonts: true as const } : {}), ...(!framed && sides.some(Boolean) || sides[4] ? { lines: true as const } : {}),
-			...(font?.other || fill?.other || /\s(?:textRotation|indent)="[1-9]/.test(placed) ? { other: true as const } : {})
+			...(font && fonts[0] && font.face !== fonts[0].face ? { fonts: true as const } : {}), ...(!framed && sides.some(Boolean) || sides[4] || fancy ? { lines: true as const } : {}),
+			...(font?.other || fill?.other || /\s(?:textRotation|indent)="[1-9]|\svertical="(?:center|justify|distributed)"|\sshrinkToFit="(?:1|true)"/.test(placed) ? { other: true as const } : {})
 		});
 	}
 	const rules = list('dxfs', 'dxf').map(({ inner }) => {

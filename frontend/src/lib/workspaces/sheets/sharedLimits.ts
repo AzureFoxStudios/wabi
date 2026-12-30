@@ -59,14 +59,17 @@ const isTime = (style: CellStyle) => style.format === 'time' || style.format ===
 /** Whether a time can be kept as one here; otherwise 12:30 stays text. */
 export const takesTimes = (data: Y.Map<unknown>): boolean => !shared.has(data) || !!shared.get(data)?.has('times');
 const NEWER_STYLES = ['underline', 'color'] as const;
-/** The change as this server takes it: taking an underline or a colour off again needs nothing new. */
-export function admitStyle(data: Y.Map<unknown>, patch: CellStyle): CellStyle {
+/**
+ * The change as this server takes it: taking an underline or a colour off again needs nothing new. `along`: the look
+ * comes with pasted or filled cells, which must not stay out because of a colour.
+ */
+export function admitStyle(data: Y.Map<unknown>, patch: CellStyle, along = false): CellStyle {
     const admitted = { ...patch };
     if (shared.has(data) && !shared.get(data)?.has('codes')) delete admitted.code;
     if (isTime(admitted)) need(data, 'times');
     for (const rule of NEWER_STYLES) {
         if (!(rule in admitted) || !shared.has(data) || shared.get(data)?.has(rule)) continue;
-        if (admitted[rule]) need(data, rule);
+        if (admitted[rule] && !along) need(data, rule);
         delete admitted[rule];
     }
     return admitted;
@@ -108,11 +111,12 @@ export function refusedIn(data: Y.Map<unknown>, takes: Takes): NotTaken[] {
     return [...found.values()];
 }
 
-/** "Not underlined" says nothing, but an older server stumbles over the word itself: it is left out before sharing. So is the number code of a file. */
+/** "Not underlined" says nothing, but an older server stumbles over the word itself: it is left out before sharing. So are the number code of a file and the format kept with an entry. */
 export function dropIdleStyles(data: Y.Map<unknown>, takes: Takes, origin: unknown): void {
     data.doc!.transact(() => {
         for (const sheet of (data.get('sheets') as Y.Map<Y.Map<unknown>>).values()) {
-            const styles = sheet.get('styles') as Y.Map<CellStyle>;
+            const styles = sheet.get('styles') as Y.Map<CellStyle>, ops = sheet.get('ops') as Y.Map<CellVersion>;
+            if (!takes?.has('times')) for (const [id, { shows, ...op }] of [...ops]) if (shows) ops.set(id, op);
             for (const [cell, style] of [...styles]) {
                 const idle: string[] = NEWER_STYLES.filter((rule) => rule in style && !style[rule] && !takes?.has(rule));
                 if ('code' in style && !takes?.has('codes')) idle.push('code');

@@ -26,6 +26,8 @@ export interface Calculation {
 	kept?: Record<string, 'own' | 'counts'>;
 }
 
+/** What Wabi can't work out though the program the file comes from could: its last result shows. */
+const CANT = new Set(['#UNSUPPORTED!', '#ARGS!', '#PARSE!']);
 /** Steps before a workbook gives up with #LIMIT!. About ten times a full sheet of running totals. */
 const MOST_WORK = 500_000_000;
 /** The most values one formula may give. */
@@ -99,7 +101,7 @@ type Value = Scalar | Area;
  */
 const ALL: number[] = Array.from({ length: 128 }, (_, i) => i);
 export const PAIRS = (first: number) => ALL.filter((i) => i >= first && (i - first) % 2 === 0);
-const EACH: Record<string, number[]> = { COUNTIFS: PAIRS(1), SUMIFS: PAIRS(2), AVERAGEIFS: PAIRS(2), MAXIFS: PAIRS(2), MINIFS: PAIRS(2), IFS: ALL, COUNTIF: [1], SUMIF: [1], AVERAGEIF: [1], VLOOKUP: [0], HLOOKUP: [0], XLOOKUP: [0], MATCH: [0], LOOKUP: [0], LARGE: [1], SMALL: [1], RANK: [0], 'RANK.EQ': [0], IF: [0], IFERROR: [0], IFNA: [0], SWITCH: [0] };
+export const EACH: Record<string, number[]> = { COUNTIFS: PAIRS(1), SUMIFS: PAIRS(2), AVERAGEIFS: PAIRS(2), MAXIFS: PAIRS(2), MINIFS: PAIRS(2), IFS: ALL, COUNTIF: [1], SUMIF: [1], AVERAGEIF: [1], VLOOKUP: [0], HLOOKUP: [0], XLOOKUP: [0], MATCH: [0], LOOKUP: [0], LARGE: [1], SMALL: [1], RANK: [0], 'RANK.EQ': [0], IF: [0], IFERROR: [0], IFNA: [0], SWITCH: [0] };
 for (const name of `NOT ISNUMBER ISTEXT ISBLANK ISERROR ISERR ISNA ISLOGICAL ISNONTEXT N T ABS SIGN INT MOD POWER SQRT EXP LN LOG LOG10 SIN COS TAN RADIANS DEGREES
 	ROUND ROUNDUP ROUNDDOWN TRUNC CEILING FLOOR MROUND EVEN ODD ISEVEN ISODD FACT CONCATENATE LEFT RIGHT MID LEN TRIM UPPER LOWER PROPER SUBSTITUTE REPLACE CLEAN CHAR CODE UNICHAR FIND SEARCH
 	TEXT VALUE REPT EXACT DATE YEAR MONTH DAY WEEKDAY WEEKNUM ISOWEEKNUM EDATE EOMONTH DATEDIF DAYS TIME HOUR MINUTE SECOND DATEVALUE TIMEVALUE`.split(/\s+/)) EACH[name] = ALL;
@@ -214,7 +216,7 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 				state[cell] = NEW;
 				throw error;
 			}
-			const code = error instanceof FormulaError ? error.code : '#ERROR!', saved = code === '#UNSUPPORTED!' ? last.get(cell) : undefined;
+			const code = error instanceof FormulaError ? error.code : '#ERROR!', saved = CANT.has(code) ? last.get(cell) : undefined;
 			results[cell] = saved ?? new Fault(code);
 			state[cell] = results[cell] instanceof Fault ? FAILED : KEPT;
 			if (saved !== undefined) kept[ids[cell]] = 'own';

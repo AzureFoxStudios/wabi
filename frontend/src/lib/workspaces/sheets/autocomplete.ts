@@ -21,7 +21,8 @@ export function typedName(text: string, caret: number): TypedName | null {
 	if (!match) return null;
 	const head = before.slice(0, match.index).trimEnd();
 	if (!head || !NAME_START_AFTER.test(head)) return null;
-	if (CELL_LIKE.test(match[0])) return null;
+	// Behind A: comes the other end of a whole column.
+	if (CELL_LIKE.test(match[0]) || /(?:^|[^A-Za-z0-9_.])\$?[A-Za-z]{1,3}:$/.test(head)) return null;
 	// Do not offer to rewrite a name the caret is in the middle of.
 	if (/[A-Za-z0-9_.]/.test(text.charAt(caret))) return null;
 	return { start: match.index, prefix: match[0] };

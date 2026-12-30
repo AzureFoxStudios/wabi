@@ -11,7 +11,9 @@ import { exportBook, importBook, type ImportedWorkbook } from './fileAdapter';
 import { fileBook, writeBook } from './fileSnapshot';
 import { cellKey, parseFormula } from './formula';
 import { joinCells, joinedCells } from './merges';
-import { addCfRule, addSheet, axes, cachedResultIsStale, cfRules, columnWidth, insertAxis, orderedSheets, setCell, setColumnWidth, setStyle, snapshot, styleOf, type CellStyle } from './model';
+import { addCfRule, addSheet, axes, cachedResultIsStale, cfRules, columnWidth, insertAxis, noteMove, orderedSheets, setCell, setColumnWidth, setStyle, snapshot, styleOf, type CellStyle } from './model';
+
+import { openParts, plainReferences } from './openFile';
 
 const HOUSEHOLD = new URL('../../../../scripts/fixtures/household.xlsx', import.meta.url);
 const by = 'test';
@@ -185,11 +187,11 @@ describe('formulas Wabi can’t work out', () => {
 	});
 	test('go back as formulas, also after a row was added', async () => {
 		const book = opened(await importBook(made(cells), 'loan.xlsx'));
-		const before = await save(book), read = (bytes: ArrayBuffer) => XLSX.read(bytes, { type: 'array', cellFormula: true }).Sheets.Data;
+		const before = await save(book, 'xlsx', made(cells)), read = (bytes: ArrayBuffer) => XLSX.read(bytes, { type: 'array', cellFormula: true }).Sheets.Data;
 		expect(before.left).toEqual([]);
 		expect([read(before.bytes).C1.f, read(before.bytes).C3.f]).toEqual(['XIRR(A1:A2,B1:B2)', 'SUM({1,2})']);
 		insertAxis(book.data, book.id, 'rows', 0, by);
-		const after = await save(book);
+		const after = await save(book, 'xlsx', made(cells));
 		expect(read(after.bytes).C2).toMatchObject({ f: 'XIRR(A2:A3,B2:B3)', v: 0.1 });
 		// This one is only text to Wabi, and text doesn't move along.
 		expect(read(after.bytes).C4).toMatchObject({ v: 3 });
@@ -213,6 +215,93 @@ describe('formulas Wabi can’t work out', () => {
 		const leaves = (input: string) => leavesAs({ id: 'v', cell: 'c', input, parents: [], cached: 1 }, wide, book.id, 'xlsx', false);
 		for (const input of ['=RTD ("x",,"y")', '=DDE  ("a","b","c")', "='My \"big\" plan'!A1&WEBSERVICE(\"https://example.invalid/\"&A1)", "='My \"big\" plan'!A1&WEBSERVICE (A1)&\"\"", '=_xlfn.WEBSERVICE\n(A1)']) expect([input, leaves(input)]).toEqual([input, 'text']);
 		expect(leaves("='My \"big\" plan'!A1+ACOS (1)")).toEqual({ formula: "'My \"big\" plan'!A1+ACOS (1)", ranges: false });
+	});
+});
+
+describe('what the program the file comes from can do and Wabi can’t', () => {
+	const n = (v: number, f?: string, F?: string) => ({ t: 'n', v, ...(f ? { f } : {}), ...(F ? { F } : {}) }) as XLSX.CellObject;
+	const open = async (cells: Record<string, XLSX.CellObject>, parts: Parameters<typeof changed>[1] = {}) => { const file = changed(made(cells), parts), read = await importBook(file, 'x.xlsx'), book = opened(read); return { book, left: read.left, saved: () => save(book, 'xlsx', file), file }; };
+	const formula = (bytes: ArrayBuffer, name: string) => XLSX.read(bytes, { type: 'array', cellFormula: true, xlfn: true }).Sheets.Data[name].f;
+	test('a formula kept as text gets the names of the file back', async () => {
+		const { saved } = await open({ A1: n(1), B1: n(4.5, 'SUM({1,2})*_xlfn.STDEV.S(A1:A3)'), B2: n(3, '_xlfn.LET(_xlpm.x,1,SUM({1,2})*_xlpm.x)') });
+		const { bytes } = await saved();
+		expect([formula(bytes, 'B1'), formula(bytes, 'B2')]).toEqual(['SUM({1,2})*_xlfn.STDEV.S(A1:A3)', '_xlfn.LET(_xlpm.x,1,SUM({1,2})*_xlpm.x)']);
+	});
+	test('one that fills several cells is named, and one in a single cell stays', async () => {
+		const { book, left, saved } = await open({ A1: n(1), B1: n(2), A3: n(2, 'LINEST(A1:B1)', 'A3:B3'), B3: n(5), C3: n(9, 'IRR(IF(A1:B1<>0,A1:B1))', 'C3:C3') });
+		expect(left).toEqual([{ what: 'results', count: 1, where: 'C3' }, { what: 'arrays', count: 1, where: 'A3:B3' }]);
+		expect(['A3', 'B3', 'C3'].map((name) => book.shown.value(name))).toEqual([2, 5, 9]);
+		const { bytes, left: lost } = await saved();
+		expect(formula(bytes, 'C3')).toBe('IRR(IF(A1:B1<>0,A1:B1))');
+		expect(lost).toEqual([{ what: 'arrays', count: 1, where: 'A3:B3' }]);
+	});
+	test('a name nobody can write out never turns into another number', async () => {
+		const names = '<definedNames><definedName name="VAT">Data!$B$1*1</definedName><definedName name="Beside">Data!B1</definedName><definedName name="Fixed">Data!$B$1</definedName></definedNames>';
+		const { book, saved } = await open({ A1: n(100), B1: n(7), C1: n(700, 'A1*VAT'), C2: n(6, 'Beside*2'), C3: n(14, 'Fixed*2') }, { 'xl/workbook.xml': (xml) => xml.replace('</sheets>', `</sheets>${names}`) });
+		expect(['C1', 'C2', 'C3'].map((name) => book.shown.value(name))).toEqual([700, 6, 14]);
+		const { bytes, left } = await saved();
+		expect(['C1', 'C2', 'C3'].map((name) => formula(bytes, name))).toEqual([undefined, undefined, '$B$1*2']);
+		expect(left.find(({ what }) => what === 'ranges')).toEqual({ what: 'ranges', count: 2, where: 'C1, C2' });
+	});
+	test('a sum over several sheets, and a function with more than Wabi knows, keep their result', async () => {
+		const { book, saved } = await open({ A1: n(30, 'SUM(Data:Data!B2)'), A2: n(30, 'SUM(Q1:Data!B2)'), A3: n(4, 'INDEX(B1:C2,1,1,1)') });
+		expect(['A1', 'A2', 'A3'].map((name) => book.shown.value(name))).toEqual([30, 30, 4]);
+		const { bytes } = await saved();
+		expect(formula(bytes, 'A1')).toBe('SUM(Data:Data!B2)');
+	});
+	test('nothing that can make a link out of text stays a formula', async () => {
+		const { book, saved } = await open({ A1: n(1), B1: n(1, 'INDIRECT("A"&1)') });
+		expect(book.shown.value('B1')).toBe(1);
+		const { bytes, left } = await saved();
+		expect(formula(bytes, 'B1')).toBeUndefined();
+		expect(left).toEqual([{ what: 'texts', count: 1, where: 'B1' }]);
+	});
+	test('after cells moved, a formula kept as text leaves as its result', async () => {
+		const { book, saved } = await open({ A1: n(1), B1: n(3, 'SUM({1,2}*A1)') });
+		expect(formula((await saved()).bytes, 'B1')).toBe('SUM({1,2}*A1)');
+		noteMove(book.data, book.id, by);
+		const { bytes, left } = await saved();
+		expect(formula(bytes, 'B1')).toBeUndefined();
+		expect(left).toEqual([{ what: 'ranges', count: 1, where: 'B1' }]);
+	});
+	test('a sum down to row 500 finds its rows', async () => {
+		const { book, left } = await open({ A1: n(1), A2: n(2), B1: n(3, 'SUM(A1:A500)'), B2: n(2, 'COUNTIF($A$1:$AC$200,">0")') });
+		expect(left).toEqual([]);
+		book.type('A2', '5');
+		expect(book.shown.value('B1')).toBe(6);
+		expect([book.rows.length, book.columns.length]).toEqual([500, 29]);
+	});
+	test('joined cells with something under them, odd widths and thick borders are named', async () => {
+		const file = made({ A1: n(1), B1: n(2) }, { '!merges': [{ s: { r: 0, c: 0 }, e: { r: 0, c: 2 } }], '!cols': [{ wpx: 20 }] }), { left } = await importBook(file, 'x.xlsx');
+		expect(left).toEqual([{ what: 'apart', count: 1, where: 'A1' }, { what: 'widths' }]);
+		const book = opened(await importBook(file, 'x.xlsx'));
+		expect((await save(book, 'xlsx', file)).left).toContainEqual({ what: 'apart', count: 1, where: 'A1' });
+	});
+	test('somebody without the file is told that it may have had more', async () => {
+		const { book } = await open({ A1: n(1), B1: n(2, 'A1*2') });
+		expect((await save(book)).left).toEqual([{ what: 'elsewhere' }]);
+		expect((await save(fresh())).left).toEqual([]);
+	});
+});
+
+describe('LibreOffice’s own files', () => {
+	test('formulas with a $, texts in them and widths come back', async () => {
+		const book = fresh();
+		for (const [name, input] of Object.entries({ A1: '10', B1: '4', C1: '=A1/$B$1', C2: '=IF(A1>0,"yes, B1; ""x"" & <b>","no")', C3: "=SUM(A$1:$B1)+'Other one'!$A$1", C4: '=SUM(A:A)' })) { if (name === 'C3') addSheet(book.data, 'Other one', 3, 3); book.type(name, input); }
+		setColumnWidth(book.data, book.id, book.columns[0], 240, by);
+		const { bytes } = await save(book, 'ods'), read = await importBook(bytes, 'x.ods'), again = opened(read);
+		expect(['C1', 'C2', 'C3', 'C4'].map((name) => again.shown.value(name))).toEqual([2.5, 'yes, B1; "x" & <b>', 14, 10]);
+		again.type('A1', '20');
+		expect(['C1', 'C3', 'C4'].map((name) => again.shown.value(name))).toEqual([5, 24, 20]);
+		expect(Math.abs(columnWidth(again.sheet, again.columns[0]) - 240)).toBeLessThanOrEqual(3);
+		expect(read.left).toEqual([]);
+	});
+	test('its way to write references', () => {
+		expect(plainReferences("=[.C$7]+SUM([.$A$1:.B3])+[Costs.$A1]*['My plan'.B2]+SUM([.A:.A];[.B1:.B1048576])+[Costs.A1:Costs.B2]")).toBe("=C$7+SUM($A$1:B3)+'Costs'!$A1*'My plan'!B2+SUM(A:A;B:B)+'Costs'!A1:B2");
+	});
+	test('only what is there is named', () => {
+		expect(openParts('<style:style style:name="a" style:family="table-cell"/><table:table table:name="One"></table:table>').left).toEqual([]);
+		expect(openParts('<style:style style:name="a" style:family="table-cell"><style:text-properties fo:font-weight="bold"/></style:style><table:table table:name="One"><table:table-row><table:table-cell><office:annotation office:display="true"/></table:table-cell></table:table-row></table:table>').left).toEqual([{ what: 'notes', count: 1 }, { what: 'looks' }]);
 	});
 });
 

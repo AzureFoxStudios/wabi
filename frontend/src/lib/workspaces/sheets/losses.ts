@@ -5,13 +5,15 @@
 import { attribute, elements, looksIn, numbersOfLooks, plain, ruleIn, themeColors } from './excelLooks';
 import type { CfRule } from './conditional';
 import type { CellStyle } from './model';
-import type { Table } from './excelFormulas';
+import { functionsNamed, type Table } from './excelFormulas';
+import { FORMULA_FUNCTIONS } from './formula';
 
 /** One thing that stays behind: how often, or where. */
 export interface Loss { what: keyof typeof LOSSES; count?: number; where?: string }
 export const LOSSES = {
 	charts: 'office.sheets.loss_charts', pictures: 'office.sheets.loss_pictures', pivots: 'office.sheets.loss_pivots', notes: 'office.sheets.loss_notes', choices: 'office.sheets.loss_choices',
 	links: 'office.sheets.loss_links', outside: 'office.sheets.loss_outside', results: 'office.sheets.loss_results', texts: 'office.sheets.loss_texts', ranges: 'office.sheets.loss_ranges', colors: 'office.sheets.loss_colors',
+	arrays: 'office.sheets.loss_arrays', elsewhere: 'office.sheets.loss_elsewhere', apart: 'office.sheets.loss_apart', widths: 'office.sheets.loss_widths',
 	names: 'office.sheets.loss_names', tables: 'office.sheets.loss_tables', fonts: 'office.sheets.loss_fonts', lines: 'office.sheets.loss_lines', other: 'office.sheets.loss_other', rich: 'office.sheets.loss_rich',
 	heights: 'office.sheets.loss_heights', hidden: 'office.sheets.loss_hidden', panes: 'office.sheets.loss_panes', filters: 'office.sheets.loss_filters', locks: 'office.sheets.loss_locks', print: 'office.sheets.loss_print',
 	otherSheets: 'office.sheets.loss_other_sheets', formulas: 'office.sheets.loss_formulas', looks: 'office.sheets.loss_looks', merges: 'office.sheets.loss_merges', rules: 'office.sheets.loss_rules', ownCharts: 'office.sheets.loss_own_charts', comments: 'office.sheets.loss_comments', protections: 'office.sheets.loss_protections', sheetNames: 'office.sheets.loss_sheet_names'
@@ -32,6 +34,9 @@ function setUpToPrint(xml: string): boolean {
 		return !!said && !(place === 'Header' ? /^&A$/ : /^[\p{L} ]*&P$/u).test(said);
 	}));
 }
+
+/** A formula of the file that fills several cells and has a function Wabi doesn't know: only its results come in. */
+export const fillsUnknown = (formula: string, area: string) => /:/.test(area) && new Set(area.split(':')).size > 1 && functionsNamed(formula).some((name) => !FORMULA_FUNCTIONS.has(name.replace(/^(?:_XLFN\.)?(?:_XLWS\.)?/, '')));
 
 export interface SheetPart {
 	name: string;
@@ -72,7 +77,8 @@ export function partsOf(zip: Zip): FileParts {
 	};
 	const book = read('xl/workbook.xml'), targets = linked('xl/workbook.xml'), styles = looksIn(read('xl/styles.xml'), themeColors(read('xl/theme/theme1.xml')));
 	const tables = new Map<string, Table>(), sheets: SheetPart[] = [], listed = [...elements(book, 'sheet')].map(({ tag }) => ({ name: attribute(tag, 'name') ?? '', hidden: /hidden/i.test(attribute(tag, 'state') ?? ''), path: targets.get(attribute(tag, 'r:id') ?? attribute(tag, '\\w+:id') ?? '') ?? '' }));
-	let choices = 0, links = 0, colors = 0, hidden = listed.some((sheet) => sheet.hidden), heights = false, panes = false, filters = false, locks = /<(?:\w+:)?workbookProtection\s/.test(book), print = false, fonts = false, lines = false, other = false;
+	const arrays: string[] = [];
+	let choices = 0, links = 0, colors = 0, tiny = 0, widths = false, hidden = listed.some((sheet) => sheet.hidden), heights = false, panes = false, filters = false, locks = /<(?:\w+:)?workbookProtection\s/.test(book), print = false, fonts = false, lines = false, other = false;
 	for (const { name, path } of listed) {
 		const all = read(path), cut = all.search(new RegExp(`<(?:\\w+:)?row\\s[^>]*?\\br="${MOST_ROWS + 1}"`)), numbers = numbersOfLooks(cut < 0 ? all : all.slice(0, cut)), rules: SheetPart['rules'] = [];
 		const rows = all.slice(0, all.indexOf('</sheetData>') + 1 || undefined), rest = all.replace(/<(?:\w+:)?sheetData[\s>][\s\S]*<\/(?:\w+:)?sheetData>/, '');
@@ -88,6 +94,10 @@ export function partsOf(zip: Zip): FileParts {
 		choices += (rest.match(/<(?:\w+:)?dataValidation\s/g) ?? []).length;
 		links += (rest.match(/<(?:\w+:)?hyperlink\s/g) ?? []).length;
 		hidden ||= /<(?:\w+:)?(?:row|col)\s[^>]*\bhidden="(?:1|true)"/.test(all);
+		tiny += (rest.match(/<(?:\w+:)?sparklineGroup\s/g) ?? []).length;
+		// A column here is between 60 and 600 pixels wide.
+		for (const { tag } of elements(rest, 'col')) { const wide = Number(attribute(tag, 'width')) * 7 + 5; widths ||= !!attribute(tag, 'customWidth') && !attribute(tag, 'hidden') && (wide < 57 || wide > 603); }
+		for (const [, tag, formula] of rows.matchAll(/(<(?:\w+:)?f\s[^>]*\bt="array"[^>]*>)([^<]*)</g)) { const area = attribute(tag, 'ref') ?? ''; if (fillsUnknown(plain(formula), area)) arrays.push(`${listed.length > 1 ? `${name}!` : ''}${area}`); }
 		heights ||= /<(?:\w+:)?row\s[^>]*\bcustomHeight="(?:1|true)"/.test(rows);
 		panes ||= /<(?:\w+:)?pane\s/.test(rest);
 		filters ||= /<(?:\w+:)?autoFilter\b/.test(rest);
@@ -114,7 +124,7 @@ export function partsOf(zip: Zip): FileParts {
 	print ||= names.some(({ name }) => /^_xlnm\.Print_/i.test(name));
 	const notes = paths.filter((path) => /^xl\/comments[^/]*\.xml$/i.test(path)).reduce((sum, path) => sum + (read(path).match(/<(?:\w+:)?comment\s/g) ?? []).length, 0);
 	const drawn = paths.filter((path) => /^xl\/drawings\/drawing\d*\.xml$/i.test(path)).reduce((sum, path) => sum + (read(path).match(/<xdr:(?:pic|sp)[\s>]/g) ?? []).length, 0);
-	const several = ([['charts', count(/^xl\/charts\/chart(?:Ex)?\d*\.xml$/i)], ['pictures', drawn], ['pivots', count(/^xl\/pivotTables\/pivotTable\d*\.xml$/i)], ['notes', notes], ['choices', choices], ['links', links], ['colors', colors], ['names', own.length], ['tables', tables.size]] as const);
-	const there = ([['outside', !!count(/^xl\/(?:connections\.xml$|externalLinks\/externalLink)/i)], ['fonts', fonts], ['lines', lines], ['other', other], ['rich', /<(?:\w+:)?r>\s*<(?:\w+:)?rPr>/.test(shared)], ['heights', heights], ['hidden', hidden], ['panes', panes], ['filters', filters], ['locks', locks], ['print', print]] as const);
-	return { sheets, looks: styles.looks, names: own, tables, left: [...several.filter(([, number]) => number).map(([what, number]) => ({ what, count: number })), ...there.filter(([, yes]) => yes).map(([what]) => ({ what }))] };
+	const several = ([['charts', count(/^xl\/charts\/chart(?:Ex)?\d*\.xml$/i) + tiny], ['pictures', drawn], ['pivots', count(/^xl\/pivotTables\/pivotTable\d*\.xml$/i)], ['notes', notes], ['choices', choices], ['links', links], ['colors', colors], ['names', own.length], ['tables', tables.size]] as const);
+	const there = ([['outside', !!count(/^xl\/(?:connections\.xml$|externalLinks\/externalLink)/i)], ['fonts', fonts], ['lines', lines], ['widths', widths], ['other', other], ['rich', /<(?:\w+:)?r>\s*<(?:\w+:)?rPr>/.test(shared)], ['heights', heights], ['hidden', hidden], ['panes', panes], ['filters', filters], ['locks', locks], ['print', print]] as const);
+	return { sheets, looks: styles.looks, names: own, tables, left: [...(arrays.length ? [{ what: 'arrays' as const, count: arrays.length, where: placesNamed(arrays) }] : []), ...several.filter(([, number]) => number).map(([what, number]) => ({ what, count: number })), ...there.filter(([, yes]) => yes).map(([what]) => ({ what }))] };
 }

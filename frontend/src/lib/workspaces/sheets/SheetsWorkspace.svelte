@@ -146,7 +146,7 @@
 			if (!current(own, owner)) return;
 			const book = fileBook(source.data), activeId = book.sheets.some((sheet) => sheet.id === activeSheetId) ? activeSheetId : book.sheets[0]?.id;
 			if (!activeId) throw new Told('office.sheets.sheet_gone');
-			const original = ['xlsx', 'ods'].includes(format) && /\.xlsx$/i.test(source.record.original?.name ?? '') ? await source.record.original!.blob.arrayBuffer() : undefined;
+			const original = ['xlsx', 'ods'].includes(format) && /\.(?:xlsx|ods)$/i.test(source.record.original?.name ?? '') ? await source.record.original!.blob.arrayBuffer() : undefined;
 			const result = await worker.run<Exported>('export', { book, format, activeId, original });
 			worker.close();
 			if (!current(own, owner)) return;
@@ -244,7 +244,7 @@
 	<section class="wabi-workspace sheets-library">
 		<LoadLine active={busy} label={$_('office.sheets.working')} class="sheets-line" />
 		{@render status()}
-		<ArtifactLibrary {scope} kind="sheets" label="Sheets" onopen={open} onnew={create} onimport={loadFile} accept=".csv,.tsv,.xlsx,.ods,.wabi.json" />
+		<ArtifactLibrary {scope} kind="sheets" label={$_('places.sheets')} onopen={open} onnew={create} onimport={loadFile} accept=".csv,.tsv,.xlsx,.ods,.wabi.json" />
 	</section>
 {:else}
 	<section class="wabi-workspace sheets-library">{@render status()}</section>

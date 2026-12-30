@@ -18,6 +18,12 @@ export interface Way {
 	/** What stands between thousands. */
 	groups: string;
 	order: 'dmy' | 'mdy';
+	/** Thousands go in blanks, as in French. */
+	blanks: boolean;
+	/** 12,34,567, as in India. */
+	lakhs: boolean;
+	/** Of a pasted list whose order of day and month is clear: what doesn't fit it stays text. */
+	exact?: true;
 	/** What a bare $ means here. */
 	dollar: string;
 	months: Map<string, number>;
@@ -47,9 +53,9 @@ export function wayOf(tag: string): Way {
 		for (let m = 0; m < 12; m++) months.set(monthKey(name.formatToParts(Date.UTC(2026, m, 15)).find((part) => part.type === 'month')!.value), m + 1);
 	}
 	months.set('sept', 9);
-	const decimal = parts.find((part) => part.type === 'decimal')?.value === ',' ? ',' : '.';
+	const decimal = parts.find((part) => part.type === 'decimal')?.value === ',' ? ',' : '.', cut = parts.filter((part) => part.type === 'group');
 	way = {
-		tag, decimal, groups: decimal === ',' ? '.' : ',', order: day.indexOf('month') < day.indexOf('day') && day[0] !== 'year' ? 'mdy' : 'dmy',
+		tag, decimal, groups: decimal === ',' ? '.' : ',', blanks: /\s/.test(cut[0]?.value ?? ''), lakhs: parts.some((part) => part.type === 'integer' && part.value === '34'), order: day.indexOf('month') < day.indexOf('day') && day[0] !== 'year' ? 'mdy' : 'dmy',
 		dollar: DOLLARS[new Intl.Locale(tag).region ?? ''] ?? 'USD', months, buddhist: new Intl.Locale(tag).language === 'th'
 	};
 	ways.set(tag, way);
@@ -61,15 +67,16 @@ export function wayOf(tag: string): Way {
 interface Read { value: number; text: string; decimals: number; grouped: boolean }
 /**
  * "1,234.50" as a number, with how it was written; null when it isn't one. `spaced`: whether 1 234 is one too. It is
- * beside a currency or a percent sign; alone, 612 345 678 is somebody's phone number.
+ * beside a currency or a percent sign; alone, 612 345 678 is somebody's phone number. The blanks of a web page look
+ * the same and count only where thousands are written with them.
  */
 function readNumber(text: string, way: Way, spaced = false): Read | null {
 	const m = /^([+-]?)(\d[\d.,'\u00a0\u202f ]*|[.,]\d+)((?:[eE][+-]?\d+)?)$/.exec(text.replaceAll('−', '-'));
-	if (!m || (!spaced && m[2].includes(' '))) return null;
+	if (!m || (!spaced && (way.blanks ? / / : /[ \u00a0\u202f]/).test(m[2]))) return null;
 	let body = m[2], grouped = false;
 	const spaces = body.replaceAll(/[\u00a0\u202f ']/g, ' ');
 	const separator = spaces.includes(' ') ? ' ' : way.groups;
-	const thousands = new RegExp(`^\\d{1,3}(?:\\${separator}\\d{3})+(?=$|\\${way.decimal})`).exec(spaces);
+	const thousands = new RegExp(`^(?:\\d{1,3}(?:\\${separator}\\d{3})+${way.lakhs ? `|\\d{1,2}(?:\\${separator}\\d{2})+\\${separator}\\d{3}` : ''})(?=$|\\${way.decimal})`).exec(spaces);
 	if (thousands) { body = thousands[0].replaceAll(separator, '') + spaces.slice(thousands[0].length); grouped = true; }
 	// A point always works for decimals too: it is what the number keys of a keyboard give.
 	const plain = /^(\d*)(?:([.,])(\d*))?$/.exec(body);
@@ -84,17 +91,20 @@ function readMoney(text: string, way: Way): { read: Read; currency: string } | n
 	const m = /^([+-]?)\s*(US\$|MX\$|A\$|C\$|R\$|[$€£¥฿₹₩₫₱₽₺₴₪]|[A-Z]{3}(?=[\s\d+-]))?\s*([+-]?)\s*([\d.,][\d.,'\u00a0\u202f ]*?)\s*(US\$|[$€£¥฿₹₩₫₱₽₺₴₪]|บาท|[A-Z]{3})?$/.exec(text.replaceAll('−', '-'));
 	if (!m || !m[2] === !m[5] || (m[1] && m[3])) return null;
 	const mark = m[2] ?? m[5], currency = mark === '$' ? way.dollar : (MONEY[mark] ?? (CODES.has(mark) ? mark : null));
-	const read = currency && readNumber((m[1] || m[3]) + m[4], way, true);
+	const read = currency && readNumber((m[1] || m[3]) + m[4], currency === 'INR' ? { ...way, lakhs: true } : way, true);
 	return read ? { read, currency } : null;
 }
 
 /* ---- Days and times ---- */
 
-/** The year somebody means with two digits, or with a Thai calendar on the wall: a birthday lies behind us, a plan at most 20 years ahead. */
+/**
+ * The year somebody means with two digits: a birthday lies behind us, a plan at most 20 years ahead. With a Thai
+ * calendar on the wall 35 is 2535, a birthday, and only this year or the next is ever written the other way.
+ */
 function fullYear(year: string, way: Way, now: number): number {
 	const y = Number(year);
 	if (year.length === 4) return way.buddhist && y >= 2400 && y < 2700 ? y - 543 : y;
-	const close = [2000 + y, 1900 + y, ...(way.buddhist ? [2500 + y - 543] : [])];
+	const close = way.buddhist ? [...[2000 + y, 1900 + y].filter((year) => year <= now + 1), 2500 + y - 543] : [2000 + y, 1900 + y];
 	return close.filter((year) => year <= now + 20).sort((a, b) => Math.abs(a - now) - Math.abs(b - now))[0];
 }
 function readDay(text: string, way: Way, now: number): number | null {
@@ -103,10 +113,11 @@ function readDay(text: string, way: Way, now: number): number | null {
 	let m = /^(\d{4})([-/.])(\d{1,2})\2(\d{1,2})$/.exec(text);
 	if (m) return on(fullYear(m[1], way, now), Number(m[3]), Number(m[4]));
 	m = /^(\d{1,2})([-/.])(\d{1,2})\2(\d{4}|\d{2})$/.exec(text);
-	if (m?.[2] === '.' && m[4].length === 2) return null; // 2.4.10 is a version or a chapter
+	if (m && m[2] !== '/' && m[4].length === 2) return null; // 2.4.10 is a chapter and 01-02-03 a shelf
 	if (m) {
 		const first = Number(m[1]), second = Number(m[3]), year = fullYear(m[4], way, now), dayFirst = m[2] === '.' || way.order === 'dmy';
-		return dayFirst ? on(year, second, first) ?? on(year, first, second) : on(year, first, second) ?? on(year, second, first);
+		const written = dayFirst ? on(year, second, first) : on(year, first, second);
+		return written !== null || way.exact ? written : dayFirst ? on(year, first, second) : on(year, second, first);
 	}
 	// 30 Dec 2026, 30 de diciembre de 2026, 30 ธ.ค. 2569, Dec 30, 2026
 	const words = /^(\d{1,2})[\s-]+(?:de\s+)?([\p{L}\p{M}.]+)[\s-]+(?:del?\s+)?(\d{4}|\d{2})$/u.exec(text), turned = /^([\p{L}\p{M}.]+)\s+(\d{1,2}),?\s+(\d{4})$/u.exec(text);
@@ -134,7 +145,7 @@ export function understand(typed: string, way: Way, style: CellStyle = {}, times
 	if (number) {
 		// A number too long to calculate with is somebody's card or parcel; its last digits matter.
 		// So does the plus of +66812345678: it is a phone number.
-		if ((Number.isInteger(number.value) && !Number.isSafeInteger(number.value) && !/e/i.test(number.text)) || /^\+\d{7,}$/.test(text)) return { input: `'${text}` };
+		if ((Number.isInteger(number.value) && !Number.isSafeInteger(number.value) && !/e/i.test(number.text)) || (/^\+\d{10,}$/.test(text) && format === 'general')) return { input: `'${text}` };
 		if (format === 'percent' && Math.abs(number.value) >= 1) return as(movePoint(number.value, -2));
 		return as(number.text, number.grouped && format === 'general' ? { format: 'number', ...digits(number, 0) } : undefined);
 	}
@@ -156,6 +167,22 @@ export function understand(typed: string, way: Way, style: CellStyle = {}, times
 		if (typeof date === 'number' && typeof time === 'number' && time < 86400) return as(date + time / 86400, { format: 'datetime' });
 	}
 	return { input: typed };
+}
+
+/**
+ * How the values of one pasted column are written. A list comes from one place: with 3/30/2026 in it 3/4/2026 is a
+ * day in March, and with 1.25 in it 1.125 is a little more than one, whoever pastes it.
+ */
+export function wayOfList(list: string[], way: Way): Way {
+	const turned = way.decimal === ',' ? '.' : ',', numbers = list.flatMap((text) => /^[^\d]{0,5}(\d[\d.,]*)[^\d]{0,5}$/.exec(text.trim())?.[1] ?? []);
+	const strict = (text: string, decimal: string, groups: string) => new RegExp(`^(?:\\d+|\\d{1,3}(?:\\${groups}\\d{3})+)(?:\\${decimal}\\d+)?$`).test(text);
+	const days = list.flatMap((text) => { const m = /^(\d{1,2})([-/])(\d{1,2})\2(?:\d{4}|\d{2})(?!\d)/.exec(text.trim()); return m ? [[Number(m[1]), Number(m[3])]] : []; });
+	const fits = (order: Way['order']) => days.every(([a, b]) => (order === 'dmy' ? b : a) <= 12), other = way.order === 'dmy' ? 'mdy' : 'dmy';
+	return {
+		...way,
+		...(numbers.some((text) => !strict(text, way.decimal, way.groups)) && numbers.every((text) => strict(text, turned, way.decimal)) ? { decimal: turned, groups: way.decimal, lakhs: false } : {}),
+		...(days.length > 1 ? { exact: true as const, ...(!fits(way.order) && fits(other) ? { order: other } : {}) } : {})
+	};
 }
 
 /* ---- And back ---- */

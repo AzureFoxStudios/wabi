@@ -5,8 +5,8 @@ import type { CfRule } from './conditional';
 import { HARMLESS } from './excelFormulas';
 import type { ImportedWorkbook } from './fileAdapter';
 import { columnName, parseFormula, type CellVersion, type SheetSnapshot } from './formula';
-import { joinedCells, storeMerges, type Joined } from './merges';
-import { addCfRule, addSheet, axes, cfRules, columnWidth, hasWidth, sheets, snapshot, type CellStyle } from './model';
+import { joinedCells, mergesOf, storeMerges, type Joined } from './merges';
+import { addCfRule, addSheet, axes, cfRules, columnWidth, hasWidth, sheets, shownLook, snapshot, type CellStyle } from './model';
 import { coveredBy, placesIn } from './sharedLimits';
 import { Told } from './told';
 
@@ -19,12 +19,14 @@ export interface FileSheet extends SheetSnapshot {
 	merges?: Joined[];
 	rules?: PlacedRule[];
 	charts?: number;
+	/** Joined cells that show one by one, because something stands under them: their first cells. */
+	apart?: string[];
 }
-/** `moved`: rows or columns were added, removed or put in another order since the file was opened. */
-export interface FileBook { sheets: FileSheet[]; moved?: boolean }
+/** `moved`: rows, columns or cells were added, removed or put somewhere else since the file was opened. `opened`: it came from a file of another program. */
+export interface FileBook { sheets: FileSheet[]; moved?: boolean; opened?: boolean }
 
 export function fileBook(data: Y.Map<unknown>): FileBook {
-	let moved = false;
+	let moved = false, opened = false;
 	const list = snapshot(data).sheets.map((sheet): FileSheet => {
 			const source = sheets(data).get(sheet.id)!, places = placesIn(source);
 			moved ||= (source.get('structureEdits') as Y.Map<unknown>).size > 0;
@@ -33,12 +35,16 @@ export function fileBook(data: Y.Map<unknown>): FileBook {
 				if (rows < 0 || columns < 0) return [];
 				return [{ rule, r0: rows, c0: columns, r1: sheet.rows.findLastIndex((row) => covers('rows', row.id)), c1: sheet.columns.findLastIndex((column) => covers('columns', column.id)) }];
 			});
+			const styles = (source.get('styles') as Y.Map<CellStyle>).toJSON() as Record<string, CellStyle>;
+			for (const [cell, versions] of Object.entries(sheet.cells)) { const own = styles[cell] ?? {}, look = shownLook(own, versions); if (look !== own) styles[cell] = look; }
+			opened ||= Object.values(styles).some((style) => style.code) || Object.values(sheet.cells).some((versions) => versions.some((version) => version.imported && version.input.startsWith('=')));
+			const merges = joinedCells(source, sheet.rows, sheet.columns, sheet.cells), shown = new Set(merges.map(({ id }) => id));
 			return {
-				...sheet, rules, merges: joinedCells(source, sheet.rows, sheet.columns, sheet.cells), charts: chartsOf(source).length,
-				styles: (source.get('styles') as Y.Map<CellStyle>).toJSON(), widths: Object.fromEntries(sheet.columns.filter((column) => hasWidth(source, column.id)).map((column) => [column.id, columnWidth(source, column.id)]))
+				...sheet, rules, merges, apart: mergesOf(source).filter(({ id }) => !shown.has(id)).flatMap(({ r0, c0 }) => { const r = sheet.rows.findIndex(({ id }) => id === r0), c = sheet.columns.findIndex(({ id }) => id === c0); return r < 0 || c < 0 ? [] : [`${columnName(c)}${r + 1}`]; }), charts: chartsOf(source).length,
+				styles, widths: Object.fromEntries(sheet.columns.filter((column) => hasWidth(source, column.id)).map((column) => [column.id, columnWidth(source, column.id)]))
 			};
 		});
-	return { sheets: list, moved };
+	return { sheets: list, moved, opened };
 }
 
 /** Puts what a file held into a new, empty spreadsheet. */
@@ -55,7 +61,8 @@ export function writeBook(data: Y.Map<unknown>, { sheets: list }: ImportedWorkbo
 			if (input.length > 8192) throw new Told('office.sheets.file_cell_long', { cell: `${source.name}, ${columnName(c)}${r + 1}`, count: 8192 });
 			if (style) styles.set(place(r, c), style);
 			if (input === '' && literal === undefined) continue;
-			const version: CellVersion = { id: crypto.randomUUID(), cell: place(r, c), input, parents: [], ...(several ? {} : { imported: true }), ...(literal === undefined ? {} : { literal }), ...(cached === undefined ? {} : { cached }) };
+			const version: CellVersion = { id: crypto.randomUUID(), cell: place(r, c), input, parents: [], ...(several ? {} : { imported: true }), ...(literal === undefined ? {} : { literal }), // Longer than a cell can be, it would hold up a shared spreadsheet.
+				...(cached === undefined || (typeof cached === 'string' && cached.length > 8192) ? {} : { cached }) };
 			if (input.startsWith('=') && literal === undefined) {
 				try { version.expression = parseFormula(input, book, sheetId, undefined, HARMLESS); }
 				catch (error) { version.parseError = error instanceof Error ? error.message : '#UNSUPPORTED!'; }

@@ -11,9 +11,11 @@ import { codeOf, lookOfCode } from './excelCodes';
 import { functionsNamed, leavesAs, nameStandsFor, writtenOut, type Names } from './excelFormulas';
 import { LookSheet, ruleOut } from './excelLooks';
 import type { FileBook } from './fileSnapshot';
-import { columnName, cellKey, heads, parseFormula, renderFormula, literal, FORMULA_FUNCTIONS, FormulaError, type WorkbookSnapshot, type Scalar, type CellVersion } from './formula';
-import { partsOf, placesNamed, LOSSES, type FileParts, type Loss, type Zip } from './losses';
+import { columnIndex, columnName, cellKey, heads, parseFormula, renderFormula, literal, FORMULA_FUNCTIONS, FormulaError, type WorkbookSnapshot, type Scalar, type CellVersion } from './formula';
+import { fillsUnknown, partsOf, placesNamed, LOSSES, type FileParts, type Loss, type Zip } from './losses';
 import type { CellStyle } from './model';
+import { openParts, plainReferences, Texts } from './openFile';
+import { findRefs } from './refText';
 import { Told } from './told';
 import { isoText, timeText, understand, wayOf } from './typing';
 import { text } from './values';
@@ -84,12 +86,19 @@ export async function importBook(buffer: ArrayBuffer, name: string, delimiter?: 
 	const XLSX = await import('xlsx'), delimited = ext === 'csv' || ext === 'tsv', separator = delimiter || (ext === 'tsv' ? '\t' : ',');
 	let written: string | ArrayBuffer = buffer;
 	if (delimited) try { written = new TextDecoder('utf-8', { fatal: true }).decode(buffer); } catch { throw new Told('office.sheets.file_utf8'); }
+	const open = ext === 'ods' ? checked(() => {
+		const zip = XLSX.CFB.read(new Uint8Array(buffer), { type: 'array' }) as Zip, texts = new Texts();
+		let parts = openParts('');
+		written = withParts(XLSX.CFB, zip, { 'content.xml': (xml) => { parts = openParts(xml); return texts.hideIn(xml); } });
+		return { ...parts, texts };
+	}) : null;
 	const book = checked(() => XLSX.read(written, { type: delimited ? 'string' : 'array', raw: delimited, cellFormula: true, cellDates: false, cellNF: true, cellStyles: !delimited, sheetStubs: !delimited, bookVBA: false, bookFiles: false, FS: separator, sheetRows: 10001, xlfn: true }));
 	const parts = ext === 'xlsx' ? partsOf(XLSX.CFB.read(new Uint8Array(buffer), { type: 'array' }) as Zip) : null, names = parts && namesOf(parts);
 	const sheetNames = book.SheetNames.filter((one) => (book.Sheets[one] as WorkSheet & { '!type'?: string })['!type'] !== 'chart');
 	if (!sheetNames.length || sheetNames.length > 20) throw new Told('office.sheets.file_sheets', { count: 20 });
 	const days = book.Workbook?.WBProps?.date1904 ? 1462 : 0;
 	let count = 0, blanks = 0, unruly = 0;
+	const apart: string[] = [];
 	const sheets: ImportedSheet[] = sheetNames.map((sheetName) => {
 		const sheet = book.Sheets[sheetName], part = parts?.sheets.find((one) => one.name === sheetName), full = XLSX.utils.decode_range(sheet['!fullref'] || sheet['!ref'] || 'A1');
 		const cells: ImportedCell[] = [];
@@ -102,13 +111,13 @@ export async function importBook(buffer: ArrayBuffer, name: string, delimiter?: 
 			let value: Scalar = cell.t === 'e' ? (cell.w ?? '#VALUE!') : typeof cell.v === 'number' || typeof cell.v === 'boolean' || typeof cell.v === 'string' ? cell.v : null;
 			if (days && typeof value === 'number' && ['date', 'datetime'].includes(shown.format ?? '')) value += days;
 			// Delimited text never acquires executable formula semantics from a parser heuristic.
-			let formula = !delimited && typeof cell.f === 'string' ? cell.f : null, several = false;
+			let formula = !delimited && typeof cell.f === 'string' ? (open ? open.texts.show(plainReferences(cell.f)) : cell.f) : null, several = false;
 			if (cell.F) {
 				// The cell a formula stands in, or one it fills: those come back by themselves if Wabi can work the formula out.
 				const source = formula ? cell : (sheet[cell.F.split(':')[0]] as CellObject | undefined), known = functionsNamed(String(source?.f ?? '?(')).every((one) => FORMULA_FUNCTIONS.has(one.replace(/^(?:_XLFN\.)?(?:_XLWS\.)?/, '')));
 				if (!formula && known) value = null;
 				else if (formula && known) several = true;
-				else if (cell.F.includes(':')) formula = null;
+				else if (!formula || fillsUnknown(formula, cell.F)) formula = null;
 			}
 			if (value === null && !formula) {
 				// Of an empty cell only what can be seen, or what tells how a number typed there will look.
@@ -124,8 +133,11 @@ export async function importBook(buffer: ArrayBuffer, name: string, delimiter?: 
 		}
 		if (part ? part.beyond : full.e.r >= 10000) throw new Told('office.sheets.file_grid', { sheet: sheetName, rows: 10000, columns: 256 });
 		if (delimited) numberColumns(cells, separator === ';');
-		const widths = delimited ? undefined : ((sheet['!cols'] || []) as { wpx?: number }[]).slice(0, 256).map((column) => (typeof column?.wpx === 'number' ? Math.max(60, Math.min(600, Math.round(column.wpx))) : undefined));
-		const merges = (sheet['!merges'] ?? []).map(({ s, e }): Block => [s.r, s.c, e.r, e.c]).filter(([, , r, c]) => r < 10000 && c < 256).slice(0, MOST_MERGES);
+		const widths = delimited ? undefined : (open?.widths.get(sheetName) ?? ((sheet['!cols'] || []) as { wpx?: number }[]).map((column) => column?.wpx)).slice(0, 256).map((width) => (typeof width === 'number' ? Math.max(60, Math.min(600, Math.round(width))) : undefined));
+		const joined = (sheet['!merges'] ?? []).map(({ s, e }): Block => [s.r, s.c, e.r, e.c]).filter(([, , r, c]) => r < 10000 && c < 256), merges = joined.slice(0, MOST_MERGES);
+		// Joined cells come apart where something stands under them, which only a program can have put there.
+		const under = new Set(cells.filter((cell) => cell.input !== '').flatMap((cell) => joined.filter(([r0, c0, r1, c1]) => (cell.r > r0 || cell.c > c0) && cell.r >= r0 && cell.r <= r1 && cell.c >= c0 && cell.c <= c1)));
+		for (const one of [...under, ...joined.slice(MOST_MERGES).filter((rest) => !under.has(rest))]) apart.push(`${sheetNames.length > 1 ? `${sheetName}!` : ''}${columnName(one[1])}${one[0] + 1}`);
 		for (const cell of cells) if (cell.input === '') { const inside = merges.find(([r0, c0, r1, c1]) => cell.r >= r0 && cell.r <= r1 && cell.c >= c0 && cell.c <= c1); if (inside || cell.style?.fill || cell.style?.border) { lastRow = Math.max(lastRow, cell.r); lastColumn = Math.max(lastColumn, cell.c); } }
 		const rows = Math.max(100, lastRow + 1, ...merges.map(([, , r]) => r + 1)), columns = Math.max(20, lastColumn + 1, ...merges.map(([, , , c]) => c + 1));
 		const rules = (part?.rules ?? []).flatMap(({ area, rule }) => {
@@ -136,9 +148,25 @@ export async function importBook(buffer: ArrayBuffer, name: string, delimiter?: 
 		unruly += rules.splice(MOST_RULES).length;
 		return { name: sheetName, rows, columns, cells: cells.filter((cell) => cell.r < rows && cell.c < columns), ...(widths?.some(Boolean) ? { widths } : {}), ...(merges.length ? { merges } : {}), ...(rules.length ? { rules } : {}) };
 	});
+	if (!delimited) makeRoom(sheets);
 	const results = ext === 'xlsx' || ext === 'ods' ? notWorkedOut(sheets) : [];
-	const left: Loss[] = [...(parts?.left.filter(({ what }) => what !== 'colors' || !unruly) ?? (ext === 'ods' ? [{ what: 'looks' as const }] : [])), ...(unruly ? [{ what: 'colors' as const, count: unruly + (parts?.left.find(({ what }) => what === 'colors')?.count ?? 0) }] : []), ...(results.length ? [{ what: 'results' as const, count: results.length, where: placesNamed(results) }] : [])];
+	const left: Loss[] = [...(parts?.left.filter(({ what }) => what !== 'colors' || !unruly) ?? open?.left ?? []), ...(unruly ? [{ what: 'colors' as const, count: unruly + (parts?.left.find(({ what }) => what === 'colors')?.count ?? 0) }] : []), ...(results.length ? [{ what: 'results' as const, count: results.length, where: placesNamed(results) }] : []), ...(apart.length ? [{ what: 'apart' as const, count: apart.length, where: placesNamed(apart) }] : [])];
 	return { sheets, left: inOrder(left) };
+}
+/** A sum down to row 500 needs a row 500, also when only three are filled so far. Every row has its price for a weak line, so not without end. */
+function makeRoom(sheets: ImportedSheet[]): void {
+	const named = new Map(sheets.map((sheet) => [sheet.name.toLowerCase(), sheet]));
+	for (const { sheet, input, literal } of sheets.flatMap((sheet) => sheet.cells.map((cell) => ({ sheet, ...cell })))) {
+		if (literal !== undefined || !input.startsWith('=')) continue;
+		let target: ImportedSheet | undefined = sheet, end = -1;
+		for (const ref of findRefs(input)) {
+			// Data!A1:A500: the second half means the same sheet.
+			if (ref.sheet) target = named.get(ref.sheet.slice(0, -1).replace(/^'|'$/g, '').replaceAll("''", "'").toLowerCase()); else if (input[ref.start - 1] !== ':' || ref.start - 1 !== end) target = sheet;
+			end = ref.end;
+			const column = columnIndex(ref.col) + 1;
+			if (target && ref.row <= 1000 && column <= 52) { target.rows = Math.max(target.rows, ref.row); target.columns = Math.max(target.columns, column); }
+		}
+	}
 }
 const ORDER = Object.keys(LOSSES);
 const inOrder = (left: Loss[]) => left.sort((a, b) => ORDER.indexOf(a.what) - ORDER.indexOf(b.what));
@@ -175,7 +203,7 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 		return safe;
 	});
 	const book: FileBook = { ...source, sheets: source.sheets.map((sheet, i) => ({ ...sheet, name: safeNames[i] })) }, looks = new LookSheet(), numbers: Map<string, number>[] = [], rules: string[] = [];
-	const texts: string[] = [], results: string[] = [], fills = filledBlocks(calculated);
+	const texts: string[] = [], results: string[] = [], hidden = new Texts(), fills = filledBlocks(calculated);
 	let left: Loss[] = [];
 	for (const sheet of book.sheets) {
 		if (flat && sheet.id !== activeId) continue;
@@ -197,6 +225,7 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 				if (number !== undefined) style = { ...style, ...read!.style };
 				const made: Made = number !== undefined ? { cell: typed(number), as: 'value' } : officeCell(version, book, sheet.id, value, error, format, !!source.moved);
 				cell = made.cell;
+				if (cell.f && format === 'ods') cell.f = hidden.hide(cell.f);
 				if (made.as === 'text') texts.push(place(r, c));
 				if (made.as === 'result') results.push(place(r, c));
 				if (cell.f && (fills.has(id) || made.ranges)) {
@@ -243,13 +272,19 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 	if (flat) return { type: 'text/plain;charset=utf-8', bytes: new TextEncoder().encode(XLSX.utils.sheet_to_csv(output.Sheets[output.SheetNames[0]], { FS: format === 'tsv' ? '\t' : ',', blankrows: false })).buffer as ArrayBuffer, left };
 	let bytes = XLSX.write(output, { type: 'array', bookType: format as 'xlsx' | 'ods', compression: true }) as ArrayBuffer;
 	if (format === 'xlsx') bytes = withLooks(XLSX.CFB, bytes, looks, numbers, rules);
-	if (original) try { left = partsOf(XLSX.CFB.read(new Uint8Array(original), { type: 'array' }) as Zip).left; } catch { /* Not a file with parts: nothing to name. */ }
+	else bytes = withParts(XLSX.CFB, XLSX.CFB.read(new Uint8Array(bytes), { type: 'array' }) as Zip, { 'content.xml': (xml) => hidden.showIn(xml) });
+	if (original) try {
+		const zip = XLSX.CFB.read(new Uint8Array(original), { type: 'array' }) as Zip, open = textOf(zip, 'content.xml');
+		left = open === null ? partsOf(zip).left : openParts(open).left;
+	} catch { /* Not a file with parts: nothing to name. */ }
+	else if (source.opened) left.push({ what: 'elsewhere' });
 	const charts = source.sheets.reduce((sum, sheet) => sum + (sheet.charts ?? 0), 0), renamed = source.sheets.filter((sheet, i) => sheet.name !== safeNames[i]).map((sheet) => sheet.name);
 	const add = (what: Loss['what'], places: string[]) => { if (places.length) left.push({ what, count: places.length, where: placesNamed(places) }); };
-	add('texts', texts); add('ranges', results); add('sheetNames', renamed);
+	const apart = book.sheets.flatMap((sheet) => (sheet.apart ?? []).map((place) => `${book.sheets.length > 1 ? `${sheet.name}!` : ''}${place}`));
+	add('texts', texts); add('ranges', results); add('apart', apart); add('sheetNames', renamed);
 	if (charts) left.push({ what: 'ownCharts', count: charts });
 	if (format === 'ods') {
-		if (source.sheets.some(isDressed)) left.push({ what: 'looks' });
+		if (source.sheets.some(isDressed) && !left.some(({ what }) => what === 'looks')) left.push({ what: 'looks' });
 		if (source.sheets.some((sheet) => sheet.rules?.length)) left.push({ what: 'rules' });
 	}
 	return { type: 'application/octet-stream', bytes, left: inOrder(left) };
@@ -308,20 +343,27 @@ export function officeCell(version: CellVersion | undefined, book: WorkbookSnaps
 const renderText = (version: CellVersion, book: WorkbookSnapshot, sheetId: string) => {
 	try { return renderFormula(version.expression!, book, sheetId); } catch (error) { if (error instanceof FormulaError) return version.input; throw error; }
 };
+type Archive = { read(data: Uint8Array, options: object): unknown; write(zip: unknown, options: object): ArrayLike<number> };
+const entryOf = (zip: Zip, path: string) => zip.FileIndex[zip.FullPaths.indexOf(zip.FullPaths[0] + path)];
+const textOf = (zip: Zip, path: string): string | null => { const content = entryOf(zip, path)?.content; return content ? new TextDecoder().decode(Uint8Array.from(content)) : null; };
+/** The file with some of its parts changed. */
+function withParts(CFB: Archive, zip: Zip, edits: Record<string, (xml: string) => string>): ArrayBuffer {
+	for (const [path, edit] of Object.entries(edits)) {
+		const text = textOf(zip, path);
+		if (text === null) continue;
+		const bytes = new TextEncoder().encode(edit(text));
+		Object.assign(entryOf(zip, path), { content: bytes, size: bytes.length });
+	}
+	return Uint8Array.from(CFB.write(zip, { fileType: 'zip', type: 'array', compression: true })).buffer as ArrayBuffer;
+}
 /** Puts the looks and colour rules into the finished file. */
-function withLooks(CFB: { read(data: Uint8Array, options: object): unknown; write(zip: unknown, options: object): ArrayLike<number> }, file: ArrayBuffer, looks: LookSheet, numbers: Map<string, number>[], rules: string[]): ArrayBuffer {
-	const zip = CFB.read(new Uint8Array(file), { type: 'array' }) as Zip, root = zip.FullPaths[0];
-	const change = (path: string, edit: (xml: string) => string) => {
-		const entry = zip.FileIndex[zip.FullPaths.indexOf(root + path)], bytes = new TextEncoder().encode(edit(new TextDecoder().decode(Uint8Array.from(entry.content!))));
-		entry.content = bytes; entry.size = bytes.length;
-	};
-	numbers.forEach((own, i) => change(`xl/worksheets/sheet${i + 1}.xml`, (xml) => {
+function withLooks(CFB: Archive, file: ArrayBuffer, looks: LookSheet, numbers: Map<string, number>[], rules: string[]): ArrayBuffer {
+	const edits = numbers.map((own, i): [string, (xml: string) => string] => [`xl/worksheets/sheet${i + 1}.xml`, (xml) => {
 		const cells = xml.replace(/<c r="([A-Z]+\d+)"(?: s="\d+")?/g, (_, address: string) => `<c r="${address}"${own.has(address) ? ` s="${own.get(address)}"` : ''}`);
 		if (!rules[i]) return cells;
 		// The order of the parts is fixed: colour rules come right after the merged cells, or after the cells.
 		const before = ['</mergeCells>', '</sheetData>', '<sheetData/>'].find((tag) => cells.includes(tag))!, at = cells.lastIndexOf(before) + before.length;
 		return cells.slice(0, at) + rules[i] + cells.slice(at);
-	}));
-	change('xl/styles.xml', () => String(looks));
-	return Uint8Array.from(CFB.write(zip, { fileType: 'zip', type: 'array', compression: true })).buffer as ArrayBuffer;
+	}]);
+	return withParts(CFB, CFB.read(new Uint8Array(file), { type: 'array' }) as Zip, { ...Object.fromEntries(edits), 'xl/styles.xml': () => String(looks) });
 }

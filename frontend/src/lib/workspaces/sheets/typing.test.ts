@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { calculate } from './calculate';
 import { cellKey, parseFormula, renderFormula, shiftFormula, type Expr, type Ref, type WorkbookSnapshot } from './formula';
-import { formatValue, type CellStyle } from './model';
+import * as Y from 'yjs';
+import { addSheet, axes, formatValue, setCell, setStyle, shownLook, snapshot, styleOf, type CellStyle } from './model';
 import { shiftFormulaText } from './refText';
-import { editInput, editText, isoText, resultFormat, understand, wayOf } from './typing';
+import { editInput, editText, isoText, resultFormat, understand, wayOf, wayOfList } from './typing';
 
 const US = wayOf('en-US'), GB = wayOf('en-GB'), ES = wayOf('es-ES'), MX = wayOf('es-MX'), TH = wayOf('th'), YEAR = 2026;
 const DAY = 46386; // 30 December 2026
@@ -12,7 +13,7 @@ const typed = (text: string, way = GB, style?: CellStyle, times = true) => under
 describe('days', () => {
 	test('written the way of the person’s language', () => {
 		for (const text of ['30/12/2026', '30-12-2026', '30.12.2026', '30/12/26', '2026-12-30', '30 Dec 2026', '30 december 2026', 'Dec 30, 2026', '12/30/2026']) expect(typed(text)).toEqual({ input: String(DAY), style: { format: 'date' } });
-		for (const text of ['12/30/2026', '30/12/2026', '12-30-26', 'December 30, 2026']) expect(typed(text, US).input).toBe(String(DAY));
+		for (const text of ['12/30/2026', '30/12/2026', '12-30-2026', 'December 30, 2026']) expect(typed(text, US).input).toBe(String(DAY));
 		for (const text of ['30/12/2026', '30 dic 2026', '30 de diciembre de 2026']) expect(typed(text, ES).input).toBe(String(DAY));
 		for (const text of ['30/12/2026', '30/12/2569', '30/12/69', '30 ธ.ค. 2569', '30 ธันวาคม 2026', '2569-12-30']) expect(typed(text, TH).input).toBe(String(DAY));
 		// The same text is two different days.
@@ -54,6 +55,53 @@ test('phone numbers, versions and birthdays', () => {
 	const year = (text: string, way = GB) => new Date((Number(typed(text, way).input) - 25569) * 86400000).getUTCFullYear();
 	expect(['5/6/70', '5/6/47', '5/6/46', '5/6/26', '5/6/00'].map((text) => year(text))).toEqual([1970, 1947, 2046, 2026, 2000]);
 	expect(['5/6/69', '5/6/70', '5/6/26'].map((text) => year(text, TH))).toEqual([2026, 2027, 2026]);
+});
+test('a pasted column is read one way', () => {
+	const read = (list: string[], way = GB) => list.map((text) => typed(text, wayOfList(list, way)).input), day = (iso: string) => typed(iso).input;
+	// The first line alone would be the 3rd of April here.
+	expect(read(['3/4/2026', '3/30/2026'])).toEqual([day('2026-03-04'), day('2026-03-30')]);
+	expect(read(['3/4/2026', '30/3/2026'], US)).toEqual([day('2026-04-03'), day('2026-03-30')]);
+	expect(read(['3/4/2026', '5/6/2026'])).toEqual([day('2026-04-03'), day('2026-06-05')]);
+	// Neither order fits both: what can't be a day in one's own way stays text.
+	expect(read(['30/3/2026', '3/30/2026'])).toEqual([day('2026-03-30'), '3/30/2026']);
+	expect(read(['3/30/2026'])).toEqual([day('2026-03-30')]);
+	expect(read(['1.125', '1.25'], ES)).toEqual(['1.125', '1.25']);
+	expect(read(['1.125', '2.250'], ES)).toEqual(['1125', '2250']);
+	expect(read(['1,125', '1,25', 'total'])).toEqual(['1.125', '1.25', 'total']);
+	expect(read(['1.234,50', '7'])).toEqual(['1234.50', '7']);
+});
+test('thousands and phone numbers of other countries', () => {
+	const IN = wayOf('en-IN');
+	expect(typed('12,34,567', IN).input).toBe('1234567');
+	expect(typed('1,234,567', IN).input).toBe('1234567');
+	expect(typed('₹12,34,567.50')).toEqual({ input: '1234567.50', style: { format: 'currency', currency: 'INR' } });
+	expect(typed('12,34,567').input).toBe('12,34,567');
+	expect(typed('+1234567').input).toBe('+1234567'.slice(1));
+	expect(typed('+66812345678').input).toBe("'+66812345678");
+	expect(typed('+66812345678', GB, { format: 'number' }).input).toBe('66812345678');
+	for (const space of [' ', '\u00a0', '\u202f']) expect(typed(`612${space}345${space}678`).input).toBe(`612${space}345${space}678`);
+	expect(typed('1\u202f234,5', wayOf('fr-FR')).input).toBe('1234.5');
+	expect(typed('01-02-03').input).toBe('01-02-03');
+	// A birthday in 2535, and this year written the other way.
+	expect(typed('30/12/35', TH).input).toBe(typed('1992-12-30').input);
+	expect(typed('30/12/26', TH).input).toBe(String(DAY));
+});
+test('somebody’s bold at the same moment doesn’t take the format of what was typed', () => {
+	const mine = new Y.Doc(), theirs = new Y.Doc(), data = mine.getMap<unknown>('data');
+	data.set('sheets', new Y.Map());
+	const { id, sheet } = addSheet(data, 'Sheet 1', 1, 1), row = axes(sheet, 'rows')[0].id, column = axes(sheet, 'columns')[0].id, all = () => ({ data: theirs.getMap<unknown>('data'), at: [{ row, column }] });
+	Y.applyUpdate(theirs, Y.encodeStateAsUpdate(mine));
+	setCell(data, id, row, column, String(DAY), 'me', undefined, undefined, { format: 'date' });
+	setStyle(all().data, id, all().at, { bold: true }, 'them');
+	Y.applyUpdate(mine, Y.encodeStateAsUpdate(theirs));
+	Y.applyUpdate(theirs, Y.encodeStateAsUpdate(mine));
+	for (const doc of [mine, theirs]) {
+		const here = doc.getMap<unknown>('data'), found = (here.get('sheets') as Y.Map<Y.Map<unknown>>).get(id)!, look = shownLook(styleOf(found, row, column), snapshot(here).sheets[0].cells[cellKey(row, column)]);
+		expect(look.format).toBe('date');
+	}
+	// Somebody who wants the plain number gets it.
+	setStyle(data, id, all().at, { format: 'general' }, 'me');
+	expect(shownLook(styleOf(sheet, row, column), snapshot(data).sheets[0].cells[cellKey(row, column)]).format).toBe('general');
 });
 test('times, and a time on a day', () => {
 	expect(typed('12:30')).toEqual({ input: String(12.5 / 24), style: { format: 'time' } });

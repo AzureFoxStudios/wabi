@@ -15,7 +15,7 @@ export interface Joined { id: string; r0: number; r1: number; c0: number; c1: nu
 export const MOST_MERGES = 1000;
 const PREFIX = 'merge:';
 
-function mergesOf(sheet: Y.Map<unknown>): Merge[] {
+export function mergesOf(sheet: Y.Map<unknown>): Merge[] {
 	const found: Merge[] = [];
 	for (const [key, value] of sheet.entries()) if (key.startsWith(PREFIX) && value && typeof value === 'object') found.push(value as Merge);
 	return found.sort((a, b) => a.id.localeCompare(b.id));
@@ -26,14 +26,27 @@ export function joinedCells(sheet: Y.Map<unknown>, rows: { id: string }[], colum
 	const list = mergesOf(sheet), found: Joined[] = [];
 	if (!list.length) return found;
 	const places = placesIn(sheet);
-	for (const merge of list) {
-		const covers = coveredBy(places, merge), span = (kind: 'rows' | 'columns', axis: { id: string }[]) => {
-			const from = axis.findIndex((one) => covers(kind, one.id));
-			let to = from;
-			while (to >= 0 && to + 1 < axis.length && covers(kind, axis[to + 1].id)) to++;
-			return [from, to];
+	/** The first and the last one between two corners, which may be gone themselves. The axis is in the order of the sheet, so half of it falls away at each look. */
+	const spans = (kind: 'rows' | 'columns', axis: { id: string }[]) => {
+		const order = axis.map(({ id }) => ({ id, place: places(kind, id) ?? 0 }));
+		const passed = (corner: { id: string; place: number }, itself: boolean) => {
+			let low = 0, high = order.length;
+			while (low < high) {
+				const middle = (low + high) >> 1, one = order[middle];
+				if (one.place < corner.place || (one.place === corner.place && (one.id < corner.id || (itself && one.id === corner.id)))) low = middle + 1; else high = middle;
+			}
+			return low;
 		};
-		const [r0, r1] = span('rows', rows), [c0, c1] = r0 < 0 ? [-1, -1] : span('columns', columns);
+		return (a: string, b: string): [number, number] => {
+			const x = { id: a, place: places(kind, a) ?? NaN }, y = { id: b, place: places(kind, b) ?? NaN };
+			if (Number.isNaN(x.place + y.place)) return [-1, -1];
+			const [from, to] = x.place < y.place || (x.place === y.place && a <= b) ? [x, y] : [y, x], start = passed(from, false), end = passed(to, true) - 1;
+			return end < start ? [-1, -1] : [start, end];
+		};
+	};
+	const down = spans('rows', rows), across = spans('columns', columns);
+	for (const merge of list) {
+		const [r0, r1] = down(merge.r0, merge.r1), [c0, c1] = across(merge.c0, merge.c1);
 		if (r0 < 0 || c0 < 0 || (r0 === r1 && c0 === c1) || found.some((one) => one.r0 <= r1 && r0 <= one.r1 && one.c0 <= c1 && c0 <= one.c1)) continue;
 		if ((r1 - r0 + 1) * (c1 - c0 + 1) > 20000) continue;
 		let free = true;

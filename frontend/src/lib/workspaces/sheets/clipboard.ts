@@ -77,6 +77,7 @@ function lookOf(value: unknown): CellStyle {
 	for (const color of ['fill', 'color'] as const) if (typeof from[color] === 'string' && COLOR.test(from[color]!)) look[color] = from[color];
 	if (isIndex(from.precision) && from.precision <= 10) look.precision = from.precision;
 	if (typeof from.currency === 'string' && /^[A-Z]{3}$/.test(from.currency)) look.currency = from.currency;
+	if (typeof from.code === 'string' && from.code && [...from.code].length <= 100 && !/[\u0000-\u001f\u007f-\u009f]/.test(from.code)) look.code = from.code;
 	return look;
 }
 const isIndex = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;

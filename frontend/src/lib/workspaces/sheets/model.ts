@@ -4,7 +4,7 @@ import {CF_MAX_RULES,validateCfRule,type CfRule} from './conditional';
 import {numberText} from './numbers';
 import {OWN_SIGN,timeText} from './typing';
 import {text} from './values';
-import {admitColorRule,admitFormula,admitStyle,coveredBy,placesIn,type Corners} from './sharedLimits';
+import {admitColorRule,admitFormula,admitStyle,takesTimes,coveredBy,placesIn,type Corners} from './sharedLimits';
 import {Told} from './told';
 export interface CellStyle {
     bold?:boolean;italic?:boolean;underline?:boolean;format?:'general'|'number'|'percent'|'currency'|'text'|'date'|'time'|'datetime';
@@ -83,11 +83,11 @@ export function setCell(data:Y.Map<unknown>,sheetId:string,row:string,column:str
     let expression=prepared?.expression,parseError:string|undefined;
     if(input.startsWith('=')&&!expression&&prepared?.literal===undefined){try{expression=parseFormula(input,snapshot(data),sheetId);}catch(error){parseError=error instanceof Error?error.message:'#UNSUPPORTED!';}}
     admitFormula(data,expression);const style=look&&checkStyle(data,look);
-    const id=uid(),version:CellVersion={id,cell:cellKey(row,column),input,parents:expectedParents??versions(sheet,row,column).map(value=>value.id),...(expression?{expression}:{}),...(parseError?{parseError}:{}),...(prepared||{})};
+    const id=uid(),version:CellVersion={id,cell:cellKey(row,column),input,parents:expectedParents??versions(sheet,row,column).map(value=>value.id),...(expression?{expression}:{}),...(parseError?{parseError}:{}),...(prepared||{}),...(style?.format&&style.format!=='general'&&takesTimes(data)?{shows:{format:style.format,...(style.currency?{currency:style.currency}:{}),...(style.precision===undefined?{}:{precision:style.precision})}}:{})};
     data.doc!.transact(()=>{ops.set(id,version);if(style)map<CellStyle>(sheet,'styles').set(version.cell,style);},origin);
 }
 /** `look`: how the cell looks from now on, all of it; without it the cell keeps its look. */
-export interface Change extends CellTarget{input:string;look?:CellStyle;/** A formula that is known already, with what it carries along; `input` is its text. */keep?:Pick<CellVersion,'expression'|'cached'|'imported'>;}
+export interface Change extends CellTarget{input:string;look?:CellStyle;/** What is known already and carries along; `input` is its text. */keep?:Pick<CellVersion,'expression'|'cached'|'imported'|'literal'|'parseError'>;}
 /** Cells that travel together. A big paste goes out in steps, because a weak line can't carry it in one piece. */
 const STEP=200;
 /** Preflight the whole batch: Yjs transactions do not roll back thrown errors. */
@@ -102,7 +102,7 @@ export function setCells(data:Y.Map<unknown>,sheetId:string,changes:Change[],ori
         if(change.keep)Object.assign(version,change.keep);
         else if(change.input.startsWith('=')){try{version.expression=parseFormula(change.input,book,sheetId);}catch(e){version.parseError=e instanceof Error?e.message:'#UNSUPPORTED!';}}
         admitFormula(data,version.expression);prepared.push(version);
-        if(change.look)looks.set(cell,checkStyle(data,change.look));
+        if(change.look&&(Object.keys(change.look).length||styles.has(cell)))looks.set(cell,checkStyle(data,change.look,true));
     }
     if(new Set(prepared.map(version=>version.cell)).size!==prepared.length)throw new Error('Batch contains duplicate target cells; nothing was changed.');
     if(styles.size+[...looks.keys()].filter(cell=>!styles.has(cell)).length>200000)throw new Told('office.sheets.history_full');
@@ -115,6 +115,8 @@ export function paste(data:Y.Map<unknown>,sheetId:string,startRow:number,startCo
     const changes=values.flatMap((row,r)=>row.map((input,c)=>({row:rows[startRow+r].id,column:columns[startColumn+c].id,input})));setCells(data,sheetId,changes,origin);
 }
 function structure(sheet:YSheet,operation:string){const history=map<string>(sheet,'structureEdits');if(history.size>=20000)throw new Told('office.sheets.history_full');return()=>history.set(uid(),operation);}
+/** Cells were cut and pasted: a formula of a file that is only a text here no longer points at the right ones. */
+export function noteMove(data:Y.Map<unknown>,sheetId:string,origin:unknown){const record=structure(activeSheet(data,sheetId),'move');data.doc!.transact(record,origin);}
 export function insertAxis(data:Y.Map<unknown>,sheetId:string,kind:'rows'|'columns',index:number,origin:unknown){
     const sheet=activeSheet(data,sheetId),list=axes(sheet,kind),target=map<Axis>(sheet,kind);
     if(!Number.isInteger(index)||index<0||index>list.length)throw new Error('Invalid insertion position.');
@@ -129,7 +131,7 @@ export function removeAxis(data:Y.Map<unknown>,sheetId:string,kind:'rows'|'colum
 }
 /**
  * Which rows a color rule names once the rows lie in this order: those that then stand at the first and the last
- * place it covers now. Sorting puts other rows between its old corners, and it would lose the rest of them.
+ * place it covers now. Sorting puts other rows between its old corners, and it would lose the rest of them. A joined cell goes along with its row.
  */
 export function cornersAfter(sheet:YSheet,ids:string[],corners:Corners):Corners {
     const covers=coveredBy(placesIn(sheet),corners),rows=axes(sheet,'rows'),first=rows.findIndex(row=>covers('rows',row.id)),last=rows.findLastIndex(row=>covers('rows',row.id));
@@ -138,7 +140,7 @@ export function cornersAfter(sheet:YSheet,ids:string[],corners:Corners):Corners 
 export function reorderRows(data:Y.Map<unknown>,sheetId:string,ids:string[],origin:unknown){
     const sheet=activeSheet(data,sheetId),list=axes(sheet,'rows');
     if(ids.length!==list.length||new Set(ids).size!==ids.length||list.some(row=>!ids.includes(row.id)))throw new Told('office.sheets.rows_changed');
-    const rows=map<Axis>(sheet,'rows'),record=structure(sheet,'reorder'),moved=[...sheet.entries()].filter((entry):entry is [string,Corners]=>typeof (entry[1] as Partial<Corners>|null)?.r0==='string').map(([key,value])=>[key,value,cornersAfter(sheet,ids,value)] as const);
+    const rows=map<Axis>(sheet,'rows'),record=structure(sheet,'reorder'),moved=[...sheet.entries()].filter((entry):entry is [string,Corners]=>!entry[0].startsWith('merge:')&&typeof (entry[1] as Partial<Corners>|null)?.r0==='string').map(([key,value])=>[key,value,cornersAfter(sheet,ids,value)] as const);
     data.doc!.transact(()=>{ids.forEach((id,position)=>rows.set(id,{...rows.get(id)!,position}));for(const[key,before,after]of moved)if(before.r0!==after.r0||before.r1!==after.r1)sheet.set(key,after);record();},origin);
 }
 /** Whether somebody gave this column a width, or the file it came from. */
@@ -151,14 +153,21 @@ export function setColumnWidth(data:Y.Map<unknown>,sheetId:string,id:string,widt
     if(!before||before.removed||!Number.isInteger(width)||width<60||width>600)throw new Told('office.sheets.width_range');data.doc!.transact(()=>columns.set(id,{...before,width}),origin);
 }
 export function styleOf(sheet:YSheet,row:string,column:string):CellStyle{return map<CellStyle>(sheet,'styles').get(cellKey(row,column))||{};}
+/**
+ * How a cell looks, with what is typed in it. A look is one piece, and the last one wins: somebody's bold can push out the
+ * format another person's 30/12/2026 brought along at the same moment. That one is with the entry too.
+ */
+export function shownLook(own:CellStyle,cell:CellVersion[]|undefined):CellStyle{
+    if(own.format!==undefined||!cell)return own;const now=heads(cell);return now.length===1&&now[0].shows?{...own,...now[0].shows}:own;
+}
 /** A look as this spreadsheet can keep it, or the reason why not. */
-function checkStyle(data:Y.Map<unknown>,patch:CellStyle):CellStyle{
+function checkStyle(data:Y.Map<unknown>,patch:CellStyle,along=false):CellStyle{
     if(patch.fill&&!/^#[0-9a-f]{6}$/i.test(patch.fill))throw new Error('Use a six-digit hexadecimal fill color.');
     if(patch.color&&!/^#[0-9a-f]{6}$/i.test(patch.color))throw new Error('Use a six-digit hexadecimal text color.');
     if(patch.precision!==undefined&&(!Number.isInteger(patch.precision)||patch.precision<0||patch.precision>10))throw new Told('office.sheets.decimals_range');
     if(patch.currency!==undefined&&!/^[A-Z]{3}$/.test(patch.currency))throw new Error('Use a three-letter currency code.');
     if(patch.code!==undefined&&patch.code.length>100)throw new Error('This number code is too long.');
-    return admitStyle(data,patch);
+    return admitStyle(data,patch,along);
 }
 export function setStyle(data:Y.Map<unknown>,sheetId:string,cells:CellTarget[],patch:CellStyle,origin:unknown){
     const sheet=activeSheet(data,sheetId),styles=map<CellStyle>(sheet,'styles'),rows=new Set(axes(sheet,'rows').map(row=>row.id)),columns=new Set(axes(sheet,'columns').map(column=>column.id));

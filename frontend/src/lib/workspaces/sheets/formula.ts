@@ -1,4 +1,5 @@
 import {ARITY} from './formulaFunctions';
+import type {CellStyle} from './model';
 /** A deliberately bounded calculation contract. Unsupported expressions stay errors, never zero. */
 export type Scalar=string|number|boolean|null;
 export interface Ref {type:'ref';sheet:string;row:string;column:string;absoluteRow:boolean;absoluteColumn:boolean;}
@@ -8,7 +9,7 @@ export interface Ref {type:'ref';sheet:string;row:string;column:string;absoluteR
  */
 export type Expr={type:'value';value:Scalar}|Ref|{type:'range';from:Ref;to:Ref;whole?:'columns'|'rows'}|{type:'unary';op:string;value:Expr}|{type:'binary';op:string;left:Expr;right:Expr}|{type:'call';name:string;args:Expr[]};
 export interface Axis {id:string;position:number;removed?:boolean;}
-export interface CellVersion {id:string;cell:string;input:string;parents:string[];expression?:Expr;parseError?:string;literal?:Scalar;cached?:Scalar;imported?:boolean;}
+export interface CellVersion {id:string;cell:string;input:string;parents:string[];expression?:Expr;parseError?:string;literal?:Scalar;cached?:Scalar;imported?:boolean;/** The number format that came with what was typed. Somebody else's bold may win over it in `styles`. */shows?:Pick<CellStyle,'format'|'currency'|'precision'>;}
 export interface SheetSnapshot {id:string;name:string;rows:Axis[];columns:Axis[];cells:Record<string,CellVersion[]>;}
 export interface WorkbookSnapshot {sheets:SheetSnapshot[];}
 export class FormulaError extends Error{constructor(readonly code:string){super(code);}}
@@ -24,8 +25,8 @@ export const FORMULA_FUNCTIONS=new Set(Object.keys(ARITY));
 interface Token{kind:string;text:string;}
 function tokenize(input:string):Token[]{const result:Token[]=[];let at=0;while(at<input.length){const rest=input.slice(at);const space=/^\s+/.exec(rest);if(space){at+=space[0].length;continue;}let m:RegExpExecArray|null;
     if((m=/^"(?:[^"]|"")*"/.exec(rest)))result.push({kind:'string',text:m[0]});
-    else if((m=/^(?:'(?:[^']|'')+'!|[A-Za-z_][A-Za-z0-9_ ]*!|)(?:\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?[1-9]\d*:\$?[1-9]\d*)(?![A-Za-z0-9_.(:$!])/.exec(rest)))result.push({kind:'whole',text:m[0]});
-    else if((m=/^(?:'(?:[^']|'')+'!|[A-Za-z_][A-Za-z0-9_ ]*!|)\$?[A-Za-z]{1,4}\$?[1-9]\d*/.exec(rest))&&!/^[A-Za-z0-9_(]/.test(rest.slice(m[0].length)))result.push({kind:'ref',text:m[0]});
+    else if((m=/^(?:'(?:[^']|'')+'!|[\p{L}_][\p{L}\p{M}\p{N}_ ]*!|)(?:\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?[1-9]\d*:\$?[1-9]\d*)(?![A-Za-z0-9_.(:$!])/u.exec(rest)))result.push({kind:'whole',text:m[0]});
+    else if((m=/^(?:'(?:[^']|'')+'!|[\p{L}_][\p{L}\p{M}\p{N}_ ]*!|)\$?[A-Za-z]{1,4}\$?[1-9]\d*/u.exec(rest))&&!/^[A-Za-z0-9_(]/.test(rest.slice(m[0].length)))result.push({kind:'ref',text:m[0]});
     else if((m=/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/.exec(rest)))result.push({kind:'number',text:m[0]});
     else if((m=/^[A-Za-z_][A-Za-z0-9_.]*/.exec(rest)))result.push({kind:'name',text:m[0].toUpperCase()});
     else if((m=/^(?:<>|<=|>=|[+\-*/^&=<>(),:%])/.exec(rest)))result.push({kind:m[0],text:m[0]});
@@ -55,7 +56,8 @@ export function parseFormula(input:string,book:WorkbookSnapshot,sheetId:string,k
         else if(token.kind==='number')left={type:'value',value:Number(token.text)};
         else if(token.kind==='string')left={type:'value',value:token.text.slice(1,-1).replaceAll('""','"')};
         else if(token.kind==='whole')left=whole(token.text);
-        else if(token.kind==='ref'){const from=reference(token.text);if(peek()===':'){take(':');left={type:'range',from,to:reference(take('ref').text,from.sheet)};}else left=from;}
+        // Q1:Q3!B2 is one cell on several sheets.
+        else if(token.kind==='ref'){if(peek()===':'&&!token.text.includes('!')&&tokens[at+1]?.text.includes('!'))throw new FormulaError('#UNSUPPORTED!');const from=reference(token.text);if(peek()===':'){take(':');left={type:'range',from,to:reference(take('ref').text,from.sheet)};}else left=from;}
         else if(token.kind==='name'&&['TRUE','FALSE'].includes(token.text)&&peek()!=='(')left={type:'value',value:token.text==='TRUE'};
         else if(token.kind==='name'&&(FORMULA_FUNCTIONS.has(token.text)||also?.has(token.text))){take('(');const args:Expr[]=[];if(peek()!==')'){do{args.push(peek()===','||peek()===')'?{type:'value',value:null}:expression());if(peek()!==',')break;take(',');}while(args.length<128);}take(')');left={type:'call',name:token.text,args};}
         else throw new FormulaError('#UNSUPPORTED!');

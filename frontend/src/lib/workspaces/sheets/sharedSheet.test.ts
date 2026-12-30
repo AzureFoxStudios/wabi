@@ -93,6 +93,8 @@ function everything(): Y.Doc {
 	removeAxis(data, main.id, 'rows', rows[11], by);
 	removeAxis(data, main.id, 'columns', columns[4], by);
 	reorderRows(data, main.id, axes(main.sheet, 'rows').map((row) => row.id).reverse(), by);
+	// Typed in one's own way, each with its format.
+	for (const [index, format] of FORMATS.entries()) setCell(data, other.id, axes(other.sheet, 'rows')[0].id, axes(other.sheet, 'columns')[0].id, String(index), by, undefined, undefined, format === 'currency' ? { format, currency: 'THB', precision: 10 } : { format });
 	setColumnWidth(data, main.id, columns[0], 60, by);
 	setColumnWidth(data, main.id, columns[1], 600, by);
 	reorderSheet(data, other.id, -1, by);

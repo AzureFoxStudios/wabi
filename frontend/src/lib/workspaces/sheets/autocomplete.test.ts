@@ -65,6 +65,10 @@ test('nothing is offered where a function cannot start', () => {
 	expect(names('=ZZZ')).toEqual([]);
 });
 
+test('nothing is offered for the other end of a whole column', () => {
+	expect(names('=SUM(A:A')).toEqual([]);
+	expect(names('=SUM($B:C')).toEqual([]);
+});
 test('no suggestion while the caret is inside a longer name', () => {
 	expect(suggest('=SUM', 3, FUNCTION_CATALOG)).toEqual([]);
 	expect(typedName('=SUM', 4)).toEqual({ start: 1, prefix: 'SUM' });

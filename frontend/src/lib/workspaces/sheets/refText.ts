@@ -20,10 +20,10 @@ export interface RefMatch {
 	row: number;
 }
 
-const REF_SOURCE = String.raw`(?<![A-Za-z0-9_.$'])((?:'(?:[^']|'')+'!|[A-Za-z_][A-Za-z0-9_ ]*!)?)(\$?)([A-Za-z]{1,4})(\$?)([1-9]\d*)(?![A-Za-z0-9_(])`;
+const REF_SOURCE = String.raw`(?<![\p{L}\p{M}0-9_.$'])((?:'(?:[^']|'')+'!|[\p{L}_][\p{L}\p{M}\p{N}_ ]*!)?)(\$?)([A-Za-z]{1,4})(\$?)([1-9]\d*)(?![A-Za-z0-9_(])`;
 
 export function findRefs(text: string): RefMatch[] {
-	const pattern = new RegExp(`"(?:[^"]|"")*"|${REF_SOURCE}`, 'g');
+	const pattern = new RegExp(`"(?:[^"]|"")*"|${REF_SOURCE}`, 'gu');
 	const found: RefMatch[] = [];
 	let match: RegExpExecArray | null;
 	while ((match = pattern.exec(text))) {
@@ -48,7 +48,7 @@ function render(ref: Pick<RefMatch, 'sheet' | 'absCol' | 'col' | 'absRow' | 'row
 export interface Limits { rows: number; columns: number }
 const DEFAULT_LIMITS: Limits = { rows: 10000, columns: 256 };
 
-const WHOLE = /"(?:[^"]|"")*"|(?<![A-Za-z0-9_.$':])((?:'(?:[^']|'')+'!|[A-Za-z_][A-Za-z0-9_ ]*!)?)(?:(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})|(\$?)([1-9]\d*):(\$?)([1-9]\d*))(?![A-Za-z0-9_.(:$!])/g;
+const WHOLE = /"(?:[^"]|"")*"|(?<![\p{L}\p{M}0-9_.$':])((?:'(?:[^']|'')+'!|[\p{L}_][\p{L}\p{M}\p{N}_ ]*!)?)(?:(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})|(\$?)([1-9]\d*):(\$?)([1-9]\d*))(?![A-Za-z0-9_.(:$!])/gu;
 /** Whole columns and rows in the text (A:A, $1:3), moved: columns only sideways, rows only up and down. */
 function shiftedWholes(input: string, dr: number, dc: number, limits: Limits) {
 	return [...input.matchAll(WHOLE)].flatMap((m) => {
@@ -85,14 +85,15 @@ export function shiftFormulaText(input: string, dr: number, dc: number, limits: 
 /** The formula as it reads from another sheet: what pointed at its own sheet now says which one that is. */
 export function fromSheet(input: string, sheetName: string): string {
 	if (!input.startsWith('=')) return input;
+	const refs = findRefs(input), own = `'${sheetName.replaceAll("'", "''")}'!`;
+	// In A1:B2 the sheet stands in front once, in A:A too.
+	const starts = refs.filter((ref, i) => !ref.sheet && !(i > 0 && input.slice(refs[i - 1].end, ref.start).trim() === ':')).map((ref) => ref.start);
+	for (const m of input.matchAll(WHOLE)) if (!m[1] && (m[3] ?? m[7]) !== undefined) starts.push(m.index);
 	let out = '', at = 0;
-	const refs = findRefs(input);
-	refs.forEach((ref, i) => {
-		// In A1:B2 the sheet stands in front once.
-		const second = i > 0 && input.slice(refs[i - 1].end, ref.start).trim() === ':';
-		out += input.slice(at, ref.start) + (ref.sheet || second ? '' : `'${sheetName.replaceAll("'", "''")}'!`) + input.slice(ref.start, ref.end);
-		at = ref.end;
-	});
+	for (const start of starts.sort((a, b) => a - b)) {
+		out += input.slice(at, start) + own;
+		at = start;
+	}
 	return out + input.slice(at);
 }
 

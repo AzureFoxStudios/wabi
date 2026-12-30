@@ -488,6 +488,7 @@ pub(crate) fn validate(value: &Value) -> Result<()> {
                     "literal",
                     "cached",
                     "imported",
+                    "shows",
                 ],
             )?;
             if op["id"] != id.as_str() {
@@ -529,6 +530,11 @@ pub(crate) fn validate(value: &Value) -> Result<()> {
             scalar(&op["literal"])?;
             scalar(&op["cached"])?;
             optional_bool(&op["imported"])?;
+            // The format that came with what was typed: 30/12/2026 stays a day beside somebody else's bold.
+            if !op["shows"].is_null() {
+                allowed(&op["shows"], &["format", "currency", "precision"])?;
+                style(&op["shows"])?;
+            }
         }
         let styles = object(&sheet["styles"])?;
         if styles.len() > 200000 {

@@ -13,7 +13,8 @@ import { FORMULA_FUNCTIONS, columnName, renderFormula, type CellVersion, type Ex
 
 /**
  * Functions Wabi doesn't calculate and Excel does, all of them inside the file. A new name is only added
- * after a look at what the function does: nothing that fetches, starts or links belongs here.
+ * after a look at what the function does: nothing that fetches, starts or links belongs here. INDIRECT is
+ * missing on purpose: it can make a link out of text, and LibreOffice follows one to the internet.
  */
 export const HARMLESS = new Set(`ACCRINT ACCRINTM ACOS ACOSH ACOT ACOTH ADDRESS AGGREGATE AMORDEGRC AMORLINC ARABIC AREAS ARRAYTOTEXT ASC ASIN ASINH ATAN ATAN2 ATANH AVEDEV AVERAGEA
 	BAHTTEXT BASE BESSELI BESSELJ BESSELK BESSELY BETA.DIST BETA.INV BETADIST BETAINV BIN2DEC BIN2HEX BIN2OCT BINOM.DIST BINOM.DIST.RANGE BINOM.INV BINOMDIST BITAND BITLSHIFT BITOR BITRSHIFT BITXOR
@@ -23,7 +24,7 @@ export const HARMLESS = new Set(`ACCRINT ACCRINTM ACOS ACOSH ACOT ACOTH ADDRESS 
 	EFFECT ENCODEURL ERF ERF.PRECISE ERFC ERFC.PRECISE ERROR.TYPE EXPAND EXPON.DIST EXPONDIST F.DIST F.DIST.RT F.INV F.INV.RT F.TEST FACTDOUBLE FDIST FINV FISHER FISHERINV FIXED FLOOR.MATH FLOOR.PRECISE
 	FORECAST FORECAST.ETS FORECAST.ETS.CONFINT FORECAST.ETS.SEASONALITY FORECAST.ETS.STAT FORECAST.LINEAR FORMULATEXT FREQUENCY FTEST FVSCHEDULE GAMMA GAMMA.DIST GAMMA.INV GAMMADIST GAMMAINV GAMMALN GAMMALN.PRECISE GAUSS
 	GEOMEAN GESTEP GETPIVOTDATA GROUPBY GROWTH HARMEAN HEX2BIN HEX2DEC HEX2OCT HSTACK HYPGEOM.DIST HYPGEOMDIST IMABS IMAGINARY IMARGUMENT IMCONJUGATE IMCOS IMCOSH IMCOT IMCSC IMCSCH IMDIV IMEXP IMLN IMLOG10 IMLOG2
-	IMPOWER IMPRODUCT IMREAL IMSEC IMSECH IMSIN IMSINH IMSQRT IMSUB IMSUM IMTAN INDIRECT INTERCEPT INTRATE IPMT IRR ISFORMULA ISO.CEILING ISOMITTED ISPMT ISREF JIS KURT LAMBDA LEFTB LENB LET LINEST LOGEST LOGINV
+	IMPOWER IMPRODUCT IMREAL IMSEC IMSECH IMSIN IMSINH IMSQRT IMSUB IMSUM IMTAN INTERCEPT INTRATE IPMT IRR ISFORMULA ISO.CEILING ISOMITTED ISPMT ISREF JIS KURT LAMBDA LEFTB LENB LET LINEST LOGEST LOGINV
 	LOGNORM.DIST LOGNORM.INV LOGNORMDIST MAKEARRAY MAP MAXA MDETERM MDURATION MIDB MINA MINVERSE MIRR MMULT MODE.MULT MULTINOMIAL MUNIT NEGBINOM.DIST NEGBINOMDIST NETWORKDAYS.INTL NOMINAL NORM.DIST NORM.INV
 	NORM.S.DIST NORM.S.INV NORMDIST NORMINV NORMSDIST NORMSINV NUMBERVALUE OCT2BIN OCT2DEC OCT2HEX ODDFPRICE ODDFYIELD ODDLPRICE ODDLYIELD PDURATION PEARSON PERCENTILE.EXC PERCENTOF PERCENTRANK PERCENTRANK.EXC
 	PERCENTRANK.INC PERMUT PERMUTATIONA PHI PHONETIC PIVOTBY POISSON POISSON.DIST PPMT PRICE PRICEDISC PRICEMAT PROB QUARTILE.EXC QUOTIENT RANDARRAY RANK.AVG RATE RECEIVED REDUCE REGEXEXTRACT REGEXREPLACE REGEXTEST
@@ -53,8 +54,8 @@ export interface Table { sheet: string; top: number; left: number; bottom: numbe
 /** What the names of a file stand for, in capitals. `local`: names of one sheet, which go first there. */
 export interface Names { all: Map<string, string>; local: Map<string, Map<string, string>>; tables: Map<string, Table> }
 const quoted = (sheet: string) => `'${sheet.replaceAll("'", "''")}'`;
-const PLACE = /^(?:'(?:[^']|'')+'|[^\s'!()[\]:;,"]+)!\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?$/i;
-/** A name can stand for cells or for a value. Everything else is left alone. */
+const PLACE = /^(?:'(?:[^']|'')+'|[^\s'!()[\]:;,"]+)!(?:\$[A-Z]{1,3}\$\d+(?::\$[A-Z]{1,3}\$\d+)?|\$[A-Z]{1,3}:\$[A-Z]{1,3}|\$\d+:\$\d+)$/i;
+/** A name can stand for cells or for a value. Everything else is left alone, also Data!B1 without its $: that means another cell wherever the name is used. */
 export function nameStandsFor(text: string): string | null {
 	const said = text.trim();
 	if (PLACE.test(said) && !/[[\]]/.test(said)) return said;
@@ -121,7 +122,8 @@ export function writtenOut(formula: string, sheet: string, row: number, names: N
 		const before = formula[at - 1], after = formula[at + word.length];
 		at += word.length;
 		if (after === '(') out += word.replace(/^(?:_xlfn\.)?(?:_xlws\.)?/i, '');
-		else if (after === '!') out += quoted(word);
+		// Q1:Q3!B2 is the same cell on several sheets. It stays as it is, because Wabi can't read it.
+		else if (after === '!') out += before === ':' ? word : quoted(word);
 		else if (after === '[') {
 			let depth = 0, end = at;
 			do {
@@ -193,18 +195,23 @@ function textOnlyCalculates(input: string, sheets: string[]): boolean {
 	let fine = true;
 	const rest = input.slice(1).replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'!?/g, (part) => {
 		if (part.startsWith('"')) return '""';
-		fine &&= part.endsWith('!') && known.has(part.slice(1, -2).replaceAll("''", "'").toLowerCase());
+		fine &&= part.endsWith('!') && part.slice(1, -2).replaceAll("''", "'").toLowerCase().split(':').every((name) => known.has(name));
 		return '';
 	}).replace(/#(?:N\/A|NULL!|DIV\/0!|VALUE!|NAME\?|NUM!)/g, '0');
 	if (!fine || !/^[\p{L}\p{M}\p{N}_.$:,;()+\-*/^&=<>%{}"!@#\s]*$/u.test(rest) || /#(?!\s*(?:[),;+\-*/^&=<>%]|$))/.test(rest)) return false;
-	for (const [, word, after] of rest.matchAll(/([\p{L}_][\p{L}\p{M}\p{N}_.]*)\s*([(!]?)/gu)) {
+	for (const { 1: word, 2: after, index } of rest.matchAll(/([\p{L}_][\p{L}\p{M}\p{N}_.]*)\s*([(!:]?)/gu)) {
 		const name = word.toUpperCase().replace(/^(?:_XLFN\.)?(?:_XLWS\.)?/, '');
 		if (/^_XLPM\.[\p{L}_][\p{L}\p{N}_]*$/u.test(name)) continue; // LET and LAMBDA name their own parts.
-		if (after === '(' ? FORMULA_FUNCTIONS.has(name) || HARMLESS.has(name) : after === '!' ? known.has(word.toLowerCase()) : ['TRUE', 'FALSE'].includes(name) || /^[A-Z]{1,3}\d*$/.test(name)) continue;
+		if (after === '(' ? FORMULA_FUNCTIONS.has(name) || HARMLESS.has(name) : after === '!' ? known.has(word.toLowerCase()) : ['TRUE', 'FALSE'].includes(name) || /^[A-Z]{1,3}\d+$/.test(name)) continue;
+		// Letters alone are a column in A:A and $A$1; anywhere else they are a name, and the names of the file are gone.
+		if (/^[A-Z]{1,3}$/.test(name) && (after === ':' || /[$:]\s*$/.test(rest.slice(0, index)) || rest[index + word.length] === '$')) continue;
+		if (after === ':' && known.has(word.toLowerCase())) continue; // January:March!B2
 		return false;
 	}
 	return true;
 }
+/** The text of a file with the names its functions have there: writtenOut took the prefix off. */
+const namedForFile = (formula: string) => formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'|([\p{L}_][\p{L}\p{M}\p{N}_.]*)(?=\s*\()/gu, (all, name?: string) => (name && !/^_xlpm\./i.test(name) ? inFile(name.toUpperCase().replace(/^(?:_XLFN\.)?(?:_XLWS\.)?/, ''), 'xlsx') : all));
 /** What becomes of a formula in a file: a formula again, its last result, or text that does nothing. */
 export type Leaves = { formula: string; ranges: boolean } | 'result' | 'text';
 export function leavesAs(version: CellVersion, book: WorkbookSnapshot, sheetId: string, format: string, moved: boolean): Leaves {
@@ -212,5 +219,5 @@ export function leavesAs(version: CellVersion, book: WorkbookSnapshot, sheetId: 
 	const known = functionsNamed(version.input).map((name) => name.replace(/^(?:_XLFN\.)?(?:_XLWS\.)?/, ''));
 	if (known.some((name) => !FORMULA_FUNCTIONS.has(name) && !HARMLESS.has(name) && !name.startsWith('_XLPM.'))) return 'text';
 	if (version.cached === undefined) return 'text';
-	return format === 'xlsx' && !moved && textOnlyCalculates(version.input, book.sheets.map((sheet) => sheet.name)) ? { formula: version.input.slice(1), ranges: false } : 'result';
+	return format === 'xlsx' && !moved && textOnlyCalculates(version.input, book.sheets.map((sheet) => sheet.name)) ? { formula: namedForFile(version.input.slice(1)), ranges: false } : 'result';
 }
