@@ -1542,7 +1542,12 @@
       "empty_cell": "Vacía",
       "rule_rows_apart": "Con este orden o filtro, las filas elegidas están separadas en la hoja y también se colorearían filas que no elegiste. Muestra primero la hoja en su propio orden.",
       "cut_protected": "Estas celdas vienen de un rango protegido. Solo el propietario puede moverlas.",
-      "protected_formula": "Una fórmula protegida cuenta con estas celdas. Solo el propietario puede moverlas o eliminarlas."
+      "protected_formula": "Con esto cambiaría una fórmula protegida. Solo el propietario puede hacerlo.",
+      "move_apart": "Una fórmula suma estas celdas como un solo bloque. Con este orden o filtro quedarían separadas. Muestra primero la hoja en su propio orden.",
+      "order_too_large": "Habría que volver a escribir {count} fórmulas y la hoja de cálculo sería demasiado grande para compartirla. El orden se queda solo en tu vista.",
+      "order_apart_title": "¿Aplicar este orden para todos?",
+      "order_apart": "{count, plural, one {La fórmula de {cells} abarca filas que quedarán separadas. Después contará otras filas.} other {# fórmulas abarcan filas que quedarán separadas: {cells}. Después contarán otras filas.}}",
+      "order_apart_yes": "Aplicar el orden"
     },
     "present": {
       "private_notes": "Notas privadas · este dispositivo",

@@ -171,6 +171,33 @@ try {
 	await shows(page, 'D7', '30');
 	console.log('- a table that moves keeps its total');
 
+	// ---- A row is put in between cutting and pasting ----
+	await file('Between', { A1: '10', A2: '20', A3: '=SUM(A1:A2)' });
+	await drag(page, 'A1', 'A3'); await page.keyboard.press('Control+x');
+	await cell(page, 'A1').click({ button: 'right' });
+	await page.getByRole('menuitem', { name: /^Insert row/ }).first().click();
+	await choose(page, 'D6'); await page.keyboard.press('Control+v');
+	await shows(page, 'D8', '30');
+	console.log('- also when a row was put in before it is pasted');
+
+	// ---- Cut from a filtered view, and pasted into a sorted one ----
+	await file('Filtered', { A1: 'Food', B1: '1', A2: 'Rent', B2: '100', A3: 'Food', B3: '4', D5: '=SUM(B1:B3)', D6: '=SUM(A1:A3)' });
+	const find = page.getByPlaceholder(/filter/i).first();
+	await find.fill('Food');
+	await cell(page, 'B3').waitFor({ state: 'detached' });
+	await drag(page, 'B1', 'B2'); await page.keyboard.press('Control+x');
+	await choose(page, 'F1'); await page.keyboard.press('Control+v');
+	await find.fill('');
+	await shows(page, 'D5', '100');
+	await file('Sorted', { A1: '30', A2: '10', A3: '20', C1: '1', C2: '2', C3: '4', E5: '=SUM(C1:C3)' });
+	await drag(page, 'C1', 'C3'); await page.keyboard.press('Control+x');
+	await choose(page, 'A1'); await sort(page, 'Selected column: ascending');
+	await shows(page, 'A1', '10');
+	await choose(page, 'G1'); await page.keyboard.press('Control+v');
+	await page.waitForTimeout(500);
+	await shows(page, 'E5', '7');
+	console.log('- a sum never counts what was not in it, whatever view somebody cuts and pastes in');
+
 	// ---- A sort order that is kept for everybody ----
 	await file('Order', { A1: '10', A2: '30', A3: '40', A4: '20', C1: '=SUM(A1:A4)' });
 	await choose(page, 'A1'); await sort(page, 'Selected column: descending');
@@ -179,6 +206,22 @@ try {
 	await page.getByRole('menuitem', { name: 'Apply row order to everyone' }).click();
 	await shows(page, 'C4', '100');
 	console.log('- a sum keeps its rows in a new order');
+
+	// ---- Rows of one sum that will lie apart: said before ----
+	await file('Groups', { A1: 'Food', B1: '10', A2: 'Food', B2: '40', A3: 'Rent', B3: '20', A4: 'Rent', B4: '30', D1: '=SUM(B1:B2)' });
+	await choose(page, 'B1'); await sort(page, 'Selected column: ascending');
+	await shows(page, 'B2', '20');
+	const keep = async () => { await tool(page, 'More spreadsheet tools').click(); await page.getByRole('menuitem', { name: 'Apply row order to everyone' }).click(); };
+	const question = page.getByRole('alertdialog').filter({ hasText: 'The formula in D1' });
+	await keep(); await question.waitFor();
+	await app.picture(page, 'order-apart');
+	await question.getByRole('button', { name: 'Cancel' }).click(); await question.waitFor({ state: 'detached' });
+	await shows(page, 'D1', '50');
+	await keep(); await question.getByRole('button', { name: 'Apply the order' }).click();
+	await shows(page, 'D1', '30');
+	await page.keyboard.press('Control+z');
+	await shows(page, 'D1', '50');
+	console.log('- if they will lie apart, Wabi asks first');
 
 	// ---- A finger on a cell while a formula is written ----
 	const phone = await app.tab(await app.device({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), anna);

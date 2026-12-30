@@ -1542,7 +1542,12 @@
       "empty_cell": "Empty",
       "rule_rows_apart": "With this sorting or filter, the selected rows lie apart in the sheet, and rows you didn’t pick would be colored too. Show the sheet in its own order first.",
       "cut_protected": "These cells come from a protected range. Only the owner can move them.",
-      "protected_formula": "A protected formula counts with these cells. Only the owner can move or delete them."
+      "protected_formula": "A protected formula would change with this. Only the owner can do it.",
+      "move_apart": "A formula adds up these cells as one block. In a sorted or filtered view they would land apart from each other. Show the sheet in its own order first.",
+      "order_too_large": "{count} formulas would have to be written again, and the spreadsheet would get too large to share. The order stays in your own view.",
+      "order_apart_title": "Apply this order to everyone?",
+      "order_apart": "{count, plural, one {The formula in {cells} covers rows that will lie apart. It will then count other rows.} other {# formulas cover rows that will lie apart: {cells}. They will then count other rows.}}",
+      "order_apart_yes": "Apply the order"
     },
     "present": {
       "private_notes": "Private notes · this device",
