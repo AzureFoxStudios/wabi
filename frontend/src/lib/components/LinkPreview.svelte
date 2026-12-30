@@ -5,6 +5,7 @@
 	import { getAuthToken } from '$lib/authSession';
 	import { embedsBlocked } from '$lib/desktopEmbeds';
 	import EmbedNotice from './EmbedNotice.svelte';
+	import { thing, type Thing } from '$lib/context-menu/thing';
 
 	export let url: string;
 
@@ -94,6 +95,12 @@
 		window.open(url, '_blank', 'noopener,noreferrer');
 	}
 
+	$: itself = {
+		kind: 'link',
+		title: preview?.title || hostOf(url),
+		actions: () => ({ open: handleClick, copyLink: url })
+	} satisfies Thing;
+
 	function hostOf(raw: string): string {
 		try {
 			return new URL(raw).hostname.replace(/^www\./, '');
@@ -120,7 +127,7 @@
      so a loading shimmer or a "preview unavailable" card would only repeat it (§7.19). -->
 {#if !loading && !error && !empty && preview}
 	{#if kind === 'video' && preview.youtubeId}
-		<div class="lc lc-video">
+		<div class="lc lc-video" use:thing={itself}>
 			{#if embedsBlocked()}
 				{#if heroImage}<img class="lc-still" src={heroImage} alt="" loading="lazy" />{/if}
 				<EmbedNotice name="YouTube" href={url} />
@@ -142,11 +149,11 @@
 			{/if}
 			<div class="lc-body">
 				<div class="lc-meta"><span class="lc-site">YouTube</span>{#if preview.channelName}<span class="lc-sep">·</span><span>{preview.channelName}</span>{/if}</div>
-				{#if preview.title}<a class="lc-title" href={url} target="_blank" rel="noopener noreferrer">{preview.title}</a>{/if}
+				{#if preview.title}<a class="lc-title" data-thing-link href={url} target="_blank" rel="noopener noreferrer">{preview.title}</a>{/if}
 			</div>
 		</div>
 	{:else if kind === 'post'}
-		<div class="lc lc-post" role="link" tabindex="0" on:click={handleClick} on:keydown={onKey}>
+		<div class="lc lc-post" role="link" use:thing={itself} tabindex="0" on:click={handleClick} on:keydown={onKey}>
 			<div class="lc-meta">
 				<span class="lc-site">{(preview.siteName || host).replace(/\s*\(formerly twitter\)/i, '')}</span>
 				{#if preview.published}<span class="lc-sep">·</span><span>{preview.published}</span>{/if}
@@ -163,13 +170,13 @@
 			{#if heroImage && largeMedia}<div class="lc-media"><img src={heroImage} alt="" loading="lazy" /></div>{/if}
 		</div>
 	{:else if kind === 'repo'}
-		<div class="lc lc-repo" role="link" tabindex="0" on:click={handleClick} on:keydown={onKey}>
+		<div class="lc lc-repo" role="link" use:thing={itself} tabindex="0" on:click={handleClick} on:keydown={onKey}>
 			<div class="lc-meta"><span class="lc-site">{preview.siteName || host}</span><span class="lc-sep">·</span><span>{$_('link_preview.repository')}</span></div>
 			<div class="lc-title lc-mono">{(preview.title || '').replace(/^GitHub - /, '').split(':')[0]}</div>
 			{#if preview.description}<p class="lc-text">{preview.description.replace(/ - [^ ]+\/[^ ]+$/, '')}</p>{/if}
 		</div>
 	{:else if kind === 'audio'}
-		<div class="lc lc-audio" role="link" tabindex="0" on:click={handleClick} on:keydown={onKey}>
+		<div class="lc lc-audio" role="link" use:thing={itself} tabindex="0" on:click={handleClick} on:keydown={onKey}>
 			{#if heroImage}<img class="lc-cover" src={heroImage} alt="" loading="lazy" />{/if}
 			<div class="lc-body">
 				<div class="lc-meta"><span class="lc-site">{preview.siteName || host}</span><span class="lc-sep">·</span><span>{$_('link_preview.audio')}</span></div>
@@ -178,7 +185,7 @@
 			</div>
 		</div>
 	{:else}
-		<div class="lc lc-article" role="link" tabindex="0" on:click={handleClick} on:keydown={onKey}>
+		<div class="lc lc-article" role="link" use:thing={itself} tabindex="0" on:click={handleClick} on:keydown={onKey}>
 			<div class="lc-body">
 				<div class="lc-meta"><span class="lc-site">{preview.siteName || host}</span>{#if kind === 'article'}<span class="lc-sep">·</span><span>{$_('link_preview.article')}</span>{/if}</div>
 				{#if preview.title}<div class="lc-title">{preview.title}</div>{/if}

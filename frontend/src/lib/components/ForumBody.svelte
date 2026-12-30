@@ -1,4 +1,6 @@
 <script lang="ts">
+import { thing } from '$lib/context-menu/thing';
+ import { refActions, refEntry } from '$lib/context-menu/refThing';
  import { onMount, onDestroy } from 'svelte';
  import { wikiCardExcerpt } from '$lib/forumPreview';
  import { parseMessage } from '$lib/markdown';
@@ -93,9 +95,10 @@
   $objectRefStore;
   return forumReferenceEntities(text, token => { const result=resolveObjectRef(token); return result.status==='unique'?result.record:null; }).map(entity => [...$objectRefStore.values()].find(record=>record.kind===entity.kind && record.id===entity.targetId)).filter((record,index,list)=>!!record && list.findIndex(other=>other?.id===record.id && other?.kind===record.kind)===index).slice(0,4);
  });
- async function openObject(event: MouseEvent, record: NonNullable<(typeof objectCards)[number]>) {
+ const OBJECT_THING = { wiki_page: 'wiki_page', gallery_work: 'work', forum_post: 'thread', place: 'place' } as const;
+ async function openObject(event: MouseEvent | null, record: NonNullable<(typeof objectCards)[number]>) {
   const ref: NavRef | null = record.kind==='wiki_page'?{kind:record.kind,pageId:record.id,channelId:record.channelId}:record.kind==='gallery_work'?{kind:record.kind,workId:record.id,channelId:record.channelId}:record.kind==='forum_post'?{kind:record.kind,postId:record.id,channelId:record.channelId}:record.kind==='place'?{kind:'place',placeId:record.id}:null;
-  if(ref) try {if (event.altKey) { if (!openGlance(ref)) navigationError = 'Preview unavailable for this reference.'; return; } await navigateToRef(ref);}catch{navigationError='Could not open this reference.';}
+  if(ref) try {if (event?.altKey) { if (!openGlance(ref)) navigationError = 'Preview unavailable for this reference.'; return; } await navigateToRef(ref);}catch{navigationError='Could not open this reference.';}
  }
  async function activate(event: MouseEvent | KeyboardEvent) {
   if (!(event.target instanceof Element)) return;
@@ -124,7 +127,7 @@
 </script>
 <!-- Sanitized by the shared chat renderer; navigation is delegated to Wabi. -->
 <div class="forum-rich-body w-prose" bind:this={container}>{@html html}</div>
-{#each objectCards as record (`${record?.kind}:${record?.id}`)}{#if record}<button class="object-card" type="button" onclick={(event)=>openObject(event,record)} >{#if record.thumbUrl}<img src={record.thumbUrl} alt="" loading="lazy" />{/if}<span><small>{record.kind==='wiki_page'?'Wiki page':record.kind==='gallery_work'?'Gallery work':record.kind==='forum_post'?'Forum thread':'Map place'}</small><strong>{record.title}</strong>{#if record.subtitle}<span>{record.subtitle}</span>{/if}</span></button>{/if}{/each}
+{#each objectCards as record (`${record?.kind}:${record?.id}`)}{#if record}<button class="object-card" type="button" use:thing={{ kind: OBJECT_THING[record.kind], title: record.title, actions: () => ({ open: () => openObject(null, record), ...refActions(record), own: [refEntry(record)] }) }} onclick={(event)=>openObject(event,record)} >{#if record.thumbUrl}<img src={record.thumbUrl} alt="" loading="lazy" />{/if}<span><small>{record.kind==='wiki_page'?'Wiki page':record.kind==='gallery_work'?'Gallery work':record.kind==='forum_post'?'Forum thread':'Map place'}</small><strong>{record.title}</strong>{#if record.subtitle}<span>{record.subtitle}</span>{/if}</span></button>{/if}{/each}
 {#each lorePreviews as ref (`${ref.channelId}:${ref.filePath}:${ref.lines?.start ?? ''}-${ref.lines?.end ?? ''}`)}<ForumLorePreview channelId={ref.channelId} filePath={ref.filePath} lines={ref.lines} />{/each}
 {#each previewUrls as url (url)}<LinkPreview {url} />{/each}
 <span class="forum-ref-status" role="status">{navigationError || referenceNotice}</span>

@@ -535,6 +535,13 @@
 		seedEditorFromPlace(activePlace);
 	}
 
+	/** Editing and deleting work on the place that is open: from the list it is opened first. */
+	async function onPlace(place: PlaceRecord | undefined, act: () => Promise<void>): Promise<void> {
+		if (place && place.id !== activePlace?.id) await selectPlace(place);
+		await tick();
+		if (!place || activePlace?.id === place.id) await act();
+	}
+
 	async function startQuickMapUpload(): Promise<void> {
 		if (!canManagePlaces) return;
 		if (editorMode === 'view') {
@@ -846,7 +853,8 @@
 		on:refresh={() => void hydrateWorkspace()}
 		on:searchChange={(event) => (searchQuery = event.detail)}
 		on:newPlace={beginNewPlace}
-		on:editPlace={beginEditingCurrentPlace}
+		on:editPlace={(event) => void onPlace(event.detail, beginEditingCurrentPlace)}
+		on:deletePlace={(event) => void onPlace(event.detail, deleteCurrentPlaceRecord)}
 		on:selectPlace={(event) => void selectPlace(event.detail)}
 	/>
 	</div>

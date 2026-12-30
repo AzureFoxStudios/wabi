@@ -32,6 +32,9 @@
 	import Notice from './ui/Notice.svelte';
 	import Skeleton from './ui/Skeleton.svelte';
 	import type { MenuEntry } from './context-menu/ContextMenu.svelte';
+	import { thing, type Thing } from '$lib/context-menu/thing';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import { downloadThing, shareFile } from '$lib/context-menu/thingActs';
 	import { _ } from '$lib/i18n';
 	import { setStageHeader, clearStageHeader, type StageHeaderAction } from '$lib/stageHeader';
 	import { isMobile } from '$lib/layoutStoreStates';
@@ -247,6 +250,61 @@
 		headingEl?.focus();
 		headingEl?.select();
 	}
+	const askDelete = (title: string) => confirmAction({ title: 'Delete this note permanently?', body: `“${title}” cannot be restored. Download a copy first if you might need it.`, confirm: 'Delete note', danger: true });
+
+	/** The same from the list, for a note that may not be the open one. */
+	async function changeListed(id: string, action: 'trash' | 'restore' | 'pin' | 'delete') {
+		if (editor && $draftStore?.note.id === id) return changeNote(action);
+		if (!book || busy) return;
+		const current = book;
+		busy = true;
+		try {
+			const note = await current.get(id);
+			if (!note || (action === 'delete' && !await askDelete(note.title))) return;
+			if (book !== current || !current.owner.isCurrent()) return;
+			if (action === 'delete') await current.permanentlyDelete(note.id, note.revision);
+			else if (action === 'pin') await current.save(note.id, note.revision, { pinned: !note.pinned });
+			else await current.setTrashed(note.id, note.revision, action === 'trash');
+			announceNotebookChange(current.owner.scopeId);
+		} catch (failure) { if (book === current) fail(failure, 'This change could not be saved. The note is unchanged.'); }
+		finally { busy = false; }
+	}
+
+	/** Its title is its name: open the note with the title marked. */
+	async function renameNote(id: string) {
+		if ($draftStore?.note.id !== id) await openNote(id);
+		await tick();
+		if ($draftStore?.note.id !== id) return;
+		headingEl?.focus();
+		headingEl?.select();
+	}
+
+	const noteThing = (note: NotebookNote): Thing => ({
+		kind: 'note',
+		title: note.title,
+		actions: () => {
+			const open = $draftStore?.note.id === note.id ? $draftStore : null; // what is being written counts, not what was saved last
+			const { title, text } = open ?? note;
+			const bytes = () => new Blob([`# ${title}\n\n${text}`], { type: 'text/markdown' });
+			const inTrash = note.trashedAt !== null;
+			return {
+				open: () => openNote(note.id),
+				copyText: noteWritingText(text) || null,
+				share: shareFile(`${title}.md`, bytes),
+				download: () => downloadThing(`${title}.md`, bytes),
+				...(inTrash ? {
+					own: [{ id: 'restore', label: $_('notebook.restore_note'), icon: 'undo', onSelect: () => void changeListed(note.id, 'restore') }],
+					remove: { label: $_('notebook.delete_permanently'), asks: 'itself', run: () => changeListed(note.id, 'delete') }
+				} : {
+					rename: () => renameNote(note.id),
+					pin: { pinned: note.pinned, run: () => changeListed(note.id, 'pin') },
+					own: [{ id: 'reader', label: $_('thing_menu.reader_copy'), icon: 'bookOpen', onSelect: () => book && openReaderDocument(title, text, 'markdown', 'notes', undefined, readerNoteSourceId(book.owner.scopeId, note.id)) }],
+					remove: { label: $_('thing_menu.to_trash'), asks: 'undo', run: () => changeListed(note.id, 'trash') }
+				})
+			};
+		}
+	});
+
 	async function changeNote(action: 'trash' | 'restore' | 'pin' | 'delete', color?: string) {
 		if (!book || !editor || !$draftStore || busy) return;
 		const current = book, active = editor;
@@ -256,7 +314,7 @@
 			if (book !== current || editor !== active || !current.owner.isCurrent()) return;
 			const note = get(active.state).note;
 			if (action === 'delete') {
-				if (!await confirmAction({ title: 'Delete this note permanently?', body: `“${note.title}” cannot be restored. Download a copy first if you might need it.`, confirm: 'Delete note', danger: true })) return;
+				if (!await askDelete(note.title)) return;
 				if (book !== current || editor !== active || !current.owner.isCurrent()) return;
 				await current.permanentlyDelete(note.id, note.revision);
 				if (editor === active) { editor.dispose(); editor = null; showList = true; }
@@ -496,15 +554,19 @@
 							{#each visible as note (note.id)}
 								{@const colorIndex = noteColorIndex(note.color, NOTE_COLORS)}
 								{@const selected = $draftStore?.note.id === note.id}
+								{@const itself = noteThing(note)}
+								<div class="note-line" use:thing={itself}>
 								<button type="button" class="note-row" class:selected aria-current={selected ? 'true' : undefined} onclick={() => openNote(note.id)}>
 									<strong>
 										{#if colorIndex >= 0}<i class="note-dot" style:--note-dot={NOTE_COLORS[colorIndex]} title={NOTE_COLOR_NAMES[colorIndex]} aria-hidden="true"></i>{/if}
 										<span class="note-row-title">{note.title}</span>
 										{#if note.pinned}<Icon name="pin" size={12} class="note-row-pin" label="Pinned" />{/if}
 									</strong>
-									<small>{noteListDate(note.updatedAt)}</small>
+									<small data-thing-tail>{noteListDate(note.updatedAt)}</small>
 									<span class="note-row-snippet">{noteSnippet(note.text) || 'Empty note'}</span>
 								</button>
+								<ThingDots thing={itself} over />
+								</div>
 							{/each}
 						</div>
 						<div class="note-list-foot">
@@ -721,7 +783,7 @@
 		cursor: pointer;
 		transition: background-color var(--w-dur-1) var(--w-ease);
 	}
-	.note-row + .note-row { margin-top: 2px; }
+	.note-line + .note-line { margin-top: 2px; }
 	.note-row:hover { background: color-mix(in srgb, var(--w-raise) 70%, transparent); }
 	.note-row.selected { background: var(--w-raise); }
 	.note-row:focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; }

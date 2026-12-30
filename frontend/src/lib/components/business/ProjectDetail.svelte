@@ -29,6 +29,8 @@
 	import { hasEstimates, progressWords, projectPath, projectStatus } from '$lib/business/plannerProjects';
 	import { toast } from '$lib/toast';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { thing, type Thing } from '$lib/context-menu/thing';
+	import { taskThing } from '$lib/business/plannerThings';
 	import Tooltip from '$lib/components/ui/Tooltip.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
@@ -41,6 +43,7 @@
 	export let selectedProject: Project;
 	export let isReadOnly = false;
 	export let onOpenProjectModal: (project?: Project, parentId?: string) => void = () => {};
+	export let projectMenu: (project: Project) => Thing;
 	export let onDeleteProject: (project: Project) => void = () => {};
 	export let onOpenSprintModal: (sprint?: Sprint) => void = () => {};
 	export let onSelectProject: (project: Project) => void = () => {};
@@ -233,7 +236,7 @@
 	</div>
 
 	{#if detailView === 'overview'}
-		<ProjectOverview project={selectedProject} {onSelectProject} />
+		<ProjectOverview {projectMenu} project={selectedProject} {onSelectProject} />
 	{:else if detailView === 'board'}
 		<!-- This project's tasks by lane; a title opens the task, the checkbox completes it. -->
 		<div class="pj-board">
@@ -245,7 +248,7 @@
 							{#each lane.tasks as task (task.id)}
 								{@const due = dueLabel(task)}
 								{@const mark = task.status === 'done' ? null : priorityMark(task.priority)}
-								<li class="pj-row" class:is-done={task.status === 'done'}>
+								<li class="pj-row" class:is-done={task.status === 'done'} use:thing={taskThing(task, { open: () => (dialogTodo = task), readOnly: isReadOnly })}>
 									{#if task.status === 'done'}
 										<Icon name="check" size={16} class="pj-row__done" />
 									{:else}

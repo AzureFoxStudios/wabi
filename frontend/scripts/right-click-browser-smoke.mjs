@@ -1,0 +1,307 @@
+// Every kind of thing in Wabi (src/lib/context-menu/things.ts) gets its own menu with the right mouse
+// button, on the keyboard, with a long press and with its three dots, always the same one and in the
+// same order. MENUS says what is in it: a new kind of thing is red here until it stands there.
+// Real server, the app of this checkout. WABI_SMOKE_SCREENSHOTS names a folder for pictures.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { chromium } from 'playwright';
+import { startApp } from './signed-in-page.mjs';
+
+const LANES = ['Move to:', 'Ideas', 'To do', 'In progress', 'Done'];
+const MENUS = {
+	file: ['Open', 'Open in a new tab', '-', 'Copy link', 'Download'],
+	folder: ['Open', '-', 'Upload into this folder'],
+	note: ['Open', '-', 'Copy text', 'Download', '-', 'Rename', 'Pin', 'Open a copy in Reader', '-', 'Move to Trash'],
+	wiki_page: ['Open', 'Open in a new tab', '-', 'Copy link', 'Copy text', 'Share to a room…', '-', 'Edit', 'New subpage', 'Copy reference', '-', 'Delete page'],
+	thread: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Change labels…', 'Copy reference', '-', 'Remove thread'],
+	work: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Copy reference'],
+	event: ['Open', '-', 'Copy text', '-', 'Delete event'],
+	day: ['Open the day', '-', 'Add event'],
+	task: ['Open', '-', 'Copy text', '-', 'Due date…', 'Assignee…', 'Priority…', '-', ...LANES, '-', 'Delete task'],
+	card: ['Open', '-', 'Copy text', '-', 'Claim this task', '-', ...LANES, '-', 'Archive'],
+	project: ['Open', '-', 'Edit', 'Add sub-project', '-', 'Delete project…'],
+	day_entry: ['Open', '-', 'Copy text', '-', 'Edit', '-', 'Delete entry'],
+	picture: ['Open', '-', 'Copy picture', 'Download'],
+	room: ['Open', 'Open in a new tab', 'Open in a window', '-', 'Copy link', '-', 'Unfollow', '-', 'Tell me about:', 'Silent', 'Mentions', 'All Posts', 'Priority'],
+	document: ['Open', '-', 'Copy text'],
+	link: ['Open', '-', 'Copy link'],
+	gif: ['Send', '-', 'Copy link'],
+	emote: ['Use', '-', 'Add to favorites'],
+	game: ['Open', '-', 'View on Steam', 'Join'],
+	place: ['Open', 'Open in a new tab', '-', 'Copy link', 'Share to a room…', '-', 'Edit', 'Copy reference', '-', 'Delete']
+};
+/** Things with an address are real links, for the wheel button and Ctrl. */
+const LINKS = ['file', 'wiki_page', 'room'];
+
+process.env.VITE_GIPHY_API_KEY ??= 'nothing-real';
+const app = await startApp(chromium);
+const { api } = app;
+const wrong = [];
+const right = async (what, step) => {
+	try { await step(); } catch (error) { wrong.push(what); console.error(`WRONG ${what}: ${error.message}`); }
+	// One red thing leaves no menu open over the next.
+	for (const page of app.browser.contexts().flatMap((context) => context.pages())) if (await page.locator('[role=menu]').count()) await page.keyboard.press('Escape');
+};
+
+try {
+	const owner = await api.register('owner_fixture');
+	const room = async (name, channel_type) => {
+		const { status, body } = await api('/channels', { token: owner.token, body: { name, channel_type } });
+		assert.equal(status, 200, JSON.stringify(body));
+		return body.id ?? body.channel_id;
+	};
+	const talk = await room('sabi-talk', 'text');
+	const rooms = { wiki: await room('sabi-wiki', 'wiki'), forum: await room('sabi-forum', 'forum'), project: await room('sabi-project', 'planning'), lore: 'ch_9065' };
+	const made = async (path, body) => { const answer = await api(path, { token: owner.token, body }); assert.ok(answer.status < 300, `${path} ${JSON.stringify(answer.body)}`); };
+	await made(`/wiki/${rooms.wiki}/pages`, { title: 'Herons', body: 'They stand still.' });
+	await made(`/wiki/${rooms.wiki}/pages`, { title: 'Storks', body: 'They clap.' });
+	await made(`/forum/${rooms.forum}/threads`, { title: 'A quiet one', body: 'Nobody has answered this yet.' });
+	await made(`/projects/${rooms.project}/tasks`, { operationId: randomUUID(), title: 'Paint the fence', status: 'todo', priority: 'medium' });
+
+	const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+	async function open(device) {
+		const page = await app.tab(device, owner);
+		await page.route(/\/api\/addons\/lore\//, (route) => {
+			const path = new URL(route.request().url()).pathname;
+			if (path.endsWith('/my-access')) return route.fulfill({ json: { capabilities: ['lore.stage'] } });
+			if (path.endsWith('/files')) return route.fulfill({ json: ['plan.md', 'pictures/heron.png'].map((name) => ({ path: name, size: 12, status: 'clean', etag: name })) });
+			return route.fulfill({ json: { channel_id: 9065, repo_name: 'files', created_by: 1, created_at: 1, class: 'native' } });
+		});
+		await page.route(/\/api\/url-preview/, (route) => route.fulfill({ json: { title: 'The grey heron', description: 'A bird', kind: 'article' } }));
+		await page.route(/api\.giphy\.com/, (route) => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { data: [{ id: 'g1', title: 'A heron lands', images: { fixed_height: { url: 'https://media.giphy.com/g1.gif' }, fixed_height_small: { url: 'https://media.giphy.com/g1s.gif' } } }], meta: { status: 200, msg: 'OK', response_id: 'r1' }, pagination: { total_count: 1, count: 1, offset: 0 } } }));
+		await page.route(/media\.giphy\.com/, (route) => route.fulfill({ body: picture, contentType: 'image/png' }));
+		return page;
+	}
+	const show = async (page, kind) => {
+		const at = await page.evaluate(async ({ kind, rooms }) => (await import('/src/lib/context-menu/things.fixture.ts')).showThing(kind, rooms), { kind, rooms });
+		// A phone has the contents instead of the list beside the page.
+		const thing = page.viewportSize().width < 600 && kind === 'wiki_page' ? page.locator('#things .wiki-contents-page').first() : page.locator(at).first();
+		await thing.waitFor({ timeout: 20_000 });
+		return thing;
+	};
+	/** The open menu as it reads from top to bottom: "-" for a line, "Name:" for a heading. */
+	const menu = async (page) => {
+		const open = page.locator('[role=menu]');
+		await open.waitFor({ timeout: 4000 });
+		await open.evaluate((node) => Promise.all(node.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => {}))));
+		return open.evaluate((node) => [...node.querySelectorAll('[role=separator]:not(.menu-head + *), .w-menu__kicker, .w-kicker, [role^=menuitem]')].map((row) => {
+			if (row.getAttribute('role') === 'separator') return '-';
+			const words = (row.querySelector('.w-menu__label') ?? row).textContent.trim();
+			return row.matches('[role^=menuitem]') ? words : `${words}:`;
+		}));
+	};
+	const close = async (page) => { await page.keyboard.press('Escape'); await page.locator('[role=menu]').waitFor({ state: 'detached', timeout: 4000 }); };
+	/** A sheet on a phone may draw its lines another way: there only the entries count. */
+	const entries = (rows) => rows.filter((row) => row !== '-' && !row.endsWith(':'));
+
+	const kinds = await (async () => {
+		const page = await open(await app.device({ deviceScaleFactor: 1 }));
+		const errors = [];
+		page.on('pageerror', (error) => errors.push(error.message));
+		const kinds = await page.evaluate(async () => [...(await import('/src/lib/context-menu/things.ts')).THING_KINDS]);
+		assert.deepEqual(Object.keys(MENUS).sort(), [...kinds].sort(), 'every kind of thing stands in MENUS');
+
+		for (const kind of kinds) await right(kind, async () => {
+			const thing = await show(page, kind);
+			const inner = thing.locator('[data-thing-link], button, a').first();
+			// A thing around others is asked at its corner, where nothing else lies.
+			const corner = ['day', 'day_entry'].includes(kind) ? { position: { x: 6, y: 6 } } : {};
+			await thing.click({ button: 'right', ...corner });
+			const rows = await menu(page);
+			await app.picture(page, `right-click-${kind}`);
+			await close(page);
+			assert.deepEqual(rows, MENUS[kind], `${kind}, right button`);
+
+			const target = (await thing.evaluate((node) => node.tabIndex >= 0)) ? thing : inner;
+			for (const key of ['ContextMenu', 'Shift+F10']) {
+				await target.focus();
+				await page.keyboard.press(key);
+				assert.deepEqual(await menu(page), MENUS[kind], `${kind}, ${key}`);
+				await close(page);
+				assert.ok(await thing.evaluate((node) => node.contains(document.activeElement)), `${kind}: the focus comes back from the menu`);
+			}
+
+			const dots = thing.locator('.thing-dots').first();
+			if (await dots.count()) {
+				await thing.hover();
+				await dots.click();
+				assert.deepEqual(await menu(page), MENUS[kind], `${kind}, three dots`);
+				await close(page);
+			}
+			if (LINKS.includes(kind)) {
+				const link = await thing.evaluate((node) => (node.matches('a[href]') ? node : node.querySelector('a[href][data-thing-link]'))?.href);
+				assert.ok(link?.startsWith('http'), `${kind} is a real link`);
+				assert.ok(!link.includes('/uploads/'), `${kind}: no link to a stored file`);
+			}
+		});
+
+		// Shift keeps the browser's own menu, and so does a text field.
+		await right('the browser’s own menu', async () => {
+			const thing = await show(page, 'wiki_page');
+			await page.evaluate(() => { window.__own = 0; window.addEventListener('contextmenu', (event) => { if (!event.defaultPrevented) window.__own++; event.preventDefault(); }); });
+			await thing.click({ button: 'right', modifiers: ['Shift'] });
+			await page.locator('#things input[type=search]').click({ button: 'right' });
+			assert.equal(await page.evaluate(() => window.__own), 2);
+			assert.equal(await page.locator('[role=menu]').count(), 0);
+		});
+		// Ctrl and a click: a tab of its own, and the page here stays where it was.
+		await right('a new tab', async () => {
+			await show(page, 'wiki_page');
+			const thing = page.locator('#things [role=treeitem][aria-selected=false]').first();
+			const other = await thing.getAttribute('data-page-id');
+			const goes = async (part, about, press) => {
+				const seen = [];
+				const note = (request) => { if (request.isNavigationRequest()) seen.push(request.url()); };
+				page.context().on('request', note);
+				const [tab] = await Promise.all([page.context().waitForEvent('page', { timeout: 10_000 }), part.click(press)]);
+				const at = Date.now();
+				while (!seen.some((address) => address.includes(about)) && !tab.url().includes(about) && Date.now() - at < 10_000) await page.waitForTimeout(100);
+				const url = tab.url();
+				page.context().off('request', note);
+				await tab.close();
+				assert.ok([url, ...seen].some((address) => address.includes(about)), `${about} with ${JSON.stringify(press)}: the tab went to ${url}, asked for ${seen}`);
+			};
+			await goes(thing.locator('a[data-thing-link]').first(), 'wabiNav=wiki_page', { modifiers: ['Control'] });
+			await goes(thing.locator('a[data-thing-link]').first(), 'wabiNav=wiki_page', { button: 'middle' });
+			assert.equal(await page.locator(`#things [data-page-id="${other}"]`).getAttribute('aria-selected'), 'false', 'the page here stays open');
+			// A row that is no link itself, and the entry in the menu.
+			const thread = await show(page, 'thread');
+			await goes(thread.locator('[data-thing-link]').first(), `/c/${rooms.forum}?ref=forum_post`, { button: 'middle' });
+			await goes(thread.locator('[data-thing-link]').first(), `/c/${rooms.forum}?ref=forum_post`, { modifiers: ['Control'] });
+			await thread.click({ button: 'right' });
+			await goes(page.getByRole('menuitem', { name: 'Open in a new tab' }), `/c/${rooms.forum}?ref=forum_post`, {});
+			assert.equal(await page.locator('#things [data-forum-row]').count(), 1, 'the list still stands here');
+		});
+		// What takes a thing away for good asks first, and doing nothing keeps it. A note only goes to the
+		// Trash; for a place the map around the list asks.
+		for (const kind of kinds.filter((kind) => /^(?:Delete|Remove|Archive)/.test(MENUS[kind].at(-1)) && kind !== 'place')) await right(`${kind}: the question before it goes`, async () => {
+			const thing = await show(page, kind);
+			await thing.click({ button: 'right', ...(kind === 'day_entry' ? { position: { x: 6, y: 6 } } : {}) });
+			await page.getByRole('menuitem', { name: MENUS[kind].at(-1), exact: true }).click();
+			const question = page.getByRole('alertdialog').or(page.getByRole('dialog')).first();
+			await question.waitFor({ timeout: 4000 });
+			await page.keyboard.press('Escape');
+			await question.waitFor({ state: 'detached' });
+			assert.equal(await thing.count(), 1);
+		});
+		await right('Space on a link that opens the thing', async () => {
+			const thing = await show(page, 'file');
+			await thing.locator('a[data-thing-link]').first().focus();
+			await page.keyboard.press('Space');
+			await page.locator('#things [data-thing=file] a[aria-current=true]').waitFor();
+		});
+		assert.deepEqual(errors, [], 'errors on the page');
+		await page.context().close();
+		return kinds;
+	})();
+
+	// The picker in the message box lies in the browser's top layer, over everything with a z-index.
+	await right('an emote in the message box', async () => {
+		const page = await open(await app.device({ deviceScaleFactor: 1 }));
+		await page.goto(`${app.address}/?wabiNav=channel&channelId=${talk}`);
+		await page.getByRole('button', { name: 'Add emoji' }).first().click();
+		await page.locator('.composer .emoji-picker .emoji-btn').nth(3).click({ button: 'right' });
+		assert.deepEqual(await menu(page), MENUS.emote);
+		await app.picture(page, 'right-click-in-the-picker');
+		assert.ok(await page.locator('[role=menu]').evaluate((node) => {
+			const { left, top, width, height } = node.getBoundingClientRect();
+			return node.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+		}), 'nothing lies over the menu');
+		await page.getByRole('menuitem', { name: 'Add to favorites' }).click();
+		await page.locator('[role=menu]').waitFor({ state: 'detached' });
+		assert.ok(await page.locator('.composer .emoji-picker').isVisible(), 'the picker stays open');
+		await page.context().close();
+	});
+
+	// Forum files and pictures of reviews are kept as `/uploads/…`, without their server. Last on this
+	// server with a mouse: from here on every file needs a signed link.
+	await right('a download where files need a signed link', async () => {
+		const form = new FormData();
+		form.append('file', new Blob([picture], { type: 'image/png' }), 'heron.png');
+		const kept = await fetch(`${app.server.origin}/api/upload`, { method: 'POST', headers: { Authorization: `Bearer ${owner.token}` }, body: form }).then((answer) => answer.json());
+		const path = new URL(kept.fileUrl, app.server.origin).pathname;
+		assert.match(path, /^\/uploads\/.+\.png$/);
+		const { status, body } = await api('/admin/policies/upload_links', { token: owner.token, headers: { 'x-stepup-token': await api.stepup(owner.token) }, body: { plainLinksWork: false } });
+		assert.equal(status, 200, JSON.stringify(body));
+		assert.ok(!(await fetch(`${app.server.origin}${path}`)).ok, 'the plain address is closed');
+		const page = await open(await app.device({ deviceScaleFactor: 1 }));
+		const [file] = await Promise.all([
+			page.waitForEvent('download', { timeout: 15_000 }),
+			page.evaluate(async (path) => (await import('/src/lib/context-menu/thingActs.ts')).downloadStored('A heron', path), path)
+		]);
+		assert.equal(file.suggestedFilename(), 'A heron.png');
+		assert.deepEqual(await readFile(await file.path()), picture);
+		await page.context().close();
+	});
+
+	// An older iPhone has no popovers, and its `closest` throws at a selector it doesn't know.
+	await right('a browser without popovers', async () => {
+		const context = await app.device({ deviceScaleFactor: 1 });
+		await context.addInitScript(() => {
+			delete HTMLElement.prototype.showPopover;
+			const closest = Element.prototype.closest;
+			Element.prototype.closest = function (selector) {
+				if (selector.includes(':popover-open')) throw new SyntaxError(`${selector} is not a valid selector`);
+				return closest.call(this, selector);
+			};
+		});
+		const page = await open(context);
+		await (await show(page, 'link')).click({ button: 'right' });
+		assert.deepEqual(await menu(page), MENUS.link);
+		await context.close();
+	});
+
+	const phone = await open(await app.device({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true }));
+	const touch = await phone.context().newCDPSession(phone);
+	const hold = async (x, y) => {
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+		await phone.waitForTimeout(700);
+		await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+	};
+	for (const kind of kinds) await right(`${kind} on a phone`, async () => {
+		const thing = await show(phone, kind);
+		await thing.scrollIntoViewIfNeeded();
+		const box = await thing.boundingBox();
+		if (['day', 'day_entry'].includes(kind)) await hold(box.x + 6, box.y + 6);
+		else await hold(box.x + Math.min(box.width / 2, 90), box.y + Math.min(box.height / 2, 24));
+		const rows = entries(await menu(phone));
+		await phone.waitForTimeout(350);
+		assert.equal(await phone.locator('[role=menu]').count(), 1, 'letting go neither closes the menu nor opens the thing');
+		await app.picture(phone, `right-click-phone-${kind}`);
+		// A phone has one window, so nothing opens in a second one.
+		assert.deepEqual(rows.filter((row) => row !== 'Share…'), entries(MENUS[kind]).filter((row) => row !== 'Open in a window'));
+		await close(phone);
+	});
+	// A link card in a message: one press opens one menu, and beside the card the message still gets it.
+	await right('a thing in something else with a long press', async () => {
+		const box = await (await show(phone, 'link')).boundingBox();
+		await phone.evaluate(async () => {
+			window.__around = 0;
+			(await import('/src/lib/actions/longpress.ts')).longpress(document.querySelector('#things'), { onLongPress: () => { window.__around++; } });
+		});
+		await hold(box.x + 60, box.y + 20);
+		await menu(phone);
+		assert.equal(await phone.evaluate(() => window.__around), 0);
+		await close(phone);
+		await hold(box.x + 60, box.y + box.height + 80);
+		assert.equal(await phone.evaluate(() => window.__around), 1);
+	});
+
+	// A finger marks words with a long press: what somebody wrote keeps that.
+	await right('written words under a finger', async () => {
+		await show(phone, 'day_entry');
+		const words = await phone.locator('#things .jr-prose').first().boundingBox();
+		await hold(words.x + 20, words.y + words.height / 2);
+		assert.equal(await phone.locator('[role=menu]').count(), 0);
+		assert.equal(await phone.locator('#things .jr-prose').first().evaluate((node) => getComputedStyle(node).userSelect), 'text');
+	});
+
+	assert.deepEqual(wrong, []);
+	console.log(`right click browser smoke passed: ${kinds.length} kinds of things`);
+} catch (error) {
+	await app.failed();
+	throw error;
+} finally {
+	await app.stop();
+}
