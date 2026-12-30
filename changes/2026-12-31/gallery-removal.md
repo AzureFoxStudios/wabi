@@ -1,6 +1,7 @@
 ---
 kind: fixed
 area: Gallery
+headline: A gallery you can tidy
 picture: gallery-removal.webp
 picture-text: The menu under a picture, with Remove from gallery at the bottom
 ---

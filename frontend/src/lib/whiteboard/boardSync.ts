@@ -408,7 +408,7 @@ function boardOwner(): string {
 
 function forgetBoard(boardId: string): void {
 	boardStore.forget(boardId);
-	clearRasterLayerCache();
+	clearRasterLayerCache(boardId);
 }
 
 const allSaved = (boardId: string): boolean => !boardStore.hasUnsaved(boardId) && !hasUnstoredPaint(boardId);
@@ -507,6 +507,10 @@ export function createSyncSession(
 		if (earlier && board.sent!.wait && board.sent!.before > 0) {
 			board.sent!.before -= 1;
 			return;
+		}
+		// The save is in it, and its answer was lost or is still on the way. Without this it would be sent again, and again.
+		if (!earlier && board.sent && boardStore.sameBoards(payload.document, board.sent.document)) {
+			boardStore.confirmSaved(boardId, payload.document, board.sent.through);
 		}
 		const both = earlier ? 0 : take(payload.document);
 		const canWrite = typeof payload.capability !== 'object' || payload.capability.write;
@@ -647,13 +651,13 @@ export function createSyncSession(
 	});
 
 	// Wire patch listener so boardStore mutations emit patches.
-	// Undo/redo ('replace') stays local-only — it is persisted via snapshot.
+	// 'replace' names no single change; the others get it with the saved board.
 	setPatchListener((type, payload) => {
 		scheduleSnapshotSave(boardId);
 		passOn(type, payload);
 		// What was refused is erased again: there is nothing left to say about it.
 		if (board.refused && !boardStore.wouldLose(boardId)) refuse(board, null);
-	});
+	}, () => shared(boardId, board));
 	function passOn(type: string, payload: unknown): void {
 		// What moves is looked at once for all of it, when it is sent.
 		if (type === 'update' ? !board.joined : !shared(boardId, board)) return;
