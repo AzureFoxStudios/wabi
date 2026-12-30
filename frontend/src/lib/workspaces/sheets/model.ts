@@ -3,7 +3,7 @@ import {asImported,cellKey,heads,literal,parseFormula,renderFormula,shiftFormula
 import {CF_MAX_RULES,validateCfRule,type CfRule} from './conditional';
 import {numberText} from './numbers';
 import {text} from './values';
-import {admitColorRule,admitFormula,admitStyle} from './sharedLimits';
+import {admitColorRule,admitFormula,admitStyle,coveredBy,placesIn,type Corners} from './sharedLimits';
 import {Told} from './told';
 export interface CellStyle {
     bold?:boolean;italic?:boolean;underline?:boolean;format?:'general'|'number'|'percent'|'currency'|'text'|'date';
@@ -109,10 +109,19 @@ export function removeAxis(data:Y.Map<unknown>,sheetId:string,kind:'rows'|'colum
     const sheet=activeSheet(data,sheetId),target=map<Axis>(sheet,kind),before=target.get(id);if(!before||before.removed)return;
     if(axes(sheet,kind).length<=1)throw new Told('office.sheets.last_axis');const record=structure(sheet,'remove');data.doc!.transact(()=>{target.set(id,{...before,removed:true});record();},origin);
 }
+/**
+ * Which rows a color rule names once the rows lie in this order: those that then stand at the first and the last
+ * place it covers now. Sorting puts other rows between its old corners, and it would lose the rest of them.
+ */
+export function cornersAfter(sheet:YSheet,ids:string[],corners:Corners):Corners {
+    const covers=coveredBy(placesIn(sheet),corners),rows=axes(sheet,'rows'),first=rows.findIndex(row=>covers('rows',row.id)),last=rows.findLastIndex(row=>covers('rows',row.id));
+    return first<0?corners:{...corners,r0:ids[first],r1:ids[last]};
+}
 export function reorderRows(data:Y.Map<unknown>,sheetId:string,ids:string[],origin:unknown){
     const sheet=activeSheet(data,sheetId),list=axes(sheet,'rows');
     if(ids.length!==list.length||new Set(ids).size!==ids.length||list.some(row=>!ids.includes(row.id)))throw new Told('office.sheets.rows_changed');
-    const rows=map<Axis>(sheet,'rows'),record=structure(sheet,'reorder');data.doc!.transact(()=>{ids.forEach((id,position)=>rows.set(id,{...rows.get(id)!,position}));record();},origin);
+    const rows=map<Axis>(sheet,'rows'),record=structure(sheet,'reorder'),moved=[...sheet.entries()].filter((entry):entry is [string,Corners]=>typeof (entry[1] as Partial<Corners>|null)?.r0==='string').map(([key,value])=>[key,value,cornersAfter(sheet,ids,value)] as const);
+    data.doc!.transact(()=>{ids.forEach((id,position)=>rows.set(id,{...rows.get(id)!,position}));for(const[key,before,after]of moved)if(before.r0!==after.r0||before.r1!==after.r1)sheet.set(key,after);record();},origin);
 }
 export function columnWidth(sheet:YSheet,id:string):number {const width=(map<Axis&{width?:number}>(sheet,'columns').get(id))?.width;return typeof width==='number'&&Number.isFinite(width)?Math.max(60,Math.min(600,width)):100;}
 export function setColumnWidth(data:Y.Map<unknown>,sheetId:string,id:string,width:number,origin:unknown){
