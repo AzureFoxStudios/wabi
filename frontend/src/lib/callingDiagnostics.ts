@@ -235,7 +235,8 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 // static cycles with callingWabidb/socketConnection.
 // ---------------------------------------------------------------------------
 
-let wabidbPongListenerAttached = false;
+/** The app makes a new connection to the server each time the line was gone. */
+let pingedSocket: unknown = null;
 let wabidbPingInFlightAt = 0;
 let lastWabidbRttMs: number | null = null;
 let wabidbPrevSample: { bytesSent: number; bytesReceived: number; timestamp: number } | null = null;
@@ -290,14 +291,15 @@ async function sampleWabidbTransportDiagnostics(): Promise<{
 	// RTT echo — one probe per sampler tick (2s), EMA'd.
 	const socket = getSocket();
 	if (socket && socket.connected) {
-		if (!wabidbPongListenerAttached) {
+		if (pingedSocket !== socket) {
+			pingedSocket = socket;
+			lastWabidbRttMs = null; // that was the line before
 			socket.on('wabidb-pong', (payload: unknown) => {
 				const sentAt = typeof (payload as { t?: number })?.t === 'number' ? (payload as { t: number }).t : 0;
 				if (!sentAt) return;
 				const rtt = Date.now() - sentAt;
 				lastWabidbRttMs = lastWabidbRttMs == null ? rtt : lastWabidbRttMs * 0.7 + rtt * 0.3;
 			});
-			wabidbPongListenerAttached = true;
 		}
 		wabidbPingInFlightAt = Date.now();
 		socket.emit('wabidb-ping', { t: wabidbPingInFlightAt });

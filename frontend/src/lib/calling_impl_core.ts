@@ -1382,7 +1382,7 @@ function teardownCallSessionOnly(): void {
 	callKeys.forEach((key) => cleanupPeerConnection(key));
 
 	activeCalls.set([]);
-	screenShares.set([]);
+	screenShares.update((shares) => shares.filter(({ channelId }) => channelId)); // what somebody shows in the room goes on
 	for (const timerId of remoteVideoMuteDebounceTimers.values()) {
 		clearTimeout(timerId);
 	}
