@@ -1,4 +1,4 @@
-import { beforeEach, expect, mock, test } from 'bun:test';
+import { beforeEach, expect, mock, setSystemTime, test } from 'bun:test';
 import type { Message } from '$lib/socket-types';
 
 const SERVER = 'https://wabi.test';
@@ -472,4 +472,84 @@ test('a full browser goes on with a new room key for as long as the page is open
 		await whileTurningOn(Promise.resolve(), () => enableE2eeRoom(channel));
 		expect((await send())?.epoch).toBe(1);
 	} finally { localStorage.setItem = setItem; }
+});
+
+const { ensureE2eeDeviceRegistered, sealing } = await import('./e2ee');
+/**
+ * This device with an identity of its own, a room key, and nothing registered in the last half minute.
+ * `asked` is what it asks the server for; `later` lets that half minute pass once more.
+ */
+async function withItsOwnIdentity(run: (mine: Record<string, unknown>, asked: string[], later: () => void) => Promise<void>): Promise<void> {
+	const original = (globalThis as any).fetch;
+	const asked: string[] = [];
+	(globalThis as any).fetch = async (url: string, init?: RequestInit) => {
+		asked.push(new URL(String(url)).pathname);
+		// Without a line nobody can register either.
+		if (roomStatus === noAnswer) return noAnswer();
+		return original(url, init);
+	};
+	let minutes = 0;
+	const later = () => { minutes += 1; asked.length = 0; setSystemTime(new Date(start + minutes * 60_000)); };
+	const start = Date.now();
+	try {
+		later();
+		await seedRoomKey(1, crypto.getRandomValues(new Uint8Array(32)));
+		await ensureE2eeDeviceRegistered();
+		const { deviceId, encryptionPublicKey, signingPublicKey } = JSON.parse(store.get(`wabi:e2ee-device:v1:${REALM}`)!);
+		later();
+		await run({ ...senderBundle, userId: ME, deviceId, encryptionPublicKey, signingPublicKey }, asked, later);
+	} finally {
+		(globalThis as any).fetch = original;
+		setSystemTime();
+	}
+}
+
+test('an encrypted conversation takes messages without a line, sealed with the last key, and a listed device is not registered again', async () => {
+	await withItsOwnIdentity(async (mine, asked, later) => {
+		setStatus({ devices: [senderBundle, mine] });
+		expect((await send())?.epoch).toBe(1);
+		expect(asked).toEqual([`/api/e2ee/channels/${channel}`]);
+		later();
+		roomStatus = noAnswer;
+		const sealed = await send();
+		expect(sealed).toMatchObject({ epoch: 1, membershipRevision: 'r1' });
+		expect(sealed!.wireText).not.toContain('hello');
+		expect(asked).toEqual([`/api/e2ee/channels/${channel}`]);
+	});
+});
+
+test('a device that is not listed, has other keys there, or was removed registers first, and without a line it seals nothing', async () => {
+	await withItsOwnIdentity(async (mine, asked, later) => {
+		for (const listed of [[], [{ ...mine, signingPublicKey: senderSigningPublic }], [{ ...mine, revokedAt: '2026-12-01T00:00:00Z' }]]) {
+			setStatus({ devices: [senderBundle, ...listed] });
+			await send();
+			expect(asked).toContain('/api/e2ee/devices');
+			later();
+			roomStatus = noAnswer;
+			await expect(send()).rejects.toThrow('Failed to fetch');
+			later();
+		}
+	});
+});
+
+test('a line that stands but gives no answer: an encrypted conversation waits a moment, one that may be readable waits for the answer', async () => {
+	const { patience } = sealing;
+	sealing.patience = 5;
+	try {
+		await withItsOwnIdentity(async (mine) => {
+			setStatus({ devices: [senderBundle, mine] });
+			await send();
+			roomStatus = (() => new Promise(() => {})) as never;
+			expect((await send())?.epoch).toBe(1);
+		});
+		channel = `${channel}-next`;
+		readable();
+		let sent: unknown = 'nothing yet';
+		const letGo = await holdBack(() => { void send().then((result) => { sent = result; }); });
+		await moment(30);
+		expect(sent).toBe('nothing yet');
+		letGo();
+		await moment();
+		expect(sent).toBeNull();
+	} finally { sealing.patience = patience; }
 });

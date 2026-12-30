@@ -20,7 +20,7 @@ import { currentUser } from './presenceStore';
 import { findRow, runsOf } from './historyRuns';
 import { isOwnMessage } from './messageDelivery';
 import { plainUploadText } from './fileLinks/uploadLinks';
-import { encryptMessageForChannel, prepareIncomingE2eeMessage } from './e2ee';
+import { encryptMessageForChannel, forgetReadable, prepareIncomingE2eeMessage } from './e2ee';
 import { E2EE_OBSERVED, E2EE_READ, isE2eeEnvelopeText, isE2eeObserved, keepE2eeRead, sealedBesideWords, wireTextOf } from './e2eeEnvelope';
 import { encryptionFailureText } from './e2eeSendFailure';
 import { editRefusalText, refusalReason } from './limitRefusal';
@@ -52,6 +52,8 @@ interface Edit extends EditPayload {
 	slow: boolean;
 	asked: boolean;
 	again: boolean;
+	/** The server refused it for its encryption, and it is just being sealed anew. */
+	sealing: boolean;
 	/** The queue holds it. */
 	kept: boolean;
 	timer?: ReturnType<typeof setTimeout>;
@@ -120,7 +122,7 @@ function begin(next: Pick<Edit, 'channelId' | 'messageId' | 'newText' | 'words' 
 		before: earlier?.before ?? (row && standing(row)),
 		over: earlier?.over ?? null,
 		unanswered: earlier?.unanswered ?? [],
-		slow: false, asked: false, again: false, kept: false,
+		slow: false, asked: false, again: false, sealing: false, kept: false,
 		...next, ...more
 	};
 	underWay.set(edit.messageId, edit);
@@ -157,6 +159,7 @@ function askTheRoom(edit: Edit): void {
 
 function saved(edit: Edit): void {
 	end(edit);
+	sealedAnew.delete(edit.messageId);
 	paint(edit, NOTHING_UNDER_WAY);
 	void getWabiDB()?.settleEdit(payloadOf(edit)).catch(warn);
 }
@@ -165,6 +168,7 @@ type Answer = { code?: unknown; until?: unknown; error?: string };
 /** `known`: the queue has it already, maybe from another tab, and its writer was told there. */
 function refuse(edit: Edit, answer: Answer, known = false): void {
 	end(edit);
+	sealedAnew.delete(edit.messageId);
 	if (edit.before) paint(edit, { ...edit.before, ...NOTHING_UNDER_WAY });
 	const reason = refusalReason(answer) ?? answer.error?.trim() ?? '';
 	put({ ...payloadOf(edit), words: edit.words, reason, gone: answer.code === 'message_gone', kept: known || edit.kept });
@@ -210,10 +214,14 @@ function presentId(channelId: string, messageId: string): string {
 		.find((row) => row.clientMessageId === messageId && isOwnMessage(row, get(currentUser)))?.id ?? messageId;
 }
 
-/** True once the new words are on their way or wait for the connection. False when nothing changed; the person has been told why. */
-export async function editMessage(channelId: string, messageId: string, newText: string): Promise<boolean> {
+/**
+ * True once the new words are on their way or wait for the connection. False when nothing changed; the person has
+ * been told why. Nobody is told of one that goes out once more `byItself`. That one goes only to the people it was
+ * written for (`group`: the membership revision of that moment), and only while its writer has not written another.
+ */
+export async function editMessage(channelId: string, messageId: string, newText: string, byItself?: { group?: string; still: () => boolean }): Promise<boolean> {
 	const no = (words: string | null) => {
-		showToast(words ?? get(_)('delivery.edit_offline'), 'error');
+		if (!byItself) showToast(words ?? get(_)('delivery.edit_offline'), 'error');
 		return false;
 	};
 	messageId = presentId(channelId, messageId);
@@ -234,6 +242,7 @@ export async function editMessage(channelId: string, messageId: string, newText:
 			const options = _plainOutgoing(beside.options, true);
 			const sealed = await encryptMessageForChannel(channelId, newText, beside.type as MessageType, options);
 			if (sealed) {
+				if (byItself?.group !== undefined && sealed.membershipRevision !== byItself.group) return no(null);
 				// It marks the row (privacy/contentEgress.ts), also one from before the encryption: the new
 				// words must not reach previews or embeds before the server has the edit.
 				const marks = { encrypted: true, e2ee: true, e2eeVerified: true, e2eeEpoch: sealed.epoch, e2eeUnreadable: undefined };
@@ -247,6 +256,7 @@ export async function editMessage(channelId: string, messageId: string, newText:
 	}
 	const notKept = await _whyNotKept(channelId);
 	if (!sameSession() || !groupMembership.acceptsContent(channelId)) return no(null);
+	if (byItself && !byItself.still()) return false;
 
 	const db = getWabiDB();
 	const sock = line();
@@ -304,9 +314,24 @@ export function _editRefused({ messageId, channelId, ...answer }: Answer & { mes
 	edit.unanswered.shift();
 	// This was an earlier one. The newest has an answer of its own.
 	if (edit.unanswered.length) return true;
+	const code = answer.code ?? codeOf(answer.error);
 	// Changed, but the server could not write everything down that belongs to it.
-	if (answer.code === 'safety_flag_unconfirmed') askTheRoom(edit);
-	else refuse(edit, answer.code ? answer : { ...answer, code: codeOf(answer.error) });
+	if (code === 'safety_flag_unconfirmed') askTheRoom(edit);
+	else if (code !== 'e2ee_required' || !sealAnew(edit)) refuse(edit, { ...answer, code });
+	return true;
+}
+/** Messages whose edit was sealed anew by the app itself. When that is refused too, its writer decides. */
+const sealedAnew = new Set<string>();
+/** The conversation is encrypted since, or its keys changed. The edit goes out once more, sealed for how things stand now. */
+function sealAnew(edit: Edit): boolean {
+	const { channelId, messageId, words, authority } = edit;
+	if (words === null || sealedAnew.has(messageId)) return false;
+	sealedAnew.add(messageId);
+	edit.sealing = true;
+	if (!isE2eeEnvelopeText(edit.newText)) forgetReadable(channelId);
+	const group = groupMembership.tracks(channelId) ? authority?.membershipRevision ?? '' : undefined;
+	const still = () => isCurrent(edit);
+	void editMessage(channelId, messageId, words, { group, still }).then((goes) => { if (!goes && still()) refuse(edit, { code: 'e2ee_required' }); });
 	return true;
 }
 /** The server has no code for these. */
@@ -322,6 +347,7 @@ export function _roomOfEdits(channelId: string, stored: Message[], latest: boole
 		if (there && wireTextOf(there) === edit.newText) { saved(edit); continue; }
 		if (there) edit.before = standing(keepE2eeRead(edit.before, there));
 		else if (!latest) continue;
+		if (edit.sealing) continue;
 		if (!sock) { show(edit); continue; }
 		if (edit.over === sock) {
 			// It went out over this connection. The room can be older than that, unless it was asked after a long wait.

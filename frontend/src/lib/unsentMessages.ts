@@ -328,10 +328,7 @@ async function putRight({ channelId, clientMessageId, reason = 'refused' }: Mess
 	if (!sameSession()) return reason;
 	const group = groupMembership.tracks(channelId) ? action?.authority?.membershipRevision ?? sealedForGroup(wire) : undefined;
 	const result = await sendAgain(channelId, row, { group });
-	if (result?.ok) {
-		if (!result.queuedOffline) mended.add(result.clientMessageId);
-		return null;
-	}
+	if (result?.ok) return null;
 	if (result?.reason === 'files_stay') return 'e2ee_attachment_invalid';
 	if (result?.reason === 'group_changed') return 'group_changed';
 	return await waits() ? null : reason;
@@ -372,6 +369,8 @@ export async function sendAgain(channelId: string, row: Message, byItself?: { gr
 	try { result = await sendMessage(channelId, row.text, row.type as MessageType, sealedFields(row as unknown as Record<string, unknown>), { filesFromElsewhere, byItself }); }
 	finally { if (!result?.ok) goingAgain.delete(old); }
 	if (!result.ok) return result;
+	// Before anything else is waited for: the server can answer at once.
+	if (byItself && !result.queuedOffline) mended.add(result.clientMessageId);
 	_removeOptimisticMessage(channelId, String(row.id));
 	if (!await getWabiDB()?.takeMessage(channelId, old).catch(() => null)) goingAgain.delete(old);
 	return result;

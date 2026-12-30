@@ -10425,7 +10425,7 @@
     "why_rules_ack_required": "Read and accept this server's rules first.",
     "why_announcement_staff_only": "Only moderators and admins write here.",
     "why_e2ee_required": "The encryption of this conversation changed meanwhile. Try again.",
-    "why_e2ee_attachment_invalid": "Its files belong to another conversation. Attach them here again.",
+    "why_e2ee_attachment_invalid": "Its files were not encrypted for this conversation. Attach them here again.",
     "why_edited_elsewhere": "The message was changed on another device meanwhile.",
     "why_message_gone": "This message is not there any more.",
     "why_rate_limited": "Too many messages at once. Wait a moment, then try again.",

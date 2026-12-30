@@ -10425,7 +10425,7 @@
     "why_rules_ack_required": "Primero lee y acepta las normas de este servidor.",
     "why_announcement_staff_only": "Aquí solo escriben moderadores y administradores.",
     "why_e2ee_required": "El cifrado de esta conversación cambió mientras tanto. Inténtalo otra vez.",
-    "why_e2ee_attachment_invalid": "Sus archivos son de otra conversación. Adjúntalos aquí de nuevo.",
+    "why_e2ee_attachment_invalid": "Sus archivos no se cifraron para esta conversación. Adjúntalos aquí de nuevo.",
     "why_edited_elsewhere": "El mensaje se cambió en otro dispositivo mientras tanto.",
     "why_message_gone": "Este mensaje ya no está.",
     "why_rate_limited": "Demasiados mensajes a la vez. Espera un momento e inténtalo otra vez.",

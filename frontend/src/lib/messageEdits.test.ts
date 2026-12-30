@@ -13,10 +13,18 @@ const opened = (message: Message): Message => {
 	const fields = { ...JSON.parse(message.text.slice(PAPER.length)), e2ee: true, encrypted: true };
 	return rememberE2eeRead(markE2eeObserved({ ...message, ...fields }), message.text, fields);
 };
+/** The key everything is sealed with now, for whom, and what somebody does while that is under way. */
+const sealing = { key: 1, membershipRevision: undefined as string | undefined, meanwhile: null as null | (() => unknown) };
+let forgotten: string[] = [];
 mock.module('./e2ee', () => ({
 	...realE2ee,
-	encryptMessageForChannel: async (channelId: string, text: string, type: string, options: Record<string, unknown> = {}) =>
-		channelId.startsWith('dm-') ? { wireText: seal({ text, type, ...options }), wireType: 'text', wireOptions: {}, epoch: 1 } : null,
+	forgetReadable: (channelId: string) => { forgotten.push(channelId); },
+	encryptMessageForChannel: async (channelId: string, text: string, type: string, options: Record<string, unknown> = {}) => {
+		const { key, membershipRevision, meanwhile } = sealing;
+		sealing.meanwhile = null;
+		await meanwhile?.();
+		return key && /^(dm|group)-/.test(channelId) ? { wireText: seal({ text, type, ...options, key }), wireType: 'text', wireOptions: {}, epoch: key, membershipRevision } : null;
+	},
 	prepareIncomingE2eeMessage: async (_channelId: string, message: Message) => { await null; return opened(message); }
 }));
 
@@ -427,16 +435,72 @@ test('a sealed message: only its envelope goes out and is kept, with its photo a
 		await settle();
 		expect(line.all('edit-message')).toEqual([{ channelId: 'dm-1-2', messageId: 'd1', newText }]);
 
-		// Refused: the message shows its old words and its photo, and the new words can be read beside it, after a reload too.
-		line.receive('edit-error', { messageId: 'd1', error: 'Encrypted conversation: messages must be encrypted' });
+		// Refused, because the keys changed meanwhile: it is sealed anew and goes out once more, and its writer sees nothing of that.
+		const refusal = { messageId: 'd1', error: 'Encrypted conversation: messages must be encrypted' };
+		sealing.key = 2;
+		line.receive('edit-error', refusal);
 		await settle();
+		const [, again] = line.all('edit-message');
+		expect(JSON.parse(again.newText.slice(PAPER.length))).toMatchObject({ text: 'the cat', ...inside, key: 2 });
+		expect(row('d1', 'dm-1-2')).toMatchObject({ text: 'the cat', ...inside });
+		expect(told()).toEqual([]);
+
+		// Refused again: the message shows its old words and its photo, and the new words can be read beside it, after a reload too.
+		line.receive('edit-error', refusal);
+		await settle();
+		expect(line.all('edit-message')).toHaveLength(2);
 		expect(row('d1', 'dm-1-2')).toMatchObject({ text: 'teh cat', ...inside });
 		expect((row('d1', 'dm-1-2') as any)[E2EE_READ].envelope).toBe(envelope('teh cat'));
 		await load();
 		line = await arrive();
 		await settle();
-		expect(left('d1')).toMatchObject({ words: 'the cat', newText, reason: 'The encryption of this conversation changed meanwhile. Try again.' });
-	} finally { ROOMS.pop(); }
+		expect(left('d1')).toMatchObject({ words: 'the cat', newText: again.newText, reason: 'The encryption of this conversation changed meanwhile. Try again.' });
+	} finally { ROOMS.pop(); sealing.key = 1; }
+});
+
+test('refused for its encryption: what was readable goes out sealed, a newer edit goes first, and in a group only the same people get it', async () => {
+	const trip = { id: 'group-1', type: 'group', name: 'Trip', ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '1' };
+	ROOMS.push({ id: 'dm-1-2', type: 'dm', name: 'dm', members: ['user-1', 'user-2'] }, trip);
+	const inside = (line: Line) => line.all('edit-message').map(({ newText }) => newText.startsWith(PAPER) ? JSON.parse(newText.slice(PAPER.length)).text : newText);
+	const refusal = { messageId: 'd1', error: 'Encrypted conversation: messages must be encrypted' };
+	const open = async (room: string) => {
+		const line = await openPage();
+		line.receive('channel-messages', { channelId: room, messages: [mine('d1', 'teh cat')] });
+		await settle();
+		return line;
+	};
+	try {
+		sealing.key = 0;
+		let line = await open('dm-1-2');
+		await editMessage('dm-1-2', 'd1', 'the cat');
+		sealing.key = 1;
+		line.receive('edit-error', refusal);
+		await settle();
+		expect(line.all('edit-message').map(({ newText }) => newText.startsWith(PAPER))).toEqual([false, true]);
+		expect([inside(line), forgotten]).toEqual([['the cat', 'the cat'], ['dm-1-2']]);
+		says(line, line.all('edit-message')[1].newText, 'd1', 'dm-1-2');
+		await settle();
+
+		// While it is sealed anew, its writer corrects the message once more.
+		await editMessage('dm-1-2', 'd1', 'the cta');
+		sealing.meanwhile = () => editMessage('dm-1-2', 'd1', 'the big cat');
+		line.receive('edit-error', refusal);
+		await settle();
+		expect(inside(line).slice(2)).toEqual(['the cta', 'the big cat']);
+		expect(row('d1', 'dm-1-2')?.text).toBe('the big cat');
+
+		for (const [now, goes] of [['1', true], ['2', false]] as const) {
+			sealing.membershipRevision = '1';
+			line = await open('group-1');
+			await editMessage('group-1', 'd1', 'the cat');
+			sealing.membershipRevision = now;
+			line.receive('edit-error', refusal);
+			await settle();
+			expect(line.all('edit-message')).toHaveLength(goes ? 2 : 1);
+			expect(told()).toHaveLength(goes ? 0 : 1);
+			expect(row('d1', 'group-1')?.text).toBe(goes ? 'the cat' : 'teh cat');
+		}
+	} finally { ROOMS.splice(-2); Object.assign(sealing, { key: 1, membershipRevision: undefined }); }
 });
 
 test('arrow up on a message that waits takes that one back instead', async () => {
