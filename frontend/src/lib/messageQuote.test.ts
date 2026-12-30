@@ -1,0 +1,23 @@
+import { describe, expect, test } from 'bun:test';
+import { quotedWords, quoteState } from './messageQuote';
+
+describe('a few words of a message, outside the stream', () => {
+	test('what a spoiler hides stays hidden, and code keeps its ||', () => {
+		expect(quotedWords('it was ||the butler||, in ||the library||')).toBe('it was •••, in •••');
+		expect(quotedWords('`a || b || c`')).toBe('`a || b || c`');
+		expect(quotedWords('```\nif (a || b || c) go();\n```')).toBe('```\nif (a || b || c) go();\n```');
+	});
+
+	test('a table reads as words, and nothing at all as nothing', () => {
+		expect(quotedWords('| Day | What |\n| --- | --- |\n| Friday | Soup |')).toBe('Day · What\nFriday · Soup');
+		expect(quotedWords(undefined)).toBe('');
+	});
+
+	test('a message is asked about before its words are shown', () => {
+		const marked = (_id: string, own: boolean, room = false) => own || room;
+		expect(quoteState({ id: 'm', text: 'hi' }, marked)).toBe('open');
+		expect(quoteState({ id: 'm', text: 'hi', isSpoiler: true }, marked)).toBe('covered');
+		expect(quoteState({ id: 'm', text: 'hi' }, marked, true)).toBe('covered');
+		expect(quoteState({ id: 'm', text: 'wabi-e2ee-v1:{"c":"x"}', isSpoiler: true }, marked)).toBe('sealed');
+	});
+});
