@@ -27,8 +27,8 @@ async fn run() -> anyhow::Result<()> {
 /// still wins.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn hand_back_freed_memory() {
-    let set = |name: &str, part: &str| std::env::var(name).is_ok_and(|value| value.contains(part));
-    if !set("MALLOC_ARENA_MAX", "") && !set("GLIBC_TUNABLES", "glibc.malloc.arena_max") {
+    let set = |name: &str| std::env::var(name).unwrap_or_default();
+    if set("MALLOC_ARENA_MAX").is_empty() && !set("GLIBC_TUNABLES").contains("glibc.malloc.arena_max") {
         // SAFETY: only changes the allocator's own setting, and no other
         // thread runs yet.
         unsafe { libc::mallopt(libc::M_ARENA_MAX, 2) };
