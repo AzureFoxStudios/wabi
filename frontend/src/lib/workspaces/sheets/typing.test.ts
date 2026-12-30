@@ -16,7 +16,7 @@ describe('days', () => {
 		for (const text of ['30/12/2026', '30 dic 2026', '30 de diciembre de 2026']) expect(typed(text, ES).input).toBe(String(DAY));
 		for (const text of ['30/12/2026', '30/12/2569', '30/12/69', '30 ธ.ค. 2569', '30 ธันวาคม 2026', '2569-12-30']) expect(typed(text, TH).input).toBe(String(DAY));
 		// The same text is two different days.
-		expect(Number(typed('3/4/2026', GB).input) - Number(typed('3/4/2026', US).input)).toBe(31);
+		expect(Number(typed('3/4/2026', GB).input) - Number(typed('3/4/2026', US).input)).toBe(30);
 	});
 	test('what is no day stays what it is', () => {
 		for (const text of ['31/2/2026', '32/13/2026', '1/2', '30/12', '1-2-3', '10/20/30/40', '3 apples 2026', '99/99/2026', '30/12-2026', '1/1/1899']) expect(typed(text)).toEqual({ input: text });
@@ -124,7 +124,7 @@ describe('whole columns and rows', () => {
 		expect(at(b, 'C1')).toBe(865.4);
 		// The first row can go without taking the formula with it.
 		b.sheets[0].rows.shift();
-		expect(calculate(b).errors).toEqual(expect.not.objectContaining({ 's/r1|c': '#REF!' }));
+		expect(calculate(b).values[`s/${cellKey('r3', 'c')}`]).toBe(225.4);
 	});
 	test('a column that adds up itself is a circle', () => expect(at(book({ B1: '1', B2: '=SUM(B:B)' }), 'B2')).toBe('#CYCLE!'));
 	test('written back as typed, in every place of a formula', () => {
@@ -146,8 +146,8 @@ describe('whole columns and rows', () => {
 });
 test('a new formula looks like the cells it uses', () => {
 	const looks: Record<string, CellStyle> = { a: { format: 'currency', currency: 'EUR' }, b: { format: 'date' }, c: { format: 'time' } };
-	const b = book({}), look = (text: string) => resultFormat(parseFormula(text, b, 's'), (ref: Ref) => looks[ref.column]);
-	const euro = { format: 'currency', currency: 'EUR' };
+	const b = book({}), look = (text: string): CellStyle | null => resultFormat(parseFormula(text, b, 's'), (ref: Ref) => looks[ref.column]);
+	const euro: CellStyle = { format: 'currency', currency: 'EUR' };
 	for (const text of ['=SUM(A1:A3)', '=A1+5', '=A1*2', '=2*A1', '=A1/3', '=-A1', '=SUM(A:A)', '=IF(A1>5,A1,0)', '=ROUND(A1,2)', '=SUMIF(B1:B3,">0",A1:A3)', '=MAX(A1:A3)', '=INDEX(A1:A3,2)']) expect([text, look(text)]).toEqual([text, euro]);
 	for (const text of ['=B1+7', '=TODAY()', '=EDATE(B1,1)', '=MIN(B1:B3)']) expect([text, look(text)]).toEqual([text, { format: 'date' }]);
 	for (const text of ['=B1-B2', '=A1/A2', '=COUNT(A1:A3)', '=A1*A2', '=LEN(A1)', '=A1>5', '=A1&"x"', '=5+5', '=YEAR(B1)']) expect([text, look(text)]).toEqual([text, null]);
