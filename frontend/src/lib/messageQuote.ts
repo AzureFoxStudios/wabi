@@ -5,14 +5,12 @@
  * yet never shows its envelope.
  */
 import { isE2eeEnvelopeText } from './e2eeEnvelope';
+import { shownWords } from './hiddenWords';
 import { tablesAsText } from './messageTables';
 
-/** What ||marks|| hide. Code keeps its || (`a || b`), as in markdown.ts. */
-const HIDDEN = /```[\s\S]*?```|`[^`\n]+`|\|\|.+?\|\|/g;
-
-/** The words of a message for a quote or a preview. */
+/** The words of a message for a quote or a preview. What ||marks|| hide there stays hidden, and code keeps its ||: `a || b`. */
 export function quotedWords(text: string | null | undefined): string {
-	return tablesAsText((text ?? '').replace(HIDDEN, (hit) => (hit.startsWith('`') ? hit : '•••')));
+	return tablesAsText(shownWords(text ?? '', [], () => false, '•••').text);
 }
 
 /**

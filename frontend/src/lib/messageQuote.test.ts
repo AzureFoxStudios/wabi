@@ -8,6 +8,15 @@ describe('a few words of a message, outside the stream', () => {
 		expect(quotedWords('```\nif (a || b || c) go();\n```')).toBe('```\nif (a || b || c) go();\n```');
 	});
 
+	test('a block of code can be hidden, and a || beside code or in a formula opens nothing', () => {
+		expect(quotedWords('my try: ||```js\nboat || 1\n```|| and yours?')).toBe('my try: ••• and yours?');
+		// The way a command writes it: marks around every line.
+		expect(quotedWords('||look||\n||```js||\n||boat||\n||```||')).toBe('•••\n•••');
+		expect(quotedWords('$a || b$ and ||the butler|| did it')).toBe('$a || b$ and ••• did it');
+		const code = '```js\nboat\n``` y ```z```';
+		expect(quotedWords(`x || ${code} ||the butler|| did it`)).toBe(`x || ${code} ••• did it`);
+	});
+
 	test('a table reads as words, and nothing at all as nothing', () => {
 		expect(quotedWords('| Day | What |\n| --- | --- |\n| Friday | Soup |')).toBe('Day · What\nFriday · Soup');
 		expect(quotedWords(undefined)).toBe('');
