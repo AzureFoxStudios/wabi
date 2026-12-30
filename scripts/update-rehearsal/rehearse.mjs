@@ -466,11 +466,12 @@ if (wanted.includes('damaged')) {
 			told = JSON.stringify(seen);
 			await stop(server);
 		}
-		// What is left of it is all that a person can still save something from.
+		// What is left of it is all that a person can still save something from. Not of
+		// the list of files that were there: the server makes that one anew.
 		const around = await readdir(path.slice(0, path.lastIndexOf('/')));
 		const copies = await Promise.all(around.filter(file => file.startsWith(name.split('/').pop())).map(file => readFile(join(path, '..', file))));
 		const kept_ = copies.some(copy => copy.subarray(0, half.length).equals(half));
-		expect(`the damaged ${name} is kept`, kept_, around.filter(file => file.startsWith(name)).join());
+		if (name !== 'seen_files.json') expect(`the damaged ${name} is kept`, kept_, around.filter(file => file.startsWith(name)).join());
 		report.files[`${name}, cut in half`] = { starts: Boolean(server.origin), told, kept: kept_ };
 		console.log(`    ${name} cut in half: ${server.origin ? 'starts' : 'does not start'}: ${told}`);
 		await throwAway(home);
