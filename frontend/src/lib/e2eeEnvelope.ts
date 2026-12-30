@@ -46,6 +46,11 @@ type ReadRecord = { envelope: string; fields: Record<string, unknown> };
 export const wireTextOf = (message: { text?: unknown }): string =>
 	isE2eeEnvelopeText(message.text) ? String(message.text) : ((message as Record<symbol, unknown>)[E2EE_READ] as ReadRecord | undefined)?.envelope ?? String(message.text ?? '');
 
+/** For which members of a group an envelope was sealed (its membership revision). */
+export function sealedForGroup(wireText: string): string | undefined {
+	try { return JSON.parse(wireText.slice(E2EE_MESSAGE_PREFIX.length)).membershipRevision; } catch { return undefined; }
+}
+
 /** What an envelope holds beside the words and the kind of the message: one list, for sealing and for opening. */
 const SEALED_FIELDS = ['replyTo', 'gifUrl', 'emojiUrl', 'emojiName', 'fileUrl', 'fileName', 'fileSize', 'files', 'attachmentEncryption', 'attachmentStorage', 'smallCopy', 'isSpoiler', 'entities'];
 export function sealedFields(from: Record<string, unknown>): Record<string, unknown> {

@@ -846,7 +846,7 @@ function opaqueFileRefs(options: Record<string, unknown>): Array<{ fileUrl: stri
 
 export async function encryptMessageForChannel(
 	channelId: string, text: string, type: string, options: Record<string, unknown> = {},
-): Promise<null | { wireText: string; wireType: 'text'; wireOptions: Record<string, unknown>; epoch: number }> {
+): Promise<null | { wireText: string; wireType: 'text'; wireOptions: Record<string, unknown>; epoch: number; membershipRevision: string }> {
 	await turnedOn(channelId);
 	let status = await getE2eeRoomStatus(channelId);
 	if (!status.enabled) {
@@ -883,6 +883,7 @@ export async function encryptMessageForChannel(
 		wireType: 'text',
 		wireOptions: { encrypted: true, ...(refs.length ? { files: refs } : {}) },
 		epoch: status.epoch,
+		membershipRevision: status.membershipRevision,
 	};
 }
 

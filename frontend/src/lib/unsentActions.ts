@@ -40,7 +40,7 @@ async function tryAgain(channelId: string, row: Message): Promise<void> {
 		console.warn('[unsent] Could not send again', error);
 		return { ok: false, reason: 'queue_failed' };
 	});
-	if (result?.ok === false && !result.told) showToast(say('chat_composer.message_not_sent'), 'error');
+	if (result?.ok === false && !result.told) showToast(say(result.reason === 'files_stay' ? 'delivery.why_e2ee_attachment_invalid' : 'chat_composer.message_not_sent'), 'error');
 }
 
 export async function editUnsent(channelId: string, row: Message): Promise<void> {

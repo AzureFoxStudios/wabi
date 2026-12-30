@@ -3,29 +3,34 @@
  * (wabidb/queue), so they outlive the page. This module puts each one into its room, finds out what
  * became of one whose answer never came, and says so when nobody has that room open.
  *
- * It never sends anything by itself: the server does not recognise a message that comes twice, so
- * sending one again is its writer's decision (`sendAgain`). Edits can go twice; they have a module of
- * their own (messageEdits.ts), which this one starts and which waits for the same rooms.
+ * The server does not recognise a message that comes twice. So where nobody knows whether one arrived,
+ * sending it again is its writer's decision (`sendAgain`). One that the server refused is not there: what
+ * the app can put right itself, it puts right, once (`_messageRefused`). Edits can go twice; they have a
+ * module of their own (messageEdits.ts), which this one starts and which waits for the same rooms.
  */
 import { derived, get, writable, type Readable } from 'svelte/store';
 import type { Message } from './socket-types';
 import type { MessageType } from '../../../packages/wabi-protocol/src/generated/MessageType';
 import type { MessagePayload, QueuedAction } from './wabidb/types';
 import { getWabiDB, openWabiDB } from './wabidb';
+import { drainOutboundQueue } from './wabidb/drain';
 import { MESSAGE_QUEUE_ACTIONS } from './wabidb/queue/groupPolicy';
+import { ensureChannelMembership } from './api/channelAccess';
 import { connected, getSocket } from './socketConnection';
 import { channels, currentChannel, joinChannel } from './channelStore';
 import { groupMembership } from './groupAccess';
 import { currentUser } from './presenceStore';
 import { inRuns, roomsInView, runsOf } from './historyRuns';
 import { isLocalRow, isStoredRow } from './historyWindow';
-import { isOwnMessage, messageDeliveries, UNCONFIRMED_MESSAGE, type MessageSettlement } from './messageDelivery';
-import { prepareIncomingE2eeMessage } from './e2ee';
-import { isE2eeEnvelopeText, keepE2eeRead, sealedBesideWords, sealedFields, wireTextOf } from './e2eeEnvelope';
+import { isOwnMessage, messageDeliveries, UNCONFIRMED_MESSAGE, type MessageFailure, type MessageSettlement } from './messageDelivery';
+import { forgetReadable, prepareIncomingE2eeMessage, storedE2eeRoomStatus } from './e2ee';
+import { isE2eeEnvelopeText, keepE2eeRead, sealedBesideWords, sealedFields, sealedForGroup, wireTextOf } from './e2eeEnvelope';
+import { isPrivateConversationType } from './privacy/privacyState';
+import { noAnswer } from './signingIn';
 import { refusalReason, sendRefusalText } from './limitRefusal';
 import { _editsWithoutRoom, _readEdits, _repaintEdits, _roomsWithEdits, _withoutItsEdit } from './messageEdits';
 import {
-	channelMessages, NO_ANSWER_YET, sendMessage, whenDeleting, whenUnanswered, _removeOptimisticMessage, _updateOptimisticMessage, type SendMessageResult
+	channelMessages, NO_ANSWER_YET, sendMessage, whenDeleting, whenUnanswered, _removeOptimisticMessage, _sameSession, _updateOptimisticMessage, type SendMessageResult
 } from './messageStore';
 
 /** How long is waited for what, in milliseconds. */
@@ -55,9 +60,9 @@ const isAccountOwned = (action: QueuedAction, realm: string): boolean =>
 	Boolean(of(action)?.channelId && of(action).clientMessageId);
 /** Sent, and nobody knows whether it arrived. */
 const isUndecided = (action: QueuedAction): boolean => action.status === 'pending' && action.attemptedAt !== undefined && !isUnderWay(of(action));
-/** This tab sent it a moment ago and still waits for the answer. */
+/** This tab sent it a moment ago and still waits for the answer, or is just putting it right. */
 const isUnderWay = (key: { channelId: string; clientMessageId?: string }): boolean =>
-	messageDeliveries.has(getSocket() ?? {}, key as { channelId: string; clientMessageId: string });
+	mending.has(key.clientMessageId ?? '') || messageDeliveries.has(getSocket() ?? {}, key as { channelId: string; clientMessageId: string });
 
 // ---------------------------------------------------------------- the queue, and the rows that show it
 
@@ -167,8 +172,8 @@ const openRows = (channelId: string): Message[] => (get(channelMessages)[channel
 	isLocalRow(row) && (row.deliveryOutcome === 'unknown' || row.deliveryState === 'sending') &&
 	!isUnderWay({ channelId, clientMessageId: row.clientMessageId }));
 
-function settle(channelId: string, clientMessageId: string | null | undefined, result: MessageSettlement): void {
-	if (clientMessageId) void getWabiDB()?.settleMessageReceipt(channelId, clientMessageId, groupMembership.realm(), result)
+function settle(channelId: string, clientMessageId: string | null | undefined, result: MessageSettlement, realm = groupMembership.realm()): void {
+	if (clientMessageId) void getWabiDB()?.settleMessageReceipt(channelId, clientMessageId, realm, result)
 		.catch((error) => console.warn('[queue] Could not record what became of a message', error));
 }
 
@@ -260,6 +265,85 @@ export function _askAboutUnanswered(): void {
 	}
 }
 
+// ---------------------------------------------------------------- refused
+
+/** Being put right just now: its row says that it is on its way. */
+const mending = new Set<string>();
+/** Sent again by the app itself. When that is refused too, its writer decides. */
+const mended = new Set<string>();
+/** One after the other in each room, so that they stay in the order they were written in. */
+const turns = new Map<string, Promise<void>>();
+
+/**
+ * A channel that this person never entered: written there, or forwarded into it, while there was no line.
+ * Or a conversation whose encryption was turned on, or got new keys, since the words were prepared.
+ */
+const canPutRight = ({ channelId, clientMessageId, reason }: MessageFailure): boolean => !mended.has(clientMessageId) && (reason === 'e2ee_required' ||
+	(reason === 'access_denied' && get(channels).some((channel) => channel.id === channelId && !isPrivateConversationType(channel.type))));
+
+/** The server did not take a message. So it is not there, and sending it once more doubles nothing. */
+export function _messageRefused(failure: MessageFailure): void {
+	const { channelId, clientMessageId } = failure;
+	const realm = groupMembership.realm();
+	const stays = (reason = failure.reason) => {
+		const error = (reason !== failure.reason && sendRefusalText({ code: reason })) || failure.error;
+		_updateOptimisticMessage(channelId, (message) => message.clientMessageId === clientMessageId && isOwnMessage(message, get(currentUser)) && Boolean(message.deliveryState),
+			{ deliveryState: 'failed', deliveryError: error, deliveryOutcome: 'rejected' });
+		settle(channelId, clientMessageId, { status: 'failed', error, outcome: 'rejected', reason }, realm);
+	};
+	if (!canPutRight(failure)) return stays();
+	mending.add(clientMessageId);
+	const turn = (turns.get(channelId) ?? Promise.resolve()).then(() => putRight(failure)).catch((error) => {
+		console.warn('[unsent] Could not put a message right', error);
+		return failure.reason;
+	}).then((reason) => {
+		mending.delete(clientMessageId);
+		if (reason) stays(reason);
+		if (turns.get(channelId) === turn) turns.delete(channelId);
+	});
+	turns.set(channelId, turn);
+}
+
+/** Null when it is on its way again, or waits again. Otherwise why it stays. */
+async function putRight({ channelId, clientMessageId, reason = 'refused' }: MessageFailure): Promise<string | null> {
+	const sock = getSocket();
+	const sameSession = _sameSession();
+	const action = keptIn(channelId).find((one) => of(one).clientMessageId === clientMessageId);
+	const row = get(channelMessages)[channelId]?.find((message) => message.clientMessageId === clientMessageId) ?? (action && await unsentRow(action));
+	if (!row) return reason;
+	const wire = wireTextOf(row);
+	const sealed = isE2eeEnvelopeText(wire);
+	/** The line went in the middle of it: it waits, and all of this starts anew with the next one. */
+	const waits = async (): Promise<boolean> => {
+		if (!action || !sameSession() || (getSocket() === sock && get(connected))) return false;
+		mending.delete(clientMessageId);
+		await getWabiDB()?.releaseMessage(action.id);
+		if (get(connected)) void drainOutboundQueue();
+		return true;
+	};
+	if (reason === 'access_denied') {
+		try { await ensureChannelMembership(channelId); }
+		catch (error) { return await waits() ? null : noAnswer(error) ? 'no_answer' : reason; }
+	} else if (!sealed) forgetReadable(channelId);
+	if (!sameSession()) return reason;
+	const group = groupMembership.tracks(channelId) ? sealed ? sealedForGroup(wire) : action?.authority?.membershipRevision : undefined;
+	const result = await sendAgain(channelId, row, { group });
+	if (result?.ok) {
+		if (!result.queuedOffline) mended.add(result.clientMessageId);
+		return null;
+	}
+	if (result?.reason === 'files_stay') return 'e2ee_attachment_invalid';
+	if (result?.reason === 'group_changed') return 'group_changed';
+	return await waits() ? null : reason;
+}
+
+/** Words that waited here while the conversation was encrypted: the server would refuse them, but it would have seen them. True when they are sealed first. */
+export function _sealFirst({ channelId, clientMessageId, text }: MessagePayload): boolean {
+	if (isE2eeEnvelopeText(text) || !storedE2eeRoomStatus(channelId)?.enabled) return false;
+	_messageRefused({ channelId, clientMessageId, outcome: 'rejected', reason: 'e2ee_required', error: sendRefusalText({ code: 'e2ee_required' }) ?? UNCONFIRMED_MESSAGE });
+	return true;
+}
+
 // ---------------------------------------------------------------- telling, and what its writer can do
 
 /** Shown to whoever does not have the room open. Set by the app shell, which knows names and places. */
@@ -278,12 +362,14 @@ const goingAgain = new Set<string>();
 export const canBeRead = (row: Message): boolean => sealedBesideWords(row) !== null;
 
 /** Send it once more, as a new message at the end of the room. When that fails it stays as it was. Null: nothing to do. */
-export async function sendAgain(channelId: string, row: Message): Promise<SendMessageResult | null> {
+export async function sendAgain(channelId: string, row: Message, byItself?: { group?: string }): Promise<SendMessageResult | null> {
 	const old = String(row.clientMessageId ?? row.id);
 	if (goingAgain.has(old) || !canBeRead(row)) return null;
 	goingAgain.add(old);
 	let result: SendMessageResult | null = null;
-	try { result = await sendMessage(channelId, row.text, row.type as MessageType, sealedFields(row as unknown as Record<string, unknown>)); }
+	// Files that went up before the conversation was encrypted lie open. Those are attached anew.
+	const filesFromElsewhere = !isE2eeEnvelopeText(wireTextOf(row));
+	try { result = await sendMessage(channelId, row.text, row.type as MessageType, sealedFields(row as unknown as Record<string, unknown>), { filesFromElsewhere, byItself }); }
 	finally { if (!result?.ok) goingAgain.delete(old); }
 	if (!result.ok) return result;
 	_removeOptimisticMessage(channelId, String(row.id));

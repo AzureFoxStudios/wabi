@@ -38,7 +38,7 @@ import { messageDeliveries, parseMessageAcceptance, parseMessageFailure, isOwnMe
 import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
 import { isLocalRow } from './historyWindow';
-import { _askAboutUnanswered, _messageArrived, _roomArrived } from './unsentMessages';
+import { _askAboutUnanswered, _messageArrived, _messageRefused, _roomArrived } from './unsentMessages';
 import { _editRefused, _messageEdited, _messageWithEditGone, _roomOfEdits } from './messageEdits';
 import { inRuns, isRun, roomsInView, rowsAt, runsOf, withoutRooms } from './historyRuns';
 import { channels, currentChannel, joinChannel, descendantIds, _updatePinnedChannels, readLastChannel, persistLastChannel, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
@@ -1231,12 +1231,7 @@ export class SocketManager {
 			if (failure.outcome === 'unknown') { messageDeliveries.unconfirm(sock, failure); return; }
 			failure.error = sendRefusalText(raw) ?? failure.error;
 			messageDeliveries.settle(sock, failure);
-			_updateOptimisticMessage(failure.channelId,
-				message => message.clientMessageId === failure.clientMessageId && isOwnMessage(message, get(currentUser)) &&
-					Boolean(message.deliveryState),
-				{ deliveryState: 'failed', deliveryError: failure.error, deliveryOutcome: 'rejected' });
-			void getWabiDB()?.settleMessageReceipt(failure.channelId, failure.clientMessageId, realm,
-				{ status: 'failed', error: failure.error, outcome: failure.outcome, reason: failure.reason }).catch(error => console.warn('[queue] Could not record message rejection', error));
+			_messageRefused(failure);
 		});
 		on('message-deleted', (payload: { channelId?: string; messageId?: string }) => {
 			if (!payload?.channelId || !payload.messageId) return;

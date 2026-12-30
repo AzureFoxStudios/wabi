@@ -228,7 +228,7 @@ export function forgetFirstUnread(channelId: string): void {
 export type SendMessageResult =
 	| { ok: true; clientMessageId: string; queuedOffline?: boolean }
 	/** `told`: the person has already been told why. */
-	| { ok: false; reason: 'no_socket' | 'empty' | 'no_channel' | 'queue_failed' | 'files_stay'; told?: boolean };
+	| { ok: false; reason: 'no_socket' | 'empty' | 'no_channel' | 'queue_failed' | 'files_stay' | 'group_changed'; told?: boolean };
 
 /** Message fields as they may be sent and stored: plain addresses only. */
 export function _plainOutgoing(options: Record<string, unknown>, textChanged: boolean): Record<string, unknown> {
@@ -249,8 +249,12 @@ export async function sendMessage(
 	content: string,
 	type: MessageType = 'text',
 	options: Record<string, unknown> = {},
-	/** `filesFromElsewhere`: its files were uploaded in another room. */
-	{ filesFromElsewhere = false } = {}
+	/**
+	 * `filesFromElsewhere`: its files lie open, or were sealed for another room. `byItself`: nobody pressed
+	 * a key for it just now, so no toast says why it cannot go, and it goes only to the people it was written
+	 * for (`group`: the membership revision of that moment).
+	 */
+	{ filesFromElsewhere = false, byItself }: { filesFromElsewhere?: boolean; byItself?: { group?: string } } = {}
 ): Promise<SendMessageResult> {
 	if (!channelId || !groupMembership.acceptsContent(channelId)) return { ok: false, reason: 'no_channel' };
 	// The secret part of a file link never leaves this device inside a message.
@@ -259,6 +263,8 @@ export async function sendMessage(
 	if (!trimmed && type === 'text') return { ok: false, reason: 'empty' };
 
 	const sameSession = _sameSession();
+	const told = !byItself;
+	const tell = (text: string) => { if (told) showToast(text, 'error'); };
 	const db = getWabiDB();
 	const initialSocket = getSocket();
 	if ((!initialSocket || !get(connected) || initialSocket.connected === false) && !db) {
@@ -275,6 +281,7 @@ export async function sendMessage(
 			if (encrypted) {
 				// A sealed chat takes only files that were sealed for it, and these lie open.
 				if (filesFromElsewhere && (options.fileUrl || (options.files as unknown[] | undefined)?.length)) return { ok: false, reason: 'files_stay' };
+				if (byItself?.group !== undefined && encrypted.membershipRevision !== byItself.group) return { ok: false, reason: 'group_changed' };
 				wireText = encrypted.wireText;
 				wireType = encrypted.wireType as MessageType;
 				wireOptions = encrypted.wireOptions;
@@ -282,8 +289,8 @@ export async function sendMessage(
 			}
 		} catch (error) {
 			console.warn('[e2ee] send not encrypted:', error);
-			showToast(encryptionFailureText(error, 'message'), 'error');
-			return { ok: false, reason: 'queue_failed', told: true };
+			tell(encryptionFailureText(error, 'message'));
+			return { ok: false, reason: 'queue_failed', told };
 		}
 	}
 	const notKept = await _whyNotKept(channelId);
@@ -295,8 +302,8 @@ export async function sendMessage(
 	const online = Boolean(sock && get(connected) && sock.connected !== false);
 	if (!online && !db) return { ok: false, reason: 'no_socket' };
 	if (!online && notKept) {
-		showToast(sendRefusalText({ code: notKept }) ?? 'Not sent.', 'error');
-		return { ok: false, reason: 'no_socket', told: true };
+		tell(sendRefusalText({ code: notKept }) ?? 'Not sent.');
+		return { ok: false, reason: 'no_socket', told };
 	}
 
 	const clientMessageId = createClientMessageId(channelId);
@@ -374,8 +381,8 @@ export async function sendMessage(
 			if (!canUpdate()) return { ok: false, reason: 'queue_failed' };
 			removeOptimisticMessage(channelId, clientMessageId);
 			const code = error instanceof Error && error.message === MESSAGE_QUEUE_OWNERSHIP_ERROR ? 'needs_account' : 'not_kept';
-			showToast(sendRefusalText({ code }) ?? 'Not sent.', 'error');
-			return { ok: false, reason: 'queue_failed', told: true };
+			tell(sendRefusalText({ code }) ?? 'Not sent.');
+			return { ok: false, reason: 'queue_failed', told };
 		} finally { unsubscribe(); }
 	}
 

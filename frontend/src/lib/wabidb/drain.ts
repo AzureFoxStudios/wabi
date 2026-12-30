@@ -6,6 +6,7 @@ import { groupQueueDecision, queueRejectionCode, queueRejectionReason } from './
 import { groupMembership } from '$lib/groupAccess';
 import { _updateOptimisticMessage, _trackMessageDelivery } from '$lib/messageStore';
 import { messageDeliveries, UNCONFIRMED_MESSAGE } from '$lib/messageDelivery';
+import { _sealFirst } from '$lib/unsentMessages';
 import { authSessionGeneration } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
 import type { MessagePayload } from './types';
@@ -98,6 +99,7 @@ async function drainOnce(): Promise<void> {
 			}
 			_updateOptimisticMessage(channelId, message => message.clientMessageId === clientMessageId,
 				{ deliveryState: 'sending', deliveryError: undefined, deliveryOutcome: undefined });
+			if (_sealFirst(action.payload as MessagePayload)) continue;
 			_trackMessageDelivery(sock, channelId, clientMessageId);
 			// It stays in the queue until message-accepted: that socket.io took it is no answer from the server.
 			try { sock.emit(eventName, payload); }
