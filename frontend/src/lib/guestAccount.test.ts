@@ -1,6 +1,12 @@
 import { describe, expect, mock, test } from 'bun:test';
+import { addMessages, init } from 'svelte-i18n';
 import type { User } from './socket';
 import { callRefusalKey, dmRefusalKey, isGuestAccount } from './guestAccount';
+import en from './i18n/locales/en.json';
+import { NoMediaHereError } from './noMediaHere';
+
+addMessages('en', en as never);
+init({ fallbackLocale: 'en', initialLocale: 'en' });
 
 mock.module('$lib/peopleTracker', () => ({
 	isTrackedPersonStatusAlertsEnabled: () => false, rememberPeople: () => {}, toggleTrackedPersonStatusAlerts: () => {}
@@ -17,7 +23,6 @@ const menu = (viewer: User, target: User) =>
 		contextMenuUser: target, currentUser: viewer, rolePriority: buildRolePriority([]), localNicknamesEnabled: false,
 		hasLocalNickname: false, socket: null, bannedUserIds: null, roleDefinitions: null
 	}).map((item) => item.id);
-
 describe('guests and private conversations', () => {
 	test('a guest is known by the role the server gives', () => {
 		expect(isGuestAccount(person(9, 'guest'))).toBe(true);
@@ -43,6 +48,10 @@ describe('guests and private conversations', () => {
 		expect(callRefusalKey(new Error('Guests cannot call people'))).toBe('dm_hub.refused_guest_call');
 		expect(callRefusalKey(new Error('Permission denied'))).toBeNull();
 		expect(callRefusalKey(null)).toBeNull();
+	});
+
+	test('a group call without a microphone on this page says that', () => {
+		expect(callRefusalKey(new NoMediaHereError())).toBe('calls.no_mic_http');
 	});
 
 	test('a refusal is explained; a failure still says to try again', () => {
