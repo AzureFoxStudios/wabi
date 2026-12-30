@@ -3,7 +3,7 @@
 use super::rows::{self, Table};
 use super::schema;
 use super::sql_error;
-use crate::error::{Result, WabiError};
+use crate::error::Result;
 use rusqlite::types::ValueRef;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -20,104 +20,77 @@ pub struct ProjectionContentFingerprint {
     pub blake3: String,
 }
 
-/// Counts what goes into the hash, and stops at the caller's limits.
-struct Limits {
-    entries: u64,
-    record_bytes: u64,
-    max_entries: u64,
-    max_record_bytes: u64,
-}
-
-impl Limits {
-    fn one_more_row(&mut self) -> Result<()> {
-        self.entries += 1;
-        if self.entries > self.max_entries { Err(too_much()) } else { Ok(()) }
-    }
-
-    fn hash(&mut self, into: &mut blake3::Hasher, bytes: &[u8]) -> Result<()> {
-        self.record_bytes = self.record_bytes.saturating_add(bytes.len() as u64);
-        if self.record_bytes > self.max_record_bytes {
-            return Err(too_much());
-        }
-        into.update(&(bytes.len() as u64).to_le_bytes());
-        into.update(bytes);
-        Ok(())
-    }
-}
-
-fn too_much() -> WabiError {
-    WabiError::Validation {
-        command: "projection_content_fingerprint".into(),
-        reason: "projection content limits exceeded or invalid".into(),
-    }
-}
-
-/// The order and the framing are those of the builds before `wabi.sqlite3`
-/// (`wabi/projection-content/v1`), so that the same content gives the same
-/// number there and here.
-pub(super) fn fingerprint(
-    sql: &Connection,
-    max_entries: u64,
-    max_record_bytes: u64,
-) -> Result<ProjectionContentFingerprint> {
-    if max_entries == 0 || max_record_bytes == 0 {
-        return Err(too_much());
-    }
+/// It asks SQLite what is in the file and needs to know no table: each goes in
+/// by its name, its rows in the order of their keys, and every value with its
+/// kind and its length. `about` is left out, but for the number of the last
+/// change: it is about the file.
+pub(super) fn fingerprint(sql: &Connection) -> Result<ProjectionContentFingerprint> {
     let watermark = schema::read_seq(sql)?;
-    let mut limits = Limits { entries: 0, record_bytes: 0, max_entries, max_record_bytes };
+    let names: Vec<String> = sql
+        .prepare(
+            "SELECT name FROM sqlite_schema WHERE type = 'table' AND name <> 'about' \
+             AND substr(name, 1, 7) <> 'sqlite_' ORDER BY name",
+        )
+        .and_then(|mut query| query.query_map([], |row| row.get(0))?.collect())
+        .map_err(sql_error)?;
     let mut hash = blake3::Hasher::new();
-    let mut nonempty = 0u64;
-    hash.update(b"wabi/projection-content/v1\0");
+    hash.update(b"wabi/database-content/v2\0");
     hash.update(&watermark.to_le_bytes());
-    let mut tables = schema::tables_in(sql)?;
-    tables.sort_by(|(left, _), (right, _)| left.cmp(right));
-    for (name, table) in &tables {
-        let count = rows::number_of_rows(sql, &table.read)?;
-        if count == 0 {
-            continue;
+    let (mut nonempty_indexes, mut entries, mut record_bytes) = (0, 0, 0);
+    for name in names {
+        let (rows, bytes, content) = table_hash(sql, &name).map_err(sql_error)?;
+        if rows > 0 {
+            nonempty_indexes += 1;
+            entries += rows;
+            record_bytes += bytes;
+            hash.update(&(name.len() as u64).to_le_bytes());
+            hash.update(name.as_bytes());
+            hash.update(&rows.to_le_bytes());
+            hash.update(content.as_bytes());
         }
-        nonempty += 1;
-        hash.update(&(name.len() as u64).to_le_bytes());
-        hash.update(name.as_bytes());
-        hash.update(&count.to_le_bytes());
-        rows::walk(sql, &table.read, &[], None, false, |key, value| {
-            limits.one_more_row()?;
-            limits.hash(&mut hash, key)?;
-            // Without the record's version header: a row in the oldest format
-            // and the same row written again count as equal.
-            limits.hash(&mut hash, crate::format::versioned::fingerprint_bytes(value))?;
-            Ok(true)
-        })?;
-    }
-    for table in Table::ALL {
-        let mut rows = 0u64;
-        let mut table_hash = blake3::Hasher::new();
-        whole_rows(sql, table, |columns| {
-            rows += 1;
-            limits.one_more_row()?;
-            let (record, others) = columns.split_last().ok_or_else(too_much)?;
-            for column in others {
-                limits.hash(&mut table_hash, column)?;
-            }
-            limits.hash(&mut table_hash, crate::format::versioned::fingerprint_bytes(record))
-        })?;
-        if rows == 0 {
-            continue;
-        }
-        nonempty += 1;
-        let name = format!("read_model/{}", table.name());
-        hash.update(&(name.len() as u64).to_le_bytes());
-        hash.update(name.as_bytes());
-        hash.update(&rows.to_le_bytes());
-        hash.update(table_hash.finalize().as_bytes());
     }
     Ok(ProjectionContentFingerprint {
         watermark,
-        nonempty_indexes: nonempty,
-        entries: limits.entries,
-        record_bytes: limits.record_bytes,
+        nonempty_indexes,
+        entries,
+        record_bytes,
         blake3: hash.finalize().to_hex().to_string(),
     })
+}
+
+/// The number of rows, the bytes in them, and their hash.
+fn table_hash(sql: &Connection, name: &str) -> rusqlite::Result<(u64, u64, blake3::Hash)> {
+    let key: Vec<String> = sql
+        .prepare("SELECT cid + 1 FROM pragma_table_info(?1) WHERE pk > 0 ORDER BY pk")?
+        .query_map([name], |row| row.get::<_, i64>(0))?
+        .map(|column| column.map(|column| column.to_string()))
+        .collect::<rusqlite::Result<_>>()?;
+    // A table without a primary key has its key in the first column
+    // (`schema::LONG_ROWS`).
+    let key = if key.is_empty() { "1".to_owned() } else { key.join(", ") };
+    let mut all = sql.prepare(&format!("SELECT * FROM \"{}\" ORDER BY {key}", name.replace('"', "\"\"")))?;
+    let width = all.column_count();
+    let mut found = all.query([])?;
+    let (mut rows, mut bytes, mut hash) = (0, 0, blake3::Hasher::new());
+    let mut value = |kind: u8, value: &[u8]| {
+        hash.update(&[kind]);
+        hash.update(&(value.len() as u64).to_le_bytes());
+        hash.update(value);
+        bytes += value.len() as u64;
+    };
+    while let Some(row) = found.next()? {
+        rows += 1;
+        for at in 0..width {
+            match row.get_ref(at)? {
+                ValueRef::Null => value(0, &[]),
+                ValueRef::Integer(number) => value(1, &number.to_le_bytes()),
+                ValueRef::Real(number) => value(2, &number.to_bits().to_le_bytes()),
+                ValueRef::Text(text) => value(3, text),
+                ValueRef::Blob(blob) => value(4, blob),
+            }
+        }
+    }
+    Ok((rows, bytes, hash.finalize()))
 }
 
 /// Every row of every table, with the table's name, the key and the record.
@@ -131,35 +104,39 @@ pub(crate) fn each_row(sql: &Connection, mut each: impl FnMut(&str, &[u8], &[u8]
     Ok(())
 }
 
-/// Every row of `table` in key order with every column that is read somewhere:
-/// lookups by id and by author use the others. The record is the last one.
-fn whole_rows(sql: &Connection, table: Table, mut each: impl FnMut(&[Vec<u8>]) -> Result<()>) -> Result<()> {
-    let text = match table {
-        Table::Messages => "SELECT key, channel_id, message_id, author_user_id, record FROM messages ORDER BY key",
-        Table::MessageVersions => "SELECT key, channel_id, message_id, 0, record FROM message_versions ORDER BY key",
-        Table::Channels => "SELECT key, record FROM channels ORDER BY key",
-        Table::ChannelMembers => "SELECT key, user_id, record FROM channel_members ORDER BY key",
-        Table::ChannelMembershipVersions => "SELECT key, record FROM channel_membership_versions ORDER BY key",
-    };
-    let mut statement = sql.prepare_cached(text).map_err(sql_error)?;
-    let width = statement.column_count();
-    let mut rows = statement.query([]).map_err(sql_error)?;
-    while let Some(row) = rows.next().map_err(sql_error)? {
-        let columns = (0..width)
-            .map(|at| {
-                Ok(match row.get_ref(at).map_err(sql_error)? {
-                    ValueRef::Integer(number) => number.to_le_bytes().to_vec(),
-                    ValueRef::Text(bytes) | ValueRef::Blob(bytes) => bytes.to_vec(),
-                    other => {
-                        return Err(WabiError::Corrupt {
-                            location: table.name().into(),
-                            detail: format!("a column holds {:?}", other.data_type()),
-                        })
-                    }
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        each(&columns)?;
+#[cfg(test)]
+mod tests {
+    use crate::store::ProjectionState;
+
+    /// The number for a database that this makes with a few statements.
+    fn number(fill: &str) -> String {
+        let state = ProjectionState::new();
+        state.write(|sql| sql.execute_batch(fill).map_err(super::sql_error)).unwrap();
+        state.content_fingerprint().unwrap().blake3
     }
-    Ok(())
+
+    #[test]
+    fn everything_in_every_table_counts_and_nothing_else() {
+        const TABLES: &str = "CREATE TABLE plain (a, b, PRIMARY KEY (b, a)) WITHOUT ROWID; CREATE TABLE later (k BLOB UNIQUE, v);";
+        let with = |rows: &str| number(&format!("{TABLES}{rows}"));
+        let rows = "INSERT INTO plain VALUES (1, 'x'), (2, 'w'); INSERT INTO later VALUES (x'01', 'one'), (x'02', NULL);";
+        let whole = with(rows);
+        // The order in which rows came, and what SQLite keeps beside them.
+        let other_way = "INSERT INTO later VALUES (x'02', NULL), (x'01', 'one'); INSERT INTO plain VALUES (2, 'w'), (1, 'x');";
+        assert_eq!(with(other_way), whole);
+        assert_eq!(with(&format!("{rows} CREATE INDEX by_v ON later (v); CREATE TABLE empty (a);")), whole);
+        assert_eq!(with(&format!("{rows} INSERT INTO about VALUES ('something', 5);")), whole);
+        for change in [
+            "DELETE FROM later WHERE v IS NULL;",
+            "INSERT INTO plain VALUES (3, 'x');",
+            "UPDATE later SET v = 'two' WHERE v = 'one';",
+            "UPDATE later SET v = '' WHERE v IS NULL;",
+            "UPDATE later SET v = CAST(v AS BLOB);",
+            "ALTER TABLE later RENAME TO other;",
+            "UPDATE about SET value = 7 WHERE name = 'seq';",
+            "INSERT INTO channels VALUES (x'01', x'02');",
+        ] {
+            assert_ne!(with(&format!("{rows}{change}")), whole, "{change}");
+        }
+    }
 }

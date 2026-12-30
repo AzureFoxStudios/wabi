@@ -181,7 +181,7 @@ pub fn fingerprint(file: &Path) -> Result<ProjectionContentFingerprint> {
     if let Some(first) = wrong.into_iter().next() {
         return Err(WabiError::Corrupt { location: file.display().to_string(), detail: first });
     }
-    tables(file)?.content_fingerprint(u64::MAX, u64::MAX)
+    tables(file)?.content_fingerprint()
 }
 
 fn look<T>(data_dir: &Path, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
@@ -250,7 +250,7 @@ mod tests {
             let sent = event("message_created", "ch_a", encode_record(&record("ch_a", id)));
             engine.run_command(command(vec![sent])).await.unwrap();
         }
-        let content = engine.projection_state().content_fingerprint(u64::MAX, u64::MAX).unwrap();
+        let content = engine.projection_state().content_fingerprint().unwrap();
         drop(engine);
         let before = listing(dir.path());
 
@@ -276,7 +276,7 @@ mod tests {
         let copy = engine.temporary_copy().await.unwrap();
         let path = copy.path().to_owned();
         assert_eq!(copy.newest_change(), 2);
-        let content = engine.projection_state().content_fingerprint(u64::MAX, u64::MAX).unwrap();
+        let content = engine.projection_state().content_fingerprint().unwrap();
         assert_eq!(fingerprint(&path).unwrap(), content);
         let found = tables(&path).unwrap();
         assert_eq!(found.applied_commit_seq(), 2);

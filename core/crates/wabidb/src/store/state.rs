@@ -196,12 +196,7 @@ impl ProjectionState {
 
     /// A number for the content of all tables: the same content gives the same
     /// number, whatever the file looks like. No row can be read back from it.
-    /// The caller chooses how many rows and bytes it is willing to go through.
-    pub fn content_fingerprint(
-        &self,
-        max_entries: u64,
-        max_record_bytes: u64,
-    ) -> Result<ProjectionContentFingerprint> {
+    pub fn content_fingerprint(&self) -> Result<ProjectionContentFingerprint> {
         self.read(|sql| {
             // One moment for all tables. The writer's side is in one already
             // when a change is being applied.
@@ -209,7 +204,7 @@ impl ProjectionState {
             if own {
                 sql.execute_batch("BEGIN").map_err(sql_error)?;
             }
-            let result = content::fingerprint(sql, max_entries, max_record_bytes);
+            let result = content::fingerprint(sql);
             if own {
                 let _ = sql.execute_batch("ROLLBACK");
             }
