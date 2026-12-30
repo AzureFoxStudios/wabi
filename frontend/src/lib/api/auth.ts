@@ -4,7 +4,7 @@ import type { AuthResponse, FollowedChannelPollChannelResult as SharedFollowedCh
 import { authStore } from '../authStore';
 import { getApiBase, getApiBaseFor, fetchWithTimeout, safeJsonParse } from './utils';
 import { requestStepupToken } from './stepup';
-import { ensureFreshAccessToken, setRefreshToken } from './authRefresh';
+import { ensureFreshAccessToken, setRefreshToken, signInIsOver } from './authRefresh';
 import { authSessionGeneration, getAuthToken, persistRememberedAuthAfterRefresh, setAuthToken } from '../authSession';
 import { getServerUrl, normalizeServerUrl } from '../serverUrl';
 import { keepDeviceProof, signInRequest } from '../deviceProof';
@@ -238,7 +238,7 @@ export async function getUserSettings(token: string | null | undefined): Promise
 	});
 
 	if (!res.ok) {
-		if (res.status === 401) {
+		if (res.status === 401 && signInIsOver()) {
 			authStore.setAuthError('Your session has expired. Please log in again.', 'session_expired');
 		}
 		throw new Error('Failed to load settings');
@@ -296,7 +296,7 @@ export async function saveUserSettings(token: string | null | undefined, setting
 	});
 
 	if (!res.ok) {
-		if (res.status === 401) {
+		if (res.status === 401 && signInIsOver()) {
 			authStore.setAuthError('Your session has expired. Please log in again.', 'session_expired');
 		}
 		throw new Error('Failed to save settings');
