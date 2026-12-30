@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { createEventDispatcher } from 'svelte';
-	import type { FileTransfer } from '$lib/p2pFileTransfer';
+	import { isTerminalStatus, transferSize, type FileTransfer } from '$lib/fileTransfers';
 	import Icon from './ui/Icon.svelte';
 
 	export let transfer: FileTransfer;
@@ -13,17 +13,9 @@
 		restart: void;
 	}>();
 
-	function formatBytes(bytes: number): string {
-		if (bytes === 0) return '0 B';
-		const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-		const i = Math.floor(Math.log(bytes) / Math.log(1024));
-		const val = bytes / Math.pow(1024, i);
-		return `${val.toFixed(i > 0 ? 1 : 0)} ${units[i]}`;
-	}
-
 	function formatSpeed(bytesPerSec?: number): string {
 		if (bytesPerSec == null || bytesPerSec <= 0) return '';
-		return `${formatBytes(bytesPerSec)}/s`;
+		return `${transferSize(bytesPerSec)}/s`;
 	}
 
 	function statusLabel(status: string): string {
@@ -45,10 +37,10 @@
 	}
 
 	$: done = Math.min(100, Math.round(transfer.progress * 100));
-	$: running = ['transferring', 'connecting', 'requesting', 'resuming'].includes(transfer.status);
-	$: ended = ['complete', 'cancelled'].includes(transfer.status);
+	$: running = transfer.status === 'transferring' || transfer.status === 'resuming';
+	$: ended = isTerminalStatus(transfer.status);
 	$: figures = [
-		transfer.status === 'complete' ? formatBytes(transfer.fileSize) : `${formatBytes(transfer.transferredBytes)} / ${formatBytes(transfer.fileSize)}`,
+		transfer.status === 'complete' ? transferSize(transfer.fileSize) : `${transferSize(transfer.transferredBytes)} / ${transferSize(transfer.fileSize)}`,
 		...(ended ? [] : [`${done}%`]),
 		...(running && formatSpeed(transfer.speedBytesPerSec) ? [formatSpeed(transfer.speedBytesPerSec)] : [])
 	];
@@ -64,7 +56,7 @@
 	<div class="acts">
 		{#if running}<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => dispatch('pause')} title={$_('transfer.pause_title')} aria-label={$_('transfer.pause_title')}><Icon name="pause" size={16} /></button>{/if}
 		{#if transfer.status === 'paused'}<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => dispatch('resume')} title={$_('transfer.resume_title')} aria-label={$_('transfer.resume_title')}><Icon name="play" size={16} /></button>{/if}
-		{#if transfer.status === 'failed' || transfer.status === 'cancelled'}<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => dispatch('restart')} title={$_('transfer.retry_title')} aria-label={$_('transfer.retry_title')}><Icon name="refresh" size={16} /></button>{/if}
+		{#if transfer.direction === 'send' && ended && transfer.status !== 'complete'}<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => dispatch('restart')} title={$_('transfer.retry_title')} aria-label={$_('transfer.retry_title')}><Icon name="refresh" size={16} /></button>{/if}
 		{#if !ended}<button type="button" class="w-ibtn w-ibtn--sm" on:click={() => dispatch('cancel')} title={$_('transfer.cancel_title')} aria-label={$_('transfer.cancel_title')}><Icon name="x" size={16} /></button>{/if}
 	</div>
 	{#if transfer.errorMessage}<p class="error" role="alert">{transfer.errorMessage}</p>{/if}

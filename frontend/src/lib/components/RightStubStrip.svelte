@@ -5,7 +5,7 @@
 	import { layoutStore } from '$lib/layoutStore';
 	import { isMobile, focusMode } from '$lib/layoutStoreStates';
 	import { channels, channelUnreadCounts, currentUser } from '$lib/socket';
-	import { activeTransfers, incomingFileOffers } from '$lib/p2pFileTransfer';
+	import { activeTransfers, incomingFileOffers, isTerminalStatus } from '$lib/fileTransfers';
 	import {
 		canAccessWorkspacePanel,
 		workspacePanelList,
@@ -77,9 +77,7 @@
 		}
 	});
 	const transferOffers = $derived($incomingFileOffers.length);
-	const transfersRunning = $derived(
-		$activeTransfers.filter((t) => t.status !== 'complete' && t.status !== 'cancelled' && t.status !== 'failed').length
-	);
+	const transfersRunning = $derived($activeTransfers.filter((t) => !isTerminalStatus(t.status)).length);
 	const transferBadgeCount = $derived(transferOffers + transfersRunning);
 	// The DMs stub carries the same unread total as the sidebar's DMs row.
 	const dmUnread = $derived(

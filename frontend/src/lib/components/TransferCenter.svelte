@@ -1,9 +1,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { activeTransfers, incomingFileOffers, isTerminalStatus, transferHistory, transferSize, type IncomingFileOffer } from '$lib/fileTransfers';
 	import {
-		activeTransfers,
-		incomingFileOffers,
-		transferHistory,
 		transferSettings,
 		acceptFileTransfer,
 		rejectFileTransfer,
@@ -11,7 +9,6 @@
 		pauseTransfer,
 		resumeTransfer,
 		restartTransfer,
-		type IncomingFileOffer,
 		type TransferSettings
 	} from '$lib/p2pFileTransfer';
 	import TransferCard from './TransferCard.svelte';
@@ -29,17 +26,8 @@
 	$: settings = $transferSettings;
 
 	$: incomingCount = incoming.length;
-	$: activeCount = active.filter(
-		(t) => t.status !== 'complete' && t.status !== 'cancelled' && t.status !== 'failed'
-	).length;
 	$: outgoing = active.filter((t) => t.direction === 'send');
-	$: activeQueue = active.filter(
-		(t) =>
-			t.direction === 'receive' &&
-			t.status !== 'complete' &&
-			t.status !== 'cancelled' &&
-			t.status !== 'failed'
-	);
+	$: activeQueue = active.filter((t) => t.direction === 'receive' && !isTerminalStatus(t.status));
 	// A new offer brings its list forward once; after that the person chooses what to look at.
 	let offersSeen = 0;
 	$: {
@@ -48,19 +36,11 @@
 	}
 	$: tabs = [
 		{ id: 'incoming', label: $_('transfer_center.incoming'), count: incomingCount },
-		{ id: 'active', label: $_('transfer_center.active'), count: activeCount },
-		{ id: 'outgoing', label: $_('transfer_center.outgoing'), count: 0 },
+		{ id: 'active', label: $_('transfer_center.active'), count: activeQueue.length },
+		{ id: 'outgoing', label: $_('transfer_center.outgoing'), count: outgoing.filter((t) => !isTerminalStatus(t.status)).length },
 		{ id: 'history', label: $_('transfer_center.history'), count: 0 }
 	] as const;
 	$: shown = activeTab === 'active' ? activeQueue : activeTab === 'outgoing' ? outgoing : [];
-
-	function formatBytes(bytes: number): string {
-		if (bytes === 0) return '0 B';
-		const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-		const i = Math.floor(Math.log(bytes) / Math.log(1024));
-		const val = bytes / Math.pow(1024, i);
-		return `${val.toFixed(i > 0 ? 1 : 0)} ${units[i]}`;
-	}
 
 	async function handleAccept(offer: IncomingFileOffer) {
 		const socket = getSocket();
@@ -119,7 +99,7 @@
 					<Icon name="file" size={16} />
 					<div class="what">
 						<strong title={offer.fileName}>{offer.fileName}</strong>
-						<span><b>{formatBytes(offer.fileSize)}</b> {$_('transfer_center.from', { values: { name: offer.senderUsername } })}</span>
+						<span><b>{transferSize(offer.fileSize)}</b> {$_('transfer_center.from', { values: { name: offer.senderUsername } })}</span>
 					</div>
 					<div class="acts">
 						<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => handleReject(offer)} title={$_('transfer_center.decline_title')}>{$_('transfer_center.reject')}</button>

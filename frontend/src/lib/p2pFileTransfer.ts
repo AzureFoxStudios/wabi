@@ -1,54 +1,17 @@
-import { writable, get, derived } from 'svelte/store';
+import { writable, get } from 'svelte/store';
 import { buildRTCConfig, prefetchTurnCredentials } from './turnConfig';
 import { requirePeerConnection } from './mediaCapabilities';
 import { onAuthSessionCleared } from './authSession';
 import { saveToComputer } from './workspaces/fileExport';
+import { activeTransfers, incomingFileOffers, isTerminalStatus, transferHistory, type FileTransfer, type IncomingFileOffer, type TransferStatus } from './fileTransfers';
+
+export { activeTransfers, incomingFileOffers, transferHistory };
 
 const CHUNK_SIZE = 64 * 1024; // 64KB chunks
 
 // ============================================================================
 // Types
 // ============================================================================
-
-export type TransferStatus =
-	| 'pending'
-	| 'connecting'
-	| 'preparing'
-	| 'hashing'
-	| 'requesting'
-	| 'transferring'
-	| 'paused'
-	| 'resuming'
-	| 'verifying'
-	| 'complete'
-	| 'failed'
-	| 'cancelled';
-
-export interface FileTransfer {
-	id: string;
-	fileName: string;
-	fileSize: number;
-	transferredBytes: number;
-	senderId: string;
-	receiverId: string;
-	direction: 'send' | 'receive';
-	progress: number; // 0-1
-	status: TransferStatus;
-	chunkSize: number;
-	totalChunks: number;
-	completedChunks: number;
-	speedBytesPerSec?: number;
-	errorMessage?: string;
-}
-
-export interface IncomingFileOffer {
-	transferId: string;
-	senderId: string;
-	senderUsername: string;
-	fileName: string;
-	fileSize: number;
-	offer: RTCSessionDescriptionInit;
-}
 
 export interface TransferSettings {
 	askEveryTime: boolean;
@@ -58,27 +21,9 @@ export interface TransferSettings {
 	maxSimultaneousUploads: number;
 }
 
-export interface TransferHistoryEntry {
-	transfer: FileTransfer;
-	completedAt: number;
-}
-
 // ============================================================================
 // Stores
 // ============================================================================
-
-export const activeTransfers = writable<FileTransfer[]>([]);
-
-/** List of incoming file offers (replaces the single nullable offer) */
-export const incomingFileOffers = writable<IncomingFileOffer[]>([]);
-
-/** Backward-compat derived store: first offer or null */
-export const incomingFileOffer = derived(incomingFileOffers, ($offers) =>
-	$offers.length > 0 ? $offers[0] : null
-);
-
-/** History of completed, failed, or cancelled transfers */
-export const transferHistory = writable<TransferHistoryEntry[]>([]);
 
 // Names of files and people are not for the next person on this device.
 onAuthSessionCleared(() => {
@@ -147,10 +92,6 @@ function getTransferControl(transferId: string): { paused: boolean; cancelled: b
 
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function isTerminalStatus(status: TransferStatus): boolean {
-	return status === 'complete' || status === 'failed' || status === 'cancelled';
 }
 
 // ============================================================================
