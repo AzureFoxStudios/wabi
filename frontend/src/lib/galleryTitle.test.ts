@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { guessGalleryMediaKind } from './galleryFilter';
-import { labelOf, nameForTitle, titleOf } from './galleryTitle';
+import { fileNameOf, labelOf, nameForTitle, titleOf } from './galleryTitle';
 
 const photo = { attachmentName: 'IMG_12.PNG', attachmentMime: 'image/png' };
 
@@ -23,6 +23,26 @@ describe('titles of works', () => {
 			expect(guessGalleryMediaKind(mime, next)).toBe(guessGalleryMediaKind(mime, name));
 			expect(titleOf({ ...work, attachmentName: next })).toBe('My own');
 		}
+	});
+	test('an end that somebody types as well is there once', () => {
+		const scan = { attachmentName: 'scan.pdf', attachmentMime: 'application/pdf' };
+		expect(nameForTitle(scan, 'Final scan.pdf')).toBe('Final scan.pdf');
+		expect(nameForTitle(scan, 'Final scan.PDF')).toBe('Final scan.PDF');
+	});
+	test('a picture called like another kind of file stays a picture', () => {
+		const poster = { ...photo, attachmentName: 'Poster.pdf', attachmentUrl: '/uploads/3f2a.png', caption: 'by night' };
+		expect(titleOf(poster)).toBe('Poster.pdf');
+		expect(labelOf(poster)).toBe('Poster.pdf');
+		expect(fileNameOf(poster)).toBe('Poster.pdf.png');
+	});
+	test('a downloaded work has the end its file needs', () => {
+		const at = { ...photo, attachmentUrl: '/uploads/3f2a.png?lk=0' };
+		expect(fileNameOf(at)).toBe('IMG_12.PNG');
+		expect(fileNameOf({ ...at, attachmentName: 'The hill' })).toBe('The hill.png');
+		expect(fileNameOf({ ...at, attachmentName: 'Study no.12' })).toBe('Study no.12.png');
+		expect(fileNameOf({ ...at, attachmentName: 'The hill', attachmentUrl: '/uploads/3f2a' })).toBe('The hill');
+		// An ending Wabi has no name for is not put on twice.
+		expect(fileNameOf({ attachmentName: 'IMG_1.HEIC', attachmentMime: 'image/heic', attachmentUrl: '/uploads/3f2a.heic' })).toBe('IMG_1.HEIC');
 	});
 	test('a dot in a title is no file ending', () => {
 		expect(titleOf({ attachmentName: 'Study no.12', attachmentMime: 'image/png' })).toBe('Study no.12');
