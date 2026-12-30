@@ -14,8 +14,8 @@
 	} from '$lib/layoutStoreStates';
 	import { channelMessages, channels, currentUser, sendMessage, joinChannel, type Message, type User } from '$lib/socket';
 	import { isOwnMessage as isOwnAccountMessage } from '$lib/userLookupStore';
-	import { inFewWords } from '$lib/inFewWords';
 	import { cachedE2eeStatus, refreshE2eeStatus } from '$lib/dm/dmE2eeState';
+	import { inFewWords } from '$lib/inFewWords';
 	import type { E2eeRoomStatus } from '$lib/e2ee';
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import Segmented from '$lib/components/ui/Segmented.svelte';
