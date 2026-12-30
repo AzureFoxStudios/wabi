@@ -26,8 +26,10 @@ async function without(bytes: Uint8Array): Promise<Uint8Array> {
 	return after;
 }
 
+/** The place as MP4 and 3GP have it: numbers, not letters. 30.0158° west in 16.16. */
+const LOCI = text(new Uint8Array(be32(Math.trunc(-30.0158 * 65536) >>> 0)));
 /** Every way the made-up place, the serial number and the owner stand in these files. */
-const secrets = ['ATLANTIC', '0,0.2057N', '30,0.9463W', '+00.0034', '-030.0158', 'parked', 'SERIAL-4711', 'Owner Iris', "Iris' computer",
+const secrets = [LOCI, 'ATLANTIC', '0,0.2057N', '30,0.9463W', '+00.0034', '-030.0158', 'parked', 'SERIAL-4711', 'Owner Iris', "Iris' computer",
 	text(new Uint8Array([...be32(5678), ...be32(100)])), text(new Uint8Array([0x2e, 0x16, 0, 0, 100, 0, 0, 0]))];
 
 /** The part of the file that is the picture or the film, and has to be the same byte by byte. */
@@ -49,6 +51,7 @@ describe('a file from a phone or a camera', () => {
 	for (const name of names) test(`${name} loses the place and keeps the picture`, async () => {
 		const before = fixture(name), after = await without(before), words = text(after);
 		// ImageMagick writes the name of the computer into a PNG as "unknown", so nobody can know what it is.
+		expect(secrets.some((secret) => text(before).includes(secret))).toBe(true);
 		for (const secret of secrets) if (name !== 'raw-profiles.png' || !secret.includes('computer')) expect(words.includes(secret) ? secret : '').toBe('');
 		expect(picture(name, before).length).toBeGreaterThan(200);
 		expect(picture(name, after)).toBe(picture(name, before));
@@ -124,12 +127,13 @@ describe('places in less usual spots', () => {
 
 	test('a moving photo: the film behind the picture says it too', async () => {
 		const film = fixture('film.mp4'), after = await without(join8(jpeg(), film));
-		expect(text(after)).not.toContain('-030.0158');
+		expect(text(film)).toContain(LOCI);
+		expect(text(after)).not.toContain(LOCI);
 		expect(text(after)).toEndWith(text(await without(film)));
 	});
 
 	test('the film inside a moving HEIC', async () => {
-		expect(text(await without(join8(fixture('photo.avif'), box('mpvd', fixture('film.mp4')))))).not.toContain('-030.0158');
+		expect(text(await without(join8(fixture('photo.avif'), box('mpvd', fixture('film.mp4')))))).not.toContain(LOCI);
 	});
 
 	test('a second picture in the same file', async () => {
@@ -246,7 +250,7 @@ describe('what stays as it is', () => {
 		const long = new Film([box('ftyp', 'isomxxxx') as BlobPart, box('mdat', new Uint8Array(64 * 1024 * 1024)) as BlobPart, film.slice(at) as BlobPart]);
 		const { blob } = await takePlaceOut(long);
 		expect(blob!.size).toBe(long.size);
-		expect(text(await bytesOf(blob!.slice(-5000)))).not.toContain('-030.0158');
+		expect(text(await bytesOf(blob!.slice(-5000)))).not.toContain(LOCI);
 		expect(read).toBeLessThan(2 * 1024 * 1024);
 	});
 });

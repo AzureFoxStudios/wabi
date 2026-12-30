@@ -34,14 +34,14 @@ try {
 	};
 	const choose = (out) => page.evaluate(async (value) => (await import('/src/lib/privacy/photoPlace.ts')).setPhotoPlaceOut(value), out);
 
-	for (const name of ['photo.jpg', 'film.mp4']) {
+	for (const name of ['photo.jpg', 'film.mov']) {
 		const original = await readFile(FILES + name);
-		assert.match(original.toString('latin1'), PLACE, `${name} says where it was taken`);
+		assert.ok(PLACE.test(original.toString('latin1')), `${name} says where it was taken`);
 		await choose(false);
 		assert.ok((await send(name)).equals(original), `${name}: whoever keeps the place sends the file as it is`);
 		await choose(true);
 		const sent = await send(name);
-		assert.doesNotMatch(sent.toString('latin1'), PLACE, `${name}: the friend cannot read the place`);
+		assert.ok(!PLACE.test(sent.toString('latin1')), `${name}: the friend cannot read the place`);
 		assert.equal(sent.length, original.length);
 	}
 
