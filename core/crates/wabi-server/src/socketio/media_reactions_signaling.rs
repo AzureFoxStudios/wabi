@@ -831,7 +831,7 @@ async fn on_call_recording_set_active(
         return;
     }
     recording_presence_keep_told(&socket_id, audience.clone());
-    broadcast_recording_presence(&io, &entry, true, audience).await;
+    broadcast_recording_presence(&io, &entry, true, audience.clone()).await;
     // What an earlier announcement named and this one doesn't (another room,
     // group → channel) ends for everyone who was told it started, so no stale
     // REC badge survives. The rest of them stay among those a stop will reach.

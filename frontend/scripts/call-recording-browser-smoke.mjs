@@ -149,10 +149,44 @@ try {
 		await untilSaved(ann, bob, 'elsewhere', async () => {
 			await bob.page.getByRole('button', { name: 'Minimize call' }).click();
 			await bob.page.locator('[data-recording-sign]').getByText(`${ann.name} is recording this call`).waitFor();
-			if (pictures) await bob.page.screenshot({ path: join(pictures, 'sign-elsewhere.jpg'), type: 'jpeg', quality: 45 });
+			if (pictures) {
+				await bob.page.screenshot({ path: join(pictures, 'sign-elsewhere.jpg'), type: 'jpeg', quality: 45 });
+				await bob.page.setViewportSize({ width: 390, height: 800 }); await pause(1500);
+				await bob.page.screenshot({ path: join(pictures, 'sign-phone.jpg'), type: 'jpeg', quality: 45 });
+				await bob.page.setViewportSize({ width: 1280, height: 800 });
+			}
 			await recorder(ann, 'stopCallRecording');
 		}, 1);
 		await until('the sign is gone', async () => (await bob.page.locator('[data-recording-sign]').count()) === 0);
+	}, { fresh: false });
+
+	await step('a recording goes into the recordings room only on a press, and only into the one that was shown', async () => {
+		// This server has no Lore, so its answers are made here.
+		const sent = [];
+		let room = { channelId: 'ch_1', name: 'Recordings', minRole: null, roles: ['Artist'], asSeen: 'first' };
+		await ann.page.route('**/api/addons/lore/recordings*', (route) => {
+			if (route.request().method() === 'GET') return route.fulfill({ json: room });
+			const seen = new URL(route.request().url()).searchParams.get('asSeen');
+			sent.push(seen);
+			return route.fulfill(seen === room.asSeen ? { json: {} } : { status: 409, json: {} });
+		});
+		try {
+			await recorder(ann, 'startCallRecording', { mode: 'audio' });
+			await untilSaved(ann, bob, 'room', () => recorder(ann, 'stopCallRecording'), 2);
+			const send = card(ann).locator('[data-recording-send]');
+			await send.waitFor();
+			await card(ann).getByText('only with the role Artist').waitFor();
+			await pause(3000);
+			assert.deepEqual(sent, [], 'nothing is sent by itself');
+			if (pictures) await ann.page.screenshot({ path: join(pictures, 'card.jpg'), type: 'jpeg', quality: 45 });
+			room = { ...room, roles: [], asSeen: 'second' };
+			await send.click();
+			await card(ann).getByText('Nothing was sent').waitFor();
+			await card(ann).getByText('All signed-in accounts').waitFor();
+			await send.click();
+			await card(ann).getByText('It is in Recordings now').waitFor();
+			assert.deepEqual(sent, ['first', 'second']);
+		} finally { await ann.page.unroute('**/api/addons/lore/recordings*'); }
 	}, { fresh: false });
 
 	await step('Stop right after Record: nothing is recorded and no sign stays', async () => {
