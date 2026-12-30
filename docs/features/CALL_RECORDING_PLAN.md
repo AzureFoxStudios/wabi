@@ -87,8 +87,10 @@ Tried on 30 December 2026, all on Linux, with made-up cameras and microphones:
 |---|---|
 | Whole calls between two people: `frontend/scripts/call-recording-browser-smoke.mjs` | Chromium 1234 of Playwright: .webm, VP9 and Opus |
 | Only the file, 8 seconds with two cameras and a screen | Brave 1.101: .webm, VP9 and Opus. Firefox 162: .webm, VP8 and Opus |
+| An hour over the server, both cameras and a shared screen | The same Chromium: 3601 seconds, 120 MB, everybody in it to the end. The page stayed near 100 MB. The recorder's own sound and picture stayed within 0.2 s of each other, the other person's within 1 s, and neither drifted |
 | Writing an .mp4 | Not tried: none of these browsers can write H.264 with AAC |
 | Chrome, Edge, Safari, iPhone, Android, Windows, Mac, the desktop apps, real cameras | Not tried |
+| A very weak line | Not tried |
 
 ## What it can't do
 
