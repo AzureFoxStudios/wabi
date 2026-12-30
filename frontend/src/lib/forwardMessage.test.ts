@@ -7,7 +7,7 @@ const sent: unknown[][] = [];
 /** Rooms that were entered before something was written there. */
 const entered: string[] = [];
 let opens = true;
-mock.module('./writeElsewhere', () => ({ enterToWrite: async (id: string) => { entered.push(`${id} after ${sent.length}`); return opens; } }));
+mock.module('./writeElsewhere', () => ({ enterToWrite: async (id: string) => { entered.push(`${id} after ${sent.length}`); return opens; }, keepsNoFiles: (id: string) => id === 'tonight' }));
 mock.module('./messageStore', () => ({ sendMessage: async (...what: unknown[]) => { sent.push(what); return { ok: true, clientMessageId: 'c' }; } }));
 const { forwardedContent, forwardMessage } = await import('./forwardMessage');
 const { setChatFilterSettings } = await import('./chatEnhancements');
@@ -61,6 +61,17 @@ test('the room is entered before anything is written there, and nothing is sent 
 	expect(await forwardMessage('attic', said({ text: 'soup' }))).toEqual({ ok: false, reason: 'closed' });
 	expect(sent).toHaveLength(1);
 	opens = true;
+});
+
+test('no file goes into a live room, where the server would keep it. Words do', async () => {
+	sent.length = entered.length = 0;
+	const file = { fileUrl: '/uploads/a.png', fileName: 'a.png' };
+	for (const carries of [file, { files: [file] }] as Partial<Message>[]) {
+		expect(await forwardMessage('tonight', said({ type: 'file', ...carries }))).toEqual({ ok: false, reason: 'live' });
+	}
+	expect([sent, entered]).toEqual([[], []]);
+	expect(await forwardMessage('tonight', said({ text: 'soup' }))).toMatchObject({ ok: true });
+	expect(await forwardMessage('hall', said({ type: 'file', ...file }))).toMatchObject({ ok: true });
 });
 
 // It once wrote into the waiting queue and onto the line by itself, past everything that seals, numbers and follows a message.

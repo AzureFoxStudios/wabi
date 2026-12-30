@@ -6,10 +6,10 @@ const locked = new Set<string>();
 const channelMessages = writable<Record<string, unknown[]>>({});
 const connected = writable(true);
 mock.module('./api/channelAccess', () => ({ ensureChannelMembership: async (id: string) => { joined.push(id); if (locked.has(id)) throw new Error('Channel access denied'); } }));
-mock.module('./channelStore', () => ({ channels: writable([{ id: 'hall', type: 'text' }, { id: 'kai', type: 'dm' }, { id: 'trip', type: 'group' }]) }));
+mock.module('./channelStore', () => ({ channels: writable([{ id: 'hall', type: 'text' }, { id: 'kai', type: 'dm' }, { id: 'trip', type: 'group' }, { id: 'tonight', type: 'text', autoDeleteAfter: 'live' }, { id: 'quick', type: 'dm', autoDeleteAfter: 'live' }]) }));
 mock.module('./messageStore', () => ({ channelMessages }));
 mock.module('./socketConnection', () => ({ connected }));
-const { enterToWrite } = await import('./writeElsewhere');
+const { enterToWrite, keepsNoFiles } = await import('./writeElsewhere');
 
 beforeEach(() => { joined.length = 0; locked.clear(); channelMessages.set({}); connected.set(true); });
 
@@ -33,4 +33,8 @@ test('nothing is asked for a private chat, for a room whose messages are here, o
 	channelMessages.set({ hall: [{ id: 'optimistic:hall:1:a', text: 'hello', type: 'text', deliveryState: 'sending' }] });
 	await enterToWrite('hall');
 	expect(joined).toEqual(['hall']);
+});
+
+test('a live room takes no files. A private chat does, whatever its time', () => {
+	expect(['hall', 'tonight', 'quick', 'gone'].map(keepsNoFiles)).toEqual([false, true, false, false]);
 });

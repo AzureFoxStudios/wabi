@@ -16,7 +16,7 @@
 	$: from = roomId || $currentChannel;
 	$: roomHides = Boolean($channels.find((channel) => channel.id === from)?.forceSpoiler);
 
-	const WHY: Record<string, string> = { files_stay: 'forward_dialog.file_stays', closed: 'channel_picker.not_opened' };
+	const WHY: Record<string, string> = { files_stay: 'forward_dialog.file_stays', closed: 'channel_picker.not_opened', live: 'chat_composer.live_no_files' };
 
 	async function forwardTo(channelId: string) {
 		if (!message) return;
