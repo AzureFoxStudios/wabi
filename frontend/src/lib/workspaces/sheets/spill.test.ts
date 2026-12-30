@@ -32,6 +32,18 @@ describe('a formula with several values fills the cells below and beside it', ()
 		expect(result.filled!['s/r1|c3']).toBe('s/r0|c3');
 		expect(at('D3')).toBe('Fun');
 	});
+	test('a number that shows as text looks the same after it moved, and still counts', () => {
+		const { area, at, result } = sheet({ A1: '1,200', A2: '2026-12-30', A3: '800', C1: '=SORT(A1:A3)', D1: '=TRANSPOSE(A1:A3)', D3: '=A1:A2', E3: '=IF(A1:A3>1000,A1:A3,"small")', F3: '=A1:A3&"!"', G3: '=A1:A3*2', H1: '=SUM(C1:C2)', H2: '=TEXTJOIN(" ",TRUE,SORT(A1:A3))' });
+		expect(area('C1', 'C3')).toEqual([[800], ['1,200'], ['2026-12-30']]);
+		expect(area('D1', 'F1')).toEqual([['1,200', '2026-12-30', 800]]);
+		expect(area('D3', 'D4')).toEqual([['1,200'], ['2026-12-30']]);
+		expect(area('E3', 'E5')).toEqual([['1,200'], ['2026-12-30'], ['small']]);
+		expect(area('F3', 'F5')).toEqual([['1,200!'], ['2026-12-30!'], ['800!']]);
+		expect(at('G3')).toBe(2400);
+		expect(at('H1')).toBe(2000);
+		expect(at('H2')).toBe('800 1,200 2026-12-30');
+		expect(result.counts!['s/r1|c2']).toBe(1200);
+	});
 	test('other formulas read what was filled in, whatever stands first in the sheet', () => {
 		const { at } = sheet({ A1: '=SUM(D1:D9)', A2: '=D3', A3: '=COUNTIF(D:D,">1")', A4: '=VLOOKUP(3,D1:D9,1,FALSE)', A5: '=INDEX(D1:D9,2)&"!"', D1: '=SEQUENCE(4)', F1: '=SORT(D1:D4,1,-1)', H1: '=F1+F4' });
 		expect(['A1', 'A2', 'A3', 'A4', 'A5', 'F1', 'F4', 'H1'].map(at)).toEqual([10, 3, 3, 3, '2!', 4, 1, 5]);

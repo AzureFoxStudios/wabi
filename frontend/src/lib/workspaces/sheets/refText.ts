@@ -82,6 +82,20 @@ export function shiftFormulaText(input: string, dr: number, dc: number, limits: 
 	return out + input.slice(at);
 }
 
+/** The formula as it reads from another sheet: what pointed at its own sheet now says which one that is. */
+export function fromSheet(input: string, sheetName: string): string {
+	if (!input.startsWith('=')) return input;
+	let out = '', at = 0;
+	const refs = findRefs(input);
+	refs.forEach((ref, i) => {
+		// In A1:B2 the sheet stands in front once.
+		const second = i > 0 && input.slice(refs[i - 1].end, ref.start).trim() === ':';
+		out += input.slice(at, ref.start) + (ref.sheet || second ? '' : `'${sheetName.replaceAll("'", "''")}'!`) + input.slice(ref.start, ref.end);
+		at = ref.end;
+	});
+	return out + input.slice(at);
+}
+
 export interface CycleResult { text: string; selStart: number; selEnd: number }
 
 // F4: A1 → $A$1 → A$1 → $A1 → A1, keyed by "column absolute, row absolute".

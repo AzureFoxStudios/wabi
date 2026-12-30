@@ -1770,7 +1770,8 @@
       "error_spill": "El resultado necesita más celdas vacías debajo o al lado. Vacía las que estorban.",
       "error_calc": "Nada cumple esta condición. Añade a FILTER una última parte con lo que debe mostrar entonces.",
       "filled_by": "Lo llena {cell}",
-      "filled_help": "Una fórmula de otra celda llena esta. Para cambiarla, cambia esa fórmula."
+      "filled_help": "Una fórmula de otra celda llena esta. Para cambiarla, cambia esa fórmula.",
+      "cut_protected": "Estas celdas vienen de un rango protegido. Solo el propietario puede moverlas."
     },
     "present": {
       "private_notes": "Notas privadas · este dispositivo",
@@ -1840,11 +1841,12 @@
     "limits": {
       "full": "Aquí no cabe más. El límite es de {max, number} caracteres.",
       "here": "{over, plural, one {Sobra # carácter} other {Sobran # caracteres}} para este servidor. Hasta que lo acortes, nadie más ve tus cambios.",
-      "slide": "Al texto de la diapositiva {number} {over, plural, one {le sobra # carácter} other {le sobran # caracteres}} para este servidor. Acórtalo y saldrá todo.",
+      "slide": "{part, select, title {Al título} other {Al texto}} de la diapositiva {number} {over, plural, one {le sobra # carácter} other {le sobran # caracteres}} para este servidor. Acórtalo y saldrá todo.",
       "document": "A este documento {over, plural, one {le sobra # carácter} other {le sobran # caracteres}} para este servidor. Acórtalo y saldrá todo.",
-      "document_import": "Este texto es demasiado largo para un solo documento: tiene {count, number} caracteres y caben {max, number}. Divídelo en dos archivos.",
+      "document_import": "Este texto es demasiado largo para un solo documento: tiene {count, number} caracteres y caben {max, number}. Divídelo en archivos más pequeños.",
       "wording": "Al texto que propones {over, plural, one {le sobra # carácter} other {le sobran # caracteres}}.",
-      "wordings": "En este documento ya no caben más propuestas de texto. Escribe un comentario o haz una copia privada y cámbiala."
+      "wordings": "En este documento ya no caben más propuestas de texto. Escribe un comentario o haz una copia privada y cámbiala.",
+      "slide_import": "No se puede abrir esta presentación. {part, select, title {Al título} other {Al texto}} de la diapositiva {number} {over, plural, one {le sobra # carácter} other {le sobran # caracteres}}."
     }
   },
   "rail": {

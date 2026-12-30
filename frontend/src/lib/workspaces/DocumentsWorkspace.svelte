@@ -175,7 +175,7 @@
 	// A server from before Wabi counted characters takes less in some scripts. It is asked only when that matters.
 	let counts = $state<Counts>('characters');
 	const near = $derived(shared && text.length * 3 > DOCUMENT_TEXT && bytes(text) > DOCUMENT_TEXT);
-	$effect(() => { if (near && active) void askCounts(active.scope).then((answer) => { counts = answer; }, () => {}); });
+	$effect(() => { void tick; if (near && active) void askCounts(active.scope).then((answer) => { counts = answer; }, () => {}); });
 	const over = $derived(near ? tooMany(text, DOCUMENT_TEXT, counts) : 0);
 	const cause = $derived(over ? $_('office.limits.document', { values: { over } }) : null);
 	async function obstacle(): Promise<string | null> {

@@ -1770,7 +1770,8 @@
       "error_spill": "The result needs more empty cells than there are below or beside it. Clear the cells in the way.",
       "error_calc": "Nothing fits this condition. Add a last part to FILTER for what to show then.",
       "filled_by": "Filled by {cell}",
-      "filled_help": "A formula in another cell filled this one. To change it, change that formula."
+      "filled_help": "A formula in another cell filled this one. To change it, change that formula.",
+      "cut_protected": "These cells come from a protected range. Only the owner can move them."
     },
     "present": {
       "private_notes": "Private notes · this device",
@@ -1840,11 +1841,12 @@
     "limits": {
       "full": "No more fits here. The limit is {max, number} characters.",
       "here": "{over, plural, one {# character} other {# characters}} too many for this server. Until this is shorter, nobody else sees your changes.",
-      "slide": "The text of slide {number} is {over, plural, one {# character} other {# characters}} too long for this server. Shorten it, and everything goes out.",
+      "slide": "The {part, select, title {title} other {text}} of slide {number} is {over, plural, one {# character} other {# characters}} too long for this server. Shorten it, and everything goes out.",
       "document": "This document is {over, plural, one {# character} other {# characters}} too long for this server. Shorten it, and everything goes out.",
-      "document_import": "This text is too long for one document: it has {count, number} characters, and {max, number} fit. Split it into two files.",
+      "document_import": "This text is too long for one document: it has {count, number} characters, and {max, number} fit. Split it into smaller files.",
       "wording": "The wording you suggest is {over, plural, one {# character} other {# characters}} too long.",
-      "wordings": "This document holds as many suggested wordings as fit. Write a comment instead, or make a private copy and change that."
+      "wordings": "This document holds as many suggested wordings as fit. Write a comment instead, or make a private copy and change that.",
+      "slide_import": "This presentation can’t be opened. The {part, select, title {title} other {text}} of slide {number} is {over, plural, one {# character} other {# characters}} too long."
     }
   },
   "rail": {
