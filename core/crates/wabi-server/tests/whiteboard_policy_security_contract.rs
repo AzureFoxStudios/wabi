@@ -613,6 +613,7 @@ async fn a_saved_change_is_held_to_the_rules_of_a_whole_board() {
     assert_eq!(save(&mut ben, &board, 2, json!({"elements":[{"id":"large", "gone":true}]})).await["version"], 3);
 
     // An address of another server is taken out, and the sender is told that what is kept is not what was sent.
+    anna.barrier().await;
     anna.events.clear();
     let answer = save(&mut ben, &board, 3, json!({"elements":[{"id":"picture", "put":{"id":"picture", "src":ELSEWHERE}}]})).await;
     assert_eq!((&answer["version"], &answer["differs"]), (&json!(4), &json!(true)));
