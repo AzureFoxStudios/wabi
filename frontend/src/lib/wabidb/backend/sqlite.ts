@@ -1,4 +1,4 @@
-import type { MessagePayload, WabiDB, WabiDBOptions, OfflineScopeDescriptor, ScopeStatus, QueuedAction, QueueFilter, StorageReport, Query } from '../types';
+import type { EditPayload, MessagePayload, WabiDB, WabiDBOptions, OfflineScopeDescriptor, ScopeStatus, QueuedAction, QueueFilter, StorageReport, Query } from '../types';
 
 export class SQLiteBackend implements WabiDB {
 	async open(_options?: WabiDBOptions): Promise<void> {
@@ -66,6 +66,14 @@ export class SQLiteBackend implements WabiDB {
 	}
 
 	noteAttempt(_payload: MessagePayload): Promise<void> {
+		throw new Error('SQLite backend is not yet implemented in v1');
+	}
+
+	keepEdit(_payload: EditPayload, _was: string[] | undefined, _attempted: boolean): Promise<void> {
+		throw new Error('SQLite backend is not yet implemented in v1');
+	}
+
+	settleEdit(_payload: EditPayload, _refused?: { error: string; reason?: string }): Promise<void> {
 		throw new Error('SQLite backend is not yet implemented in v1');
 	}
 

@@ -118,7 +118,7 @@ describe('the colophon never claims encryption that is not happening', () => {
 		// messageStore.sendMessage asks the room, every time, and stops instead of sending plaintext
 		// into a pending room (encryptMessageForChannel throws) — no options flag can skip it.
 		const send = messageStore.slice(messageStore.indexOf('export async function sendMessage('), messageStore.indexOf('const clientMessageId = createClientMessageId(channelId);'));
-		expect(send).toContain('if (await shouldAttemptE2eeForChannel(channelId)) {');
+		expect(send).toContain('if (await _shouldAttemptE2ee(channelId)) {');
 		expect(send).toContain('const encrypted = await encryptMessageForChannel(channelId, trimmed, type, options);');
 		expect(send).toContain("return { ok: false, reason: 'queue_failed', told: true };");
 		expect(send).not.toMatch(/encryptSend|options\.encrypt/);

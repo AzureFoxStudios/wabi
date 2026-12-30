@@ -25,6 +25,7 @@ const { editMessage, editPatience, forgetRefusedEdit, putBackRefusedEdit, refuse
 const { refusedEditActs, unsentActs } = await import('./unsentActions');
 const { clearAuthSession, getAuthToken, setAuthToken } = await import('./authSession');
 const { groupMembership } = await import('./groupAccess');
+const { closeRun, historyRun, openRun } = await import('./historyRuns');
 const { disableScope, enableScope } = await import('./wabidb/scopes/registry');
 editPatience.say = editPatience.ask = 0;
 
@@ -36,6 +37,7 @@ const says = (line: Line, newText: string, messageId = 'm1', channelId = 'hall')
 const refuses = (line: Line, code = 'muted', more = {}) => line.receive('edit-error', { messageId: 'm1', code, error: 'English.', ...more });
 const left = (id = 'm1') => get(refusedEdits)[id];
 const NOT_SAVED = 'The edit was not saved. ';
+const IN_HALL = 'Your edit in hall was not saved. ';
 const MUTED = 'You are muted here.';
 
 test('the new words show at once, and count as saved only when the server says so', async () => {
@@ -52,6 +54,13 @@ test('the new words show at once, and count as saved only when the server says s
 	expect(kept.size).toBe(0);
 });
 
+test('the server’s word for an edit takes the mark away, whatever happened to it before', async () => {
+	const line = await openPage([mine('m1', 'after', { deliveryState: 'queued', deliveryError: 'old words', deliveryOutcome: 'unknown' })]);
+	says(line, 'after');
+	expect(row('m1')).toMatchObject({ text: 'after', isEdited: true });
+	expect(row('m1')?.deliveryState ?? row('m1')?.deliveryError ?? row('m1')?.deliveryOutcome).toBeUndefined();
+});
+
 test('no answer: the row says that it is on its way, and after a while the room is asked what it has', async () => {
 	for (const [there, text] of [['before', 'before'], ['after', 'after']]) {
 		const line = await openPage([mine('m1', 'before')]);
@@ -64,7 +73,7 @@ test('no answer: the row says that it is on its way, and after a while the room 
 		await settle();
 		expect(row('m1')?.text).toBe(text);
 		expect(row('m1')?.deliveryState).toBeUndefined();
-		expect(told()).toEqual(there === 'after' ? [] : [`${NOT_SAVED}The server gave no answer.`]);
+		expect(told()).toEqual(there === 'after' ? [] : [`${IN_HALL}The server gave no answer.`]);
 		expect(left()?.words).toBe(there === 'after' ? undefined : 'after');
 		expect(edits(line)).toHaveLength(1);
 	}
@@ -122,7 +131,7 @@ test('changed on another device meanwhile: that stays, and the words from here s
 	expect(edits(line)).toEqual([]);
 	expect(row('m1')).toMatchObject({ text: 'from my phone', isEdited: true });
 	expect(left()).toMatchObject({ words: 'from here', reason: 'The message was changed on another device meanwhile.' });
-	expect(told()).toEqual([`${NOT_SAVED}The message was changed on another device meanwhile.`]);
+	expect(told()).toEqual([`${IN_HALL}The message was changed on another device meanwhile.`]);
 });
 
 test('written without a connection, also between two attempts to get one: it waits, over a reload too, for its room', async () => {
@@ -172,9 +181,12 @@ test('a room nobody has open is fetched for the edit that waits there', async ()
 
 test('refused: the message is as it was, and the edit stays beside it until its writer has dealt with it', async () => {
 	const line = await openPage([mine('m1', 'before')]);
+	const view = historyRun('hall');
+	openRun(view);
 	await editMessage('hall', 'm1', 'after');
 	refuses(line);
 	await settle();
+	closeRun(view);
 	expect(row('m1')).toMatchObject({ text: 'before' });
 	expect(row('m1')?.isEdited ?? row('m1')?.deliveryState).toBeUndefined();
 	expect(told()).toEqual([NOT_SAVED + MUTED]);
@@ -250,6 +262,7 @@ test('an answer that decides nothing, and one that means the whole room', async 
 	await editMessage('hall', 'm1', 'after');
 	const joined = line.all('join-channel').length;
 	refuses(line, 'safety_flag_unconfirmed');
+	await settle();
 	expect(line.all('join-channel').slice(joined)).toEqual(['hall']);
 	line.receive('channel-messages', hall(mine('m1', 'after'), mine('m2', 'before')));
 	expect(left()).toBeUndefined();
@@ -276,7 +289,7 @@ test('the message goes while somebody corrects it: what they wrote is not lost w
 	expect(rows()).toEqual([]);
 	expect(left()).toMatchObject({ words: 'after', gone: true });
 	expect(left('m2')).toMatchObject({ words: 'only half wri', gone: true });
-	expect(told()[0]).toBe(`${NOT_SAVED}This message is not there any more.`);
+	expect(told()[0]).toBe(`${IN_HALL}This message is not there any more.`);
 
 	// Removed by its writer: they know.
 	line = await openPage([mine('m1', 'before')]);
