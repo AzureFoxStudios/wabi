@@ -30,8 +30,9 @@ async function hear(what, people, least, most) {
 }
 /** Bits a second that the browser wants for this person's voice now. */
 const voiceOf = (one) => one.page.evaluate(async () => {
-	const stats = await window.__peers.findLast((peer) => peer.connectionState === 'connected').getStats();
-	return [...stats.values()].find((one) => one.type === 'outbound-rtp' && one.kind === 'audio').targetBitrate;
+	// A line that gets weak all of a sudden may look dead for a moment.
+	const stats = await window.__peers.findLast((peer) => ['connected', 'disconnected'].includes(peer.connectionState))?.getStats();
+	return [...(stats?.values() ?? [])].find((one) => one.type === 'outbound-rtp' && one.kind === 'audio')?.targetBitrate ?? null;
 });
 /** The same over ten seconds, in the middle: a busy machine makes it smaller for a moment too. */
 async function usualVoiceOf(one) {
