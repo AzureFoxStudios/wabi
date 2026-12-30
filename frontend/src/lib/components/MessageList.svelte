@@ -35,7 +35,6 @@
 		getFileIcon,
 		getMediaType,
 		isAudio,
-		isBlendFile,
 		isImage,
 		isMediaUrl,
 		isModelFile,
@@ -51,7 +50,6 @@
 	import ZipPreviewPanel from './ZipPreviewPanel.svelte';
 	import YouTubeWatchEmbed from './plugins/YouTubeWatchEmbed.svelte';
 	import SpotifyControlsEmbed from './plugins/SpotifyControlsEmbed.svelte';
-	import type { BlendImportSettingsPayload } from './plugins/BlendImportSettingsModal.svelte';
 	import { parseMessage } from '$lib/markdown';
 	import {
 		getStoredAccessibilitySettings,
@@ -229,18 +227,12 @@
 	// Delete confirmation state
 	let showDeleteConfirm = false;
 	let messageToDelete: Message | null = null;
-	let showBlendImportSettings = false;
-	let blendImportSourcePath = '';
-	let blendImportFileName = '';
-	let blendImportSubmitting = false;
 	let EmojiPickerComponent: typeof import('./EmojiPicker.svelte').default | null = null;
 	let UserPopoutComponent: typeof import('./UserPopout.svelte').default | null = null;
 	let LinkPreviewComponent: typeof import('./LinkPreview.svelte').default | null = null;
-	let BlendImportSettingsModalComponent: typeof import('./plugins/BlendImportSettingsModal.svelte').default | null = null;
 	let emojiPickerLoadPromise: Promise<void> | null = null;
 	let userPopoutLoadPromise: Promise<void> | null = null;
 	let linkPreviewLoadPromise: Promise<void> | null = null;
-	let blendImportModalLoadPromise: Promise<void> | null = null;
 	$: messageAnimation = (() => {
 		const baseDuration = $animationPassStore.level === 'full' ? 260 : 190;
 		const baseDistance = $animationPassStore.level === 'full' ? 20 : 14;
@@ -321,18 +313,6 @@
 			.catch((error) => console.error('Failed to load LinkPreview:', error))
 			.finally(() => {
 				linkPreviewLoadPromise = null;
-			});
-	}
-
-	function ensureBlendImportSettingsModalLoaded(): void {
-		if (BlendImportSettingsModalComponent || blendImportModalLoadPromise) return;
-		blendImportModalLoadPromise = import('./plugins/BlendImportSettingsModal.svelte')
-			.then((mod) => {
-				BlendImportSettingsModalComponent = mod.default;
-			})
-			.catch((error) => console.error('Failed to load BlendImportSettingsModal:', error))
-			.finally(() => {
-				blendImportModalLoadPromise = null;
 			});
 	}
 	// Emoji reaction picker (wired via openReactionPicker / addReaction)
@@ -1819,50 +1799,6 @@
 		if (!browser || !url) return;
 		window.open(url, '_blank', 'noopener,noreferrer');
 	}
-
-	function openBlendImportSettings(sourcePath: string, fileName: string, message?: Message): void {
-		if (blockedForServerReadable('blend', message)) return;
-		blendImportSourcePath = sourcePath;
-		blendImportFileName = fileName;
-		ensureBlendImportSettingsModalLoaded();
-		showBlendImportSettings = true;
-	}
-
-	async function queueBlendImport(event: CustomEvent<BlendImportSettingsPayload>): Promise<void> {
-		if (blendImportSubmitting) return;
-		blendImportSubmitting = true;
-		try {
-			const authToken = getAuthToken();
-			const response = await fetch(`${getServerUrl()}/api/plugins/runtime/model-viewer/blend/jobs`, {
-				method: 'POST',
-				headers: {
-					'Content-Type': 'application/json',
-					...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
-				},
-				credentials: 'include',
-				body: JSON.stringify({
-					channelId: activeChannelId,
-					...event.detail
-				})
-			});
-			const payload = await response.json().catch(() => ({}));
-			if (!response.ok || payload?.success === false) {
-				throw new Error(payload?.error || get(_)('msgl.queue_failed_status', { values: { status: response.status } }));
-			}
-			showToast(
-				payload?.job?.id
-					? get(_)('messages.blend.queued_with_id', { values: { id: payload.job.id } })
-					: get(_)('messages.blend.queued'),
-				'info'
-			);
-			showBlendImportSettings = false;
-		} catch (error) {
-			console.error('Queueing the blend import failed:', error);
-			showToast(get(_)('messages.blend.queue_failed'), 'error');
-		} finally {
-			blendImportSubmitting = false;
-		}
-	}
 	// Mobile long-press message actions
 	let mobileActionsMessageId: string | null = null;
 
@@ -2394,7 +2330,6 @@
 			onEnlargeVideo={enlargeVideo}
 			onImageContextMenu={handleImageContextMenu}
 			onDownloadAttachment={downloadAttachment}
-			onOpenBlendImportSettings={openBlendImportSettings}
 			onOpenMapPanel={openMapPanel}
 			onOpenFullMapTab={openFullMapTab}
 			onOpenPreferredMapSurface={openPreferredMapSurface}
@@ -2472,21 +2407,16 @@
 	bind:showForwardDialog
 	bind:forwardMessage
 	bind:showDeleteConfirm
-	bind:showBlendImportSettings
 	bind:enlargedImage
 	bind:enlargedVideo
 	{UserPopoutComponent}
 	{EmojiPickerComponent}
-	{BlendImportSettingsModalComponent}
 	{contextMenuMessage}
 	{contextMenuKeepReason}
 	reportChannelId={activeChannelId}
 	{contextMenuX}
 	{contextMenuY}
 	{messageToDelete}
-	{blendImportSourcePath}
-	{blendImportFileName}
-	{blendImportSubmitting}
 	{currentImageGallery}
 	{sharedFileName}
 	quickMentionEnabled={$displayEnhancementSettingsStore.quickMentionEnabled}
@@ -2522,7 +2452,6 @@
 	handleAddReaction={canReact ? handleAddReaction : undefined}
 	{handleTranslate}
 	{confirmDeleteMessage}
-	{queueBlendImport}
 	{closeEnlargedImage}
 	{closeEnlargedVideo}
 />

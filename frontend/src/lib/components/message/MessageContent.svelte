@@ -91,7 +91,6 @@
 	export let onEnlargeVideo: (url: string) => void;
 	export let onImageContextMenu: (event: MouseEvent, message: Message) => void;
 	export let onDownloadAttachment: (fileUrl: string, fileName: string, encryption?: any) => void;
-	export let onOpenBlendImportSettings: (sourcePath: string, fileName: string, message?: Message) => void;
 	export let onHandleMarkdownContentClick: (event: MouseEvent) => void;
 	export let LinkPreviewComponent: any;
 	export let ensureLinkPreviewLoaded: () => void;
@@ -414,7 +413,6 @@
 					{onOpenAlbumPreview}
 					{onEnlargeImage}
 					{onEnlargeVideo}
-					{onOpenBlendImportSettings}
 					{onDownloadAttachment}
 					{onImageContextMenu}
 					{keepReason}
@@ -434,7 +432,6 @@
 			{onOpenAlbumPreview}
 			{onEnlargeImage}
 			{onEnlargeVideo}
-			{onOpenBlendImportSettings}
 			{onDownloadAttachment}
 			{onImageContextMenu}
 			{keepReason}

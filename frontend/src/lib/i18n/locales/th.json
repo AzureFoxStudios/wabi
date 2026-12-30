@@ -449,13 +449,6 @@
       "cannot_decrypt_session": "ไม่สามารถถอดรหัสไฟล์แนบนี้ได้ในเซสชันปัจจุบัน",
       "decrypt_failed": "ถอดรหัสไฟล์แนบไม่สำเร็จ"
     },
-    "blend": {
-      "queued": "เพิ่มการนำเข้า Blend เข้าคิวแล้ว",
-      "queued_with_id": "เพิ่มการนำเข้า Blend เข้าคิวแล้ว: {id}",
-      "queue_failed": "เพิ่มการนำเข้า Blend เข้าคิวไม่สำเร็จ",
-      "import_settings": "นำเข้าการตั้งค่า",
-      "download": "ดาวน์โหลด .blend"
-    },
     "media": {
       "click_enlarge": "คลิกเพื่อขยาย",
       "click_enlarge_with_options": "คลิกเพื่อขยาย คลิกขวาเพื่อดูตัวเลือก",
@@ -8137,7 +8130,6 @@
     "deletion_on_btn": "เปิดโหมดลบข้อความ",
     "temporary": "ชั่วคราว",
     "temp_expires": "ชั่วคราว | หมดอายุใน {n} นาที",
-    "queue_failed_status": "ไม่สามารถจัดคิวการนำเข้าได้ ({status})",
     "deletion_active": "โหมดลบข้อความทำงานอยู่",
     "deletion_hint": "โหมดลบข้อความ — คลิกข้อความเพื่อลบสำหรับทุกคน",
     "exit_deletion": "ออก (Esc)"
@@ -9323,24 +9315,6 @@
     "fine_tune": "ปรับแต่งตัวชี้",
     "defaults": "กลับเป็นค่าเริ่มต้น",
     "defaults_desc": "ลวดลาย แถบเลื่อน และค่าตั้งต้นของการจัดวาง"
-  },
-  "blend": {
-    "title": "การตั้งค่านำเข้าไฟล์ Blend",
-    "default_file": "ไฟล์ .blend",
-    "fast": "แสดงตัวอย่างเร็ว",
-    "high": "ความเที่ยงตรงสูง",
-    "apply_modifiers": "ใช้ตัวปรับแต่ง",
-    "draco": "การบีบอัด Draco",
-    "embed_textures": "ฝังพื้นผิว",
-    "include": "รวม",
-    "visible_only": "เฉพาะที่มองเห็น",
-    "selected_only": "เฉพาะที่เลือก",
-    "full_scene": "ทั้งฉาก",
-    "axis_blender": "ค่าเริ่มต้นของ Blender",
-    "axis_y_up": "แกน Y ขึ้น",
-    "output": "ผลลัพธ์",
-    "queueing": "กำลังใส่คิว...",
-    "queue": "ใส่คิวการแปลง"
   },
   "admin_nav": {
     "overview": "ภาพรวม",

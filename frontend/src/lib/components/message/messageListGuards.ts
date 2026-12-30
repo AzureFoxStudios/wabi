@@ -6,7 +6,6 @@
 import type { Message } from '$lib/socket-types';
 import {
 	albumsHint,
-	blendImportHint,
 	forwardHint,
 	galleryHint,
 	keepReasonFor,
@@ -14,14 +13,13 @@ import {
 	type KeepReason
 } from '$lib/privacy/contentEgress';
 
-export type ServerReadableAction = 'album' | 'forward' | 'lore' | 'blend' | 'gallery';
+export type ServerReadableAction = 'album' | 'forward' | 'lore' | 'gallery';
 
 const HINTS: Record<ServerReadableAction, (reason: KeepReason) => string> = {
 	album: albumsHint,
 	forward: forwardHint,
 	lore: loreHint,
-	gallery: galleryHint,
-	blend: blendImportHint
+	gallery: galleryHint
 };
 
 export function serverReadableActionBlock(

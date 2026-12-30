@@ -28,7 +28,7 @@ function draw(text: string, message: Record<string, unknown> = {}, props: Record
 			onOpenMapPanel: noop, onOpenFullMapTab: noop, onOpenPreferredMapSurface: noop, onOpenDirectionsExternal: noop,
 			onHandleAlbumActivate: noop, onTriggerAlbumUpload: noop, onOpenAlbumPanel: noop, onOpenAlbumPreview: noop,
 			onEnlargeImage: noop, onEnlargeVideo: noop, onImageContextMenu: noop, onDownloadAttachment: noop,
-			onOpenBlendImportSettings: noop, onHandleMarkdownContentClick: noop,
+			onHandleMarkdownContentClick: noop,
 			LinkPreviewComponent: LinkPreviewMarker, ensureLinkPreviewLoaded: noop, onHandleAlbumAnnouncementKeydown: noop,
 			...props
 		}

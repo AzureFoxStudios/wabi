@@ -37,7 +37,7 @@ function guardsFirst(name: string, guard: string): void {
 	const body = functionSource(name);
 	const at = body.indexOf(guard);
 	expect(at, `${name} calls ${guard}`).toBeGreaterThan(-1);
-	for (const sink of ['await ', 'fetch(', 'addMediaAlbumItem(', 'createMediaAlbum(', 'listMediaAlbums(', 'showForwardDialog = true', 'showPromoteModal = true', 'showBlendImportSettings = true', '.click()']) {
+	for (const sink of ['await ', 'fetch(', 'addMediaAlbumItem(', 'createMediaAlbum(', 'listMediaAlbums(', 'showForwardDialog = true', 'showPromoteModal = true', '.click()']) {
 		const sinkAt = body.indexOf(sink);
 		if (sinkAt !== -1) expect(at, `${name}: ${guard} before ${sink}`).toBeLessThan(sinkAt);
 	}
@@ -62,11 +62,10 @@ describe('MessageList hands nothing kept to a server-readable feature', () => {
 		guardsFirst('handleAddToGallery', "serverReadableActionBlock('gallery', targetMessage, roomKeep, { gallery: $privateMediaToGallery })");
 	});
 
-	test('forward, Lore and Blender import', () => {
+	test('forward and Lore', () => {
 		guardsFirst('handleForward', "blockedForServerReadable('forward', contextMenuMessage)");
 		guardsFirst('handleForwardFromBar', "blockedForServerReadable('forward', message)");
 		guardsFirst('handlePromoteToLore', "blockedForServerReadable('lore', contextMenuMessage)");
-		guardsFirst('openBlendImportSettings', "blockedForServerReadable('blend', message)");
 		expect(functionSource('handleContextMenu')).toContain('shouldFetchPromotes(loreAvailable, message, roomKeep)');
 	});
 

@@ -449,13 +449,6 @@
       "cannot_decrypt_session": "This attachment can’t be decrypted in this session.",
       "decrypt_failed": "Couldn’t decrypt this attachment."
     },
-    "blend": {
-      "queued": "Blend import queued",
-      "queued_with_id": "Blend import queued: {id}",
-      "queue_failed": "Failed to queue blend import",
-      "import_settings": "Import settings",
-      "download": "Download .blend"
-    },
     "media": {
       "click_enlarge": "Click to enlarge",
       "click_enlarge_with_options": "Click to enlarge, right-click for options",
@@ -8137,7 +8130,6 @@
     "deletion_on_btn": "Turn on deletion mode",
     "temporary": "Temporary",
     "temp_expires": "Temporary | expires in {n} min",
-    "queue_failed_status": "Failed to queue import ({status})",
     "deletion_active": "Deletion mode active",
     "deletion_hint": "Deletion mode — click a message to remove it for everyone.",
     "exit_deletion": "Exit (Esc)"
@@ -9323,24 +9315,6 @@
     "fine_tune": "Fine-tune the pointer",
     "defaults": "Back to defaults",
     "defaults_desc": "Pattern, sliders and layout seed."
-  },
-  "blend": {
-    "title": "Blend Import Settings",
-    "default_file": "blend file",
-    "fast": "Fast Preview",
-    "high": "High Fidelity",
-    "apply_modifiers": "Apply Modifiers",
-    "draco": "Draco Compression",
-    "embed_textures": "Embed Textures",
-    "include": "Include",
-    "visible_only": "Visible Only",
-    "selected_only": "Selected Only",
-    "full_scene": "Full Scene",
-    "axis_blender": "Blender Default",
-    "axis_y_up": "Y Up",
-    "output": "Output",
-    "queueing": "Queueing...",
-    "queue": "Queue Conversion"
   },
   "admin_nav": {
     "overview": "Overview",

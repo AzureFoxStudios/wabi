@@ -16,7 +16,6 @@
 
 	export let UserPopoutComponent: any = null;
 	export let EmojiPickerComponent: any = null;
-	export let BlendImportSettingsModalComponent: any = null;
 
 	export let showUserPopout = false;
 	export let popoutUser: User | null = null;
@@ -37,10 +36,6 @@
 	export let forwardMessage: Message | null = null;
 	export let showDeleteConfirm = false;
 	export let messageToDelete: Message | null = null;
-	export let showBlendImportSettings = false;
-	export let blendImportSourcePath = '';
-	export let blendImportFileName = '';
-	export let blendImportSubmitting = false;
 	export let enlargedImage: string | null = null;
 	export let enlargedVideo: string | null = null;
 	export let currentImageGallery: string[] = [];
@@ -78,7 +73,6 @@
 	export let handleAddReaction: (() => void) | undefined = undefined;
 	export let handleTranslate: () => void;
 	export let confirmDeleteMessage: () => void;
-	export let queueBlendImport: (event: CustomEvent<any>) => void | Promise<void>;
 	export let closeEnlargedImage: () => void;
 	export let closeEnlargedVideo: () => void;
 
@@ -181,20 +175,6 @@
 	onConfirm={confirmDeleteMessage}
 	onCancel={() => showDeleteConfirm = false}
 />
-
-{#if BlendImportSettingsModalComponent}
-	<svelte:component
-		this={BlendImportSettingsModalComponent}
-		isOpen={showBlendImportSettings}
-		sourcePath={blendImportSourcePath}
-		fileName={blendImportFileName}
-		isSubmitting={blendImportSubmitting}
-		on:close={() => {
-			if (!blendImportSubmitting) showBlendImportSettings = false;
-		}}
-		on:submit={queueBlendImport}
-	/>
-{/if}
 
 <ImageLightbox imageUrl={enlargedImage} gallery={currentImageGallery} nameOf={sharedFileName} onClose={closeEnlargedImage} />
 <VideoLightbox videoUrl={enlargedVideo} nameOf={sharedFileName} onClose={closeEnlargedVideo} />

@@ -15,7 +15,6 @@
 		formatFileSize,
 		fileExtLabel,
 		isAudio,
-		isBlendFile,
 		getMediaMimeType,
 		isEncryptedAttachment,
 		isEncryptedImageAttachment,
@@ -64,7 +63,6 @@
 	export let onOpenAlbumPreview: (message: Message, fileAttachment: FileAttachment) => void;
 	export let onEnlargeImage: (url: string, gallery?: string[]) => void;
 	export let onEnlargeVideo: (url: string) => void;
-	export let onOpenBlendImportSettings: (sourcePath: string, fileName: string, message?: Message) => void;
 	export let onDownloadAttachment: (fileUrl: string, fileName: string, encryption?: any) => void;
 	export let onImageContextMenu: (event: MouseEvent, message: Message) => void;
 	/**
@@ -322,24 +320,6 @@
 											</button>
 										{/if}
 									</div>
-								{:else if isBlendFile(fileAttachment.fileName)}
-									<div class="gallery-file-item blend-item" class:last-item={index === 3 && moreFiles}>
-										<div class="gallery-file-icon-large file-ext">{fileExtLabel(fileAttachment.fileName)}</div>
-										<div class="gallery-file-overlay">
-											<span class="file-name-truncate">{fileAttachment.fileName}</span>
-											<span class="file-size-small">{fileMeta(fileAttachment.fileName, fileAttachment.fileSize)}</span>
-										</div>
-										<div class="blend-actions">
-											<button class="blend-import-btn" hidden={Boolean(keepReason)} on:click={() => onOpenBlendImportSettings(fileAttachment.fileUrl, fileAttachment.fileName, message)}>
-												{$_('messages.blend.import_settings')}
-											</button>
-										</div>
-										{#if index === 3 && moreFiles}
-											<button type="button" class="more-overlay" aria-label={$_('messages.media.show_more_files', { values: { count: message.files.length - 4 } })} on:click|stopPropagation|preventDefault={() => (allFilesShown = true)}>
-												<span class="more-count">+{message.files.length - 4}</span>
-											</button>
-										{/if}
-									</div>
 								{:else}
 									<a
 										href={getFileUrl(fileAttachment.fileUrl)}
@@ -493,27 +473,6 @@
 								{$_('messages.media.audio_not_supported')}
 							</audio>
 							<div class="media-meta">{fileMeta(message.fileName, message.fileSize, true)}</div>
-						</div>
-					{:else if isBlendFile(message.fileName) && !isEncryptedAttachment(message)}
-						<div class="blend-file-card">
-							<div class="blend-file-head">
-								<span class="file-glyph" aria-hidden="true">
-									<Icon name="file" size={30} stroke={1.5} />
-									<span class="file-glyph__ext">{fileExtLabel(message.fileName)}</span>
-								</span>
-								<div class="file-info">
-									<span class="file-name">{message.fileName}</span>
-									<span class="file-size">{fileMeta(message.fileName, message.fileSize)}</span>
-								</div>
-							</div>
-							<div class="blend-file-actions">
-								<button class="blend-import-btn" hidden={Boolean(keepReason)} on:click={() => message.fileUrl && message.fileName && onOpenBlendImportSettings(message.fileUrl, message.fileName, message)}>
-									{$_('messages.blend.import_settings')}
-								</button>
-								<button class="blend-download-btn" on:click={() => message.fileUrl && message.fileName && onDownloadAttachment(message.fileUrl, message.fileName, message.attachmentEncryption)}>
-									{$_('messages.blend.download')}
-								</button>
-							</div>
 						</div>
 					{:else}
 						<!-- A file is its name, type and size; the card downloads it (§7.19), and a book also opens in the Reader. -->

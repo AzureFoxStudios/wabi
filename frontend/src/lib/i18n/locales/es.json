@@ -449,13 +449,6 @@
       "cannot_decrypt_session": "Este adjunto no se puede descifrar en esta sesión.",
       "decrypt_failed": "No se pudo descifrar este adjunto."
     },
-    "blend": {
-      "queued": "Importación de Blend en cola",
-      "queued_with_id": "Importación de Blend en cola: {id}",
-      "queue_failed": "No se pudo poner en cola la importación de Blend",
-      "import_settings": "Importar ajustes",
-      "download": "Descargar .blend"
-    },
     "media": {
       "click_enlarge": "Clic para ampliar",
       "click_enlarge_with_options": "Clic para ampliar, clic derecho para opciones",
@@ -8137,7 +8130,6 @@
     "deletion_on_btn": "Activar el modo de eliminación",
     "temporary": "Temporal",
     "temp_expires": "Temporal | caduca en {n} min",
-    "queue_failed_status": "No se pudo poner en cola la importación ({status})",
     "deletion_active": "Modo de eliminación activo",
     "deletion_hint": "Modo de eliminación: haz clic en un mensaje para eliminarlo para todos.",
     "exit_deletion": "Salir (Esc)"
@@ -9323,24 +9315,6 @@
     "fine_tune": "Ajustar el puntero",
     "defaults": "Volver a lo predeterminado",
     "defaults_desc": "Patrón, controles y semilla de disposición."
-  },
-  "blend": {
-    "title": "Ajustes de importación de Blend",
-    "default_file": "archivo .blend",
-    "fast": "Vista previa rápida",
-    "high": "Alta fidelidad",
-    "apply_modifiers": "Aplicar modificadores",
-    "draco": "Compresión Draco",
-    "embed_textures": "Incrustar texturas",
-    "include": "Incluir",
-    "visible_only": "Solo visibles",
-    "selected_only": "Solo seleccionados",
-    "full_scene": "Escena completa",
-    "axis_blender": "Predeterminado de Blender",
-    "axis_y_up": "Y hacia arriba",
-    "output": "Salida",
-    "queueing": "Encolando...",
-    "queue": "Encolar conversión"
   },
   "admin_nav": {
     "overview": "Resumen",
