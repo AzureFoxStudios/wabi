@@ -763,7 +763,17 @@ async fn delete_channel(
         Some(noted) => crate::upload_uses::close_files_of_noted_rooms(&operation_state, noted).await,
         None => Default::default(),
     };
+    // After the files: until then the database says where each of them is used.
+    let erased = match closing.get() {
+        Some(noted) => crate::room_erase::finish(&operation_state, &noted.rooms).await,
+        None => Ok(Default::default()),
+    };
     let mut answer = result?;
+    // The rooms are gone either way. When this cannot be read, the answer does not say it.
+    if let Ok(erased) = erased {
+        answer["messagesErased"] = erased.messages.into();
+        answer["stillErasing"] = erased.going_on.into();
+    }
     answer["filesStopped"] = files.stopped.into();
     answer["filesStillUsed"] = files.still_used.into();
     // Tried again when the server starts next.

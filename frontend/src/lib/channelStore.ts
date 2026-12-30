@@ -9,7 +9,7 @@ import type { Channel } from './socket-types';
 import { socket, connected } from './socketConnection';
 import { getSocket } from './socketConnection';
 import { getWabiDB } from '$lib/wabidb';
-import { createChannelApi, deleteChannelApi } from './api';
+import { createChannelApi, deleteChannelApi, type DeletedRoom } from './api';
 import type { NewRoomAccess } from './api/types';
 import { ensureChannelMembership } from './api/channelAccess';
 import { getAuthToken, getStoredDbUserId, getStoredUsername, authSessionGeneration, onAuthSessionCleared } from './authSession';
@@ -243,9 +243,9 @@ export function descendantIds(all: Channel[], channelId: string): Set<string> {
 	return out;
 }
 
-export async function deleteChannel(channelId: string, options: { preserveChildren?: boolean } = {}): Promise<void> {
+export async function deleteChannel(channelId: string, options: { preserveChildren?: boolean } = {}): Promise<DeletedRoom> {
 	try {
-		await deleteChannelApi(channelId, options);
+		const deleted = await deleteChannelApi(channelId, options);
 		const removedIds = descendantIds(get(channels), channelId);
 		removedIds.add(channelId);
 		if (options.preserveChildren) {
@@ -261,6 +261,7 @@ export async function deleteChannel(channelId: string, options: { preserveChildr
 			const fallback = remaining.find((channel) => channel.type !== 'dm' && channel.type !== 'group') || remaining[0];
 			if (fallback) switchChannel(fallback.id);
 		}
+		return deleted;
 	} catch (e) {
 		console.error('[channelStore] Failed to delete channel:', e);
 		throw e;

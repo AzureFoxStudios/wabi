@@ -1,0 +1,219 @@
+//! Deleting a room erases what was in it: its messages, and everything its tools held.
+//! A word that stood everywhere in the room is in nothing the server keeps afterwards,
+//! and the room beside it has lost nothing. All accounts, rooms and texts are made up.
+#[path = "fixtures/private_chat_server.rs"]
+mod private_chat_server;
+#[path = "fixtures/socket_connect.rs"]
+mod socket_connect;
+
+use axum::http::StatusCode;
+use private_chat_server::Server;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use wabi_server::room_erase::finish_pending;
+use wabidb::{
+    domain::{ChannelKind, MemberRole},
+    engine::wabi_store::WabiStore,
+    projections::deleted_rooms,
+};
+
+async fn room(server: &Server, name: &str, kind: ChannelKind) -> String {
+    let id = server.state.wdb.create_channel(name, kind, server.owner, false).await.unwrap();
+    for user in [server.anna, server.ben] {
+        server.state.wdb.add_channel_member(&id, user, MemberRole::Member).await.unwrap();
+    }
+    id
+}
+
+async fn ok(server: &Server, method: &str, path: &str, user: u64, body: Value) -> Value {
+    let (status, answer) = server.call(method, path, user, body).await;
+    assert!(status.is_success(), "{method} {path}: {status} {answer}");
+    answer
+}
+
+/// The first text that stands under one of these names in an answer.
+fn find(value: &Value, names: &[&str]) -> Option<String> {
+    match value {
+        Value::Object(map) => names.iter().find_map(|name| map.get(*name)?.as_str().map(str::to_owned))
+            .or_else(|| map.values().find_map(|value| find(value, names))),
+        Value::Array(list) => list.iter().find_map(|value| find(value, names)),
+        _ => None,
+    }
+}
+
+/// How many messages [`fill`] sends.
+const SAID: u64 = 5;
+
+/// Use every tool of a Project, with this word in everything that it keeps.
+async fn fill(server: &Server, room: &str, word: &str) {
+    let (owner, anna, ben, store) = (server.owner, server.anna, server.ben, &server.state.wdb);
+    let operation = || uuid::Uuid::new_v4().to_string();
+    let first = server.say(room, anna, word).await;
+    store.add_reaction(&first, ben, "👍").await.unwrap();
+    for n in 1..SAID {
+        server.say(room, ben, &format!("{word} {n}")).await;
+    }
+
+    let page = ok(server, "POST", &format!("/wiki/{room}/pages"), owner, json!({"title": word, "body": word})).await;
+    let page = find(&page, &["page_id", "pageId"]).unwrap_or_else(|| panic!("{page}"));
+    store.update_wiki_page(room, &page, word, &format!("{word}, corrected"), owner, "", "page", 0).await.unwrap();
+
+    let forum = format!("/forum/{room}");
+    let thread = ok(server, "POST", &format!("{forum}/threads"), anna, json!({"title": word, "body": word, "tags": [], "category": word})).await;
+    let thread = find(&thread, &["post_id", "postId", "thread_id", "threadId"]).unwrap_or_else(|| panic!("{thread}"));
+    let answer = ok(server, "POST", &format!("{forum}/threads/{thread}/posts"), ben, json!({"body": word})).await;
+    let answer = find(&answer, &["post_id", "postId"]).unwrap_or_else(|| panic!("{answer}"));
+    ok(server, "POST", &format!("{forum}/threads/{thread}/posts/{answer}/vote"), anna, json!({"direction": "up"})).await;
+    ok(server, "POST", &format!("{forum}/threads/{thread}/posts/{answer}/solution"), anna, Value::Null).await;
+    ok(server, "PUT", &format!("{forum}/labels"), owner, json!({"labels": [{"name": word, "about": word}]})).await;
+    ok(server, "POST", &format!("{forum}/threads/{thread}/posts/{thread}/award"), ben, json!({"why": word})).await;
+
+    let work = store.upload_gallery_work(room, word, word, "/uploads/none.png", "image/png", word, false, anna).await.unwrap();
+    store.add_gallery_feedback(room, &work, word, 1.0, 1.0, ben).await.unwrap();
+    let album = store.create_album("channel", room, word, anna).await.unwrap();
+    store.add_item(&album, "/uploads/none.png", word, Some(word), None, None, anna).await.unwrap();
+    store.create_incident(room, word, word, "low", anna).await.unwrap();
+    for board in [format!("channel:{room}"), format!("cad-review:{room}:drawing")] {
+        store.put_whiteboard_doc(&board, &json!({"boardId": board, "version": 1, "elements": [{"id": "a", "text": word}]}).to_string()).await.unwrap();
+    }
+    let call = format!("channel:{room}");
+    store.create_call_session(call.clone(), room.into(), "audio-call".into(), anna, 8, word.into()).await.unwrap();
+    store.join_call_session(call.clone(), anna, format!("user-{anna}"), true).await.unwrap();
+    store.emit_call_signal(call, anna, "offer".into(), None, word.into(), 1).await.unwrap();
+    store.upsert_webhook(room, word, "https://example.org/hook").await.unwrap();
+
+    let project = format!("/projects/{room}");
+    let card = ok(server, "POST", &format!("{project}/tasks"), owner, json!({"operationId": operation(), "title": word, "description": word, "status": "todo", "priority": "medium"})).await;
+    let card = find(&card, &["taskId", "task_id"]).unwrap_or_else(|| panic!("{card}"));
+    ok(server, "POST", &format!("{project}/tasks/{card}/claim"), owner, json!({"expectedRevision": 1})).await;
+    ok(server, "POST", &format!("{project}/decisions"), owner, json!({"operationId": operation(), "question": word, "answer": word, "reason": word})).await;
+    ok(server, "POST", &format!("{project}/reviews"), owner, json!({"operationId": operation(), "title": word, "kind": "artwork", "summary": word})).await;
+    ok(server, "POST", &format!("{project}/handovers"), owner, json!({"operationId": operation(), "taskId": card, "done": word, "left": word})).await;
+    ok(server, "POST", &format!("{project}/automations"), owner, json!({"operationId": operation(), "name": word, "trigger": {"kind": "card_ready"}, "card": {"title": word, "description": word, "priority": "medium"}})).await;
+    ok(server, "POST", &format!("{project}/workroom/me"), owner, json!({"state": "working", "note": word})).await;
+}
+
+/// Where this word stands in what the server keeps: the rows of the database, without
+/// corners that are free again, and the small files beside it. Uploaded files are not
+/// looked at: they stay, and only their links close.
+async fn places_with(server: &Server, word: &str) -> Vec<String> {
+    let copy = tempfile::tempdir().unwrap();
+    let rows = copy.path().join("rows.sqlite3");
+    server.state.wdb.engine().copy_to(rows.clone()).await.unwrap();
+    let mut files = vec![rows];
+    let mut folders = vec![server.dir.path().to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path: PathBuf = entry.unwrap().path();
+            if path.is_file() {
+                files.push(path);
+            } else if !path.ends_with("wabidb") && !path.ends_with("uploads") {
+                folders.push(path);
+            }
+        }
+    }
+    let holds = |path: &PathBuf| std::fs::read(path).unwrap().windows(word.len()).any(|part| part.eq_ignore_ascii_case(word.as_bytes()));
+    files.iter().filter(|path| holds(path)).map(|path| path.file_name().unwrap().to_string_lossy().into_owned()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_word_from_a_deleted_room_is_nowhere_and_its_neighbour_is_whole() {
+    let server = Server::start().await;
+    let (gone, stays) = (room(&server, "one", ChannelKind::Planning).await, room(&server, "two", ChannelKind::Planning).await);
+    fill(&server, &gone, "quokkaphone").await;
+    fill(&server, &stays, "numbatlamp").await;
+    assert_eq!(deleted_rooms::unlisted_tables(server.state.wdb.engine().projection_state()), Vec::<String>::new(), "say in deleted_rooms.rs whether something in them belongs to a room");
+    let before = places_with(&server, "numbatlamp").await;
+    assert_eq!(places_with(&server, "quokkaphone").await, before);
+    assert!(before.len() > 1, "the database and at least the labels: {before:?}");
+
+    let answer = ok(&server, "DELETE", &format!("/channels/{gone}"), server.owner, Value::Null).await;
+    assert_eq!((&answer["messagesErased"], &answer["stillErasing"]), (&json!(SAID), &json!(false)), "{answer}");
+    assert_eq!(places_with(&server, "quokkaphone").await, Vec::<String>::new());
+    assert_eq!(places_with(&server, "numbatlamp").await, before);
+    assert_eq!(server.state.wdb.list_messages_typed(&stays, 50).await.unwrap().len() as u64, SAID);
+
+    // Whoever was let in before the delete comes too late.
+    let store = &server.state.wdb;
+    assert!(store.send_message(&gone, server.anna, "late", false, &[]).await.is_err());
+    assert!(store.create_wiki_page(&gone, "late", "late", server.anna, "", "late", 0).await.is_err());
+    assert!(store.create_forum_thread(&gone, "late", server.anna, Some("late"), None, None).await.is_err());
+    assert!(store.put_whiteboard_doc(&format!("channel:{gone}"), "{}").await.is_err());
+    assert_eq!(places_with(&server, "late").await, Vec::<String>::new());
+    // Its number is not given again: the next room begins empty.
+    assert_ne!(room(&server, "three", ChannelKind::Text).await, gone);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_answer_counts_the_messages_of_every_room_that_went() {
+    let server = Server::start().await;
+    let voice = room(&server, "stage", ChannelKind::Voice).await;
+    let inside = room(&server, "notes", ChannelKind::Text).await;
+    server.state.wdb.update_channel(&inside, &json!({"parent_id": voice}), server.owner).await.unwrap();
+    for n in 0..3 { server.say(&voice, server.anna, &format!("wallaby {n}")).await; }
+    let deleted = server.say(&inside, server.anna, "wallaby, deleted before").await;
+    server.say(&inside, server.ben, "wallaby").await;
+    server.state.wdb.delete_message(&deleted, server.anna).await.unwrap();
+
+    let answer = ok(&server, "DELETE", &format!("/channels/{voice}"), server.owner, Value::Null).await;
+    assert_eq!((&answer["messagesErased"], &answer["stillErasing"]), (&json!(4), &json!(false)), "one was gone already: {answer}");
+    assert_eq!(places_with(&server, "wallaby").await, Vec::<String>::new());
+
+    // A folder that keeps its rooms takes no message along.
+    let folder = room(&server, "folder", ChannelKind::Category).await;
+    let kept = room(&server, "kept", ChannelKind::Text).await;
+    server.state.wdb.update_channel(&kept, &json!({"parent_id": folder}), server.owner).await.unwrap();
+    server.say(&kept, server.anna, "wallaby").await;
+    let answer = ok(&server, "DELETE", &format!("/channels/{folder}?preserve_children=true"), server.owner, Value::Null).await;
+    assert_eq!(answer["messagesErased"], 0, "{answer}");
+    assert_eq!(server.state.wdb.list_messages_typed(&kept, 50).await.unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_after_the_delete_is_made_good_at_the_next_start() {
+    let server = Server::start().await;
+    let gone = room(&server, "gone", ChannelKind::Planning).await;
+    fill(&server, &gone, "quokkaphone").await;
+    // The delete is saved, and nothing after it.
+    server.state.wdb.delete_channel(&gone, server.owner).await.unwrap();
+    let again = server.after_a_crash().await;
+    assert!(places_with(&again, "quokkaphone").await.len() > 1);
+    finish_pending(&again.state).await;
+    assert_eq!(places_with(&again, "quokkaphone").await, Vec::<String>::new());
+    let kept = deleted_rooms::get(again.state.wdb.engine().projection_state(), &gone).unwrap().unwrap();
+    assert_eq!((kept.by_user, kept.messages), (server.owner, SAID));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_breakout_rooms_erases_what_was_said_in_them() {
+    let server = Server::start().await;
+    let voice = room(&server, "stage", ChannelKind::Voice).await;
+    let mut owner = server.socket(server.owner).await;
+    let (_, made) = owner.ask("create-breakout-rooms", json!({"parentChannelId": voice, "roomCount": 2}), &["breakout-rooms-created", "breakout-rooms-error"]).await;
+    let breakout = made["rooms"][0]["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+    server.say(&breakout, server.owner, "quokkaphone").await;
+    server.say(&voice, server.owner, "numbatlamp").await;
+    owner.ask("close-breakout-rooms", json!({"parentChannelId": voice}), &["breakout-rooms-closed", "breakout-rooms-error"]).await;
+    // Nobody waits for this.
+    for _ in 0..100 {
+        if places_with(&server, "quokkaphone").await.is_empty() { break; }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(places_with(&server, "quokkaphone").await, Vec::<String>::new());
+    assert_eq!(places_with(&server, "numbatlamp").await.len(), 1);
+}
+
+/// A private chat ends in its own way (`conversation_erase`), and the same two people can
+/// begin again under the same name.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_private_chat_is_not_noted_as_a_deleted_room() {
+    let server = Server::start().await;
+    let dm = server.dm(server.anna, server.ben).await;
+    server.say(&dm, server.anna, "one").await;
+    server.state.wdb.delete_channel(&dm, server.anna).await.unwrap();
+    assert_eq!(deleted_rooms::get(server.state.wdb.engine().projection_state(), &dm).unwrap(), None);
+    assert_eq!(server.dm(server.anna, server.ben).await, dm);
+    server.say(&dm, server.ben, "two").await;
+    let (status, _) = server.call("DELETE", &format!("/channels/{dm}"), server.owner, Value::Null).await;
+    assert_ne!(status, StatusCode::OK);
+}

@@ -50,7 +50,14 @@ export async function createChannelApi(
 	return (await res.json()) as CreateChannelResponse;
 }
 
-export async function deleteChannelApi(channelId: string, options: { preserveChildren?: boolean } = {}): Promise<void> {
+/** What a deleted room took along. An older server does not say it. */
+export interface DeletedRoom {
+	messagesErased?: number;
+	/** The server goes on with it by itself. */
+	stillErasing?: boolean;
+}
+
+export async function deleteChannelApi(channelId: string, options: { preserveChildren?: boolean } = {}): Promise<DeletedRoom> {
 	const token = getAuthToken();
 	const query = options.preserveChildren ? '?preserve_children=true' : '';
 	const res = await fetchWithTimeout(`${getApiBase()}/api/channels/${encodeURIComponent(channelId)}${query}`, {
@@ -61,4 +68,5 @@ export async function deleteChannelApi(channelId: string, options: { preserveChi
 		const error = await res.json().catch(() => ({}));
 		throw new Error(error.error || `Failed to delete channel: ${res.status}`);
 	}
+	return res.json().catch(() => ({}));
 }

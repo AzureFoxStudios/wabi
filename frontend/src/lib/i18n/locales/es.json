@@ -10563,11 +10563,14 @@
     "confirm_folder": "Eliminar carpeta",
     "confirm_folder_all": "Eliminar carpeta y canales",
     "confirm_folder_keep": "Eliminar carpeta, conservar canales",
-    "gone": "{name} y sus mensajes se quitan para todos. No se puede deshacer.",
-    "gone_with_rooms": "{name} y {count, plural, one {la sala que contiene} other {las # salas que contiene}} se quitan para todos, con sus mensajes. Nadie podrá abrirlas de nuevo en Wabi. No se puede deshacer.",
-    "folder_holds": "{name} contiene {count, plural, one {# canal o sala} other {# canales y salas}}. Puedes conservarlos fuera de la carpeta o eliminarlos con ella.",
+    "gone": "{name} y todo lo escrito ahí se borran para todos. No se puede deshacer.",
+    "gone_group": "{name} y sus mensajes se quitan para todos. No se puede deshacer.",
+    "gone_with_rooms": "{name} y {count, plural, one {la sala que contiene} other {las # salas que contiene}} se borran para todos, con todo lo escrito en ellas. No se puede deshacer.",
+    "folder_holds": "{name} contiene {count, plural, one {# canal o sala} other {# canales y salas}}. Puedes conservarlos fuera de la carpeta o borrarlos con ella, con todo lo escrito en ellos.",
     "folder_empty": "{name} se quita para todos. No se puede deshacer.",
-    "stays": "Los archivos subidos en lo que elimines dejan de abrirse, salvo los que se sigan usando en otro lugar. Queda una copia en el almacenamiento y las copias de seguridad del servidor."
+    "stays": "Los archivos subidos en lo que elimines dejan de abrirse, salvo los que se sigan usando en otro lugar. Queda una copia de ellos en el almacenamiento del servidor. Las copias de seguridad hechas antes lo conservan todo.",
+    "erased": "{count, plural, one {# mensaje borrado} other {# mensajes borrados}}",
+    "still_erasing": "La sala ya no está. El servidor sigue borrando {count, plural, one {# mensaje} other {# mensajes}}."
   },
   "member_ai_placement": {
     "hint": "Primero apruebas tú la IA de cada miembro. Su responsable, el miembro a quien pertenece, solo puede dejarla entrar en salas en las que está, nunca en un espacio humano. Al desactivarlo no entran más; las IA que ya están en salas se quedan hasta que su responsable o el equipo las saque."

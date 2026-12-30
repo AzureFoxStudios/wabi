@@ -26,6 +26,7 @@ pub(crate) mod friends;
 pub mod album_items;
 pub mod album_order;
 pub(crate) mod game_profiles;
+mod deleted_rooms;
 mod group_commands;
 mod keep_times;
 mod message_writes;
@@ -1017,11 +1018,16 @@ impl WabiStore for WdbAdapter {
         // The durable event removes the projection row before run_room
         // returns. An eager projection tombstone here would leave the room
         // hidden if admission rejects a concurrent ownership change.
-        let Some(_ch) = self.get_channel(channel_id).await? else {
+        let Some(channel) = self.get_channel(channel_id).await? else {
             // Unknown or already deleted — nothing to do (idempotent).
             return Ok(());
         };
-        let payload = serde_json::json!({ "channel_id": channel_id });
+        let mut payload = serde_json::json!({ "channel_id": channel_id });
+        // What was in the room goes too (`crate::room_erase`). A private chat was erased
+        // before this (`crate::conversation_erase`), and its id comes back with a new one.
+        if channel.channel_kind != wabidb::domain::ChannelKind::Dm {
+            payload["erase"] = serde_json::json!(wabidb::projections::deleted_rooms::Erase { at_micros: now_micros(), by_user: actor_user_id });
+        }
         self.run_room(
             channel_id,
             actor_user_id,

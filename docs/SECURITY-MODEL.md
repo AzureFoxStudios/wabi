@@ -1728,8 +1728,13 @@ more than 150 KB also makes a copy of at most 960 pixels a side, and the message
 **A deleted room closes its files too** (in `main` since 24 December 2026, built 23 December 2026; chosen by
 the agent, the owner can change it). Every file uploaded in it, or in a room that goes with it, answers 410, unless
 something outside those rooms still uses it. A use whose room is not known counts, and so does an error while looking.
-Office documents count too: their owner still opens them. Nothing is erased by this. Closing breakout rooms deletes them, so
-their files close the same way.
+Office documents count too: their owner still opens them. The bytes of the files stay on the disk. Closing breakout rooms
+deletes them, so their files close the same way.
+
+**What was written in a deleted room is erased** (owner's answer to H2, 30 December 2026): messages and everything the
+room's tools held, from the database, within seconds and also after a stop in between. What stays is listed in
+[the overview](architecture/overview.md#deleting-a-room). Who may delete a room is unchanged, and so is closing breakout
+rooms, which now erases what was said in them.
 
 **A private chat that everybody in it deleted** takes its files with it: they close and their bytes go, whatever the owner's rule
 below says. A file that is used outside the chat, for example forwarded to a room or shown on a page, stays, by the same rules.

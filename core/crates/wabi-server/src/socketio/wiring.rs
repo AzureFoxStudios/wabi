@@ -876,7 +876,12 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
                         let seen = seen_before_closing_breakouts(&socket, &s, &io, &data).await;
                         let _membership = s.app.membership_gate.clone().write_owned().await;
                         on_close_breakout_rooms(socket, data, s, io, seen).await
-                    }, move |closing| async move { crate::upload_uses::close_files_of_noted_rooms(&app, &closing).await; })
+                    }, move |closing| async move {
+                        crate::upload_uses::close_files_of_noted_rooms(&app, &closing).await;
+                        if let Err(error) = crate::room_erase::finish(&app, &closing.rooms).await {
+                            tracing::warn!(%error, "whether the closed breakout rooms are erased cannot be told");
+                        }
+                    })
                 }
             });
 

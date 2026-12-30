@@ -196,6 +196,20 @@ pub fn checked_labels(labels: Vec<Label>) -> Result<Vec<Label>, AppError> {
     Ok(checked)
 }
 
+/// The room was deleted: its labels go, and the awards for what was written there.
+/// Whoever gave one has it back.
+pub(crate) fn forget_room(state: &AppState, channel_id: &str) -> Result<(), AppError> {
+    let forgotten = state.forum_extras.update(|saved| {
+        saved.labels.remove(channel_id);
+        saved.awards.retain(|award| award.channel_id != channel_id);
+    });
+    match forgotten {
+        // Nobody can read them any more either.
+        Err(SidecarError::Unreadable(_)) => Ok(()),
+        done => done.map_err(not_saved),
+    }
+}
+
 pub fn set_labels(state: &AppState, channel_id: &str, labels: Vec<Label>) -> Result<(), AppError> {
     state.forum_extras.update(|saved| {
         if labels.is_empty() {

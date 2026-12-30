@@ -10563,11 +10563,14 @@
     "confirm_folder": "Delete folder",
     "confirm_folder_all": "Delete folder and channels",
     "confirm_folder_keep": "Delete folder, keep channels",
-    "gone": "{name} and its messages are removed for everyone. This can’t be undone.",
-    "gone_with_rooms": "{name} and the {count, plural, one {# room} other {# rooms}} inside it are removed for everyone, with their messages. No one can open them in Wabi again. This can’t be undone.",
-    "folder_holds": "{name} holds {count, plural, one {# channel or room} other {# channels and rooms}}. You can keep them, outside the folder, or delete them with it.",
+    "gone": "{name} and everything written in it are erased for everyone. This can’t be undone.",
+    "gone_group": "{name} and its messages are removed for everyone. This can’t be undone.",
+    "gone_with_rooms": "{name} and the {count, plural, one {# room} other {# rooms}} inside it are erased for everyone, with everything written in them. This can’t be undone.",
+    "folder_holds": "{name} holds {count, plural, one {# channel or room} other {# channels and rooms}}. You can keep them, outside the folder, or erase them with it, with everything written in them.",
     "folder_empty": "{name} is removed for everyone. This can’t be undone.",
-    "stays": "Files uploaded in what you delete stop opening, except any that something elsewhere still uses. A copy stays in the server’s storage and backups."
+    "stays": "Files uploaded in what you delete stop opening, except any that something elsewhere still uses. A copy of them stays in the server’s storage. Backups made before still have everything.",
+    "erased": "{count, plural, one {# message} other {# messages}} erased",
+    "still_erasing": "The room is gone. The server is still erasing its {count, plural, one {# message} other {# messages}}."
   },
   "member_ai_placement": {
     "hint": "You approve each member's AI first. Its keeper, the member it belongs to, can let it only into rooms the keeper is in, never into a human space. Turning this off stops new placements; AIs already in rooms stay until their keeper or staff take them out."

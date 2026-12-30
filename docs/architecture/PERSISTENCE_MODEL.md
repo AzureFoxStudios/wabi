@@ -118,6 +118,9 @@ others, and one that another program has turned into a file with `auto_vacuum`. 
 copies stay, and the log of the server says so once. A page that does not add up is never
 written to (test: `store::gaps::tests::a_file_with_pages_of_another_kind_is_left_alone`).
 
+A room that is deleted takes everything in it along, in the same way, in steps
+(`projections/deleted_rooms.rs`; [overview](overview.md#deleting-a-room)).
+
 What a delete does not reach:
 
 - backups and copies that were made before,

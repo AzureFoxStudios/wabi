@@ -177,8 +177,8 @@ export function deleteConfirmCopy(
 	const kind = noun === 'voice room' ? 'voice' : noun;
 	const values = { name: noun === 'channel' ? `#${name}` : `“${name}”`, count };
 	const keeps = noun === 'folder' && count > 0;
-	const what = noun === 'folder' ? (keeps ? 'folder_holds' : 'folder_empty') : count > 0 ? 'gone_with_rooms' : 'gone';
-	const message = t(`delete_room.${what}`, { values });
+	const gone = noun === 'group' ? 'gone_group' : count > 0 ? 'gone_with_rooms' : 'gone';
+	const message = t(`delete_room.${noun === 'folder' ? (keeps ? 'folder_holds' : 'folder_empty') : gone}`, { values });
 	return {
 		title: t(`delete_room.title_${kind}`),
 		// Private groups have rules of their own for what is left behind.
@@ -186,6 +186,12 @@ export function deleteConfirmCopy(
 		confirm: t(keeps ? 'delete_room.confirm_folder_all' : `delete_room.confirm_${kind}`),
 		secondary: keeps ? t('delete_room.confirm_folder_keep') : null
 	};
+}
+
+/** What a deleted room took along, in a few words. Null when it held no message, or an older server does not say. */
+export function deletedRoomWords(deleted: { messagesErased?: number; stillErasing?: boolean }, t: Translate): string | null {
+	const count = deleted.messagesErased ?? 0;
+	return count > 0 ? t(deleted.stillErasing ? 'delete_room.still_erasing' : 'delete_room.erased', { values: { count } }) : null;
 }
 
 /** Center-stage views that belong to the selected channel (folio group "This channel", §7.10). */

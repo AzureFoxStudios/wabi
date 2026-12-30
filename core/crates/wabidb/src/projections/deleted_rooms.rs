@@ -83,7 +83,7 @@ pub(crate) fn note(state: &ProjectionState, room: &str, seq: u64, erase: &Erase)
     state.insert(TO_ERASE, room, b"")
 }
 
-/// Erase the next part of a deleted room. When nothing was left, [`is_left`] says so.
+/// Erase the next part of a deleted room. [`is_left`] says whether it was the last.
 pub fn erase_some(room: &str) -> EventToWrite {
     EventToWrite { stream_id: TABLE.into(), event_type: ERASED.into(), payload: room.as_bytes().to_vec() }
 }
@@ -125,12 +125,14 @@ impl Projection for DeletedRoomsProjection {
         if !is_left(state, room)? {
             return Ok(());
         }
-        let rows = match messages::erase_first(state, room)? {
-            0 => erase_first(state, room)?,
-            messages => messages,
-        };
-        if rows == 0 {
-            state.remove(TO_ERASE, room.as_bytes())?;
+        let mut rows = messages::erase_first(state, room)?;
+        // Fewer than one step takes: these were the last. So a small room is done in one.
+        if rows < messages::MOST_AT_ONCE {
+            let others = erase_first(state, room)?;
+            rows += others;
+            if others < ROWS_AT_ONCE {
+                state.remove(TO_ERASE, room.as_bytes())?;
+            }
         }
         // The log beside the database still has the pages as they were.
         state.erase(|_| Ok(rows)).map(drop)

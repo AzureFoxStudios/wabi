@@ -26,6 +26,7 @@ import {
 	FOOT_LAYOUT,
 	channelNoun,
 	deleteConfirmCopy,
+	deletedRoomWords,
 	roomsBelow
 } from './channelSidebarHelpers';
 import { IntlMessageFormat } from 'intl-messageformat';
@@ -338,12 +339,12 @@ describe('channelNoun + deleteConfirmCopy (the confirm names what is deleted)', 
 		expect(channelNoun(undefined)).toBe('channel');
 	});
 
-	const stays = 'Files uploaded in what you delete stop opening, except any that something elsewhere still uses. A copy stays in the server’s storage and backups.';
+	const stays = 'Files uploaded in what you delete stop opening, except any that something elsewhere still uses. A copy of them stays in the server’s storage. Backups made before still have everything.';
 
 	test('a voice room or group is never called a channel', () => {
 		const room = deleteConfirmCopy('voice room', 'Studio lounge', 0, t);
 		expect(room.title).toBe('Delete this voice room?');
-		expect(room.message).toBe(`“Studio lounge” and its messages are removed for everyone. This can’t be undone. ${stays}`);
+		expect(room.message).toBe(`“Studio lounge” and everything written in it are erased for everyone. This can’t be undone. ${stays}`);
 		expect(room.confirm).toBe('Delete voice room');
 		expect(`${room.title} ${room.message} ${room.confirm}`).not.toMatch(/channel|#/);
 		expect(deleteConfirmCopy('group', 'Weekend crew', 0, t).confirm).toBe('Delete group');
@@ -351,7 +352,7 @@ describe('channelNoun + deleteConfirmCopy (the confirm names what is deleted)', 
 	});
 
 	test('channels keep the # name; folders offer to keep their channels', () => {
-		expect(deleteConfirmCopy('channel', 'general', 0, t).message).toBe(`#general and its messages are removed for everyone. This can’t be undone. ${stays}`);
+		expect(deleteConfirmCopy('channel', 'general', 0, t).message).toBe(`#general and everything written in it are erased for everyone. This can’t be undone. ${stays}`);
 		const folder = deleteConfirmCopy('folder', 'Field projects', 2, t);
 		expect(folder.secondary).toBe('Delete folder, keep channels');
 		expect(folder.confirm).toBe('Delete folder and channels');
@@ -376,14 +377,25 @@ describe('channelNoun + deleteConfirmCopy (the confirm names what is deleted)', 
 		expect(deleteConfirmCopy('voice room', 'Studio', 1, t).message).toContain('the 1 room inside it');
 	});
 
+	test('afterwards it says how many messages went, and when some are still going', () => {
+		expect(deletedRoomWords({ messagesErased: 312, stillErasing: false }, t)).toBe('312 messages erased');
+		expect(deletedRoomWords({ messagesErased: 1, stillErasing: false }, t)).toBe('1 message erased');
+		expect(deletedRoomWords({ messagesErased: 900_000, stillErasing: true }, t)).toBe('The room is gone. The server is still erasing its 900,000 messages.');
+		// A folder has none, and an older server does not say it.
+		expect(deletedRoomWords({ messagesErased: 0, stillErasing: false }, t)).toBeNull();
+		expect(deletedRoomWords({}, t)).toBeNull();
+	});
+
 	test('both places that delete a room ask with these words, in every language', () => {
 		for (const file of ['../ChannelSidebar.svelte', '../admin/ChannelAccessPanel.svelte']) {
 			expect(readFileSync(new URL(file, import.meta.url), 'utf8')).toMatch(/deleteConfirmCopy\([\s\S]*roomsBelow\(\$channels, /);
 		}
 		for (const words of Object.values(locales)) {
 			expect(Object.keys(words.delete_room).sort()).toEqual(Object.keys(en.delete_room).sort());
-			for (const text of Object.values(words.delete_room)) expect(text).not.toMatch(/erased|permanent|private/i);
-			for (const key of ['gone_with_rooms', 'folder_holds'] as const) expect(new IntlMessageFormat(words.delete_room[key], 'en').format({ name: 'Studio', count: 3 })).toContain('3');
+			for (const text of Object.values(words.delete_room)) expect(text).not.toMatch(/permanent|private/i);
+			// Nothing of a group is erased when it is removed.
+			expect(words.delete_room.gone_group).not.toMatch(/erased/i);
+			for (const key of ['gone_with_rooms', 'folder_holds', 'erased', 'still_erasing'] as const) expect(new IntlMessageFormat(words.delete_room[key], 'en').format({ name: 'Studio', count: 3 })).toContain('3');
 		}
 	});
 });

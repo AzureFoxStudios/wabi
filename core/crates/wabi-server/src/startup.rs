@@ -671,6 +671,17 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
         });
     }
 
+    // What deleted rooms held, as far as the delete itself did not erase it.
+    let erasing = state.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            crate::room_erase::finish_pending(&erasing).await;
+        }
+    });
+
     // Initialize the Tailcat private-access transport: load persisted
     // settings and auto-respawn the listener if it was enabled before a
     // restart. Disabled (the default) = no subprocess, zero footprint.

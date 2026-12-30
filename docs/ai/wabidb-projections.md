@@ -71,6 +71,7 @@ writes over a row that it cannot read. `wabidb-cli check` names all such rows.
 | `room_writes` | The same for messages and reactions. A message id that belongs to another room. A reaction on a message that is not there. |
 | `call_sessions::preflight_room_writes` | A call that moves to another room, or a call event for a session nobody began. |
 | `room_placement::preflight_command` | An owner change that does not follow the one before (`epoch`). |
+| `deleted_rooms::preflight` | A change in a room that was deleted, whatever let it in before. Only a call that was still on there may end. |
 | `auth_revocations`, `recovery_codes` | A sign-out that would become weaker, a recovery code that was used before. |
 | `users::preflight_command` | A name that another account has, or one that looks like it. |
 
@@ -89,6 +90,9 @@ server.
    to it: some streams are the room, some are not.
 4. Rows of more than a few hundred bytes: the name into `LONG_ROWS` in `store/schema.rs`, before
    the table exists anywhere.
-5. What happens to the rows when their room, or their author, is deleted?
+5. Does a row belong to a room? Then its table goes into `IN_A_ROOM` in
+   `projections/deleted_rooms.rs`, with the way to find the rows of one room, and otherwise into
+   `NOT_IN_A_ROOM`. The server's test `room_erase_contract` fails for a table that is in neither.
+   What happens to the rows when their author is deleted?
 6. Does it name uploads? `projections/upload_uses.rs` has to find them, or the files are deleted
    while somebody still uses them.

@@ -63,6 +63,8 @@ Use SQLite's own tools on the file only while no server runs, or `wabidb-cli`
 | `channel_membership_versions` | room id | The number of the last change of its members. |
 | `module_events` | – | Events of domain modules ([DOMAIN_MODULES.md](DOMAIN_MODULES.md)). Only when a server has some. |
 | `server_notes` | list and name | Small documents that only the server understands, as JSON: the devices, keys and rooms of the experimental encryption, and who deleted which direct chat (`projections/server_notes.rs` names the lists). |
+| `deleted_rooms` | room id | A line for each room that somebody deleted: when, by whom, in which change, and how many messages it held. No name and no text. It stays, so that nothing is written into such a room again. |
+| `rooms_to_erase` | room id | Deleted rooms of which something may still be stored. No value. |
 | every other one | `k` | A projection's table: keys and values as bytes, `k` and `v`. It is made when something is stored in it for the first time. |
 
 The row number of a message is the number of its room and, below that, a running number in

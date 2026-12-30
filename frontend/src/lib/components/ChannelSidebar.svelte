@@ -66,7 +66,7 @@
 		withoutEmptyFolders,
 		channelNoun,
 		communityUnreadIds,
-		deleteConfirmCopy,
+		deleteConfirmCopy, deletedRoomWords,
 		roomsBelow,
 		dmRowLabel,
 		formatBadge,
@@ -1025,8 +1025,9 @@
 		deletingChannel = true;
 		deleteChannelError = '';
 		try {
-			await deleteChannel(channelToDelete);
+			const words = deletedRoomWords(await deleteChannel(channelToDelete), $_);
 			showDeleteConfirm = false;
+			if (words) showToast(words);
 		} catch (error) {
 			deleteChannelError = error instanceof Error ? error.message : $_('chan_sidebar.err_delete_channel');
 		} finally {
