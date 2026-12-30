@@ -4,7 +4,8 @@
 //
 // Two kinds of data folder: one SQLite file (`wabi.sqlite3`), and the one of the
 // versions before it, which kept a log with two files beside it. The same row
-// has the same name and the same fingerprint in both.
+// has the same name and the same fingerprint in both, and so has a message,
+// whichever form it is stored in.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -22,13 +23,16 @@ const databaseOf = home => inOneFile(home) ? `${engine(home)}/wabi.sqlite3` : `$
 const snapshotOf = home => `${engine(home)}/projections/snapshot.json`;
 /** What the server notes about the file itself, and what a version with a log kept only to find messages by. */
 const NOTES = ['about', 'read_model_meta', 'applied_commit_seq'];
+const TABLES_OF_MESSAGES = ['messages', 'message_versions', 'message_rooms', 'deleted_messages'];
 const WAYS_TO_FIND = ['messages_by_channel', 'messages_by_author', 'messages_by_channel_time', 'message_by_id_v1', 'events'];
 
 /** `table key` -> fingerprint of the row. */
 export async function storedRows(home) {
 	const rows = new Map(), database = new DatabaseSync(databaseOf(home), { readOnly: true }), withColumns = [];
 	const add = (table, key, value) => rows.set(`${table} ${Buffer.from(key).toString('latin1').replace(/[^\x20-\x7e]+/g, '~')} ${print(key)}`, print(value));
-	for (const { name } of database.prepare("select name from sqlite_master where type = 'table'").all()) if (!NOTES.includes(name)) {
+	// Each with the one before it in its room, so that another order is another row.
+	for (const { room, id, ...message } of messagesIn(database)) add('messages', Buffer.from(`${room}\n${id}`), JSON.stringify(message));
+	for (const { name } of database.prepare("select name from sqlite_master where type = 'table'").all()) if (![...NOTES, ...TABLES_OF_MESSAGES].includes(name)) {
 		withColumns.push(name);
 		for (const row of database.prepare(`select * from "${name}"`).iterate()) {
 			if (Object.keys(row).join() === 'k,v') add(name, row.k, row.v);
@@ -40,7 +44,7 @@ export async function storedRows(home) {
 	if (inOneFile(home)) return rows;
 	const snapshot = JSON.parse(await readFile(snapshotOf(home), 'utf8'));
 	// A server that is older than the database beside its log may still have the rooms of that day in here. Nobody reads them.
-	for (const [table, entries] of snapshot.indexes) if (!WAYS_TO_FIND.includes(table) && !withColumns.includes(table)) for (const { key, value } of entries) {
+	for (const [table, entries] of snapshot.indexes) if (![...WAYS_TO_FIND, ...TABLES_OF_MESSAGES, ...withColumns].includes(table)) for (const { key, value } of entries) {
 		if (typeof key !== 'string' || typeof value !== 'string') throw new Error(`snapshot.json has a form this file does not know (${table}); teach it before trusting the comparison`);
 		add(table, Buffer.from(key, 'hex'), Buffer.from(value, 'hex'));
 	}
@@ -140,14 +144,48 @@ export function roomsAndPeople(home) {
 
 /** Of these messages, those that a STOPPED copy does not hold with the text they were sent with. */
 export function notStored(home, messages) {
-	const database = new DatabaseSync(databaseOf(home), { readOnly: true });
-	const find = database.prepare('select record from messages where message_id = ?');
-	const lost = messages.filter(({ id, text }) => { const row = find.get(id); return !row || !Buffer.from(row.record).includes(Buffer.from(text)); });
-	database.close();
-	return lost;
+	const there = new Map(messagesOf(home).map(({ id, text }) => [id, text]));
+	return messages.filter(({ id, text }) => !there.get(id)?.includes(text));
 }
 
-/** A message as the versions with a log stored it (`projections/messages.rs`, layouts 1 and 2 of `MESG`). */
+/** Every message of a STOPPED copy, room by room in the order of its pages. */
+export function messagesOf(home) {
+	const database = new DatabaseSync(databaseOf(home), { readOnly: true }), found = [...messagesIn(database)];
+	database.close();
+	return found;
+}
+function* messagesIn(database) {
+	const rows = statement => { const prepared = database.prepare(statement); prepared.setReadBigInts(true); return prepared.iterate(); };
+	const today = database.prepare("select 1 from sqlite_master where name = 'message_rooms'").get();
+	const rooms = today && new Map([...rows('select no, id from message_rooms')].map(({ no, id }) => [no, id]));
+	const found = rooms ? rows(`select n, id, author, created, edited, flags, body, rest, null as at from messages
+		union all select n, id, author, created, null, 0, null, null, at from deleted_messages order by n`)
+		: rows(`select record from messages left join (select channel_id, message_id, min(key) as place from message_versions group by channel_id, message_id) using (channel_id, message_id) order by place`);
+	const last = new Map();
+	for (const row of found) {
+		const message = rooms ? messageOfToday(row, rooms) : messageOfBefore(decodeMessage(Buffer.from(row.record)));
+		yield { ...message, after: last.get(message.room) ?? null };
+		last.set(message.room, message.id);
+	}
+}
+/** What stays of a deleted message is who wrote it and when, and when it was deleted. */
+const kept = ({ room, id, author, created, deleted, ...rest }) => ({ room, id, author: String(author), created: String(created), ...deleted === undefined ? rest : { deleted: String(deleted) } });
+/** `core/crates/wabidb/src/store/messages.rs`: the number of the room is in the number of the row. */
+function messageOfToday({ n, id, author, created, edited, flags, body, rest, at }, rooms) {
+	const { files = [], reply_to = null, gif = null, emoji = null, emoji_name = null, entities = null, device = '', ...unknown } = JSON.parse(rest ?? '{}');
+	if (Object.keys(unknown).length) throw new Error(`a message has something this file does not know (${Object.keys(unknown)}); teach it before trusting the comparison`);
+	return kept({
+		room: rooms.get(n >> 34n), id: typeof id === 'string' ? id : `msg_${Buffer.from(id).toString('hex')}`, author, created, ...at !== null && { deleted: at },
+		device, text: body, edited: edited === null ? null : String(edited), spoiler: Boolean(flags & 1n), pinned: Boolean(flags & 2n),
+		files: files.map(({ file_url, file_name, file_size }) => [file_url, file_name, file_size]), answers: reply_to, gif, emoji, emojiName: emoji_name, marked: entities
+	});
+}
+const messageOfBefore = ({ room, id, author, created, device, text, edited, deleted, spoiler, files, pinned = false, answers = null, gif = null, emoji = null, emojiName = null, marked = null }) => kept({
+	room, id, author, created, ...deleted && { deleted: edited ?? created }, device, text, edited: edited === null ? null : String(edited), spoiler, pinned,
+	files: files.map(({ url, name, size }) => [url, name, Number(size)]), answers, gif, emoji, emojiName, marked
+});
+
+/** The record of a message in the versions with a log and in layout 1 of the one file (`import/old_messages.rs`, versions 1 and 2 of `MESG`). */
 export function decodeMessage(bytes) {
 	const marked = bytes.subarray(0, 10).every(byte => byte === 0xff), version = marked ? bytes[14] : 1;
 	if (marked && bytes.toString('latin1', 10, 14) !== 'MESG' || ![1, 2].includes(version)) throw new Error('a message in a form this file does not know; teach it before trusting the comparison');
@@ -163,15 +201,7 @@ export function decodeMessage(bytes) {
 	};
 }
 /** The ids of the messages that a STOPPED copy deleted since `moment` (milliseconds since 1970). */
-export function deletedSince(home, moment) {
-	const database = new DatabaseSync(databaseOf(home), { readOnly: true }), ids = [];
-	for (const { record } of database.prepare('select record from messages').iterate()) {
-		const { id, deleted, edited } = decodeMessage(Buffer.from(record));
-		if (deleted && edited !== null && edited >= BigInt(moment) * 1000n) ids.push(id);
-	}
-	database.close();
-	return ids;
-}
+export const deletedSince = (home, moment) => messagesOf(home).filter(({ deleted }) => deleted !== undefined && BigInt(deleted) >= BigInt(moment) * 1000n).map(({ id }) => id);
 
 /** What is gone, changed or new between two copies, counted by table, with a few examples. */
 export function storedDifferences(before, after) {

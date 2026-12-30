@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     projections::{
         message_lookup::{self, tests::record},
-        messages::{encode_record, ChannelMessagesCleared, MessageRecord},
+        messages::{cleared, created, deleted, edited, pinned},
         reactions::{self, Reaction},
         room_placement::{self, RoomPlacementRecord},
     },
@@ -34,6 +34,16 @@ fn command(events: Vec<EventToWrite>, condition: Option<RoomOwnerPrecondition>) 
     }
 }
 
+/// Somebody adds a reaction, or takes it back.
+fn react(added: bool, id: &str) -> EventToWrite {
+    let (kind, stream) = if added {
+        ("reaction_added", format!("reactions:{id}"))
+    } else {
+        ("reaction_removed", format!("reactions:{id}:thumbsup:removed"))
+    };
+    event(kind, &stream, reactions::encode_reaction(&reaction(id)))
+}
+
 fn reaction(id: &str) -> Reaction {
     Reaction {
         message_id: id.into(),
@@ -59,16 +69,11 @@ async fn a_waiting_command_sees_the_message_of_the_one_before_it() {
     let dir = tempfile::tempdir().unwrap();
     let engine = WabiDbEngine::open(config(dir.path())).await.unwrap();
     let row = record("ch_a", "msg_a");
-    let write = |kind, stream, payload| engine.run_command(command(vec![event(kind, stream, payload)], None));
-    let (created, rebound, reacted) = tokio::join!(
-        write("message_created", "ch_a", encode_record(&row)),
-        write("message_created", "ch_b", encode_record(&record("ch_b", "msg_a"))),
-        write("reaction_added", "reactions:msg_a", reactions::encode_reaction(&reaction("msg_a"))),
-    );
-    assert_eq!(created.unwrap().commit_seq, 1);
-    assert!(
-        matches!(rebound, Err(WabiError::Validation { command, .. }) if command == "room_owner_precondition")
-    );
+    let write = |change| engine.run_command(command(vec![change], None));
+    let (sent, elsewhere, reacted) =
+        tokio::join!(write(created(&row)), write(created(&record("ch_b", "msg_a"))), write(react(true, "msg_a")));
+    assert_eq!(sent.unwrap().commit_seq, 1);
+    assert!(elsewhere.unwrap_err().to_string().contains("there is a message msg_a already"));
     assert_eq!(reacted.unwrap().commit_seq, 2, "the refused one took no number");
     let check = |engine: &WabiDbEngine| {
         let state = engine.projection_state();
@@ -89,14 +94,17 @@ async fn a_waiting_command_sees_the_message_of_the_one_before_it() {
 async fn a_deleted_message_cannot_be_edited() {
     let dir = tempfile::tempdir().unwrap();
     let engine = WabiDbEngine::open(config(dir.path())).await.unwrap();
-    let row = record("ch_a", "msg_a");
-    let write = |kind, row: &MessageRecord| engine.run_command(command(vec![event(kind, "ch_a", encode_record(row))], None));
-    write("message_created", &row).await.unwrap();
-    write("message_edited", &row).await.unwrap();
-    write("message_deleted", &MessageRecord { is_deleted: true, ..row.clone() }).await.unwrap();
+    let write = |change| engine.run_command(command(vec![change], None));
+    write(created(&record("ch_a", "msg_a"))).await.unwrap();
+    write(edited("ch_a", "msg_a", "another text", 2)).await.unwrap();
+    write(deleted("ch_a", &["msg_a".into()], 3, 1)).await.unwrap();
     let left = message_lookup::get(engine.projection_state(), "msg_a").unwrap();
-    let refused = write("message_edited", &row).await.unwrap_err();
-    assert!(refused.to_string().contains("a deleted message cannot be edited"), "{refused}");
+    for late in [edited("ch_a", "msg_a", "the text", 4), pinned("ch_a", "msg_a", true)] {
+        let refused = write(late).await.unwrap_err();
+        assert!(matches!(refused, WabiError::NotFound { .. }), "{refused}");
+    }
+    // Nor does it come back when it is sent once more.
+    write(created(&record("ch_a", "msg_a"))).await.unwrap_err();
     assert_eq!(message_lookup::get(engine.projection_state(), "msg_a").unwrap(), left);
     assert_eq!(engine.applied_commit_seq(), 3);
 }
@@ -109,12 +117,7 @@ async fn durable_message_writes_cannot_omit_or_substitute_an_actual_room_guard()
         .unwrap();
     let row = record("ch_actual", "msg_a");
     engine
-        .run_command(
-            command(
-                vec![event("message_created", "ch_actual", encode_record(&row))],
-                None,
-            ),
-        )
+        .run_command(command(vec![created(&row)], None))
         .await
         .unwrap();
     for (room, owner) in [("ch_actual", "site-b"), ("ch_other", "site-a")] {
@@ -141,48 +144,27 @@ async fn durable_message_writes_cannot_omit_or_substitute_an_actual_room_guard()
             .unwrap();
     }
     let before = engine.applied_commit_seq();
-    let payloads = [
-        (
-            "message_created",
-            "ch_actual",
-            encode_record(&record("ch_actual", "msg_new")),
-        ),
-        ("message_edited", "ch_actual", encode_record(&row)),
-        ("message_deleted", "ch_actual", encode_record(&row)),
-        (
-            "channel_messages_cleared",
-            "ch_actual",
-            serde_json::to_vec(&ChannelMessagesCleared {
-                channel_id: "ch_actual".into(),
-                cleared_at_micros: 2,
-            })
-            .unwrap(),
-        ),
-        (
-            "reaction_added",
-            "reactions:msg_a",
-            reactions::encode_reaction(&reaction("msg_a")),
-        ),
-        (
-            "reaction_removed",
-            "reactions:msg_a:thumbsup:removed",
-            reactions::encode_reaction(&reaction("msg_a")),
-        ),
+    let changes = [
+        created(&record("ch_actual", "msg_new")),
+        edited("ch_actual", "msg_a", "another text", 2),
+        pinned("ch_actual", "msg_a", true),
+        deleted("ch_actual", &["msg_a".into()], 2, 1),
+        cleared("ch_actual", 2),
+        react(true, "msg_a"),
+        react(false, "msg_a"),
     ];
-    for (kind, stream, payload) in payloads {
+    for change in changes {
         for condition in [
             None,
             Some(guard("ch_other", "site-a")),
             Some(guard("ch_actual", "site-a")),
             Some(guard("ch_actual", "site-b")),
         ] {
-            let error = engine
-                .run_command(command(vec![event(kind, stream, payload.clone())], condition))
-                .await
-                .unwrap_err();
+            let error = engine.run_command(command(vec![change.clone()], condition)).await.unwrap_err();
             assert!(
                 matches!(error, WabiError::Validation { command, .. } if command == "room_owner_precondition"),
-                "{kind}"
+                "{}",
+                change.event_type
             );
         }
     }
@@ -199,11 +181,7 @@ async fn durable_message_writes_cannot_omit_or_substitute_an_actual_room_guard()
             })
             .unwrap(),
         );
-        let write = event(
-            "message_created",
-            "ch_other",
-            encode_record(&record("ch_other", "msg_other")),
-        );
+        let write = created(&record("ch_other", "msg_other"));
         let events = if placement_first {
             vec![placement, write]
         } else {
@@ -242,38 +220,11 @@ async fn removed_reaction_stays_removed_after_a_restart() {
     };
     let dir = tempfile::tempdir().unwrap();
     let engine = WabiDbEngine::open(config(dir.path())).await.unwrap();
-    for (kind, stream, payload) in [
-        (
-            "message_created",
-            "ch_a",
-            encode_record(&record("ch_a", "msg_a")),
-        ),
-        (
-            "reaction_added",
-            "reactions:msg_a",
-            reactions::encode_reaction(&reaction("msg_a")),
-        ),
-    ] {
-        engine
-            .run_command(command(vec![event(kind, stream, payload)], None))
-            .await
-            .unwrap();
-    }
+    let write = |change| engine.run_command(command(vec![change], None));
+    write(created(&record("ch_a", "msg_a"))).await.unwrap();
+    write(react(true, "msg_a")).await.unwrap();
     assert_eq!(list(&engine), vec![reaction("msg_a")]);
-
-    engine
-        .run_command(
-            command(
-                vec![event(
-                    "reaction_removed",
-                    "reactions:msg_a:thumbsup:removed",
-                    reactions::encode_reaction(&reaction("msg_a")),
-                )],
-                None,
-            ),
-        )
-        .await
-        .unwrap();
+    write(react(false, "msg_a")).await.unwrap();
     assert!(list(&engine).is_empty(), "live read after removal");
 
     drop(engine);

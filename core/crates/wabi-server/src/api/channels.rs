@@ -285,7 +285,7 @@ async fn apply_to_one_channel(state: &AppState, _guard: &tokio::sync::RwLockWrit
     };
     let previous_label = retention_label(state, channel_id).await;
     crate::api::retention_policy::compact_empty_epochs(&state.config.data_dir, channel_id, |from, through| {
-        Ok(!wabidb::projections::messages::MessagesProjection::list_messages_in_time_range(
+        Ok(!wabidb::projections::messages::MessagesProjection::list_messages_made(
             &state.wdb.engine().projection_state(), channel_id, from, through, 1,
         )?.is_empty())
     }).map_err(|e| AppError::Internal(format!("compact retention history: {e}")))?;

@@ -1,6 +1,6 @@
 //! The tables, and how a file says which build it belongs to.
 
-use super::sql_error;
+use super::{messages, sql_error};
 use crate::error::{Result, WabiError};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
@@ -9,10 +9,13 @@ use std::sync::Arc;
 /// "WABI". Tells a database of ours from any other SQLite file.
 const APPLICATION_ID: i64 = 0x5741_4249;
 
-/// The layout of the tables below (`PRAGMA user_version`). A build opens files
-/// up to its own number and brings older ones up to it; a file of a newer build
-/// is refused and not touched.
-pub(crate) const SCHEMA_VERSION: i64 = 1;
+/// The layout of the tables with columns of their own (`PRAGMA user_version`). A
+/// build opens files up to its own number and brings older ones up to it; a file
+/// of a newer build is refused and not touched.
+///
+/// 1: messages as the versions with a log had them (`import::old_messages`).
+/// 2: each message is one row (`messages`).
+pub(crate) const SCHEMA_VERSION: i64 = 2;
 
 /// The row of `about` that names the root key (`engine::check_root_key`).
 pub(crate) const ROOT_KEY_NAME: &str = "root_key";
@@ -28,14 +31,7 @@ pub(crate) const MAX_COMMIT_SEQ: u64 = 1 << 62;
 /// `seq` is the number of the last change; it is written in the same
 /// transaction as the change, so it never says more than the tables hold.
 ///
-/// `messages`: the latest version of each message. `key` is the length-prefixed
-/// channel id followed by the length-prefixed message id. The channel is part of
-/// the key because very old rooms may share a message id.
-///
-/// `message_versions`: the same messages in the order they were written. `key`
-/// is the length-prefixed channel id, the time it was made and the number of the
-/// change (both big-endian), then the length-prefixed message id. An edit or a
-/// delete replaces the row, so old text is not kept.
+/// `messages` and what belongs to it: see [`messages::TABLES`].
 ///
 /// `channels`: one row per channel; `record` is `domain::Channel` as JSON.
 ///
@@ -50,22 +46,6 @@ CREATE TABLE about (
     name TEXT PRIMARY KEY,
     value NOT NULL
 ) WITHOUT ROWID;
-CREATE TABLE messages (
-    key BLOB PRIMARY KEY,
-    channel_id TEXT NOT NULL,
-    message_id TEXT NOT NULL,
-    author_user_id INTEGER NOT NULL,
-    record BLOB NOT NULL
-) WITHOUT ROWID;
-CREATE INDEX messages_by_id ON messages (message_id);
-CREATE INDEX messages_by_author ON messages (author_user_id);
-CREATE TABLE message_versions (
-    key BLOB PRIMARY KEY,
-    channel_id TEXT NOT NULL,
-    message_id TEXT NOT NULL,
-    record BLOB NOT NULL
-) WITHOUT ROWID;
-CREATE INDEX message_versions_by_message ON message_versions (channel_id, message_id);
 CREATE TABLE channels (
     key BLOB PRIMARY KEY,
     record BLOB NOT NULL
@@ -87,11 +67,14 @@ CREATE TABLE channel_membership_versions (
 pub(crate) const LATEST_TIME: &str = "latest_time";
 
 /// Names a projection cannot use for a table of its own.
-const OWN_TABLES: [&str; 7] = [
+const OWN_TABLES: [&str; 9] = [
     "about",
     // `domain_modules`
     "module_events",
+    "message_rooms",
     "messages",
+    "deleted_messages",
+    // Layout 1.
     "message_versions",
     "channels",
     "channel_members",
@@ -147,6 +130,8 @@ pub(crate) struct TableSql {
     pub create: Box<str>,
     pub put: Box<str>,
     pub remove: Box<str>,
+    /// Every row with `?1 <= k` and `k < ?2`.
+    pub remove_range: Box<str>,
     pub read: ReadSql,
 }
 
@@ -173,14 +158,15 @@ impl TableSql {
             )
             .into_boxed_str(),
             remove: format!("DELETE FROM \"{name}\" WHERE k = ?1").into_boxed_str(),
+            remove_range: format!("DELETE FROM \"{name}\" WHERE k >= ?1 AND k < ?2").into_boxed_str(),
             read: ReadSql::new(name, "k", "v"),
         })
     }
 }
 
-/// Whether the file is still empty. An error, when it is a file that this build
-/// cannot use. Changes nothing.
-pub(super) fn is_empty(sql: &Connection, path: &Path) -> Result<bool> {
+/// The layout of the file. `None`: it is still empty. An error, when it is a file
+/// that this build cannot use. Changes nothing.
+pub(super) fn layout(sql: &Connection, path: &Path) -> Result<Option<i64>> {
     let number = |pragma: &str| -> Result<i64> {
         sql.query_row(&format!("PRAGMA {pragma}"), [], |row| row.get(0)).map_err(sql_error)
     };
@@ -190,7 +176,7 @@ pub(super) fn is_empty(sql: &Connection, path: &Path) -> Result<bool> {
             .query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))
             .map_err(sql_error)?;
         if tables == 0 {
-            return Ok(true);
+            return Ok(None);
         }
     }
     let refuse = |detail: String| WabiError::Corrupt { location: path.display().to_string(), detail };
@@ -203,10 +189,15 @@ pub(super) fn is_empty(sql: &Connection, path: &Path) -> Result<bool> {
              {SCHEMA_VERSION}). Start that version, or a newer one; nothing was changed"
         )));
     }
-    if version != SCHEMA_VERSION {
+    if version < 1 {
         return Err(refuse(format!("unknown layout {version}")));
     }
-    Ok(false)
+    Ok(Some(version))
+}
+
+/// The layout that a file says it has.
+pub(crate) fn layout_of(sql: &Connection) -> Result<i64> {
+    sql.query_row("PRAGMA user_version", [], |row| row.get(0)).map_err(sql_error)
 }
 
 /// Fill a new file. All in one transaction: a start that is cut off leaves an
@@ -216,6 +207,7 @@ pub(super) fn create(sql: &Connection) -> Result<()> {
     let fill = || -> rusqlite::Result<()> {
         sql.execute_batch("BEGIN IMMEDIATE")?;
         sql.execute_batch(TABLES)?;
+        sql.execute_batch(messages::TABLES)?;
         write_about(sql, "seq", 0i64)?;
         write_about(sql, "mark", mark.as_slice())?;
         sql.pragma_update(None, "application_id", APPLICATION_ID)?;

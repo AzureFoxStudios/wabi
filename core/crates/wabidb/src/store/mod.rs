@@ -22,6 +22,7 @@
 mod connection;
 mod content;
 mod gaps;
+pub(crate) mod messages;
 mod readers;
 mod repeats;
 pub(crate) mod rows;
@@ -36,6 +37,7 @@ pub(crate) use connection::{
 };
 pub(crate) use content::each_row;
 pub(crate) use schema::MAX_COMMIT_SEQ;
+pub(crate) use state::end_of_prefix;
 pub use state::{ProjectionContentFingerprint, ProjectionState};
 #[cfg(test)]
 pub(crate) use connection::{fill_disk_for_tests, NO_ROOM_FOR_THE_LOG, ON_A_NETWORK_SHARE, ROOM_FOR_PAGES};
@@ -162,6 +164,8 @@ impl Shared {
 /// A database that nobody else has yet: the start can still change it.
 pub(crate) struct Opened {
     path: PathBuf,
+    /// `schema::SCHEMA_VERSION` of the build that wrote it last.
+    pub layout: i64,
     pub writer: ProjectionState,
     pub readers: ProjectionState,
     pub shared: Arc<Shared>,
@@ -180,12 +184,12 @@ pub(crate) fn open_file(path: &Path) -> Result<Opened> {
 
 fn open_or_begin(path: &Path, may_begin: impl FnOnce() -> Result<()>) -> Result<Opened> {
     let mut sql = connection::open_for_writing(path)?;
-    let empty = schema::is_empty(&sql, path)?;
-    if empty {
+    let layout = schema::layout(&sql, path)?;
+    if layout.is_none() {
         may_begin()?;
     }
     connection::use_write_ahead_log(&sql, path)?;
-    if empty {
+    if layout.is_none() {
         schema::create(&sql)?;
     }
     // A server that ended in the middle of something left its last changes in
@@ -208,7 +212,8 @@ fn open_or_begin(path: &Path, may_begin: impl FnOnce() -> Result<()>) -> Result<
     .map_err(sql_error)?;
     let writer = ProjectionState::writer(sql, Arc::clone(&shared));
     let readers = ProjectionState::readers(path.to_path_buf(), Arc::clone(&shared));
-    Ok(Opened { path: path.to_path_buf(), writer, readers, shared })
+    let layout = layout.unwrap_or(schema::SCHEMA_VERSION);
+    Ok(Opened { path: path.to_path_buf(), layout, writer, readers, shared })
 }
 
 /// An empty database in a new file, for filling it before anybody else knows
@@ -219,14 +224,19 @@ pub(crate) fn make(path: &Path) -> Result<Opened> {
     let shared = Shared::new(0);
     let writer = ProjectionState::writer(sql, Arc::clone(&shared));
     let readers = ProjectionState::readers(path.to_path_buf(), Arc::clone(&shared));
-    Ok(Opened { path: path.to_path_buf(), writer, readers, shared })
+    Ok(Opened { path: path.to_path_buf(), layout: schema::SCHEMA_VERSION, writer, readers, shared })
 }
 
 /// Look into a database that no server has open. A file that is not one of ours,
 /// or is still empty, is an error.
 pub(crate) fn look_at_rest<T>(path: &Path, look: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
     let sql = connection::open_at_rest(path)?;
-    not_empty(&sql, path)?;
+    if schema::layout(&sql, path)?.is_none() {
+        return Err(WabiError::Corrupt {
+            location: path.display().to_string(),
+            detail: "the database is empty; a start that made it was cut off".into(),
+        });
+    }
     look(&sql)
 }
 
@@ -238,16 +248,6 @@ pub(crate) fn read_only(path: &Path) -> Result<ProjectionState> {
         Ok(shared)
     })?;
     Ok(ProjectionState::of_a_finished_file(path.to_path_buf(), shared))
-}
-
-fn not_empty(sql: &Connection, path: &Path) -> Result<()> {
-    if schema::is_empty(sql, path)? {
-        return Err(WabiError::Corrupt {
-            location: path.display().to_string(),
-            detail: "the database is empty; a start that made it was cut off".into(),
-        });
-    }
-    Ok(())
 }
 
 impl Opened {
@@ -272,7 +272,7 @@ impl Opened {
         process_lock: ProcessLock,
         newest: u64,
     ) -> Result<Running> {
-        let Self { path, writer, readers, shared } = self;
+        let Self { path, writer, readers, shared, .. } = self;
         let time = writer.read(|sql| schema::read_about(sql, schema::LATEST_TIME))?;
         let readers = Arc::new(readers);
         let (jobs, waiting) = mpsc::channel(QUEUE);

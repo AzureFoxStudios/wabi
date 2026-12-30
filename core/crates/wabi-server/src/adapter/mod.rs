@@ -52,13 +52,6 @@ pub struct WdbAdapter {
     pub(crate) project_run_write: tokio::sync::Mutex<()>,
     project_task_write: tokio::sync::Mutex<()>,
     wiki_write: tokio::sync::Mutex<()>,
-    /// Edit, delete and pin each read a message record and write it back
-    /// whole; without this one of two at the same moment would undo the other.
-    /// A room has its turn at one of these (`message_writes`), so rooms do not
-    /// wait for each other.
-    message_rewrite: [tokio::sync::Mutex<()>; 64],
-    /// Per room somebody asked about, the messages that may be pinned (`pinned_messages`).
-    pin_lists: std::sync::Mutex<std::collections::HashMap<String, messages_page::PinList>>,
     payment_write: tokio::sync::Mutex<()>,
     /// Adding, removing and arranging album items, each of which stores whole
     /// records. Held only around one write; nothing else is asked for under it
@@ -201,8 +194,6 @@ impl WdbAdapter {
             project_run_write: tokio::sync::Mutex::new(()),
             project_task_write: tokio::sync::Mutex::new(()),
             wiki_write: tokio::sync::Mutex::new(()),
-            message_rewrite: std::array::from_fn(|_| tokio::sync::Mutex::new(())),
-            pin_lists: Default::default(),
             payment_write: tokio::sync::Mutex::new(()),
             album_item_write: Default::default(),
             clock_floor: std::sync::OnceLock::new(),
@@ -796,18 +787,8 @@ impl WabiStore for WdbAdapter {
 
     async fn list_messages_typed(&self, channel_id: &str, limit: u64) -> Result<Vec<Message>> {
         use wabidb::projections::messages::MessagesProjection;
-        // t_ee2420fe: bounded tail query — visits ~O(limit) index records
-        // instead of decode-all + double sort. Timestamp re-sort kept: UUID-
-        // generation ids carry no ordering, and the tail query may include a
-        // mixed-generation boundary.
-        let state = self.engine.projection_state();
-        let mut out: Vec<Message> =
-            MessagesProjection::list_messages_tail(&state, channel_id, limit as usize, false)?
-                .into_iter()
-                .map(Message::from)
-                .collect();
-        out.sort_by(|a, b| a.created_at_micros.cmp(&b.created_at_micros));
-        Ok(out)
+        let found = MessagesProjection::list_messages_tail(self.engine.projection_state(), channel_id, limit as usize)?;
+        Ok(found.into_iter().map(Message::from).collect())
     }
 
     async fn get_message(&self, message_id: &str) -> Result<Option<String>> {
@@ -1133,24 +1114,7 @@ impl WabiStore for WdbAdapter {
     }
 
     async fn clear_channel_messages(&self, channel_id: &str, actor_user_id: u64) -> Result<()> {
-        self.require_local_room_owner(channel_id, "clear_channel_messages")?;
-        let payload = serde_json::json!({
-            "channelId": channel_id,
-            "clearedAtMicros": now_micros(),
-        })
-        .to_string()
-        .into_bytes();
-        self.run_room(
-            channel_id,
-            actor_user_id,
-            "clear_channel_messages",
-            channel_id.to_string(),
-            "channel_messages_cleared",
-            payload,
-            true,
-        )
-        .await?;
-        Ok(())
+        self.erase_all_messages(channel_id, actor_user_id).await
     }
 
     async fn delete_message(&self, message_id: &str, actor_user_id: u64) -> Result<()> {
@@ -3732,27 +3696,6 @@ impl WdbAdapter {
             ChannelKind::Planning => "planning",
             ChannelKind::Reception => "reception",
         }
-    }
-
-    /// Dump every message record in the `messages` projection, regardless of
-    /// channel id. Used by maintenance diagnostics to detect channel-id
-    /// mismatches that hide messages from `list_messages_typed`.
-    pub async fn list_all_messages_typed(&self) -> anyhow::Result<Vec<Message>> {
-        use wabidb::projections::messages::MessagesProjection;
-        use wabidb::projections::query::MessagesFilter;
-        let state = self.engine.projection_state();
-        let out: Vec<Message> = MessagesProjection
-            .query(
-                &state,
-                &MessagesFilter {
-                    include_deleted: true,
-                    ..Default::default()
-                },
-            )?
-            .into_iter()
-            .map(Message::from)
-            .collect();
-        Ok(out)
     }
 }
 

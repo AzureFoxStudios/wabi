@@ -6,6 +6,7 @@
 
 use crate::error::{Result, WabiError};
 use crate::import;
+use crate::projections::messages;
 use crate::projections::records::record_of;
 use crate::store::{self, schema, sql_error, ProjectionContentFingerprint, ProjectionState};
 use rusqlite::Connection;
@@ -80,14 +81,22 @@ fn wrong_in(sql: &Connection) -> Result<Vec<String>> {
 /// where the row decides something.
 pub fn unreadable(data_dir: &Path) -> Result<Vec<String>> {
     let mut found: BTreeMap<String, (u64, String)> = BTreeMap::new();
+    let mut note = |table: &str, which: String, error: WabiError| {
+        found.entry(table.to_owned()).or_insert_with(|| (0, format!("{which}: {error}"))).0 += 1;
+    };
     look(data_dir, |sql| {
         store::each_row(sql, |table, key, value| {
             if let Some(Err(error)) = record_of(table, key, value) {
-                let first = || (0, format!("{}: {error}", key.escape_ascii()));
-                found.entry(table.to_owned()).or_insert_with(first).0 += 1;
+                note(table, key.escape_ascii().to_string(), error);
             }
             Ok(())
-        })
+        })?;
+        let cannot = |id, error| note("messages", id, error);
+        if schema::layout_of(sql)? == 1 {
+            import::old_messages::unreadable(sql, cannot)
+        } else {
+            messages::unreadable(sql, cannot)
+        }
     })?;
     let line = |(table, (rows, first))| format!("{table}: {rows} row(s) cannot be read. The first is {first}");
     Ok(found.into_iter().map(line).collect())
@@ -207,16 +216,15 @@ fn there(data_dir: &Path) -> Result<std::path::PathBuf> {
 mod tests {
     use super::*;
     use crate::projections::message_lookup::tests::record;
-    use crate::projections::messages::{encode_record, MessagesProjection};
-    use crate::tests::{command, event, open};
+    use crate::projections::messages::{created, MessagesProjection};
+    use crate::tests::{command, open};
 
     #[tokio::test]
     async fn a_running_server_can_be_looked_at_and_copied() {
         let dir = tempfile::tempdir().unwrap();
         let engine = open(dir.path()).await;
         for id in ["m-1", "m-2"] {
-            let sent = event("message_created", "ch_a", encode_record(&record("ch_a", id)));
-            engine.run_command(command(vec![sent])).await.unwrap();
+            engine.run_command(command(vec![created(&record("ch_a", id))])).await.unwrap();
         }
         assert_eq!(problems(dir.path()).unwrap(), Vec::<String>::new());
         let found = contents(dir.path()).unwrap();
@@ -251,8 +259,7 @@ mod tests {
         let engine = open(dir.path()).await;
         let began = now();
         for id in ["m-1", "m-2", "m-3"] {
-            let sent = event("message_created", "ch_a", encode_record(&record("ch_a", id)));
-            engine.run_command(command(vec![sent])).await.unwrap();
+            engine.run_command(command(vec![created(&record("ch_a", id))])).await.unwrap();
         }
         let content = engine.projection_state().content_fingerprint().unwrap();
         drop(engine);
@@ -275,8 +282,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let engine = std::sync::Arc::new(open(dir.path()).await);
         for id in ["m-1", "m-2"] {
-            let sent = event("message_created", "ch_a", encode_record(&record("ch_a", id)));
-            engine.run_command(command(vec![sent])).await.unwrap();
+            engine.run_command(command(vec![created(&record("ch_a", id))])).await.unwrap();
         }
         let copy = engine.temporary_copy().await.unwrap();
         let path = copy.path().to_owned();
@@ -317,8 +323,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let engine = open(dir.path()).await;
         for id in 0..200 {
-            let sent = event("message_created", "ch_a", encode_record(&record("ch_a", &format!("m-{id}"))));
-            engine.run_command(command(vec![sent])).await.unwrap();
+            engine.run_command(command(vec![created(&record("ch_a", &format!("m-{id}")))])).await.unwrap();
         }
         drop(engine);
         let path = store::path_in(dir.path());

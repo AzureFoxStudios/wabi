@@ -5,9 +5,7 @@ use crate::command::{CommandCommit, EventToWrite};
 use crate::engine::{WabiDbEngine, LIVE_CHECKPOINT_MARKER, PLAUSIBLE_AHEAD};
 use crate::error::{DatabaseFault, Result, WabiError};
 use crate::projections::message_lookup::tests::record;
-use crate::projections::messages::{
-    encode_record, ChannelMessagesCleared, MessageRecord, MessagesProjection,
-};
+use crate::projections::messages::{cleared, created, deleted, edited, MessageRecord, MessagesProjection};
 use crate::projections::test_poison;
 use crate::store::{self, FILE_NAME, MAX_COMMIT_SEQ};
 use std::collections::BTreeSet;
@@ -33,9 +31,8 @@ fn message(room: &str, id: &str, text: &str) -> MessageRecord {
     MessageRecord { encrypted_body_ref: text.into(), ..record(room, id) }
 }
 
-async fn write(engine: &WabiDbEngine, kind: &str, row: &MessageRecord) -> u64 {
-    let change = command(vec![event(kind, &row.channel_id, encode_record(row))]);
-    engine.run_command(change).await.unwrap().commit_seq
+async fn run(engine: &WabiDbEngine, change: EventToWrite) {
+    engine.run_command(command(vec![change])).await.unwrap();
 }
 
 fn text_of(engine: &WabiDbEngine, room: &str, id: &str) -> Option<String> {
@@ -96,7 +93,7 @@ async fn a_failed_change_takes_nothing_with_it() {
     let engine = open(dir.path()).await;
     let halves = |bad: &[u8]| {
         let row = message("ch_a", "msg_half", "half of a change");
-        command(vec![event("message_created", "ch_a", encode_record(&row)), poison(bad)])
+        command(vec![created(&row), poison(bad)])
     };
     // They wait together, so they are saved together.
     let (first, refused, stopped, unknown, last) = tokio::join!(
@@ -154,7 +151,7 @@ async fn old_copies_of_deleted_text_go_too() {
         let id = blake3::hash(&n.to_le_bytes()).to_hex();
         message(&format!("ch_{:02}", n % 40), &format!("msg_{}", &id[..32]), &format!("<{n:05}>").repeat(1 + n % 90))
     };
-    let (deleted, stay): (BTreeSet<_>, BTreeSet<_>) = (0..MESSAGES).partition(|n| n % 3 > 0);
+    let (gone, stay): (BTreeSet<_>, BTreeSet<_>) = (0..MESSAGES).partition(|n| n % 3 > 0);
     for restarted in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let in_the_files = || -> BTreeSet<usize> {
@@ -172,26 +169,23 @@ async fn old_copies_of_deleted_text_go_too() {
         // After a start it looks at all pages. This was that; from now on it is only
         // the ones that are written.
         engine.look_at_pages_now();
-        let created: Vec<_> = (0..MESSAGES).map(row).collect();
-        let gone: Vec<_> = deleted.iter().map(|n| MessageRecord { is_deleted: true, ..row(*n) }).collect();
-        for (kind, rows) in [("message_created", created), ("message_deleted", gone)] {
-            for rows in rows.chunks(100) {
-                let events = rows.iter().map(|row| event(kind, &row.channel_id, encode_record(row))).collect();
-                engine.run_command(command(events)).await.unwrap();
-            }
+        let mut events: Vec<_> = (0..MESSAGES).map(|n| created(&row(n))).collect();
+        events.extend(gone.iter().map(|n| deleted(&row(*n).channel_id, &[row(*n).message_id], 1, 1)));
+        for events in events.chunks(100) {
+            engine.run_command(command(events.to_vec())).await.unwrap();
         }
         let content = engine.projection_state().content_fingerprint().unwrap();
         if restarted {
             drop(engine);
             engine = open(dir.path()).await;
         }
-        let left = in_the_files().intersection(&deleted).count();
+        let left = in_the_files().intersection(&gone).count();
         assert!(left > 0, "SQLite left nothing behind, so this test shows nothing");
         engine.look_at_pages_now();
         // The log has them until it is emptied.
         let until = std::time::Instant::now() + Duration::from_secs(20);
         while in_the_files() != stay {
-            let now = in_the_files().intersection(&deleted).count();
+            let now = in_the_files().intersection(&gone).count();
             assert!(std::time::Instant::now() < until, "restarted: {restarted}; {now} of {left} are still there");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -241,29 +235,22 @@ async fn deleted_text_is_in_no_file() {
     let engine = open(dir.path()).await;
     let gone = |text: &str| files_with(dir.path(), text).is_empty();
     let long = "text that needs pages of its own. ".repeat(500);
-    let mut row = message("ch_a", "msg_short", "turnip soup");
-    write(&engine, "message_created", &row).await;
+    run(&engine, created(&message("ch_a", "msg_short", "turnip soup"))).await;
     assert!(!gone("turnip soup"), "the test can find it");
-    row.encrypted_body_ref = "bean soup".into();
-    write(&engine, "message_edited", &row).await;
+    run(&engine, edited("ch_a", "msg_short", "bean soup", 2)).await;
     assert!(gone("turnip soup") && !gone("bean soup"));
-    row.is_deleted = true;
-    write(&engine, "message_deleted", &row).await;
+    run(&engine, deleted("ch_a", &["msg_short".into()], 3, 1)).await;
     assert!(gone("bean soup"));
 
-    let mut row = message("ch_a", "msg_long", &long);
-    write(&engine, "message_created", &row).await;
+    run(&engine, created(&message("ch_a", "msg_long", &long))).await;
     assert!(!gone("text that needs pages"));
-    row.is_deleted = true;
-    write(&engine, "message_deleted", &row).await;
+    run(&engine, deleted("ch_a", &["msg_long".into()], 3, 1)).await;
     assert!(gone("text that needs pages"));
 
     for (room, id, text) in [("ch_a", "msg_here", "said here"), ("ch_b", "msg_there", "said there")] {
-        write(&engine, "message_created", &message(room, id, text)).await;
+        run(&engine, created(&message(room, id, text))).await;
     }
-    let cleared = ChannelMessagesCleared { channel_id: "ch_a".into(), cleared_at_micros: 9 };
-    let clear = event("channel_messages_cleared", "ch_a", serde_json::to_vec(&cleared).unwrap());
-    engine.run_command(command(vec![clear])).await.unwrap();
+    run(&engine, cleared("ch_a", 9)).await;
     assert!(gone("said here") && !gone("said there"));
     assert_eq!(text_of(&engine, "ch_b", "msg_there").as_deref(), Some("said there"));
     assert_eq!(files(dir.path())[..3], CLOSED);
@@ -559,7 +546,7 @@ fn a_full_disk_at_the_start_leaves_the_data_readable() {
     store::NO_ROOM_FOR_THE_LOG.set(false);
     let opened = opened.unwrap();
     assert!(opened.readers.disk_is_full());
-    assert_eq!(opened.readers.index_len("messages").unwrap(), 0);
+    assert!(MessagesProjection::list_messages_tail(&opened.readers, "ch_a", 9).unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -662,13 +649,13 @@ async fn a_backup_finds_a_damaged_index() {
     let dir = tempfile::tempdir().unwrap();
     let engine = open(dir.path()).await;
     for n in 100..200 {
-        write(&engine, "message_created", &message("ch", &format!("m-{n}"), "text")).await;
+        run(&engine, created(&message("ch", &format!("m-{n}"), "text"))).await;
     }
     drop(engine);
     let file = dir.path().join(FILE_NAME);
     let pages: Vec<usize> = rusqlite::Connection::open(&file)
         .and_then(|sql| {
-            let mut pages = sql.prepare("SELECT pageno FROM dbstat WHERE name = 'messages_by_id' AND pagetype = 'leaf'")?;
+            let mut pages = sql.prepare("SELECT pageno FROM dbstat WHERE name = 'message_ids' AND pagetype = 'leaf'")?;
             let pages = pages.query_map([], |row| row.get::<_, i64>(0))?;
             pages.map(|page| page.map(|page| page as usize)).collect()
         })
@@ -774,9 +761,8 @@ async fn the_same_message_id_in_two_rooms_stays_two_messages() -> Result<()> {
     let engine = open(dir.path()).await;
     engine
         .change_tables(|state| {
-            for (seq, room) in ["ch_a", "ch_b"].iter().enumerate() {
-                let row = message(room, "msg_1", &format!("said in {room}"));
-                crate::projections::message_lookup::tests::apply(state, "message_created", &row, seq as u64 + 1);
+            for room in ["ch_a", "ch_b"] {
+                crate::projections::message_lookup::tests::put(state, message(room, "msg_1", &format!("said in {room}")));
             }
             Ok(())
         })

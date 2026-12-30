@@ -48,7 +48,6 @@ pub(crate) fn record_of(table: &str, key: &[u8], value: &[u8]) -> Option<Result<
         "lore_promotes" => record(lore::decode_promote_record(value)),
         "lore_repos" => record(lore::decode_repo_record(value)),
         "lore_tokens" => record(lore::decode_token_record(value)),
-        "message_versions" | "messages" => record(messages::decode_record(value)),
         "payment_account_links" => record(payments::PaymentAccountLinkRecord::decode(value)),
         "payment_intents" => record(payments::PaymentIntentRecord::decode(value)),
         "payment_policies" => record(payments::PaymentPolicyRecord::decode(value)),

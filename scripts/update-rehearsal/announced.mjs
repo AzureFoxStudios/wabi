@@ -27,7 +27,7 @@ export const announced = { bySelf, update, back, restore: [...bySelf, rule('the 
 export const announcedRows = { update: {}, used: {
 	// What stillWorks() in rehearse.mjs writes.
 	'forum_votes added': { count: 1, text: 'somebody voted' }, 'forum_posts changed': { count: 1, text: 'somebody voted' },
-	'messages added': { count: 4, text: 'people wrote' }, 'message_versions added': { count: 4, text: 'people wrote' }, 'forum_posts added': { count: 1, text: 'people wrote' }, 'wiki_pages added': { count: 1, text: 'people wrote' },
+	'messages added': { count: 4, text: 'people wrote' }, 'forum_posts added': { count: 1, text: 'people wrote' }, 'wiki_pages added': { count: 1, text: 'people wrote' },
 	'project_tasks added': { count: 1, text: 'people wrote' }, 'project_task_history added': { count: 1, text: 'people wrote' }, 'auth_revocations_v1 added': { count: 1, text: 'a sign-in was renewed' }
 }, restore: { 'auth_revocations_v1 changed': { count: 1, text: 'the restore signs everybody out' } } };
 

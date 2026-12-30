@@ -82,7 +82,7 @@ jsonwebtoken = { version = "11", features = ["aws_lc_rs"] }
 bcrypt = "0.17"
 
 # UUID
-uuid = { version = "1", features = ["v4", "serde"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
 
 # Command-line args
 clap = { version = "4", features = ["derive"] }

@@ -1,7 +1,5 @@
 use super::WdbAdapter;
-use std::{collections::{HashMap, HashSet}, sync::Arc};
 use wabidb::{
-    engine::wabi_store::WabiStore,
     domain::Message,
     error::Result,
     projections::messages::{MessagePageCursor, MessagesProjection},
@@ -26,70 +24,16 @@ impl WdbAdapter {
     }
 
     /// The pinned messages of a room, oldest first, the newest hundred of them.
-    ///
-    /// Nothing stored lists pins, so the first question about a room reads the
-    /// whole room once. After that only ids are kept in memory: each answer
-    /// looks its messages up again, so one unpinned or removed since is left out.
-    /// That read takes a while in a long room; only questions about the same
-    /// room wait for it, and pinning never does (`note_pinned`).
     pub async fn pinned_messages(&self, channel_id: &str) -> Result<Vec<Message>> {
-        const MOST: usize = 100;
-        // From here on `note_pinned` is heard for this room, so nothing pinned
-        // while the room is read can be missed.
-        let reading = self.pin_lists().entry(channel_id.to_owned()).or_default().reading.clone();
-        {
-            let _reading = reading.lock().await;
-            if !self.pin_lists().get(channel_id).is_some_and(|list| list.complete) {
-                let (engine, room) = (self.engine.clone(), channel_id.to_owned());
-                let found = tokio::task::spawn_blocking(move || MessagesProjection::pinned_message_ids(&engine.projection_state(), &room))
-                    .await
-                    .map_err(|error| wabidb::error::WabiError::Io(std::io::Error::other(error)))??;
-                let mut lists = self.pin_lists();
-                let list = lists.entry(channel_id.to_owned()).or_default();
-                list.ids.extend(found);
-                list.complete = true;
-            }
-        }
-        let ids = self.pin_lists().get(channel_id).map(|list| list.ids.clone()).unwrap_or_default();
-        let mut messages = Vec::new();
-        for id in &ids {
-            if let Some(message) = self.get_message_typed(id).await? {
-                if message.channel_id == channel_id && message.extras.is_pinned && !message.is_deleted {
-                    messages.push(message);
-                }
-            }
-        }
-        messages.sort_by_key(|message| (message.created_at_micros, message.commit_seq));
-        messages.drain(..messages.len().saturating_sub(MOST));
-        Ok(messages)
+        let found = MessagesProjection::pinned_messages(self.engine.projection_state(), channel_id, 100)?;
+        Ok(found.into_iter().map(Message::from).collect())
     }
-
-    /// Called after a pin is stored, under locks that sending and editing need:
-    /// it must not wait. A room nobody asked about yet needs nothing.
-    pub(super) fn note_pinned(&self, channel_id: &str, message_id: &str) {
-        if let Some(list) = self.pin_lists().get_mut(channel_id) {
-            list.ids.insert(message_id.to_owned());
-        }
-    }
-
-    fn pin_lists(&self) -> std::sync::MutexGuard<'_, HashMap<String, PinList>> {
-        self.pin_lists.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-}
-
-/// The messages of one room that may be pinned.
-#[derive(Default)]
-pub(super) struct PinList {
-    ids: HashSet<String>,
-    /// The whole room was read; until then `ids` holds only what was pinned since.
-    complete: bool,
-    reading: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wabidb::domain::ChannelKind;
+    use wabidb::{domain::ChannelKind, engine::wabi_store::WabiStore};
 
     /// All of it is still so after a restart.
     #[tokio::test]
@@ -132,27 +76,78 @@ mod tests {
         check(again).await;
     }
 
+    /// Two people edit and pin the same message at the same moment.
     #[tokio::test]
-    async fn reading_one_long_room_for_its_pins_holds_up_nobody_else() {
+    async fn an_edit_and_a_pin_at_the_same_moment_do_not_undo_each_other() {
         let folder = tempfile::tempdir().unwrap();
         let store = WdbAdapter::open(folder.path()).await.unwrap();
         let user = store.create_user("one", None, "hash").await.unwrap();
-        let long = store.create_channel("long", ChannelKind::Text, user, false).await.unwrap();
+        let room = store.create_channel("room", ChannelKind::Text, user, false).await.unwrap();
+        for n in 0..20 {
+            let id = store.send_message(&room, user, "before", false, &[]).await.unwrap();
+            let words = format!("words {n}");
+            let (edited, pinned) =
+                tokio::join!(store.edit_message(&id, user, &words), store.toggle_message_pin(&id, user));
+            edited.unwrap();
+            assert_eq!(pinned.unwrap(), Some(true));
+            let now = store.get_message_typed(&id).await.unwrap().unwrap();
+            assert_eq!((now.content, now.extras.is_pinned), (words, true));
+        }
+        assert_eq!(store.pinned_messages(&room).await.unwrap().len(), 20);
+    }
+
+    #[tokio::test]
+    async fn ids_of_new_messages_come_one_after_the_other() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = WdbAdapter::open(folder.path()).await.unwrap();
+        let user = store.create_user("one", None, "hash").await.unwrap();
+        let room = store.create_channel("room", ChannelKind::Text, user, false).await.unwrap();
+        let mut ids = vec![];
+        for _ in 0..50 {
+            ids.push(store.send_message(&room, user, "words", false, &[]).await.unwrap());
+        }
+        assert!(ids.is_sorted());
+        for id in &ids {
+            let digits = id.strip_prefix("msg_").unwrap();
+            assert!(digits.len() == 32 && digits.bytes().all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f')), "{id}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_room_with_more_messages_than_one_save_deletes_is_emptied() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = WdbAdapter::open(folder.path()).await.unwrap();
+        let user = store.create_user("one", None, "hash").await.unwrap();
+        let room = store.create_channel("room", ChannelKind::Text, user, false).await.unwrap();
         let other = store.create_channel("other", ChannelKind::Text, user, false).await.unwrap();
-        let before = store.send_message(&long, user, "before", false, &[]).await.unwrap();
-        let meanwhile = store.send_message(&long, user, "meanwhile", false, &[]).await.unwrap();
+        let first = store.send_message(&room, user, "first", false, &[]).await.unwrap();
+        let events: Vec<_> = (0..wabidb::projections::messages::MOST_AT_ONCE)
+            .map(|n| {
+                wabidb::projections::messages::created(&wabidb::projections::messages::MessageRecord {
+                    message_id: format!("m{n}"),
+                    channel_id: room.clone(),
+                    author_user_id: user,
+                    created_at_micros: 1,
+                    ..Default::default()
+                })
+            })
+            .collect();
+        store
+            .engine()
+            .run_command(wabidb::command::CommandCommit {
+                room_owner_precondition: Some(store.room_owner_precondition(&room, "test").unwrap()),
+                caller_user_id: user,
+                command_name: "test".into(),
+                idempotency_key: None,
+                events,
+                essential: true,
+            })
+            .await
+            .unwrap();
         let elsewhere = store.send_message(&other, user, "elsewhere", false, &[]).await.unwrap();
-        store.toggle_message_pin(&before, user).await.unwrap();
-        // Somebody's first question about the long room is being answered.
-        let reading = store.pin_lists().entry(long.clone()).or_default().reading.clone();
-        let busy = reading.lock().await;
-        let ids = |messages: Vec<Message>| messages.into_iter().map(|message| message.message_id).collect::<Vec<_>>();
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            store.toggle_message_pin(&meanwhile, user).await.unwrap();
-            store.toggle_message_pin(&elsewhere, user).await.unwrap();
-            assert_eq!(ids(store.pinned_messages(&other).await.unwrap()), [elsewhere]);
-        }).await.expect("others wait for the long room");
-        drop(busy);
-        assert_eq!(ids(store.pinned_messages(&long).await.unwrap()), [before, meanwhile]);
+        store.clear_channel_messages(&room, user).await.unwrap();
+        assert!(store.list_messages_typed(&room, 9).await.unwrap().is_empty());
+        assert!(store.get_message_typed(&first).await.unwrap().unwrap().is_deleted);
+        assert_eq!(store.list_messages_typed(&other, 9).await.unwrap()[0].message_id, elsewhere);
     }
 }

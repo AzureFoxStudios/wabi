@@ -138,7 +138,7 @@ function comparePictures(title, world, before, after, changesAnyway = new Set())
 function compareRows(title, before, after, home) {
 	const tables = storedDifferences(before, after), found = [], ranOut = deletedSince(home, began), wentMeanwhile = row => ranOut.some(id => row.includes(id));
 	for (const [table, sorts] of Object.entries(tables)) for (const how of ['gone', 'changed', 'added']) {
-		const rows = /^message(s|_versions)$/.test(table) ? sorts[how].filter(row => !wentMeanwhile(row)) : sorts[how];
+		const rows = table === 'messages' ? sorts[how].filter(row => !wentMeanwhile(row)) : sorts[how];
 		if (rows.length) found.push(`${rows.length} rows of ${table} ${how}`);
 	}
 	report.rows[title] = { before: before.size, after: after.size, ranOut: ranOut.length, found };

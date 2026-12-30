@@ -333,5 +333,5 @@ pub(crate) fn make_new_private_folder(path: &Path) -> std::io::Result<()> {
 pub(crate) fn fill_disk_for_tests(sql: &Connection) -> Result<()> {
     sql.query_row("PRAGMA max_page_count = 1", [], |_| Ok(())).map_err(sql_error)?;
     let filler = vec![0u8; 4 << 20];
-    super::rows::put_version(sql, b"filler", "ch_filler", "msg_filler", &filler)
+    super::rows::put_channel(sql, b"filler", &filler)
 }

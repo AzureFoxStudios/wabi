@@ -6,7 +6,7 @@
 //! events. That version starts without one when both files end with the same
 //! change, and writes down that its log begins there.
 
-use super::{domain_modules, read_model, tables_differ, FORUM_VERSION};
+use super::{domain_modules, old_messages, read_model, tables_differ, FORUM_VERSION};
 use crate::error::{Result, WabiError};
 use crate::storage::fsync::fsync_dir_sync;
 use crate::store::{self, at_rest, open_to_fill, schema, sql_error, ProjectionState};
@@ -15,7 +15,7 @@ use std::path::Path;
 
 /// The tables of that version. They stay as they are here when the ones of the
 /// database change.
-const TABLES: &str = "
+pub(super) const TABLES: &str = "
 CREATE TABLE read_model_meta (
     id INTEGER PRIMARY KEY CHECK (id = 0),
     schema_version INTEGER NOT NULL,
@@ -61,7 +61,13 @@ CREATE TABLE channel_membership_versions (
 /// Write them into `folder`, which must not exist yet, and compare every row.
 /// Returns the number of the last change. No server may have the database open.
 pub(crate) fn write(database: &Path, folder: &Path) -> Result<u64> {
-    let newest = store::look_at_rest(database, schema::read_seq)?;
+    let (newest, layout) = store::look_at_rest(database, |sql| Ok((schema::read_seq(sql)?, schema::layout_of(sql)?)))?;
+    if layout != schema::SCHEMA_VERSION {
+        return Err(WabiError::Corrupt {
+            location: database.display().to_string(),
+            detail: "an earlier version wrote it. Start this version once, stop it, and then try again".into(),
+        });
+    }
     store::make_new_private_folder(folder)?;
     let Err(error) = write_into(database, folder, newest) else { return Ok(newest) };
     // Half of it is of no use, and everybody who gets at it can read it.
@@ -110,31 +116,22 @@ fn write_into(database: &Path, folder: &Path, newest: u64) -> Result<()> {
 
 fn messages_and_rooms(database: &Path, target: &Path, newest: u64) -> Result<()> {
     let sql = open_to_fill(target)?;
-    let fill = || -> rusqlite::Result<()> {
-        sql.execute("ATTACH DATABASE ?1 AS here", [at_rest(database).map_err(|error| {
-            rusqlite::Error::ToSqlConversionFailure(Box::new(error))
-        })?])?;
-        sql.execute_batch("BEGIN")?;
-        sql.execute_batch(TABLES)?;
-        for (table, columns) in read_model::TABLES {
-            let columns = columns.join(", ");
-            sql.execute_batch(&format!(
-                "INSERT INTO main.{table} ({columns}) SELECT {columns} FROM here.{table} ORDER BY key"
-            ))?;
-        }
-        let (layout, generation) = read_model::LAYOUT;
-        sql.execute(
-            "INSERT INTO read_model_meta (id, schema_version, generation) VALUES (0, ?1, ?2)",
-            [layout, generation],
-        )?;
-        sql.execute(
-            "INSERT INTO applied_commit_seq (projection, seq) \
-             VALUES ('messages', ?1), ('channels', ?1), ('channel_members', ?1)",
-            [newest as i64],
-        )?;
-        sql.execute_batch("COMMIT; DETACH DATABASE here")
-    };
-    fill().map_err(sql_error)?;
+    let run = |text: &str| sql.execute_batch(text).map_err(sql_error);
+    sql.execute("ATTACH DATABASE ?1 AS here", [at_rest(database)?]).map_err(sql_error)?;
+    run("BEGIN")?;
+    run(TABLES)?;
+    for (table, columns) in read_model::SAME_TABLES {
+        let columns = columns.join(", ");
+        run(&format!("INSERT INTO main.{table} ({columns}) SELECT {columns} FROM here.{table} ORDER BY key"))?;
+    }
+    store::look_at_rest(database, |here| old_messages::write(here, &sql))?;
+    let (layout, generation) = read_model::LAYOUT;
+    run(&format!(
+        "INSERT INTO read_model_meta (id, schema_version, generation) VALUES (0, {layout}, {generation}); \
+         INSERT INTO applied_commit_seq (projection, seq) \
+         VALUES ('messages', {newest}), ('channels', {newest}), ('channel_members', {newest}); \
+         COMMIT; DETACH DATABASE here"
+    ))?;
     drop(sql);
     std::fs::File::options().write(true).open(target)?.sync_all()?;
     Ok(())

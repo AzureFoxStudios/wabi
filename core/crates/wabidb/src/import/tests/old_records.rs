@@ -28,7 +28,7 @@ async fn open_older(folder: &Path) -> WabiDbEngine {
 /// A row's record as it decodes. Tables without one hold keys, ids or counters,
 /// which are compared as they are.
 fn describe(table: &str, key: &[u8], value: &[u8]) -> String {
-    let text = match record_of(if table == "messages_by_channel_time" { "message_versions" } else { table }, key, value) {
+    let text = match record_of(table, key, value) {
         Some(Ok(record)) => format!("{record:?}"),
         Some(Err(error)) => format!("DECODE ERROR: {error}"),
         None => return format!("raw {}", hex::encode(value)),
@@ -36,9 +36,6 @@ fn describe(table: &str, key: &[u8], value: &[u8]) -> String {
     // The description is older than some fields. A record without them must read
     // exactly as it did then.
     match table {
-        "messages" | "messages_by_channel_time" => {
-            text.replace(&format!(", extras: {:?}", messages::MessageExtras::default()), "")
-        }
         "album_items" => text.replace(", is_spoiler: false", "").replace(", added_by_user_id: None", ""),
         _ => text,
     }
@@ -53,8 +50,6 @@ fn described(state: &ProjectionState) -> BTreeSet<String> {
     };
     state.for_each_index_row(&mut add).unwrap();
     for (table, name) in [
-        (Table::Messages, "messages"),
-        (Table::MessageVersions, "messages_by_channel_time"),
         (Table::Channels, "channels"),
         (Table::ChannelMembers, "channel_members"),
         (Table::ChannelMembershipVersions, "channel_membership_versions"),
@@ -64,16 +59,16 @@ fn described(state: &ProjectionState) -> BTreeSet<String> {
     found
 }
 
-/// The rows as they were then, without three tables that only served to find a
-/// message. SQLite has its own indexes for that.
+/// The rows as they were then, without the tables of the messages, which have a
+/// form of their own now.
 fn as_it_was() -> BTreeSet<String> {
     let text = std::fs::read_to_string(fixture(NAME).join("expected.txt")).unwrap();
-    text.lines()
-        .filter(|row| {
-            !["messages_by_channel ", "messages_by_author ", "message_by_id_v1 "].iter().any(|name| row.starts_with(name))
-        })
-        .map(str::to_owned)
-        .collect()
+    text.lines().filter(|row| !row.starts_with("message")).map(str::to_owned).collect()
+}
+
+/// The one message of that time.
+fn the_message() -> MessageRecord {
+    crate::tests::golden_records::message().into()
 }
 
 /// With the saved tables, and from the log alone.
@@ -86,6 +81,8 @@ async fn records_without_a_version_still_read_as_they_did() {
         }
         let engine = open_older(dir.path()).await;
         assert_same(&described(engine.projection_state()), &as_it_was(), &format!("saved tables: {saved_tables}"));
+        let messages = MessagesProjection::list_messages_tail(engine.projection_state(), "ch_general", 9).unwrap();
+        assert_eq!(messages, [the_message()]);
 
         // New records beside the old ones.
         let mut member = crate::tests::golden_records::channel_member();
@@ -160,27 +157,19 @@ async fn events_without_a_version_do_the_same_as_the_ones_with() {
 #[tokio::test]
 async fn old_and_new_versions_of_a_record_live_side_by_side() {
     use crate::format::versioned::HEADER_LEN;
-    use crate::tests::golden_records::{album_item, album_item_spoiler, album_item_with_adder, message};
+    use crate::tests::golden_records::{album_item, album_item_spoiler, album_item_with_adder};
     use album_items::{AlbumItemRecord, AlbumItemsProjection};
 
     let dir = older();
     let engine = open_older(dir.path()).await;
-    let old_message = message();
-    let mut pinned = old_message.clone();
+    let mut pinned = the_message();
     pinned.extras.is_pinned = true;
-    let reply = messages::MessageRecord {
+    let reply = MessageRecord {
         message_id: "reply-after-upgrade".into(),
-        extras: messages::MessageExtras { reply_to: Some(old_message.message_id.clone()), ..Default::default() },
-        ..old_message.clone()
+        extras: messages::MessageExtras { reply_to: Some(pinned.message_id.clone()), ..Default::default() },
+        ..the_message()
     };
-    run_all(
-        &engine,
-        vec![
-            event("message_edited", "ch_general", messages::encode_record(&pinned)),
-            event("message_created", "ch_general", messages::encode_record(&reply)),
-        ],
-    )
-    .await;
+    run_all(&engine, vec![messages::pinned("ch_general", &pinned.message_id, true), messages::created(&reply)]).await;
 
     let state = engine.projection_state();
     let mut old_item = AlbumItemsProjection::list_items(state, "alb_1", true).unwrap().remove(0);

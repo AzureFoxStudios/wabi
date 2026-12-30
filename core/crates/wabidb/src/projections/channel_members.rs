@@ -143,10 +143,10 @@ impl ChannelMembersProjection {
         channel_id: &str,
     ) -> Result<Vec<ChannelMemberRecord>> {
         let prefix = channel_prefix(channel_id);
-        let upper = crate::projections::messages::prefix_successor(&prefix);
+        let upper = crate::store::end_of_prefix(&prefix);
         let mut results = Vec::new();
         state.read(|conn| {
-            rows::scan(conn, Table::ChannelMembers, &prefix, Some(&upper), false, |_key, value| {
+            rows::scan(conn, Table::ChannelMembers, &prefix, upper.as_deref(), false, |_key, value| {
                 results.push(decode_record(value)?);
                 Ok(true)
             })

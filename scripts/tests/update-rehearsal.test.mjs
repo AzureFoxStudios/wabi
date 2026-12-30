@@ -71,35 +71,70 @@ test('one odd round does not hide a slowdown, and noise is not called one', () =
 	assert.equal(median([3, 1, 2]), 2);
 });
 
-test('the same row has the same name and fingerprint in both kinds of data folder', async context => {
+test('the same row has the same name and fingerprint in every kind of data folder', async context => {
 	const { DatabaseSync } = await import('node:sqlite');
-	const { changeRows, notStored, rowsOf, storedDifferences, storedRows } = await import('../update-rehearsal/stored.mjs');
-	const root = mkdtempSync(join(tmpdir(), 'wabi-rows-')), [log, file] = [`${root}/log`, `${root}/file`];
+	const { changeDatabase, changeRows, deletedSince, messagesOf, notStored, rowsOf, storedDifferences, storedRows } = await import('../update-rehearsal/stored.mjs');
+	const root = mkdtempSync(join(tmpdir(), 'wabi-rows-')), [log, first, file] = ['log', 'first', 'file'].map(name => `${root}/${name}`);
 	context.after(() => rmSync(root, { recursive: true }));
-	const messages = database => {
-		database.exec('create table messages (key blob primary key, channel_id text not null, message_id text not null, author_user_id integer not null, record blob not null) without rowid');
-		database.prepare('insert into messages values (?, ?, ?, ?, ?)').run(Buffer.from('ch_1/1'), 'ch_1', 'msg_1', 7, Buffer.from('..hello..'));
+	const usual = `msg_${'0a'.repeat(16)}`, sent = [
+		{ id: usual, author: 7, created: 10, body: 'hello' }, { id: 'msg_1', author: 8, created: 11, body: 'gone', edited: 20, deleted: true }, { id: 'msg_2', author: 7, created: 12, body: 'other', edited: 13 }
+	];
+	// As the versions with a log stored a message, and as the first version with one file did: twice, as a record.
+	const number = value => { const bytes = []; for (let left = BigInt(value); ; left >>= 7n) { bytes.push(Number(left & 127n) | (left > 127n ? 128 : 0)); if (left <= 127n) return Buffer.from(bytes); } };
+	const text = value => Buffer.concat([number(Buffer.byteLength(value)), Buffer.from(value)]), maybe = value => value === undefined ? Buffer.from([0]) : Buffer.concat([Buffer.from([1]), number(value * 2)]);
+	const record = ({ id, author, created, body, edited, deleted }) => Buffer.concat([Buffer.alloc(10, 0xff), Buffer.from('MESG\x01'), text(id), text('ch_1'), number(author), text(''), number(created * 2), text(body), maybe(), number(0), maybe(edited), Buffer.from([deleted ? 1 : 0, 0]), number(0)]);
+	const asRecords = database => {
+		database.exec(`create table messages (key blob primary key, channel_id text not null, message_id text not null, author_user_id integer not null, record blob not null) without rowid;
+			create table message_versions (key blob primary key, channel_id text not null, message_id text not null, record blob not null) without rowid`);
+		for (const message of sent) {
+			database.prepare('insert into messages values (?, ?, ?, ?, ?)').run(Buffer.from(message.id), 'ch_1', message.id, message.author, record(message));
+			database.prepare('insert into message_versions values (?, ?, ?, ?)').run(Buffer.from([message.created]), 'ch_1', message.id, record(message));
+		}
+	};
+	const once = database => {
+		database.exec(`create table message_rooms (no integer primary key, id text, last integer); insert into message_rooms values (3, 'ch_1', 2);
+			create table messages (n integer primary key, id any, author integer, created integer, edited integer, flags integer, body text, expires integer, rest text) strict;
+			create table deleted_messages (id any, n integer, author integer, created integer, at integer, seq integer, reason integer, primary key (id, n)) strict, without rowid`);
+		sent.forEach(({ id, author, created, body, edited = null, deleted }, at) => {
+			const n = (3n << 34n) + BigInt(at + 1), key = id === usual ? Buffer.from(id.slice(4), 'hex') : id;
+			if (deleted) database.prepare('insert into deleted_messages values (?, ?, ?, ?, ?, 5, 1)').run(key, n, author, created, edited);
+			else database.prepare('insert into messages values (?, ?, ?, ?, ?, 0, ?, null, null)').run(n, key, author, created, edited, body);
+		});
 	};
 	mkdirSync(`${log}/data/wabidb/projections`, { recursive: true });
 	const older = new DatabaseSync(`${log}/data/wabidb/projections/read-model.sqlite3`);
-	messages(older); older.exec('create table applied_commit_seq (projection text primary key, seq integer)'); older.close();
+	asRecords(older); older.exec('create table applied_commit_seq (projection text primary key, seq integer)'); older.close();
 	const hex = text => Buffer.from(text).toString('hex');
 	writeFileSync(`${log}/data/wabidb/projections/snapshot.json`, JSON.stringify({ watermark: 3, indexes: [['users', [{ key: hex('7'), value: hex('Ada') }]], ['events', [{ key: hex('member_joined'), value: '00' }]]] }));
-	mkdirSync(`${file}/data/wabidb`, { recursive: true });
-	const newer = new DatabaseSync(`${file}/data/wabidb/wabi.sqlite3`);
-	messages(newer); newer.exec('create table about (name text primary key, value); create table users (k blob primary key, v blob not null) without rowid');
-	newer.prepare('insert into users values (?, ?)').run(Buffer.from('7'), Buffer.from('Ada')); newer.close();
+	for (const [home, messages] of [[first, asRecords], [file, once]]) {
+		mkdirSync(`${home}/data/wabidb`, { recursive: true });
+		const newer = new DatabaseSync(`${home}/data/wabidb/wabi.sqlite3`);
+		messages(newer); newer.exec('create table about (name text primary key, value); create table users (k blob primary key, v blob not null) without rowid');
+		newer.prepare('insert into users values (?, ?)').run(Buffer.from('7'), Buffer.from('Ada')); newer.close();
+	}
 
-	assert.equal((await storedRows(log)).size, 2);
-	assert.deepEqual(storedDifferences(await storedRows(log), await storedRows(file)), {});
-	for (const home of [log, file]) {
-		assert.deepEqual(notStored(home, [{ id: 'msg_1', text: 'hello' }, { id: 'msg_1', text: 'other' }, { id: 'msg_2', text: 'hello' }]).length, 2);
+	const nothing = { device: '', spoiler: false, pinned: false, files: [], answers: null, gif: null, emoji: null, emojiName: null, marked: null };
+	assert.deepEqual(messagesOf(file), [
+		{ room: 'ch_1', id: usual, author: '7', created: '10', text: 'hello', edited: null, after: null, ...nothing }, { room: 'ch_1', id: 'msg_1', author: '8', created: '11', deleted: '20', after: usual },
+		{ room: 'ch_1', id: 'msg_2', author: '7', created: '12', text: 'other', edited: '13', after: 'msg_1', ...nothing }
+	]);
+	assert.equal((await storedRows(log)).size, 4);
+	for (const home of [log, first, file]) {
+		assert.deepEqual(storedDifferences(await storedRows(log), await storedRows(home)), {}, home);
+		assert.deepEqual(notStored(home, [{ id: usual, text: 'hello' }, { id: usual, text: 'other' }, { id: 'msg_1', text: 'gone' }, { id: 'msg_3', text: 'hello' }]).length, 3);
+		assert.deepEqual([deletedSince(home, 0), deletedSince(home, 1)], [['msg_1'], []]);
+	}
+	for (const home of [log, first, file]) {
 		await changeRows(home, 'users', entries => { entries[0].value = hex('Eve'); });
 		assert.deepEqual(await rowsOf(home, 'users'), [{ key: hex('7'), value: hex('Eve') }]);
 	}
 	assert.deepEqual(storedDifferences(await storedRows(log), await storedRows(file)), {});
 	await changeRows(file, 'users', entries => { entries.pop(); });
 	assert.equal(storedDifferences(await storedRows(log), await storedRows(file)).users.gone.length, 1);
+	// Every message is there, but one stands somewhere else.
+	changeDatabase(file, 'update messages set n = n + 9 where body = ?', 'hello');
+	const { gone, changed, added } = storedDifferences(await storedRows(log), await storedRows(file)).messages;
+	assert.deepEqual([gone.length, changed.length, added.length], [0, 2, 0]);
 });
 
 test('a stored message is read as the program that wrote it meant it', async () => {

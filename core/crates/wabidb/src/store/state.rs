@@ -115,7 +115,7 @@ impl Scan {
 
 /// The smallest key above all keys that start with `prefix`. `None`: there is
 /// no such key.
-fn end_of_prefix(prefix: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn end_of_prefix(prefix: &[u8]) -> Option<Vec<u8>> {
     let last = prefix.iter().rposition(|byte| *byte != u8::MAX)?;
     let mut end = prefix[..=last].to_vec();
     end[last] += 1;
@@ -236,6 +236,22 @@ impl ProjectionState {
                 .prepare_cached(&table.remove)
                 .and_then(|mut statement| statement.execute(params![key]))
                 .map(|rows| rows > 0)
+                .map_err(sql_error)
+        })
+    }
+
+    /// Remove every row whose key starts with `prefix`. Returns how many there
+    /// were.
+    pub(crate) fn remove_prefix(&self, table: &str, prefix: &[u8]) -> Result<usize> {
+        let Some(end) = end_of_prefix(prefix) else {
+            return Err(WabiError::InternalInvariantViolated { invariant: format!("no key ends the rows of {prefix:?}") });
+        };
+        self.write_with(|writing| {
+            let Some(table) = writing.table(table, &self.shared) else { return Ok(0) };
+            writing
+                .sql
+                .prepare_cached(&table.remove_range)
+                .and_then(|mut statement| statement.execute(params![prefix, end]))
                 .map_err(sql_error)
         })
     }

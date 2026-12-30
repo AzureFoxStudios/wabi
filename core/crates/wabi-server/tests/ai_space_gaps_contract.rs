@@ -36,12 +36,11 @@ async fn store_event(s: &Server, room: &str, event_type: &str, payload: Vec<u8>)
 }
 
 async fn say_at(s: &Server, room: &str, words: &str, at: i64) {
-    let record = messages::MessageRecord {
+    let message = messages::created(&messages::MessageRecord {
         message_id: format!("msg_{}", uuid::Uuid::new_v4().simple()), channel_id: room.into(), author_user_id: s.member,
-        author_device_id: String::new(), created_at_micros: at, encrypted_body_ref: words.into(), idempotency_key: None,
-        edit_history: vec![], edited_at_micros: None, is_deleted: false, is_spoiler: false, files: vec![], extras: Default::default(),
-    };
-    store_event(s, room, "message_created", messages::encode_record(&record)).await;
+        created_at_micros: at, encrypted_body_ref: words.into(), ..Default::default()
+    });
+    store_event(s, room, &message.event_type, message.payload).await;
 }
 
 async fn thread_at(s: &Server, room: &str, words: &str, at: i64) {

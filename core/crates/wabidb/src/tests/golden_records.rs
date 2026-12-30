@@ -35,6 +35,7 @@ fn converted<T: PartialEq + Debug>(
 }
 
 use crate::domain::{Emote, UserLayout, Webhook, WhiteboardDoc};
+use crate::import::old_messages::{self, OldMessage};
 use crate::projections::{
     album_items::{self, AlbumItemRecord},
     albums::{self, AlbumRecord},
@@ -52,7 +53,6 @@ use crate::projections::{
         self, LoreBindingRecord, LoreCommitRecord, LoreFileChangeRecord, LorePromoteRecord,
         LoreRepoRecord, LoreTokenRecord,
     },
-    messages::{self, FileAttachmentRecord, MessageExtras, MessageRecord},
     payments::{
         PaymentAccountLinkRecord, PaymentDeleteKey, PaymentIntentRecord, PaymentPolicyRecord,
         PaymentUserBlockRecord,
@@ -443,51 +443,45 @@ pub(crate) fn payment_delete_key() -> PaymentDeleteKey {
     }
 }
 
-pub(crate) fn message() -> MessageRecord {
-    MessageRecord {
+pub(crate) fn message() -> OldMessage {
+    OldMessage {
         message_id: "0192e3c4-5b6a-7c8d-9e0f-a1b2c3d4e5f6".into(),
         channel_id: "ch_general".into(),
         author_user_id: 7,
         author_device_id: "dev-laptop".into(),
         created_at_micros: 1_730_000_000_000_037,
-        encrypted_body_ref: "hello, wabi ✿".into(),
+        body: "hello, wabi ✿".into(),
         idempotency_key: Some("idem-2".into()),
         edit_history: vec![(1_730_000_000_000_036, "hello".into())],
         edited_at_micros: Some(1_730_000_000_000_038),
         is_deleted: false,
         is_spoiler: true,
-        files: vec![FileAttachmentRecord {
-            file_url: "/uploads/a.pdf".into(),
-            file_name: "a.pdf".into(),
-            file_size: 98_765,
-        }],
-        extras: Default::default(),
+        files: vec![("/uploads/a.pdf".into(), "a.pdf".into(), 98_765)],
+        is_pinned: false,
+        reply_to: None,
+        gif_url: None,
+        emoji_url: None,
+        emoji_name: None,
+        entities_json: None,
     }
 }
 
 /// The same message using every version-2 detail.
-pub(crate) fn message_with_extras() -> MessageRecord {
-    MessageRecord {
-        extras: MessageExtras {
-            is_pinned: true,
-            reply_to: Some("msg_parent".into()),
-            gif_url: Some("https://media.example.com/a.gif".into()),
-            emoji_url: Some("/uploads/wave.png".into()),
-            emoji_name: Some("wave".into()),
-            entities_json: Some("[]".into()),
-        },
+pub(crate) fn message_with_extras() -> OldMessage {
+    OldMessage {
+        is_pinned: true,
+        reply_to: Some("msg_parent".into()),
+        gif_url: Some("https://media.example.com/a.gif".into()),
+        emoji_url: Some("/uploads/wave.png".into()),
+        emoji_name: Some("wave".into()),
+        entities_json: Some("[]".into()),
         ..message()
     }
 }
 
 /// The message as a pre-`is_spoiler` (V0) record decodes: no spoiler, no files.
-pub(crate) fn message_v0_decoded() -> MessageRecord {
-    MessageRecord {
-        is_spoiler: false,
-        files: vec![],
-        extras: Default::default(),
-        ..message()
-    }
+pub(crate) fn message_v0_decoded() -> OldMessage {
+    OldMessage { is_spoiler: false, files: vec![], ..message() }
 }
 
 pub(crate) fn user() -> UserRecord {
@@ -780,22 +774,22 @@ fn golden_payment_delete_key() {
 
 #[test]
 fn golden_message_record() {
-    converted(MESSAGE_LEGACY, b"MESG", &message(), messages::encode_record, messages::decode_record);
+    converted(MESSAGE_LEGACY, b"MESG", &message(), old_messages::encode, old_messages::decode);
 }
 
 /// A message without any version-2 detail keeps its version-1 bytes, both ways.
 #[test]
 fn golden_message_record_v1() {
-    assert_eq!(hex::encode(messages::encode_record(&message())), MESSAGE_V1);
-    assert_eq!(messages::decode_record(&bytes(MESSAGE_V1)).unwrap(), message());
+    assert_eq!(hex::encode(old_messages::encode(&message())), MESSAGE_V1);
+    assert_eq!(old_messages::decode(&bytes(MESSAGE_V1)).unwrap(), message());
 }
 
 /// Version 2 is version 1 with the details appended, under version byte 2.
 #[test]
 fn golden_message_record_v2() {
-    let encoded = messages::encode_record(&message_with_extras());
+    let encoded = old_messages::encode(&message_with_extras());
     assert_eq!(hex::encode(&encoded), MESSAGE_V2);
-    assert_eq!(messages::decode_record(&encoded).unwrap(), message_with_extras());
+    assert_eq!(old_messages::decode(&encoded).unwrap(), message_with_extras());
     let v1_payload = &MESSAGE_V1[crate::format::versioned::HEADER_LEN * 2..];
     assert!(MESSAGE_V2[crate::format::versioned::HEADER_LEN * 2..].starts_with(v1_payload));
 }
@@ -807,7 +801,7 @@ fn golden_user_record() {
 
 #[test]
 fn golden_message_record_v0() {
-    let decoded = messages::decode_record(&bytes(MESSAGE_V0_LEGACY)).unwrap();
+    let decoded = old_messages::decode(&bytes(MESSAGE_V0_LEGACY)).unwrap();
     assert_eq!(decoded, message_v0_decoded());
 }
 
@@ -852,7 +846,8 @@ fn every_durable_record_is_versioned() {
         ("PaymentPolicyRecord", payment_policy().encode()),
         ("PaymentUserBlockRecord", payment_user_block().encode()),
         ("PaymentDeleteKey", payment_delete_key().encode()),
-        ("MessageRecord", messages::encode_record(&message())),
+        // For the way back only.
+        ("OldMessage", old_messages::encode(&message())),
         ("UserRecord", users::encode_record(&user())),
         ("ForumVoteRecord", forum::encode_voter(&forum_voter())),
         ("forum_post_voted", forum::encode_vote(&forum_vote())),
@@ -1119,7 +1114,6 @@ fn record_codec_never_writes_unversioned_bytes() {
     check("PaymentPolicyRecord", payment_policy(), &mut failed);
     check("PaymentUserBlockRecord", payment_user_block(), &mut failed);
     check("PaymentDeleteKey", payment_delete_key(), &mut failed);
-    check("MessageRecord", message(), &mut failed);
     check("UserRecord", user(), &mut failed);
     assert!(failed.is_empty(), "RecordCodec writes unversioned or unreadable bytes for {failed:?}");
 }

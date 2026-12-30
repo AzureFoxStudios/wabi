@@ -7,7 +7,8 @@
 //! database of them.
 //!
 //! **Two ways.** After an ordinary end both files hold every change. They are
-//! copied as they are, and then compared with what arrived, byte by byte. In any
+//! copied, and then compared with what arrived: messages one by one
+//! (`old_messages`, they get a new form), everything else byte by byte. In any
 //! other case, such as a power cut, the changes that the files do not have come
 //! from the log.
 //!
@@ -25,6 +26,7 @@
 pub(crate) mod back;
 mod folder;
 mod log;
+pub(crate) mod old_messages;
 mod read_model;
 mod snapshot;
 #[cfg(test)]
@@ -33,7 +35,7 @@ mod tests;
 use crate::domain_modules::{self, DomainModule};
 use crate::error::{DatabaseFault, Result, WabiError};
 use crate::projections::handler::{DispatchTable, DurableEvent, Projection};
-use crate::projections::{albums, channel_members, channels, forum, messages, user_deletion, voice_restrictions};
+use crate::projections::{albums, channel_members, channels, forum, user_deletion, voice_restrictions};
 use crate::storage::fsync::fsync_dir_sync;
 use crate::store::{self, schema, sql_error, Opened, ProjectionState, MAX_COMMIT_SEQ};
 use log::{KeyFits, Log};
@@ -421,7 +423,7 @@ fn make(start: &Start, unfinished: &Path) -> Result<String> {
     let as_they_are =
         model == Found::Usable { newest: header.watermark } && log.newest() <= header.watermark;
     if as_they_are && start.modules.is_empty() {
-        new.writer.read(|sql| read_model::copy(sql, data_dir))?;
+        new.writer.read(|sql| read_model::bring_over(sql, data_dir))?;
         if has_snapshot {
             new.change(newest, |state| copy_tables(state, &snapshot))?;
             check(tables_differ(&new.writer, &snapshot)?)?;
@@ -576,7 +578,7 @@ fn log_is_whole(
 /// channels and channel members come from the log alone, from its beginning.
 fn from_the_log(start: &Start, state: &ProjectionState, log: &mut Log, snapshot_at: u64) -> Result<()> {
     let own: [&dyn Projection; 3] =
-        [&messages::MessagesProjection, &channels::ChannelProjection, &channel_members::ChannelMembersProjection];
+        [&old_messages::FromTheLog, &channels::ChannelProjection, &channel_members::ChannelMembersProjection];
     domain_modules::prepare(state, start.modules)?;
     let mut unknown = HashMap::<String, u64>::new();
     let (mut told, mut changes) = (std::time::Instant::now(), 0u64);
@@ -614,15 +616,15 @@ fn apply(
     if let Some(module) = start.modules.iter().find(|module| module.event_types.contains(&&*event.event_type)) {
         return domain_modules::keep_event(state, module.id, event).map(|()| true);
     }
+    if let Some(own) = own.iter().find(|projection| projection.event_types().contains(&&*event.event_type)) {
+        return own.apply(event, state).map(|()| true);
+    }
     let Some(handler) = start.handlers.get(&event.event_type) else { return Ok(false) };
     if !in_snapshot {
-        return handler.apply(event, state).map(|()| true);
-    }
-    if event.event_type == user_deletion::UserDeletionProjection.event_type() {
+        handler.apply(event, state)?;
+    } else if event.event_type == user_deletion::UserDeletionProjection.event_type() {
         let user_id = user_deletion::decode_payload(&event.payload)?.user_id;
         channel_members::remove_user(state, user_id, event.commit_seq)?;
-    } else if own.iter().any(|projection| projection.event_types().contains(&&*event.event_type)) {
-        handler.apply(event, state)?;
     }
     Ok(true)
 }

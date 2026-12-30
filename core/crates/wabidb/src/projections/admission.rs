@@ -31,7 +31,7 @@ pub(crate) fn check(
         room_placement::preflight_room_owner(owner, state, node_id)?;
     }
     workspace_writes::preflight_command(events, owner, state)?;
-    room_writes::preflight_command(events, owner, state, seq)?;
+    room_writes::preflight_command(events, owner, state)?;
     call_sessions::preflight_room_writes(events, owner, state)?;
     room_placement::preflight_command(events, seq, state)?;
     auth_revocations::preflight(events, state, timestamp_micros.max(0) as u64 / 1_000_000)?;

@@ -48,12 +48,11 @@ async fn wait_ask(client: &mut Socket, event: &str, data: Value, answers: &[&str
 /// A stored message with a time of our choice, as a server whose clock was
 /// wrong wrote it.
 async fn say_at(s: &Server, room: &str, who: u64, at_micros: i64) -> String {
-    use wabidb::projections::messages::{encode_record, MessageRecord};
+    use wabidb::projections::messages::{created, MessageRecord};
     let id = format!("msg_{}", uuid::Uuid::new_v4().simple());
-    let record = MessageRecord {
-        message_id: id.clone(), channel_id: room.into(), author_user_id: who, author_device_id: String::new(),
-        created_at_micros: at_micros, encrypted_body_ref: "from a wrong clock".into(), idempotency_key: None, edit_history: vec![],
-        edited_at_micros: None, is_deleted: false, is_spoiler: false, files: vec![], extras: Default::default(),
+    let message = MessageRecord {
+        message_id: id.clone(), channel_id: room.into(), author_user_id: who, created_at_micros: at_micros,
+        encrypted_body_ref: "from a wrong clock".into(), ..Default::default()
     };
     let engine = s.state.wdb.engine();
     let epoch = engine.projection_state().get(wabidb::projections::room_placement::INDEX, room.as_bytes()).unwrap()
@@ -63,9 +62,7 @@ async fn say_at(s: &Server, room: &str, who: u64, at_micros: i64) -> String {
         room_owner_precondition: Some(wabidb::command::RoomOwnerPrecondition {
             channel_id: room.into(), owner_node_id: engine.local_node_id().to_owned(), expected_epoch: epoch,
         }), essential: true,
-        events: vec![wabidb::command::EventToWrite {
-            stream_id: room.into(), event_type: "message_created".into(), payload: encode_record(&record),
-        }],
+        events: vec![created(&message)],
     }).await.unwrap();
     id
 }

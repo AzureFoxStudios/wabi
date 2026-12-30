@@ -267,19 +267,10 @@ pub async fn sweep_expired_channel(
     }).await
 }
 
-/// What a sweep of one room knows between its batches.
-#[derive(Default)]
-struct Swept {
-    failed: std::collections::HashSet<String>,
-    /// Per range start: a range is listed newest first, so everything after this time is
-    /// deleted already or could not be, and later batches do not scan it again.
-    resume: HashMap<i64, i64>,
-}
-
-/// The next expired messages of a room, all from one range, and the start of that range.
+/// The next expired messages of a room, all from one range, but the ones in `failed`.
 async fn due(
-    state: &crate::state::AppState, channel_id: &str, now_micros: i64, batch_limit: usize, swept: &Swept,
-) -> anyhow::Result<Option<(i64, Vec<MessageRecord>)>> {
+    state: &crate::state::AppState, channel_id: &str, now_micros: i64, batch_limit: usize, failed: &std::collections::HashSet<String>,
+) -> anyhow::Result<Option<Vec<MessageRecord>>> {
     let mut ranges = match epochs(&state.config.data_dir, channel_id)? {
         Some(epochs) => expired_ranges(&epochs, now_micros),
         None => match channel_expiry_micros(state, channel_id).await {
@@ -297,15 +288,13 @@ async fn due(
         }
     }
     for (from, through) in ranges {
-        let end = swept.resume.get(&from).map_or(through, |cursor| (*cursor).min(through));
         // Failed messages are still listed; fetch past them so a full
         // batch always holds at least one message not yet tried.
-        let limit = batch_limit + swept.failed.len();
-        let mut listed = MessagesProjection::list_messages_in_time_range(
-            state.wdb.engine().projection_state(), channel_id, from, end, limit,
+        let mut listed = MessagesProjection::list_messages_made(
+            state.wdb.engine().projection_state(), channel_id, from, through, batch_limit + failed.len(),
         )?;
-        listed.retain(|message| !swept.failed.contains(&message.message_id));
-        if !listed.is_empty() { return Ok(Some((from, listed))); }
+        listed.retain(|message| !failed.contains(&message.message_id));
+        if !listed.is_empty() { return Ok(Some(listed)); }
     }
     Ok(None)
 }
@@ -323,13 +312,12 @@ where
 {
     let batch_limit = batch_limit.max(1);
     let mut deleted = std::collections::HashSet::new();
-    let mut swept = Swept::default();
+    let mut failed = std::collections::HashSet::new();
     let mut first_error: Option<anyhow::Error> = None;
-    while due(state, channel_id, now_micros, batch_limit, &swept).await?.is_some() {
+    while due(state, channel_id, now_micros, batch_limit, &failed).await?.is_some() {
         let policy_guard = state.retention_policy_lock.write().await;
         // The rule can have changed since the look.
-        let Some((range, batch)) = due(state, channel_id, now_micros, batch_limit, &swept).await? else { break };
-        if let Some(last) = batch.last() { swept.resume.insert(range, last.created_at_micros); }
+        let Some(batch) = due(state, channel_id, now_micros, batch_limit, &failed).await? else { break };
         let ids: Vec<String> = batch.iter().map(|message| message.message_id.clone()).collect();
         for id in &ids {
             // A message that is still listed after its delete committed
@@ -341,7 +329,7 @@ where
             for id in &ids {
                 if ids.len() > 1 && delete(vec![id.clone()]).await.is_ok() { continue; }
                 deleted.remove(id);
-                swept.failed.insert(id.clone());
+                failed.insert(id.clone());
             }
             first_error.get_or_insert(error);
         }
@@ -361,7 +349,7 @@ where
     if let Some(error) = first_error {
         return Err(error.context(format!(
             "retention sweep of {channel_id} could not delete {} message(s); {} deleted",
-            swept.failed.len(), deleted.len(),
+            failed.len(), deleted.len(),
         )));
     }
     Ok(deleted.len())

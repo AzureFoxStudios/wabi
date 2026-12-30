@@ -1,5 +1,5 @@
-//! Reading and writing rows: the tables with columns of their own, and the
-//! steps every table shares.
+//! Reading and writing rows: the channels and their members, and the steps every
+//! table shares. Messages have a module of their own.
 
 use super::schema::ReadSql;
 use super::sql_error;
@@ -11,26 +11,17 @@ use std::sync::LazyLock;
 /// and a record, and it is read in the order of its keys like any other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Table {
-    Messages,
-    MessageVersions,
     Channels,
     ChannelMembers,
     ChannelMembershipVersions,
 }
 
 impl Table {
-    pub(crate) const ALL: [Table; 5] = [
-        Table::Messages,
-        Table::MessageVersions,
-        Table::Channels,
-        Table::ChannelMembers,
-        Table::ChannelMembershipVersions,
-    ];
+    pub(crate) const ALL: [Table; 3] =
+        [Table::Channels, Table::ChannelMembers, Table::ChannelMembershipVersions];
 
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Table::Messages => "messages",
-            Table::MessageVersions => "message_versions",
             Table::Channels => "channels",
             Table::ChannelMembers => "channel_members",
             Table::ChannelMembershipVersions => "channel_membership_versions",
@@ -38,7 +29,7 @@ impl Table {
     }
 
     pub(super) fn sql(self) -> &'static ReadSql {
-        static SQL: LazyLock<[ReadSql; 5]> =
+        static SQL: LazyLock<[ReadSql; 3]> =
             LazyLock::new(|| Table::ALL.map(|table| ReadSql::new(table.name(), "key", "record")));
         &SQL[self as usize]
     }
@@ -107,89 +98,6 @@ pub(crate) fn scan(
     each: impl FnMut(&[u8], &[u8]) -> Result<bool>,
 ) -> Result<()> {
     walk(sql, table.sql(), from, to, down, each)
-}
-
-#[cfg(test)]
-pub(crate) fn count(sql: &Connection, table: Table) -> Result<u64> {
-    number_of_rows(sql, table.sql())
-}
-
-/// Insert or replace the latest version of a message.
-pub(crate) fn put_message(
-    sql: &Connection,
-    key: &[u8],
-    channel_id: &str,
-    message_id: &str,
-    author_user_id: u64,
-    record: &[u8],
-) -> Result<()> {
-    sql.prepare_cached(
-        "INSERT INTO messages (key, channel_id, message_id, author_user_id, record) VALUES (?1, ?2, ?3, ?4, ?5) \
-         ON CONFLICT (key) DO UPDATE SET author_user_id = excluded.author_user_id, record = excluded.record",
-    )
-    .and_then(|mut statement| {
-        statement.execute(params![key, channel_id, message_id, author_user_id as i64, record])
-    })
-    .map(drop)
-    .map_err(sql_error)
-}
-
-/// Insert or replace one version of a message.
-pub(crate) fn put_version(
-    sql: &Connection,
-    key: &[u8],
-    channel_id: &str,
-    message_id: &str,
-    record: &[u8],
-) -> Result<()> {
-    sql.prepare_cached(
-        "INSERT INTO message_versions (key, channel_id, message_id, record) VALUES (?1, ?2, ?3, ?4) \
-         ON CONFLICT (key) DO UPDATE SET record = excluded.record",
-    )
-    .and_then(|mut statement| statement.execute(params![key, channel_id, message_id, record]))
-    .map(drop)
-    .map_err(sql_error)
-}
-
-/// Up to two latest rows with this message id, as (channel id, record), so
-/// the caller can refuse an id that very old rooms share.
-pub(crate) fn messages_by_id(sql: &Connection, message_id: &str) -> Result<Vec<(String, Vec<u8>)>> {
-    sql.prepare_cached("SELECT channel_id, record FROM messages WHERE message_id = ?1 LIMIT 2")
-        .and_then(|mut statement| {
-            statement
-                .query_map(params![message_id], |row| Ok((row.get(0)?, row.get(1)?)))?
-                .collect()
-        })
-        .map_err(sql_error)
-}
-
-/// Latest rows of one author, shortest message id first, then in byte order.
-pub(crate) fn messages_by_author(
-    sql: &Connection,
-    author_user_id: u64,
-    mut each: impl FnMut(&[u8], &[u8]),
-) -> Result<()> {
-    (|| -> rusqlite::Result<()> {
-        let mut statement = sql.prepare_cached(
-            "SELECT key, record FROM messages WHERE author_user_id = ?1 \
-             ORDER BY length(CAST(message_id AS BLOB)), CAST(message_id AS BLOB), key",
-        )?;
-        let mut rows = statement.query(params![author_user_id as i64])?;
-        while let Some(row) = rows.next()? {
-            each(row.get_ref(0)?.as_blob()?, row.get_ref(1)?.as_blob()?);
-        }
-        Ok(())
-    })()
-    .map_err(sql_error)
-}
-
-/// Remove every stored version of one message. Returns the number removed.
-pub(crate) fn delete_versions(sql: &Connection, channel_id: &str, message_id: &str) -> Result<usize> {
-    delete(
-        sql,
-        "DELETE FROM message_versions WHERE channel_id = ?1 AND message_id = ?2",
-        params![channel_id, message_id],
-    )
 }
 
 /// Insert or replace a channel.

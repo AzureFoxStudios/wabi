@@ -163,6 +163,7 @@ impl WabiDbEngine {
                     handlers: &handlers,
                 })?;
                 let opened = store::open(&config.data_dir, || import::may_begin(&config.data_dir))?;
+                import::old_messages::upgrade(&opened)?;
                 import::note_the_end(&config.data_dir, &opened)?;
                 check_root_key(&opened, &root_key, config.accept_unmatched_root_key)?;
                 let saved = opened.readers.applied_commit_seq();

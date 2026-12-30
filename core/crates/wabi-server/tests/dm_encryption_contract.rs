@@ -1311,15 +1311,18 @@ async fn refused_plaintext_and_client_plaintext_leave_no_trace_in_server_data_or
         assert!(!delivered.contains(marker.as_str()), "delivered to recipient: {marker}");
     }
     // In-memory read paths and the moderation queue.
-    let everything = serde_json::to_string(&state.wdb.list_all_messages_typed().await.unwrap()).unwrap();
-    assert!(everything.contains(&control_marker), "control missing from the read model");
+    let mut everything = String::new();
+    for channel in [&readable, &room.ch] {
+        everything += &serde_json::to_string(&state.wdb.list_messages_typed(channel, 1000).await.unwrap()).unwrap();
+    }
+    assert!(everything.contains(&control_marker), "control missing from the stored messages");
     let session = serde_json::to_string(&*state.session_messages.read().await).unwrap();
     let server_center = std::fs::read_to_string(dir.path().join("server_center.json")).unwrap();
     let reports: Value = serde_json::from_str(&server_center).unwrap();
     let report_count = reports["reports"].as_array().map(Vec::len).unwrap_or(0);
     assert_eq!(report_count, 1, "only the control message reaches the moderation hook: {server_center}");
     for marker in [&client_marker, &refused_marker] {
-        assert!(!everything.contains(marker.as_str()), "read model: {marker}");
+        assert!(!everything.contains(marker.as_str()), "stored messages: {marker}");
         assert!(!session.contains(marker.as_str()), "session cache: {marker}");
     }
 
