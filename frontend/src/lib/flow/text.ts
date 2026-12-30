@@ -20,7 +20,7 @@ import {
 export interface FlowMistake {
 	line: number;
 	/** Text key: `flow.mistake.<why>`. */
-	why: 'line' | 'word' | 'part' | 'dial' | 'link' | 'twice' | 'many' | 'long' | 'empty' | 'time' | 'short' | 'uneven' | 'late' | 'full' | 'nobody' | 'clock' | 'whole' | 'player' | 'share' | 'odds' | 'after' | 'fed' | 'place' | 'same';
+	why: 'line' | 'word' | 'name' | 'part' | 'dial' | 'link' | 'twice' | 'many' | 'long' | 'empty' | 'time' | 'short' | 'uneven' | 'late' | 'far' | 'full' | 'nobody' | 'clock' | 'whole' | 'player' | 'share' | 'odds' | 'after' | 'fed' | 'place' | 'same';
 	what: string;
 }
 export interface FlowReading {
@@ -69,11 +69,24 @@ function unique(names: string[]): string[] {
 }
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 /** "12:30", "8 pm": only a map with a clock knows when that is. */
-const ON_THE_CLOCK = /\d:\d|\d\s*[ap]m\b/i;
-/** A name behind a time that is the rest of the time: "8:00 and 18", "9:00-12:00, 14:00-18:00", "8:00 every 2 h". "8:00 To school" is a name. */
-const goesOn = (text: string) =>
-	!text.startsWith('"') &&
-	(ON_THE_CLOCK.test(text) || /^(?:[\p{Pd},;+&/~:.\u2026<>=\u2192]|(?:am|pm)\b|(?:and|or|to|until|till|every|each) +(?:\d|(?:noon|midnight|other|two|three|second|third|day|night|morning|afternoon|evening|week|weekday|weekend|month|year|hour|half|minute|round|(?:mon|tues|wednes|thurs|fri|satur|sun)day)s?\b))/iu.test(text));
+const ON_THE_CLOCK = /\d:\d|\d\s*[ap]\.?\s?m\b/i;
+const A_NUMBER = String.raw`\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|half|noon|midnight|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)\b`;
+/**
+ * A name behind a time that is the rest of the time: "8:00 and at 18", "9:00-12:00, 14:00-18:00", "8:30 p.m.", "8:00 every 2 h".
+ * "8:00 To school" is a name. When in doubt it is no name: a visit that gets lost has to be named.
+ */
+const MORE_TIME = new RegExp(
+	[
+		String.raw`^[^\p{L}\p{N}\p{Extended_Pictographic}\p{RI}("\u00a1\u00bf#]`,
+		String.raw`^\d+(?:\s*[-\u2013]\s*\d+)?$`,
+		String.raw`^(?:am|pm)\b|^[ap]\.\s?m\b|^(?:in the|at) (?:morning|afternoon|evening|night)\b`,
+		String.raw`^\(?(?:and|or|to|until|till|then)\b.*(?:${A_NUMBER})`,
+		String.raw`^(?:every|each)\b.*(?:${A_NUMBER}|\b(?:day|night|morning|afternoon|evening|week|weekday|weekend|month|year|hour|quarter|minute|round)s?\b)`,
+		String.raw`^(?:every|each)\s+(?:other|mon|tues?|wed|thu(?:rs)?|fri|sat|sun)\b`
+	].join('|'),
+	'iu'
+);
+const goesOn = (text: string) => !text.startsWith('"') && (ON_THE_CLOCK.test(text) || MORE_TIME.test(text));
 /** "A --> B" and "A ->> B" are other arrows, not a part called "A -". */
 const ARROW_REST = /^[-=<>.]|[-=<>]$|\s[-=.~]+$/;
 /** "Purse -> Hat 20 coins", "source Rain 2 every 3 rounds": a long name, or a line without its colon? */
@@ -92,6 +105,9 @@ function clockTime(text: string): number | null {
 	const minutes = Number(found[2] ?? 0);
 	return hour > 24 || minutes > 59 ? null : (hour * 3600 + minutes * 60) % 86400;
 }
+
+/** With a word in it, it may be what something is called: then quotes help. */
+const notNamed = (text: string) => (/\p{L}{2}/u.test(text) && !/[{}"]/.test(text) ? 'name' : 'word');
 
 const wrap = (n: number, around: number) => ((n % around) + around) % around;
 
@@ -373,7 +389,7 @@ export function readFlowText(source: string): FlowReading {
 					if (amount !== undefined && isNew(key, prop)) part[key] = wholeOf(line, amount);
 					if (amount === 0 && key === 'limit') wrong(line, 'word', prop);
 					// It begins full.
-					if (typeof part.start === 'number' && typeof part.limit === 'number' && part.start > part.limit) wrong(line, 'full', `start ${part.start}`);
+					if (typeof part.start === 'number' && typeof part.limit === 'number' && part.limit > 0 && part.start > part.limit) wrong(line, 'full', `start ${part.start}`);
 					continue;
 				}
 				if ((found = prop.match(/^(?:kinds\s+(\d+)|(\d+)\s+kinds)$/i))) {
@@ -396,12 +412,14 @@ export function readFlowText(source: string): FlowReading {
 		// "900 euros, once a month" is one thing said in two pieces.
 		let times: number | undefined;
 		for (const said of often) {
-			if (said.wrong || (said.gives !== undefined && part.gives !== undefined) || (said.every && part.every)) wrong(line, said.wrong ?? 'word', said.prop);
+			if (said.wrong || (said.gives !== undefined && part.gives !== undefined) || (said.every && part.every)) wrong(line, said.wrong === 'word' ? notNamed(said.prop) : (said.wrong ?? 'word'), said.prop);
 			if (said.gives !== undefined) part.gives ??= wholeOf(line, said.gives, part);
 			if (said.every && !part.every) {
 				part.every = timeOf(line, said.every, said.when!)!;
 				evenSpan(line, said.every, said.when!);
-				if (roundsOf(said.every.from, said.every.unit) > Math.max(1, Math.round(doc.length * doc.cycle.rounds))) wrong(line, 'late', said.when!);
+				const first = roundsOf(said.every.from, said.every.unit);
+				// A run as long as that would be too much work, so only longer rounds help.
+				if (first > Math.max(1, Math.round(doc.length * doc.cycle.rounds))) wrong(line, first > FLOW_LIMITS.rounds ? 'far' : 'late', said.when!);
 			}
 			times ??= said.times;
 		}
@@ -457,7 +475,7 @@ export function readFlowText(source: string): FlowReading {
 			} else {
 				const said = readCarries(prop, unitOf, isRound);
 				// The second price, or the second name.
-				if (said.wrong || (said.share !== undefined && props.share !== undefined) || (said.amount !== undefined && props.amount !== undefined) || (said.share === undefined && said.amount === undefined && !all && props.thing)) wrong(line, 'word', prop);
+				if (said.wrong || (said.share !== undefined && props.share !== undefined) || (said.amount !== undefined && props.amount !== undefined) || (said.share === undefined && said.amount === undefined && !all && props.thing)) wrong(line, said.wrong && !said.every ? notNamed(prop) : 'word', prop);
 				if (said.share !== undefined) props.share ??= useOf(line, said.share);
 				if (said.every) times.push({ line, unit: said.every.unit, what: prop });
 				if (said.amount !== undefined && props.amount === undefined) props.amount = wholeOf(line, said.amount);
@@ -753,7 +771,7 @@ export function readFlowText(source: string): FlowReading {
 		if (meant.has(name.toLowerCase())) continue;
 		// "store Barrel 12" beside a Barrel. "Level 2" alone is a name.
 		if (!NO_COLON.test(name) && !parts.has(name.replace(/\s\d+$/, '').toLowerCase())) continue;
-		if (part && !doc.links.some((link) => (link.from === part.id || link.to === part.id) && linesOf.get(link) !== line) && (!part.known || linesOf.get(part) === line)) wrong(line, 'word', name);
+		if (part && !doc.links.some((link) => (link.from === part.id || link.to === part.id) && linesOf.get(link) !== line) && (!part.known || linesOf.get(part) === line)) wrong(line, 'name', name);
 	}
 	for (const player of doc.players) for (const visit of player.visits) for (const one of visit.does) one.doing = doc.doings.find((doing) => same(doing.key, one.doing))?.key ?? one.doing;
 	for (const { line, name, whole, part } of dialUses) {

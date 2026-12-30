@@ -47,6 +47,9 @@ const MONEY = '$\u20ac\u00a3\u00a5\u0e3f\u20b9';
 /** Letters and pictures, with nothing in them that could be a sum, a range or a remark. */
 const PLAIN = /^[\p{L}\p{Sc}\p{Extended_Pictographic}\p{RI}][\p{L}\p{M}\p{Extended_Pictographic}\p{Emoji_Modifier}\p{RI}\d\u200d\ufe0f'\u2019-]*[.!?]?$/u;
 
+/** `"0" coins` is not one thing called 0. */
+const CALLED = /[\p{L}\p{Extended_Pictographic}\p{RI}]/u;
+
 export const NUMBER = String.raw`\d+(?:\.\d+)?`;
 export const VALUE = String.raw`(?:${NUMBER}|\{[^{}]+\})`;
 
@@ -87,7 +90,7 @@ const slice = (text: string, words: readonly Word[]) => (words.length ? text.sli
 /** Whether these words can only be what something is called. `counted`: there is a number before them. */
 function isName(words: readonly Word[], counted: boolean): boolean {
 	return words.every(({ low, text }, i) => {
-		if (/^"[^"]*"$/.test(text)) return true;
+		if (/^"[^"]*"$/.test(text)) return counted || CALLED.test(text);
 		const pieces = low.replace(/[.!?]$/, '').split('-');
 		return PLAIN.test(text) && !COUNTING_THAI.test(text) && !/^x\d+$/.test(low) && !(i === 0 && !counted && VAGUE[pieces[0]]) && !pieces.some((piece) => COUNTING[piece]);
 	});
@@ -230,7 +233,7 @@ export function readCarries(piece: string, unitOf: UnitOf = plainUnit, isRound: 
 		const quoted = /^"[^"]*"$/.test(thing);
 		said.thing = (quoted ? thing.slice(1, -1) : thing).replace(/\s+/g, ' ').trim().slice(0, 40).trim();
 		// "5 min" of what?
-		if (!quoted && (!isName(words, counted) || unitOf(words[words.length - 1].low))) said.wrong = true;
+		if (quoted ? !counted && !said.all && !CALLED.test(thing) : !isName(words, counted) || unitOf(words[words.length - 1].low)) said.wrong = true;
 	};
 	const words = wordsOf(text);
 	const share = shareAt(words);

@@ -465,6 +465,29 @@ describe('maps people write', () => {
 		}
 		expect(played).toBeLessThan(4000);
 	});
+	test('nor does one store before many full tables, or a purse nobody can empty', () => {
+		const tables = Array.from({ length: 9 }, (_, i) => `step Table ${i}: takes 3-5 h\nCounter -> Table ${i}: 1 plate\nTable ${i} -> Guests`).join('\n');
+		const jars = Array.from({ length: 11 }, (_, i) => `store Jar ${i}: limit 1, start 1\nPurse -> Jar ${i}`).join('\n');
+		for (const lines of [`source Kitchen: 2 every 30 min\nstore Counter: limit 4\nKitchen -> Counter\n${tables}`, `store Purse: start 1\nsource Guest: 1 every 20 days\nGuest -> Seen\n${jars}`]) {
+			const { doc, mistakes } = readFlowText(`round: 1 min\nlength: 30 days\n${lines}`);
+			const tape = recordRun(doc);
+			expect([mistakes, tape.cut, tape.rounds]).toEqual([[], false, 43_200]);
+		}
+	});
+	test('a third of the speed comes to the same round by round and all at once', () => {
+		for (const share of ['1 in 3', '2 in 3', '1 in 6', '1 in 7', '33.3%', '0.1%', '12.5%']) {
+			const net = readyToRun(readFlowText(`length: 900 rounds\nstore Full: start 5\nsource Rain: 1 every 5 rounds\nRain -> Barrel\nstep Mill: takes 6 rounds\nstore Corn: start 500\nCorn -> Mill -> Flour\nrule R: when Full over 1, slow Rain, Mill to ${share}`).doc);
+			const [quick, slow] = [startRun(net), startRun(net)];
+			while (quick.round < net.rounds) {
+				if (!playRound(net, quick)) {
+					const quiet = Math.min(quietRounds(net, quick), net.rounds - quick.round);
+					if (quiet > 0) passOver(net, quick, quiet);
+				}
+				while (slow.round < quick.round) playRound(net, slow);
+				expect({ share, round: quick.round, have: [...quick.have], clock: [...quick.clock], job: [...quick.job] }).toEqual({ share, round: slow.round, have: [...slow.have], clock: [...slow.clock], job: [...slow.job] });
+			}
+		}
+	});
 	test('"gets 12" without a day is how many are in it', () => {
 		expect(run('length: 100 rounds\nsource Rain\nstore Barrel\nRain -> Barrel\nrule Full: when Barrel gets 12, stop Rain').count('Barrel')).toBe(12);
 	});
