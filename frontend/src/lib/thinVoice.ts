@@ -46,6 +46,7 @@ export class VoiceRoom {
 	/** A connection begins, maybe over another line than the last one. The server took so long to let this person in. */
 	begin(now: number, took: number): void {
 		this.thin = took > SLOW_MS || (this.thin && now - this.lookedAt < TRY_AFTER_MS);
+		this.strain = 0;
 		this.trySoon();
 	}
 
