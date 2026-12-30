@@ -48,7 +48,7 @@
 			<button type="button" class="w-ibtn" bind:this={back} onclick={closeComputer} aria-label={$_('computer_chats.back')}><Icon name="chevLeft" size={18} /></button>
 			<h2 id="computer-title">{$_('computer_chats.title')}</h2>
 			{#if data.list.id !== null && ['connected', 'away', 'paused'].includes(data.state)}
-				<span class="state" role="status"><span class="dot" class:on={data.state === 'connected'} aria-hidden="true"></span>{$_(`computer_chats.${data.state}`)}</span>
+				<span class="state" class:fine={data.state === 'connected'} role="status" title={$_(`computer_chats.${data.state}`)}><span class="dot" class:on={data.state === 'connected'} aria-hidden="true"></span><span class="word">{$_(`computer_chats.${data.state}`)}</span></span>
 			{/if}
 		</div>
 		<label class="w-field w-field--chrome find">
@@ -94,11 +94,13 @@
 </section>
 
 <style>
-	.computer { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--w-bg); color: var(--w-text); font: var(--w-t-ui); }
+	.computer { container-type: inline-size; display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--w-bg); color: var(--w-text); font: var(--w-t-ui); }
 	header { flex: none; box-sizing: border-box; min-height: var(--w-mast); padding: 0 12px; border-bottom: var(--w-bw) solid var(--w-line); }
 	.top { display: flex; align-items: center; gap: 6px; height: var(--w-head-a); min-width: 0; }
 	h2 { flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; font: var(--w-t-title); white-space: nowrap; text-overflow: ellipsis; }
 	.state { display: flex; flex: none; align-items: center; gap: 6px; color: var(--w-mute); font: var(--w-t-small); }
+	/* In the narrow column the name goes first: the green dot says it alone, only trouble keeps its word. */
+	@container (max-width: 340px) { .fine .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
 	.find { cursor: text; }
 	.find > input { min-height: 0; height: 100%; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--w-text); font: inherit; outline: none; appearance: none; }
 	.scroll { flex: 1 1 auto; min-height: 0; overflow: hidden auto; padding: 8px 0 16px; }

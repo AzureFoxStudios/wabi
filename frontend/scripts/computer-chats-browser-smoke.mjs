@@ -32,9 +32,15 @@ const here = [
 const there = [row('greenhouse', 'Greenhouse: the door sticks', { status: 'waiting', updatedAt: ago(14) })];
 const words = {
 	board: [
-		...Array.from({ length: 40 }, (_, n) => ({ position: n + 1, type: n % 2 ? 'assistant_message' : 'user_message', createdBy: 'user', text: `Line ${n + 1} of the seed swap. ${'Beans, peas and a little dill. '.repeat(n % 5)}` })),
+		...Array.from({ length: 34 }, (_, n) => ({ position: n + 1, type: n % 2 ? 'assistant_message' : 'user_message', createdBy: 'user', text: `Line ${n + 1} of the seed swap. ${'Beans, peas and a little dill. '.repeat(n % 5)}` })),
+		{ position: 35, type: 'assistant_message', text: `Markup.\n\n![x](${PICTURE}) <img src="${PICTURE}">\n[a link](https://links.example)` },
+		{ position: 36, type: 'user_message', createdBy: 'user', text: 'The swap is on Saturday at two, in the hall behind the garden. Who brings what?' },
+		{ position: 37, type: 'assistant_message', text: 'Seven people wrote back so far. I put them in one list and leave out what we already have twice.' },
+		{ position: 38, type: 'user_message', createdBy: 'user', text: 'Good. Ask in the other chat how many tables we get, and keep one free for people who turn up with something nobody expected.' },
+		{ position: 39, type: 'assistant_message', text: 'Asked. The drawing for the beds shows six tables along the wall. One of them stays empty then.' },
+		{ position: 40, type: 'user_message', createdBy: 'user', text: 'And tomatoes? Everybody wants those.' },
 		{ position: 41, type: 'user_message', createdBy: 'agent', text: 'From the chat about beds: we have room for six.' },
-		{ position: 42, type: 'assistant_message', text: `Here is the list.\n\n![x](${PICTURE}) <img src="${PICTURE}">\n[a link](https://links.example)\n\n- Ann: beans\n- Ben: peas` },
+		{ position: 42, type: 'assistant_message', text: 'Here is the list.\n\n- Ann: beans, and the last tomatoes\n- Ben: peas\n- Mia: dill and a box of jars\n- Tom: nothing yet, he looks tonight' },
 		{ position: 43, type: 'assistant_message', status: 'running', runId: 'now', text: 'Half a sent' }
 	],
 	greenhouse: [{ position: 1, type: 'user_message', createdBy: 'user', text: 'The door sticks.' }, { position: 2, type: 'assistant_message', text: 'It is the lower hinge.' }]
