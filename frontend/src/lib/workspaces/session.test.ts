@@ -377,6 +377,91 @@ describe('a line that comes and goes', () => {
 		expect(Object.keys(onServer()).sort()).toEqual(['a', 'b', 'c']);
 		expect(state().trouble).toBeNull();
 	});
+	/** Reads at most 2 MiB of one request, like the real one, and refuses a file that `bad` says is wrong. */
+	const strict = (sizes: number[], bad: (data: Record<string, unknown>) => boolean = () => false) => async (url: string, init: { body: string }) => {
+		const { update } = JSON.parse(init.body), after = new Y.Doc();
+		if (update) { sizes.push(init.body.length); Y.applyUpdate(after, Y.encodeStateAsUpdate(server.doc)); Y.applyUpdate(after, from64(update)); }
+		server.refuses = init.body.length > 2 * 1024 * 1024 ? 413 : update && bad(after.getMap('data').toJSON()) ? 400 : 0;
+		return server.fetch(url, init);
+	};
+	test('a piece that is only wrong without the next one goes out with it, at once', async () => {
+		await shared();
+		const sizes: number[] = [];
+		await over(strict(sizes, (data) => 'cell' in data && !('row' in data)), async () => {
+			server.answers = -1;
+			type('cell', 'x'.repeat(80_000)); type('row', 'x'.repeat(80_000));
+			await clock.pass(1000);
+			server.answers = 0;
+			await clock.pass(6000);
+		});
+		expect(Object.keys(onServer()).sort()).toEqual(['cell', 'row']);
+		expect(sizes.length).toBeLessThanOrEqual(4);
+		expect(state().trouble).toBeNull();
+	});
+	test('more than one request holds was refused and taken back: the rest goes out', async () => {
+		await shared();
+		const sizes: number[] = [];
+		await over(strict(sizes, (data) => 'bad' in data), async () => {
+			type('bad');
+			await clock.pass(2000);
+			for (let index = 0; index < 30; index++) type(`k${index}`, 'x'.repeat(90_000));
+			type('rest');
+			await clock.pass(MINUTE);
+			expect(state().trouble).toBe('refused');
+			session.doc.transact(() => { for (const key of ['bad', ...Array.from({ length: 30 }, (_, index) => `k${index}`)]) session.data.delete(key); }, session.origin);
+			await clock.pass(6 * MINUTE);
+		});
+		expect(onServer()).toEqual({ rest: 'mine' });
+		expect(state()).toMatchObject({ trouble: null, waiting: null });
+		expect(sizes.at(-1)).toBeLessThan(20_000);
+	});
+	test('"Redo" of a large paste, and sharing again, go out in pieces too', async () => {
+		await shared();
+		const sizes: number[] = [], keys = Array.from({ length: 2000 }, (_, index) => `k${index}`);
+		session.doc.transact(() => { for (const key of keys) session.data.set(key, { input: key.padEnd(200, '.') }); }, session.origin);
+		await over(strict(sizes), async () => {
+			await clock.pass(5000);
+			session.undo.undo();
+			await clock.pass(5000);
+			expect(onServer()).toEqual({});
+			session.undo.redo();
+			await session.publish('live');
+		});
+		expect(Object.keys(onServer())).toHaveLength(2000);
+		expect(Math.max(...sizes)).toBeLessThan(140_000);
+		expect(onServer()).toEqual(session.data.toJSON());
+		// Nothing stands doubled, and the others can write on.
+		server.write('k7', 'theirs');
+		await clock.pass(3000);
+		expect(session.data.get('k7')).toBe('theirs');
+	});
+	test('a closed file keeps its new name in the list until the name has arrived, and an old no is forgotten', async () => {
+		await shared();
+		const stop = installOutbox();
+		server.refuses = 400;
+		type('bad');
+		await session.close();
+		connected.set(true);
+		await clock.pass(10_000);
+		connected.set(false);
+		server.refuses = 0;
+		session = await openArtifact(scope, session.id, 'sheets');
+		await clock.pass(3000);
+		expect(state().waiting).toBeNull();
+		server.answers = -1;
+		type('a', 'x'.repeat(90_000)); type('b', 'x'.repeat(90_000));
+		session.doc.transact(() => { const title = session.doc.getText('title'); title.delete(0, title.length); title.insert(0, 'New name'); }, session.origin);
+		await session.close();
+		await clock.pass(1000);
+		server.answers = 0;
+		let pieces = 0;
+		const names = async () => (await listLocal(scope, 'sheets')).map((row) => row.title);
+		await over(async (url, init) => {
+			if (JSON.parse(init.body).update && ++pieces > 1) throw new TypeError('Failed to fetch');
+			return server.fetch(url, init);
+		}, async () => { connected.set(true); await clock.pass(6000); expect(pieces).toBe(2); expect(await names()).toEqual(['New name']); });
+		stop();
+	});
 	test('Retry also sends what was typed while a question was on its way', async () => {
 		await shared();
 		let go = () => {};
