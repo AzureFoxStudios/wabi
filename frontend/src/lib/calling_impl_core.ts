@@ -3351,7 +3351,8 @@ async function replaceLocalAudioProcessing(): Promise<void> {
 	const stream = get(localStream);
 	if (!stream) return;
 	const existingAudioTrack = stream.getAudioTracks()[0];
-	if (!existingAudioTrack || existingAudioTrack.readyState !== 'live') return;
+	// One that was unplugged has ended, and the call still wants a microphone.
+	if (!existingAudioTrack || (existingAudioTrack.readyState !== 'live' && !getActiveAudioCaptureSession())) return;
 
 	const nextSession = await prepareActiveAudioCaptureSession(session => {
 		if (get(localStream) !== stream) throw new DOMException('Call ended during microphone replacement', 'AbortError');

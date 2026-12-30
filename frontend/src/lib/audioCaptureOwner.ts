@@ -45,6 +45,11 @@ export class AudioCaptureOwner {
 		return request.promise;
 	}
 
+	/** Once nothing is being opened any more. */
+	async settled(): Promise<void> {
+		while (this.pending) await this.pending.promise.catch(() => {});
+	}
+
 	clear(): void {
 		this.cancelPending(); // even when permission hasn't produced a session yet
 		const previous = this.current;
