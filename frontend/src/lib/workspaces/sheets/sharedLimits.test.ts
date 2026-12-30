@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import type { CellVersion, Expr } from './formula';
 import { addCfRule, addSheet, axes, cellKey, initialize, orderedSheets, removeAxis, removeSheet, setCell, setCells, setStyle, styleOf, type CellStyle } from './model';
-import { dropIdleStyles, fitsShared, limitTo, NotTaken, placesIn, refusedIn, ruleOverRange, type Places, type Takes } from './sharedLimits';
+import { dropIdleStyles, fitsShared, limitTo, NotTaken, placesIn, protectedUnder, refusedIn, whatIsLeft, type Places, type Takes } from './sharedLimits';
 
 const NEWEST: Takes = new Set(['functions', 'underline', 'color', 'colorRules']), OLDER: Takes = new Set(), SILENT: Takes = null;
 function workbook(...takes: [] | [Takes]) {
@@ -123,14 +123,22 @@ describe('a colour rule over a protected range belongs to the owner', () => {
 	const rule = (r0: number, r1: number, c0 = 1, c1 = 1) => ({ r0: row(r0), r1: row(r1), c0: column(c0), c1: column(c1) });
 	test('whichever corners it was drawn from', () => {
 		const here = placesIn(book.sheet);
-		for (const over of [rule(2, 2), rule(4, 1), rule(0, 99, 0, 5), rule(2, 2, 3, 0)]) expect(ruleOverRange(here, over, range)).toBe(true);
-		for (const beside of [rule(0, 1), rule(3, 4), rule(2, 2, 2, 3), { ...rule(2, 2), r0: 'gone' }]) expect(ruleOverRange(here, beside, range)).toBe(false);
+		for (const over of [rule(2, 2), rule(4, 1), rule(0, 99, 0, 5), rule(2, 2, 3, 0)]) expect(protectedUnder(here, over, range)).toBe(`${row(2)}|${column(1)}`);
+		for (const beside of [rule(0, 1), rule(3, 4), rule(2, 2, 2, 3), { ...rule(2, 2), r0: 'gone' }]) expect(protectedUnder(here, beside, range)).toBe('');
 	});
 	test('also when a new order would move the protected row into it, or a corner was removed', () => {
 		const here = placesIn(book.sheet), moved: Places = (kind, id) => id === row(2) ? 0.5 : here(kind, id);
-		expect(ruleOverRange(moved, rule(0, 1), range)).toBe(true);
-		expect(ruleOverRange(moved, rule(1, 3), range)).toBe(false);
+		expect(protectedUnder(moved, rule(0, 1), range)).not.toBe('');
+		expect(protectedUnder(moved, rule(1, 3), range)).toBe('');
 		removeAxis(book.data, book.id, 'rows', row(1), 'test');
-		expect(ruleOverRange(placesIn(book.sheet), rule(1, 3), range)).toBe(true);
+		expect(protectedUnder(placesIn(book.sheet), rule(1, 3), range)).not.toBe('');
+	});
+	test('every row of the range counts, and a removed one no longer', () => {
+		const wide = { rows: [row(5), row(6), row(7)], columns: [column(1)] }, here = placesIn(book.sheet);
+		const under = protectedUnder(here, rule(7, 9), wide);
+		expect(under).toBe(`${row(7)}|${column(1)}`);
+		expect(protectedUnder((kind, id) => id === row(6) ? 7.5 : here(kind, id), rule(7, 9), wide)).not.toBe(under);
+		removeAxis(book.data, book.id, 'rows', row(7), 'test');
+		expect(protectedUnder(placesIn(book.sheet), rule(7, 9), whatIsLeft(book.sheet, wide))).toBe('');
 	});
 });

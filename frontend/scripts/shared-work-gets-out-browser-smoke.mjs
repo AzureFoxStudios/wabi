@@ -73,6 +73,7 @@ try {
 
 	// ---- Typed without a connection, closed, and never opened again ----
 	await open(b, file); await arrives(b, 'Milk.');
+	for (const language of [...LANGUAGES, 'en']) await app.setLanguage(b, language); // each is loaded once, before the connection goes
 	await bens.setOffline(true);
 	await write(b, 'Bread, from the train. ');
 	await status(b, 'Offline · changes saved here');

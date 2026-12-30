@@ -135,7 +135,7 @@ beforeEach(() => {
 	server.doc.destroy();
 	Object.assign(server, { doc: new Y.Doc(), refuses: 0, answers: 0, asked: [] });
 	server.meta = { id: '', kind: 'sheets', format: 'native', title: 'Budget', mode: 'live', generation: 1, accessRevision: 1, sequence: 1, revision: 1, ownerUserId: 1, role: 'owner', grants: null, channelId: null, channelRole: 'viewer', updatedAt: 0, protectedRanges: [] };
-	disk.full = false;
+	Object.assign(disk, { full: false, stores: {} });
 	Object.assign(browser, { online: true, hidden: false });
 	stored.clear();
 	connected.set(false);
@@ -420,12 +420,12 @@ describe('a file its owner freezes', () => {
 	});
 	test('somebody who looks away sends their last words at once, and sees the others’ at once when they come back', async () => {
 		await asEditor();
+		server.asked.length = 0;
 		type('a');
-		await clock.pass(200);
 		look(true);
 		await clock.pass(10);
 		expect(onServer()).toEqual({ a: 'mine' });
-		expect(server.asked.at(-1)?.keepalive).toBe(true);
+		expect(server.asked).toMatchObject([{ update: true, keepalive: true }]);
 		server.write('b', 'theirs');
 		await clock.pass(1000);
 		look(false);
@@ -460,7 +460,7 @@ describe('files somebody closed too early', () => {
 		expect((await listLocal(scope, 'document')).find((row) => row.id === session.id)?.waiting).toBe('unsent');
 		let told = 0;
 		const stop = onCommitted(() => { told++; });
-		Object.assign(server, { answers: 0 });
+		Object.assign(server, { answers: 0, asked: [] });
 		browser.online = true;
 		server.write('b', 'theirs');
 		connected.set(true);
