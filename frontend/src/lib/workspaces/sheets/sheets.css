@@ -334,10 +334,15 @@
 	text-align: center;
 }
 
-/* ---------- the chart card ---------- */
-.sheet-chart {
+/* ---------- the chart cards ---------- */
+.sheet-charts {
 	flex: none;
-	margin: 8px 12px;
+	max-height: min(300px, 45%);
+	overflow-y: auto;
+	padding: 0 12px;
+}
+.sheet-chart {
+	margin: 8px 0;
 	border: var(--w-bw) solid var(--w-line);
 	border-radius: var(--radius-md);
 	background: var(--w-lift);
@@ -345,14 +350,12 @@
 .sheet-chart__head {
 	display: flex;
 	align-items: center;
-	gap: 10px;
-	height: 36px;
+	gap: 6px;
+	min-height: 36px;
 	padding: 0 6px 0 4px;
 }
-.sheet-chart.collapsed .sheet-chart__head {
-	border-bottom: 0;
-}
 .sheet-chart__toggle {
+	flex: none;
 	gap: 4px;
 }
 .sheet-chart__note {
@@ -365,37 +368,72 @@
 	white-space: nowrap;
 }
 .sheet-chart__body {
-	display: flex;
-	gap: 16px;
-	height: 200px;
-	padding: 4px 12px 12px;
+	padding: 8px 12px;
 	border-top: var(--w-bw) solid var(--w-line);
+	overflow: hidden;
 }
-.sheet-chart__body svg {
-	flex: 0 1 auto;
-	height: 100%;
-	min-width: 280px;
+.sheet-chart__body > svg {
+	display: block;
+}
+.sheet-chart__body text {
+	fill: var(--w-mute);
+	font: var(--w-t-small);
+	font-variant-numeric: tabular-nums;
 }
 .sheet-chart__axis {
-	stroke: var(--w-line-strong);
+	stroke: var(--w-line);
 	stroke-width: 1;
+}
+.sheet-chart__axis.zero {
+	stroke: var(--w-line-strong);
+}
+.sheet-chart__slice {
+	stroke: var(--w-lift);
+	stroke-width: 1;
+}
+.sheet-chart__body--pie {
+	display: flex;
+	align-items: center;
+	gap: 20px;
+}
+.sheet-chart__body--pie > svg {
+	flex: none;
+	width: 180px;
+	height: 180px;
+}
+.sheet-chart__names,
+.sheet-chart__legend {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	color: var(--w-text);
+	font: var(--w-t-small);
+}
+.sheet-chart__names {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 16px;
+	padding-bottom: 6px;
 }
 .sheet-chart__legend {
 	display: grid;
-	align-content: start;
-	gap: 4px;
+	grid-template-columns: auto minmax(0, 1fr) auto auto;
+	gap: 4px 12px;
 	min-width: 0;
-	margin: 8px 0 0;
-	padding: 0;
+	max-width: 420px;
+	max-height: 184px;
 	overflow-y: auto;
-	list-style: none;
-	color: var(--w-mute);
-	font: var(--w-t-small);
 }
-.sheet-chart__legend li {
+.sheet-chart__names li {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 6px;
+}
+.sheet-chart__legend li {
+	display: grid;
+	grid-column: 1 / -1;
+	grid-template-columns: subgrid;
+	align-items: center;
 }
 .sheet-chart__key {
 	flex: none;
@@ -403,21 +441,29 @@
 	height: 10px;
 	border-radius: 2px;
 }
-.sheet-chart__value {
-	margin-left: auto;
-	color: var(--w-text);
-	font: var(--w-t-mono);
+.sheet-chart__name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.sheet-chart__value,
+.sheet-chart__share {
+	text-align: right;
 	font-variant-numeric: tabular-nums;
 }
-.sheet-chart__hint,
-.sheet-chart__empty {
-	color: var(--w-faint);
-	font: var(--w-t-small);
+.sheet-chart__share {
+	color: var(--w-mute);
+}
+.sheet-chart__legend .sheet-chart__hint {
+	display: block;
+	color: var(--w-mute);
 }
 .sheet-chart__empty {
 	margin: 0;
 	padding: 8px 14px 14px;
 	border-top: var(--w-bw) solid var(--w-line);
+	color: var(--w-mute);
+	font: var(--w-t-small);
 }
 
 /* ---------- the footer: sheet tabs and the readout ---------- */
@@ -523,26 +569,24 @@
 	.sheet-toolbar__filter {
 		width: 150px;
 	}
-	/* A narrow stage keeps the grid in charge: a short chart, the legend in columns. */
-	.sheet-chart__body {
-		flex-direction: column;
-		gap: 8px;
-		height: auto;
-		max-height: 200px;
-		overflow-y: auto;
+	/* A narrow stage keeps the grid in charge. */
+	.sheet-charts {
+		padding: 0 8px;
 	}
-	.sheet-chart__body svg {
-		flex: none;
-		height: 110px;
-		min-width: 0;
+	.sheet-chart__body--pie {
+		gap: 12px;
 	}
-	.sheet-chart__legend {
-		grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-		gap: 4px 16px;
-		margin: 0;
+	.sheet-chart__body--pie > svg {
+		width: 120px;
+		height: 120px;
 	}
 }
 @media (pointer: coarse) {
+	.sheet-chart__head .w-btn,
+	.sheet-chart__head .w-ibtn {
+		min-width: 44px;
+		height: 44px;
+	}
 	.sheet-toolbar {
 		height: 52px;
 	}

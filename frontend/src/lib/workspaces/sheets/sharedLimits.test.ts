@@ -2,9 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import type { CellVersion, Expr } from './formula';
 import { addCfRule, addSheet, axes, cellKey, initialize, orderedSheets, removeAxis, removeSheet, setCell, setCells, setStyle, styleOf, type CellStyle } from './model';
+import { addChart } from './charts';
 import { dropIdleStyles, fitsShared, limitTo, NotTaken, placesIn, protectedUnder, refusedIn, takesTimes, whatIsLeft, type Places, type Takes } from './sharedLimits';
 
-const NEWEST: Takes = new Set(['functions', 'underline', 'color', 'colorRules', 'times', 'whole']), OLDER: Takes = new Set(), SILENT: Takes = null;
+const NEWEST: Takes = new Set(['functions', 'underline', 'color', 'colorRules', 'times', 'whole', 'charts']), OLDER: Takes = new Set(), SILENT: Takes = null;
 function workbook(...takes: [] | [Takes]) {
 	const doc = new Y.Doc(), data = doc.getMap<unknown>('data');
 	initialize(data);
@@ -49,6 +50,7 @@ describe('a shared spreadsheet takes only what its server knows', () => {
 		expect(refused(book, () => book.paint(0, 0, { underline: true }))).toMatchObject({ what: 'underline', answered: true });
 		expect(refused(book, () => book.paint(0, 0, { color: '#9c0006' }))).toMatchObject({ what: 'color' });
 		expect(refused(book, book.rule)).toMatchObject({ what: 'colorRules' });
+		expect(refused(book, () => addChart(book.data, book.id, { kind: 'bar', r0: book.rows[0].id, r1: book.rows[1].id, c0: book.columns[0].id, c1: book.columns[1].id }, 'test'))).toMatchObject({ what: 'charts' });
 		expect(refused(book, () => book.type(0, 2, '=SUM(A:A)'))).toMatchObject({ what: 'whole', answered: true });
 		expect(refused(book, () => book.paint(0, 0, { format: 'time' }))).toMatchObject({ what: 'times' });
 		// A look that is refused takes the number beside it along: neither half is written.

@@ -9,6 +9,7 @@
 import { expect, spyOn, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import * as Y from 'yjs';
+import { addChart, CHART_KINDS } from './charts';
 import { CF_OPS } from './conditional';
 import { FORMULA_FUNCTIONS, parseFormula, type CellVersion } from './formula';
 import { addCfRule, addSheet, axes, fill, insertAxis, removeAxis, removeCfRule, removeSheet, renameSheet, reorderRows, reorderSheet, setCell, setCells, setColumnWidth, setStyle, snapshot, type CellStyle } from './model';
@@ -27,7 +28,7 @@ function everything(): Y.Doc {
 	data.set('sheets', new Y.Map());
 	const main = addSheet(data, 'Sheet 1', 12, 5), other = addSheet(data, 'Tom’s', 2, 2), gone = addSheet(data, 'Gone', 1, 1);
 	renameSheet(data, other.id, "Tom's ไทย", by);
-	limitTo(data, new Set(['functions', 'underline', 'color', 'colorRules', 'times', 'whole']));
+	limitTo(data, new Set(['functions', 'underline', 'color', 'colorRules', 'times', 'whole', 'charts']));
 	const rows = axes(main.sheet, 'rows').map((row) => row.id), columns = axes(main.sheet, 'columns').map((column) => column.id);
 	let filled = 0;
 	const next = () => ({ row: rows[filled % rows.length], column: columns[Math.floor(filled++ / rows.length)] });
@@ -80,6 +81,8 @@ function everything(): Y.Doc {
 	addCfRule(data, main.id, { ...corners, op: 'empty', color: '#9c0006' }, by);
 	addCfRule(data, main.id, { ...corners, op: 'eq', a: 'x'.repeat(200), bold: true }, by);
 	removeCfRule(data, main.id, addCfRule(data, main.id, { ...corners, op: 'error', bold: true }, by).id, by);
+
+	for (const kind of CHART_KINDS) addChart(data, main.id, { ...corners, kind }, by);
 
 	insertAxis(data, main.id, 'rows', 0, by);
 	insertAxis(data, main.id, 'columns', 2, by);

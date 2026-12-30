@@ -11,17 +11,20 @@ type Result<T> = std::result::Result<T, AppError>;
 /// taken. `GET /workspace/capabilities` names it (`sheetRules`). One refused
 /// thing holds up everything typed after it, so the page leaves out of a shared
 /// spreadsheet what the server does not name here. New things need a new name.
-pub(super) const RULES: [&str; 6] = [
+pub(super) const RULES: [&str; 7] = [
     "functions",
     "underline",
     "color",
     "colorRules",
     "times",
     "whole",
+    "charts",
 ];
 /// Colour rules on one sheet. The page stops at 50; two people can add theirs
 /// at the same moment, and neither may end up with a sheet that is refused.
 const MAX_COLOR_RULES: usize = 100;
+/// Charts on one sheet; the page stops at 10.
+const MAX_CHARTS: usize = 40;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -338,6 +341,22 @@ fn color_rule(id: &str, rule: &Value) -> Result<()> {
     }
     Ok(())
 }
+/// A chart names the cells it draws by its corners. It holds no numbers, so it
+/// neither changes nor hides a protected cell.
+fn chart(id: &str, chart: &Value) -> Result<()> {
+    valid_id(id)?;
+    allowed(chart, &["id", "kind", "r0", "c0", "r1", "c1", "order"])?;
+    if chart["id"] != id || !finite(&chart["order"]) {
+        return Err(bad("Invalid chart identity"));
+    }
+    if !["bar", "line", "pie"].contains(&chart["kind"].as_str().unwrap_or("")) {
+        return Err(bad("Unsupported kind of chart"));
+    }
+    for corner in ["r0", "c0", "r1", "c1"] {
+        valid_id(chart[corner].as_str().ok_or_else(|| bad("Invalid chart range"))?)?;
+    }
+    Ok(())
+}
 fn cell_parts(cell: &str) -> Result<(&str, &str)> {
     let (row, column) = cell
         .split_once('|')
@@ -358,11 +377,14 @@ pub(crate) fn validate(value: &Value) -> Result<()> {
     }
     for (sheet_id, sheet) in sheets {
         valid_id(sheet_id)?;
-        let mut rules = 0;
+        let (mut rules, mut charts) = (0, 0);
         for (key, item) in object(sheet)? {
             if let Some(id) = key.strip_prefix("cf:") {
                 rules += 1;
                 color_rule(id, item)?;
+            } else if let Some(id) = key.strip_prefix("chart:") {
+                charts += 1;
+                chart(id, item)?;
             } else if ![
                 "name",
                 "position",
@@ -380,6 +402,9 @@ pub(crate) fn validate(value: &Value) -> Result<()> {
         }
         if rules > MAX_COLOR_RULES {
             return Err(bad("Color rule limit exceeded"));
+        }
+        if charts > MAX_CHARTS {
+            return Err(bad("Chart limit exceeded"));
         }
         text(&sheet["name"], 400)?;
         if !finite(&sheet["position"]) {
@@ -743,6 +768,36 @@ mod tests {
         let mut book = workbook();
         book["sheets"][SHEET][format!("cf:{id}")] = rule;
         book
+    }
+    #[test]
+    fn workspace_charts_are_checked_by_shape() {
+        let with = |id: &str, changes: Value| {
+            let mut book = workbook();
+            let mut one = json!({"id":RULE,"kind":"bar","order":0,"r0":ROWS[0],"r1":ROWS[1],"c0":COLUMN,"c1":COLUMN});
+            for (key, value) in changes.as_object().unwrap() {
+                one[key] = value.clone();
+            }
+            book["sheets"][SHEET][format!("chart:{id}")] = one;
+            validate(&book)
+        };
+        // A corner that is gone draws less; undoing a new row must not hold up the sheet.
+        for changes in [json!({}), json!({"kind":"pie"}), json!({"kind":"line","r1":ROWS[4]}), json!({"r0":"00000000-0000-4000-8000-0000000000af"})] {
+            assert!(with(RULE, changes.clone()).is_ok(), "{changes}");
+        }
+        for changes in [json!({"kind":"script"}), json!({"kind":null}), json!({"order":"1"}), json!({"id":ROWS[0]}), json!({"r0":"A1"}), json!({"c1":null}), json!({"title":"x"})] {
+            assert!(with(RULE, changes.clone()).is_err(), "{changes}");
+        }
+        assert!(with("first", json!({})).is_err());
+        let crowd = |count: usize| {
+            let mut book = workbook();
+            for at in 0..count {
+                let id = format!("00000000-0000-4000-8000-{at:012}");
+                book["sheets"][SHEET][format!("chart:{id}")] = json!({"id":id,"kind":"bar","order":at,"r0":ROWS[0],"r1":ROWS[1],"c0":COLUMN,"c1":COLUMN});
+            }
+            validate(&book)
+        };
+        assert!(crowd(MAX_CHARTS).is_ok());
+        assert!(crowd(MAX_CHARTS + 1).is_err());
     }
     #[test]
     fn workspace_color_rules_are_checked_by_shape() {

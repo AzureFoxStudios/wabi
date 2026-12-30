@@ -12,7 +12,7 @@ import type { ProtectedRange } from '../bridge';
 import type { CfRule } from './conditional';
 
 /** The names the server uses (RULES in workspace_sheets.rs). */
-export type SheetRule = 'functions' | 'underline' | 'color' | 'colorRules' | 'times' | 'whole';
+export type SheetRule = 'functions' | 'underline' | 'color' | 'colorRules' | 'times' | 'whole' | 'charts';
 /** The server's answer; null while it has never answered this device. */
 export type Takes = ReadonlySet<string> | null;
 
@@ -23,7 +23,7 @@ export class NotTaken extends Error {
 }
 /** What isn't a function goes by a name from the language files. */
 export const THINGS: Record<Exclude<SheetRule, 'functions'>, string> = {
-    underline: 'office.sheets.thing_underline', color: 'office.sheets.thing_color', colorRules: 'office.sheets.thing_color_rules', times: 'office.sheets.thing_times', whole: 'office.sheets.thing_whole'
+    underline: 'office.sheets.thing_underline', color: 'office.sheets.thing_color', colorRules: 'office.sheets.thing_color_rules', times: 'office.sheets.thing_times', whole: 'office.sheets.thing_whole', charts: 'office.sheets.thing_charts'
 };
 
 const shared = new WeakMap<Y.Map<unknown>, Takes>();
@@ -71,6 +71,9 @@ export function admitStyle(data: Y.Map<unknown>, patch: CellStyle): CellStyle {
     return admitted;
 }
 export function admitColorRule(data: Y.Map<unknown>): void { need(data, 'colorRules'); }
+export function admitChart(data: Y.Map<unknown>): void { need(data, 'charts'); }
+/** Whether a chart can stay in the file here; otherwise only the person who made it sees it, until they leave. */
+export const takesCharts = (data: Y.Map<unknown>): boolean => !shared.has(data) || !!shared.get(data)?.has('charts');
 
 /** "Sheet 1, B7", or the sheet alone when the cell's row or column was removed. */
 function placeOf(sheet: Y.Map<unknown>, cell: string): string {
@@ -97,6 +100,7 @@ export function refusedIn(data: Y.Map<unknown>, takes: Takes): NotTaken[] {
         for (const style of styles.values()) for (const rule of NEWER_STYLES) if (style[rule] && !takes?.has(rule)) refuse(rule);
         if (!takes?.has('times') && [...styles.values()].some(isTime)) refuse('times');
         if (!takes?.has('colorRules') && [...sheet.keys()].some((key) => key.startsWith('cf:'))) refuse('colorRules');
+        if (!takes?.has('charts') && [...sheet.keys()].some((key) => key.startsWith('chart:'))) refuse('charts');
     }
     return [...found.values()];
 }

@@ -17,7 +17,7 @@ function map<T>(parent:Y.Map<unknown>,name:string):Y.Map<T>{const value=parent.g
 export function sheets(data:Y.Map<unknown>){return map<YSheet>(data,'sheets');}
 export function axes(sheet:YSheet,kind:'rows'|'columns'):Axis[]{return Array.from(map<Axis>(sheet,kind),([id,value])=>({...value,id})).filter(value=>!value.removed).sort((a,b)=>a.position-b.position||a.id.localeCompare(b.id));}
 export function orderedSheets(data:Y.Map<unknown>){return Array.from(sheets(data),([id,value])=>({id,value})).filter(item=>!item.value.get('removed')).sort((a,b)=>Number(a.value.get('position'))-Number(b.value.get('position'))||a.id.localeCompare(b.id));}
-function activeSheet(data:Y.Map<unknown>,id:string){const sheet=sheets(data).get(id);if(!sheet||sheet.get('removed'))throw new Told('office.sheets.sheet_gone');return sheet;}
+export function activeSheet(data:Y.Map<unknown>,id:string){const sheet=sheets(data).get(id);if(!sheet||sheet.get('removed'))throw new Told('office.sheets.sheet_gone');return sheet;}
 export function initialize(data:Y.Map<unknown>){data.set('schema',1);data.set('sheets',new Y.Map<YSheet>());addSheet(data,'Sheet 1',100,20);}
 export function addSheet(data:Y.Map<unknown>,name:string,rows=100,columns=20){
     const collection=sheets(data);if(collection.size>=20)throw new Told('office.sheets.most_sheets',{count:20});

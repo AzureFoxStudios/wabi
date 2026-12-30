@@ -4,6 +4,8 @@
     import {onDestroy,tick} from 'svelte';
     import Icon from '$lib/components/ui/Icon.svelte';
     import Menu from '$lib/components/ui/Menu.svelte';
+    import SheetChart from './SheetChart.svelte';
+    import {addChart,changeChart,chartsOf,drawn,removeChart,CHART_KINDS,type ChartKind,type SheetChart as Chart} from './charts';
     import Notice from '$lib/components/ui/Notice.svelte';
     import Tooltip from '$lib/components/ui/Tooltip.svelte';
     import type {IconName} from '$lib/components/ui/icons';
@@ -29,7 +31,7 @@
     import {fillValues} from './fillSeries';
     import {findCells,replaceInput,stepHit,type FindCell,type FindOptions} from './sheetFind';
     import {autoSumRange,excelSerial,explainError} from './cellHelpers';
-    import {coveredBy,limitTo,NotTaken,placesIn,protectedUnder,takesTimes,whatIsLeft,THINGS,type Corners,type Places} from './sharedLimits';
+    import {coveredBy,limitTo,NotTaken,placesIn,protectedUnder,takesCharts,takesTimes,whatIsLeft,THINGS,type Corners,type Places} from './sharedLimits';
     import {askTakes,rememberedTakes} from './serverRules';
     import {Told} from './told';
     import {MAX_CLIP_CELLS,WABI_CELLS_MIME,fillPlacements,parseClip,parseTsv,placeClip,valuesToTsv,type CellClip,type Placement} from './clipboard';
@@ -39,7 +41,7 @@
     let filter=$state(''),sort=$state<'none'|'asc'|'desc'>('none'),sortColumn=$state(''),scrollTop=$state(0),viewportHeight=$state(600);
     let grid:HTMLDivElement,formulaInput:HTMLInputElement;
     let cellEditor=$state<HTMLTextAreaElement>();
-    let draft=$state(''),editing=$state(false),error=$state(''),chart=$state<'none'|'bar'|'line'|'pie'>('none');
+    let draft=$state(''),editing=$state(false),error=$state('');
     // The cell editor lives in the cell (Excel's Enter/Edit modes); the formula bar is a second view of the same draft.
     let editMode=$state<EditMode>('enter'),editSurface=$state<'cell'|'bar'>('bar'),caret=$state(0),suggestHidden=$state(false);
     let pointSpan:PointSpan|null=null,pointAnchor:Pos|null=null,pointCursor:Pos|null=null,pointDragging=false,dragSelecting=false,pointerHandled=false;
@@ -713,14 +715,49 @@
             if(disposed)return;session.record.meta=response.meta;await session.flush();toast($_('office.sheets.protect_saved'),{tone:'info'});
         }catch(e){if(!disposed)error=e===$sessionState.error?'':say(e);}finally{if(!disposed)protectBusy=false;}
     }
-    const chartData=$derived.by(()=>{if(!current)return[];const rs=[...new Set(selection.map(cell=>cell.row))].slice(0,30),cs=[...new Set(selection.map(cell=>cell.column))];if(cs.length<2)return[];return rs.map(row=>({label:value(row,cs[0]),value:raw(row,cs[1])})).filter((item):item is{label:string;value:number}=>typeof item.value==='number'&&Number.isFinite(item.value));});
-    const minimum=$derived(Math.min(0,...chartData.map(item=>item.value))),maximum=$derived(Math.max(1,...chartData.map(item=>item.value)));
-    const chartY=(value:number)=>260-(value-minimum)/(maximum-minimum)*220;
-    function piePath(index:number){const positive=chartData.map(item=>Math.max(0,item.value)),total=positive.reduce((a,b)=>a+b,0);if(!total)return'';const begin=positive.slice(0,index).reduce((a,b)=>a+b,0)/total*Math.PI*2-Math.PI/2,span=positive[index]/total*Math.PI*2,end=begin+Math.min(span,Math.PI*2-.00001);const x=(angle:number)=>200+110*Math.cos(angle),y=(angle:number)=>140+110*Math.sin(angle);return`M200 140 L${x(begin)} ${y(begin)} A110 110 0 ${end-begin>Math.PI?1:0} 1 ${x(end)} ${y(end)} Z`;}
+    // ---- charts: they stay with the sheet and follow its cells ----
+    /** Whoever only reads, or whose server can't keep charts yet, draws one for themselves; it is gone when they leave. */
+    let ownChart=$state<{sheet:string;chart:Chart}|null>(null);
+    const keepsCharts=()=>editable&&takesCharts(session.data);
+    const charts=$derived.by(()=>{dataEpoch;const kept=ysheet?chartsOf(ysheet):[];return ownChart&&ownChart.sheet===current?.id?[...kept,ownChart.chart]:kept;});
+    /** From one selected cell: everything around it that hangs together, as Excel does. */
+    function chartCorners(){
+        if(!current||!bounds)return null;let{r0,r1,c0,c1}=bounds;
+        if(r0===r1&&c0===c1){
+            const filled=(r:number,c:number)=>{const found=raw(rows[r]?.id,current!.columns[c]?.id);return found!==undefined&&found!==null&&found!=='';};
+            const row=(r:number)=>{for(let c=c0;c<=c1;c++)if(filled(r,c))return true;return false;},column=(c:number)=>{for(let r=r0;r<=r1;r++)if(filled(r,c))return true;return false;};
+            for(let grown=true;grown;){grown=false;
+                if(r0>0&&row(r0-1)){r0--;grown=true;}if(r1<rows.length-1&&row(r1+1)){r1++;grown=true;}
+                if(c0>0&&column(c0-1)){c0--;grown=true;}if(c1<current.columns.length-1&&column(c1+1)){c1++;grown=true;}
+            }
+        }
+        if(stretches(sheetRowsOf(r0,r1)).length>1)throw new Told('office.sheets.chart_rows_apart');
+        return{r0:rows[r0].id,r1:rows[r1].id,c0:current.columns[c0].id,c1:current.columns[c1].id};
+    }
+    function makeChart(kind:ChartKind){
+        attempt(()=>{
+            if(!commit()||!current)return;const corners=chartCorners();if(!corners)throw new Told('office.sheets.select_first');
+            if(keepsCharts())addChart(session.data,current.id,{kind,...corners},session.origin);
+            else ownChart={sheet:current.id,chart:{id:'own',kind,...corners,order:Infinity}};
+            void tick().then(()=>chartList?.lastElementChild?.scrollIntoView({block:'nearest'}));
+        });
+    }
+    let chartList=$state<HTMLDivElement|null>(null);
+    const mayChange=(chart:Chart)=>chart.id==='own'||editable;
+    function turnChart(chart:Chart,kind:ChartKind){attempt(()=>{if(chart.id==='own')ownChart={sheet:current!.id,chart:{...chart,kind}};else changeChart(session.data,current!.id,chart.id,{kind},session.origin);});}
+    function dropChart(chart:Chart){attempt(()=>{if(chart.id==='own')ownChart=null;else removeChart(session.data,current!.id,chart.id,session.origin);});}
+    /** The rows between the corners in the sheet's own order, whatever somebody sorts or filters. */
+    function chartOf(chart:Chart){
+        const covers=coveredBy(cfPlaces,chart),rs=current!.rows.filter(row=>covers('rows',row.id)),cs=current!.columns.filter(column=>covers('columns',column.id));
+        const data=drawn(rs.length,cs.length,(r,c)=>raw(rs[r].id,cs[c].id) as Scalar|undefined,(r,c)=>value(rs[r].id,cs[c].id));
+        const numbers=cs[Math.min(1,cs.length-1)],look=numbers&&rs.map(row=>lookAt(row.id,numbers.id)).find(style=>style.format&&style.format!=='general'&&style.format!=='text')||{};
+        const format=(number:number)=>formatValue(number,look.format==='currency'&&Number.isInteger(number)?{...look,precision:0}:look,$dateLocale);
+        return{data,format,range:cfRangeLabel(chart)};
+    }
 
     // ---- the editor's chrome (design contract §8.8 Sheets) ----
     let toolbar=$state<HTMLDivElement|null>(null);
-    let formatOpen=$state(false),chartOpen=$state(true);
+    let formatOpen=$state(false);
     let renamingSheet=$state<string|null>(null);
     let tabMenuAnchor=$state<HTMLElement|null>(null),tabMenuOpen=$state(false),tabMenuSheet=$state('');
     const gridId='sheet-grid-'+crypto.randomUUID();
@@ -830,8 +867,7 @@
     const currencyItems=$derived<MenuEntry[]>([...new Set([...CURRENCIES,...(selectedStyle.currency?[selectedStyle.currency]:[])])].map(code=>({id:`currency-${code}`,label:code,keepCase:true,role:'menuitemradio',checked:(selectedStyle.currency||'USD')===code,disabled:!allowSelected,onSelect:()=>style({currency:code})})));
     const SORTS:{value:'none'|'asc'|'desc';key:string}[]=[{value:'none',key:'office.sheets.sort_none'},{value:'asc',key:'office.sheets.sort_up'},{value:'desc',key:'office.sheets.sort_down'}];
     const sortItems=$derived<MenuEntry[]>(SORTS.map(item=>({id:`sort-${item.value}`,label:$_(item.key),role:'menuitemradio',checked:sort===item.value,hint:item.value==='none'?undefined:$_('office.sheets.your_view_only'),onSelect:()=>{sort=item.value;sortColumn=activeColumn;}})));
-    const CHARTS:{value:'none'|'bar'|'line'|'pie';key:string}[]=[{value:'none',key:'office.sheets.chart_none'},{value:'bar',key:'office.sheets.chart_bar'},{value:'line',key:'office.sheets.chart_line'},{value:'pie',key:'office.sheets.chart_pie'}];
-    const chartItems=$derived<MenuEntry[]>(CHARTS.map(item=>({id:`chart-${item.value}`,label:$_(item.key),role:'menuitemradio',checked:chart===item.value,onSelect:()=>{chart=item.value;chartOpen=true;}})));
+    const chartItems=$derived<MenuEntry[]>(CHART_KINDS.map(kind=>({id:`chart-${kind}`,label:$_(`office.sheets.chart_${kind}`),disabled:!current,onSelect:()=>makeChart(kind)})));
     const ALIGNS:{value:'left'|'center'|'right';key:string;icon:IconName}[]=[{value:'left',key:'office.sheets.align_left',icon:'alignLeft'},{value:'center',key:'office.sheets.align_center',icon:'alignCenter'},{value:'right',key:'office.sheets.align_right',icon:'alignRight'}];
     /** Everything the one toolbar has no room for (design contract §8.8): ⋯ Spreadsheet tools. */
     const moreItems=$derived.by(():MenuEntry[]=>{
@@ -925,7 +961,7 @@
         <Menu class="w-ibtn" items={sortItems} label={$_('office.sheets.sort_view')} heading={$_('office.sheets.sort_view_by')} triggerLabel={$_(sort==='none'?'office.sheets.sort_view':sort==='asc'?'office.sheets.sort_view_up':'office.sheets.sort_view_down')} aria-pressed={sort!=='none'} data-rove>
             <Icon name="chevUpDown" />
         </Menu>
-        <Menu class="w-ibtn" items={chartItems} label={$_('office.sheets.chart')} heading={$_('office.sheets.chart_of_selection')} triggerLabel={$_(chart==='none'?'office.sheets.chart':CHARTS.find(item=>item.value===chart)!.key)} aria-pressed={chart!=='none'} data-rove>
+        <Menu class="w-ibtn" items={chartItems} label={$_('office.sheets.chart')} heading={$_('office.sheets.chart_of_selection')} triggerLabel={$_('office.sheets.chart')} data-rove>
             <Icon name="chart" />
         </Menu>
         <span class="sheet-toolbar__spacer"></span>
@@ -1032,29 +1068,13 @@
         {#if fillHandle&&editable&&!editing}<!-- svelte-ignore a11y_no_static_element_interactions --><span class="fill-handle" aria-hidden="true" title={$_('office.sheets.drag_to_fill')} style:left={`${fillHandle.left}px`} style:top={`${fillHandle.top}px`} onpointerdown={fillStart}></span>{/if}
     </div>
 
-    {#if chart!=='none'}
-        <!-- The chart: a collapsible card below the grid, in the palette's series colours. -->
-        <section class="sheet-chart" class:collapsed={!chartOpen} aria-label={$_('office.sheets.chart_area')}>
-            <div class="sheet-chart__head">
-                <button type="button" class="w-btn w-btn--quiet w-btn--sm sheet-chart__toggle" aria-expanded={chartOpen} onclick={()=>(chartOpen=!chartOpen)}><Icon name={chartOpen?'chevDown':'chevRight'} size={16} />{$_(CHARTS.find(item=>item.value===chart)!.key)}</button>
-                <span class="sheet-chart__note">{chartData.length?$_('office.sheets.chart_rows',{values:{count:chartData.length}}):$_('office.sheets.chart_needs')}</span>
-                <button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('office.sheets.chart_remove')} onclick={()=>(chart='none')}><Icon name="x" /></button>
-            </div>
-            {#if chartOpen}
-                {#if chartData.length}
-                    <div class="sheet-chart__body">
-                        <svg viewBox="0 0 600 300" role="img" aria-label={$_('office.sheets.chart_area')}>
-                            {#if chart==='bar'}<line x1="25" y1={chartY(0)} x2="580" y2={chartY(0)} class="sheet-chart__axis"/>{#each chartData as item,index}<rect x={30+index*540/chartData.length} y={Math.min(chartY(0),chartY(item.value))} width={Math.max(2,450/chartData.length)} height={Math.abs(chartY(0)-chartY(item.value))} style:fill={PIE[0]}><title>{item.label}: {item.value}</title></rect>{/each}
-                            {:else if chart==='line'}<line x1="25" y1={chartY(0)} x2="580" y2={chartY(0)} class="sheet-chart__axis"/><polyline points={chartData.map((item,index)=>`${30+index*540/Math.max(1,chartData.length-1)},${chartY(item.value)}`).join(' ')} fill="none" style:stroke={PIE[0]} stroke-width="3"/>
-                            {:else}{#each chartData as item,index}<path d={piePath(index)} style:fill={PIE[index%PIE.length]} style:stroke="var(--w-bg)"><title>{item.label}: {item.value}</title></path>{/each}{/if}
-                        </svg>
-                        <ul class="sheet-chart__legend">{#if chart==='pie'}<li class="sheet-chart__hint">{$_('office.sheets.chart_pie_note')}</li>{/if}{#each chartData as item,index}<li><span class="sheet-chart__key" style:background-color={chart==='pie'?PIE[index%PIE.length]:PIE[0]}></span>{item.label}<span class="sheet-chart__value">{number(item.value)}</span></li>{/each}</ul>
-                    </div>
-                {:else}
-                    <p class="sheet-chart__empty">{$_('office.sheets.chart_needs_long')}</p>
-                {/if}
-            {/if}
-        </section>
+    {#if current&&charts.length}
+        <!-- The charts: collapsible cards below the grid, in the palette's series colours. -->
+        <div class="sheet-charts" bind:this={chartList}>
+            {#each charts as chart (chart.id)}{@const {data,format,range}=chartOf(chart)}
+                <SheetChart kind={chart.kind} {data} {format} {range} colors={PIE} note={chart.id==='own'?$_('office.sheets.chart_own'):''} mine={mayChange(chart)} onkind={kind=>turnChart(chart,kind)} onremove={()=>dropChart(chart)} />
+            {/each}
+        </div>
     {/if}
 
     <!-- 32px footer: sheet tabs (double-click renames, right-click for more) and the readout. -->
