@@ -11,7 +11,7 @@
 	import { deletionModeChannel, userHasModeratorTools } from '$lib/moderationDeleteMode';
 	import { voiceMemberRole, voiceModeratorOutranks } from '$lib/voiceModerationRank';
 	import { canPinIn } from '$lib/messagePinAccess';
-	import { canReactToMessages } from '$lib/messagePermissions';
+	import { canLinkRolesToReactions, canReactToMessages } from '$lib/messagePermissions';
 	import { staffPeerActions } from '$lib/staffPeerActions';
 	import MessageItem from './MessageItem.svelte';
 	import { announcementMenuLimits } from './chat/composerPrivacy';
@@ -778,10 +778,7 @@
 	// An Announcement channel offers a member only what the server lets them do there.
 	$: roomLimits = announcementMenuLimits(activeMessageChannel?.type, $currentUser?.highestRole);
 	// Role reactions: staff link emoji on a message in a shared room to roles.
-	$: canSetRoleReactions =
-		['owner', 'admin'].includes(($currentUser?.highestRole ?? '').toLowerCase()) &&
-		activeMessageChannel?.type !== 'dm' &&
-		activeMessageChannel?.type !== 'group';
+	$: canSetRoleReactions = canLinkRolesToReactions($currentUser, activeMessageChannel);
 	let roleReactionsMessageId: string | null = null;
 	let roleReactionsChannelId: string | null = null;
 	function handleRoleReactions(): void {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { registerSvelteServerPlugin } from '../../test/svelteServerPlugin';
-import { canPinMessage, canReactToMessages, canVoteOnPosts } from './messagePermissions';
+import { canLinkRolesToReactions, canPinMessage, canReactToMessages, canVoteOnPosts } from './messagePermissions';
 
 registerSvelteServerPlugin();
 (await import('./i18n')).initI18n();
@@ -22,6 +22,15 @@ describe('guests cannot react', () => {
 	test('nobody reacts in a live room: the server would keep it after the message is gone', () => {
 		expect(canReactToMessages({ isRegistered: true }, { autoDeleteAfter: 'live' })).toBe(false);
 		for (const autoDeleteAfter of [undefined, null, '7d']) expect(canReactToMessages({ isRegistered: true }, { autoDeleteAfter })).toBe(true);
+	});
+
+	test('and so nobody ties roles to reactions there, in a private chat or a group', () => {
+		for (const highestRole of ['owner', 'Admin']) {
+			expect(canLinkRolesToReactions({ highestRole }, { type: 'text', autoDeleteAfter: '7d' })).toBe(true);
+			expect(canLinkRolesToReactions({ highestRole }, { type: 'text', autoDeleteAfter: 'live' })).toBe(false);
+			for (const type of ['dm', 'group']) expect(canLinkRolesToReactions({ highestRole }, { type })).toBe(false);
+		}
+		for (const user of [{ highestRole: 'moderator' }, {}, null]) expect(canLinkRolesToReactions(user, { type: 'text' })).toBe(false);
 	});
 
 	const actions = (canReact: boolean) => render(MessageItemActions as any, { props: {

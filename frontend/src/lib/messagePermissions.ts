@@ -14,6 +14,11 @@ export function canReactToMessages(user: { isRegistered?: boolean } | null | und
 	return user?.isRegistered !== false && !isLiveRetention(room?.autoDeleteAfter);
 }
 
+/** The owner and admins tie the reactions of a message to roles: in a shared room, where a message can carry reactions. */
+export function canLinkRolesToReactions(user: { isRegistered?: boolean; highestRole?: string | null } | null | undefined, room?: { type?: string | null; autoDeleteAfter?: unknown } | null): boolean {
+	return ['owner', 'admin'].includes((user?.highestRole ?? '').toLowerCase()) && room?.type !== 'dm' && room?.type !== 'group' && canReactToMessages(user, room);
+}
+
 /** Guests cannot vote on forum posts: the server refuses and counts nothing. */
 export function canVoteOnPosts(user: { isRegistered?: boolean } | null | undefined): boolean {
 	return user?.isRegistered !== false;

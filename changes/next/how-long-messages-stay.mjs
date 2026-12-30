@@ -6,5 +6,6 @@ export default async ({ page, open }) => {
 	await time('7 days').click();
 	await kept.getByText('Kept 7 days').waitFor();
 	await kept.click();
-	return [page.locator('.dm-header'), time('14 days')];
+	// An open menu lays a clear sheet over the page, so the header is given back as a place and not as a part.
+	return [await page.locator('.dm-header').boundingBox(), time('14 days')];
 };
