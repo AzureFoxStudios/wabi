@@ -9,7 +9,8 @@
  * the owner's name in the camera, and the maker's private notes. Kept: maker, model, title,
  * description, author, copyright, dates, rotation, colours.
  *
- * What it doesn't know, it leaves alone. Not read at all: Matroska/WebM, AVI, AVCHD (.mts), CR3, PDF.
+ * What it doesn't know, it leaves alone. Not read at all: Matroska/WebM, AVI, AVCHD (.mts), CR3, PDF,
+ * and what a dashcam hides between the pieces of its film. A signed picture without a place stays as it is.
  */
 
 /** Text with a place in it is short. A larger block is something else, such as a depth map. */
@@ -33,6 +34,8 @@ class Book {
 	place = false;
 	/** There is one in it that cannot be taken out here. */
 	left = false;
+	/** It carries content credentials, which hold only as long as nobody changes the file. */
+	signed = false;
 	private window = new Uint8Array(0);
 	private from = 0;
 	constructor(readonly file: Blob) {}
@@ -129,13 +132,31 @@ async function each(look: () => Promise<void>): Promise<void> {
 const PLACE = String.raw`(?:[\w.-]+:(?:G(?:PS|ps)\w*|Location(?:Created|Shown|Name|Id)?|Sublocation|City|ProvinceState|Country(?:Code|Name)?|WorldRegion|Latitude|Longitude|coverage)|photoshop:State)`;
 const OWNER = String.raw`[\w.-]+:(?:\w*SerialNumber|OwnerName|CameraOwnerName|HostComputer)`;
 // No look-behind here: Safari before 16.4 would not load the app any more.
-const inXml = (name: string) => new RegExp(String.raw`\s${name}\s*=\s*(?:"[^"]*"|'[^']*')|<(${name})(?:\s[^>]*?)?(?:/>|>[\s\S]*?</\1\s*>)`, 'g');
-const PLACES = [
-	inXml(PLACE),
-	/<Group\s+name="ExifGPS"[^>]*>[\s\S]*?<\/Group>/g,
-	/<Item\s+name="(?:GPS|Latitude|Longitude)\w*"[^>]*?\/>/g
-];
-const OWNERS = [inXml(OWNER), /\sserialNo\s*=\s*"[^"]*"/g];
+const written = (name: string) => new RegExp(String.raw`\s${name}\s*=\s*(?:"[^"]*"|'[^']*')`, 'g');
+const opened = (name: string) => new RegExp(String.raw`<(${name})(?=[\s/>])[^<>]*>`, 'g');
+const PLACES = [written(PLACE), opened(PLACE), /<(Group)\s+name="ExifGPS"[^<>]*>/g, /<(Item)\s+name="(?:GPS|Latitude|Longitude)\w*"[^<>]*>/g];
+const OWNERS = [written(OWNER), opened(OWNER), /\sserialNo\s*=\s*"[^"]*"/g];
+
+/** Every match, a tag together with what is in it. The end is looked up by hand: a pattern for it could take minutes on a text made to be nasty. */
+function* matches(words: string, kind: RegExp): Generator<[from: number, length: number]> {
+	const never = new Set<string>();
+	let done = 0;
+	for (const match of words.matchAll(kind)) {
+		const [all, tag] = match, from = match.index;
+		if (from < done) continue;
+		let end = from + all.length;
+		if (tag && !all.endsWith('/>')) {
+			const close = `</${tag}`;
+			let at = never.has(tag) ? -1 : words.indexOf(close, end);
+			while (at >= 0 && !/[\s>]/.test(words[at + close.length] ?? '>')) at = words.indexOf(close, at + 1);
+			if (at < 0) { never.add(tag); continue; }
+			end = words.indexOf('>', at) + 1;
+			if (!end) return;
+		}
+		done = end;
+		yield [from, end - from];
+	}
+}
 const IN_JSON = /("(?:[\w.-]+:)?(?:GPS\w*|Latitude|Longitude|LocationCreated|City|Country|Sublocation)"\s*:\s*)("(?:[^"\\]|\\.)*"|-?\d[\d.]*)/gi;
 
 async function text(view: View): Promise<void> {
@@ -149,8 +170,8 @@ async function text(view: View): Promise<void> {
 		for (let at = from; at < from + length; at += 1) bytes[spots ? spots[at] : at] = SPACE;
 		changed = true;
 	};
-	for (const kind of PLACES) for (const match of words.matchAll(kind)) { wipe(match.index, match[0].length); view.book.place = true; }
-	for (const kind of OWNERS) for (const match of words.matchAll(kind)) wipe(match.index, match[0].length);
+	for (const kind of PLACES) for (const [from, length] of matches(words, kind)) { wipe(from, length); view.book.place = true; }
+	for (const kind of OWNERS) for (const [from, length] of matches(words, kind)) wipe(from, length);
 	for (const match of words.matchAll(IN_JSON)) {
 		const [, name, value] = match, from = match.index + name.length;
 		if (!/[^\s"0]/.test(value)) continue;
@@ -250,6 +271,13 @@ async function exif(view: View, whole = false): Promise<void> {
 				if (size >= 9 && word(await view.read(where, 9), 0, 9) === 'Apple iOS') continue;
 				gone.add(spot);
 				view.clear(where, size);
+			} else if (whole && (tag === 0x0201 || tag === 0x0111 || tag === 0x002e)) {
+				// A raw photo carries a finished JPEG, and that one can have an Exif block of its own.
+				const at = tag === 0x002e ? where : value;
+				if ((tag !== 0x0111 || size <= 4) && at + 3 <= view.size) await each(async () => {
+					const start = await view.read(at, 3);
+					if (start[0] === 0xff && start[1] === 0xd8 && start[2] === 0xff) await jpegHead(view.slice(at));
+				});
 			} else if (tag === 0x8769) queue.push(value);
 			else if (tag === 0x014a && inside(entry)) {
 				const addresses = await view.read(where, Math.min(size, 256) & ~3);
@@ -289,10 +317,12 @@ async function jpegHead(view: View): Promise<number> {
 		const length = u16(head, 2);
 		if (length < 2 || at + 2 + length > view.size) break;
 		const block = view.slice(at + 4, length - 2);
-		if (kind === 0xe1 || kind === 0xed || kind === 0xeb) {
+		if (kind === 0xe1 || kind === 0xe6 || kind === 0xed || kind === 0xeb) {
 			const start = word(await block.read(0, Math.min(block.size, 40)), 0, 40);
 			const body = (head: string, skip = 0) => block.slice(head.length + skip);
 			if (kind === 0xeb) { if (block.size > 8) credentials.push(block.slice(8)); }
+			// The settings of a GoPro, with its serial number.
+			else if (kind === 0xe6) { if (start.startsWith('GoPro\0')) block.clear(6, block.size - 6); }
 			else if (kind === 0xed) { if (start.startsWith(PHOTOSHOP_HEAD)) adobe.push(body(PHOTOSHOP_HEAD)); }
 			else if (start.startsWith(EXIF_HEAD)) await each(() => exif(body(EXIF_HEAD)));
 			else if (start.startsWith(XMP_HEAD)) await each(() => text(body(XMP_HEAD)));
@@ -304,6 +334,7 @@ async function jpegHead(view: View): Promise<number> {
 	const joined = (views: View[]) => new View(view.book, views.flatMap((some) => some['parts']));
 	if (more.length) await each(() => text(joined(more)));
 	if (adobe.length) await each(() => photoshop(joined(adobe)));
+	if (credentials.length) view.book.signed = true;
 	if (credentials.length) await each(() => text(joined(credentials)));
 	return at;
 }
@@ -378,7 +409,7 @@ async function png(view: View): Promise<void> {
 			};
 			let better: Uint8Array | null = null, drop = false;
 			if (kind === 'eXIf') better = (await cleaned(data, exif)).bytes;
-			else if (kind === 'caBX') better = (await cleaned(data, text)).bytes;
+			else if (kind === 'caBX') { view.book.signed = true; better = (await cleaned(data, text)).bytes; }
 			else if (/^(?:exif:|xmp:|iptc:)?(?:GPS\w*|Latitude|Longitude|Location|City|Country)$/i.test(name)) drop = view.book.place = true;
 			else if (/^exif:(?:MakerNote|\w*SerialNumber|CameraOwnerName|HostComputer)$/i.test(name)) drop = true;
 			else {
@@ -394,7 +425,8 @@ async function png(view: View): Promise<void> {
 					else if (raw) {
 						const block = fromHex(latin.decode(open)), start = word(block, 0, 40);
 						const skip = [EXIF_HEAD, XMP_HEAD].find((head) => start.startsWith(head))?.length ?? 0;
-						drop = (await cleaned(block, (inner) => start.startsWith('8BIM') ? photoshop(inner) : start.startsWith('\x1c') ? iptc(inner) : raw === 'xmp' || skip === XMP_HEAD.length ? text(inner.slice(skip)) : exif(inner.slice(skip)))).place;
+						const seen = await cleaned(block, (inner) => start.startsWith('8BIM') ? photoshop(inner) : start.startsWith('\x1c') ? iptc(inner) : raw === 'xmp' || skip === XMP_HEAD.length ? text(inner.slice(skip)) : exif(inner.slice(skip)));
+						drop = seen.place || seen.bytes !== null;
 					} else if (packed) drop = (await cleaned(open, text)).place;
 					else better = (await cleaned(data, (inner) => text(inner.slice(data.length - words.length)))).bytes;
 				}
@@ -420,6 +452,7 @@ async function webp(view: View): Promise<void> {
 		const head = await view.read(at, 8), kind = word(head, 0), size = new DataView(head.buffer).getUint32(4, true);
 		if (at + 8 + size > view.size) return;
 		const block = view.slice(at + 8, size);
+		if (kind === 'C2PA') view.book.signed = true;
 		if (kind === 'EXIF') await each(async () => exif(word(await block.read(0, 6), 0, 6) === EXIF_HEAD ? block.slice(6) : block));
 		else if (kind === 'XMP ' || kind === 'C2PA') await each(() => text(block));
 		at += 8 + size + (size & 1);
@@ -432,7 +465,7 @@ async function gif(view: View): Promise<void> {
 		const words = latin.decode(await view.read(start, Math.min(WINDOW + mark.length, view.size - start))), at = words.indexOf(mark);
 		if (at < 0) continue;
 		const from = start + at + mark.length, some = latin.decode(await view.read(from, Math.min(1024 * 1024, view.size - from)));
-		const end = some.indexOf('<?xpacket end');
+		const end = [some.indexOf('</x:xmpmeta>'), some.indexOf('<?xpacket end')].find((spot) => spot > 0) ?? 0;
 		// Spaces are as good as any letter for the reader that skips this block, and there are no zeros in between.
 		if (end > 0) await text(view.slice(from, end));
 		return;
@@ -480,6 +513,7 @@ async function boxes(view: View): Promise<void> {
 
 async function named(body: View): Promise<void> {
 	const id = Array.from(await body.read(0, 16), (byte) => byte.toString(16).padStart(2, '0')).join('');
+	if (id === CREDENTIALS_ID) body.book.signed = true;
 	if (id === XMP_ID || id === CREDENTIALS_ID) await text(body.slice(16));
 }
 
@@ -615,6 +649,7 @@ async function track(view: View, file: View, inPieces: boolean): Promise<void> {
 	if (!words && !PLACE_TRACKS.includes(kind) && !(kind === 'mebx' && PLACE_KEY.test(latin.decode(about)))) return;
 
 	const runs = await samples(parts);
+	if (!runs) { if (!words) view.book.place = view.book.left = true; return; }
 	if (words) {
 		// Subtitles, unless they are where a drone was.
 		const first = runs[0] && runs[0].at + runs[0].length <= file.size ? latin.decode(await file.read(runs[0].at, Math.min(runs[0].length, 4096))) : '';
@@ -629,10 +664,10 @@ async function track(view: View, file: View, inPieces: boolean): Promise<void> {
 	for (const run of inside) file.clear(run.at, run.length);
 }
 
-/** Where the pieces of a track are. */
-async function samples(parts: Record<string, View>): Promise<{ at: number; length: number }[]> {
+/** Where the pieces of a track are. Null: it says so in a way that is not read here. */
+async function samples(parts: Record<string, View>): Promise<{ at: number; length: number }[] | null> {
 	const { stsz, stsc } = parts, stco = parts.stco ?? parts.co64;
-	if (!stsz || !stsc || !stco || stsz.size + stsc.size + stco.size > MOST_TEXT) return [];
+	if (!stsz || !stsc || !stco || stsz.size + stsc.size + stco.size > MOST_TEXT) return null;
 	const [sizes, groups, chunks] = [await stsz.read(0, stsz.size), await stsc.read(0, stsc.size), await stco.read(0, stco.size)];
 	const same = u32(sizes, 4), count = Math.min(u32(sizes, 8), same ? Infinity : (sizes.length - 12) >> 2), step = parts.stco ? 4 : 8;
 	const runs: { at: number; length: number }[] = [];
@@ -643,7 +678,7 @@ async function samples(parts: Record<string, View>): Promise<{ at: number; lengt
 		let length = same * some;
 		if (!same) for (let index = 0; index < some; index += 1) length += u32(sizes, 12 + (sample + index) * 4);
 		sample += some;
-		const at = step === 4 ? u32(chunks, 8 + chunk * 4) : u64(chunks, 8 + chunk * 8), last = runs.at(-1);
+		const at = step === 4 ? u32(chunks, 8 + chunk * 4) : u64(chunks, 8 + chunk * 8), last = runs[runs.length - 1];
 		if (last && last.at + last.length === at) last.length += length;
 		else if (length) runs.push({ at, length });
 	}
@@ -676,5 +711,6 @@ export async function takePlaceOut(file: Blob): Promise<WithoutPlace> {
 			else if (['II', 'MM'].includes(word(head, 0, 2))) await exif(view, true);
 		});
 	}
+	if (book.signed && !book.place) return { blob: null, place: false, left: false };
 	return { blob: book.patches.length ? book.result() : null, place: book.place, left: book.left };
 }

@@ -33,6 +33,9 @@ export function setPhotoPlaceOut(out: boolean): void {
 	photoPlaceOut.set(out);
 }
 
+/** Whoever was asked chose not to send the file. Nothing went wrong. */
+export class NotSent extends Error {}
+
 /** Already looked at: chat asks before it encrypts, and the upload asks again for everybody else. */
 const done = new WeakSet<File>();
 
@@ -53,7 +56,7 @@ export async function withoutPlace(file: File): Promise<File> {
 		title: get(_)('photo_place.left_title', { values: { name: file.name } }),
 		body: get(_)('photo_place.left_body'),
 		confirm: get(_)('photo_place.left_send')
-	}))) throw new Error('Not sent: the file says where it was taken');
+	}))) throw new NotSent('The file says where it was taken');
 	// Another time than the original has: an upload that began with the place in it is not continued with this one.
 	const sent = found.blob ? new File([found.blob], file.name, { type: file.type, lastModified: file.lastModified + 1 }) : file;
 	done.add(sent);

@@ -10054,7 +10054,7 @@
   "photo_place": {
     "title": "Fotos y vídeos",
     "label": "Quitar el lugar de las fotos que envío",
-    "hint": "Los teléfonos guardan dentro de una foto o un vídeo dónde se hizo. Wabi lo quita en este dispositivo, antes de enviar. Así nadie puede leerlo en el archivo, ni siquiera quien lleva el servidor. Lo que se ve en la imagen sigue ahí. Archivos y Lore guardan tus archivos tal como son. Solo en este dispositivo.",
+    "hint": "Los teléfonos guardan dentro de una foto o un vídeo dónde se hizo. Wabi lo quita en este dispositivo, antes de enviar, así que ni siquiera quien lleva el servidor puede leerlo en el archivo. No puede hacerlo con vídeos WebM, MKV y AVI, fotos CR3 ni PDF. Lo que se ve en la imagen sigue ahí. Archivos y Lore guardan tus archivos tal como son. Solo en este dispositivo.",
     "left_title": "¿Enviar {name} con el lugar dentro?",
     "left_body": "Este archivo dice dónde se hizo, y Wabi no puede quitarlo.",
     "left_send": "Enviar de todos modos"

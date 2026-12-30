@@ -165,6 +165,7 @@
 		try {
 			const formData = new FormData();
 			formData.append('file', await withoutPlace(uploadFile));
+			if (!sameLibrary()) { singleNote = changedLibrary(); return; }
 			formData.append('name', emojiName.trim());
 			formData.append('displayName', emojiDisplayName.trim());
 			formData.append('artist', emojiArtist.trim());
@@ -269,6 +270,7 @@
 		const failures: string[] = [];
 		try {
 			for (const item of bulkEmojiFiles) {
+				const file = await withoutPlace(item.file).catch(() => null);
 				if (!sameLibrary()) {
 					bulkNote = changedLibrary();
 					releasePreviews(bulkEmojiFiles);
@@ -276,8 +278,9 @@
 					return;
 				}
 				try {
+					if (!file) throw new Error('Not sent');
 					const formData = new FormData();
-					formData.append('file', await withoutPlace(item.file));
+					formData.append('file', file);
 					formData.append('name', item.name.trim());
 					formData.append('displayName', item.displayName.trim());
 					formData.append('artist', bulkEmojiArtist.trim());

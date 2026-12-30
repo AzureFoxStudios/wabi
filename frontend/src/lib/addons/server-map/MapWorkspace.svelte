@@ -773,8 +773,7 @@
 	}
 
 	async function uploadMapImage(file: File): Promise<void> {
-		const token = getAuthToken();
-		if (!token) {
+		if (!getAuthToken()) {
 			loadError = $_('map.err_login_upload');
 			return;
 		}
@@ -786,7 +785,7 @@
 			const response = await fetch(`${getServerUrl()}/api/upload`, {
 				method: 'POST',
 				headers: {
-					Authorization: `Bearer ${token}`
+					Authorization: `Bearer ${getAuthToken()}`
 				},
 				body: formData
 			});

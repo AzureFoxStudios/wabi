@@ -42,6 +42,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { applyMentionToInput } from './mentionSuggestions';
 	import { checkSendBurst, detectMessageKind, processAttachmentCaption, processOutgoingText } from './messageSend';
 	import { orchestrateUpload } from './uploadOrchestrator';
+	import { NotSent } from '$lib/privacy/photoPlace';
 	import { createArrivalRun } from '$lib/uploadArrival/run';
 	import { mayGetSmallCopy } from './smallCopy';
 	import { sharedIntoRoom, takeSharedIntoRoom, type SharedIntoRoom } from '$lib/share/sharedIntoRoom';
@@ -799,7 +800,7 @@ import type { MediaAlbum } from '$lib/api';
 			} finally { transaction.finish(); recheckRoomPrivacy(); }
 		} catch (error) {
 			if (!operationCurrent()) { /* the editor left: its upload ends without a word */ }
-			else if (stop.signal.aborted) { showToast($_('chat_composer.upload_stopped'), 'info'); if (!$isMobile) textareaElement?.focus(); }
+			else if (stop.signal.aborted || error instanceof NotSent) { showToast($_('chat_composer.upload_stopped'), 'info'); if (!$isMobile) textareaElement?.focus(); }
 			else { console.error('Upload error:', error); showToast($_('chat_composer.upload_failed'), 'error'); }
 		} finally { isUploading = false; uploadStop = null; uploadStopState = 'none'; uploadStatusLabel = ''; uploadProgress = 0; arrival.over(); }
 	}

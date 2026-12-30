@@ -7,7 +7,7 @@ let asked: string[] = [];
 let answer = true;
 mock.module('$lib/confirm', () => ({ confirmAction: async (options: { title: string }) => { asked.push(options.title); return answer; } }));
 mock.module('$lib/i18n', () => ({ _: readable((key: string, options: { values: { name: string } }) => `${key} ${options?.values.name}`) }));
-const { withoutPlace, setPhotoPlaceOut } = await import('./photoPlace');
+const { NotSent, withoutPlace, setPhotoPlaceOut } = await import('./photoPlace');
 
 const LIB = join(import.meta.dir, '..');
 const photo = () => new File([readFileSync(join(LIB, '../../test/fixtures/place/photo.jpg'))], 'boat.jpg', { type: 'image/jpeg', lastModified: 1000 });
@@ -37,7 +37,7 @@ test('a place that cannot be taken out is said before sending', async () => {
 	expect(await withoutPlace(file)).toBe(file);
 	expect(asked).toEqual(['photo_place.left_title drive.mp4']);
 	answer = false;
-	await expect(withoutPlace(dashcam())).rejects.toThrow('Not sent');
+	await expect(withoutPlace(dashcam())).rejects.toBeInstanceOf(NotSent);
 });
 
 test('a file that cannot be read goes on as it is', async () => {

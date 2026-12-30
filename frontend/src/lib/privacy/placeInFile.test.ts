@@ -148,6 +148,28 @@ describe('places in less usual spots', () => {
 		expect(after).not.toMatch(/GPSLat|12,3N/);
 	});
 
+	test('a finished JPEG inside a raw photo', async () => {
+		const raw = exif(true, [[0x0201, 4, new Uint8Array(4)]]);
+		new DataView(raw.buffer, raw.byteOffset).setUint32(8 + 2 + 8, raw.length, true);
+		expect(text(await without(join8(raw, fixture('photo.jpg'))))).not.toContain('ATLANTIC');
+	});
+
+	test('a signed picture stays as it is, unless there is a place in it', async () => {
+		const camera = app1(exif(false, [[0x927c, 7, join8('Panasonic\0\0\0 notes')]])), signed = segment(0xeb, 'JP\0\x01\0\0\0\x01', 'c2pa');
+		expect(await takePlaceOut(new Blob([jpeg(camera, signed) as BlobPart]))).toEqual({ blob: null, place: false, left: false });
+		expect((await takePlaceOut(new Blob([jpeg(camera) as BlobPart]))).blob).not.toBeNull();
+		await without(jpeg(camera, signed, app1(exif(true, [], [[1, 2, ascii('N')]]))));
+	});
+
+	test('a text made to take forever does not', async () => {
+		const start = performance.now();
+		for (const nasty of ['<a:City>', '<a:City ', ' a:City="', '<Group name="ExifGPS">', '"GPS":"', '<a:City></b:City>']) {
+			const xmp = nasty.repeat(Math.floor(3_000_000 / nasty.length));
+			await takePlaceOut(new Blob([join8('RIFF', [0, 0, 0, 0], 'WEBPXMP ', be32(xmp.length).reverse(), xmp) as BlobPart]));
+		}
+		expect(performance.now() - start).toBeLessThan(10_000);
+	}, 60_000);
+
 	test('XMP in UTF-16', async () => {
 		const wide = new Uint8Array(Buffer.from('<a x="1" exif:GPSLatitude="12,3N" y="2"/>', 'utf16le'));
 		const after = Buffer.from(await without(join8('RIFF', [0, 0, 0, 0], 'WEBPXMP ', be32(wide.length).reverse(), wide))).subarray(20).toString('utf16le');

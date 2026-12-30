@@ -10054,7 +10054,7 @@
   "photo_place": {
     "title": "Photos and films",
     "label": "Take the place out of photos I send",
-    "hint": "Phones write into a photo or film where it was taken. Wabi takes that out on this device, before sending. Nobody can read it from the file then, not even whoever runs the server. What the picture shows stays. Files and Lore keep your files as they are. This device only.",
+    "hint": "Phones write into a photo or film where it was taken. Wabi takes that out on this device, before sending, so not even whoever runs the server can read it from the file. It can't do that for WebM, MKV and AVI films, CR3 photos or PDFs. What the picture shows stays. Files and Lore keep your files as they are. This device only.",
     "left_title": "Send {name} with the place in it?",
     "left_body": "This file says where it was taken, and Wabi can't take that out.",
     "left_send": "Send it anyway"

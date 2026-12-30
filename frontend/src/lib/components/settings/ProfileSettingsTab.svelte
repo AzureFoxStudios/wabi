@@ -544,8 +544,8 @@
 	}
 
 	async function uploadProfileMedia(file: File): Promise<string> {
-		const server = getServerUrl();
 		file = await withoutPlace(file);
+		const server = getServerUrl();
 		const fd = new FormData();
 		fd.append('file', file, file.name || 'artwork.png');
 		const res = await fetch(`${server}/api/upload-profile-media`, {
