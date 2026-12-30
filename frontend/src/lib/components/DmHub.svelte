@@ -35,6 +35,7 @@
 
   import { canOpenDetachedPanel, openChannelWindow } from '$lib/detachedPanels';
   import { _ } from '$lib/i18n';
+  import type { Translate } from '$lib/i18n/translate';
   import { confirmAction } from '$lib/confirm';
   import { inkFor } from '$lib/theme/identity';
   import { conversationMatches } from '$lib/dm/dmConversationCopy';
@@ -112,7 +113,7 @@
 
   async function reviewLeaveSelectedGroups(): Promise<void> {
     if (batchBusy || selectedGroups.length === 0) return;
-    const names = selectedGroups.map((channel) => conversationLabel(channel));
+    const names = selectedGroups.map((channel) => conversationLabel(channel, $_));
     const shown = names.slice(0, 5).join(', ');
     const more = names.length > 5 ? $_('dm_hub.and_more', { values: { count: names.length - 5 } }) : '';
     const count = selectedGroups.length;
@@ -150,12 +151,12 @@
     return resolveDmOtherUser(channel, $currentUser, $users, $serverMembers);
   }
 
-  function conversationLabel(channel: Channel): string {
+  function conversationLabel(channel: Channel, t: Translate): string {
     if (channel.type === 'group') {
-      return channel.name || $_('channel_type.group');
+      return channel.name || t('channel_type.group');
     }
     const other = otherUserFor(channel);
-    return other?.handle || other?.username || $_('dm_hub.recipient_unavailable');
+    return other?.handle || other?.username || t('dm_hub.recipient_unavailable');
   }
 
   function lastMessageTime(msgs: Message[] | undefined): string {
@@ -221,7 +222,7 @@
     ? [
         { id: 'open-center', label: $_('dm_hub.open_center'), icon: 'expand', onSelect: () => openInCenter(contextMenuChannel!) },
         { id: 'open-side', label: $_('dm_hub.open_side'), icon: 'sidebarRight', onSelect: () => openInSidePanel(contextMenuChannel!) },
-        ...(canOpenDetachedPanel() ? [{ id: 'open-window', label: $_('dm_hub.open_window'), icon: 'externalLink' as const, onSelect: () => { const channel = contextMenuChannel!; void openChannelWindow({ id: channel.id, name: conversationLabel(channel) }); } }] : []),
+        ...(canOpenDetachedPanel() ? [{ id: 'open-window', label: $_('dm_hub.open_window'), icon: 'externalLink' as const, onSelect: () => { const channel = contextMenuChannel!; void openChannelWindow({ id: channel.id, name: conversationLabel(channel, $_) }); } }] : []),
         { id: 'pin-toggle', label: pinnedDmSet.has(contextMenuChannel.id) ? $_('dm.unpin') : $_('dm.pin'), icon: 'pin', onSelect: () => togglePinnedDm(contextMenuChannel!.id) }
       ]
     : [];
@@ -235,14 +236,14 @@
       : [])
   ];
 
-  function nameOf(channel: Channel): string[] {
-    if (channel.type === 'group') return [channel.name || channel.id];
+  function nameOf(channel: Channel, t: Translate): string[] {
+    if (channel.type === 'group') return [conversationLabel(channel, t)];
     const other = otherUserFor(channel);
     return [other?.handle, other?.username, other?.handle ? `@${other.handle}` : null].filter((value): value is string => Boolean(value));
   }
 
   $: listChannels = batchMode ? groupChannels : dmChannels;
-  $: shownChannels = hubQuery.trim() ? listChannels.filter((channel) => conversationMatches(hubQuery, nameOf(channel))) : listChannels;
+  $: shownChannels = hubQuery.trim() ? listChannels.filter((channel) => conversationMatches(hubQuery, nameOf(channel, $_))) : listChannels;
 
   function upsertLocalDmPlaceholder(channel: Channel): Channel {
     channels.update((allChannels) => {
@@ -538,7 +539,7 @@
               {:else if avatar}
                 <ProfileMedia class="dm-hub-stamp" src={mediaUrl(avatar)} decorative />
               {:else}
-                <span class="dm-hub-stamp" aria-hidden="true">{(conversationLabel(channel) || '?').charAt(0).toUpperCase()}</span>
+                <span class="dm-hub-stamp" aria-hidden="true">{conversationLabel(channel, $_).charAt(0).toUpperCase()}</span>
               {/if}
               {#if presence === 'active' || presence === 'away' || presence === 'busy'}
                 <span class="dm-hub-status-dot" data-presence={presence} aria-hidden="true"></span>
@@ -546,7 +547,7 @@
             </span>
             <span class="dm-hub-body">
               <span class="dm-hub-top">
-                <span class="dm-hub-name">{#if channel.type === 'dm' && other}<ProfileName username={other.handle || other.username} font={other.usernameFont} color={other.roleColor || other.color} />{:else}{conversationLabel(channel)}{/if}</span><span class="sr-only">{['', ...conversationFacts({ isGroup: channel.type === 'group', presence, unread, pinned }, $_), ''].join(', ')}</span>
+                <span class="dm-hub-name">{#if channel.type === 'dm' && other}<ProfileName username={other.handle || other.username} font={other.usernameFont} color={other.roleColor || other.color} />{:else}{conversationLabel(channel, $_)}{/if}</span><span class="sr-only">{['', ...conversationFacts({ isGroup: channel.type === 'group', presence, unread, pinned }, $_), ''].join(', ')}</span>
                 {#if pinned}<span class="dm-hub-pin" title={$_('dm.pinned')} aria-hidden="true"><Icon name="pin" size={12} /></span>{/if}
                 {#if lastMessageTime(previewMessages)}
                   <span class="dm-hub-time">{lastMessageTime(previewMessages)}</span>
@@ -574,7 +575,7 @@
   y={contextMenuPos.y}
   items={contextMenuItems}
   ariaLabel={$_('dm_hub.conversation_actions')}
-  headerLabel={contextMenuChannel ? conversationLabel(contextMenuChannel) : null}
+  headerLabel={contextMenuChannel ? conversationLabel(contextMenuChannel, $_) : null}
   on:close={() => (contextMenuOpen = false)}
 />
 
