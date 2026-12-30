@@ -41,32 +41,24 @@
 
 	let { tool, title, editable, ontitle, onlibrary, shared, status, selection = null, modes = null }: Props = $props();
 
-	const TOOL: Record<Props['tool'], { label: string; icon: IconName }> = {
-		documents: { label: 'Documents', icon: 'file' },
-		sheets: { label: 'Sheets', icon: 'sheet' },
-		present: { label: 'Present', icon: 'present' }
-	};
-	const crumb = $derived(TOOL[tool]);
-	const role = $derived(shared ? shared.role.charAt(0).toUpperCase() + shared.role.slice(1) : '');
-	const sharedTitle = $derived(
-		shared
-			? `${shared.mode === 'live' ? 'Collaborative: edits sync for everyone with access.' : 'Snapshot: revisions publish when you choose.'} The server operator can read this file.`
-			: ''
-	);
+	const ICON: Record<Props['tool'], IconName> = { documents: 'file', sheets: 'sheet', present: 'present' };
+	const name = $derived($_(`places.${tool}`));
+	const role = $derived(shared ? $_(shared.role === 'owner' ? 'server_policy.role_owner' : `office.share.${shared.role}`) : '');
+	const sharedTitle = $derived(shared ? `${$_(`office.frame.${shared.mode}_hint`)} ${$_('office.frame.server_reads')}` : '');
 </script>
 
-<button type="button" class="oeh-crumb" onclick={onlibrary} aria-label={`${crumb.label} library`} title={`Back to the ${crumb.label} library`}>
-	<Icon name={crumb.icon} size={16} class="oeh-crumb__glyph" />
-	<span class="oeh-crumb__words">{crumb.label}</span>
+<button type="button" class="oeh-crumb" onclick={onlibrary} aria-label={$_('office.frame.tool_library', { values: { tool: name } })} title={$_('office.frame.back_to_library', { values: { tool: name } })}>
+	<Icon name={ICON[tool]} size={16} class="oeh-crumb__glyph" />
+	<span class="oeh-crumb__words">{name}</span>
 </button>
 <span class="w-tag w-tag--mat oeh-chip" title={$_('maturity.preview_title')}>{$_('maturity.preview')}</span>
 <Icon name="chevRight" size={14} class="oeh-sep" />
 <input
 	class="oeh-title"
-	aria-label="Document title"
+	aria-label={$_('office.frame.document_title')}
 	value={title}
 	maxlength="200"
-	placeholder="Untitled"
+	placeholder={$_('office.frame.untitled')}
 	disabled={!editable}
 	oninput={(event) => {
 		const value = event.currentTarget.value;
@@ -78,10 +70,10 @@
 	}}
 />
 {#if shared}
-	<span class="w-seal oeh-chip" title="The server operator can read this file."><Icon name="lockOpen" />Server-readable</span>
-	<span class="w-tag oeh-chip oeh-scope" title={sharedTitle}><span class="w-dot oeh-scope__dot" aria-hidden="true"></span><span class="oeh-scope__words">Shared · {role}</span></span>
+	<span class="w-seal oeh-chip" title={$_('office.frame.server_reads')}><Icon name="lockOpen" />{$_('privacy.state.server_readable')}</span>
+	<span class="w-tag oeh-chip oeh-scope" title={sharedTitle}><span class="w-dot oeh-scope__dot" aria-hidden="true"></span><span class="oeh-scope__words">{$_('office.frame.shared_as', { values: { role } })}</span></span>
 {:else}
-	<span class="w-tag oeh-chip oeh-scope" title="Saved only in this browser on this device. Other devices can't open it, and clearing this site's data deletes it. Use Backup (.wabi.json) in ⋯ to keep a copy."><span class="w-dot oeh-scope__dot" aria-hidden="true"></span><span class="oeh-scope__words">Private · this device</span></span>
+	<span class="w-tag oeh-chip oeh-scope" title={$_('office.frame.private_hint')}><span class="w-dot oeh-scope__dot" aria-hidden="true"></span><span class="oeh-scope__words">{$_('office.frame.private_here')}</span></span>
 {/if}
 <span class="oeh-status" role="status">{status}{#if selection}<span class="oeh-selection">{` · ${selection}`}</span>{/if}</span>
 <!-- On a phone the modes are rows in ⋯ (ArtifactShell), so the title keeps row A. -->
