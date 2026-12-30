@@ -1,6 +1,6 @@
 /**
  * The places outside the stream that print a few words of a message, server-rendered: the pinned
- * strip, the pinned window, a report and Activity. None of them may show the envelope of a message
+ * strip, the pinned window, a report, Activity and Following. None of them may show the envelope of a message
  * this device has not opened yet or the words of a spoiler, and a message without words says what
  * it is instead of leaving an empty line.
  */
@@ -22,11 +22,13 @@ const { E2EE_OBSERVED } = await import('$lib/e2eeEnvelope');
 const { NO_KEY_TEXT } = await import('$lib/e2eeUnreadable');
 const { inFewWords } = await import('$lib/inFewWords');
 const { channels, channelMessages, channelUnreadCounts, currentUser } = await import('$lib/socket');
+const { followChannel, unfollowChannel } = await import('$lib/following');
 const { followSnapshots, syncFollowedChannelSnapshot } = await import('$lib/followingSnapshots');
 const { default: PinnedMessages } = await import('./components/PinnedMessages.svelte');
 const { default: PinnedMessagesModal } = await import('./components/PinnedMessagesModal.svelte');
 const { default: ReportMessageDialog } = await import('./components/ReportMessageDialog.svelte');
 const { default: NotificationsCenter } = await import('./components/NotificationsCenter.svelte');
+const { default: FollowingFeed } = await import('./components/FollowingFeed.svelte');
 
 const ENVELOPE = 'wabi-e2ee-v1:{"alg":"A256GCM","c":"cmF3"}';
 type Fields = Record<string, unknown>;
@@ -116,11 +118,14 @@ test('files and albums are named by what they are, never by the English line the
 });
 
 test('of a channel followed on another server only type and text are known, and a picture there is still a picture', () => {
-	const row = (fields: Fields) => {
+	const rows = (fields: Fields) => {
 		channelMessages.set({});
 		channelUnreadCounts.set({});
+		followChannel('news', 'https://club.example');
 		syncFollowedChannelSnapshot('https://club.example', 'Club', { id: 'news', name: 'news', type: 'text' }, [message(fields)], 1);
-		return seen(render(NotificationsCenter as any, { props: {} }).body);
+		const both = [NotificationsCenter, FollowingFeed].map((page) => seen(render(page as any, { props: {} }).body));
+		unfollowChannel('news', 'https://club.example');
+		return both;
 	};
 	for (const [fields, words] of [
 		[{ type: 'file', text: 'Shared: dog.png' }, 'Image'],
@@ -130,12 +135,14 @@ test('of a channel followed on another server only type and text are known, and 
 		[{ type: 'gif' }, 'GIF'],
 		[{ type: 'file', text: 'Our table' }, 'Our table']
 	] as const) {
-		expect(row(fields)).toContain(words);
-		expect(row(fields)).not.toContain('Shared');
+		for (const row of rows(fields)) {
+			expect(row).toContain(words);
+			expect(row).not.toContain('Shared');
+		}
 	}
 	// Somebody's own words stay as they are.
-	expect(row({ text: 'Shared: my notes' })).toContain('Shared: my notes');
-	expect(row({ text: 'It was ||the butler||' })).toContain('It was •••');
+	for (const row of rows({ text: 'Shared: my notes' })) expect(row).toContain('Shared: my notes');
+	for (const row of rows({ text: 'It was ||the butler||' })) expect(row).toContain('It was •••');
 });
 
 test('a room that hides everything hides its pins too', () => {

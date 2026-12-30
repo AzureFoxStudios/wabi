@@ -2,6 +2,7 @@ import { browser } from '$app/environment';
 import { derived, writable, type Readable } from 'svelte/store';
 import type { Channel, Message } from './socket-types';
 import { followingPreferences } from './following';
+import { quotedWords } from './messageQuote';
 import { normalizeServerUrl } from './serverUrl';
 
 const FOLLOW_SNAPSHOTS_STORAGE_KEY = 'wabi.followingSnapshots.v1';
@@ -34,7 +35,8 @@ type FollowSnapshotState = Record<string, Record<string, FollowedChannelSnapshot
 const DEFAULT_STATE: FollowSnapshotState = {};
 
 function summarizeMessage(message: Message): string {
-	const text = String(message.text || '').trim();
+	// Hidden words go before the cut: half of a pair of marks would hide nothing.
+	const text = quotedWords(message.text).trim();
 	if (text) {
 		return text.slice(0, MAX_PREVIEW_TEXT_LENGTH);
 	}

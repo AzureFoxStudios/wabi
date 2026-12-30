@@ -18,6 +18,7 @@
 		unfollowChannel
 	} from '$lib/following';
 	import { followedChannelSnapshots } from '$lib/followingSnapshots';
+	import { inFewWords } from '$lib/inFewWords';
 	import { currentSavedServer, switchToSavedServerChannel } from '$lib/savedServers';
 	import { resolveServerUrl } from '$lib/serverUrl';
 	import { getChannelTypeLabelKey } from '$lib/channelTypes';
@@ -142,7 +143,7 @@
 							<span class="follow-row__stamp" aria-hidden="true"><Icon name="hash" size={14} /></span>
 							<span class="follow-row__text">
 								<span class="follow-row__name">{item.channelName}<span class="follow-row__server"> · {item.serverName || item.serverUrl}</span></span>
-								<span class="follow-row__body">{#if last}<strong>{last.user}</strong> {last.text}{:else}{$_('following.no_preview')} · {summarizeSnapshotChannel(item.channelType)}{/if}</span>
+								<span class="follow-row__body">{#if last}<strong>{last.user}</strong> {$inFewWords(last, item.serverUrl === currentServerUrl ? item.channelId : '').words}{:else}{$_('following.no_preview')} · {summarizeSnapshotChannel(item.channelType)}{/if}</span>
 							</span>
 							{#if item.unreadCount > 0}<span class="w-badge w-badge--sm follow-row__count" aria-label={$_('following.unread_count', { values: { count: item.unreadCount } })}>{item.unreadCount}</span>{/if}
 							<time class="follow-row__time" datetime={new Date(item.lastActivityAt).toISOString()}>{formatTimestamp(item.lastActivityAt)}</time>
