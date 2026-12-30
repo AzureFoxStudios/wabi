@@ -83,7 +83,7 @@ export const transfersTab = writable<'incoming' | 'active' | 'outgoing' | 'histo
 
 /**
  * The server and account for which the last look found neither STUN nor a relay: there two devices
- * only find each other in the same network. Empty before the first look, which comes with the first file or call.
+ * only find each other in the same network. Empty before the first look, which comes with the first file.
  */
 export const sameNetworkOnly = writable('');
 

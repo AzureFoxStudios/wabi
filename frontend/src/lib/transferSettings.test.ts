@@ -5,9 +5,11 @@ mock.module('$app/environment', () => ({ browser: false, dev: false, building: f
 const kept = new Map<string, string>();
 const real = globalThis.localStorage;
 beforeEach(() => {
-	kept.clear();
 	globalThis.localStorage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) } as Storage;
 	currentUser.set(MIRA);
+	// What one test chose is not there in the next, neither in the page nor on the device.
+	changeTransferSettings(usual);
+	kept.clear();
 });
 afterEach(() => { globalThis.localStorage = real; });
 
