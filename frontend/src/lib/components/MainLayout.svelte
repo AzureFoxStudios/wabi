@@ -1706,6 +1706,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	     so switching workspaces never moves or unmounts the folio. Server home and the DM hub have
 	     their own headers. -->
 	<div class="main-content">
+		<OwnerReminder />
 		<div class="chat-stack" bind:this={chatStack} use:coverStage={stageInert || compactDrawerOpen}
 			style:--w-cover-right={peekCover && $layoutStore.stubSide !== 'left' ? `${peekCover}px` : null}
 			style:--w-cover-left={peekCover && $layoutStore.stubSide === 'left' ? `${peekCover}px` : null}>
@@ -1824,7 +1825,6 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	<FloatingPanelHost onopensettings={(detail) => openSettings(detail?.paymentSurface ?? null)} />
 	<CommunityRulesNotice autoOpen={!serverHubWelcome} />
 	<GuestClosingNotice onregister={signOutFromYou} />
-	<OwnerReminder />
 
 	{#if callDebugPanelEnabled && (callUiActive || showCallDebugPanel)}
 		<button

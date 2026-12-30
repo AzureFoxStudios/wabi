@@ -100,13 +100,13 @@
 
 <style>
 	.owner-reminder {
-		position: fixed;
-		/* Over the panel beside the room, under every menu and window. */
+		/* Over the stage it stands in: it covers neither the channel list nor the panel beside the room. */
+		position: absolute;
 		z-index: calc(var(--z-sticky, 100) + 1);
 		/* Under the masthead: two bars on a desktop, one on a phone. */
-		top: calc(var(--desktop-titlebar-height, 0px) + env(safe-area-inset-top, 0px) + 104px);
+		top: calc(env(safe-area-inset-top, 0px) + 104px);
 		left: 50%;
-		width: min(520px, calc(100vw - 32px));
+		width: min(520px, calc(100% - 32px));
 		transform: translateX(-50%);
 		border-radius: var(--radius-lg);
 		background: var(--w-raise);
