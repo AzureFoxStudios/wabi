@@ -67,12 +67,10 @@ class Context {
 			if (x >= left && y >= top && x < left + width && y < top + height) this.canvas.points.delete(at);
 		}
 	}
-	createRadialGradient() {
-		const gradient = { colour: 0, addColorStop(_: number, colour: string) { if (colour !== 'transparent') gradient.colour = 0xff000000 + parseInt(colour.slice(1), 16); } };
-		return gradient;
-	}
+	createRadialGradient() { return { addColorStop() {} }; }
 	fillRect(left: number, top: number, width: number, height: number) {
-		for (let y = top; y < top + height; y++) for (let x = left; x < left + width; x++) this.#put(x, y, this.fillStyle.colour);
+		const colour = 0xff000000 + (typeof this.fillStyle === 'string' ? parseInt(this.fillStyle.slice(1), 16) : 0);
+		for (let y = top; y < top + height; y++) for (let x = left; x < left + width; x++) this.#put(x, y, colour);
 	}
 	getImageData(left: number, top: number, width: number, height: number) {
 		const all = new Uint32Array(width * height);
