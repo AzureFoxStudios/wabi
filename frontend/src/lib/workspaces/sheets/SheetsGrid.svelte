@@ -176,7 +176,9 @@
                 });
                 return format&&(times()||format.format!=='time'&&format.format!=='datetime')?{input:text,look:{...style,...format}}:{input:text};}catch{return{input:text};}
         }
-        const read=understand(text,way,style,times());return read.style?{input:read.input,look:{...style,...read.style}}:{input:read.input};
+        const read=understand(text,way,style,times());if(!read.style)return{input:read.input};
+        // The decimals somebody chose were for the format before.
+        const{precision:_before,...rest}=style;return{input:read.input,look:{...rest,...read.style}};
     }
     /** A typed (non-formula) value shows at once, before the calculator answers or if it cannot. */
     function typed(version:CellVersion|undefined):Scalar{
@@ -187,13 +189,26 @@
     function stage(value:string){draft=value;if(!editingTarget)beginEdit();if(!editingTarget)return;const target=editingTarget;attempt(()=>session.stageDraft(bufferId,{kind:'cell',text:value,context:{...target},updatedAt:Date.now()}));}
     // The owner froze the file or took the access away in the middle of a cell: what was typed waits under "Recover cell drafts".
     $effect(()=>{if(editing&&!editable){editing=false;editingTarget=null;}});
+    /**
+     * Looking into a cell changes nothing: "3/4/2026" somebody else typed as text must not become a day because of it,
+     * and two entries waiting for a choice must not become an empty cell. Once more through the reader goes only what
+     * didn't work as a formula, and a number in a cell that is for text now.
+     */
+    function untouched({sheet,row,column,parents}:NonNullable<typeof editingTarget>):boolean{
+        if(parents.length!==1)return draft==='';
+        const version=sheet===current?.id?current.cells[cellKey(row,column)]?.find(version=>version.id===parents[0]):undefined;
+        if(!version||version.parseError||(ysheet&&styleOf(ysheet,row,column).format==='text'&&typeof typed(version)==='number'))return false;
+        return draft===asTyped(version);
+    }
     function commit():boolean{
         if(!editing)return true;if(!editingTarget)return false;const target=editingTarget;
         try{
             if(!editable)throw new Told('office.sheets.lost_editing');
             if($sessionState.meta?.role!=='owner'&&protections.some(range=>range.sheetId===target.sheet&&range.rows.includes(target.row)&&range.columns.includes(target.column)))throw new Told('office.sheets.now_protected');
-            const{input,look}=understood(draft,target.sheet,target.row,target.column);
-            setCell(session.data,target.sheet,target.row,target.column,input,session.origin,undefined,target.parents,look);
+            if(!untouched(target)){
+                const{input,look}=understood(draft,target.sheet,target.row,target.column);
+                setCell(session.data,target.sheet,target.row,target.column,input,session.origin,undefined,target.parents,look);
+            }
             session.stageDraft(bufferId,null);editing=false;editingTarget=null;error='';return true;
         }catch(e){error=say(e);return false;}
     }
@@ -408,13 +423,15 @@
     }
     // ---- find and replace (Ctrl+F, Ctrl+H) ----
     const findOptions=$derived<FindOptions>({query:findQuery,caseSensitive:findCase,wholeCell:findWhole});
+    /** What the editor would show: somebody who looks for 30/12/2026 doesn't know the number the day is kept as. */
+    function findText(row:string,column:string):string{const versions=heads(current?.cells[cellKey(row,column)]||[]);return versions.length===1?asTyped(versions[0]):'';}
     const findHits=$derived.by(()=>{
         if(!findOpen||!findQuery||!current)return[];
         dataEpoch;const cells:FindCell[]=[];
         for(const[key,versions]of Object.entries(current.cells)){
             if(!heads(versions).some(version=>version.input!==''))continue;
-            const[rowId,columnId]=key.split('|'),r=rowIndex.get(rowId),c=colIndex.get(columnId),text=cellInputText(rowId,columnId);
-            if(r!==undefined&&c!==undefined&&text)cells.push({r,c,input:text});
+            const[rowId,columnId]=key.split('|'),r=rowIndex.get(rowId),c=colIndex.get(columnId),text=findText(rowId,columnId);
+            if(r!==undefined&&c!==undefined&&text)cells.push({r,c,input:text,shown:value(rowId,columnId)});
         }
         return findCells(cells,findOptions);
     });
@@ -431,8 +448,8 @@
         findInput?.focus();
     }
     function replaceChanges(hits:Pos[]){
-        const changes:(CellTarget&{input:string})[]=[];
-        for(const hit of hits){const row=rows[hit.r].id,column=current!.columns[hit.c].id,next=replaceInput(cellInputText(row,column),findOptions,findWith);if(next!==null)changes.push({row,column,input:next});}
+        const changes:Change[]=[];
+        for(const hit of hits){const row=rows[hit.r].id,column=current!.columns[hit.c].id,next=replaceInput(findText(row,column),findOptions,findWith);if(next!==null)changes.push({row,column,...understood(next,current!.id,row,column)});}
         return changes;
     }
     function replaceCurrent(){
@@ -641,7 +658,7 @@
             const cutFrom=clip?.cut&&lastClip?.clip.cut&&lastClip.tsv===plain?book.sheets.find(other=>other.id===lastClip!.sheet&&other.id!==sheet.id):undefined;
             if(clip&&cutFrom){
                 const own=$sessionState.meta?.role==='owner';
-                if(!own&&lastClip!.cells.some(cell=>protections.some(range=>range.sheetId===cutFrom.id&&range.rows.includes(cell.row)&&range.columns.includes(cell.column))))throw new Error($_('office.sheets.cut_protected'));
+                if(!own&&lastClip!.cells.some(cell=>protections.some(range=>range.sheetId===cutFrom.id&&range.rows.includes(cell.row)&&range.columns.includes(cell.column))))throw new Told('office.sheets.cut_protected');
                 clip={...clip,cells:clip.cells.map(line=>line.map(input=>fromSheet(input,cutFrom.name)))};
             }
             const placements:Placement[]=clip
@@ -793,8 +810,11 @@
     /** What a rule looks for: “cell is greater than 5”. */
     function ruleText(rule:CfRule){
         const spec=CF_OPS.find(item=>item.op===rule.op);if(!spec)return'';
-        const condition=$_(spec.key);
-        return spec.args===0?$_('office.sheets.rule_plain',{values:{condition}}):spec.args===1?$_('office.sheets.rule_one',{values:{condition,value:rule.a}}):$_('office.sheets.rule_two',{values:{condition,from:rule.a,to:rule.b}});
+        const condition=$_(spec.key),covers=coveredBy(cfPlaces,rule),looks=ysheet?(current?.rows??[]).filter(row=>covers('rows',row.id)).slice(0,200).map(row=>styleOf(ysheet!,row.id,rule.c0)):[];
+        // The way the cells show it: a day is a day here too.
+        const look=looks.find(style=>style.format&&style.format!=='general')??{},letters=['contains','notcontains','begins','ends'].includes(rule.op);
+        const shown=(text='')=>!letters&&text.trim()&&Number.isFinite(Number(text))?formatValue(Number(text),look,$dateLocale):text;
+        return spec.args===0?$_('office.sheets.rule_plain',{values:{condition}}):spec.args===1?$_('office.sheets.rule_one',{values:{condition,value:shown(rule.a)}}):$_('office.sheets.rule_two',{values:{condition,from:shown(rule.a),to:shown(rule.b)}});
     }
     const selectionCorners=$derived.by(()=>{
         // In a sorted view the first row somebody sees need not be the first one in the sheet.
@@ -817,12 +837,17 @@
             reorderRows(session.data,current.id,rows.map(row=>row.id),session.origin);sort='none';
         });
     }
+    /** 30/12/2026, 5 % and 1,5 mean the same in a rule as in a cell. The rules about letters keep what was typed. */
+    function ruleValue(text:string):string{
+        if(['contains','notcontains','begins','ends'].includes(cfOp))return text.trim();
+        const{input}=understand(text,way,{},times());return Number.isFinite(Number(input))?input.trim():text.trim();
+    }
     function addRule(){
         attempt(()=>{
             if(!current||!bounds)throw new Told('office.sheets.select_first');
             if(selectionOwnersOnly)throw new Told('office.sheets.rule_protected');
             if(selectionApart)throw new Told('office.sheets.rule_rows_apart');
-            addCfRule(session.data,current.id,{...selectionCorners,op:cfOp,a:cfArgs>=1?cfA.trim():undefined,b:cfArgs===2?cfB.trim():undefined,fill:cfUseFill?cfFill:undefined,color:cfUseColor?cfColor:undefined,bold:cfBold||undefined},session.origin);
+            addCfRule(session.data,current.id,{...selectionCorners,op:cfOp,a:cfArgs>=1?ruleValue(cfA):undefined,b:cfArgs===2?ruleValue(cfB):undefined,fill:cfUseFill?cfFill:undefined,color:cfUseColor?cfColor:undefined,bold:cfBold||undefined},session.origin);
             cfA='';cfB='';
         });
     }
@@ -832,7 +857,7 @@
         for(const cell of selection){const value=raw(cell.row,cell.column);if(value===undefined||value===null||value==='')continue;count++;if(typeof value==='number'&&Number.isFinite(value)){sum+=value;numbers++;}}
         return{count,numbers,sum,average:numbers?sum/numbers:null};
     });
-    const number=(value:number)=>new Intl.NumberFormat(undefined,{maximumFractionDigits:4}).format(value);
+    const number=(value:number)=>new Intl.NumberFormat($dateLocale,{maximumFractionDigits:4,numberingSystem:'latn'}).format(value);
     /** A cached result from an imported file (Wabi cannot recalculate its formula): say so where it is read. */
     const activeCached=$derived.by(()=>{
         if(!current)return null;const key=`${current.id}/${cellKey(activeRow,activeColumn)}`;
