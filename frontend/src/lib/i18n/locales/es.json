@@ -1538,6 +1538,7 @@
       "share_long": "Una fórmula de {cell} es o fue demasiado larga para una hoja de cálculo compartida. Acórtala, descarga la hoja de cálculo como XLSX, abre ese archivo aquí y comparte esa.",
       "rule_protected": "Parte de este rango está protegida. Solo el propietario puede darle color.",
       "order_protected": "Este orden metería celdas protegidas en un rango con color o las sacaría de él. Solo el propietario puede aplicarlo.",
+      "order_filled": "Una fórmula de esta hoja rellena las filas de debajo, y sus resultados quedarían junto a filas que no son las suyas. Tu propia vista sí la puedes ordenar.",
       "restore_protected": "Esta hoja tiene celdas protegidas. Solo el propietario puede recuperarla.",
       "rows_apart": "En el orden propio de la hoja, estas filas están demasiado separadas para una sola fórmula. Muestra la hoja en su propio orden y vuelve a elegirlas.",
       "removed_range": "filas o columnas eliminadas",
@@ -1774,6 +1775,7 @@
       "filled_by": "Lo llena {cell}",
       "filled_help": "Una fórmula de otra celda llena esta. Para cambiarla, cambia esa fórmula.",
       "chart_change": "Otro tipo de gráfico",
+      "chart_turn": "Intercambiar filas y columnas",
       "chart_own": "solo tú ves este gráfico",
       "chart_left": "{count, plural, one {no cabe # fila más} other {no caben # filas más}}",
       "chart_left_columns": "{count, plural, one {# columna más no cabe} other {# columnas más no caben}}",
@@ -1865,7 +1867,9 @@
     },
     "present": {
       "private_notes": "Notas privadas · este dispositivo",
-      "only_you_marks": "Solo tú ves estas marcas"
+      "only_you_marks": "Solo tú ves estas marcas",
+      "removed": "Diapositivas eliminadas",
+      "bring_back": "Recuperar «{title}»"
     },
     "share": {
       "add_people": "Agregar personas por nombre",

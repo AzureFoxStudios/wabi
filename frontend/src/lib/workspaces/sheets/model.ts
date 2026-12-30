@@ -4,7 +4,7 @@ import {CF_MAX_RULES,validateCfRule,type CfRule} from './conditional';
 import {numberText} from './numbers';
 import {OWN_SIGN,timeText} from './typing';
 import {text} from './values';
-import {admitColorRule,admitFormula,admitStyle} from './sharedLimits';
+import {admitColorRule,admitFormula,admitStyle,coveredBy,placesIn,type Corners} from './sharedLimits';
 import {Told} from './told';
 export interface CellStyle {
     bold?:boolean;italic?:boolean;underline?:boolean;format?:'general'|'number'|'percent'|'currency'|'text'|'date'|'time'|'datetime';
@@ -18,8 +18,17 @@ const uid=()=>crypto.randomUUID();
 function map<T>(parent:Y.Map<unknown>,name:string):Y.Map<T>{const value=parent.get(name);if(!(value instanceof Y.Map))throw new Error(`Workbook is missing ${name}`);return value as Y.Map<T>;}
 export function sheets(data:Y.Map<unknown>){return map<YSheet>(data,'sheets');}
 export function axes(sheet:YSheet,kind:'rows'|'columns'):Axis[]{return Array.from(map<Axis>(sheet,kind),([id,value])=>({...value,id})).filter(value=>!value.removed).sort((a,b)=>a.position-b.position||a.id.localeCompare(b.id));}
-export function orderedSheets(data:Y.Map<unknown>){return Array.from(sheets(data),([id,value])=>({id,value})).filter(item=>!item.value.get('removed')).sort((a,b)=>Number(a.value.get('position'))-Number(b.value.get('position'))||a.id.localeCompare(b.id));}
-export function activeSheet(data:Y.Map<unknown>,id:string){const sheet=sheets(data).get(id);if(!sheet||sheet.get('removed'))throw new Told('office.sheets.sheet_gone');return sheet;}
+/**
+ * The sheets people see. One person can undo a new sheet while somebody else removes the only other one, and then none
+ * would be left: the first one with something in it shows again.
+ */
+export function orderedSheets(data:Y.Map<unknown>){
+    const all=Array.from(sheets(data),([id,value])=>({id,value})).sort((a,b)=>Number(a.value.get('position'))-Number(b.value.get('position'))||a.id.localeCompare(b.id)),shown=all.filter(item=>!item.value.get('removed'));
+    return shown.length?shown:[all.find(({value})=>!neverUsed(value))??all[0]].filter(Boolean);
+}
+/** That one would be gone again as soon as there is another, so it is brought back for good first. */
+function keepLast(data:Y.Map<unknown>){for(const{value}of orderedSheets(data))if(value.get('removed'))value.set('removed',false);}
+export function activeSheet(data:Y.Map<unknown>,id:string){const sheet=sheets(data).get(id);if(!sheet||sheet.get('removed')&&!orderedSheets(data).some(item=>item.id===id))throw new Told('office.sheets.sheet_gone');return sheet;}
 export function initialize(data:Y.Map<unknown>){data.set('schema',1);data.set('sheets',new Y.Map<YSheet>());addSheet(data,'Sheet 1',100,20);}
 export function addSheet(data:Y.Map<unknown>,name:string,rows=100,columns=20){
     const collection=sheets(data);if(collection.size>=20)throw new Told('office.sheets.most_sheets',{count:20});
@@ -30,8 +39,8 @@ export function addSheet(data:Y.Map<unknown>,name:string,rows=100,columns=20){
     for(let i=0;i<columns;i++){const id=uid();map<Axis>(sheet,'columns').set(id,{id,position:i});}
     return{id,sheet};
 }
-/** Nothing in it but its rows and columns: no cell, look, width, rule or anything a newer app keeps there. */
-const neverUsed=(sheet:YSheet)=>[...sheet.keys()].every(key=>['name','position','removed','rows','columns','ops','styles','structureEdits'].includes(key))&&['ops','styles','structureEdits'].every(part=>map(sheet,part).size===0);
+/** Nothing in it but its rows and columns: no cell, look, width, rule or anything a newer app keeps there. Somebody offline may still have written in it. */
+const neverUsed=(sheet:YSheet)=>[...sheet.keys()].every(key=>['name','position','removed','rows','columns','ops','styles','structureEdits'].includes(key))&&['ops','styles','structureEdits'].every(part=>map(sheet,part).size===0)&&!axes(sheet,'columns').some(column=>'width' in column);
 /**
  * Somebody else may have written in it by the time it is undone. So it is made first, hidden as a removed one is,
  * and what Undo takes back is only that it shows. Rows and columns do the same.
@@ -44,7 +53,7 @@ export function newSheet(data:Y.Map<unknown>,name:string,origin:unknown):string{
         if(spare){made={id:spare[0],sheet:spare[1]};made.sheet.set('name',name.trim().slice(0,100)||'Sheet');made.sheet.set('position',Math.max(0,...orderedSheets(data).map(item=>Number(item.value.get('position'))||0))+1);}
         else{made=addSheet(data,name);made.sheet.set('removed',true);}
     });
-    data.doc!.transact(()=>made.sheet.set('removed',false),origin);
+    data.doc!.transact(()=>{keepLast(data);made.sheet.set('removed',false);},origin);
     return made.id;
 }
 export function renameSheet(data:Y.Map<unknown>,id:string,name:string,origin:unknown){
@@ -57,7 +66,7 @@ export function reorderSheet(data:Y.Map<unknown>,id:string,direction:-1|1,origin
     data.doc!.transact(()=>{[list[index],list[index+direction]]=[list[index+direction],list[index]];list.forEach((item,index)=>item.value.set('position',index));},origin);
 }
 export function removeSheet(data:Y.Map<unknown>,id:string,origin:unknown){const sheet=activeSheet(data,id);if(orderedSheets(data).length<2)throw new Told('office.sheets.last_sheet');data.doc!.transact(()=>sheet.set('removed',true),origin);}
-export function restoreSheet(data:Y.Map<unknown>,id:string,origin:unknown){const sheet=sheets(data).get(id);if(!sheet)throw new Error('Retained sheet was not found.');data.doc!.transact(()=>sheet.set('removed',false),origin);}
+export function restoreSheet(data:Y.Map<unknown>,id:string,origin:unknown){const sheet=sheets(data).get(id);if(!sheet)throw new Error('Retained sheet was not found.');data.doc!.transact(()=>{keepLast(data);sheet.set('removed',false);},origin);}
 const current=(op:CellVersion,id:string):CellVersion=>op.expression?{...op,id,expression:asImported(op)}:{...op,id};
 export function snapshot(data:Y.Map<unknown>):WorkbookSnapshot {
     return{sheets:orderedSheets(data).map(({id,value})=>{
@@ -118,10 +127,19 @@ export function removeAxis(data:Y.Map<unknown>,sheetId:string,kind:'rows'|'colum
     const sheet=activeSheet(data,sheetId),target=map<Axis>(sheet,kind),before=target.get(id);if(!before||before.removed)return;
     if(axes(sheet,kind).length<=1)throw new Told('office.sheets.last_axis');const record=structure(sheet,'remove');data.doc!.transact(()=>{target.set(id,{...before,removed:true});record();},origin);
 }
+/**
+ * Which rows a color rule names once the rows lie in this order: those that then stand at the first and the last
+ * place it covers now. Sorting puts other rows between its old corners, and it would lose the rest of them.
+ */
+export function cornersAfter(sheet:YSheet,ids:string[],corners:Corners):Corners {
+    const covers=coveredBy(placesIn(sheet),corners),rows=axes(sheet,'rows'),first=rows.findIndex(row=>covers('rows',row.id)),last=rows.findLastIndex(row=>covers('rows',row.id));
+    return first<0?corners:{...corners,r0:ids[first],r1:ids[last]};
+}
 export function reorderRows(data:Y.Map<unknown>,sheetId:string,ids:string[],origin:unknown){
     const sheet=activeSheet(data,sheetId),list=axes(sheet,'rows');
     if(ids.length!==list.length||new Set(ids).size!==ids.length||list.some(row=>!ids.includes(row.id)))throw new Told('office.sheets.rows_changed');
-    const rows=map<Axis>(sheet,'rows'),record=structure(sheet,'reorder');data.doc!.transact(()=>{ids.forEach((id,position)=>rows.set(id,{...rows.get(id)!,position}));record();},origin);
+    const rows=map<Axis>(sheet,'rows'),record=structure(sheet,'reorder'),moved=[...sheet.entries()].filter((entry):entry is [string,Corners]=>typeof (entry[1] as Partial<Corners>|null)?.r0==='string').map(([key,value])=>[key,value,cornersAfter(sheet,ids,value)] as const);
+    data.doc!.transact(()=>{ids.forEach((id,position)=>rows.set(id,{...rows.get(id)!,position}));for(const[key,before,after]of moved)if(before.r0!==after.r0||before.r1!==after.r1)sheet.set(key,after);record();},origin);
 }
 /** Whether somebody gave this column a width, or the file it came from. */
 export const hasWidth=(sheet:YSheet,id:string)=>typeof (map<Axis&{width?:number}>(sheet,'columns').get(id))?.width==='number';

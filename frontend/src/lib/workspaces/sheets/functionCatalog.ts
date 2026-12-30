@@ -135,7 +135,7 @@ export const FUNCTION_CATALOG: FunctionInfo[] = [
 	{ name: 'SIGN', signature: 'SIGN(number)', summary: '1 for positive, -1 for negative, 0 for zero.' },
 	{ name: 'SIN', signature: 'SIN(number)', summary: 'The sine of an angle in radians.' },
 	{ name: 'SMALL', signature: 'SMALL(array, k)', summary: 'The k-th smallest number in a range.' },
-	{ name: 'SORT', signature: 'SORT(array, [sort_index], [sort_order], [by_col])', summary: 'The rows of a range, sorted. Order −1 puts the largest first.' },
+	{ name: 'SORT', signature: 'SORT(array, [sort_index], [sort_order], [by_col])', summary: 'The rows of a range, sorted. Order -1 puts the largest first.' },
 	{ name: 'SORTBY', signature: 'SORTBY(array, by_array1, [sort_order1], …)', summary: 'The rows of a range, sorted by another range.' },
 	{ name: 'SQRT', signature: 'SQRT(number)', summary: 'The square root of a number.' },
 	{ name: 'STDEV', signature: 'STDEV(number1, [number2], …)', summary: 'The standard deviation of a sample.' },
