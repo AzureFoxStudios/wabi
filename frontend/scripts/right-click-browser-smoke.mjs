@@ -58,7 +58,10 @@ const app = await startApp(chromium);
 const { api } = app;
 const wrong = [];
 const right = async (what, step) => {
-	try { await step(); } catch (error) { wrong.push(what); console.error(`WRONG ${what}: ${error.message}`); }
+	try { await step(); } catch (error) { wrong.push(what); console.error(`WRONG ${what}: ${error.message}`);
+		const pages = app.browser.contexts().flatMap((context) => context.pages());
+		for (const [index, page] of pages.entries()) await app.picture(page, `wrong-${what.replace(/\W+/g, '-')}-${index}`).catch(() => {});
+	}
 	// One red thing leaves no menu open over the next.
 	for (const page of app.browser.contexts().flatMap((context) => context.pages())) if (await page.locator('[role=menu]').count()) await page.keyboard.press('Escape');
 };
@@ -296,7 +299,7 @@ try {
 			const asked = new URL(await page.evaluate(() => window.__asked));
 			assert.match(asked.searchParams.get('ref'), new RegExp(`^${kind}:`));
 			const tab = await app.tab(context, owner, { at: `${app.address}${asked.pathname}${asked.search}` });
-			await tab.waitForFunction((shows) => [...document.querySelectorAll(document.querySelector('[role=dialog]') ? '[role=dialog]' : '.main-content')]
+			await tab.waitForFunction((shows) => [...document.querySelectorAll('[role=dialog], .main-content')]
 				.some((part) => part.textContent.includes(shows) || [...part.querySelectorAll('input, textarea')].some((field) => field.value === shows)), shows, { timeout: 20_000 });
 			if (kind !== 'note') await tab.getByRole('dialog').first().waitFor();
 			await app.picture(tab, `address-${kind}`);
@@ -313,11 +316,28 @@ try {
 					return now === title;
 				}, title, { timeout: 5000 });
 				await page.evaluate(() => document.activeElement?.blur());
+				await tab.keyboard.press('Escape');
+				await tab.getByRole('dialog').first().waitFor({ state: 'detached' });
 				await change(tab, 'Water the ferns');
 				await has(page, 'Water the ferns');
 				await tab.evaluate(() => document.activeElement?.blur());
 				await change(page, 'Water the plants');
 				await has(tab, 'Water the plants');
+				// A form that is open holds the old words: what the other tab saves waits until it is closed.
+				await thing.click({ button: 'right' });
+				await page.getByRole('menuitem', { name: 'Open', exact: true }).click();
+				await dialog.waitFor();
+				await change(tab, 'Water the moss');
+				await page.waitForTimeout(2500);
+				assert.equal(await page.evaluate(async () => {
+					const store = await import('/src/lib/business/store.ts');
+					let now; store.todos.subscribe((all) => { now = all[0].title; })();
+					return now;
+				}), 'Water the plants', 'nothing changes under an open form');
+				await page.keyboard.press('Escape');
+				await dialog.waitFor({ state: 'detached' });
+				await has(page, 'Water the moss');
+				await change(page, 'Water the plants');
 			}
 			await tab.close();
 		}
@@ -366,7 +386,8 @@ try {
 		else await thing.click({ button: 'right' });
 		await page.getByRole('menuitem', { name: MENUS[kind][0], exact: true }).click();
 		await page.locator('[role=menu]').waitFor({ state: 'detached' });
-		const dots = page.locator(['event', 'day', 'task', 'card'].includes(kind) ? '[role=dialog] .w-dialog__head .thing-dots' : '#things .thing-dots:not(.thing-dots--over)').first();
+		const dots = page.locator(['event', 'day', 'task', 'card'].includes(kind) ? '[role=dialog] .w-dialog__head .thing-dots'
+			: kind === 'thread' ? '#things [aria-label="Thread actions"]' : '#things .thing-dots:not(.thing-dots--over)').first();
 		await dots.waitFor({ timeout: 10_000 });
 		await app.picture(page, `opened-${page === phone ? 'phone-' : ''}${kind}`);
 		await dots.click();

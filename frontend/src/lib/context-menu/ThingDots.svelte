@@ -37,7 +37,7 @@
 	aria-expanded={open}
 	aria-label={label ?? $_('thing_menu.more_for', { values: { name: thing.title } })}
 	onclick={press}
-	onkeydown={(event) => event.stopPropagation()}
+	onkeydown={over ? (event) => event.stopPropagation() : undefined}
 >
 	<Icon name="more" {size} />
 </button>

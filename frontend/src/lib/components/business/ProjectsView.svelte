@@ -85,6 +85,11 @@
 			// Storage blocked: the open project is remembered for this visit only.
 		}
 	}
+	// One changed elsewhere shows as it is now, and "Edit" starts from that.
+	$: if (selectedProject) {
+		const now = $projects.find((p) => p.id === selectedProject?.id);
+		if (now && now !== selectedProject) selectedProject = now;
+	}
 	// A project deleted elsewhere (another tab, an import) closes its page.
 	$: if (selectedProject && !$projects.some((p) => p.id === selectedProject?.id)) backToProjects();
 

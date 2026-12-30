@@ -288,6 +288,7 @@
 			const { title, text } = open ?? note;
 			const bytes = () => new Blob([`# ${title}\n\n${text}`], { type: 'text/markdown' });
 			const inTrash = note.trashedAt !== null;
+			const reader: MenuEntry = { id: 'reader', label: $_('thing_menu.reader_copy'), icon: 'bookOpen', onSelect: () => book && openReaderDocument(title, text, 'markdown', 'notes', undefined, readerNoteSourceId(book.owner.scopeId, note.id)) };
 			return {
 				open: () => openNote(note.id),
 				newTab: ownTab('note', note.id),
@@ -295,12 +296,12 @@
 				share: shareFile(`${title}.md`, bytes),
 				download: () => downloadThing(`${title}.md`, bytes),
 				...(inTrash ? {
-					own: [{ id: 'restore', label: $_('notebook.restore_note'), icon: 'undo', onSelect: () => void changeListed(note.id, 'restore') }],
+					own: [{ id: 'restore', label: $_('notebook.restore_note'), icon: 'undo', onSelect: () => void changeListed(note.id, 'restore') }, reader],
 					remove: { label: $_('notebook.delete_permanently'), asks: 'itself', run: () => changeListed(note.id, 'delete') }
 				} : {
 					rename: () => renameNote(note.id),
 					pin: { pinned: note.pinned, run: () => changeListed(note.id, 'pin') },
-					own: [{ id: 'reader', label: $_('thing_menu.reader_copy'), icon: 'bookOpen', onSelect: () => book && openReaderDocument(title, text, 'markdown', 'notes', undefined, readerNoteSourceId(book.owner.scopeId, note.id)) }],
+					own: [reader],
 					remove: { label: $_('thing_menu.to_trash'), asks: 'undo', run: () => changeListed(note.id, 'trash') }
 				})
 			};

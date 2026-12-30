@@ -24,7 +24,6 @@
 	import { modalFocus } from '$lib/actions/modalFocus';
 	import { portal } from '$lib/actions/portal';
 	import Icon from './ui/Icon.svelte';
-	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 	import type { Thing } from '$lib/context-menu/openThing';
 
 	export let isOpen: boolean = false;
@@ -113,7 +112,10 @@
 				<header class="w-dialog__head base-modal__head" class:base-modal__head--rule={!padded}>
 					<h2 class="w-dialog__title" id={titleId}>{title}</h2>
 					{#if note}<p class="w-dialog__note">{note}</p>{/if}
-					{#if menu}<ThingDots thing={menu} size={18} class="w-ibtn w-dialog__menu" />{/if}
+					{#if menu}
+						<!-- Fetched when needed: the page to sign in has dialogs too, and none of them has a menu. -->
+						{#await import('$lib/context-menu/ThingDots.svelte') then { default: ThingDots }}<ThingDots thing={menu} size={18} class="w-ibtn w-dialog__menu" />{/await}
+					{/if}
 					{#if showCloseButton}
 						<button type="button" class="w-ibtn w-dialog__close" on:click={onClose} aria-label={closeLabel}>
 							<Icon name="x" size={18} />

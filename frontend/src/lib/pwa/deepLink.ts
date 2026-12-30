@@ -255,7 +255,8 @@ export function consumeWabiNavFromLocation(): WabiNavTarget | null {
 	const shared = readShareLink(new URL(window.location.href));
 	const target = shared ?? parseWabiNavFromSearch(window.location.search);
 	if (!target) return null;
-	if ((shared || isInsideRoom(target)) && isForThisPagesServer()) return null;
+	// Own things lie in this browser, with the server in use.
+	if ((shared || isInsideRoom(target)) && target.kind !== 'own' && isForThisPagesServer()) return null;
 	try {
 		const url = new URL(window.location.href);
 		if (shared) {

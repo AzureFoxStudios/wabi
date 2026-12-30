@@ -7,6 +7,7 @@ import { isPersonalWorkspace } from '$lib/business/personalWorkspace';
 import type { OwnKind } from '$lib/pendingNav';
 import { currentServer } from '$lib/fileLinks/uploadLinkStore';
 import { buildShareLink } from '$lib/shareToChannel';
+import { serverOfNewTab } from '$lib/serverUrl';
 import type { ObjectRefRecord } from '$lib/objectRefRegistry';
 
 function placeLink(kind: string, about: Record<string, string>, server = currentServer()): string | null {
@@ -20,11 +21,13 @@ const inside = (channelId: string, ref: string): string | null => (currentServer
 export const cardLink = (channelId: string, taskId: string): string | null => inside(channelId, `project_card:${taskId}`);
 /**
  * Shows an own note, or something of My Planner, in a new tab. Its address opens nowhere but in this
- * browser (ownThings.ts), so nobody is offered to copy it. The personal workspace belongs to no server and has none.
+ * browser (ownThings.ts), so nobody is offered to copy it. What is kept belongs to the address this page
+ * was opened at, whatever server is in use. There is none in the personal workspace, which belongs to no
+ * server, and none on a server chosen for this tab alone: another tab would start on a different one.
  */
 export function ownTab(what: OwnKind, id: string): (() => void) | undefined {
-	const address = isPersonalWorkspace() ? null : inside('', `${what}:${id}`);
-	return address ? () => void window.open(address, '_blank', 'noopener') : undefined;
+	if (isPersonalWorkspace() || !currentServer() || serverOfNewTab() !== currentServer()) return undefined;
+	return () => void window.open(`${window.location.origin}/c/?ref=${encodeURIComponent(`${what}:${id}`)}`, '_blank', 'noopener');
 }
 /** A forum thread, a wiki page, a gallery work or a place on the map. */
 export const refLink = (record: ObjectRefRecord): string | null => (currentServer() ? buildShareLink(record, currentServer()) : null);

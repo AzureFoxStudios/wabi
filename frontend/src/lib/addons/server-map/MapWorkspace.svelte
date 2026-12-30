@@ -538,7 +538,8 @@
 	}
 
 	/** Editing and deleting work on the place that is open: from the list it is opened first. */
-	const placeMenu = (place: PlaceRecord): Thing => placeThing(place, {
+	let placeMenu: (place: PlaceRecord) => Thing;
+	$: placeMenu = (place) => placeThing(place, {
 		open: () => selectPlace(place),
 		...(canManagePlaces ? {
 			edit: () => onPlace(place, beginEditingCurrentPlace),

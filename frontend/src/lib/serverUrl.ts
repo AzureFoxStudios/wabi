@@ -192,6 +192,16 @@ function isInTauri(): boolean {
 	return typeof (window as any).__TAURI__ !== 'undefined' || typeof (window as any).__TAURI_INTERNALS__ !== 'undefined';
 }
 
+/** The server a tab opened from here starts on: the remembered one, not one chosen for this tab alone. */
+export function serverOfNewTab(): string | null {
+	if (!browser) return null;
+	try {
+		const kept = localStorage.getItem(PERSISTED_REMEMBER_KEY) === 'true' && normalizeServerUrl(localStorage.getItem(PERSISTED_URL_KEY));
+		if (kept) return kept;
+	} catch { /* then nothing is remembered */ }
+	return unchosenServer().url;
+}
+
 /** The server whose own address this page was opened at. Null where the page is no server's (desktop app, dev server). */
 export function serverOfPage(): string | null {
 	return browser && unchosenServer().url === window.location.origin ? window.location.origin : null;

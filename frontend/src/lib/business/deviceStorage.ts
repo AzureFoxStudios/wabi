@@ -41,17 +41,28 @@ const saving: PlannerPersistence = {
 		return next;
 	}
 };
-const typing = () => !!document.activeElement?.closest('input, textarea, [contenteditable]:not([contenteditable="false"])');
-/** Another tab may have saved. Never under the hands of somebody who writes, and never over what is not saved here. */
+/** Somebody writes, or a form holds a copy of something here: saving that would put the old words over the new ones. */
+const busy = () => !!document.activeElement?.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')
+	|| !!document.querySelector('[aria-modal="true"], dialog[open], [data-holds-planner]');
+let behind = false, later: ReturnType<typeof setTimeout> | null = null;
+/**
+ * Another tab saved: take that over as soon as nobody is busy here and nothing waits to be saved. What
+ * is saved here first meets the other tab's revision, and then the person decides, as ever.
+ */
 async function catchUp(): Promise<void> {
+	if (later) { clearTimeout(later); later = null; }
 	const captured = session, ticket = epoch;
-	if (!captured || captured.dirty || typing()) return;
+	if (!behind || !captured || captured.error) { behind = false; return; }
+	const wait = () => { behind = true; later ??= setTimeout(() => { later = null; void catchUp(); }, 1000); };
+	if (captured.dirty || busy()) return wait();
+	behind = false;
 	const record = await plannerPersistence.read(captured.scope).catch(() => null);
-	if (!record || session !== captured || epoch !== ticket || !owner?.isCurrent() || typing()) return;
-	if (!captured.adopt(record)) return;
+	if (!record || session !== captured || epoch !== ticket || !owner?.isCurrent() || record.revision <= captured.revision) return;
+	if (busy() || !captured.adopt(record)) return wait();
 	apply(captured.data);
 	publish();
 }
+function lookAgain(): void { behind = true; void catchUp(); }
 function changed() {
 	if (applying || isPersistSuppressed() || !session || !owner?.isCurrent()) return;
 	session.edit(getBusinessDataSnapshot());
@@ -112,10 +123,8 @@ export function reloadFromStorage(): void {
 	setPersistFlush(changed);
 	connectOwner();
 	window.addEventListener('pagehide', () => { void flushBusinessStorage(); });
-	document.addEventListener('visibilitychange', () => { void (document.visibilityState === 'hidden' ? flushBusinessStorage() : catchUp()); });
-	news?.addEventListener('message', (event) => { if (event.data?.scope === session?.scope) void catchUp(); });
-	// Whoever was writing when the other tab saved gets it as soon as they leave the field.
-	document.addEventListener('focusout', () => setTimeout(() => void catchUp()));
+	document.addEventListener('visibilitychange', () => { void (document.visibilityState === 'hidden' ? flushBusinessStorage() : !activePersonal && lookAgain()); });
+	news?.addEventListener('message', (event) => { if (event.data?.scope === session?.scope) lookAgain(); });
 	window.addEventListener('beforeunload', event => {
 		if ([...retained.values()].some(s => s.dirty)) { event.preventDefault(); event.returnValue = ''; }
 	});
