@@ -32,6 +32,9 @@ describe('administration snapshot boundary', () => {
 		expect(() => parseDashboardStats(badCount)).toThrow('invalid');
 		const badHealth = dashboardFixture(); badHealth.extra.health.writerRunning = false;
 		expect(() => parseDashboardStats(badHealth)).toThrow('invalid');
+		const health = (diskFull: unknown) => { const it = dashboardFixture(); Object.assign(it.extra.health, { diskFull }); return it; };
+		expect(parseDashboardStats(health(true)).extra?.health?.diskFull).toBe(true);
+		expect(() => parseDashboardStats(health('yes'))).toThrow('invalid');
 	});
 	test('missing measurements are not formatted as zero', () => {
 		expect(formatDashboardBytes(null)).toBe('Not available');

@@ -8,7 +8,7 @@
 		stale?: boolean;
 		expanded?: boolean;
 	} = $props();
-	const ready = $derived(Boolean(health?.writerRunning && health?.projectionHealthy && !stale));
+	const ready = $derived(Boolean(health?.writerRunning && health?.projectionHealthy && !health?.diskFull && !stale));
 	const label = $derived(loading ? $_('server_health.checking') : stale ? $_('server_health.last_known') : !health ? $_('server_health.not_available') : ready ? $_('server_health.ready') : $_('server_health.needs_attention'));
 </script>
 
@@ -21,6 +21,7 @@
 		<p class="admin-home-description">{stale
 			? $_('server_health.stale_note')
 			: ready ? $_('server_health.ready_note')
+			: health.diskFull && health.writerRunning ? $_('server_health.disk_full_note')
 			: $_('server_health.unhealthy_note')}</p>
 		<dl class="admin-health-metrics">
 			<div><dt>{$_('server_health.uptime')}</dt><dd>{formatDashboardUptime(health.uptimeSeconds)}</dd></div>
