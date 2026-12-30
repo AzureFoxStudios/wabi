@@ -526,6 +526,7 @@
       "retry": "Retry"
     },
     "not_here_yet": "No connection right now, and this room's messages aren't on this device. They'll show up as soon as there's a signal.",
+    "did_not_open": "This room's messages didn't come.",
     "pagination": {
       "loading": "Loading…",
       "show_older_loaded": "Show older loaded messages",

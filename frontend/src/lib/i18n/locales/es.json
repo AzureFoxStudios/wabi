@@ -526,6 +526,7 @@
       "retry": "Reintentar"
     },
     "not_here_yet": "Ahora no hay conexión y los mensajes de esta sala no están en este dispositivo. Aparecerán en cuanto haya señal.",
+    "did_not_open": "Los mensajes de esta sala no llegaron.",
     "pagination": {
       "loading": "Cargando…",
       "show_older_loaded": "Mostrar mensajes antiguos ya cargados",
