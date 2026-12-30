@@ -177,7 +177,7 @@ test('the other side is busy: the one before goes on, also after it was off for 
 	await calling.turnCamera();
 	there({ ...FRONT, busy: true }, BACK);
 	await calling.turnCamera();
-	expect([on(), shown(), get(calling.isVideoOff), said()]).toEqual([['Back'], ['Back'], false, [en.call.camera_not_started.replace('{name}', 'Back')]]);
+	expect([on(), shown(), get(calling.isVideoOff), said()]).toEqual([['Back'], ['Back'], false, [en.calls.camera_not_started.replace('{name}', 'Back')]]);
 	there(FRONT, BACK);
 	await camera();
 	await camera();
@@ -217,7 +217,7 @@ test('one from the list that does not start: the one before stays in use and sta
 	there(FRONT, { ...BACK, busy: true });
 	await pickCallDevice('videoinput', 'back');
 	expect([on(), get(callDevices).camera, getPreferredCameraDeviceId(), said()])
-		.toEqual([['Front'], 'front', null, [en.call.camera_not_started.replace('{name}', 'Front')]]);
+		.toEqual([['Front'], 'front', null, [en.calls.camera_not_started.replace('{name}', 'Front')]]);
 });
 
 test('three cameras, and the one picked does not start: the one in use stays, not just any', async () => {
@@ -226,5 +226,5 @@ test('three cameras, and the one picked does not start: the one in use stays, no
 	await pickCallDevice('videoinput', 'back');
 	await camera();
 	await pickCallDevice('videoinput', 'desk');
-	expect([on(), getPreferredCameraDeviceId(), said()]).toEqual([['Back'], 'back', [en.call.camera_not_started.replace('{name}', 'Back')]]);
+	expect([on(), getPreferredCameraDeviceId(), said()]).toEqual([['Back'], 'back', [en.calls.camera_not_started.replace('{name}', 'Back')]]);
 });

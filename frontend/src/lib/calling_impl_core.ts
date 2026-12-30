@@ -3559,7 +3559,7 @@ export async function turnCamera(): Promise<void> {
 	const inUse = get(localStream)?.getVideoTracks()[0];
 	if (!inUse) return; // none starts any more, and that was said
 	const cameras = (await navigator.mediaDevices.enumerateDevices()).filter(({ kind }) => kind === 'videoinput');
-	showToast(get(_)(cameras.length > 1 ? 'call.camera_not_started' : 'calls.no_other_camera', { values: { name: inUse.label || get(_)('calls.camera') } }), 'info');
+	showToast(get(_)(cameras.length > 1 ? 'calls.camera_not_started' : 'calls.no_other_camera', { values: { name: inUse.label || get(_)('calls.camera') } }), 'info');
 }
 
 // ============================================================================

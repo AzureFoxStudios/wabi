@@ -71,7 +71,7 @@ export async function pickCallDevice(kind: MediaDeviceKind, id: string): Promise
 		if (!await changeCamera({ deviceId: { exact: id } })) {
 			setPreferredCameraDeviceId(before);
 			const now = cameraInUse(); // without one it was said already
-			if (now) toast(get(_)('call.camera_not_started', { values: { name: now.name } }), { tone: 'warning' });
+			if (now) toast(get(_)('calls.camera_not_started', { values: { name: now.name } }), { tone: 'warning' });
 		}
 	} else {
 		const mine = ++picks, any = id === 'default', before = getActiveAudioCaptureSession();
