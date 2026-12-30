@@ -1,46 +1,38 @@
 <script lang="ts">
-	import { get } from 'svelte/store';
-	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
 	import type { Message } from '$lib/socket';
-	import { currentChannel, socket, connected } from '$lib/socket';
-	import { getWabiDB } from '$lib/wabidb';
+	import { channels, currentChannel } from '$lib/socket';
 	import { _ } from '$lib/i18n';
-	import { tablesAsText } from '$lib/messageTables';
+	import { forwardMessage } from '$lib/forwardMessage';
+	import { quotedWords, quoteState } from '$lib/messageQuote';
+	import { isCovered } from '$lib/spoilers';
+	import { showToast } from '$lib/toast';
 	import ChannelPickerDialog from './ChannelPickerDialog.svelte';
 
 	export let visible: boolean = false;
 	export let message: Message | null = null;
+	/** The room the message is in, where that is not the room on the stage. */
+	export let roomId: string | null = null;
 
-	async function forwardToChannel(channelId: string) {
-		if (!message || !$socket) return;
+	$: from = roomId || $currentChannel;
 
-		const payload = {
-			channelId,
-			text: message.text,
-			type: message.type,
-			gifUrl: message.gifUrl,
-			fileUrl: message.fileUrl && plainUploadUrl(message.fileUrl),
-			fileName: message.fileName,
-			fileSize: message.fileSize,
-			files: message.files?.map((file) => ({ ...file, fileUrl: plainUploadUrl(file.fileUrl) }))
-		};
-
-		const db = getWabiDB();
-		const online = get(connected);
-		if (db && !online) {
-			await db.enqueue({ scopeId: 'corechat', type: 'message', payload });
-			visible = false;
-			return;
+	async function forwardTo(channelId: string) {
+		if (!message) return;
+		const sent = message;
+		const result = await forwardMessage(channelId, sent).catch((error) => { console.warn('[forward] not sent:', error); return null; });
+		if (result?.ok) {
+			if (result.queuedOffline) showToast($_('delivery.queued'), 'info');
+			// On a slow line the person may have closed it meanwhile, and opened it for another message.
+			if (message === sent) visible = false;
 		}
-
-		$socket.emit('message', payload);
-
-		visible = false;
+		// Kept open, so the choice is not lost.
+		else if (!result?.told) showToast($_(result?.reason === 'files_stay' ? 'forward_dialog.file_stays' : 'channel_picker.not_sent'), 'error');
 	}
 
-	$: what = message ? tablesAsText(message.text || message.fileName || '').replace(/\s+/g, ' ').trim().slice(0, 160) : '';
+	$: state = message ? quoteState(message, $isCovered, Boolean($channels.find((channel) => channel.id === from)?.forceSpoiler)) : 'open';
+	$: what = state === 'sealed' ? $_('messages.opening_encrypted') : state === 'covered' ? $_('gallery.spoiler')
+		: quotedWords(message?.text || message?.fileName).replace(/\s+/g, ' ').trim().slice(0, 160);
 </script>
 
 {#if visible && message}
-	<ChannelPickerDialog title={$_('forward_dialog.title')} {what} action={$_('forward_dialog.send')} except={$currentChannel} onpick={forwardToChannel} onclose={() => (visible = false)} />
+	<ChannelPickerDialog title={$_('forward_dialog.title')} {what} action={$_('forward_dialog.send')} except={from} onpick={forwardTo} onclose={() => (visible = false)} />
 {/if}

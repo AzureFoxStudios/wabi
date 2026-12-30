@@ -12,6 +12,8 @@ const socket = {
 const connection = writable(true);
 let localQueue: { enqueue: (action: any) => Promise<void> } | null = null;
 let releaseEncryption: (() => void) | null = null;
+/** What sealing gives back in a private chat that is sealed. */
+let sealed: null | { wireText: string; wireType: 'text'; wireOptions: Record<string, unknown>; epoch: number } = null;
 
 mock.module('$app/environment', () => ({ browser: false, dev: false, building: false }));
 mock.module('../src/lib/socketConnection', () => ({
@@ -52,7 +54,7 @@ mock.module('../src/lib/e2ee', () => ({
 	encryptMessageForChannel: async () => {
 		encryptCalls += 1;
 		if (releaseEncryption) await new Promise<void>((resolve) => { releaseEncryption = resolve; });
-		return null;
+		return sealed;
 	},
 	prepareIncomingE2eeMessage: async (_channelId: string, message: any) => {
 		prepareCalls += 1;
@@ -60,12 +62,15 @@ mock.module('../src/lib/e2ee', () => ({
 	}
 }));
 mock.module('../src/lib/toast', () => ({ showToast: () => {} }));
+mock.module('../src/lib/fileLinks/uploadLinkStore', () => ({ signUploadUrl: (url: string) => url }));
 
 const channels = writable<any[]>([]);
 mock.module('../src/lib/channelStore', () => ({ channels }));
 
 const { sendMessage, channelMessages } = await import('../src/lib/messageStore');
+const { forwardMessage } = await import('../src/lib/forwardMessage');
 const { currentUser } = await import('../src/lib/presenceStore');
+const { markE2eeObserved } = await import('../src/lib/e2eeEnvelope');
 
 describe('message E2EE boundary', () => {
 	beforeEach(() => {
@@ -76,6 +81,7 @@ describe('message E2EE boundary', () => {
 		connection.set(true);
 		localQueue = null;
 		releaseEncryption = null;
+		sealed = null;
 		channelMessages.set({});
 		currentUser.set({ id: 'u1', username: 'tester', color: '#fff', status: 'online' } as any);
 	});
@@ -132,6 +138,50 @@ describe('message E2EE boundary', () => {
 		expect(emitted).toEqual([]);
 		expect(queued).toHaveLength(1);
 		expect(queued[0].payload.text).toBe('phone message');
+	});
+
+	describe('forwarding', () => {
+		const soup = { id: 'm1', user: 'a', text: 'soup at seven', type: 'text', timestamp: 1 } as any;
+		const recipe = { ...soup, type: 'file', fileUrl: '/uploads/recipe.pdf', fileName: 'recipe.pdf', fileSize: 9 };
+
+		test('without a connection it waits like any other message, and the room shows it', async () => {
+			channels.set([{ id: 'public', type: 'text' }]);
+			connection.set(false);
+			const queued: any[] = [];
+			localQueue = { enqueue: async (action) => { queued.push(action); } };
+			expect(await forwardMessage('public', soup)).toMatchObject({ ok: true, queuedOffline: true });
+			expect(queued).toHaveLength(1);
+			expect(queued[0]).toMatchObject({ type: 'send-message', payload: { channelId: 'public', text: 'soup at seven' } });
+			expect(queued[0].payload.clientMessageId).toBeTruthy();
+			expect(get(channelMessages).public).toMatchObject([{ text: 'soup at seven', deliveryState: 'queued' }]);
+		});
+
+		test('into a sealed chat the words go sealed', async () => {
+			channels.set([{ id: 'private', type: 'dm' }]);
+			sealed = { wireText: 'wabi-e2ee-v1:opaque', wireType: 'text', wireOptions: { encrypted: true }, epoch: 1 };
+			expect(await forwardMessage('private', soup)).toMatchObject({ ok: true });
+			expect(emitted.map(({ payload }) => payload.text)).toEqual(['wabi-e2ee-v1:opaque']);
+		});
+
+		test('a file of another room stays out of a sealed chat, and nothing of it is sent', async () => {
+			channels.set([{ id: 'private', type: 'dm' }]);
+			sealed = { wireText: 'wabi-e2ee-v1:opaque', wireType: 'text', wireOptions: { encrypted: true }, epoch: 1 };
+			for (const message of [recipe, { ...soup, type: 'file', files: [{ fileUrl: '/uploads/recipe.pdf', fileName: 'recipe.pdf', fileSize: 9 }] }]) {
+				expect(await forwardMessage('private', message)).toEqual({ ok: false, reason: 'files_stay' });
+			}
+			expect(emitted).toEqual([]);
+			expect(get(channelMessages).private).toBeUndefined();
+			sealed = null;
+			expect(await forwardMessage('private', recipe)).toMatchObject({ ok: true });
+		});
+
+		test('a message that arrived sealed is not forwarded, whoever asks', async () => {
+			channels.set([{ id: 'public', type: 'text' }]);
+			for (const message of [markE2eeObserved({ ...soup }), { ...soup, text: 'wabi-e2ee-v1:opaque' }]) {
+				expect((await forwardMessage('public', message)).ok).toBe(false);
+			}
+			expect(emitted).toEqual([]);
+		});
 	});
 
 	test('encrypted scan cache skips repeats but releases removed messages', async () => {

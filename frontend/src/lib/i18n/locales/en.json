@@ -612,7 +612,8 @@
   },
   "forward_dialog": {
     "title": "Forward message",
-    "send": "Forward"
+    "send": "Forward",
+    "file_stays": "A file can't be forwarded into that chat. Download it and send it there."
   },
   "camera": {
     "title": "Take photo",

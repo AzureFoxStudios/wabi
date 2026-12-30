@@ -24,7 +24,7 @@ export function channelGlyph(type: string | null | undefined): IconName | null {
 }
 
 /** Kinds whose page has nowhere to put a message, so nothing can be shared or forwarded to them. */
-const NO_MESSAGES = new Set(['wiki', 'forum', 'gallery', 'voice', 'reception']);
+const NO_MESSAGES = new Set(['wiki', 'forum', 'gallery', 'voice', 'reception', 'category']);
 
 export function takesMessages(type: string | null | undefined): boolean {
 	return !NO_MESSAGES.has(type ?? '');

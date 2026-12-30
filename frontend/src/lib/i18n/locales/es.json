@@ -612,7 +612,8 @@
   },
   "forward_dialog": {
     "title": "Reenviar mensaje",
-    "send": "Reenviar"
+    "send": "Reenviar",
+    "file_stays": "No se puede reenviar un archivo a ese chat. Descárgalo y envíalo allí."
   },
   "camera": {
     "title": "Tomar foto",

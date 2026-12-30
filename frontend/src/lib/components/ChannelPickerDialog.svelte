@@ -4,10 +4,11 @@
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { channels } from '$lib/socket';
+	import { channels, currentUser, userLookup } from '$lib/socket';
 	import type { Channel } from '$lib/socket-types';
 	import { _ } from '$lib/i18n';
-	import { channelGlyph, takesMessages } from '$lib/channelGlyph';
+	import { channelGlyph } from '$lib/channelGlyph';
+	import { canPostIn, roomName } from '$lib/pickableRooms';
 	import BaseModal from './BaseModal.svelte';
 	import Icon from './ui/Icon.svelte';
 
@@ -27,21 +28,22 @@
 		ready?: boolean;
 		/** Off where the search field would raise a phone's keyboard over the preview. */
 		focusSearch?: boolean;
-		/** Leaves out channels this cannot go to. */
+		/** Leaves out channels this cannot go to, besides the ones nobody can write in. */
 		fits?: (channel: Channel) => boolean;
-		nameOf?: (channel: Channel) => string;
 		onpick: (channelId: string, note: string) => void | Promise<void>;
 		onclose: () => void;
 	}
-	let { title, what = '', action, except = null, note = false, overlayZIndex, preview, ready = true, focusSearch = true, fits = () => true, nameOf = (channel) => channel.name, onpick, onclose }: Props = $props();
+	let { title, what = '', action, except = null, note = false, overlayZIndex, preview, ready = true, focusSearch = true, fits = () => true, onpick, onclose }: Props = $props();
 
 	let query = $state('');
 	let words = $state('');
 	let chosen = $state<string | null>(null);
 	let busy = $state(false);
+	const rooms = $derived($channels.filter((channel) => channel.id !== except && canPostIn(channel, $currentUser?.highestRole) && fits(channel))
+		.map((channel) => ({ id: channel.id, type: channel.type, name: roomName(channel, $currentUser, $userLookup) })));
 	const rows = $derived.by(() => {
 		const wanted = query.trim().toLowerCase().replace(/^#/, '');
-		return $channels.filter((channel) => channel.id !== except && takesMessages(channel.type) && fits(channel) && nameOf(channel).toLowerCase().includes(wanted));
+		return rooms.filter((channel) => channel.name.toLowerCase().includes(wanted));
 	});
 	const target = $derived(rows.find((channel) => channel.id === chosen) ?? null);
 
@@ -66,7 +68,7 @@
 				<label class="row" class:on={chosen === channel.id}>
 					<input class="sr-only" type="radio" name="channel" value={channel.id} bind:group={chosen} />
 					<span class="row__glyph" aria-hidden="true">{#if glyph}<Icon name={glyph} size={16} />{:else}#{/if}</span>
-					<span class="row__name">{nameOf(channel)}</span>
+					<span class="row__name">{channel.name}</span>
 					{#if chosen === channel.id}<Icon name="check" size={16} />{/if}
 				</label>
 			{:else}<p class="none">{$_('channel_picker.none')}</p>{/each}

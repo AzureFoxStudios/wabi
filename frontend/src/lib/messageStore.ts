@@ -203,7 +203,8 @@ export function forgetFirstUnread(channelId: string): void {
 
 export type SendMessageResult =
 	| { ok: true; clientMessageId: string; queuedOffline?: boolean }
-	| { ok: false; reason: 'no_socket' | 'empty' | 'no_channel' | 'queue_failed' };
+	/** `told`: the person has already been told why. */
+	| { ok: false; reason: 'no_socket' | 'empty' | 'no_channel' | 'queue_failed' | 'files_stay'; told?: boolean };
 
 /** Message fields as they may be sent and stored: plain addresses only. */
 function plainOutgoing(options: Record<string, unknown>, textChanged: boolean): Record<string, unknown> {
@@ -223,7 +224,9 @@ export async function sendMessage(
 	channelId: string,
 	content: string,
 	type: MessageType = 'text',
-	options: Record<string, unknown> = {}
+	options: Record<string, unknown> = {},
+	/** `filesFromElsewhere`: its files were uploaded in another room. */
+	{ filesFromElsewhere = false } = {}
 ): Promise<SendMessageResult> {
 	if (!channelId || !groupMembership.acceptsContent(channelId)) return { ok: false, reason: 'no_channel' };
 	// The secret part of a file link never leaves this device inside a message.
@@ -249,6 +252,8 @@ export async function sendMessage(
 		try {
 			const encrypted = await encryptMessageForChannel(channelId, trimmed, type, options);
 			if (encrypted) {
+				// A sealed chat takes only files that were sealed for it, and these lie open.
+				if (filesFromElsewhere && (options.fileUrl || (options.files as unknown[] | undefined)?.length)) return { ok: false, reason: 'files_stay' };
 				wireText = encrypted.wireText;
 				wireType = encrypted.wireType as MessageType;
 				wireOptions = encrypted.wireOptions;
@@ -257,7 +262,7 @@ export async function sendMessage(
 		} catch (error) {
 			console.warn('[e2ee] send not encrypted:', error);
 			showToast(encryptionFailureText(error, 'message'), 'error');
-			return { ok: false, reason: 'queue_failed' };
+			return { ok: false, reason: 'queue_failed', told: true };
 		}
 	}
 	// Encryption can cross a reconnect, logout, or server switch. A stale socket

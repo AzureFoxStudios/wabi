@@ -120,7 +120,7 @@ describe('the colophon never claims encryption that is not happening', () => {
 		const send = messageStore.slice(messageStore.indexOf('export async function sendMessage('), messageStore.indexOf('const clientMessageId = createClientMessageId(channelId);'));
 		expect(send).toContain('if (await shouldAttemptE2eeForChannel(channelId)) {');
 		expect(send).toContain('const encrypted = await encryptMessageForChannel(channelId, trimmed, type, options);');
-		expect(send).toContain("return { ok: false, reason: 'queue_failed' };");
+		expect(send).toContain("return { ok: false, reason: 'queue_failed', told: true };");
 		expect(send).not.toMatch(/encryptSend|options\.encrypt/);
 		const encryptAt = e2ee.indexOf('export async function encryptMessageForChannel(');
 		const encrypt = e2ee.slice(encryptAt, e2ee.indexOf('const identity = await ensureE2eeDeviceRegistered();', encryptAt));
