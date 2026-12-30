@@ -19,6 +19,9 @@ export function tellTrouble(carrier: Carrier, key: string, trouble: PictureTroub
   show();
 }
 
+/** The pictures it said something about. */
+export const troubledPictures = (carrier: Carrier): string[] => [...(troubles.get(carrier)?.keys() ?? [])];
+
 /** It carries nothing any more. */
 export function forgetTroubles(carrier: Carrier): void {
   if (troubles.delete(carrier)) show();

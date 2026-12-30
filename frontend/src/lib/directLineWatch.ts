@@ -2,30 +2,57 @@
  * directLineWatch.ts: asks the browser how a direct connection does, and holds back what its line does not carry.
  * What that is, directLine.ts decides.
  */
+import { holdPictures } from './callNegotiation';
 import type { PeerConnectionState } from './callingTypes';
-import { DirectLine, type GivesWay, type Way } from './directLine';
+import { DirectLine, inPieces, type GivesWay, type Way } from './directLine';
 import { getMediaRuntimeConfig } from './mediaRuntime';
 import type { PictureKind } from './pictureBrake';
 
 export type CandidatePair = RTCStats & {
 	currentRoundTripTime?: number; availableOutgoingBitrate?: number; localCandidateId?: string; remoteCandidateId?: string;
 };
-type FromThere = RTCStats & { kind?: string; fractionLost?: number; roundTripTime?: number };
+type Voice = RTCStats & { kind?: string; fractionLost?: number; roundTripTime?: number; concealedSamples?: number; totalSamplesReceived?: number };
+
+interface Heard { made: number; all: number; well: boolean }
+const lines = new WeakMap<RTCPeerConnection, DirectLine>(), heard = new WeakMap<RTCPeerConnection, Heard>(), askedAt = new WeakMap<RTCPeerConnection, number>();
+/** What the other one was asked for takes a while to show. */
+const ASK_EVERY_MS = 6_000;
 
 /** What the browser says about this line. `pair`: the addresses in use. */
-export function wayOf(stats: RTCStatsReport, pair: CandidatePair | null, at: number): Way {
-	const voice = [...(stats as unknown as Map<string, FromThere>).values()].find((one) => one.type === 'remote-inbound-rtp' && one.kind === 'audio');
+export function wayOf(pc: RTCPeerConnection, stats: RTCStatsReport, pair: CandidatePair | null, at: number): Way {
+	const all = [...(stats as unknown as Map<string, Voice>).values()].filter((one) => one.kind === 'audio');
+	const voice = all.find((one) => one.type === 'remote-inbound-rtp'), theirs = all.find((one) => one.type === 'inbound-rtp');
 	const trip = pair?.currentRoundTripTime ?? voice?.roundTripTime, room = pair?.availableOutgoingBitrate;
-	return { at, pair: pair?.id ?? '', room: room === undefined ? null : room / 1000, trip: trip === undefined ? null : trip * 1000, lost: voice?.fractionLost ?? null };
+	return { at, pair: pair?.id ?? '', room: room === undefined ? null : room / 1000, trip: trip === undefined ? null : trip * 1000, lost: voice?.fractionLost ?? null, madeUp: madeUp(pc, theirs) };
 }
 
-const lines = new WeakMap<RTCPeerConnection, DirectLine>();
+/** Since the last look. A connection that has only just begun says nothing: before the first words everything is made up. */
+function madeUp(pc: RTCPeerConnection, theirs: Voice | undefined): number | null {
+	const all = theirs?.totalSamplesReceived, made = theirs?.concealedSamples, before = heard.get(pc);
+	if (all === undefined || made === undefined) return null;
+	const part = before && all > before.all ? (made - before.made) / (all - before.all) : null, well = before?.well || (part !== null && part < 0.1);
+	heard.set(pc, { made, all, well });
+	return well ? part : null;
+}
 
-/** One look, every two seconds. `screen`: the connection this person's shared screen takes to the same person.
- *  Says whether other pictures are held back than before; `state.heldBack` names them. */
-export async function lookAtLine(state: PeerConnectionState, way: Way, screen?: RTCPeerConnection): Promise<boolean> {
+export interface LineHandlers {
+	/** The connection that takes this person's shared screen to the same person. */
+	screenOf: (state: PeerConnectionState) => RTCPeerConnection | undefined;
+	/** Whether pictures of that person come here now. */
+	getsPictures: (state: PeerConnectionState) => boolean;
+	/** Changes this connection, in turn with everything else that does. */
+	inTurn: (state: PeerConnectionState, work: () => Promise<void>) => Promise<void>;
+	/** Other pictures are held back than before (`state.heldBack`), or the other side has to hold back its own. */
+	say: (state: PeerConnectionState) => void;
+}
+
+/** One look, every second. */
+export async function lookAtLine(state: PeerConnectionState, way: Way, { screenOf, getsPictures, inTurn, say }: LineHandlers): Promise<void> {
 	let line = lines.get(state.pc);
 	if (!line) lines.set(state.pc, line = new DirectLine());
+	way = { ...way, tooMuch: state.tooMuchThere === true };
+	state.tooMuchThere = false;
+	const screen = screenOf(state);
 	const voice = state.pc.getSenders().find((sender) => sender.track?.kind === 'audio');
 	const sends: GivesWay[] = [];
 	if (state.camera) sends.push('camera');
@@ -36,22 +63,33 @@ export async function lookAtLine(state: PeerConnectionState, way: Way, screen?: 
 	const pictures = line.held.filter((one): one is PictureKind => one === 'camera' || one === 'screen');
 	const changed = pictures.join() !== (state.heldBack ?? []).join();
 	state.heldBack = pictures;
+	// Which of the two lines is weak nobody can say here. So the pictures stop on both sides.
+	if (inPieces(way) && getsPictures(state) && way.at - (askedAt.get(state.pc) ?? -Infinity) >= ASK_EVERY_MS) {
+		askedAt.set(state.pc, way.at);
+		state.tooMuchHere = true;
+	}
 	// At every look: a camera that was just switched on knows nothing of this, and what a browser refuses now it takes later.
-	await Promise.allSettled([hold(state.pc, pictures.includes('camera')), screen && hold(screen, pictures.includes('screen')),
+	await Promise.allSettled([hold(state.pc, pictures.includes('camera'), (work) => inTurn(state, work)), screen && hold(screen, pictures.includes('screen'), (work) => work()),
 		voice && sends.includes('voice-32') && size(voice, line.held)]);
-	return changed;
+	if (changed || state.tooMuchHere) say(state);
 }
 
 /** This browser makes a voice smaller by itself when the line is weak (see optimizeSender). */
 const getsSmaller = (voice: RTCRtpSender) => (voice.getParameters().encodings?.[0] as { adaptivePtime?: boolean } | undefined)?.adaptivePtime === true;
 
-/** Hold the pictures on this connection back, or let them go. Their place in it stays, so nobody has to agree to anything. */
-async function hold(pc: RTCPeerConnection, back: boolean): Promise<void> {
+/** Hold the pictures on this connection back, or let them go: no new ones, and nothing more of the last ones. */
+async function hold(pc: RTCPeerConnection, back: boolean, inTurn: (work: () => Promise<void>) => Promise<void>): Promise<void> {
+	if (!back) await inTurn(() => holdPictures(pc, false));
+	await mayGo(pc, !back);
+	if (back) await inTurn(() => holdPictures(pc, true));
+}
+
+async function mayGo(pc: RTCPeerConnection, active: boolean): Promise<void> {
 	for (const { receiver, sender } of pc.getTransceivers()) {
 		if (receiver.track.kind !== 'video') continue;
 		const settings = sender.getParameters();
-		if (!settings.encodings?.some((one) => (one.active === false) !== back)) continue;
-		for (const one of settings.encodings) one.active = !back;
+		if (!settings.encodings?.some((one) => (one.active !== false) !== active)) continue;
+		for (const one of settings.encodings) one.active = active;
 		await sender.setParameters(settings);
 	}
 }

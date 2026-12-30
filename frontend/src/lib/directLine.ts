@@ -3,8 +3,12 @@
  *
  * The browser makes a picture smaller by itself, but it never gives it up: some 30 kilobits a second stay. On one bar
  * of signal that is what the voice needs, and both come seconds late. So the pictures are held back there, and now and
- * then one is let go again to see whether the line carries it. `look` gets what the browser says about the connection,
- * every two seconds. No browser and no clock in here.
+ * then one is let go again to see whether the line carries it.
+ *
+ * How much room there is shows too late: until then every second of pictures costs seconds of waiting. So when the words
+ * of the other one arrive in pieces, or the other one says so of the words from here, the pictures go at once.
+ *
+ * `look` gets what the browser says about the connection, every second. No browser and no clock in here.
  */
 
 /** In this order: the camera, a shared screen, and then the voice, at 32 and at 16 kilobits a second. The voice only
@@ -24,7 +28,15 @@ export interface Way {
 	trip: number | null;
 	/** Part of the voice that got lost lately, 0 to 1. */
 	lost: number | null;
+	/** Part of what was heard of the other one since the last look that the browser had to make up, 0 to 1. Null while nobody can say. */
+	madeUp?: number | null;
+	/** The other one hears the words from here only in pieces. */
+	tooMuch?: boolean;
 }
+
+/** With so much made up, what the other one says comes in pieces. */
+const PIECES = 0.5;
+export const inPieces = ({ madeUp }: Way): boolean => (madeUp ?? 0) > PIECES;
 
 /** With less room than this a picture is a few blurred squares, and the voice has to wait for them. */
 const TOO_LITTLE = 70;
@@ -35,7 +47,7 @@ const PLENTY = 150;
 /** An answer takes so much longer than on the quiet moments of this line, in ms. */
 const LATE_MS = 700;
 const LOST = 0.15;
-const LOOKS = 2;
+const LASTS_MS = 2_000;
 /** What was held back shows after a while: the line has to send first what waits in it. */
 const SHOWS_AFTER_MS = 6_000;
 /** So long the browser needs to find out how much room there is for a picture that just began. */
@@ -47,6 +59,8 @@ const FIRST_TRY_MS = 30_000;
 const LONGEST_MS = 300_000;
 /** The quiet time of a line is forgotten after one to two of these. */
 const QUIET_FOR_MS = 60_000;
+/** But a line that is so much slower than it ever was is full, and not further away. */
+const SLOWER_AT_MOST_MS = 1_000;
 
 export class DirectLine {
 	/** What is held back now, in the order it was. */
@@ -55,9 +69,10 @@ export class DirectLine {
 	private quietNow = Infinity;
 	private quietBefore = Infinity;
 	private quietSince = -Infinity;
+	private quietest = Infinity;
 	private going: GivesWay[] = [];
-	private strained = 0;
-	private calm = 0;
+	private strainedSince = Infinity;
+	private calmSince = Infinity;
 	private begunAt = -Infinity;
 	private heldAt = -Infinity;
 	private failed = false;
@@ -70,11 +85,14 @@ export class DirectLine {
 		const going = GIVES_WAY.filter((one) => sends.includes(one) && !this.held.includes(one));
 		if (going.some((one) => isPicture(one) && !this.going.includes(one))) this.begunAt = way.at;
 
-		const strained = this.isStrained(way, going);
-		this.strained = strained ? this.strained + 1 : 0;
-		this.calm = strained ? 0 : this.calm + 1;
-		if (this.strained >= LOOKS && going.length && way.at - this.heldAt >= SHOWS_AFTER_MS) this.holdBack(way, going);
-		else if (this.calm >= LOOKS && this.held.length && this.mayTry(way)) this.letGo(way);
+		const broken = way.tooMuch || inPieces(way), strained = this.isStrained(way, going) || broken, pictures = going.filter(isPicture);
+		this.strainedSince = strained ? Math.min(this.strainedSince, way.at) : Infinity;
+		this.calmSince = strained ? Infinity : Math.min(this.calmSince, way.at);
+		if (broken && pictures.length) this.holdBack(way, pictures);
+		else if (way.at - this.strainedSince >= LASTS_MS && going.length && way.at - this.heldAt >= SHOWS_AFTER_MS) {
+			// The voice gets small at once and comes back in two steps.
+			this.holdBack(way, pictures.length ? pictures.slice(0, 1) : going);
+		} else if (way.at - this.calmSince >= LASTS_MS && this.held.length && this.mayTry(way)) this.letGo(way);
 		this.going = GIVES_WAY.filter((one) => sends.includes(one) && !this.held.includes(one));
 		return this.held.join() !== before;
 	}
@@ -88,13 +106,12 @@ export class DirectLine {
 		return short || ((late || lossy) && room < PLENTY);
 	}
 
-	private holdBack(way: Way, going: GivesWay[]): void {
-		// The voice gets small at once and comes back in two steps.
-		this.held.push(...(isPicture(going[0]) ? going.slice(0, 1) : going));
+	private holdBack(way: Way, what: GivesWay[]): void {
+		this.held.push(...what);
 		this.failed = way.at - this.begunAt < HOLDS_AFTER_MS;
 		this.wait = this.failed ? Math.min(LONGEST_MS, this.wait * 2) : FIRST_TRY_MS;
 		this.heldAt = way.at;
-		this.strained = 0;
+		this.strainedSince = Infinity;
 	}
 
 	private mayTry(way: Way): boolean {
@@ -106,14 +123,15 @@ export class DirectLine {
 	private letGo(way: Way): void {
 		this.held.pop();
 		this.begunAt = way.at;
-		this.calm = 0;
+		this.calmSince = Infinity;
 	}
 
 	/** How long an answer takes when nothing waits in the line. */
 	private quiet(way: Way): number {
-		if (way.pair !== this.pair) Object.assign(this, { pair: way.pair, quietNow: Infinity, quietBefore: Infinity, quietSince: way.at });
+		if (way.pair !== this.pair) Object.assign(this, { pair: way.pair, quietNow: Infinity, quietBefore: Infinity, quietSince: way.at, quietest: Infinity });
 		if (way.at - this.quietSince > QUIET_FOR_MS) Object.assign(this, { quietBefore: this.quietNow, quietNow: Infinity, quietSince: way.at });
 		this.quietNow = Math.min(this.quietNow, way.trip ?? Infinity);
-		return Math.min(this.quietNow, this.quietBefore);
+		this.quietest = Math.min(this.quietest, this.quietNow);
+		return Math.min(this.quietNow, this.quietBefore, this.quietest + SLOWER_AT_MOST_MS);
 	}
 }

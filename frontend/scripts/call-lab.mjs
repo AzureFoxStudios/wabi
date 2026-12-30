@@ -140,8 +140,9 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 
 	/** `direct: false`: an app that has no connections from browser to browser, as the Linux app.
 	 *  `line`: this person's own line, see slow-line.mjs; `me.line.change` makes it worse or better.
-	 *  `tones`: the microphone hears tones by the clock, for `me.listens`. See call-sound.mjs. */
-	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false, direct = true, line, tones = false, viewport = { width: 1280, height: 800 } } = {}) {
+	 *  `tones`: the microphone hears tones by the clock, for `me.listens`. See call-sound.mjs.
+	 *  `voiceStays`: a browser that makes no voice smaller by itself on a weak line, as Safari. */
+	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false, direct = true, line, tones = false, voiceStays = false, viewport = { width: 1280, height: 800 } } = {}) {
 		if (old) {
 			assert.ok(oldRoot, 'WABI_CALL_TEST_OLD_APP names no older copy of the app');
 			oldApp ??= await serveOld(oldRoot);
@@ -153,7 +154,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 		const context = await browser.newContext({ viewport, permissions: ['microphone', 'camera'] });
 		if (own) await context.exposeFunction('__door', own.candidate);
 		if (tones) await context.addInitScript(playTones, TONES);
-		await context.addInitScript(({ account, route, guest, relayOnly, direct, through }) => {
+		await context.addInitScript(({ account, route, guest, relayOnly, direct, through, voiceStays }) => {
 			const scope = encodeURIComponent(account.origin);
 			if (through) sessionStorage.setItem('wabi.serverUrlSession', through);
 			sessionStorage.setItem(`wabi_auth_token:${scope}`, account.token);
@@ -193,8 +194,14 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 					}
 				};
 			}
+			if (voiceStays) {
+				const { getParameters, setParameters } = RTCRtpSender.prototype;
+				const plain = (settings) => { for (const one of settings.encodings ?? []) delete one.adaptivePtime; return settings; };
+				RTCRtpSender.prototype.getParameters = function () { return plain(getParameters.call(this)); };
+				RTCRtpSender.prototype.setParameters = function (settings) { return setParameters.call(this, plain(settings)); };
+			}
 			if (!direct) delete window.RTCPeerConnection;
-		}, { account, route, guest, relayOnly, direct, through: own?.origin });
+		}, { account, route, guest, relayOnly, direct, through: own?.origin, voiceStays });
 		const page = await context.newPage();
 		page.setDefaultTimeout(30_000);
 		page.setDefaultNavigationTimeout(90_000);

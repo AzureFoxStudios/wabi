@@ -900,7 +900,10 @@ function createPeerConnection(
 				const share = peerConnections.get(getConnectionKey(targetId, 'screen-out'));
 				return share?.channelId === channelId ? share?.pc : undefined;
 			},
-			heldBack: (state) => sayWhatIsHeldBack(state, socket)
+			getsPictures: ({ targetId, remoteCamera, remoteHeldBack }) => (remoteCamera === true && !remoteHeldBack?.includes('camera'))
+				|| (peerConnections.has(getConnectionKey(targetId, 'screen-in')) && !remoteHeldBack?.includes('screen')),
+			inTurn: (state, work) => workOn(getConnectionKey(state.targetId, 'call'), state, work),
+			say: (state) => sayWhatIsHeldBack(state, socket)
 		});
 	}
 

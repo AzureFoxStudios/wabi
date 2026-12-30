@@ -13,7 +13,7 @@ import { writable } from 'svelte/store';
 import { lineOf, type CallLine } from './callLine';
 import { ensureVideoCodecGlDisplay } from './mediaCapabilities';
 import { Allowance, PIECE_WORDS, roomNeeded, roomUsed, shareOf, stepFor, STEPS, weaknessOf, type PictureWeakness } from './pictureBrake';
-import { tellTrouble } from './pictureTrouble';
+import { tellTrouble, troubledPictures } from './pictureTrouble';
 import { PictureReceiver } from './pictureReceiver';
 import { PictureSender, type PictureSenderHost } from './pictureSender';
 import { PictureViewer, PLENTY } from './pictureViewer';
@@ -540,7 +540,7 @@ export class WabidbVideoLane {
 
   /** Every picture of somebody else that anything is known about. */
   private pictures(): string[] {
-    return [...new Set([...this.receivers.keys(), ...this.cameAt.keys(), ...(troubles.get(this)?.keys() ?? [])])].filter(key => !key.startsWith('own:'));
+    return [...new Set([...this.receivers.keys(), ...this.cameAt.keys(), ...troubledPictures(this)])].filter(key => !key.startsWith('own:'));
   }
 
   private forgetPicture(key: string): void {

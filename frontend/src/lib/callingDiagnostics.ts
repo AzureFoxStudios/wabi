@@ -1,15 +1,9 @@
 import { get } from 'svelte/store';
 import { callConnectionDiagnostics, connectionState } from './callingStateStores';
 import type { ConnectionLifecycleState, PeerConnectionState } from './callingTypes';
-import { lookAtLine, wayOf, type CandidatePair } from './directLineWatch';
+import { lookAtLine, wayOf, type CandidatePair, type LineHandlers } from './directLineWatch';
 
 type CallStateProvider = () => PeerConnectionState[];
-interface LineHandlers {
-	/** The connection that takes this person's shared screen to the same person. */
-	screenOf: (state: PeerConnectionState) => RTCPeerConnection | undefined;
-	/** Other pictures are held back on this connection than before. */
-	heldBack: (state: PeerConnectionState) => void;
-}
 
 let diagnosticsPollInterval: number | null = null;
 let diagnosticsPrevBytesSample: { bytesSent: number; bytesReceived: number; timestamp: number } | null = null;
@@ -166,9 +160,7 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 			throughHelper: helped.includes(true) || (helped.includes(null) ? null : false)
 		});
 
-		if (line) for (const [i, state] of connected.entries()) {
-			if (await lookAtLine(state, wayOf(reports[i], selectedPairOf(reports[i]), now), line.screenOf(state))) line?.heldBack(state);
-		}
+		for (const [i, state] of connected.entries()) if (line) await lookAtLine(state, wayOf(state.pc, reports[i], selectedPairOf(reports[i]), now), line);
 	} catch (error) {
 		console.warn('[WebRTC] Failed to sample connection diagnostics:', error);
 	} finally {
@@ -300,7 +292,7 @@ export function startCallDiagnosticsPolling(provider: CallStateProvider, handler
 	if (diagnosticsPollInterval !== null) return;
 	diagnosticsPollInterval = window.setInterval(() => {
 		void sampleCallConnectionDiagnostics();
-	}, 2000);
+	}, 1000); // a line that gets weak costs seconds for each second in which nobody notices
 	void sampleCallConnectionDiagnostics();
 }
 

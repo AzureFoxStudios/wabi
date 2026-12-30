@@ -134,6 +134,8 @@ export interface PeerConnectionState {
 	heldBack?: PictureKind[];
 	saidHeldBack?: string;
 	remoteHeldBack?: PictureKind[];
+	tooMuchHere?: boolean;
+	tooMuchThere?: boolean;
 	remoteCertificate?: string;
 	offerWaiting?: boolean;
 	closed?: Promise<never>;

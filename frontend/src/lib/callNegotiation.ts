@@ -26,6 +26,8 @@ export interface CallDescription extends RTCSessionDescriptionInit {
 	camera?: boolean;
 	/** On, but held back for now: the sender's line is too weak for them. */
 	heldBack?: PictureKind[];
+	/** The words that come from there arrive in pieces, so please no pictures for a while. */
+	tooMuch?: boolean;
 	/** No offer (its `sdp` is empty): only the word about the camera, and perhaps a wish for an offer. */
 	word?: { wantsOffer: boolean; newPath?: boolean };
 }
@@ -46,6 +48,9 @@ export interface NegotiatedPeer {
 	heldBack?: PictureKind[];
 	saidHeldBack?: string;
 	remoteHeldBack?: PictureKind[];
+	/** What the other side sends is too much here, and still has to be said; and the other side said it. */
+	tooMuchHere?: boolean;
+	tooMuchThere?: boolean;
 	/** Certificate of the connection at the other end. */
 	remoteCertificate?: string;
 	/** Another offer has to follow when the one under way is answered. */
@@ -84,6 +89,7 @@ export function hear(peer: NegotiatedPeer, description: CallDescription): void {
 	peer.remoteCamera = typeof description.camera === 'boolean' ? description.camera : undefined;
 	const held: unknown = description.heldBack;
 	peer.remoteHeldBack = (['camera', 'screen'] as const).filter((one) => Array.isArray(held) && held.includes(one));
+	if (description.tooMuch === true) peer.tooMuchThere = true;
 }
 
 /** A camera that is off is not held back. */
@@ -91,15 +97,19 @@ const heldBack = (peer: NegotiatedPeer) => (peer.heldBack ?? []).filter((one) =>
 
 /** Whether the other side knows already what there is to say about this side's pictures. */
 export function saidAll(peer: NegotiatedPeer): boolean {
-	return peer.saidCamera === Boolean(peer.camera) && (peer.saidHeldBack ?? '') === heldBack(peer).join();
+	return !peer.tooMuchHere && peer.saidCamera === Boolean(peer.camera) && (peer.saidHeldBack ?? '') === heldBack(peer).join();
 }
 
 /** What goes to the other side. */
 export function describe(peer: NegotiatedPeer, description: RTCSessionDescriptionInit): CallDescription {
-	const held = heldBack(peer);
+	const held = heldBack(peer), tooMuch = peer.tooMuchHere === true;
 	peer.saidCamera = Boolean(peer.camera);
 	peer.saidHeldBack = held.join();
-	return { type: description.type, sdp: description.sdp, keepsConnection: true, camera: peer.saidCamera, ...(held.length ? { heldBack: held } : {}) };
+	peer.tooMuchHere = false;
+	return {
+		type: description.type, sdp: description.sdp, keepsConnection: true, camera: peer.saidCamera,
+		...(held.length ? { heldBack: held } : {}), ...(tooMuch ? { tooMuch } : {})
+	};
 }
 
 /** Only for an app that keeps its connection: an older one takes every offer for a real one. */
@@ -115,6 +125,7 @@ export function changesConnection(peer: NegotiatedPeer, offer: CallDescription):
 
 /** Take in an offer: the first of a new connection, or one that changes it. */
 export async function acceptOffer(peer: NegotiatedPeer, offer: CallDescription): Promise<void> {
+	await holdPictures(peer.pc, false);
 	await peer.pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
 	remember(peer, offer);
 }
@@ -143,6 +154,7 @@ export async function makeOffer(peer: NegotiatedPeer, options: { again?: boolean
 		return null;
 	}
 	peer.offerWaiting = false;
+	await holdPictures(peer.pc, false);
 	const offer = await peer.pc.createOffer({ iceRestart: options.iceRestart === true });
 	await peer.pc.setLocalDescription(offer);
 	return describe(peer, offer);
@@ -155,9 +167,57 @@ function cameraLane(pc: RTCPeerConnection): RTCRtpTransceiver | undefined {
 
 const sends = (direction: string | null | undefined) => direction === 'sendrecv' || direction === 'sendonly';
 
+/** The lanes this side holds back by itself, with the direction the two agreed on. */
+const heldLanes = new WeakMap<RTCPeerConnection, Map<RTCRtpTransceiver, RTCRtpTransceiverDirection>>();
+const refused = new WeakSet<RTCPeerConnection>();
+/** Tried in Chromium and Firefox. The WebKit of Safari gave no answer. */
+const playsBothParts = () => typeof navigator !== 'undefined' && !navigator.vendor?.startsWith('Apple');
+
+/**
+ * Hold the pictures that go out over this connection back, or let them go, without a word to the other side.
+ *
+ * Without that the browser goes on with the last ones: it repeats what got lost of them, on a weak line for up to forty
+ * seconds, and the voice waits behind all of it. It stops when the connection by its description sends no picture. So
+ * this side plays both parts of a negotiation. For the other one it answers with what that one said last, and with the
+ * directions that fit. The other side never hears of it. So whenever the two really negotiate, everything has to be as
+ * they agreed before: otherwise the next picture is sent, and not shown.
+ */
+export async function holdPictures(pc: RTCPeerConnection, back: boolean): Promise<void> {
+	const agreed = heldLanes.get(pc) ?? new Map<RTCRtpTransceiver, RTCRtpTransceiverDirection>();
+	const lanes = back ? pc.getTransceivers().filter((lane) => lane.receiver.track.kind === 'video' && sends(lane.direction) && sends(lane.currentDirection)) : [...agreed.keys()];
+	const mine = pc.currentLocalDescription, theirs = pc.currentRemoteDescription;
+	if (!lanes.length || !mine || !theirs || pc.signalingState !== 'stable' || refused.has(pc) || !playsBothParts()) return;
+	for (const lane of lanes) {
+		if (back) agreed.set(lane, lane.direction);
+		lane.direction = !back ? agreed.get(lane)! : lane.direction === 'sendrecv' ? 'recvonly' : 'inactive';
+	}
+	heldLanes.set(pc, agreed);
+	try {
+		await pc.setLocalDescription(await pc.createOffer());
+		await pc.setRemoteDescription({ type: 'answer', sdp: theirPart(theirs.sdp, mine.sdp, lanes.map(({ mid }) => mid), back) });
+		if (!back) agreed.clear();
+	} catch (error) {
+		// This browser does not take it. What it has agreed on really holds again.
+		refused.add(pc);
+		for (const [lane, direction] of agreed) lane.direction = direction;
+		agreed.clear();
+		if (pc.signalingState !== 'stable') await pc.setLocalDescription({ type: 'rollback' });
+		throw error;
+	}
+}
+
+/** What the other side would answer to an offer that sends no picture in these lanes, or sends them again. */
+function theirPart(theirs: string, mine: string, lanes: (string | null)[], back: boolean): string {
+	const role = /^a=setup:active/m.test(mine) ? 'passive' : 'active';
+	return theirs.replace(/^a=setup:actpass/gm, `a=setup:${role}`).split(/(?=^m=)/m).map((part) => {
+		if (!lanes.includes(/^a=mid:(\S+)/m.exec(part)?.[1] ?? '')) return part;
+		return part.replace(/^a=(sendrecv|sendonly|recvonly|inactive)/m, (_, was: string) => was.startsWith('send') ? `a=${back ? 'sendonly' : 'sendrecv'}` : `a=${back ? 'inactive' : 'recvonly'}`);
+	}).join('');
+}
+
 /** Whether the other side still has to agree to what this side wants to send. */
 export function offerNeeded(peer: NegotiatedPeer): boolean {
-	return Boolean(peer.camera) && !sends(cameraLane(peer.pc)?.currentDirection);
+	return Boolean(peer.camera) && !heldLanes.get(peer.pc)?.size && !sends(cameraLane(peer.pc)?.currentDirection);
 }
 
 /** Leave a place in the next offer for a picture from the other side. */
@@ -171,6 +231,7 @@ export function expectCamera(pc: RTCPeerConnection): void {
  */
 export async function setPeerCamera(peer: NegotiatedPeer, camera: MediaStreamTrack | null, stream: MediaStream): Promise<void> {
 	peer.camera = camera;
+	await holdPictures(peer.pc, false);
 	const lane = cameraLane(peer.pc);
 	if (!camera) return lane?.sender.replaceTrack(null);
 	if (!lane) {
