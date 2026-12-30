@@ -3,7 +3,7 @@
 **Status:** canonical clean single-Authority install  
 **Updated:** 2026-12-22
 
-Start with one boring Wabi Authority on localhost. Do **not** begin by enabling old mesh/STDB settings, experimental replication, tunnels, or every optional media helper at once.
+Start with one boring Wabi Authority on localhost. Do **not** begin by enabling old mesh/STDB settings, tunnels, or every optional media helper at once.
 
 WabiDB is embedded in `wabi-server`; there is no SpacetimeDB service in the normal stack.
 
@@ -80,8 +80,7 @@ Do not copy old STDB/mesh environment blocks from historical deployment notes in
 In particular:
 
 - do not enable legacy `WABI_MESH_ENABLED` as a path to HA;
-- do not set WabiDB peer replication merely because you want a backup;
-- experimental replication requires an explicit experimental gate by design;
+- make [backups](BACKUP_AND_RECOVERY.md); Wabi does not copy its database to a second server;
 - keep plugin mode disabled if you do not need runtime plugins.
 
 ## 5. Choose one access path
@@ -259,8 +258,7 @@ The current safe boundary is:
 - one Authority owns state;
 - scoped helper/media nodes may be added where documented;
 - the experimental Anchor is stateless and does not become another Authority;
-- WabiDB peer replication and warm standby are not production HA today;
-- automatic Authority election/failover is not enabled.
+- there is no second server that takes over: for a dead computer there are [backups](BACKUP_AND_RECOVERY.md).
 
 Read [../architecture/SERVER_MESH_PLAN.md](../architecture/SERVER_MESH_PLAN.md) and [../PROJECT_STATUS.md](../PROJECT_STATUS.md) before touching these paths.
 

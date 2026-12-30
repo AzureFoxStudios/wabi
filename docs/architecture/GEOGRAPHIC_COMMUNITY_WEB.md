@@ -4,6 +4,8 @@
 **State:** Master architecture and implementation contract. The multi-owner and automatic-failover behavior described here is not implemented.  
 **Scope:** One independently hosted Wabi community, from a small personal instance to a large community that adds trusted regional machines and optional member-contributed bandwidth.
 
+> **30 December 2026:** the code for recovery replicas and automatic take-over (sections about promotion, election and copying state between machines) was taken out of Wabi. It is kept under the git tag `takeover-code-2026-12-30`. Sharing the load between several trusted machines (regional entry points, call and file helpers, volunteers) stays a goal.
+
 ## 1. Purpose
 
 Wabi should let an experienced operator grow a community without making one home computer deliver every file, call and conversation to every region. A regional node should serve work that belongs near its members. A trusted replica should let the community recover when a node fails. Member volunteers should be able to donate bounded delivery capacity without receiving control of the community.

@@ -1,6 +1,6 @@
 use super::*;
 // Gated wrappers: these take the engine lock's flock (see fork_gate).
-use super::super::tests::{activate_passive, activate_restored};
+use super::super::tests::activate_restored;
 
 struct Fixture {
     temp: tempfile::TempDir,
@@ -49,8 +49,8 @@ impl Fixture {
             schema_version: 1,
             captured_at_unix_ms: 1,
             applied_commit_seq: 0,
-            commit_prefix_fingerprint: wabidb::replication::commit_prefix_fingerprint(&[], 0),
-            bootstrap_fingerprint: wabidb::replication::replica_fingerprint(&self.root),
+            commit_prefix_fingerprint: wabidb::fingerprint::commit_prefix_fingerprint(&[], 0),
+            bootstrap_fingerprint: wabidb::fingerprint::replica_fingerprint(&self.root),
             node_id: "archive-unit-fixture".into(),
             server_config: serde_json::json!({
                 "node_id": "archive-unit-fixture",
@@ -147,7 +147,7 @@ fn rewrite_header(bytes: &[u8], change: impl FnOnce(&mut LiveCheckpointMetadata)
 }
 
 #[test]
-fn live_restore_is_fenced_without_the_passive_flag_and_cannot_use_stopped_activation() {
+fn live_restore_is_always_fenced_and_cannot_use_stopped_activation() {
     let fixture = Fixture::new();
     let receipt = fixture.export("archive.age", fixture.metadata()).unwrap();
     let archive = fixture.temp.path().join("archive.age");
@@ -164,12 +164,8 @@ fn live_restore_is_fenced_without_the_passive_flag_and_cannot_use_stopped_activa
         hex::encode(Sha256::digest(fs::read(&archive).unwrap()))
     );
     let unused_receipt = fixture.temp.path().join("missing-receipt");
-    for result in [
-        activate_restored(&target, &unused_receipt),
-        activate_passive(&target, &unused_receipt, true),
-    ] {
-        assert!(result.unwrap_err().to_string().contains("live checkpoint"));
-    }
+    let refused = activate_restored(&target, &unused_receipt).unwrap_err();
+    assert!(refused.to_string().contains("live checkpoint"));
     fs::remove_file(target.join("data/wabidb").join(WRITER_FENCE_MARKER)).unwrap();
     assert!(refuse_live_activation(&target.join("data")).is_err());
     let blocked = fixture.temp.path().join("controlled");
@@ -659,4 +655,45 @@ fn legacy_runtime_exclusions_remain_readable_but_new_exports_require_current_pat
         .excluded_runtime_paths
         .push("data/arbitrary-secret".into());
     assert!(validate_metadata(&metadata).is_err());
+}
+
+/// The check of the next test is part of every restore of a live backup.
+#[test]
+fn a_live_backup_with_a_damaged_projection_snapshot_is_not_restored() {
+    let fixture = Fixture::new();
+    let snapshot = fixture.data.join("wabidb/projections/snapshot.json");
+    fs::write(snapshot, br#"{"watermark":0,"indexes":[["a",[]],["a",[]]]}"#).unwrap();
+    fixture.export("damaged.age", fixture.metadata()).unwrap();
+    let refused = fixture.refuse_restore(&fixture.temp.path().join("damaged.age"));
+    assert_eq!(refused, "duplicate projection index name");
+}
+
+#[test]
+fn a_damaged_projection_snapshot_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("snapshot.json");
+    let read = |text: &str| {
+        fs::write(&path, text).unwrap();
+        projection_watermark(&path).map_err(|error| error.to_string())
+    };
+    assert_eq!(read(r#"{"watermark":7,"indexes":[["a",[]],["b",[{"key":"00","value":"01"}]]]}"#), Ok(7));
+    for (text, why) in [
+        (r#"{"watermark":7}"#, "projection snapshot has no index list"),
+        (r#"{"watermark":7,"indexes":[["a"]]}"#, "invalid projection index pair"),
+        (r#"{"watermark":7,"indexes":[["a",{}]]}"#, "invalid projection index entries"),
+        (r#"{"watermark":7,"indexes":[[1,[]]]}"#, "invalid projection index name"),
+        (r#"{"watermark":7,"indexes":[["a",[]],["a",[]]]}"#, "duplicate projection index name"),
+        (r#"{"indexes":[]}"#, "projection snapshot has no watermark"),
+    ] {
+        assert_eq!(read(text), Err(why.to_string()), "{text}");
+    }
+    fs::remove_file(&path).unwrap();
+    assert_eq!(projection_watermark(&path).unwrap_err().to_string(), "projection snapshot is missing");
+    #[cfg(unix)]
+    {
+        let elsewhere = dir.path().join("elsewhere.json");
+        fs::write(&elsewhere, r#"{"watermark":7,"indexes":[]}"#).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        assert_eq!(projection_watermark(&path).unwrap_err().to_string(), "projection snapshot must be a regular file");
+    }
 }

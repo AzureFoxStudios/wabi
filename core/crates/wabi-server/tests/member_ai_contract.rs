@@ -61,7 +61,7 @@ async fn request_refused_to_guests_bots_and_bad_names() {
     assert_eq!((own.len(), own[0]["username"].as_str()), (1, Some("robin")));
     assert!(mine(&w, w.owner).await.is_empty(), "only one's own");
     assert_eq!(ask(&w, w.admin, "robin").await.0, 200, "a waiting name is not taken yet");
-    assert!(wabi_server::instance_sidecars::NAMES.contains(&FILE));
+    assert!(wabi_server::small_files::FILES.iter().any(|file| file.name == FILE), "damaged in silence");
 }
 
 /// Twenty at once leave one request, and two approvals at once one account.

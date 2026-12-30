@@ -1,5 +1,5 @@
 //! Explicit offline migration of older upload registry entries into canonical
-//! WabiDB publication records. This does not make a passive replica complete.
+//! WabiDB publication records.
 
 use anyhow::{bail, ensure, Context, Result};
 use clap::Parser;

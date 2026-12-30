@@ -1,8 +1,10 @@
 # Community roster capacity audit — October 3, 2026
 
+> Some records named here went with the take-over code on 30 December 2026. They are under the git tag `takeover-code-2026-12-30`.
+
 Read-only source analysis of main Wabi on dotRonin, root revision
 `0b82cec796061d274b22655d16f24ca29720c7c3` plus the recorded working-tree
-hashes in [the audit receipt](geographic-2026-10-02/community-roster-capacity-audit1.json).
+hashes in the audit receipt.
 No load benchmark, network trace or capacity acceptance was performed.
 
 ## Observed implementation
@@ -65,13 +67,13 @@ and measured hot-room capacity remain separate unfinished gates in the
 
 ## October 4 private implementation work — not applied
 
-The [bounded cursor source candidate](geographic-2026-10-02/community-roster-cursor-candidate1.json)
+The bounded cursor source candidate
 seeks directly in the existing ordered users index. It bounds decoded rows and
 input bytes, uses the last decoded key for sparse-filter continuation, permits
 deleted cursor rows and preserves explicit corruption errors and the existing
 legacy record decoder. Twelve regression definitions remain unrun.
 
-The [store integration candidate](geographic-2026-10-02/community-roster-store-candidate2.json)
+The store integration candidate
 adds the internal typed method to WabiStore and the real WdbAdapter without
 a full-list fallback. Unsupported stores refuse explicitly. Six additional
 definitions use real accepted user writes, profile changes, guest deletion and

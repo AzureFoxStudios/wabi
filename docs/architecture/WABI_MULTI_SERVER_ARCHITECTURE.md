@@ -66,7 +66,7 @@ Independent Wabi servers do not currently provide:
 - shared moderation/ban lists;
 - automatic state/database replication between different communities.
 
-WabiDB replication work, where it exists, is for experimental **intra-deployment** state replication of one Authority's data. It must never be confused with social federation between unrelated communities.
+Wabi does not copy a community's data between running servers at all, not even between two of the same owner.
 
 ## Cross-server friends: design invariant
 
@@ -113,7 +113,7 @@ This separation is a feature: compromise, policy mistakes, or downtime on one co
 
 ## Cross-references
 
-- `SERVER_MESH_PLAN.md` — intra-deployment Authority/helper/Anchor/replication work
+- `SERVER_MESH_PLAN.md` — Authority, helpers and Anchors of one deployment
 - `ARCHITECTURE.md` / `overview.md` — server/client internals
 - `../NETWORKING.md` — how a client reaches an Authority
 - `../PROJECT_STATUS.md` — current shipped/experimental boundary

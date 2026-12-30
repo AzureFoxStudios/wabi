@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { _ } from '$lib/i18n';
+	import { _, dateLocale } from '$lib/i18n';
 	import { weekOf } from '$lib/business/projectCalendar';
 	import Icon from '../ui/Icon.svelte';
 
 	let { week = $bindable() }: { week: Date } = $props();
 	const days = $derived(weekOf(week));
-	const short = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
-	const full = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+	const short = $derived(new Intl.DateTimeFormat($dateLocale, { month: 'short', day: 'numeric' }));
+	const full = $derived(new Intl.DateTimeFormat($dateLocale, { dateStyle: 'medium' }));
 	/** The year only where it is not plain: a week that has no day in this year. */
 	const plain = $derived(days.some(day => day.getFullYear() === new Date().getFullYear()));
 

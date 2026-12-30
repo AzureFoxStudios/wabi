@@ -156,12 +156,12 @@ impl CommunityRosterStore {
         &self,
         source: &crate::instance_archive::source_context::FrozenSourceIdentity,
         receipt: &crate::instance_archive::LiveArchiveReceipt,
-    ) -> anyhow::Result<wabi_consensus::source_context::SignedSourceContext> {
+    ) -> anyhow::Result<crate::instance_archive::signed_source::SignedSourceContext> {
         let claims = source.claims(self.community_id(), receipt)?;
-        let input = wabi_consensus::source_context::signing_input(&claims)?;
+        let input = crate::instance_archive::signed_source::signing_input(&claims)?;
         let signature: Signature = self.key.sign(&input);
         let signature = signature.normalize_s().unwrap_or(signature);
-        let signed = wabi_consensus::source_context::SignedSourceContext {
+        let signed = crate::instance_archive::signed_source::SignedSourceContext {
             claims,
             public_key: hex::encode(self.key.verifying_key().to_encoded_point(false).as_bytes()),
             signature: hex::encode(signature.to_bytes()),

@@ -75,6 +75,15 @@ mod node_id_tests {
     use super::valid_node_id;
 
     #[test]
+    fn a_removed_setting_is_named_and_nothing_else() {
+        assert_eq!(super::removed_settings_warning(|_| false), None);
+        assert_eq!(super::removed_settings_warning(|name| name == "WABI_TURN_URI"), None);
+        let said = super::removed_settings_warning(|name| name == "WABI_SYNC_TOKEN").unwrap();
+        assert!(said.starts_with("WABI_SYNC_TOKEN no longer does anything"), "{said}");
+        assert!(said.contains("BACKUP_AND_RECOVERY.md"), "{said}");
+    }
+
+    #[test]
     fn advanced_node_ids_are_bounded_and_pathless() {
         for value in ["node-1", "roofing_bangkok", "materials2"] {
             assert!(valid_node_id(value));
@@ -186,6 +195,31 @@ impl TurnEndpoint {
             self.port
         )
     }
+}
+
+/// Settings of the copy to a second server, which was taken out in December 2026.
+const REMOVED_SETTINGS: &[&str] = &[
+    "WABIDB_EXPERIMENTAL_REPLICATION",
+    "WABIDB_PEER_ENDPOINT",
+    "WABIDB_SYNC_INTERVAL_MS",
+    "WABIDB_ALLOW_PRIVATE_HTTP",
+    "WABIDB_REPLICATE_SIDECARS",
+    "WABI_SYNC_TOKEN",
+    "WABI_CHECKPOINT_PEER_VERIFY_CONFIG",
+    "WABI_RECOVERY_PUBLISHER_CONFIG",
+];
+
+/// Somebody who still sets one of them believes that a second copy of the
+/// server is kept. There is none, so say it instead of staying quiet.
+pub fn removed_settings_warning(is_set: impl Fn(&str) -> bool) -> Option<String> {
+    let set: Vec<&str> = REMOVED_SETTINGS.iter().copied().filter(|name| is_set(name)).collect();
+    (!set.is_empty()).then(|| {
+        format!(
+            "{} no longer does anything: Wabi does not copy its database to a second server any more. \
+             Remove it, and make backups instead (docs/deployment/BACKUP_AND_RECOVERY.md).",
+            set.join(", ")
+        )
+    })
 }
 
 /// No Debug derivation: this runtime setting contains the operator's HMAC key.

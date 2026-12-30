@@ -1,5 +1,7 @@
 # Inactive core replay and second-computer verification
 
+> Some records named here went with the take-over code on 30 December 2026. They are under the git tag `takeover-code-2026-12-30`.
+
 **Date:** 2026-10-01
 **Status:** Main Wabi worktree component acceptance. No Authority activation,
 full-instance certificate, automatic recovery or deployment is claimed.
@@ -40,7 +42,7 @@ CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 cargo test --offline --locked \
   -- --test-threads=1
 ```
 
-[Selected contract evidence](geographic-2026-10-01/offline-core-contracts.json)
+Selected contract evidence
 records eight engine tests and one real live-V2 integration test passing on the
 pinned Rust 1.93 toolchain. Engine cases cover independent replay/no data write,
 invented saved state, wrong key/prefix, missing indexed records, discontinuous
@@ -80,23 +82,23 @@ and 23,756 whole-tree file bytes. One canonical published upload is checked;
 this smaller process fixture has zero upload-denial records, unlike the
 integration fixture above. Both keys and both inactive guards match.
 
-The [first remote attempt](geographic-2026-10-01/inactive-live-transfer-first-attempt.json)
+The first remote attempt
 passed local verification but failed during a large debug-binary transfer. Its
 owned source and both scratch roots were removed. The
-[successful retry](geographic-2026-10-01/inactive-live-field-retry.json) strips
+successful retry strips
 debug symbols only from owned copies: the server is 122,854,096 bytes and the
 remote verifier 27,823,408 bytes. Original build outputs remain intact. Exact
 input and executed binary digests are in each receipt. This demonstrates a
 second physical machine, not fresh qualification of three recovery uplinks.
 
-A [final run](geographic-2026-10-01/inactive-live-field-final.json) also passes
+A final run also passes
 after adding harness SHA-256 and safer process-listener ordering. It records
 the exact final harness digest, matching local/remote results and successful
 owned cleanup. The original compiled source contains shared work in progress;
 these frozen artifact results are not a full current-branch build verdict.
 
 After the user's fresh Tailscale SSH approval, a separate
-[Iyoku run](geographic-2026-10-01/inactive-live-field-iyoku.json) also passes with
+Iyoku run also passes with
 the same executed binaries and final harness digest. Its local and Iyoku
 verification receipts match at the same fixture counts/watermark, and owned
 scratch is removed. These are separate captures, not one simultaneously

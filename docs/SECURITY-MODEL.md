@@ -1346,9 +1346,8 @@ missing operator secret. Send the value of WABI_OPERATOR_SECRET from this
 server's settings in the x-operator-secret header."; a forwarded or
 non-loopback request gets 403 "Operator commands must come straight from a
 program on this machine, not through a proxy, tunnel or forwarder." Neither
-text says anything about the secret's value or length. `reset-owner` and
-starting a peer verification check the secret before they read the request
-body. The Docker command below uses `wget -q`, which by default does not print
+text says anything about the secret's value or length. `reset-owner` checks
+the secret before it reads the request body. The Docker command below uses `wget -q`, which by default does not print
 the body of a 403, so a Docker operator sees a failed exit status rather than
 these texts.
 
@@ -1772,7 +1771,7 @@ While it is on, a file that a deleted message closes is erased from the uploads 
 - **Switching the rule** either way ends the waiting: what waits for a report then stays on the disk for good.
 - **Not erased:** files closed before the rule was on, files of messages that ran out, of a cleared channel or a deleted
   room, the entry and name of the file in the server's records, copies in the store by fingerprint (`/api/blobs`), in
-  Lore, on helper machines and experimental standby servers, in backups, and what people saved. The disk itself may
+  Lore, on helper machines, in backups, and what people saved. The disk itself may
   keep the bytes until it writes over them. The server's own copy of the message text is another matter:
   see [the privacy stance](PRIVACY_STANCE.md).
 
@@ -1959,4 +1958,3 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
 | Variable | Purpose |
 |----------|---------|
 | `WABI_TRUSTED_PROXIES` | Comma-separated addresses or CIDRs of trusted proxies for rate limiting. Empty = no trusted proxies. An entry that cannot be read is ignored, with a warning at start. |
-| `WABI_SYNC_TOKEN` | Required for `/api/sync/*` endpoints. Unset = 503. |

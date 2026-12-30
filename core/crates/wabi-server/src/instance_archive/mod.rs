@@ -18,6 +18,7 @@ use std::{
 
 mod live;
 mod restore_limits;
+pub mod signed_source;
 pub(crate) mod source_context;
 mod verify;
 pub(crate) use live::{export_frozen, FrozenExport};
@@ -53,7 +54,6 @@ const RECENT_COMMITS: usize = 1000;
 /// JWT_SECRET and refuses a shorter key (`secrets.rs`).
 const NEW_KEY_ADVICE: &str = "If your server takes its sign-in key from .env, change the key your server uses (WABI_JWT_KEY if it is set, otherwise JWT_SECRET) to a new random value of at least 32 characters, for example the output of `openssl rand -hex 32`, before the first start: that ends every earlier sign-in whatever the clocks say. Give any helper nodes the same new value.";
 const MOVE_PROOF_CONTEXT: &[u8] = b"wabi/controlled-move/fence-receipt/v1\0";
-const PASSIVE_MOVE_PROOF_CONTEXT: &[u8] = b"wabi/controlled-passive-move/v1\0";
 
 #[derive(Parser)]
 #[command(about = "Encrypted stopped-instance backup and inactive live-checkpoint restore")]
@@ -89,11 +89,13 @@ enum Command {
         #[arg(long)]
         target_root: PathBuf,
         /// Keep the restored Authority inactive until the controlled fence receipt is checked.
-        #[arg(long, conflicts_with = "passive_replica")]
+        #[arg(long, conflicts_with = "inactive")]
         controlled_move: bool,
-        /// Publish the restored copy with a durable WabiDB writer fence for a passive receiver.
+        /// Only for looking at a backup: a server refuses to start on the copy.
+        /// From a stopped server's backup it leaves the sign-in key out. A live
+        /// backup keeps the key: keep that copy as safe as the server itself.
         #[arg(long)]
-        passive_replica: bool,
+        inactive: bool,
         /// Maximum cumulative extracted file bytes (default 4 GiB).
         #[arg(long, default_value_t = 4 * 1024 * 1024 * 1024)]
         max_bytes: u64,
@@ -146,25 +148,6 @@ enum Command {
         #[arg(long)]
         receipt: PathBuf,
     },
-    /// Seal a stopped, writer-fenced Authority's complete data/uploads state for a caught-up passive copy.
-    SealPassiveMove {
-        #[arg(long)]
-        data_dir: PathBuf,
-        #[arg(long)]
-        uploads_dir: PathBuf,
-        #[arg(long)]
-        receipt: PathBuf,
-    },
-    /// Activate a matching, stopped passive copy after the old Authority was fenced.
-    ActivatePassive {
-        #[arg(long)]
-        target_root: PathBuf,
-        #[arg(long)]
-        receipt: PathBuf,
-        /// Confirm external secrets, plugins and services were reviewed separately.
-        #[arg(long)]
-        external_state_reviewed: bool,
-    },
     /// Write a new sign-in key into a stopped data directory (for example one
     /// restored by copying files), so every earlier sign-in stops working.
     RotateSigningKey {
@@ -178,26 +161,6 @@ enum Command {
 struct FenceReceipt {
     schema_version: u8,
     archive_sha256: String,
-    proof: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct PassiveMoveClaims {
-    schema_version: u8,
-    embedded_uploads: String,
-    file_count: u64,
-    directory_count: u64,
-    total_file_bytes: u64,
-    tree_sha256: String,
-    projection_watermark: u64,
-    projection_sha256: String,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct PassiveMoveReceipt {
-    claims: PassiveMoveClaims,
     proof: String,
 }
 
@@ -224,7 +187,7 @@ pub fn run_cli() -> Result<()> {
             identity_file,
             target_root,
             controlled_move,
-            passive_replica,
+            inactive,
             max_bytes,
             max_entries,
             max_path_bytes,
@@ -235,7 +198,7 @@ pub fn run_cli() -> Result<()> {
             &identity_file,
             &target_root,
             controlled_move,
-            passive_replica,
+            inactive,
             RestoreLimits {
                 max_plaintext_bytes: max_bytes,
                 max_entries,
@@ -301,16 +264,6 @@ pub fn run_cli() -> Result<()> {
             target_root,
             receipt,
         } => activate_restored(&target_root, &receipt),
-        Command::SealPassiveMove {
-            data_dir,
-            uploads_dir,
-            receipt,
-        } => seal_passive_move(&data_dir, &uploads_dir, &receipt),
-        Command::ActivatePassive {
-            target_root,
-            receipt,
-            external_state_reviewed,
-        } => activate_passive(&target_root, &receipt, external_state_reviewed),
         Command::RotateSigningKey { data_dir } => {
             let path = rotate_signing_key(&data_dir)?;
             if let Some(warning) = env_key_warning(
@@ -327,7 +280,7 @@ pub fn run_cli() -> Result<()> {
 }
 
 /// Replace the sign-in key of a stopped, unfenced Authority data directory.
-/// A fenced old Authority keeps its key: a passive copy is activated with it.
+/// A fenced old Authority keeps its key: a controlled move takes it along.
 fn rotate_signing_key(data: &Path) -> Result<PathBuf> {
     rotate_signing_key_with(data, replace_signing_key)
 }
@@ -341,7 +294,7 @@ fn rotate_signing_key_with(
     ensure_persisted_keys(&data)?;
     match fs::symlink_metadata(data.join("wabidb").join(WRITER_FENCE_MARKER)) {
         Ok(_) => bail!(
-            "this Authority is writer-fenced; a fenced old Authority keeps its sign-in key for the passive move, so it is not replaced"
+            "this Authority is writer-fenced; a fenced old Authority keeps its sign-in key for the move, so it is not replaced"
         ),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
@@ -452,267 +405,6 @@ fn require_writer_fence(data: &Path) -> Result<()> {
     {
         bail!("writer fence marker is invalid: {}", marker.display());
     }
-    Ok(())
-}
-
-fn ensure_no_pending_activation(data: &Path) -> Result<()> {
-    match fs::symlink_metadata(data.join("wabidb").join(ACTIVATION_PENDING_MARKER)) {
-        Ok(_) => bail!("activation-pending tree cannot join a passive move"),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.into()),
-    }
-}
-
-fn embedded_uploads_path(data: &Path, uploads: &Path) -> Result<String> {
-    if data == uploads || data.starts_with(uploads) {
-        bail!("uploads must be a separate directory or a child of the data directory");
-    }
-    if uploads.starts_with(data) {
-        let relative = uploads
-            .strip_prefix(data)?
-            .to_str()
-            .context("uploads path is not UTF-8")?;
-        let relative = relative.replace('\\', "/");
-        validate_relative(&format!("data/{relative}"), true)?;
-        Ok(relative)
-    } else {
-        Ok(String::new())
-    }
-}
-
-fn canonical_projection_snapshot(data: &Path) -> Result<(u64, String)> {
-    let path = data.join("wabidb/projections/snapshot.json");
-    let metadata = fs::symlink_metadata(&path).context("projection snapshot is missing")?;
-    if !metadata.is_file() || metadata.file_type().is_symlink() {
-        bail!("projection snapshot must be a regular file");
-    }
-    let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
-    let watermark = record
-        .get("watermark")
-        .and_then(|value| value.as_u64())
-        .context("projection snapshot has no watermark")?;
-    let indexes = record
-        .get_mut("indexes")
-        .and_then(|value| value.as_array_mut())
-        .context("projection snapshot has no index list")?;
-    let mut names = HashSet::new();
-    for item in indexes.iter_mut() {
-        let pair = item.as_array_mut().context("invalid projection index")?;
-        if pair.len() != 2 {
-            bail!("invalid projection index pair");
-        }
-        let name = pair[0]
-            .as_str()
-            .context("invalid projection index name")?
-            .to_owned();
-        if !names.insert(name) {
-            bail!("duplicate projection index name");
-        }
-        let entries = pair[1]
-            .as_array_mut()
-            .context("invalid projection index entries")?;
-        entries.sort_by_key(|entry| entry.to_string());
-    }
-    indexes.sort_by(|left, right| left[0].as_str().cmp(&right[0].as_str()));
-    let snapshot_sha256 = hex::encode(Sha256::digest(serde_json::to_vec(&record)?));
-    // Messages live in the SQLite read model beside the snapshot. Like the
-    // snapshot, two copies with the same content are not the same bytes (a
-    // rebuild from the log lays the file out afresh), so its content digest
-    // is folded in here and its files stay out of the byte-for-byte tree
-    // hash. A tree without a read model keeps the digest it always had.
-    let projection_sha256 = match wabidb::engine::offline_inspect::read_model_content_digest(
-        &data.join("wabidb"),
-    )? {
-        None => snapshot_sha256,
-        Some(read_model) => {
-            let mut both = Sha256::new();
-            both.update(b"wabi/passive-move/projections/v2\0");
-            both.update(snapshot_sha256.as_bytes());
-            both.update(read_model.as_bytes());
-            hex::encode(both.finalize())
-        }
-    };
-    Ok((watermark, projection_sha256))
-}
-
-fn passive_move_claims(data: &Path, uploads: &Path) -> Result<PassiveMoveClaims> {
-    let embedded_uploads = embedded_uploads_path(data, uploads)?;
-    let entries = collect_instance(data, uploads, !embedded_uploads.is_empty())?;
-    if entries.len() as u64 > MAX_ENTRIES {
-        bail!("passive move has too many entries");
-    }
-    let (projection_watermark, projection_sha256) = canonical_projection_snapshot(data)?;
-    let mut tree = Sha256::new();
-    tree.update(b"wabi/passive-move/tree/v1\0");
-    let mut file_count = 0u64;
-    let mut directory_count = 0u64;
-    let mut total_file_bytes = 0u64;
-    for entry in &entries {
-        if matches!(
-            entry.archive_path.as_str(),
-            "data/wabidb/writer-fenced-v1"
-                | "data/wabidb/projections/snapshot.json"
-                | "data/wabidb/projections/read-model.sqlite3"
-                | "data/wabidb/projections/read-model.sqlite3-wal"
-                | "data/wabidb/projections/read-model.sqlite3-shm"
-        ) {
-            continue;
-        }
-        let path = entry.archive_path.as_bytes();
-        tree.update(u32::try_from(path.len())?.to_le_bytes());
-        tree.update(path);
-        tree.update([if entry.is_dir { 0 } else { 1 }]);
-        if entry.is_dir {
-            directory_count = directory_count
-                .checked_add(1)
-                .context("directory count overflow")?;
-            continue;
-        }
-        file_count = file_count.checked_add(1).context("file count overflow")?;
-        total_file_bytes = total_file_bytes
-            .checked_add(entry.size)
-            .context("file size overflow")?;
-        tree.update(entry.size.to_le_bytes());
-        let before = fs::metadata(&entry.source_path)?;
-        if before.len() != entry.size || before.modified().ok() != entry.modified {
-            bail!(
-                "passive move source changed before hashing: {}",
-                entry.source_path.display()
-            );
-        }
-        let mut source = File::open(&entry.source_path)?;
-        let mut digest = Sha256::new();
-        copy_exact_hashed(&mut source, &mut std::io::sink(), entry.size, &mut digest)?;
-        tree.update(digest.finalize());
-        let after = fs::metadata(&entry.source_path)?;
-        if after.len() != entry.size || after.modified().ok() != entry.modified {
-            bail!(
-                "passive move source changed while hashing: {}",
-                entry.source_path.display()
-            );
-        }
-    }
-    if collect_instance(data, uploads, !embedded_uploads.is_empty())? != entries {
-        bail!("passive move source tree changed while hashing");
-    }
-    if canonical_projection_snapshot(data)? != (projection_watermark, projection_sha256.clone()) {
-        bail!("passive move projection snapshot changed while hashing");
-    }
-    Ok(PassiveMoveClaims {
-        schema_version: 1,
-        embedded_uploads,
-        file_count,
-        directory_count,
-        total_file_bytes,
-        tree_sha256: hex::encode(tree.finalize()),
-        projection_watermark,
-        projection_sha256,
-    })
-}
-
-fn passive_move_proof(root_key: &[u8], claims: &PassiveMoveClaims) -> Result<String> {
-    let mut mac = Hmac::<Sha256>::new_from_slice(root_key)?;
-    mac.update(PASSIVE_MOVE_PROOF_CONTEXT);
-    mac.update(&serde_json::to_vec(claims)?);
-    Ok(hex::encode(mac.finalize().into_bytes()))
-}
-
-fn seal_passive_move(data: &Path, uploads: &Path, receipt_path: &Path) -> Result<()> {
-    let data = canonical_directory(data)?;
-    let uploads = canonical_directory(uploads)?;
-    let receipt_parent = canonical_directory(
-        receipt_path
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-            .unwrap_or(Path::new(".")),
-    )?;
-    let receipt_path = receipt_parent.join(
-        receipt_path
-            .file_name()
-            .context("receipt needs a file name")?,
-    );
-    if receipt_path.starts_with(&data) || receipt_path.starts_with(&uploads) {
-        bail!("passive move receipt must be outside data and uploads trees");
-    }
-    let stopped = ensure_stopped(&data)?;
-    ensure_persisted_keys(&data)?;
-    require_writer_fence(&data)?;
-    ensure_no_pending_activation(&data)?;
-    let claims = passive_move_claims(&data, &uploads)?;
-    stopped.verify()?;
-    require_writer_fence(&data)?;
-    let root_key = fs::read(data.join("wabidb/root_key"))?;
-    let receipt = PassiveMoveReceipt {
-        proof: passive_move_proof(&root_key, &claims)?,
-        claims,
-    };
-    let mut file = private_new_file(&receipt_path)?;
-    file.write_all(&serde_json::to_vec_pretty(&receipt)?)?;
-    file.sync_all()?;
-    sync_parent(&receipt_path)?;
-    println!(
-        "Sealed fenced passive-move state: {}",
-        receipt_path.display()
-    );
-    Ok(())
-}
-
-fn activate_passive(
-    target_root: &Path,
-    receipt_path: &Path,
-    external_state_reviewed: bool,
-) -> Result<()> {
-    if !external_state_reviewed {
-        bail!("review external secrets, plugins and services before activating a passive copy");
-    }
-    let root = canonical_directory(target_root)?;
-    let data = canonical_directory(&root.join("data"))?;
-    let stopped = ensure_stopped(&data)?;
-    if fs::symlink_metadata(data.join("jwt_secret")).is_err() {
-        bail!(
-            "passive copies never receive the sign-in key: copy data/jwt_secret from the stopped old Authority to {} (private, mode 0600), then run activate-passive again",
-            data.join("jwt_secret").display()
-        );
-    }
-    ensure_persisted_keys(&data)?;
-    refuse_live_activation(&data)?;
-    require_writer_fence(&data)?;
-    ensure_no_pending_activation(&data)?;
-    let receipt_meta = fs::symlink_metadata(receipt_path)?;
-    if !receipt_meta.is_file()
-        || receipt_meta.file_type().is_symlink()
-        || receipt_meta.len() > 16 * 1024
-    {
-        bail!("passive move receipt is not a bounded regular file");
-    }
-    let receipt: PassiveMoveReceipt = serde_json::from_slice(&fs::read(receipt_path)?)?;
-    if receipt.claims.schema_version != 1 {
-        bail!("unsupported passive move receipt version");
-    }
-    let root_key = fs::read(data.join("wabidb/root_key"))?;
-    let actual = hex::decode(&receipt.proof)?;
-    let mut mac = Hmac::<Sha256>::new_from_slice(&root_key)?;
-    mac.update(PASSIVE_MOVE_PROOF_CONTEXT);
-    mac.update(&serde_json::to_vec(&receipt.claims)?);
-    mac.verify_slice(&actual)
-        .map_err(|_| anyhow::anyhow!("passive move receipt proof is invalid"))?;
-    let uploads = if receipt.claims.embedded_uploads.is_empty() {
-        canonical_directory(&root.join("uploads"))?
-    } else {
-        validate_relative(&format!("data/{}", receipt.claims.embedded_uploads), true)?;
-        canonical_directory(&data.join(&receipt.claims.embedded_uploads))?
-    };
-    let actual_claims = passive_move_claims(&data, &uploads)?;
-    if actual_claims != receipt.claims {
-        bail!("passive copy differs from the stopped fenced Authority; activation refused (expected {:#?}, actual {:#?})", receipt.claims, actual_claims);
-    }
-    stopped.verify()?;
-    require_writer_fence(&data)?;
-    let marker = data.join("wabidb").join(WRITER_FENCE_MARKER);
-    fs::remove_file(&marker)?;
-    sync_parent(&marker)?;
-    println!("Controlled passive move activated: {}", data.display());
-    println!("Keep the old Authority fenced; this is not failover of an unreachable host.");
     Ok(())
 }
 
@@ -845,14 +537,14 @@ fn restore(
     identity_path: &Path,
     target_root: &Path,
     controlled_move: bool,
-    passive_replica: bool,
+    inactive: bool,
 ) -> Result<()> {
     restore_bounded(
         input,
         identity_path,
         target_root,
         controlled_move,
-        passive_replica,
+        inactive,
         RestoreLimits::default(),
         None,
     )
@@ -863,14 +555,14 @@ fn restore_bounded(
     identity_path: &Path,
     target_root: &Path,
     controlled_move: bool,
-    passive_replica: bool,
+    inactive: bool,
     limits: RestoreLimits,
     expected_sha256: Option<&str>,
 ) -> Result<()> {
     let mut budget = restore_limits::RestoreBudget::new(limits)?;
     budget.validate_input(input, identity_path, expected_sha256)?;
-    if controlled_move && passive_replica {
-        bail!("controlled move and passive replica modes are mutually exclusive");
+    if controlled_move && inactive {
+        bail!("a controlled move cannot be an inactive copy");
     }
     let target_parent = target_root
         .parent()
@@ -974,9 +666,8 @@ fn restore_bounded(
             bail!("snapshot has trailing data");
         }
         ensure_persisted_keys(&stage.join("data"))?;
-        if live_metadata.is_none() && passive_replica {
-            // A passive copy never holds the sign-in key; activate-passive
-            // asks for it to be copied by hand from the stopped old Authority.
+        if live_metadata.is_none() && inactive {
+            // A copy to look at never holds the sign-in key.
             fs::remove_file(stage.join("data/jwt_secret"))?;
         }
         if embedded_uploads.is_empty() && !stage.join("uploads").is_dir() {
@@ -1007,15 +698,15 @@ fn restore_bounded(
             file.write_all(b"\n")?;
             file.sync_all()?;
         }
-        if passive_replica {
+        if inactive {
             let wabidb = stage.join("data/wabidb");
             if fs::symlink_metadata(wabidb.join(ACTIVATION_PENDING_MARKER)).is_ok() {
-                bail!("controlled-move pending state cannot be a passive replica");
+                bail!("a pending controlled move cannot be an inactive copy");
             }
             let marker = wabidb.join(WRITER_FENCE_MARKER);
             match fs::symlink_metadata(&marker) {
                 Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
-                Ok(_) => bail!("passive replica fence marker is not a regular file"),
+                Ok(_) => bail!("writer fence marker is not a regular file"),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     let mut file = private_new_file(&marker)?;
                     file.write_all(b"fenced\n")?;
@@ -1024,7 +715,7 @@ fn restore_bounded(
                 Err(error) => return Err(error.into()),
             }
         }
-        if live_metadata.is_none() && !controlled_move && !passive_replica {
+        if live_metadata.is_none() && !controlled_move && !inactive {
             // Restoring an older stopped backup signs everyone out, even when
             // the server takes its key from the environment (the marker).
             write_sign_out_marker_in_stage(&stage.join("data"))?;
@@ -1062,9 +753,8 @@ fn restore_bounded(
         println!("Live checkpoint restored inactive and writer-fenced. External state and promotion remain unverified; the stopped-move commands cannot activate it.");
     } else if controlled_move {
         println!("Controlled-move restore is inactive until activate-restored verifies an old-host fence receipt.");
-    } else if passive_replica {
-        println!("Passive replica restore is writer-fenced; it cannot start as an Authority. Full-instance catch-up and promotion are not available.");
-        println!("The sign-in key (data/jwt_secret) is not restored into a passive copy; copy it by hand from the stopped old Authority before activate-passive.");
+    } else if inactive {
+        println!("This copy is only for looking at the backup: it holds no sign-in key (data/jwt_secret) and a server refuses to start on it. Restore again without --inactive to run a server from the backup.");
     } else {
         println!("Restore is isolated; promotion and writer fencing are separate operator steps.");
         if let Some(warning) = env_key_warning(
@@ -1080,7 +770,7 @@ fn restore_bounded(
 }
 
 /// Decrypt into a new private, inactive directory. V2 live checkpoints are
-/// always fenced; V1 stopped archives request the passive mode explicitly.
+/// always fenced; V1 stopped archives ask for it here.
 pub fn restore_inactive(input: &Path, identity_file: &Path, target_root: &Path) -> Result<()> {
     restore(input, identity_file, target_root, false, true)
 }
@@ -1463,7 +1153,7 @@ fn collect_tree(path: &Path, archive_path: &str, entries: &mut Vec<Entry>) -> Re
         )
     {
         // Process coordination inodes carry no community state. Their
-        // diagnostic PID differs between otherwise identical passive copies.
+        // diagnostic PID differs between otherwise identical copies.
         return Ok(());
     }
     entries.push(Entry {
@@ -1641,17 +1331,9 @@ mod tests {
         let _fork_gate = crate::fork_gate::acquire();
         super::fence_stopped_with_receipt(data, archive, receipt)
     }
-    pub(super) fn seal_passive_move(data: &Path, uploads: &Path, receipt: &Path) -> Result<()> {
-        let _fork_gate = crate::fork_gate::acquire();
-        super::seal_passive_move(data, uploads, receipt)
-    }
     pub(super) fn activate_restored(target: &Path, receipt: &Path) -> Result<()> {
         let _fork_gate = crate::fork_gate::acquire();
         super::activate_restored(target, receipt)
-    }
-    pub(super) fn activate_passive(target: &Path, receipt: &Path, reviewed: bool) -> Result<()> {
-        let _fork_gate = crate::fork_gate::acquire();
-        super::activate_passive(target, receipt, reviewed)
     }
     fn ensure_stopped(data: &Path) -> Result<StoppedAuthority> {
         let _fork_gate = crate::fork_gate::acquire();
@@ -1689,16 +1371,6 @@ mod tests {
             identity.to_public().to_string(),
             identity_file,
         )
-    }
-
-    fn projection_fixture(data: &Path) {
-        let projections = data.join("wabidb/projections");
-        fs::create_dir_all(&projections).unwrap();
-        fs::write(
-            projections.join("snapshot.json"),
-            br#"{"watermark":7,"indexes":[["z",[{"key":"b"},{"key":"a"}]],["a",[]]]}"#,
-        )
-        .unwrap();
     }
 
     #[test]
@@ -1820,10 +1492,10 @@ mod tests {
     }
 
     #[test]
-    fn passive_replica_restore_is_fenced_before_publication() {
+    fn inactive_restore_is_fenced_before_publication() {
         let (temp, data, uploads, recipient, identity) = fixture();
-        let archive = temp.path().join("passive.age");
-        let target = temp.path().join("passive-copy");
+        let archive = temp.path().join("inactive.age");
+        let target = temp.path().join("inactive-copy");
         export(&data, &uploads, &recipient, &archive).unwrap();
         restore(&archive, &identity, &target, false, true).unwrap();
         assert_eq!(
@@ -1839,197 +1511,6 @@ mod tests {
             true
         )
         .is_err());
-    }
-
-    /// A real engine directory at `data/wabidb` with two messages, stopped.
-    fn engine_with_messages(data: &Path) {
-        use wabidb::engine::{WabiDbConfig, WabiDbEngine};
-        use wabidb::projections::messages::{encode_record, MessageRecord};
-        use wabidb::sequencer::types::{CommandCommit, EventToWrite};
-        let engine_dir = data.join("wabidb");
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        runtime.block_on(async {
-            let mut config = WabiDbConfig::new(
-                engine_dir.clone(),
-                wabidb::crypto::bootstrap::BootstrapSource::Provided([0x51; 32]),
-            );
-            config.allow_init = true;
-            let engine = WabiDbEngine::open(config).await.unwrap();
-            engine.get_or_create_stream_key("ch_a").await.unwrap();
-            for id in ["one", "two"] {
-                let record = MessageRecord {
-                    message_id: id.into(),
-                    channel_id: "ch_a".into(),
-                    author_user_id: 7,
-                    author_device_id: "device".into(),
-                    created_at_micros: 1,
-                    encrypted_body_ref: format!("body {id}"),
-                    idempotency_key: None,
-                    edit_history: vec![],
-                    edited_at_micros: None,
-                    is_deleted: false,
-                    is_spoiler: false,
-                    files: vec![],
-                    extras: Default::default(),
-                };
-                engine
-                    .run_command(CommandCommit {
-                        room_owner_precondition: None,
-                        caller_user_id: 7,
-                        caller_device_id: "device".into(),
-                        command_name: "passive_move_fixture".into(),
-                        idempotency_key: None,
-                        essential: true,
-                        response_tx: tokio::sync::oneshot::channel().0,
-                        events: vec![EventToWrite {
-                            stream_id: "ch_a".into(),
-                            stream_kind: 1,
-                            event_type: "message_created".into(),
-                            record_kind: wabidb::format::record::RecordKind::Event,
-                            plaintext: encode_record(&record),
-                        }],
-                    })
-                    .await
-                    .unwrap();
-            }
-            drop(engine);
-            // Stopped means the read model's write-ahead log is folded in.
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            loop {
-                match wabidb::engine::offline_inspect::read_model_content_digest(&engine_dir) {
-                    Ok(Some(_)) => break,
-                    _ if std::time::Instant::now() < deadline => {
-                        tokio::time::sleep(std::time::Duration::from_millis(10)).await
-                    }
-                    other => panic!("engine did not stop cleanly: {other:?}"),
-                }
-            }
-        });
-    }
-
-    fn copy_tree(from: &Path, to: &Path) {
-        fs::create_dir_all(to).unwrap();
-        for entry in fs::read_dir(from).unwrap() {
-            let entry = entry.unwrap();
-            let target = to.join(entry.file_name());
-            if entry.file_type().unwrap().is_dir() {
-                copy_tree(&entry.path(), &target);
-            } else {
-                fs::copy(entry.path(), &target).unwrap();
-            }
-        }
-    }
-
-    /// The read model is compared like the snapshot: by what it holds. A
-    /// rebuild from the log gives the same rows in a different file, and
-    /// that must still be the same instance; a changed row must not.
-    #[test]
-    fn passive_move_claims_compare_the_read_model_by_content_not_bytes() {
-        let temp = tempfile::tempdir().unwrap();
-        let (source, copy) = (temp.path().join("source"), temp.path().join("copy"));
-        fs::create_dir_all(source.join("data")).unwrap();
-        fs::create_dir_all(source.join("uploads")).unwrap();
-        engine_with_messages(&source.join("data"));
-        copy_tree(&source, &copy);
-        let claims = |root: &Path| passive_move_claims(&root.join("data"), &root.join("uploads"));
-        let original = claims(&source).unwrap();
-        assert_eq!(claims(&copy).unwrap(), original);
-
-        // Same rows, other bytes: what a rebuilt file looks like.
-        let read_model = copy.join("data/wabidb/projections/read-model.sqlite3");
-        let sql = |statement: &str| {
-            let changed = rusqlite::Connection::open(&read_model).unwrap().execute(statement, []).unwrap();
-            assert!(changed > 0, "{statement}");
-        };
-        sql("UPDATE read_model_meta SET sync_count = sync_count + 1");
-        assert_ne!(
-            fs::read(&read_model).unwrap(),
-            fs::read(source.join("data/wabidb/projections/read-model.sqlite3")).unwrap()
-        );
-        assert_eq!(claims(&copy).unwrap(), original, "same rows in a different file");
-
-        // Another author on one row, which only the lookup column shows.
-        sql("UPDATE messages SET author_user_id = 8 WHERE message_id = 'two'");
-        let changed = claims(&copy).unwrap();
-        assert_ne!(changed.projection_sha256, original.projection_sha256);
-        assert_eq!(changed.tree_sha256, original.tree_sha256);
-
-        // Without a read model the digest is the snapshot's alone, as before.
-        fs::remove_file(&read_model).unwrap();
-        let (_, snapshot_only) = canonical_projection_snapshot(&copy.join("data")).unwrap();
-        assert_ne!(snapshot_only, original.projection_sha256);
-        assert_eq!(snapshot_only.len(), 64);
-    }
-
-    #[test]
-    fn passive_move_requires_matching_whole_tree_and_old_writer_fence() {
-        let (temp, data, uploads, recipient, identity) = fixture();
-        projection_fixture(&data);
-        let archive = temp.path().join("passive.age");
-        let target = temp.path().join("passive-copy");
-        let receipt = temp.path().join("passive-receipt.json");
-        fs::write(data.join("wabidb/.lock"), b"old-writer-pid").unwrap();
-        fs::write(data.join(".wabi-secret-publication.lock"), b"").unwrap();
-        export(&data, &uploads, &recipient, &archive).unwrap();
-        restore(&archive, &identity, &target, false, true).unwrap();
-        // A passive copy holds no sign-in key; the operator copies it by hand.
-        fs::copy(data.join("jwt_secret"), target.join("data/jwt_secret")).unwrap();
-        assert!(!target.join("data/wabidb/.lock").exists());
-        assert!(!target.join("data/.wabi-secret-publication.lock").exists());
-        // Runtime lock diagnostics on an independently run copy do not form
-        // part of its sealed community-state identity.
-        fs::write(target.join("data/wabidb/.lock"), b"receiver-pid").unwrap();
-        assert!(seal_passive_move(&data, &uploads, &receipt).is_err());
-        assert!(!receipt.exists());
-        fence_stopped(&data).unwrap();
-        seal_passive_move(&data, &uploads, &receipt).unwrap();
-        assert!(activate_passive(&target, &receipt, false).is_err());
-
-        // Projection serialization order may differ after a legitimate replay.
-        fs::write(
-            target.join("data/wabidb/projections/snapshot.json"),
-            br#"{"indexes":[["a",[]],["z",[{"key":"a"},{"key":"b"}]]],"watermark":7}"#,
-        )
-        .unwrap();
-        fs::write(target.join("uploads/file.txt"), b"changed bytes").unwrap();
-        assert!(activate_passive(&target, &receipt, true).is_err());
-        assert!(target.join("data/wabidb/writer-fenced-v1").exists());
-        fs::write(target.join("uploads/file.txt"), b"uploaded bytes").unwrap();
-        fs::write(target.join("data/unexpected.json"), b"extra state").unwrap();
-        assert!(activate_passive(&target, &receipt, true).is_err());
-        fs::remove_file(target.join("data/unexpected.json")).unwrap();
-        activate_passive(&target, &receipt, true).unwrap();
-        assert!(!target.join("data/wabidb/writer-fenced-v1").exists());
-        assert!(data.join("wabidb/writer-fenced-v1").exists());
-        assert!(activate_passive(&target, &receipt, true).is_err());
-    }
-
-    #[test]
-    fn passive_move_rejects_tampered_receipt_and_projection() {
-        let (temp, data, uploads, recipient, identity) = fixture();
-        projection_fixture(&data);
-        let archive = temp.path().join("passive.age");
-        let target = temp.path().join("passive-copy");
-        let receipt = temp.path().join("passive-receipt.json");
-        export(&data, &uploads, &recipient, &archive).unwrap();
-        restore(&archive, &identity, &target, false, true).unwrap();
-        // A passive copy holds no sign-in key; the operator copies it by hand.
-        fs::copy(data.join("jwt_secret"), target.join("data/jwt_secret")).unwrap();
-        fence_stopped(&data).unwrap();
-        seal_passive_move(&data, &uploads, &receipt).unwrap();
-        let mut altered: PassiveMoveReceipt =
-            serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
-        altered.claims.projection_watermark += 1;
-        let bad_receipt = temp.path().join("bad-receipt.json");
-        fs::write(&bad_receipt, serde_json::to_vec(&altered).unwrap()).unwrap();
-        assert!(activate_passive(&target, &bad_receipt, true).is_err());
-        fs::write(
-            target.join("data/wabidb/projections/snapshot.json"),
-            br#"{"watermark":8,"indexes":[["z",[{"key":"b"},{"key":"a"}]],["a",[]]]}"#,
-        )
-        .unwrap();
-        assert!(activate_passive(&target, &receipt, true).is_err());
-        assert!(target.join("data/wabidb/writer-fenced-v1").exists());
     }
 
     #[test]
@@ -2484,12 +1965,10 @@ mod tests {
     }
 
     #[test]
-    fn passive_replica_restore_holds_no_signing_key() {
+    fn inactive_restore_holds_no_signing_key() {
         let (temp, data, uploads, recipient, identity) = fixture();
-        projection_fixture(&data);
-        let archive = temp.path().join("passive.age");
-        let target = temp.path().join("passive-copy");
-        let receipt = temp.path().join("passive-receipt.json");
+        let archive = temp.path().join("inactive.age");
+        let target = temp.path().join("inactive-copy");
         export(&data, &uploads, &recipient, &archive).unwrap();
         restore(&archive, &identity, &target, false, true).unwrap();
         assert!(fs::symlink_metadata(target.join("data/jwt_secret")).is_err());
@@ -2498,17 +1977,6 @@ mod tests {
             fs::read(target.join("data/wabidb/writer-fenced-v1")).unwrap(),
             b"fenced\n"
         );
-        fence_stopped(&data).unwrap();
-        seal_passive_move(&data, &uploads, &receipt).unwrap();
-        let refused = activate_passive(&target, &receipt, true).unwrap_err();
-        assert!(
-            refused.to_string().contains("copy data/jwt_secret"),
-            "{refused:#}"
-        );
-        assert!(target.join("data/wabidb/writer-fenced-v1").exists());
-        fs::copy(data.join("jwt_secret"), target.join("data/jwt_secret")).unwrap();
-        activate_passive(&target, &receipt, true).unwrap();
-        assert!(!target.join("data/wabidb/writer-fenced-v1").exists());
     }
 
     #[test]
