@@ -104,7 +104,8 @@ async function loadDecoder() {
 class DecoderWorker {
 	onmessage = (_event: object) => {};
 	private readonly scope = decoders.pop();
-	constructor() { this.scope.postMessage = (data: unknown) => later(TURN_MS, () => this.onmessage({ data })); }
+	/** The page gets a copy of its own, as from a real worker: its arrays are not those of the decoder. */
+	constructor() { this.scope.postMessage = (data: unknown) => later(TURN_MS, () => this.onmessage({ data: Array.isArray(data) ? data.map((channel) => new Float32Array(channel)) : data })); }
 	postMessage(data: unknown) { this.scope.onmessage({ data }); }
 	terminate() {}
 }
