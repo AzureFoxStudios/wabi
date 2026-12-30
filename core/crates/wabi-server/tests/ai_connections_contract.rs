@@ -2624,11 +2624,12 @@ fn computer(updates: Value) -> Value {
     }})
 }
 
-/// `rooms()` with a second connection of the same member: the bridge on their computer.
+/// `rooms()` with the account of the same member's computer, and the bridge signed in to it.
 async fn with_bridge() -> (Rooms, String, String) {
     let r = rooms().await;
     let (id, bot) = r.w.server_connection_of("other").await;
     r.w.room_access(bot, &r.forum, true).await;
+    r.w.state.member_ais.add_computer(r.w.member, "member-computer", bot, true, &Default::default()).unwrap().unwrap();
     let (_, tokens) = r.w.sign_in(&id).await;
     (r, id, tokens["access_token"].as_str().unwrap().to_owned())
 }
@@ -2721,7 +2722,13 @@ async fn only_the_members_own_ais_and_screen_see_their_computer() {
         assert_eq!((status, seen["providers"].as_array().unwrap().len()), (StatusCode::OK, count));
     }
     // An AI cannot pass for the computer, and is not offered the bridge's call.
-    assert!(r.refused("sync_computer", &computer(json!([]))).await.contains("Only the bridge"));
+    assert!(r.refused("sync_computer", &computer(json!([]))).await.contains("own computer reports here"));
+    // The same for a program that the member connected in the same way under another account.
+    let (other, _) = r.w.server_connection_of("other").await;
+    let (_, tokens) = r.w.sign_in(&other).await;
+    let (_, answer) = r.w.rpc(&other, tokens["access_token"].as_str().unwrap(), "tools/call", json!({"name": "sync_computer", "arguments": computer(json!([]))})).await;
+    assert!(answer["result"]["isError"] == json!(true) && answer.to_string().contains("own computer reports here"), "{answer}");
+    assert_eq!(r.tool("list_coding_sessions", json!({})).await["computerConnected"], json!(true));
     assert!(!r.w.rpc(&id, &access, "tools/list", json!({})).await.1.to_string().contains("sync_computer"));
 }
 
