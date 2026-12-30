@@ -65,6 +65,74 @@ test('a browser that plays everything where it wants says no', async () => {
 	expect(callSpeaker()).toBe('');
 });
 
+test('a voice that begins while one is tried that does not start is heard where the others are', async () => {
+	const voice = plays(new Player(['broken'], ['broken']));
+	await pickCallSpeaker('headset');
+	const picking = pickCallSpeaker('broken'), later = plays(new Player(['broken']));
+	expect(await picking).toBe(false);
+	await settle();
+	expect([voice.on, later.on, callSpeaker()]).toEqual(['headset', 'headset', 'headset']);
+});
+
+test('one that ends while the others change over has no say', async () => {
+	const voice = plays(new Player()), end = playsCall(new Player(['headset'], ['headset']));
+	const picking = pickCallSpeaker('headset');
+	end();
+	expect(await picking).toBe(true);
+	expect([voice.on, callSpeaker()]).toEqual(['headset', 'headset']);
+});
+
+test('something is plugged in while a speaker is being picked: the picked one counts', async () => {
+	const voice = plays(new Player([], ['headset']));
+	const picking = pickCallSpeaker('headset');
+	callSpeakersChanged(['default', 'laptop', 'headset']);
+	expect(await picking).toBe(true);
+	await settle();
+	expect([voice.on, callSpeaker()]).toEqual(['headset', 'headset']);
+});
+
+test('the speaker is gone, and a voice begins before the browser says so: all of them play on the usual one', async () => {
+	const voice = plays(new Player());
+	await pickCallSpeaker('headset');
+	const later = plays(new Player(['headset']));
+	await settle();
+	expect([voice.on, later.on, callSpeaker()]).toEqual(['', '', '']);
+	callSpeakersChanged(['default', 'laptop', 'headset']);
+	await settle();
+	expect(voice.on).toBe('headset');
+});
+
+test('where a page may choose the speaker only shortly after a click, a voice that begins later goes there at the next one', async () => {
+	const page = globalThis as Record<string, unknown>, { addEventListener } = page;
+	let click = () => {}, allowed = true;
+	page.addEventListener = (event: string, run: () => void) => { if (event === 'click') click = run; };
+	class Strict extends Player {
+		override async setSinkId(id: string) { if (!allowed) throw new DOMException('A user gesture is required', 'NotAllowedError'); await super.setSinkId(id); }
+	}
+	try {
+		const voice = plays(new Strict());
+		await pickCallSpeaker('headset');
+		allowed = false;
+		const later = plays(new Strict());
+		await settle();
+		expect([voice.on, later.on, callSpeaker()]).toEqual(['headset', '', 'headset']);
+		allowed = true;
+		click();
+		await settle();
+		expect(later.on).toBe('headset');
+	} finally { page.addEventListener = addEventListener; }
+});
+
+test('the choice is there again when the page is opened the next time', async () => {
+	const page = globalThis as Record<string, unknown>, { localStorage } = page, kept = new Map<string, string>();
+	page.localStorage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } };
+	try {
+		await pickCallSpeaker('headset');
+		const nextTime = './callSpeaker.ts?next-time';
+		expect((await import(nextTime)).callSpeaker()).toBe('headset');
+	} finally { page.localStorage = localStorage; }
+});
+
 test('unplugged, the call is heard on the usual speaker; plugged in again, it goes back', async () => {
 	const voice = plays(new Player());
 	await pickCallSpeaker('headset');

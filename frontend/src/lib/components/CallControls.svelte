@@ -273,7 +273,7 @@
 							<button
 								type="button"
 								class="device-option"
-								aria-pressed={selectedAudioOutputId === device.deviceId}
+								aria-pressed={selectedAudioOutputId === (device.deviceId || 'default')}
 								on:click={() => handleDeviceClick('audiooutput', device.deviceId)}
 							>
 								<Icon name={deviceIcon(deviceVisual(device.kind, device.label))} size={16} />

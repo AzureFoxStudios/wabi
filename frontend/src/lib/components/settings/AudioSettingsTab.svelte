@@ -137,10 +137,11 @@
 
 
 	async function loadMediaDevices() { if (!browser || !navigator.mediaDevices?.enumerateDevices) return; try { const devices = await navigator.mediaDevices.enumerateDevices(); audioInputDevices = devices.filter((d) => d.kind === 'audioinput'); videoInputDevices = devices.filter((d) => d.kind === 'videoinput'); } catch {} }
-	function handleMicDeviceChange(deviceId: string) {
+	async function handleMicDeviceChange(deviceId: string) {
 		selectedMicDeviceId = deviceId;
 		cleanupMicTest(); micTestState = 'idle';
-		void pickCallDevice('audioinput', deviceId || 'default');
+		await pickCallDevice('audioinput', deviceId || 'default');
+		selectedMicDeviceId = getPreferredMicDeviceId() || ''; // in a call it may not start, and then it is not the choice
 	}
 	function handleCameraDeviceChange(deviceId: string) { selectedCameraDeviceId = deviceId; setPreferredCameraDeviceId(deviceId || null); }
 	async function saveDesktopHelperProfile(): Promise<void> {

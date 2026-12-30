@@ -75,6 +75,20 @@ test('several that do not start: the choice is the one from before the first of 
 	expect([on().map(({ label }) => label), getPreferredMicDeviceId(), said()]).toEqual([['Laptop'], 'unplugged today', [words('mic_not_started', 'Laptop')]]);
 });
 
+test('the usual one does not start: the picked one stays in use and stays the choice', async () => {
+	await pickCallDevice('audioinput', 'headset');
+	plugged({ ...LAPTOP, busy: true }, HEADSET);
+	await pickCallDevice('audioinput', 'default');
+	await settle();
+	expect([on().map(({ label }) => label), getPreferredMicDeviceId(), said()]).toEqual([['Headset'], 'headset', [words('mic_not_started', 'Headset')]]);
+});
+
+test('the settings are changed while the picked one is starting: it is used all the same, and nobody reads anything else', async () => {
+	await Promise.all([pickCallDevice('audioinput', 'headset'), calling.applyCurrentAudioProcessingToLocalTrack()]);
+	await settle();
+	expect([on().map(({ label }) => label), get(callDevices).microphone, getPreferredMicDeviceId(), said()]).toEqual([['Headset'], 'headset', 'headset', []]);
+});
+
 test('a browser without a device called "default": whichever it takes is right', async () => {
 	plugged({ deviceId: 'laptop', label: 'Laptop' }, HEADSET);
 	await pickCallDevice('audioinput', 'headset');
@@ -123,9 +137,12 @@ test('nobody hears them, and they pick one by hand: that is the one from then on
 	plugged({ ...HEADSET, busy: true });
 	on()[0].unplug();
 	await settle();
+	expect(said()).toEqual([words('mic_gone')]);
+	toasts.clear();
 	await pickCallDevice('audioinput', 'headset');
 	await settle();
 	expect([on(), said()]).toEqual([[], [words('mic_gone')]]);
+	toasts.clear();
 	plugged(LAPTOP, HEADSET);
 	await pickCallDevice('audioinput', 'headset');
 	await settle();
@@ -133,14 +150,33 @@ test('nobody hears them, and they pick one by hand: that is the one from then on
 	devicesChanged();
 	await settle();
 	expect(on()).toEqual([picked]);
-	expect([picked.label, said()]).toEqual(['Headset', [words('mic_gone')]]);
+	expect([picked.label, said()]).toEqual(['Headset', []]);
 });
 
-test('after the call nothing is switched on and nothing is said', async () => {
+test('a call ends while nobody hears them: the next one begins anew', async () => {
+	plugged();
+	on()[0].unplug();
+	await settle();
+	await leave();
+	toasts.clear();
+	plugged(HEADSET);
+	await join();
+	const [headset] = on();
+	devicesChanged();
+	await settle();
+	expect([on(), said()]).toEqual([[headset], []]);
+	plugged();
+	headset.unplug();
+	await settle();
+	expect([on(), said()]).toEqual([[], [words('mic_gone')]]);
+});
+
+for (const [when, waits] of [['after the call', true], ['in the moment the call ends', false]] as const) test(`unplugged ${when}: nothing is switched on and nothing is said`, async () => {
 	const [laptop] = on();
+	if (!waits) laptop.unplug();
 	calling.cleanupAllConnections();
 	await settle();
-	laptop.unplug();
+	if (waits) laptop.unplug();
 	devicesChanged();
 	await settle();
 	expect([on(), said()]).toEqual([[], []]);

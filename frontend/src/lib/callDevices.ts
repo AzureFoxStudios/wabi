@@ -3,7 +3,7 @@
  * The microphone is the one of the settings: one choice, wherever it is made.
  */
 import { get, writable, type Readable } from 'svelte/store';
-import { getActiveAudioCaptureSession, onMicrophoneGone } from './audioCapture';
+import { getActiveAudioCaptureSession, microphoneSettled, onMicrophoneGone } from './audioCapture';
 import { applyCurrentAudioProcessingToLocalTrack } from './calling';
 import { callSpeaker, callSpeakersChanged, pickCallSpeaker } from './callSpeaker';
 import { _ } from './i18n';
@@ -19,7 +19,7 @@ export interface MediaDeviceGroups {
 export interface CallDevices {
 	/** Null until somebody looked. */
 	all: MediaDeviceGroups | null;
-	/** Ids as they stand in `all`; "default" is the browser's row for whatever the system uses. */
+	/** Ids as they stand in `all`; "default" is the browser's row for whatever the system uses. In Firefox a speaker without an id is that row. */
 	microphone: string;
 	speaker: string;
 }
@@ -55,15 +55,17 @@ export async function pickCallDevice(kind: 'audioinput' | 'audiooutput', id: str
 	if (kind === 'audiooutput') {
 		if (!await pickCallSpeaker(id)) toast(get(_)('call.speaker_not_started'), { tone: 'warning' });
 	} else {
-		const mine = ++picks, any = id === 'default'; // Firefox and Safari have no device of this name: whichever they take is right
+		const mine = ++picks, any = id === 'default', before = getActiveAudioCaptureSession();
 		if (choiceBefore === undefined) choiceBefore = getPreferredMicDeviceId();
 		setPreferredMicDeviceId(any ? null : id);
 		await applyCurrentAudioProcessingToLocalTrack();
+		await microphoneSettled(); // a change of the settings may have begun again with it
 		if (mine !== picks) return; // another one was picked meanwhile, and that one decides
 		const now = microphoneInUse();
 		nobodyHearsMe = !now && !!getActiveAudioCaptureSession();
 		if (nobodyHearsMe) toast(get(_)('call.mic_gone'), { tone: 'error', timeout: 10_000 });
-		if (now?.id && !any && now.id !== id) {
+		// Firefox and Safari have no device called "default": whichever they take is right.
+		if (now && (any ? getActiveAudioCaptureSession() === before : now.id && now.id !== id)) {
 			setPreferredMicDeviceId(choiceBefore);
 			toast(get(_)('call.mic_not_started', { values: { name: now.name } }), { tone: 'warning' });
 		}
@@ -81,13 +83,16 @@ async function anotherMicrophone(): Promise<void> {
 	nobodyHearsMe = !now;
 	devices.update((before) => ({ ...before, ...inUse() }));
 }
-onMicrophoneGone(() => void anotherMicrophone());
+onMicrophoneGone(() => {
+	nobodyHearsMe = false; // until now they were heard
+	void anotherMicrophone();
+});
 
 /** Something was plugged in or out. */
 async function changed(): Promise<void> {
 	const all = await list();
 	callSpeakersChanged(all.audioout.map((one) => one.deviceId));
-	if (nobodyHearsMe && all.audioin.length) await anotherMicrophone();
+	if (nobodyHearsMe && all.audioin.length && !microphoneInUse()) await anotherMicrophone();
 	devices.update((before) => ({ all: before.all && all, ...inUse() }));
 }
 if (typeof navigator !== 'undefined') navigator.mediaDevices?.addEventListener?.('devicechange', () => void changed());

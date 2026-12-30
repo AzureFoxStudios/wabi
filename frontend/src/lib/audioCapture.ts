@@ -205,6 +205,9 @@ export function prepareActiveAudioCaptureSession(
 	return replace ? captureOwner.replace(commit) : captureOwner.ensure(commit);
 }
 
+/** Once no microphone is being opened any more. */
+export const microphoneSettled = (): Promise<void> => captureOwner.settled();
+
 let microphoneGone: (() => void) | null = null;
 /** `run` when the microphone in use ends by itself: unplugged, or its battery is empty. */
 export function onMicrophoneGone(run: () => void): void {

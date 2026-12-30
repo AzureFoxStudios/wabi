@@ -397,10 +397,11 @@ in the call (`callDevices.ts`). Another one takes its place in the running call.
 Chromium passes over a mere wish for a device, so `audioCapture.ts` asks for the
 picked one with `exact`. When that one does not start, the one in use stays, the
 choice from before is the choice again, and the person reads it. When the
-microphone in use is unplugged the call takes the one the system uses and says
-which. When there is none it says that nobody hears this person, and goes on as
-soon as one is plugged in. The picked one stays the choice for the next call; it
-does not come back by itself in this one.
+microphone in use is unplugged the call takes the picked one if that is plugged
+in, otherwise the one the system uses, and says which. When there is none it says
+that nobody hears this person, and goes on as soon as one is plugged in. The
+picked one stays the choice for the next call; it does not come back by itself in
+this one.
 
 Voices come out of three places: an `<audio>` for each direct connection, the
 graph of `callAudioGraph.ts` for the relay, and that of `spatialEngine.ts` for
@@ -416,6 +417,9 @@ What this does not reach:
   changes nothing there.
 - **The Linux app's own sound engine** (off by default) always uses the devices
   the system uses.
+- **Safari lets a page choose the speaker only for a few seconds after a click or
+  a key.** A voice that begins at another moment plays on the usual speaker until
+  the next click, and then goes where the others are.
 - **An iPhone may keep the speaker it has.** Safari in iOS 26.5 says that it moved
   a call and plays it where it did before ([WebKit bug 320087](https://bugs.webkit.org/show_bug.cgi?id=320087),
   repaired there since, for a later version).
