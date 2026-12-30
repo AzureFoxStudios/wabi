@@ -14,7 +14,7 @@ import { untilAborted } from './apiRequest';
 import type { Socket } from 'socket.io-client';
 import { brandName } from './branding';
 import { showToast } from './toast';
-import { disconnectWabidbCall, disconnectWabidbChannel, connectWabidbCall, syncWabidbCapture, wabidbTransportLive, wabidbVideoTransportLive, wabidbStartVideo, wabidbStopVideoSource, setWabidbSpatialPosition, wabidbStopRemoteVideo, wabidbSayGone } from './callingWabidb';
+import { disconnectWabidbCall, disconnectWabidbChannel, connectWabidbCall, syncWabidbCapture, wabidbTransportLive, wabidbVideoTransportLive, wabidbStartVideo, wabidbStopVideoSource, setWabidbSpatialPosition, wabidbSendsVideo, wabidbSomebodyCame, wabidbStopRemoteVideo, wabidbSayGone } from './callingWabidb';
 import { addStub, peekPanel } from './layoutStoreRightPanel';
 import { isMobile, rightPanelMode } from './layoutStoreStates';
 import {
@@ -461,16 +461,7 @@ async function joinDirectRelay(peerId: string, socket: Socket): Promise<void> {
 		if (!current()) return interrupted();
 		stopRelayWait();
 		callSessionManager.markConnected(directCallSessionKey(peerId), 'wabidb');
-		const stream = get(localStream);
-		const cameraTracks = stream?.getVideoTracks() ?? [];
-		if (get(isVideoOff) || cameraTracks.length === 0 || peerConnections.has(getConnectionKey(peerId, 'call'))) return;
-		const started = wabidbVideoTransportLive(peerId) && await wabidbStartVideo(
-			'camera', new MediaStream(cameraTracks.map(track => track.clone())), peerId, current
-		).catch(() => false);
-		if (started || !current()) return;
-		for (const track of cameraTracks) { stream?.removeTrack(track); track.stop(); }
-		isVideoOff.set(true);
-		pushVoiceChannelNotice('Camera relay unavailable; voice call continues');
+		await resumeRelayCamera(peerId, current);
 	} catch (error) {
 		if (!current()) return interrupted();
 		const wait = relayWait;
@@ -490,6 +481,39 @@ async function joinDirectRelay(peerId: string, socket: Socket): Promise<void> {
 		socket.emit('call-end', { participants: [peerId] });
 		handleDirectCallFailure(peerId, 'error', 'Could not connect this call directly or through the server.');
 	}
+}
+
+/**
+ * A relay was built anew, in the middle of a call too: a camera that is on goes out over it. When it cannot,
+ * it is switched off, because the button must not say "on" while nobody gets a picture.
+ */
+export async function resumeRelayCamera(destination: string, current: () => boolean): Promise<void> {
+	const stream = get(localStream), camera = stream?.getVideoTracks() ?? [];
+	if (get(isVideoOff) || !camera.length || wabidbSendsVideo('camera', destination) || peerConnections.has(getConnectionKey(destination, 'call'))) return;
+	const started = wabidbVideoTransportLive(destination) && await wabidbStartVideo(
+		'camera', new MediaStream(camera.map(track => track.clone())), destination, current
+	).catch(() => false);
+	if (started || !current()) return;
+	for (const track of camera) { stream?.removeTrack(track); track.stop(); }
+	isVideoOff.set(true);
+	pushVoiceChannelNotice(get(_)('calls.camera_no_relay'));
+}
+
+/** The camera of the voice room this person is in, after its relay was built anew. */
+async function resumeRoomCamera(channelId: string, wanted: () => boolean): Promise<void> {
+	const scope = captureCallMediaScope();
+	if (scope?.channelId === channelId) await resumeRelayCamera(channelId, () => wanted() && scope.current());
+}
+
+/** A camera that stops by itself, because it was unplugged or another app took it, is off for everybody, and its owner is told. */
+async function openCamera(): Promise<MediaStream> {
+	const stream = await requestCameraStream();
+	for (const track of stream.getVideoTracks()) track.addEventListener('ended', () => {
+		if (get(isVideoOff) || !get(localStream)?.getVideoTracks().includes(track)) return;
+		pushVoiceChannelNotice(get(_)('calls.camera_stopped'));
+		void toggleVideo(getSocket() ?? undefined);
+	}, { once: true });
+	return stream;
 }
 
 // A group call has one local owner from the user's click through teardown.
@@ -1943,6 +1967,8 @@ function readmitVoiceSession(socket: Socket, id: string, previous: VoiceRecovery
 			if (effective !== 'p2p' || hasConnectedChannelPeer(id)) callSessionManager.markConnected(id, effective);
 			await syncLocalAudioState();
 			check();
+			if (effective === 'wabidb') await resumeRoomCamera(id, wanted);
+			check();
 			return get(localStream);
 		} catch (error) {
 			if (wanted()) {
@@ -2021,7 +2047,7 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 		// while these stores still say "connected" — silent one-way/no audio.
 		// connectWabidbCall is a no-op when the relay is healthy, rebuilds it
 		// (with capture ON — this is the primary channel) when missing.
-		void connectWabidbCall(socket, channelId, `${brandName} User`).catch((err) => {
+		void connectWabidbCall(socket, channelId, `${brandName} User`).then(() => resumeRoomCamera(channelId, wanted)).catch((err) => {
 			console.warn('[Calling] relay heal failed:', err);
 		});
 		syncWabidbCapture((cid) => shouldSendAudioToChannel(cid));
@@ -2387,7 +2413,7 @@ export async function startCall(
 		await resolveActiveTransport();
 		const stream = await ensureLocalAudioStream();
 		if (isVideoCall && !stream.getVideoTracks()[0]) {
-			const cameraStream = await requestCameraStream();
+			const cameraStream = await openCamera();
 			const cameraTrack = cameraStream.getVideoTracks()[0];
 			// Not added when this start is refused below: nobody would switch it off again.
 			if (cameraTrack && !taken()) stream.addTrack(cameraTrack);
@@ -2650,7 +2676,7 @@ function beginGroupCall(
 			const stream = await ensureLocalAudioStream();
 			checkGroupRun(run);
 			if (isVideoCall && !stream.getVideoTracks()[0]) {
-				const cameraStream = await requestCameraStream();
+				const cameraStream = await openCamera();
 				if (!groupRunCurrent(run) || !socket.connected || socket.id !== run.socketId) {
 					cameraStream.getTracks().forEach(track => track.stop());
 					checkGroupRun(run);
@@ -2788,7 +2814,7 @@ export async function answerCall(
 		});
 		const stream = await ensureLocalAudioStream();
 		if (isVideoCall && !stream.getVideoTracks()[0]) {
-			const cameraStream = await requestCameraStream();
+			const cameraStream = await openCamera();
 			const cameraTrack = cameraStream.getVideoTracks()[0];
 			if (cameraTrack) {
 				stream.addTrack(cameraTrack);
@@ -3045,6 +3071,7 @@ export function handleVoiceParticipantJoined(userId: string, username: string, c
 	rememberVoiceParticipantLabel(userId, username);
 	const connectedToChannel = !channelId || get(listeningVoiceChannels).includes(channelId);
 	if (connectedToChannel) {
+		wabidbSomebodyCame(channelId);
 		playCallActionSound('join', sessionSoundOptionsFor(channelId));
 		if (channelId) {
 			callSessionManager.upsertParticipant(channelId, { userId, username });
@@ -3395,7 +3422,7 @@ export function toggleVideo(socket?: Socket): Promise<void> {
 				await Promise.all(cameraPeers().map(key => applyCamera(key, socket, mine, null, stream)));
 				return;
 			}
-			captured = await requestCameraStream();
+			captured = await openCamera();
 			if (!scope.current() || get(localStream) !== stream) {
 				captured.getTracks().forEach(track => track.stop()); return;
 			}

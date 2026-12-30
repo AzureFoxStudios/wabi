@@ -242,6 +242,17 @@ export function wabidbStopVideoSource(source: 'camera' | 'screen', channelId?: s
 	if (source === 'screen') void owner?.session.relay.stopScreenAudioCapture().catch(() => {});
 }
 
+/** Whether this camera or screen goes out in this call. */
+export function wabidbSendsVideo(source: 'camera' | 'screen', channelId: string): boolean {
+	const session = videoSessions.get(channelId);
+	return Boolean(session) && (videoOwners.get(source)?.session === session || videoStarts.get(source)?.session === session);
+}
+
+/** Somebody joined: they need a full picture before they can show anything. */
+export function wabidbSomebodyCame(channelId?: string): void {
+	for (const session of videoSessions.values()) if (!channelId || session.channelId === channelId) session.lane.somebodyCame();
+}
+
 export function wabidbStopRemoteVideo(userId: string, channelId?: string): void {
 	for (const session of videoSessions.values()) {
 		if (!channelId || session.channelId === channelId) session.lane.stopRemoteUser(userId);
@@ -671,6 +682,9 @@ async function doConnectWabidbCall(
 			lane: new Lane({
 				sessionId: newSessionId, userId: String(userId), socket,
 				viewSessionId: audioSessionId,
+				shared: !isDirectCall,
+				// A line that has no room for the screen has none for its sound either: the voice needs it.
+				onPaused: (source, paused) => { if (source === 'screen') relay.pauseScreenAudio(paused); },
 				canSend: () => !signal?.aborted && access() &&
 					videoSessions.get(targetChannelId) === videoSession &&
 					socket.connected && relay.isRoomReady(),
@@ -689,6 +703,7 @@ async function doConnectWabidbCall(
 		};
 		videoSessions.set(targetChannelId, videoSession);
 		relay.attachVideoLane(videoSession.lane);
+		videoSession.lane.begin();
 
 		// Phase 1 hardening: on denial, onWabidbCallDenied feeds the transport
 		// watchdog (relay retry, then a visible reason) instead of leaving the
@@ -717,6 +732,8 @@ async function doConnectWabidbCall(
 				if (!access() || !socket.connected) throw new DOMException('Call recovery superseded', 'AbortError');
 				if (transport === 'wabidb') {
 					await connectWabidbCall(socket, targetChannelId, localDisplayName, serverUrl, peerUserId, listenOnly);
+					const { resumeRelayCamera } = await import('./calling_impl_core');
+					if (currentVideoChannel() === targetChannelId) await resumeRelayCamera(targetChannelId, () => access() && socket.connected && currentVideoChannel() === targetChannelId);
 					return;
 				}
 				// No P2P branch: the watchdog never demotes into direct RTP here

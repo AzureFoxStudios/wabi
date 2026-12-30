@@ -1,400 +1,27 @@
 /**
- * wabidbVideoLane.ts — VIDEO lane for the wabidb media relay.
+ * wabidbVideoLane.ts: the pictures of a call that goes through the server, one lane for each call.
  *
- * Layers WebCodecs video (camera + screenshare) onto the SAME socket.io
- * `wabidb-media` channel that carries audio. The server in
- * media_reactions_signaling.rs re-emits the WHOLE envelope verbatim
- * (`data.clone()`), so we can extend the envelope with `kind`/`seq`/chunk
- * metadata without touching any Rust. Receivers on old builds simply ignore
- * the unknown fields (and `kind` defaults to `'audio'` when absent).
- *
- * IMPORTANT: every frame is shipped as a BASE64 STRING inside `payload`.
- * socketioxide's `Data<serde_json::Value>` extractor silently drops binary
- * attachments, so ArrayBuffer/ArrayBufferView in the emit would never arrive.
- *
- * Design decisions:
- *  - Encoder: WebCodecs VideoEncoder. Prefer VP8 (software decode everywhere),
- *    fall back to VP9 / H.264 via VideoEncoder.isConfigSupported.
- *  - Frame source: draw the live MediaStream into an offscreen canvas at the
- *    target resolution, then `new VideoFrame(canvas, …)`. This avoids needing a
- *    track-derived frame source and lets the bandwidth guard re-scale cheaply.
- *  - Chunking: a single encoded frame may exceed a safe socket.io message size,
- *    so each frame is split into base64 chunks carrying (seq, chunkIndex,
- *    chunkCount). The receiver reassembles per (userId, seq) before decoding.
- *  - Receiver: per-user VideoDecoder → draw VideoFrame into a per-user <canvas>,
- *    then expose `canvas.captureStream()` as a MediaStream handle for UI tiles.
- *  - Bandwidth guard: measure sent bytes/s; if sustained over threshold, drop
- *    RESOLUTION first (reconfigure encoder), then fps. Keyframe after reconfig.
+ *  - pictureWire.ts: how they look on their way.
+ *  - pictureSender.ts takes the pictures of a camera or screen and encodes them, in pieces.
+ *  - callLine.ts knows how much may be under way to the server, pictureBrake.ts how big a picture may be.
+ *    The voice never waits for a picture: a picture gets smaller, then it is one now and then, then none.
+ *  - pictureReceiver.ts puts the pictures of one camera or screen of somebody else in order and paints them,
+ *    pictureViewer.ts notices when they are more than this person's own line can take.
  */
 
 import { writable } from 'svelte/store';
+import { lineOf, type CallLine } from './callLine';
 import { ensureVideoCodecGlDisplay } from './mediaCapabilities';
+import { Allowance, PIECE_WORDS, roomNeeded, roomUsed, shareOf, stepFor, STEPS, weaknessOf, type PictureWeakness } from './pictureBrake';
+import { PictureReceiver } from './pictureReceiver';
+import { PictureSender, type PictureSenderHost } from './pictureSender';
+import { PictureViewer, PLENTY } from './pictureViewer';
+import {
+  hasWebCodecs, parseWabidbMediaEnvelope, splitStreamKey, stableUserPrefix, videoStreamKey, WabidbVideoReassembler,
+  type WabidbMediaEnvelope, type WabidbVideoSource
+} from './pictureWire';
 
-// ============================================================================
-// Envelope types
-// ============================================================================
-
-export type WabidbMediaKind = 'audio' | 'video';
-
-export interface WabidbMediaEnvelope {
-  sessionId: string;
-  userId: string;
-  kind: WabidbMediaKind;
-  seq: number;
-  payload: string; // base64 — ALWAYS a string, never binary
-  // Which outbound feed produced this video frame. Absent on audio, and
-  // absent on video sent by pre-P1 senders (receiver treats those as camera).
-  source?: WabidbVideoSource;
-  // video-only chunking / metadata (absent for audio)
-  chunkIndex?: number;
-  chunkCount?: number;
-  keyFrame?: boolean;
-  codec?: string;
-  width?: number;
-  height?: number;
-  /** The sender switched this camera or screen off. Carries no picture; older apps pass it over. */
-  ended?: boolean;
-}
-
-export type WabidbVideoSource = 'camera' | 'screen';
-
-export interface WabidbVideoQualityStep {
-  width: number;
-  height: number;
-  fps: number;
-}
-
-const VIDEO_CHUNK_RAW_BYTES = 16 * 1024; // 16 KiB raw → ~21 KiB base64
-
-/**
- * Parse an incoming `wabidb-media` message into a normalized envelope.
- * Backward compatible: old audio senders emit `{ sessionId, userId, payload }`
- * (no `kind`) — we treat those as audio. Anything with `kind: 'video'` is
- * routed to the video path.
- */
-export function parseWabidbMediaEnvelope(raw: any): WabidbMediaEnvelope | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const sessionId = typeof raw.sessionId === 'string' ? raw.sessionId : '';
-  const userId = typeof raw.userId === 'string' ? raw.userId : '';
-  if (!sessionId || !userId) return null;
-
-  const kind: WabidbMediaKind = raw.kind === 'video' ? 'video' : 'audio';
-  const seq = typeof raw.seq === 'number' ? raw.seq : 0;
-  const payload = typeof raw.payload === 'string' ? raw.payload : '';
-
-  return {
-    sessionId,
-    userId,
-    kind,
-    seq,
-    payload,
-    source: raw.source === 'screen' ? 'screen' : raw.source === 'camera' ? 'camera' : undefined,
-    chunkIndex: typeof raw.chunkIndex === 'number' ? raw.chunkIndex : undefined,
-    chunkCount: typeof raw.chunkCount === 'number' ? raw.chunkCount : undefined,
-    keyFrame: raw.keyFrame === true,
-    codec: typeof raw.codec === 'string' ? raw.codec : undefined,
-    width: typeof raw.width === 'number' ? raw.width : undefined,
-    height: typeof raw.height === 'number' ? raw.height : undefined,
-    ...(raw.ended === true && { ended: true })
-  };
-}
-
-export function buildAudioEnvelope(
-  sessionId: string,
-  userId: string,
-  payloadBase64: string,
-  seq: number
-): WabidbMediaEnvelope {
-  return { sessionId, userId, kind: 'audio', seq, payload: payloadBase64 };
-}
-
-/**
- * Split a single encoded frame (raw bytes) into one-or-more base64 chunk
- * envelopes. `seq` is the frame index; chunkIndex/chunkCount let the receiver
- * reassemble. Metadata (codec/width/height/keyFrame) rides on EVERY chunk so
- * reassembly can configure the decoder as soon as the first chunk lands.
- */
-export function splitFrameIntoChunks(
-  sessionId: string,
-  userId: string,
-  seq: number,
-  frameBytes: Uint8Array,
-  meta: { codec: string; width: number; height: number; keyFrame: boolean; source?: WabidbVideoSource }
-): WabidbMediaEnvelope[] {
-  const total = frameBytes.length;
-  const chunkCount = Math.max(1, Math.ceil(total / VIDEO_CHUNK_RAW_BYTES));
-  const out: WabidbMediaEnvelope[] = [];
-  for (let i = 0; i < chunkCount; i++) {
-    const start = i * VIDEO_CHUNK_RAW_BYTES;
-    const end = Math.min(total, start + VIDEO_CHUNK_RAW_BYTES);
-    const slice = frameBytes.subarray(start, end);
-    out.push({
-      sessionId,
-      userId,
-      kind: 'video',
-      seq,
-      payload: bytesToBase64(slice),
-      source: meta.source,
-      chunkIndex: i,
-      chunkCount,
-      keyFrame: meta.keyFrame,
-      codec: meta.codec,
-      width: meta.width,
-      height: meta.height
-    });
-  }
-  return out;
-}
-
-// Local base64 helpers (kept private to avoid clashing with the relay's).
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-}
-
-function base64ToBytes(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-// ============================================================================
-// Reassembly buffer (receiver side)
-// ============================================================================
-
-/**
- * Collects video chunks keyed by (stableUserId, source, seq) and returns the
- * full frame bytes once every chunk has arrived (order-independent).
- */
-export interface ReassembledFrame {
-  frame: Uint8Array;
-  codec: string;
-  width: number;
-  height: number;
-  keyFrame: boolean;
-  source: WabidbVideoSource;
-  /** Sender's frame sequence — the receiver's jitter buffer / loss
-   * recovery key. Monotonic per (user, source) encoder stream; resets to 0
-   * when the sender restarts capture (a new stream). */
-  seq: number;
-}
-
-/**
- * Stable stream key: `toStableUserKey(userId):source`. Absent source (video
- * from pre-P1 senders) defaults to 'camera' so old senders still render.
- */
-export function videoStreamKey(rawUserId: string, source?: WabidbVideoSource): string {
-  const stable = /^\d+$/.test(rawUserId) ? `user-${rawId(rawUserId)}` : rawUserId;
-  return `${stable}:${source ?? 'camera'}`;
-}
-
-function rawId(userId: string): string { return userId; }
-
-/** `user-2:screen` -> ['2', 'screen'] (raw form for reassembler.clearStream). */
-export function splitStreamKey(key: string): [string, WabidbVideoSource | undefined] {
-  const idx = key.lastIndexOf(':');
-  const source = key.slice(idx + 1);
-  const stable = key.slice(0, idx);
-  return [stable.replace(/^user-/, ''), source === 'camera' || source === 'screen' ? source : undefined];
-}
-
-function stableUserPrefix(rawUserId: string): string {
-  return /^\d+$/.test(rawUserId) ? `user-${rawUserId}` : rawUserId;
-}
-
-export class WabidbVideoReassembler {
-  // `${stableUserId}:${source}` -> seq -> ChunkSet
-  private byStream = new Map<string, Map<number, ChunkSet>>();
-
-  push(env: WabidbMediaEnvelope): ReassembledFrame | null {
-    if (env.kind !== 'video' || !env.payload) return null;
-    const chunkCount = env.chunkCount ?? 1;
-    const chunkIndex = env.chunkIndex ?? 0;
-    const bytes = base64ToBytes(env.payload);
-    const key = videoStreamKey(env.userId, env.source);
-
-    let userMap = this.byStream.get(key);
-    if (!userMap) {
-      userMap = new Map();
-      this.byStream.set(key, userMap);
-    }
-    // A frame whose chunks never all arrive (a loss) leaves its partial
-    // ChunkSet here. Bound the map so persistent loss can't leak memory:
-    // drop the oldest in-flight seq (its frame is already unrecoverable —
-    // the jitter buffer is waiting on the next keyframe).
-    if (userMap.size > 64) {
-      const oldest = userMap.keys().next().value;
-      if (oldest !== undefined) userMap.delete(oldest);
-    }
-    let set = userMap.get(env.seq);
-    if (!set) {
-      set = {
-        seq: env.seq,
-        chunkCount,
-        chunks: new Array(chunkCount).fill(null),
-        codec: env.codec ?? '',
-        width: env.width ?? 0,
-        height: env.height ?? 0,
-        keyFrame: env.keyFrame === true
-      };
-      userMap.set(env.seq, set);
-    }
-    if (set.chunks[chunkIndex] === null) {
-      set.chunks[chunkIndex] = bytes;
-    }
-    if (set.chunks.every((c) => c !== null)) {
-      const totalLen = set.chunks.reduce((n, c) => n + (c ? c.length : 0), 0);
-      const frame = new Uint8Array(totalLen);
-      let offset = 0;
-      for (const c of set.chunks) {
-        if (!c) continue;
-        frame.set(c, offset);
-        offset += c.length;
-      }
-      userMap.delete(env.seq);
-      return { frame, codec: set.codec, width: set.width, height: set.height, keyFrame: set.keyFrame, source: env.source ?? 'camera', seq: env.seq };
-    }
-    return null;
-  }
-
-  clearStream(rawUserId: string, source?: WabidbVideoSource): void {
-    this.byStream.delete(videoStreamKey(rawUserId, source));
-  }
-
-  /** Legacy name kept for compatibility — clears every source for the user. */
-  clearUser(rawUserId: string): void {
-    for (const key of Array.from(this.byStream.keys())) {
-      if (key.startsWith(`${this.stableOf(rawUserId)}:`)) this.byStream.delete(key);
-    }
-  }
-
-  private stableOf(rawUserId: string): string {
-    return /^\d+$/.test(rawUserId) ? `user-${rawUserId}` : rawUserId;
-  }
-}
-
-interface ChunkSet {
-  seq: number;
-  chunkCount: number;
-  chunks: (Uint8Array | null)[];
-  codec: string;
-  width: number;
-  height: number;
-  keyFrame: boolean;
-}
-
-/** A fully reassembled frame waiting in the receiver's jitter buffer. */
-interface PendingFrame extends ReassembledFrame {
-  /** Wall-clock enqueue time (ms) — staleness bound for gap recovery. */
-  enqueuedAt: number;
-}
-
-// Receiver jitter-buffer tuning. The relay has no NACK/FEC, so a small
-// playout delay absorbs arrival jitter (server fan-out bursts, chat traffic
-// on the shared socket, tunnel hiccups) instead of showing it as stutter.
-// 150ms ≈ 2 frames at 12fps — well under the 200ms human-noticeable
-// threshold, and it hides per-frame scheduling variance on the main thread.
-const JITTER_BUFFER_TARGET_MS = 150;
-const JITTER_BUFFER_MAX_MS = 500;
-// A gap (lost frame) is unrecoverable until the next keyframe. If none
-// arrives within this window, force-flush the buffer to a clean slate
-// instead of holding a frozen frame.
-const GAP_RECOVERY_TIMEOUT_MS = 1500;
-const PAYOUT_TICK_MS = 50;
-
-// ============================================================================
-// Quality ladders + bandwidth guard
-// ============================================================================
-
-const CAMERA_LADDER: WabidbVideoQualityStep[] = [
-  { width: 640, height: 360, fps: 24 },
-  { width: 480, height: 270, fps: 24 },
-  { width: 480, height: 270, fps: 15 },
-  { width: 320, height: 180, fps: 12 }
-];
-
-// Screen ladder starts at 720p (not 1080p): every frame rides the shared
-// socket.io connection as base64 JSON — the 2026-08-27 field test showed
-// 1080p15 (~1.5 Mbps) saturating the client socket until the engine.io
-// heartbeat missed ("transport close" → Wabidb reconnects → lag). 720p keeps
-// text readable at a fraction of the envelope rate; the ladder still steps
-// down under sustained overshoot.
-const SCREEN_LADDER: WabidbVideoQualityStep[] = [
-  { width: 1280, height: 720, fps: 12 },
-  { width: 1280, height: 720, fps: 8 },
-  { width: 854, height: 480, fps: 8 },
-  { width: 640, height: 360, fps: 6 }
-];
-
-// Per-envelope JSON scaffolding estimate (sessionId/userId/kind/seq/chunk
-// metadata + socket.io framing) added on top of the base64 payload when the
-// bandwidth guard accounts wire bytes.
-const WIRE_ENVELOPE_OVERHEAD_BYTES = 160;
-
-// Sustained WIRE bytes/sec ceilings per source. Exceeded → step DOWN the
-// ladder. These are expressed in on-the-wire bytes (base64 + JSON), which is
-// what the socket actually carries. They preserve the same effective wire
-// budget as the old raw-byte ceilings (camera 600 kbps raw ≈ 880 kbps wire,
-// screen 900 kbps raw ≈ 1.3 Mbps wire) — but the guard now trips when the
-// socket is genuinely near budget, instead of ~45% past it.
-const BANDWIDTH_CEIL_BYTES_PER_SEC: Record<WabidbVideoSource, number> = {
-  camera: 880_000, // ~880 kbps wire
-  screen: 1_300_000 // ~1.3 Mbps wire
-};
-
-// ============================================================================
-// Feature detection
-// ============================================================================
-
-export function hasWebCodecs(): boolean {
-  return (
-    typeof globalThis !== 'undefined' &&
-    !!(globalThis as any).VideoEncoder &&
-    !!(globalThis as any).VideoDecoder &&
-    !!(globalThis as any).VideoFrame
-  );
-}
-
-async function selectVideoConfig(
-  width: number,
-  height: number,
-  fps: number
-): Promise<{ codec: string; config: any } | null> {
-  const candidates = ['vp8', 'vp09.00.10.08', 'avc1.42E01E', 'avc1.42001f'];
-  const bitrate = Math.max(200_000, Math.floor((width * height * fps) / 12));
-  for (const codec of candidates) {
-    try {
-      const VE = (globalThis as any).VideoEncoder;
-      const support = await VE.isConfigSupported({
-        codec,
-        width,
-        height,
-        framerate: fps,
-        bitrate
-      });
-      if (support && support.supported) {
-        return {
-          codec,
-          config: {
-            codec,
-            width,
-            height,
-            framerate: fps,
-            bitrate
-          }
-        };
-      }
-    } catch {
-      // try next codec
-    }
-  }
-  return null;
-}
+export * from './pictureWire';
 
 // ============================================================================
 // Public store handles (exposed for UI tiles — not wired into components here)
@@ -455,6 +82,22 @@ function setLocalPreview(owner: WabidbVideoLane, source: WabidbVideoSource, stre
   wabidbLocalVideoActive.set(all.size > 0);
 }
 
+/** Why a picture is not what it should be: small, one now and then or none because a line is weak, or nothing
+ *  comes although the camera is on. Session id → videoStreamKey, `own:camera` and `own:screen` for one's own. */
+export type PictureTrouble = PictureWeakness | 'gone';
+export const wabidbPictureTrouble = writable<Map<string, Map<string, PictureTrouble>>>(new Map());
+const troubles = new Map<WabidbVideoLane, Map<string, PictureTrouble>>();
+
+function tellTrouble(lane: WabidbVideoLane, key: string, trouble: PictureTrouble | null): void {
+  const mine = troubles.get(lane) ?? new Map<string, PictureTrouble>();
+  if ((mine.get(key) ?? null) === trouble) return;
+  if (trouble) mine.set(key, trouble); else mine.delete(key);
+  if (mine.size) troubles.set(lane, mine); else troubles.delete(lane);
+  const all = new Map<string, Map<string, PictureTrouble>>();
+  for (const [{ viewSessionId }, one] of troubles) all.set(viewSessionId, new Map([...(all.get(viewSessionId) ?? []), ...one]));
+  wabidbPictureTrouble.set(all);
+}
+
 // ============================================================================
 // Video lane
 // ============================================================================
@@ -468,342 +111,44 @@ export interface WabidbVideoLaneConfig {
   onError?: (err: Error) => void;
   /** Synchronous room/lifetime gate, checked for EVERY outbound frame. */
   canSend?: () => boolean;
-  /**
-   * Receiver jitter-buffer playout delay in ms (default
-   * JITTER_BUFFER_TARGET_MS). 0 disables the buffer: decodable frames are
-   * decoded immediately on arrival (the pre-buffer behavior — used by the
-   * test suite and by hosts that want zero added latency).
-   */
+  /** There is no room on the line for this camera or screen for now, or there is again. */
+  onPaused?: (source: WabidbVideoSource, paused: boolean) => void;
+  /** More than two people see these pictures: one of them with a weak line may make them small, but not take them away. */
+  shared?: boolean;
+  /** How long a picture waits at this end before it is shown, in ms. 0: not at all. */
   jitterBufferTargetMs?: number;
-  /**
-   * How long (ms) to hold a buffered stream that is waiting on a keyframe
-   * to recover from a lost frame (default GAP_RECOVERY_TIMEOUT_MS). After
-   * this, the buffer is flushed and the last good frame is held.
-   */
+  /** After so many ms without a full picture the ones that wait for it are thrown away. */
   gapRecoveryTimeoutMs?: number;
 }
 
-/**
- * One independent outbound encoder pipeline for a single source (camera OR
- * screen). Owns its capture loop, encoder, quality ladder, and bandwidth
- * guard. Multiple LaneSenders can run concurrently inside one lane.
- */
-class LaneSender {
-  readonly source: WabidbVideoSource;
-  private lane: WabidbVideoLane;
-  private ladder: WabidbVideoQualityStep[];
-  private qualityLevel = 0;
+type PicturePlan = NonNullable<ReturnType<typeof stepFor>>;
 
-  private videoEl: HTMLVideoElement | null = null;
-  private canvas: HTMLCanvasElement | null = null;
-  private canvasCtx: CanvasRenderingContext2D | null = null;
-  private sourceStream: MediaStream | null = null;
-  private encoder: any = null;
-  private encoderConfig: any = null;
-  private codec = 'vp8';
-  private frameSeq = 0;
-  /**
-   * Wire sequence for the frame currently in flight through the encoder.
-   * `onEncodedChunk` is ASYNC — by the time it fires, frameSeq has already
-   * advanced, so the envelope must carry the seq captured at encode() time.
-   * (The receiver's jitter buffer keys on this per (user, source).)
-   */
-  private pendingSeq = 0;
-  /**
-   * WebCodecs timestamp counter, reset to 0 when the sender restarts so
-   * each encoder stream starts its timeline fresh. Deliberately separate
-   * from frameSeq (the wire seq): frameSeq is ALSO reset to 0 on restart,
-   * and that seq regression is exactly how the receiver detects a new
-   * stream (a restart always begins with a forced keyframe, so the
-   * receiver can decode it immediately).
-   */
-  private displayFrame = 0;
-  private rafHandle: number | null = null;
-  private rvfcHandle: number | null = null;
-  private lastKeyFrameAt = 0;
-  private forceKeyFrame = false;
-  private active = false;
-  private stopped = false;
+/** 150 ms are 2 to 4 pictures: nobody notices them, and pictures that come in bursts do not stutter. */
+const SHOWN_AFTER_MS = 150;
+const GAP_RECOVERY_MS = 1500;
+const PLAY_EVERY_MS = 50;
 
-  // bandwidth guard
-  private sentBytesLog: { t: number; n: number }[] = [];
-  private overshootSince: number | null = null;
+const LOOK_EVERY_MS = 500;
+/** Bytes a second that pictures begin with. If the line carries more, they have all they want a few seconds later. */
+const FIRST_ROOM = 40_000;
+const LEAST_ROOM = 1_500;
+/** Whatever the encoder makes of it: more than this a second never goes out for one camera or screen. */
+const CEILING: Record<WabidbVideoSource, number> = { camera: 110_000, screen: 162_500 };
+/** So many of the pictures that were due had to wait: the line carries less. */
+const TOO_MANY_HELD = 0.4;
+const STRAINED_MS = 150;
+/** What somebody said about their line holds this long; they say it again every two seconds. */
+const SAID_LASTS_MS = 8_000;
+const SAY_EVERY_MS = 2_000;
+const NEWCOMER_MS = 4_000;
+/** A camera always sends something, at least once a second. */
+const GONE_MS = 4_000;
+/** Every picture is small for a moment when it begins. Only when that lasts it is worth a word. */
+const SMALL_FOR_MS = 3_000;
+/** The least that everybody else still gets when one person's line is weak: the text on a screen stays readable. */
+const FLOOR: Record<WabidbVideoSource, number> = { camera: roomNeeded(STEPS.camera[3]), screen: roomNeeded(STEPS.screen[2]) };
 
-  // WO-2 diagnostics
-  private framesEncoded = 0;
-  private firstFrameLogged = false;
-
-  private noteEncodeError(): void {
-    const entry = (this.lane.diag.senders[this.source] ??= {
-      framesEncoded: 0,
-      envelopesSent: 0,
-      encodeErrors: 0
-    });
-    entry.encodeErrors++;
-  }
-
-  constructor(source: WabidbVideoSource, lane: WabidbVideoLane) {
-    this.source = source;
-    this.lane = lane;
-    this.ladder = source === 'camera' ? CAMERA_LADDER : SCREEN_LADDER;
-  }
-
-  get isActive(): boolean {
-    return this.active;
-  }
-
-  owns(stream: MediaStream): boolean { return this.sourceStream === stream; }
-
-  async start(stream: MediaStream): Promise<void> {
-    if (this.active) return;
-    this.sourceStream = stream; // own it even while codec/play awaits
-    const check = () => {
-      if (this.stopped) throw new DOMException('Video sender stopped', 'AbortError');
-    };
-    check();
-    const step = this.ladder[0];
-    const selected = await selectVideoConfig(step.width, step.height, step.fps);
-    check();
-    if (!selected) {
-      throw new Error('No supported video codec for WebCodecs encoder');
-    }
-    this.codec = selected.codec;
-    this.encoderConfig = selected.config;
-
-    const VE = (globalThis as any).VideoEncoder;
-    this.encoder = new VE({
-      output: (chunk: any) => this.onEncodedChunk(chunk),
-      error: (e: any) => {
-        this.noteEncodeError();
-        this.lane.onError?.(e instanceof Error ? e : new Error(String(e)));
-      }
-    });
-    this.encoder.configure(this.encoderConfig);
-
-    // Hidden <video> plays the source; we sample it into the canvas.
-    if (typeof document !== 'undefined') {
-      this.videoEl = document.createElement('video');
-      this.videoEl.srcObject = stream;
-      this.videoEl.muted = true;
-      this.videoEl.playsInline = true;
-      await this.videoEl.play().catch(() => undefined);
-      check();
-
-      this.canvas = document.createElement('canvas');
-      this.canvas.width = step.width;
-      this.canvas.height = step.height;
-      this.canvasCtx = this.canvas.getContext('2d');
-    }
-
-    this.frameSeq = 0;
-    this.displayFrame = 0;
-    this.lastKeyFrameAt = 0;
-    this.forceKeyFrame = true;
-    this.active = true;
-    this.startCaptureLoop();
-  }
-
-  private startCaptureLoop(): void {
-    if (!this.videoEl || !this.canvas || !this.canvasCtx) return;
-    const step = this.ladder[this.qualityLevel];
-
-    const captureFrame = () => {
-      if (!this.active || !this.videoEl || !this.canvas || !this.canvasCtx) return;
-      if (!this.lane.canSend()) return;
-      const now = performance.now();
-      // Periodic keyframe (~1s) for seekability / late joiners, plus forced
-      // keyframes after an encoder reconfigure. The relay has no NACK/FEC —
-      // a lost keyframe is unrecoverable until the next one, so 2s meant a
-      // single dropped keyframe froze the receiver for up to 2s (the
-      // "unexplained lag spike" field reports). 1s halves the worst-case
-      // freeze at a few % extra bandwidth, which the wire-byte guard below
-      // already accounts for.
-      const isKeyFrame = this.forceKeyFrame || now - this.lastKeyFrameAt > 1000;
-      if (isKeyFrame) {
-        this.forceKeyFrame = false;
-        this.lastKeyFrameAt = now;
-      }
-
-      try {
-        // Capture the wire seq BEFORE encode(): onEncodedChunk fires
-        // asynchronously, after frameSeq has already advanced.
-        const seq = this.frameSeq;
-        this.pendingSeq = seq;
-        this.canvasCtx.drawImage(this.videoEl, 0, 0, this.canvas.width, this.canvas.height);
-        const vf = new (globalThis as any).VideoFrame(this.canvas, {
-          timestamp: this.displayFrame * Math.round(1_000_000 / step.fps),
-          duration: Math.round(1_000_000 / step.fps)
-        });
-        this.encoder.encode(vf, { keyFrame: isKeyFrame });
-        vf.close();
-        this.framesEncoded++;
-        const entry = (this.lane.diag.senders[this.source] ??= {
-          framesEncoded: 0,
-          envelopesSent: 0,
-          encodeErrors: 0
-        });
-        entry.framesEncoded++;
-        if (!this.firstFrameLogged) {
-          this.firstFrameLogged = true;
-          console.info(
-            `[WabidbVideoLane] first encoded frame (source=${this.source}, codec=${this.codec}, ${this.canvas.width}x${this.canvas.height})`
-          );
-        }
-      } catch (e) {
-        this.noteEncodeError();
-        this.lane.onError?.(e instanceof Error ? e : new Error(String(e)));
-      }
-      this.frameSeq++;
-      this.displayFrame++;
-      this.maybeGuardBandwidth();
-    };
-
-    // Prefer requestVideoFrameCallback for frame-accurate capture.
-    const rvfc = (this.videoEl as any).requestVideoFrameCallback;
-    if (typeof rvfc === 'function') {
-      const tick = () => {
-        if (!this.active) return;
-        captureFrame();
-        this.rvfcHandle = rvfc.call(this.videoEl!, tick);
-      };
-      this.rvfcHandle = rvfc.call(this.videoEl, tick);
-    } else if (typeof requestAnimationFrame !== 'undefined') {
-      const tick = () => {
-        if (!this.active) return;
-        captureFrame();
-        this.rafHandle = requestAnimationFrame(tick);
-      };
-      this.rafHandle = requestAnimationFrame(tick);
-    }
-  }
-
-  private onEncodedChunk(chunk: any): void {
-    if (!this.active || this.stopped || !this.lane.canSend()) return;
-    try {
-      const buffer = new Uint8Array(chunk.byteLength);
-      chunk.copyTo(buffer);
-      const step = this.ladder[this.qualityLevel];
-      const meta = {
-        codec: this.codec,
-        width: this.canvas?.width ?? step.width,
-        height: this.canvas?.height ?? step.height,
-        keyFrame: chunk.type === 'key',
-        source: this.source
-      };
-      // The envelope seq is the PER-STREAM frame sequence (this.pendingSeq,
-      // captured at encode() time), not a lane-wide counter: the
-      // receiver's jitter buffer tracks seq per (user, source) stream. A
-      // shared counter would interleave camera and screen seqs, so a
-      // screen frame arriving after a camera frame would look like a seq
-      // regression and trigger a false "restart" (buffer flush + picture
-      // freeze). frameSeq resets to 0 when the sender restarts, which is
-      // exactly the restart signal the receiver expects.
-      const envelopes = splitFrameIntoChunks(
-        this.lane.sessionId,
-        this.lane.userId,
-        this.pendingSeq,
-        buffer,
-        meta
-      );
-      // Count the ACTUAL wire bytes, not the raw encoded bytes. The guard's
-      // ceiling is a socket-health budget, but the socket carries base64
-      // (+33%) inside a JSON envelope — counting raw bytes made the guard
-      // ~45% blind to real load, so it stepped down only after the socket was
-      // already congested (the 2026-08-27 "heartbeat missed → transport
-      // close" failure mode). Sum the base64 payload lengths (exact wire
-      // size) plus the per-envelope JSON scaffolding.
-      let wireBytes = 0;
-      for (const env of envelopes) {
-        this.lane.socket.emit('wabidb-media', env);
-        wireBytes += env.payload.length + WIRE_ENVELOPE_OVERHEAD_BYTES;
-      }
-      this.sentBytesLog.push({ t: performance.now(), n: wireBytes });
-      const entry = (this.lane.diag.senders[this.source] ??= {
-        framesEncoded: 0,
-        envelopesSent: 0,
-        encodeErrors: 0
-      });
-      entry.envelopesSent += envelopes.length;
-    } catch (e) {
-      this.noteEncodeError();
-      this.lane.onError?.(e instanceof Error ? e : new Error(String(e)));
-    }
-  }
-
-  private maybeGuardBandwidth(): void {
-    const now = performance.now();
-    // keep only the last 1s window
-    this.sentBytesLog = this.sentBytesLog.filter((e) => now - e.t <= 1000);
-    const sent = this.sentBytesLog.reduce((s, e) => s + e.n, 0);
-    const ceil = BANDWIDTH_CEIL_BYTES_PER_SEC[this.source];
-    if (sent > ceil) {
-      if (this.overshootSince == null) this.overshootSince = now;
-      // sustained overshoot > 2s → step down (resolution first, then fps)
-      if (now - this.overshootSince > 2000 && this.qualityLevel < this.ladder.length - 1) {
-        this.stepDownQuality();
-        this.overshootSince = null;
-      }
-    } else {
-      this.overshootSince = null;
-    }
-  }
-
-  private stepDownQuality(): void {
-    this.qualityLevel = Math.min(this.ladder.length - 1, this.qualityLevel + 1);
-    const step = this.ladder[this.qualityLevel];
-    if (this.canvas) {
-      this.canvas.width = step.width;
-      this.canvas.height = step.height;
-    }
-    // Reconfigure encoder at the new resolution/fps; force a keyframe after.
-    const reselect = async () => {
-      const selected = await selectVideoConfig(step.width, step.height, step.fps);
-      if (!selected || this.stopped || !this.active) return;
-      this.codec = selected.codec;
-      this.encoderConfig = selected.config;
-      try {
-        this.encoder.configure(this.encoderConfig);
-        this.forceKeyFrame = true;
-      } catch (e) {
-        this.lane.onError?.(e instanceof Error ? e : new Error(String(e)));
-      }
-    };
-    void reselect();
-  }
-
-  stop(): void {
-    this.stopped = true;
-    this.active = false;
-    if (this.rvfcHandle != null && this.videoEl) {
-      try {
-        (this.videoEl as any).cancelVideoFrameCallback?.(this.rvfcHandle);
-      } catch { /* noop */ }
-      this.rvfcHandle = null;
-    }
-    if (this.rafHandle != null) {
-      cancelAnimationFrame(this.rafHandle);
-      this.rafHandle = null;
-    }
-    if (this.encoder) {
-      try { this.encoder.close(); } catch { /* noop */ }
-      this.encoder = null;
-    }
-    if (this.videoEl) {
-      this.videoEl.srcObject = null;
-      this.videoEl = null;
-    }
-    if (this.sourceStream) {
-      this.sourceStream.getTracks().forEach((t) => t.stop());
-      this.sourceStream = null;
-    }
-    this.canvas = null;
-    this.canvasCtx = null;
-  }
-}
-
-/** WO-2 smoke-remediation counters — surfaced in CallModal's Diag overlay.
- *  Formatting lives in callingWabidb (type-only import keeps the lane's
- *  guarded dynamic import intact). */
+/** Counters for CallModal's Diag overlay and the native smoke checks. Formatting lives in callingWabidb. */
 export interface WabidbVideoSourceDiagnostics {
   framesEncoded: number;
   envelopesSent: number;
@@ -820,83 +165,88 @@ export class WabidbVideoLane {
   readonly sessionId: string;
   readonly userId: string;
   readonly socket: any;
-  readonly onError?: (err: Error) => void;
+  readonly diag: WabidbVideoLaneDiagnostics = { senders: {}, receiver: { envelopesReceived: 0, framesDecoded: 0 } };
   private closed = false;
-  private sendAllowed: () => boolean;
 
-  // Per-source outbound senders. P1: camera and screen run CONCURRENTLY as
-  // independent encoder pipelines (the pre-P1 lane had a single `active`
-  // flag, so whichever source started second silently lost).
-  private senders = new Map<WabidbVideoSource, LaneSender>();
-  private pendingSenders = new Map<WabidbVideoSource, Promise<void>>();
+  // Camera and screen run beside each other, each with an encoder of its own.
+  private readonly senders = new Map<WabidbVideoSource, PictureSender>();
+  private readonly pendingSenders = new Map<WabidbVideoSource, Promise<void>>();
+  private readonly line: CallLine;
+  private stopListening: (() => void) | null = null;
+  private lookedAt = -Infinity;
+  /** Bytes a second for all own pictures together, as far as this line carries them. */
+  private readonly room = new Allowance(FIRST_ROOM, LEAST_ROOM, FIRST_ROOM, 1.25);
+  /** How fast they go out. Nobody knows yet what the line of a new viewer takes, so it begins slowly for each. */
+  private pace = FIRST_ROOM;
+  private purse = 0;
+  private purseAt = 0;
+  private turn = 0;
+  private count = { due: 0, held: 0, since: 0 };
+  private heldUp = false;
+  private readonly smallSince = new Map<WabidbVideoSource, number>();
+  /** What the others said their lines take, by connection, and the least of it; null: nobody said anything. */
+  private readonly said = new Map<string, { room: number; until: number }>();
+  private readonly known = new Set<string>();
+  private limit: number | null = null;
 
-  /** WO-2 counters (senders keyed by source; receiver totals). */
-  readonly diag: WabidbVideoLaneDiagnostics = {
-    senders: {},
-    receiver: { envelopesReceived: 0, framesDecoded: 0 }
-  };
+  private readonly reassembler = new WabidbVideoReassembler();
+  private readonly receivers = new Map<string, PictureReceiver>();
+  private readonly viewer = new PictureViewer();
+  private readonly cameAt = new Map<string, number>();
+  private askedAt = -Infinity;
+  private told = { room: null as number | null, at: -Infinity };
+  private playTimer: ReturnType<typeof setInterval> | null = null;
 
-  // receiver side
-  private reassembler = new WabidbVideoReassembler();
-  private decoders = new Map<string, any>(); // videoStreamKey -> decoder
-  private decoderConfigured = new Map<string, boolean>();
-  private remoteCanvases = new Map<string, HTMLCanvasElement>(); // streamKey -> canvas
-  private remoteCtx = new Map<string, CanvasRenderingContext2D>();
-  private remoteStreams = new Map<string, MediaStream>(); // streamKey -> MediaStream
-  private remoteLastFrameAt = new Map<string, number>();
-
-  // Jitter buffer + loss recovery (receiver). The relay has no NACK/FEC, so
-  // the receiver must (a) absorb arrival jitter with a small playout delay
-  // and (b) recover from lost frames by dropping to the next keyframe.
-  private pendingFrames = new Map<string, PendingFrame[]>(); // streamKey -> buffer
-  private lastDecodedSeq = new Map<string, number>(); // streamKey -> seq
-  private playoutTimer: ReturnType<typeof setInterval> | null = null;
-  /** 0 = decode immediately on arrival (no buffer); >0 = playout delay ms. */
-  private jitterBufferTargetMs: number;
-  /** Flush a keyframe-waiting buffer after this long (see config). */
-  private gapRecoveryTimeoutMs: number;
-
-  constructor(cfg: WabidbVideoLaneConfig) {
+  constructor(private readonly cfg: WabidbVideoLaneConfig) {
     this.sessionId = cfg.sessionId;
     this.viewSessionId = cfg.viewSessionId ?? cfg.sessionId;
     this.userId = cfg.userId;
     this.socket = cfg.socket;
-    this.onError = cfg.onError;
-    this.sendAllowed = cfg.canSend ?? (() => true);
-    this.jitterBufferTargetMs = cfg.jitterBufferTargetMs ?? JITTER_BUFFER_TARGET_MS;
-    this.gapRecoveryTimeoutMs = cfg.gapRecoveryTimeoutMs ?? GAP_RECOVERY_TIMEOUT_MS;
+    this.line = lineOf(cfg.socket);
   }
 
-  canSend(): boolean { return !this.closed && this.sendAllowed(); }
+  canSend(): boolean { return !this.closed && (this.cfg.canSend?.() ?? true); }
 
-  get isActive(): boolean {
-    return this.senders.size > 0;
+  get isActive(): boolean { return this.senders.size > 0; }
+
+  get activeSources(): WabidbVideoSource[] { return [...this.senders.keys()]; }
+
+  /** The room is open: the line is measured from now on, and whoever has a picture sends it whole. */
+  begin(): void {
+    if (this.closed || this.stopListening) return;
+    this.stopListening = this.line.listen(() => this.goOn());
+    this.askFull();
   }
 
-  get activeSources(): WabidbVideoSource[] {
-    return Array.from(this.senders.keys());
+  /** Somebody came. An older app, or one that only listens, cannot ask for a full picture: they get one when they had time to connect. */
+  somebodyCame(): void {
+    setTimeout(() => { for (const sender of this.senders.values()) sender.askedForFull(NEWCOMER_MS - 500); }, NEWCOMER_MS);
   }
+
+  private say(words: Partial<WabidbMediaEnvelope>): void {
+    if (this.canSend()) this.socket.emit('wabidb-media', {
+      sessionId: this.sessionId, userId: this.userId, kind: 'video', seq: 0, payload: '', ended: true, ...words
+    });
+  }
+
+  private readonly fail = (error: unknown): void => { this.cfg.onError?.(error instanceof Error ? error : new Error(String(error))); };
 
   // --------------------------------------------------------------------------
-  // Sender
+  // Sending
   // --------------------------------------------------------------------------
 
   async startLocalVideo(source: WabidbVideoSource, stream: MediaStream): Promise<void> {
-    if (this.closed) {
+    const refuse = (error: Error) => {
       stream.getTracks().forEach(track => track.stop());
-      throw new DOMException('Video lane closed', 'AbortError');
-    }
-    if (!hasWebCodecs()) {
-      stream.getTracks().forEach(track => track.stop());
-      const err = new Error('WebCodecs not available in this browser — video lane disabled');
-      this.onError?.(err);
-      throw err;
-    }
-    if (!ensureVideoCodecGlDisplay()) {
-      stream.getTracks().forEach(track => track.stop());
-      const err = new Error('Video is unavailable: this webview has no graphics context for video codecs');
-      this.onError?.(err);
-      throw err;
+      return error;
+    };
+    if (this.closed) throw refuse(new DOMException('Video lane closed', 'AbortError'));
+    if (!hasWebCodecs() || !ensureVideoCodecGlDisplay()) {
+      const error = refuse(new Error(hasWebCodecs()
+        ? 'Video is unavailable: this webview has no graphics context for video codecs'
+        : 'WebCodecs not available in this browser — video lane disabled'));
+      this.fail(error);
+      throw error;
     }
     if (this.senders.get(source)?.owns(stream)) {
       await this.pendingSenders.get(source);
@@ -906,7 +256,8 @@ export class WabidbVideoLane {
     // still selecting a codec. An old finally may not remove its replacement.
     const replaces = this.senders.has(source);
     this.stopLocalVideoSource(source, false);
-    const sender = new LaneSender(source, this);
+    const first = stepFor(source, shareOf(source, this.room.value, [...this.senders.keys(), source]));
+    const sender = new PictureSender(source, this.host, first);
     this.senders.set(source, sender);
     const pending = sender.start(stream);
     this.pendingSenders.set(source, pending);
@@ -914,43 +265,147 @@ export class WabidbVideoLane {
       await pending;
       if (this.closed || this.senders.get(source) !== sender) throw new DOMException('Video sender superseded', 'AbortError');
       setLocalPreview(this, source, stream);
-    } catch (err) {
+    } catch (error) {
       sender.stop();
       if (this.senders.get(source) === sender) this.senders.delete(source);
-      if (replaces && !this.senders.has(source)) this.sayEnded(source); // nothing follows the earlier picture
-      this.onError?.(err instanceof Error ? err : new Error(String(err)));
-      throw err;
+      if (replaces && !this.senders.has(source)) this.say({ source }); // nothing follows the earlier picture
+      this.fail(error);
+      throw error;
     } finally {
       if (this.pendingSenders.get(source) === pending) this.pendingSenders.delete(source);
     }
   }
 
-  private sayEnded(source: WabidbVideoSource): void {
-    if (this.canSend()) this.socket.emit('wabidb-media', {
-      sessionId: this.sessionId, userId: this.userId, kind: 'video', source, seq: 0, payload: '', ended: true
-    });
+  private readonly host: PictureSenderHost = (lane => ({
+    get sessionId() { return lane.sessionId; },
+    get userId() { return lane.userId; },
+    canSend: () => lane.canSend(),
+    // Small enough that a word behind it does not wait long, on this line and on that of the weakest viewer.
+    pieceSize: () => Math.max(1_500, Math.min(lane.line.piece, Math.floor((lane.limit || Infinity) / 10))),
+    lineIsFull: () => lane.line.tight,
+    goOn: () => lane.goOn(),
+    say: words => lane.say(words),
+    fail: error => lane.fail(error),
+    count: (source, what) => { lane.countersOf(source)[what]++; }
+  }))(this);
+
+  private countersOf(source: WabidbVideoSource): WabidbVideoSourceDiagnostics {
+    return this.diag.senders[source] ??= { framesEncoded: 0, envelopesSent: 0, encodeErrors: 0 };
   }
 
   /** Stop exactly one outbound feed; the other keeps running. */
   stopLocalVideoSource(source: WabidbVideoSource, tell = true): void {
     const sender = this.senders.get(source);
     if (!sender) return;
-    if (tell) this.sayEnded(source);
+    if (tell) this.say({ source });
     this.senders.delete(source);
     this.pendingSenders.delete(source);
+    this.smallSince.delete(source);
+    if (!sender.step) this.cfg.onPaused?.(source, false);
     sender.stop();
     setLocalPreview(this, source, null);
+    tellTrouble(this, `own:${source}`, null);
   }
 
   /** Compatibility: stop every outbound feed. */
   stopLocalVideo(): void {
-    for (const source of Array.from(this.senders.keys())) {
-      this.stopLocalVideoSource(source);
+    for (const source of this.activeSources) this.stopLocalVideoSource(source);
+  }
+
+  /** There may be room on the line again, or time has passed. */
+  private goOn(): void {
+    if (this.closed) return;
+    const now = performance.now();
+    this.pump(now);
+    if (now - this.lookedAt < LOOK_EVERY_MS) return;
+    this.lookedAt = now;
+    this.lookAtMine(now);
+    this.lookAtOthers(now);
+  }
+
+  /** Sends pieces of pictures while there is room for them: on the own line, and on that of the weakest viewer. */
+  private pump(now: number): void {
+    let waiting = [...this.senders.values()].filter(sender => sender.waiting.length);
+    if (!waiting.length) return;
+    if (!this.canSend()) {
+      for (const sender of waiting) sender.drop();
+      return;
+    }
+    if (this.limit === 0) return;
+    const perSecond = Math.min(this.pace, (this.limit ?? Infinity) * 1.2);
+    this.purse = Math.min(perSecond / 4, this.purse + perSecond * (now - this.purseAt) / 1000);
+    this.purseAt = now;
+    while (this.purse > 0 && waiting.length) {
+      const sender = waiting[this.turn++ % waiting.length];
+      const piece = sender.waiting[0], bytes = piece.payload.length + PIECE_WORDS;
+      if (!this.line.hasRoom(bytes)) return;
+      sender.waiting.shift();
+      piece.at = Math.round(now);
+      this.socket.emit('wabidb-media', piece);
+      this.line.took(bytes);
+      this.purse -= bytes;
+      this.countersOf(sender.source).envelopesSent++;
+      waiting = waiting.filter(one => one.waiting.length);
     }
   }
 
+  /** How big the own pictures may be now. */
+  private lookAtMine(now: number): void {
+    const live = this.activeSources;
+    if (!live.length) return;
+    this.limit = this.limitOf(live, now);
+    this.pace = Math.min(this.pace * 2, live.reduce((sum, source) => sum + CEILING[source], 0));
+    const { count } = this;
+    for (const sender of this.senders.values()) {
+      count.due += sender.due;
+      count.held += sender.held;
+      sender.due = sender.held = 0;
+    }
+    // A picture a second says little in half a second: count until there are a few.
+    if (count.due >= 4 || now - count.since > 2_000) {
+      this.heldUp = count.held > count.due * TOO_MANY_HELD;
+      this.count = { due: 0, held: 0, since: now };
+    }
+    this.room.most = live.reduce((sum, source) => sum + roomUsed(source), 0);
+    this.room.look(now, this.heldUp || this.line.late() > STRAINED_MS ? 1 : 0, this.line.tight ? this.line.carries : undefined);
+    if (this.limit === 0) return; // everything stands still for a moment and goes on as it was
+    for (const [source, sender] of this.senders) {
+      const own = stepFor(source, shareOf(source, this.room.value, live), sender.step);
+      const plan = own && this.limited(source, live, own, sender.step);
+      if (!plan !== !sender.step) this.cfg.onPaused?.(source, !plan);
+      sender.use(plan);
+      const weak = this.lasting(source, weaknessOf(source, sender.step), now);
+      sender.weak = weak === 'off' ? null : weak;
+      // When it is small for somebody else's line, this person has nothing to do about it.
+      tellTrouble(this, `own:${source}`, weaknessOf(source, own?.step ?? null) ? weak : null);
+    }
+  }
+
+  /** The weak line of somebody else makes a picture small at most: whether there is one is for this line to say. */
+  private limited(source: WabidbVideoSource, live: WabidbVideoSource[], own: PicturePlan, before: PicturePlan['step'] | null): PicturePlan {
+    if (this.limit === null || this.limit >= this.room.value) return own;
+    const smallest = STEPS[source][STEPS[source].length - 1];
+    return stepFor(source, shareOf(source, this.limit, live), before) ?? { step: smallest, kilobits: smallest.least };
+  }
+
+  private lasting(source: WabidbVideoSource, weak: PictureWeakness | null, now: number): PictureWeakness | null {
+    if (!weak) { this.smallSince.delete(source); return null; }
+    if (!this.smallSince.has(source)) this.smallSince.set(source, now);
+    return weak !== 'small' || now - this.smallSince.get(source)! >= SMALL_FOR_MS ? weak : null;
+  }
+
+  private limitOf(live: WabidbVideoSource[], now: number): number | null {
+    let least = Infinity;
+    for (const [from, { room, until }] of this.said) {
+      if (until < now) this.said.delete(from);
+      else least = Math.min(least, room);
+    }
+    if (least === Infinity) return null;
+    return this.cfg.shared ? Math.max(least, live.reduce((sum, source) => sum + FLOOR[source], 0)) : least;
+  }
+
   // --------------------------------------------------------------------------
-  // Receiver
+  // Receiving
   // --------------------------------------------------------------------------
 
   /** Called by WabidbMediaRelay for every inbound `wabidb-media` message. */
@@ -965,288 +420,123 @@ export class WabidbVideoLane {
       : env.userId === this.userId;
     if (isSelf) return;
     this.diag.receiver.envelopesReceived++;
-    if (env.ended) {
-      // Without this the last picture would stay on screen.
-      if (env.source) this.stopRemoteUser(env.userId, env.source);
-      return;
-    }
-    const reassembled = this.reassembler.push(env);
-    if (reassembled) {
-      this.enqueueFrame(videoStreamKey(env.userId, reassembled.source), reassembled);
-    }
-  }
-
-  // --------------------------------------------------------------------------
-  // Jitter buffer + loss recovery
-  // --------------------------------------------------------------------------
-
-  /**
-   * Buffer a reassembled frame for delayed, in-order playout. Handles the
-   * three arrival cases:
-   *  - in-order (seq == last+1) or first frame: append, start playout.
-   *  - a gap (seq > last+1): a frame was lost on the wire. Deltas after it
-   *    are undecodable until a keyframe — keep buffering (keyframes arrive
-   *    ~1s apart) and let the playout loop force-flush on timeout.
-   *  - a restart (seq <= last, sender re-encoded from seq 0): reset state.
-   */
-  private enqueueFrame(streamKey: string, frame: ReassembledFrame): void {
-    // The guard must precede every decoder call: without a GL display
-    // WebKitGTK aborts the web process instead of reporting an error.
-    if (!hasWebCodecs() || !ensureVideoCodecGlDisplay()) return;
-    const last = this.lastDecodedSeq.get(streamKey);
-    const isRestart = last != null && frame.seq <= last;
-    if (isRestart) {
-      // Sender restarted its encoder (new stream from seq 0) — or a very
-      // late duplicate. Either way the pending buffer belongs to the old
-      // stream: drop it and start fresh. Also clear the reassembler's
-      // stream so a lingering PARTIAL chunk-set (a frame whose chunks were
-      // lost) can't merge with a new frame that wraps back to the same seq.
-      this.reassembler.clearStream(...splitStreamKey(streamKey));
-      this.pendingFrames.set(streamKey, []);
-      this.lastDecodedSeq.delete(streamKey);
-      this.decoderConfigured.delete(streamKey); // codec/dims may have changed
-    }
-    if (this.jitterBufferTargetMs === 0) {
-      // No playout delay: decode immediately on arrival (pre-buffer
-      // behavior — also the mode the test suite runs in).
-      this.pushToDecoder(streamKey, frame);
-      return;
-    }
-    // A restart always begins with a forced keyframe — decode it
-    // immediately so the picture recovers without waiting on the buffer.
-    if (isRestart && frame.keyFrame) {
-      this.pushToDecoder(streamKey, frame);
-      return;
-    }
-    this.bufferFrame(streamKey, frame);
-  }
-
-  private bufferFrame(streamKey: string, frame: ReassembledFrame): void {
-    const buffer = this.pendingFrames.get(streamKey) ?? [];
-    buffer.push({ ...frame, enqueuedAt: performance.now() });
-    // Bound the buffer: if we're far behind (a burst after a stall), drop
-    // the OLDEST frames — keeping the newest keeps the picture current.
-    const maxFrames = 24;
-    while (buffer.length > maxFrames) buffer.shift();
-    this.pendingFrames.set(streamKey, buffer);
-    this.ensurePlayoutLoop();
-  }
-
-  /** One shared timer drains every buffered stream on a fixed cadence. */
-  private ensurePlayoutLoop(): void {
-    if (this.playoutTimer != null || this.closed) return;
-    this.playoutTimer = globalThis.setInterval(() => this.playoutTick(), PAYOUT_TICK_MS);
-  }
-
-  private playoutTick(): void {
-    if (this.closed) return;
     const now = performance.now();
-    for (const [streamKey, buffer] of this.pendingFrames) {
-      if (!buffer.length) {
-        this.pendingFrames.delete(streamKey);
-        continue;
-      }
-      const last = this.lastDecodedSeq.get(streamKey);
-      const oldest = buffer[0];
-      // A keyframe is ALWAYS decodable — so if one is buffered, playout
-      // resumes from it immediately (this is how a lost frame recovers:
-      // the next keyframe, ~1s away, is the recovery point). A delta is
-      // only decodable when it continues the last decoded seq; otherwise
-      // a frame was lost before it (or we joined mid-stream) and we wait
-      // for the next keyframe. Past the timeout with no keyframe, flush
-      // and hold the last good frame instead of waiting indefinitely.
-      const undecodable = !oldest.keyFrame
-        && (last == null || oldest.seq > last + 1);
-      if (undecodable) {
-        // A keyframe may already be sitting further back in the buffer —
-        // everything before it is undecodable, so drop the stale head now
-        // (recovery happens next tick, no need to wait for the timeout).
-        const keyIdx = buffer.findIndex((f) => f.keyFrame);
-        if (keyIdx > 0) {
-          buffer.splice(0, keyIdx);
-          continue;
-        }
-        if (now - oldest.enqueuedAt > this.gapRecoveryTimeoutMs) {
-          buffer.length = 0;
-          this.pendingFrames.delete(streamKey);
-        }
-        continue;
-      }
-
-      // If the NEWEST frame is already past the hard cap, playout is far
-      // behind (decoder slower than the wire, or a long stall). Drop
-      // everything but the newest so the picture snaps to current instead
-      // of playing back a long backlog.
-      if (now - buffer[buffer.length - 1].enqueuedAt > JITTER_BUFFER_MAX_MS) {
-        while (buffer.length > 1) buffer.shift();
-      }
-
-      // Release frames whose target time has passed, in seq order. Target =
-      // enqueue time + a small playout delay, so a burst of frames arriving
-      // together spreads over the delay window instead of all decoding at
-      // once (which is what made arrival jitter visible as stutter).
-      // Only a keyframe or the exact next delta is decodable — anything
-      // else means a gap; stop and let the undecodable path above wait for
-      // the next keyframe.
-      while (buffer.length) {
-        const f = buffer[0];
-        const cur = this.lastDecodedSeq.get(streamKey);
-        if (!f.keyFrame && (cur == null || f.seq !== cur + 1)) break;
-        if (this.jitterBufferTargetMs > 0 && now < f.enqueuedAt + this.jitterBufferTargetMs) break;
-        buffer.shift();
-        this.pushToDecoder(streamKey, f);
-      }
-      if (!buffer.length) this.pendingFrames.delete(streamKey);
+    if (env.ended) {
+      this.hear(env, String(raw.senderSocket ?? env.userId), now);
+      return;
     }
+    const key = videoStreamKey(env.userId, env.source);
+    this.viewer.piece(key, env.at, env.payload.length + PIECE_WORDS, now);
+    this.cameAt.set(key, now);
+    tellTrouble(this, key, env.weak ?? null);
+    const frame = this.reassembler.push(env);
+    if (!frame) return;
+    this.receiverOf(key, env).push(frame, now);
+    this.keepPlaying();
   }
 
-  /** Configure (once) and feed one frame to the stream's decoder. */
-  private pushToDecoder(streamKey: string, frame: ReassembledFrame): void {
-    let decoder = this.decoders.get(streamKey);
-    const needConfig = !this.decoderConfigured.get(streamKey) && frame.codec;
-    if (!decoder) {
-      const VD = (globalThis as any).VideoDecoder;
-      decoder = new VD({
-        output: (vf: any) => {
-          if (this.closed || this.decoders.get(streamKey) !== decoder) { vf.close(); return; }
-          this.onDecodedFrame(streamKey, vf);
-        },
-        error: (e: any) => {
-          // A decode error means the stream state is corrupt (typically a
-          // delta fed without its keyframe). Recover: drop the pending
-          // buffer so the next keyframe starts a clean stream.
-          this.onError?.(e instanceof Error ? e : new Error(String(e)));
-          const buffer = this.pendingFrames.get(streamKey);
-          if (buffer) {
-            this.pendingFrames.delete(streamKey);
-          }
-          this.lastDecodedSeq.delete(streamKey);
-          this.decoderConfigured.delete(streamKey);
-          try { decoder.close(); } catch { /* noop */ }
-          this.decoders.delete(streamKey);
-        }
-      });
-      this.decoders.set(streamKey, decoder);
+  /** Words about a picture, or to whoever sends one. */
+  private hear(env: WabidbMediaEnvelope, from: string, now: number): void {
+    if (env.source) {
+      if (env.goesOn) return;
+      // Without this the last picture would stay on screen.
+      this.stopRemoteUser(env.userId, env.source);
+      if (env.why) tellTrouble(this, videoStreamKey(env.userId, env.source), 'off');
+      return;
     }
-    if (needConfig) {
-      try {
-        // VideoDecoderConfig names these codedWidth/codedHeight. Chromium decodes VP8
-        // without them; WebKitGTK reports "Decode error" on every frame.
-        decoder.configure({ codec: frame.codec, codedWidth: frame.width || 640, codedHeight: frame.height || 360 });
-        this.decoderConfigured.set(streamKey, true);
-      } catch (e) {
-        this.onError?.(e instanceof Error ? e : new Error(String(e)));
-        return;
-      }
+    if (env.ask) {
+      if (!this.known.has(from)) this.pace = FIRST_ROOM;
+      this.known.add(from);
+      for (const [source, sender] of this.senders) if (!env.of || env.of === videoStreamKey(this.userId, source)) sender.askedForFull();
     }
-    try {
-      const chunk = new (globalThis as any).EncodedVideoChunk({
-        type: frame.keyFrame ? 'key' : 'delta',
-        timestamp: (this.remoteLastFrameAt.get(streamKey) ?? 0),
-        data: frame.frame
-      });
-      decoder.decode(chunk);
-      this.lastDecodedSeq.set(streamKey, frame.seq);
-    } catch (e) {
-      this.onError?.(e instanceof Error ? e : new Error(String(e)));
-    }
+    if (env.room !== undefined) this.said.set(from, { room: env.room, until: now + SAID_LASTS_MS });
   }
 
-  private onDecodedFrame(streamKey: string, vf: any): void {
-    this.diag.receiver.framesDecoded++;
-    let canvas = this.remoteCanvases.get(streamKey);
-    let ctx = this.remoteCtx.get(streamKey);
-    if (!canvas && typeof document !== 'undefined') {
-      canvas = document.createElement('canvas');
-      const w = vf.codedWidth || 640;
-      const h = vf.codedHeight || 360;
-      canvas.width = w;
-      canvas.height = h;
-      ctx = canvas.getContext('2d');
-      this.remoteCanvases.set(streamKey, canvas);
-      this.remoteCtx.set(streamKey, ctx!);
-      this.exposeRemoteStream(streamKey, canvas);
-    }
-    if (canvas && ctx) {
-      try {
-        ctx.drawImage(vf, 0, 0, canvas.width, canvas.height);
-      } catch { /* noop */ }
-    }
-    try { vf.close(); } catch { /* noop */ }
-    this.remoteLastFrameAt.set(streamKey, (this.remoteLastFrameAt.get(streamKey) ?? 0) + 1);
+  private receiverOf(key: string, env: WabidbMediaEnvelope): PictureReceiver {
+    let receiver = this.receivers.get(key);
+    if (!receiver) this.receivers.set(key, receiver = new PictureReceiver({
+      waitMs: this.cfg.jitterBufferTargetMs ?? SHOWN_AFTER_MS,
+      giveUpMs: this.cfg.gapRecoveryTimeoutMs ?? GAP_RECOVERY_MS,
+      needFull: () => this.askFull(key),
+      forgetPieces: () => this.reassembler.clearStream(env.userId, env.source),
+      show: stream => setWabidbRemoteVideoStream(key, stream, this, this.viewSessionId),
+      countDecoded: () => { this.diag.receiver.framesDecoded++; },
+      fail: this.fail
+    }));
+    return receiver;
   }
 
-  private exposeRemoteStream(streamKey: string, canvas: HTMLCanvasElement): void {
-    let stream = this.remoteStreams.get(streamKey);
-    if (!stream) {
-      // 2026-08-27 round 5: ALWAYS capture the decode canvas. The previous
-      // "lighter" path preferred a MediaStreamTrackGenerator on Chromium, but
-      // its `writable` end was never connected to anything — the exposed track
-      // received zero frames and every remote video tile rendered black on
-      // Chrome/Edge (the 2026-08-26 "picked a window, nothing rendered" and
-      // 2026-08-27 "call renders, screenshare doesn't" reports; Firefox lacks
-      // the constructor, took this canvas path, and worked — hence "one-way").
-      // onDecodedFrame paints every decoded frame into this canvas, so
-      // captureStream(15) always carries live pixels.
-      if (typeof (canvas as any).captureStream === 'function') {
-        stream = (canvas as any).captureStream(15);
-      }
-      if (stream) {
-        this.remoteStreams.set(streamKey, stream);
-        setWabidbRemoteVideoStream(streamKey, stream, this, this.viewSessionId);
-      }
+  /** Asks for a full picture, at most once a second. */
+  private askFull(of?: string): void {
+    const now = performance.now();
+    if (now - this.askedAt < 1_000 || !this.canSend()) return;
+    this.askedAt = now;
+    this.say({ ask: 'full', of });
+  }
+
+  /** One timer for all pictures that wait to be shown. */
+  private keepPlaying(): void {
+    if (this.playTimer !== null || this.closed || ![...this.receivers.values()].some(receiver => receiver.isWaiting)) return;
+    this.playTimer = globalThis.setInterval(() => {
+      const now = performance.now();
+      for (const receiver of this.receivers.values()) receiver.play(now);
+      if (![...this.receivers.values()].some(receiver => receiver.isWaiting)) this.stopPlaying();
+    }, PLAY_EVERY_MS);
+  }
+
+  private stopPlaying(): void {
+    if (this.playTimer !== null) globalThis.clearInterval(this.playTimer);
+    this.playTimer = null;
+  }
+
+  /** Whether the pictures of the others come through, and what may come of them. */
+  private lookAtOthers(now: number): void {
+    if (!this.cameAt.size && this.told.room === null) return;
+    for (const [key, receiver] of this.receivers) if (key.endsWith(':screen')) receiver.paintAgain(now);
+
+    const room = this.viewer.look(now, this.line.measured ? this.line.late() : null);
+    const people = new Set([...this.cameAt.keys()].map(key => splitStreamKey(key)[0])).size;
+    const each = room === null ? null : Math.round(room / Math.max(1, people));
+    // At once when it stops or goes on, otherwise now and then.
+    const pause = !each !== !this.told.room || (each === null) !== (this.told.room === null) ? 0 : each === this.told.room ? SAY_EVERY_MS : 1_000;
+    if ((each !== null || this.told.room !== null) && now - this.told.at >= pause) {
+      this.say({ room: each ?? PLENTY });
+      this.told = { room: each, at: now };
+    }
+
+    for (const [key, at] of this.cameAt) {
+      if (this.viewer.holding) { if (now - at > 1_000) tellTrouble(this, key, 'still'); }
+      else if (now - at > GONE_MS && key.endsWith(':camera')) tellTrouble(this, key, 'gone');
     }
   }
 
   /** Stop decoding/exposing one remote feed (`stableUserId` + optional source). */
   stopRemoteUser(rawUserId: string, source?: WabidbVideoSource): void {
-    if (source) {
-      const key = videoStreamKey(rawUserId, source);
-      this.teardownRemoteStream(key);
-      return;
-    }
-    for (const key of Array.from(this.decoders.keys())) {
-      if (key.startsWith(`${stableUserPrefix(rawUserId)}:`)) this.teardownRemoteStream(key);
-    }
+    const keys = source ? [videoStreamKey(rawUserId, source)] : this.pictures().filter(key => key.startsWith(`${stableUserPrefix(rawUserId)}:`));
+    for (const key of keys) this.forgetPicture(key);
   }
 
-  private teardownRemoteStream(streamKey: string): void {
-    const decoder = this.decoders.get(streamKey);
-    if (decoder) {
-      try { decoder.close(); } catch { /* noop */ }
-      this.decoders.delete(streamKey);
-    }
-    this.decoderConfigured.delete(streamKey);
-    this.reassembler.clearStream(...splitStreamKey(streamKey));
-    this.remoteCanvases.delete(streamKey);
-    this.remoteCtx.delete(streamKey);
-    this.remoteLastFrameAt.delete(streamKey);
-    this.pendingFrames.delete(streamKey);
-    this.lastDecodedSeq.delete(streamKey);
-    const stream = this.remoteStreams.get(streamKey);
-    if (stream) {
-      stream.getTracks().forEach((t) => t.stop());
-      this.remoteStreams.delete(streamKey);
-    }
-    setWabidbRemoteVideoStream(streamKey, null, this, this.viewSessionId);
+  /** Every picture of somebody else that anything is known about. */
+  private pictures(): string[] {
+    return [...new Set([...this.receivers.keys(), ...this.cameAt.keys(), ...(troubles.get(this)?.keys() ?? [])])].filter(key => !key.startsWith('own:'));
+  }
+
+  private forgetPicture(key: string): void {
+    this.receivers.get(key)?.close();
+    this.receivers.delete(key);
+    this.cameAt.delete(key);
+    this.viewer.forget(key);
+    this.reassembler.clearStream(...splitStreamKey(key));
+    setWabidbRemoteVideoStream(key, null, this, this.viewSessionId);
+    tellTrouble(this, key, null);
   }
 
   stopAll(): void {
     this.closed = true;
     this.stopLocalVideo();
-    for (const streamKey of Array.from(this.decoders.keys())) {
-      this.teardownRemoteStream(streamKey);
-    }
-    // Buffered frames for streams that never got a decoder (late-join
-    // waiting on a keyframe) — drop them and stop the playout loop.
-    this.pendingFrames.clear();
-    this.lastDecodedSeq.clear();
-    if (this.playoutTimer != null) {
-      globalThis.clearInterval(this.playoutTimer);
-      this.playoutTimer = null;
-    }
+    for (const key of this.pictures()) this.forgetPicture(key);
+    this.stopPlaying();
+    this.stopListening?.();
+    this.stopListening = null;
   }
 }
-
-// Re-export for callers that need a base64 helper.
-export { bytesToBase64, base64ToBytes };

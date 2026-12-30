@@ -1368,7 +1368,14 @@
     "route_server": "A través de este servidor",
     "route_direct": "Directa (entre pares)",
     "empty_title": "No estás en una llamada",
-    "empty_body": "Únete a una sala de voz desde la barra lateral o desde la lista de abajo."
+    "empty_body": "Únete a una sala de voz desde la barra lateral o desde la lista de abajo.",
+    "camera_no_relay": "Tu cámara no se pudo conectar. La llamada sigue sin ella.",
+    "camera_stopped": "Tu cámara se detuvo y ahora está apagada.",
+    "picture_small": "Conexión débil",
+    "picture_still": "Conexión débil: imagen fija",
+    "picture_off": "Conexión débil: sin imagen",
+    "picture_gone": "No llega ninguna imagen",
+    "picture_off_own": "Conexión débil: tu imagen está apagada para que pase la voz. Vuelve sola."
   },
   "activity": {
     "all": "Todo",

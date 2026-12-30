@@ -247,6 +247,7 @@ export class WabidbMediaRelay {
   private lastRenderedAt = new Map<string, number>();
   private localStream: MediaStream | null = null;
   private screenStream: MediaStream | null = null;
+  private screenAudioPaused = false;
   private roomReady = false;
   private onSocketDisconnect = () => { void this.setRoomReady(false); };
   private micCapture: Pick<RelayAudioCapture, 'start' | 'stop'> = new RelayAudioCapture();
@@ -566,7 +567,7 @@ export class WabidbMediaRelay {
   }
 
   private emitAudio(data: Uint8Array, seq: number, source?: 'screen'): void {
-    if (!this.isActive || !this.roomReady || this.socket.connected === false) return;
+    if (!this.isActive || !this.roomReady || this.socket.connected === false || (source && this.screenAudioPaused)) return;
     this.socket.emit('wabidb-media', {
       sessionId: this.sessionId, userId: this.userId, kind: 'audio',
       ...(source ? { source } : {}), seq, payload: arrayBufferToBase64(data)
@@ -594,6 +595,11 @@ export class WabidbMediaRelay {
       return;
     }
     await this.screenCapture.start(this.audioContext, track, (data, seq) => this.emitAudio(data, seq, 'screen'));
+  }
+
+  /** The sound of a shared screen is as much as a voice: it waits while the line has no room for the screen itself. */
+  pauseScreenAudio(paused: boolean): void {
+    this.screenAudioPaused = paused;
   }
 
   async stopScreenAudioCapture(): Promise<void> {
