@@ -123,12 +123,14 @@ declare global {
 		/**
 		 * Asks for the app's files, or only for its text in the language in use, and is done when all have
 		 * arrived. Import them afterwards. Call it again after a failure (the script in src/app.html; only
-		 * in a static build that comes from a server).
+		 * in a static build that comes from a server). `tell` hears how many of the bytes have arrived.
 		 */
-		__wabiFetchApp?: () => Promise<unknown>;
+		__wabiFetchApp?: (tell?: (here: number, all: number) => void) => Promise<unknown>;
 		__wabiFetchText?: () => Promise<unknown>;
 		/** The same for what plays a flow map, or also for the windows that make and send one. */
 		__wabiFetchFlow?: (windows?: boolean) => Promise<unknown>;
+		/** Done when the stylesheets of the page are here: the start screen does not wait for them. */
+		__wabiLook?: () => Promise<unknown>;
 		__enterReconnectMode?: () => void;
 		__WABI_BOOT_BRAND__?: BootBrandSnapshot;
 		/** Server-stamped brand injected into index.html by wabi-server. */

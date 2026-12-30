@@ -36,8 +36,7 @@ const roster: SignedCommunityRoster = {
 
 const dependencies: ReconnectDependencies = {
 	getServerUrl: () => activeUrl,
-	setConfiguredServerUrl: (url) => { activeUrl = url; return url; },
-	getConfiguredServerRememberPreference: () => true,
+	moveToServerAddress: (url) => { activeUrl = url; },
 	authSessionGeneration: (url) => generations.get(url ?? activeUrl) ?? 0,
 	getAuthToken: (url) => tokens.get(url ?? activeUrl) ?? null,
 	getStoredDbUserId: (url) => accounts.get(url ?? activeUrl) ?? null,

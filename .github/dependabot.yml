@@ -1,13 +1,40 @@
+# The robot opened one pull request for every single update, and each one starts about 30 jobs.
+# So once a week it brings one for everything small, one for all fonts, and the big jumps one by one.
+# - A big jump is a new first number. For a Rust package below 1.0 a new second number counts as one
+#   too (0.20 to 0.21), because it may break things.
+# - At most two are open for each of the two lists. Two big jumps that are left lying hold up the rest,
+#   and a package gets no small updates while a big jump of it is waiting.
+# - It doesn't bring its pull requests up to date by itself when main moves, because that starts all
+#   jobs again. Comment `@dependabot rebase` when one is wanted.
+# - This file orders the ordinary updates. Repairs of security holes have a switch of their own in the
+#   settings of the repository. They come at once and one by one, and the limit does not count them.
 version: 2
 updates:
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+      day: "sunday"
+      time: "20:00"
+      timezone: "Etc/UTC"
+    open-pull-requests-limit: 2
+    rebase-strategy: "disabled"
+    groups:
+      small:
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: "npm"
     directory: "/frontend"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 10
+      day: "sunday"
+      time: "20:00"
+      timezone: "Etc/UTC"
+    open-pull-requests-limit: 2
+    rebase-strategy: "disabled"
+    groups:
+      # They all come from one project and get a new first number together: 26 of them in December 2026.
+      fonts:
+        patterns: ["@fontsource/*", "@fontsource-variable/*"]
+      small:
+        update-types: ["minor", "patch"]

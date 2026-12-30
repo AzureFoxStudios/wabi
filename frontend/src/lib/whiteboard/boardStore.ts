@@ -30,7 +30,8 @@ import {
 	stepChanges,
 	type BoardDocument
 } from './boardUndo';
-import { confirmOwn, mergeOwn, noteOthers, noteOwn, tellOwn, type OwnChanges, type SharedBoard } from './boardOwn';
+import { confirmOwn, mergeOwn, noteOthers, noteOwn, tellOwn, wouldLose as losesOwn, type OwnChanges, type SharedBoard } from './boardOwn';
+import { bytesOf, bytesOfList, bytesOfOne } from './boardSize';
 import * as elemOps from './boardElements';
 import * as layerOps from './boardLayerOps';
 import * as selOps from './boardSelection';
@@ -150,9 +151,12 @@ export function setPatchListener(fn: PatchListener | null): void {
 	}
 }
 
+/** What is told while a change is still being made waits here until the board has it. */
+let _telling: Array<[PatchType, unknown]> | null = null;
+
 function notifyPatch(type: PatchType, payload: unknown): void {
-	const listener = _patchListeners.get(_activeBoardId);
-	if (listener) listener(type, payload);
+	if (_telling) _telling.push([type, payload]);
+	else _patchListeners.get(_activeBoardId)?.(type, payload);
 }
 
 function toState(s: BoardState): elemOps.BoardState & layerOps.BoardState & selOps.BoardState & vpOps.BoardState {
@@ -165,11 +169,18 @@ function fromState(s: BoardState, partial: Partial<BoardState>): BoardState {
 
 /** A change this person makes. It is kept apart until the server has confirmed it. */
 function change(make: (s: BoardState) => BoardState, store = activeStore()): void {
-	store.update((s) => {
-		const next = make(s);
-		const own = noteOwn(s.own, s, next, s.ownAt + 1);
-		return next === s ? s : { ...next, own, ownAt: s.ownAt + 1, isDirty: own.size > 0 };
-	});
+	const before = _telling, told: Array<[PatchType, unknown]> = [];
+	_telling = told;
+	try {
+		store.update((s) => {
+			const next = make(s);
+			const own = noteOwn(s.own, s, next, s.ownAt + 1);
+			return next === s ? s : { ...next, own, ownAt: s.ownAt + 1, isDirty: own.size > 0 };
+		});
+	} finally {
+		_telling = before;
+	}
+	for (const [type, payload] of told) notifyPatch(type, payload);
 }
 
 function loadDocument(doc: BoardDocument): void {
@@ -565,13 +576,12 @@ function getDocument(): BoardDocument {
 	};
 }
 
-function getSnapshotDocument(boardId = _activeBoardId): WhiteboardDocument {
-	const s = get(getStore(boardId));
+function snapshot(s: BoardState, elements: BoardElement[]): WhiteboardDocument {
 	return {
 		boardId: s.boardId,
 		version: s.version,
 		updatedAt: s.meta.updatedAt || Date.now(),
-		elements: s.elements.map(toTransportElement),
+		elements: elements.map(toTransportElement),
 		layers: cloneWhiteboardLayers(s.layers),
 		activeLayerId: s.activeLayerId,
 		viewport: { ...s.viewport },
@@ -579,6 +589,38 @@ function getSnapshotDocument(boardId = _activeBoardId): WhiteboardDocument {
 		meta: { ...s.meta },
 		canvasBgColor: s.canvasBgColor
 	};
+}
+
+function getSnapshotDocument(boardId = _activeBoardId): WhiteboardDocument {
+	const s = get(getStore(boardId));
+	return snapshot(s, s.elements);
+}
+
+/** How many bytes the server would count if the board were saved now. */
+function bytes(boardId = _activeBoardId): number {
+	const s = get(getStore(boardId));
+	return bytesOf(snapshot(s, [])) + bytesOfList(s.elements);
+}
+
+/** The same without what this person drew and the server has not confirmed. */
+function bytesOfOthers(boardId = _activeBoardId): number {
+	const s = get(getStore(boardId)), here = new Map(s.elements.map((el) => [`elements:${el.id}`, el]));
+	let all = bytes(boardId);
+	for (const [key, { was }] of s.own) {
+		if (!key.startsWith('elements:')) continue;
+		const now = here.get(key);
+		all += (was ? bytesOfOne(was) : 0) - (now ? bytesOfOne(now) : 0);
+	}
+	return all;
+}
+
+/** Takes on what somebody else changed. If it may not stay, all of it goes again before anybody sees it. */
+function tryOut(takeOn: () => void, mayStay: () => boolean): boolean {
+	const store = activeStore(), before = get(store);
+	takeOn();
+	if (mayStay()) return true;
+	store.set(before);
+	return false;
 }
 
 /** Which of this person's changes a document made now holds, for `confirmSaved`. */
@@ -604,6 +646,12 @@ function confirmSaved(boardId: string, saved: WhiteboardDocument, through: numbe
 
 function hasUnsaved(boardId = _activeBoardId): boolean {
 	return get(getStore(boardId)).isDirty;
+}
+
+/** Whether something this person did would be gone with the page. */
+function wouldLose(boardId = _activeBoardId): boolean {
+	const s = get(getStore(boardId));
+	return losesOwn(s.own, s);
 }
 
 /** Draw the board again when a picture it was waiting for has loaded. Nothing in it changed. */
@@ -688,10 +736,14 @@ export const boardStore = {
 	redo,
 	getDocument,
 	getSnapshotDocument,
+	bytes,
+	bytesOfOthers,
+	tryOut,
 	ownAt,
 	told,
 	confirmSaved,
 	hasUnsaved,
+	wouldLose,
 	repaint,
 	setVersion
 };

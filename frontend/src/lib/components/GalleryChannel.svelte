@@ -21,10 +21,14 @@
 		galleryLoadingStore,
 		galleryErrorStore,
 		galleryWarningStore,
+		galleryChannelStore,
+		galleryLeavingStore,
 		loadGallery,
+		look,
 		refresh,
 		uploadGalleryImages,
 		setSpoiler,
+		removeWork,
 		refreshCreators,
 	} = galleryWorkspace;
 	import {
@@ -34,8 +38,10 @@
 		galleryViewState,
 		guessGalleryMediaKind,
 	} from '$lib/galleryFilter';
-	import { _ } from '$lib/i18n';
+	import { _, dateLocale } from '$lib/i18n';
 	import { inkFor } from '$lib/theme/identity';
+	import { confirmAction } from '$lib/confirm';
+	import ContextMenu, { type MenuAnchor, type MenuEntry } from './context-menu/ContextMenu.svelte';
 	import EmptyState from './ui/EmptyState.svelte';
 	import Icon from './ui/Icon.svelte';
 	import LoadLine from './ui/LoadLine.svelte';
@@ -44,13 +50,18 @@
 	import SpoilerCover from './ui/SpoilerCover.svelte';
 	import Switch from './ui/Switch.svelte';
 	import GalleryLightbox from './GalleryLightbox.svelte';
+	import ProfileMedia from './ProfileMedia.svelte';
 	import { mayOfferItemRemoval } from './media-albums/albumItemRemoval';
-	import { galleryRef } from '$lib/galleryRef';
+	import { MediaAlbumApiError } from '$lib/api/albums';
+	import { findWorkRoom, galleryRef } from '$lib/galleryRef';
+	import { isGuestAccount } from '$lib/guestAccount';
 	import { coverAgain, isCovered, uncover } from '$lib/spoilers';
-	import { showToast } from '$lib/toast';
+	import { toast } from '$lib/toast';
 	import { initObjectRefRegistry, registerObjectRef } from '$lib/objectRefRegistry';
 	import { openShareModal } from '$lib/shareStore';
-	import { pendingNav, takePendingNav } from '$lib/pendingNav';
+	import { buildShareLink, buildShareRefText, copyToClipboard } from '$lib/shareToChannel';
+	import { pendingNav, takePendingNav, type NavRef } from '$lib/pendingNav';
+	import { navigateToRef } from '$lib/navigateToRef';
 	import { openModelAssetAt } from '$lib/modelOpenActions';
 	import { mediaUrl } from '$lib/mediaUrl';
 	import { openReaderDocument } from '$lib/readerWorkspace';
@@ -75,14 +86,38 @@
 	let lightboxVisible = false;
 	let lightboxIndex = 0;
 	let lightboxItems: GalleryItem[] = [];
-	/** The viewer keeps its order while others add works, and shows each one as it is now. */
-	$: viewerItems = lightboxVisible ? lightboxItems.map((item) => allItems.find((now) => now.id === item.id) ?? item) : lightboxItems;
+	/** Works this person is taking out, so the viewer closes without a word when they go. */
+	const takingOut = new Set<string>();
+	$: syncViewer(allItems, !isLoading && !error);
+	/**
+	 * The viewer keeps its order while others add works, and shows each one as it is now. `whole`: the list
+	 * is here. Works of an album that did not load are still in it, so one that is missing is gone.
+	 */
+	function syncViewer(works: GalleryItem[], whole: boolean) {
+		const open = lightboxVisible ? lightboxItems[lightboxIndex] : undefined;
+		if (!open) return;
+		const latest = new Map(works.map((item) => [item.id, item]));
+		lightboxItems = lightboxItems.flatMap((item) => latest.get(item.id) ?? (whole || takingOut.has(item.id) ? [] : item));
+		const index = lightboxItems.findIndex((item) => item.id === open.id);
+		lightboxIndex = Math.max(0, index);
+		if (index >= 0) return;
+		lightboxVisible = false;
+		if (!takingOut.has(open.id) && get(galleryChannelStore)) toast($_('gallery.removed_meanwhile'));
+	}
 	let recentItems: GalleryItem[] = [];
 	let loadedChannelId: string | null = null;
 
+	let contentEl: HTMLElement | null = null;
 	let uploadInputElement: HTMLInputElement | null = null;
 	let isUploading = false;
-	let uploadErrorList: string[] = [];
+	/** Which upload this page is showing. One that was left behind says nothing here any more. */
+	let uploadRun = 0;
+	/** Files a gallery cannot show, by name. */
+	let skippedFiles: string[] = [];
+	/** What did not get through, for another try, and whether it was meant as a spoiler. */
+	let missedFiles: File[] = [];
+	let missedAsSpoiler = false;
+	let missedRefused = false;
 	let uploadNoticeText: string | null = null;
 	/** What is added next is a spoiler. Off again after it, like the choice for a message. */
 	let uploadAsSpoiler = false;
@@ -101,12 +136,16 @@
 	function resetChannelState() {
 		lightboxVisible = false;
 		lightboxItems = [];
+		menu = null;
 		lightboxIndex = 0;
 		searchQuery = '';
 		activeTypeFilter = 'all';
 		activeCreatorFilter = null;
+		if (wanted?.room !== effectiveChannel) wanted = null;
 		isUploading = false;
-		uploadErrorList = [];
+		uploadRun += 1;
+		skippedFiles = [];
+		missedFiles = [];
 		uploadNoticeText = null;
 		uploadAsSpoiler = false;
 		isDragOver = false;
@@ -117,7 +156,11 @@
 	$: if (effectiveChannel && effectiveChannel !== loadedChannelId) {
 		loadedChannelId = effectiveChannel;
 		resetChannelState();
-		loadGallery(effectiveChannel);
+		void load(effectiveChannel);
+	}
+	async function load(room: string) {
+		await loadGallery(room);
+		await showWanted(true);
 	}
 
 	$: if (!effectiveChannel && loadedChannelId) {
@@ -131,23 +174,91 @@
 		for (const item of allItems) registerObjectRef(galleryRef(item, effectiveChannel));
 	}
 
-	function shareGalleryItem(item: GalleryItem) {
-		openShareModal(galleryRef(item, effectiveChannel));
+	/** The works' one menu: under the three dots that opened it, or where the right-click was. */
+	let menu: { id: string; from: string; opener: HTMLElement; x: number; y: number; under: MenuAnchor | null } | null = null;
+	$: menuWork = menu ? allItems.find((item) => item.id === menu?.id) : undefined;
+	$: if (menu && !menuWork) closeMenu();
+	function closeMenu() {
+		menu = null;
+	}
+	function openMenu(event: MouseEvent, item: GalleryItem, from: string) {
+		const opener = event.currentTarget as HTMLElement;
+		const { left, top, right, bottom } = opener.getBoundingClientRect();
+		// The keyboard's menu key can come without a place of its own.
+		const atPointer = event.type === 'contextmenu' && (event.clientX > 0 || event.clientY > 0);
+		menu = { id: item.id, from, opener, x: event.clientX, y: event.clientY, under: atPointer ? null : { left, top, right, bottom } };
+	}
+
+	/** What can be done with a work: the same list on its tile and in the viewer. */
+	$: workActions = (item: GalleryItem): MenuEntry[] => {
+		const ref = galleryRef(item, effectiveChannel);
+		return [
+			{ id: 'share', label: $_('gallery.share'), icon: 'share', onSelect: () => openShareModal(ref) },
+			{ id: 'link', label: $_('gallery.copy_link'), icon: 'link', onSelect: () => copy(buildShareLink(ref), $_('image_viewer.link_copied')) },
+			{ id: 'ref', label: $_('gallery.copy_ref'), icon: 'at', onSelect: () => copy(buildShareRefText(ref), $_('gallery.ref_copied')) },
+			...(mayCover(item) ? [
+				{ id: 'spoiler', label: $_(item.spoiler ? 'gallery.unmark_spoiler' : 'gallery.mark_spoiler'), icon: item.spoiler ? 'eye' as const : 'eyeOff' as const, onSelect: () => markSpoiler(item, !item.spoiler) },
+				{ id: 'remove', label: $_('gallery.remove'), icon: 'trash' as const, danger: true, disabled: $galleryLeavingStore.has(item.id), onSelect: () => takeOut(item) }
+			] : [])
+		];
+	};
+
+	async function copy(text: string, said: string) {
+		try {
+			await copyToClipboard(text);
+			toast(said);
+		} catch {
+			toast($_('image_viewer.copy_failed'), { tone: 'error' });
+		}
+	}
+
+	/** Take a work out of the gallery for everybody, after a second press. */
+	async function takeOut(item: GalleryItem) {
+		if (takingOut.has(item.id)) return;
+		takingOut.add(item.id);
+		const strip = menu?.from.startsWith('recent-card') ?? false;
+		const row = strip ? recentItems : mainItems;
+		const place = row.findIndex((other) => other.id === item.id);
+		const next = (row[place + 1] ?? row[place - 1])?.id;
+		try {
+			const gone = await removeWork(item, () => confirmAction({
+				// What a spoiler shows stays covered here too.
+				title: coveredNow(item) ? $_('gallery.remove_title_spoiler') : $_('gallery.remove_title', { values: { name: item.attachmentName } }),
+				body: $_('gallery.remove_body'),
+				confirm: $_('gallery.remove'),
+				cancel: $_('common.cancel'),
+				danger: true
+			}));
+			if (!gone) return;
+			await tick();
+			// The button that had the keyboard went with the work: go on at the one that stands there now.
+			if (document.activeElement !== document.body) return;
+			const tiles = [...(contentEl?.querySelectorAll<HTMLElement>('.work__open') ?? [])].filter((tile) => tile.dataset.work === next);
+			((strip ? tiles.at(0) : tiles.at(-1)) ?? contentEl?.querySelector('button'))?.focus({ preventScroll: true });
+		} catch (cause) {
+			console.error('[gallery] a work was not removed', cause);
+			const refused = cause instanceof MediaAlbumApiError && cause.status === 403;
+			toast($_(refused ? 'gallery.remove_refused' : 'gallery.remove_failed'), { tone: 'error' });
+		} finally {
+			takingOut.delete(item.id);
+		}
 	}
 
 	$: roomCovered = $channels.find((channel) => channel.id === effectiveChannel)?.forceSpoiler === true;
 	$: coveredNow = (item: GalleryItem) => $isCovered(item.id, item.spoiler, roomCovered);
 
-	/** Who may take a work out may cover it. The server decides again. */
-	$: mayCover = (item: GalleryItem) => mayOfferItemRemoval(
-		item, item.albumOwner, $currentUser?.dbUserId ?? null, ['owner', 'admin', 'mod'].includes(($currentUser?.highestRole ?? '').toLowerCase())
-	);
+	/** Who may take a work out may cover it. */
+	$: mayCover = (item: GalleryItem) =>
+		mayOfferItemRemoval(item, item.albumOwner, $currentUser?.dbUserId ?? null, $currentUser?.highestRole, item.creator?.highestRole);
+	/** The server takes no files from visitors without an account. */
+	$: mayAdd = !isGuestAccount($currentUser);
 	async function markSpoiler(item: GalleryItem, spoiler: boolean) {
 		try {
 			await setSpoiler(item, spoiler);
 			if (spoiler) coverAgain(item.id);
-		} catch (error) {
-			showToast(error instanceof Error ? error.message : $_('gallery.spoiler_failed'), 'error');
+		} catch (cause) {
+			console.error('[gallery] the spoiler mark was not changed', cause);
+			toast($_('gallery.spoiler_failed'), { tone: 'error' });
 		}
 	}
 
@@ -214,29 +325,50 @@
 		? allCreators.find((c) => c.dbUserId === activeCreatorFilter.dbUserId) || null
 		: null;
 
-	$: if (preview && previewWorkId && allItems.length) {
-		const idx = allItems.findIndex(item => item.id === previewWorkId);
-		if (idx >= 0) openOnceDrawn(idx);
+	/** The work a link or a preview asked for. Each request opens it once, and not at all once the person opened another. */
+	let wanted: { room: string; id: string } | null = null;
+	$: if (preview && previewWorkId && effectiveChannel) wanted = { room: effectiveChannel, id: previewWorkId };
+	$: if (!preview) takeLink($pendingNav, effectiveChannel);
+	/** Taken at once, whether the list is here or not: as long as it waits, a Project keeps going back to this tab. */
+	function takeLink(link: NavRef | null, room: string | null) {
+		if (!room || link?.kind !== 'gallery_work' || (link.channelId && link.channelId !== room)) return;
+		takePendingNav('gallery_work', room);
+		wanted = { room, id: link.workId };
+		void showWanted(false);
 	}
-	/** Opened inside the pass that brings the works, the viewer would come up without any of them. */
-	function openOnceDrawn(index: number) {
-		const items = allItems;
-		void tick().then(() => openLightbox(index, items));
-	}
-
-	// C2: deep-link handoff after items load — peek first, take only on hit
-	$: if (!preview && effectiveChannel && allItems.length > 0) {
-		const pending = $pendingNav;
-		if (
-			pending?.kind === 'gallery_work' &&
-			(!pending.channelId || pending.channelId === effectiveChannel)
-		) {
-			const idx = allItems.findIndex((item) => item.id === pending.workId);
-			if (idx >= 0) {
-				takePendingNav('gallery_work', effectiveChannel);
-				openOnceDrawn(idx);
-			}
+	/** `fresh`: the list was read just now. An older one may lack a work that was added since. */
+	async function showWanted(fresh: boolean) {
+		const asked = wanted;
+		const waiting = () => wanted === asked && asked?.room === loadedChannelId && !get(galleryLoadingStore);
+		if (!asked || !waiting()) return;
+		const listed = () => get(galleryItemsStore).some((item) => item.id === asked.id);
+		// Opened inside the pass that brings the works, the viewer would come up without any of them.
+		await tick();
+		let whole = !get(galleryErrorStore) && !get(galleryWarningStore);
+		if (!listed() && fresh && !whole) return; // The page says what did not load, and its Retry comes back here.
+		if (!listed() && !fresh) whole = (await look(asked.room)) === 'all';
+		let home: string | null = null;
+		if (!listed() && whole && !preview && waiting()) {
+			// An old link can name the room somebody came from, and not the one the work is in.
+			home = await findWorkRoom(asked.id).catch(() => { whole = false; return null; });
 		}
+		if (!waiting()) return;
+		wanted = null;
+		const works = get(galleryItemsStore);
+		const place = works.findIndex((item) => item.id === asked.id);
+		if (place >= 0) await openWanted(place, works);
+		else if (home && home !== asked.room && $channels.some((channel) => channel.id === home)) void navigateToRef({ kind: 'gallery_work', channelId: home, workId: asked.id });
+		else toast($_(whole ? 'gallery.link_gone' : 'messages.jump.work_failed'), { tone: whole ? 'info' : 'error' });
+	}
+	/** What a link names opens, but a spoiler is uncovered by hand. A document has no cover once it is open: its tile keeps it. */
+	async function openWanted(place: number, works: GalleryItem[]) {
+		const item = works[place];
+		if (!coveredNow(item) || (kindOf(item) !== 'document' && kindOf(item) !== 'model')) return openLightbox(place, works);
+		clearFilters();
+		await tick();
+		const tile = [...(contentEl?.querySelectorAll<HTMLElement>('.gallery-card') ?? [])].find((card) => card.dataset.work === item.id);
+		tile?.scrollIntoView({ block: 'center' });
+		tile?.focus({ preventScroll: true });
 	}
 
 	let observer: IntersectionObserver | null = null;
@@ -317,6 +449,7 @@
 
 	/** The first press uncovers a spoiler, the next one opens it. */
 	function pressWork(index: number, items: GalleryItem[]) {
+		wanted = null;
 		if (coveredNow(items[index])) uncover(items[index].id);
 		else openLightbox(index, items);
 	}
@@ -369,7 +502,7 @@
 	function handleDragEnter(event: DragEvent) {
 		event.preventDefault();
 		dragDepth++;
-		isDragOver = true;
+		isDragOver = mayAdd;
 	}
 
 	function handleDragOver(event: DragEvent) {
@@ -394,8 +527,13 @@
 
 	/** Paste images or files from the clipboard into the open gallery (not while typing in a field). */
 	function handlePaste(event: ClipboardEvent) {
+		// Somebody else took it (the whiteboard over this gallery), or this gallery is not on the screen.
+		if (event.defaultPrevented || !contentEl?.getClientRects().length) return;
 		const target = event.target;
 		if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [contenteditable]'))) return;
+		// Under a window that lies on top (another gallery's preview, an open picture) nobody would see what they add here.
+		const onTop = [...document.querySelectorAll('[aria-modal="true"]')].filter((dialog) => dialog.getClientRects().length > 0).at(-1);
+		if (onTop && !onTop.contains(contentEl)) return;
 		const files = Array.from(event.clipboardData?.files || []);
 		if (files.length === 0) return;
 		event.preventDefault();
@@ -410,34 +548,41 @@
 		return new File([file], `pasted-${stamp}${index ? `-${index + 1}` : ''}.${extension}`, { type: file.type });
 	}
 
-	async function runGalleryUpload(files: File[]) {
-		if (!effectiveChannel || isUploading) return;
-		if (files.length === 0) return;
-		const channel = $channels.find((ch) => ch.id === effectiveChannel) || null;
-		isUploading = true;
-		uploadErrorList = [];
-		uploadNoticeText = null;
-		try {
-			const result = await uploadGalleryImages(effectiveChannel, files, channel?.name, uploadAsSpoiler);
-			if (result.uploaded > 0) {
-				uploadAsSpoiler = false;
-				uploadNoticeText =
-					result.errors.length > 0
-						? $_('gallery.uploaded_some', { values: { count: result.uploaded, total: files.length } })
-						: $_(result.uploaded === 1 ? 'gallery.uploaded_one' : 'gallery.uploaded_other', { values: { count: result.uploaded } });
-			}
-			if (result.errors.length > 0) {
-				uploadErrorList = result.errors;
-			}
-		} finally {
-			isUploading = false;
+	async function runGalleryUpload(files: File[], spoiler = uploadAsSpoiler) {
+		const room = effectiveChannel;
+		if (!room || isUploading || files.length === 0) return;
+		if (!mayAdd) {
+			toast($_('gallery.not_uploaded_refused'), { tone: 'error' });
+			return;
 		}
+		const run = ++uploadRun;
+		isUploading = true;
+		skippedFiles = [];
+		missedFiles = [];
+		uploadNoticeText = null;
+		const result = await uploadGalleryImages(room, files, $channels.find((channel) => channel.id === room)?.name, spoiler);
+		if (result.errors.length > 0) console.error('[gallery] upload', result.errors);
+		const total = result.uploaded + result.failed.length;
+		if (run !== uploadRun) {
+			// They went elsewhere meanwhile, and that ends an upload.
+			if (result.failed.length > 0) toast(get(_)('gallery.upload_cut_off', { values: { count: result.uploaded, total } }), { tone: 'error' });
+			return;
+		}
+		isUploading = false;
+		skippedFiles = result.skipped;
+		missedFiles = result.failed;
+		missedAsSpoiler = spoiler;
+		missedRefused = result.refused;
+		if (result.uploaded === 0) return;
+		uploadAsSpoiler = false;
+		uploadNoticeText = result.uploaded < files.length
+			? $_('gallery.uploaded_some', { values: { count: result.uploaded, total: files.length } })
+			: $_(result.uploaded === 1 ? 'gallery.uploaded_one' : 'gallery.uploaded_other', { values: { count: result.uploaded } });
 	}
 
 	// What others add appears by itself; the filters, the search and an open picture stay.
 	let live: RoomWatch | undefined;
 	onMount(() => {
-		if (preview) return;
 		live = watchRoom({
 			kind: 'gallery',
 			channelId: () => effectiveChannel,
@@ -449,6 +594,8 @@
 	$: if (!isUploading && !isLoading) live?.settled();
 
 	onDestroy(() => {
+		uploadRun += 1;
+		wanted = null;
 		stopUsers();
 		stopMembers();
 		for (const state of videoState.values()) {
@@ -502,14 +649,17 @@
 {#snippet work(item: GalleryItem, index: number, items: GalleryItem[], hook: string, named: boolean)}
 	{@const creator = named ? creatorOf(item) : null}
 	{@const covered = coveredNow(item)}
-	<li class="work" style="--shape: {shapeOf(item, shapes)}">
+	{@const going = $galleryLeavingStore.has(item.id)}
+	{@const dots = `${hook} ${item.id}`}
+	<li class="work" class:work--leaving={going} aria-busy={going || undefined} style="--shape: {shapeOf(item, shapes)}">
 		<button
 			type="button"
 			class="work__open {hook}"
+			data-work={item.id}
 			aria-label={covered ? $_('gallery.show_spoiler') : $_('gallery.open_work', { values: { name: item.attachmentName } })}
 			title={covered ? $_('gallery.show_spoiler') : undefined}
 			on:click={() => pressWork(index, items)}
-			on:contextmenu|stopPropagation={(event) => { event.preventDefault(); shareGalleryItem(item); }}
+			on:contextmenu|preventDefault|stopPropagation={(event) => openMenu(event, item, `${dots} right-click`)}
 		><SpoilerCover on={covered}>{@render cover(item, covered)}</SpoilerCover></button>
 		<div class="work__line">
 			{#if creator}
@@ -519,13 +669,30 @@
 			{:else}
 				<span class="work__name" title={item.attachmentName}>{item.caption || item.attachmentName}</span>
 			{/if}
-			<time>{formatGalleryTime(item.uploadedAt)}</time>
+			<time>{formatGalleryTime(item.uploadedAt, $dateLocale)}</time>
+			<button
+				type="button"
+				class="w-ibtn work__more"
+				aria-haspopup="menu"
+				aria-expanded={menu?.from === dots}
+				aria-label={$_('gallery.work_actions', { values: { name: covered ? $_('gallery.spoiler') : item.attachmentName } })}
+				title={$_('messages.viewer.more_actions')}
+				on:click={(event) => openMenu(event, item, dots)}
+			><Icon name="more" /></button>
 		</div>
 	</li>
 {/snippet}
 
+{#snippet face(person: GalleryCreator, large = false)}
+	<span class="stamp" class:stamp--lg={large} style={$inkFor(person.color)} aria-hidden="true">{#if person.profilePicture}<ProfileMedia src={mediaUrl(person.profilePicture)} decorative />{:else}{getCreatorInitial(person.username)}{/if}</span>
+{/snippet}
+
 {#snippet spoilerChoice()}
 	<label class="gallery-hide" title={$_('gallery.upload_spoiler_hint')}><Switch bind:checked={uploadAsSpoiler} label={$_('gallery.upload_spoiler')} disabled={isUploading} /><span>{$_('gallery.upload_spoiler')}</span></label>
+{/snippet}
+
+{#snippet addFirst()}
+	<button type="button" class="w-btn w-btn--primary" disabled={isUploading || !effectiveChannel} on:click={triggerUploadPicker}>{$_('gallery.upload')}</button>{@render spoilerChoice()}
 {/snippet}
 
 <div
@@ -556,43 +723,55 @@
 			<div class="gallery-people">
 				{#each allCreators as creator (creator.dbUserId)}
 					<button type="button" class="creator-chip" aria-pressed={activeCreatorFilter?.dbUserId === creator.dbUserId} title={creator.username} on:click={() => toggleCreatorFilter(creator)}>
-						<span class="stamp" style={$inkFor(creator.color)} aria-hidden="true">{getCreatorInitial(creator.username)}</span>{creator.username}
+						{@render face(creator)}{creator.username}
 					</button>
 				{/each}
 			</div>
 		{/if}
-		<div class="gallery-add">
-			{@render spoilerChoice()}
-			<button type="button" class="w-btn w-btn--primary gallery-upload" aria-busy={isUploading} disabled={isUploading || !effectiveChannel} on:click={triggerUploadPicker}><Icon name="upload" size={16} />{$_('gallery.upload')}</button>
-		</div>
+		{#if mayAdd}
+			<div class="gallery-add">
+				{@render spoilerChoice()}
+				<button type="button" class="w-btn w-btn--primary gallery-upload" aria-busy={isUploading} disabled={isUploading || !effectiveChannel} on:click={triggerUploadPicker}><Icon name="upload" size={16} />{$_('gallery.upload')}</button>
+			</div>
+		{/if}
 	</div>
 	{/if}
 
-	<div class="gallery-content">
+	<!-- Above the works and not among them: whoever scrolled down must see it too. -->
+	{#if missedFiles.length > 0 || skippedFiles.length > 0}
+		<div class="gallery-told">
+			{#if missedFiles.length > 0}
+				<Notice class="gallery-missed" title={$_('gallery.not_uploaded')} onretry={missedRefused ? undefined : () => void runGalleryUpload(missedFiles, missedAsSpoiler)} retryLabel={$_('common.retry')} ondismiss={() => (missedFiles = [])} dismissLabel={$_('common.close')}>
+					<span class="gallery-files">{missedFiles.map((file) => file.name).join(', ')}</span>
+					{$_(missedRefused ? 'gallery.not_uploaded_refused' : 'gallery.not_uploaded_text')}
+				</Notice>
+			{/if}
+			{#if skippedFiles.length > 0}
+				<Notice class="gallery-skipped" tone="warn" title={$_('gallery.not_added')} ondismiss={() => (skippedFiles = [])} dismissLabel={$_('common.close')}>
+					<span class="gallery-files">{skippedFiles.join(', ')}</span>
+					{$_('gallery.not_added_text')}
+				</Notice>
+			{/if}
+		</div>
+	{/if}
+
+	<div class="gallery-content" bind:this={contentEl}>
 		{#if uploadNoticeText}<p class="gallery-uploaded" role="status"><Icon name="check" size={16} />{uploadNoticeText}</p>{/if}
-		{#if uploadErrorList.length > 0}
-			<Notice title={$_('gallery.upload_failed')} ondismiss={() => (uploadErrorList = [])} dismissLabel={$_('common.close')}>
-				{#each uploadErrorList.slice(0, 3) as uploadError}<span class="gallery-fault">{uploadError}</span>{/each}
-				{#if uploadErrorList.length > 3}<span class="gallery-fault">{$_('gallery.more_errors', { values: { count: uploadErrorList.length - 3 } })}</span>{/if}
-			</Notice>
-		{/if}
-		{#if warning}<Notice class="gallery-warning" tone="warn" title={warning} onretry={() => effectiveChannel && loadGallery(effectiveChannel)} retryLabel={$_('common.retry')} />{/if}
+		{#if warning}<Notice class="gallery-warning" tone="warn" title={$_('gallery.partly_loaded')} error={warning} onretry={() => effectiveChannel && void load(effectiveChannel)} retryLabel={$_('common.retry')} />{/if}
 
 		{#if isLoading}
 			<div class="gallery-loading works" aria-hidden="true">
 				{#each [1.4, 0.8, 1.5, 1, 1.4, 0.7, 1.6, 1.2] as shape}<span class="work w-skel" style="--shape: {shape}"></span>{/each}
 			</div>
 		{:else if error}
-			<Notice class="gallery-error" title={error} onretry={() => effectiveChannel && loadGallery(effectiveChannel)} retryLabel={$_('common.retry')} />
+			<Notice class="gallery-error" title={$_('gallery.not_loaded')} {error} onretry={() => effectiveChannel && void load(effectiveChannel)} retryLabel={$_('common.retry')} />
 		{:else if viewState === 'empty'}
-			<EmptyState icon="image" title={$_('gallery.empty_title')} text={$_('gallery.empty_text')}>
-				{#snippet actions()}<button type="button" class="w-btn w-btn--primary" disabled={isUploading || !effectiveChannel} on:click={triggerUploadPicker}>{$_('gallery.upload')}</button>{@render spoilerChoice()}{/snippet}
-			</EmptyState>
+			<EmptyState icon="image" title={$_('gallery.empty_title')} text={mayAdd ? $_('gallery.empty_text') : undefined} actions={mayAdd ? addFirst : undefined} />
 		{:else}
 			{#if activeCreatorFilter && creatorHeader}
 				<header class="gallery-person">
 					{#if creatorHeader.bannerUrl}<img class="gallery-person__banner" src={shownUrl(creatorHeader.bannerUrl)} alt="" />{/if}
-					<span class="stamp stamp--lg" style={$inkFor(creatorHeader.color)} aria-hidden="true">{getCreatorInitial(creatorHeader.username)}</span>
+					{@render face(creatorHeader, true)}
 					<div><h2>{creatorHeader.username}</h2><p>{worksLabel(creatorHeader.workCount)}</p></div>
 					<button type="button" class="w-btn" on:click={clearCreatorFilter}>{$_('gallery.show_all')}</button>
 				</header>
@@ -626,17 +805,30 @@
 
 	{#if isDragOver}<div class="gallery-drop" aria-hidden="true"><span><Icon name="upload" size={20} />{$_('gallery_drop_hint')}</span></div>{/if}
 
+	<ContextMenu
+		open={!!menuWork}
+		x={menu?.x ?? 0}
+		y={menu?.y ?? 0}
+		anchor={menu?.under ?? null}
+		align="end"
+		items={menuWork ? workActions(menuWork) : []}
+		ariaLabel={$_('messages.viewer.more_actions')}
+		headerLabel={menuWork ? (coveredNow(menuWork) ? $_('gallery.spoiler') : menuWork.attachmentName) : null}
+		returnFocus={menu?.opener ?? null}
+		onClose={closeMenu}
+	/>
+
 	<GalleryLightbox
 		bind:visible={lightboxVisible}
-		items={viewerItems}
+		items={lightboxItems}
 		bind:currentIndex={lightboxIndex}
 		creators={allCreators}
-		channelId={$currentChannel}
+		channelId={effectiveChannel}
 		workId={lightboxItems[lightboxIndex]?.id || null}
 		onFilterByCreator={handleLightboxFilterByCreator}
 		covered={coveredNow}
-		{mayCover}
-		onSpoiler={markSpoiler}
+		{workActions}
+		leaving={$galleryLeavingStore}
 	/>
 </div>
 
@@ -654,14 +846,18 @@
 	.creator-chip { display: inline-flex; flex: none; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 6px; border: 0; border-radius: var(--radius-md); background: none; color: var(--w-mute); font: var(--w-t-label); cursor: pointer; }
 	.creator-chip:is(:hover, [aria-pressed='true']) { background: var(--w-raise); color: var(--w-text); }
 	.creator-chip:focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; }
-	.stamp { display: grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: var(--w-avr); background: var(--disc, var(--w-raise)); color: var(--on, var(--w-text)); font: 600 calc(10px * var(--w-fs)) / 1 var(--w-serif); }
+	.stamp { display: grid; flex: none; place-items: center; width: 20px; height: 20px; overflow: hidden; border-radius: var(--w-avr); background: var(--disc, var(--w-raise)); color: var(--on, var(--w-text)); font: 600 calc(10px * var(--w-fs)) / 1 var(--w-serif); }
 	.stamp--lg { width: 40px; height: 40px; font-size: calc(17px * var(--w-fs)); }
+	.stamp > :global(:is(img, canvas)) { width: 100%; height: 100%; object-fit: cover; }
 
 	.gallery-content { flex: 1; min-height: 0; overflow-y: auto; padding: 8px var(--w-gutter) 40px; }
 	.gallery-content > :global(.w-notice) { margin-bottom: 16px; }
+	.gallery-told { flex: none; display: grid; gap: 8px; padding: 10px var(--w-gutter) 8px; }
+	.gallery-tools + .gallery-told { padding-top: 0; }
 	.gallery-uploaded { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; color: var(--w-mute); font: var(--w-t-small); }
 	.gallery-uploaded > :global(svg) { color: var(--w-ok); }
-	.gallery-fault { display: block; }
+	/* Every name, also of a whole folder, without pushing the works off the page. */
+	.gallery-files { display: block; max-height: 6em; margin-bottom: 4px; overflow-y: auto; color: var(--w-text); overflow-wrap: anywhere; }
 
 	.gallery-person { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 20px; padding-bottom: 16px; border-bottom: var(--w-bw) solid var(--w-line); }
 	.gallery-person__banner { flex: 1 0 100%; width: 100%; height: 140px; border-radius: var(--radius-md); object-fit: cover; }
@@ -680,7 +876,8 @@
 	.works { flex-wrap: wrap; }
 	/* Takes up what the last row leaves, so its works keep their size. */
 	.works::after { content: ''; flex: 1000 1 0; }
-	.work { flex: var(--shape) 1 calc(var(--shape) * var(--row)); min-width: 0; max-width: 100%; }
+	.work { flex: var(--shape) 1 calc(var(--shape) * var(--row)); min-width: 0; max-width: 100%; container-type: inline-size; }
+	.work--leaving { opacity: 0.45; }
 	span.work { aspect-ratio: var(--shape); height: auto; border-radius: var(--radius-sm); }
 	.strip { overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x proximity; }
 	.strip .work { flex: none; width: calc(var(--shape) * 180px); scroll-snap-align: start; }
@@ -691,12 +888,28 @@
 	.work__open:hover::after { border-color: var(--w-text); }
 	.work__open:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
 	.work__kind { position: absolute; inset-block-end: 8px; inset-inline-start: 8px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-sm); background: var(--w-bg); color: var(--w-text); }
-	.work__line { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; margin-top: 6px; color: var(--w-mute); font: var(--w-t-small); }
+	.work__line { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 6px; color: var(--w-mute); font: var(--w-t-small); }
+	/* Taller than its line, it reaches into the gaps above and below: the rows keep their height. */
+	.work__more { margin: -7px -4px -7px -4px; }
 	.work__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.work__by { min-width: 0; margin: 0; padding: 0; overflow: hidden; border: 0; background: none; color: inherit; font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 	.work__by:hover { color: var(--w-text); text-decoration: underline; text-underline-offset: 3px; }
 	.work__by:focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; }
-	.work__line time { flex: none; color: var(--w-faint); font: var(--w-t-micro); font-variant-numeric: tabular-nums; }
+	@media (pointer: coarse) {
+		.creator-chip { height: 44px; }
+		.gallery-hide { min-height: 44px; }
+		.gallery-channel :global(.w-seg > button) { min-width: 44px; }
+		/* Room for what a finger can press under the picture, or the strip scrolls up and down as well. */
+		.strip { padding-bottom: 14px; }
+		.work__more { margin: -13px -8px; }
+		.work__by { min-width: 44px; margin-block: -14px; padding-block: 14px; text-align: start; }
+	}
+	.work__line time { flex: none; margin-inline-start: auto; color: var(--w-faint); font: var(--w-t-micro); font-variant-numeric: tabular-nums; white-space: nowrap; }
+	/* Under a narrow work there is room for its name and the dots; the viewer says when it came. */
+	@container (max-width: 150px) {
+		.work__line { justify-content: space-between; }
+		.work__line time { display: none; }
+	}
 
 	/* A document or a model has no picture: its cover is a plain title page. */
 	.sheet { display: flex; flex-direction: column; box-sizing: border-box; width: 100%; height: 100%; padding: 14px; overflow: hidden; background: var(--w-lift); color: var(--w-text); text-align: start; }
@@ -708,9 +921,15 @@
 	.gallery-drop { position: absolute; z-index: 2; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--w-bg) 88%, transparent); outline: 2px dashed var(--w-accent); outline-offset: -12px; pointer-events: none; }
 	.gallery-drop span { display: flex; align-items: center; gap: 10px; font: var(--w-t-heading); }
 
+	/* Too narrow for one line: Upload stays beside the search, the filter and the spoiler switch go under them. */
+	@container stage (max-width: 719.98px) {
+		.gallery-search { flex: 1 1 140px; }
+		.gallery-add { display: contents; }
+		.gallery-tools > :global(.w-seg) { order: 1; }
+		.gallery-tools .gallery-hide { order: 1; margin-inline-start: auto; }
+		.gallery-people { order: 2; }
+	}
 	@container stage (max-width: 599.98px) {
 		.works { --row: 170px; }
-		.gallery-search { flex: 1 1 140px; }
-		.gallery-tools > :global(.w-seg) { order: 1; }
 	}
 </style>
