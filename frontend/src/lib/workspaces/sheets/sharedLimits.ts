@@ -114,12 +114,19 @@ export const placesIn = (sheet: Y.Map<unknown>): Places => (kind, id) => (sheet.
  * it can make the protected number invisible. The server reckons the same way (`rules_over`): in the
  * sheet's own order, not in somebody's sorted view.
  */
-export function ruleOverRange(places: Places, rule: Pick<CfRule, 'r0' | 'r1' | 'c0' | 'c1'>, range: Pick<ProtectedRange, 'rows' | 'columns'>): boolean {
-    const reaches = (kind: 'rows' | 'columns', from: string, to: string, inside: string[]) => {
+export function ruleOverRange(places: Places, rule: Corners, range: Pick<ProtectedRange, 'rows' | 'columns'>): boolean {
+    const covers = coveredBy(places, rule);
+    return range.rows.some((id) => covers('rows', id)) && range.columns.some((id) => covers('columns', id));
+}
+export type Corners = Pick<CfRule, 'r0' | 'r1' | 'c0' | 'c1'>;
+/** Which rows and columns lie between a rule's corners, also after one of the corners was removed. */
+export function coveredBy(places: Places, rule: Corners): (kind: 'rows' | 'columns', id: string) => boolean {
+    const between = (kind: 'rows' | 'columns', from: string, to: string) => {
         const before = (a: string, b: string) => { const x = places(kind, a)!, y = places(kind, b)!; return x < y || (x === y && a <= b); };
-        if (places(kind, from) === undefined || places(kind, to) === undefined) return false;
+        if (places(kind, from) === undefined || places(kind, to) === undefined) return () => false;
         const [first, last] = before(from, to) ? [from, to] : [to, from];
-        return inside.some((id) => places(kind, id) !== undefined && before(first, id) && before(id, last));
+        return (id: string) => places(kind, id) !== undefined && before(first, id) && before(id, last);
     };
-    return reaches('rows', rule.r0, rule.r1, range.rows) && reaches('columns', rule.c0, rule.c1, range.columns);
+    const inside = { rows: between('rows', rule.r0, rule.r1), columns: between('columns', rule.c0, rule.c1) };
+    return (kind, id) => inside[kind](id);
 }

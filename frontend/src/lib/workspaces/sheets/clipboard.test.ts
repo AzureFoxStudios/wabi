@@ -58,6 +58,20 @@ test('one copied cell fills the whole selection, each cell adjusting its referen
 	expect(placed.map((p) => [p.r, p.c, p.input])).toEqual([[1, 1, '=B2*2'], [2, 1, '=B3*2'], [3, 1, '=B4*2']]);
 });
 
+test('in a sorted or filtered view the distance counts in rows of the sheet', () => {
+	// Seen from top to bottom: sheet rows 6, 2 and 9 (5, 1 and 8 from zero).
+	const rowOf = (seen: number) => [5, 1, 8][seen];
+	const copied: CellClip = { ...clip([['=A6'], ['=A2']], { r: 5, c: 1 }), from: [5, 1] };
+	expect(placeClip(copied, { r: 1, c: 2 }, null, undefined, rowOf).map((p) => p.input)).toEqual(['=B2', '=B9']);
+	expect(fillPlacements({ r: 0, c: 1, input: '=A6*2' }, [{ r: 1, c: 1 }, { r: 2, c: 1 }], undefined, rowOf).map((p) => p.input)).toEqual(['=A2*2', '=A9*2']);
+	expect(parseClip(JSON.stringify(copied))).toEqual(copied);
+	expect(parseClip(JSON.stringify({ ...copied, from: [5] }))).toEqual({ ...copied, from: undefined });
+});
+
+test('what was cut keeps pointing at the same cells', () => {
+	expect(placeClip({ ...clip([['=A1*2']]), cut: true }, { r: 4, c: 3 }, null)[0].input).toBe('=A1*2');
+});
+
 test('a multi-cell clip ignores the selection size and pastes as a block', () => {
 	const placed = placeClip(clip([['1', '2']]), { r: 0, c: 0 }, { r0: 0, r1: 5, c0: 0, c1: 5 });
 	expect(placed).toHaveLength(2);

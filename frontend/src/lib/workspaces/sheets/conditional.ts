@@ -4,6 +4,9 @@
  * column ids (so they follow the cells when rows or columns move), and evaluated
  * only for display - they never change a cell's value.
  */
+import { numberText, sameNumber } from './numbers';
+import { coveredBy, type Places } from './sharedLimits';
+
 export type CfOp = 'gt' | 'gte' | 'lt' | 'lte' | 'eq' | 'neq' | 'between' | 'contains' | 'notcontains' | 'begins' | 'ends' | 'empty' | 'notempty' | 'error';
 
 export interface CfRule {
@@ -60,14 +63,14 @@ export function cfMatches(rule: Pick<CfRule, 'op' | 'a' | 'b'>, value: unknown, 
     const blank = value === null || value === undefined || value === '';
     if (rule.op === 'empty') return blank;
     if (rule.op === 'notempty') return !blank;
-    const text = blank ? '' : String(value).toLowerCase(), needle = (rule.a ?? '').toLowerCase();
+    const text = blank ? '' : (typeof value === 'number' ? numberText(value) : String(value)).toLowerCase(), needle = (rule.a ?? '').toLowerCase();
     switch (rule.op) {
         case 'contains': return needle !== '' && text.includes(needle);
         case 'notcontains': return needle !== '' && !text.includes(needle);
         case 'begins': return needle !== '' && text.startsWith(needle);
         case 'ends': return needle !== '' && text.endsWith(needle);
         case 'eq': case 'neq': {
-            const a = asNumber(rule.a), same = typeof value === 'number' && a !== null ? value === a : text === needle;
+            const a = asNumber(rule.a), same = typeof value === 'number' && a !== null ? sameNumber(value, a) : text === needle;
             return rule.op === 'eq' ? same : !same;
         }
         default: {
@@ -75,37 +78,28 @@ export function cfMatches(rule: Pick<CfRule, 'op' | 'a' | 'b'>, value: unknown, 
             const a = asNumber(rule.a), b = asNumber(rule.b);
             if (a === null) return false;
             switch (rule.op) {
-                case 'gt': return value > a;
-                case 'gte': return value >= a;
-                case 'lt': return value < a;
-                case 'lte': return value <= a;
-                case 'between': return b !== null && value >= Math.min(a, b) && value <= Math.max(a, b);
+                case 'gt': return value > a && !sameNumber(value, a);
+                case 'gte': return value >= a || sameNumber(value, a);
+                case 'lt': return value < a && !sameNumber(value, a);
+                case 'lte': return value <= a || sameNumber(value, a);
+                case 'between': return b !== null && (sameNumber(value, a) || sameNumber(value, b) || (value > Math.min(a, b) && value < Math.max(a, b)));
             }
             return false;
         }
     }
 }
 
-export interface CfResolved { rule: CfRule; r0: number; r1: number; c0: number; c1: number; }
+export interface CfResolved { rule: CfRule; covers: ReturnType<typeof coveredBy>; }
 export interface CfStyle { fill?: string; color?: string; bold?: boolean; }
 
-/** Turn id-based ranges into grid positions; rules whose rows or columns were removed are skipped. */
-export function cfResolve(rules: CfRule[], rowIndex: Map<string, number>, colIndex: Map<string, number>): CfResolved[] {
-    const out: CfResolved[] = [];
-    for (const rule of rules) {
-        const a = rowIndex.get(rule.r0), b = rowIndex.get(rule.r1), c = colIndex.get(rule.c0), d = colIndex.get(rule.c1);
-        if (a === undefined || b === undefined || c === undefined || d === undefined) continue;
-        out.push({ rule, r0: Math.min(a, b), r1: Math.max(a, b), c0: Math.min(c, d), c1: Math.max(c, d) });
-    }
-    return out;
-}
+/** Each rule with the cells it covers, in the sheet's own order and never in somebody's sorted view. */
+export const cfResolve = (rules: CfRule[], places: Places): CfResolved[] => rules.map((rule) => ({ rule, covers: coveredBy(places, rule) }));
 
 /** The first matching rule that sets a property wins that property (rules run in their saved order). */
-export function cfStyleAt(resolved: CfResolved[], ri: number, ci: number, value: unknown, error: boolean): CfStyle | undefined {
+export function cfStyleAt(resolved: CfResolved[], row: string, column: string, value: unknown, error: boolean): CfStyle | undefined {
     let result: CfStyle | undefined;
     for (const item of resolved) {
-        if (ri < item.r0 || ri > item.r1 || ci < item.c0 || ci > item.c1) continue;
-        if (!cfMatches(item.rule, value, error)) continue;
+        if (!item.covers('columns', column) || !item.covers('rows', row) || !cfMatches(item.rule, value, error)) continue;
         result ??= {};
         if (item.rule.fill && result.fill === undefined) result.fill = item.rule.fill;
         if (item.rule.color && result.color === undefined) result.color = item.rule.color;

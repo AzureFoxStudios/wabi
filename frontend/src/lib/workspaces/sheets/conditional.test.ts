@@ -39,21 +39,22 @@ describe('conditional formatting conditions', () => {
 });
 
 describe('conditional formatting ranges and precedence', () => {
-    const rows = new Map([['r1', 0], ['r2', 1], ['r3', 2], ['r4', 3]]), cols = new Map([['c1', 0], ['c2', 1]]);
+    const place: Record<string, number> = { r1: 0, r2: 1, r3: 2, r4: 3, c1: 0, c2: 1 }, places = (_kind: string, id: string) => place[id];
     test('a rule only styles cells inside its range', () => {
-        const resolved = cfResolve([rule({})], rows, cols);
-        expect(cfStyleAt(resolved, 1, 0, 50, false)).toEqual({ fill: '#ffc7ce' });
-        expect(cfStyleAt(resolved, 3, 0, 50, false)).toBeUndefined();
-        expect(cfStyleAt(resolved, 1, 1, 50, false)).toBeUndefined();
-        expect(cfStyleAt(resolved, 1, 0, 5, false)).toBeUndefined();
+        const resolved = cfResolve([rule({})], places);
+        expect(cfStyleAt(resolved, 'r2', 'c1', 50, false)).toEqual({ fill: '#ffc7ce' });
+        expect(cfStyleAt(resolved, 'r4', 'c1', 50, false)).toBeUndefined();
+        expect(cfStyleAt(resolved, 'r2', 'c2', 50, false)).toBeUndefined();
+        expect(cfStyleAt(resolved, 'r2', 'c1', 5, false)).toBeUndefined();
     });
-    test('reversed corners still resolve, and removed rows drop the rule', () => {
-        expect(cfResolve([rule({ r0: 'r3', r1: 'r1' })], rows, cols)[0]).toMatchObject({ r0: 0, r1: 2 });
-        expect(cfResolve([rule({ r1: 'gone' })], rows, cols)).toEqual([]);
+    test('reversed corners still cover the rows between them, and an unknown corner covers nothing', () => {
+        const colours = (r0: string, r1: string) => ['r1', 'r2', 'r3', 'r4'].filter((row) => cfStyleAt(cfResolve([rule({ r0, r1 })], places), row, 'c1', 50, false));
+        expect(colours('r3', 'r1')).toEqual(['r1', 'r2', 'r3']);
+        expect(colours('r1', 'gone')).toEqual([]);
     });
     test('the first matching rule wins each property; later rules fill the gaps', () => {
-        const resolved = cfResolve([rule({ id: 'a', order: 0, fill: '#ffc7ce' }), rule({ id: 'b', order: 1, fill: '#c6efce', color: '#006100', bold: true })], rows, cols);
-        expect(cfStyleAt(resolved, 0, 0, 99, false)).toEqual({ fill: '#ffc7ce', color: '#006100', bold: true });
+        const resolved = cfResolve([rule({ id: 'a', order: 0, fill: '#ffc7ce' }), rule({ id: 'b', order: 1, fill: '#c6efce', color: '#006100', bold: true })], places);
+        expect(cfStyleAt(resolved, 'r1', 'c1', 99, false)).toEqual({ fill: '#ffc7ce', color: '#006100', bold: true });
     });
 });
 
