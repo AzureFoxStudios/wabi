@@ -334,6 +334,189 @@
 	border-top: var(--w-bw) solid var(--w-line);
 }
 
+/* ---------- one thing at a time: an invitation ----------
+   A narrow column with the name of the place on top, one form, and one button to press. */
+.desktop-communities.one-thing > * {
+	width: min(100%, 420px);
+}
+.one-thing__top {
+	display: flex;
+	align-items: flex-start;
+	min-height: 32px;
+	margin-bottom: 16px;
+}
+.one-thing header > p {
+	margin: 0;
+	color: var(--w-mute);
+	font: var(--w-t-chat);
+}
+.one-thing h1 {
+	margin: 2px 0 0;
+	overflow-wrap: anywhere;
+}
+.one-thing header > h1 + p {
+	margin-top: 8px;
+}
+.one-thing header > .community-address {
+	color: var(--w-faint);
+	font: var(--w-t-mono);
+}
+.desktop-communities .host-language {
+	width: auto;
+	height: 32px;
+	margin-inline-start: auto;
+	border-color: transparent;
+	background-color: transparent;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.community-face {
+	display: grid;
+	place-items: center;
+	box-sizing: border-box;
+	width: 56px;
+	height: 56px;
+	border-radius: var(--radius-md);
+	background: var(--w-lift);
+	color: var(--w-sig);
+	font: 600 calc(28px * var(--w-fs)) / 1 var(--w-serif);
+	object-fit: cover;
+}
+.desktop-communities.one-thing form {
+	max-width: none;
+	margin-top: 28px;
+}
+.one-thing .w-label {
+	margin-top: 20px;
+}
+.one-thing .w-field-foot {
+	margin-bottom: 0;
+	text-wrap: pretty;
+}
+.one-thing .signs-out {
+	margin: 0 0 16px;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.one-thing .waiting {
+	margin: 12px 0 0;
+}
+.one-thing .waiting:empty {
+	margin: 0;
+}
+.one-thing header:focus {
+	outline: none;
+}
+.one-thing .handle-prefix {
+	flex: none;
+	color: var(--w-faint);
+}
+.one-thing form > .w-btn {
+	width: 100%;
+	margin-top: 24px;
+}
+.one-thing form > .w-notice {
+	margin-top: 20px;
+}
+.one-thing .host-detail {
+	margin-top: 4px;
+	color: var(--w-faint);
+	font: var(--w-t-mono);
+	overflow-wrap: anywhere;
+}
+/* A password manager reads it; nobody else sees it or gets there. */
+.one-thing .for-password-managers {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	border: 0;
+	opacity: 0;
+	pointer-events: none;
+}
+.one-thing .text-link {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--w-text);
+	font: inherit;
+	text-decoration: underline;
+	text-decoration-color: var(--w-line-strong);
+	text-underline-offset: 3px;
+	cursor: pointer;
+}
+.one-thing .text-link:hover {
+	text-decoration-color: currentColor;
+}
+/* A word in a sentence, and still 44px for a finger: more below it than above, where a field may stand. */
+@media (pointer: coarse) {
+	.one-thing .text-link {
+		position: relative;
+	}
+	.one-thing .text-link::after {
+		content: '';
+		position: absolute;
+		inset: -6px -10px -22px;
+	}
+}
+/* "I know, get on with it", and under it what that leaves out. */
+.one-thing .get-on {
+	margin-top: 8px;
+	text-align: center;
+}
+.one-thing .get-on > .w-btn {
+	width: 100%;
+	color: var(--w-mute);
+}
+.one-thing .get-on > p {
+	margin: 0;
+	color: var(--w-faint);
+	font: 400 calc(12px * var(--w-fs)) / calc(16px * var(--w-fs)) var(--w-sans);
+}
+.one-thing footer {
+	margin-top: 28px;
+	padding-top: 16px;
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.one-thing footer + footer {
+	margin-top: 12px;
+	border-top: 0;
+	padding-top: 0;
+}
+.one-thing > p {
+	margin: 8px auto 0;
+	color: var(--w-mute);
+	font: var(--w-t-chat);
+}
+.one-thing > .actions {
+	display: grid;
+	gap: 8px;
+}
+/* The app is on its way: a line that grows with each file that has arrived. */
+.one-thing .arriving {
+	margin-top: 20px;
+}
+.one-thing .arriving > p {
+	margin: 0;
+	color: var(--w-mute);
+	font: var(--w-t-ui);
+}
+.one-thing .arrived {
+	height: 2px;
+	margin-top: 16px;
+	overflow: hidden;
+	border-radius: 2px;
+	background: var(--w-line);
+}
+.one-thing .arrived > span {
+	display: block;
+	height: 100%;
+	background: var(--w-sig);
+	transition: width var(--w-dur-3, 240ms) var(--w-ease);
+}
+
 @media (max-width: 520px) {
 	.desktop-communities :is(.w-btn, .w-field, .community-nav button) {
 		min-height: 44px;

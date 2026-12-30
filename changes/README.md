@@ -37,9 +37,11 @@ Only what whoever runs a server has to do or know: before updating, before going
 
 **Nothing to tell?** Then a commit message says why, on a line of its own: `Nothing to tell: only moves code`. GitHub asks for one of the two when a pull request changes the app.
 
+**Nothing to see?** `No picture: it looks the same, only the wait is shorter`, also in a commit message. GitHub asks for a picture or this line when a change with a note touches a `.svelte` or `.css` file of the app. One picture is enough for several notes.
+
 ## Its picture
 
-Every change people can see brings its own picture. One command takes it, in the real app, with made-up people and what they made up:
+A change people can see brings a picture. One command takes it, in the real app, with made-up people and what they made up:
 
 ```bash
 node scripts/changes.mjs picture crt-slider
@@ -70,6 +72,18 @@ node scripts/changes.mjs picture crt-slider
 | `export const look = { phone: true, before: '4c13ca81c' }` | The same for good, in the steps. There are also `theme`, `as: 'mira'` (she runs the server), `width` and `height` of the window (1280 × 800) and `margin` around the part (20) |
 
 It needs a browser (`npx playwright install chromium` in `frontend/`) and a server. The server comes from GitHub, which builds one for every pull request, with its changes in the Rust code: sign in with `gh auth login` once. Not on Linux x64, or on one older than Ubuntu 24.04? Build one (`mkdir -p frontend/build && cargo build -p wabi-server`) and name it: `WABI_SMOKE_SERVER_BINARY=target/debug/wabi-server`.
+
+## Every screen on one page
+
+```bash
+node scripts/changes.mjs tour
+```
+
+walks through the whole app, on a computer and on a phone, and puts every main screen on one page: `frontend/test-results/tour.html`. Open it in a browser and point at a button: it says its name and its size. Press it, write what is wrong with it, and **Copy my list** gives you everything as text. The pictures also lie beside the page as files, in `frontend/test-results/tour/`.
+
+It takes about 15 minutes. `tour settings "a card"` takes only the screens with one of these in their name, `--theme aero` another theme. Where a way is blocked, the page shows where, and the walk goes on. Don't post the page: the people on it are made up, but the Infrastructure screen shows the real network addresses of your computer.
+
+A new screen gets its stop in `frontend/scripts/pictures/walk.mjs`. Only a page of Settings or of the Server Center and a panel beside the stage get theirs by themselves.
 
 ## Going live
 

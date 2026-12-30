@@ -12,7 +12,7 @@ const toMain: any[] = [];
 let tell: (message: any) => void = () => {};
 let onSave: (message: any) => void = () => {};
 mock.module('$app/environment', () => ({ browser: true, building: false, dev: false }));
-mock.module('$lib/tauri-platform', () => ({ isDesktopTauri: () => true, isTauriRuntime: () => true }));
+mock.module('$lib/tauri-platform', () => ({ isDesktopTauri: () => true, isTauriRuntime: () => true, getTauriPlatform: () => 'desktop' }));
 mock.module('@tauri-apps/api/core', () => ({ invoke: async (command: string) => { asked.push(command); throw new Error('refused'); } }));
 mock.module('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'detached-7' }) }));
 mock.module('@tauri-apps/api/event', () => ({

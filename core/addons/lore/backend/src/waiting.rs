@@ -56,6 +56,7 @@ impl LoreService {
     /// would replace what waits in that file, so then it is refused.
     pub(super) async fn set_aside(&self, repo: &LoreRepo, path: Option<&str>, other_branch: bool) -> anyhow::Result<()> {
         // Left over from a change that was cut off.
+        self.settle_set(repo).await?;
         self.put_back(repo).await?;
         let status = self.lore(repo, &["status"]).await?;
         let files = staged_files(&String::from_utf8_lossy(&status.stdout));
@@ -63,6 +64,15 @@ impl LoreService {
             return Err(LoreError::WaitsToBePublished.into());
         }
         self.set_these_aside(repo, files, path.as_slice()).await
+    }
+
+    /// As `set_aside`, for a change of several files on the branch the project is on. Files of that
+    /// change that wait are kept too: they still wait if it doesn't go in, and if it does, staging
+    /// them again finds nothing new.
+    pub(super) async fn set_aside_all(&self, repo: &LoreRepo) -> anyhow::Result<()> {
+        self.put_back(repo).await?;
+        let status = self.lore(repo, &["status"]).await?;
+        self.set_these_aside(repo, staged_files(&String::from_utf8_lossy(&status.stdout)), &[]).await
     }
 
     /// Before changes that were cut off are finished, which are on whatever branch.
@@ -114,6 +124,9 @@ impl LoreService {
     }
 
     pub(super) fn forget_waiting(&self, channel_id: i64) {
+        if let Err(error) = self.end_set(channel_id) {
+            warn!(channel_id, %error, "the note of an unfinished change of a deleted Lore project stays");
+        }
         let gone = RepoDir::open(&self.config.lore_data_dir).and_then(|dir| dir.remove_file(&file_name(channel_id)));
         if let Err(error) = gone {
             if error.kind() != std::io::ErrorKind::NotFound {

@@ -309,7 +309,7 @@ async fn hanging_up_during_an_answer_does_not_free_its_place() {
     let w = world().await;
     let called = w.say(w.member, "@ai-one hi").await;
     let from_ai = w.answer(&w.one, &called, "@ai-two hi").await.unwrap();
-    let held = w.state.retention_policy_lock.lock().await;
+    let held = w.state.retention_policy_lock.write().await;
     assert!(tokio::time::timeout(Duration::from_millis(300), w.answer(&w.two, &from_ai, "Hello")).await.is_err());
     drop(held);
     for _ in 0..100 {
@@ -659,7 +659,7 @@ async fn asking_first_has_its_own_limit_and_never_waits_for_messages() {
     let w = world().await;
     let called = w.say(w.member, "@ai-one hi").await;
     {
-        let _held = w.state.retention_policy_lock.lock().await;
+        let _held = w.state.retention_policy_lock.write().await;
         let asked = tokio::time::timeout(Duration::from_secs(1), w.ask(&w.room, &w.one, &called)).await;
         assert_eq!(asked.expect("it waited for the message lock").0, StatusCode::OK);
     }

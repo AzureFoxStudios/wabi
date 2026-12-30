@@ -77,21 +77,3 @@ export async function restoreHostedSnapshot(
 	for (const url of new Set([previousUrl, restored.localUrl])) if (url) clearToken(url);
 	return restored;
 }
-
-/** Probe before switching servers, so Join never exposes a first-owner setup flow. */
-export async function checkCommunityForJoin(server: string, request: (url: string, options: RequestInit) => Promise<Response> = fetch): Promise<void> {
-	let response: Response;
-	try {
-		response = await request(`${server}/api/setup/status`, {
-			credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(10000)
-		});
-	} catch {
-		throw new Error('Could not reach this community. Check the address, ask the host to start it, and make sure you are on the right network.');
-	}
-	if (!response.ok) throw new Error('This community could not be reached. Check its address and that the host is running.');
-	const status: unknown = await response.json();
-	if (!status || typeof status !== 'object' || !('setupRequired' in status) || typeof status.setupRequired !== 'boolean') {
-		throw new Error('This address did not respond as a Wabi community. Check the address with its host.');
-	}
-	if (status.setupRequired) throw new Error('The host must finish creating their owner account before you can join. No new server has been started.');
-}
