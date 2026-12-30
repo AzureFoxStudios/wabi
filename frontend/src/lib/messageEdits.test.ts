@@ -459,7 +459,7 @@ test('a sealed message: only its envelope goes out and is kept, with its photo a
 });
 
 test('refused for its encryption: what was readable goes out sealed, a newer edit goes first, and in a group only the same people get it', async () => {
-	const trip = { id: 'group-1', type: 'group', name: 'Trip', ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '1' };
+	const trip = { id: 'group-2', type: 'group', name: 'Trip', ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '1' };
 	ROOMS.push({ id: 'dm-1-2', type: 'dm', name: 'dm', members: ['user-1', 'user-2'] }, trip);
 	const inside = (line: Line) => line.all('edit-message').map(({ newText }) => newText.startsWith(PAPER) ? JSON.parse(newText.slice(PAPER.length)).text : newText);
 	const refusal = { messageId: 'd1', error: 'Encrypted conversation: messages must be encrypted' };
@@ -491,14 +491,14 @@ test('refused for its encryption: what was readable goes out sealed, a newer edi
 
 		for (const [now, goes] of [['1', true], ['2', false]] as const) {
 			sealing.membershipRevision = '1';
-			line = await open('group-1');
-			await editMessage('group-1', 'd1', 'the cat');
+			line = await open('group-2');
+			await editMessage('group-2', 'd1', 'the cat');
 			sealing.membershipRevision = now;
 			line.receive('edit-error', refusal);
 			await settle();
 			expect(line.all('edit-message')).toHaveLength(goes ? 2 : 1);
 			expect(told()).toHaveLength(goes ? 0 : 1);
-			expect(row('d1', 'group-1')?.text).toBe(goes ? 'the cat' : 'teh cat');
+			expect(row('d1', 'group-2')?.text).toBe(goes ? 'the cat' : 'teh cat');
 		}
 	} finally { ROOMS.splice(-2); Object.assign(sealing, { key: 1, membershipRevision: undefined }); }
 });

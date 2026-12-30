@@ -100,7 +100,11 @@ test('refused once more, or the channel does not open: it stays with the reason,
 	expect([...kept.values()]).toMatchObject([{ status: 'failed', reason: 'access_denied', payload: { text: 'hello up there' } }]);
 	expect(told()).toEqual(why);
 
-	for (const [answer, reason] of [[() => json({ error: 'You cannot join this channel.' }, 403), why], [() => { throw new TypeError('Failed to fetch'); }, ['Not sent to attic: The server gave no answer.']]] as const) {
+	const answers: [() => Response, string[]][] = [
+		[() => json({ error: 'You cannot join this channel.' }, 403), why],
+		[() => { throw new TypeError('Failed to fetch'); }, ['Not sent to attic: The server gave no answer.']]
+	];
+	for (const [answer, reason] of answers) {
 		entering = answer;
 		line = await waited('attic', 'hello up there');
 		refuses(line, sent(line)[0], 'access_denied');
@@ -130,7 +134,7 @@ test('the line goes in the middle of it: the message waits again, and goes with 
 		await lose();
 		letGo();
 		await settle();
-		expect(waiting()).toMatchObject([{ attemptedAt: undefined, payload: { text: 'hello up there' } }]);
+		expect(waiting().map(({ attemptedAt, payload }) => [attemptedAt, payload.text])).toEqual([[undefined, 'hello up there']]);
 		expect(rows('attic')).toMatchObject([{ text: 'hello up there', deliveryState: 'queued' }]);
 		expect(told()).toEqual([]);
 		entering = () => json({ joined: true, channelId: 'attic' });

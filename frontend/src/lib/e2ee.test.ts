@@ -475,6 +475,8 @@ test('a full browser goes on with a new room key for as long as the page is open
 });
 
 const { ensureE2eeDeviceRegistered, sealing } = await import('./e2ee');
+const start = Date.now();
+let minutes = 0;
 /**
  * This device with an identity of its own, a room key, and nothing registered in the last half minute.
  * `asked` is what it asks the server for; `later` lets that half minute pass once more.
@@ -488,9 +490,7 @@ async function withItsOwnIdentity(run: (mine: Record<string, unknown>, asked: st
 		if (roomStatus === noAnswer) return noAnswer();
 		return original(url, init);
 	};
-	let minutes = 0;
 	const later = () => { minutes += 1; asked.length = 0; setSystemTime(new Date(start + minutes * 60_000)); };
-	const start = Date.now();
 	try {
 		later();
 		await seedRoomKey(1, crypto.getRandomValues(new Uint8Array(32)));

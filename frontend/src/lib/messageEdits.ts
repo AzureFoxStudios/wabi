@@ -180,11 +180,15 @@ function refuse(edit: Edit, answer: Answer, known = false): void {
 function put(edit: RefusedEdit): void {
 	refused.update((all) => ({ ...all, [edit.messageId]: edit }));
 	if (edit.words !== null) return;
+	void wordsIn(edit).then((words) => {
+		if (words !== null) refused.update((all) => all[edit.messageId]?.newText === edit.newText ? { ...all, [edit.messageId]: { ...all[edit.messageId], words } } : all);
+	});
+}
+/** What a sealed edit of this account says. Null when this device cannot open it. */
+async function wordsIn({ channelId, messageId, newText }: EditPayload): Promise<string | null> {
 	const account = JSON.parse(groupMembership.realm() ?? '[]')[1];
-	void prepareIncomingE2eeMessage(edit.channelId, { id: edit.messageId, userId: `user-${account}`, text: edit.newText } as Message).then((opened) => {
-		if (!sealedBesideWords(opened)) return;
-		refused.update((all) => all[edit.messageId]?.newText === edit.newText ? { ...all, [edit.messageId]: { ...all[edit.messageId], words: opened.text } } : all);
-	}).catch(() => {});
+	const opened = await prepareIncomingE2eeMessage(channelId, { id: messageId, userId: `user-${account}`, text: newText } as Message).catch(() => null);
+	return opened && sealedBesideWords(opened) ? opened.text : null;
 }
 
 /** Its writer has dealt with it, or wrote a new one. */
@@ -324,14 +328,19 @@ export function _editRefused({ messageId, channelId, ...answer }: Answer & { mes
 const sealedAnew = new Set<string>();
 /** The conversation is encrypted since, or its keys changed. The edit goes out once more, sealed for how things stand now. */
 function sealAnew(edit: Edit): boolean {
-	const { channelId, messageId, words, authority } = edit;
-	if (words === null || sealedAnew.has(messageId)) return false;
+	const { channelId, messageId, authority } = edit;
+	if (sealedAnew.has(messageId)) return false;
 	sealedAnew.add(messageId);
 	edit.sealing = true;
 	if (!isE2eeEnvelopeText(edit.newText)) forgetReadable(channelId);
 	const group = groupMembership.tracks(channelId) ? authority?.membershipRevision ?? '' : undefined;
 	const still = () => isCurrent(edit);
-	void editMessage(channelId, messageId, words, { group, still }).then((goes) => { if (!goes && still()) refuse(edit, { code: 'e2ee_required' }); });
+	void (async () => {
+		// Of one from before the page was loaded this device has only the envelope.
+		edit.words ??= await wordsIn(edit);
+		const goes = edit.words !== null && still() && await editMessage(channelId, messageId, edit.words, { group, still });
+		if (!goes && still()) refuse(edit, { code: 'e2ee_required' });
+	})();
 	return true;
 }
 /** The server has no code for these. */
@@ -417,6 +426,7 @@ let owner: string | null | undefined;
 export function _forgetEdits(): void {
 	for (const edit of underWay.values()) clearTimeout(edit.timer);
 	underWay.clear();
+	sealedAnew.clear();
 	typed.clear();
 	refused.set({});
 }

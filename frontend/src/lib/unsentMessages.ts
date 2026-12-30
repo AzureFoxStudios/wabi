@@ -328,9 +328,10 @@ async function putRight({ channelId, clientMessageId, reason = 'refused' }: Mess
 	if (!sameSession()) return reason;
 	const group = groupMembership.tracks(channelId) ? action?.authority?.membershipRevision ?? sealedForGroup(wire) : undefined;
 	const result = await sendAgain(channelId, row, { group });
-	if (result?.ok) return null;
-	if (result?.reason === 'files_stay') return 'e2ee_attachment_invalid';
-	if (result?.reason === 'group_changed') return 'group_changed';
+	if (result?.ok === false) {
+		if (result.reason === 'files_stay') return 'e2ee_attachment_invalid';
+		if (result.reason === 'group_changed') return 'group_changed';
+	} else if (result) return null;
 	return await waits() ? null : reason;
 }
 
