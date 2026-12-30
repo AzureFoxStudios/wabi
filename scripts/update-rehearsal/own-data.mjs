@@ -19,7 +19,7 @@ import { join, resolve } from 'node:path';
 import { Person } from './client.mjs';
 import { differences, grouped, named } from './compare.mjs';
 import { argument, fingerprints, newSecret, open, start, stop, throwAway, twoPrograms, workFolder } from './server.mjs';
-import { goBackToTheLog, roomsAndPeople, settle, storedDifferences, storedRows } from './stored.mjs';
+import { deletedSince, goBackToTheLog, roomsAndPeople, settle, storedDifferences, storedRows } from './stored.mjs';
 import { POLICIES, look, reading } from './view.mjs';
 
 const usage = 'Usage: node scripts/update-rehearsal/own-data.mjs --old OLD_SERVER --new NEW_SERVER --data COPY_OF_THE_DATA_FOLDER';
@@ -32,7 +32,7 @@ assert.ok(existsSync(`${given}/wabidb/streams`) && !existsSync(`${given}/wabidb/
 const left = (argument('--without') ?? '').split(',').filter(Boolean);
 const root = await workFolder('wabi-own-data-');
 const secret = newSecret();
-const clock = performance.now();
+const clock = performance.now(), began = Date.now();
 const say = text => console.log(`[${((performance.now() - clock) / 1000).toFixed(0).padStart(4)} s] ${text}`);
 const report = { starts: {}, rows: {}, pictures: {}, findings: [] };
 const finding = text => { console.log(`    LOOK AT THIS: ${text}`); report.findings.push(text); };
@@ -120,23 +120,29 @@ async function whichDoors(owner, rooms, ids) {
 	return [...new Set(list)];
 }
 
+/** Says how a start went, not what is stored. The new version has another number of its last change and a field more. */
+const OF_THIS_START = /^\/api\/(addons\/tailcat\/\w+ \| body\.(pipe|server)Port|admin\/stats \| body\.extra\.health\.(appliedCommitSeq|diskFull))$/;
 /** What a value is, without what it says. */
 const kind = value => value === undefined ? 'nothing' : typeof value === 'string' ? `a text of ${value.length}` : typeof value === 'object' && value ? `an object of ${Object.keys(value).length}` : String(value);
 function comparePictures(title, world, before, after, changesAnyway = new Set()) {
 	const answers = Object.values(before).reduce((sum, mine) => sum + Object.keys(mine).length, 0);
 	const messages = Object.values(before).reduce((sum, { live }) => sum + Object.values(live.rooms ?? {}).reduce((more, { count = 0 }) => more + count, 0), 0);
 	const groups = grouped(named(differences(before, after), world)), shape = ({ door, where }) => `${door} | ${where}`;
-	const news = groups.filter(group => !changesAnyway.has(shape(group)));
+	const news = groups.filter(group => !changesAnyway.has(shape(group)) && !OF_THIS_START.test(shape(group)));
 	report.pictures[title] = { answers, messages, kinds: groups.length, news: news.length };
-	say(`${title}: ${answers} answers and ${messages} messages in open rooms compared; ${groups.length} kinds of difference, ${news.length} of them did not also differ between two starts of the old version`);
+	say(`${title}: ${answers} answers and ${messages} messages in open rooms compared; ${groups.length} kinds of difference, ${news.length} of them are neither about the start itself nor there between two starts of the old version`);
 	for (const group of news) finding(`${title}: ${shape(group)}, ${group.times} times for ${group.who.size} people: ${kind(group.was)} -> ${kind(group.now)}`);
 	return new Set(groups.map(shape));
 }
-function compareRows(title, before, after) {
-	const tables = storedDifferences(before, after), found = [];
-	for (const [table, sorts] of Object.entries(tables)) for (const how of ['gone', 'changed', 'added']) if (sorts[how].length) found.push(`${sorts[how].length} rows of ${table} ${how}`);
-	report.rows[title] = { before: before.size, after: after.size, found };
-	say(`${title}: ${before.size} stored rows compared one by one; ${found.length ? `${found.length} kinds of difference` : 'nothing lost, nothing changed'}`);
+/** `home`: the later one of the two. Messages have a time to go, and it does not stop while this runs. */
+function compareRows(title, before, after, home) {
+	const tables = storedDifferences(before, after), found = [], ranOut = deletedSince(home, began), wentMeanwhile = row => ranOut.some(id => row.includes(id));
+	for (const [table, sorts] of Object.entries(tables)) for (const how of ['gone', 'changed', 'added']) {
+		const rows = /^message(s|_versions)$/.test(table) ? sorts[how].filter(row => !wentMeanwhile(row)) : sorts[how];
+		if (rows.length) found.push(`${rows.length} rows of ${table} ${how}`);
+	}
+	report.rows[title] = { before: before.size, after: after.size, ranOut: ranOut.length, found };
+	say(`${title}: ${before.size} stored rows compared one by one; ${found.length ? `${found.length} kinds of difference` : 'nothing lost, nothing changed'}${ranOut.length ? `; ${ranOut.length} messages ran out while this was going on` : ''}`);
 	for (const line of found) finding(`${title}: ${line}`);
 }
 /** Everything beside the database, by name only. */
@@ -179,7 +185,7 @@ const moved = await visit('the new version, first start with the move', newer, h
 for (const line of await toldBy(home)) console.log(`    it said: ${line}`);
 comparePictures('after the move', world, second, moved, anyway);
 const rows = await storedRows(home);
-compareRows('after the move', oldRows, rows);
+compareRows('after the move', oldRows, rows, home);
 await compareFiles('after the move', oldHome, home);
 if (argument('--check')) {
 	const { status, stdout, stderr } = spawnSync(resolve(argument('--check')), ['check', `${home}/data/wabidb`], { encoding: 'utf8' });
@@ -206,7 +212,7 @@ await visit('the new version, from the log alone', newer, fromLog);
 for (const line of await toldBy(fromLog)) console.log(`    it said: ${line}`);
 const oldLogRows = await storedRows(oldFromLog);
 say(`what the old version makes of its log differs from its own saved tables in ${Object.keys(storedDifferences(oldRows, oldLogRows)).length} tables`);
-compareRows('from the log alone', oldLogRows, await storedRows(fromLog));
+compareRows('from the log alone', oldLogRows, await storedRows(fromLog), fromLog);
 await throwAway(oldFromLog);
 await throwAway(fromLog);
 
@@ -222,7 +228,7 @@ await goBackToTheLog(newer, beforeBack);
 const back = await visit('the old version, after the way back', older, beforeBack, everybody);
 comparePictures('after the way back', world, moved, back, anyway);
 await settle(older, beforeBack, settings(beforeBack));
-compareRows('after the way back', newest, await storedRows(beforeBack));
+compareRows('after the way back', newest, await storedRows(beforeBack), beforeBack);
 
 const place = argument('--report');
 if (place) await writeFile(place, JSON.stringify(report, null, '\t'), { mode: 0o600 });

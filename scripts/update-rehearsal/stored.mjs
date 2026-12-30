@@ -147,6 +147,32 @@ export function notStored(home, messages) {
 	return lost;
 }
 
+/** A message as the versions with a log stored it (`projections/messages.rs`, layouts 1 and 2 of `MESG`). */
+export function decodeMessage(bytes) {
+	const marked = bytes.subarray(0, 10).every(byte => byte === 0xff), version = marked ? bytes[14] : 1;
+	if (marked && bytes.toString('latin1', 10, 14) !== 'MESG' || ![1, 2].includes(version)) throw new Error('a message in a form this file does not know; teach it before trusting the comparison');
+	let at = marked ? 15 : 0;
+	const number = () => { for (let value = 0n, shift = 0n; ; shift += 7n) { const byte = BigInt(bytes[at++]); value |= (byte & 127n) << shift; if (byte < 128n) return value; } };
+	const signed = () => { const value = number(); return value & 1n ? -(value >> 1n) - 1n : value >> 1n; };
+	const text = () => { const length = Number(number()); at += length; return bytes.toString('utf8', at - length, at); };
+	const flag = () => bytes[at++] === 1, maybe = read => flag() ? read() : null, list = read => Array.from({ length: Number(number()) }, read);
+	return {
+		id: text(), room: text(), author: number(), device: text(), created: signed(), text: text(), repeat: maybe(text), before: list(() => [signed(), text()]), edited: maybe(signed), deleted: flag(), spoiler: flag(),
+		files: list(() => ({ url: text(), name: text(), size: number() })),
+		...version === 2 && { pinned: flag(), answers: maybe(text), gif: maybe(text), emoji: maybe(text), emojiName: maybe(text), marked: maybe(text) }
+	};
+}
+/** The ids of the messages that a STOPPED copy deleted since `moment` (milliseconds since 1970). */
+export function deletedSince(home, moment) {
+	const database = new DatabaseSync(databaseOf(home), { readOnly: true }), ids = [];
+	for (const { record } of database.prepare('select record from messages').iterate()) {
+		const { id, deleted, edited } = decodeMessage(Buffer.from(record));
+		if (deleted && edited !== null && edited >= BigInt(moment) * 1000n) ids.push(id);
+	}
+	database.close();
+	return ids;
+}
+
 /** What is gone, changed or new between two copies, counted by table, with a few examples. */
 export function storedDifferences(before, after) {
 	const tables = {};

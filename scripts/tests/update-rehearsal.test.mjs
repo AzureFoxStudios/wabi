@@ -102,6 +102,18 @@ test('the same row has the same name and fingerprint in both kinds of data folde
 	assert.equal(storedDifferences(await storedRows(log), await storedRows(file)).users.gone.length, 1);
 });
 
+test('a stored message is read as the program that wrote it meant it', async () => {
+	const { decodeMessage } = await import('../update-rehearsal/stored.mjs');
+	// The bytes of core/crates/wabidb/src/tests/golden_records.rs: without a mark, layout 1, layout 2.
+	const golden = readFileSync(new URL('../../core/crates/wabidb/src/tests/golden_records.rs', import.meta.url), 'utf8');
+	const bytes = name => Buffer.from(new RegExp(`const ${name}: &str =\\s*"([0-9a-f]+)"`).exec(golden)[1], 'hex');
+	const message = { id: '0192e3c4-5b6a-7c8d-9e0f-a1b2c3d4e5f6', room: 'ch_general', author: 7n, device: 'dev-laptop', created: 1730000000000037n, text: 'hello, wabi ✿', repeat: 'idem-2', before: [[1730000000000036n, 'hello']], edited: 1730000000000038n, deleted: false, spoiler: true, files: [{ url: '/uploads/a.pdf', name: 'a.pdf', size: 98765n }] };
+	for (const name of ['MESSAGE_LEGACY', 'MESSAGE_V1']) assert.deepEqual(decodeMessage(bytes(name)), message, name);
+	assert.deepEqual(decodeMessage(bytes('MESSAGE_V2')), { ...message, pinned: true, answers: 'msg_parent', gif: 'https://media.example.com/a.gif', emoji: '/uploads/wave.png', emojiName: 'wave', marked: '[]' });
+	const later = bytes('MESSAGE_V2'); later[14] = 3;
+	assert.throws(() => decodeMessage(later), /does not know/);
+});
+
 test('the runbook has the commands the rehearsal runs, and they bring the uploads back', () => {
 	const runbook = readFileSync(new URL('../../docs/deployment/BACKUP_AND_RECOVERY.md', import.meta.url), 'utf8');
 	assert.match(block(runbook, '### Binary (cargo) example'), /cp -a data\/wabi-server/);

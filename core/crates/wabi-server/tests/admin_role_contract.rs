@@ -954,7 +954,7 @@ async fn staff_rank_fails_closed_when_the_stored_role_does_not_decode() {
 async fn staff_rank_is_unknown_when_the_account_of_a_configured_admin_does_not_decode() {
     // The same steps give the same numbers, and the settings need the number first.
     let (first, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let number = seed(&configured_server(first.path(), vec![]).await).await.1;
+    let number = seed(&*configured_server(first.path(), vec![]).await).await.1;
     let state = configured_server(dir.path(), vec![number as i64]).await;
     let (owner, configured, _) = seed(&state).await;
     assert_eq!(configured, number);
