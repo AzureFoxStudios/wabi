@@ -562,7 +562,7 @@ async fn allow_server_readable(
             crate::channel_access::require_unrestricted(&state, auth.user_id, &channel_id).await?;
             // Serialize the explicit choice with messages and room enable/rekey. Once
             // encryption is enabled, this endpoint can never downgrade it.
-            let _policy_guard = state.retention_policy_lock.lock().await;
+            let _policy_guard = state.retention_policy_lock.write().await;
             mutate_data(&state.config.data_dir, |data| {
                 if data.rooms.get(&channel_id).is_some_and(|room| room.enabled) {
                     return Err(AppError::Conflict(
@@ -632,7 +632,7 @@ async fn set_albums_agreement(
             }
             let (_, ai_accounts) = split_ai_accounts(&state, &members).await;
             // Serialized with album writes, which read the agreement under the same lock.
-            let _policy_guard = state.retention_policy_lock.lock().await;
+            let _policy_guard = state.retention_policy_lock.write().await;
             let agreed = mutate_data(&state.config.data_dir, |data| {
                 let entry = data.album_agreements.entry(channel_id.clone()).or_default();
                 if input.agree {
@@ -684,7 +684,7 @@ async fn set_room(
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
-    let _policy_guard = state.retention_policy_lock.lock().await;
+    let _policy_guard = state.retention_policy_lock.write().await;
     let (members, current_revision) = private_room_members(&state, auth.user_id, &channel_id).await?;
     crate::channel_access::require_unrestricted(&state, auth.user_id, &channel_id).await?;
     let requested_revision = input.membership_revision.parse::<u64>()
@@ -826,11 +826,11 @@ pub async fn admit_readable_text<'a>(
     channel: &wabidb::domain::Channel,
     user_id: i64,
     feature: &str,
-) -> Result<Option<tokio::sync::MutexGuard<'a, ()>>> {
+) -> Result<Option<tokio::sync::RwLockReadGuard<'a, ()>>> {
     if !crate::channel_access::is_conversation(channel.channel_kind) {
         return Ok(None);
     }
-    let guard = state.retention_policy_lock.lock().await;
+    let guard = state.retention_policy_lock.read().await;
     require_server_readable_text(state, &channel.channel_id, user_id, feature)?;
     Ok(Some(guard))
 }
@@ -846,11 +846,11 @@ pub async fn admit_album_write<'a>(
     state: &'a AppState,
     channel: &wabidb::domain::Channel,
     user_id: i64,
-) -> Result<Option<tokio::sync::MutexGuard<'a, ()>>> {
+) -> Result<Option<tokio::sync::RwLockReadGuard<'a, ()>>> {
     if !crate::channel_access::is_conversation(channel.channel_kind) {
         return Ok(None);
     }
-    let guard = state.retention_policy_lock.lock().await;
+    let guard = state.retention_policy_lock.read().await;
     match require_server_readable_text(state, &channel.channel_id, user_id, "Albums") {
         Ok(()) => return Ok(Some(guard)),
         Err(AppError::Forbidden(reason)) if reason == REGISTRY_UNAVAILABLE => {
@@ -932,11 +932,11 @@ pub async fn admit_channel_upload<'a>(
     user_id: i64,
     file_name: &str,
     mime_type: &str,
-) -> Result<Option<tokio::sync::MutexGuard<'a, ()>>> {
+) -> Result<Option<tokio::sync::RwLockReadGuard<'a, ()>>> {
     if !crate::channel_access::is_conversation(channel.channel_kind) {
         return Ok(None);
     }
-    let guard = state.retention_policy_lock.lock().await;
+    let guard = state.retention_policy_lock.read().await;
     match require_server_readable_text(state, &channel.channel_id, user_id, "Plaintext file uploads") {
         Ok(()) => Ok(Some(guard)),
         Err(AppError::Forbidden(reason)) if reason == REGISTRY_UNAVAILABLE => Err(AppError::Forbidden(reason)),

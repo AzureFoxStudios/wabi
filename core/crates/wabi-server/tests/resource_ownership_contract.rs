@@ -1002,7 +1002,7 @@ async fn removed_member_waiting_for_encryption_policy_cannot_select_plaintext() 
     .unwrap();
     let app = create_api_router(state.clone()).with_state(state.clone());
     let membership = state.membership_gate.write().await;
-    let policy = state.retention_policy_lock.lock().await;
+    let policy = state.retention_policy_lock.write().await;
     let req = Request::post(format!("/e2ee/channels/{ch}/allow-server-readable"))
         .header("authorization", format!("Bearer {}", jwt(&state, member)))
         .body(Body::empty())

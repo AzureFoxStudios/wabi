@@ -790,7 +790,6 @@ function createRotateInteraction(
 				rafId = null;
 			}
 			flush();
-			if (didStartRotate) boardStore.pushHistoryCheckpoint();
 		},
 		getPreview() { return null; },
 		getSelectionRect() { return null; }
@@ -902,6 +901,8 @@ export function createEraserTool(): ToolHandler {
 		id: 'eraser',
 		cursor: 'cell',
 		onPointerDown(e) {
+			// Whatever one sweep erases comes back in one step.
+			boardStore.pushHistoryCheckpoint();
 			return {
 				onPointerMove(ev) {
 					const state = get(boardStore);
@@ -920,7 +921,7 @@ export function createEraserTool(): ToolHandler {
 					}
 
 					if (toDelete.length > 0) {
-						boardStore.deleteElements(toDelete);
+						boardStore.deleteElements(toDelete, { recordHistory: false });
 					}
 				},
 				onPointerUp() {},

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { groupChangeNotes, isChangeNotePath, noteProblems, noteTitle, readChangeNote, releaseDay } from '../../shared/changeNotes.ts';
-import { findProblems, goLive, isAppFile, missingNote, printRelease, readNotes, roomPictures } from '../changes.mjs';
+import { findProblems, goLive, isAppFile, missingNote, missingPicture, printRelease, readNotes, roomPictures } from '../changes.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const NOTE = '---\nkind: fixed\narea: Appearance\npr: 464, #473\n---\nThe **old monitor** works again.\n\n## Hosts\nNothing to do.\n';
@@ -50,6 +50,24 @@ test('a change to the app needs a note or a reason; tests, documents and package
 	assert.notEqual(missingNote({ changed: app, added: [], messages: 'Nothing to tell:' }), null);
 	assert.deepEqual(['frontend/src/lib/a.test.ts', 'docs/a.md', 'Cargo.lock', 'core/crates/wabi-server/tests/a.rs', '.github/workflows/ci.yml'].filter(isAppFile), []);
 	assert.equal(isAppFile('core/crates/wabidb/src/engine/mod.rs'), true);
+});
+
+test('a note about something people can see brings a picture or a reason', () => {
+	const changed = ['frontend/src/lib/components/A.svelte', 'changes/next/crt.md'], bare = [readChangeNote('changes/next/crt.md', NOTE)];
+	const shown = [...bare, readChangeNote('changes/next/b.md', NOTE.replace('pr:', 'picture: b.webp\npicture-text: B\npr:'))];
+	assert.match(missingPicture({ changed, notes: bare, messages: 'Repair a' }), /A\.svelte[^]*picture crt\n/);
+	assert.equal(missingPicture({ changed, notes: shown, messages: '' }), null);
+	assert.equal(missingPicture({ changed, notes: bare, messages: 'Repair a\n\nNo picture: it looks the same' }), null);
+	assert.notEqual(missingPicture({ changed, notes: bare, messages: 'No picture:' }), null);
+	assert.equal(missingPicture({ changed, notes: [], messages: 'Nothing to tell: only moves code' }), null);
+	// Notes of an update that is live, and those only for hosts, are left alone.
+	assert.equal(missingPicture({ changed, notes: [readChangeNote('changes/2026-12-28/crt.md', NOTE)], messages: '' }), null);
+	assert.equal(missingPicture({ changed, notes: [readChangeNote('changes/next/h.md', NOTE.replace('The **old monitor** works again.\n', ''))], messages: '' }), null);
+	assert.match(missingNote({ changed, added: changed.slice(0, 1), messages: '' }), /No picture:/);
+	assert.doesNotMatch(missingNote({ changed, added: changed.slice(0, 1), messages: 'No picture: it looks the same' }), /No picture:/);
+	assert.doesNotMatch(missingNote({ changed, added: [], messages: '' }), /No picture:/); // it only went away
+	assert.doesNotMatch(missingNote({ changed: ['frontend/src/lib/a.ts'], added: ['frontend/src/lib/a.ts'], messages: '' }), /No picture:/);
+	assert.equal(missingPicture({ changed: ['core/crates/wabi-server/src/a.rs', 'frontend/src/lib/a.ts'], notes: bare, messages: '' }), null);
 });
 
 test('going live moves the notes and their pictures into the day and keeps the commit', () => {

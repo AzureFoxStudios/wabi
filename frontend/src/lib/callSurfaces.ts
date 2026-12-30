@@ -14,6 +14,7 @@ import { getSocket } from './socketConnection';
 import { revokeGroupCall } from './calling_impl_core';
 import { CallJoinOfflineError, createCallJoinTracker, type CallJoinMode } from './callJoinState';
 import { selectWorkspaceView } from './workspaceNavigationState';
+import { workspaceViewSelect } from './workspaceViewBridge';
 import { showToast } from './toast';
 import { readConnectionDetailsPreference } from './components/settings/connectionDetailsSetting';
 import {
@@ -74,7 +75,8 @@ export const callConnectionDetailsOpen = writable(readConnectionDetailsPreferenc
 /** Show Connection details on the Calls page (opening Calls in center stage when needed). */
 export function openConnectionDetails(): void {
 	callConnectionDetailsOpen.set(true);
-	selectWorkspaceView('voice');
+	// The layout's own switch also puts away what covers Calls: Server home, or the call itself.
+	(get(workspaceViewSelect) ?? selectWorkspaceView)('voice');
 }
 
 /** A leave that did not go through says so where the member is (the raw error is only logged). */

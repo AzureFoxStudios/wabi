@@ -21,7 +21,8 @@ env:
 
 jobs:
   # A pull request that changes the app brings a change note, or a commit says why there is nothing
-  # to tell (changes/README.md). It reads every commit of the branch, so it needs the history.
+  # to tell (changes/README.md). The same for its picture when people can see the change. It reads
+  # every commit of the branch, so it needs the history.
   change-note:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
