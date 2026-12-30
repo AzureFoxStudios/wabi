@@ -7,7 +7,7 @@
 	import { inkFor } from '$lib/theme/identity';
 	import type { RenderTile } from '$lib/callRenderModel';
 	import { nothingToSee, PICTURE_WORDS } from '$lib/callingVideoState';
-	import type { PictureTrouble } from '$lib/wabidbVideoLane';
+	import type { PictureTrouble } from '$lib/pictureTrouble';
 	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
 	import PresenterOverlayCanvas from './PresenterOverlayCanvas.svelte';
 	import Icon from './ui/Icon.svelte';

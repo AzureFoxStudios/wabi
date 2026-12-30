@@ -2,7 +2,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { showPicturesAgain } from '$lib/callingWabidb';
-	import { wabidbPictureTrouble } from '$lib/wabidbVideoLane';
+	import { wabidbPictureTrouble } from '$lib/pictureTrouble';
 	import Icon from './ui/Icon.svelte';
 
 	/** `callId` as in callSessionManager. */

@@ -55,7 +55,7 @@
 		selectedLocalScreenStream as localScreenStream,
 		mediaViewSessionId
 	} from '$lib/callingVideoState';
-	import { wabidbPictureTrouble } from '$lib/wabidbVideoLane';
+	import { wabidbPictureTrouble } from '$lib/pictureTrouble';
 	import ContextMenu from '$lib/components/context-menu/ContextMenu.svelte';
 	import type { ContextMenuItem } from '$lib/context-menu/types';
 	import {

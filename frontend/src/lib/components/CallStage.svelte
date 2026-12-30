@@ -12,7 +12,8 @@
 	 *
 	 * Replaces CallParticipantGrid for channel mode only; DM calls keep the legacy grid.
 	 */
-	import { wabidbPictureTrouble, wabidbRemoteVideoSessions, wabidbLocalPreviewSessions, type PictureTrouble } from '$lib/wabidbVideoLane';
+	import { wabidbRemoteVideoSessions, wabidbLocalPreviewSessions } from '$lib/pictureStreams';
+	import { wabidbPictureTrouble, type PictureTrouble } from '$lib/pictureTrouble';
 	import { nothingToSee, PICTURE_WORDS } from '$lib/callingVideoState';
 	import { localScreenShareSessionId } from '$lib/callingStateStores';
 	import { voiceChannelMembers } from '$lib/presenceStore';

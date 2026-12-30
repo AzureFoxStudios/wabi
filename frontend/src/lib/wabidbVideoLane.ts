@@ -8,108 +8,31 @@
  *  - pictureReceiver.ts puts the pictures of one camera or screen of somebody else in order and paints them,
  *    pictureViewer.ts notices when they are more than this person's own line can take, and pictureWish.ts asks the
  *    server to leave some out. pictureArrival.ts notices at the other end that the line of whoever watches has just got weak.
+ *  - pictureStreams.ts and pictureTrouble.ts hold what the screens show of it. They must not need this file: it comes with a call.
  *  - thinVoice.ts notices when not even the voices have room as they are, and pieceDelay.ts how late the words of the others
  *    come. The lane also stands in a call without pictures: it is the one that knows the line and hears what the others say
  *    about theirs.
  */
 
-import { writable } from 'svelte/store';
 import { lineOf, type CallLine } from './callLine';
-import { ensureVideoCodecGlDisplay } from './mediaCapabilities';
+import { ensureVideoCodecGlDisplay, hasWebCodecs } from './mediaCapabilities';
 import {
   Allowance, PIECE_WORDS, roomFor, roomNeeded, roomUsed, SCREEN_SOUND, shareOf, shareOfEach, stepFor, STEPS, weaknessOf, type PictureWeakness
 } from './pictureBrake';
 import { PictureArrival } from './pictureArrival';
 import { PictureReceiver } from './pictureReceiver';
 import { PictureSender, type PictureSenderHost } from './pictureSender';
+import { setLocalPreview, setWabidbRemoteVideoStream, splitStreamKey, stableUserPrefix, videoStreamKey, type WabidbVideoSource } from './pictureStreams';
+import { tellTrouble, troubledPictures } from './pictureTrouble';
 import { PictureViewer, PLENTY, type PictureOffer } from './pictureViewer';
-import {
-  hasWebCodecs, parseWabidbMediaEnvelope, splitStreamKey, stableUserPrefix, videoStreamKey, WabidbVideoReassembler,
-  type WabidbMediaEnvelope, type WabidbVideoSource
-} from './pictureWire';
+import { parseWabidbMediaEnvelope, WabidbVideoReassembler, type WabidbMediaEnvelope } from './pictureWire';
 import { PictureWish, type LeftOut } from './pictureWish';
 import { VoicesOnTheirWay } from './pieceDelay';
 import type { VoiceShape } from './relayAudioCapture';
 import { voiceRoom, type VoiceRoom } from './thinVoice';
 
+export * from './pictureStreams';
 export * from './pictureWire';
-
-// ============================================================================
-// Public store handles (exposed for UI tiles — not wired into components here)
-// ============================================================================
-
-/**
- * Remote video MediaStreams keyed by `videoStreamKey` (`stableUserId:source`,
- * e.g. "user-2:camera" / "user-3:screen"). Consumers must key through
- * videoStreamKey()/toStableUserKey() — never raw envelope ids.
- */
-export const wabidbRemoteVideoStreams = writable<Map<string, MediaStream>>(new Map());
-/** Session-aware views. The flattened store above remains for legacy surfaces;
- * ownership below ensures removing one call never clears another's same-user
- * feed. Decoders themselves are never shared between sessions. */
-export const wabidbRemoteVideoSessions = writable<Map<string, Map<string, MediaStream>>>(new Map());
-const remoteOwners = new Map<object, { sessionId: string; streams: Map<string, MediaStream> }>();
-const legacyRemoteOwner = {};
-
-/** Whether the LOCAL user currently has any active wabidb outbound video. */
-export const wabidbLocalVideoActive = writable<boolean>(false);
-
-/**
- * Local preview streams keyed by source while the corresponding outbound feed
- * is live ('camera' and/or 'screen').
- */
-export const wabidbLocalPreviewStreams = writable<Map<WabidbVideoSource, MediaStream>>(new Map());
-export const wabidbLocalPreviewSessions = writable<Map<string, Map<WabidbVideoSource, MediaStream>>>(new Map());
-const localOwners = new Map<WabidbVideoLane, Map<WabidbVideoSource, MediaStream>>();
-
-export function setWabidbRemoteVideoStream(streamKey: string, stream: MediaStream | null,
-  owner: object = legacyRemoteOwner, sessionId = ''): void {
-  const entry = remoteOwners.get(owner) ?? { sessionId, streams: new Map<string, MediaStream>() };
-  if (stream) entry.streams.set(streamKey, stream); else entry.streams.delete(streamKey);
-  if (entry.streams.size) remoteOwners.set(owner, entry); else remoteOwners.delete(owner);
-  const all = new Map<string, MediaStream>();
-  const sessions = new Map<string, Map<string, MediaStream>>();
-  for (const entry of remoteOwners.values()) {
-    const session = sessions.get(entry.sessionId) ?? new Map<string, MediaStream>();
-    for (const [key, value] of entry.streams) { all.set(key, value); session.set(key, value); }
-    sessions.set(entry.sessionId, session);
-  }
-  wabidbRemoteVideoSessions.set(sessions);
-  wabidbRemoteVideoStreams.set(all);
-}
-
-function setLocalPreview(owner: WabidbVideoLane, source: WabidbVideoSource, stream: MediaStream | null): void {
-  const entry = localOwners.get(owner) ?? new Map<WabidbVideoSource, MediaStream>();
-  if (stream) entry.set(source, stream); else entry.delete(source);
-  if (entry.size) localOwners.set(owner, entry); else localOwners.delete(owner);
-  const all = new Map<WabidbVideoSource, MediaStream>();
-  const sessions = new Map<string, Map<WabidbVideoSource, MediaStream>>();
-  for (const [lane, entry] of localOwners) {
-    sessions.set(lane.viewSessionId, new Map(entry));
-    for (const [key, value] of entry) all.set(key, value);
-  }
-  wabidbLocalPreviewSessions.set(sessions);
-  wabidbLocalPreviewStreams.set(all);
-  wabidbLocalVideoActive.set(all.size > 0);
-}
-
-/** Why a picture is not what it should be: small, one now and then or none because a line is weak, or nothing
- *  comes although the camera is on. Session id → videoStreamKey, `own:camera` and `own:screen` for one's own.
- *  `own:voice` is 'gone' while there is no signal: nothing gets out, and nothing comes. What this person does without
- *  because of their own line is 'off': `own:pictures` all of them, `own:cameras`, `own:sound` that of a screen. */
-export type PictureTrouble = PictureWeakness | 'gone';
-export const wabidbPictureTrouble = writable<Map<string, Map<string, PictureTrouble>>>(new Map());
-const troubles = new Map<WabidbVideoLane, Map<string, PictureTrouble>>();
-
-function tellTrouble(lane: WabidbVideoLane, key: string, trouble: PictureTrouble | null): void {
-  const mine = troubles.get(lane) ?? new Map<string, PictureTrouble>();
-  if ((mine.get(key) ?? null) === trouble) return;
-  if (trouble) mine.set(key, trouble); else mine.delete(key);
-  if (mine.size) troubles.set(lane, mine); else troubles.delete(lane);
-  const all = new Map<string, Map<string, PictureTrouble>>();
-  for (const [{ viewSessionId }, one] of troubles) all.set(viewSessionId, new Map([...(all.get(viewSessionId) ?? []), ...one]));
-  wabidbPictureTrouble.set(all);
-}
 
 // ============================================================================
 // Video lane
@@ -818,7 +741,7 @@ export class WabidbVideoLane {
 
   /** Every picture of somebody else that anything is known about. */
   private pictures(): string[] {
-    return [...new Set([...this.receivers.keys(), ...this.cameAt.keys(), ...(troubles.get(this)?.keys() ?? [])])].filter(key => !key.startsWith('own:'));
+    return [...new Set([...this.receivers.keys(), ...this.cameAt.keys(), ...troubledPictures(this)])].filter(key => !key.startsWith('own:'));
   }
 
   private forgetPicture(key: string): void {

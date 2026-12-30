@@ -7,9 +7,9 @@ import {
 	wabidbRemoteVideoStreams,
 	wabidbRemoteVideoSessions,
 	wabidbLocalPreviewStreams,
-	wabidbPictureTrouble,
 	setWabidbRemoteVideoStream
 } from './wabidbVideoLane';
+import { wabidbPictureTrouble } from './pictureTrouble';
 
 /**
  * Round 5 regression suite: the receiver must expose remote video through the
@@ -245,16 +245,16 @@ describe('wabidb video lane receiver display path', () => {
 	});
 
 	test('encoded output obeys the room gate and cannot emit after stop', async () => {
-		let allowed = true; const sent: any[] = [];
+		let allowed = true, pieces = 0;
 		const lane = new WabidbVideoLane({ sessionId: 'channel:gate', userId: '2', canSend: () => allowed,
-			socket: { emit: (_event: string, data: any) => sent.push(data) } });
+			socket: { emit: (_event: string, { payload }: any) => { if (payload) pieces++; } } });
 		const stream = { getTracks: () => [{ stop() {} }] } as any;
 		await lane.startLocalVideo('camera', stream);
 		const encoder = FakeVideoEncoder.instances.at(-1)!;
 		const chunk = { byteLength: 1, type: 'key', copyTo(bytes: Uint8Array) { bytes[0] = 1; } };
-		encoder.output(chunk); expect(sent).toHaveLength(1);
-		allowed = false; encoder.output(chunk); expect(sent).toHaveLength(1);
-		allowed = true; lane.stopAll(); encoder.output(chunk); expect(sent).toHaveLength(1);
+		encoder.output(chunk); expect(pieces).toBe(1);
+		allowed = false; encoder.output(chunk); expect(pieces).toBe(1);
+		allowed = true; lane.stopAll(); encoder.output(chunk); expect(pieces).toBe(1);
 	});
 	test('remote screen frames expose a canvas-captured stream (never an unfed generator)', async () => {
 		const lane = makeLane();

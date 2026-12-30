@@ -30,7 +30,7 @@ import {
 	resumeCallAudioGraph
 } from './callAudioGraph';
 import type { WabidbVideoLaneDiagnostics } from './wabidbVideoLane';
-import { hasWebCodecs } from './wabidbVideoLane';
+import { hasWebCodecs } from './mediaCapabilities';
 import { joinRelayRoom } from './relayRoom';
 import { voiceRoom } from './thinVoice';
 import { selectRelayAudio } from './peerAudioPlayback';

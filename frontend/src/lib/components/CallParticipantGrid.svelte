@@ -11,7 +11,7 @@
 	import type { PresenterOverlayElement, PresenterOverlayTool } from '$lib/calling/presenterOverlay';
 	import { isMuted } from '$lib/calling';
 	import { PICTURE_WORDS, selectedPictureTrouble } from '$lib/callingVideoState';
-	import { videoStreamKey } from '$lib/pictureWire';
+	import { videoStreamKey } from '$lib/pictureStreams';
 	import { inkFor } from '$lib/theme/identity';
 	import CallParticipantTile from './CallParticipantTile.svelte';
 	import Icon from './ui/Icon.svelte';

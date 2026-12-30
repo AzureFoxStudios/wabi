@@ -8,7 +8,9 @@
  */
 import { get } from 'svelte/store';
 import { VoiceRoom } from '../src/lib/thinVoice';
-import { WabidbVideoLane, wabidbPictureTrouble, type WabidbVideoSource } from '../src/lib/wabidbVideoLane';
+import type { WabidbVideoSource } from '../src/lib/pictureStreams';
+import { wabidbPictureTrouble } from '../src/lib/pictureTrouble';
+import { WabidbVideoLane } from '../src/lib/wabidbVideoLane';
 
 type Run = () => void;
 type Shape = 'full' | 'thin';
