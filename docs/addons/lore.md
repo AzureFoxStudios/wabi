@@ -368,6 +368,7 @@ and the Lore router at `/addons/lore` within it).
 | `GET` | `/api/addons/lore/repos/{channel_id}/backup/versions` | The versions of the backup, newest first: `{ versions: [{ commit, at }] }`. Owner only. |
 | `POST` | `/api/addons/lore/repos/{channel_id}/backup/restore` | Bring one version back into this empty project. Body: `{ commit }`. Owner only; answers at once, as `run` does. |
 | `POST` | `/api/addons/lore/repos/{channel_id}/snapshot` | Commit current staged state + record a revision. |
+| `POST` | `/api/addons/lore/repos/{channel_id}/change-sets` | Several files as one change, all of it or none (§8.2a). |
 
 > **Mirror repos are read-only pointers.** Every write endpoint on a `Mirror`
 > repo (upload, delete, lock/unlock, branch create/merge, snapshot,
@@ -383,13 +384,53 @@ Tests named here are `path::test_name`. Paths: `core/crates/wabi-server/src/api/
 |---|---|---|
 | `PUT` | `/api/addons/lore/repos/{channel_id}/files/{*path}` | Upload/stage a file. **Body is raw bytes** (`application/octet-stream`), with optional `?message=`, `?repo_path=` and `?stageOnly=` query params. Stage-only uploads write the bytes without a commit (test: `core/crates/wabi-server/tests/lore_upload_streaming_contract.rs::upload_under_the_cap_commits_a_new_revision_with_the_content_etag` sends `?stage_only=true`, and asserts `staged: true`, the content ETag, no `commit` call and the bytes in the working tree). The query struct also accepts the camelCase spelling `stageOnly` through a serde alias (`core/crates/wabi-server/src/api/lore.rs`, `stage_only`); no test sends `stageOnly`. Optional `If-Match` header for optimistic concurrency (§8.4a). Response: `{ revision, file, etag, pendingReview, reviewBranch, cursor, wdbRecorded }`. The body is streamed after the membership and credential checks (test: `core/crates/wabi-server/tests/lore_upload_streaming_contract.rs::slow_upload_body_does_not_hold_membership_or_credential_gates`). A non-member gets 403 before any body byte is read (test: `core/crates/wabi-server/tests/lore_upload_streaming_contract.rs::non_member_upload_is_403_before_any_body_byte_is_read`). One byte over the blob limit → 413 and nothing is staged (test: `core/crates/wabi-server/tests/lore_upload_streaming_contract.rs::upload_one_byte_over_the_blob_cap_is_413_without_reading_the_rest_and_stages_nothing`). An upload under the cap commits a new revision with the content ETag (test: `core/crates/wabi-server/tests/lore_upload_streaming_contract.rs::upload_under_the_cap_commits_a_new_revision_with_the_content_etag`); `wdbRecorded` and `cursor` appear in the response (test: `core/crates/wabi-server/tests/lore_credential_contract.rs::scoped_tool_can_sync_files_but_cannot_bypass_revocation_with_a_cached_download`). A stale `If-Match` → 409 `StaleEtag` carrying the current ETag (unit test of the helper `check_if_match`; no test sends a stale `If-Match` through the route: `core/crates/wabi-server/src/api/lore.rs::tests::if_match_stale_etag_conflicts`). An upload without `If-Match` overwrites (service-level test, two `upload_file` calls to one path; the route is not driven: `core/crates/wabi-server/src/api/lore.rs::tests::upload_download_revision_and_conflict_flow`). An upload to a path the repo's `.wabiignore` excludes answers **422** `path is ignored by .wabiignore` and leaves nothing in the working tree (test: `core/crates/wabi-server/tests/lore_dependency_errors_contract.rs::upload_blocked_by_wabiignore_is_422`); `wabi-sync` reports it as `not uploaded: path is ignored by .wabiignore (422)` (test: `core/crates/wabi-server/tests/wabi_sync_contract.rs::names_the_server_refuses_do_not_abort_the_round`). Uploading `.wabiignore` or `.loreignore` is refused (test: `core/crates/wabi-server/tests/lore_credential_contract.rs::members_cannot_upload_ignore_files_that_hide_the_whole_repo`). |
 | `GET` | `/api/addons/lore/repos/{channel_id}/files/{*path}` | Download. Supports HTTP `Range` requests (206), served without a full copy (tests: `core/crates/wabi-server/tests/lore_range_download_contract.rs::range_request_for_1kib_of_a_50mib_file_makes_no_temp_copy`, `core/crates/wabi-server/tests/lore_credential_contract.rs::head_download_changes_immediately_and_missing_file_is_not_found`, `core/crates/wabi-server/src/api/lore.rs::tests::byte_range_parsing`, `core/crates/wabi-server/src/api/lore.rs::tests::streamed_snapshots_preserve_ranges_and_remove_private_files_on_completion_or_disconnect`) and `?revision=` pinning (test: `core/crates/wabi-server/src/api/lore.rs::tests::upload_download_revision_and_conflict_flow`). The handler answers a matching `If-None-Match` with 304 (`api/lore.rs`, `download_file`); no test covers a 304 response. |
-| `DELETE` | `/api/addons/lore/repos/{channel_id}/files/{*path}` | Delete a file. Optional `If-Match`. No test covers the delete route's success path. |
+| `DELETE` | `/api/addons/lore/repos/{channel_id}/files/{*path}` | Delete a file. Optional `If-Match`. The answer and the history carry the revision it made (test: `core/crates/wabi-server/tests/lore_change_set_contract.rs::two_deletions_are_two_lines_in_the_history`). |
 | `POST` | `/api/addons/lore/repos/{channel_id}/lock/{*path}` | Acquire a file lock. A read-only member or another repo's token is refused before any side effect (test: `core/crates/wabi-server/tests/lore_credential_contract.rs::read_only_and_cross_repo_writes_fail_before_file_side_effects`). No test covers a successful acquire or the `locked_by`/`locked_at` response. |
 | `DELETE` | `/api/addons/lore/repos/{channel_id}/lock/{*path}` | Release a lock. Same coverage as acquire. |
 
 > **Note on `GET .../files/{*path}`:** a request **without** a `Range` header is served from a private streamed snapshot that is removed when the response completes or the client disconnects (test: `core/crates/wabi-server/src/api/lore.rs::tests::streamed_snapshots_preserve_ranges_and_remove_private_files_on_completion_or_disconnect`). A request **with** a `Range` header does not copy the file: it reads the requested bytes from a confined handle (`LoreService::open_content_for_download`), holding `io_gate` while the handle is opened and, on an ETag cache miss, while it is hashed, but never while bytes stream to the client, and creates no temporary file (test: `core/crates/wabi-server/tests/lore_range_download_contract.rs::range_request_for_1kib_of_a_50mib_file_makes_no_temp_copy`). Wabi's own writers (and the revision cache) replace files by rename, so an open handle keeps showing the bytes it was opened on (test: `core/crates/wabi-server/tests/lore_range_download_contract.rs::rename_replacement_mid_response_completes_with_the_old_bytes`). How the external `lore` program changes working-tree files on branch switch, merge and approve (replace or write in place) is **not verified**; see `docs/testing/LORE_REAL_BINARY_CHECKS.md`. Two guards make the response honest either way. On an ETag cache miss the file is stamped (size, mtime, inode) and hashed while `io_gate` is still held, once per (repo, path, revision) per process; a cache hit hashes nothing (test: `core/addons/lore/backend/src/lib.rs::tests::download_hash_on_a_cache_miss_runs_while_io_gate_is_held`). After the gate is released the stream compares the handle's stamp before and after every 64 KiB chunk and ends the body with an error if the file changed underneath it, so the client gets a broken response, never bytes from two versions (test: `core/crates/wabi-server/tests/lore_range_download_contract.rs::in_place_rewrite_mid_response_ends_the_body_in_an_error`). Its answer for an unsatisfiable or malformed range is still the whole file with 200 (test: `core/crates/wabi-server/tests/lore_range_download_contract.rs::range_forms_keep_their_previous_answers`). The download `ETag` is always the full SHA-256 of the body, for every file size (the sampled `q-` form is only the manifest/`If-Match` etag, below). For a Range request that SHA-256 is computed once per (repo, path, revision) and kept in memory while the file's size, mtime and inode are unchanged; it is not recomputed on later requests, and a replaced file gets a new value (test: `core/crates/wabi-server/tests/lore_range_download_contract.rs::download_etag_is_stable_and_not_recomputed_for_the_same_content`). The first Range request after a server restart for a file hashes it once; the cache is not persisted. A full (no `Range`) download still hashes its own snapshot every time and does not use or fill that cache. Earlier text described a stable cache under `$TMPDIR/wabi-lore-cache/` with a background cleanup task; no such cache exists in the code. Reads pinned with `?revision=` use a per-revision cache (tests: `core/addons/lore/backend/src/lib.rs::tests::test_rev_cache_roundtrip`, `core/addons/lore/backend/src/lib.rs::tests::revision_cache_never_follows_leaf_or_directory_links`, and for a Range read of a pinned revision `core/crates/wabi-server/tests/lore_range_download_contract.rs::pinned_revision_range_reads_the_cached_revision_without_a_copy`); it is unbounded by default and can be bounded with `WABI_LORE_REVCACHE_KEEP` (see §8.4a, "Revision cache behaviour").
 
 **Files that wait and changes by others.** Files staged with `?stageOnly=true` wait for one common commit. An upload, a deletion, a review upload, a new branch or an approval by somebody else leaves them waiting and does not take them along (`core/addons/lore/backend/src/waiting.rs`; tests with the real program: `core/addons/lore/backend/tests/real_lore_binary.rs::files_that_wait_are_not_taken_along_and_stop_nobody`). One case is refused with **423** `WaitsToBePublished`: a file that itself waits cannot be sent to another branch. An upload of exactly the bytes that are there answers 200 with `unchanged: true` and makes no revision.
+
+### 8.2a Several files as one change
+
+`POST /repos/{channel_id}/change-sets` takes new, changed and removed files and makes **one** revision of them. If any
+part cannot go in, nothing changes. The body is a zip: `change.json` first, then the files under `files/`.
+
+```json
+{
+  "message": "What this change is",
+  "branch": "uploads/one-idea",
+  "remove": ["old/file.txt"],
+  "expect": { "README.md": "<etag>", "new.txt": "" }
+}
+```
+
+- `expect` names what the sender last saw; empty means the file must not exist. One mismatch refuses all of it with
+  **409** `StaleEtag` and the names.
+- Without `branch` it goes to the project's own branch and needs `lore.commit`, as a snapshot does. With `branch` it goes
+  to that review branch, which is made when it isn't there, and needs `lore.stage`. The name is `uploads/` and up to
+  80 letters, digits, `-`, `_`, `.`. Sending to the same branch again adds a revision to it. A connect token may do both.
+  Approving, merging and putting a branch away need an account sign-in.
+- Files that others staged keep waiting. One that waits itself can't go to a review branch (**423**).
+- Lore can't put a file in the place of a folder in the same change, and can't remove a path it doesn't know. Such a
+  change is refused as a whole with **422** `CannotRecord` and the path
+  (`core/addons/lore/backend/tests/real_lore_binary.rs::several_files_as_one_change`).
+- Up to 500 files each get a line in the change feed with the revision; more are one line, `*snapshot`.
+- The zip may be as large as one file may be, and what it unpacks to four times that, with 20,000 files at most.
+- When the server is ended in the middle, the old files are put back when it starts again
+  (`core/addons/lore/backend/src/change_set.rs`).
+
+Tests: `core/crates/wabi-server/tests/lore_change_set_contract.rs` with a stand-in that keeps real versions, and
+`core/addons/lore/backend/tests/real_lore_binary.rs::several_files_as_one_change` with the real program.
+
+**A project that follows a Git repository:** `scripts/lore_from_git.py` brings a project to an exact commit through this
+route, sends only what changed, and stops when somebody changed the project meanwhile.
+
+**Work on such a project:** `scripts/lore_review.py send` puts a Git commit onto a review branch of its own, and `take`
+makes a Git commit out of it again: the bytes come from Lore, author, time and words from the commit that was sent.
+Nothing is merged inside Lore, so the project's own branch only ever follows Git. Links and program marks stay in Git;
+Lore can't hold them. Tests of both scripts: `scripts/tests/test_lore_from_git.py`.
 
 ### 8.3 History & diff
 

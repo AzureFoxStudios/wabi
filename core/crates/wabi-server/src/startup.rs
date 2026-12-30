@@ -744,6 +744,7 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
             match state.wdb.list_lore_repos().await {
                 Ok(records) => {
                     let count = records.len();
+                    let projects: Vec<i64> = records.iter().map(|record| record.channel_id).collect();
                     service
                         .load_existing_repos(
                             records
@@ -758,6 +759,9 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
                                 .collect(),
                         )
                         .await;
+                    for project in projects {
+                        crate::api::lore::finish_earlier_changes(&state, &service, project).await;
+                    }
                     state.set_lore_service(Arc::new(service)).await;
                     tracing::info!("[lore] Lore addon initialized with {count} project(s)");
                 }

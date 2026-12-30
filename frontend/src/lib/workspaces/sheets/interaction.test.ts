@@ -21,3 +21,14 @@ test('number formatting, wraps and column widths retain supported values',()=>{
     expect(styleOf(sheet,row,column).wrap).toBe(true);setColumnWidth(data,id,column,220,{});expect(columnWidth(sheet,column)).toBe(220);
     expect(()=>setColumnWidth(data,id,column,Infinity,{})).toThrow();expect(formatValue(.125,{format:'percent',precision:1})).toBe('12.5%');expect(formatValue(1.25,{format:'number',precision:3})).toBe('1.250');doc.destroy();
 });
+test('a big paste travels in steps a weak line can carry, and one undo takes all of it back',()=>{
+    const doc=new Y.Doc(),data=doc.getMap<unknown>('data'),origin={};initialize(data);
+    const {id,value:sheet}=orderedSheets(data)[0],rows=axes(sheet,'rows'),columns=axes(sheet,'columns'),undo=new Y.UndoManager(data,{trackedOrigins:new Set([origin])}),sizes:number[]=[];
+    doc.on('update',(update:Uint8Array)=>sizes.push(update.length));
+    setCells(data,id,Array.from({length:1000},(_,index)=>({row:rows[Math.floor(index/10)].id,column:columns[index%10].id,input:String(1000+index)})),origin);
+    expect(sizes).toHaveLength(5);expect(Math.max(...sizes)).toBeLessThan(96*1024);
+    expect(versions(sheet,rows[99].id,columns[9].id)[0].input).toBe('1999');
+    undo.undo();
+    expect([[0,0],[99,9]].map(([row,column])=>versions(sheet,rows[row].id,columns[column].id).length)).toEqual([0,0]);
+    undo.destroy();doc.destroy();
+});

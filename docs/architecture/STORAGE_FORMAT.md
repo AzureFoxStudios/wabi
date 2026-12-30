@@ -162,3 +162,15 @@ It writes the files that version starts from, compares every row, and says what 
 where (test: `import::tests::the_older_version_can_have_everything_back`).
 `core/crates/wabidb/tests/fixtures/before_sqlite` holds folders that the version before
 wrote, and how they were made.
+
+The test cannot say whether that version really reads those files. So on 30 December 2026
+the program built from the last log-based `main` (351164148) was started on them, and
+every answer it gave was compared with what the newer one had said:
+
+- on made-up servers, right after the move, after everything had been used on the newer
+  version, and after that one had been killed; then forward again
+  (`scripts/update-rehearsal`, part `back`);
+- on a copy of a server that had been in use for months (`own-data.mjs`).
+
+Nothing was missing and nothing was different. Do this again before a release that changes
+`import/back.rs`.

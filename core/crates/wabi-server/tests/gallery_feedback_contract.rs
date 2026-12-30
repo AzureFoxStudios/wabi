@@ -247,6 +247,42 @@ async fn real_gallery_work_feedback_still_supported() {
     assert_eq!(body["feedback"].as_array().unwrap().len(), 1);
 }
 
+/// Whoever kept the address of a removed work finds nothing there, its author included.
+#[tokio::test]
+async fn a_removed_work_is_gone_at_its_own_address_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (member, other) = users(&state).await;
+    let channel = gallery_channel(&state, member).await;
+    state.wdb.add_channel_member(&channel, other, MemberRole::Member).await.unwrap();
+    let work = state
+        .wdb
+        .upload_gallery_work(&channel, "Wrong one", "", "/uploads/wrong.png", "image/png", "", false, member)
+        .await
+        .unwrap();
+    let app = create_api_router(state.clone()).with_state(state.clone());
+    let path = format!("/gallery/{channel}/works/{work}");
+    for person in [member, other] {
+        let (status, body) = request(&app, Method::GET, &path, &jwt(&state, person), json!(null)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["title"], "Wrong one", "{body}");
+    }
+
+    let (status, body) = request(&app, Method::DELETE, &path, &jwt(&state, member), json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for person in [member, other] {
+        let token = jwt(&state, person);
+        for (method, payload) in [
+            (Method::GET, json!(null)),
+            (Method::PUT, json!({"title": "Back", "caption": "", "category": "", "isWip": false})),
+            (Method::DELETE, json!(null)),
+        ] {
+            let (status, body) = request(&app, method.clone(), &path, &token, payload).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{method}: {body}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn feedback_denied_without_membership_and_leaves_no_residue() {
     let dir = tempfile::tempdir().unwrap();

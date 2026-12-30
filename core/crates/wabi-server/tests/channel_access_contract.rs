@@ -782,6 +782,11 @@ async fn album_ids_resolve_to_their_persisted_channel_before_access() {
                 format!("/albums/{album}/items/{item}/spoiler"),
                 json!({"spoiler": true}),
             ),
+            (
+                Method::PUT,
+                format!("/albums/{album}/items/{item}/words"),
+                json!({"attachmentName": "changed", "caption": "changed"}),
+            ),
             (Method::DELETE, format!("/albums/{album}"), json!(null)),
         ] {
             // Asked by its number, an album of a private chat answers an outsider like
