@@ -498,7 +498,7 @@ def main() -> None:
         "| --- | --- | --- | --- | --- |",
     ]
     socket_corpus = "\n".join(pathlib.Path(f).read_text(errors="replace")
-                              for f in glob.glob(str(ROOT / "core/crates/wabi-server/src/socketio/*.rs")))
+                              for f in sorted(glob.glob(str(ROOT / "core/crates/wabi-server/src/socketio/*.rs"))))
     for ln, name, handlers, outer in events:
         guard = handler_guard(handlers.split(", ")[0], socket_corpus)
         lines.append(f"| `wiring.rs:{ln}` | `{name}` | `{handlers}` | {outer} | {guard} |")

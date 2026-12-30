@@ -80,6 +80,17 @@ test('when this line is the weak one the pictures stop until it is free, and the
 	expect(after[0]).toBeLessThan(40_000); // 40 kB a second came in when it was too much
 });
 
+test('what was still on its way when the pictures stopped says nothing about those that come later', () => {
+	const viewer = new PictureViewer();
+	watch(viewer, 0, 5_000, () => 0, () => 0);
+	watch(viewer, 5_000, 1_000, () => 900, () => 900);
+	expect(viewer.holding).toBe(true);
+	viewer.piece('user-2:camera', 6_000 - 900 - 80 + 3_600_000, 2_000, 6_000);
+	const said = watch(viewer, 6_000, 10_000, () => 0, () => 150), goesOn = said.findIndex((room) => room !== 0);
+	expect(goesOn).toBeGreaterThan(0);
+	expect(said.slice(goesOn)).not.toContain(0);
+});
+
 test('when the line of whoever sends is the weak one, asking for less would not help', () => {
 	const viewer = new PictureViewer();
 	watch(viewer, 0, 5_000, () => 0, () => 0);

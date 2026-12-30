@@ -109,6 +109,23 @@ function withRefreshLock(base: string, run: () => Promise<boolean>): Promise<boo
 }
 
 /**
+ * A refresh token works once. When the line has a hole, the server has often used it up already and
+ * its answer still comes, once the signal is back. Giving up before that loses the new pair, and
+ * asking again with the used one ends the sign-in. So this waits longer than any other request.
+ */
+export const RENEWAL_PATIENCE_MS = 60_000;
+
+/**
+ * Whether a refused request means that this person has to sign in again. Not as long as the sign-in
+ * can still be renewed: a renewal that hangs on a bad line has not failed.
+ */
+export function signInIsOver(serverUrl?: string | null): boolean {
+	if (!browser || lender) return false;
+	const base = normalizeServerUrl(serverUrl || getServerUrl());
+	return !getAuthToken(base) || !getRefreshToken(base);
+}
+
+/**
  * Exchange the stored refresh token for a fresh access+refresh pair.
  * Returns true on success. Never throws — a false means "re-authenticate".
  */
@@ -132,7 +149,7 @@ export async function tryRefresh(serverUrl?: string | null): Promise<boolean> {
 	const stillCurrent = () => authSessionGeneration(base) === generation && getAuthToken(base) === accessBefore && getRefreshToken(base) === refreshToken;
 	const pending = withRefreshLock(base, async () => {
 		const controller = new AbortController();
-		const timeout = setTimeout(() => controller.abort(), 15000);
+		const timeout = setTimeout(() => controller.abort(), RENEWAL_PATIENCE_MS);
 		try {
 			if (!stillCurrent()) return false;
 			// Another tab may have rotated the pair while this one waited. Replaying

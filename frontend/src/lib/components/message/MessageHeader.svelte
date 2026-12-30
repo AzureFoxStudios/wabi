@@ -33,7 +33,7 @@
 		const tone = getTopRoleBadgeTone(user);
 		const shown = shouldShowStaffTag(user) || (tone === 'owner' && Boolean(getTopRoleBadgeLabel(user)));
 		if (!shown) return null;
-		if (tone === 'owner') return { word: 'Admin', title: 'Community owner' };
+		if (tone === 'owner') return { word: 'Owner', title: 'Community owner' };
 		if (tone === 'admin') return { word: 'Admin', title: 'Community admin' };
 		if (tone === 'mod') return { word: 'Mod', title: 'Moderator' };
 		return null;

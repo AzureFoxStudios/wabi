@@ -57,7 +57,10 @@ class Delay {
 	}
 
 	/** Pieces that are on their way already say nothing about what is asked for now. */
-	forget(now: number): void { this.notBefore = now - this.quickest + TAKES_EFFECT_MS; }
+	forget(now: number): void {
+		this.least = Infinity;
+		this.notBefore = now - this.quickest + TAKES_EFFECT_MS;
+	}
 }
 
 export class PictureViewer {

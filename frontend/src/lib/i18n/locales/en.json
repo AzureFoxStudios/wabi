@@ -237,7 +237,10 @@
       "password_mismatch": "Passwords do not match",
       "registration_failed": "Couldn’t create the account",
       "username_password_required": "Username and password required",
-      "login_failed": "Couldn’t sign in"
+      "login_failed": "Couldn’t sign in",
+      "no_answer": "The server didn’t answer in time. The signal may be weak: just try again.",
+      "no_answer_account": "The server didn’t answer in time. Your account may already be there: press the button again and Wabi checks.",
+      "no_answer_guest": "The server didn’t answer in time. The signal may be weak: try again. If your name is taken now, it was you a moment ago: pick another one."
     },
     "qr": {
       "open_modal": "Join with a QR code",
@@ -520,6 +523,7 @@
       "retrying": "Retrying…",
       "retry": "Retry"
     },
+    "not_here_yet": "No connection right now, and this room's messages aren't on this device. They'll show up as soon as there's a signal.",
     "pagination": {
       "loading": "Loading…",
       "show_older_loaded": "Show older loaded messages",
@@ -8167,6 +8171,8 @@
     "meta_title": "Wabi — talk, create, and work together",
     "meta_img_alt": "Wabi communication workspace interface",
     "update_title": "Wabi has an update",
+    "sign_in_first_title": "The server can’t be reached like this",
+    "sign_in_first_text": "Something in front of it wants to see you first, like a sign-in page. Reload to get there.",
     "update_text": "Finish or copy any unsent draft, then reload for the latest fixes.",
     "update_aria": "Wabi update available",
     "dismiss_aria": "Dismiss update notice",
@@ -8614,10 +8620,15 @@
     "send_sticker": "Send {name}",
     "favorite": "Add to favorites",
     "unfavorite": "Remove from favorites",
-    "favorite_toggle": "Favorite: {name}"
+    "favorite_toggle": "Favorite: {name}",
+    "skin_tones": "Skin tones",
+    "skin_tones_of": "Skin tones of {name}"
   },
   "app_page": {
     "setting_up": "Setting up Wabi",
+    "app_coming": "You’re signed in. Wabi is on its way.",
+    "app_coming_reload": "Load again",
+    "app_coming_slow": "On a weak signal the first time can take two minutes.",
     "bundle_failed": "Wabi could not load everything it needs. It keeps trying, and opens by itself once the connection is back.",
     "import_profile_1": "Import your display name and profile picture from {source}?",
     "import_profile_2": "If the display name is unavailable on this server, {brand} will still try the picture.",

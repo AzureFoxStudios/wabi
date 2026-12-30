@@ -112,7 +112,7 @@
 		retentionTitle
 	} from '$lib/privacy/privacyState';
 	import { composerColophons } from './composerPrivacy';
-	import { roomAiListOf, refreshRoomAis } from '$lib/roomAiPlace';
+	import { anyAiHere, roomAiListOf, refreshRoomAis } from '$lib/roomAiPlace';
 	import RoomAiList from './RoomAiList.svelte';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import { getLoreBinding, parseLoreChannelId, type LoreChannelBinding } from '$lib/api/lore';
@@ -495,7 +495,7 @@
 	let roomAiFailed = $state(false);
 	let roomAiRequest = 0;
 	const roomAiShown = $derived(Boolean(channel) && canCarryMark(kind));
-	const aiNotice = $derived(roomAi ? roomAiNotice($_, roomAi) : null);
+	const aiNotice = $derived(roomAi ? roomAiNotice($_, roomAi, $anyAiHere) : null);
 	$effect(() => {
 		const notice = aiNotice && channelId ? { channelId, words: aiNotice.short, onScreen: !phone } : null;
 		aiNoticeStore.set(notice);
