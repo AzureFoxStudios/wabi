@@ -192,7 +192,12 @@ pub struct RecordingPresenceEntry {
 /// (`presence.rs`). The page goes on recording for a minute and then pauses
 /// (`SIGN_LASTS_MS` in callRecorder.ts). This is longer on purpose: the page may
 /// notice the loss up to one ping timeout after the server.
-pub const RECORDING_SIGN_OUTLIVES_CONNECTION: std::time::Duration = std::time::Duration::from_secs(90);
+pub fn recording_sign_outlives_connection() -> std::time::Duration {
+    std::time::Duration::from_millis(RECORDING_SIGN_OUTLIVES_CONNECTION_MS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Only a test changes it, so that it need not wait for a minute and a half.
+pub static RECORDING_SIGN_OUTLIVES_CONNECTION_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(90_000);
 
 fn recording_presence_map() -> &'static std::sync::RwLock<HashMap<String, RecordingPresenceEntry>> {
     static MAP: std::sync::OnceLock<std::sync::RwLock<HashMap<String, RecordingPresenceEntry>>> =

@@ -70,7 +70,7 @@
 		screenShares,
 		channelCallPanelOpen
 	} from '$lib/calling';
-	import { callRecordingState, startCallRecording, stopCallRecording, formatRecordingElapsedForUi } from '$lib/callRecording';
+	import { callRecordingAbility, callRecordingState, pressRecord, formatRecordingElapsedForUi } from '$lib/callRecording';
 	import { voiceCallRecordingParticipants } from '$lib/callRecordingPresence';
 	import { setStageHeader, clearStageHeader, type StageHeaderAction } from '$lib/stageHeader';
 	import { isMobile } from '$lib/layoutStoreStates';
@@ -246,28 +246,14 @@
 
 	// ---------- recording: one control, one readout ----------
 
-	let recordBusy = $state(false);
-	let recordFailure = $state<'start' | 'stop' | null>(null);
-	let recordError = $state<unknown>(null);
+	const recordBusy = $derived($callRecordingState.starting);
 	const recording = $derived($callRecordingState.status === 'recording');
+	/** Said on the button before anybody tries. While it runs, Stop always works. */
+	const cantRecord = $derived(recording ? null : $callRecordingAbility.why);
 	const savingRecording = $derived($callRecordingState.status === 'saving');
 	const recordElapsed = $derived(recording ? formatRecordingElapsedForUi($callRecordingState.elapsedMs) : '');
 
-	async function handleToggleRecord(): Promise<void> {
-		if (recordBusy) return;
-		recordBusy = true;
-		const stopping = $callRecordingState.status === 'recording' || $callRecordingState.status === 'saving';
-		try {
-			recordFailure = null;
-			if (stopping) await stopCallRecording();
-			else await startCallRecording();
-		} catch (err) {
-			recordError = err;
-			recordFailure = stopping ? 'stop' : 'start';
-		} finally {
-			recordBusy = false;
-		}
-	}
+	const handleToggleRecord = () => pressRecord();
 
 	// ---------- route (transport) ----------
 
@@ -299,7 +285,7 @@
 	const compact = $derived($isMobile || (stageWidth > 0 && stageWidth < COMPACT_STAGE));
 
 	const recordLabel = $derived(
-		recording ? t('calls.recording', { time: recordElapsed }) : savingRecording ? 'Saving recording…' : t('calls.record')
+		recording ? t($callRecordingState.paused ? 'recording.paused' : 'calls.recording', { time: recordElapsed }) : savingRecording ? $_('recording.saving') : t('calls.record')
 	);
 
 	function toggleMic(): void {
@@ -316,9 +302,9 @@
 		if (compact) {
 			items.push({
 				id: 'record',
-				label: recording ? 'Stop recording' : savingRecording ? 'Saving recording…' : t('calls.record'),
-				hint: recording ? recordElapsed : undefined,
-				disabled: recordBusy || savingRecording,
+				label: recording ? $_('recording.stop') : savingRecording ? $_('recording.saving') : t('calls.record'),
+				hint: recording ? recordElapsed : (cantRecord ?? $_('recording.sound_only_hint')),
+				disabled: recordBusy || savingRecording || cantRecord !== null,
 				onSelect: handleToggleRecord
 			});
 		}
@@ -389,7 +375,8 @@
 				accessibleName: t('calls.record'),
 				variant: 'default',
 				pressed: recording,
-				disabled: recordBusy || savingRecording,
+				disabled: recordBusy || savingRecording || cantRecord !== null,
+				title: cantRecord ?? undefined,
 				onSelect: () => void handleToggleRecord()
 			},
 			{ id: 'leave-all', label: t('calls.leave_all'), variant: 'danger', onSelect: leaveAllCalls },
@@ -439,7 +426,7 @@
 		<!-- The recording readout stays visible text on a narrow stage too (§8.5, §4.7). -->
 		<div class="calls-recbar" role="group" aria-label={t('calls.record')}>
 			<span class="calls-recbar__dot" aria-hidden="true"></span>
-			<span class="calls-recbar__time">{recording ? t('calls.recording', { time: recordElapsed }) : 'Saving recording…'}</span>
+			<span class="calls-recbar__time">{recordLabel}</span>
 			{#if recording}
 				<button type="button" class="w-btn w-btn--sm" disabled={recordBusy} onclick={() => void handleToggleRecord()}>{$_('voice.stop_recording')}</button>
 			{/if}
@@ -480,16 +467,6 @@
 		</section>
 	{/if}
 
-	{#if recordFailure}
-		<Notice
-			class="calls-notice"
-			title={recordFailure === 'start' ? "Couldn't start recording" : "Couldn't stop the recording"}
-			text={recordFailure === 'start' ? 'The call goes on without a recording.' : 'Try again; the call goes on.'}
-			error={recordError}
-			onretry={() => void handleToggleRecord()}
-			ondismiss={() => (recordFailure = null)}
-		/>
-	{/if}
 
 	{#if inCall}
 		<section class="calls-section" aria-labelledby={`${uid}-in-call`}>

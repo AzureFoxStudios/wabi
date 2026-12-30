@@ -1,7 +1,8 @@
 // Records a call that goes over the server and looks at the file: are both voices, both cameras and the
 // shared screen in it, and do sound and picture belong together.
 // Ann is red and hums at 500 Hz, Bob is green and hums at 900 Hz, the shared screen is blue. Every two
-// seconds Bob turns white and beeps at 2000 Hz at the same moment.
+// seconds Bob turns white and beeps at 2000 Hz at the same moment. Then what can go wrong around it: a
+// dropped line, a hang-up by the other side, a page that dies.
 //   node scripts/call-recording-browser-smoke.mjs
 // WABI_RECORDING_SECONDS: how long (default 12). WABI_RECORDING_OUT: put a few small pictures of the files there.
 import assert from 'node:assert/strict';
@@ -46,25 +47,41 @@ const disguise = (one, look) => one.page.evaluate(({ colour, hertz, beep, screen
 }, look);
 
 const recorder = (one, action, ...args) => one.page.evaluate(async ({ action, args }) => (await import('/src/lib/callRecording.ts'))[action](...args), { action, args });
+const recording = (one) => one.page.evaluate(async () => { let state; (await import('/src/lib/callRecording.ts')).callRecordingState.subscribe((next) => { state = next; })(); return state; });
 
 /** Who this person's app names as recording the direct call. */
 const signs = (one) => one.page.evaluate(async () => { let list; (await import('/src/lib/callRecordingPresence.ts')).directCallRecordingParticipants.subscribe((next) => { list = next; })(); return list.map((entry) => entry.username); });
+const signGone = (one) => until(`${one.name} sees that nobody records any more`, async () => !(await signs(one)).length);
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function record(one, other, name, options) {
-	await recorder(one, 'startCallRecording', options);
+/** The card after a recording. */
+const card = (one) => one.page.locator('[data-recording-card]');
+
+/** Lets it record, stops as `stop` does, and takes the file the browser is given. */
+async function untilSaved(one, other, name, stop, last = seconds) {
+	await until(`${one.name} records`, async () => (await recording(one)).status === 'recording');
 	assert.deepEqual(await signs(other), [one.name], `${other.name} sees who records`);
-	await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
-	assert.deepEqual(await signs(other), [one.name], `${other.name} still sees who records`);
+	await pause(last * 1000);
 	const download = one.page.waitForEvent('download', { timeout: 60_000 });
-	const [file] = await Promise.all([download, recorder(one, 'stopCallRecording')]);
-	const path = join(out, `${name}-${file.suggestedFilename()}`);
+	const [file] = await Promise.all([download, stop()]);
+	const path = join(out, `${name} ${file.suggestedFilename()}`);
 	await file.saveAs(path);
-	await until(`${other.name} sees that the recording is over`, async () => !(await signs(other)).length);
+	await signGone(other);
+	assert.match(file.suggestedFilename(), new RegExp(`^Wabi call with ${other.name}, \\d{4}-\\d\\d-\\d\\d \\d\\d\\.\\d\\d\\.(mp4|m4a|webm)$`));
+	await card(one).getByText('Recording saved').waitFor();
 	return path;
 }
 
+/** Records the way a person does it: the button in the call, and the same button again. */
+async function record(one, other, name, row, during = async () => {}) {
+	const key = one.page.locator('.call-dock').getByRole('button', { name: 'Record', exact: true });
+	await key.click();
+	await one.page.getByRole('menuitem', { name: row }).click();
+	return untilSaved(one, other, name, async () => { await during(); assert.deepEqual(await signs(other), [one.name], `${other.name} still sees who records`); await key.click(); });
+}
+
 const lab = await startCallLab(chromium, { mode });
-const { step, person, state, end } = callWalk(lab, mode);
+const { step, person, state, reconnects, end } = callWalk(lab, mode);
 try {
 	const ann = await person('rec_ann'), bob = await person('rec_bob');
 	await disguise(ann, { colour: RED.join(), hertz: ANN, screen: BLUE.join() });
@@ -94,20 +111,92 @@ try {
 		assert.ok(about.apart.length > 2 && about.apart.every((gap) => Math.abs(gap) < 0.3), `sound and picture belong together: ${about.apart}`);
 	};
 
-	await step('a call over the server, sound only', async () => {
+	const start = async () => {
 		await ann.ring(bob); await bob.answer();
-		for (const [one, why] of [[ann, 'ann'], [bob, 'bob']]) await state(one, { inCall: true, others: /./, connection: 'connected' }, why).catch(async () => console.log(why, await one.state()));
-		await new Promise((resolve) => setTimeout(resolve, 3000));
-		assert.equal((await ann.state()).route, 'wabidb');
-		whole(await look(await record(ann, bob, 'sound', { mode: 'audio' }), false));
+		for (const one of [ann, bob]) await state(one, { inCall: true, connection: 'connected', route: 'wabidb' }, 'at the start');
+		await pause(3000);
+	};
+	const shares = async (sharer) => { await sharer.call('startScreenShare'); await pause(5000); };
+
+	await step('a call over the server, sound only', async () => {
+		await start();
+		whole(await look(await record(ann, bob, 'sound', 'Record sound only'), false));
+		assert.equal(await card(ann).locator('[data-recording-send]').count(), 0, 'no recordings room here, so nothing offers it');
+		await card(ann).getByRole('button', { name: 'Close' }).click();
 	}, { fresh: false });
+
 	for (const [name, sharer] of [['the other one shares', bob], ['the one who records shares', ann]]) await step(`both cameras on and ${name} a screen`, async () => {
-		if ((await ann.state()).videoOff !== false || name === 'the other one shares') { await ann.camera(); await bob.camera(); }
-		await sharer.call('startScreenShare');
-		await new Promise((resolve) => setTimeout(resolve, 5000));
-		try { whole(await look(await record(ann, bob, sharer.name, {}), true), true); }
-		finally { await sharer.call('stopScreenShare'); }
+		for (const one of [ann, bob]) if ((await one.state()).videoOff !== false || !(await one.page.evaluate(async () => { let size; (await import('/src/lib/callingVideoState.ts')).selectedLocalVideo.subscribe((all) => { size = all.has('camera'); })(); return size; }))) await one.camera();
+		await shares(sharer);
+		try {
+			whole(await look(await record(ann, bob, sharer.name, 'Record with pictures', async () => {
+				if (pictures) for (const one of [ann, bob]) await one.page.screenshot({ path: join(pictures, `window-${one.name}-${sharer.name}.jpg`), type: 'jpeg', quality: 45 });
+			}), true), true);
+			if (pictures) await ann.page.screenshot({ path: join(pictures, `after-${sharer.name}.jpg`), type: 'jpeg', quality: 45 });
+		} finally { await sharer.call('stopScreenShare'); }
 	}, { fresh: false });
+
+	await step('turned down and deafened, the other voice is in the file all the same', async () => {
+		await ann.press('toggleDeafen');
+		try {
+			const about = await look(await record(ann, bob, 'deaf', 'Record sound only'), false);
+			assert.ok(about.bob > 0.9, `the voice of the other one: ${about.bob}`);
+		} finally { await ann.press('toggleDeafen'); }
+	}, { fresh: false });
+
+	await step('Stop right after Record: nothing is recorded and no sign stays', async () => {
+		await ann.page.evaluate(async () => { const { startCallRecording, stopCallRecording } = await import('/src/lib/callRecording.ts'); const started = startCallRecording({ mode: 'audio' }); await stopCallRecording(); await started; });
+		await pause(1500);
+		assert.deepEqual(await signs(bob), []); assert.equal((await recording(ann)).status, 'idle');
+	}, { fresh: false });
+
+	await step('the server does not confirm the sign: nothing is recorded, and it says so', async () => {
+		await ann.page.evaluate(async () => { const socket = (await import('/src/lib/socketConnection.ts')).getSocket(), emit = socket.emit; socket.emit = function (event, ...rest) { if (event !== 'call-recording-set-active') return emit.call(this, event, ...rest); rest.at(-1)({ ok: false, error: 'no' }); return this; }; window.__emit = () => { delete socket.emit; }; });
+		try {
+			await recorder(ann, 'pressRecord', 'audio');
+			assert.equal((await recording(ann)).status, 'idle');
+			await ann.page.getByText("the server didn't confirm that the others can see it").waitFor();
+		} finally { await ann.page.evaluate(() => window.__emit()); }
+	}, { fresh: false });
+
+	await step('the line of the one who records drops for a moment: the recording goes on', async () => {
+		const begun = await recorder(ann, 'startCallRecording', { mode: 'audio' }); void begun;
+		const path = await untilSaved(ann, bob, 'drop', async () => {
+			await reconnects(ann);
+			await until('the recording runs on', async () => { const now = await recording(ann); return (now.status === 'recording' && !now.paused) || now; });
+			await pause(4000);
+			await until(`${bob.name} sees who records again`, async () => (await signs(bob)).join() === ann.name);
+			await recorder(ann, 'stopCallRecording');
+		}, 4);
+		const about = await look(path, false);
+		assert.ok(about.ann > 0.9, 'the own voice goes on through the drop');
+	});
+
+	await step('the other one hangs up: what was recorded is saved', async () => {
+		if (!(await ann.state()).inCall) await start();
+		await recorder(ann, 'startCallRecording', { mode: 'audio' });
+		const about = await look(await untilSaved(ann, bob, 'hang-up', () => bob.hangUp(), 6), false);
+		assert.ok(about.sound > 4, `${about.sound} s of 6`);
+		await card(ann).getByText('The call ended').waitFor();
+	});
+
+	await step('the page dies in the middle: the next one offers what there was', async () => {
+		await start();
+		await recorder(ann, 'startCallRecording', { mode: 'audio' });
+		await pause(6000);
+		// Gone without a word, as in a crash. A page that is closed says goodbye first, and that is not tested here.
+		const crash = await ann.context.newCDPSession(ann.page);
+		await crash.send('Page.crash').catch(() => undefined);
+		const old = ann.page, page = await ann.context.newPage();
+		await old.close().catch(() => undefined);
+		await page.goto(old.url());
+		await page.locator('[data-recording-card]').getByText('A recording was cut off').waitFor({ timeout: 60_000 });
+		const [file] = await Promise.all([page.waitForEvent('download'), page.locator('[data-recording-card]').getByRole('button', { name: 'Save', exact: true }).click()]);
+		const path = join(out, file.suggestedFilename());
+		await file.saveAs(path);
+		const about = await look(path, false);
+		assert.ok(about.sound > 4 && about.ann > 0.9 && about.bob > 0.9, 'both voices until the end');
+	});
 } finally {
 	await lab.stop();
 	await rm(out, { recursive: true, force: true });

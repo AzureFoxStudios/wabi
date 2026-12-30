@@ -1,55 +1,122 @@
+//! Call recordings in the desktop app: the page hands over piece after piece while the call goes
+//! on, and each one is written to Documents/WabiRecordings at once. A crash loses the last second,
+//! and what is there can be played.
+
+use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State};
 
-/// Sanitize a caller-supplied file name so it can never escape the recordings
-/// directory (path traversal / control characters are neutralized).
-fn sanitize_recording_file_name(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '/' | '\\') {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let cleaned = cleaned.trim().trim_matches('.').to_string();
-    if cleaned.is_empty() {
-        "recording.webm".to_string()
-    } else {
-        cleaned
-    }
+use crate::workspace_export::disk::safe_name;
+
+#[derive(Default)]
+pub struct Recordings(Mutex<(u32, HashMap<u32, (File, PathBuf)>)>);
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartedRecording {
+    id: u32,
+    path: String,
 }
 
-/// Save a call recording (base64 payload) to Documents/WabiRecordings so the
-/// desktop build can persist mixed + stem recordings to disk instead of falling
-/// back to a browser download. Matches the `save_call_recording` invoke in
-/// `frontend/src/lib/tauri-recording.ts`.
-#[tauri::command]
-pub fn save_call_recording(
-    app: AppHandle,
-    suggested_name: String,
-    bytes_base64: String,
-) -> Result<String, String> {
-    let bytes = BASE64_STANDARD
-        .decode(bytes_base64.trim())
-        .map_err(|e| format!("Invalid recording payload: {e}"))?;
+/// A new file in `folder`. Never one that is there already: `name (2).mp4` then.
+fn new_file(folder: &Path, suggested: &str) -> io::Result<(File, PathBuf)> {
+    let name = safe_name(suggested);
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
+        _ => (name.as_str(), String::new()),
+    };
+    for n in 1..1000 {
+        let path = folder.join(if n == 1 { name.clone() } else { format!("{stem} ({n}){extension}") });
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((file, path)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, "too many recordings with this name"))
+}
 
-    let base_dir = app
+#[tauri::command(async)]
+pub fn call_recording_start(app: AppHandle, recordings: State<'_, Recordings>, suggested_name: String) -> Result<StartedRecording, String> {
+    let documents = app
         .path()
         .document_dir()
         .or_else(|_| app.path().home_dir())
         .or_else(|_| app.path().app_data_dir())
-        .map_err(|e| format!("Could not resolve a recordings directory: {e}"))?;
+        .map_err(|error| format!("Could not find a folder for recordings: {error}"))?;
+    let folder = documents.join("WabiRecordings");
+    std::fs::create_dir_all(&folder).map_err(|error| format!("Could not make the folder for recordings: {error}"))?;
+    let (file, path) = new_file(&folder, &suggested_name).map_err(|error| format!("Could not make the recording: {error}"))?;
+    let mut open = recordings.0.lock().map_err(|_| "Recordings are not available")?;
+    open.0 += 1;
+    let id = open.0;
+    let shown = path.to_string_lossy().into_owned();
+    open.1.insert(id, (file, path));
+    Ok(StartedRecording { id, path: shown })
+}
 
-    let recordings_dir = base_dir.join("WabiRecordings");
-    std::fs::create_dir_all(&recordings_dir)
-        .map_err(|e| format!("Could not create recordings directory: {e}"))?;
+#[tauri::command(async)]
+pub fn call_recording_append(recordings: State<'_, Recordings>, id: u32, piece: String) -> Result<(), String> {
+    let bytes = BASE64_STANDARD.decode(piece.as_bytes()).map_err(|error| format!("Broken piece of a recording: {error}"))?;
+    let mut open = recordings.0.lock().map_err(|_| "Recordings are not available")?;
+    let (file, _) = open.1.get_mut(&id).ok_or("This recording is not open")?;
+    file.write_all(&bytes).map_err(|error| format!("Could not write the recording: {error}"))
+}
 
-    let file_name = sanitize_recording_file_name(&suggested_name);
-    let dest = recordings_dir.join(&file_name);
-    std::fs::write(&dest, &bytes).map_err(|e| format!("Failed to save recording: {e}"))?;
-    Ok(dest.to_string_lossy().to_string())
+/// Bytes near the start of the file that are only known at the end: how long it is.
+#[derive(serde::Deserialize)]
+pub struct Fill {
+    at: u64,
+    bytes: Vec<u8>,
+}
+
+/// Over what is there, and never past the end.
+fn fill_in(file: &mut File, fill: &Fill) -> io::Result<()> {
+    if fill.at.saturating_add(fill.bytes.len() as u64) > file.metadata()?.len() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "outside the recording"));
+    }
+    file.seek(SeekFrom::Start(fill.at))?;
+    file.write_all(&fill.bytes)
+}
+
+/// `keep: false` takes a recording away again that nothing was recorded into.
+#[tauri::command(async)]
+pub fn call_recording_end(recordings: State<'_, Recordings>, id: u32, keep: bool, fill: Option<Fill>) -> Result<(), String> {
+    let mut open = recordings.0.lock().map_err(|_| "Recordings are not available")?;
+    let (mut file, path) = open.1.remove(&id).ok_or("This recording is not open")?;
+    drop(open);
+    let done = fill.filter(|_| keep).map_or(Ok(()), |fill| fill_in(&mut file, &fill)).and_then(|()| file.sync_all());
+    drop(file);
+    if keep { done } else { std::fs::remove_file(path) }.map_err(|error| format!("Could not finish the recording: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_recording_stays_in_its_folder_and_never_replaces_one() {
+        let folder = std::env::temp_dir().join(format!("wabi-recordings-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (mut first, path) = new_file(&folder, "Wabi call with Bob.mp4").unwrap();
+        first.write_all(b"one").unwrap();
+        fill_in(&mut first, &Fill { at: 1, bytes: b"xy".to_vec() }).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"oxy");
+        assert!(fill_in(&mut first, &Fill { at: 2, bytes: b"zz".to_vec() }).is_err());
+        let (_, second) = new_file(&folder, "Wabi call with Bob.mp4").unwrap();
+        assert_eq!(second.file_name().unwrap(), "Wabi call with Bob (2).mp4");
+        assert_eq!(std::fs::read(&path).unwrap(), b"oxy");
+        for name in ["../out.mp4", "D:out.mp4", "/etc/out.mp4", "a\\..\\out.mp4", "a:stream.mp4", "..", "", "CON.mp4"] {
+            let (_, path) = new_file(&folder, name).unwrap();
+            assert_eq!(path.parent().unwrap(), folder, "{name}");
+            assert!(!path.file_name().unwrap().to_string_lossy().contains([':', '/', '\\']), "{name}");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 }

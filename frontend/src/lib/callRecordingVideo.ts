@@ -7,13 +7,48 @@ import {
 	buildActiveSpeakerLevels,
 	buildParticipants,
 	buildRenderTiles,
-	buildShares,
+	buildRosterParticipants,
+	buildWabidbAwareParticipants,
 	getInitial,
-	type RenderTile
+	mergeScreenShareEntries,
+	type ParticipantMedia,
+	type RenderTile,
+	type ShareMedia
 } from './callRenderModel';
 import { computeCallLayout, DEFAULT_ACTIVE_SPEAKER_STATE, type ActiveSpeakerState } from './callLayoutManager';
 import type { CallRecordingPresetConfig, CallRecordingSnapshot, TileRect } from './callRecordingTypes';
 import { colorFromLabel } from './callRecordingUtils';
+
+/** Everybody in the call with their camera, and every shared screen, whichever way they come in. */
+export function whoIsInThePicture(snapshot: CallRecordingSnapshot): { participants: ParticipantMedia[]; shares: ShareMedia[] } {
+	const direct = buildParticipants(snapshot.activeCalls, snapshot.isInCall, snapshot.localStream, snapshot.isVideoOff);
+	const everybody = [...direct, ...buildRosterParticipants(snapshot.people, new Set(direct.map((one) => one.id)))];
+	const camera = snapshot.localVideo.get('camera') ?? null, screen = snapshot.localVideo.get('screen') ?? (snapshot.isSharing ? snapshot.localScreenStream : null);
+	const names = Object.fromEntries(everybody.filter((one) => !one.isLocal).map((one) => [one.id, one.label]));
+	const named = (label: string, screenOf = false) => (snapshot.myName ? `${snapshot.myName}${screenOf ? "'s Screen" : ''}` : label);
+	return {
+		participants: buildWabidbAwareParticipants(everybody, snapshot.remoteVideo, camera, screen, {})
+			.map((one) => (one.isLocal ? { ...one, label: named(one.label) } : one)),
+		shares: mergeScreenShareEntries(snapshot.remoteVideo, snapshot.screenShares, screen, names)
+			.map((share) => ({ id: share.key, participantId: share.ownerId, label: share.isLocal ? named(share.label, true) : share.label, isLocal: share.isLocal, stream: share.stream }))
+	};
+}
+
+/** The clock of the picture. A page in the background gets its own timers about once a second; a worker's go on. */
+function everyFrame(ms: number, draw: () => void): () => void {
+	let worker: Worker | null = null, timer: ReturnType<typeof setInterval> | null = null;
+	const alone = () => { worker?.terminate(); worker = null; timer ??= setInterval(draw, ms); };
+	try {
+		const address = URL.createObjectURL(new Blob([`setInterval(() => postMessage(0), ${ms})`], { type: 'text/javascript' }));
+		worker = new Worker(address);
+		worker.onmessage = draw;
+		worker.onerror = alone;
+		setTimeout(() => URL.revokeObjectURL(address), 10_000);
+	} catch {
+		alone();
+	}
+	return () => { worker?.terminate(); if (timer) clearInterval(timer); };
+}
 
 export class RecordingVideoComposer {
 	private readonly canvas: HTMLCanvasElement;
@@ -24,7 +59,7 @@ export class RecordingVideoComposer {
 	private readonly height: number;
 	private readonly frameRate: number;
 	private activeSpeakerState: ActiveSpeakerState = { ...DEFAULT_ACTIVE_SPEAKER_STATE };
-	private renderInterval: ReturnType<typeof setInterval> | null = null;
+	private stopClock: (() => void) | null = null;
 	private orderedTiles: RenderTile[] = [];
 	private heroTileIds: string[] = [];
 
@@ -37,28 +72,20 @@ export class RecordingVideoComposer {
 		this.canvas.height = this.height;
 		const context = this.canvas.getContext('2d', { alpha: false });
 		if (!context) {
-			throw new Error('Unable to initialize call recording canvas.');
+			throw new Error('No canvas for the recording.');
 		}
 		this.context = context;
 		this.stream = this.canvas.captureStream(this.frameRate);
 	}
 
 	start(): void {
-		if (this.renderInterval !== null) return;
-		this.renderInterval = setInterval(() => {
-			this.drawFrame();
-		}, Math.max(24, Math.round(1000 / this.frameRate)));
+		if (this.stopClock) return;
+		this.stopClock = everyFrame(Math.max(24, Math.round(1000 / this.frameRate)), () => this.drawFrame());
 		this.drawFrame();
 	}
 
 	sync(snapshot: CallRecordingSnapshot): void {
-		const participants = buildParticipants(
-			snapshot.activeCalls,
-			snapshot.isInCall,
-			snapshot.localStream,
-			snapshot.isVideoOff
-		);
-		const shares = buildShares(snapshot.screenShares, snapshot.isSharing, snapshot.localScreenStream);
+		const { participants, shares } = whoIsInThePicture(snapshot);
 		const renderTiles = buildRenderTiles(participants, shares);
 		const tileById = new Map(renderTiles.map((tile) => [tile.id, tile]));
 		const activeSpeakerLevels = buildActiveSpeakerLevels(
@@ -348,10 +375,8 @@ export class RecordingVideoComposer {
 	}
 
 	dispose(): void {
-		if (this.renderInterval !== null) {
-			clearInterval(this.renderInterval);
-			this.renderInterval = null;
-		}
+		this.stopClock?.();
+		this.stopClock = null;
 		for (const video of this.videoElements.values()) {
 			video.pause();
 			video.srcObject = null;

@@ -1,114 +1,46 @@
 /**
- * loreRecording.ts
- *
- * Optional auto-upload of finished call recordings to the Lore "Recordings"
- * Asset Storage channel.
- *
- * This module is the ONLY place the call-recording core touches Lore. The core
- * module (callRecording.ts) stays Lore-agnostic and just calls
- * `uploadRecordingToLoreServer`.
- *
- * The Lore addon is a server-side Rust feature (`--features wabi-lore`). On a
- * minimal server the routes don't exist, so we runtime-guard via
- * `checkLoreHealth` and silently no-op when the addon is absent. The shared
- * client therefore does nothing on a minimal deployment and "lights up" only
- * when its server is built with Lore.
+ * A finished call recording can be put into the recordings room of this server, when the person
+ * presses for it, every time anew. The server says which room that is and who can open it, so the
+ * button can say so too. This is the only place where recording touches Lore; a server without it, or
+ * a person who may not send there, gets no button.
  */
-
 import { fetchWithTimeout } from './api/utils';
 import { uploadTimeoutMs } from './apiRequest';
-import { get } from 'svelte/store';
-import { loreUrl, checkLoreHealth, fetchLoreGuestAccess } from './api/lore';
+import { loreUrl } from './api/lore';
 import { getAuthToken } from './authSession';
-import { guestMayChangeLoreFiles } from './lore/guestLoreAccess';
-import { currentUser } from './presenceIdentity';
 
-export type LoreUploadOutcome =
-	| { status: 'done'; path: string }
-	| { status: 'no-channel' }
-	| { status: 'error'; message: string }
-	| { status: 'unavailable' };
+export interface RecordingsRoom {
+	channelId: string;
+	name: string;
+	/** Who can open it: at least this rank and, if roles are named, one of them. Both empty: everybody here. */
+	minRole: string | null;
+	/** A hidden role has no name (null). */
+	roles: (string | null)[];
+}
 
-// Cache the Lore availability check so we only hit /health once per session.
-let loreAvailable: boolean | null = null;
+const headers = () => ({ Authorization: `Bearer ${getAuthToken() ?? ''}` });
 
-async function isLoreAvailable(): Promise<boolean> {
-	if (loreAvailable !== null) return loreAvailable;
-	const token = getAuthToken();
-	if (!token) {
-		loreAvailable = false;
-		return false;
-	}
+/** Null: there is no such room here, or not for this person. */
+export async function recordingsRoom(): Promise<RecordingsRoom | null> {
+	if (!getAuthToken()) return null;
 	try {
-		const res = await checkLoreHealth(token);
-		loreAvailable = res.status === 'ok';
+		const response = await fetchWithTimeout(loreUrl('/recordings'), { headers: headers() });
+		if (!response.ok) return null;
+		const room = (await response.json()) as Partial<RecordingsRoom>;
+		return room.channelId && room.name ? { channelId: room.channelId, name: room.name, minRole: room.minRole ?? null, roles: room.roles ?? [] } : null;
 	} catch {
-		loreAvailable = false;
-	}
-	return loreAvailable;
-}
-
-/**
- * Upload a finished recording blob to the server-resolved "Recordings" channel.
- *
- * The target channel is resolved server-side by name, so the client only needs
- * to POST the file bytes. Returns a discriminated outcome the caller maps to UI
- * state.
- */
-export async function uploadRecordingToLoreServer(
-	blob: Blob,
-	fileName: string
-): Promise<LoreUploadOutcome> {
-	if (!(await isLoreAvailable())) {
-		return { status: 'unavailable' };
-	}
-	const token = getAuthToken();
-	if (!token) {
-		return { status: 'unavailable' };
-	}
-
-	// A guest keeps the recording on this device unless guests may change files here.
-	const viewer = get(currentUser);
-	if (!guestMayChangeLoreFiles(viewer, false) && !(await fetchLoreGuestAccess(token))) {
-		return { status: 'unavailable' };
-	}
-
-	const file = new File([blob], fileName, { type: blob.type });
-	const params = new URLSearchParams();
-	params.set('filename', fileName);
-	params.set('message', `Call recording ${fileName}`);
-	const url = `${loreUrl('/recordings')}?${params.toString()}`;
-
-	try {
-		const res = await fetchWithTimeout(url, {
-			method: 'POST',
-			headers: {
-				Authorization: `Bearer ${token}`,
-				'Content-Type': 'application/octet-stream'
-			},
-			body: await file.arrayBuffer(),
-			timeoutMs: uploadTimeoutMs(file.size)
-		});
-
-		// The operator has not created the Recordings channel yet.
-		if (res.status === 404) {
-			return { status: 'no-channel' };
-		}
-		if (!res.ok) {
-			const err = (await res.json().catch(() => ({}))) as { error?: string };
-			return { status: 'error', message: err.error || `Upload failed (${res.status})` };
-		}
-		const data = (await res.json().catch(() => ({}))) as { path?: string };
-		return { status: 'done', path: data.path || fileName };
-	} catch (error) {
-		return {
-			status: 'error',
-			message: error instanceof Error ? error.message : 'Upload failed'
-		};
+		return null;
 	}
 }
 
-/** Reset the cached availability check (e.g. on logout / server switch). */
-export function resetLoreRecordingCache(): void {
-	loreAvailable = null;
+/** Throws when it did not arrive. The file is read from the device while it goes out, not all at once. */
+export async function putIntoRecordings(blob: Blob, fileName: string): Promise<void> {
+	const about = new URLSearchParams({ filename: fileName, message: `Call recording ${fileName}` });
+	const response = await fetchWithTimeout(`${loreUrl('/recordings')}?${about}`, {
+		method: 'POST',
+		headers: { ...headers(), 'Content-Type': 'application/octet-stream' },
+		body: blob,
+		timeoutMs: uploadTimeoutMs(blob.size)
+	});
+	if (!response.ok) throw new Error(`The recordings room said ${response.status}`);
 }

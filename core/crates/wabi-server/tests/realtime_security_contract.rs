@@ -3169,6 +3169,7 @@ async fn staff_rank_cannot_rewrite_or_rename_a_server_readable_conversation() {
 
 #[tokio::test]
 async fn recorder_disconnect_tells_only_the_call_audience_and_own_devices() {
+    let _alone = ONE_RECORDING_AT_A_TIME.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, owner, guest) = accounts(&state).await;
@@ -3296,6 +3297,7 @@ async fn one_device_answers_or_declines_and_the_others_stop_ringing() {
 /// room take the notice away with them.
 #[tokio::test]
 async fn whoever_comes_in_is_told_who_records() {
+    let _alone = ONE_RECORDING_AT_A_TIME.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, owner, _) = accounts(&state).await;
@@ -3355,10 +3357,17 @@ async fn whoever_comes_in_is_told_who_records() {
     assert_eq!(speaker.event(CHANGED).await["active"], false);
 }
 
+/// Which recordings run is remembered once per process, and every test server calls its first room
+/// `ch_a`: two of these tests at once would hear of each other's.
+static ONE_RECORDING_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The recorder's connection breaks: the sign stays for the others, and for whoever comes in
 /// meanwhile, until the recorder stops over a new connection or stays away too long.
 #[tokio::test]
 async fn the_recording_sign_outlives_a_short_drop() {
+    let _alone = ONE_RECORDING_AT_A_TIME.lock().await;
+    const LASTS: Duration = Duration::from_secs(6);
+    wabi_server::socketio::RECORDING_SIGN_OUTLIVES_CONNECTION_MS.store(LASTS.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, owner, _) = accounts(&state).await;
@@ -3398,9 +3407,7 @@ async fn the_recording_sign_outlives_a_short_drop() {
     back.emit("call-recording-set-active", recording).await;
     for client in [&mut other, &mut newcomer] { assert_eq!(client.event(CHANGED).await["active"], true); }
     // The old connection's time runs out: nothing happens to the recording that goes on.
-    tokio::time::pause();
-    tokio::time::advance(std::time::Duration::from_secs(91)).await;
-    tokio::time::resume();
+    tokio::time::sleep(LASTS + Duration::from_millis(500)).await;
     for client in [&mut other, &mut newcomer] {
         client.barrier().await;
         assert!(!client.events.iter().any(|event| event[0] == CHANGED), "the sign went off");
@@ -3409,14 +3416,12 @@ async fn the_recording_sign_outlives_a_short_drop() {
     // Away for good: it ends by itself, for everybody who was told.
     SocketClient::transport(&back.app, Method::POST, &back.path(), "41".into()).await;
     other.event("voice-channel-user-left").await;
-    tokio::time::pause();
-    tokio::time::advance(std::time::Duration::from_secs(91)).await;
-    tokio::time::resume();
     for client in [&mut other, &mut newcomer] { assert_eq!(client.event(CHANGED).await["active"], false); }
 }
 
 #[tokio::test]
 async fn recording_stop_and_scope_change_reach_the_audience_that_saw_it_start() {
+    let _alone = ONE_RECORDING_AT_A_TIME.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, owner, _) = accounts(&state).await;
@@ -3471,6 +3476,7 @@ async fn recording_stop_and_scope_change_reach_the_audience_that_saw_it_start() 
 
 #[tokio::test]
 async fn recording_reannouncement_keeps_the_audience_told_earlier() {
+    let _alone = ONE_RECORDING_AT_A_TIME.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (member, owner, _) = accounts(&state).await;
@@ -6066,6 +6072,7 @@ async fn raised_gate_drops_voice_roster_slot() {
 
 #[tokio::test]
 async fn channel_ban_withdraws_a_recording_announced_before_it() {
+    let _alone = ONE_RECORDING_AT_A_TIME.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
     let (_, owner, _) = accounts(&state).await;

@@ -84,7 +84,7 @@
 		groupCallRecordingParticipants,
 		voiceCallRecordingParticipants
 	} from '$lib/callRecordingPresence';
-	import { callRecordingState, startCallRecording, stopCallRecording, confirmLeaveWhileRecording } from '$lib/callRecording';
+	import { callRecordingState, confirmLeaveWhileRecording } from '$lib/callRecording';
 	import { showCallNotification, playCallRingtone, stopCallRingtone } from '$lib/notifications';
 	import { openWhiteboardSurface, queueWhiteboardImport } from '$lib/whiteboard/whiteboardSurface';
 	import {
@@ -118,8 +118,6 @@
 		peopleCountLabel,
 		recordingNoteWords,
 		recordingReadout,
-		recordingResultWords,
-		recordingUploadWords,
 		sessionConnectionState
 	} from '$lib/callShell';
 	import { onDestroy, afterUpdate, onMount } from 'svelte';
@@ -358,10 +356,6 @@
 	$: tileById = new Map(renderTiles.map((tile) => [tile.id, tile]));
 	$: captureAvailable = shares.length > 0;
 	$: activeSpeakerLevels = buildActiveSpeakerLevels(participants, $activeCalls, $isLocalSpeaking, $isMuted, $isDeafened);
-	// After a recording: plain words, never the file path or the raw error (§7.16); the error is
-	// logged once instead.
-	$: recordingLabel = recordingResultWords($callRecordingState);
-	$: logRecordingError($callRecordingState.status === 'error' ? $callRecordingState.lastError : null);
 	$: selfStableUserId =
 		typeof $currentUser?.dbUserId === 'number'
 			? `user-${$currentUser.dbUserId}`
@@ -397,11 +391,12 @@
 	$: recordingPillText = recordingReadout(
 		$callRecordingState.status,
 		formatRecordingElapsed($callRecordingState.elapsedMs),
-		activeRecordingCount
+		activeRecordingCount,
+		$callRecordingState.paused
 	);
 	// Who is recording, by name once the presence echo arrives; your own recording is named by its
 	// state until then ("starting", then "You're recording" once the readout runs).
-	$: recordingPresenceCopy = recordingNoteWords(
+	$: recordingPresenceCopy = $callRecordingState.paused ? $_('recording.paused_note') : recordingNoteWords(
 		$callRecordingState.status,
 		$callRecordingState.elapsedMs,
 		activeRecordingCount > 0 ? formatRecordingPresenceCopy(activeScopeRecordingParticipants, selfStableUserId) : ''
@@ -631,14 +626,6 @@
 		if (showSpatialDebugOverlay && callViewportMode === 'docked') {
 			setViewportMode('embedded');
 		}
-	}
-
-	async function handleToggleRecording() {
-		if ($callRecordingState.status === 'recording' || $callRecordingState.status === 'saving') {
-			await stopCallRecording();
-			return;
-		}
-		await startCallRecording();
 	}
 
 	async function handleToggleVideo() {
@@ -942,12 +929,6 @@
 	function followConnectionDetails(open: boolean): void {
 		if (open && !connectionDetailsWereOpen && showCallShell) dockForNavigation();
 		connectionDetailsWereOpen = open;
-	}
-
-	let loggedRecordingError: string | null = null;
-	function logRecordingError(error: string | null | undefined): void {
-		if (error && error !== loggedRecordingError) console.warn('[CallModal] recording failed:', error);
-		loggedRecordingError = error ?? null;
 	}
 
 	/**
@@ -1278,8 +1259,6 @@
 
 			{#if showRecordingPresenceBanner && recordingPresenceCopy}
 				<p class="call-recording-note" role="status">{recordingPresenceCopy}</p>
-			{:else if recordingLabel && !showRecordingPresenceBanner}
-				<p class="call-recording-note" role="status">{[recordingLabel, recordingUploadWords($callRecordingState)].filter(Boolean).join(' · ')}</p>
 			{/if}
 
 			{#if $callMode === 'group' && $groupCallRingingTargets.length > 0}
@@ -1393,7 +1372,6 @@
 				canScreenShare={canScreenShare()}
 				{captureAvailable}
 				{captureBusy}
-				callRecordingStatus={$callRecordingState.status}
 				{presenterOverlayVisible}
 				{presenterOverlayAvailable}
 				{presenterOverlayCanUndo}
@@ -1408,7 +1386,6 @@
 				onTogglePresenterOverlay={togglePresenterOverlay}
 				onCaptureToWhiteboard={handleCaptureToWhiteboard}
 				onOpenWhiteboard={openWhiteboardFromCall}
-				onToggleRecording={handleToggleRecording}
 				onEndCall={handleEndCall}
 				onPresenterOverlayToolChange={(tool) => (presenterOverlayTool = tool)}
 				onPresenterOverlayColorChange={(color) => (presenterOverlayColor = color)}

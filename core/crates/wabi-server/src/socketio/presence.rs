@@ -761,7 +761,7 @@ async fn on_disconnect(socket: SocketRef, state: SioState, io: SocketIo) {
         } else {
             let (io, socket_id) = (io.clone(), socket_id.clone());
             tokio::spawn(async move {
-                tokio::time::sleep(RECORDING_SIGN_OUTLIVES_CONNECTION).await;
+                tokio::time::sleep(recording_sign_outlives_connection()).await;
                 end_lost_recording(&io, &socket_id).await;
             });
         }

@@ -4,50 +4,29 @@
  */
 
 import { isDesktopTauri } from './tauri-platform';
-import { getCallAudioGraphRecordStream } from './callAudioGraph';
-import { getStoredCallRecordingStemMode } from './mediaRuntime';
+import { callAudioRecordStream } from './callAudioGraph';
 import type { CallRecordingMode, CallRecordingPreset, CallRecordingSnapshot, RecordingAudioInput } from './callRecordingTypes';
-import { AUDIO_MIME_CANDIDATES, VIDEO_MIME_CANDIDATES } from './callRecordingTypes';
-
-export function supportsMimeType(mimeType: string): boolean {
-	return typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(mimeType);
-}
-
-export function pickMimeType(mode: CallRecordingMode): string {
-	const candidates = mode === 'audio' ? AUDIO_MIME_CANDIDATES : VIDEO_MIME_CANDIDATES;
-	for (const mimeType of candidates) {
-		if (supportsMimeType(mimeType)) return mimeType;
-	}
-	return '';
-}
 
 export function extensionFromMimeType(mode: CallRecordingMode, mimeType: string): string {
 	if (mimeType.includes('mp4')) return mode === 'audio' ? 'm4a' : 'mp4';
-	if (mimeType.includes('ogg')) return 'ogg';
-	return mode === 'audio' ? 'webm' : 'webm';
+	return mimeType.includes('ogg') ? 'ogg' : 'webm';
 }
 
-export function pickAudioMimeType(): string {
-	return pickMimeType('audio');
-}
+const two = (value: number): string => value.toString().padStart(2, '0');
 
-function padNumber(value: number): string {
-	return value.toString().padStart(2, '0');
-}
-
-export function formatTimestampForFileName(timestamp: number): string {
+/** `2026-12-30 16.25`: sorts by itself, and every system takes it in a file name. */
+export function dateForFileName(timestamp: number): string {
 	const date = new Date(timestamp);
-	return `${date.getFullYear()}${padNumber(date.getMonth() + 1)}${padNumber(date.getDate())}-${padNumber(date.getHours())}${padNumber(date.getMinutes())}${padNumber(date.getSeconds())}`;
+	return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}.${two(date.getMinutes())}`;
 }
 
-export function buildSuggestedFileName(mode: CallRecordingMode, mimeType: string, startedAt: number): string {
-	const extension = extensionFromMimeType(mode, mimeType);
-	return `wabi-call-recording-${formatTimestampForFileName(startedAt)}.${extension}`;
-}
+/** Characters some system refuses in a file name, and those that turn the text around. */
+const NOT_IN_A_NAME = /[\u0000-\u001f<>:"/\\|?*\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g;
 
-export function buildStemFileName(stemLabel: string, mimeType: string, startedAt: number): string {
-	const extension = extensionFromMimeType('audio', mimeType);
-	return `wabi-call-recording-${formatTimestampForFileName(startedAt)}-${sanitizeStemLabel(stemLabel)}.${extension}`;
+/** "Wabi call with Bob, 2026-12-30 16.25.mp4". `what` says which call; `part` names a single voice. */
+export function recordingFileName(what: string, startedAt: number, extension: string, part = ''): string {
+	const clean = (text: string, most: number) => [...text.replace(NOT_IN_A_NAME, ' ').replace(/\s+/g, ' ').trim()].slice(0, most).join('').trim();
+	return `${clean(what, 60) || 'Wabi call'}, ${dateForFileName(startedAt)}${part ? `, ${clean(part, 40)}` : ''}.${extension}`;
 }
 
 export function getDefaultMode(snapshot: CallRecordingSnapshot): CallRecordingMode {
@@ -56,16 +35,13 @@ export function getDefaultMode(snapshot: CallRecordingSnapshot): CallRecordingMo
 	if (snapshot.localStream?.getVideoTracks().length && !snapshot.isVideoOff) return 'video';
 	if (snapshot.activeCalls.some((call) => call.isVideoEnabled && call.stream.getVideoTracks().length > 0)) return 'video';
 	if (snapshot.screenShares.some((share) => share.stream.getVideoTracks().length > 0)) return 'video';
+	if (snapshot.remoteVideo.size > 0 || snapshot.localVideo.size > 0) return 'video';
 	return 'audio';
 }
 
 export function getDefaultPreset(mode: CallRecordingMode): CallRecordingPreset {
 	if (mode === 'audio') return 'podcast';
 	return isDesktopTauri() ? 'creator' : 'class';
-}
-
-export function getDefaultStemMode() {
-	return getStoredCallRecordingStemMode();
 }
 
 export function hashString(value: string): number {
@@ -81,14 +57,6 @@ export function colorFromLabel(label: string): string {
 	return colors[hashString(label) % colors.length];
 }
 
-export function sanitizeStemLabel(label: string): string {
-	return label
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, '-')
-		.replace(/^-+|-+$/g, '')
-		.slice(0, 48) || 'stem';
-}
-
 export function triggerBrowserDownload(blob: Blob, fileName: string): void {
 	const url = URL.createObjectURL(blob);
 	const anchor = document.createElement('a');
@@ -101,6 +69,17 @@ export function triggerBrowserDownload(blob: Blob, fileName: string): void {
 	window.setTimeout(() => {
 		URL.revokeObjectURL(url);
 	}, 60_000);
+}
+
+/** What comes over the server: one stream per call, everybody in it together. */
+function relayInput(sessionId: string): RecordingAudioInput[] {
+	const stream = callAudioRecordStream(sessionId);
+	return stream ? [{ id: `relay:${sessionId}`, stream, gain: 1 }] : [];
+}
+
+/** Everybody else who comes over the server, in one file: their voices arrive here mixed. */
+export function buildRelayStemInputs(sessionId: string) {
+	return () => relayInput(sessionId);
 }
 
 export function buildMixedAudioInputs(snapshot: CallRecordingSnapshot, respectLocalMute: boolean): RecordingAudioInput[] {
@@ -140,21 +119,7 @@ export function buildMixedAudioInputs(snapshot: CallRecordingSnapshot, respectLo
 		});
 	}
 
-	// Wabidb transport (2026-08-27): remote audio plays through the shared
-	// callAudioGraph instead of per-peer MediaStreams, so the mixed recording
-	// captured NOTHING from remote participants. Tap the graph's master bus —
-	// but only when no WebRTC call streams are present, or remote voices would
-	// be double-counted on p2p (p2p sources also attach to the graph).
-	if (inputs.every((input) => input.id === 'local-mic' || input.id === 'share:local')) {
-		try {
-			const graphStream = getCallAudioGraphRecordStream();
-			if (graphStream?.getAudioTracks().length) {
-				inputs.push({ id: 'graph:remote', stream: graphStream, gain: 1 });
-			}
-		} catch {
-			/* graph unavailable — mic-only recording still works */
-		}
-	}
+	for (const id of snapshot.sessionIds) inputs.push(...relayInput(id));
 
 	return inputs;
 }
@@ -215,15 +180,4 @@ export function buildShareStemInputs(shareId: string, isLocal: boolean) {
 			}
 		];
 	};
-}
-
-export function buildStemLabel(prefix: string, label: string, sourceId: string): string {
-	const suffix = hashString(sourceId).toString(36).slice(0, 4) || 'src';
-	return `${prefix}-${label}-${suffix}`;
-}
-
-export function ensureMediaRecorderSupport(): void {
-	if (typeof MediaRecorder === 'undefined') {
-		throw new Error('This runtime does not support call recording.');
-	}
 }
