@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { boardStore } from './boardStore';
+import { mayWorkLater, uploadWhiteboardImage } from './imageImports';
 
 // Regression: every pasted or dropped picture gets a layer of its own, locked so it can be drawn
 // over. Once locked layers refused new content they refused that picture too, without a word:
@@ -29,5 +30,20 @@ describe('what is pasted or dropped lands on the locked layer made for it', () =
 		boardStore.placeImport(picture(layerId));
 		boardStore.undo();
 		expect(doc().elements).toEqual([]);
+	});
+});
+
+describe('a picture that could not be uploaded', () => {
+	const realFetch = globalThis.fetch;
+	afterEach(() => { globalThis.fetch = realFetch; });
+	const upload = async (answer: () => Promise<Response>) => {
+		globalThis.fetch = answer as unknown as typeof fetch;
+		return uploadWhiteboardImage('channel:room', new File(['x'], 'x.png')).then(() => 'uploaded', mayWorkLater);
+	};
+
+	test('may work later when the server was away or busy, and not when it said no', async () => {
+		expect(await upload(() => Promise.reject(new TypeError('Failed to fetch')))).toBe(true);
+		for (const status of [408, 429, 500, 503]) expect(await upload(async () => new Response(null, { status }))).toBe(true);
+		for (const status of [400, 403, 413]) expect(await upload(async () => Response.json({ error: 'no' }, { status }))).toBe(false);
 	});
 });

@@ -176,7 +176,7 @@ async fn create_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path(ch
     input.content = crate::upload_uses::plain_upload_text(&input.content);
     let _membership = state.membership_gate.read().await;
     require_conversation_write(&state, auth.user_id, &channel_id, "note_create").await?;
-    let _policy = state.retention_policy_lock.lock().await;
+    let _policy = state.retention_policy_lock.read().await;
     let encrypted = validate_content(&state, auth.user_id, &channel_id, &input.content).await?;
     crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
     let now = state.wdb.now_in(&channel_id) / 1000;
@@ -203,7 +203,7 @@ async fn update_note(State(state): State<Arc<AppState>>, auth: AuthUser, Path((c
     require_conversation_write(&state, auth.user_id, &channel_id, "note_update").await?;
     let since = notes_since(&state, auth.user_id, &channel_id).await?;
     let expected_revision = input.revision.ok_or_else(|| AppError::BadRequest("A note revision is required".into()))?;
-    let _policy = state.retention_policy_lock.lock().await;
+    let _policy = state.retention_policy_lock.read().await;
     let encrypted = validate_content(&state, auth.user_id, &channel_id, &input.content).await?;
     crate::bot_surface_limits::admit_write(&state, &auth, &channel_id).await?;
     let note = mutate_store(&state.config.data_dir, |data| {

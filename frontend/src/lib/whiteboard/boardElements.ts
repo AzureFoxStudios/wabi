@@ -4,8 +4,6 @@ import type { WhiteboardLayer } from './boardTypes';
 import type { BoardElement } from './elementTypes';
 import { generateElementId } from './elementTypes';
 import { layerToDrawOn, resolveFlowLayerId, resolveWhiteboardLayerId, resolveWritableWhiteboardLayerId } from './layers';
-import { cloneElement, cloneElements, estimateBytes, estimateLayerBytes, pushUndo, type UndoEntry } from './boardUndo';
-import { cloneWhiteboardLayers } from './layers';
 
 type PatchType = 'create' | 'update' | 'delete' | 'reorder' | 'replace';
 type PatchListener = (type: PatchType, payload: unknown) => void;
@@ -15,8 +13,6 @@ export interface BoardState {
 	layers: WhiteboardLayer[];
 	activeLayerId: string;
 	selection: Set<string>;
-	undoStack: UndoEntry[];
-	redoStack: UndoEntry[];
 	isDirty: boolean;
 }
 
@@ -45,12 +41,10 @@ export function addElement(
 	if (!ownLayer && !layerAllowsNewContent(selectedLayer)) return state;
 	let committed: BoardElement | null = null;
 	const next = { ...state };
-	next.undoStack = pushUndo(state.elements, state.layers, state.activeLayerId, state.undoStack);
 	const targetLayerId = selectedLayer?.id ?? resolveWritableWhiteboardLayerId(next.layers, el.layerId || next.activeLayerId);
 	committed = { ...el, layerId: targetLayerId } as BoardElement;
 	next.elements = [...next.elements, committed];
 	next.isDirty = true;
-	next.redoStack = [];
 	if (committed && patchListener) patchListener('create', committed);
 	return next;
 }
@@ -64,13 +58,12 @@ export function addFlowMap(state: BoardState, els: BoardElement[], patchListener
 	return {
 		...state,
 		elements: [...state.elements, ...added],
-		undoStack: pushUndo(state.elements, state.layers, state.activeLayerId, state.undoStack),
-		redoStack: [],
 		isDirty: true
 	};
 }
 
 export interface UpdateElementOptions {
+	/** False: it goes on with the last step to take back, and is no step of its own. */
 	recordHistory?: boolean;
 	emitPatch?: boolean;
 }
@@ -82,7 +75,7 @@ export function updateElement(
 	options: UpdateElementOptions = {},
 	patchListener: PatchListener | null = null
 ): BoardState {
-	const { recordHistory = true, emitPatch = true } = options;
+	const { emitPatch = true } = options;
 	const idx = state.elements.findIndex((e) => e.id === id);
 	if (idx === -1) return state;
 	if (!layerAllowsUpdate(state.layers.find(layer => layer.id === state.elements[idx].layerId), partial)) return state;
@@ -90,8 +83,6 @@ export function updateElement(
 	const next: BoardState = {
 		...state,
 		elements: [...state.elements],
-		undoStack: recordHistory ? pushUndo(state.elements, state.layers, state.activeLayerId, state.undoStack) : state.undoStack,
-		redoStack: recordHistory ? [] : state.redoStack,
 		isDirty: true
 	};
 	const layerId = partial.layerId ? resolveWhiteboardLayerId(next.layers, partial.layerId) : next.elements[idx].layerId;
@@ -112,7 +103,7 @@ export function updateElementsBatch(
 	patchListener: PatchListener | null = null
 ): BoardState {
 	if (entries.length === 0) return state;
-	const { recordHistory = true, emitPatch = true } = options;
+	const { emitPatch = true } = options;
 
 	const byId = new Map<string, Partial<BoardElement>>();
 	for (const entry of entries) {
@@ -127,8 +118,6 @@ export function updateElementsBatch(
 	const next: BoardState = {
 		...state,
 		elements: [...state.elements],
-		undoStack: recordHistory ? pushUndo(state.elements, state.layers, state.activeLayerId, state.undoStack) : state.undoStack,
-		redoStack: recordHistory ? [] : state.redoStack,
 		isDirty: true
 	};
 
@@ -158,8 +147,6 @@ export function deleteElements(
 		...state,
 		elements: state.elements.filter((e) => !idSet.has(e.id)),
 		selection: new Set([...state.selection].filter((id) => !idSet.has(id))),
-		undoStack: pushUndo(state.elements, state.layers, state.activeLayerId, state.undoStack),
-		redoStack: [],
 		isDirty: true
 	};
 	if (patchListener) patchListener('delete', { ids });
@@ -193,8 +180,6 @@ export function reorderElement(
 	const next: BoardState = {
 		...state,
 		elements: sorted,
-		undoStack: pushUndo(state.elements, state.layers, state.activeLayerId, state.undoStack),
-		redoStack: [],
 		isDirty: true
 	};
 	if (patchListener) patchListener('reorder', { id, dir });
@@ -245,8 +230,6 @@ export function duplicateElements(
 		...state,
 		elements: [...state.elements, ...newEls],
 		selection: new Set(newEls.map((e) => e.id)),
-		undoStack: pushUndo(state.elements, state.layers, state.activeLayerId, state.undoStack),
-		redoStack: [],
 		isDirty: true
 	};
 	for (const el of newEls) {

@@ -205,6 +205,95 @@ async fn who_may_take_a_picture_out_may_cover_it_and_nobody_else() {
     assert!(!album.listed().await.contains(&item), "covering brought it back");
 }
 
+impl Album {
+    async fn reword(&self, who: u64, item: &str, name: &str, caption: Value) -> (StatusCode, Value) {
+        self.server.call("PUT", &format!("{}/{item}/words", self.items()), who, json!({"attachmentName": name, "caption": caption})).await
+    }
+
+    async fn reword_refused(&self, who: u64, item: &str) -> StatusCode {
+        let (before, listed) = (self.written(), self.server.get(&self.items(), self.server.owner).await);
+        let (status, body) = self.reword(who, item, "not theirs", json!("to say")).await;
+        assert!(status.is_client_error(), "user {who}: {body}");
+        assert_eq!((self.written(), self.server.get(&self.items(), self.server.owner).await), (before, listed), "a refusal wrote something");
+        status
+    }
+}
+
+/// Name and caption change, and nothing else about the item does.
+#[tokio::test]
+async fn who_added_an_item_changes_its_words_and_only_those() {
+    let album = Album::start(ChannelKind::Gallery).await;
+    let server = &album.server;
+    let (first, second) = (album.added(server.ben, "anna.png").await, album.added(server.ben, "anna.png").await);
+    assert_eq!(album.cover(server.ben, &second, true).await.0, StatusCode::OK);
+    let (status, arranged) = album.arrange(server.owner, &[second.clone(), first.clone()]).await;
+    assert_eq!(status, StatusCode::OK, "{arranged}");
+    let mut expected = arranged["items"][0].clone();
+    assert_eq!((&expected["id"], &expected["spoiler"]), (&json!(second), &json!(true)));
+
+    let (status, answer) = album.reword(server.ben, &second, "  The hill  ", json!(" by night, /uploads/anna.png?lk=0 \n")).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    expected["attachment_name"] = json!("The hill");
+    expected["caption"] = json!("by night, /uploads/anna.png");
+    assert_eq!(answer["item"], expected);
+    let written = album.written();
+    assert_eq!(album.reword(server.ben, &second, "The hill", json!("by night, /uploads/anna.png")).await.0, StatusCode::OK);
+    assert_eq!(album.written(), written, "the same words: nothing to store");
+
+    let again = server.after_a_crash().await;
+    for server in [server, &again] {
+        let (_, listed) = server.get(&album.items(), server.outsider).await;
+        assert_eq!(listed["items"], json!([expected, arranged["items"][1]]));
+    }
+    // An empty caption is none; a name there has to be.
+    assert_eq!(album.reword(server.ben, &second, "The hill", json!("  ")).await.1["item"]["caption"], Value::Null);
+    let written = album.written();
+    assert_eq!(album.reword(server.ben, &second, "   ", json!("x")).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(album.written(), written);
+}
+
+/// Narrower than taking it out or covering it: nobody rewrites somebody else's words.
+#[tokio::test]
+async fn nobody_else_changes_the_words_of_an_item() {
+    let album = Album::start(ChannelKind::Gallery).await;
+    let server = &album.server;
+    let item = album.added(server.ben, "anna.png").await;
+    // The album's owner, staff, who uploaded the file, a member, a guest and a bot.
+    for who in [server.owner, server.admin, server.anna, server.outsider, server.guest, server.bot] {
+        assert_eq!(album.reword_refused(who, &item).await, StatusCode::FORBIDDEN, "user {who}");
+    }
+    // Stored before the adder was recorded: who uploaded the file wrote it.
+    album.make_old(&item);
+    for who in [server.owner, server.admin, server.ben, server.outsider] {
+        assert_eq!(album.reword_refused(who, &item).await, StatusCode::FORBIDDEN, "user {who}");
+    }
+    let (status, answer) = album.reword(server.anna, &item, "Mine", Value::Null).await;
+    assert_eq!((status, &answer["item"]["attachment_name"]), (StatusCode::OK, &json!("Mine")), "{answer}");
+    assert!(answer["item"].get("added_by").is_none(), "it still names nobody");
+    // Nobody knows whose file it is: then the words are nobody's to change.
+    let unknown = album.added(server.ben, "from-elsewhere.png").await;
+    album.make_old(&unknown);
+    for who in [server.owner, server.ben] {
+        assert_eq!(album.reword_refused(who, &unknown).await, StatusCode::FORBIDDEN);
+    }
+}
+
+#[tokio::test]
+async fn an_item_that_is_not_there_gets_no_words() {
+    let album = Album::start(ChannelKind::Gallery).await;
+    let server = &album.server;
+    let item = album.added(server.ben, "anna.png").await;
+    assert_eq!(album.take_out(server.ben, &item).await.0, StatusCode::NO_CONTENT);
+    for id in ["item_ffffff", item.as_str()] {
+        assert_eq!(album.reword_refused(server.ben, id).await, StatusCode::NOT_FOUND);
+    }
+    assert!(album.listed().await.is_empty(), "new words brought it back");
+    // Somebody who may not write here any more.
+    let item = album.added(server.ben, "anna.png").await;
+    server.restrict(&album.room, server.ben).await;
+    album.reword_refused(server.ben, &item).await;
+}
+
 /// Adding does not lift staff over the rank rule, nor lower them under it.
 #[tokio::test]
 async fn staff_are_still_measured_against_the_uploader() {

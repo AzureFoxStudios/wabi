@@ -1,11 +1,12 @@
-//! Sharing with other apps and the phone's own photo picker, for the Android
-//! app (`PhoneSharePlugin.kt`). The page moves files in pieces through here;
+//! Sharing with other apps, links that open in another app and the phone's own
+//! photo picker, for the Android app (`PhoneSharePlugin.kt`). The page moves files in pieces through here;
 //! the native part only ever sees two folders in the app's cache:
 //!
 //! - `shared-in/<id>/<number>`: copied from another app or picked, deleted once
 //!   the page has it;
 //! - `shared-out/<id>/<number>/<name>`: written by the page for the share sheet.
-//!   The other app reads it after the sheet closed, so it stays a day.
+//!   The other app reads it after the sheet closed, so it stays a day, and goes
+//!   when Wabi is opened after that.
 //!
 //! No path from the page is used: an id and a number are checked, a name is cleaned.
 use serde::{Deserialize, Serialize};
@@ -164,9 +165,13 @@ fn name_files(root: &Path, id: &str, files: Vec<OutgoingFile>) -> Result<Vec<Rea
     Ok(ready)
 }
 
-/// Shares from other apps that the page has not taken yet.
+/// Shares from other apps that the page has not taken yet. It asks whenever Wabi comes to the front,
+/// so what somebody gave out goes here too, if they never share again.
 #[tauri::command]
 pub async fn phone_share_waiting(app: AppHandle) -> Result<serde_json::Value, String> {
+    if let Ok(root) = folder(&app, "shared-out") {
+        forget_old(&root);
+    }
     phone(&app, "waiting", ()).await
 }
 
@@ -218,6 +223,12 @@ pub async fn phone_share_add(app: AppHandle, id: String, index: u32, data: Strin
 pub async fn phone_share_open(app: AppHandle, id: String, text: String, files: Vec<OutgoingFile>) -> Result<(), String> {
     let files = name_files(&folder(&app, "shared-out")?, &id, files)?;
     phone(&app, "open", serde_json::json!({ "text": text, "files": files })).await.map(|_| ())
+}
+
+/// Hand an address to another app. `open_external_url` has looked at its kind.
+#[cfg(mobile)]
+pub(crate) async fn visit<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<(), String> {
+    phone(app, "visit", serde_json::json!({ "url": url })).await.map(|_| ())
 }
 
 #[cfg(test)]

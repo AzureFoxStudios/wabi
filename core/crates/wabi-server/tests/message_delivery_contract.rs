@@ -2248,7 +2248,7 @@ async fn a_message_sent_again_is_there_once_whichever_way_it_comes_and_after_a_r
     assert!(tokio::time::timeout(Duration::from_millis(200), webhook.received.recv()).await.is_err());
 
     // Two at the same moment, over both ways in: neither is stored yet when the second is looked at.
-    let held = state.retention_policy_lock.lock().await;
+    let held = state.retention_policy_lock.write().await;
     let http = tokio::spawn({
         let (app, bearer, room) = (app.clone(), bearer.clone(), room.clone());
         async move { post(&app, &bearer, &room, Some("c2"), "both").await }

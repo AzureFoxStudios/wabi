@@ -334,8 +334,9 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
 
     // Encryption transitions and durable message writes share one ordering
     // boundary, including the new-room pending state and explicit fallback.
-    let retention_guard = state.app.retention_policy_lock.lock().await;
-    // Every message is written under this lock, so of two copies at once the second sees the first here.
+    let retention_guard = state.app.retention_policy_lock.read().await;
+    // Of two copies at once the second waits here until the first is written, and then sees it.
+    let turn = sent.turn(&state.app).await;
     if repeated().await { return; }
     if restricted().await { return; }
     if let Err(error) = state.app.wdb.require_local_room_owner(&channel_id, "send_message") {
@@ -372,7 +373,7 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         connected.get(&socket.id.to_string()).map(|u| u.color.clone()).unwrap_or_else(|| "#98D8C8".to_string())
     };
     // Recheck current access after waiting and retain it through publication.
-    let _channel = crate::channel_access::publication_gate(&state.app, &channel_id).lock().await;
+    let _turn = crate::channel_access::message_turn(&state.app, &channel_id).await;
     if require_socket_channel(&socket, &state, &channel_id, "message-error").await.is_none() { return; }
     if restricted().await { return; }
     let message_id;
@@ -481,6 +482,7 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         msgs.push(message_view.clone());
         if is_live { state.app.live_sent.remember(&message_id, timestamp); }
     }
+    drop(turn);
     drop(retention_guard);
 
     if let Some(rule) = safety_flag {
@@ -827,7 +829,7 @@ async fn on_clear_channel_messages(socket: SocketRef, cmd: Value, state: SioStat
     }
     // Sends use this same boundary. Only clear the live cache and notify
     // clients after the durable channel tombstone has committed.
-    let _retention_guard = state.app.retention_policy_lock.lock().await;
+    let _retention_guard = state.app.retention_policy_lock.write().await;
     if let Err(error) = state.app.wdb.clear_channel_messages(&channel_id, user_id as u64).await {
         warn!("Failed to confirm channel message clear for {}: {}", channel_id, error);
         let _ = socket.emit("clear-channel-error", &json!({

@@ -219,10 +219,11 @@ async fn send_message(
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
         // Channel policy changes use this same boundary when evicting live rooms.
-        let retention_guard = state.retention_policy_lock.lock().await;
+        let retention_guard = state.retention_policy_lock.read().await;
         let sent = crate::message_repeats::Sent {
             user_id: auth.user_id, channel_id: &req.channel_id, client_message_id: req.client_message_id.as_deref(), text: &req.content,
         };
+        let turn = sent.turn(&state).await;
         // Here already: the first answer once more, and nothing else happens. As in `on_message`.
         if let Some(known) = sent.known(&state).await? {
             let encrypted = crate::api::e2ee::is_ciphertext(&req.content);
@@ -305,7 +306,7 @@ async fn send_message(
         }
 
         // Recheck admission after waiting, and keep it through write and publication.
-        let _channel = crate::channel_access::publication_gate(&state, &req.channel_id).lock().await;
+        let _turn = crate::channel_access::message_turn(&state, &req.channel_id).await;
         crate::channel_access::require_access(&state, auth.user_id, &req.channel_id).await?;
         crate::channel_access::require_unrestricted(&state, auth.user_id, &req.channel_id).await?;
         let sender_id = auth.user_id as u64;
@@ -342,6 +343,7 @@ async fn send_message(
             msgs.push(view.clone());
             state.live_sent.remember(&message_id, created_at_micros / 1000);
         }
+        drop(turn);
         drop(retention_guard);
 
         if let Some(rule) = safety_flag {

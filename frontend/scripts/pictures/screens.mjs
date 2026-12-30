@@ -2,6 +2,7 @@
 import { MENUS, view as projectTab } from '../project-view.mjs';
 import { WORKSPACES, openDmConversation, openDmHub, openWorkspace } from '../smoke-shell.mjs';
 import { settle } from './camera.mjs';
+import { fillOwnThings } from './world.mjs';
 
 /** The first opening of a screen compiles it, which takes long on a busy computer. */
 const FIRST = { timeout: 90_000 };
@@ -25,8 +26,11 @@ const pressNamed = async (buttons, name, kind) => {
 	await buttons.nth(known.indexOf(name)).click();
 };
 
-/** `open` for one page: `open.room('general')`, `open.project('Calendar')` … Each ends when the screen is there and stands still. */
-export function screensOf(page, world) {
+/** The pages of the project Driftwood. Where the row is tight some of them stand under "More". */
+export const PROJECT_PAGES = ['Board', 'Calendar', 'Catch up', 'Discussion', ...MENUS.flatMap(([, ...pages]) => pages)];
+
+/** `open` for the page of this person: `open.room('general')`, `open.project('Calendar')` … Each ends when the screen is there and stands still. */
+export function screensOf(page, world, who) {
 	const phone = page.viewportSize().width <= 768;
 	const seen = (selector) => page.locator(selector).filter({ visible: true });
 	const tap = (nav) => page.locator(`.mnav-tab[data-nav="${nav}"]`).click();
@@ -84,8 +88,7 @@ export function screensOf(page, world) {
 		async project(name = 'Board') {
 			await ways.room('Driftwood');
 			await page.locator('.project-tabs').waitFor(FIRST);
-			// Where the row is tight, "More" holds pages too: what stands in the row is not all of them.
-			check(['Board', 'Calendar', 'Catch up', 'Discussion', ...MENUS.flatMap(([, ...pages]) => pages)], name, 'page of the project');
+			check(PROJECT_PAGES, name, 'page of the project');
 			await closePanel();
 			await projectTab(page, name);
 		},
@@ -96,6 +99,7 @@ export function screensOf(page, world) {
 		},
 		/** Activity, Files, Whiteboard, Media, Calls, Map, My Planner, Notes, Reader, 3D viewer, Documents, Sheets or Present. */
 		async workspace(name) {
+			if (who === 'theo' && ['Notes', 'My Planner'].includes(name)) await fillOwnThings(page);
 			await openWorkspace(page, { view: pick(WORK, name, 'work screen'), label: name });
 			await closePanel();
 		},

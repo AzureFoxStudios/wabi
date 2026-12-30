@@ -170,6 +170,22 @@ jobs:
           echo "path=$APK" >> "$GITHUB_OUTPUT"
           ls -lh "$APK"
 
+      # Android refuses a right that the APK does not list, and asks nobody: a call without sound.
+      - name: Check that the APK asks for what a call needs
+        shell: bash
+        env:
+          APK: ${{ steps.apk.outputs.path }}
+        run: |
+          set -euo pipefail
+          AAPT2="$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)"
+          RIGHTS="$("$AAPT2" dump permissions "$APK")"
+          echo "$RIGHTS"
+          MISSING=""
+          for right in RECORD_AUDIO MODIFY_AUDIO_SETTINGS CAMERA ACCESS_NETWORK_STATE; do
+            grep -Fxq "uses-permission: name='android.permission.$right'" <<< "$RIGHTS" || MISSING+=" $right"
+          done
+          [ -z "$MISSING" ] || { echo "::error::The APK does not ask for:$MISSING"; exit 1; }
+
       - name: Upload Android APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
