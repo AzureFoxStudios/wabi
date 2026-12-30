@@ -9,6 +9,7 @@
 	import ProjectDecisions from './business/ProjectDecisions.svelte';
 	import ProjectReviews from './business/ProjectReviews.svelte';
 	import ProjectWorkroom from './business/ProjectWorkroom.svelte';
+	import BaseModal from './BaseModal.svelte';
 	import ProjectSearch from './business/ProjectSearch.svelte';
 	import ProjectRules from './business/ProjectRules.svelte';
 	import WikiChannel from './WikiChannel.svelte';
@@ -20,7 +21,7 @@
     import { fetchPluginInventory } from '$lib/addonInventory';
     import { getServerUrl } from '$lib/serverUrl';
     import { pendingNav } from '$lib/pendingNav';
-    import { onMount } from 'svelte';
+    import { onMount, tick } from 'svelte';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import Icon from './ui/Icon.svelte';
 	import Menu from './ui/Menu.svelte';
@@ -34,7 +35,20 @@
 	} = $props();
 
 	type ProjectChannel = { id: string; name: string; type?: string | null; description?: string | null };
-	type View = 'plan' | 'briefing' | 'decisions' | 'reviews' | 'workroom' | 'search' | 'automations' | 'schedule' | 'wiki' | 'forum' | 'gallery' | 'files' | 'connections';
+	type View = 'plan' | 'briefing' | 'decisions' | 'reviews' | 'workroom' | 'automations' | 'schedule' | 'wiki' | 'forum' | 'gallery' | 'files' | 'connections';
+	let searchTrigger = $state<HTMLButtonElement>();
+	async function closeSearch() {
+		searchRoom = null;
+		await tick();
+		searchTrigger?.focus({ preventScroll: true });
+	}
+	let searchRoom = $state<string | null>(null);
+	let searchFilters = $state({ query: '', kind: '', span: 'any', everywhere: false });
+	$effect(() => {
+		void selected?.id;
+		searchRoom = null;
+		searchFilters = { query: '', kind: '', span: 'any', everywhere: false };
+	});
 	let remembered: string | null = $state(null);
 	let tab: View = $state('plan');
     let connectionsEnabled=$state(false);
@@ -57,7 +71,7 @@
 	$effect(() => {
 		const link = $pendingNav;
 		const view = link && linkedView[link.kind];
-		if (view && 'channelId' in link && selected && link.channelId === selected.id) { tab = view; onDiscussionChange(false); }
+		if (view && 'channelId' in link && selected && link.channelId === selected.id) { searchRoom = null; tab = view; onDiscussionChange(false); }
 	});
 	function choose(id: string): void {
 		if (id === selected?.id) return;
@@ -80,31 +94,34 @@
 	const ownMast = $derived(discussionAvailable && !$isMobile && !$projectChannelBar);
 	const glyph = $derived(selected?.type === 'lore' ? 'box' as const : 'columns' as const);
 	const topic = $derived(discussionActive ? $_('pw.discussion_desc') : selected?.description?.trim() ?? '');
-	const views = $derived.by(() => {
-		const list: { id: View; label: string }[] = [
-			{ id: 'plan', label: $_('project_detail.tab_board') },
-			{ id: 'briefing', label: $_('pflow.catch_up') },
+	type Page = { id: View; label: string };
+	const tools = $derived.by(() => {
+		const list: Page[] = [
 			{ id: 'decisions', label: $_('pflow.decisions') },
 			{ id: 'reviews', label: $_('pflow.reviews') },
 			{ id: 'workroom', label: $_('pflow.workroom') },
-			{ id: 'automations', label: $_('pflow.automations') },
-			{ id: 'search', label: $_('pflow.search') },
-			{ id: 'schedule', label: $_('project_schedule.heading') },
-			{ id: 'wiki', label: $_('places.wiki') },
-			{ id: 'forum', label: $_('places.forum') },
-			{ id: 'gallery', label: $_('places.gallery') }
+			{ id: 'automations', label: $_('pflow.automations') }
 		];
-		if (selected?.type === 'lore') list.push({ id: 'files', label: $_('places.files') });
-		return list;
-	});
-	const helpers = $derived.by(() => {
-		const list: { id: View; label: string }[] = [];
 		if (connectionsEnabled) list.push({ id: 'connections', label: $_('user.popout.connections') });
 		return list;
 	});
+	const resources: Page[] = $derived([
+		{ id: 'wiki', label: $_('places.wiki') },
+		{ id: 'forum', label: $_('places.forum') },
+		{ id: 'gallery', label: $_('places.gallery') }
+	]);
 	/** Rooms are made by the owner and admins, as in the sidebar. */
 	const mayCreate = $derived(['owner', 'admin'].includes($currentUser?.highestRole ?? ''));
 </script>
+
+{#snippet group(label: string, pages: Page[])}
+	{@const active = !discussionActive && pages.find(page => page.id === tab)}
+	<Menu {label} heading={label} class={active ? 'w-btn w-btn--quiet view-group active' : 'w-btn w-btn--quiet view-group'}
+		aria-current={active ? 'page' : undefined}
+		items={pages.map(page => ({ ...page, keepCase: true, role: 'menuitemradio' as const, checked: !discussionActive && page.id === tab, onSelect: () => openView(page.id) }))}>
+		{active ? active.label : label}<Icon name="chevDown" size={14} />
+	</Menu>
+{/snippet}
 
 {#snippet viewTab(id: View, label: string)}
 	{@const on = !discussionActive && tab === id}
@@ -148,11 +165,18 @@
 			{/if}
 			<div class="project-nav-row">
 				<nav class="project-tabs" aria-label={$_('pw.views')}>
-					{#each views as view (view.id)}{@render viewTab(view.id, view.label)}{/each}
+					{@render viewTab('plan', $_('project_detail.tab_board'))}
+					{@render viewTab('briefing', $_('pflow.catch_up'))}
+					{@render viewTab('schedule', $_('project_schedule.heading'))}
+					{#if selected.type === 'lore'}{@render viewTab('files', $_('places.files'))}{/if}
 					{#if discussionAvailable}<button type="button" class:active={discussionActive} aria-current={discussionActive ? 'page' : undefined} onclick={() => onDiscussionChange(true)}>{$_('pw.discussion')}</button>{/if}
-					{#if helpers.length > 0}<span class="project-tabs__rule" aria-hidden="true"></span>{/if}
-					{#each helpers as view (view.id)}{@render viewTab(view.id, view.label)}{/each}
+					<span class="project-tabs__rule" aria-hidden="true"></span>
+					{@render group($_('pflow.tools'), tools)}
+					{@render group($_('pflow.resources'), resources)}
 				</nav>
+				<button bind:this={searchTrigger} class="w-btn w-btn--quiet search-project" type="button" aria-haspopup="dialog" aria-label={$_('pflow.search_project')} onclick={() => searchRoom = selected.id}>
+					<Icon name="search" size={16} /><span>{$_('pflow.search')}</span>
+				</button>
 				{#if !ownMast}
 					<div class="project-tools">
 						{#if projects.length > 1}<Select class="project-switch" ariaLabel={$_('pw.choose')} heading={$_('pw.choose')} align="end" value={selected.id} options={projects.map((project) => ({ value: project.id, label: project.name }))} onchange={choose} />{/if}
@@ -162,17 +186,20 @@
 				{/if}
 			</div>
 		</div>
+		{#if searchRoom === selected.id}
+			<BaseModal isOpen size="lg" title={$_('pflow.search_project')} closeLabel={$_('common.close')} initialFocus="input[type=search]" onClose={closeSearch}>
+				<ProjectSearch channelId={selected.id} bind:filters={searchFilters} onNavigate={() => searchRoom = null} onOpenCard={openCard} onOpenDecisions={() => openView('decisions')} onOpenReviews={() => openView('reviews')} />
+			</BaseModal>
+		{/if}
 		{#if discussionActive && !ownMast}<p class="discussion-intro">{$_('pw.discussion_desc')}</p>{/if}
 		{#if !discussionActive}<div class="project-content">
 			{#key selected.id}
 				{#if tab === 'plan'}
-					<!-- Repository history belongs to Files, not a second strip above the Board. -->
 					<SharedProjectBoard channelId={selected.id} {openTaskId} onOpened={() => (openTaskId = null)} />
 				{:else if tab === 'briefing'}<ProjectBriefing channelId={selected.id} onOpenCard={openCard} onOpenDecisions={() => openView('decisions')} onOpenReviews={() => openView('reviews')} />
 				{:else if tab === 'decisions'}<ProjectDecisions channelId={selected.id} onOpenCard={openCard} />
 				{:else if tab === 'reviews'}<ProjectReviews channelId={selected.id} onOpenCard={openCard} />
 				{:else if tab === 'workroom'}<ProjectWorkroom channelId={selected.id} onOpenCard={openCard} />
-				{:else if tab === 'search'}<ProjectSearch channelId={selected.id} onOpenCard={openCard} onOpenDecisions={() => openView('decisions')} onOpenReviews={() => openView('reviews')} />
 				{:else if tab === 'automations'}<ProjectRules channelId={selected.id} onOpenCard={openCard} />
 				{:else if tab === 'schedule'}<ProjectSchedule channelId={selected.id} />
 				{:else if tab === 'connections' && connectionsEnabled}<ProjectConnections channelId={selected.id} />
@@ -254,8 +281,12 @@
 	.project-nav-row { display: flex; align-items: stretch; gap: 12px; min-width: 0; }
 	/* Words only, on the rule; the row scrolls when a phone cannot hold every view. */
 	.project-tabs { flex: 1 1 auto; display: flex; align-items: stretch; gap: 14px; min-width: 0; margin-inline: -6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; mask-image: linear-gradient(to right, var(--w-text) calc(100% - 16px), transparent); }
+	.project-tabs :global(.view-group) { display: inline-flex; align-items: center; gap: 4px; }
+	.project-tabs { padding-inline-end: 18px; }
+	.search-project { align-self: center; flex: none; }
+	@media (max-width: 760px) { .search-project span { display: none; } }
 	.project-tabs::-webkit-scrollbar { display: none; }
-	.project-tabs button {
+	.project-tabs :global(button) {
 		position: relative;
 		flex: none;
 		padding: 0 6px;
@@ -267,9 +298,9 @@
 		cursor: pointer;
 		transition: color var(--w-dur-1) var(--w-ease);
 	}
-	.project-tabs button:is(:hover, .active) { color: var(--w-text); }
-	.project-tabs button.active::after { content: ''; position: absolute; inset-inline: 6px; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--w-sig); }
-	.project-tabs button:focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; border-radius: var(--radius-inner); }
+	.project-tabs :global(button:is(:hover, .active)) { color: var(--w-text); }
+	.project-tabs :global(button.active)::after { content: ''; position: absolute; inset-inline: 6px; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--w-sig); }
+	.project-tabs :global(button):focus-visible { outline: 2px solid var(--w-accent); outline-offset: -2px; border-radius: var(--radius-inner); }
 	.project-tabs__rule { flex: none; align-self: center; width: var(--w-bw); height: 16px; background: var(--w-line); }
 	.project-tools :global(.project-switch) { max-width: 14rem; }
 

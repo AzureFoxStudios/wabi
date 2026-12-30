@@ -7691,6 +7691,12 @@
     "set_sound_hint": "Una nota por imagen, cada vez más aguda. En silencio durante las llamadas."
   },
   "spb": {
+    "cards_view": "Tarjetas",
+    "table_view": "Tabla",
+    "timeline_view": "Cronología",
+    "no_rows": "No hay tarjetas para mostrar.",
+    "prev_week": "Semana anterior",
+    "next_week": "Semana siguiente",
     "card_blocked": "Bloqueada",
     "card_decision": "Necesita una decisión",
     "steps_done": "{done} de {total} pasos hechos",
@@ -11076,6 +11082,11 @@
     "unread": "No se pudo cargar."
   },
   "pflow": {
+    "tools": "Herramientas del proyecto",
+    "resources": "Recursos",
+    "search_project": "Buscar en el proyecto",
+    "color_by": "Colorear por",
+    "group_color": "Agrupar por color",
     "catch_up": "Al día",
     "decisions": "Decisiones",
     "decisions_hint": "Lo que se acordó en este proyecto y por qué. Una idea solo cuenta cuando una persona la acepta.",

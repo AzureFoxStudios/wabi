@@ -7691,6 +7691,12 @@
     "set_sound_hint": "One note per picture, going up. Silent during calls."
   },
   "spb": {
+    "cards_view": "Cards",
+    "table_view": "Table",
+    "timeline_view": "Timeline",
+    "no_rows": "No cards to show.",
+    "prev_week": "Previous week",
+    "next_week": "Next week",
     "card_blocked": "Blocked",
     "card_decision": "Needs a decision",
     "steps_done": "{done} of {total} steps done",
@@ -11076,6 +11082,11 @@
     "unread": "This could not be loaded."
   },
   "pflow": {
+    "tools": "Project tools",
+    "resources": "Resources",
+    "search_project": "Search project",
+    "color_by": "Color by",
+    "group_color": "Group by color",
     "catch_up": "Catch up",
     "decisions": "Decisions",
     "decisions_hint": "What this project agreed on, and why. An idea counts only after a person agrees.",
