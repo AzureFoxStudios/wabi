@@ -25,7 +25,7 @@ interface Token{kind:string;text:string;}
 function tokenize(input:string):Token[]{const result:Token[]=[];let at=0;while(at<input.length){const rest=input.slice(at);const space=/^\s+/.exec(rest);if(space){at+=space[0].length;continue;}let m:RegExpExecArray|null;
     if((m=/^"(?:[^"]|"")*"/.exec(rest)))result.push({kind:'string',text:m[0]});
     else if((m=/^(?:'(?:[^']|'')+'!|[A-Za-z_][A-Za-z0-9_ ]*!|)(?:\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?[1-9]\d*:\$?[1-9]\d*)(?![A-Za-z0-9_.(:$!])/.exec(rest)))result.push({kind:'whole',text:m[0]});
-    else if((m=/^(?:'(?:[^']|'')+'!|[A-Za-z_][A-Za-z0-9_ ]*!|)\$?[A-Za-z]{1,4}\$?[1-9]\d*/.exec(rest))&&!/^[A-Za-z0-9_]/.test(rest.slice(m[0].length)))result.push({kind:'ref',text:m[0]});
+    else if((m=/^(?:'(?:[^']|'')+'!|[A-Za-z_][A-Za-z0-9_ ]*!|)\$?[A-Za-z]{1,4}\$?[1-9]\d*/.exec(rest))&&!/^[A-Za-z0-9_(]/.test(rest.slice(m[0].length)))result.push({kind:'ref',text:m[0]});
     else if((m=/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/.exec(rest)))result.push({kind:'number',text:m[0]});
     else if((m=/^[A-Za-z_][A-Za-z0-9_.]*/.exec(rest)))result.push({kind:'name',text:m[0].toUpperCase()});
     else if((m=/^(?:<>|<=|>=|[+\-*/^&=<>(),:%])/.exec(rest)))result.push({kind:m[0],text:m[0]});
@@ -54,7 +54,7 @@ export function parseFormula(input:string,book:WorkbookSnapshot,sheetId:string,k
         else if(token.kind==='whole')left=whole(token.text);
         else if(token.kind==='ref'){const from=reference(token.text);if(peek()===':'){take(':');left={type:'range',from,to:reference(take('ref').text,from.sheet)};}else left=from;}
         else if(token.kind==='name'&&['TRUE','FALSE'].includes(token.text)&&peek()!=='(')left={type:'value',value:token.text==='TRUE'};
-        else if(token.kind==='name'&&FORMULA_FUNCTIONS.has(token.text)){take('(');const args:Expr[]=[];if(peek()!==')'){do{args.push(expression());if(peek()!==',')break;take(',');}while(args.length<128);}take(')');left={type:'call',name:token.text,args};}
+        else if(token.kind==='name'&&FORMULA_FUNCTIONS.has(token.text)){take('(');const args:Expr[]=[];if(peek()!==')'){do{args.push(peek()===','||peek()===')'?{type:'value',value:null}:expression());if(peek()!==',')break;take(',');}while(args.length<128);}take(')');left={type:'call',name:token.text,args};}
         else throw new FormulaError('#UNSUPPORTED!');
         while(peek()==='%'){take('%');left={type:'binary',op:'/',left,right:{type:'value',value:100}};}
         while(peek()&&STRENGTH[peek()!]>=min){const op=take().kind;left={type:'binary',op,left,right:expression(STRENGTH[op]+1)};}
@@ -85,7 +85,7 @@ export function renderFormula(expr:Expr,book:WorkbookSnapshot,currentSheet:strin
     function print(e:Expr):string{switch(e.type){case'value':return typeof e.value==='string'?`"${e.value.replaceAll('"','""')}"`:e.value===null?'0':String(e.value).toUpperCase();case'ref':return ref(e);case'range':return e.whole?whole(e):`${ref(e.from)}:${ref(e.to)}`;
         case'unary':{const operand=print(e.value);return e.op+(strength(e.value)<SIGN?`(${operand})`:operand);}
         case'binary':{const p=STRENGTH[e.op],left=print(e.left),right=print(e.right),unclear=e.op==='^'&&strength(e.left)<=SIGN;return(strength(e.left)<p||unclear?`(${left})`:left)+e.op+(strength(e.right)<=p?`(${right})`:right);}
-        case'call':return `${e.name}(${e.args.map(print).join(',')})`;}}
+        case'call':return `${e.name}(${e.args.map(arg=>arg.type==='value'&&arg.value===null?'':print(arg)).join(',')})`;}}
     return '='+print(expr);
 }
 export function shiftFormula(expr:Expr,book:WorkbookSnapshot,dr:number,dc:number):Expr{

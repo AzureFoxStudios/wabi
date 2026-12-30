@@ -1752,7 +1752,11 @@
       "error_unsupported": "Esta fórmula usa algo que Wabi aún no puede calcular.",
       "error_limit": "Este cálculo es más grande de lo que Wabi puede hacer.",
       "error_conflict": "Dos personas cambiaron esta celda a la vez. Elige una versión o escribe otra.",
-      "error_date": "No es una fecha que Wabi pueda mostrar."
+      "error_date": "No es una fecha que Wabi pueda mostrar.",
+      "error_spill": "El resultado necesita más celdas vacías debajo o al lado. Vacía las que estorban.",
+      "error_calc": "Nada cumple esta condición. Añade a FILTER una última parte con lo que debe mostrar entonces.",
+      "filled_by": "Lo llena {cell}",
+      "filled_help": "Una fórmula de otra celda llena esta. Para cambiarla, cambia esa fórmula."
     },
     "present": {
       "private_notes": "Notas privadas · este dispositivo",

@@ -16,6 +16,8 @@ const ERROR_HINTS: Record<string, string> = {
 	'#PARSE!': 'office.sheets.error_parse',
 	'#UNSUPPORTED!': 'office.sheets.error_unsupported',
 	'#LIMIT!': 'office.sheets.error_limit',
+	'#SPILL!': 'office.sheets.error_spill',
+	'#CALC!': 'office.sheets.error_calc',
 	'#CONFLICT!': 'office.sheets.error_conflict',
 	'#DATE!': 'office.sheets.error_date'
 };

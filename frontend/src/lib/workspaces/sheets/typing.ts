@@ -7,7 +7,7 @@
  */
 import type { Expr, Ref, Scalar } from './formula';
 import type { CellStyle } from './model';
-import { dateToSerial, daysInMonth, serialToDate } from './formulaFunctions';
+import { dateToSerial, daysInMonth, serialToDate, timeSeconds } from './formulaFunctions';
 import { movePoint, numberText } from './numbers';
 
 /** How a person writes numbers and days. */
@@ -109,18 +109,6 @@ function readDay(text: string, way: Way, now: number): number | null {
 	const month = name && way.months.get(monthKey(name));
 	return month ? on(fullYear(year!, way, now), month, Number(day)) : null;
 }
-/** 12:30, 9:05 pm, 26:15:00 as seconds. */
-function readTime(text: string): number | null {
-	const m = /^(\d{1,4}):([0-5]\d)(?::([0-5]\d))?\s*(?:([ap])\.?\s?m\.?|น\.?)?$/i.exec(text);
-	if (!m) return null;
-	let hours = Number(m[1]);
-	if (m[4]) {
-		if (hours < 1 || hours > 12) return null;
-		hours = (hours % 12) + (m[4].toLowerCase() === 'p' ? 12 : 0);
-	}
-	return hours * 3600 + Number(m[2]) * 60 + Number(m[3] ?? 0);
-}
-
 /* ---- What was typed ---- */
 
 /** Decimals are fixed only where the format alone would show fewer than somebody typed: a sum of 5 and 5.50 must not read 11. */
@@ -154,9 +142,9 @@ export function understand(typed: string, way: Way, style: CellStyle = {}, times
 	const day = readDay(text, way, now);
 	if (day !== null) return as(day, format === 'datetime' ? undefined : { format: 'date' });
 	if (times) {
-		const seconds = readTime(text);
+		const seconds = timeSeconds(text);
 		if (seconds !== null) return as(seconds / 86400, { format: 'time' });
-		const both = /^(.*?\d)(?:,?\s+|T)(\d{1,2}:.*)$/.exec(text), date = both && readDay(both[1], way, now), time = both && readTime(both[2]);
+		const both = /^(.*?\d)(?:,?\s+|T)(\d{1,2}:.*)$/.exec(text), date = both && readDay(both[1], way, now), time = both && timeSeconds(both[2]);
 		if (typeof date === 'number' && typeof time === 'number' && time < 86400) return as(date + time / 86400, { format: 'datetime' });
 	}
 	return { input: typed };
@@ -205,7 +193,7 @@ export function editInput(input: string, literal: Scalar, style: CellStyle, way:
 
 /* ---- What a formula gives ---- */
 
-const DAYS = new Set(['DATE', 'TODAY', 'EDATE', 'EOMONTH']), SAME = new Set(['SUM', 'MIN', 'MAX', 'AVERAGE', 'MEDIAN', 'ROUND', 'ROUNDUP', 'ROUNDDOWN', 'ABS', 'IF', 'IFERROR', 'IFNA', 'SUMIF', 'SUMIFS', 'AVERAGEIF', 'AVERAGEIFS', 'MAXIFS', 'MINIFS', 'LARGE', 'SMALL', 'CEILING', 'FLOOR', 'INDEX', 'VLOOKUP', 'HLOOKUP', 'XLOOKUP']);
+const DAYS = new Set(['DATE', 'TODAY', 'EDATE', 'EOMONTH', 'WORKDAY', 'DATEVALUE']), TIMES = new Set(['TIME', 'TIMEVALUE']), ANY = new Set(['SUMPRODUCT', 'PMT', 'PV', 'FV', 'NPV']), SAME = new Set(['SUM', 'MIN', 'MAX', 'AVERAGE', 'MEDIAN', 'ROUND', 'ROUNDUP', 'ROUNDDOWN', 'ABS', 'IF', 'IFERROR', 'IFNA', 'SUMIF', 'SUMIFS', 'AVERAGEIF', 'AVERAGEIFS', 'MAXIFS', 'MINIFS', 'LARGE', 'SMALL', 'CEILING', 'FLOOR', 'INDEX', 'VLOOKUP', 'HLOOKUP', 'XLOOKUP', 'LOOKUP', 'CHOOSE', 'SUBTOTAL', 'TRUNC', 'MROUND', 'PERCENTILE', 'QUARTILE', 'OFFSET', 'UNIQUE', 'FILTER', 'SORT', 'SORTBY', 'TRANSPOSE']);
 const formatOf = ({ format, precision, currency }: CellStyle): CellStyle | null =>
 	!format || format === 'general' || format === 'text' ? null : { format, ...(precision === undefined ? {} : { precision }), ...(currency ? { currency } : {}) };
 /** The format a new formula takes from the cells it uses, as Excel does: a sum of money is money, a day plus 7 a day. */
@@ -218,9 +206,13 @@ export function resultFormat(expr: Expr, styleAt: (ref: Ref, whole?: 'columns' |
 			case 'call': {
 				if (DAYS.has(part.name)) return { format: 'date' };
 				if (part.name === 'NOW') return { format: 'datetime' };
+				if (TIMES.has(part.name)) return { format: 'time' };
+				// So many pieces at a price each, or what a loan costs a month.
+				if (ANY.has(part.name)) return part.args.map(of).find((style) => style?.format === 'currency') ?? null;
 				if (!SAME.has(part.name)) return null;
-				const args = part.name === 'IF' ? part.args.slice(1)
+				const args = part.name === 'IF' || part.name === 'CHOOSE' || part.name === 'SUBTOTAL' ? part.args.slice(1)
 					: /^(SUM|AVERAGE)IF$/.test(part.name) ? [part.args[2] ?? part.args[0]]
+					: part.name === 'LOOKUP' ? part.args.slice(2)
 					: /LOOKUP$/.test(part.name) ? [part.name === 'XLOOKUP' ? part.args[2] : part.args[1]].filter(() => part.name === 'XLOOKUP')
 					: part.args.slice(0, 1);
 				for (const arg of args) { const found = arg && of(arg); if (found) return found; }

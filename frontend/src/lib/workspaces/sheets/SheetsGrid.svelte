@@ -23,7 +23,7 @@
     import {SheetWorker} from './workerClient';
     import {commitDirection,endTarget,homeTarget,jumpTarget,nextInRange,pageTarget,parseAddress,stepTo,type Direction,type Pos} from './gridNav';
     import {accept as acceptName,callAt,signatureParts,suggest} from './autocomplete';
-    import {FUNCTION_CATALOG,type FunctionInfo} from './functionCatalog';
+    import {FUNCTION_CATALOG,summariesIn,type FunctionInfo} from './functionCatalog';
     import {arrowAction,canPoint,liveSpan,pointInsert,type EditMode,type PointSpan} from './pointMode';
     import {cycleAbsolute,shiftFormulaText} from './refText';
     import {fillValues} from './fillSeries';
@@ -101,6 +101,9 @@
     const selectedStyle=$derived.by(()=>{dataEpoch;return ysheet?styleOf(ysheet,activeRow,activeColumn):{} as CellStyle;});
     const allowSelected=$derived(editable&&!selectionProtected);
     const suggestions=$derived(editing&&!suggestHidden?suggest(draft,caret,FUNCTION_CATALOG):[]);
+    /** What the functions do, in this person's language. */
+    let summaries=$state<Record<string,string>>({});
+    $effect(()=>{const language=$dateLocale.slice(0,2);let here=true;summariesIn(language).then(found=>{if(here)summaries=found;},()=>undefined);return()=>{here=false;};});
     const callHint=$derived.by(()=>{
         if(!editing)return null;const call=callAt(draft,caret),info=call?FUNCTION_CATALOG.find(item=>item.name===call.name):undefined;
         return call&&info?{info,parts:signatureParts(info.signature,call.argIndex)}:null;
@@ -153,7 +156,15 @@
     function value(row:string,column:string):string{
         if(!current||!ysheet)return'';const key=`${current.id}/${cellKey(row,column)}`,versions=heads(current.cells[cellKey(row,column)]||[]);
         if(versions.length>1)return'#CONFLICT!';if(calculations.errors[key])return versions[0]?.cached!==undefined?`${String(versions[0].cached??'')} ${cachedResultIsStale(session.data)?'STALE':'†'}`:calculations.errors[key];
-        return formatValue(calculations.values[key]??typed(versions[0]),styleOf(ysheet,row,column),$dateLocale);
+        return formatValue(calculations.values[key]??typed(versions[0]),lookAt(row,column),$dateLocale);
+    }
+    /** The cell with the formula that filled this one (UNIQUE and its like). */
+    const filledBy=(row:string,column:string):string=>(current&&calculations.filled?.[`${current.id}/${cellKey(row,column)}`]?.slice(current.id.length+1))||'';
+    /** How a cell looks. One that a formula filled takes the format of that formula, in the same column. */
+    function lookAt(row:string,column:string):CellStyle{
+        const own=ysheet?styleOf(ysheet,row,column):{};if(own.format&&own.format!=='general'||!calculations.filled)return own;
+        const[from,there]=filledBy(row,column).split('|');if(!ysheet||there!==column)return own;
+        const{format,currency,precision}=styleOf(ysheet,from,column);return{...own,...(format?{format}:{}),...(currency?{currency}:{}),...(precision===undefined?{}:{precision})};
     }
     /** How this person writes numbers and days. */
     const way=$derived(wayOf($dateLocale));
@@ -576,7 +587,7 @@
     }
     /** A day goes to other programs as 2026-12-30, which every one of them reads. */
     function forOthers(row:string,column:string):string{
-        const number=raw(row,column),format=ysheet&&styleOf(ysheet,row,column).format;
+        const number=raw(row,column),format=lookAt(row,column).format;
         return typeof number==='number'&&(format==='date'||format==='datetime')&&number>60?isoText(number,format==='datetime'):value(row,column);
     }
     /** Copy and cut come from the browser's own events, so Ctrl+C, Ctrl+X and the Edit menu all land here. */
@@ -588,7 +599,9 @@
         if(rowIds.length*columnIds.length>MAX_CLIP_CELLS){error=$_('office.sheets.most_cells',{values:{count:MAX_CLIP_CELLS}});return;}
         error='';
         const tsv=valuesToTsv(rowIds.map(row=>columnIds.map(column=>({text:forOthers(row,column),numeric:typeof raw(row,column)==='number'}))));
-        const clip:CellClip={v:1,rows:rowIds.length,columns:columnIds.length,cells:rowIds.map(row=>columnIds.map(column=>cellInputText(row,column))),looks:rowIds.map(row=>columnIds.map(column=>ysheet?styleOf(ysheet,row,column):{})),origin:{r:sheetRow.get(rowIds[0])??0,c:colIndex.get(columnIds[0])??0},from:rowIds.map(row=>sheetRow.get(row)??0),cut};
+        // What a formula filled goes along as its value, unless the formula itself is copied: that fills the cells again.
+        const asCopied=(row:string,column:string)=>{const[from,at]=filledBy(row,column).split('|');if(!at||rowIds.includes(from)&&columnIds.includes(at))return cellInputText(row,column);const found=raw(row,column);return found===null||found===undefined?'':typeof found==='string'&&(found===''||literal(found)!==found||found.startsWith('='))?`'${found}`:String(found).toUpperCase()==='TRUE'||typeof found==='boolean'?String(found).toUpperCase():String(found);};
+        const clip:CellClip={v:1,rows:rowIds.length,columns:columnIds.length,cells:rowIds.map(row=>columnIds.map(column=>asCopied(row,column))),looks:rowIds.map(row=>columnIds.map(column=>ysheet?styleOf(ysheet,row,column):{})),origin:{r:sheetRow.get(rowIds[0])??0,c:colIndex.get(columnIds[0])??0},from:rowIds.map(row=>sheetRow.get(row)??0),cut};
         event.clipboardData.setData('text/plain',tsv);event.clipboardData.setData(WABI_CELLS_MIME,JSON.stringify(clip));
         lastClip={clip,tsv,sheet:current.id,cells:selection.map(cell=>({...cell}))};
         copied=new Set(selection.map(cell=>cellKey(cell.row,cell.column)));
@@ -787,6 +800,8 @@
         return{count,numbers,sum,average:numbers?sum/numbers:null};
     });
     const number=(value:number)=>new Intl.NumberFormat(undefined,{maximumFractionDigits:4}).format(value);
+    /** The address of the formula that fills the selected cell; somebody may wonder why the line above is empty. */
+    const activeFilled=$derived.by(()=>{const[row,column]=filledBy(activeRow,activeColumn).split('|');return column?`${columnName(colIndex.get(column)??0)}${(sheetRow.get(row)??0)+1}`:'';});
     /** A cached result from an imported file (Wabi cannot recalculate its formula): say so where it is read. */
     const activeCached=$derived.by(()=>{
         if(!current)return null;const key=`${current.id}/${cellKey(activeRow,activeColumn)}`;
@@ -941,6 +956,7 @@
         <input class="sheet-formula__name" aria-label={$_('office.sheets.name_box')} title={$_('office.sheets.name_box_help')} spellcheck="false" autocomplete="off" bind:value={nameText} onfocus={event=>{nameFocused=true;event.currentTarget.select();}} onblur={()=>{nameFocused=false;nameText=cellName;}} onkeydown={nameKeydown} />
         <span class="sheet-formula__fx" aria-hidden="true">fx</span>
         <input class="sheet-formula__input" aria-label={$_('office.sheets.cell_content')} bind:this={formulaInput} value={draft} maxlength="8192" spellcheck="false" autocomplete="off" disabled={!editable||(!editing&&selectionProtected)} onfocus={()=>{editSurface='bar';editMode='edit';beginEdit();syncCaret();}} oninput={event=>{stage(event.currentTarget.value);resetPoint();suggestHidden=false;suggestionList?.reset();syncCaret();}} onblur={()=>commit()} onkeydown={editorKeydown} onkeyup={syncCaret} onclick={syncCaret} />
+        {#if activeFilled}<span class="w-tag sheet-formula__tag" title={$_('office.sheets.filled_help')}>{$_('office.sheets.filled_by',{values:{cell:activeFilled}})}</span>{/if}
         {#if activeCached}<span class="w-tag sheet-formula__tag" title={$_(activeCached==='stale'?'office.sheets.saved_result_old_help':'office.sheets.saved_result_help')}>{$_(activeCached==='stale'?'office.sheets.saved_result_old':'office.sheets.saved_result')}</span>{/if}
         {#if selectionProtected}<span class="w-seal sheet-formula__protected"><Icon name="lock" />{$_('office.sheets.protected')}</span>{/if}
         {#if editing}
@@ -1063,7 +1079,7 @@
 
 {#if suggestions.length && editorEl()}
     <SuggestionList field={editorEl()!} controlsId={suggestId} label={$_('expressions.functions')}
-        items={suggestions.map(item => ({key: item.name, label: item.name, detail: item.summary}))}
+        items={suggestions.map(item => ({key: item.name, label: item.name, detail: summaries[item.name] ?? item.summary}))}
         bind:this={suggestionList} onclose={() => suggestHidden = true} onpick={index => takeSuggestion(suggestions[index])} />
 {:else if popup && callHint}
     <div class="sheet-suggest" style:left={popup.left+'px'} style:top={popup.top+'px'} role="presentation" onpointerdown={event=>event.preventDefault()}>

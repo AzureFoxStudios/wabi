@@ -9,7 +9,8 @@
  */
 export type Answer = string | number | boolean;
 export interface Row { formula: string; is: Answer; libreOffice?: Answer; because?: string }
-export interface Group { name: string; cells?: Record<string, string>; rows: Row[] }
+/** `several`: these formulas calculate with whole ranges, which LibreOffice only does when it is told. */
+export interface Group { name: string; cells?: Record<string, string>; rows: Row[]; several?: true }
 
 const rows = (...list: ([string, Answer] | [string, Answer, Answer, string])[]): Row[] =>
 	list.map(([formula, is, libreOffice, because]) => (because === undefined ? { formula, is } : { formula, is, libreOffice, because }));
@@ -149,6 +150,43 @@ export const ANSWERS: Group[] = [
 			['=EDATE(DATE(2024,1,31),1)', 45351], ['=EOMONTH(DATE(2024,2,1),0)', 45351], ['=DATEDIF(DATE(2020,2,29),DATE(2024,2,28),"Y")', 3], ['=DATEDIF(DATE(2024,1,15),DATE(2024,3,14),"M")', 1], ['=DATE(2024,3,1)-DATE(2024,2,1)', 29],
 			['=MOD(10,3)', 1], ['=MOD(-3,2)', 1], ['=MOD(3,-2)', -1], ['=MOD(5,0)', '#DIV/0!'], ['=INT(-3.1)', -4], ['=ABS(-5)', 5], ['=SIGN(-4)', -1], ['=SQRT(16)', 4], ['=SQRT(-1)', '#NUM!'], ['=POWER(2,10)', 1024],
 			['=CEILING(2.5,1)', 3], ['=FLOOR(2.5,1)', 2], ['=CEILING(-2.5,-2)', -4], ['=CEILING(2.5,-1)', '#NUM!'], ['=STDEV(2,4,4,4,5,5,7,9)', 2.13808993529940], ['=MODE(1,2,2,3,3)', 2], ['=MODE(1,2,3)', '#N/A']
+		)
+	}	,
+	{
+		name: 'Everyday functions',
+		cells: { A1: '3', A2: '10', A3: 'x', A5: '=""', A6: '7.5', B1: '=SUBTOTAL(9,A1:A2)', B2: '5', B3: '=1/0', C1: 'Rent', C2: 'Food' },
+		rows: rows(
+			['=COUNTBLANK(A1:A6)', 2], ['=CHOOSE(2,"a","b","c")', 'b'], ['=CHOOSE(4,"a","b","c")', '#VALUE!'], ['=CONCATENATE(C1,": ",A1)', 'Rent: 3'],
+			['=SUBTOTAL(9,A1:A6)', 20.5], ['=SUBTOTAL(9,A1:B2)', 18], ['=SUBTOTAL(1,A1:A2)', 6.5], ['=SUBTOTAL(103,A1:A6)', 5], ['=SUBTOTAL(4,A1:A6)', 10], ['=SUBTOTAL(12,A1:A2)', '#VALUE!'],
+			['=TRUNC(-3.79,1)', -3.7], ['=TRUNC(8.9)', 8], ['=MROUND(10,3)', 9], ['=MROUND(1.3,0.2)', 1.4], ['=MROUND(5,-2)', '#NUM!'], ['=EVEN(1.5)', 2], ['=EVEN(-1)', -2], ['=EVEN(4)', 4], ['=ODD(1.5)', 3], ['=ODD(0)', 1], ['=ODD(-2)', -3],
+			['=ISEVEN(4)', true], ['=ISODD(-3)', true], ['=FACT(5)', 120], ['=GCD(24,36)', 12], ['=LCM(4,6)', 12], ['=ROUND(PI(),5)', 3.14159], ['=ROUND(EXP(1),5)', 2.71828], ['=LN(EXP(2))', 2], ['=LOG(100)', 2], ['=LOG(8,2)', 3], ['=LOG10(1000)', 3], ['=LN(0)', '#NUM!'],
+			['=ROUND(SIN(RADIANS(30)),6)', 0.5], ['=DEGREES(PI())', 180], ['=SUMSQ(3,4)', 25], ['=STDEV.P(2,4,4,4,5,5,7,9)', 2], ['=VAR(1,2,3,4)', 1.66666666666667], ['=VAR.P(1,3)', 1],
+			['=PERCENTILE(A1:A6,0.5)', 7.5], ['=PERCENTILE(A1:A2,0.25)', 4.75], ['=QUARTILE(A1:A6,1)', 5.25], ['=RANK.EQ(10,A1:A6)', 1],
+			['=ISERR(B3)', true], ['=ISERR(NA())', false], ['=ISNA(NA())', true], ['=ISLOGICAL(TRUE)', true], ['=ISNONTEXT(A4)', true], ['=N(TRUE)', 1], ['=N(C1)', 0], ['=T(C1)', 'Rent'], ['=T(A1)', ''],
+			['=REPLACE("Hello",2,3,"-")', 'H-o'], ['=CHAR(65)', 'A'], ['=CODE("A")', 65], ['=CLEAN("a"&CHAR(10)&"b")', 'ab'], ['=IF(A1>1,,5)', 0], ['=IF(A1<1,,5)', 5]
+		)
+	},
+	{
+		name: 'Days, times and loans',
+		cells: { A1: '46386', A2: '0.75', A3: '46387' },
+		rows: rows(
+			['=TIME(12,30,0)', 0.520833333333333], ['=TIME(25,0,0)', 0.0416666666666667], ['=HOUR(A2)', 18], ['=MINUTE(TIME(9,5,30))', 5], ['=SECOND(TIME(9,5,30))', 30], ['=HOUR("14:45")', 14], ['=TIMEVALUE("6:00")', 0.25], ['="12:00"*24', 12],
+			['=DATEVALUE("2026-12-30")', 46386], ['=DAYS(DATE(2027,1,1),DATE(2026,12,30))', 2], ['=WEEKNUM(DATE(2026,12,30))', 53], ['=WEEKNUM(DATE(2026,1,4))', 2], ['=WEEKNUM(DATE(2026,1,4),2)', 1], ['=ISOWEEKNUM(DATE(2027,1,1))', 53], ['=ISOWEEKNUM(DATE(2026,12,28))', 53],
+			['=NETWORKDAYS(DATE(2026,12,1),DATE(2026,12,31))', 23], ['=NETWORKDAYS(DATE(2026,12,1),DATE(2026,12,31),A1:A1)', 22], ['=NETWORKDAYS(DATE(2026,12,31),DATE(2026,12,28))', -4], ['=WORKDAY(DATE(2026,12,30),3)', 46391], ['=WORKDAY(DATE(2026,12,30),1,A3)', 46388], ['=WORKDAY(DATE(2026,12,28),-1)', 46381],
+			['=ROUND(PMT(0.05/12,360,200000),2)', -1073.64], ['=ROUND(PMT(0.05/12,360,200000,0,1),2)', -1069.19], ['=PMT(0,10,1000)', -100], ['=ROUND(FV(0.04/12,120,-100),2)', 14724.98], ['=ROUND(PV(0.05,10,-100),2)', 772.17], ['=ROUND(NPER(0.01,-100,1000),4)', 10.5886], ['=ROUND(NPV(0.1,-100,60,60),4)', 3.7566],
+			['=TEXT(A2,"h:mm")', '18:00'], ['=TEXT(A2,"h:mm AM/PM")', '6:00 PM'], ['=TEXT(TIME(9,5,7),"hh:mm:ss")', '09:05:07'], ['=TEXT(A1,"d mmm yyyy")', '30 Dec 2026'], ['=TEXT(1.5,"[h]:mm")', '36:00'], ['=TEXT(1234.5,"$#,##0.00")', '$1,234.50'], ['=TEXT(-5,"$0.00")', '-$5.00']
+		)
+	},
+	{
+		name: 'Whole ranges at once',
+		several: true,
+		cells: { A1: 'Rent', A2: 'Food', A3: 'Rent', A4: 'Fun', B1: '640', B2: '215.4', B3: '650', B4: '48', C1: '1', C2: '2', C3: '1', C4: '3', D1: '46386', D2: '46387', D3: '46388', D4: '46400', E1: 'x', F2: '5' },
+		rows: rows(
+			['=SUMPRODUCT(B1:B4,C1:C4)', 1864.8], ['=SUMPRODUCT((A1:A4="rent")*B1:B4)', 1290], ['=SUMPRODUCT((A1:A4="Rent")*(B1:B4>645))', 1], ['=SUMPRODUCT(--(A1:A4="Rent"))', 2], ['=SUMPRODUCT((MONTH(D1:D4)=12)*B1:B4)', 855.4], ['=SUMPRODUCT(1/COUNTIF(A1:A4,A1:A4))', 3], ['=SUMPRODUCT(B1:B4,C1:C3)', '#VALUE!'], ['=SUMPRODUCT(B1:B4,A1:A4)', 0],
+			['=SUM(B1:B4*C1:C4)', 1864.8], ['=SUM(IF(A1:A4="Rent",B1:B4,0))', 1290], ['=MAX(IF(A1:A4="Rent",B1:B4))', 650], ['=SUM(LEN(A1:A4))', 15], ['=SUM(IFERROR(B1:B4/F1:F4,1))', 46.08], ['=INDEX(B1:B4*2,2)', 430.8], ['=SUM(ROW(A1:A4))', 10],
+			['=COUNTA(UNIQUE(A1:A4))', 3], ['=INDEX(UNIQUE(A1:A4),2)', 'Food'], ['=COUNTA(UNIQUE(A1:A4,FALSE,TRUE))', 2], ['=SUM(FILTER(B1:B4,A1:A4="Rent"))', 1290], ['=FILTER(B1:B4,A1:A4="Car","none")', 'none'], ['=SUM(FILTER(B1:B4,A1:A4="Car"))', '#CALC!'],
+			['=INDEX(SORT(B1:B4),1)', 48], ['=INDEX(SORT(A1:B4,2,-1),1,1)', 'Rent'], ['=INDEX(SORT(A1:A4),1)', 'Food'], ['=INDEX(SORTBY(A1:A4,B1:B4,1),2)', 'Food'], ['=SUM(SEQUENCE(4))', 10], ['=INDEX(SEQUENCE(2,3,10,5),2,1)', 25], ['=INDEX(TRANSPOSE(A1:B4),2,3)', 650],
+			['=LOOKUP(2,C1:C2,A1:A2)', 'Food'], ['=SUM(OFFSET(B1,1,0,3,1))', 913.4], ['=OFFSET(A1,2,1)', 650], ['=OFFSET(A1,-1,0)', '#REF!'], ['=TEXTJOIN(",",TRUE,UNIQUE(A1:A4))', 'Rent,Food,Fun'], ['=MATCH(1,(A1:A4="Rent")*(B1:B4=650),0)', 3]
 		)
 	}
 ];

@@ -15,7 +15,7 @@ export class Fault {
 export type Item = Scalar | Fault;
 
 /** Excel's own errors: IFERROR catches them. All others (#CYCLE!, #LIMIT!, ...) are Wabi's and always show. */
-export const EXCEL_ERRORS = new Set(['#VALUE!', '#DIV/0!', '#N/A', '#NUM!', '#NAME?', '#REF!', '#NULL!']);
+export const EXCEL_ERRORS = new Set(['#VALUE!', '#DIV/0!', '#N/A', '#NUM!', '#NAME?', '#REF!', '#NULL!', '#SPILL!', '#CALC!']);
 
 export const fail = (code: string): never => {
 	throw new FormulaError(code);

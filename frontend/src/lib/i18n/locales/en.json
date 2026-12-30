@@ -1752,7 +1752,11 @@
       "error_unsupported": "This formula uses something Wabi cannot calculate yet.",
       "error_limit": "This calculation is larger than Wabi will run.",
       "error_conflict": "Two people changed this cell at once. Choose one entry, or type a new one.",
-      "error_date": "This is not a date Wabi can show."
+      "error_date": "This is not a date Wabi can show.",
+      "error_spill": "The result needs more empty cells than there are below or beside it. Clear the cells in the way.",
+      "error_calc": "Nothing fits this condition. Add a last part to FILTER for what to show then.",
+      "filled_by": "Filled by {cell}",
+      "filled_help": "A formula in another cell filled this one. To change it, change that formula."
     },
     "present": {
       "private_notes": "Private notes · this device",

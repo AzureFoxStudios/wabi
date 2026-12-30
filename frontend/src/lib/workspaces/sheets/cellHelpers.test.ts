@@ -3,7 +3,7 @@ import { autoSumRange, excelSerial, explainError } from './cellHelpers';
 import type { Pos } from './gridNav';
 
 test('every error code the calculator produces has a plain-language hint', () => {
-	for (const code of ['#REF!', '#CYCLE!', '#DIV/0!', '#VALUE!', '#NAME?', '#N/A', '#NUM!', '#ARGS!', '#PARSE!', '#UNSUPPORTED!', '#LIMIT!', '#CONFLICT!'])
+	for (const code of ['#REF!', '#CYCLE!', '#DIV/0!', '#VALUE!', '#NAME?', '#N/A', '#NUM!', '#ARGS!', '#PARSE!', '#UNSUPPORTED!', '#LIMIT!', '#SPILL!', '#CALC!', '#CONFLICT!'])
 		expect(explainError(code)).toStartWith('office.sheets.error_');
 });
 

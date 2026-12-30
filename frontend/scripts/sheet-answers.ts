@@ -14,16 +14,16 @@ import { numberText } from '../src/lib/workspaces/sheets/numbers';
 import { ANSWERS, type Answer } from '../src/lib/workspaces/sheets/answerTable';
 
 /** Functions that are younger than the file format carry a prefix in it. */
-const YOUNG = /\b(IFS|SWITCH|MAXIFS|MINIFS|TEXTJOIN|CONCAT|XLOOKUP|XOR|IFNA)\(/g;
+const YOUNG = /(?<![A-Z.])(IFS|SWITCH|MAXIFS|MINIFS|TEXTJOIN|CONCAT|XLOOKUP|XOR|IFNA|STDEV\.[SP]|VAR\.[SP]|RANK\.EQ|MODE\.SNGL|PERCENTILE\.INC|QUARTILE\.INC|DAYS|ISOWEEKNUM|UNICHAR|UNIQUE|SORTBY|SEQUENCE)\(/g, YOUNGEST = /(?<![A-Z.])(FILTER|SORT)\(/g;
 
-export function work(sheets: { cells: Record<string, string>; formulas: string[] }[]): (Answer | null)[][] {
+export function work(sheets: { cells: Record<string, string>; formulas: string[]; several?: boolean }[]): (Answer | null)[][] {
 	const folder = mkdtempSync(join(tmpdir(), 'sheet-answers-'));
 	try {
 		const book = XLSX.utils.book_new();
-		sheets.forEach(({ cells, formulas }, index) => {
+		sheets.forEach(({ cells, formulas, several }, index) => {
 			const sheet: XLSX.WorkSheet = { '!ref': 'A1:Z' + Math.max(60, formulas.length) };
 			const put = (address: string, input: string) => {
-				if (input.startsWith('=')) sheet[address] = { t: 'n', f: input.slice(1).replace(YOUNG, '_xlfn.$1(') };
+				if (input.startsWith('=')) sheet[address] = { t: 'n', f: input.slice(1).replace(YOUNG, '_xlfn.$1(').replace(YOUNGEST, '_xlfn._xlws.$1('), ...(several && address.startsWith('Z') ? { F: `${address}:${address}` } : {}) };
 				else {
 					const value = literal(input);
 					if (value !== null) sheet[address] = { t: typeof value === 'number' ? 'n' : typeof value === 'boolean' ? 'b' : 's', v: value };
@@ -47,7 +47,7 @@ export function work(sheets: { cells: Record<string, string>; formulas: string[]
 }
 
 if (import.meta.main) {
-	const found = work(ANSWERS.map(({ cells = {}, rows }) => ({ cells, formulas: rows.map((row) => row.formula) })));
+	const found = work(ANSWERS.map(({ cells = {}, rows, several }) => ({ cells, several, formulas: rows.map((row) => row.formula) })));
 	let other = 0;
 	ANSWERS.forEach(({ name, rows }, group) => rows.forEach((row, i) => {
 		const says = found[group][i], expected = row.libreOffice ?? row.is;

@@ -27,12 +27,16 @@ export function typedName(text: string, caret: number): TypedName | null {
 	return { start: match.index, prefix: match[0] };
 }
 
-/** Functions whose name starts with what was typed, in alphabetical order. */
+/** What people reach for first; the rest of a letter comes after it. */
+const FIRST = new Set(['SUM', 'AVERAGE', 'COUNT', 'IF', 'MAX', 'MIN', 'ROUND', 'TODAY', 'VLOOKUP', 'XLOOKUP', 'COUNTIF', 'SUMIF']);
+
+/** Functions whose name starts with what was typed: the everyday ones, then the others, both in alphabetical order. */
 export function suggest(text: string, caret: number, catalog: readonly FunctionInfo[], max = 8): FunctionInfo[] {
 	const typed = typedName(text, caret);
 	if (!typed) return [];
 	const prefix = typed.prefix.toUpperCase();
-	return catalog.filter((item) => item.name.startsWith(prefix)).slice(0, max);
+	const found = catalog.filter((item) => item.name.startsWith(prefix)), first = (item: FunctionInfo) => item.name === prefix || FIRST.has(item.name);
+	return [...found.filter(first), ...found.filter((item) => !first(item))].slice(0, max);
 }
 
 export interface Accepted { text: string; caret: number }
