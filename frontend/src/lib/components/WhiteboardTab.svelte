@@ -30,6 +30,7 @@
 	import { exportBoardAsBackup, exportBoardAsPng, onlySelected } from '$lib/whiteboard/export';
 	import { BACKUP_BYTES, loadBackup, readBackup } from '$lib/whiteboard/boardBackup';
 	import { MAX_WHITEBOARD_LAYERS } from '$lib/whiteboard/layers';
+	import { fingersDraw, penSeen, setFingersDraw } from '$lib/whiteboard/boardHands';
 	import { setSnapping, snapping } from '$lib/whiteboard/boardSnap';
 	import type { MenuEntry } from './context-menu/ContextMenu.svelte';
 	import { queueWhiteboardImport } from '$lib/whiteboard/whiteboardSurface';
@@ -512,6 +513,7 @@
 					{/if}
 					{#if !readOnly}
 						<div class="wb-paper__row" title={$_('wb.snap_tip')}><label for="wb-snap">{$_('wb.snap')}</label><Switch id="wb-snap" label={$_('wb.snap')} checked={$snapping} onchange={setSnapping} /></div>
+						{#if $penSeen || $fingersDraw}<div class="wb-paper__row"><label for="wb-fingers">{$_('wb.fingers_draw')}</label><Switch id="wb-fingers" label={$_('wb.fingers_draw')} checked={$fingersDraw} onchange={setFingersDraw} /></div>{/if}
 					{/if}
 					{#if !readOnly && channelId && !desktopRequired}
 						<div class="w-kicker">{$_('wb.canvas_bg_everyone')}</div>

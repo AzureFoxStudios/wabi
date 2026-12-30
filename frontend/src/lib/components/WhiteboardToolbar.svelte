@@ -34,7 +34,8 @@
 		{ labelKey: 'wb.font_system_ui', css: 'system-ui, sans-serif' }
 	];
 
-	const tools: Array<{ id: ToolType | 'math'; labelKey: string; shortcut: string; icon: string }> = [
+	type Tool = { id: ToolType | 'math'; labelKey: string; shortcut: string; icon: string };
+	const tools: Tool[] = [
 		{ id: 'select', labelKey: 'wb.tool_select', shortcut: 'V', icon: 'cursor' },
 		{ id: 'pen', labelKey: 'wb.tool_pen', shortcut: 'P', icon: 'pen' },
 		{ id: 'eraser', labelKey: 'wb.tool_eraser', shortcut: 'E', icon: 'eraser' },
@@ -126,10 +127,6 @@
 			? { labelKey: 'wb.layer_paint', mode: 'raster' as const }
 			: { labelKey: 'wb.layer_vector', mode: 'vector' as const }
 		: null;
-
-	function isToolDisabled(id: string): boolean {
-		return readOnly && drawingTools.has(id);
-	}
 
 	function setTool(id: ToolType | 'math') {
 		boardStore.setTool(id as ToolType);
@@ -245,9 +242,27 @@
 	$: chosen = $selection.size === 1 ? $elements.find((e) => $selection.has(e.id)) : undefined;
 	$: hasFlow = $activeTool === 'flow' || isFlowNode(chosen) || isFlowLink(chosen);
 	$: if ($flowNameWanted) optionsOpen = true;
-	let rail: HTMLDivElement;
-	// The board can be slim on a wide screen too.
-	onMount(() => { if ((rail.parentElement?.clientWidth ?? Infinity) <= 560) optionsOpen = false; });
+	let rail: HTMLDivElement, moreButton: HTMLButtonElement | null = null, moreCard: HTMLDivElement | null = null;
+	/** The board is as narrow as a phone, on whatever screen: a few large buttons, and the rest behind one. */
+	let slim = false, moreOpen = false;
+	$: isMap = $elements.some(isFlowNode);
+	$: atHand = new Set<string>(['select', 'pen', 'eraser', 'text', ...(isMap ? ['flow'] : [])]);
+	$: inMore = tools.find(({ id }) => id === $activeTool && !atHand.has(id));
+	onMount(() => {
+		const board = rail.parentElement!;
+		const measure = () => { slim = board.clientWidth <= 560; if (!slim) moreOpen = false; };
+		measure();
+		if (slim) optionsOpen = false;
+		const watch = new ResizeObserver(measure);
+		watch.observe(board);
+		return () => watch.disconnect();
+	});
+	/** Pressing beside it closes it, and so does Escape, which then does nothing else. */
+	function leaveMore(event: PointerEvent | KeyboardEvent) {
+		if (!moreOpen) return;
+		if (!('key' in event)) moreOpen = !!moreCard?.contains(event.target as Node) || !!moreButton?.contains(event.target as Node);
+		else if (event.key === 'Escape') { event.stopPropagation(); moreOpen = false; moreButton?.focus(); }
+	}
 	$: hasOptions = !readOnly && (hasInk || hasBrush || hasFlow || $selection.size >= 2 || fontPickerVisible);
 	$: activeToolLabel = tools.find((tool) => tool.id === $activeTool)?.labelKey;
 	$: dashOptions = ['solid', 'dashed', 'dotted'].map((value) => ({ value, label: $_(`wb.dash_${value}`) }));
@@ -263,49 +278,68 @@
 	const fillOf = (value: number, min: number, max: number) => `--w-range-fill: ${((value - min) / (max - min)) * 100}%`;
 </script>
 
-<div class="wb-rail" bind:this={rail} role="toolbar" aria-orientation="vertical" aria-label={$_('wb.tools_label')}>
-	{#each tools as tool}
-		<button
-			type="button"
-			class="w-ibtn wb-tool"
-			aria-pressed={$activeTool === tool.id}
-			on:click={() => setTool(tool.id)}
-			disabled={isToolDisabled(tool.id)}
-			aria-label={$_(tool.labelKey)}
-			title="{$_(tool.labelKey)}{tool.shortcut ? ` (${tool.shortcut})` : ''}{isToolDisabled(tool.id) ? ' — ' + $_('wb.view_only_disabled') : ''}"
-		>
-			{#if tool.icon === 'cursor'}
-				<svg viewBox="0 0 20 20" fill="currentColor"><path d="M4 2l12 8-5 1.5L9.5 17z"/></svg>
-			{:else if tool.icon === 'pen'}
-				<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 17l1.5-5L15 2l2 2L7.5 14.5z"/><path d="M12 5l2 2"/></svg>
-			{:else if tool.icon === 'line'}
-				<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="3" y1="17" x2="17" y2="3"/></svg>
-			{:else if tool.icon === 'rect'}
-				<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="14" height="12" rx="1"/></svg>
-			{:else if tool.icon === 'ellipse'}
-				<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="10" cy="10" rx="7" ry="5"/></svg>
-			{:else if tool.icon === 'arrow'}
-				<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="3" y1="17" x2="17" y2="3"/><polyline points="10,3 17,3 17,10"/></svg>
-			{:else if tool.icon === 'text'}
-				<svg viewBox="0 0 20 20" fill="currentColor"><text x="4" y="16" font-size="15" font-weight="bold" font-family="sans-serif">T</text></svg>
-			{:else if tool.icon === 'math'}
-				<svg viewBox="0 0 20 20" fill="currentColor"><text x="2.5" y="16" font-size="16" font-weight="bold" font-family="serif">Σ</text></svg>
-			{:else if tool.icon === 'flow'}
-				<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><rect x="2" y="3" width="6" height="5" rx="1.2"/><rect x="12" y="12" width="6" height="5" rx="1.2"/><path d="M8 5.5h4.5a2 2 0 0 1 2 2V12M12.5 10l2 2 2-2"/></svg>
-			{:else if tool.icon === 'pan'}
-				<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 2v16M2 10h16M10 2l-2 3m2-3l2 3M10 18l-2-3m2 3l2-3M2 10l3-2m-3 2l3 2M18 10l-3-2m3 2l-3 2"/></svg>
-			{:else if tool.icon === 'eraser'}
-				<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="m3 13 8.6-8.6a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L8 18H5a2 2 0 0 1-2-2v-3Z"/><path d="m8 18 5-5"/><path d="M6 15h.01" stroke-linecap="round"/></svg>
-			{/if}
-		</button>
-	{/each}
+{#snippet toolIcon(icon: string)}
+	{#if icon === 'cursor'}
+		<svg viewBox="0 0 20 20" fill="currentColor"><path d="M4 2l12 8-5 1.5L9.5 17z"/></svg>
+	{:else if icon === 'pen'}
+		<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 17l1.5-5L15 2l2 2L7.5 14.5z"/><path d="M12 5l2 2"/></svg>
+	{:else if icon === 'line'}
+		<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="3" y1="17" x2="17" y2="3"/></svg>
+	{:else if icon === 'rect'}
+		<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="4" width="14" height="12" rx="1"/></svg>
+	{:else if icon === 'ellipse'}
+		<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="10" cy="10" rx="7" ry="5"/></svg>
+	{:else if icon === 'arrow'}
+		<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="3" y1="17" x2="17" y2="3"/><polyline points="10,3 17,3 17,10"/></svg>
+	{:else if icon === 'text'}
+		<svg viewBox="0 0 20 20" fill="currentColor"><text x="4" y="16" font-size="15" font-weight="bold" font-family="sans-serif">T</text></svg>
+	{:else if icon === 'math'}
+		<svg viewBox="0 0 20 20" fill="currentColor"><text x="2.5" y="16" font-size="16" font-weight="bold" font-family="serif">Σ</text></svg>
+	{:else if icon === 'flow'}
+		<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><rect x="2" y="3" width="6" height="5" rx="1.2"/><rect x="12" y="12" width="6" height="5" rx="1.2"/><path d="M8 5.5h4.5a2 2 0 0 1 2 2V12M12.5 10l2 2 2-2"/></svg>
+	{:else if icon === 'pan'}
+		<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M10 2v16M2 10h16M10 2l-2 3m2-3l2 3M10 18l-2-3m2 3l2-3M2 10l3-2m-3 2l3 2M18 10l-3-2m3 2l-3 2"/></svg>
+	{:else if icon === 'eraser'}
+		<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="m3 13 8.6-8.6a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L8 18H5a2 2 0 0 1-2-2v-3Z"/><path d="m8 18 5-5"/><path d="M6 15h.01" stroke-linecap="round"/></svg>
+	{/if}
+{/snippet}
+{#snippet toolButton(tool: Tool, named = false)}
+	{@const off = readOnly && drawingTools.has(tool.id)}
+	<button
+		type="button"
+		class="w-ibtn wb-tool"
+		aria-pressed={$activeTool === tool.id}
+		on:click={() => { moreOpen = false; setTool(tool.id); }}
+		disabled={off}
+		aria-label={$_(tool.labelKey)}
+		title="{$_(tool.labelKey)}{tool.shortcut ? ` (${tool.shortcut})` : ''}{off ? ' — ' + $_('wb.view_only_disabled') : ''}"
+	>
+		{@render toolIcon(tool.icon)}
+		{#if named}<span>{$_(tool.labelKey)}</span>{/if}
+	</button>
+{/snippet}
+
+<svelte:window on:pointerdown|capture={leaveMore} on:keydown|capture={leaveMore} />
+
+<div class="wb-rail" bind:this={rail} role="toolbar" aria-orientation={slim ? 'horizontal' : 'vertical'} aria-label={$_('wb.tools_label')}>
+	{#each slim ? tools.filter(({ id }) => atHand.has(id)) : tools as tool (tool.id)}{@render toolButton(tool)}{/each}
+	{#if slim}
+		<button type="button" class="w-ibtn wb-tool" bind:this={moreButton} aria-pressed={!!inMore} aria-expanded={moreOpen} aria-controls="wb-more" on:click={() => { moreOpen = !moreOpen; optionsOpen = false; }} title={$_('wb.more_tools')} aria-label={$_('wb.more_tools')}>{#if inMore}{@render toolIcon(inMore.icon)}{:else}<Icon name="more" size={18} />{/if}</button>
+	{/if}
 	<span class="wb-rule" aria-hidden="true"></span>
-	<button type="button" class="w-ibtn" on:click={() => (optionsOpen = !optionsOpen)} disabled={!hasOptions} aria-expanded={hasOptions && optionsOpen} aria-controls="wb-options" title={$_('wb.tool_options')} aria-label={$_('wb.tool_options')}><Icon name="sliders" size={18} /></button>
+	<button type="button" class="w-ibtn" on:click={() => { optionsOpen = !optionsOpen; moreOpen = false; }} disabled={!hasOptions} aria-expanded={hasOptions && optionsOpen} aria-controls="wb-options" title={$_('wb.tool_options')} aria-label={$_('wb.tool_options')}><Icon name="sliders" size={18} /></button>
 	<button type="button" class="w-ibtn" on:click={boardStore.undo} disabled={readOnly || !$canUndo} title={$_('wb.undo')} aria-label={$_('wb.undo')}><Icon name="undo" size={18} /></button>
-	<button type="button" class="w-ibtn" on:click={boardStore.redo} disabled={readOnly || !$canRedo} title={$_('wb.redo')} aria-label={$_('wb.redo')}><Icon name="redo" size={18} /></button>
+	{#if !slim}<button type="button" class="w-ibtn" on:click={boardStore.redo} disabled={readOnly || !$canRedo} title={$_('wb.redo')} aria-label={$_('wb.redo')}><Icon name="redo" size={18} /></button>{/if}
 </div>
 
-{#if hasOptions && optionsOpen}
+{#if slim && moreOpen}
+	<div class="wb-options wb-more" id="wb-more" bind:this={moreCard} role="group" aria-label={$_('wb.more_tools')}>
+		{#each tools.filter(({ id }) => !atHand.has(id)) as tool (tool.id)}{@render toolButton(tool, true)}{/each}
+		<button type="button" class="w-ibtn wb-tool" on:click={boardStore.redo} disabled={readOnly || !$canRedo}><Icon name="redo" size={18} /><span>{$_('wb.redo').split(' (')[0]}</span></button>
+	</div>
+{/if}
+
+{#if hasOptions && optionsOpen && !moreOpen}
 	<div class="wb-options" id="wb-options" role="group" aria-label={activeToolLabel ? $_(activeToolLabel) : $_('wb.tools_label')}>
 		{#if activeToolLabel}<div class="w-kicker">{$_(activeToolLabel)}</div>{/if}
 		{#if hasFlow}<WhiteboardFlowPanel />{/if}
@@ -668,10 +702,12 @@
 			gap: 0;
 			justify-content: space-between;
 			max-height: none;
+			padding: 0;
 		}
-		.wb-rail :global(.w-ibtn) {
-			flex: 0 1 34px;
-			min-width: 22px;
+		.wb-rail > :global(.w-ibtn) {
+			flex: 0 1 48px;
+			min-width: 32px;
+			height: 44px;
 		}
 		.wb-rule {
 			width: var(--w-bw);
@@ -682,6 +718,19 @@
 			inset: auto 8px 60px;
 			width: auto;
 			max-height: 55%;
+		}
+		.wb-more {
+			display: grid;
+			grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+			gap: 4px;
+			padding: 6px;
+		}
+		.wb-more .wb-tool {
+			flex-direction: column;
+			gap: 4px;
+			width: auto;
+			height: 60px;
+			font: var(--w-t-caption);
 		}
 		.wb-policy,
 		:global(.has-flow) .wb-policy {

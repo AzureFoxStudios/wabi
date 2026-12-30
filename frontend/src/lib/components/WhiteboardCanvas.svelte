@@ -10,7 +10,7 @@
 	import { renderPaperPattern } from '$lib/whiteboard/paperPattern';
 	import type { ToolType } from '$lib/whiteboard/boardStore';
 	import { renderElements, renderLayersWithBlend, renderSelectionBox, renderHandles, renderDrawPreview, renderSelectionRect, renderGuides, renderRemoteCursors, preloadImage } from '$lib/whiteboard/boardRenderer';
-	import { type BBox, angleOf, boardToScreen, frameOf, getSelectionBBox, getSelectionHandles, handleCursor, hitTestElement, hitTestHandle, middleOf, movableOf, pickElement, screenToBoard, turned } from '$lib/whiteboard/coords';
+	import { type BBox, angleOf, boardToScreen, frameOf, clampZoom, getSelectionBBox, getSelectionHandles, handleCursor, hitTestElement, hitTestHandle, middleOf, movableOf, pickElement, screenToBoard, turned } from '$lib/whiteboard/coords';
 	import { roundFine } from '$lib/whiteboard/penLine';
 	import type { BoardElement, CodeElement } from '$lib/whiteboard/elementTypes';
 	import { generateElementId } from '$lib/whiteboard/elementTypes';
@@ -32,6 +32,10 @@
 	import { loadFontsForBoard, onFontsLoaded, setActiveFontScope } from '$lib/whiteboard/fontAssets';
 	import { accessibilityReducedMotion } from '$lib/accessibility';
 	import { profileOsReducedMotion } from '$lib/profileAppearance';
+	import { createHands, FINGER_STARTS, firstToMove, HALF_MS, isEraserEnd } from '$lib/whiteboard/boardHands';
+	import { showToast } from '$lib/toast';
+	import { zoomGestures } from '$lib/zoom/gestures';
+	import type { Step } from '$lib/zoom/view';
 	import WhiteboardSelectionBar from './WhiteboardSelectionBar.svelte';
 	import './WhiteboardCanvas.css';
 
@@ -53,6 +57,8 @@
 	export let flow: FlowView = { shown: null, playing: false, by: '', flight: null };
 
 	const drawingTools: ReadonlySet<string> = new Set(['pen', 'line', 'rect', 'ellipse', 'arrow', 'text', 'flow']);
+	/** These open something where one taps, so a finger is only heard when it leaves again. */
+	const tapTools: ReadonlySet<string> = new Set(['text', 'math']);
 	const cursorDisplay = new Map<string, { userId: string; username: string; color: string; x: number; y: number; tx: number; ty: number }>();
 	let cursorAnimId = 0;
 
@@ -65,6 +71,11 @@
 	let dpr = 1;
 	let animFrameId = 0;
 	let currentInteraction: ToolInteraction | null = null;
+	/** Whose interaction it is, since when, where it is, and what could be undone before it. */
+	let hand = { pointer: -1, since: 0, at: null as ToolPointerEvent | null, undo: null as unknown };
+	/** A finger that is down and has not done anything yet: a second one can still come. */
+	let held: PointerEvent | null = null;
+	const hands = createHands();
 	let isSpacePanning = false;
 	/** The waiting picture that is being uploaded, whichever board it is for. */
 	let uploadingImportId = '';
@@ -378,20 +389,45 @@
 	}
 	const whyNotOn = ({ name, visible, locked }: WhiteboardLayer): string =>
 		$_(visible === false ? 'wb.layer_is_hidden' : locked ? 'wb.layer_is_locked' : 'wb.layer_content_is_locked', { values: { name } });
+	const toolNow = (): string => isSpacePanning ? 'pan' : get(activeTool);
+	const onlyMoves = (e: PointerEvent): boolean => hands.onlyMoves(e, toolNow() !== 'select' && toolNow() !== 'pan');
+	/** Two fingers, the wheel, and one finger when a pen draws. */
+	function look({ factor, from, to }: Step): void {
+		if (hands.resting()) return;
+		const vp = get(viewport), zoom = clampZoom(vp.zoom * factor);
+		boardStore.setViewport({ zoom, x: vp.x + from.x / vp.zoom - to.x / zoom, y: vp.y + from.y / vp.zoom - to.y / zoom });
+	}
 	function handlePointerDown(e: PointerEvent) {
-		if (textEditing) return;
+		const touch = e.pointerType === 'touch';
+		if (textEditing || (touch && hands.resting())) return;
 		containerEl?.focus();
 		// Words marked elsewhere would stay so, and be what Ctrl+C takes.
 		window.getSelection()?.removeAllRanges();
+		if (currentInteraction || held) {
+			// A second finger is not for the tool. A pen is, whatever the hand under it has begun.
+			if (e.pointerType !== 'pen' && e.pointerId !== (held?.pointerId ?? hand.pointer)) return;
+			letGo();
+		}
+		if (touch && onlyMoves(e)) {
+			if (!readOnly && firstToMove()) showToast($_('wb.finger_moves'), 'info', 10_000);
+			return;
+		}
+		if (touch) held = e;
+		else begin(e);
+	}
+	function begin(e: PointerEvent) {
+		const at = makeToolEvent(e);
+		hand = { pointer: e.pointerId, since: performance.now(), at, undo: get(boardStore).undoStack };
 		if (e.button === 1) {
 			e.preventDefault();
 			const panHandler = getToolHandler('pan');
-			currentInteraction = panHandler.onPointerDown(makeToolEvent(e));
+			currentInteraction = panHandler.onPointerDown(at);
 			interactionCanvas.setPointerCapture(e.pointerId);
 			return;
 		}
-		if (e.button !== 0) return;
-		const toolType = isSpacePanning ? 'pan' : get(activeTool);
+		const eraserEnd = isEraserEnd(e);
+		if (e.button !== 0 && !eraserEnd) return;
+		const toolType = eraserEnd ? 'eraser' : isSpacePanning ? 'pan' : get(activeTool);
 		if (readOnly && (drawingTools.has(toolType) || toolType === 'eraser')) return;
 		const editingLayer = get(boardStore).layers.find(layer => layer.id === get(boardStore).activeLayerId);
 		if ((drawingTools.has(toolType) || toolType === 'eraser') && editingLayer) {
@@ -403,7 +439,7 @@
 			if (hidden || locked || lockPixels) return setImportError(whyNotOn(hidden ? editingLayer : { ...editingLayer, visible: true }));
 		}
 		const handler = getToolHandler(toolType);
-		currentInteraction = handler.onPointerDown(makeToolEvent(e));
+		currentInteraction = handler.onPointerDown(at);
 		// Pen/eraser only mutate the base canvas mid-stroke on RASTER layers
 		// (same condition createPenTool/createEraserTool use to pick their
 		// raster variants). Vector-mode strokes preview on the overlay and
@@ -412,14 +448,16 @@
 		const activeLayer = bs.layers.find((layer) => layer.id === bs.activeLayerId);
 		rasterStrokeActive =
 			activeLayer?.mode === 'raster' && (toolType === 'pen' || toolType === 'eraser');
-		if (currentInteraction) interactionCanvas.setPointerCapture(e.pointerId);
+		if (currentInteraction && e.isTrusted) try { interactionCanvas.setPointerCapture(e.pointerId); } catch { /* the finger has left already */ }
 		requestRender();
 	}
 	function handlePointerMove(e: PointerEvent) {
 		const here = makeToolEvent(e);
 		lastPointerX = here.screenX;
 		lastPointerY = here.screenY;
-		if (currentInteraction) {
+		if (held?.pointerId === e.pointerId && !tapTools.has(toolNow()) && Math.hypot(e.clientX - held.clientX, e.clientY - held.clientY) >= FINGER_STARTS) startHeld();
+		if (currentInteraction && e.pointerId === hand.pointer) {
+			hand.at = here;
 			// Coalesced events: browsers sample pointers faster than frames
 			// (~125-1000Hz vs 60fps). Feed every raw sample to the tool so
 			// strokes stay smooth, then repaint ONCE this frame.
@@ -440,23 +478,36 @@
 		}
 		if (boardId) broadcastCursor(boardId, { x: here.boardX, y: here.boardY, username, color: userColor });
 	}
+	function startHeld() {
+		const first = held;
+		held = null;
+		if (first) begin(first);
+	}
 	function handlePointerUp(e: PointerEvent) {
-		if (currentInteraction) {
-			currentInteraction.onPointerUp(makeToolEvent(e));
-			currentInteraction = null;
-			rasterStrokeActive = false;
-			if (interactionCanvas.hasPointerCapture(e.pointerId)) interactionCanvas.releasePointerCapture(e.pointerId);
-			requestRender();
-		}
+		if (held?.pointerId === e.pointerId) startHeld();
+		if (currentInteraction && e.pointerId === hand.pointer) endInteraction(makeToolEvent(e));
 	}
 	function handlePointerCancel(e: PointerEvent) {
-		if (!currentInteraction) return;
+		if (held?.pointerId === e.pointerId) held = null;
 		// Paint is on the layer already, so the others get it as well.
-		if (rasterStrokeActive) currentInteraction.onPointerUp(makeToolEvent(e));
+		if (currentInteraction && e.pointerId === hand.pointer) endInteraction(rasterStrokeActive ? makeToolEvent(e) : null);
+	}
+	/** `at`: where the hand left. Null: it did not leave, and what is not on the board yet does not get there. */
+	function endInteraction(at: ToolPointerEvent | null) {
+		const ends = currentInteraction;
 		currentInteraction = null;
 		rasterStrokeActive = false;
-		if (interactionCanvas.hasPointerCapture(e.pointerId)) interactionCanvas.releasePointerCapture(e.pointerId);
+		if (at) ends?.onPointerUp(at);
+		if (interactionCanvas.hasPointerCapture(hand.pointer)) interactionCanvas.releasePointerCapture(hand.pointer);
 		requestRender();
+	}
+	/** Something else takes over. What the hand has just begun was meant for that, and goes again. What it was busy with longer stays. */
+	function letGo() {
+		held = null;
+		if (!currentInteraction) return;
+		const half = performance.now() - hand.since < HALF_MS;
+		endInteraction(half && currentInteraction.getPreview() ? null : hand.at);
+		if (half && get(boardStore).undoStack !== hand.undo) boardStore.undo();
 	}
 	function dataTransferHasImages(dataTransfer: DataTransfer | null): boolean {
 		if (!dataTransfer) return false;
@@ -527,18 +578,6 @@
 			pausedUntil = Date.now() + pause;
 			setTimeout(() => { pausedUntil = 0; void maybeProcessPendingImports(); }, pause);
 		}
-	}
-	function handleWheel(e: WheelEvent) {
-		e.preventDefault();
-		const vp = get(viewport);
-		if (e.ctrlKey || e.metaKey) {
-			const rect = interactionCanvas.getBoundingClientRect();
-			const sx = e.clientX - rect.left;
-			const sy = e.clientY - rect.top;
-			const board = screenToBoard(sx, sy, vp);
-			const factor = e.deltaY < 0 ? 1.1 : 0.9;
-			boardStore.zoomTo(vp.zoom * factor, board.x, board.y);
-		} else { boardStore.panBy(e.deltaX / vp.zoom, e.deltaY / vp.zoom); }
 	}
 	function handleKeyDown(e: KeyboardEvent) {
 		if (textEditing) { if (e.key === 'Escape') commitTextEdit(); return; }
@@ -868,11 +907,11 @@
 	}
 </script>
 
-<svelte:window on:blur={copiedElsewhere} on:pointerdown|capture={(event) => pressedAt(event.target)} on:keydown={handleKeyDown} on:keyup={handleKeyUp} on:copy={handleCopy} on:cut={(event) => handleCopy(event, true)} on:paste={handlePaste} />
+<svelte:window on:blur={copiedElsewhere} on:pointerup|capture={hands.left} on:pointercancel|capture={hands.left} on:pointerdown|capture={(event) => pressedAt(event.target)} on:keydown={handleKeyDown} on:keyup={handleKeyUp} on:copy={handleCopy} on:cut={(event) => handleCopy(event, true)} on:paste={handlePaste} />
 
 <div class="whiteboard-canvas-container" bind:this={containerEl} role="region" aria-label={$_('wb.canvas_label')} on:dragenter={handleDragEnter} on:dragover={handleDragOver} on:dragleave={handleDragLeave} on:drop={handleDrop} tabindex="-1">
 	<canvas bind:this={baseCanvas} class="whiteboard-layer base-layer"></canvas>
-	<canvas bind:this={interactionCanvas} class="whiteboard-layer interaction-layer" style="cursor: {cursorStyle}" on:pointerdown={handlePointerDown} on:pointermove={handlePointerMove} on:pointerup={handlePointerUp} on:pointercancel={handlePointerCancel} on:wheel|preventDefault={handleWheel} on:dblclick={handleDoubleClick} on:contextmenu|preventDefault></canvas>
+	<canvas bind:this={interactionCanvas} class="whiteboard-layer interaction-layer" use:zoomGestures={{ onstep: look, ontwo: letGo, takes: (e) => hands.pressed(e) && !textEditing, drag: onlyMoves, wheel: 'move' }} style="cursor: {cursorStyle}" on:pointerdown={handlePointerDown} on:pointermove={handlePointerMove} on:pointerup={handlePointerUp} on:pointercancel={handlePointerCancel} on:dblclick={handleDoubleClick} on:contextmenu|preventDefault></canvas>
 
 	<WhiteboardSelectionBar {readOnly} oncopy={copySelected} onpaste={() => void pasteCopied()} ondelete={() => boardStore.deleteElements([...get(selection)])} />
 
