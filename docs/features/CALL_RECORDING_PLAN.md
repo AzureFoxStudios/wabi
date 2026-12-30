@@ -13,7 +13,8 @@ rooms they are in. The file is made on their device and stays there. The server 
   so there they are one extra file together.
 - A name such as `Wabi call with Bob, 2026-12-30 16.25.mp4`.
 - A download in the browser, `Documents/WabiRecordings` in the desktop app, the share sheet in the
-  Android app.
+  Android app. Android doesn't say what became of it there, so Wabi doesn't call it saved and keeps its
+  copy until the person deletes it, or for seven days.
 - After Stop a card says where it is. It can also put the file into the recordings room of the server,
   only on a press and only for that one file (`docs/addons/lore.md` §9).
 

@@ -20,6 +20,9 @@
 	type Sending = { state: 'no' | 'going' | 'there' | 'failed' | 'changed'; room: RecordingsRoom | null };
 	let sending = $state.raw(new Map<string, Sending>());
 
+	/** Went through a share sheet. No phone says for sure what became of it there, so it doesn't count as saved. */
+	let offered = $state.raw(new Set<string>());
+
 	const recording = $derived(loggedIn ? ($finishedRecordings[0] ?? null) : null);
 	const main = $derived(recording?.files[0] ?? null);
 	const saved = $derived(recording?.files.every((file) => file.saved) ?? false);
@@ -63,19 +66,17 @@
 
 	async function share(): Promise<void> {
 		const one = recording;
-		if (one && (await shareOut({ files: asFiles(one) })) === 'shared') recordingHandedOver(one);
+		if (!one || (await shareOut({ files: asFiles(one) })) === 'failed') return;
+		offered = new Set(offered).add(one.files[0].id);
 	}
 
 	async function save(): Promise<void> {
 		const one = recording;
 		if (!one) return;
 		// The Android app's page can't download; its share sheet has "save" in it.
-		if (isMobileTauri()) {
-			if ((await shareOut({ files: asFiles(one) })) === 'shared') recordingHandedOver(one);
-			return;
-		}
+		if (isMobileTauri()) return share();
 		for (const file of one.files) triggerBrowserDownload(file.blob, file.fileName);
-		recordingHandedOver(one, true);
+		recordingHandedOver(one);
 	}
 
 	async function away(): Promise<void> {
@@ -98,7 +99,7 @@
 		{#if recording.leftBehind}<p>{$_('recording.left_behind_text', { values: { date: new Date(recording.startedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) } })}</p>{/if}
 		{#if recording.problem}<p>{$_(`recording.ended_${recording.problem}`)}</p>{/if}
 		<p class="recording-card__name">{main.fileName}{#if recording.files.length > 1}<span>, {$_('recording.more_files', { values: { count: recording.files.length - 1 } })}</span>{/if}</p>
-		<p>{$_(main.path ? 'recording.where_folder' : saved ? 'recording.where_downloads' : 'recording.where_here')}</p>
+		<p>{$_(main.path ? 'recording.where_folder' : saved ? 'recording.where_downloads' : offered.has(main.id) ? 'recording.where_offered' : 'recording.where_here')}</p>
 		<div class="recording-card__keys">
 			{#if !main.path || recording.leftBehind}
 				<button type="button" class={saved ? 'w-btn w-btn--sm' : 'w-btn w-btn--primary w-btn--sm'} onclick={save}>{$_(saved ? 'recording.save_again' : 'recording.save')}</button>

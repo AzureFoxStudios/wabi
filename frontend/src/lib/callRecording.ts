@@ -230,9 +230,9 @@ export async function forgetRecording(recording: FinishedRecording): Promise<voi
 	for (const file of recording.files) if (!downloading.has(file.id)) await dropKept(file.id).catch(() => undefined);
 }
 
-/** The person has the files now. */
-export function recordingHandedOver(recording: FinishedRecording, asDownload = false): void {
-	for (const file of recording.files) handedOver(file.id, asDownload);
+/** The browser downloads the files now. */
+export function recordingHandedOver(recording: FinishedRecording): void {
+	for (const file of recording.files) handedOver(file.id, true);
 	allFinished.update((all) => all.map((one) => (one === recording ? { ...one, files: one.files.map((file) => ({ ...file, saved: true })) } : one)));
 }
 
