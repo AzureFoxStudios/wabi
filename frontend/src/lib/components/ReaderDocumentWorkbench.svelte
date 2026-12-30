@@ -16,6 +16,9 @@
 		updateReaderSelectionDocument,
 		type ReaderDocumentSelection
 	} from '$lib/readerWorkspace';
+	import { documentHint } from '$lib/privacy/contentEgress';
+	import { keptNow } from '$lib/readerKept';
+	import { channels } from '$lib/channelStore';
 	import {
 		acceptReaderSuggestion,
 		addReaderDocumentComment,
@@ -25,6 +28,7 @@
 		findReaderDocumentForSelection,
 		flushReaderDocument,
 		hydrateReaderDocuments,
+		keptOf,
 		promoteReaderDocument,
 		readerDocuments,
 		readerDocumentsHydrated,
@@ -275,6 +279,11 @@
         if (get(readerDocumentSaveState)[id] === 'error') { remoteNotice = $_('reader_doc.local_save_failed'); return null; }
         const document = get(readerDocuments)[id];
         if (!document) return null;
+        // Share, Collaborate and Make presentation all come through here. Each makes a copy that no longer knows where it came
+        // from, and that copy can be shared. An older document that was opened from its chat again has a room after all.
+        const origin = document.kept === undefined && selection?.post ? keptOf(selection) : documentKept(document);
+        const kept = keptNow(origin, get(channels));
+        if (kept) { remoteNotice = origin?.roomId ? documentHint(kept) : $_('reader_doc.kept_unknown'); return null; }
         return { title: document.title, content: document.content, format: document.format, sourceKey: `reader:${document.documentId}:revision:${document.revision}` };
     }
     async function explainRemoteState(action: 'share' | 'live'): Promise<void> {

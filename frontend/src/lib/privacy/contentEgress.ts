@@ -138,6 +138,9 @@ export function galleryHint(reason: KeepReason): string {
 export function forwardHint(reason: KeepReason): string {
 	return `Forwarding sends the text as a new server-readable message. ${offBecause(reason)}`;
 }
+export function documentHint(reason: KeepReason): string {
+	return `This document stays in the Reader on this device. A copy outside of it could be shared, and what is shared is server-readable. ${offBecause(reason)}`;
+}
 export function loreHint(reason: KeepReason): string {
 	return `Lore is server-readable. ${offBecause(reason)}`;
 }

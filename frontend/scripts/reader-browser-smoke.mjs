@@ -52,7 +52,7 @@ try {
 	// Flow maps have checks of their own (flow-cards-browser-smoke), and nothing here comes from an encrypted room.
 	await writeFile(path.join(fixture, 'flowShow.js'), 'export const flowMaps = () => ({});');
 	await writeFile(path.join(fixture, 'readerDocuments.js'), 'export const keptOf = () => null;');
-	await writeFile(path.join(fixture, 'contentEgress.js'), `export const forwardHint = () => '';`);
+	await writeFile(path.join(fixture, 'contentEgress.js'), `export const forwardHint = () => ''; export const documentHint = () => '';`);
 	await writeFile(path.join(fixture, 'dmE2eeState.js'), `import { writable } from 'svelte/store'; export const e2eeStatusRevision = writable(0); export const roomContentKeepReason = () => null;`);
 	await writeFile(path.join(fixture, 'messageLinks.js'), 'export const openMessage = (room, message) => { window.readerWentTo = [room, message]; };');
 	await writeFile(path.join(fixture, 'main.js'), `

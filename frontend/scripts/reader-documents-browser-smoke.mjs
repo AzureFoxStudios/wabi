@@ -35,15 +35,15 @@ try {
     await writeFile(path.join(fixture,'tsconfig.json'),JSON.stringify({compilerOptions:{target:'ES2022',module:'ESNext',moduleResolution:'bundler',skipLibCheck:true}}));
     await writeFile(path.join(fixture,'environment.js'),'export const browser=true;export const dev=true;export const building=false;');
     await writeFile(path.join(fixture,'tabQueue.js'),`import {writable} from 'svelte/store';const addonTabs=writable([]);export const mobileTabQueue={addonTabs,registerAddonTab(tab){addonTabs.update(tabs=>[...tabs,tab]);},openAddonTab(id){window.readerOpenedTab=id;}};`);
-    await writeFile(path.join(fixture,'channelStore.js'),`import {writable} from 'svelte/store';export const currentChannel=writable('general');export const channels=writable([]);`);
+    await writeFile(path.join(fixture,'channelStore.js'),`import {writable} from 'svelte/store';export const currentChannel=writable('general');export const channels=writable([{id:'dm_1',type:'dm'},{id:'news',type:'text'}]);`);
     await writeFile(path.join(fixture,'loreWorkspace.js'),'export const openLoreSurface=()=>{};');
     await writeFile(path.join(fixture,'messageLinks.js'),'export const openMessage=(room,message)=>{window.readerWentTo=[room,message];};');
     await writeFile(path.join(fixture,'serverUrl.js'),`import {writable,get} from 'svelte/store';export const activeServerUrl=writable('https://one.example');export const getServerUrl=()=>get(activeServerUrl);`);
     await writeFile(path.join(fixture,'presenceIdentity.js'),`import {writable} from 'svelte/store';export const currentUser=writable({dbUserId:7});`);
     await writeFile(path.join(fixture,'uploadLinkStore.js'),'export const shownUrl = (url) => url; export const signUploadUrl = (url) => url; export const signedUploadUrl = async (url) => url; export const replacementUrl = async () => null;');
-    // Flow maps have checks of their own (flow-cards-browser-smoke), and nothing here comes from an encrypted room.
+    // Flow maps have checks of their own (flow-cards-browser-smoke). No room here is encrypted now; some messages were.
     await writeFile(path.join(fixture,'flowShow.js'),'export const flowMaps=()=>({});');
-    await writeFile(path.join(fixture,'contentEgress.js'),`export const forwardHint=()=>'';`);
+    await writeFile(path.join(fixture,'contentEgress.js'),`export const forwardHint=()=>'';export const documentHint=reason=>'Stays on this device: '+reason;`);
     await writeFile(path.join(fixture,'dmE2eeState.js'),`import {writable} from 'svelte/store';export const e2eeStatusRevision=writable(0);export const roomContentKeepReason=()=>null;`);
     await writeFile(path.join(fixture,'authSession.js'),`
         let storedDbUserId=7;export const getAuthToken=()=> 'token';export const getGuestSessionId=()=>null;
@@ -71,6 +71,9 @@ try {
         window.readerDocTest={
             state(){const selection=get(readerSelection),docs=Object.values(get(readerDocuments));const doc=selection?docs.find(candidate=>candidate.documentId===selection.documentId||candidate.sourceDocKey===selection.sourceDocKey)||null:null;
                 return {selection,doc,count:docs.length,docs,scope:get(readerDocumentScope),save:doc?get(readerDocumentSaveState)[doc.documentId]:null,conflict:doc?get(readerDocumentConflicts)[doc.documentId]||null:null,targets:get(targets)};},
+            openKept(content,messageId='kept-1',kept='experimental-encryption'){openReaderPost({title:content.split('\\n')[0].slice(2),keyTitle:'Message from anna',content,messageId,remoteMedia:false,post:{author:'anna',at:Date.UTC(2026,11,30),roomId:'dm_1',room:'anna',messageId,pictures:[],kept}});},
+            // As it was before documents wrote down where they came from.
+            forgetOrigin(id){readerDocuments.update(all=>{const {kept:_kept,...old}=all[id];return {...all,[id]:old};});},
             openPost(content){openReaderPost({title:'Garden news',keyTitle:'Message from claude',content,messageId:'post-1',remoteMedia:true,post:{author:'claude',at:Date.UTC(2026,11,29),roomId:'news',room:'#garden-news',messageId:'post-1',pictures:[]}});},
             openSource,setUser(id){setStoredTestDbUserId(id);currentUser.set({dbUserId:id});},setServer(url){activeServerUrl.set(url);}
         };
@@ -136,7 +139,33 @@ try {
     await page.getByRole('button',{name:'Edit, suggest or comment'}).click();await page.getByRole('button',{name:'Edit',exact:true}).click();await page.getByLabel('Document content').fill('# Garden news\n\nThe gate is shut.');
     await page.waitForFunction(()=>document.querySelector('.reader-document-body')?.textContent?.includes('The gate is shut.')&&window.readerDocTest.state().save==='saved');
     assert.match((await page.evaluate(()=>window.readerDocTest.state())).doc.originalContent,/The gate is open/);
-    await page.evaluate(()=>window.readerDocTest.openPost('# Garden news\n\nThe gate is open.\n\n## Fixed\n\n- **Gate**: Hung.'));await page.waitForFunction(()=>document.querySelector('.reader-document-bar')?.textContent?.includes('Local draft'));assert.deepEqual(pageErrors,[]);console.log('Reader local durability, source preservation, sharing handoff, account isolation and local CAS passed');
+    await page.evaluate(()=>window.readerDocTest.openPost('# Garden news\n\nThe gate is open.\n\n## Fixed\n\n- **Gate**: Hung.'));await page.waitForFunction(()=>document.querySelector('.reader-document-bar')?.textContent?.includes('Local draft'));
+    // A document out of an encrypted chat stays here: none of the three ways out opens anything, and each says why.
+    await page.evaluate(()=>window.readerDocTest.openKept('# Letter\n\nOnly for the two of us.'));await page.locator('.reader-post h1',{hasText:'Letter'}).waitFor();
+    await page.getByRole('button',{name:'Edit, suggest or comment'}).click();await page.getByRole('button',{name:'Edit',exact:true}).click();await page.getByLabel('Document content').fill('# Letter\n\nStill only for the two of us.');
+    await page.waitForFunction(()=>window.readerDocTest.state().save==='saved'&&window.readerDocTest.state().doc?.content.includes('Still only'));
+    const letter=(await page.evaluate(()=>window.readerDocTest.state())).doc;assert.deepEqual(letter.kept,{reason:'experimental-encryption',roomId:'dm_1'});
+    const press=async(name)=>{await page.evaluate(()=>{window.readerOpenedTab=null;});const before=await page.evaluate(()=>JSON.stringify(window.readerDocTest.state().targets));
+        await page.getByRole('button',{name,exact:true}).click();await page.waitForTimeout(300);
+        return page.evaluate(before=>({same:JSON.stringify(window.readerDocTest.state().targets)===before,tab:String(window.readerOpenedTab)}),before);};
+    const staysHere=async(what,why=/Stays on this device: experimental-encryption/)=>{for(const name of ['Share','Collaborate','Make presentation']){
+        const {same,tab}=await press(name);assert.ok(same,`${name}, ${what}: nothing is handed over`);assert.doesNotMatch(tab,/^workspace/,`${name}, ${what}: nothing opens`);
+        const notice=page.locator('.reader-remote-notice');assert.match(await notice.innerText(),why,`${name}, ${what}`);await notice.getByRole('button',{name:'Dismiss'}).click();
+    }};
+    await staysHere('as a draft');await page.screenshot({path:path.join(artifacts,'reader-documents-kept.png'),animations:'disabled'});
+    // Saved as a document of its own it is as private as before, and after a reload too.
+    await page.getByRole('button',{name:'Save as Wabi Document',exact:true}).click();await page.waitForFunction(()=>window.readerDocTest.state().selection?.source==='document'&&window.readerDocTest.state().doc?.kind==='native');await staysHere('as a document');
+    await page.waitForFunction(()=>window.readerDocTest.state().save==='saved');await page.reload();await page.waitForFunction(()=>!!window.readerDocTest&&window.readerDocTest.state().scope.includes('user:7')&&window.readerDocTest.state().count>1);
+    const fromList=async(id,title)=>{await page.getByRole('button',{name:/^Documents/}).click();await page.locator('.reader-document-row',{hasText:title}).first().click();await page.waitForFunction(id=>window.readerDocTest.state().doc?.documentId===id,id);};
+    await fromList(letter.documentId,'Letter');await staysHere('after a reload');
+    // One from before this was written down: nobody knows its chat, so it stays too, and says so.
+    await page.evaluate(id=>window.readerDocTest.forgetOrigin(id),letter.documentId);await staysHere('from before',/before Wabi wrote down which one/);
+    // Wabi was still asking when this one was made, and by now the room said that nothing is encrypted: it may go.
+    await page.evaluate(()=>window.readerDocTest.openKept('# Shopping\n\nMilk.','kept-2','checking'));await page.locator('.reader-post h1',{hasText:'Shopping'}).waitFor();
+    await page.getByRole('button',{name:'Edit, suggest or comment'}).click();await page.getByRole('button',{name:'Edit',exact:true}).click();await page.getByLabel('Document content').fill('# Shopping\n\nMilk and bread.');
+    await page.waitForFunction(()=>window.readerDocTest.state().save==='saved'&&window.readerDocTest.state().doc?.content.includes('bread'));
+    assert.equal((await page.evaluate(()=>window.readerDocTest.state())).doc.kept.reason,'checking');await press('Share');assert.match(await page.evaluate(()=>window.readerDocTest.state().targets.documents.source.content),/Milk and bread/);
+    assert.equal(uploads,0);assert.deepEqual(pageErrors,[]);console.log('Reader local durability, source preservation, sharing handoff, account isolation and local CAS passed');
 } finally {
     await browser?.close().catch(()=>{});await server?.close().catch(()=>{});await rm(fixture,{recursive:true,force:true}).catch(()=>{});
 }

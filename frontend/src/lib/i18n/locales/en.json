@@ -2626,6 +2626,7 @@
     "local_save_failed": "Local save failed. Retry saving or download recovery before publishing.",
     "could_open_sharing": "Could not open the sharing workspace. Your Reader draft is retained.",
     "could_prepare_presentation": "Could not prepare a private presentation.",
+    "kept_unknown": "This came out of a chat before Wabi wrote down which one. It may have been an encrypted one, so it stays on this device. Open the message again from its chat, or copy the text.",
     "unsaved_return": "Your Reader copy has unsaved changes. Download it or retry saving before returning to Notes.",
     "original_deleted": "The original note was deleted. This Reader copy is still available.",
     "could_reopen": "Could not reopen the original note.",
