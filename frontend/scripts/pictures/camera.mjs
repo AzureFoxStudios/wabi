@@ -132,7 +132,7 @@ export function pageOf(given, first) {
 	return [...pages][0];
 }
 
-/** How much of a part people see where it stands, and how high that place is: the window, or the list that scrolls it. */
+/** How much of a part people see where it stands, how high that place is (the window, or the list that scrolls it), and how much lies under something else. */
 const sightOf = (part) => part.evaluate((node) => new Promise((tell) => {
 	let solid = Number(node.checkVisibility({ visibilityProperty: true })), top = 0, bottom = innerHeight;
 	for (let one = node; one; one = one.parentElement) {
@@ -144,16 +144,24 @@ const sightOf = (part) => part.evaluate((node) => new Promise((tell) => {
 	}
 	new IntersectionObserver(([{ boundingClientRect: all, intersectionRect: seen }], watcher) => {
 		watcher.disconnect();
-		tell({ solid, place: bottom - top, high: seen.height / all.height, wide: seen.width / all.width });
+		// What answers at a point of the part is the part, something in it or something around it. Anything else lies over it.
+		const free = (x, y) => { const there = document.elementFromPoint(seen.x + x * seen.width, y); return !there || node.contains(there) || there.contains(node); };
+		const across = [0.1, 0.3, 0.5, 0.7, 0.9], row = (y) => across.filter((x) => !free(x, y)).length / across.length, up = Math.min(4, seen.height / 2);
+		tell({
+			solid, place: bottom - top, high: seen.height / all.height, wide: seen.width / all.width,
+			covered: across.reduce((sum, y) => sum + row(seen.y + y * seen.height), 0) / across.length, topped: bottom - top < innerHeight && row(seen.y + up) > 0
+		});
 	}).observe(node);
 }));
 
 /** What the picture would not show, although the steps gave it back. */
 function checkSights(parts, sights, say) {
-	for (const [at, { solid, high, wide }] of sights.entries()) {
+	for (const [at, { solid, high, wide, covered }] of sights.entries()) {
 		const share = Math.round(100 * high * wide);
 		assert(solid >= 0.1, `Nobody sees ${parts[at]} now. If it only shows under the mouse, go there first: await page.locator('…').hover()`);
 		assert(share >= 5, `${parts[at]} is not on the picture: ${parts.length > 1 ? 'these parts are too far from each other. Show the place where the change is' : 'what stands around it hides it'}.`);
+		assert(covered < 0.9, `Something lies over ${parts[at]}. Close it first, or give back what lies there.`);
+		if (covered > 0.15) say(`         Something lies over ${Math.round(100 * covered)} % of ${parts[at]}.`);
 		if (share < 98) say(`         Only ${share} % of ${parts[at]} is on the picture. ${wide < 0.98 ? 'It is wider than its place: look = { width: 1600 } makes more room on a computer.' : 'It is higher than a picture can be: show a smaller part.'}`);
 	}
 }
@@ -168,11 +176,11 @@ export async function photograph(page, given, { margin = MARGIN, widest = WIDEST
 	};
 	const look = () => Promise.all(found.map(sightOf)), high = ({ from, to }) => to.y - from.y + 2 * margin;
 	let boxes = await show(), sights = await look();
-	const { width, height } = page.viewportSize(), tall = high(hull(boxes)), hidden = sights.filter((sight) => sight.high < 0.99);
+	const { width, height } = page.viewportSize(), tall = high(hull(boxes)), hidden = sights.filter((sight) => sight.high < 0.99 || sight.topped);
 	if (!whole && (hidden.length || tall > height)) {
-		const lacks = Math.max(tall - height, ...hidden.map(({ place }) => tall - place));
+		// A list keeps a line at its top while it scrolls, like the day in a chat: there is room for it above and below.
+		const lacks = Math.max(tall - height, ...hidden.map(({ place }) => tall + 80 - place));
 		if (lacks > 0) {
-			// A list keeps a line at its top while it scrolls, like the day in a chat: there is room for it too.
 			await page.setViewportSize({ width, height: Math.min(Math.ceil(height + lacks) + 100, 2400) });
 			await settle(page, { say });
 		}

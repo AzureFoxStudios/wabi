@@ -112,6 +112,19 @@ try {
 		}
 		assert.deepEqual(said, []);
 	}
+	// The line with the day lies over the top of the list. A message under it comes out whole.
+	await wide.setViewportSize({ width: 1280, height: 800 });
+	const under = line("we don't know that"), day = wide.locator('.stream-float .stream-day');
+	const covers = async () => { const lower = await under.boundingBox(), upper = await day.count() ? await day.boundingBox() : null; return Boolean(upper) && upper.y + upper.height > lower.y + 1 && upper.y < lower.y + lower.height; };
+	await under.evaluate((node) => { node.style.scrollMarginTop = '4px'; node.scrollIntoView({ block: 'start' }); });
+	await day.waitFor();
+	assert(await covers(), 'the check has lost its case: nothing lies over the message');
+	await photograph(wide, under);
+	assert.equal(await covers(), false, 'the day lies over the message');
+	await go.settings('Appearance');
+	await assert.rejects(photograph(wide, wide.locator('.composer')), /Something lies over/);
+	await wide.keyboard.press('Escape');
+	await go.room('general');
 	// What nobody sees is no picture.
 	await assert.rejects(photograph(wide, wide.locator('.message-actions').first()), /Nobody sees .*hover/);
 	assert.equal(pageOf(page.locator('.composer'), wide), page, 'a part on somebody else\'s page');

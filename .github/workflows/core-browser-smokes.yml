@@ -143,7 +143,8 @@ jobs:
           mkdir "$RUNNER_TEMP/pictures"
           strip -o "$RUNNER_TEMP/pictures/wabi-server" target/debug/wabi-server
           tar --zstd -cf wabi-server.tar.zst -C "$RUNNER_TEMP/pictures" wabi-server
-          echo "state=$(node -e "import('./frontend/scripts/pictures/server-program.mjs').then(({ rustState }) => console.log(rustState()))")" >> "$GITHUB_OUTPUT"
+          state=$(node -e "import('./frontend/scripts/pictures/server-program.mjs').then(({ rustState }) => console.log(rustState()))")
+          echo "state=$state" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
