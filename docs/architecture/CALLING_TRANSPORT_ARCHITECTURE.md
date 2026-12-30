@@ -325,27 +325,33 @@ the account's other devices only. A group call refused as `busy` does not.
 One bar of signal is about 50 kbit/s from a phone, 100 to it and 0.6 seconds there
 and back. A voice between two browsers takes up to 64 kbit/s, in the desktop and
 Android app up to 96, and the words around its 50 packets a second take some 25
-more. The browsers do not make it smaller by themselves. So `optimizeSender`
-(`callingWebrtcHelpers.ts`) sets `adaptivePtime` on it: while the line is weak the
-voice goes out smaller and in longer pieces, and 10 to 20 seconds after the line
-got better all of it is back.
+more. Left alone, the browsers do not make it smaller. So `optimizeSender`
+(`callingWebrtcHelpers.ts`) sets `adaptivePtime` on it, also on the sound of a
+shared screen. Then Chromium lets the voice follow what the line carries: on one
+bar it goes down to 6 to 13 kbit/s for half a minute, which sounds like an old
+telephone, and when that is not enough its packets get longer. 10 to 20 seconds
+after the line got better all of it is back.
 
 Voices only, one person on that line, the other on a good one, as they heard each
-other (`direct-line-browser-smoke.mjs`, Chromium 151):
+other, first the one on that line (`direct-line-browser-smoke.mjs`, Chromium 151):
 
 | | without | with it |
 |---|---|---|
-| How late, in the middle | 0.9 and 3.0 s | 0.3 and 0.8 s, later 0.1 and 0.3 s |
-| Tones of 35 to 41 that never came | 10 and 8 | 3 and 0 |
-| When the line is good again | still 1.2 and 2.8 s late | on time |
+| Half a minute after the line got weak | 0.7 and 3.7 s late | WITH_ONE_BAR |
+| When the line is good again | still 0.4 and 3.0 s late | WITH_GOOD |
+
+In that half minute the one on the good line hears words 2.5 to 3 seconds late with
+it, too: they pile up before the voice gets smaller, and the browser that plays
+them keeps the longer reserve for a while.
 
 What this does not do:
 
-- Firefox 153 and WebKit 26.5, which stands for Safari, pass over `adaptivePtime`
-  (asked in the test box). There the voice stays as it is. Chrome, Edge, the
-  desktop app on Windows and the Android app have it.
+- Whoever speaks decides: it is their browser that makes the voice smaller. Firefox
+  153 and WebKit 26.5, which stands for Safari, pass over `adaptivePtime` (asked in
+  the test box). Chrome, Edge, the desktop app on Windows and the Android app have it.
 - A camera on that line takes the room of the voice. The browser makes the picture
-  smaller, but never gives it up.
+  smaller, but never gives it up: with both cameras on, voices came 3 to 4 seconds
+  late and with holes for as long as the line was weak.
 
 ## Leaving pictures out (2026-12-30)
 
