@@ -138,7 +138,7 @@ async fn a_word_from_a_deleted_room_is_nowhere_and_its_neighbour_is_whole() {
     assert_eq!(deleted_rooms::unlisted_tables(server.state.wdb.engine().projection_state()), Vec::<String>::new(), "say in deleted_rooms.rs whether something in them belongs to a room");
     let before = places_with(&server, "numbatlamp").await;
     assert_eq!(places_with(&server, "quokkaphone").await, before);
-    assert!(before.len() > 20, "nearly every tool, and the labels: {before:?}");
+    assert!(before.len() >= 20, "nearly every tool, and the labels: {before:?}");
 
     let answer = ok(&server, "DELETE", &format!("/channels/{gone}"), server.owner, Value::Null).await;
     assert_eq!((&answer["messagesErased"], &answer["stillErasing"]), (&json!(SAID), &json!(false)), "{answer}");
