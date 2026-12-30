@@ -277,34 +277,41 @@
 	 * Share, Collaborate and Make presentation each make a copy that no longer knows where it came from, and that copy
 	 * can be shared. So what came out of an encrypted chat stops here, and is told why.
 	 */
-	async function staysHere(origin: ReaderKept | null): Promise<boolean> {
-		let kept = keptNow(origin, get(channels));
+	async function staysHere(origin: ReaderKept | null, over: () => boolean): Promise<boolean> {
+		const rooms = get(channels);
+		let kept = keptNow(origin, rooms);
+		remoteNotice = '';
 		if (!kept || !origin) return false;
-		const say = () => { remoteNotice = $_(origin.roomId ? `reader_doc.kept_${kept!.replaceAll('-', '_')}` : 'reader_doc.kept_unknown'); };
+		if (!origin.roomId) { remoteNotice = $_('reader_doc.kept_unknown'); return true; }
 		if (kept !== 'encrypted-message' && kept !== 'experimental-encryption') {
 			// This reason can be over, and nobody else asks while the chat itself is closed.
-			const id = selection?.id;
-			if (kept === 'status-unavailable') kept = 'checking';
-			say();
+			if (!rooms.some((room) => room.id === origin.roomId)) { remoteNotice = $_('reader_doc.kept_room_gone'); return true; }
+			remoteNotice = $_(kept === 'encryption-pending' ? 'reader_doc.kept_encryption_pending' : 'reader_doc.kept_checking');
 			await refreshE2eeStatus(origin.roomId).catch(() => {});
-			if (get(readerSelection)?.id !== id) return true;
+			if (over()) return true;
 			kept = keptNow(origin, get(channels));
-			if (!kept) { remoteNotice = ''; return false; }
+			remoteNotice = '';
+			if (!kept) return false;
 			if (kept === 'checking') kept = 'status-unavailable';
 		}
-		say();
+		remoteNotice = $_(`reader_doc.kept_${kept.replaceAll('-', '_')}`);
 		return true;
 	}
 
+	/** Only the last press counts, and only while its document is still open here: an answer can take long on a weak line. */
+	let presses = 0;
+	let closed = false;
+	onDestroy(() => { closed = true; });
+
 	async function prepareWorkspaceSource() {
         if (!activeDocumentId || !selection) return null;
-        const id = activeDocumentId, selected = selection.id, scope = get(readerDocumentScope);
+        const id = activeDocumentId, selected = selection.id, scope = get(readerDocumentScope), press = ++presses;
+        const over = () => closed || press !== presses || get(readerDocumentScope) !== scope || get(readerSelection)?.id !== selected || !get(readerDocuments)[id];
+        if (over() || await staysHere(documentKept(get(readerDocuments)[id]), over)) return null;
         await flushReaderDocument(id);
-        if (get(readerDocumentScope) !== scope || get(readerSelection)?.id !== selected) return null;
+        if (over()) return null;
         if (get(readerDocumentSaveState)[id] === 'error') { remoteNotice = $_('reader_doc.local_save_failed'); return null; }
         const document = get(readerDocuments)[id];
-        if (!document || await staysHere(documentKept(document))) return null;
-        if (get(readerDocumentScope) !== scope || get(readerSelection)?.id !== selected) return null;
         return { title: document.title, content: document.content, format: document.format, sourceKey: `reader:${document.documentId}:revision:${document.revision}` };
     }
     async function explainRemoteState(action: 'share' | 'live'): Promise<void> {

@@ -46,9 +46,9 @@ try {
     await writeFile(path.join(fixture,'contentEgress.js'),`export const forwardHint=()=>'';`);
     await writeFile(path.join(fixture,'dmE2eeState.js'),`
         // What each room says, and what the server answers when somebody asks: a reason, null for readable, or nothing at all.
-        import {writable} from 'svelte/store';export const e2eeStatusRevision=writable(0);const known={},answers=window.readerRoomAnswers={};
+        import {writable} from 'svelte/store';export const e2eeStatusRevision=writable(0);const known=window.readerRoomKnown={},answers=window.readerRoomAnswers={};
         export const roomContentKeepReason=(id,type)=>type==='dm'?(id in known?known[id]:'checking'):null;
-        export const refreshE2eeStatus=async id=>{(window.readerRoomsAsked??=[]).push(id);if(!(id in answers))throw new Error('no answer');known[id]=answers[id];};`);
+        export const refreshE2eeStatus=async id=>{(window.readerRoomsAsked??=[]).push(id);await window.readerRoomWait;if(!(id in answers))throw new Error('no answer');known[id]=answers[id];};`);
     await writeFile(path.join(fixture,'authSession.js'),`
         let storedDbUserId=7;export const getAuthToken=()=> 'token';export const getGuestSessionId=()=>null;
         export const getStoredDbUserId=()=>storedDbUserId;export const setStoredTestDbUserId=id=>{storedDbUserId=id;};export const onAuthSessionCleared=()=>()=>{};
@@ -172,13 +172,25 @@ try {
         const open=await write('news',title,id);assert.equal(open.kept,null);await mayGo(`${title}, from a room everybody reads`,title);
         await fromList(open,title);await forget(open,discarded);await staysHere(`${title}, from before`,'kept_unknown');
         await page.evaluate(([title,id])=>window.readerDocTest.openFrom('news',`# ${title}\n\nFirst line.`,id),[title,id]);await mayGo(`${title}, opened again`,title);await fromList(open,title);await mayGo(`${title}, from the list after that`,title);
-        await page.waitForFunction(()=>window.readerDocTest.state().save==='saved');assert.equal((await page.evaluate(()=>window.readerDocTest.state())).doc.kept,null,`${title}: written down`);
+        await page.waitForFunction(()=>window.readerDocTest.state().save==='saved');await page.reload();await page.waitForFunction(()=>!!window.readerDocTest&&window.readerDocTest.state().scope.includes('user:7')&&window.readerDocTest.state().count>1);
+        await fromList(open,title);assert.equal((await page.evaluate(()=>window.readerDocTest.state())).doc.kept,null,`${title}: written down for good`);
     }
     // Wabi was still asking when this one was made. A press asks again: without an answer it stays, and it may go once the server says that nothing is encrypted.
     const shopping=await write('dm_2','Shopping','kept-2','checking');assert.equal(shopping.kept.reason,'checking');
     await staysHere('without an answer','kept_status_unavailable');assert.deepEqual(await page.evaluate(()=>window.readerRoomsAsked),['dm_2','dm_2','dm_2']);
     await page.evaluate(()=>{window.readerRoomAnswers.dm_2='encryption-pending';});await staysHere('while it waits for encryption','kept_encryption_pending');
-    await page.evaluate(()=>{window.readerRoomAnswers.dm_2=null;});await mayGo('once nothing is encrypted there','Shopping');
+    // The answer takes long. What is handed over then is what stands there by then, and who went on to something else is left alone.
+    const slowly=()=>page.evaluate(()=>{window.readerOpenedTab=null;window.readerRoomAnswers.dm_2=null;window.readerRoomWait=new Promise(done=>{window.readerRoomTell=done;});});
+    const tell=async()=>{await page.evaluate(()=>window.readerRoomTell());await page.waitForTimeout(400);return page.evaluate(()=>String(window.readerOpenedTab));};
+    await slowly();await page.getByRole('button',{name:'Share',exact:true}).click();await page.locator('.reader-remote-notice',{hasText:say.kept_encryption_pending}).waitFor();
+    await fromList(letter,'Letter');assert.doesNotMatch(await tell(),/^workspace/,'another document is open by now');
+    await page.evaluate(()=>window.readerDocTest.openFrom('dm_2','# Shopping\n\nFirst line.','kept-2','checking'));
+    await page.evaluate(()=>{window.readerRoomKnown.dm_2=window.readerRoomAnswers.dm_2='encryption-pending';});await staysHere('while it waits again','kept_encryption_pending');
+    await slowly();await page.getByRole('button',{name:'Edit',exact:true}).click();await page.getByRole('button',{name:'Share',exact:true}).click();await page.getByLabel('Document content').fill('# Shopping\n\nWritten while Wabi was asking.');
+    assert.match(await tell(),/^workspace/);assert.match(await page.evaluate(()=>window.readerDocTest.state().targets.documents.source.content),/Written while Wabi was asking/);
+    await mayGo('once nothing is encrypted there','Shopping');
+    // A chat that is gone can't be asked.
+    await write('dm_9','Goodbye','kept-9','checking');await staysHere('from a chat that is gone','kept_room_gone');
     assert.equal(uploads,0);assert.deepEqual(pageErrors,[]);console.log('Reader local durability, source preservation, sharing handoff, account isolation and local CAS passed');
 } finally {
     await browser?.close().catch(()=>{});await server?.close().catch(()=>{});await rm(fixture,{recursive:true,force:true}).catch(()=>{});

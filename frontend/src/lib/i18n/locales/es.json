@@ -2674,6 +2674,7 @@
     "kept_encryption_pending": "La conversación de la que salió esto todavía espera el cifrado. Hasta que eso se resuelva se queda en este dispositivo, porque el servidor podría leer una copia compartida.",
     "kept_checking": "Wabi le está preguntando al servidor si la conversación de la que salió esto está cifrada. Hasta saberlo, esto se queda en este dispositivo.",
     "kept_status_unavailable": "El servidor no dijo si la conversación de la que salió esto está cifrada, así que por ahora se queda en este dispositivo. Inténtalo más tarde.",
+    "kept_room_gone": "Wabi no encuentra la conversación de la que salió esto, así que no puede preguntar si está cifrada. Esto se queda en este dispositivo.",
     "unsaved_return": "Tu copia de Reader tiene cambios sin guardar. Descárgala o reintenta guardar antes de volver a Notas.",
     "original_deleted": "La nota original se eliminó. Esta copia de Reader sigue disponible.",
     "could_reopen": "No se pudo volver a abrir la nota original.",

@@ -652,9 +652,12 @@ export function documentKept({ kept, source, sourceDocKey }: Pick<ReaderLocalDoc
 	return kept === undefined && (source === 'chat' || sourceDocKey?.startsWith('chat:')) ? { reason: 'encrypted-message', roomId: '' } : (kept ?? null);
 }
 
-/** The message an older document was made from is open again: from now on the document knows its chat. */
+/**
+ * What an older document was made from is open again: from now on the document knows its chat. A file that was opened from
+ * a chat has no message, and the server holds it in the open anyway (openUpload.ts).
+ */
 export function learnReaderDocumentOrigin(record: ReaderLocalDocument, selection: ReaderDocumentSelection): void {
-	if (!selection.post || documentKept(record)?.roomId !== '') return;
+	if (!selection.post && selection.source !== 'chat' || documentKept(record)?.roomId !== '') return;
 	const kept = keptOf(selection);
 	if (kept && !kept.roomId) return;
 	const next: ReaderLocalDocument = { ...record, kept };

@@ -60,8 +60,10 @@ describe('Reader first-edit contract', () => {
 		// Its draft was discarded once, and since then it only knew that nobody knows.
 		const discarded = { ...old, kept: { reason: 'encrypted-message' as const, roomId: '' } };
 		expect(learn(discarded, { post }).kept).toBeNull();
-		// Without the message, or without its room, nothing is known. What is known stays as it is.
-		expect(learn(old, {})).toBe(old);
+		// A text file from a chat: the server holds it in the open.
+		expect(learn({ ...old, sourceDocKey: 'rdoc-1' }, { remoteMedia: false }).kept).toBeNull();
+		// Opened from the list, or without its room, nothing is known. What is known stays as it is.
+		expect(learn(old, { source: 'document' })).toBe(old);
 		expect(learn(discarded, { post: { ...post, roomId: '' }, remoteMedia: false })).toBe(discarded);
 		const kept = { ...old, kept: { reason: 'encrypted-message' as const, roomId: 'dm_1' } };
 		expect(learn(kept, { post })).toBe(kept);

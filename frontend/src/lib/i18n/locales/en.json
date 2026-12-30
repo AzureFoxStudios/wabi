@@ -2674,6 +2674,7 @@
     "kept_encryption_pending": "The conversation this came out of is still waiting for encryption. Until that is settled it stays on this device, because the server could read a shared copy.",
     "kept_checking": "Wabi is asking the server whether the conversation this came out of is encrypted. Until it knows, this stays on this device.",
     "kept_status_unavailable": "The server didn't say whether the conversation this came out of is encrypted, so this stays on this device for now. Try again later.",
+    "kept_room_gone": "Wabi can't find the conversation this came out of, so it can't ask whether that one is encrypted. This stays on this device.",
     "unsaved_return": "Your Reader copy has unsaved changes. Download it or retry saving before returning to Notes.",
     "original_deleted": "The original note was deleted. This Reader copy is still available.",
     "could_reopen": "Could not reopen the original note.",
