@@ -65,6 +65,10 @@
 		gap: 8px;
 		margin-block: 4px 6px;
 	}
+	/* A quiet button has no edge to see, so its word stands under the words above. */
+	.message-delivery-acts > .w-btn--quiet:first-child {
+		margin-inline-start: calc(-10px - var(--w-bw));
+	}
 	.message-delivery-row.is-failed {
 		color: var(--w-danger);
 	}
