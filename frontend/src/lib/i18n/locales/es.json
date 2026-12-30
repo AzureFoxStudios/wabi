@@ -641,7 +641,17 @@
     "picture_copied": "Imagen copiada",
     "copy_failed": "No se pudo copiar.",
     "download_failed": "La descarga no funcionó. Inténtalo de nuevo.",
-    "more_for": "Más para {name}"
+    "more_for": "Más para {name}",
+    "share_to_room": "Compartir en una sala…",
+    "copy_ref": "Copiar referencia",
+    "writing_first": "Antes guarda o cancela lo que estás escribiendo.",
+    "reader_copy": "Abrir una copia en el Lector",
+    "to_trash": "Mover a la papelera",
+    "alerts": "Avisarme de",
+    "move_to": "Mover a",
+    "open_day": "Abrir el día",
+    "send": "Enviar",
+    "use": "Usar"
   },
   "forward_dialog": {
     "title": "Reenviar mensaje",

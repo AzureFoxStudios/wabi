@@ -21,7 +21,10 @@ export const refLink = (record: ObjectRefRecord): string | null => (currentServe
  * the browser's.
  */
 export function openHere(event: MouseEvent, open: () => void): void {
-	if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+	if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+		event.stopPropagation(); // the row around it stays as it is
+		return;
+	}
 	event.preventDefault();
 	open();
 }

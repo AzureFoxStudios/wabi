@@ -6,6 +6,9 @@
 -->
 <script lang="ts">
 	import { _ } from '$lib/i18n';
+	import { thing, type Thing } from '$lib/context-menu/thing';
+	import { openHere, roomLink } from '$lib/context-menu/thingLinks';
+	import { canOpenDetachedPanel, canOpenInWindow, openChannelWindow } from '$lib/detachedPanels';
 	import { createEventDispatcher } from 'svelte';
 	import { channels, channelMessages, channelUnreadCounts, currentChannel, type Channel } from '$lib/socket';
 	import { openChannel as openChannelOnStage } from '$lib/channelNavigation';
@@ -14,6 +17,8 @@
 		allServerFollowedChannels,
 		currentServerFollowedChannels,
 		cycleChannelFollowAlertLevel,
+		getChannelFollowPreference,
+		setChannelFollowAlertLevel,
 		getCurrentFollowServerUrl,
 		unfollowChannel
 	} from '$lib/following';
@@ -69,6 +74,29 @@
 		cycleChannelFollowAlertLevel(channelId);
 	}
 
+	/** A followed room, here or on another saved server. */
+	const roomThing = (name: string, channelId: string, serverUrl: string, open: () => void): Thing => ({
+		kind: 'room',
+		title: name,
+		actions: () => {
+			const here = serverUrl === currentServerUrl ? $channels.find((channel) => channel.id === channelId) : undefined;
+			const level = getChannelFollowPreference(channelId, serverUrl)?.alertLevel;
+			return {
+				open,
+				href: roomLink(channelId, serverUrl),
+				window: here && canOpenDetachedPanel() && canOpenInWindow({ kind: 'chat', channelId }) ? () => openChannelWindow(here) : undefined,
+				choices: level ? [{
+					id: 'alerts',
+					label: $_('thing_menu.alerts'),
+					options: (Object.keys(FOLLOW_ALERT_LEVEL_KEYS) as (keyof typeof FOLLOW_ALERT_LEVEL_KEYS)[]).map((key) => ({
+						id: key, label: $_(FOLLOW_ALERT_LEVEL_KEYS[key]), checked: key === level, run: () => setChannelFollowAlertLevel(channelId, key, serverUrl)
+					}))
+				}] : [],
+				own: level ? [{ id: 'unfollow', label: $_('following.unfollow'), icon: 'bellOff', onSelect: () => unfollowChannel(channelId, serverUrl) }] : []
+			};
+		}
+	});
+
 	/** Today: the time; another day: the date (mono in the row). */
 	function formatTimestamp(timestamp: number): string {
 		try {
@@ -111,7 +139,7 @@
 			{:else}
 				<ul class="following__list">
 					{#each followedChannels as entry (entry.channel.id)}
-						<li class="follow-row" class:follow-row--current={$currentChannel === entry.channel.id} class:follow-row--unread={entry.unreadCount > 0}>
+						<li class="follow-row" class:follow-row--current={$currentChannel === entry.channel.id} class:follow-row--unread={entry.unreadCount > 0} use:thing={roomThing(entry.channel.name, entry.channel.id, currentServerUrl, () => openChannel(entry.channel.id))}>
 							<span class="follow-row__stamp" aria-hidden="true"><Icon name="hash" size={14} /></span>
 							<span class="follow-row__text">
 								<span class="follow-row__name">{entry.channel.name}</span>
@@ -122,7 +150,7 @@
 								<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label={$_('following.alert_level_for', { values: { name: entry.channel.name, level: $_(FOLLOW_ALERT_LEVEL_KEYS[entry.preference.alertLevel]) } })} title={$_('following.change_alert')} on:click={() => cycleAlert(entry.channel.id)}><Icon name="bell" size={14} />{$_(FOLLOW_ALERT_LEVEL_KEYS[entry.preference.alertLevel])}</button>
 								<button type="button" class="w-btn w-btn--quiet w-btn--sm" aria-label={$_('following.unfollow_named', { values: { name: entry.channel.name } })} on:click={() => unfollowChannel(entry.channel.id)}>{$_('following.unfollow')}</button>
 							</span>
-							<button type="button" class="follow-row__hit" aria-label={$_('following.open_named', { values: { name: entry.channel.name } })} on:click={() => openChannel(entry.channel.id)}></button>
+							<a class="follow-row__hit" href={roomLink(entry.channel.id, currentServerUrl)} data-thing-link aria-label={$_('following.open_named', { values: { name: entry.channel.name } })} on:click={(event) => openHere(event, () => openChannel(entry.channel.id))}></a>
 						</li>
 					{/each}
 				</ul>
@@ -138,7 +166,7 @@
 				<ul class="following__list">
 					{#each snapshotFeedItems as item (`${item.serverUrl}:${item.channelId}:${item.previewMessages[0]?.id || item.updatedAt}`)}
 						{@const last = item.previewMessages[item.previewMessages.length - 1]}
-						<li class="follow-row follow-row--post" class:follow-row--unread={item.unreadCount > 0}>
+						<li class="follow-row follow-row--post" class:follow-row--unread={item.unreadCount > 0} use:thing={roomThing(item.channelName, item.channelId, item.serverUrl, () => openSnapshot(item.serverUrl, item.channelId))}>
 							<span class="follow-row__stamp" aria-hidden="true"><Icon name="hash" size={14} /></span>
 							<span class="follow-row__text">
 								<span class="follow-row__name">{item.channelName}<span class="follow-row__server"> · {item.serverName || item.serverUrl}</span></span>
@@ -146,7 +174,7 @@
 							</span>
 							{#if item.unreadCount > 0}<span class="w-badge w-badge--sm follow-row__count" aria-label={$_('following.unread_count', { values: { count: item.unreadCount } })}>{item.unreadCount}</span>{/if}
 							<time class="follow-row__time" datetime={new Date(item.lastActivityAt).toISOString()}>{formatTimestamp(item.lastActivityAt)}</time>
-							<button type="button" class="follow-row__hit" aria-label={$_('following.open_on', { values: { name: item.channelName, server: item.serverName || item.serverUrl } })} on:click={() => openSnapshot(item.serverUrl, item.channelId)}></button>
+							<a class="follow-row__hit" href={roomLink(item.channelId, item.serverUrl)} data-thing-link aria-label={$_('following.open_on', { values: { name: item.channelName, server: item.serverName || item.serverUrl } })} on:click={(event) => openHere(event, () => openSnapshot(item.serverUrl, item.channelId))}></a>
 						</li>
 					{/each}
 				</ul>

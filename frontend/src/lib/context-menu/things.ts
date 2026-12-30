@@ -8,7 +8,7 @@ export const THING_KINDS = [
 	'note',
 	'wiki_page',
 	'thread',
-	'event', 'task', 'card', 'project', 'day_entry',
+	'event', 'day', 'task', 'card', 'project', 'day_entry',
 	'room',
 	'document', 'picture',
 	'link',

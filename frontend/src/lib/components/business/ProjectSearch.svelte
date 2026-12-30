@@ -3,6 +3,9 @@
 	and when, and opens there. It looks for letters, not for meaning, and says when old chat was not read.
 -->
 <script lang="ts">
+	import { thing, type Thing } from '$lib/context-menu/thing';
+	import { refHref } from '$lib/context-menu/refThing';
+	import { downloadThing, storedFile } from '$lib/context-menu/thingActs';
 	import { onMount, untrack } from 'svelte';
 	import { _, dateLocale } from '$lib/i18n';
 	import { openChannel } from '$lib/channelNavigation';
@@ -85,6 +88,26 @@
 		else if (hit.kind === 'decision') onOpenDecisions();
 		else onOpenReviews();
 	}
+
+	/** What a hit is decides its menu; a message, a decision and a review only open. */
+	const HIT_THING = { file: 'file', page: 'wiki_page', post: 'thread', card: 'card' } as const;
+	function hitThing(hit: Hit): Thing | null {
+		const kind = HIT_THING[hit.kind as keyof typeof HIT_THING];
+		if (!kind) return null;
+		const link = hit.kind === 'file' ? hit.link : undefined;
+		const page = hit.kind === 'page' ? { kind: 'wiki_page' as const, id: hit.id, slug: hit.id, title: hit.title, channelId: hit.roomId } : null;
+		return {
+			kind,
+			title: hit.title,
+			actions: () => ({
+				open: () => open(hit),
+				href: page ? refHref(page) : null,
+				copyText: page || link ? null : hit.title,
+				// A file sent in an encrypted room is opened in its message, where its key is.
+				download: link && !hit.state ? () => downloadThing(hit.title, () => storedFile(link)) : undefined
+			})
+		};
+	}
 </script>
 
 {#snippet words(text: string)}{#each marked(text, searched) as part}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}{/snippet}
@@ -104,7 +127,7 @@
 		{#if !found.total}<p class="meta">{$_('pflow.se_nothing')}</p>{/if}
 		<ul>
 			{#each found.items as hit (`${hit.kind}/${hit.roomId}/${hit.id}/${hit.title}`)}
-				<li>
+				<li use:thing={hitThing(hit)}>
 					<button type="button" onclick={() => open(hit)}>
 						{#if hit.link && isPicture({ label: hit.title, role: 'reference', link: hit.link, lore: null })}<img src={mediaUrl(hit.link)} alt="" loading="lazy" />{:else}<Icon name={ICONS[hit.kind]} size={16} />{/if}
 						<span class="body">

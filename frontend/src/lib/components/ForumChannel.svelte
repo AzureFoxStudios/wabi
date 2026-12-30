@@ -37,6 +37,8 @@
 	} from '$lib/forumView';
 	import { watchArrivals } from '$lib/arrivals';
 	import { forumShareItems } from '$lib/forumMenus';
+	import { refActions, refEntry } from '$lib/context-menu/refThing';
+	import type { Thing } from '$lib/context-menu/openThing';
 	import { SUGGESTED_LABELS, countLabels, hasLabels, labelsAsSaved, labelsOf, sameLabel, uniqueLabels, type ForumLabel } from '$lib/forumLabels';
 	import { canGiveAward, type ForumAward } from '$lib/forumExtras';
 	import type { MenuEntry } from './context-menu/ContextMenu.svelte';
@@ -384,6 +386,37 @@
 	// One primary per view (§2.4): an open reply dock owns it, so "New thread" steps back.
 	$: dockOpen = replyDockOpen && Boolean(selectedThread) && !showNewThread && !browsing;
 
+	/** The menu of a thread in the list and under "Browse topics". */
+	const threadThing = (thread: ForumPost): Thing => ({
+		kind: 'thread',
+		title: thread.title,
+		actions: () => {
+			const record = {
+				kind: 'forum_post' as const, id: thread.post_id, slug: slugify(thread.title), title: thread.title,
+				channelId: effectiveChannel, subtitle: $forumAuthors.get(thread.author_user_id)?.username
+			};
+			return {
+				...refActions(record),
+				open: () => selectThread(thread),
+				own: [
+					...(canCurrentUserPost && canManageForumPost($currentUser, thread.author_user_id)
+						? [{ id: 'labels', label: $_('forum_labels.change'), icon: 'pencil', onSelect: () => void changeLabels(thread) } satisfies MenuEntry]
+						: []),
+					refEntry(record)
+				],
+				remove: canDeleteForumPost($currentUser, thread.author_user_id)
+					? { label: $_('forum_channel.remove_thread'), asks: 'itself', run: () => handleDeletePost(thread) }
+					: undefined
+			};
+		}
+	});
+
+	/** The labels are changed on the open thread. */
+	async function changeLabels(thread: ForumPost) {
+		if (thread.post_id !== selectedThreadId || showNewThread || browsing) await selectThread(thread);
+		if (selectedThreadId === thread.post_id) editLabels(thread);
+	}
+
 	async function selectThread(thread: ForumPost) {
 		if (thread.post_id !== selectedThreadId && replyComposer && !(await replyComposer.confirmDiscard())) return;
 		closeLabels();
@@ -702,6 +735,7 @@
 			canEdit={extras?.canSetLabels ?? false}
 			onLabel={(name) => void chooseLabels([name])}
 			onOpen={(thread) => void selectThread(thread)}
+			{threadThing}
 			onSave={handleSaveLabels}
 		/>
 	{:else}
@@ -766,7 +800,7 @@
 									{chosenLabels}
 									awards={awardsOn(extras?.awards, thread.post_id).length}
 									onClick={() => void selectThread(thread)}
-									channelId={effectiveChannel}
+									itself={threadThing(thread)}
 								/>
 							</li>
 						{/each}

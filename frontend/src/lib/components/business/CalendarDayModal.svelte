@@ -6,6 +6,7 @@
 	import { selectedDate } from '$lib/business/store';
 	import type { CalendarEvent, Todo } from '$lib/business/types';
 	import { isProjectTask } from '$lib/business/projectCalendar';
+	import { thing, type Thing } from '$lib/context-menu/thing';
 	import PlannerAvatar from './PlannerAvatar.svelte';
 	import {
 		plannerUserById,
@@ -24,6 +25,8 @@
 	export let toggleTaskComplete: (todo: Todo) => void;
 	export let closeModal: () => void;
 	export let openAddModal: (date?: Date) => void;
+	export let eventThing: (event: CalendarEvent) => Thing;
+	export let lineThing: (task: Todo) => Thing;
 
 	function taskAssigneeId(todo: Todo): number | undefined {
 		return parseAssigneeId(todo.assignedTo) ?? undefined;
@@ -39,7 +42,7 @@
 					<h4>{$_('day_modal.events')}</h4>
 					<ul class="event-list">
 						{#each selectedDayEvents as event}
-							<li>
+							<li use:thing={eventThing(event)}>
 								<button class="event-detail-item" on:click={() => openEditModal(event)}>
 									<div class="event-color" style="background-color: {event.color || 'var(--w-mute)'}"></div>
 									<div class="event-details">
@@ -73,7 +76,7 @@
 					<h4>{$_('day_modal.tasks_due')}</h4>
 					<ul class="event-list">
 						{#each modalDayTasks as task}
-							<li>
+							<li use:thing={lineThing(task)}>
 								<button class="event-detail-item task-item" on:click={() => toggleTaskComplete(task)}>
 									<div class="event-color" style="background-color: {getPriorityColor(task.priority)}"></div>
 									<div class="event-details">

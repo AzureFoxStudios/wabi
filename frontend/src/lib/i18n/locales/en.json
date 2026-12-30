@@ -641,7 +641,17 @@
     "picture_copied": "Picture copied",
     "copy_failed": "That couldn’t be copied.",
     "download_failed": "The download didn’t work. Try again.",
-    "more_for": "More for {name}"
+    "more_for": "More for {name}",
+    "share_to_room": "Share to a room…",
+    "copy_ref": "Copy reference",
+    "writing_first": "Save or cancel what you’re writing first.",
+    "reader_copy": "Open a copy in Reader",
+    "to_trash": "Move to Trash",
+    "alerts": "Tell me about",
+    "move_to": "Move to",
+    "open_day": "Open the day",
+    "send": "Send",
+    "use": "Use"
   },
   "forward_dialog": {
     "title": "Forward message",

@@ -4,6 +4,7 @@
  *   Open · Open in a new tab · Open in a window · Open beside
  *   Copy link · Copy picture or text · Share · Download
  *   Edit · Rename · Move · Pin · the thing's own entries
+ *   Lists to pick from, such as "Move to"
  *   Report
  *   Remove or delete (red, and it asks first)
  *
@@ -27,6 +28,13 @@ export type Remove = { run: Run; label?: string; off?: string | null | false } &
 	| { asks: 'itself' | 'undo' }
 );
 
+export interface Choice {
+	id: string;
+	label: string;
+	options: { id: string; label: string; checked: boolean; run: Run }[];
+	off?: string | null | false;
+}
+
 export interface ThingActions {
 	open?: Act;
 	/** The whole address, with the server in front (thingLinks.ts). Gives "new tab" and "Copy link". */
@@ -46,6 +54,8 @@ export interface ThingActions {
 	pin?: { pinned: boolean; run: Run; label?: string; off?: string | null | false };
 	/** The thing's own entries, after everything others have too. */
 	own?: MenuEntry[];
+	/** Lists to pick one from, each under its own heading: "Move to" with the lanes, "Color". */
+	choices?: Choice[];
 	report?: Act;
 	remove?: Remove;
 }
@@ -99,6 +109,13 @@ export function buildThingMenu(actions: ThingActions, world: ThingWorld): MenuEn
 			...entry('pin', actions.pin, actions.pin?.pinned ? 'thing_menu.unpin' : 'thing_menu.pin', 'pin'),
 			...(actions.own ?? [])
 		],
+		...(actions.choices ?? []).filter((choice) => choice.options.length > 1).map(({ id, label, options, off }): MenuEntry[] => [
+			{ id: `${id}-heading`, type: 'kicker', label },
+			...options.map((option): MenuEntry => ({
+				id: `${id}-${option.id}`, label: option.label, keepCase: true, role: 'menuitemradio', checked: option.checked,
+				...(off ? { disabled: true, hint: off } : { onSelect: () => { if (!option.checked) void option.run(); } })
+			}))
+		]),
 		entry('report', actions.report, 'thing_menu.report', 'flag').map((row) => ({ ...row, seal: true })),
 		actions.remove ? entry('remove', removing(actions.remove, world), 'thing_menu.delete', 'trash').map((row) => ({ ...row, danger: true })) : []
 	];

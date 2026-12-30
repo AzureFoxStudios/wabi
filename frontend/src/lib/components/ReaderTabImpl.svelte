@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { thing } from '$lib/context-menu/thing';
+	import { pictureThing } from '$lib/context-menu/pictureThing';
 	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
 	import { _, currentLocale } from '$lib/i18n';
 	import { onDestroy, tick, untrack } from 'svelte';
@@ -576,7 +578,7 @@
 				{#if isImageMode}
 					<div class="reader-gallery" data-fit={$readerPreferences.imageFit} dir={$readerPreferences.readingDirection === 'rtl' ? 'rtl' : 'ltr'}>
 						{#each images as image, index (`${index}:${image.url}`)}
-							<figure class="reader-image-page">{#if image.draw}<ReaderDrawnPage {image} pageIndex={index} documentKey={$readerSelection.docKey} onopen={() => { lightboxIndex = index; }} />{:else}<ReaderImageAnnotator {image} pageIndex={index} documentKey={$readerSelection.docKey} on:open={() => { lightboxIndex = index; }} />{/if}<figcaption>{index + 1} / {images.length}<span>{image.alt}</span></figcaption></figure>
+							<figure class="reader-image-page" use:thing={image.draw ? null : pictureThing({ title: image.alt || $_('rann.image_n', { values: { n: index + 1 } }), url: image.url, open: () => { lightboxIndex = index; } })}>{#if image.draw}<ReaderDrawnPage {image} pageIndex={index} documentKey={$readerSelection.docKey} onopen={() => { lightboxIndex = index; }} />{:else}<ReaderImageAnnotator {image} pageIndex={index} documentKey={$readerSelection.docKey} on:open={() => { lightboxIndex = index; }} />{/if}<figcaption>{index + 1} / {images.length}<span>{image.alt}</span></figcaption></figure>
 						{/each}
 					</div>
 				{:else}
@@ -668,7 +670,7 @@
 			</div>
 			<div class="reader-home-bottom">
 				<section class="reader-recent-card"><div class="reader-panel-heading"><h2><ReaderIcon name="clock" />{$_('rti.recent_reads')}</h2><span>{$_('rti.this_session')}</span></div>
-					{#if $readerHistory.length}{#each $readerHistory as entry (entry.id)}<button type="button" class="reader-recent-item" onclick={() => openReaderHistoryEntry(entry.id)}><ReaderIcon name={entry.contentType === 'images' ? 'image' : entry.format === 'code' ? 'code' : 'file'} size={22} /><span><strong>{entry.title}</strong><small>{entry.contentType === 'images' ? $_('rti.images_count', { values: { n: entry.images?.length || 0 } }) : entry.format === 'code' ? $_('rti.lines_count', { values: { n: countReaderCodeLines(entry.content).toLocaleString() } }) : $_('rti.words', { values: { n: countWords(entry.content).toLocaleString() } })} · {$_('rti.percent_read', { values: { p: Math.round(($readerProgressByDocument[entry.docKey] || 0) * 100) } })}</small></span><ReaderIcon name="right" size={16} /></button>{/each}
+					{#if $readerHistory.length}{#each $readerHistory as entry (entry.id)}<button type="button" class="reader-recent-item" use:thing={{ kind: 'document', title: entry.title, actions: () => ({ open: () => openReaderHistoryEntry(entry.id), copyText: entry.contentType === 'images' ? null : entry.content }) }} onclick={() => openReaderHistoryEntry(entry.id)}><ReaderIcon name={entry.contentType === 'images' ? 'image' : entry.format === 'code' ? 'code' : 'file'} size={22} /><span><strong>{entry.title}</strong><small>{entry.contentType === 'images' ? $_('rti.images_count', { values: { n: entry.images?.length || 0 } }) : entry.format === 'code' ? $_('rti.lines_count', { values: { n: countReaderCodeLines(entry.content).toLocaleString() } }) : $_('rti.words', { values: { n: countWords(entry.content).toLocaleString() } })} · {$_('rti.percent_read', { values: { p: Math.round(($readerProgressByDocument[entry.docKey] || 0) * 100) } })}</small></span><ReaderIcon name="right" size={16} /></button>{/each}
 					{:else}<p class="reader-panel-hint">{$_('rti.recent_empty')}</p>{/if}
 				</section>
 				<section class="reader-home-detail"><ReaderIcon name="bookmark" size={24} /><h2>{$_('rti.place_kept')}</h2><p>{$_('rti.place_kept_desc')}</p><p class="reader-panel-hint">{$_('rti.place_kept_local')}</p></section>
