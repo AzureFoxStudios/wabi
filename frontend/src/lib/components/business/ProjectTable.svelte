@@ -26,7 +26,7 @@
 	const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 	const full = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 	const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
-	const columns = projectColumns();
+	const columns = $derived(projectColumns($_));
 	const owner = (card: ProjectCard) => card.assigneeUserId == null ? $_('kan.opt_unassigned') : who(card.assigneeUserId);
 	const status = (card: ProjectCard) => columns.find(c => c.id === card.status)?.label ?? card.status;
 	const chosen = $derived(rows.find(card => card.taskId === picked));

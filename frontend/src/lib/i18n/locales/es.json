@@ -4744,6 +4744,7 @@
     "next_step": "Siguiente paso",
     "due": "vence {date}",
     "nothing_queued": "Nada en cola. Añade una tarjeta para empezar.",
+    "nothing_free": "Ahora mismo no hay nada que empezar. Todas las tarjetas abiertas están asignadas, bloqueadas o en espera.",
     "needs_call": "Necesita tu decisión",
     "answer_by": "responder antes del {date}",
     "no_reply": "Sin respuesta → {fallback}",

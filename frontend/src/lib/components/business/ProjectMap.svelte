@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { boardNext } from '$lib/business/boardNext';
-	import { _ } from '$lib/i18n';
+	import { boardNext, isQueued } from '$lib/business/boardNext';
+	import { _, currentLocale } from '$lib/i18n';
 	/**
 	 * The project at a glance: where the work is (the pipeline), what to pick up next, what needs a person,
 	 * and what moved lately. Everything is derived from the shared cards (status, priority, due date, updated time);
@@ -8,22 +8,22 @@
 	 */
 	type MapTask = {
 		taskId: string; title: string; status: string; priority: string;
-		dueDateMillis: number | null; assigneeUserId: number | null; updatedAtMicros: number; isArchived: boolean;
+		dueDateMillis: number | null; assigneeUserId: number | null; createdAtMicros: number; updatedAtMicros: number; isArchived: boolean;
 		revision?: number; blockedReason?: string | null;
 		decision?: { question: string; fallback: string; deadlineMillis: number | null } | null;
 		stillWaitingOn?: string[];
 	};
-	let { tasks, history = [], nameOf, onOpen, now = Date.now() }: {
-		tasks: MapTask[]; history?: MapTask[]; nameOf: (id: number | undefined) => string; onOpen: (taskId: string) => void; now?: number;
+	let { tasks, history = [], me = null, nameOf, onOpen, now = Date.now() }: {
+		tasks: MapTask[]; history?: MapTask[]; me?: number | null; nameOf: (id: number | undefined) => string; onOpen: (taskId: string) => void; now?: number;
 	} = $props();
 
-	const STAGES = [
+	const STAGES = $derived([
 		{ id: 'ideas', label: $_('project_map.ideas') },
 		{ id: 'todo', label: $_('project_map.to_do') },
 		{ id: 'in_progress', label: $_('project_map.in_progress') },
 		{ id: 'done', label: $_('project_map.done') }
-	] as const;
-	const LABEL: Record<string, string> = { ideas: $_('project_map.ideas'), todo: $_('project_map.to_do'), in_progress: $_('project_map.in_progress'), done: $_('project_map.done'), scrapped: $_('project_schedule.set_aside') };
+	] as const);
+	const LABEL: Record<string, string> = $derived({ ...Object.fromEntries(STAGES.map((stage) => [stage.id, stage.label])), scrapped: $_('project_schedule.set_aside') });
 	const live = $derived(tasks.filter((task) => !task.isArchived && task.status !== 'scrapped'));
 	const counts = $derived(Object.fromEntries(STAGES.map((stage) => [stage.id, live.filter((task) => task.status === stage.id).length])) as Record<string, number>);
 	const total = $derived(live.length);
@@ -35,7 +35,7 @@
 	// The line runs to the stage the work has reached.
 	const reached = $derived(Math.max(0, STAGES.findIndex((stage) => stage.id === here)) / (STAGES.length - 1));
 
-	const next = $derived(boardNext(live));
+	const next = $derived(boardNext(live, me));
 	const calls = $derived(
 		live.filter((task) => task.status !== 'done' && task.decision)
 			.sort((a, b) => (a.decision!.deadlineMillis ?? Infinity) - (b.decision!.deadlineMillis ?? Infinity)).slice(0, 3)
@@ -76,10 +76,10 @@
 	function when(micros: number): string {
 		const date = new Date(micros / 1000);
 		const sameDay = new Date(now).toDateString() === date.toDateString();
-		return sameDay ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+		return sameDay ? date.toLocaleTimeString($currentLocale, { hour: '2-digit', minute: '2-digit' }) : date.toLocaleDateString($currentLocale, { month: 'short', day: 'numeric' });
 	}
 	function due(millis: number): string {
-		return new Date(millis).toLocaleDateString([], { month: 'short', day: 'numeric' });
+		return new Date(millis).toLocaleDateString($currentLocale, { month: 'short', day: 'numeric' });
 	}
 </script>
 
@@ -101,7 +101,7 @@
 			{#if next}
 				<button type="button" class="map-lead" onclick={() => onOpen(next.taskId)}>{next.title}</button>
 				<p class="meta">{LABEL[next.status]}{#if next.assigneeUserId != null}{' · '}{nameOf(next.assigneeUserId)}{/if}{#if next.dueDateMillis != null}{' · '}{$_('project_map.due', { values: { date: due(next.dueDateMillis) } })}{/if}</p>
-			{:else}<p class="meta">{$_('project_map.nothing_queued')}</p>{/if}
+			{:else}<p class="meta">{$_(live.some(isQueued) ? 'project_map.nothing_free' : 'project_map.nothing_queued')}</p>{/if}
 		</section>
 		{#if calls.length}
 			<section>
@@ -125,7 +125,7 @@
 			<h3>{$_('project_map.changed_recently')}</h3>
 			{#if changes.length}
 				{#each changes as change, index (change.taskId + change.at + index)}
-					<button type="button" class="map-row" title={`${change.title} · ${change.text}`} onclick={() => onOpen(change.taskId)}><span>{change.title} <em>{change.text}</em></span><small>{when(change.at)}</small></button>
+					<button type="button" class="map-row" title={`${change.title} · ${change.text}`} onclick={() => onOpen(change.taskId)}><span>{change.title} <em class="what">{change.text}</em></span><small>{when(change.at)}</small></button>
 				{/each}
 			{:else}
 				{#each recent as task (task.taskId)}
@@ -168,7 +168,9 @@
 	.map-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: var(--w-bw) solid var(--w-line); font: var(--w-t-ui); }
 	:is(.map-row, .map-decision):last-child { border-bottom: 0; }
 	.map-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-	.map-row em { color: var(--w-mute); font: var(--w-t-small); }
+	/* The second line. What happened is the news, so that is never cut off. */
+	.map-row em { display: block; overflow: hidden; color: var(--w-mute); font: var(--w-t-small); text-overflow: ellipsis; }
+	.map-row .what { white-space: normal; overflow-wrap: anywhere; }
 	.map-row small { flex: none; color: var(--w-faint); font: var(--w-t-micro); font-variant-numeric: tabular-nums; white-space: nowrap; }
 	.map-lead:hover, .map-decision:hover strong, .map-row:hover > span { text-decoration: underline; text-decoration-color: var(--w-line-strong); text-underline-offset: 3px; }
 	:is(.map-lead, .map-row, .map-decision):focus-visible { outline: 2px solid var(--w-accent); outline-offset: 2px; border-radius: var(--radius-sm); }

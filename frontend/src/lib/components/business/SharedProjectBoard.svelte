@@ -44,7 +44,7 @@
 	export let openTaskId: string | null = null;
 	export let onOpened: () => void = () => {};
 
-	const columns = projectColumns();
+	$: columns = projectColumns($_);
 	let tasks: ProjectCard[] = [];
 	let members: ProjectMember[] = [];
 	let loading = true;
@@ -387,7 +387,7 @@
 	{#if error && !modalOpen}<div class="board-notice"><Notice title={error} onretry={() => void load()} retryLabel={$_('common.retry')} /></div>{/if}
 	{#if !loading}
 		{#if showBurn}<ProjectBurndown {history} error={historyError} />{/if}
-		{#if overviewVisible}<ProjectMap {tasks} history={history as any} nameOf={getAssigneeName} onOpen={(id) => handleCardClick({ id })} />{/if}
+		{#if overviewVisible}<ProjectMap {tasks} history={history as any} me={currentUserId} nameOf={getAssigneeName} onOpen={(id) => handleCardClick({ id })} />{/if}
 		{#if view !== 'cards'}
 			<ProjectTable {rows} {query} {week} all={visibleTasks} {lens}
 				timeline={view === 'timeline'} who={(id) => getAssigneeName(id, members)}

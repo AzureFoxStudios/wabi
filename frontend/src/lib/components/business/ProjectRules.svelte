@@ -35,7 +35,7 @@
 
 	const mayDecide = $derived(!!$currentUser && !isGuestAccount($currentUser));
 	const nameOf = (user: number | null) => members.find((member) => member.id === user)?.name ?? (user == null ? '' : $_('project_schedule.member_id', { values: { id: user } }));
-	const when = (micros: number) => new Date(micros / 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+	const when = (micros: number) => new Date(micros / 1000).toLocaleString($currentLocale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 	function sentence(rule: Rule): string {
 		const trigger = rule.trigger;
 		const card = rule.card.title;
