@@ -214,7 +214,7 @@ async fn erase_rooms_tools(state: &AppState, channel_id: &str, actor: u64, left:
             ).await?;
         }
     }
-    for board in crate::api::whiteboard_policy::boards_in_use(state, channel_id).await {
+    for board in crate::api::whiteboard_policy::boards_in_use(state, channel_id).await? {
         // Nor for a board. It keeps counting its versions, so a late save of
         // the old drawing does not fit any more.
         let Some(stored) = state.wdb.get_whiteboard_doc(&board).await? else { continue };
@@ -244,7 +244,7 @@ async fn erase_files(state: &AppState, channel_id: &str, actor: u64, left: &mut 
             continue;
         }
         let revoked = state.upload_registry.is_revoked(&file.filename).await;
-        let saved = state.upload_registry.is_closed_for_good(&file.filename, state.wdb.engine());
+        let saved = state.upload_registry.is_closed_for_good(&file.filename, state.wdb.engine())?;
         if saved && !folder.join(&file.filename).exists() {
             continue;
         }

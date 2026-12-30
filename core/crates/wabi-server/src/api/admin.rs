@@ -2832,6 +2832,7 @@ fn dashboard_health(state: &AppState) -> Value {
         "status": if writer_running && projection_healthy { "ready" } else { "degraded" },
         "writerRunning": writer_running,
         "projectionHealthy": projection_healthy,
+        "diskFull": engine.disk_is_full(),
         // Strings preserve the full u64 range across the JS boundary. There is
         // no public durable committed watermark; do not substitute applied seq.
         "appliedCommitSeq": projection.applied_commit_seq().to_string(),

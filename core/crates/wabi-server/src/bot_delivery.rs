@@ -375,7 +375,7 @@ mod tests {
     #[tokio::test]
     async fn bot_delivery_spawn_posts_to_registered_webhook() {
         use wabidb::engine::wabi_store::WabiStore;
-        use wabidb::engine::{WabiDbConfig, WabiDbEngine};
+        use wabidb::engine::WabiDbConfig;
 
         let dir = tempfile::tempdir().unwrap();
         let config = WabiDbConfig {

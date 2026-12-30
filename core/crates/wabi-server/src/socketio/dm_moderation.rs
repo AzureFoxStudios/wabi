@@ -277,7 +277,7 @@ async fn delete_dm_for(state: &SioState, io: &SocketIo, user_id: i64, channel_id
             leaving.push(member.user_id);
         }
     }
-    let mut boards = crate::api::whiteboard_policy::boards_in_use(app, channel_id).await;
+    let mut boards = crate::api::whiteboard_policy::boards_in_use(app, channel_id).await?;
     boards.extend(boards_open_for_others(io, channel_id, user_id));
     {
         let _publication = crate::channel_access::publication_gate(app, channel_id).lock().await;

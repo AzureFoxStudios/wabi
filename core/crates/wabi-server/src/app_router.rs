@@ -101,10 +101,16 @@ async fn upload_response(
         Ok(_) => return (StatusCode::FORBIDDEN, "Forbidden").into_response(),
         Err(_) => return (StatusCode::NOT_FOUND, "File not found").into_response(),
     };
-    let canonical_record = state.wdb.engine().projection_state().get(
+    let canonical_record = match state.wdb.engine().projection_state().get(
         wabidb::projections::upload_assets::INDEX,
         filename.as_bytes(),
-    )?;
+    ) {
+        Ok(record) => record,
+        Err(error) => {
+            tracing::error!(%error, "the record of an upload could not be read");
+            return (StatusCode::SERVICE_UNAVAILABLE, "The file could not be checked").into_response();
+        }
+    };
     let etag = if let Some(record) = canonical_record {
         let record = match wabidb::projections::upload_assets::decode(&record) {
             Ok(record) if record.filename == filename && record.size == metadata.len() => record,

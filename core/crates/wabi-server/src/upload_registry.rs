@@ -368,7 +368,12 @@ impl UploadRegistry {
         }
         let mut guard = self.inner.write().await;
         guard.revoked.extend(filenames.iter().cloned());
-        let unsaved: Vec<&str> = filenames.iter().map(String::as_str).filter(|name| !revocation_is_saved(engine, name)).collect();
+        let mut unsaved = Vec::new();
+        for name in filenames {
+            if !revocation_is_saved(engine, name)? {
+                unsaved.push(name.as_str());
+            }
+        }
         if !unsaved.is_empty() {
             commit_revocations(engine, &unsaved, actor_user_id).await?;
         }
@@ -376,7 +381,7 @@ impl UploadRegistry {
     }
 
     /// Whether the denial is saved in the database, not only held in memory.
-    pub fn is_closed_for_good(&self, filename: &str, engine: &WabiDbEngine) -> bool {
+    pub fn is_closed_for_good(&self, filename: &str, engine: &WabiDbEngine) -> io::Result<bool> {
         revocation_is_saved(engine, filename)
     }
 
@@ -404,7 +409,7 @@ impl UploadRegistry {
         filename: &str,
         before: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<bool> {
-        if !revocation_projection::valid_filename(filename) || !revocation_is_saved(engine, filename) {
+        if !revocation_projection::valid_filename(filename) || !revocation_is_saved(engine, filename)? {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "only a closed upload is erased"));
         }
         // Its upload is about to put the bytes in place.
@@ -453,7 +458,8 @@ impl UploadRegistry {
                         ))
                     }
                 },
-            )?;
+            )
+            .map_err(io::Error::other)?;
         if let Some(error) = error {
             return Err(error);
         }
@@ -495,7 +501,8 @@ impl UploadRegistry {
                     Ok(record) if key == record.filename.as_bytes() => records.push(record),
                     _ => invalid = true,
                 },
-            )?;
+            )
+            .map_err(io::Error::other)?;
         if invalid {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -630,7 +637,8 @@ impl UploadRegistry {
                     }
                     _ => invalid = true,
                 },
-            )?;
+            )
+            .map_err(io::Error::other)?;
         if invalid {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -655,7 +663,8 @@ impl UploadRegistry {
             }
             if let Some(existing) = engine
                 .projection_state()
-                .get(asset_projection::INDEX, filename.as_bytes())?
+                .get(asset_projection::INDEX, filename.as_bytes())
+                .map_err(io::Error::other)?
             {
                 let record = asset_projection::decode(&existing).map_err(io::Error::other)?;
                 if record.filename != filename
@@ -758,7 +767,8 @@ impl UploadRegistry {
         asset_projection::decode(&payload).map_err(io::Error::other)?;
         if let Some(existing) = engine
             .projection_state()
-            .get(asset_projection::INDEX, filename.as_bytes())?
+            .get(asset_projection::INDEX, filename.as_bytes())
+                .map_err(io::Error::other)?
         {
             if asset_projection::decode(&existing).map_err(io::Error::other)? != record {
                 return Err(io::Error::new(
@@ -921,8 +931,9 @@ pub async fn sha256_file(path: &Path) -> io::Result<String> {
     Ok(hex::encode(digest.finalize()))
 }
 
-fn revocation_is_saved(engine: &WabiDbEngine, filename: &str) -> bool {
-    engine.projection_state().get(revocation_projection::INDEX, filename.as_bytes())?.is_some()
+fn revocation_is_saved(engine: &WabiDbEngine, filename: &str) -> io::Result<bool> {
+    let row = engine.projection_state().get(revocation_projection::INDEX, filename.as_bytes());
+    row.map(|row| row.is_some()).map_err(io::Error::other)
 }
 
 /// One command for each file: a command writes at most one event to a stream.

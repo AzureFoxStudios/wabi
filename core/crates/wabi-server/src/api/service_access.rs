@@ -114,7 +114,8 @@ fn load(state: &AppState) -> ApiResult<ServiceAccess> {
         .wdb
         .engine()
         .projection_state()
-        .get(model::INDEX, model::KEY)?
+        .get(model::INDEX, model::KEY)
+        .map_err(|_| unavailable())?
         .map(|bytes| model::decode(&bytes).map_err(|_| unavailable()))
         .transpose()
         .map(|r| r.unwrap_or_default())

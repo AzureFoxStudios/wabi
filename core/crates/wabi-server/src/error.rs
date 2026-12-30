@@ -173,6 +173,7 @@ impl IntoResponse for AppError {
             Self::TooLarge(_) => "TooLarge",
             Self::ServiceUnavailable(_) => "ServiceUnavailable",
             Self::Jwt(_) => "Jwt",
+            Self::Wdb(wabidb::error::WabiError::Database { fault: wabidb::error::DatabaseFault::Full, .. }) => "DiskFull",
             Self::Wdb(wabidb::error::WabiError::Validation { command, .. })
                 if matches!(
                     command.as_str(),
@@ -196,6 +197,10 @@ impl IntoResponse for AppError {
             AppError::TooLarge(msg) => (StatusCode::PAYLOAD_TOO_LARGE, msg.clone()),
             AppError::ServiceUnavailable(msg) => (StatusCode::SERVICE_UNAVAILABLE, msg.clone()),
             AppError::Jwt(msg) => (StatusCode::UNAUTHORIZED, msg.to_string()),
+            AppError::Wdb(wabidb::error::WabiError::Database { fault: wabidb::error::DatabaseFault::Full, .. }) => (
+                StatusCode::INSUFFICIENT_STORAGE,
+                "Not saved: the server's disk is full. Whoever runs the server has to make room first.".into(),
+            ),
             AppError::Wdb(wabidb::error::WabiError::Validation { command, .. })
                 if command == "user_identity" =>
             {
@@ -240,6 +245,19 @@ mod tests {
             reason: "changed before commit".into(),
         });
         assert_eq!(error.into_response().status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn a_full_disk_is_named_without_its_details() {
+        let error = AppError::Wdb(wabidb::error::WabiError::Database {
+            fault: wabidb::error::DatabaseFault::Full,
+            detail: "nothing was saved: /host/private".into(),
+        });
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::INSUFFICIENT_STORAGE);
+        let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(body.contains("the server's disk is full") && !body.contains("/host"), "{body}");
     }
 
     #[tokio::test]

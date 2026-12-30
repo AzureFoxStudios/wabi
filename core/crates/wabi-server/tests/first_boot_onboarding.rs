@@ -2084,13 +2084,16 @@ async fn new_names_may_hold_ordinary_emoji_but_not_a_hidden_twin() {
     // Accounts from before the look-alike rule can clash. The name wins.
     {
         use wabidb::projections::users::{decode_record, encode_record};
-        let projections = state.wdb.engine().projection_state();
-        let mut named = decode_record(&projections.get("users", &shared.to_be_bytes()).unwrap()).unwrap();
+        let row = state.wdb.engine().projection_state().get("users", &shared.to_be_bytes()).unwrap().unwrap();
+        let mut named = decode_record(&row).unwrap();
         named.user_id = shared + 1000;
         named.username = "older_a".into();
         named.handle = None;
         named.password_hash = bcrypt::hash("named-password", 4).unwrap();
-        projections.insert("users", named.user_id.to_be_bytes().to_vec(), encode_record(&named)).unwrap();
+        let change = state.wdb.engine().change_tables(move |tables| {
+            tables.insert("users", named.user_id.to_be_bytes().to_vec(), encode_record(&named))
+        });
+        change.await.unwrap();
     }
     for (typed, password, expected) in [
         ("older_a", "password123", StatusCode::UNAUTHORIZED),

@@ -1,20 +1,11 @@
-//! wdbAdapter: implements `WabiStore` against the embedded WabiDB engine.
+//! `WdbAdapter`: what the server asks of the database, in the server's words.
 //!
-//! Replaces the `WdbClient` (HTTP-to-wabiDB) path in wabi-server with a
-//! direct call into the embedded `WabiDbEngine`.
-//!
-//! Each write method builds a `CommandCommit` and submits it via
-//! `engine.run_command()`. Each read method queries the projection state and
-//! deserializes the typed value (serde_json for now — the format the
-//! projection handlers use).
-//!
-//! Status (2026-06-21): all 23 WabiStore methods implemented. Writes go
-//! through the engine. Reads use `ProjectionState::get` and `for_each` with
-//! serde_json value decoding. The on-disk projection handler key/value
-//! formats are still being verified end-to-end; deserialization may need
-//! to switch to bincode once the projection handlers' format is confirmed.
+//! A write builds the events of a change and hands them to the engine
+//! (`run`, `run_room`, `run_with_owner_precondition`); it is saved when the
+//! call returns. A read goes to the tables (`ProjectionState`) or to the
+//! query functions of a projection.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -874,7 +865,7 @@ impl WabiStore for WdbAdapter {
     }
 
     async fn claim_owner(&self, user_id: u64) -> Result<()> {
-        use wabidb::projections::owner::{OwnerProjection, OwnerRecord};
+        use wabidb::projections::owner::OwnerRecord;
         let payload = serde_json::to_vec(&OwnerRecord {
             owner_user_id: user_id,
         })

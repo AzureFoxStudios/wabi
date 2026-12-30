@@ -77,13 +77,13 @@ async fn a_closing_that_failed_once_is_saved_before_the_bytes_go() {
     let closed = WabiDbEngine::open(closed).await.unwrap();
     closed.close();
     registry.revoke_canonical(&name, &closed, s.ben).await.unwrap_err();
-    assert!(registry.is_revoked(&name).await && !registry.is_closed_for_good(&name, s.state.wdb.engine()));
+    assert!(registry.is_revoked(&name).await && !registry.is_closed_for_good(&name, s.state.wdb.engine()).unwrap());
     let (mut anna, mut ben) = (s.socket(s.anna).await, s.socket(s.ben).await);
     delete(&mut anna, &dm).await;
     delete(&mut ben, &dm).await;
     conversation_erase::finish_pending(&s.state).await;
     assert!(!s.file("uploads").join(&name).exists());
-    assert!(registry.is_closed_for_good(&name, s.state.wdb.engine()));
+    assert!(registry.is_closed_for_good(&name, s.state.wdb.engine()).unwrap());
     s.after_a_crash().await;
 }
 

@@ -755,7 +755,9 @@ impl AppState {
             .await?;
         let small_copies = crate::small_copies::SmallCopies::open(Path::new(&config.uploads_dir));
         small_copies
-            .forget_erased(Path::new(&config.uploads_dir), |name| upload_registry.is_closed_for_good(name, wdb.engine()))
+            .forget_erased(Path::new(&config.uploads_dir), |name| {
+                upload_registry.is_closed_for_good(name, wdb.engine()).unwrap_or(false)
+            })
             .await;
         let community_roster = CommunityRosterStore::open_canonical(
             &config.data_dir,

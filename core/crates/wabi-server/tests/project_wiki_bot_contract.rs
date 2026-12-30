@@ -2186,10 +2186,14 @@ async fn the_text_of_a_deleted_wiki_page_is_not_served() {
     let readers = [jwt(&state, owner), by_author, format!("Bot {token}")];
     let read = |path: String, reader: String| { let app = app.clone(); async move { request(&app, Method::GET, &path, &reader, json!(null)).await } };
 
-    // The same answers before and after the deleted records are compacted away.
-    for compacted in [false, true] {
-        if compacted {
-            assert_eq!(wabidb::projections::wiki::WikiProjection::compact(&state.wdb.engine().projection_state()), 1);
+    // The same answers when the row of the deleted page is gone too.
+    for without_the_row in [false, true] {
+        if without_the_row {
+            let key = wabidb::projections::wiki::encode_key(&project, gone);
+            state.wdb.engine().change_tables(move |tables| {
+                assert!(tables.remove("wiki_pages", &key)?);
+                Ok(())
+            }).await.unwrap();
         } else {
             assert!(state.wdb.get_wiki_page(&project, gone).await.unwrap().unwrap().is_deleted, "the record stays");
         }

@@ -8,6 +8,7 @@ use crate::state::AppState;
 use clap::Parser;
 use std::future::IntoFuture;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::signal;
@@ -40,6 +41,11 @@ struct Args {
     #[arg(long, default_value = "./data")]
     data_dir: String,
 
+    /// To go back to the last version before the SQLite database: write the data
+    /// of this stopped server into a new folder, as that version reads it
+    #[arg(long, value_name = "NEW_FOLDER", conflicts_with = "helper_mode")]
+    write_older_files: Option<PathBuf>,
+
     /// Emit the reserved listener address as JSON for a supervising desktop app
     #[arg(long, conflicts_with = "helper_mode")]
     print_bound_address: bool,
@@ -69,6 +75,22 @@ struct Args {
     /// pointing LAN clients to this helper directly.
     #[arg(long, value_name = "HOST:PORT")]
     lan_reachable_at: Option<String>,
+}
+
+fn write_older_files(database: &Path, target: &Path) -> anyhow::Result<()> {
+    let newest = wabidb::inspect::older_files_from_database(database, target).map_err(|error| match error {
+        wabidb::error::WabiError::AlreadyRunning => anyhow::anyhow!("a server runs on this data; stop it first"),
+        other => other.into(),
+    })?;
+    println!(
+        "Written and compared, up to change {newest}: {target}\n\
+         To start the version before SQLite (Git tag before-sqlite) on it: move everything in {database} \
+         except .lock to another place, and what is in {target} to there. Files, keys and settings beside \
+         that folder stay where they are.",
+        target = target.display(),
+        database = database.display(),
+    );
+    Ok(())
 }
 
 async fn wait_for_shutdown(shutdown_on_stdin_close: bool) {
@@ -133,11 +155,14 @@ pub async fn run_with_modules(
 ) -> anyhow::Result<()> {
     let args = Args::parse();
     if args.personal_planner {
-        return personal_planner::run(std::path::Path::new(&args.data_dir));
+        return personal_planner::run(Path::new(&args.data_dir));
     }
     if args.build_info {
         println!("{}", api::public::build_identity());
         return Ok(());
+    }
+    if let Some(target) = &args.write_older_files {
+        return write_older_files(&Path::new(&args.data_dir).join("wabidb"), target);
     }
 
     // Initialize logging
@@ -725,8 +750,8 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
                 _ => crate::lore::LoreMode::Sidecar,
             },
             lore_server_url: config.lore.server_url.clone(),
-            lore_binary_path: std::path::PathBuf::from(&config.lore.binary_path),
-            lore_data_dir: std::path::PathBuf::from(&config.lore.data_dir),
+            lore_binary_path: PathBuf::from(&config.lore.binary_path),
+            lore_data_dir: PathBuf::from(&config.lore.data_dir),
             default_blob_max_size_mb: config.lore.default_blob_max_size_mb,
             recordings_channel_name: config
                 .lore
@@ -994,12 +1019,12 @@ fn log_filter(rust_log: &str) -> tracing_subscriber::EnvFilter {
     filter
 }
 
-/// Say that the database takes no more writes, on the screen and in the log, and
-/// say it again: the disk may have been too full for the first line.
+/// Say that nothing can be saved, on the screen and in the log, and say it again
+/// every ten minutes: the disk may have been too full for the first line.
 ///
-/// Writing does not start again by itself. After a write that failed half way
-/// the running engine cannot know what reached the disk; a new start reads the
-/// files and finds out.
+/// With a full disk saving works again by itself as soon as there is room. After
+/// a disk that failed it does not: the running engine cannot know what reached
+/// the disk, and a new start finds out.
 fn spawn_storage_watch(state: &Arc<AppState>) -> tokio::task::JoinHandle<()> {
     let state = Arc::downgrade(state);
     tokio::spawn(async move {
@@ -1009,24 +1034,39 @@ fn spawn_storage_watch(state: &Arc<AppState>) -> tokio::task::JoinHandle<()> {
         loop {
             interval.tick().await;
             let Some(state) = state.upgrade() else { return };
-            let Some(reason) = state.wdb.engine().halt_reason() else { continue };
+            let engine = state.wdb.engine();
+            if engine.disk_is_full() {
+                // Its own error says nothing new.
+                let _ = engine.try_the_disk().await;
+            }
+            let trouble = match engine.halt_reason() {
+                Some(reason) => storage_stopped_text(&reason),
+                None if engine.disk_is_full() => DISK_FULL.to_owned(),
+                None => {
+                    if said.take().is_some() {
+                        eprintln!("There is room on the disk again. Wabi takes messages and changes as before.");
+                    }
+                    continue;
+                }
+            };
             if said.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(600)) {
                 continue;
             }
             said = Some(std::time::Instant::now());
-            let told = storage_stopped_text(&reason);
-            tracing::error!("{told}");
-            eprintln!("{told}");
+            tracing::error!("{trouble}");
+            eprintln!("{trouble}");
         }
     })
 }
 
+const DISK_FULL: &str = "The disk is full. Wabi saves no messages and no changes until there is room; reading still \
+    works. Make room, then it goes on by itself, without a restart. Everything it had confirmed as saved is kept.";
+
 fn storage_stopped_text(reason: &str) -> String {
-    let reason = reason.replace("INTERNAL INVARIANT VIOLATED: ", "");
     format!(
         "Wabi takes no more messages or changes until it is restarted; reading still works. The database reported: {reason}. \
-         If the disk is full, make room first. Then restart the server. Everything it had confirmed as saved is kept. \
-         More: docs/deployment/BACKUP_AND_RECOVERY.md, \"After a full disk\"."
+         Everything it had confirmed as saved is kept. \
+         More: docs/deployment/BACKUP_AND_RECOVERY.md, \"When the disk is full or fails\"."
     )
 }
 

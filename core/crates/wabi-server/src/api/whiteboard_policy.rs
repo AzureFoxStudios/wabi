@@ -254,14 +254,16 @@ pub(crate) fn closed_by_delete(state: &AppState, user_id: i64, board_id: &str) -
 
 /// The boards of one DM that hold something: a saved document, or an uploaded
 /// picture or font. The two spellings of the chat's own board count as one.
-pub(crate) async fn boards_in_use(state: &AppState, channel: &str) -> std::collections::BTreeSet<String> {
+pub(crate) async fn boards_in_use(state: &AppState, channel: &str) -> Result<std::collections::BTreeSet<String>> {
     let own = [format!("channel:{channel}"), channel.to_string()];
     let documents = state.wdb.engine().projection_state();
-    let stored = |id: &String| documents.get("whiteboard_docs", id.as_bytes())?.is_some();
-    let uploads = state.upload_registry.by_channel(channel).await.iter()
+    let mut in_use = state.upload_registry.by_channel(channel).await.iter()
         .any(|file| file.kind == crate::upload_registry::UploadKind::Whiteboard);
+    for id in &own {
+        in_use = in_use || documents.get("whiteboard_docs", id.as_bytes())?.is_some();
+    }
     let mut boards = std::collections::BTreeSet::new();
-    if uploads || own.iter().any(stored) {
+    if in_use {
         boards.extend(own);
     }
     documents.prefix_scan("whiteboard_docs", format!("cad-review:{channel}:").as_bytes(), |key, _| {
@@ -269,7 +271,7 @@ pub(crate) async fn boards_in_use(state: &AppState, channel: &str) -> std::colle
             boards.insert(id.to_owned());
         }
     })?;
-    boards
+    Ok(boards)
 }
 
 /// Accepted writes retain this board's write gate through the whole operation;

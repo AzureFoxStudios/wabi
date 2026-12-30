@@ -684,27 +684,18 @@ async fn dashboard_is_admin_only_and_read_corruption_is_not_an_empty_server() {
 }
 
 #[tokio::test]
-async fn dashboard_reports_degraded_when_projection_failure_stops_writes_but_reads_work() {
-    use wabidb::{format::record::RecordKind, command::{CommandCommit, EventToWrite}};
+async fn dashboard_reports_degraded_when_changes_are_refused_but_reads_work() {
     let dir = tempfile::tempdir().unwrap(); let state = server(dir.path()).await;
     let (owner, _, _) = seed(&state).await; let app = router(&state);
-    let before = state.wdb.engine().projection_state().applied_commit_seq();
-    let engine = state.wdb.engine();
-    assert!(engine.run_command(CommandCommit {
-        room_owner_precondition: None,
-        caller_user_id: owner, command_name:"dashboard-test-invalid".into(),
-        idempotency_key:None, essential:true,
-        events:vec![EventToWrite { stream_id:"dashboard-bad-event".into(),
-            // Identity writes now reject invalid payloads before durability.
-            // A malformed audit payload still reaches its projection so this
-            // fixture exercises actual durable-but-unapplied engine failure.
-            event_type:"role_assigned".into(), payload:vec![] }],
-    }).await.is_err());
-    assert!(state.wdb.list_users().await.is_ok(), "serving old projections alone is not readiness");
+    let before = state.wdb.engine().applied_commit_seq();
+    let (_, stats) = dashboard(&app, Some(&token(&state, owner))).await;
+    assert_eq!(stats["extra"]["health"]["status"], "ready");
+    state.wdb.engine().close();
+    assert!(state.wdb.list_users().await.is_ok(), "showing what is there alone is not readiness");
     let (status, stats) = dashboard(&app, Some(&token(&state, owner))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(stats["extra"]["health"]["status"], "degraded");
-    assert_eq!(stats["extra"]["health"]["projectionHealthy"], false);
+    assert_eq!(stats["extra"]["health"]["writerRunning"], false);
     assert_eq!(stats["extra"]["health"]["appliedCommitSeq"], before.to_string());
     assert!(!state.wdb.is_healthy());
 }

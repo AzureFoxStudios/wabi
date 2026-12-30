@@ -9,7 +9,6 @@ use serde::Serialize;
 use std::{path::PathBuf, sync::Arc};
 
 use crate::{auth_extractor::AuthUser, error::Result, state::AppState};
-use wabidb::engine::wabi_store::WabiStore;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

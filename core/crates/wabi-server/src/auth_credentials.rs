@@ -825,7 +825,7 @@ mod tests {
 
     #[tokio::test]
     async fn admin_reset_fences_a_previously_verified_self_change_and_replays_both_halves() {
-        let (directory, state, owner) = fixture().await;
+        let (_directory, state, owner) = fixture().await;
         let target = state
             .wdb
             .create_user("reset-target", None, "old-target-hash")
@@ -996,7 +996,7 @@ mod tests {
 
     #[tokio::test]
     async fn transferred_owner_role_is_removed_and_legacy_stale_owner_is_not_privileged() {
-        let (directory, state, actor) = fixture().await;
+        let (_directory, state, actor) = fixture().await;
         state.wdb.ingest_event("rbac", "assign_role", &serde_json::json!({
             "userId":actor.user_id, "workspaceId":"default-workspace", "role":"Owner", "assignedBy":actor.user_id,
         })).await.unwrap();
@@ -1167,7 +1167,7 @@ mod tests {
                 .await
         );
         assert_eq!(
-            wabidb::projections::owner::OwnerProjection::get_owner(projection).unwrap(),
+            wabidb::projections::owner::OwnerProjection::get_owner(state.wdb.engine().projection_state()).unwrap(),
             Some(target as u64)
         );
         // A stale old-owner proof cannot transfer again after publication.
