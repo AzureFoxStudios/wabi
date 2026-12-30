@@ -1438,6 +1438,8 @@ export class SocketManager {
 		});
 
 		on('ai-seen', (payload: unknown) => _aiSeen(payload));
+		// Only the page that shows the chats of the person's computer listens, and then asks for what is new.
+		on('my-computer', () => window.dispatchEvent(new CustomEvent('wabi-my-computer')));
 
 		on('user-joined', (user: User) => {
 			if (!user?.id) return;

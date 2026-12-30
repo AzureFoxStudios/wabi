@@ -24,7 +24,6 @@ const ENDED = new Set(['completed', 'failed', 'cancelled', 'canceled', 'interrup
 const HELP = 'Write here and it goes to T3 Code; the answer comes back here.\n!new — start a fresh thread (you can put the first message behind it)\n!stop — stop what is running\n!status — what is going on\n!effort low, medium or high — how hard it thinks, from the next message on\n!model — which model it runs on, and which there are\n!limits — how much of each AI is left\n!chats — all your chats in T3 Code, those that wait for you first (a word behind it searches the names)\n!open 3 — read number 3 of that list; !open alone looks at it again\n!back — back to your own chat with me\nWhile you read another chat, !model and !effort are about that one. Writing into it is not possible from here yet.\nPermission requests are answered in T3 Code only.';
 const QUIET = 5 * 60_000; // Nothing has happened for this long: ask less often.
 const LONG = 10 * 60_000; // Work that takes longer than this is mentioned once.
-/** Gives up on a machine that takes too long, so that the rest goes on. */
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const log = (...words) => console.log(new Date().toISOString(), ...words);
 

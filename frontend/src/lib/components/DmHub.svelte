@@ -41,6 +41,7 @@
   import Menu from '$lib/components/ui/Menu.svelte';
   import EmptyState from '$lib/components/ui/EmptyState.svelte';
   import GroupAvatar from './GroupAvatar.svelte';
+  import { myComputer, openComputer } from '$lib/computerChatsLive';
 
   export let friendsOpenRequest = 0;
   export let messagesOpenRequest = 0;
@@ -61,6 +62,16 @@
   let friendQuery = '';
   let searchInput: HTMLInputElement | null = null;
 
+
+  /** The person has connected a computer of their own (Settings › My AI). */
+  let hasComputer = false;
+  $: if ($currentUser?.dbUserId && $connected) void myComputer().then((name) => { hasComputer = name !== null; });
+
+  function openMyComputer() {
+    selectTab('messages');
+    layoutStore.closeCenterDm();
+    openComputer();
+  }
 
   onMount(() => {
     const stopSync = startFriendshipSync();
@@ -540,6 +551,15 @@
     {/if}
 
     <div class="dm-hub-scroll">
+      {#if hasComputer && !batchMode && !hubQuery.trim()}
+        <button type="button" class="dm-hub-conversation dm-hub-computer" on:click={openMyComputer}>
+          <span class="dm-hub-avatar-wrap" aria-hidden="true"><span class="dm-hub-stamp"><Icon name="monitor" size={18} /></span></span>
+          <span class="dm-hub-body">
+            <span class="dm-hub-top"><span class="dm-hub-name">{$_('computer_chats.title')}</span></span>
+            <span class="dm-hub-bottom"><span class="dm-hub-preview">{$_('computer_chats.row_hint')}</span></span>
+          </span>
+        </button>
+      {/if}
       {#if listChannels.length === 0}
         <!-- The masthead's "New message" is this view's one primary, so these actions are default buttons. -->
         <EmptyState
