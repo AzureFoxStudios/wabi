@@ -56,3 +56,24 @@ test('wiki citations wait for the right room and cannot jump servers or traverse
  await Promise.resolve();
  expect(opened).toHaveLength(1);
 });
+
+test('a Discussion concept opens exactly one Gallery work in a visible project', async () => {
+ const target = {kind:'gallery_work' as const, channelId:'ch_4', workId:'album-alb_3-item-item_1'};
+ const url = '?wabiNav=gallery_work&channelId=ch_4&workId=album-alb_3-item-item_1';
+ expect(parseWabiNavFromSearch(url)).toEqual(target);
+ expect(parseWabiNavFromSearch(url + '%2Fother')).toBeNull();
+ expect(parseWabiNavFromSearch(url.replace('ch_4',''))).toBeNull();
+ opened.length = 0;
+ channels.set([{id:'ch_4', type:'text'}, {id:'other', type:'planning'}]);
+ applyWabiNavTarget(target);
+ await Promise.resolve();
+ expect(opened).toEqual([]);
+ channels.set([{id:'ch_4', type:'planning'}]);
+ await Promise.resolve();
+ channels.set([{id:'ch_4', type:'planning'}]);
+ expect(opened).toEqual([target]);
+ applyWabiNavTarget(target);
+ server = 'https://switched.test';
+ await Promise.resolve();
+ expect(opened).toHaveLength(1);
+});

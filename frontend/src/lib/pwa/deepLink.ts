@@ -1,7 +1,7 @@
 /**
  * Deep-link targets from push notifications / notification clicks.
  */
-import { loreLineRange, wikiNavigation } from '$lib/forumReferences';
+import { galleryNavigation, loreLineRange, readShareLink, wikiNavigation } from '$lib/forumReferences';
 import { channels } from '$lib/channelStore';
 import { get } from 'svelte/store';
 import { getServerUrl } from '$lib/serverUrl';
@@ -16,6 +16,9 @@ import { toast } from '$lib/toast';
 import { _ } from '$lib/i18n';
 
 export type WabiNavTarget =
+	| { kind: 'gallery_work'; channelId: string; workId: string }
+	| { kind: 'forum_post'; channelId: string; postId: string }
+	| { kind: 'place'; placeId: string }
 	| { kind: 'wiki_page'; channelId: string; pageId: string }
 	| { kind: 'lore_file'; channelId: string; filePath: string; lines?: { start: number; end: number } }
 	| { kind: 'channel'; channelId: string; messageId?: string }
@@ -28,6 +31,7 @@ export function parseWabiNavFromSearch(search: string): WabiNavTarget | null {
 	const q = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
 	const kind = q.get('wabiNav');
 	if (!kind) return null;
+	if (kind === 'gallery_work') return galleryNavigation(q);
 	if (kind === 'wiki_page') return wikiNavigation(q);
 	if (kind === 'lore_file') { const channelId = q.get('channelId'), filePath = q.get('path'); return channelId && filePath && !filePath.split('/').includes('..') ? {kind, channelId, filePath, ...loreLineRange(q.get('lines'))} : null; }
 	if (kind === 'channel') {
@@ -76,9 +80,23 @@ export function parseWabiNavFromData(data: Record<string, unknown> | null | unde
 	return null;
 }
 
+/** What a link can name inside a room, and the kinds of room that show it: its own, or a Project. */
+const ROOMS_WITH = {
+	gallery_work: ['gallery', 'planning', 'lore'],
+	forum_post: ['forum', 'planning', 'lore'],
+	wiki_page: ['wiki', 'planning', 'lore'],
+	lore_file: ['lore']
+};
+type InsideRoom = Extract<WabiNavTarget, { kind: keyof typeof ROOMS_WITH }>;
+const isInsideRoom = (target: WabiNavTarget): target is InsideRoom => target.kind in ROOMS_WITH;
+
 export function applyWabiNavTarget(target: WabiNavTarget): void {
 	if (!browser) return;
-	if (target.kind === 'lore_file' || target.kind === 'wiki_page') {
+	if (target.kind === 'place') {
+		void navigateToRef(target).catch(() => {});
+		return;
+	}
+	if (isInsideRoom(target)) {
   // A copied link may arrive before the authenticated channel snapshot.
   const server = getServerUrl();
   let complete = false;
@@ -86,8 +104,7 @@ export function applyWabiNavTarget(target: WabiNavTarget): void {
   stop = channels.subscribe(list => {
    if (complete) return;
    if (getServerUrl() !== server) { complete = true; queueMicrotask(() => stop()); return; }
-   if (!list.some(channel => channel.id === target.channelId && (target.kind === 'wiki_page'
-     ? ['wiki', 'planning', 'lore'].includes(channel.type ?? '') : channel.type === 'lore'))) return;
+   if (!list.some(channel => shows(channel, target))) return;
    complete = true;
    queueMicrotask(() => { stop(); if (getServerUrl() === server) void navigateToRef(target).catch(() => {}); });
   });
@@ -138,9 +155,17 @@ let waiting: WabiNavTarget | null = null;
 /** Go to a place now, or as soon as the app is there to show it; the last one asked for wins. */
 export function askForPlace(target: WabiNavTarget): void {
 	noteAskedPlace();
-	if (shellReady) applyWabiNavTarget(target);
-	else waiting = target;
+	if (!shellReady) waiting = target;
+	// A message can come from a room so new that the list lacks it; what a link names is in a listed one.
+	else if (isInsideRoom(target) && !hasRoom(target)) toast(get(_)('messages.jump.no_room'));
+	else applyWabiNavTarget(target);
 }
+
+const shows = (channel: { id: string; type?: string }, target: InsideRoom): boolean =>
+	channel.id === target.channelId && ROOMS_WITH[target.kind].includes(channel.type ?? '');
+const hasRoom = (target: WabiNavTarget): boolean =>
+	!('channelId' in target) ||
+	get(channels).some((channel) => (isInsideRoom(target) ? shows(channel, target) : channel.id === target.channelId));
 
 /** The main screen is there: open what was asked for while it was loading. */
 export function startAskedPlaces(): () => void {
@@ -152,25 +177,42 @@ export function startAskedPlaces(): () => void {
 		const target = waiting;
 		waiting = null;
 		if (!target) return;
-		if ((target.kind === 'channel' || target.kind === 'dm') && !get(channels).some((channel) => channel.id === target.channelId)) {
+		if (!hasRoom(target)) {
 			toast(get(_)('messages.jump.no_room'));
 			return;
 		}
 		applyWabiNavTarget(target);
 	});
-	return () => { stop(); shellReady = false; waiting = null; };
+	document.addEventListener('click', openPressedLink);
+	return () => { stop(); document.removeEventListener('click', openPressedLink); shellReady = false; waiting = null; };
+}
+
+/** A copied link of this server, pressed in the app, opens here and not in a second copy of the app. */
+function openPressedLink(event: MouseEvent): void {
+	if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+	const link = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
+	if (!link || link.origin !== new URL(getServerUrl() || window.location.origin).origin) return;
+	const target = readShareLink(new URL(link.href));
+	if (!target) return;
+	event.preventDefault();
+	askForPlace(target);
 }
 
 export function consumeWabiNavFromLocation(): WabiNavTarget | null {
 	if (!browser) return null;
-	const target = parseWabiNavFromSearch(window.location.search);
+	const shared = readShareLink(new URL(window.location.href));
+	const target = shared ?? parseWabiNavFromSearch(window.location.search);
 	if (!target) return null;
 	try {
 		const url = new URL(window.location.href);
-		['wabiNav', 'channelId', 'messageId', 'callId', 'id', 'section', 'path', 'pageId'].forEach((k) =>
+		if (shared) {
+			url.pathname = '/';
+			url.searchParams.delete('ref');
+		}
+		['wabiNav', 'channelId', 'messageId', 'callId', 'id', 'section', 'path', 'pageId', 'workId'].forEach((k) =>
 			url.searchParams.delete(k)
 		);
-		window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+		window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
 	} catch {
 		/* ignore */
 	}

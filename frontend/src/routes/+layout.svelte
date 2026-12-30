@@ -62,10 +62,13 @@
 	// The document shell covers every URL, but only the workspace page owns
 	// session/bootstrap readiness. Reveal standalone pages and route errors
 	// after they mount, including navigation away from a pending workspace.
-	afterNavigate(() => {
+	afterNavigate(({ type }) => {
 		if ($page.route.id !== '/' || $page.error) {
 			window.dispatchEvent(new CustomEvent('wabi:boot-hide'));
 		}
+		// A link into the app that was followed inside it. The one it was opened with is read in onMount.
+		const place = type === 'enter' ? null : consumeWabiNavFromLocation();
+		if (place) askForPlace(place);
 	});
 
 let relayInitTimer: ReturnType<typeof setTimeout> | null = null;

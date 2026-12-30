@@ -107,7 +107,7 @@
 				window.__wabiFetchText = () => Promise.all(words.app.map(bring));
 				// The sign-in page calls this when somebody starts to type there.
 				window.__wabiFetchApp = () => Promise.all([...files.app, ...words.app].map(bring));
-				if (location.pathname !== '/') return;
+				if (!/^\/(?:c\/.*)?$/.test(location.pathname)) return; // the app itself, or a copied link into it
 				// The door first: it opens the live connection while the others are still arriving.
 				for (const href of new Set([...files.door, ...words.door])) ask(href);
 				if (signedIn) window.__wabiFetchApp().catch(() => {});
