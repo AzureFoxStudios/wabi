@@ -73,7 +73,50 @@ describe('DM conversations: truthful privacy, no raw errors, no jargon', () => {
 			expect(template).not.toContain('New messages encrypted');
 			expect(source).toContain('dmSendGate(e2eeStatus, missingDeviceLabel, aiWords)');
 		});
+
+		test(`${name} starts another conversation without the last one's error`, () => {
+			const onSwitch = [...source.matchAll(/^([ \t]*)\$: if \(channelId\b.*\{\n([^]*?)\n\1\}/gm)].map((match) => match[2]).join('\n');
+			expect(onSwitch).toContain('e2eeError = null;');
+		});
+
+		// "Readable by default" acts without a click. With one busy flag per conversation a switch re-runs it,
+		// and for a moment the status in hand is still that of the conversation before.
+		test(`${name} settles a pause only on the status of the conversation on screen`, () => {
+			expect(source.match(/settleGateAutomatically\((?!status:)[^,]*/g)).toEqual(['settleGateAutomatically(statusChannelId === channelId ? e2eeStatus : null']);
+			expect(source).toMatch(/statusChannelId = (\w+);\s*e2eeStatus = cachedE2eeStatus\(\1\)/);
+			expect(source).not.toMatch(/e2eeBusy = (true|false)/);
+		});
+
+		test(`${name} brings what this person sends into view, and keeps the newest message there`, () => {
+			expect(source).toMatch(/isOwnMessage\(newest, \$currentUser\)[^\n]*followLatest = true;/);
+			expect(template).toContain('use:followGrowth={() => followLatest}');
+			expect(template).toContain('canWrite={!sendGate}');
+		});
+
+		test(`${name} says what stands around the messages in the language of the app`, () => {
+			expect(template.match(/\b(?:text|label|triggerLabel|heading|aria-label|title|placeholder|emptyStateActionLabel)="[^"{]*[A-Za-z]{2}[^"{]*"/g)).toBeNull();
+			expect(template.match(/[>}]\s*[A-Z][a-z]+ ?[a-z]*[^<>{}=]*(?=[<{])/g)).toBeNull();
+			for (const helper of ['dmRetentionOptions', 'dmRetentionPhrase', 'dmRetentionControlLabel']) {
+				for (const [call] of source.matchAll(new RegExp(`${helper}\\([^)]*\\)`, 'g'))) expect(call).toContain('$_');
+			}
+		});
+
+		test(`${name} can ask for a payment and quote a name`, () => {
+			expect(template).toContain('onOpenPaymentSheet={openPaymentSheet}');
+			expect(template).not.toContain('onQuickMention={() => {}}');
+		});
 	}
+
+	test('"Request payment" from the People list is taken up by the conversation in the middle', () => {
+		const view = read('../lib/components/DmConversationView.svelte');
+		expect(view).toMatch(/takePaymentLaunch\(paymentLaunchStep\(\$pendingConversationPaymentLaunch, isGroup \? null : otherUser, \$paymentAccessStore\)\)/);
+		expect(read('../lib/components/MainLayout.svelte')).toMatch(/<DmConversationView context="center"[^>]*on:openSettings=/);
+	});
+
+	test('the old wallpaper can be switched off where it is drawn', () => {
+		const panel = read('../lib/components/DMMessageView.svelte');
+		if (panel.includes('lineDmAddonStore')) expect(panel).toContain('setLineDmAddonEnabled(!$lineDmAddonStore.enabled)');
+	});
 
 	test('the center-stage header carries the seal chip from PrivacyBadge, with call actions', () => {
 		const view = templateOf(read('../lib/components/DmConversationView.svelte'));

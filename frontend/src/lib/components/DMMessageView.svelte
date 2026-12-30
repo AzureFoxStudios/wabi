@@ -13,15 +13,16 @@
 	import { openMediaAlbumsSurface } from '$lib/mediaAlbumsWorkspace';
 	import { afterUpdate, createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
 	import { get } from 'svelte/store';
-	import { getAuthToken } from '$lib/authSession';
 	import { _ } from '$lib/i18n';
 	import { cachedE2eeStatus, chooseServerReadable, prepareNewConversationEncryption, rekeyE2ee, turnOnE2ee } from '$lib/dm/dmE2eeState';
 	import { aiAccountsToLeaveOut, aiAccountsWithoutKey, peopleWaitedFor } from '$lib/dm/aiAccountsInEncryption';
 	import { confirmAction } from '$lib/confirm';
 	import type { E2eeRoomStatus } from '$lib/e2ee';
-	import { getLineDmResolvedProfile, lineDmAddonStore } from '$lib/lineDmAddon';
+	import { getLineDmResolvedProfile, lineDmAddonStore, setLineDmAddonEnabled } from '$lib/lineDmAddon';
 	import { openPreferredMapSurface } from '$lib/mapWorkspace';
-	import { paymentAccessStore } from '$lib/payments/paymentAccessStore';
+	import { followGrowth } from '$lib/actions/followGrowth';
+	import { isOwnMessage } from '$lib/messageDelivery';
+	import { paymentAccessStore, refreshPaymentAccess } from '$lib/payments/paymentAccessStore';
 	import { channelMessagesStore, channelHasNewerHistory, channelMissedMessages, channels, currentUser, users, serverMembers, getSocket, joinChannel, loadHistory, loadLatestHistory, markChannelAsRead, updateChannelSettings, type Channel, type Message, type User } from '$lib/socket';
 	import { missingDeviceParticipantLabel } from '$lib/dmPresentation';
 	import { showToast } from '$lib/toast';
@@ -44,7 +45,7 @@
 	import { formatTypingUsers } from './chat/typing';
 	import { channelPaneInTransition, channelPaneOutTransition } from './chat/transitions';
 	import SharedConversationNotes from './SharedConversationNotes.svelte';
-	import PaymentSheet from '$lib/payments/PaymentSheet.svelte';
+	import ConversationPayment, { type PaymentPrefill } from '$lib/payments/ConversationPayment.svelte';
 
 	export let channelId: string;
 	export let otherUser: User;
@@ -66,13 +67,15 @@
 	let isTextareaFocused = false;
 	let showNotes = false;
 	let notesMounted = false;
-	let paymentSheetOpen = false;
-	let paymentSheetOpenSeed = 0;
-	let paymentPrefill: { amountInput?: string | null; description?: string | null; customerRef?: string | null } = {};
+	let paymentSheet: ConversationPayment;
 	let joinedChannelId = '';
 	let statusChannelId = '';
 	let e2eeStatus: E2eeRoomStatus | null = null;
-	let e2eeBusy = false;
+	/** Conversations with an encryption request on its way, so that a slow answer for one does not hold the buttons of the next. */
+	let busyChannels: string[] = [];
+	$: e2eeBusy = busyChannels.includes(channelId);
+	const startBusy = (id: string) => { busyChannels = [...busyChannels, id]; };
+	const endBusy = (id: string) => { busyChannels = busyChannels.filter((entry) => entry !== id); };
 	let e2eeChecking = false;
 	let e2eeError: DmActionError | null = null;
 	let mounted = true;
@@ -85,7 +88,7 @@
 
 	$: activeChannel = $channels.find((entry) => entry.id === channelId) || channel;
 	$: isGroup = activeChannel?.type === 'group';
-	$: displayName = isGroup ? activeChannel?.name || 'Group message' : otherUser?.username || 'Direct message';
+	$: displayName = isGroup ? activeChannel?.name || $_('dmconv.group_message') : otherUser?.username || $_('dm_hub.recipient_unavailable');
 	// Reading back, as in a community room: this view has rows of its own (historyView.ts). A live
 	// conversation keeps nothing to page through.
 	const historyReader = createHistoryReader({
@@ -106,7 +109,7 @@
 	// The control shows the server-confirmed lifetime: a choice that fails to save snaps back.
 	let retentionValue = '';
 	$: retentionValue = selectedRetention;
-	const retentionOptions = dmRetentionOptions();
+	$: retentionOptions = dmRetentionOptions($_);
 	let retentionItems: MenuEntry[] = [];
 	$: retentionItems = retentionOptions.map((option) => ({
 		id: `kept-${option.value || 'forever'}`,
@@ -128,12 +131,12 @@
 		if (autoGateTried.has(key)) return;
 		autoGateTried.add(key);
 		if (action === 'rekey') {
-			void updateEncryptionKeys().then(() => { if (!e2eeError) showToast('Encryption keys were updated for this conversation’s current devices.', 'info'); });
+			void updateEncryptionKeys().then(() => { if (!e2eeError) showToast($_('dmconv.keys_updated'), 'info'); });
 		} else {
 			void useServerReadable();
 		}
 	}
-	$: settleGateAutomatically(e2eeStatus, e2eeBusy, $dmAutoUpdateKeys, $dmReadableByDefault);
+	$: settleGateAutomatically(statusChannelId === channelId ? e2eeStatus : null, e2eeBusy, $dmAutoUpdateKeys, $dmReadableByDefault);
 
 	// Both flags are named here, so the buttons re-render when a request ends or fails.
 	$: gateActions = (sendGate?.actions ?? []).map((action) => dmGateActionView(action, { checking: e2eeChecking, busy: e2eeBusy }));
@@ -142,10 +145,12 @@
 	let toolItems: MenuEntry[] = [];
 	$: toolItems = [
 		...(pinnedMessages.length ? [{ id: 'pins', label: $_('pinned.summary.title'), icon: 'pin', hint: String(pinnedMessages.length), onSelect: () => { showPins = true; } } as MenuEntry] : []),
-		{ id: 'map', label: 'Open map', icon: 'map', onSelect: () => void openPreferredMapSurface() },
-		{ id: 'pay', label: 'Request a payment', icon: 'send', disabled: !paymentButtonEnabled, hint: paymentButtonEnabled ? undefined : 'Registered accounts only', onSelect: () => openPaymentSheet() },
+		{ id: 'map', label: $_('dmconv.open_map'), icon: 'map', onSelect: () => void openPreferredMapSurface() },
+		...(paymentButtonEnabled ? [{ id: 'pay', label: $_('ulist.menu_request_payment'), icon: 'send', onSelect: () => openPaymentSheet() } as MenuEntry] : []),
+		// Only somebody who once set a wallpaper has one; it is drawn behind every private chat in this panel.
+		...(lineDmProfile.wallpaperUrl ? [{ id: 'wallpaper', label: $_('dmconv.wallpaper'), icon: 'image', role: 'menuitemcheckbox', checked: $lineDmAddonStore.enabled, onSelect: () => setLineDmAddonEnabled(!$lineDmAddonStore.enabled) } as MenuEntry] : []),
 		...(canEncrypt
-			? [{ id: 'encrypt', label: e2eeBusy ? 'Turning on…' : 'Turn on experimental encryption', icon: 'lock', seal: true, disabled: e2eeBusy, keepCase: true, onSelect: () => void chooseEncryption() } as MenuEntry]
+			? [{ id: 'encrypt', label: e2eeBusy ? $_('dmconv.turning_on') : $_('dmconv.turn_on_encryption'), icon: 'lock', seal: true, disabled: e2eeBusy, keepCase: true, onSelect: () => void chooseEncryption() } as MenuEntry]
 			: [])
 	];
 
@@ -162,7 +167,10 @@
 		else void loadE2eeStatus(channelId, { reportFailure: true });
 	}
 
-	$: paymentButtonEnabled = Boolean($currentUser?.dbUserId) && Boolean(getAuthToken()) && $paymentAccessStore.loaded && $paymentAccessStore.canCreate;
+	$: paymentButtonEnabled = Boolean($currentUser?.dbUserId) && $paymentAccessStore.canCreate;
+	// Asked at most once a session: a channel has usually asked already.
+	$: if ($currentUser?.dbUserId && !$paymentAccessStore.loaded) void refreshPaymentAccess();
+	const openPaymentSheet = (prefill: PaymentPrefill = {}) => void paymentSheet?.show(prefill);
 	$: lineDmProfile = getLineDmResolvedProfile(channelId, $lineDmAddonStore);
 	$: missingDeviceLabel = missingDeviceParticipantLabel(peopleWaitedFor(e2eeStatus), [...$serverMembers, ...$users]);
 	// AI accounts get no key. Before encryption is on a person is told so and decides (`aiToLeaveOut`);
@@ -208,9 +216,9 @@
 	}
 
 	async function useServerReadable(): Promise<void> {
-		if (!channelId || e2eeBusy) return;
+		if (!channelId || busyChannels.includes(channelId)) return;
 		const targetChannelId = channelId;
-		e2eeBusy = true;
+		startBusy(targetChannelId);
 		e2eeError = null;
 		try {
 			const status = await chooseServerReadable(targetChannelId);
@@ -218,14 +226,14 @@
 		} catch (error) {
 			if (mounted && channelId === targetChannelId) e2eeError = failed('server-readable', error);
 		} finally {
-			if (mounted) e2eeBusy = false;
+			endBusy(targetChannelId);
 		}
 	}
 
 	async function updateEncryptionKeys(): Promise<void> {
-		if (!channelId || e2eeBusy) return;
+		if (!channelId || busyChannels.includes(channelId)) return;
 		const targetChannelId = channelId;
-		e2eeBusy = true;
+		startBusy(targetChannelId);
 		e2eeError = null;
 		try {
 			const status = await rekeyE2ee(targetChannelId);
@@ -236,7 +244,7 @@
 		} catch (error) {
 			if (mounted && channelId === targetChannelId) e2eeError = failed('rekey', error);
 		} finally {
-			if (mounted) e2eeBusy = false;
+			endBusy(targetChannelId);
 		}
 	}
 
@@ -251,16 +259,6 @@
 		if (mounted) retentionValue = dmRetentionChoice(get(channels).find((entry) => entry.id === id) ?? activeChannel);
 	}
 
-	function openPaymentSheet(prefill: { amountInput?: string | null; description?: string | null; customerRef?: string | null } = {}): void {
-		if (!paymentButtonEnabled) {
-			showToast('Sign in with a registered account to create payments.', 'warning');
-			return;
-		}
-		paymentPrefill = prefill;
-		paymentSheetOpenSeed += 1;
-		paymentSheetOpen = true;
-	}
-
 	/** The button in the header: with an AI account here the person first reads what it loses. */
 	async function chooseEncryption(): Promise<void> {
 		const [told, words, targetChannelId] = [aiToLeaveOut, aiWords, channelId];
@@ -269,9 +267,9 @@
 	}
 
 	async function enableE2ee(withoutAiAccounts: number[] = []): Promise<void> {
-		if (e2eeBusy || !channelId) return;
+		if (!channelId || busyChannels.includes(channelId)) return;
 		const targetChannelId = channelId;
-		e2eeBusy = true;
+		startBusy(targetChannelId);
 		e2eeError = null;
 		try {
 			const status = await turnOnE2ee(targetChannelId, withoutAiAccounts);
@@ -281,7 +279,7 @@
 		} catch (error) {
 			if (mounted && channelId === targetChannelId) e2eeError = failed('enable', error);
 		} finally {
-			if (mounted) e2eeBusy = false;
+			endBusy(targetChannelId);
 		}
 	}
 
@@ -322,6 +320,8 @@
 	afterUpdate(() => {
 		const newest = messages.at(-1);
 		const nextKey = `${channelId}:${messages.length}:${newest?.id || ''}`;
+		// What this person sends is shown to them, also from further up.
+		if (nextKey !== lastMessageKey && lastMessageKey.startsWith(`${channelId}:`) && newest?.deliveryState && isOwnMessage(newest, $currentUser) && !$channelHasNewerHistory[historyKey]) followLatest = true;
 		// Also when nothing was added: an encrypted message gets its height when it is opened.
 		if (messages !== lastMessages && followLatest) void tick().then(() => { if (followLatest && messagesContainer) messagesContainer.scrollTop = messagesContainer.scrollHeight; });
 		lastMessages = messages;
@@ -377,22 +377,22 @@
 	<div class="dm-conversation-tools">
 		<div class="dm-tool-row">
 			{#if activeChannel}
-				<Tooltip text="Applies to new messages. Earlier messages keep their own lifetime." placement="bottom">
-					<Menu items={retentionItems} label="Keep new messages for" triggerLabel={dmRetentionControlLabel(retentionValue)} class="w-select dm-tool-kept" heading="Keep new messages for">
-						<Icon name="clock" size={14} /><span class="w-select__value">{dmRetentionPhrase(retentionValue)}</span><Icon name="chevDown" size={16} />
+				<Tooltip text={$_('dmconv.apply_lifetime')} placement="bottom">
+					<Menu items={retentionItems} label={$_('dmconv.keep_new_for')} triggerLabel={dmRetentionControlLabel(retentionValue, $_)} class="w-select dm-tool-kept" heading={$_('dmconv.keep_new_for')}>
+						<Icon name="clock" size={14} /><span class="w-select__value">{dmRetentionPhrase(retentionValue, $_)}</span><Icon name="chevDown" size={16} />
 					</Menu>
 				</Tooltip>
 			{/if}
 			<span class="dm-tool-spacer"></span>
 			<button type="button" class="w-btn w-btn--quiet w-btn--sm dm-tool-notes" aria-pressed={showNotes} on:click={toggleSharedNotes}>
-				<Icon name="note" size={14} />Shared notes
+				<Icon name="note" size={14} />{$_('shared_notes.title')}
 			</button>
-			<Menu items={toolItems} label="Conversation tools" triggerLabel="More tools" class="w-ibtn w-ibtn--sm" align="end" heading={displayName}>
+			<Menu items={toolItems} label={$_('dmconv.tools')} triggerLabel={$_('dmconv.tools')} class="w-ibtn w-ibtn--sm" align="end" heading={displayName}>
 				<Icon name="more" size={16} />
 			</Menu>
 		</div>
 		{#if waitingForDevices}
-			<p class="dm-tool-wait" role="status">Encryption starts when {missingDeviceLabel || 'every participant'} {missingDeviceLabel.includes(',') ? 'have' : 'has'} an updated device. Until then new messages stay server-readable.</p>
+			<p class="dm-tool-wait" role="status">{$_('dmconv.encryption_wait', { values: { who: missingDeviceLabel || $_('dmconv.every_participant'), verb: missingDeviceLabel.includes(',') ? $_('dmconv.verb_have') : $_('dmconv.verb_has') } })}</p>
 		{/if}
 		{#if aiWithoutKey.length}
 			<p class="dm-tool-wait dm-ai-without-key" role="status">{$_('dmconv.ai_after', { values: { names: aiNames } })}</p>
@@ -402,7 +402,7 @@
 	<div class="dm-conversation-content" class:with-notes={showNotes}>
 		<div class="dm-conversation-main" use:fileDropZone={fileDrop}>
 			{#if isDraggingFiles}<FileDropOverlay />{/if}
-			<div class="dm-conversation-messages" bind:this={messagesContainer} on:scroll={handleScroll}>
+			<div class="dm-conversation-messages" bind:this={messagesContainer} on:scroll={handleScroll} use:followGrowth={() => followLatest}>
 				<ChatMessagesPane
 					currentChannel={channelId}
 					messageDomScope="dm-right"
@@ -420,8 +420,9 @@
 					fullHistorySearchStatus=""
 					visibleTypingUsers={[]}
 					emptyStateIcon={isGroup ? '◎' : '@'}
-					emptyStateSubtitle={isGroup ? 'Start the conversation with your group.' : `Start a conversation with ${displayName}.`}
-					emptyStateActionLabel="Write a message"
+					emptyStateSubtitle={isGroup ? $_('dmconv.group_empty', { values: { names: activeChannel?.name || $_('dm.this_group') } }) : $_('dmconv.messaging', { values: { name: displayName } })}
+					emptyStateActionLabel={$_('dmconv.send_message')}
+					canWrite={!sendGate}
 					{channelPaneInTransition}
 					{channelPaneOutTransition}
 					formatTypingUsers={(names: string[]) => formatTypingUsers(names)}
@@ -439,16 +440,18 @@
 				</button>
 			{/if}
 			<div class="dm-conversation-composer" class:gated={Boolean(sendGate)}>
-				{#if channelId}<AlbumsAgreement {channelId} variant="notice" onOpenAlbums={openMediaAlbumsSurface} />{/if}
+				<!-- One notice at a time: a failed action comes before the albums request, as in the middle. -->
 				{#if e2eeError && !(sendGate?.kind === 'checking' && e2eeError.action === 'check')}
 					<div class="w-notice dm-notice" role="alert">
 						<Icon name="alert" size={16} />
 						<p class="w-notice__title">{e2eeError.title}</p>
 						<p class="w-notice__text">{e2eeError.text}</p>
 						<div class="w-notice__actions">
-							<button type="button" class="w-ibtn w-ibtn--sm" aria-label="Dismiss" on:click={() => (e2eeError = null)}><Icon name="x" size={16} /></button>
+							<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('common.dismiss')} on:click={() => (e2eeError = null)}><Icon name="x" size={16} /></button>
 						</div>
 					</div>
+				{:else if channelId}
+					<AlbumsAgreement {channelId} variant="notice" onOpenAlbums={openMediaAlbumsSurface} />
 				{/if}
 				{#if !sendGate}
 				{#key `${$currentUser?.dbUserId || $currentUser?.id || ''}:${channelId}`}
@@ -497,21 +500,15 @@
 
 {#if showPins}<PinnedMessagesModal bind:isOpen={showPins} {channelId} {historyKey} name={displayName} />{/if}
 
-<PaymentSheet
-	isOpen={paymentSheetOpen}
-	openSeed={paymentSheetOpenSeed}
-	initialAmountInput={paymentPrefill.amountInput}
-	initialDescription={paymentPrefill.description}
-	initialCustomerRef={paymentPrefill.customerRef}
-	defaultChannelId={channelId}
-	defaultTargetLabel={isGroup ? displayName : `DM with ${displayName}`}
-	defaultTargetKind={isGroup ? 'group' : 'dm'}
-	onClose={() => { paymentSheetOpen = false; }}
-	onManageConnections={() => {
-		paymentSheetOpen = false;
-		dispatch('openSettings', { paymentSurface: 'connections' });
-	}}
-/>
+{#key channelId}
+	<ConversationPayment
+		bind:this={paymentSheet}
+		{channelId}
+		label={isGroup ? displayName : $_('qrp.conv_with', { values: { name: displayName } })}
+		kind={isGroup ? 'group' : 'dm'}
+		onManageConnections={() => dispatch('openSettings', { paymentSurface: 'connections' })}
+	/>
+{/key}
 
 <style>
 	/* DMs companion conversation (§7.21, §8.10). Roles, type tokens and kit classes only. */

@@ -17,7 +17,7 @@
 	import { closedDmNotices } from '$lib/dm/dmClosedNotices';
 	import { openMediaAlbumsSurface } from '$lib/mediaAlbumsWorkspace';
 	import { _ } from '$lib/i18n';
-  import { afterUpdate, onDestroy, onMount, tick } from 'svelte';
+  import { afterUpdate, createEventDispatcher, onDestroy, onMount, tick } from 'svelte';
   import { get, writable } from 'svelte/store';
   import { layoutStore } from '$lib/layoutStore';
   import { selectedDmChannelId, dmOtherUser, isMobile } from '$lib/layoutStoreStates';
@@ -57,6 +57,9 @@
   import { isNearMessageBottom } from '$lib/messageViewport';
   import { channelPins, pinnedIn } from '$lib/channelPins';
   import PinnedMessagesModal from './PinnedMessagesModal.svelte';
+  import ConversationPayment, { type PaymentPrefill } from '$lib/payments/ConversationPayment.svelte';
+  import { paymentAccessStore, refreshPaymentAccess } from '$lib/payments/paymentAccessStore';
+  import { clearConversationPaymentLaunch, paymentLaunchStep, pendingConversationPaymentLaunch } from '$lib/payments/paymentLaunch';
   import type { Channel, Message, User } from '$lib/socket-types';
   import { resolveDmOtherUser } from '$lib/dmConversations';
   import { groupRecipientSummary, livePresenceForUser, missingDeviceParticipantLabel } from '$lib/dmPresentation';
@@ -71,6 +74,7 @@
   export let channelIdProp: string | null = null;
   export let otherUserProp: User | null = null;
   export let channelProp: Channel | null = null;
+  const dispatch = createEventDispatcher<{ openSettings: { paymentSurface: 'connections' } }>();
 
   let lastJoinedChannelId = '';
   /** Below a 720px conversation the Shared notes / Group settings words hide (see the
@@ -119,6 +123,7 @@
     showNotes = false;
     notesMounted = false;
     showPins = false;
+    e2eeError = null;
     joinChannel(channelId);
     loadHistory(historyKey, { limit: 50 });
     followLatest = true;
@@ -130,11 +135,11 @@
   // The control shows the server-confirmed lifetime: a choice that fails to save snaps back.
   let retentionValue = '';
   $: retentionValue = selectedRetention;
-  $: retentionWords = dmRetentionPhrase(retentionValue);
+  $: retentionWords = dmRetentionPhrase(retentionValue, $_);
   // The popover's Kept fact only when the room says (never a guessed default).
   $: retentionKnown = Boolean(channel) && channel?.autoDeleteAfter !== undefined;
   $: retentionPolicy = retentionKnown ? (selectedRetention || 'forever') : null;
-  const retentionOptions = dmRetentionOptions();
+  $: retentionOptions = dmRetentionOptions($_);
 
   async function setRetention(value: string): Promise<void> {
     if (!channelId || !channel || value === retentionValue) return;
@@ -195,6 +200,8 @@
 
   // ── E2EE conversation state ──────────────────────────────────────────────
   let e2eeStatus: E2eeRoomStatus | null = null;
+  /** Whose status that is. Right after a switch it is still the last conversation's. */
+  let statusChannelId = '';
 
   // Server unreachable for a few seconds: a 1:1 encrypted DM offers a direct, unsaved chat
   // (lib/directDm, docs/plans/2026-12-01-direct-dm-when-server-down.md). The delay keeps a
@@ -228,7 +235,11 @@
     directChannelId = channelId;
     directOpen = false;
   }
-  let e2eeBusy = false;
+  /** Conversations with an encryption request on its way, so that a slow answer for one does not hold the buttons of the next. */
+  let busyChannels: string[] = [];
+  $: e2eeBusy = Boolean(channelId) && busyChannels.includes(channelId ?? '');
+  const startBusy = (id: string) => { busyChannels = [...busyChannels, id]; };
+  const endBusy = (id: string) => { busyChannels = busyChannels.filter((entry) => entry !== id); };
   let e2eeChecking = false;
   let e2eeError: DmActionError | null = null;
 
@@ -264,12 +275,12 @@
     if (autoGateTried.has(key)) return;
     autoGateTried.add(key);
     if (action === 'rekey') {
-      void updateEncryptionKeys().then(() => { if (!e2eeError) showToast('Encryption keys were updated for this conversation’s current devices.', 'info'); });
+      void updateEncryptionKeys().then(() => { if (!e2eeError) showToast($_('dmconv.keys_updated'), 'info'); });
     } else {
       void useServerReadable();
     }
   }
-  $: settleGateAutomatically(e2eeStatus, e2eeBusy, $dmAutoUpdateKeys, $dmReadableByDefault);
+  $: settleGateAutomatically(statusChannelId === channelId ? e2eeStatus : null, e2eeBusy, $dmAutoUpdateKeys, $dmReadableByDefault);
 
   // An older server-readable room (or one this member chose server-readable) whose devices are
   // all ready can start experimental encryption for new messages.
@@ -302,6 +313,7 @@
       e2eeStatus = null;
       return;
     }
+    statusChannelId = targetChannelId;
     e2eeStatus = cachedE2eeStatus(targetChannelId) ?? null;
     e2eeChecking = true;
     try {
@@ -320,9 +332,9 @@
   }
 
   async function useServerReadable(): Promise<void> {
-    if (!channelId || e2eeBusy) return;
+    if (!channelId || busyChannels.includes(channelId)) return;
     const targetChannelId = channelId;
-    e2eeBusy = true;
+    startBusy(targetChannelId);
     e2eeError = null;
     try {
       const status = await chooseServerReadable(targetChannelId);
@@ -330,14 +342,14 @@
     } catch (error) {
       if (channelId === targetChannelId) e2eeError = failed('server-readable', error);
     } finally {
-      e2eeBusy = false;
+      endBusy(targetChannelId);
     }
   }
 
   async function updateEncryptionKeys(): Promise<void> {
-    if (!channelId || e2eeBusy) return;
+    if (!channelId || busyChannels.includes(channelId)) return;
     const targetChannelId = channelId;
-    e2eeBusy = true;
+    startBusy(targetChannelId);
     e2eeError = null;
     try {
       const status = await rekeyE2ee(targetChannelId);
@@ -348,7 +360,7 @@
     } catch (error) {
       if (channelId === targetChannelId) e2eeError = failed('rekey', error);
     } finally {
-      e2eeBusy = false;
+      endBusy(targetChannelId);
     }
   }
 
@@ -360,9 +372,9 @@
   }
 
   async function enableE2ee(withoutAiAccounts: number[] = []): Promise<void> {
-    if (!channelId || e2eeBusy) return;
+    if (!channelId || busyChannels.includes(channelId)) return;
     const targetChannelId = channelId;
-    e2eeBusy = true;
+    startBusy(targetChannelId);
     e2eeError = null;
     try {
       const status = await turnOnE2ee(targetChannelId, withoutAiAccounts);
@@ -375,7 +387,7 @@
     } catch (error) {
       if (channelId === targetChannelId) e2eeError = failed('enable', error);
     } finally {
-      e2eeBusy = false;
+      endBusy(targetChannelId);
     }
   }
 
@@ -541,7 +553,7 @@
             invitees.set(stableUserId, { stableUserId, username: member.username });
           }
         }
-        await startGroupCall(live, channel.id, channel.name || $_('panels.group'), withVideo, {
+        await startGroupCall(live, channel.id, channel.name || $_('channel_type.group'), withVideo, {
           localDisplayName: $currentUser?.username || $_('dmconv.user_suffix', { values: { brand: brandName } }),
           invitees: Array.from(invitees.values())
         });
@@ -553,6 +565,23 @@
       const refused = callRefusalKey(error);
       showToast(refused ? $_(refused) : dmCallStartError(error, withVideo), 'error');
     }
+  }
+
+  // ── Payments: the composer's menu, "/pay", and "Request payment" from the People list ────────────
+  let paymentSheet: ConversationPayment;
+  const openPaymentSheet = (prefill: PaymentPrefill = {}) => void paymentSheet?.show(prefill);
+  $: paymentButtonEnabled = Boolean($currentUser?.dbUserId) && $paymentAccessStore.canCreate;
+  // Asked at most once a session: a channel has usually asked already.
+  $: if ($currentUser?.dbUserId && !$paymentAccessStore.loaded) void refreshPaymentAccess();
+  $: void takePaymentLaunch(paymentLaunchStep($pendingConversationPaymentLaunch, isGroup ? null : otherUser, $paymentAccessStore));
+  async function takePaymentLaunch(step: ReturnType<typeof paymentLaunchStep>): Promise<void> {
+    if (step === 'none' || step === 'wait') return;
+    clearConversationPaymentLaunch();
+    if (step === 'refuse') showToast($_('payment_sheet.cannot_create'), 'warning');
+    if (step !== 'open') return;
+    // The sheet of this conversation, not of the one that was here a moment ago.
+    await tick();
+    openPaymentSheet();
   }
 
   // Phones keep one bar: row B's tools and the calls move into ⋯.
@@ -647,7 +676,7 @@
       <div class="dm-header-b">
         <p class="dm-header-sub">
           {#if isGroup}
-            <span class="dm-header-kind">{$_('panels.group')}</span>
+            <span class="dm-header-kind">{$_('channel_type.group')}</span>
             <span class="dm-header-detail" title={groupParticipants}>{groupParticipants || ((channel?.members?.length || channel?.memberUsers?.length) ? $_('dmconv.n_members', { values: { count: channel?.members?.length || channel?.memberUsers?.length } }) : $_('dmconv.members_loading'))}</span>
           {:else if otherUser}
             {#if recipientPresenceLabel}
@@ -677,7 +706,7 @@
               <Menu
                 items={retentionItems}
                 label={$_('dmconv.keep_new_for')}
-                triggerLabel={dmRetentionControlLabel(retentionValue)}
+                triggerLabel={dmRetentionControlLabel(retentionValue, $_)}
                 class="w-select dm-header-kept"
                 align="end"
                 heading={$_('dmconv.keep_new_for')}
@@ -769,7 +798,7 @@
         onSearchCurrentQueryInBrowser={() => {}}
         onToggleFullHistorySearchBackfill={() => {}}
         onReply={handleReply}
-        onQuickMention={() => {}}
+        onQuickMention={(message: Message) => chatComposer?.insertQuickMention(message.user)}
         onOpenSettings={() => {}}
         onFocusComposer={() => chatComposer?.focus()}
       />
@@ -819,13 +848,13 @@
       isDMChannel={true}
       channelId={channelId}
       draftSurface={`dm-${context}`}
-      paymentButtonEnabled={false}
+      {paymentButtonEnabled}
       encryptSend={e2eeEnabled}
       e2eeStatus={e2eeStatus}
       bind:replyingTo
       bind:composerVisible
       bind:isTextareaFocused
-      onOpenPaymentSheet={() => {}}
+      onOpenPaymentSheet={openPaymentSheet}
     />
     {/key}
     {:else}
@@ -849,6 +878,17 @@
     {/if}
   </div>
   {#if channelId && showPins}<PinnedMessagesModal bind:isOpen={showPins} {channelId} {historyKey} name={channelDisplayName} />{/if}
+  {#if channelId}
+    {#key channelId}
+      <ConversationPayment
+        bind:this={paymentSheet}
+        {channelId}
+        label={isGroup ? channelDisplayName : $_('qrp.conv_with', { values: { name: channelDisplayName } })}
+        kind={isGroup ? 'group' : 'dm'}
+        onManageConnections={() => dispatch('openSettings', { paymentSurface: 'connections' })}
+      />
+    {/key}
+  {/if}
   {#if directOpen && channelId && directPeerId !== null}
     <DirectDmDialog channelId={channelId} peerUserId={directPeerId} peerName={channelDisplayName} onClose={() => (directOpen = false)} />
   {/if}

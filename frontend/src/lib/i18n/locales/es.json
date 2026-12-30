@@ -5198,6 +5198,7 @@
     "intro_default": "Crea una solicitud de pago no custodial. {brand} no almacena tarjetas ni credenciales bancarias y no mueve el dinero por sí mismo.",
     "loading": "Cargando proveedores de pago...",
     "cannot_create": "Tu cuenta no puede crear pagos en este servidor.",
+    "not_loaded": "El formulario de pago no se cargó. Inténtalo de nuevo.",
     "no_rails": "Aún no hay vías de pago habilitadas en este servidor.",
     "creating_qr": "Creando QR...",
     "creating": "Creando...",
@@ -8749,6 +8750,7 @@
     "video_call_named_blocked": "Videollamada con {name} · {status}",
     "back_to_group_messages": "Volver a los mensajes del grupo",
     "turning_on": "Activando…",
+    "keys_updated": "Se actualizaron las claves de cifrado para los dispositivos actuales de esta conversación.",
     "turn_on_encryption": "Activar cifrado experimental",
     "back_conversations": "Volver a las conversaciones",
     "close_dm": "Cerrar DM",
@@ -8759,6 +8761,7 @@
     "apply_new_messages": "Se aplica a los mensajes nuevos. No verificado de forma independiente.",
     "apply_lifetime": "Se aplica a los mensajes nuevos. Los mensajes anteriores conservan su propia duración.",
     "keep_new_for": "Conservar los mensajes nuevos durante",
+    "change_kept": "{kept}. Cambiar cuánto se conservan los mensajes nuevos",
     "ai_before": "Cuentas de IA aquí: {names}. Si activas el cifrado experimental, siguen en la lista de miembros pero no reciben clave: no pueden leer los mensajes nuevos ni publicar aquí.",
     "ai_choose": "Lo que se envió antes de forma legible por el servidor sigue siendo legible para ellas. El cifrado no se puede volver a desactivar.",
     "ai_after": "Cuentas de IA aquí: {names}. No tienen clave, así que no pueden leer los mensajes cifrados ni publicar aquí.",
@@ -8771,7 +8774,10 @@
     "messaging": "Estás escribiendo a {name}.",
     "send_message": "Enviar un mensaje",
     "jump_latest": "Ir a los mensajes más recientes",
-    "latest": "Último"
+    "latest": "Último",
+    "tools": "Herramientas de la conversación",
+    "open_map": "Abrir mapa",
+    "wallpaper": "Fondo de la conversación"
   },
   "project_tree": {
     "collapse_named": "Contraer {name}",

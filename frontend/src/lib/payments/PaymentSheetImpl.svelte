@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import PaymentSheetBody from './PaymentSheetBody.svelte';
 	import { brandName } from '$lib/branding';
 	import { getAuthToken } from '$lib/authSession';
@@ -106,10 +107,8 @@
 	let activeEvents = $state<PaymentEvent[]>([]);
 	let pollingHandle = $state<number | null>(null);
 	let qrDataUrl = $state('');
-	let accessLoading = $state(false);
 	let accessStatus = $state<PaymentAccessActorStatus | null>(null);
 	let paymentAccountLinks = $state<PaymentAccountLink[]>([]);
-	let accountLinksLoaded = $state(false);
 	let accountLinksLoading = $state(false);
 	let lastAppliedOpenSeed = $state(-1);
 	let accountPreferredRouteKey = $state('');
@@ -358,7 +357,6 @@
 		accountLinksLoading = true;
 		try {
 			paymentAccountLinks = await fetchPaymentAccountLinks(getAuthToken());
-			accountLinksLoaded = true;
 		} catch (error) {
 			actionError = error instanceof Error ? error.message : 'Failed to load saved payment references';
 		} finally {
@@ -367,12 +365,7 @@
 	}
 
 	async function refreshAccessStatus(): Promise<void> {
-		accessLoading = true;
-		try {
-			accessStatus = await fetchPaymentAccessStatus(getAuthToken());
-		} finally {
-			accessLoading = false;
-		}
+		accessStatus = await fetchPaymentAccessStatus(getAuthToken());
 	}
 
 	function stopPolling(): void {
@@ -498,7 +491,6 @@
 	});
 	const unsubscribePaymentAccountLinksRealtime = subscribePaymentRealtimeEvent('payments:account-links-updated', () => {
 		if (!isOpen) return;
-		accountLinksLoaded = false;
 		void loadPaymentAccountLinks();
 	});
 	const unsubscribePaymentAccessRealtime = subscribePaymentRealtimeEvent('payments:access-updated', () => {
@@ -554,35 +546,27 @@
 	});
 
 	$effect(() => {
-		if (isOpen && !providersLoaded) {
-			void loadProviders();
-		}
-	});
-
-	$effect(() => {
 		if (isOpen && openSeed !== lastAppliedOpenSeed) {
 			applyPrefillFromProps();
 			lastAppliedOpenSeed = openSeed;
 		}
 	});
 
+	// All of it is asked for once, as the sheet opens. An effect that waited for the answers asked
+	// again without end where the line refused them.
 	$effect(() => {
-		if (isOpen && !accessStatus && !accessLoading) {
+		if (!isOpen) return;
+		untrack(() => {
+			void loadProviders();
 			void refreshAccessStatus();
-		}
-	});
-
-	$effect(() => {
-		if (isOpen && !accountLinksLoaded && !accountLinksLoading) {
 			void loadPaymentAccountLinks();
-		}
+		});
 	});
 
 	$effect(() => {
 		if (!isOpen) {
 			stopPolling();
 			accessStatus = null;
-			accountLinksLoaded = false;
 			accountRoutePreferenceLoaded = false;
 			lastAppliedOpenSeed = -1;
 		}
