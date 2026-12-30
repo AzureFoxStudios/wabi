@@ -16,7 +16,7 @@ export const create = (page, tool, title, cells = {}) => page.evaluate(async ([t
 		const data = doc.getMap('data');
 		model?.initialize(data);
 		if (!Object.keys(cells).length) return;
-		const { id, sheet } = model.orderedSheets(data)[0], rows = model.axes(sheet, 'rows'), columns = model.axes(sheet, 'columns');
+		const { id, value: sheet } = model.orderedSheets(data)[0], rows = model.axes(sheet, 'rows'), columns = model.axes(sheet, 'columns');
 		for (const [name, typed] of Object.entries(cells)) for (const input of [typed].flat()) model.setCell(data, id, rows[Number(name.slice(1)) - 1].id, columns[name.charCodeAt(0) - 65].id, input, 'fixture', undefined, []);
 	}, tool === 'documents' ? 'markdown' : 'native');
 	const { id } = file;
