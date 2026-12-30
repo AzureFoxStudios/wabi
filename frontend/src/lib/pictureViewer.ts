@@ -11,7 +11,7 @@
  * screen counts as a part of its picture.
  */
 import { Allowance, roomNeeded, STEPS } from './pictureBrake';
-import type { LeftOut } from './pictureWish';
+import { EVERYTHING, type LeftOut } from './pictureWish';
 import { PieceDelay } from './pieceDelay';
 
 /** Nobody's pictures take more than this: there is no limit. */
@@ -50,7 +50,6 @@ const FORGET_AFTER_MS = 300_000;
 /** Pictures that may come: they need so many bytes a second at least, and `without` is what the server leaves out. */
 export interface PictureOffer { need: number; without: readonly LeftOut[] }
 const JUST_SMALL: readonly PictureOffer[] = [{ need: LEAST, without: [] }];
-const NO_PICTURES: readonly LeftOut[] = ['camera', 'screen', 'screen-sound'];
 /** Not even the last offer has room. */
 const NONE = Infinity;
 
@@ -72,8 +71,9 @@ export class PictureViewer {
 	private wentOnAt = -Infinity;
 	private holdFor = HOLD_AT_MOST_MS;
 	private freeSince: number | null = null;
-	/** Which of the offers it is now, and when to try the better one. */
+	/** Which of the offers it is now, which it was before the voices had no room, and when to try the better one. */
 	private at = 0;
+	private before = 0;
 	private tryAt = Infinity;
 	private awayFor = AWAY_MS;
 	private failedAt = -Infinity;
@@ -93,21 +93,22 @@ export class PictureViewer {
 	get away(): boolean { return this.holding && this.at === NONE; }
 
 	/** What this person does without now. */
-	get without(): readonly LeftOut[] { return this.holding ? NO_PICTURES : this.leftOut; }
+	get without(): readonly LeftOut[] { return this.holding ? EVERYTHING : this.leftOut; }
 	/** The same, but for the moment in which nothing comes until the line is free. */
 	get leftOut(): readonly LeftOut[] { return this.offer.without; }
 
 	private get choice(): readonly PictureOffer[] { return this.offers ?? JUST_SMALL; }
 	private get offer(): PictureOffer { return this.choice[Math.min(this.at, this.choice.length - 1)]; }
 
-	/** A piece of a picture. `key`: which one; `at`: its sender's clock, which older apps do not say. */
-	piece(key: string, at: number | undefined, bytes: number, now: number): void {
+	/** A piece of a picture. `key`: which one; `at`: its sender's clock, which older apps do not say. Says how late it came:
+	 *  when nobody knows, it may have waited for any time. */
+	piece(key: string, at: number | undefined, bytes: number, now: number): number {
 		this.came.push({ at: now, bytes, voice: false });
 		this.cameAt = now;
-		if (at === undefined) return;
+		if (at === undefined) return Infinity;
 		let delay = this.delays.get(key);
 		if (!delay) this.delays.set(key, delay = new PieceDelay());
-		delay.came(at, now);
+		return delay.came(at, now);
 	}
 
 	/** A piece of the sound of a shared screen. */
@@ -144,10 +145,12 @@ export class PictureViewer {
 		this.lookedAt = now;
 		if (this.noRoom) {
 			if (!this.wished && !this.away) {
+				this.before = this.at;
 				this.hold(now);
 				this.at = NONE;
 			}
-			this.tryAt = now + HELD_UP_MS; // when the voices have had room for a while, there may be some for a picture
+			// When the voices have had room for as long as they had none, there may be some for a picture.
+			this.tryAt = now + Math.min(HELD_UP_MS, now - this.heldAt);
 			this.awayFor = AWAY_MS;
 		}
 		this.lineLateSince = (lineLate ?? 0) < LATE_MS ? null : this.lineLateSince ?? now;
@@ -194,7 +197,9 @@ export class PictureViewer {
 	private wait(now: number, lineLate: number | null): void {
 		const free = (lineLate ?? 0) < FREE_MS;
 		if (this.away) {
-			if (!this.noRoom && now >= this.tryAt && (free || now >= this.tryAt + AWAY_MS)) this.goOn(now, this.choice.length - 1);
+			if (this.noRoom || now < this.tryAt || (!free && now < this.tryAt + AWAY_MS)) return;
+			// The line stood still for a moment, and that was all: then it is what it was before.
+			this.goOn(now, now - this.heldAt < HELD_UP_MS ? this.before : this.choice.length - 1);
 			return;
 		}
 		this.freeSince = free ? this.freeSince ?? now : null;

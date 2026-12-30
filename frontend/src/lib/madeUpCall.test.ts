@@ -129,9 +129,60 @@ describe('a call over the server', () => {
 			expect(call.hears(ann).mostly).toBeLessThan(150);
 			expect(call.hears(ann).oneInTwenty).toBeLessThan(1_000);
 			expect(call.hears(ann).missed).toBe(0);
-			expect(ann.word('view')).toBe('off');
+			expect(ann.word('pictures')).toBe('off');
 			hangUp();
 		}
+	});
+
+	test('whoever comes into a room on one bar of signal hears it soon, and reads why there are no pictures', async () => {
+		const { ben, cat } = callOf({ ben: {}, cat: {} }, { shared: true });
+		await ben.shows('camera');
+		await cat.shows('camera');
+		go(20);
+		const ann = ben.brings(ONE_BAR); // two whole pictures are on their way to her before her app has said a word
+		go(30);
+		const call = go(60);
+		expect(call.hears(ann).mostly).toBeLessThan(150);
+		expect(call.hears(ann).missed).toBe(0);
+		expect([ann.word('pictures'), ann.word('camera', ben), ann.word('camera', cat)]).toEqual(['off', 'off', 'off']);
+		expect(call.sees(cat, ben)).toMatchObject({ wide: 640 });
+	});
+
+	test('a camera that goes on while somebody does without pictures has its word at once, although nothing of it comes', async () => {
+		const { ann, ben } = callOf({ ann: ONE_BAR, ben: {}, cat: {} });
+		go(20);
+		expect(ann.word('pictures')).toBeNull();
+		await ben.shows('camera');
+		go(5);
+		expect([ann.word('pictures'), ann.word('camera', ben)]).toEqual(['off', 'off']);
+		ben.hides('camera');
+		go(3);
+		expect([ann.word('pictures'), ann.word('camera', ben)]).toEqual([null, null]);
+	});
+
+	test('in a room a line that stands still for a moment has all of its pictures back a few seconds later', async () => {
+		const { ann, ben, cat } = callOf({ ann: { delay: 60 }, ben: {}, cat: {} });
+		await ben.shows('camera');
+		await cat.shows('screen');
+		go(20);
+		ann.down.change(0);
+		go(1.5);
+		ann.down.change(GOOD);
+		go(8);
+		const call = go(10);
+		expect(call.sees(ann, ben).perSecond).toBeGreaterThan(20);
+		expect(call.sees(ann, cat, 'screen').perSecond).toBeGreaterThan(8);
+		expect([ann.word('pictures'), ann.word('cameras'), ann.word('camera', ben), ann.word('screen', cat)]).toEqual([null, null, null, null]);
+	});
+
+	test('whoever was silenced in a room of two is heard by nobody, so the server helps them', async () => {
+		const { ann, ben } = callOf({ ann: { down: 240, delay: 60, listens: true }, ben: {} });
+		await ben.shows('camera');
+		go(20);
+		const call = go(100);
+		expect(call.hears(ann).mostly).toBeLessThan(150);
+		expect(call.hears(ann).oneInTwenty).toBeLessThan(1_000);
+		expect(ann.word('pictures')).toBe('off');
 	});
 
 	test('a server that cannot leave pictures out: in a room they get smaller for everybody, but nobody loses them', async () => {
@@ -153,7 +204,43 @@ describe('a call over the server', () => {
 		const call = go(280); // now and then it is tried again, and each time the words are late for a moment
 		expect(call.hears(ann).mostly).toBeLessThan(150);
 		expect(call.hears(ann).oneInTwenty).toBeLessThan(1_000);
-		expect(ann.word('view')).toBe('off');
+		expect(ann.word('pictures')).toBe('off');
+	});
+
+	test.each(['up', 'down'] as const)('when the way %s gets longer for good, both cameras are soon as they were, and so are the voices', async (way) => {
+		for (const longer of [150, 300]) {
+			const { ann, ben } = callOf({ ann: {}, ben: {} });
+			await ann.shows('camera');
+			await ben.shows('camera');
+			go(20);
+			ann[way].uneven = () => longer;
+			go(30);
+			const call = go(20);
+			for (const [who, whom] of [[ann, ben], [ben, ann]]) {
+				expect(call.sees(who, whom)).toMatchObject({ wide: 640 });
+				expect(call.sees(who, whom).perSecond).toBeGreaterThan(20);
+				expect(who.voice).toBe('full');
+			}
+			hangUp();
+		}
+	});
+
+	test('somebody sends a big file while they talk: their words come late, but they come', async () => {
+		const { ann, ben } = callOf({ ann: { up: 300, delay: 60 }, ben: {} });
+		go(10);
+		ann.up.alsoCarries(3);
+		go(10);
+		expect(go(120).hears(ben).missed).toBeLessThan(30);
+	});
+
+	test.each([100, 50])('a page that stands still is shared with its sound, and there is no room for both (%i kbit/s): the words come on time', async (up) => {
+		const { ann, ben } = callOf({ ann: { up, delay: 60 }, ben: {} });
+		await ann.shows('screen', { perSecond: 0, sound: true });
+		go(20);
+		const { mostly, oneInTwenty, missed } = go(80).hears(ben);
+		expect(mostly).toBeLessThan(150);
+		expect(oneInTwenty).toBeLessThan(1_000);
+		expect(missed).toBeLessThan(4);
 	});
 
 	test('a shared screen with sound on a line that carries both: it moves, and the voice does not wait for it', async () => {

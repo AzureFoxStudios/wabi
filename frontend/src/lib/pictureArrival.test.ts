@@ -2,11 +2,12 @@ import { expect, test } from 'bun:test';
 import { PictureArrival } from './pictureArrival';
 
 /** Pieces of a picture, 20 a second, as long as nothing is overdue. The other end answers each `trip(sent)` ms later, or never.
- *  When they went out, and when one had to wait. */
-function call(ms: number, trip: (sent: number) => number, arrival = new PictureArrival(), from = 0) {
+ *  `talks`: its voice goes on. When they went out, and when one had to wait. */
+function call(ms: number, trip: (sent: number) => number, arrival = new PictureArrival(), from = 0, talks = false) {
 	const went: number[] = [], waited: number[] = [], answers: { at: number; sent: number }[] = [];
 	for (let now = from; now < from + ms; now += 50) {
 		for (const { sent } of answers.filter(({ at }) => at > now - 50 && at <= now)) arrival.came(sent, now);
+		if (talks) arrival.knows();
 		if (arrival.overdue(now)) { waited.push(now); continue; }
 		arrival.went(now);
 		went.push(now);
@@ -41,6 +42,9 @@ test('an app that never says it, or that cannot say it any more, holds nothing u
 	expect(went(0, 1_000)).toBeGreaterThan(15);
 	expect(waited(1_100, 8_000)).toBeGreaterThan(130);
 	expect(waited(8_100, 60_000)).toBe(0);
+	expect(call(60_000, () => Infinity, known(), 0, true).waited(8_100, 60_000)).toBe(0); // its voice says nothing new
+	const later = call(60_000, (sent) => sent < 20_000 || sent > 50_000 ? Infinity : 200, known(), 0, true);
+	expect([later.waited(20_300, 50_000), later.waited(50_000, 60_000) > 100]).toEqual([0, true]); // until it says it once
 });
 
 test('whoever begins anew at the other end is not held up by what the one before never got', () => {

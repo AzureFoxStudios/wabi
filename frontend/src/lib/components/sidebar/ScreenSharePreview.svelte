@@ -1,8 +1,8 @@
 <script lang="ts">
  import { _ } from '$lib/i18n';
  import { screenShares, localScreenStream, localScreenShareSessionId } from '$lib/callingStateStores';
+ import { wabidbRemoteVideoSessions } from '$lib/pictureStreams';
  import { wabidbPictureTrouble } from '$lib/pictureTrouble';
- import { wabidbRemoteVideoSessions } from '$lib/wabidbVideoLane';
  import { nothingToSee, PICTURE_WORDS } from '$lib/callingVideoState';
  import { callSessions } from '$lib/callSessionManager';
  import { portal } from '$lib/actions/portal';

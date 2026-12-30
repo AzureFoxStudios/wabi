@@ -28,14 +28,38 @@ test('one question at a time, and the last wish is the one that counts', () => {
 	expect([asked.length, back]).toEqual([3, ['less']]);
 });
 
-test('a server that never answers is an older one, and is left alone after three questions', () => {
-	const { socket, asked, silent } = server(), wish = new PictureWish(socket, 'channel:room');
-	wish.want([]);
-	silent(); silent();
-	expect([asked.length, wish.can]).toEqual([3, null]);
-	silent();
+test('a server that answers everything but this is an older one: after three questions it hears only now and then what is wanted', () => {
+	jest.useFakeTimers();
+	try {
+		const { socket, asked, does, silent } = server(), wish = new PictureWish(socket, 'channel:room');
+		wish.want(['camera']);
+		silent(); silent();
+		expect([asked.length, wish.can]).toEqual([3, null]);
+		silent();
+		wish.want(['camera']);
+		expect([asked.length, wish.can]).toEqual([3, false]);
+		wish.want([]); // if it does know after all, nothing may stay left out
+		expect(asked.map((one) => one.leaveOut)).toEqual([['camera'], ['camera'], ['camera'], []]);
+		silent();
+		jest.advanceTimersByTime(59_000);
+		expect(asked.length).toBe(4);
+		jest.advanceTimersByTime(1_000);
+		does();
+		expect([asked.length, wish.can]).toEqual([5, true]);
+	} finally { jest.useRealTimers(); }
+});
+
+test('an answer that waits behind the pictures is not missing: only one that was overtaken by a later one is', () => {
+	let read = false;
+	const { socket, asked, does, silent } = server(), wish = new PictureWish(socket, 'channel:room', undefined, () => read);
 	wish.want(['camera']);
-	expect([asked.length, wish.can]).toEqual([3, false]);
+	for (let i = 0; i < 8; i++) silent();
+	expect([asked.length, wish.can]).toEqual([9, null]);
+	read = true;
+	silent(); silent();
+	expect(wish.can).toBe(null);
+	does();
+	expect(wish.can).toBe(true);
 });
 
 test('an answer that got lost on a full line is no answer: it asks again for as long as it takes', () => {

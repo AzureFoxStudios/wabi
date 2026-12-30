@@ -8,91 +8,31 @@
  *  - pictureReceiver.ts puts the pictures of one camera or screen of somebody else in order and paints them,
  *    pictureViewer.ts notices when they are more than this person's own line can take, and pictureWish.ts asks the
  *    server to leave some out. pictureArrival.ts notices at the other end that the line of whoever watches has just got weak.
+ *  - pictureStreams.ts and pictureTrouble.ts hold what the screens show of it. They must not need this file: it comes with a call.
  *  - thinVoice.ts notices when not even the voices have room as they are, and pieceDelay.ts how late the words of the others
  *    come. The lane also stands in a call without pictures: it is the one that knows the line and hears what the others say
  *    about theirs.
  */
 
-import { writable } from 'svelte/store';
 import { lineOf, type CallLine } from './callLine';
-import { ensureVideoCodecGlDisplay } from './mediaCapabilities';
+import { ensureVideoCodecGlDisplay, hasWebCodecs } from './mediaCapabilities';
 import {
   Allowance, PIECE_WORDS, roomFor, roomNeeded, roomUsed, SCREEN_SOUND, shareOf, shareOfEach, stepFor, STEPS, weaknessOf, type PictureWeakness
 } from './pictureBrake';
 import { PictureArrival } from './pictureArrival';
 import { PictureReceiver } from './pictureReceiver';
 import { PictureSender, type PictureSenderHost } from './pictureSender';
+import { setLocalPreview, setWabidbRemoteVideoStream, splitStreamKey, stableUserPrefix, videoStreamKey, type WabidbVideoSource } from './pictureStreams';
 import { tellTrouble, troubledPictures } from './pictureTrouble';
 import { PictureViewer, PLENTY, type PictureOffer } from './pictureViewer';
-import {
-  hasWebCodecs, parseWabidbMediaEnvelope, splitStreamKey, stableUserPrefix, videoStreamKey, WabidbVideoReassembler,
-  type WabidbMediaEnvelope, type WabidbVideoSource
-} from './pictureWire';
-import { PictureWish, type LeftOut } from './pictureWish';
+import { parseWabidbMediaEnvelope, WabidbVideoReassembler, type WabidbMediaEnvelope } from './pictureWire';
+import { EVERYTHING, PictureWish, type LeftOut } from './pictureWish';
 import { VoicesOnTheirWay } from './pieceDelay';
 import type { VoiceShape } from './relayAudioCapture';
 import { voiceRoom, type VoiceRoom } from './thinVoice';
 
+export * from './pictureStreams';
 export * from './pictureWire';
-
-// ============================================================================
-// Public store handles (exposed for UI tiles — not wired into components here)
-// ============================================================================
-
-/**
- * Remote video MediaStreams keyed by `videoStreamKey` (`stableUserId:source`,
- * e.g. "user-2:camera" / "user-3:screen"). Consumers must key through
- * videoStreamKey()/toStableUserKey() — never raw envelope ids.
- */
-export const wabidbRemoteVideoStreams = writable<Map<string, MediaStream>>(new Map());
-/** Session-aware views. The flattened store above remains for legacy surfaces;
- * ownership below ensures removing one call never clears another's same-user
- * feed. Decoders themselves are never shared between sessions. */
-export const wabidbRemoteVideoSessions = writable<Map<string, Map<string, MediaStream>>>(new Map());
-const remoteOwners = new Map<object, { sessionId: string; streams: Map<string, MediaStream> }>();
-const legacyRemoteOwner = {};
-
-/** Whether the LOCAL user currently has any active wabidb outbound video. */
-export const wabidbLocalVideoActive = writable<boolean>(false);
-
-/**
- * Local preview streams keyed by source while the corresponding outbound feed
- * is live ('camera' and/or 'screen').
- */
-export const wabidbLocalPreviewStreams = writable<Map<WabidbVideoSource, MediaStream>>(new Map());
-export const wabidbLocalPreviewSessions = writable<Map<string, Map<WabidbVideoSource, MediaStream>>>(new Map());
-const localOwners = new Map<WabidbVideoLane, Map<WabidbVideoSource, MediaStream>>();
-
-export function setWabidbRemoteVideoStream(streamKey: string, stream: MediaStream | null,
-  owner: object = legacyRemoteOwner, sessionId = ''): void {
-  const entry = remoteOwners.get(owner) ?? { sessionId, streams: new Map<string, MediaStream>() };
-  if (stream) entry.streams.set(streamKey, stream); else entry.streams.delete(streamKey);
-  if (entry.streams.size) remoteOwners.set(owner, entry); else remoteOwners.delete(owner);
-  const all = new Map<string, MediaStream>();
-  const sessions = new Map<string, Map<string, MediaStream>>();
-  for (const entry of remoteOwners.values()) {
-    const session = sessions.get(entry.sessionId) ?? new Map<string, MediaStream>();
-    for (const [key, value] of entry.streams) { all.set(key, value); session.set(key, value); }
-    sessions.set(entry.sessionId, session);
-  }
-  wabidbRemoteVideoSessions.set(sessions);
-  wabidbRemoteVideoStreams.set(all);
-}
-
-function setLocalPreview(owner: WabidbVideoLane, source: WabidbVideoSource, stream: MediaStream | null): void {
-  const entry = localOwners.get(owner) ?? new Map<WabidbVideoSource, MediaStream>();
-  if (stream) entry.set(source, stream); else entry.delete(source);
-  if (entry.size) localOwners.set(owner, entry); else localOwners.delete(owner);
-  const all = new Map<WabidbVideoSource, MediaStream>();
-  const sessions = new Map<string, Map<WabidbVideoSource, MediaStream>>();
-  for (const [lane, entry] of localOwners) {
-    sessions.set(lane.viewSessionId, new Map(entry));
-    for (const [key, value] of entry) all.set(key, value);
-  }
-  wabidbLocalPreviewSessions.set(sessions);
-  wabidbLocalPreviewStreams.set(all);
-  wabidbLocalVideoActive.set(all.size > 0);
-}
 
 // ============================================================================
 // Video lane
@@ -111,16 +51,16 @@ export interface WabidbVideoLaneConfig {
   onPaused?: (source: WabidbVideoSource, paused: boolean) => void;
   /** Nor for the sound of the own screen, which is as much as a voice (`soundWent`). */
   onScreenSound?: (paused: boolean) => void;
-  /** How the own voice goes out from now on. `inAPause`: it can wait until nobody speaks. */
+  /** How the own voice goes out, said again and again. `inAPause`: a change can wait until nobody speaks. */
   onVoice?: (shape: VoiceShape, inAPause: boolean) => void;
-  /** Nothing of it gets out just now, or it does again. */
+  /** Whether nothing of it gets out just now. */
   onVoiceStuck?: (stuck: boolean) => void;
   /** The one of this device, but for tests. */
   voices?: VoiceRoom;
   /** Whether more than two people see these pictures: then one of them with a weak line may make them small, but not take them away. */
   shared?: () => boolean;
-  /** This person only listens: the server passes on none of their words about pictures. */
-  listens?: boolean;
+  /** This person only listens, or was silenced: the server passes on none of their words about pictures. */
+  listens?: () => boolean;
   /** How long a picture waits at this end before it is shown, in ms. 0: not at all. */
   jitterBufferTargetMs?: number;
   /** After so many ms without a full picture the ones that wait for it are thrown away. */
@@ -180,13 +120,14 @@ const WEAK_FOR_MS = 60_000;
 /** The sound of a screen, and the smallest picture beside it. Once it had to stop it needs some more to come back. */
 const SOUND_NEEDS = SCREEN_SOUND + roomNeeded(STEPS.screen[STEPS.screen.length - 1]);
 const SOUND_COMES_BACK = 1.4;
+/** It fills a line just as well when the picture beside it stands still. When words are so late it has to wait. */
+const SOUND_IN_THE_WAY_MS = 700;
 /** The least that everybody else still gets when one person's line is weak: the text on a screen stays readable. */
 const FLOOR: Record<WabidbVideoSource, number> = { camera: roomFor(STEPS.camera[3]), screen: roomFor(STEPS.screen[2]) };
 /** And when the server can leave pictures out for that person alone: hardly less than on a good line. */
 const FLOOR_WITH_HELP: Record<WabidbVideoSource, number> = { camera: roomFor(STEPS.camera[1]), screen: roomFor(STEPS.screen[1]) };
 const least = (sources: readonly WabidbVideoSource[], floor: Record<WabidbVideoSource, number>) => sources.reduce((sum, source) => sum + floor[source], 0);
-const EVERYTHING: readonly LeftOut[] = ['camera', 'screen', 'screen-sound'];
-/** How often somebody who asks for thin voices is told what they do not see. */
+/** So often everybody hears which pictures there are: somebody may do without them, and know of none. */
 const SHOW_EVERY_MS = 10_000;
 
 /** Everything; without the cameras while there is a screen to look at; and without the sound of that one either.
@@ -254,8 +195,8 @@ export class WabidbVideoLane {
   private readonly receivers = new Map<string, PictureReceiver>();
   private readonly viewer: PictureViewer;
   private readonly cameAt = new Map<string, number>();
-  /** When somebody said that a picture ends, for good or for now. */
-  private readonly endedAt = new Map<string, number>();
+  /** When somebody said that a picture ends, for good or for now, by this clock and by theirs. */
+  private readonly ended = new Map<string, { now: number; at?: number }>();
   /** Whose screens have a sound. */
   private readonly sounds = new Set<string>();
   private askedAt = -Infinity;
@@ -265,7 +206,7 @@ export class WabidbVideoLane {
   private out: readonly LeftOut[] = [];
   /** The pictures come from an app that does not hear how much room there is. */
   private deaf = false;
-  /** When somebody without pictures was last told which ones there are. */
+  /** When the others last heard which pictures there are. */
   private showedAt = -Infinity;
   private playTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -274,8 +215,6 @@ export class WabidbVideoLane {
   private readonly thinFor = new Map<string, number>();
   private pictureAt = -Infinity;
   private askedThin: number | null = null;
-  private shape: VoiceShape;
-  private stuck = false;
   /** The own screen has a sound, and it waits for more room. */
   private hasSound = false;
   private soundWaits = false;
@@ -288,7 +227,6 @@ export class WabidbVideoLane {
     this.line = lineOf(cfg.socket);
     this.viewer = new PictureViewer();
     this.voices = cfg.voices ?? voiceRoom;
-    this.shape = this.voices.thin ? 'thin' : 'full'; // so did the call begin
   }
 
   canSend(): boolean { return !this.closed && (this.cfg.canSend?.() ?? true); }
@@ -302,7 +240,7 @@ export class WabidbVideoLane {
   /** The room is open: the line is measured from now on, and whoever has a picture sends it whole. */
   begin(): void {
     if (this.closed || this.stopListening) return;
-    this.wish = new PictureWish(this.socket, this.sessionId, () => this.askFull());
+    this.wish = new PictureWish(this.socket, this.sessionId, () => this.askFull(), at => this.line.hasRead(at));
     this.wishFor(false);
     this.stopListening = this.line.listen(() => this.goOn());
     this.askFull();
@@ -311,12 +249,17 @@ export class WabidbVideoLane {
   /** Somebody came. An older app, or one that only listens, cannot ask for a full picture: they get one when they had time to connect. */
   somebodyCame(): void {
     this.arrival.forget();
-    setTimeout(() => { for (const sender of this.senders.values()) sender.askedForFull(NEWCOMER_MS - 500); }, NEWCOMER_MS);
+    setTimeout(() => {
+      this.showedAt = -Infinity;
+      for (const sender of this.senders.values()) sender.askedForFull(NEWCOMER_MS - 500);
+    }, NEWCOMER_MS);
   }
 
+  /** A word about a picture says when it was, because the server may swap it with a piece of that picture. */
   private say(words: Partial<WabidbMediaEnvelope>): void {
     if (this.canSend()) this.socket.emit('wabidb-media', {
-      sessionId: this.sessionId, userId: this.userId, kind: 'video', seq: 0, payload: '', ended: true, ...words
+      sessionId: this.sessionId, userId: this.userId, kind: 'video', seq: 0, payload: '', ended: true,
+      ...(words.source && { at: Math.round(performance.now()) }), ...words
     });
   }
 
@@ -353,7 +296,6 @@ export class WabidbVideoLane {
     this.senders.set(source, sender);
     this.shownAt = now;
     this.heed(now); // somebody may have said before what their line takes
-    if (this.limit === 0) this.say({ source, why: 'line' }); // so they see that there is one
     const pending = sender.start(stream);
     this.pendingSenders.set(source, pending);
     try {
@@ -424,7 +366,7 @@ export class WabidbVideoLane {
       this.sayWhatCame(now);
       this.lookAtOthers(now);
       this.lookAtVoices(now);
-      this.lookAtSound();
+      this.lookAtSound(now);
     }
     if (now - this.lookedAt >= LOOK_EVERY_MS) {
       this.lookedAt = now;
@@ -466,7 +408,8 @@ export class WabidbVideoLane {
   }
 
   /** It goes on as long as there is room for a picture beside it. */
-  private lookAtSound(): void {
+  private lookAtSound(now: number): void {
+    if (this.sound && this.line.voicesLate() > SOUND_IN_THE_WAY_MS) this.room.look(now, 2, SOUND_NEEDS);
     // With more than two people it is there for all the others, whatever one of them has room for.
     const room = this.shared ? this.room.value : Math.min(this.room.value, this.limit ?? Infinity);
     const waits = this.hasSound && room < SOUND_NEEDS * (this.soundWaits ? SOUND_COMES_BACK : 1);
@@ -483,6 +426,7 @@ export class WabidbVideoLane {
     const live = this.activeSources;
     if (!live.length) return;
     this.shownAt = now;
+    this.sayWhatIsOn(now);
     this.heed(now);
     const ceiling = live.reduce((sum, source) => sum + CEILING[source], 0);
     this.pace = Math.min(this.pace * 2, ceiling);
@@ -508,7 +452,10 @@ export class WabidbVideoLane {
         ?? (sender.step && sender.waiting[0]?.keyFrame ? smallest(source) : null); // a full one that is on its way already is not thrown away
       // The weak line of somebody else makes it small at most: whether there is one is for this line to say.
       const plan = own && theirs ? stepFor(source, shareOf(source, this.limitForPictures!, live), sender.step) ?? smallest(source) : own;
-      if (!plan !== !sender.step) this.cfg.onPaused?.(source, !plan);
+      if (!plan !== !sender.step) {
+        this.cfg.onPaused?.(source, !plan);
+        this.showedAt = -Infinity;
+      }
       sender.use(plan);
       const weak = this.lasting(source, weaknessOf(source, sender.step), now);
       // When it is small for somebody else's line, or for this computer, this person's line is not the reason.
@@ -517,6 +464,13 @@ export class WabidbVideoLane {
       // And in a room with more people the lines of the others are not to blame.
       sender.tell(weak !== 'off' && (mine || (theirs && !this.shared)) ? weak : null);
     }
+  }
+
+  private sayWhatIsOn(now: number): void {
+    const shows = [...this.senders.values()].filter(({ step }) => step).map(({ source }) => source);
+    if (!shows.length || now - this.showedAt < SHOW_EVERY_MS) return;
+    this.showedAt = now;
+    this.say({ shows });
   }
 
   private lasting(source: WabidbVideoSource, weak: PictureWeakness | null, now: number): PictureWeakness | null {
@@ -549,10 +503,9 @@ export class WabidbVideoLane {
     }
     voices.tryAgain(now, (bytes, back) => line.tryWith(bytes, back));
     const asked = [...this.thinFor.values()].some(until => until > now);
-    const shape = voices.thin || asked ? 'thin' : 'full';
     // On the own weak line every word counts, so it changes at once. For somebody else's it waits for a moment nobody hears.
-    if (shape !== this.shape) this.cfg.onVoice?.(this.shape = shape, shape === 'thin' && !voices.thin);
-    if (voices.stuck !== this.stuck) this.cfg.onVoiceStuck?.(this.stuck = voices.stuck);
+    this.cfg.onVoice?.(voices.thin || asked ? 'thin' : 'full', asked && !voices.thin);
+    this.cfg.onVoiceStuck?.(voices.stuck);
     tellTrouble(this, 'own:voice', silent > NO_SIGNAL_MS || voices.full ? 'gone' : null);
   }
 
@@ -586,19 +539,18 @@ export class WabidbVideoLane {
       : env.userId === this.userId;
     if (isSelf) return;
     this.diag.receiver.envelopesReceived++;
-    this.line.heard(!env.ended);
+    this.line.heard();
     const now = performance.now();
     if (env.ended) {
       this.hear(env, String(raw.senderSocket ?? env.userId), now);
       return;
     }
     const key = videoStreamKey(env.userId, env.source);
-    // Overtaken by the word that this picture ends. What follows that word begins with a full one.
-    if (!env.keyFrame && now - (this.endedAt.get(key) ?? -Infinity) < OVERTAKEN_MS) return;
+    if (this.overtaken(key, now, env)) return;
     this.deaf = env.at === undefined;
     this.got.at = Math.max(this.got.at, env.at ?? 0);
     this.sayWhatCame(now);
-    this.viewer.piece(key, env.at, env.payload.length + PIECE_WORDS, now);
+    this.line.heard(this.viewer.piece(key, env.at, env.payload.length + PIECE_WORDS, now));
     // While this one is left out it is only what was still under way.
     if (!this.cameAt.has(key) || !(this.viewer.away || this.viewer.leftOut.includes(env.source ?? 'camera'))) this.cameAt.set(key, now);
     this.pictureAt = now;
@@ -613,7 +565,7 @@ export class WabidbVideoLane {
    *  `from`: their connection. */
   voiceCame({ payload, source, userId, at }: Pick<WabidbMediaEnvelope, 'payload' | 'source' | 'userId' | 'at'>, from = userId): void {
     const now = performance.now(), bytes = payload.length + VOICE_WORDS;
-    this.line.heard(!!source);
+    this.line.heard();
     if (!this.stopListening) return;
     if (!source) {
       if (at !== undefined) {
@@ -633,7 +585,7 @@ export class WabidbVideoLane {
     if (env.source) {
       if (env.goesOn) return;
       const key = videoStreamKey(env.userId, env.source);
-      this.endedAt.set(key, now);
+      this.ended.set(key, { now, at: env.at });
       // Without this the last picture would stay on screen.
       if (!env.why) { this.forgetPicture(key); return; }
       // Only for now: it keeps its place, with a word in it.
@@ -647,6 +599,7 @@ export class WabidbVideoLane {
         this.pace = FIRST_PACE;
         this.arrival.forget();
         this.got.at = 0; // and so does their clock
+        this.showedAt = -Infinity;
       }
       this.known.add(from);
       for (const [source, sender] of this.senders) if (!env.of || env.of === videoStreamKey(this.userId, source)) sender.askedForFull();
@@ -655,19 +608,19 @@ export class WabidbVideoLane {
       this.said.set(from, { room: env.room, until: now + SAID_LASTS_MS, without: env.without });
       this.heed(now); // whatever still went out would come on top of what waits there already
     }
-    if (env.voice === 'thin') {
-      this.thinFor.set(from, now + SAID_LASTS_MS);
-      // Whoever says so gets no pictures, and maybe never saw one of these.
-      const shows = [...this.senders.values()].filter(({ step }) => step).map(({ source }) => source);
-      if (shows.length && now - this.showedAt > SHOW_EVERY_MS) {
-        this.showedAt = now;
-        this.say({ shows });
-      }
-    } else if (env.voice) this.thinFor.delete(from);
+    if (env.voice === 'thin') this.thinFor.set(from, now + SAID_LASTS_MS);
+    else if (env.voice) this.thinFor.delete(from);
     for (const source of env.shows ?? []) {
       const key = videoStreamKey(env.userId, source);
-      if (!this.cameAt.has(key)) this.cameAt.set(key, now);
+      if (!this.cameAt.has(key) && !this.overtaken(key, now)) this.cameAt.set(key, now);
     }
+  }
+
+  /** Maybe it was sent before the word that this picture ends. An older app does not say when: there a new picture begins with a full one. */
+  private overtaken(key: string, now: number, piece?: WabidbMediaEnvelope): boolean {
+    const ended = this.ended.get(key);
+    if (!ended || now - ended.now >= OVERTAKEN_MS) return false;
+    return piece?.at === undefined || ended.at === undefined ? !piece?.keyFrame : piece.at <= ended.at;
   }
 
   private receiverOf(key: string, env: WabidbMediaEnvelope): PictureReceiver {
@@ -722,11 +675,11 @@ export class WabidbVideoLane {
       const [person, source] = splitStreamKey(key);
       people.set(person, [...(people.get(person) ?? []), source ?? 'camera']);
     }
-    const sends = [...people.values()], { shared } = this;
+    const sends = [...people.values()];
     // With more than two people everybody gets the same pictures, an older app sends what it wants, and nobody hears
-    // the words of who only listens: then the server helps.
-    const helped = this.wish?.can === true && (shared || this.deaf || !!this.cfg.listens);
-    viewer.stops = !shared;
+    // the words of who only listens: then only the server can help.
+    const heard = !(this.shared || this.deaf || this.cfg.listens?.()), helped = !heard && this.wish?.can === true;
+    viewer.stops = heard;
     viewer.offers = helped ? offersFor(sends, this.sounds.size) : null;
     viewer.noRoom = helped && this.voices.thin;
     const room = viewer.look(now, this.line.measured ? this.line.late() : null);
@@ -764,14 +717,16 @@ export class WabidbVideoLane {
       if (this.out.includes(source)) {
         // What is on a screen can still be read when it is a little old.
         if (now - at > 1_000) tellTrouble(this, key, this.receivers.has(key) && (source === 'screen' || now - at <= STILL_FOR_MS) ? 'still' : 'off');
-      } else if (out.includes(source)) { // it takes a moment to get here
+      } else if (out.includes(source)) { // it takes a moment to get here, and what the server left out has to begin first
         this.cameAt.set(key, now);
-        tellTrouble(this, key, null);
+        if (!helped) tellTrouble(this, key, null);
       } else if (now - at > GONE_MS && source === 'camera') tellTrouble(this, key, 'gone');
     }
     if (viewer.holding && !viewer.away) return; // only for a moment
-    const some = helped && known.some(([key]) => key.endsWith(':camera')) && this.out.includes('camera');
-    tellTrouble(this, 'own:view', !known.length ? null : viewer.away ? 'off' : some ? 'small' : null);
+    const none = viewer.away && known.length > 0, some = helped && !none;
+    tellTrouble(this, 'own:pictures', none ? 'off' : null);
+    tellTrouble(this, 'own:cameras', some && this.out.includes('camera') && known.some(([key]) => key.endsWith(':camera')) ? 'off' : null);
+    tellTrouble(this, 'own:sound', some && this.out.includes('screen-sound') && this.sounds.size > 0 ? 'off' : null);
   }
 
   /** The person wants to see the pictures that their line has no room for. */
@@ -814,8 +769,7 @@ export class WabidbVideoLane {
     this.stopLocalVideo();
     for (const key of this.pictures()) this.forgetPicture(key);
     this.stopPlaying();
-    tellTrouble(this, 'own:voice', null);
-    tellTrouble(this, 'own:view', null);
+    for (const own of ['own:voice', 'own:pictures', 'own:cameras', 'own:sound']) tellTrouble(this, own, null);
     this.wish?.close();
     this.stopListening?.();
     this.stopListening = null;

@@ -15,7 +15,8 @@ export class PieceDelay {
 	/** The next piece says anew how long the way is, up to this. */
 	private anew: number | null = null;
 
-	came(at: number, now: number): void {
+	/** Says how much longer than the quickest this one took. */
+	came(at: number, now: number): number {
 		const took = now - at;
 		if (at >= this.notBefore) {
 			if (this.anew !== null) this.quickest = Math.min(took, this.anew);
@@ -24,6 +25,7 @@ export class PieceDelay {
 		}
 		this.quickest = Math.min(took, this.quickest + (now - this.noted) * DRIFT);
 		this.noted = now;
+		return took - this.quickest;
 	}
 
 	/** The shortest delay since the last look: a burst after a short gap is no line that is full. Null when nothing came that says anything. */

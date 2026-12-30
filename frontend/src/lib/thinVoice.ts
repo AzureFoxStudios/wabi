@@ -30,6 +30,10 @@ const STUCK_MS = 1_500;
 /** Or it does get out, but waits so long for what is in front of it on the way out; and then no longer. */
 const FULL_MS = 1_500;
 const FREE_MS = 400;
+/** What waited there has come through after this long. When it has not, something big goes out over the same line, such as a file,
+ *  and then words that come late are better than none. */
+const KEPT_BACK_AT_MOST_MS = 5_000;
+const KEPT_BACK_AGAIN_AFTER_MS = 30_000;
 /** One look speaks for no longer than this: nobody knows how it was while the page slept, or between two calls. */
 const LOOK_FOR_MS = 400;
 
@@ -41,6 +45,7 @@ export class VoiceRoom {
 	/** The own words do not get out. `full`: they would, but much too late. */
 	stuck = false;
 	full = false;
+	private keptBackAt = -Infinity;
 	private late = false;
 	private strain = 0;
 	private lookedAt = -Infinity;
@@ -53,6 +58,7 @@ export class VoiceRoom {
 	begin(now: number, took: number): void {
 		this.thin = took > SLOW_MS || (this.thin && now - this.lookedAt < TRY_AFTER_MS);
 		this.strain = 0;
+		this.keptBackAt = -Infinity;
 		this.trySoon();
 	}
 
@@ -62,7 +68,9 @@ export class VoiceRoom {
 		const since = Math.min(LOOK_FOR_MS, now - this.lookedAt);
 		this.lookedAt = now;
 		if (pictures) this.picturesAt = now;
-		this.full = out > (this.full ? FREE_MS : FULL_MS);
+		const full = out > (this.full ? FREE_MS : FULL_MS);
+		if (full && !this.full && now - this.keptBackAt >= KEPT_BACK_AGAIN_AFTER_MS) this.keptBackAt = now;
+		this.full = full && now - this.keptBackAt < KEPT_BACK_AT_MOST_MS;
 		this.stuck = this.full || silent > STUCK_MS;
 		this.late = late > LATE_MS;
 		this.strain = this.late ? this.strain + late * since / 1_000 : 0;

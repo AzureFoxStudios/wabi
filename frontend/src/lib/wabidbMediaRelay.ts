@@ -9,6 +9,7 @@
  * (handler never fires); strings relay fine. See the audio integrity plan.
  */
 
+import { InOrder } from './inOrder';
 import { pieceMsOf, RelayAudioCapture, type VoiceShape } from './relayAudioCapture';
 import { NativeRelayCapture, NativeRelayPlayback, nativeVoiceEnabled } from './nativeVoice';
 // Decoder worker + its sibling wasm, resolved through the bundler so the
@@ -114,6 +115,10 @@ function base64ToUint8Array(base64: string): Uint8Array {
 
 const USUAL_PIECE_MS = pieceMsOf('full');
 const CHANGE_AGAIN_MS = 10_000;
+/** Nothing of a voice for so long: another way may take over. A thin one in which nobody speaks gives a sign of life once a
+ *  second, and that comes late now and then. */
+const GONE_MS = 2_000;
+const THIN_GONE_MS = 4_000;
 
 /** The other side of a direct call is asked this often, and gone when this many asks in a row bring nothing. */
 const ASK_PEER_MS = 10_000;
@@ -324,6 +329,10 @@ export class WabidbMediaRelay {
   private lastSeqByUser = new Map<string, number>();
   /** How many ms there are in each piece of a voice, when they are not the usual ones. */
   private pieceMs = new Map<string, number>();
+  /** The pieces of each stream, in the order in which they were sent. */
+  private readonly orders = new Map<string, InOrder<WabidbMediaEnvelope>>();
+  /** Nothing of somebody's voice for so many ms: then it does not come this way any more. */
+  private readonly goneAfter = new Map<string, number>();
   private lastArrivalMs = 0;
   private avgInterArrivalMs = 0;
   private firstRecvLogged = false;
@@ -471,18 +480,9 @@ export class WabidbMediaRelay {
         // sound is not the sharer talking.
         const isScreenAudio = env.source === 'screen';
         const streamKey = JSON.stringify([env.userId, msg.senderSocket ?? '', isScreenAudio]);
-        if (env.seq === 0) {
-          this.lastSeqByUser.delete(streamKey);
-          this.pieceMs.set(streamKey, env.pieceMs ?? USUAL_PIECE_MS);
-        }
-        if (env.seq > 0) { // 0 = legacy sender without seq — gaps unmeasurable
-          const last = this.lastSeqByUser.get(streamKey);
-          if (last != null && env.seq > last + 1) {
-            this.counters.lostPackets += env.seq - last - 1;
-          }
-          if (last == null || env.seq > last) this.lastSeqByUser.set(streamKey, env.seq);
-        }
-        this.handleIncomingMedia(streamKey, env, isScreenAudio);
+        let order = this.orders.get(streamKey);
+        if (!order) this.orders.set(streamKey, order = new InOrder(piece => this.handleIncomingMedia(streamKey, piece, isScreenAudio)));
+        order.came(env.seq, env);
         this.videoLane?.voiceCame(env, String(msg.senderSocket ?? env.userId));
       };
       this.socket.on('wabidb-media', this.onIncomingMediaHandler);
@@ -661,8 +661,17 @@ export class WabidbMediaRelay {
     this.screenCapture.stop();
   }
 
-  private handleIncomingMedia(key: string, { payload, userId, goesOn }: WabidbMediaEnvelope, screen: boolean): void {
+  private handleIncomingMedia(key: string, { payload, userId, goesOn, seq, pieceMs }: WabidbMediaEnvelope, screen: boolean): void {
     if (!this.isActive) return;
+    if (seq === 0) { // the first one, or a legacy sender without seq: there gaps are unmeasurable
+      this.lastSeqByUser.delete(key);
+      this.pieceMs.set(key, pieceMs ?? USUAL_PIECE_MS);
+      if (!screen) this.goneAfter.set(userId, pieceMs === undefined ? GONE_MS : THIN_GONE_MS);
+    } else {
+      const last = this.lastSeqByUser.get(key);
+      if (last != null && seq > last + 1) this.counters.lostPackets += seq - last - 1;
+      this.lastSeqByUser.set(key, seq);
+    }
     if (this.nativePlayback) {
       this.nativePlayback.push(key, payload, userId, screen);
       return;
@@ -702,7 +711,7 @@ export class WabidbMediaRelay {
 
   private checkPlaybackHealth(): void {
     for (const user of this.readyUsers) {
-      if (!this.isRoomReady() || this.audioContext?.state !== 'running' || Date.now() - (this.lastRenderedAt.get(user) ?? 0) > 2000) {
+      if (!this.isRoomReady() || this.audioContext?.state !== 'running' || Date.now() - (this.lastRenderedAt.get(user) ?? 0) > (this.goneAfter.get(user) ?? GONE_MS)) {
         this.markAudioUnavailable(user);
       }
     }
@@ -954,6 +963,8 @@ export class WabidbMediaRelay {
       state.worker.terminate();
     }
     this.userDecoders.clear();
+    for (const order of this.orders.values()) order.stop();
+    this.orders.clear();
     this.lastSeqByUser.clear();
     this.pieceMs.clear();
     if (this.videoLane) {

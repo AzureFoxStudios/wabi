@@ -3,8 +3,8 @@
  * small change of the one before it, so they are put in order, wait a moment for one that was overtaken,
  * and when one is really lost nothing is shown until the next full picture.
  */
-import { ensureVideoCodecGlDisplay } from './mediaCapabilities';
-import { hasWebCodecs, type ReassembledFrame } from './pictureWire';
+import { ensureVideoCodecGlDisplay, hasWebCodecs } from './mediaCapabilities';
+import type { ReassembledFrame } from './pictureWire';
 
 export interface PictureReceiverHost {
 	/** How long a picture waits before it is shown. 0: not at all. */

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import OpusRecorder from 'opus-recorder';
 import { RelayAudioCapture } from './relayAudioCapture';
 
@@ -142,10 +142,27 @@ describe('relay encoder source ownership', () => {
 		f.capture.stop();
 	});
 
+	test('an encoder that does not finish what it has begun does not silence the one that takes over', async () => {
+		const f = fixture(), mic = f.track('mic'), sent: number[] = [], emit = (page: Uint8Array) => { sent.push(page[0]); };
+		const page = (recorder: number, id: number) => f.recorders[recorder].ondataavailable(new Uint8Array([id]));
+		await f.capture.start(f.ctx, mic, emit);
+		page(0, 1);
+		await f.capture.start(f.ctx, mic, emit, 'thin');
+		const timers = spyOn(globalThis, 'setTimeout');
+		page(0, 2);
+		page(1, 10);
+		expect(sent).toEqual([1, 2]);
+		(timers.mock.calls.at(-1)![0] as () => void)(); // it was waited for long enough
+		timers.mockRestore();
+		await new Promise((resolve) => setTimeout(resolve));
+		expect([sent, f.recorders[0].closed > 0]).toEqual([[1, 2, 10], true]);
+		f.capture.stop();
+	});
+
 	test('a thin voice leaves out the pieces in which nobody speaks, but only when that is certain', async () => {
-		const f = fixture(), sent: number[] = [];
-		await f.capture.start(f.ctx, f.track('mic'), (page) => { sent.push(page[0]); }, 'thin');
-		/** So many pieces, one after the other; which of them went out. */
+		const f = fixture(), sent: (number | number[])[] = [];
+		await f.capture.start(f.ctx, f.track('mic'), (page) => { sent.push(page.length > 1 ? [...page] : page[0]); }, 'thin');
+		/** So many pieces, one after the other; which of them went out, and which of them together. */
 		const pieces = (many: number, loud: number, apart = 0.12) => {
 			sent.length = 0;
 			for (let id = 1; id <= many; id++) {
@@ -158,9 +175,9 @@ describe('relay encoder source ownership', () => {
 		expect(pieces(4, 0)).toEqual([1, 2, 3, 4]); // the header, and a microphone that never gave anything may be broken
 		expect(pieces(2, 0.5)).toEqual([1, 2]);
 		expect(pieces(17, 0.001)).toEqual([8, 16]); // one a second, so that nobody takes them for gone
-		expect(pieces(2, 0.5)).toEqual([17, 1, 2]); // a word begins softly, in the piece before
+		expect(pieces(2, 0.5)).toEqual([[17, 1], 2]); // a word begins softly, in the piece before
 		expect(pieces(3, 0.001)).toEqual([]);
-		expect(pieces(3, 0.001, 0.4)).toEqual([3, 1, 2, 3]); // the page was busy: nobody knows what is in them
+		expect(pieces(3, 0.001, 0.4)).toEqual([[3, 1], 2, 3]); // the page was busy: nobody knows what is in them
 		f.capture.stop();
 	});
 

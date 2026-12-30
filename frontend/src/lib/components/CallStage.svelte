@@ -12,8 +12,8 @@
 	 *
 	 * Replaces CallParticipantGrid for channel mode only; DM calls keep the legacy grid.
 	 */
+	import { wabidbRemoteVideoSessions, wabidbLocalPreviewSessions } from '$lib/pictureStreams';
 	import { wabidbPictureTrouble, type PictureTrouble } from '$lib/pictureTrouble';
-	import { wabidbRemoteVideoSessions, wabidbLocalPreviewSessions } from '$lib/wabidbVideoLane';
 	import { nothingToSee, PICTURE_WORDS } from '$lib/callingVideoState';
 	import { localScreenShareSessionId } from '$lib/callingStateStores';
 	import { voiceChannelMembers } from '$lib/presenceStore';
@@ -277,7 +277,7 @@
 						</span>
 						<span class="cstage-person__name">{p.username || p.userId}</span>
 						<span class="cstage-person__state">
-							{#if trouble}{$_(PICTURE_WORDS[trouble])}{:else}{#if state === 'Speaking'}<Icon name="voice" size={12} />{/if}{state ? $_(STATE_WORDS[state]) : ''}{/if}
+							{#if trouble}{$_(PICTURE_WORDS[trouble])}{:else if state === 'Speaking'}<Icon name="voice" size={12} />{/if}{#if state}<span class:sr-only={!!trouble}>{$_(STATE_WORDS[state])}</span>{/if}
 						</span>
 					</li>
 				{/each}

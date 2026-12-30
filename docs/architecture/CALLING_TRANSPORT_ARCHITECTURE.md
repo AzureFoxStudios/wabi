@@ -538,7 +538,7 @@ without LiveKit. One of them has no `RTCPeerConnection`, as the Linux app.
 ## Pictures over the relay, and a weak line (2026-12-30)
 
 Voices, pictures and chat share the one Socket.IO connection, and what is handed
-over leaves it in order. So a picture that goes out faster than the line carries
+over reaches the Authority in order. So a picture that goes out faster than the line carries
 it holds up every word behind it. The rule is: **the voice never waits for a
 picture.** On a line that gets weak a picture gets smaller, then it is one now
 and then, then there is none, and it comes back by itself.
@@ -553,9 +553,15 @@ and then, then there is none, and it comes back by itself.
 | `pictureViewer.ts` | Notices that the pictures of the others are too much for this line |
 | `pieceDelay.ts` | How much later than usual the pictures and words of the others come |
 | `pictureWish.ts` | Asks the Authority to leave some out for this connection |
+| `pictureStreams.ts`, `pictureTrouble.ts` | What the screens show: the pictures, and why one is missing |
 | `thinVoice.ts` | Notices that the voices are too much for this line (next section) |
+| `inOrder.ts` | Puts the pieces of a voice in order before they are played |
 | `wabidbVideoLane.ts` | One lane for each call; puts all of this together |
 | `pictureWire.ts` | The messages |
+
+The lane and all it needs load when a call begins. So a screen takes its pictures and
+words from `pictureStreams.ts` and `pictureTrouble.ts`, never from the lane: with
+that the sign-in page would load all of it (`scripts/check-first-visit.mjs` says so).
 
 **The own line.** A browser does not say how much still waits in a WebSocket. So
 marks go along between the pieces of a picture (`wabidb-ping` with a number, the
@@ -566,8 +572,11 @@ stay that late, three moments one after the other,
 fewer bytes may be under way from then on. A lost packet holds everything up for one
 trip, and then it comes in one go: that is one moment, and it changes nothing. A
 line that is late now and then without any picture on it may be a little later
-than that. An Authority that never answers leaves only the queue of the browser
-to look at.
+than that. And when every answer takes longer for three seconds, with no picture in
+the way, then the way itself has become longer: that is what counts as usual from
+then on, and the pictures grow quickly again. A picture of somebody else counts as in
+the way only when it was late itself. An Authority that never answers leaves
+only the queue of the browser to look at.
 
 **The line of whoever watches.** Every piece carries the clock of its sender
 (`at`). When the pieces take longer than the quickest one did, and the Authority
@@ -590,22 +599,31 @@ In a call of two the picture gives way as far as it takes. In a voice room or
 group everybody gets the same pictures. There the Authority leaves out what one
 line has no room for ("Leaving pictures out" above), the cameras first, then the
 screens. For the others a camera stays at 480x270 with 20 pictures a second at
-least, and a screen at 8 in full size. The app of the weak one says why there are
-no pictures, with a button to try it all the same (`WeakLineNote.svelte`). By
-itself it tries again after half a minute, and after each try that was too much
-it waits twice as long, 8 minutes at most, because each such try holds up the
-voices for some seconds. The screens come first, the cameras 20 seconds later.
-While the line has no room for the usual voices either (next section) there are no
-pictures at all, unless the person asks for them.
+least, and a screen at 8 in full size. The app of the weak one says what is missing
+and why, with a button to try it all the same (`WeakLineNote.svelte`). By itself it
+tries again after half a minute, and after each try that was too much it waits
+twice as long, 8 minutes at most, because each such try holds up the voices for
+some seconds. The screens come first, then their sound, then the cameras, 20 seconds
+apart. While the line has no room for the usual voices either (next section) there
+are no pictures at all, unless the person asks for them. When that was over within
+20 seconds, all of them are back after as long as it lasted.
 
-An older Authority never answers `wabidb-pictures`. There the pictures get smaller
-for everybody, down to a floor: a camera of 320x180 with 6 pictures a second, a
-screen with 4 in full size, because text has to stay readable for the others.
-Below that floor the voices of the weak one still come late.
+An older Authority never answers `wabidb-pictures`. An app takes it for one when
+three answers are missing, and an answer is missing only when the Authority has
+answered a later mark: on a full line all of them wait behind the pictures. It goes
+on asking once a minute. With such an Authority the pictures get smaller for
+everybody, down to a floor: a camera of 320x180 with 6 pictures a second, a screen
+with 4 in full size, because text has to stay readable for the others. Below that
+floor the voices of the weak one still come late.
+
+Nobody hears the words of somebody who only listens or was silenced in a voice room:
+the Authority passes on nothing of theirs. So for them it leaves the pictures out in
+a room of two as well.
 
 **The sound of a shared screen** is as much as a voice and counts as a part of the
-picture: it stops while there is no room for it beside the smallest picture, and
-for somebody who does without pictures the Authority leaves it out as well.
+picture: it stops while there is no room for it beside the smallest picture, or when
+words are 0.7 seconds late because of it, and for somebody who does without pictures
+the Authority leaves it out as well.
 
 **Words in `wabidb-media`** that the Authority passes on as they are. An older app
 passes over them; one from late December 2026 reads the last two as "switched off":
@@ -617,22 +635,31 @@ passes over them; one from late December 2026 reads the last two as "switched of
 | the same with `room` | So many bytes a second may your pictures take on my line, 0 is none for now |
 | the same with `room` and `without: [...]` | I do not get these at all, the Authority leaves them out: `room` is for the rest |
 | the same with `got` | Your pieces up to this `at` have come. Only in a call of two |
-| the same with `shows: [...]` | These pictures of mine are on. For somebody with a thin voice, who may never have seen one |
+| the same with `shows: [...]` | These pictures of mine are on. Said when one begins, to whoever comes, and every 10 seconds: somebody who does without them may never have seen one |
 | the same with `voice: 'thin'` or `'full'` | There is room for thin voices only on my line, or for usual ones again |
 | `weak: 'small'` or `'still'` on a picture | Why it is not what it should be |
 | `again: true` on a picture | Nothing new in it, only for somebody who has none yet |
 | `ended: true` with `source` and `goesOn` | It goes on in another shape: a phone was turned |
 | `ended: true` with `source` and `why: 'line'` | No room for it for now |
 
+What reaches the Authority in one go it may pass on in another order: each packet is
+a task of its own there. That happens after every lost packet. So each word about a
+picture carries `at` as well, and a piece that is older than the word that its picture
+ends counts for nothing. A piece of a voice that is ahead (`seq`) waits up to 0.1
+seconds for the ones before it.
+
 A full picture goes out when somebody asks, and for apps that cannot ask every 3
 seconds (camera), 8 (screen) or 30 (a screen on which nothing moves). On a weak
 line that takes longer, ten times as long as one full picture needs there.
 
 **Behind another tab** a page gets no animation frames and its timers come once a
-second. A worker gives the beat instead.
+second. A worker gives the beat instead. A shared screen is sent once a second there,
+because nobody may count what is new on it.
 
 What people see is in `wabidbPictureTrouble`: small, still, off, or nothing comes
-although the camera is on. Every tile of a call shows it in a few words.
+although the camera is on. The tile of a picture shows it in a few words. A screen
+that was left out from its beginning has no tile yet: then only the line above the
+pictures says what is missing (`own:pictures`, `own:cameras`, `own:sound`).
 
 Checks: `madeUpCall.test.ts` holds whole calls over many lines in made-up time
 (`frontend/test/madeUpCall.ts`), with the real lane, line, brakes and thin voice.
@@ -651,7 +678,7 @@ fit, whatever the pictures do. There the voices are packed **thin**:
 | Opus | the encoder's own choice, 20 ms frames | 13 kbit/s, for speech, 60 ms frames |
 | One packet | 40 ms | 120 ms |
 | With all its words on the line | about 15 kB a second | about 4 kB a second |
-| Pauses | go out like words | one packet a second |
+| Pauses | go out like words | one packet a second. The last one before a word goes out in the same packet as the word |
 
 `thinVoice.ts` decides that for a whole device, because all voices on its line wait
 in the same row: its own, and those of the others.
@@ -672,7 +699,9 @@ in the same row: its own, and those of the others.
   they would wait that long on the way out. The call then says "No signal right now",
   after three seconds when nothing comes and at once when nothing gets out. Whoever
   comes back is heard with what they say then. What the others said meanwhile waits at
-  the Authority (128 packets) and comes first.
+  the Authority (128 packets) and comes first. When words still wait as long after five
+  seconds, something big goes out over the same line, such as a file: then they go out
+  late, and are held back again after half a minute at the earliest.
 
 No word is lost at the change. The new encoder stands ready while the old one still
 sends, and takes over at the end of one of its pieces: on the own weak line at once,
@@ -690,8 +719,9 @@ What this does not do:
 - With two voices to hear at the same time one bar is full. More of them come late.
 - One listener with a weak line makes the voices thin for everybody in the call. The
   Authority would need two sizes of a voice to choose from.
-- Whoever only listens in a voice room cannot ask for thin voices: the Authority
-  passes on nothing they say. It leaves the pictures out for them all the same.
+- Whoever only listens in a voice room, or was silenced, cannot ask for thin voices:
+  the Authority passes on nothing they say. It leaves the pictures out for them all
+  the same, but below about 240 kbit/s two usual voices are too much.
 - The Linux app's own sound engine (`WABI_NATIVE_VOICE=1`) sends the usual voice
   only. It plays thin ones.
 - A call from browser to browser has its own way ("The voice of a direct call on one

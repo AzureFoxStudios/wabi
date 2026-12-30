@@ -20,6 +20,8 @@ const LISTENS_BACK = 16_384;
 /** Between two words this is enough to change the shape. Whoever does not stop talking changes in the middle of one. */
 const PAUSE_S = 0.1;
 const PAUSE_AT_LATEST_S = 2;
+/** An encoder that does not finish what it has begun is not waited for any longer. */
+const FINISHES_IN_MS = 500;
 /** Of the pieces in which nobody speaks one in so many goes out, about one a second: they say that the microphone is on. */
 const ONE_IN = 8;
 
@@ -144,7 +146,8 @@ export class RelayAudioCapture {
 		// In one move, so that both hear every sample once. What the old one has begun still comes, all but its last frame.
 		const rest = from.recorder.pause(true);
 		to.recorder.resume();
-		void Promise.resolve(rest).then(() => {
+		const late = new Promise(resolve => { setTimeout(resolve, FINISHES_IN_MS); });
+		void Promise.race([rest, late]).catch(() => {}).then(() => {
 			if (this.before === from) this.before = null;
 			this.retire(from);
 			if (to.over) return;
@@ -228,15 +231,16 @@ class Ear {
 }
 
 /** On a weak line an open microphone in a quiet room takes nearly as much as a voice. So the pieces in which nobody speaks
- *  stay here, all but one a second. The last one before a word goes out with it: a word begins softly. */
+ *  stay here, all but one a second. The last one before a word goes out with it: a word begins softly. Both in one packet, because
+ *  the server may swap two that are sent at the same moment. */
 function leavingPausesOut(ear: Ear, send: (page: Uint8Array) => void): (page: Uint8Array) => void {
 	let pages = 0, left = 0, last: Uint8Array | null = null;
 	return page => {
 		const quiet = ear.pieceIsQuiet();
 		if (++pages > 2 && quiet && ++left % ONE_IN) { last = page; return; } // the first two are the header
-		if (last && !quiet) send(last);
+		const whole = last && !quiet ? new Uint8Array([...last, ...page]) : page;
 		if (!quiet) left = 0;
 		last = null;
-		send(page);
+		send(whole);
 	};
 }
