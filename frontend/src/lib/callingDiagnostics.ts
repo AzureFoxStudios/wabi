@@ -1,21 +1,21 @@
 import { get } from 'svelte/store';
 import { callConnectionDiagnostics, connectionState } from './callingStateStores';
-import {
-	VIDEO_QUALITY_TIER_PARAMS,
-	type ConnectionLifecycleState,
-	type PeerConnectionState,
-	type VideoQualityTier
-} from './callingTypes';
+import type { ConnectionLifecycleState, PeerConnectionState } from './callingTypes';
+import { lookAtLine, wayOf, type CandidatePair } from './directLineWatch';
 
 type CallStateProvider = () => PeerConnectionState[];
-type NoticeHandler = (text: string) => void;
+interface LineHandlers {
+	/** The connection that takes this person's shared screen to the same person. */
+	screenOf: (state: PeerConnectionState) => RTCPeerConnection | undefined;
+	/** Other pictures are held back on this connection than before. */
+	heldBack: (state: PeerConnectionState) => void;
+}
 
 let diagnosticsPollInterval: number | null = null;
 let diagnosticsPrevBytesSample: { bytesSent: number; bytesReceived: number; timestamp: number } | null = null;
-let activeVideoQualityTier: VideoQualityTier = 'high';
-let lastVideoQualityNoticeAt = 0;
 let getCallStates: CallStateProvider = () => [];
-let pushNotice: NoticeHandler = () => {};
+let line: LineHandlers | null = null;
+let sampling = false;
 
 export function resetCallConnectionDiagnostics(state: ConnectionLifecycleState = 'idle'): void {
 	diagnosticsPrevBytesSample = null;
@@ -41,58 +41,6 @@ function roundMetric(value: number | null, digits = 1): number | null {
 	return Math.round(value * factor) / factor;
 }
 
-function getVideoQualityTierForNetwork(
-	jitterMs: number | null,
-	outboundPacketLossPct: number | null,
-	inboundPacketLossPct: number | null
-): VideoQualityTier {
-	const jitter = jitterMs ?? 0;
-	const worstLoss = Math.max(outboundPacketLossPct ?? 0, inboundPacketLossPct ?? 0);
-
-	if (jitter >= 80 || worstLoss >= 8) return 'audio-priority';
-	if (jitter >= 45 || worstLoss >= 4) return 'low';
-	if (jitter >= 25 || worstLoss >= 2) return 'medium';
-	return 'high';
-}
-
-async function applyAdaptiveVideoQualityTier(nextTier: VideoQualityTier): Promise<void> {
-	if (nextTier === activeVideoQualityTier) return;
-
-	const params = VIDEO_QUALITY_TIER_PARAMS[nextTier];
-	for (const state of getCallStates()) {
-		for (const sender of state.pc.getSenders()) {
-			if (sender.track?.kind !== 'video') continue;
-			try {
-				const current = sender.getParameters();
-				if (!current.encodings || current.encodings.length === 0) {
-					current.encodings = [{}];
-				}
-				for (const encoding of current.encodings) {
-					encoding.maxBitrate = params.maxBitrate;
-					encoding.maxFramerate = params.maxFramerate;
-					encoding.scaleResolutionDownBy = params.scaleResolutionDownBy;
-				}
-				await sender.setParameters(current);
-			} catch (error) {
-				console.warn('[WebRTC] Failed to apply adaptive video tier:', error);
-			}
-		}
-	}
-
-	activeVideoQualityTier = nextTier;
-	const now = Date.now();
-	if (now - lastVideoQualityNoticeAt > 12_000) {
-		if (nextTier === 'audio-priority') {
-			pushNotice('Network unstable: prioritizing audio over video');
-		} else if (nextTier === 'low') {
-			pushNotice('Network adapting: reducing video quality');
-		}
-		lastVideoQualityNoticeAt = now;
-	}
-}
-
-type CandidatePair = RTCStats & { currentRoundTripTime?: number; localCandidateId?: string; remoteCandidateId?: string };
-
 /** The pair of addresses this connection uses now. */
 function selectedPairOf(stats: RTCStatsReport): CandidatePair | null {
 	let selected: CandidatePair | null = null;
@@ -116,6 +64,8 @@ function goesThroughHelper(stats: RTCStatsReport): boolean | null {
 }
 
 async function sampleCallConnectionDiagnostics(): Promise<void> {
+	if (sampling) return;
+	sampling = true;
 	try {
 		const callStates = getCallStates();
 		if (!callStates.length) {
@@ -155,16 +105,16 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 
 		stats.forEach((report) => {
 			if (report.type === 'outbound-rtp') {
-				const outbound = report as RTCOutboundRtpStreamStats & { isRemote?: boolean; packetsLost?: number };
+				const outbound = report as RTCOutboundRtpStreamStats & { isRemote?: boolean };
 				if (outbound.isRemote) return;
 				bytesSent += outbound.bytesSent || 0;
 				if (typeof outbound.packetsSent === 'number') {
 					packetsSent += outbound.packetsSent;
 				}
-				if (typeof outbound.packetsLost === 'number') {
-					packetsLostOutbound += outbound.packetsLost;
-				}
 			}
+
+			// Only the other side knows what did not arrive there.
+			if (report.type === 'remote-inbound-rtp') packetsLostOutbound += (report as { packetsLost?: number }).packetsLost || 0;
 
 			if (report.type === 'inbound-rtp') {
 				const inbound = report as RTCInboundRtpStreamStats & { isRemote?: boolean };
@@ -182,10 +132,7 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 			}
 		});
 
-		const outboundPacketTotal = packetsSent + packetsLostOutbound;
-		if (outboundPacketTotal > 0) {
-			outboundPacketLossPct = (packetsLostOutbound / outboundPacketTotal) * 100;
-		}
+		if (packetsSent > 0) outboundPacketLossPct = Math.max(0, packetsLostOutbound / packetsSent) * 100;
 
 		const inboundPacketTotal = packetsReceived + packetsLostInbound;
 		if (inboundPacketTotal > 0) {
@@ -219,10 +166,13 @@ async function sampleCallConnectionDiagnostics(): Promise<void> {
 			throughHelper: helped.includes(true) || (helped.includes(null) ? null : false)
 		});
 
-		const nextTier = getVideoQualityTierForNetwork(jitterMs, outboundPacketLossPct, inboundPacketLossPct);
-		await applyAdaptiveVideoQualityTier(nextTier);
+		if (line) for (const [i, state] of connected.entries()) {
+			if (await lookAtLine(state, wayOf(reports[i], selectedPairOf(reports[i]), now), line.screenOf(state))) line?.heldBack(state);
+		}
 	} catch (error) {
 		console.warn('[WebRTC] Failed to sample connection diagnostics:', error);
+	} finally {
+		sampling = false;
 	}
 }
 
@@ -343,9 +293,9 @@ async function sampleWabidbTransportDiagnostics(): Promise<{
 	};
 }
 
-export function startCallDiagnosticsPolling(provider: CallStateProvider, noticeHandler: NoticeHandler): void {
+export function startCallDiagnosticsPolling(provider: CallStateProvider, handlers: LineHandlers | null = null): void {
 	getCallStates = provider;
-	pushNotice = noticeHandler;
+	line = handlers;
 	if (typeof window === 'undefined') return;
 	if (diagnosticsPollInterval !== null) return;
 	diagnosticsPollInterval = window.setInterval(() => {
@@ -383,7 +333,6 @@ export function stopCallDiagnosticsPolling(state: ConnectionLifecycleState = 'id
 		diagnosticsPollInterval = null;
 	}
 	resetCallConnectionDiagnostics(state);
-	activeVideoQualityTier = 'high';
 	lastWabidbRttMs = null;
 	wabidbPrevSample = null;
 }

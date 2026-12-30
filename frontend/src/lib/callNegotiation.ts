@@ -6,8 +6,8 @@
  * cross, and nobody has to take one back: after that Chromium receives the next picture and does
  * not show it. The connection itself is kept and changed in place.
  *
- * Each message also says whether the sender's camera is on. The lane for the picture stays open
- * once it was used, so most changes need no offer at all, only the word.
+ * Each message also says whether the sender's camera is on, and which pictures a weak line holds back.
+ * The lane for the picture stays open once it was used, so most changes need no offer at all, only the word.
  *
  * An older app does it differently. As the side that answered it builds a new connection for every
  * offer; as the side that called it takes no offer at all. So each message says `keepsConnection`,
@@ -16,12 +16,16 @@
  * No stores and no sockets here: the call engine sends what these functions return.
  */
 
+import type { PictureKind } from './pictureBrake';
+
 /** What travels as the `offer` of `call-offer` and the `answer` of `call-answer-sdp`. */
 export interface CallDescription extends RTCSessionDescriptionInit {
 	/** This app changes a running connection in place. */
 	keepsConnection?: boolean;
 	/** Whether the sender's camera is on now. */
 	camera?: boolean;
+	/** On, but held back for now: the sender's line is too weak for them. */
+	heldBack?: PictureKind[];
 	/** No offer (its `sdp` is empty): only the word about the camera, and perhaps a wish for an offer. */
 	word?: { wantsOffer: boolean; newPath?: boolean };
 }
@@ -38,6 +42,10 @@ export interface NegotiatedPeer {
 	/** What this side last said about its camera, and what the other side said. */
 	saidCamera?: boolean;
 	remoteCamera?: boolean;
+	/** The pictures this side holds back because of its line, what it last said about them, and what the other side said. */
+	heldBack?: PictureKind[];
+	saidHeldBack?: string;
+	remoteHeldBack?: PictureKind[];
 	/** Certificate of the connection at the other end. */
 	remoteCertificate?: string;
 	/** Another offer has to follow when the one under way is answered. */
@@ -71,15 +79,27 @@ function remember(peer: NegotiatedPeer, description: CallDescription): void {
 	hear(peer, description);
 }
 
-/** What a message from the other side says about its camera. */
+/** What a message from the other side says about its pictures. */
 export function hear(peer: NegotiatedPeer, description: CallDescription): void {
 	peer.remoteCamera = typeof description.camera === 'boolean' ? description.camera : undefined;
+	const held: unknown = description.heldBack;
+	peer.remoteHeldBack = (['camera', 'screen'] as const).filter((one) => Array.isArray(held) && held.includes(one));
+}
+
+/** A camera that is off is not held back. */
+const heldBack = (peer: NegotiatedPeer) => (peer.heldBack ?? []).filter((one) => one !== 'camera' || peer.camera);
+
+/** Whether the other side knows already what there is to say about this side's pictures. */
+export function saidAll(peer: NegotiatedPeer): boolean {
+	return peer.saidCamera === Boolean(peer.camera) && (peer.saidHeldBack ?? '') === heldBack(peer).join();
 }
 
 /** What goes to the other side. */
 export function describe(peer: NegotiatedPeer, description: RTCSessionDescriptionInit): CallDescription {
+	const held = heldBack(peer);
 	peer.saidCamera = Boolean(peer.camera);
-	return { type: description.type, sdp: description.sdp, keepsConnection: true, camera: peer.saidCamera };
+	peer.saidHeldBack = held.join();
+	return { type: description.type, sdp: description.sdp, keepsConnection: true, camera: peer.saidCamera, ...(held.length ? { heldBack: held } : {}) };
 }
 
 /** Only for an app that keeps its connection: an older one takes every offer for a real one. */

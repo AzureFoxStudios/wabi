@@ -6,6 +6,7 @@
 import type { AudioProcessingMode, EffectiveCallTransport, CallTransportMode, SpatialAudioMode } from './mediaRuntime';
 import type { SpatialRenderMode, SpatialPosition } from './audio/spatialEngine';
 import type { DirectCallRoute } from './callRouteHandshake';
+import type { PictureKind } from './pictureBrake';
 
 // ============================================================================
 // Interfaces
@@ -118,6 +119,8 @@ export interface PeerConnectionState {
 	targetId: string;
 	username: string;
 	channelId?: string;
+	/** The call that shows its pictures (CallSessionManager id). */
+	viewSessionId: string;
 	lifecycleState: ConnectionLifecycleState;
 	mediaRequestId?: string;
 	iceCandidateQueue: RTCIceCandidateInit[];
@@ -128,6 +131,9 @@ export interface PeerConnectionState {
 	camera?: MediaStreamTrack | null;
 	saidCamera?: boolean;
 	remoteCamera?: boolean;
+	heldBack?: PictureKind[];
+	saidHeldBack?: string;
+	remoteHeldBack?: PictureKind[];
 	remoteCertificate?: string;
 	offerWaiting?: boolean;
 	closed?: Promise<never>;
@@ -138,8 +144,6 @@ export interface PeerConnectionState {
 
 export type SenderMediaKind = 'audio' | 'video';
 export type VideoSource = 'camera' | 'screen-share';
-
-export type VideoQualityTier = 'high' | 'medium' | 'low' | 'audio-priority';
 
 export type EffectiveAudioProcessingMode = 'dsp' | 'rnn' | 'studio';
 
@@ -176,13 +180,6 @@ export const CAMERA_CONSTRAINTS: MediaTrackConstraints = {
 	width: { ideal: 1280, max: 1920 },
 	height: { ideal: 720, max: 1080 },
 	frameRate: { ideal: 24, max: 30 }
-};
-
-export const VIDEO_QUALITY_TIER_PARAMS: Record<VideoQualityTier, { maxBitrate: number; maxFramerate: number; scaleResolutionDownBy: number }> = {
-	high: { maxBitrate: 1_200_000, maxFramerate: 24, scaleResolutionDownBy: 1 },
-	medium: { maxBitrate: 750_000, maxFramerate: 20, scaleResolutionDownBy: 1.25 },
-	low: { maxBitrate: 420_000, maxFramerate: 15, scaleResolutionDownBy: 1.6 },
-	'audio-priority': { maxBitrate: 220_000, maxFramerate: 10, scaleResolutionDownBy: 2 }
 };
 
 export const SPEAKING_RMS_THRESHOLD = 0.045;

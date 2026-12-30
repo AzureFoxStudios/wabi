@@ -17,6 +17,8 @@ import { untilAborted } from './apiRequest';
 import type { Socket } from 'socket.io-client';
 import { brandName } from './branding';
 import { showToast } from './toast';
+import { forgetTroubles, tellTrouble } from './pictureTrouble';
+import type { PictureKind } from './pictureBrake';
 import { disconnectWabidbCall, disconnectWabidbChannel, connectWabidbCall, syncWabidbCapture, wabidbTransportLive, wabidbVideoTransportLive, wabidbStartVideo, wabidbStopVideoSource, setWabidbSpatialPosition, wabidbSendsVideo, wabidbSomebodyCame, wabidbStopRemoteVideo, wabidbSayGone } from './callingWabidb';
 import { addStub, peekPanel } from './layoutStoreRightPanel';
 import { isMobile, rightPanelMode } from './layoutStoreStates';
@@ -43,7 +45,7 @@ export {
 } from './callingScreenShare';
 import { initScreenShareDeps, cancelChannelScreenShare, stopScreenShare, stopEndedScreenShare } from './callingScreenShare';
 import {
-	acceptAnswer, acceptOffer, changesConnection, expectCamera, hear, makeAnswer, makeOffer, offerNeeded, setPeerCamera, watchClosing, whileOpen, word,
+	acceptAnswer, acceptOffer, changesConnection, expectCamera, hear, makeAnswer, makeOffer, offerNeeded, saidAll, setPeerCamera, watchClosing, whileOpen, word,
 	PeerQueue, type CallDescription
 } from './callNegotiation';
 import { connectWithFallback, refuseEmptyChain, COMMUNITY_VOICE_P2P_REFUSAL, type CallSurface } from './callingFallback';
@@ -144,7 +146,6 @@ export type {
 	PeerConnectionState,
 	SenderMediaKind,
 	VideoSource,
-	VideoQualityTier,
 	EffectiveAudioProcessingMode,
 	DspAudioPipeline,
 	LocalAudioCaptureSession,
@@ -867,6 +868,7 @@ function createPeerConnection(
 		console.log(`[WebRTC] Closing existing peer connection for ${key}`);
 		peerConnections.delete(key);
 		stopNegotiating(existing);
+		forgetTroubles(existing);
 		releasePeerMicrophones(existing.pc);
 		releasePeerAudioReceivers(existing.pc);
 		existing.pc.close();
@@ -877,6 +879,7 @@ function createPeerConnection(
 
 	const state: PeerConnectionState = {
 		...metadata,
+		viewSessionId: metadata.channelId ?? directCallSessionKey(targetId),
 		pc,
 		type,
 		targetId,
@@ -892,10 +895,13 @@ function createPeerConnection(
 	flushOrphanIceCandidates(peerConnections, key);
 	connectionState.set('signaling');
 	if (type === 'call') {
-		startCallDiagnosticsPolling(
-			() => [...peerConnections.values()].filter((state) => state.type === 'call'),
-			pushVoiceChannelNotice
-		);
+		startCallDiagnosticsPolling(() => [...peerConnections.values()].filter((state) => state.type === 'call'), {
+			screenOf: ({ targetId, channelId }) => {
+				const share = peerConnections.get(getConnectionKey(targetId, 'screen-out'));
+				return share?.channelId === channelId ? share?.pc : undefined;
+			},
+			heldBack: (state) => sayWhatIsHeldBack(state, socket)
+		});
 	}
 
 	// Connection state change handler
@@ -1145,7 +1151,7 @@ async function tellPeer(
 	let message: CallDescription | null;
 	if (state.answersOffer || !wantsOffer) {
 		// An older app understands no words; it finds this camera with its own next offer.
-		if (!state.keepsConnection || (!wantsOffer && state.saidCamera === Boolean(state.camera))) return;
+		if (!state.keepsConnection || (!wantsOffer && saidAll(state))) return;
 		message = word(state, wantsOffer, options.iceRestart);
 	} else message = await makeOffer(state, options);
 	if (!message || !current()) return;
@@ -1240,6 +1246,7 @@ function cleanupPeerConnection(key: string): void {
 	console.log(`[WebRTC] Cleaning up peer connection for ${key}`);
 	peerConnections.delete(key); // close events must not recursively remove a replacement
 	stopNegotiating(state);
+	forgetTroubles(state);
 	releasePeerMicrophones(state.pc);
 	releasePeerAudioReceivers(state.pc);
 
@@ -1454,15 +1461,33 @@ function teardownCallSessionOnly(): void {
 // Remote Stream/Track Handlers
 // ============================================================================
 
+let toldPictureOffAt = -Infinity;
+
+/** This side's line is too weak for a picture, or carries it again: both people see why. */
+function sayWhatIsHeldBack(state: PeerConnectionState, socket: Socket): void {
+	const held = state.heldBack ?? [];
+	tellTrouble(state, 'own:camera', held.includes('camera') ? 'off' : null);
+	tellTrouble(state, 'own:screen', held.includes('screen') ? 'still' : null);
+	if (held.length && Date.now() - toldPictureOffAt > 60_000) {
+		toldPictureOffAt = Date.now();
+		showToast(get(_)('calls.picture_off_own'), 'warning');
+	}
+	const key = getConnectionKey(state.targetId, 'call');
+	void workOn(key, state, () => tellPeer(key, state, socket)).catch(error => console.warn('[WebRTC] Could not say why the picture is off:', error));
+}
+
 /** The other side said its camera is off; the lane for its picture stays open. */
 function remoteCameraOff(userId: string): boolean {
 	return peerConnections.get(getConnectionKey(userId, 'call'))?.remoteCamera === false;
 }
 
-/** After a description from the other side: show the picture, or take it away. */
+/** After a description from the other side: show the picture, or take it away, and say why when its line is too weak for it. */
 function showRemoteCamera(userId: string): void {
-	const said = peerConnections.get(getConnectionKey(userId, 'call'))?.remoteCamera;
-	if (said === undefined) return; // an older app does not say
+	const state = peerConnections.get(getConnectionKey(userId, 'call')), said = state?.remoteCamera;
+	if (!state || said === undefined) return; // an older app does not say
+	const held = (one: PictureKind) => state.remoteHeldBack?.includes(one);
+	tellTrouble(state, `${userId}:camera`, said && held('camera') ? 'off' : null);
+	tellTrouble(state, `${userId}:screen`, held('screen') ? 'still' : null); // its last picture stays
 	activeCalls.update(calls => calls.map(call => call.userId === userId && call.isVideoEnabled !== said
 		? { ...call, isVideoEnabled: said && call.stream.getVideoTracks().length > 0 } : call));
 }

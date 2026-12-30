@@ -1,6 +1,6 @@
 import { describe as group, expect, test } from 'bun:test';
 import {
-	acceptAnswer, acceptOffer, changesConnection, expectCamera, hear, makeAnswer, makeOffer, offerNeeded, PeerQueue, setPeerCamera, watchClosing, whileOpen, word,
+	acceptAnswer, acceptOffer, changesConnection, expectCamera, hear, makeAnswer, makeOffer, offerNeeded, PeerQueue, saidAll, setPeerCamera, watchClosing, whileOpen, word,
 	type CallDescription, type NegotiatedPeer
 } from './callNegotiation';
 
@@ -85,6 +85,23 @@ test('a word is no offer: it has no description, and no older app gets one by mi
 	const callee = peer('callee', true);
 	expect(word(callee, false)).toEqual({ type: 'offer', sdp: '', keepsConnection: true, camera: false, word: { wantsOffer: false, newPath: false } });
 	expect(changesConnection(callee, word(callee, true))).toBe(false);
+});
+
+test('says which pictures a weak line holds back, once, and nothing about a camera that is off', async () => {
+	const { caller, callee } = await connected();
+	await setPeerCamera(caller, camera, stream);
+	hear(callee, word(caller, false));
+	expect([saidAll(caller), callee.remoteHeldBack]).toEqual([true, []]);
+	caller.heldBack = ['camera', 'screen'];
+	expect(saidAll(caller)).toBe(false);
+	hear(callee, word(caller, false));
+	expect([saidAll(caller), callee.remoteCamera, callee.remoteHeldBack]).toEqual([true, true, ['camera', 'screen']]);
+	await setPeerCamera(caller, null, stream);
+	hear(callee, word(caller, false));
+	expect([callee.remoteCamera, callee.remoteHeldBack]).toEqual([false, ['screen']]);
+	// Nonsense from the other side is no picture.
+	hear(callee, { type: 'offer', sdp: '', camera: true, heldBack: 'camera' as never });
+	expect(callee.remoteHeldBack).toEqual([]);
 });
 
 group('one offer at a time', () => {

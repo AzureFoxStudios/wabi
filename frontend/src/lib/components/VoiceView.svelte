@@ -40,7 +40,8 @@
 	import { voiceChannelMembers } from '$lib/presenceStore';
 	import { channels } from '$lib/channelStore';
 	import { users, serverMembers } from '$lib/socket';
-	import { wabidbPictureTrouble, wabidbRemoteVideoSessions } from '$lib/wabidbVideoLane';
+	import { wabidbPictureTrouble } from '$lib/pictureTrouble';
+	import { wabidbRemoteVideoSessions } from '$lib/wabidbVideoLane';
 	import { nothingToSee, PICTURE_WORDS } from '$lib/callingVideoState';
 	import {
 		joinVoice,

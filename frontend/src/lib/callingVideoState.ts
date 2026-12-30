@@ -2,7 +2,8 @@
 // not by user: the same participant may send different video in another call.
 import { derived } from 'svelte/store';
 import { activeGroupCall, activeCallSessionId, activeVoiceChannel, screenShares, localScreenStream, localScreenShareSessionId } from './callingStateStores';
-import { wabidbPictureTrouble, wabidbRemoteVideoSessions, wabidbLocalPreviewSessions, type PictureTrouble } from './wabidbVideoLane';
+import { wabidbPictureTrouble, type PictureTrouble } from './pictureTrouble';
+import { wabidbRemoteVideoSessions, wabidbLocalPreviewSessions } from './wabidbVideoLane';
 
 export const mediaViewSessionId = derived([activeGroupCall, activeCallSessionId, activeVoiceChannel],
   ([group, direct, voice]) => group?.id ?? direct ?? voice?.id ?? null);

@@ -28,7 +28,7 @@ async function helped(...connections: Map<string, Report>[]): Promise<boolean | 
 	const sampled = new Promise<boolean | null | undefined>((resolve) => {
 		callConnectionDiagnostics.subscribe((now) => { if (now.source === 'webrtc') resolve(now.throughHelper); });
 	});
-	startCallDiagnosticsPolling(() => states as never, () => {});
+	startCallDiagnosticsPolling(() => states as never);
 	return sampled;
 }
 

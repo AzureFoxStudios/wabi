@@ -6,9 +6,9 @@ import {
 	wabidbRemoteVideoStreams,
 	wabidbRemoteVideoSessions,
 	wabidbLocalPreviewStreams,
-	wabidbPictureTrouble,
 	setWabidbRemoteVideoStream
 } from './wabidbVideoLane';
+import { wabidbPictureTrouble } from './pictureTrouble';
 
 /**
  * Round 5 regression suite: the receiver must expose remote video through the

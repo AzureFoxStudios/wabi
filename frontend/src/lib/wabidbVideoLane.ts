@@ -13,6 +13,7 @@ import { writable } from 'svelte/store';
 import { lineOf, type CallLine } from './callLine';
 import { ensureVideoCodecGlDisplay } from './mediaCapabilities';
 import { Allowance, PIECE_WORDS, roomNeeded, roomUsed, shareOf, stepFor, STEPS, weaknessOf, type PictureWeakness } from './pictureBrake';
+import { tellTrouble } from './pictureTrouble';
 import { PictureReceiver } from './pictureReceiver';
 import { PictureSender, type PictureSenderHost } from './pictureSender';
 import { PictureViewer, PLENTY } from './pictureViewer';
@@ -80,22 +81,6 @@ function setLocalPreview(owner: WabidbVideoLane, source: WabidbVideoSource, stre
   wabidbLocalPreviewSessions.set(sessions);
   wabidbLocalPreviewStreams.set(all);
   wabidbLocalVideoActive.set(all.size > 0);
-}
-
-/** Why a picture is not what it should be: small, one now and then or none because a line is weak, or nothing
- *  comes although the camera is on. Session id → videoStreamKey, `own:camera` and `own:screen` for one's own. */
-export type PictureTrouble = PictureWeakness | 'gone';
-export const wabidbPictureTrouble = writable<Map<string, Map<string, PictureTrouble>>>(new Map());
-const troubles = new Map<WabidbVideoLane, Map<string, PictureTrouble>>();
-
-function tellTrouble(lane: WabidbVideoLane, key: string, trouble: PictureTrouble | null): void {
-  const mine = troubles.get(lane) ?? new Map<string, PictureTrouble>();
-  if ((mine.get(key) ?? null) === trouble) return;
-  if (trouble) mine.set(key, trouble); else mine.delete(key);
-  if (mine.size) troubles.set(lane, mine); else troubles.delete(lane);
-  const all = new Map<string, Map<string, PictureTrouble>>();
-  for (const [{ viewSessionId }, one] of troubles) all.set(viewSessionId, new Map([...(all.get(viewSessionId) ?? []), ...one]));
-  wabidbPictureTrouble.set(all);
 }
 
 // ============================================================================
