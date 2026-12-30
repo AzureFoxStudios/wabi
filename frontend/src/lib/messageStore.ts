@@ -6,10 +6,12 @@
 import { filesOf, forgetMediaCopies } from './fileLinks/mediaCopies';
 import { plainUploadText, plainUploadUrl } from './fileLinks/uploadLinks';
 import { writable, readable, get, type Readable } from 'svelte/store';
-import type { Message } from './socket-types';
+import { isLiveRetention } from '../../../shared/messageRetention.js';
+import type { Channel, Message } from './socket-types';
 import type { MessageType } from '../../../packages/wabi-protocol/src/generated/MessageType';
 import { getSocket, connected } from './socketConnection';
 import { getWabiDB } from '$lib/wabidb';
+import { getScopeState } from './wabidb/scopes/registry';
 import { currentUser } from './presenceStore';
 import { groupMembership } from './groupAccess';
 import { authSessionGeneration, getGuestSessionId, onAuthSessionCleared } from './authSession';
@@ -160,6 +162,11 @@ function updateOptimisticMessage(channelId: string, matcher: (message: Message) 
 	}));
 }
 
+async function knownChannel(channelId: string): Promise<Channel | undefined> {
+	const { channels } = await import('./channelStore');
+	return get(channels).find((candidate) => candidate.id === channelId);
+}
+
 /**
  * Known shared channel types can safely bypass the private-room E2EE endpoint.
  * If the channel has not hydrated yet, keep the old fail-closed behavior and
@@ -167,12 +174,17 @@ function updateOptimisticMessage(channelId: string, matcher: (message: Message) 
  */
 async function shouldAttemptE2eeForChannel(channelId: string): Promise<boolean> {
 	try {
-		const { channels } = await import('./channelStore');
-		const channel = get(channels).find((candidate) => candidate.id === channelId);
-		return shouldAttemptE2eeForChannelType(channel?.type);
+		return shouldAttemptE2eeForChannelType((await knownChannel(channelId))?.type);
 	} catch {
 		return true;
 	}
+}
+
+/** Why a message for this room is not written down on this device, neither for later nor while it is on its way. */
+async function whyNotKept(channelId: string): Promise<'live_offline' | 'later_off' | null> {
+	const channel = await knownChannel(channelId).catch(() => undefined);
+	if (isLiveRetention(channel?.autoDeleteAfter)) return 'live_offline';
+	return getScopeState('corechat')?.enabled === false ? 'later_off' : null;
 }
 
 export function markMessagesAsRead(): void {
@@ -268,6 +280,7 @@ export async function sendMessage(
 			return { ok: false, reason: 'queue_failed', told: true };
 		}
 	}
+	const notKept = await whyNotKept(channelId);
 	// Encryption can cross a reconnect, logout, or server switch. A stale socket
 	// must never receive a message prepared for another account or server.
 	if (normalizeServerUrl(getServerUrl()) !== server || authSessionGeneration(server) !== generation ||
@@ -275,9 +288,14 @@ export async function sendMessage(
 		return { ok: false, reason: 'no_socket' };
 	}
 	if (!groupMembership.acceptsContent(channelId)) return { ok: false, reason: 'no_channel' };
+	const later = notKept ? null : db;
 	const sock = getSocket();
 	const online = Boolean(sock && get(connected) && sock.connected !== false);
 	if (!online && !db) return { ok: false, reason: 'no_socket' };
+	if (!online && notKept) {
+		showToast(sendRefusalText({ code: notKept }) ?? 'Not sent.', 'error');
+		return { ok: false, reason: 'no_socket', told: true };
+	}
 
 	const clientMessageId = createClientMessageId(channelId);
 	const me = get(currentUser);
@@ -326,7 +344,7 @@ export async function sendMessage(
 	const payload = { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId };
 	addOwnRow(channelId, optimisticMessage);
 
-	if (db && !online) {
+	if (later && !online) {
 		const groupRealm = groupMembership.realm();
 		const lease = groupMembership.tracks(channelId) ? groupMembership.capture(channelId) : null;
 		let sessionCurrent = true;
@@ -336,7 +354,7 @@ export async function sendMessage(
 		const canUpdate = () => sessionCurrent && authSessionGeneration(server) === generation && normalizeServerUrl(getServerUrl()) === server &&
 			groupMembership.realm() === groupRealm && getGuestSessionId() === guest && (!lease || groupMembership.current(lease));
 		try {
-			await db.enqueue({ scopeId: 'corechat', type: 'send-message', payload });
+			await later.enqueue({ scopeId: 'corechat', type: 'send-message', payload });
 			if (canUpdate()) updateOptimisticMessage(
 				channelId,
 				(m) => m.clientMessageId === clientMessageId && m.deliveryState === 'sending' &&
@@ -368,7 +386,7 @@ export async function sendMessage(
 		return { ok: false, reason: 'no_socket' };
 	}
 	// Written down while it is on its way, never before: a slow disk must not hold a message up.
-	void db?.noteAttempt(payload).catch((error) => console.warn('[queue] Could not keep what is being sent', error));
+	void later?.noteAttempt(payload).catch((error) => console.warn('[queue] Could not keep what is being sent', error));
 	return { ok: true, clientMessageId };
 }
 

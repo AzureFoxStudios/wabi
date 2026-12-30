@@ -6,7 +6,7 @@
  * It never sends anything by itself: the server does not recognise a message that comes twice, so
  * sending one again is its writer's decision (`sendAgain`).
  */
-import { get, writable, type Readable } from 'svelte/store';
+import { derived, get, writable, type Readable } from 'svelte/store';
 import type { Message } from './socket-types';
 import type { MessageType } from '../../../packages/wabi-protocol/src/generated/MessageType';
 import type { MessagePayload, QueuedAction } from './wabidb/types';
@@ -19,6 +19,7 @@ import { currentUser } from './presenceStore';
 import { inRuns, roomsInView, runsOf } from './historyRuns';
 import { isLocalRow, isStoredRow } from './historyWindow';
 import { isOwnMessage, messageDeliveries, UNCONFIRMED_MESSAGE, type MessageSettlement } from './messageDelivery';
+import { prepareIncomingE2eeMessage } from './e2ee';
 import { E2EE_READ, isE2eeEnvelopeText, keepE2eeRead, sealedBesideWords, sealedFields } from './e2eeEnvelope';
 import { refusalReason, sendRefusalText } from './limitRefusal';
 import {
@@ -42,6 +43,8 @@ const CLOCKS_MS = 10_000;
 const kept = writable<QueuedAction[]>([]);
 /** This account's messages on this device: waiting, on their way, or not sent. The oldest first. */
 export const unsentMessages: Readable<QueuedAction[]> = { subscribe: kept.subscribe };
+/** How many of them go by themselves as soon as there is a connection. */
+export const waitingMessages: Readable<number> = derived(kept, (all) => all.filter((action) => action.status === 'pending' && action.attemptedAt === undefined).length);
 
 const of = (action: QueuedAction): MessagePayload => action.payload as MessagePayload;
 const keptIn = (channelId: string): QueuedAction[] => get(kept).filter((action) => of(action).channelId === channelId);
@@ -125,6 +128,15 @@ function rowOf(action: QueuedAction): Message {
 	} as Message;
 }
 
+/** The same for a place that is not its room, opened if it was sealed. */
+export async function unsentRow(action: QueuedAction): Promise<Message> {
+	const row = rowOf(action);
+	return row.encrypted ? prepareIncomingE2eeMessage(of(action).channelId, row).catch(() => row) : row;
+}
+
+/** An older Wabi did not say why one was not sent. Those are listed in Settings, not dug up in their room. */
+export const isInItsRoom = (action: QueuedAction): boolean => action.status !== 'failed' || Boolean(action.reason);
+
 /** The room shows what the queue holds, once it is here. */
 function place(action: QueuedAction): void {
 	const { channelId, clientMessageId } = of(action);
@@ -132,8 +144,7 @@ function place(action: QueuedAction): void {
 	if (!rows || goingAgain.has(clientMessageId)) return;
 	const row = rows.find((message) => message.clientMessageId === clientMessageId);
 	if (!row) {
-		// An older Wabi did not say why. Those are listed in Settings, not dug up in a room.
-		if (action.status === 'failed' && !action.reason) return;
+		if (!isInItsRoom(action)) return;
 		const added = rowOf(action);
 		channelMessages.update((state) => inRuns(state, runsOf(channelId), (held) =>
 			held.some((message) => message.clientMessageId === clientMessageId) ? held : [...held, added]));

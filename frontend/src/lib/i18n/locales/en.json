@@ -3192,6 +3192,8 @@
     "pending_one": "{count} action is waiting for a connection.",
     "pending_many": "{count} actions are waiting for a connection.",
     "nothing_waiting": "Nothing is waiting. Everything has reached the server.",
+    "messages_here": "{count, plural, one {# message has not reached the server.} other {# messages have not reached the server.}}",
+    "room_gone": "A room you can’t open any more",
     "retry_failed": "The retry didn't start.",
     "change_not_saved": "That change didn't save.",
     "older_saved": "Older saved files",
@@ -3199,7 +3201,7 @@
     "lost_note": "Nothing waiting on this device was lost.",
     "send_later": "Send chat messages later",
     "not_supported": "This server doesn't support waiting messages.",
-    "chat_waits": "Messages you send without a connection wait on this device and go out when {brand} reconnects.",
+    "chat_waits": "What you send stays on this device until the server has it, and goes out when {brand} reconnects.",
     "scope_waits": "Waits on this device until {brand} reconnects.",
     "waiting_h": "Waiting on this device",
     "check_again": "Check again",
@@ -10348,7 +10350,9 @@
     "why_group_changed": "Somebody joined or left this group while it waited. See who is here now, then try again.",
     "why_signed_out": "You signed out before it was on its way.",
     "why_no_account": "It doesn't belong to an account on this server.",
-    "why_needs_account": "Only somebody who is signed in can write without a connection."
+    "why_needs_account": "Only somebody who is signed in can write without a connection.",
+    "why_live_offline": "There is no connection, and nothing said in a live room is kept for later.",
+    "why_later_off": "There is no connection, and “Send chat messages later” is off in Settings › Storage."
   },
   "limit_refusal": {
     "message_too_long": "A message can have at most 20,000 characters. Send the rest in a second one, or as a file.",

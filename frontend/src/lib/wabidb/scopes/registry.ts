@@ -1,7 +1,9 @@
 import type { OfflineScopeDescriptor, ScopeStatus, BackendKind } from '../types';
 
 const SCOPE_KEY = 'wabi_scopes_v1';
-const SCOPE_STATE_KEY = 'wabi_scope_state_v1';
+const SCOPE_STATE_KEY = 'wabi_scope_state_v2';
+/** Until December 2026 the switch for chat messages stood on "off" for everybody and did nothing. Nobody chose that. */
+const OLD_STATE_KEY = 'wabi_scope_state_v1';
 
 interface ScopeState {
 	enabled: boolean;
@@ -14,10 +16,12 @@ let scopeState: Map<string, ScopeState> = new Map();
 function loadState(): void {
 	try {
 		const raw = localStorage.getItem(SCOPE_STATE_KEY);
-		if (raw) {
-			const entries = JSON.parse(raw) as [string, ScopeState][];
-			scopeState = new Map(entries);
+		const old = raw ? null : localStorage.getItem(OLD_STATE_KEY);
+		if (raw ?? old) {
+			const entries = JSON.parse(raw ?? old!) as [string, ScopeState][];
+			scopeState = new Map(old ? entries.filter(([scopeId]) => scopeId !== 'corechat') : entries);
 		}
+		if (old) { persistState(); localStorage.removeItem(OLD_STATE_KEY); }
 	} catch {
 		/* ignore */
 	}
@@ -103,7 +107,7 @@ export function bootstrapCoreScopes(): void {
 		description: 'Message history (opt-in), drafts, outbound queue, presence/profile snapshots, local search index',
 		backend: 'indexeddb',
 		blobSupport: false,
-		defaultEnabled: false,
+		defaultEnabled: true,
 		userControl: 'opt-in',
 	});
 	registerScope({

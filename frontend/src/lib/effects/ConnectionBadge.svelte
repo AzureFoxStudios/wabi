@@ -5,6 +5,7 @@
 	import { connectionState, type ConnectionState } from '$lib/socketConnectionState';
 	import { callCornerClearance } from '$lib/callShell';
 	import { awayForUpdate, clockTime, downtime } from '$lib/downtime';
+	import { waitingMessages } from '$lib/unsentMessages';
 
 	import { badgeIsLoud, badgeStatus, HICCUP_MS, type BadgeStatus } from './connectionBadgeStatus';
 
@@ -64,8 +65,9 @@
 
 	// Connected is the normal state and your own name already shows it, so only trouble is said here.
 	$: trouble = status === 'idle' || status === 'online' ? null : status;
-	// Loud says it in one word first, then what is going on.
-	$: words = !trouble ? '' : updating && $downtime ? $_('downtime.badge', { values: { time: clockTime($downtime.backBy) } }) : loud && trouble !== 'offline' ? `${labels.offline} · ${labels[trouble]}` : labels[trouble];
+	// Loud says it in one word first, then what is going on. What waits here is worth more than how Wabi is trying.
+	$: says = !trouble ? [] : updating && $downtime ? [$_('downtime.badge', { values: { time: clockTime($downtime.backBy) } })] : loud && trouble !== 'offline' ? [labels.offline, labels[trouble]] : [labels[trouble]];
+	$: words = ($waitingMessages ? [...says.slice(0, 1), $_('connection_badge.waiting', { values: { count: $waitingMessages } })] : says).join(' · ');
 	// The corner is shared with the call foot and the call dock (phones, and a stage that reaches
 	// the window edge): the badge rises above them, so it never paints over Leave.
 	$: callBarRise = $callCornerClearance;

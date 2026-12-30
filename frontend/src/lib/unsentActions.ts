@@ -5,6 +5,7 @@ import { copyOrSay } from './clipboard';
 import { returnToComposer } from './composerHandoff';
 import { showToast, toast } from './toast';
 import { canBeRead, sendAgain, takeUnsent } from './unsentMessages';
+import type { SendMessageResult } from './messageStore';
 import type { Message } from './socket-types';
 
 export interface UnsentActs {
@@ -32,7 +33,10 @@ export function unsentActs(channelId: string, row: Message): UnsentActs | null {
 }
 
 async function tryAgain(channelId: string, row: Message): Promise<void> {
-	const result = await sendAgain(channelId, row).catch((error) => { console.warn('[unsent] Could not send again', error); return { ok: false, told: false } as const; });
+	const result = await sendAgain(channelId, row).catch((error): SendMessageResult => {
+		console.warn('[unsent] Could not send again', error);
+		return { ok: false, reason: 'queue_failed' };
+	});
 	if (result && !result.ok && !result.told) showToast(say('chat_composer.message_not_sent'), 'error');
 }
 

@@ -3192,6 +3192,8 @@
     "pending_one": "{count} acción está esperando una conexión.",
     "pending_many": "{count} acciones están esperando una conexión.",
     "nothing_waiting": "No hay nada en espera. Todo ha llegado al servidor.",
+    "messages_here": "{count, plural, one {# mensaje no ha llegado al servidor.} other {# mensajes no han llegado al servidor.}}",
+    "room_gone": "Una sala que ya no puedes abrir",
     "retry_failed": "El reintento no se inició.",
     "change_not_saved": "Ese cambio no se guardó.",
     "older_saved": "Archivos guardados anteriores",
@@ -3199,7 +3201,7 @@
     "lost_note": "No se perdió nada de lo que esperaba en este dispositivo.",
     "send_later": "Enviar mensajes de chat más tarde",
     "not_supported": "Este servidor no admite mensajes en espera.",
-    "chat_waits": "Los mensajes que envíe sin conexión esperan en este dispositivo y se envían cuando {brand} se vuelva a conectar.",
+    "chat_waits": "Lo que envías se queda en este dispositivo hasta que el servidor lo tenga, y sale cuando {brand} se vuelve a conectar.",
     "scope_waits": "Espera en este dispositivo hasta que {brand} se vuelva a conectar.",
     "waiting_h": "En espera en este dispositivo",
     "check_again": "Comprobar de nuevo",
@@ -10348,7 +10350,9 @@
     "why_group_changed": "Alguien entró o salió del grupo mientras esperaba. Mira quién está ahora e inténtalo otra vez.",
     "why_signed_out": "Cerraste sesión antes de que saliera.",
     "why_no_account": "No pertenece a ninguna cuenta de este servidor.",
-    "why_needs_account": "Solo quien ha iniciado sesión puede escribir sin conexión."
+    "why_needs_account": "Solo quien ha iniciado sesión puede escribir sin conexión.",
+    "why_live_offline": "No hay conexión, y nada de lo que se dice en una sala en vivo se guarda para después.",
+    "why_later_off": "No hay conexión, y “Enviar mensajes de chat más tarde” está desactivado en Ajustes › Almacenamiento."
   },
   "limit_refusal": {
     "message_too_long": "Un mensaje puede tener como máximo 20.000 caracteres. Envía el resto en otro mensaje o como archivo.",

@@ -20,17 +20,22 @@ function wayTo(target: WabiNavTarget): () => void {
 	return way;
 }
 
-export function sayNotSent(action: QueuedAction, reason: string | null): void {
-	const { channelId } = action.payload as MessagePayload;
+/** What the room of an unsent message is called, and the way there. Null when it is gone. */
+export function roomOfUnsent(channelId: string): { name: string; show: () => void } | null {
 	const channel = get(channels).find((entry) => entry.id === channelId);
-	const room = channel && roomName(channel, get(currentUser), get(userLookup));
+	return channel ? {
+		name: roomName(channel, get(currentUser), get(userLookup)),
+		show: wayTo({ kind: isPrivateConversationType(channel.type) ? 'dm' : 'channel', channelId })
+	} : null;
+}
+
+export function sayNotSent(action: QueuedAction, reason: string | null): void {
+	const room = roomOfUnsent((action.payload as MessagePayload).channelId);
 	const words = room
-		? get(_)(reason ? 'delivery.not_sent_to' : 'delivery.unconfirmed_to', { values: { room, reason: reason ?? '' } })
+		? get(_)(reason ? 'delivery.not_sent_to' : 'delivery.unconfirmed_to', { values: { room: room.name, reason: reason ?? '' } })
 		: get(_)(reason ? 'delivery.not_sent' : 'delivery.unconfirmed_gone', { values: { reason: reason ?? '' } });
 	// A room that is gone has no page. Settings › Storage lists what is left of it.
-	const place: WabiNavTarget = !channel ? { kind: 'settings', section: 'storage' }
-		: { kind: isPrivateConversationType(channel.type) ? 'dm' : 'channel', channelId };
-	toast(words, { tone: 'error', timeout: 10_000, action: get(_)('panels.show'), onAction: wayTo(place) });
+	toast(words, { tone: 'error', timeout: 10_000, action: get(_)('panels.show'), onAction: room?.show ?? wayTo({ kind: 'settings', section: 'storage' }) });
 }
 
 /** For the app shell: rooms show what is kept on this device, and nobody has to look for a message that failed. */

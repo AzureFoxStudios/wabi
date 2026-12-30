@@ -7,7 +7,8 @@ const { messageDeliveries } = await import('./messageDelivery');
 const { sendRefusalText } = await import('./limitRefusal');
 const { composerHandoff, takeComposerHandoff } = await import('./composerHandoff');
 const { editUnsent, unsentActs } = await import('./unsentActions');
-const { patience, takeUnsent } = await import('./unsentMessages');
+const { patience, takeUnsent, unsentMessages, unsentRow, waitingMessages } = await import('./unsentMessages');
+const { disableScope, enableScope } = await import('./wabidb/scopes/registry');
 patience.ask = patience.late = 0;
 
 type Sent = { channelId: string; clientMessageId: string };
@@ -259,6 +260,53 @@ test('what was done in another tab shows here too', async () => {
 	otherTab.close();
 });
 
+test('nothing said in a live room is ever written down, with a connection or without', async () => {
+	ROOMS.push({ id: 'campfire', type: 'text', name: 'campfire', autoDeleteAfter: 'live' });
+	try {
+		const line = await openPage();
+		await sendMessage('campfire', 'pass the marshmallows');
+		await settle();
+		expect(line.all('message')).toHaveLength(1);
+		expect(kept.size).toBe(0);
+		await lose();
+		expect(await sendMessage('campfire', 'anybody here?')).toEqual({ ok: false, reason: 'no_socket', told: true });
+		expect(kept.size).toBe(0);
+		expect(rows('campfire').map(({ text }) => text)).not.toContain('anybody here?');
+		expect(told()).toEqual([sendRefusalText({ code: 'live_offline' })!]);
+	} finally { ROOMS.pop(); }
+});
+
+test('whoever turned sending later off has nothing kept, and is told why a message does not go', async () => {
+	const line = await openPage();
+	disableScope('corechat');
+	try {
+		await sendMessage('hall', 'hello');
+		await settle();
+		expect(line.all('message')).toHaveLength(1);
+		await lose();
+		expect(await sendMessage('hall', 'and this?')).toEqual({ ok: false, reason: 'no_socket', told: true });
+		expect(kept.size).toBe(0);
+		expect(told()).toEqual([sendRefusalText({ code: 'later_off' })!]);
+	} finally { enableScope('corechat'); }
+});
+
+test('what waits is counted and can be read outside its room; one on its way does not count as waiting', async () => {
+	await openPage();
+	await sendMessage('hall', 'on its way');
+	await settle();
+	expect(get(waitingMessages)).toBe(0);
+	await lose();
+	await sendMessage('hall', 'one');
+	await sendMessage('attic', 'two', 'text', { replyTo: 'm0' });
+	expect(get(waitingMessages)).toBe(2);
+	const [, , last] = get(unsentMessages);
+	expect(await unsentRow(last)).toMatchObject({ text: 'two', replyTo: 'm0', deliveryState: 'queued', userId: 'user-1' });
+	await load();
+	expect(get(waitingMessages)).toBe(2);
+	await arrive();
+	expect(get(waitingMessages)).toBe(0);
+});
+
 test('a device that can keep nothing: no row that looks as if it waited, and its writer knows', async () => {
 	await openPage();
 	await lose();
@@ -273,7 +321,9 @@ test('what goes out over a live line stays on the device until the server has it
 	await sendMessage('hall', 'hello');
 	const [sent] = line.all('message');
 	await settle();
-	expect([...kept.values()]).toMatchObject([{ status: 'pending', attemptedAt: expect.any(Number), payload: { text: 'hello' } }]);
+	const [entry] = [...kept.values()];
+	expect(entry).toMatchObject({ status: 'pending', payload: { text: 'hello' } });
+	expect(entry.attemptedAt).toBeNumber();
 	line.receive('message-accepted', taken(sent));
 	await settle();
 	expect(kept.size).toBe(0);
