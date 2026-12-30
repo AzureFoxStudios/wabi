@@ -17,13 +17,13 @@ const SAME = /Budget|anna|ben|owner|general|Wabi|\.wabi\.json|XLSX|ODS|CSV|PDF|C
 const english = (text) => text.replace(SAME, '').match(/\b(the|this|with|your|share|copy|open|only|comment|people|and|file|nobody|everyone|saved|private|cells?)\b/gi) ?? [];
 const errors = [];
 try {
-	await app.api.register('owner');
+	const owner = await app.api.register('owner');
 	const anna = await app.api.register('anna'), ben = await app.api.register('ben');
 	for (const person of [anna, ben]) await app.api('/server-center/reception/complete', { token: person.token });
+	await app.api('/workspace/capabilities', { token: owner.token, method: 'PUT', body: { sheets: true, present: true } });
 	const page = await app.tab(await app.device(), anna);
 	page.on('pageerror', (error) => errors.push(error.message));
 	const sheet = await create(page, 'sheets', 'Budget', { A1: 'Rent', B1: '640', A2: 'Food', B2: '215.4' });
-	await open(page, 'sheets', sheet);
 
 	const looks = async (what, where, language, size) => {
 		const text = await where.innerText();
@@ -37,6 +37,17 @@ try {
 	const pick = async (language, key) => (await menu(language)).getByRole('menuitem', { name: say(language, key) }).first().click();
 	const dialog = page.getByRole('dialog').last();
 	const gone = async () => { await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'hidden' }); };
+
+	// ---- Before somebody uses it for the first time ----
+	const host = page.locator('.workspace-gate');
+	await page.evaluate(async (id) => { (await import('/src/lib/workspaces/bridge.ts')).openWorkspace('sheets', { id }); }, sheet.id);
+	for (const language of LANGUAGES) {
+		await app.setLanguage(page, language);
+		for (const [size, viewport] of SIZES) { await page.setViewportSize(viewport); await host.waitFor(); await looks('frame-gate', host, language, size); }
+	}
+	await app.setLanguage(page, 'en'); await page.setViewportSize(SIZES[0][1]);
+	await open(page, 'sheets', sheet);
+	console.log('- the card that turns Sheets on');
 
 	// ---- While it is private ----
 	for (const language of LANGUAGES) {

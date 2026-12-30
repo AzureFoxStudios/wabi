@@ -1893,7 +1893,20 @@
       "before_link": "Share it first, then you can copy a link to this place."
     },
     "gate": {
-      "turn_on": "Turn on {tool}"
+      "turn_on": "Turn on {tool}",
+      "optional": "Optional",
+      "does_documents": "Write documents and share them with the people on this server.",
+      "does_sheets": "Tables that calculate, with charts and filters. Private until you share them.",
+      "does_present": "Make slides and show them in a channel or a call.",
+      "does_audience": "Follow a presentation somebody shared with you.",
+      "audience": "Presentation",
+      "off": "It’s off on this device. Turning it on shares nothing, and turns on nothing else. It loads only while you have it open.",
+      "turning_on": "Turning on {tool}…",
+      "missing_title": "{tool} isn’t in this version of Wabi",
+      "missing_text": "Whoever built this version left it out. Another version of Wabi can open your files, and the ones on this device stay. Nothing is downloaded by itself.",
+      "failed": "{tool} couldn’t open",
+      "failed_text": "Your files on this device are unchanged.",
+      "opening": "Opening {tool}…"
     },
     "trouble": {
       "document": "this document",
@@ -2209,6 +2222,16 @@
         "back_slide": "Left, Up, PageUp, Backspace or P",
         "to_slide": "A number, then Enter"
       }
+    },
+    "exported": {
+      "downloading": "In your downloads in a moment.",
+      "too_big": "This file is over 32 MB, more than the app can save. Nothing here has changed.",
+      "asking": "Pick where to save it…",
+      "cancelled": "Not saved. You cancelled it.",
+      "saved": "Saved, and checked that all of it is there.",
+      "saved_loosely": "Saved, and checked that all of it is there. Before you pull out the drive, eject it.",
+      "unsure": "Wabi can’t tell whether the file was saved whole. Have a look at it before you save again. Your work here is safe.",
+      "failed": "The file couldn’t be saved. Your work here is safe."
     }
   },
   "rail": {

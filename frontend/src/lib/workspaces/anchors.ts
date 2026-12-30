@@ -39,7 +39,7 @@ export function textPosition(doc:Y.Doc,raw:string):{from:number;to:number}|null 
         return{from:start.index,to:end.index};
     }catch{return null;}
 }
-/** `label` is the name the selection had for whoever made it; without one, `kind` names a sentence (`office.reference`). */
+/** `label` is the name the selection had for whoever made it; without one, `kind` names a sentence (office.reference.*). */
 export interface Described {kind:'whole'|'old'|'passage'|'cells'|'object'|'slide';label:string;missing:boolean;quote?:string}
 export function describeAnchor(doc:Y.Doc,raw:string|null|undefined):Described {
     const anchor=parseAnchor(raw);if(!anchor)return{kind:raw?'old':'whole',label:'',missing:false};

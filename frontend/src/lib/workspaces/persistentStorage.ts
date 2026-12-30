@@ -3,7 +3,7 @@
  * space runs low, so on a save (a deliberate user action, which is when some browsers allow asking)
  * the shell asks for persistent storage and tells the person plainly how it went.
  */
-/** Each answer has its sentence in the language files (`office.state`). */
+/** Each answer has its sentence in the language files (office.state.*). */
 export type Persistence = 'kept' | 'not_guaranteed' | 'unknown';
 
 interface StorageLike {

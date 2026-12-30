@@ -5,7 +5,7 @@
  * added; when a binding changes, change it here too. `Mod` shows as Ctrl, or ⌘ on a Mac.
  */
 export type OfficeTool = 'documents' | 'sheets' | 'present';
-/** `id` names the sentence in the language files (`office.keys`); the English here is the same text, a test holds the two together. */
+/** `id` names the sentence in the language files (office.keys.*); the English here is the same text, a test holds the two together. */
 export interface ShortcutRow { keys: string; action: string; id?: string }
 export interface ShortcutGroup { title: string; rows: ShortcutRow[]; id?: string }
 /** Says a key of the language files. */

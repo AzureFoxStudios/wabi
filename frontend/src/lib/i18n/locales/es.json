@@ -1893,7 +1893,20 @@
       "before_link": "Compártelo primero; después podrás copiar un enlace a este lugar."
     },
     "gate": {
-      "turn_on": "Activar {tool}"
+      "turn_on": "Activar {tool}",
+      "optional": "Opcional",
+      "does_documents": "Escribe documentos y compártelos con la gente de este servidor.",
+      "does_sheets": "Tablas que calculan, con gráficos y filtros. Privadas hasta que las compartas.",
+      "does_present": "Haz diapositivas y muéstralas en un canal o una llamada.",
+      "does_audience": "Sigue una presentación que alguien compartió contigo.",
+      "audience": "Presentación",
+      "off": "Está desactivado en este dispositivo. Activarlo no comparte nada ni activa nada más. Solo se carga mientras lo tienes abierto.",
+      "turning_on": "Activando {tool}…",
+      "missing_title": "{tool} no está en esta versión de Wabi",
+      "missing_text": "Quien preparó esta versión lo dejó fuera. Otra versión de Wabi puede abrir tus archivos, y los de este dispositivo se quedan. No se descarga nada por su cuenta.",
+      "failed": "{tool} no se pudo abrir",
+      "failed_text": "Tus archivos en este dispositivo no han cambiado.",
+      "opening": "Abriendo {tool}…"
     },
     "trouble": {
       "document": "este documento",
@@ -2209,6 +2222,16 @@
         "back_slide": "Izquierda, Arriba, PageUp, Backspace o P",
         "to_slide": "Un número y luego Enter"
       }
+    },
+    "exported": {
+      "downloading": "Estará en tus descargas en un momento.",
+      "too_big": "Este archivo supera los 32 MB, más de lo que la aplicación puede guardar. Aquí no ha cambiado nada.",
+      "asking": "Elige dónde guardarlo…",
+      "cancelled": "No se guardó. Lo cancelaste.",
+      "saved": "Guardado, y comprobado que está completo.",
+      "saved_loosely": "Guardado, y comprobado que está completo. Antes de sacar la unidad, expúlsala.",
+      "unsure": "Wabi no sabe si el archivo se guardó completo. Échale un vistazo antes de guardar otra vez. Tu trabajo aquí está a salvo.",
+      "failed": "No se pudo guardar el archivo. Tu trabajo aquí está a salvo."
     }
   },
   "rail": {

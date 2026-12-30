@@ -36,7 +36,7 @@ export async function saveToComputer(name:string,blob:Blob):Promise<ExportState[
 export function download(name:string,source:string|Blob,type='application/json'):void {
     if(exporter.busy)return;
     void exporter.save(name,source,type).catch(()=>{
-        workspaceExportState.set({phase:'error',message:'Export could not start. Your workspace remains available.'});
+        workspaceExportState.set({phase:'error',message:'failed'});
     });
 }
 export function dismissExportStatus(){if(!exporter.busy)workspaceExportState.set({phase:'idle',message:''});}

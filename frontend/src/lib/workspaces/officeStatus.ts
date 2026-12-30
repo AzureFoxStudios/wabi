@@ -6,7 +6,7 @@
  * as the session words them.
  */
 const clock = (at: Date, language?: string) => new Intl.DateTimeFormat(language, { hour: '2-digit', minute: '2-digit' }).format(at);
-/** What the session says about itself, and the sentence for it (`office.state`). */
+/** What the session says about itself, and the sentence for it (office.state.*). */
 const SAID: Record<string, string> = {
 	'Saved on this device': 'saved',
 	'Synced to this server': 'synced',
