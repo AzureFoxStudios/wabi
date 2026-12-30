@@ -11,6 +11,7 @@ function world() {
 		signs: new Set<string>(),
 		running: null as string | null,
 		answers: true,
+		asked: 0,
 		/** The server has taken this person out of the call. */
 		out: false,
 		opened: [] as string[],
@@ -33,6 +34,7 @@ function world() {
 		async sign(on, id) {
 			if (w.holding) await new Promise<void>((resolve) => { w.held = resolve; });
 			if (!w.connected || !w.answers) throw new Error('no answer');
+			if (on) w.asked++;
 			if (on && w.out) throw new NotInCall('not in this call');
 			if (on) w.signs.add(id); else w.signs.delete(id);
 			check();
@@ -98,8 +100,11 @@ describe('nothing is recorded without the sign', () => {
 		await recorder.start({ file: 'a' });
 		await wait(40_000);
 		expect([w.running, w.told, w.ended]).toEqual(['a', ['a'], []]);
+		const asked = w.asked;
+		await wait(120_000);
+		expect(w.asked - asked).toBeLessThanOrEqual(5);
 		w.admitted = ['a', 'b'];
-		await wait(3000);
+		await wait(30_000);
 		expect([w.running, w.told]).toEqual(['a', ['a', 'b']]);
 	});
 

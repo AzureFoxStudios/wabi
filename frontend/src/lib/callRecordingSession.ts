@@ -40,7 +40,7 @@ export function stemSpecs(snapshot: CallRecordingSnapshot, stemMode: CallRecordi
 		if (call.stream.getAudioTracks().length) specs.push({ id: `call-${call.userId}`, name: call.username || call.userId, resolveInputs: buildParticipantStemInputs(call.userId) });
 	}
 	// Over the server everybody else arrives as one sound, so they are one file.
-	for (const id of snapshot.sessionIds) if (buildRelayStemInputs(id)().length) specs.push({ id: `relay-${id}`, name: words.others, resolveInputs: buildRelayStemInputs(id) });
+	for (const id of snapshot.sessionIds) if (buildRelayStemInputs(id)(snapshot).length) specs.push({ id: `relay-${id}`, name: words.others, resolveInputs: buildRelayStemInputs(id) });
 	if (snapshot.localScreenStream?.getAudioTracks().length) specs.push({ id: 'share-local', name: words.myScreen, resolveInputs: buildShareStemInputs('local', true) });
 	for (const share of snapshot.screenShares) {
 		if (share.stream.getAudioTracks().length) specs.push({ id: `share-${share.userId}`, name: words.screenOf(share.username || share.userId), resolveInputs: buildShareStemInputs(share.userId, false) });

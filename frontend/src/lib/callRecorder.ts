@@ -56,6 +56,8 @@ export const SIGN_LASTS_MS = 60_000;
 /** How long the app may take to get back into the call once it is connected again. */
 const BACK_IN_CALL_MS = 30_000;
 const ASK_AGAIN_MS = 2_000;
+/** For a room that stays closed. */
+const ASK_SELDOM_MS = 30_000;
 
 /** Thrown by a start that Stop or the end of the call overtook. Nothing was recorded. */
 export class RecordingCancelled extends Error {}
@@ -66,8 +68,8 @@ interface Run<Options, Saved> {
 	id: string;
 	options: Options;
 	call: RecordedCall;
-	/** The server hasn't taken this person into one of the rooms yet. It is not recorded, and is asked for again. */
-	short: boolean;
+	/** Since when the server hasn't taken this person into one of the rooms. It is not recorded, and is asked for again. */
+	shortSince: number | null;
 	session: RecorderSession<Saved> | null;
 	/** When the connection was lost; the sign has to be confirmed again after that. */
 	lostAt: number | null;
@@ -117,12 +119,12 @@ export function createCallRecorder<Options, Saved>(parts: RecorderParts<Options,
 		if (run) throw new Error('A call recording is already active.');
 		const call = parts.call();
 		if (!call) throw new Error('Join a call before starting a recording.');
-		const it: Run<Options, Saved> = { id: parts.newId(), options, call, short: false, session: null, lostAt: null, backAt: null, paused: false, pausedAt: 0, asking: false, askedAt: 0, recordedMs: 0, since: 0 };
+		const it: Run<Options, Saved> = { id: parts.newId(), options, call, shortSince: null, session: null, lostAt: null, backAt: null, paused: false, pausedAt: 0, asking: false, askedAt: 0, recordedMs: 0, since: 0 };
 		run = it;
 		tell.phase('starting');
 		try {
 			const told = only(call, await sign(call, it.id));
-			it.short = told !== call;
+			it.shortSince = told === call ? null : parts.now();
 			if (run !== it || parts.call()?.key !== call.key) throw new RecordingCancelled('Stopped before it began.');
 			const session = await parts.open(options, told);
 			if (run !== it) { session.discard(); throw new RecordingCancelled('Stopped before it began.'); }
@@ -160,8 +162,8 @@ export function createCallRecorder<Options, Saved>(parts: RecorderParts<Options,
 			it.asking = false;
 			if (run !== it) return;
 			const told = only(call, rooms);
+			it.shortSince = told === call ? null : sameRooms(it.call, call) ? it.shortSince ?? parts.now() : parts.now();
 			it.call = call;
-			it.short = told !== call;
 			it.session?.told(told);
 			it.lostAt = it.backAt = null;
 			look(); // it may have changed again meanwhile
@@ -190,7 +192,7 @@ export function createCallRecorder<Options, Saved>(parts: RecorderParts<Options,
 				if (call!.rooms.some((room) => !it.call.rooms.includes(room))) pause(it);
 				confirm(it, call!);
 				if (it.paused && now - it.pausedAt >= BACK_IN_CALL_MS) end('sign-refused');
-			} else if (it.session && it.short) confirm(it, call!);
+			} else if (it.session && it.shortSince !== null && now - it.askedAt >= (now - it.shortSince < BACK_IN_CALL_MS ? ASK_AGAIN_MS : ASK_SELDOM_MS)) confirm(it, call!);
 			return;
 		}
 		if (!it.session) return; // the start is waiting for the server and hears for itself

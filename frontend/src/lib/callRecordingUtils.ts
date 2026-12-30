@@ -79,7 +79,7 @@ function relayInput(sessionId: string): RecordingAudioInput[] {
 
 /** Everybody else who comes over the server, in one file: their voices arrive here mixed. */
 export function buildRelayStemInputs(sessionId: string) {
-	return () => relayInput(sessionId);
+	return (snapshot: Pick<CallRecordingSnapshot, 'sessionIds'>) => (snapshot.sessionIds.includes(sessionId) ? relayInput(sessionId) : []);
 }
 
 export function buildMixedAudioInputs(snapshot: CallRecordingSnapshot, respectLocalMute: boolean): RecordingAudioInput[] {

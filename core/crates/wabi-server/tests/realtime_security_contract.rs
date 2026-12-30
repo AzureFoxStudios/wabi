@@ -3449,6 +3449,11 @@ async fn a_direct_recording_is_told_to_the_person_in_that_call() {
     assert_eq!(second_device.event(CHANGED).await["active"], true, "a device that connects meanwhile");
     computer.emit("call-recording-set-active", json!({"active": false, "recordingId": "one"})).await;
     for told in [&mut recorded, &mut second_device] { assert_eq!(told.event(CHANGED).await["active"], false); }
+    // That call is over, the other one goes on: nobody else is told in its place.
+    recorded.emit("call-end", json!({"targetUserId": format!("user-{member}")})).await;
+    computer.event("call-ended").await;
+    computer.emit("call-recording-set-active", json!({"active": true, "scope": "direct", "recordingId": "two", "peerId": format!("user-{owner}")})).await;
+    computer.barrier().await;
     elsewhere.barrier().await;
     assert!(!elsewhere.events.iter().any(|event| event[0] == CHANGED), "told of a call they are not in");
 }

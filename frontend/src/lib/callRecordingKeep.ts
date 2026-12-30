@@ -130,7 +130,10 @@ export class RecordingKeeper {
 	get full(): boolean { return this.inMemory > MOST_IN_MEMORY; }
 
 	/** The browser wrote down another kind than it was asked for, or the desktop app gave the file its name. */
-	correct(facts: Partial<Pick<KeptRecording, 'mimeType' | 'path' | 'fileName'>>): void { Object.assign(this.note, facts); }
+	correct(facts: Partial<Pick<KeptRecording, 'mimeType' | 'path' | 'fileName'>>): void {
+		Object.assign(this.note, facts);
+		this.work = this.work.then(async () => { if (this.db) await change('readwrite', (notes) => notes.put(this.note), this.db); }).catch(() => undefined);
+	}
 
 	add(piece: Blob): void {
 		const n = this.count++;

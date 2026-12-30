@@ -793,6 +793,7 @@ async fn on_call_recording_set_active(
     io: SocketIo,
     ack: AckSender,
 ) {
+    let _turn = recording_turn(&socket.id.to_string()).await;
     let Some(identity) = resolve_identity(&socket, &state).await else {
         let _ = ack.send(&json!({"ok": false, "error": "authentication required"}));
         return;
@@ -878,7 +879,8 @@ async fn on_call_recording_set_active(
     // Remembered before the people are looked up: somebody who comes in at this
     // moment is either among them, or finds this entry (`tell_who_records`).
     let socket_id = socket.id.to_string();
-    let peer = data.get("peerId").and_then(|v| v.as_str()).map(str::to_string);
+    let peer = data.get("peerId").and_then(|v| v.as_str())
+        .map(|id| if id.starts_with("user-") { id.to_string() } else { format!("user-{id}") });
     let entry = RecordingPresenceEntry { stable_id, username, scope, channel_ids, told: RecordingTold::new(), recording_id, peer };
     let previous = recording_presence_upsert(&socket_id, entry.clone());
     // Out of a room, or disconnected, before the entry was there: what clears up
@@ -1024,8 +1026,8 @@ async fn recording_presence_audience(state: &SioState, entry: &RecordingPresence
     let mut audience = RecordingTold::new();
     if entry.scope == "direct" {
         let mut peers = dm_link_peers(&entry.stable_id);
-        // With a second call on another device: only the one that is recorded.
-        if let Some(peer) = entry.peer.as_ref().filter(|peer| peers.contains(peer)) { peers = vec![peer.clone()]; }
+        // There may be a second call, on another device: that one isn't recorded.
+        if let Some(recorded) = &entry.peer { peers.retain(|peer| peer == recorded); }
         audience.insert(String::new(), peers.into_iter().collect());
     } else {
         let voice = state.voice_channels.read().await;

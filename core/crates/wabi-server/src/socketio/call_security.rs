@@ -191,7 +191,7 @@ pub struct RecordingPresenceEntry {
     /// The page's own name for this recording, so that it can take it up again
     /// over a new connection. Empty from an older page.
     pub recording_id: String,
-    /// direct: the other person of the call, when this person has several.
+    /// direct: the other person of the call. An older page doesn't say.
     pub peer: Option<String>,
 }
 
@@ -302,13 +302,23 @@ pub fn recording_presence_stop(socket_id: &str, recording_id: &str) -> Option<Re
     map.remove(socket_id)
 }
 
-/// The recordings of direct calls that this person is in and was told of, for a
-/// device of theirs that connects while they run.
-pub fn recording_presence_direct(stable_id: &str) -> Vec<RecordingPresenceEntry> {
+/// Tell a device that connects of the recordings of direct calls its person is in
+/// and was told of. `tell` runs under the lock, so a stop at this moment comes
+/// after it.
+pub fn recording_presence_direct(stable_id: &str, tell: impl FnMut(&RecordingPresenceEntry)) {
     recording_presence_map().read().expect("recording presence lock").values()
         .filter(|entry| entry.scope == "direct" && dm_link_exists(&entry.stable_id, stable_id)
             && entry.told.values().any(|people| people.contains(stable_id)))
-        .cloned().collect()
+        .for_each(tell);
+}
+
+/// One start or stop of a recording at a time for each socket, in the order they
+/// came: a stop must not find nothing because its start is still looking up the
+/// rooms. Sockets that share a turn only wait for each other.
+pub async fn recording_turn(socket_id: &str) -> tokio::sync::MutexGuard<'static, ()> {
+    static TURNS: [tokio::sync::Mutex<()>; 64] = [const { tokio::sync::Mutex::const_new(()) }; 64];
+    let place = socket_id.bytes().fold(0usize, |sum, byte| sum.wrapping_mul(31).wrapping_add(byte as usize));
+    TURNS[place % TURNS.len()].lock().await
 }
 
 /// Stop addressing `channel_id` in a socket's recording (its slot in that room
