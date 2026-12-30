@@ -1,8 +1,8 @@
 /**
  * The emoji to browse, in sections to jump to: what this person uses, what this server made,
  * then the standard groups in the order phones use. Of the 4284 bundled pictures 1898 are listed.
- * The rest are skin colours of a listed one and OpenMoji's extras: search still finds them, and
- * old messages still show them.
+ * The rest are skin colours of a listed one and OpenMoji's extras: search still has them, the
+ * skin colours behind their sign, and old messages still show them.
  */
 import type { Emoji } from './socket-types';
 

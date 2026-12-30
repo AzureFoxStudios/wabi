@@ -3426,8 +3426,12 @@ async fn a_direct_recording_is_told_to_the_person_in_that_call() {
     let _alone = no_other_recordings().await;
     let dir = tempfile::tempdir().unwrap();
     let state = server(dir.path()).await;
-    let (member, owner, _) = accounts(&state).await;
-    let other = state.wdb.create_user("in the other call", None, "registered-test-hash").await.unwrap();
+    accounts(&state).await;
+    // Who is in a direct call is remembered once per process, by account number, and the other tests here
+    // use the low ones.
+    let mut people = Vec::new();
+    for n in 0..60 { people.push(state.wdb.create_user(&format!("person {n}"), None, "registered-test-hash").await.unwrap()); }
+    let [member, owner, other] = people[57..] else { unreachable!() };
     let app = app(&state);
     let token = jwt(&state, &claims(member, false));
     let mut computer = SocketClient::connect(&app, &token).await;

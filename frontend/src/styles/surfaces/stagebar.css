@@ -656,19 +656,20 @@
 
 /* The People facepile (§8.12; chat/PeopleFacepile.svelte): three 24px stamps overlapping by 7px,
    each ringed 2px in the bar's --w-bg, then the count in --w-t-micro; 44px to touch. It gives way
-   with the lead (the same 10⁶ shrink), so "Chat ▾" keeps its whole label: the pile is a one-line
+   before the lead (10¹² against 10⁶), so a room's name is only cut once one stamp is left: the pile is a one-line
    wrapping row of fixed height whose overflow is hidden, so a stamp that no longer fits drops out
    whole (never half-clipped) and the ones left stay right-aligned against the count. One stamp is
    the pile's floor. Below a 380px stage the bar has no room for it beside the name's floor, the
    whole "Chat" and search + ⋯, so the facepile steps aside there; People stays one tap away in the
    Workspaces sheet (Side panels). */
 .stage-bar .stage-people {
-	flex: 0 1000000 auto;
+	flex: 0 1000000000000 auto;
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
 	box-sizing: border-box;
-	min-width: 44px;
+	min-width: min-content; /* one stamp and the count; for browsers without calc-size */
+	min-width: calc-size(min-content, max(44px, size));
 	height: 44px;
 	margin: 0 0 0 auto;
 	padding: 0 6px 0 4px;

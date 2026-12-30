@@ -5,7 +5,7 @@
  * ordinary tab and keeps working after the first one is closed.
  */
 import { get, writable } from 'svelte/store';
-import { borrowSessionFrom, dropCopiedRefreshTokens, tryRefresh } from './api/authRefresh';
+import { borrowSessionFrom, dropCopiedRefreshTokens, RENEWAL_PATIENCE_MS, tryRefresh } from './api/authRefresh';
 import { accountTokenSubject } from './apiRequest';
 import { installAuthKeepAlive } from './authKeepAlive';
 import { getAuthToken, getRememberedWebAuthPair, onAuthSessionCleared, setAuthToken, setTemporaryGuestSession } from './authSession';
@@ -20,8 +20,8 @@ export const detachedEnded = writable<null | Ending>(null);
 /** The first reason stays on screen; only "did not answer" gives way to a better one. */
 const stopFor = (why: Ending): void => detachedEnded.update((now) => (now === null || now === 'unreachable' ? why : now));
 
-/** The main window may be renewing (15 s at most) or reloading, so ask again until then. */
-const ANSWER_MS = 17_000;
+/** The main window may be renewing or reloading, so ask again until then. */
+const ANSWER_MS = RENEWAL_PATIENCE_MS + 2_000;
 const ASK_AGAIN_MS = 3_000;
 
 let link: MainLink | null = null;

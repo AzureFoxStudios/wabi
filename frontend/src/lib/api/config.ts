@@ -1,6 +1,6 @@
 import type { LaunchPageConfig } from '../../../../shared/launchPageContracts';
 import type { AuthPolicy, FrontendAppMetadataPolicy } from '../../../../shared/adminPolicyContracts';
-import { getApiBaseFor, fetchWithTimeout, LAUNCH_PAGE_TIMEOUT_MS } from './utils';
+import { getApiBaseFor, fetchWithTimeout, LAUNCH_PAGE_TIMEOUT_MS, PATIENT_TIMEOUT_MS } from './utils';
 
 export interface PublicBackendEndpoint {
 	instanceId: string;
@@ -55,13 +55,13 @@ function sharedRequest<T>(key: string, ttlMs: number, run: () => Promise<T>): Pr
 }
 
 export async function getLaunchPageConfig(): Promise<LaunchPageConfig | null> {
-	return sharedRequest('launch-page', 15_000, () => getLaunchPageConfigFrom());
+	return sharedRequest('launch-page', 15_000, () => getLaunchPageConfigFrom(null, PATIENT_TIMEOUT_MS));
 }
 
-export async function getLaunchPageConfigFrom(baseUrl?: string | null): Promise<LaunchPageConfig | null> {
+export async function getLaunchPageConfigFrom(baseUrl?: string | null, timeoutMs = LAUNCH_PAGE_TIMEOUT_MS): Promise<LaunchPageConfig | null> {
 	const res = await fetchWithTimeout(`${getApiBaseFor(baseUrl)}/api/public/launch-page`, {
 		method: 'GET',
-		timeoutMs: LAUNCH_PAGE_TIMEOUT_MS,
+		timeoutMs,
 		retries: 2
 	});
 	if (!res.ok) return null;
@@ -90,13 +90,15 @@ export async function getPublicFrontendAppMetadata(baseUrl?: string | null): Pro
 	}
 }
 
-export async function getPublicAuthPolicy(baseUrl?: string | null): Promise<AuthPolicy> {
+/** Who may make an account here, or null while the server has not said: a slow line is not a closed door. */
+export async function getPublicAuthPolicy(baseUrl?: string | null): Promise<AuthPolicy | null> {
 	const fallback: AuthPolicy = { mode: 'closed', allowGuest: false, allowRegister: false, emailVerifyRequired: false };
 	try {
 		const res = await fetchWithTimeout(`${getApiBaseFor(baseUrl)}/api/public/auth-policy`, {
-			method: 'GET', timeoutMs: LAUNCH_PAGE_TIMEOUT_MS, retries: 2
+			method: 'GET', timeoutMs: PATIENT_TIMEOUT_MS, retries: 2
 		});
-		if (!res.ok) return fallback;
+		if (res.status === 404) return fallback; // a server from before this question
+		if (!res.ok) return null;
 		const data = (await res.json()) as Partial<AuthPolicy>;
 		const mode = data.mode === 'open' || data.mode === 'invite' || data.mode === 'closed' || data.mode === 'verified' ? data.mode : 'closed';
 		return {
@@ -106,7 +108,7 @@ export async function getPublicAuthPolicy(baseUrl?: string | null): Promise<Auth
 			emailVerifyRequired: data.emailVerifyRequired === true
 		};
 	} catch {
-		return fallback;
+		return null;
 	}
 }
 
@@ -128,7 +130,7 @@ export async function getSetupStatus(): Promise<SetupStatus> {
 	return sharedRequest('setup-status', 10_000, async () => {
 		try {
 			const res = await fetchWithTimeout(`${getApiBase()}/api/setup/status`, {
-				timeoutMs: 3000
+				timeoutMs: PATIENT_TIMEOUT_MS
 			});
 			if (!res.ok) return { setupRequired: false };
 			return await res.json();
