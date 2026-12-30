@@ -400,3 +400,35 @@
 		row-gap: 12px;
 	}
 }
+
+/* Keep the live preview next to the fields that update it. The artwork editor
+   keeps its full width, including its overlay positioning controls. */
+@container settings-page (min-width: 640px) {
+	.w-profile:has(> #settings-part-about:not([hidden])) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(240px, 37%);
+		gap: 20px 28px;
+		align-items: start;
+	}
+	.w-profile > #settings-part-about { grid-area: 1 / 1; }
+	.w-profile:has(> #settings-part-about:not([hidden])) > .w-profile__preview {
+		grid-area: 1 / 2;
+		position: sticky;
+		top: 0;
+		min-width: 0;
+	}
+	.w-profile__savebar { grid-column: 1 / -1; }
+	.w-profile:has(> #settings-part-about:not([hidden])) .w-profile-card__body {
+		grid-template-columns: minmax(0, 1fr);
+		padding: 0 16px 16px;
+	}
+	.w-profile:has(> #settings-part-about:not([hidden])) .w-profile-card__who {
+		grid-area: 2 / 1;
+		padding-top: 4px;
+		overflow-wrap: anywhere;
+	}
+}
+@media (max-width: 600px) {
+	.w-profile { gap: 20px; }
+	.w-profile-card__banner:not(.has-media) { height: 56px; }
+}

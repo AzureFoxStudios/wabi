@@ -55,7 +55,7 @@ async function enter(tab) {
 	}
 	await tabs.waitFor();
 }
-const view = (tab, name) => tab.locator('.project-tabs').getByRole('button', { name, exact: true }).click();
+import { view } from './project-view.mjs';
 /** The text where a person can see it: lists keep hidden excerpts. */
 const seen = (tab, text, options) => tab.getByText(text, options).filter({ visible: true }).first();
 const tray = (tab) => tab.locator('.tray');
@@ -67,8 +67,8 @@ try {
 	await card('Before anybody looked');
 	const reader = await open('helper');
 	const names = (await reader.locator('.project-tabs button').allTextContents()).map((name) => name.trim());
-	assert.deepEqual(names, ['Board', 'Catch up', 'Decisions', 'Reviews', 'Workroom', 'Automations', 'Search', 'Schedule', 'Wiki', 'Forum', 'Gallery', 'Discussion']);
-	ok('a project shows its eleven pages, and no Assistant or Connect AI');
+	assert.deepEqual(names, ['Board', 'Calendar', 'Catch up', 'Discussion', 'Project tools', 'Resources']);
+	ok('a project keeps core pages and two named menus in the strip');
 
 	await reader.getByText('Before anybody looked').first().waitFor();
 	await staysAway(reader, 'cards from before the first visit are not new');
