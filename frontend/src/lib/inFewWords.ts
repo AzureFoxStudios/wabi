@@ -16,7 +16,7 @@ import { bundledSticker, namesPicture } from './stickers/catalog';
 import type { Translate } from './i18n/translate';
 
 export type Told = Pick<Message, 'id' | 'text' | 'type'> &
-	Partial<Pick<Message, 'isSpoiler' | 'emojiName' | 'emojiUrl' | 'fileName' | 'fileUrl' | 'files' | 'attachmentEncryption'>>;
+	Partial<Pick<Message, 'isSpoiler' | 'e2eeUnreadable' | 'emojiName' | 'emojiUrl' | 'fileName' | 'fileUrl' | 'files' | 'attachmentEncryption'>>;
 
 export interface FewWords {
 	words: string;
@@ -62,7 +62,8 @@ export const inFewWords = derived(
 		// A sticker is sent as its name between colons. An edit changes the words and not the type:
 		// after one, the words are what the message says (as in MessageContent).
 		const named = message.type === 'emoji' && message.emojiUrl ? namesPicture(message.text ?? '', message.emojiName ?? '') : null;
-		if (message.text?.trim() && !named) return { words: quotedWords(message.text), own: true };
+		// One that cannot be opened on this device carries a sentence about that in place of its words.
+		if (message.text?.trim() && !named) return { words: quotedWords(message.text), own: !message.e2eeUnreadable };
 		return { words: whatItIs(message, named, $emojis, $_), own: false };
 	}
 );

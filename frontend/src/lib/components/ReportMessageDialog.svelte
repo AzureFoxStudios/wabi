@@ -50,6 +50,8 @@
 	$: disclosure = disclosedText(String(message?.text ?? ''));
 	$: nothingToDisclose = disclosureNeeded && !unreadable && !disclosure.text;
 	$: canSend = !disclosureNeeded || (discloseConfirmed && !unreadable && !nothingToDisclose);
+	// The words that would be sent stand here as they are, a spoiler too: the person agrees to them.
+	$: quoted = !message ? '' : disclosureNeeded && !unreadable && !nothingToDisclose ? disclosure.text : $inFewWords(message, channelId || $currentChannel).words;
 
 	$: if (!visible) { failure = null; sent = false; comment = ''; reason = 'Server rule violation'; discloseConfirmed = false; }
 	let disclosureMessageId = '';
@@ -114,7 +116,7 @@
 			<div class="report-form">
 				<blockquote class="report-snapshot">
 					<span class="report-snapshot__author">@{message.user}</span>
-					<p class="report-snapshot__text">{$inFewWords(message, channelId || $currentChannel).words}</p>
+					<p class="report-snapshot__text">{quoted}</p>
 				</blockquote>
 				<div class="report-field">
 					<label class="w-label" for="report-reason">{$_('report.what_wrong')}</label>

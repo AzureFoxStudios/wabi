@@ -17,6 +17,7 @@ const i18n = await import('$lib/i18n');
 i18n.initI18n();
 await i18n.loadAllMessages();
 const { render } = await import('svelte/server');
+const { E2EE_OBSERVED } = await import('$lib/e2eeEnvelope');
 const { channels, channelMessages, channelUnreadCounts, currentUser } = await import('$lib/socket');
 const { default: PinnedMessages } = await import('./components/PinnedMessages.svelte');
 const { default: PinnedMessagesModal } = await import('./components/PinnedMessagesModal.svelte');
@@ -81,6 +82,12 @@ for (const [place, show] of Object.entries(PLACES)) {
 		});
 	});
 }
+
+test('a report that sends the words shows exactly them, a spoiler too: the person agrees to it', () => {
+	const words = report({ text: 'The butler did it', isSpoiler: true, [E2EE_OBSERVED]: true });
+	expect(words).toContain('Reporting sends its decrypted text, shown above');
+	expect(words).toContain('The butler did it');
+});
 
 test('a room that hides everything hides its pins too', () => {
 	expect(strip({ text: 'The butler did it' }, 'finale')).not.toContain('butler');
