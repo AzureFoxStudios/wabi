@@ -1,6 +1,7 @@
 ---
 kind: better
 area: Emojis
+headline: One hand instead of six
 picture: emoji-one-hand.webp
 picture-text: A search for "heart" before and after: the hand stands there once, with its five other skin tones opened behind it.
 ---
