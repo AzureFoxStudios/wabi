@@ -22,6 +22,8 @@ export interface MessageMenuInput {
 	canRespond?: boolean;
 	hasFile: boolean;
 	canCopyText: boolean;
+	/** This device has not opened the message yet: there are no words to answer, share, quote or edit. */
+	sealed?: boolean;
 	isPinned: boolean;
 	isPersonalPinned: boolean;
 	/**
@@ -64,10 +66,10 @@ export interface MessageMenuInput {
 }
 
 export function buildMessageMenu(input: MessageMenuInput): MenuEntry[] {
-	const { t } = input;
+	const { t, sealed } = input;
 
 	const canRespond = input.canRespond ?? true;
-	const respond: MenuEntry[] = canRespond ? [{ id: 'reply', label: t('context_menu.reply'), icon: 'reply', onSelect: input.onReply }] : [];
+	const respond: MenuEntry[] = canRespond ? [{ id: 'reply', label: t('context_menu.reply'), icon: 'reply', disabled: sealed, hint: sealed ? t('messages.opening_encrypted') : undefined, onSelect: input.onReply }] : [];
 	if (input.onAddReaction) respond.push({ id: 'react', label: t('context_menu.add_reaction'), icon: 'smilePlus', onSelect: input.onAddReaction });
 	if (canRespond && input.quickMentionEnabled && input.onQuickMention && !input.isOwn) {
 		respond.push({ id: 'quick-mention', label: t('context_menu.quick_mention'), icon: 'at', onSelect: input.onQuickMention });
@@ -87,7 +89,7 @@ export function buildMessageMenu(input: MessageMenuInput): MenuEntry[] {
 	}
 	if (input.onShareOut && (input.canCopyText || input.hasFile)) share.push({ id: 'share-out', label: t('phone_share.to_another_app'), icon: 'share', onSelect: input.onShareOut });
 	share.push({ id: 'copy', label: t('context_menu.copy_text'), icon: 'copy', disabled: !input.canCopyText, onSelect: input.onCopyText });
-	if (input.onCopyQuote) share.push({ id: 'copy-quote', label: t('context_menu.copy_quote'), icon: 'quote', onSelect: input.onCopyQuote });
+	if (input.onCopyQuote) share.push({ id: 'copy-quote', label: t('context_menu.copy_quote'), icon: 'quote', disabled: sealed, onSelect: input.onCopyQuote });
 	if (input.onCopyMessageLink) share.push({ id: 'copy-link', label: t('context_menu.copy_message_link'), icon: 'link', onSelect: input.onCopyMessageLink });
 	if (input.hasFile && input.onDownload) share.push({ id: 'download', label: t('context_menu.download'), icon: 'download', onSelect: input.onDownload });
 	if (input.hasFile && input.onAddToAlbum) {
@@ -105,11 +107,11 @@ export function buildMessageMenu(input: MessageMenuInput): MenuEntry[] {
 		);
 	}
 	if (input.hasFile && input.onPromoteToLore && !keep) {
-		share.push({ id: 'promote-to-lore', label: 'Promote to Lore…', icon: 'box', keepCase: true, onSelect: input.onPromoteToLore });
+		share.push({ id: 'promote-to-lore', label: `${t('lpm.title')}…`, icon: 'box', keepCase: true, onSelect: input.onPromoteToLore });
 	}
 
 	const edit: MenuEntry[] = [];
-	if (input.canEdit) edit.push({ id: 'edit', label: t('context_menu.edit_message'), icon: 'pencil', onSelect: input.onEdit });
+	if (input.canEdit) edit.push({ id: 'edit', label: t('context_menu.edit_message'), icon: 'pencil', disabled: sealed, onSelect: input.onEdit });
 	if (input.onPin) {
 		edit.push({
 			id: 'pin',
@@ -131,7 +133,7 @@ export function buildMessageMenu(input: MessageMenuInput): MenuEntry[] {
 	}
 
 	const moderate: MenuEntry[] = [];
-	if (input.onReport && !input.isOwn) moderate.push({ id: 'report', label: 'Report message', icon: 'flag', seal: true, onSelect: input.onReport });
+	if (input.onReport && !input.isOwn) moderate.push({ id: 'report', label: t('report.title'), icon: 'flag', seal: true, onSelect: input.onReport });
 	if (input.onRemoveAi) moderate.push({ id: 'remove-ai', label: t('room_ai.remove'), icon: 'logout', seal: true, onSelect: input.onRemoveAi });
 
 	const list: MenuEntry[] = [];

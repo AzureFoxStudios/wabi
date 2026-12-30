@@ -10,6 +10,8 @@
 	import { privateMediaToGallery } from '$lib/privacy/privateMediaToGallery';
 	import { galleryAttachmentItems } from '$lib/galleryFromMessage';
 	import { getMessageAttachmentActionItems } from './message/messageAttachmentActions';
+	import { copyOrShow } from './message/copyOrShow';
+	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
 	import { _ } from '$lib/i18n';
 
 	export let message: Message;
@@ -62,14 +64,13 @@
 	$: canDeleteResolved = canDeleteMessage ?? canEditMessage;
 	$: hasGalleryMedia = galleryAttachmentItems(getMessageAttachmentActionItems(message)).length > 0;
 	$: hasFile = message.type === 'file' && (Boolean(message.fileUrl) || (message.files?.length ?? 0) > 0);
-	$: canCopyText = !!message.text?.trim();
+	$: sealed = isE2eeEnvelopeText(message.text);
+	$: canCopyText = !sealed && !!message.text?.trim();
 
 	function closeMenu() { visible = false; }
 
-	async function copyText() {
-		if (!message.text) return;
-		try { await navigator.clipboard.writeText(message.text); }
-		catch (error) { console.error('Failed to copy message text:', error); }
+	function copyText() {
+		if (canCopyText) void copyOrShow(message.text, get(_)('context_menu.copy_text'));
 	}
 
 	// `visible` is intentionally an explicit dependency. Translator settings live
@@ -86,6 +87,7 @@
 			canRespond,
 			hasFile,
 			canCopyText,
+			sealed,
 			isPinned: !!message.isPinned,
 			isPersonalPinned,
 			keepReason: keepReasonFor(message, roomKeepReason),

@@ -58,6 +58,7 @@
 	import '$lib/prism-theme.css';
 	import { spoilerKeepsClick } from './message/spoilerClick';
 	import { saveAttachment, saveBlob } from './message/attachmentDownload';
+	import { copyOrShow } from './message/copyOrShow';
 	import { isCovered, uncover } from '$lib/spoilers';
 	import { quotedWords, quoteState } from '$lib/messageQuote';
 	import { longpress } from '$lib/actions/longpress';
@@ -185,6 +186,13 @@
 		const hint = serverReadableActionBlock(action, message, roomKeep);
 		if (hint) showToast(hint, 'info');
 		return hint !== null;
+	}
+
+	/** A message this device has not opened yet has no words to answer or to edit. Its menu says so too. */
+	function stillOpening(message: Message): boolean {
+		const sealed = isE2eeEnvelopeText(message.text);
+		if (sealed) showToast(get(_)('messages.opening_encrypted'), 'info');
+		return sealed;
 	}
 	let messageRenderLimit = MESSAGE_RENDER_BATCH;
 	let lastChannelForRenderWindow: string | null = null;
@@ -822,7 +830,7 @@
 	}
 	function handleReply(message?: Message) {
 		const targetMessage = message || contextMenuMessage;
-		if (!targetMessage) return;
+		if (!targetMessage || stillOpening(targetMessage)) return;
 		onReply(targetMessage);
 		contextMenuVisible = false;
 	}
@@ -852,7 +860,7 @@
 
 	function handleUtilityEdit(message: Message): void {
 		if (!$displayEnhancementSettingsStore.messageUtilitiesEnabled) return;
-		if (!isOwnMessage(message)) return;
+		if (!isOwnMessage(message) || stillOpening(message)) return;
 		editingMessageId = message.id;
 		editText = message.text;
 	}
@@ -1289,27 +1297,15 @@
 			$customQuoteSettingsStore
 		);
 
-		try {
-			await navigator.clipboard.writeText(quoteText);
-		} catch {
-			// No clipboard here (plain http, or refused): show the text to copy by hand.
-			void askText({ title: get(_)('msgl.copy_quote'), value: quoteText, multiline: true, readonly: true, confirm: get(_)('login.wizard.step_done'), cancel: get(_)('common.cancel') });
-		} finally {
-			contextMenuVisible = false;
-		}
+		contextMenuVisible = false;
+		await copyOrShow(quoteText, get(_)('msgl.copy_quote'));
 	}
 
 	async function handleCopyMessageLink(): Promise<void> {
 		if (!contextMenuMessage) return;
 		const deepLink = messageLink(window.location, activeChannelId, contextMenuMessage.id);
-		try {
-			await navigator.clipboard.writeText(deepLink);
-		} catch {
-			// No clipboard here (plain http, or refused): show the text to copy by hand.
-			void askText({ title: get(_)('msgl.copy_link'), value: deepLink, multiline: true, readonly: true, confirm: get(_)('login.wizard.step_done'), cancel: get(_)('common.cancel') });
-		} finally {
-			contextMenuVisible = false;
-		}
+		contextMenuVisible = false;
+		await copyOrShow(deepLink, get(_)('msgl.copy_link'));
 	}
 	let showForwardDialog = false;
 	let forwardMessage: Message | null = null;

@@ -20,7 +20,9 @@ const words: Record<string, string> = {
 	'context_menu.delete_message': 'Delete message',
 	'context_menu.delete_message_uploads': 'Delete message and uploads…',
 	'context_menu.delete_message_uploads_hint': 'Its files stop opening too',
-	'context_menu.delete_message_unavailable_hint': 'Only your own messages can be deleted'
+	'context_menu.delete_message_unavailable_hint': 'Only your own messages can be deleted',
+	'report.title': 'Report message',
+	'lpm.title': 'Promote to Lore'
 };
 const noop = () => {};
 
@@ -106,6 +108,19 @@ describe('message menu (§8.9)', () => {
 		expect(unavailable.label).toBe('Delete message');
 		expect(unavailable.disabled).toBe(true);
 		expect(unavailable.onSelect).toBeUndefined();
+	});
+
+	test('every row takes its words from the language files', () => {
+		const menu = buildMessageMenu(input({ hasFile: true, canEdit: true, t: (key) => `<${key}>` }));
+		expect(menu.filter((entry) => entry.type !== 'separator' && !entry.label?.includes('<')).map((entry) => entry.label)).toEqual([]);
+	});
+
+	test('a message this device has not opened yet offers nothing that needs its words', () => {
+		const ids = (patch: Partial<MessageMenuInput>) => buildMessageMenu(input({ canEdit: true, onShareOut: noop, ...patch })).filter((entry) => !entry.disabled).map((entry) => entry.id);
+		const words = ['reply', 'translate', 'copy', 'copy-quote', 'share-out', 'edit'];
+		expect(ids({})).toEqual(expect.arrayContaining(words));
+		for (const id of words) expect(ids({ sealed: true, canCopyText: false })).not.toContain(id);
+		for (const id of ['react', 'copy-link', 'pin', 'delete']) expect(ids({ sealed: true, canCopyText: false })).toContain(id);
 	});
 
 	test('own messages drop quick mention and report; file rows need a file', () => {

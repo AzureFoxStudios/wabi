@@ -69,6 +69,14 @@ describe('MessageList hands nothing kept to a server-readable feature', () => {
 		expect(functionSource('handleContextMenu')).toContain('shouldFetchPromotes(loreAvailable, message, roomKeep)');
 	});
 
+	test('a message this device has not opened yet is neither answered nor edited', () => {
+		for (const [name, sink] of [['handleReply', 'onReply('], ['handleUtilityEdit', 'editText = ']]) {
+			const body = functionSource(name);
+			expect(body.indexOf('stillOpening('), name).toBeGreaterThan(-1);
+			expect(body.indexOf('stillOpening('), name).toBeLessThan(body.indexOf(sink));
+		}
+	});
+
 	test('manual translation asks before sending', () => {
 		const body = functionSource('handleTranslate');
 		const ask = body.indexOf('await mayTranslate(');
