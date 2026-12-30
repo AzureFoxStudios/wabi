@@ -141,6 +141,12 @@ export function understand(typed: string, way: Way, style: CellStyle = {}, times
 	if (format === 'text') return { input: typedNumber(text) !== null || Number.isFinite(Number(text)) || /^(true|false)$/i.test(text) ? `'${typed}` : typed };
 	const as = (value: number | string, next?: CellStyle): Typed => ({ input: typeof value === 'number' ? String(value) : value, ...(next && next.format !== format ? { style: next } : {}) });
 
+	// (500) and 1,234.50- are what lists from a bank say for money that went out.
+	const owed = /^\(\s*([^()+\s-][^()+-]*)\)$/.exec(text) ?? /^([^()+\s-][^()+-]*\d[.,]\d[^()+-]*)-$/.exec(text);
+	if (owed && readDay(owed[1].trim(), way, now) === null) {
+		const amount = understand(owed[1].trim(), way, style, false, now);
+		return /^\d/.test(amount.input) && Number.isFinite(Number(amount.input)) ? { ...amount, input: Number(amount.input) ? `-${amount.input}` : '0' } : { input: typed };
+	}
 	const number = readNumber(text, way);
 	if (number) {
 		// A number too long to calculate with is somebody's card or parcel; its last digits matter.
@@ -230,7 +236,7 @@ export function editInput(input: string, literal: Scalar, style: CellStyle, way:
 
 /* ---- What a formula gives ---- */
 
-const DAYS = new Set(['DATE', 'TODAY', 'EDATE', 'EOMONTH', 'WORKDAY', 'DATEVALUE']), TIMES = new Set(['TIME', 'TIMEVALUE']), ANY = new Set(['SUMPRODUCT', 'PMT', 'PV', 'FV', 'NPV']), SAME = new Set(['SUM', 'MIN', 'MAX', 'AVERAGE', 'MEDIAN', 'ROUND', 'ROUNDUP', 'ROUNDDOWN', 'ABS', 'IF', 'IFERROR', 'IFNA', 'SUMIF', 'SUMIFS', 'AVERAGEIF', 'AVERAGEIFS', 'MAXIFS', 'MINIFS', 'LARGE', 'SMALL', 'CEILING', 'FLOOR', 'INDEX', 'VLOOKUP', 'HLOOKUP', 'XLOOKUP', 'LOOKUP', 'CHOOSE', 'SUBTOTAL', 'TRUNC', 'MROUND', 'PERCENTILE', 'QUARTILE', 'OFFSET', 'UNIQUE', 'FILTER', 'SORT', 'SORTBY', 'TRANSPOSE']);
+const DAYS = new Set(['DATE', 'TODAY', 'EDATE', 'EOMONTH', 'WORKDAY', 'DATEVALUE']), TIMES = new Set(['TIME', 'TIMEVALUE']), ANY = new Set(['SUMPRODUCT', 'PMT', 'PV', 'FV', 'NPV']), SAME = new Set(['SUM', 'MIN', 'MAX', 'AVERAGE', 'MEDIAN', 'ROUND', 'ROUNDUP', 'ROUNDDOWN', 'ABS', 'IF', 'IFERROR', 'IFNA', 'SUMIF', 'SUMIFS', 'AVERAGEIF', 'AVERAGEIFS', 'MAXIFS', 'MINIFS', 'LARGE', 'SMALL', 'CEILING', 'FLOOR', 'INDEX', 'VLOOKUP', 'HLOOKUP', 'XLOOKUP', 'LOOKUP', 'CHOOSE', 'SUBTOTAL', 'TRUNC', 'MROUND', 'PERCENTILE', 'QUARTILE', 'UNIQUE', 'FILTER', 'SORT', 'SORTBY', 'TRANSPOSE']);
 const formatOf = ({ format, precision, currency }: CellStyle): CellStyle | null =>
 	!format || format === 'general' || format === 'text' ? null : { format, ...(precision === undefined ? {} : { precision }), ...(currency ? { currency } : {}) };
 /** The format a new formula takes from the cells it uses, as Excel does: a sum of money is money, a day plus 7 a day. */
@@ -249,6 +255,8 @@ export function resultFormat(expr: Expr, styleAt: (ref: Ref, whole?: 'columns' |
 				if (!SAME.has(part.name)) return null;
 				// How many there are is no amount and no day.
 				if (part.name === 'SUBTOTAL' && !(part.args[0]?.type === 'value' && ![2, 3, 102, 103].includes(Number(part.args[0].value)))) return null;
+				// Out of several columns it may be any of them.
+				if (part.name === 'INDEX' && part.args[0]?.type === 'range' && part.args[0].from.column !== part.args[0].to.column) return null;
 				const args = part.name === 'IF' || part.name === 'CHOOSE' || part.name === 'SUBTOTAL' ? part.args.slice(1)
 					: /^(SUM|AVERAGE)IF$/.test(part.name) ? [part.args[2] ?? part.args[0]]
 					: part.name === 'LOOKUP' ? part.args.slice(2)

@@ -35,6 +35,11 @@ test('parts, money and long numbers', () => {
 	expect(typed('1,234,567.891')).toEqual({ input: '1234567.891', style: { format: 'number', precision: 3 } });
 	for (const text of ['$', '5$5', '100 CAT', '1,23', '12,34,567', '%', '5%%', 'USD', '1,5', 'A$', '1..2', '1.2.3']) expect(typed(text)).toEqual({ input: text });
 });
+test('what a bank says for money that went out', () => {
+	for (const [text, input] of [['(500)', '-500'], ['(1,234.50)', '-1234.50'], ['($5.00)', '-5.00'], ['1,234.50-', '-1234.50'], ['(5%)', '-0.05'], ['(0)', '0']]) expect(typed(text).input).toBe(input);
+	expect(typed('($5.00)').style).toEqual({ format: 'currency', currency: 'USD' });
+	for (const text of ['(-5)', '()', '(12:30)', '(30/12/2026)', '(Rent)', '5-', '10-12', '(5) 6']) expect(typed(text)).toEqual({ input: text });
+});
 test('a comma for decimals where people write it that way, and a point everywhere', () => {
 	expect(typed('1,5', ES)).toEqual({ input: '1.5' });
 	expect(typed('1.5', ES)).toEqual({ input: '1.5' });
@@ -220,6 +225,7 @@ test('a new formula looks like the cells it uses', () => {
 	const b = book({}), look = (text: string): CellStyle | null => resultFormat(parseFormula(text, b, 's'), (ref: Ref) => looks[ref.column]);
 	const euro: CellStyle = { format: 'currency', currency: 'EUR' };
 	for (const text of ['=SUM(A1:A3)', '=A1+5', '=A1*2', '=2*A1', '=A1/3', '=-A1', '=SUM(A:A)', '=IF(A1>5,A1,0)', '=ROUND(A1,2)', '=SUMIF(B1:B3,">0",A1:A3)', '=MAX(A1:A3)', '=INDEX(A1:A3,2)']) expect([text, look(text)]).toEqual([text, euro]);
+	for (const text of ['=INDEX(A1:B3,2,2)', '=OFFSET(A1,0,1)']) expect([text, look(text)]).toEqual([text, null]);
 	for (const text of ['=B1+7', '=TODAY()', '=EDATE(B1,1)', '=MIN(B1:B3)']) expect([text, look(text)]).toEqual([text, { format: 'date' }]);
 	for (const text of ['=B1-B2', '=A1/A2', '=COUNT(A1:A3)', '=A1*A2', '=LEN(A1)', '=A1>5', '=A1&"x"', '=5+5', '=YEAR(B1)']) expect([text, look(text)]).toEqual([text, null]);
 	// How many amounts there are is not an amount.

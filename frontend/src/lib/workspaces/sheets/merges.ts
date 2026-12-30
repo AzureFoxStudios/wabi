@@ -4,7 +4,7 @@
  * stay empty; if somebody writes into one of them after all, everything is shown again, cell by cell.
  */
 import * as Y from 'yjs';
-import { cellKey, heads, literal, type CellVersion } from './formula';
+import { LARGEST_MERGE, MOST_MERGES, cellKey, heads, literal, type CellVersion } from './formula';
 import { activeSheet, axes } from './model';
 import { admitMerge, coveredBy, placesIn, type Corners } from './sharedLimits';
 import { Told } from './told';
@@ -12,7 +12,8 @@ import { Told } from './told';
 export interface Merge extends Corners { id: string }
 /** Rows and columns in the order of the sheet, from 0, last ones included. */
 export interface Joined { id: string; r0: number; r1: number; c0: number; c1: number }
-export const MOST_MERGES = 1000;
+/** Cells looked at under all merges of a sheet together. It happens at every change, and a file from somebody else can hold any number. */
+const MOST_LOOKED_AT = 200_000;
 const PREFIX = 'merge:';
 
 export function mergesOf(sheet: Y.Map<unknown>): Merge[] {
@@ -45,10 +46,13 @@ export function joinedCells(sheet: Y.Map<unknown>, rows: { id: string }[], colum
 		};
 	};
 	const down = spans('rows', rows), across = spans('columns', columns);
+	let looked = 0;
 	for (const merge of list) {
 		const [r0, r1] = down(merge.r0, merge.r1), [c0, c1] = across(merge.c0, merge.c1);
 		if (r0 < 0 || c0 < 0 || (r0 === r1 && c0 === c1) || found.some((one) => one.r0 <= r1 && r0 <= one.r1 && one.c0 <= c1 && c0 <= one.c1)) continue;
-		if ((r1 - r0 + 1) * (c1 - c0 + 1) > 20000) continue;
+		const size = (r1 - r0 + 1) * (c1 - c0 + 1);
+		if (size > LARGEST_MERGE || looked + size > MOST_LOOKED_AT) continue;
+		looked += size;
 		let free = true;
 		for (let r = r0; r <= r1 && free; r++) for (let c = c0; c <= c1 && free; c++) free = (r === r0 && c === c0) || isEmpty(cells[cellKey(rows[r].id, columns[c].id)]);
 		if (free) found.push({ id: merge.id, r0, r1, c0, c1 });
@@ -70,6 +74,7 @@ export function joinCells(data: Y.Map<unknown>, sheetId: string, corners: Corner
 	// One that is hidden, because somebody wrote into its cells, would come back and stand in the way of the new one.
 	const covers = coveredBy(placesIn(sheet), corners), inside = (axis: { id: string }[], kind: 'rows' | 'columns') => axis.filter(({ id }) => covers(kind, id));
 	const mine = { rows: inside(rows, 'rows'), columns: inside(columns, 'columns') };
+	if (mine.rows.length * mine.columns.length > LARGEST_MERGE) throw new Told('office.sheets.largest_merge', { count: LARGEST_MERGE });
 	const old = mergesOf(sheet).filter((merge) => { const theirs = coveredBy(placesIn(sheet), merge); return mine.rows.some(({ id }) => theirs('rows', id)) && mine.columns.some(({ id }) => theirs('columns', id)); });
 	if (mergesOf(sheet).length - old.length >= MOST_MERGES) throw new Told('office.sheets.most_merges', { count: MOST_MERGES });
 	data.doc!.transact(() => {

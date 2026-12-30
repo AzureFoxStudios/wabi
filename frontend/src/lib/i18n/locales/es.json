@@ -1830,6 +1830,7 @@
       "counts_old_help": "Esta fórmula usa una celda cuya fórmula Wabi no puede calcular. Esa celda aún muestra el resultado del archivo original, y la hoja de cálculo ha cambiado desde entonces.",
       "thing_merges": "las celdas combinadas",
       "most_merges": "Una hoja admite hasta {count, number} celdas combinadas.",
+      "largest_merge": "Es demasiado grande para una sola celda. Combina como mucho {count, number} celdas a la vez.",
       "loss_charts": "{count, plural, one {# gráfico} other {# gráficos}} del archivo de Excel",
       "loss_pictures": "{count, plural, one {# imagen o forma} other {# imágenes y formas}}",
       "loss_pivots": "{count, plural, one {# tabla dinámica} other {# tablas dinámicas}}. Los números se quedan, pero no se actualizan.",
@@ -1843,13 +1844,18 @@
       "loss_arrays": "{count, plural, one {# fórmula que rellena varias celdas. Solo entran sus resultados} other {# fórmulas que rellenan varias celdas. Solo entran sus resultados}}: {where}",
       "loss_elsewhere": "Gráficos, notas, imágenes o listas desplegables, si los tenía el archivo del que viene esto. Solo lo sabe el dispositivo que lo abrió.",
       "loss_apart": "{count, plural, one {# celda combinada se separa, porque hay algo debajo} other {# celdas combinadas se separan, porque hay algo debajo}}: {where}",
+      "loss_unmerged": "{count, plural, one {# celda combinada muy grande o encima de otra. Se separa.} other {# celdas combinadas muy grandes o una encima de otra. Se separan.}}",
+      "loss_formats": "Formatos de número muy poco comunes. Los números se quedan, pero se ven más simples.",
+      "loss_controls": "{count, plural, one {# casilla, botón o segmentación} other {# casillas, botones o segmentaciones}}",
+      "loss_groups": "Filas y columnas que se pliegan. Se quedan, desplegadas.",
+      "loss_view": "El color de la pestaña, el zoom y las líneas de cuadrícula ocultas",
       "loss_widths": "Columnas muy estrechas o muy anchas. Las de Wabi miden entre 60 y 600 píxeles.",
       "loss_colors": "{count, plural, one {# regla de color} other {# reglas de color}} que Wabi no tiene, como escalas de color, barras e iconos",
       "loss_names": "{count, plural, one {# nombre de celdas} other {# nombres de celdas}}. Las fórmulas apuntan ahora a las propias celdas.",
       "loss_tables": "El marco de {count, plural, one {# tabla de Excel} other {# tablas de Excel}}. Las celdas y fórmulas se quedan.",
       "loss_fonts": "Tipos y tamaños de letra",
       "loss_lines": "Bordes en un solo lado de una celda, y los gruesos o de color",
-      "loss_other": "Texto tachado, elevado o girado, sangrías, tramas, centrado entre arriba y abajo, y texto reducido para que quepa",
+      "loss_other": "Texto tachado, elevado o girado, sangrías, tramas, alineaciones poco comunes, texto reducido para que quepa, y reglas de color que también cambian las letras o el borde",
       "loss_rich": "Formatos distintos dentro de una celda",
       "loss_heights": "Altura de las filas",
       "loss_hidden": "Filas, columnas u hojas ocultas. Aquí se ven.",
@@ -1971,7 +1977,9 @@
       "device": {
         "title": "Este dispositivo no pudo guardar tus últimos cambios",
         "text": "No cierres esta ventana. Exportar recuperación te da un archivo con todo."
-      }
+      },
+      "at_once": "Otra persona cambió esto en el mismo momento. Inténtalo otra vez.",
+      "failed": "No ha funcionado. Lo que tienes aquí sigue en este dispositivo."
     },
     "frozen": {
       "title": "El propietario ha congelado {file}",

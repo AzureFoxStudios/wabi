@@ -5,7 +5,7 @@
  */
 import type { Scalar } from './formula';
 import { FormulaError } from './formula';
-import { hasWildcard, parseNumberText, wildcardMatch } from './formulaFunctions';
+import { hasWildcard, parseNumberText, writtenDay, wildcardMatch } from './formulaFunctions';
 import { TINY, numberText, sameNumber, seen } from './numbers';
 
 /** An error inside a range. Excel lets some functions step over it, so it is kept as an item. */
@@ -81,9 +81,9 @@ export function number(value: Scalar): number {
 	return read === null || !Number.isFinite(read) ? fail('#VALUE!') : read;
 }
 
-/** "1,200", "50%", "$5" and "2024-06-05" are numbers, as in Excel. "00123" is a code, and a card or parcel has more digits than a number keeps. */
+/** "1,200", "50%", "$5" and "2024-06-05" are numbers, as in Excel. "00123" is a code, (1) a mark beside a name, and a card or parcel has more digits than a number keeps. */
 export function typedNumber(typed: string): number | null {
-	return /^\s*[+-]?0\d/.test(typed) || typed.replace(/\D/g, '').length > 15 ? null : parseNumberText(typed);
+	return /^\s*(?:[+-]?0\d(?!:[0-5]\d)|\(\d{1,3}\)\s*$)/.test(typed) || typed.replace(/\D/g, '').length > 15 ? null : parseNumberText(typed);
 }
 
 export const text = (value: Scalar) =>
@@ -171,6 +171,16 @@ export function condition(expected: Scalar): Wanted {
 	}
 	const value = parseNumberText(rest);
 	if (value !== null && Number.isFinite(value)) return numberCondition(op, value);
+	// ">=30/12/2026" means that day, however the cells show it. 3/4/2026 is a day in March or in April, and a sum that guesses would be wrong for half of us.
+	const day = writtenDay(rest);
+	if (typeof day === 'number') {
+		const that = numberCondition(op === '<>' ? '=' : op, day);
+		if (op !== '=' && op !== '<>') return that;
+		// In a list from a CSV file the day is a text, written the same way or not at all.
+		const same = lookedFor(rest, false), either = (item: Item) => that.test(item) || same.test(item);
+		return { test: op === '=' ? either : (item) => !either(item) };
+	}
+	if (day === 'either' && op !== '=' && op !== '<>') return fail('#VALUE!');
 	const word = rest.trim().toUpperCase();
 	if (word === 'TRUE' || word === 'FALSE') {
 		const yes = word === 'TRUE';

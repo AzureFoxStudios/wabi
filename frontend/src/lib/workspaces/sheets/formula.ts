@@ -22,6 +22,8 @@ export function heads(versions:CellVersion[]){const superseded=new Set(versions.
 export const FIRST_FUNCTIONS=['SUM','AVERAGE','MIN','MAX','COUNT','COUNTA','IF','AND','OR','ROUND','COUNTIF','SUMIF','ABS','NOT','CONCAT'];
 /** Every function the calculator knows. The autocomplete catalog is tested against this set. */
 export const FORMULA_FUNCTIONS=new Set(Object.keys(ARITY));
+/** Merged cells of a sheet, and cells under one of them. */
+export const MOST_MERGES=1000,LARGEST_MERGE=20_000;
 interface Token{kind:string;text:string;}
 function tokenize(input:string):Token[]{const result:Token[]=[];let at=0;while(at<input.length){const rest=input.slice(at);const space=/^\s+/.exec(rest);if(space){at+=space[0].length;continue;}let m:RegExpExecArray|null;
     if((m=/^"(?:[^"]|"")*"/.exec(rest)))result.push({kind:'string',text:m[0]});

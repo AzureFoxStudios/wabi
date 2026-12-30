@@ -37,7 +37,7 @@ export function fileBook(data: Y.Map<unknown>): FileBook {
 			});
 			const styles = (source.get('styles') as Y.Map<CellStyle>).toJSON() as Record<string, CellStyle>;
 			for (const [cell, versions] of Object.entries(sheet.cells)) { const own = styles[cell] ?? {}, look = shownLook(own, versions); if (look !== own) styles[cell] = look; }
-			opened ||= Object.values(styles).some((style) => style.code) || Object.values(sheet.cells).some((versions) => versions.some((version) => version.imported && version.input.startsWith('=')));
+			opened ||= Object.values(styles).some((style) => style.code) || Object.values(sheet.cells).some((versions) => versions.some((version) => version.imported && version.literal === undefined && version.input.startsWith('=')));
 			const merges = joinedCells(source, sheet.rows, sheet.columns, sheet.cells), shown = new Set(merges.map(({ id }) => id));
 			return {
 				...sheet, rules, merges, apart: mergesOf(source).filter(({ id }) => !shown.has(id)).flatMap(({ r0, c0 }) => { const r = sheet.rows.findIndex(({ id }) => id === r0), c = sheet.columns.findIndex(({ id }) => id === c0); return r < 0 || c < 0 ? [] : [`${columnName(c)}${r + 1}`]; }), charts: chartsOf(source).length,

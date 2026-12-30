@@ -212,5 +212,21 @@ export const ANSWERS: Group[] = [
 			['=INDEX(SORT(B1:B4),1)', 48], ['=INDEX(SORT(A1:B4,2,-1),1,1)', 'Rent'], ['=INDEX(SORT(A1:A4),1)', 'Food'], ['=INDEX(SORTBY(A1:A4,B1:B4,1),2)', 'Food'], ['=SUM(SEQUENCE(4))', 10], ['=INDEX(SEQUENCE(2,3,10,5),2,1)', 25], ['=INDEX(TRANSPOSE(A1:B4),2,3)', 650],
 			['=LOOKUP(2,C1:C2,A1:A2)', 'Food'], ['=SUM(OFFSET(B1,1,0,3,1))', 913.4], ['=OFFSET(A1,2,1)', 650], ['=OFFSET(A1,-1,0)', '#REF!', '#VALUE!', 'LibreOffice writes its own errors into the file as #VALUE!'], ['=TEXTJOIN(",",TRUE,UNIQUE(A1:A4))', 'Rent,Food,Fun'], ['=MATCH(1,(A1:A4="Rent")*(B1:B4=650),0)', 3]
 		)
+	},
+	{
+		name: 'Days in a condition',
+		cells: { A1: '2026-12-30', A2: '2026-12-31', B1: '5', B2: '7', C1: '07:30', C2: '08:15', C3: '10:00', D1: '(1,200.50)', D2: '(1)' },
+		rows: rows(
+			['=SUMIF(A1:A2,">=30/12/2026",B1:B2)', 12, 0, 'LibreOffice reads a day only the way its own language writes it.'], ['=SUMIF(A1:A2,">=2026-12-30",B1:B2)', 12], ['=COUNTIF(A1:A2,"<31 Dec 2026")', 1], ['=COUNTIF(A1:A2,"30 Dec 2026")', 1],
+			['=COUNTIF(A1:A2,">=3/4/2026")', '#VALUE!', 2, 'It could be a day in March or in April. Excel takes the one of the country it runs in, so two people would see two numbers in one shared sheet.'],
+			['=SUM(C1:C3)*24', 25.75], ['=COUNT(C1:C3)', 3], ['=SUM(D1:D2)', -1200.5]
+		)
+	},
+	{
+		name: 'IF over a range', several: true,
+		cells: { A1: 'Rent', A2: 'Rent', B1: '100' },
+		rows: rows(
+			['=AVERAGE(IF(A1:A2="Rent",B1:B2))', 50, 100, 'Excel makes a 0 of the empty cell, as =B2 does. LibreOffice leaves it out.'], ['=MIN(IF(A1:A2="Rent",B1:B2))', 0, 100, 'As above.'], ['=COUNT(IF(A1:A2="Rent",B1:B2))', 2, 1, 'As above.'], ['=SUM(IF(A1:A2="Rent",B1:B2))', 100]
+		)
 	}
 ];

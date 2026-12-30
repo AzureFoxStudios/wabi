@@ -4,7 +4,7 @@
  * and written here; nothing else of the file is touched.
  */
 import type { CfRule } from './conditional';
-import { codeOf } from './excelCodes';
+import { canKeep, codeOf } from './excelCodes';
 import type { CellStyle } from './model';
 
 const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
@@ -68,8 +68,9 @@ function colorOf(tag: string | undefined, theme: string[]): string | undefined {
 	return `#${hex}`;
 }
 /** What Wabi has no place for, found on the way. */
-export interface LeftLooks { fonts?: true; lines?: true; other?: true }
-interface FileLooks { looks: CellStyle[]; missing: LeftLooks[]; rules: (Pick<CfRule, 'fill' | 'color' | 'bold'> | null)[] }
+export interface LeftLooks { fonts?: true; lines?: true; other?: true; formats?: true }
+interface FileLooks { looks: CellStyle[]; missing: LeftLooks[]; /** `more`: something beside the colors, which a rule here can't do. */
+	rules: ((Pick<CfRule, 'fill' | 'color' | 'bold'> & { more?: true }) | null)[] }
 
 /** The looks a file numbers, in its own order: a cell says only the number. Number codes come with the cell. */
 export function looksIn(styles: string, theme: string[]): FileLooks {
@@ -91,7 +92,7 @@ export function looksIn(styles: string, theme: string[]): FileLooks {
 		// Wabi's frame is thin and has the colour of the text.
 		return { sides: sides.map((one) => style(one) !== 'none'), fancy: sides.some((one) => !['none', 'thin', 'hair'].includes(style(one)) || (style(one) !== 'none' && ![undefined, '#000000'].includes(colorOf(first(one!.inner, 'color')?.tag, theme)))) };
 	});
-	const looks: CellStyle[] = [], missing: LeftLooks[] = [];
+	const looks: CellStyle[] = [], missing: LeftLooks[] = [], codes = new Map(list('numFmts', 'numFmt').map(({ tag }) => [attribute(tag, 'numFmtId'), attribute(tag, 'formatCode') ?? '']));
 	for (const { tag, inner } of list('cellXfs', 'xf')) {
 		const font = fonts[Number(attribute(tag, 'fontId') ?? 0)], fill = fills[Number(attribute(tag, 'fillId') ?? 0)], { sides, fancy } = borders[Number(attribute(tag, 'borderId') ?? 0)] ?? { sides: [], fancy: false };
 		const placed = first(inner, 'alignment')?.tag ?? '', across = attribute(placed, 'horizontal') ?? '', framed = sides.slice(0, 4).every(Boolean) && sides.length > 0;
@@ -103,13 +104,17 @@ export function looksIn(styles: string, theme: string[]): FileLooks {
 		});
 		missing.push({
 			...(font && fonts[0] && font.face !== fonts[0].face ? { fonts: true as const } : {}), ...(!framed && sides.some(Boolean) || sides[4] || fancy ? { lines: true as const } : {}),
-			...(font?.other || fill?.other || /\s(?:textRotation|indent)="[1-9]|\svertical="(?:center|justify|distributed)"|\sshrinkToFit="(?:1|true)"/.test(placed) ? { other: true as const } : {})
+			...(font?.other || fill?.other || /\s(?:textRotation|indent)="[1-9]|\svertical="(?:center|justify|distributed)"|\shorizontal="(?:justify|distributed|fill)"|\sshrinkToFit="(?:1|true)"/.test(placed)
+				// Text on several lines begins at the top here too.
+				|| (/\svertical="top"/.test(placed) && !/\swrapText="(?:1|true)"/.test(placed)) ? { other: true as const } : {}),
+			...(canKeep(codes.get(attribute(tag, 'numFmtId')) ?? '') ? {} : { formats: true as const })
 		});
 	}
 	const rules = list('dxfs', 'dxf').map(({ inner }) => {
 		const font = first(inner, 'font'), look = font ? fontOf(font.inner).look : {}, pattern = first(first(inner, 'fill')?.inner ?? '', 'patternFill')?.inner ?? '';
 		const fill = colorOf(first(pattern, 'bgColor')?.tag, theme) ?? colorOf(first(pattern, 'fgColor')?.tag, theme);
-		return fill || look.color || look.bold ? { ...(fill ? { fill } : {}), ...(look.color ? { color: look.color } : {}), ...(look.bold ? { bold: true } : {}) } : null;
+		const more = look.italic || look.underline || /<(?:\w+:)?(?:strike|numFmt|(?:left|right|top|bottom) style)\b/.test(inner) ? { more: true as const } : {};
+		return fill || look.color || look.bold ? { ...more, ...(fill ? { fill } : {}), ...(look.color ? { color: look.color } : {}), ...(look.bold ? { bold: true } : {}) } : null;
 	});
 	return { looks, missing, rules };
 }
@@ -126,6 +131,8 @@ export function numbersOfLooks(sheet: string): Map<string, number> {
 /* ---- Out ---- */
 
 const argb = (color: string) => `FF${color.slice(1).toUpperCase()}`;
+/** A backup somebody changed by hand can say anything here. Only a color gets into the file. */
+const real = (said: unknown) => (typeof said === 'string' && /^#[0-9a-f]{6}$/i.test(said) ? said : undefined);
 /** Collects the looks of a workbook and writes them as the style part of its file. */
 export class LookSheet {
 	private codes = ['General'];
@@ -139,7 +146,8 @@ export class LookSheet {
 		return at >= 0 ? at : list.push(one) - 1;
 	}
 	/** The number of a look. Text that has to stay text gets that code, so typing over it keeps leading zeros. */
-	number(style: CellStyle, value?: unknown): number {
+	number(said: CellStyle, value?: unknown): number {
+		const style = { ...said, color: real(said.color), fill: real(said.fill), align: (['left', 'center', 'right'] as const).find((one) => one === said.align) };
 		const code = codeOf(style, value), key = JSON.stringify([code, !!style.bold, !!style.italic, !!style.underline, style.color ?? '', style.fill ?? '', !!style.border, style.align ?? '', !!style.wrap]);
 		const known = this.known.get(key);
 		if (known !== undefined) return known;
@@ -154,7 +162,8 @@ export class LookSheet {
 		return at;
 	}
 	/** The number of the colours of a colour rule. */
-	rule({ fill, color, bold }: Pick<CfRule, 'fill' | 'color' | 'bold'>): number {
+	rule({ bold, ...said }: Pick<CfRule, 'fill' | 'color' | 'bold'>): number {
+		const fill = real(said.fill), color = real(said.color);
 		const font = bold || color ? `<font>${bold ? '<b/>' : ''}${color ? `<color rgb="${argb(color)}"/>` : ''}</font>` : '';
 		return this.place(this.rules, `<dxf>${font}${fill ? `<fill><patternFill><bgColor rgb="${argb(fill)}"/></patternFill></fill>` : ''}</dxf>`);
 	}

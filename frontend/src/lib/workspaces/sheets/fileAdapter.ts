@@ -12,10 +12,10 @@ import { functionsNamed, leavesAs, nameStandsFor, writtenOut, type Names } from 
 import { LookSheet, ruleOut } from './excelLooks';
 import type { FileBook } from './fileSnapshot';
 import { columnIndex, columnName, cellKey, heads, parseFormula, renderFormula, literal, FORMULA_FUNCTIONS, FormulaError, type WorkbookSnapshot, type Scalar, type CellVersion } from './formula';
-import { fillsUnknown, partsOf, placesNamed, type FileParts, type Zip } from './losses';
+import { blockOf, fillsUnknown, partsOf, placesNamed, usableMerges, type Block, type FileParts, type Zip } from './losses';
 import { LOSSES, type Loss } from './lossWords';
 import type { CellStyle } from './model';
-import { openParts, plainReferences, Texts } from './openFile';
+import { Marks, openParts, withCountry } from './openFile';
 import { findRefs } from './refText';
 import { Told } from './told';
 import { isoText, timeText, understand, wayOf } from './typing';
@@ -23,11 +23,10 @@ import { text } from './values';
 
 /** `several`: a formula the file marks as one that fills more than its own cell. */
 export interface ImportedCell { r: number; c: number; input: string; literal?: Scalar; cached?: Scalar; style?: CellStyle; several?: true }
-/** First row, first column, last row, last column. */
-export type Block = [number, number, number, number];
+export type { Block } from './losses';
 export interface ImportedSheet { name: string; rows: number; columns: number; cells: ImportedCell[]; widths?: (number | undefined)[]; merges?: Block[]; rules?: { at: Block; rule: Omit<CfRule, 'id' | 'order' | 'r0' | 'r1' | 'c0' | 'c1'> }[] }
 export interface ImportedWorkbook { sheets: ImportedSheet[]; left: Loss[] }
-const MB = 1024 * 1024, MOST_CELLS = 50_000, MOST_RULES = 50, MOST_MERGES = 1000;
+const MB = 1024 * 1024, MOST_CELLS = 50_000, MOST_RULES = 50;
 
 // Re-exported for existing callers; the check itself is shared by all Office imports.
 export { zipLimits } from '../zipLimits';
@@ -55,12 +54,6 @@ function numberColumns(cells: ImportedCell[], comma: boolean): void {
 		break;
 	}
 }
-const blockOf = (area: string): Block | null => {
-	const found = /^\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?$/.exec(area);
-	if (!found) return null;
-	const column = (letters: string) => [...letters].reduce((sum, letter) => sum * 26 + letter.charCodeAt(0) - 64, 0) - 1;
-	return [Number(found[2]) - 1, column(found[1]), Number(found[4] ?? found[2]) - 1, column(found[3] ?? found[1])];
-};
 function namesOf(parts: FileParts): Names {
 	const names: Names = { all: new Map(), local: new Map(), tables: parts.tables };
 	for (const { name, sheet, text: said } of parts.names) {
@@ -88,21 +81,27 @@ export async function importBook(buffer: ArrayBuffer, name: string, delimiter?: 
 	let written: string | ArrayBuffer = buffer;
 	if (delimited) try { written = new TextDecoder('utf-8', { fatal: true }).decode(buffer); } catch { throw new Told('office.sheets.file_utf8'); }
 	const open = ext === 'ods' ? checked(() => {
-		const zip = XLSX.CFB.read(new Uint8Array(buffer), { type: 'array' }) as Zip, texts = new Texts();
+		const zip = XLSX.CFB.read(new Uint8Array(buffer), { type: 'array' }) as Zip, marks = new Marks();
 		let parts = openParts('');
-		written = withParts(XLSX.CFB, zip, { 'content.xml': (xml) => { parts = openParts(xml); return texts.hideIn(xml); } });
-		return { ...parts, texts };
+		written = withParts(XLSX.CFB, zip, { 'content.xml': (xml) => { parts = openParts(xml); return marks.hideIn(xml); }, 'styles.xml': (xml) => marks.hideIn(xml) });
+		return { ...parts, marks };
 	}) : null;
 	const book = checked(() => XLSX.read(written, { type: delimited ? 'string' : 'array', raw: delimited, cellFormula: true, cellDates: false, cellNF: true, cellStyles: !delimited, sheetStubs: !delimited, bookVBA: false, bookFiles: false, FS: separator, sheetRows: 10001, xlfn: true }));
 	const parts = ext === 'xlsx' ? partsOf(XLSX.CFB.read(new Uint8Array(buffer), { type: 'array' }) as Zip) : null, names = parts && namesOf(parts);
 	const sheetNames = book.SheetNames.filter((one) => (book.Sheets[one] as WorkSheet & { '!type'?: string })['!type'] !== 'chart');
 	if (!sheetNames.length || sheetNames.length > 20) throw new Told('office.sheets.file_sheets', { count: 20 });
 	const days = book.Workbook?.WBProps?.date1904 ? 1462 : 0;
-	let count = 0, blanks = 0, unruly = 0;
+	let count = 0, blanks = 0, unruly = 0, unmerged = 0;
 	const apart: string[] = [];
 	const sheets: ImportedSheet[] = sheetNames.map((sheetName) => {
 		const sheet = book.Sheets[sheetName], part = parts?.sheets.find((one) => one.name === sheetName), full = XLSX.utils.decode_range(sheet['!fullref'] || sheet['!ref'] || 'A1');
 		const cells: ImportedCell[] = [];
+		if (open) for (const address of Object.keys(sheet)) {
+			const cell = sheet[address] as CellObject;
+			if (address.startsWith('!')) continue;
+			if (cell.f) cell.f = open.marks.show(cell.f);
+			if (cell.z) cell.z = withCountry(cell.z) as string;
+		}
 		let lastRow = 0, lastColumn = 0;
 		for (const address of Object.keys(sheet)) {
 			if (address.startsWith('!')) continue;
@@ -112,7 +111,7 @@ export async function importBook(buffer: ArrayBuffer, name: string, delimiter?: 
 			let value: Scalar = cell.t === 'e' ? (cell.w ?? '#VALUE!') : typeof cell.v === 'number' || typeof cell.v === 'boolean' || typeof cell.v === 'string' ? cell.v : null;
 			if (days && typeof value === 'number' && ['date', 'datetime'].includes(shown.format ?? '')) value += days;
 			// Delimited text never acquires executable formula semantics from a parser heuristic.
-			let formula = !delimited && typeof cell.f === 'string' ? (open ? open.texts.show(plainReferences(cell.f)) : cell.f) : null, several = false;
+			let formula = delimited ? null : part?.filled.get(address) ?? cell.f ?? null, several = false;
 			if (cell.F) {
 				// The cell a formula stands in, or one it fills: those come back by themselves if Wabi can work the formula out.
 				const source = formula ? cell : (sheet[cell.F.split(':')[0]] as CellObject | undefined), known = functionsNamed(String(source?.f ?? '?(')).every((one) => FORMULA_FUNCTIONS.has(one.replace(/^(?:_XLFN\.)?(?:_XLWS\.)?/, '')));
@@ -135,12 +134,15 @@ export async function importBook(buffer: ArrayBuffer, name: string, delimiter?: 
 		if (part ? part.beyond : full.e.r >= 10000) throw new Told('office.sheets.file_grid', { sheet: sheetName, rows: 10000, columns: 256 });
 		if (delimited) numberColumns(cells, separator === ';');
 		const widths = delimited ? undefined : (open?.widths.get(sheetName) ?? ((sheet['!cols'] || []) as { wpx?: number }[]).map((column) => column?.wpx)).slice(0, 256).map((width) => (typeof width === 'number' ? Math.max(60, Math.min(600, Math.round(width))) : undefined));
-		const joined = (sheet['!merges'] ?? []).map(({ s, e }): Block => [s.r, s.c, e.r, e.c]).filter(([, , r, c]) => r < 10000 && c < 256), merges = joined.slice(0, MOST_MERGES);
+		const joined = (sheet['!merges'] ?? []).map(({ s, e }): Block => [s.r, s.c, e.r, e.c]), merges = part?.merges ?? usableMerges(joined);
+		if (!part) unmerged += joined.length - merges.length;
 		// Joined cells come apart where something stands under them, which only a program can have put there.
-		const under = new Set(cells.filter((cell) => cell.input !== '').flatMap((cell) => joined.filter(([r0, c0, r1, c1]) => (cell.r > r0 || cell.c > c0) && cell.r >= r0 && cell.r <= r1 && cell.c >= c0 && cell.c <= c1)));
-		for (const one of [...under, ...joined.slice(MOST_MERGES).filter((rest) => !under.has(rest))]) apart.push(`${sheetNames.length > 1 ? `${sheetName}!` : ''}${columnName(one[1])}${one[0] + 1}`);
+		const under = new Set(cells.filter((cell) => cell.input !== '').flatMap((cell) => merges.filter(([r0, c0, r1, c1]) => (cell.r > r0 || cell.c > c0) && cell.r >= r0 && cell.r <= r1 && cell.c >= c0 && cell.c <= c1)));
+		for (const one of under) apart.push(`${sheetNames.length > 1 ? `${sheetName}!` : ''}${columnName(one[1])}${one[0] + 1}`);
 		for (const cell of cells) if (cell.input === '') { const inside = merges.find(([r0, c0, r1, c1]) => cell.r >= r0 && cell.r <= r1 && cell.c >= c0 && cell.c <= c1); if (inside || cell.style?.fill || cell.style?.border) { lastRow = Math.max(lastRow, cell.r); lastColumn = Math.max(lastColumn, cell.c); } }
 		const rows = Math.max(100, lastRow + 1, ...merges.map(([, , r]) => r + 1)), columns = Math.max(20, lastColumn + 1, ...merges.map(([, , , c]) => c + 1));
+		const usual = part?.width;
+		if (widths && usual) for (let c = 0; c < columns; c++) widths[c] ??= Math.max(60, Math.min(600, Math.round(usual)));
 		const rules = (part?.rules ?? []).flatMap(({ area, rule }) => {
 			const at = blockOf(area);
 			try { validateCfRule(rule); } catch { unruly++; return []; }
@@ -151,7 +153,7 @@ export async function importBook(buffer: ArrayBuffer, name: string, delimiter?: 
 	});
 	if (!delimited) makeRoom(sheets);
 	const results = ext === 'xlsx' || ext === 'ods' ? notWorkedOut(sheets) : [];
-	const left: Loss[] = [...(parts?.left.filter(({ what }) => what !== 'colors' || !unruly) ?? open?.left ?? []), ...(unruly ? [{ what: 'colors' as const, count: unruly + (parts?.left.find(({ what }) => what === 'colors')?.count ?? 0) }] : []), ...(results.length ? [{ what: 'results' as const, count: results.length, where: placesNamed(results) }] : []), ...(apart.length ? [{ what: 'apart' as const, count: apart.length, where: placesNamed(apart) }] : [])];
+	const left: Loss[] = [...(parts?.left.filter(({ what }) => what !== 'colors' || !unruly) ?? open?.left ?? []), ...(unruly ? [{ what: 'colors' as const, count: unruly + (parts?.left.find(({ what }) => what === 'colors')?.count ?? 0) }] : []), ...(results.length ? [{ what: 'results' as const, count: results.length, where: placesNamed(results) }] : []), ...(apart.length ? [{ what: 'apart' as const, count: apart.length, where: placesNamed(apart) }] : []), ...(unmerged ? [{ what: 'unmerged' as const, count: unmerged }] : [])];
 	return { sheets, left: inOrder(left) };
 }
 /** A sum down to row 500 needs a row 500, also when only three are filled so far. Every row has its price for a weak line, so not without end. */
@@ -186,6 +188,17 @@ function notWorkedOut(sheets: ImportedSheet[]): string[] {
 export function safeText(value: Scalar): string {
 	return typeof value === 'string' && /^[\s\u0000-\u001f]*[=+@\-]/u.test(value) ? "'" + value : text(value);
 }
+/** Where a program may cut a text file that this one didn't mean, and something that would then begin as a formula. "- milk" on a line of its own is none. */
+const CUTS = /([,;\t\r\n])([^\S,;\t\r\n]*)(?=[=@]|[+-][^,;\t\r\n]*(?:[(|[]|!\S))/gu;
+/** The cells as a text file. Some programs cut at ; also where another sign was meant, so what holds any of these signs stands in quotes. */
+function textFile(sheet: WorkSheet, range: (area: string) => { e: { r: number; c: number } }, sign: string): string {
+	const { e } = range(sheet['!ref'] ?? 'A1');
+	return Array.from({ length: e.r + 1 }, (_, r) => Array.from({ length: e.c + 1 }, (_, c) => {
+		const said = String((sheet[`${columnName(c)}${r + 1}`] as CellObject | undefined)?.v ?? '').replace(CUTS, (all, cut: string, room: string) => (cut === sign ? all : `${cut}${room}'`));
+		// Excel takes a file that begins with ID for another kind.
+		return /[",;\t\r\n]/.test(said) || (!r && !c && said.startsWith('ID')) ? `"${said.replaceAll('"', '""')}"` : said;
+	}).join(sign)).join('\n');
+}
 const ERRORS: Record<string, number> = { '#NULL!': 0x00, '#DIV/0!': 0x07, '#VALUE!': 0x0f, '#REF!': 0x17, '#NAME?': 0x1d, '#NUM!': 0x24, '#N/A': 0x2a };
 type OutCell = CellObject & { F?: string; D?: boolean };
 const typed = (value: Scalar): CellObject => ({ t: typeof value === 'number' ? 'n' : typeof value === 'boolean' ? 'b' : 's', v: value ?? '' });
@@ -196,15 +209,16 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 	if (!['csv', 'tsv', 'xlsx', 'ods'].includes(format)) throw new Error('Unsupported export format');
 	const XLSX = await import('xlsx'), calculated = calculate(source), output = XLSX.utils.book_new(), flat = format === 'csv' || format === 'tsv';
 	// The names a file allows, given first: formulas have to use them too.
-	const taken = new Set<string>(), safeNames = source.sheets.map((sheet) => {
-		const name = sheet.name.replace(/[\\/?*[\]:]/g, ' ').replace(/^'+|'+$/g, '').slice(0, 31).trim() || 'Sheet';
+	// Excel keeps "History" for itself.
+	const taken = new Set(['history']), safeNames = source.sheets.map((sheet) => {
+		const name = sheet.name.replace(/[\\/?*[\]:\u0000-\u001f]/g, ' ').replace(/^[\s']+/, '').slice(0, 31).replace(/[\s']+$/, '') || 'Sheet';
 		let safe = name, number = 1;
-		while (taken.has(safe.toLowerCase())) safe = `${name.slice(0, 26)} ${number++}`;
+		while (taken.has(safe.toLowerCase())) safe = `${name.slice(0, 26).trimEnd()} ${number++}`;
 		taken.add(safe.toLowerCase());
 		return safe;
 	});
 	const book: FileBook = { ...source, sheets: source.sheets.map((sheet, i) => ({ ...sheet, name: safeNames[i] })) }, looks = new LookSheet(), numbers: Map<string, number>[] = [], rules: string[] = [];
-	const texts: string[] = [], results: string[] = [], hidden = new Texts(), fills = filledBlocks(calculated);
+	const texts: string[] = [], results: string[] = [], formats: string[] = [], hidden = new Marks(), fills = filledBlocks(calculated);
 	let left: Loss[] = [];
 	for (const sheet of book.sheets) {
 		if (flat && sheet.id !== activeId) continue;
@@ -246,8 +260,13 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 					cell ??= { t: 'z' };
 					cell.z = 'General';
 				} else if (code !== 'General') {
+					let mark = hidden.format(code);
+					if (mark === null) {
+						formats.push(place(r, c));
+						mark = hidden.format(codeOf({ ...style, code: undefined }, seen));
+					}
 					cell ??= { t: 's', v: '' };
-					cell.z = code;
+					cell.z = mark ?? 'General';
 				}
 				if (!cell) continue;
 			}
@@ -270,7 +289,7 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 	}
 	if (!output.SheetNames.length) throw new Told('office.sheets.sheet_gone');
 	if (flat) left = leftOutOfText(source, activeId);
-	if (flat) return { type: 'text/plain;charset=utf-8', bytes: new TextEncoder().encode(XLSX.utils.sheet_to_csv(output.Sheets[output.SheetNames[0]], { FS: format === 'tsv' ? '\t' : ',', blankrows: false })).buffer as ArrayBuffer, left };
+	if (flat) return { type: 'text/plain;charset=utf-8', bytes: new TextEncoder().encode(textFile(output.Sheets[output.SheetNames[0]], XLSX.utils.decode_range, format === 'tsv' ? '\t' : ',')).buffer as ArrayBuffer, left };
 	let bytes = XLSX.write(output, { type: 'array', bookType: format as 'xlsx' | 'ods', compression: true }) as ArrayBuffer;
 	if (format === 'xlsx') bytes = withLooks(XLSX.CFB, bytes, looks, numbers, rules);
 	else bytes = withParts(XLSX.CFB, XLSX.CFB.read(new Uint8Array(bytes), { type: 'array' }) as Zip, { 'content.xml': (xml) => hidden.showIn(xml) });
@@ -283,6 +302,7 @@ export async function exportBook(source: FileBook, format: string, activeId: str
 	const add = (what: Loss['what'], places: string[]) => { if (places.length) left.push({ what, count: places.length, where: placesNamed(places) }); };
 	const apart = book.sheets.flatMap((sheet) => (sheet.apart ?? []).map((place) => `${book.sheets.length > 1 ? `${sheet.name}!` : ''}${place}`));
 	add('texts', texts); add('ranges', results); add('apart', apart); add('sheetNames', renamed);
+	if (formats.length) { left = left.filter(({ what }) => what !== 'formats'); add('formats', formats); }
 	if (charts) left.push({ what: 'ownCharts', count: charts });
 	if (format === 'ods') {
 		if (source.sheets.some(isDressed) && !left.some(({ what }) => what === 'looks')) left.push({ what: 'looks' });
@@ -312,7 +332,9 @@ function roomFor(value: Scalar, { format, precision, currency }: CellStyle): num
 function numberInText(value: number, style: CellStyle): string {
 	if (style.format === 'date' || style.format === 'datetime') return isoText(value, style.format === 'datetime');
 	if (style.format === 'time') return timeText(value);
-	return style.format === 'number' && style.precision !== undefined && Math.abs(value) < 1e15 ? value.toFixed(style.precision) : text(value);
+	const full = text(value), shown = style.format === 'number' && style.precision !== undefined && Math.abs(value) < 1e15 ? value.toFixed(style.precision) : full;
+	// 2.50 stays 2.50. A number that shows shorter than it is leaves in full, so nothing gets lost.
+	return Number(shown) === Number(full) ? shown : full;
 }
 /** Which formula fills how many rows and columns. */
 function filledBlocks(calculated: Calculation): Map<string, (sheet: FileBook['sheets'][number]) => [number, number]> {

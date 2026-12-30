@@ -10,7 +10,9 @@ import { join } from 'node:path';
 import * as XLSX from 'xlsx';
 import * as Y from 'yjs';
 import { exportBook, importBook } from '../src/lib/workspaces/sheets/fileAdapter';
+import { lookOfCode } from '../src/lib/workspaces/sheets/excelCodes';
 import { fileBook, writeBook } from '../src/lib/workspaces/sheets/fileSnapshot';
+import { addSheet, axes, setCell, setStyle } from '../src/lib/workspaces/sheets/model';
 import { convert, HOUSEHOLD } from './household-file.mjs';
 
 const folder = mkdtempSync(join(tmpdir(), 'sheet-files-'));
@@ -54,6 +56,26 @@ try {
 			}
 		}
 	}
+	// What the household file doesn't have: a sheet whose name needs quotes, whole columns and rows, and every kind of number format.
+	const own = new Y.Doc().getMap<unknown>('data');
+	own.set('schema', 1); own.set('sheets', new Y.Map());
+	const first = addSheet(own, 'Sum', 30, 6), second = addSheet(own, 'My; "plan", 2', 5, 5), place = (sheet: typeof first, r: number, c: number) => [axes(sheet.sheet, 'rows')[r].id, axes(sheet.sheet, 'columns')[c].id] as const;
+	setCell(own, second.id, ...place(second, 0, 0), '20', 'check'); setCell(own, second.id, ...place(second, 1, 0), '22', 'check');
+	const plan = `'My; "plan", 2'!`;
+	const formulas = [`=${plan}A1*2`, `=SUM(${plan}A1:A2)`, `=SUM(${plan}A:A)`, `=SUM(${plan}1:2)`, `=IF(${plan}A1=20,"x; [.B1], y","no")`, '=ROUND(10/3,2)'];
+	formulas.forEach((formula, r) => setCell(own, first.id, ...place(first, r, 0), formula, 'check'));
+	const codes = ['[$฿-41E]#,##0.00', '[$€-2]\\ #,##0.00', '[$$-409]#,##0.00', '[$$-1009]#,##0.00', '[$€-407]\\ #,##0.00', 'd mmm yyyy', 'd mmm yyyy h:mm', '[$-409]d\\-mmm\\-yy;@', 'dddd d mmmm yyyy', '[h]:mm', 'h:mm:ss AM/PM', '0.0%', '#,##0;[Red]-#,##0', '0.00;(0.00);"none"', '"Total; "0', '# ?/?', '0.00E+00', '0.0,"k"', '00000', '_-* #,##0.00\\ [$kr-41D]_-'];
+	codes.forEach((code, r) => { for (const [c, value] of ['46386.5', '-1234.25', '0'].entries()) { const [row, column] = place(first, r, c + 2); setCell(own, first.id, row, column, value, 'check'); setStyle(own, first.id, [{ row, column }], lookOfCode(code), 'check'); } });
+	const files = await Promise.all(['xlsx', 'ods'].map(async (format) => {
+		const out = await exportBook(fileBook(own), format, first.id), file = join(folder, `own.${format}`);
+		writeFileSync(file, new Uint8Array(out.bytes));
+		console.log(`own ${format}, left:`, JSON.stringify(out.left));
+		return shown(file, `own-${format}`);
+	}));
+	const [[excel], [open]] = files.map((sheets) => Object.values(sheets).map((sheet) => sheet.split('\n')).filter((lines) => lines.length > 5));
+	excel.forEach((line, r) => { if (line !== open[r]) { other++; console.log(`== ${codes[r]}\n   xlsx ${line}\n   ods  ${open[r]}`); } });
+	console.log('first column:', excel.slice(0, 6).map((line) => line.split(',"')[0]).join(' | '), '//', open.slice(0, 6).map((line) => line.split(',"')[0]).join(' | '));
+	console.log(open.join('\n'));
 	console.log(other ? `${other} differences` : 'both files show the same');
 	process.exitCode = other ? 1 : 0;
 } finally { rmSync(folder, { recursive: true, force: true }); }

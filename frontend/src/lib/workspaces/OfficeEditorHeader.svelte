@@ -277,4 +277,15 @@
 			}
 		}
 	}
+	/* A name is something to tap too. It takes the room above and below it without pushing anything away. */
+	@media (pointer: coarse) {
+		.oeh-row .oeh-title {
+			height: 44px;
+			margin-block: -8px;
+		}
+		.oeh-row .oeh-chip {
+			position: relative;
+			z-index: 1;
+		}
+	}
 </style>

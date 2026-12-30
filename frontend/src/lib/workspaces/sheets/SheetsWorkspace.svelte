@@ -17,6 +17,7 @@
 	import SheetsGrid from './SheetsGrid.svelte';
 	import { ArtifactSession, createArtifact, openArtifact, download, from64, Y } from '../session';
 	import { captureScope, targets, WorkspaceError, type Scope, type Target } from '../bridge';
+	import { serverWords } from '../serverWords';
 	import { initialize, formatValue } from './model';
 	import { LOSSES, type Loss } from './lossWords';
 	import { Told } from './told';
@@ -48,7 +49,7 @@
 	function fail(e: unknown, cause: string) {
 		errorDetail = e;
 		if (!(e instanceof Told || e instanceof WorkspaceError)) console.error('[sheets]', e);
-		error = e instanceof Told ? $_(e.key, { values: e.values }) : e instanceof WorkspaceError ? e.message : $_(cause);
+		error = e instanceof Told ? $_(e.key, { values: e.values }) : e instanceof WorkspaceError ? $_(serverWords(e), { values: { file: $_('office.trouble.sheets') } }) : $_(cause);
 	}
 	async function run(fn: (owner: Scope, own: number) => Promise<void>, cause = 'office.sheets.open_failed') {
 		const owner = scope;

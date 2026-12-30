@@ -1830,6 +1830,7 @@
       "counts_old_help": "This formula uses a cell whose formula Wabi can’t work out. That cell still shows its result from the original file, and the spreadsheet has changed since.",
       "thing_merges": "merged cells",
       "most_merges": "A sheet holds up to {count, number} merged cells.",
+      "largest_merge": "That’s too big for one cell. Merge up to {count, number} cells at once.",
       "loss_charts": "{count, plural, one {# chart} other {# charts}} from the Excel file",
       "loss_pictures": "{count, plural, one {# picture or shape} other {# pictures and shapes}}",
       "loss_pivots": "{count, plural, one {# pivot table} other {# pivot tables}}. The numbers stay, but they don’t update.",
@@ -1843,13 +1844,18 @@
       "loss_arrays": "{count, plural, one {# formula that fills several cells. Only its results come in} other {# formulas that fill several cells. Only their results come in}}: {where}",
       "loss_elsewhere": "Charts, notes, pictures or drop-down lists, if the file this came from had any. Only the device that opened it can tell.",
       "loss_apart": "{count, plural, one {# merged cell comes apart, because there’s something under it} other {# merged cells come apart, because there’s something under them}}: {where}",
+      "loss_unmerged": "{count, plural, one {# merged cell that is very big or lies over another one. It comes apart.} other {# merged cells that are very big or lie over each other. They come apart.}}",
+      "loss_formats": "Very unusual number formats. The numbers stay, but show in a plainer way.",
+      "loss_controls": "{count, plural, one {# check box, button or slicer} other {# check boxes, buttons or slicers}}",
+      "loss_groups": "Rows and columns that fold together. They stay, unfolded.",
+      "loss_view": "The color of the sheet’s tab, the zoom and hidden grid lines",
       "loss_widths": "Very narrow and very wide columns. Wabi’s are between 60 and 600 pixels wide.",
       "loss_colors": "{count, plural, one {# color rule} other {# color rules}} Wabi doesn’t have, such as color scales, bars and icons",
       "loss_names": "{count, plural, one {# name for cells} other {# names for cells}}. Formulas now point at the cells themselves.",
       "loss_tables": "The frame of {count, plural, one {# Excel table} other {# Excel tables}}. The cells and formulas stay.",
       "loss_fonts": "Fonts and text sizes",
       "loss_lines": "Borders on single sides of a cell, and thick or colored ones",
-      "loss_other": "Crossed-out, raised or turned text, indents, patterns, centering between top and bottom, and text shrunk to fit",
+      "loss_other": "Crossed-out, raised or turned text, indents, patterns, unusual alignment, text shrunk to fit, and color rules that also change the letters or the border",
       "loss_rich": "Different looks inside one cell",
       "loss_heights": "Row heights",
       "loss_hidden": "Hidden rows, columns or sheets. They show here.",
@@ -1971,7 +1977,9 @@
       "device": {
         "title": "This device couldn’t save your last changes",
         "text": "Keep this window open. Export recovery gives you a file with everything in it."
-      }
+      },
+      "at_once": "Somebody else changed this at the same moment. Try again.",
+      "failed": "That didn’t work. What you have here is still on this device."
     },
     "frozen": {
       "title": "The owner has frozen {file}",

@@ -166,7 +166,7 @@ export function timeSeconds(text: string): number | null {
 	return hours * 3600 + Number(m[2]) * 60 + Number(m[3] ?? 0);
 }
 
-/** Text to number for VALUE: plain numbers, 1,234.5, $ amounts, percents, ISO dates, times and both together. */
+/** Text to number for VALUE: plain numbers, 1,234.5, $ amounts, percents, amounts owed in brackets, ISO dates, times and both together. */
 export function parseNumberText(text: string): number | null {
 	const t = text.trim();
 	if (t === '') return null;
@@ -176,12 +176,26 @@ export function parseNumberText(text: string): number | null {
 		const n = Number(m[2].replaceAll(',', '') + (m[3] ?? ''));
 		return (m[1] === '-' ? -1 : 1) * (m[4] ? n / 100 : n);
 	}
+	const owed = /^\((\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?)\)$/.exec(t);
+	if (owed) return -parseNumberText(owed[1])!;
 	const [, day, clock = t] = /^(\d{4}-\d{1,2}-\d{1,2})(?:[ T]+(\S.*))?$/.exec(t) ?? [], date = day === undefined ? 0 : parseIsoDate(day);
 	const time = clock === day ? 0 : timeSeconds(clock);
 	return date === null || time === null || (day !== undefined && time >= 86400) ? null : date + time / 86400;
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** A day as people write it in a condition: 30/12/2026, 12/30/2026, 30 Dec 2026, Dec 30, 2026. `either`: it could be two days. */
+export function writtenDay(text: string): number | 'either' | null {
+	const on = (y: number, m: number, d: number) => (y >= 1900 && m >= 1 && m <= 12 && d >= 1 && d <= daysInMonth(y, m) ? dateToSerial(y, m, d) : null);
+	const m = /^\s*(\d{1,2})([-/.])(\d{1,2})\2(\d{4})\s*$/.exec(text);
+	if (m) {
+		const [a, b, y] = [Number(m[1]), Number(m[3]), Number(m[4])], first = on(y, b, a), second = m[2] === '.' ? null : on(y, a, b);
+		return first !== null && second !== null && first !== second ? 'either' : first ?? second;
+	}
+	const [, day, name, year] = /^\s*(\d{1,2})[\s-]+([a-z]{3,9})\.?[\s-]+(\d{4})\s*$/i.exec(text) ?? [], [, name2, day2, year2] = /^\s*([a-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})\s*$/i.exec(text) ?? [];
+	const word = (name ?? name2)?.toLowerCase(), month = word ? MONTHS.findIndex((one) => one.toLowerCase() === word || one.slice(0, 3).toLowerCase() === word) + 1 : 0;
+	return month ? on(Number(year ?? year2), month, Number(day ?? day2)) : null;
+}
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 const COLORS = /^\[(?:red|blue|green|black|white|yellow|magenta|cyan|color ?\d+)\]/i;

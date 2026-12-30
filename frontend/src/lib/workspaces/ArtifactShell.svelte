@@ -17,6 +17,7 @@
 	import { listedMembers } from '$lib/guestMemberVisibility';
 	import { canFriendUser } from '$lib/friendshipRelation';
 	import { workspaceLink, openWorkspace, WorkspaceError, type Role, type Review } from './bridge';
+	import { Said, serverWords } from './serverWords';
 	import { ArtifactSession, download, editText, makePrivateCopy, type PrivateDraft } from './session';
 	import { describeAnchor, linkAnchor, type Described } from './anchors';
 	import { askCounts, bytes, DOCUMENT_TEXT, SUGGESTED_WORDINGS, tooMany } from './textLimits';
@@ -121,7 +122,10 @@
 		if (e === $sessionState.error) return '';
 		// What the browser throws when no answer comes.
 		if (e instanceof TypeError || e instanceof DOMException) { console.error('[office]', e); return $_('office.trouble.later.title'); }
-		return e instanceof Error ? e.message : String(e);
+		if (e instanceof WorkspaceError) return $_(serverWords(e), { values: { file } });
+		if (e instanceof Said) return e.message;
+		console.error('[office]', e);
+		return $_('office.trouble.failed');
 	}
 	/** What a comment or a link is about. The name somebody's selection had, or a word for its kind. */
 	const placeName = (place?: Described) => place?.label || $_(`office.reference.${place?.kind ?? 'old'}`);
@@ -186,19 +190,19 @@
 	async function share() {
 		if (!session.record.meta) {
 			const obstacle = await beforeshare?.();
-			if (obstacle) throw new Error(obstacle);
+			if (obstacle) throw new Said(obstacle);
 		}
 		try { await session.publish(mode); }
 		catch (e) {
 			if (session.record.meta || !(e instanceof WorkspaceError) || ![400, 413, 422].includes(e.status)) throw e;
 			console.error('[office] sharing refused', e);
-			throw new Error($_('office.trouble.refused.title', { values: { file } }));
+			throw new Said($_('office.trouble.refused.title', { values: { file } }));
 		}
 		await session.access(grants, channelId || null, channelRole, mode, accessRevision || session.record.meta!.accessRevision);
 		if (alive) shareOpen = false;
 	}
 	async function freezeLiveEditing() {
-		if (session.record.meta?.role !== 'owner' || session.record.meta.mode !== 'live') throw new Error($_('office.freeze.only_owner'));
+		if (session.record.meta?.role !== 'owner' || session.record.meta.mode !== 'live') throw new Said($_('office.freeze.only_owner'));
 		const freeze = await confirmAction({
 			title: $_('office.freeze.title'),
 			body: $_('office.freeze.body'),
@@ -209,7 +213,7 @@
 		await session.sync();
 		if (!alive || !session.scope.isCurrent()) return;
 		const meta = session.record.meta;
-		if (!meta || meta.role !== 'owner' || meta.mode !== 'live') throw new Error($_('office.freeze.changed'));
+		if (!meta || meta.role !== 'owner' || meta.mode !== 'live') throw new Said($_('office.freeze.changed'));
 		// Preserve the current grants and compare the ACL revision. The server increments the
 		// mode generation, rejecting late old-generation writes.
 		await session.access(meta.grants || {}, meta.channelId || null, meta.channelRole, 'snapshot', meta.accessRevision);
@@ -226,7 +230,7 @@
 	function stageReview() {
 		try {
 			session.stageDraft(draftId, { kind: 'review', text: comment, context: { proposal, suggestion, suggestionBase, reviewId, anchor: reviewAnchor, parentId: replyTo }, updatedAt: Date.now() });
-		} catch (e) { error = e instanceof Error ? e.message : String(e); }
+		} catch (e) { error = say(e); }
 	}
 	function changeComment(value: string) {
 		if (!comment && !proposal && !replyTo) reviewAnchor = selectionAnchor;
@@ -248,9 +252,9 @@
 	async function addReview() {
 		if (suggestion && bytes(proposal) > DOCUMENT_TEXT) {
 			const over = tooMany(proposal, DOCUMENT_TEXT, await askCounts(session.scope));
-			if (over) throw new Error($_('office.limits.wording', { values: { over } }));
+			if (over) throw new Said($_('office.limits.wording', { values: { over } }));
 		}
-		if (suggestion && $sessionState.reviews.reduce((sum, item) => sum + bytes(item.proposal ?? ''), bytes(proposal)) > SUGGESTED_WORDINGS) throw new Error($_('office.limits.wordings'));
+		if (suggestion && $sessionState.reviews.reduce((sum, item) => sum + bytes(item.proposal ?? ''), bytes(proposal)) > SUGGESTED_WORDINGS) throw new Said($_('office.limits.wordings'));
 		await session.flush();
 		await session.review({ action: 'add', id: reviewId, kind: suggestion ? 'suggestion' : 'comment', body: comment, anchor: reviewAnchor, ...(replyTo ? { parentId: replyTo } : {}), ...(suggestion ? { proposal, baseSequence: suggestionBase } : {}) });
 		session.stageDraft(draftId, null);
@@ -298,7 +302,7 @@
 		if (alive) note($_('office.menu.link_copied'));
 	}
 	async function copyReference() {
-		if (!session.record.meta) throw new Error($_('office.share.before_link'));
+		if (!session.record.meta) throw new Said($_('office.share.before_link'));
 		await navigator.clipboard.writeText(workspaceLink(session.scope.server, session.id, session.record.kind, linkAnchor(selectionAnchor)));
 		if (alive) note($_('office.menu.selection_copied'));
 	}

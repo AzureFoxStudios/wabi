@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { fillValues } from './fillSeries';
+import { dateToSerial } from './formulaFunctions';
 
 const inputs = (source: string[], count: number) => fillValues(source, count).map((cell) => cell.input);
 
@@ -45,4 +46,24 @@ test('a single day goes on with the next one, two days keep their distance', () 
 	expect(fillValues(['46386'], 3, true).map((cell) => cell.input)).toEqual(['46387', '46388', '46389']);
 	expect(fillValues(['46386', '46393'], 2, true).map((cell) => cell.input)).toEqual(['46400', '46407']);
 	expect(fillValues(['=TODAY()'], 1, true)).toEqual([{ input: '=TODAY()', shift: 1 }]);
+});
+
+test('what is dragged equals what is typed', () => {
+	const typed = (clock: string) => String(clock.split(':').reduce((sum, part, i) => sum + Number(part) * [3600, 60][i], 0) / 86400);
+	expect(inputs([typed('8:00'), typed('8:30')], 4)).toEqual(['9:00', '9:30', '10:00', '10:30'].map(typed));
+	expect(inputs(['1e-11', '2e-11'], 1)).toEqual(['3e-11']);
+	expect(inputs(['0.3', '0.2'], 2)).toEqual(['0.1', '0']);
+	expect(inputs(['46386.25', '46386.5'], 2)).toEqual(['46386.75', '46387']);
+});
+
+test('days a month apart go on month by month', () => {
+	const day = (y: number, m: number, d: number) => String(dateToSerial(y, m, d));
+	expect(fillValues([day(2026, 1, 1), day(2026, 2, 1)], 3, true).map((cell) => cell.input)).toEqual([day(2026, 3, 1), day(2026, 4, 1), day(2026, 5, 1)]);
+	expect(fillValues([day(2026, 1, 31), day(2026, 2, 28)], 2, true).map((cell) => cell.input)).toEqual([day(2026, 3, 31), day(2026, 4, 30)]);
+	expect(fillValues([day(2024, 2, 29), day(2025, 2, 28)], 3, true).map((cell) => cell.input)).toEqual([day(2026, 2, 28), day(2027, 2, 28), day(2028, 2, 29)]);
+	expect(fillValues([day(2026, 1, 1), day(2026, 1, 8)], 1, true).map((cell) => cell.input)).toEqual([day(2026, 1, 15)]);
+});
+
+test('a day kept as text stays a day', () => {
+	expect(inputs(['2026-12-30'], 3)).toEqual(['2026-12-31', '2027-01-01', '2027-01-02']);
 });

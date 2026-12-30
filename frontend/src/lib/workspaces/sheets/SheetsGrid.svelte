@@ -16,6 +16,7 @@
     import './sheets.css';
     import {download,Y,type ArtifactSession,type PrivateDraft} from '../session';
     import {request,WorkspaceError,type Meta,type ProtectedRange} from '../bridge';
+    import {serverWords} from '../serverWords';
     import {parseAnchor,rangeAnchor} from '../anchors';
     import {axes,orderedSheets,snapshot,sheets,setCell,setCells,setStyle,noteMove,shownLook,styleOf,cfRules,addCfRule,removeCfRule,formatValue,newSheet as addSheet,renameSheet,reorderSheet,removeSheet,restoreSheet,insertAxis,removeAxis,cornersAfter,reorderRows,columnWidth,hasWidth,numberWidth,setColumnWidth,fill,recoverRemoved,cachedResultIsStale,cellKey,heads,inputOf,type CellStyle,type CellTarget,type Change} from './model';
     import {CF_OPS,cfResolve,cfStyleAt,type CfOp,type CfRule} from './conditional';
@@ -146,7 +147,7 @@
     /** What went wrong, in words. The server may have been updated a minute ago: it is asked again, for the next try. */
     function say(e:unknown):string{
         if(e instanceof Told)return $_(e.key,{values:e.values});
-        if(e instanceof WorkspaceError)return e.message;
+        if(e instanceof WorkspaceError)return $_(serverWords(e),{values:{file:$_('office.trouble.sheets')}});
         if(!(e instanceof NotTaken)){console.error('[sheets]',e);return $_('office.sheets.went_wrong');}
         if(e.what==='long')return $_('office.sheets.formula_long');
         void askServer();const what=e.what==='functions'?e.name:$_(THINGS[e.what]);

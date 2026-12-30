@@ -1218,7 +1218,7 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 		if (places.some((i) => i < args.length && reach(args[i]).some((size) => size > 1))) {
 			const one = (arg: Expr) => { const found = attempt(() => evaluate(arg)); return 'value' in found ? found.value : made(1, 1, [new Fault(found.code)]); };
 			const own = args.map((_, i) => i).filter((i) => TOGETHER.has(name) || places.includes(i)), found = own.map((i) => one(args[i]));
-			if (found.some(several)) return each(found, (items, theirs) => single(functions[name](args.map((arg, i) => { const at = own.indexOf(i); return at < 0 ? arg : known(theirs[at] === undefined ? items[at] : made(1, 1, [items[at]], [theirs[at]])); }))));
+			if (found.some(several)) return each(found, (items, theirs) => single(functions[name](args.map((arg, i) => { const at = own.indexOf(i); return at < 0 ? arg : known(theirs[at] === undefined ? items[at] : made(1, 1, [items[at]], [theirs[at]])); }))) ?? (TOGETHER.has(name) ? 0 : null));
 		}
 		return functions[name](args);
 	}

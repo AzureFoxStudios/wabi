@@ -6,7 +6,8 @@ import { attribute, elements, looksIn, numbersOfLooks, plain, ruleIn, themeColor
 import type { CfRule } from './conditional';
 import type { CellStyle } from './model';
 import { functionsNamed, type Table } from './excelFormulas';
-import { FORMULA_FUNCTIONS } from './formula';
+import { filledTo } from './fileReferences';
+import { FORMULA_FUNCTIONS, LARGEST_MERGE, MOST_MERGES, columnIndex } from './formula';
 import type { Loss } from './lossWords';
 
 /** "Budget!C4, Budget!C5 and more": the first few places are enough to find them. */
@@ -26,6 +27,37 @@ function setUpToPrint(xml: string): boolean {
 	}));
 }
 
+/** First row, first column, last row, last column. */
+export type Block = [number, number, number, number];
+export function blockOf(area: string): Block | null {
+	const found = /^\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?$/.exec(area);
+	return found && [Number(found[2]) - 1, columnIndex(found[1]), Number(found[4] ?? found[2]) - 1, columnIndex(found[3] ?? found[1])];
+}
+const MOST_ROWS = 10_000;
+/** Merged cells a sheet here can have. No two may lie over each other, which only a broken or a hostile file has. */
+export function usableMerges(list: Block[]): Block[] {
+	const kept: Block[] = [];
+	for (const one of list) {
+		const [r0, c0, r1, c1] = one;
+		if (kept.length < MOST_MERGES && r1 < MOST_ROWS && c1 < 256 && (r1 - r0 + 1) * (c1 - c0 + 1) <= LARGEST_MERGE && !kept.some((other) => other[0] <= r1 && r0 <= other[2] && other[1] <= c1 && c0 <= other[3])) kept.push(one);
+	}
+	return kept;
+}
+/** What the cells of a formula that was filled down say. The file writes it once, in the first of them. */
+function filledFormulas(rows: string): Map<string, string> {
+	const first = new Map<string, { row: number; column: number; formula: string }>(), found = new Map<string, string>();
+	const cells = [...rows.matchAll(/<(?:\w+:)?c(\s[^>]*)>\s*<(?:\w+:)?f(\s[^>]*?)(?:\/>|>([^<]*)<)/g)].flatMap(([, cell, tag, formula]) => {
+		const address = attribute(cell, 'r'), at = address && blockOf(address);
+		return at && attribute(tag, 't') === 'shared' ? [{ address, row: at[0], column: at[1], number: attribute(tag, 'si') ?? '', formula: plain(formula ?? '') }] : [];
+	});
+	for (const one of cells) if (one.formula) first.set(one.number, one);
+	for (const { address, row, column, number, formula } of cells) {
+		const from = first.get(number);
+		if (!formula && from) found.set(address, filledTo(from.formula, row - from.row, column - from.column));
+	}
+	return found;
+}
+
 /** A formula of the file that fills several cells and has a function Wabi doesn't know: only its results come in. */
 export const fillsUnknown = (formula: string, area: string) => /:/.test(area) && new Set(area.split(':')).size > 1 && functionsNamed(formula).some((name) => !FORMULA_FUNCTIONS.has(name.replace(/^(?:_XLFN\.)?(?:_XLWS\.)?/, '')));
 
@@ -35,6 +67,11 @@ export interface SheetPart {
 	/** The number of the look of each cell. */
 	numbers: Map<string, number>;
 	rules: { area: string; rule: Pick<CfRule, 'op' | 'a' | 'b' | 'fill' | 'color' | 'bold'> }[];
+	merges: Block[];
+	/** Formulas the file says only once, by cell. */
+	filled: Map<string, string>;
+	/** Of columns without one of their own, in pixels. */
+	width?: number;
 	/** The last row with something in it, when the file goes on past what Wabi reads. */
 	beyond: boolean;
 }
@@ -45,7 +82,6 @@ export interface FileParts {
 	tables: Map<string, Table>;
 	left: Loss[];
 }
-const MOST_ROWS = 10_000;
 
 /** The archive inside an Office file, as the xlsx package opens it. */
 export interface Zip { FullPaths: string[]; FileIndex: { content?: ArrayLike<number>; size: number }[] }
@@ -69,18 +105,29 @@ export function partsOf(zip: Zip): FileParts {
 	const book = read('xl/workbook.xml'), targets = linked('xl/workbook.xml'), styles = looksIn(read('xl/styles.xml'), themeColors(read('xl/theme/theme1.xml')));
 	const tables = new Map<string, Table>(), sheets: SheetPart[] = [], listed = [...elements(book, 'sheet')].map(({ tag }) => ({ name: attribute(tag, 'name') ?? '', hidden: /hidden/i.test(attribute(tag, 'state') ?? ''), path: targets.get(attribute(tag, 'r:id') ?? attribute(tag, '\\w+:id') ?? '') ?? '' }));
 	const arrays: string[] = [];
-	let choices = 0, links = 0, colors = 0, tiny = 0, widths = false, hidden = listed.some((sheet) => sheet.hidden), heights = false, panes = false, filters = false, locks = /<(?:\w+:)?workbookProtection\s/.test(book), print = false, fonts = false, lines = false, other = false;
+	let choices = 0, links = 0, colors = 0, tiny = 0, unmerged = 0, groups = false, view = false, formats = false, widths = false, hidden = listed.some((sheet) => sheet.hidden), heights = false, panes = false, filters = false, locks = /<(?:\w+:)?workbookProtection\s/.test(book), print = false, rich = false, fonts = false, lines = false, other = false;
 	for (const { name, path } of listed) {
-		const all = read(path), cut = all.search(new RegExp(`<(?:\\w+:)?row\\s[^>]*?\\br="${MOST_ROWS + 1}"`)), numbers = numbersOfLooks(cut < 0 ? all : all.slice(0, cut)), rules: SheetPart['rules'] = [];
+		const all = read(path), cut = all.search(new RegExp(`<(?:\\w+:)?row\\s[^>]*?\\br="${MOST_ROWS + 1}"`)), numbers = numbersOfLooks(cut < 0 ? all : all.slice(0, cut)), found: (SheetPart['rules'][number] & { priority: number })[] = [];
 		const rows = all.slice(0, all.indexOf('</sheetData>') + 1 || undefined), rest = all.replace(/<(?:\w+:)?sheetData[\s>][\s\S]*<\/(?:\w+:)?sheetData>/, '');
 		for (const { tag, inner } of elements(rest, 'conditionalFormatting')) {
 			const areas = (attribute(tag, 'sqref') ?? '').split(/\s+/).filter(Boolean);
-			for (const one of [...elements(inner, 'cfRule')].sort((a, b) => Number(attribute(a.tag, 'priority') ?? 0) - Number(attribute(b.tag, 'priority') ?? 0))) {
+			for (const one of elements(inner, 'cfRule')) {
 				const rule = ruleIn(one.tag, one.inner), look = styles.rules[Number(attribute(one.tag, 'dxfId') ?? -1)];
-				if (rule && look) for (const area of areas) rules.push({ area, rule: { ...rule, ...look } });
-				else colors++;
+				if (!rule || !look) { colors++; continue; }
+				const { more, ...colored } = look;
+				other ||= !!more;
+				for (const area of areas) found.push({ area, rule: { ...rule, ...colored }, priority: Number(attribute(one.tag, 'priority') ?? 0) });
 			}
 		}
+		// The first one that fits counts, wherever on the sheet it stands.
+		const rules = found.sort((a, b) => a.priority - b.priority).map(({ area, rule }) => ({ area, rule }));
+		const joined = [...elements(rest, 'mergeCell')].flatMap(({ tag }) => blockOf(attribute(tag, 'ref') ?? '') ?? []), merges = usableMerges(joined);
+		unmerged += joined.length - merges.length;
+		groups ||= /<(?:\w+:)?(?:row|col)\s[^>]*\boutlineLevel="[1-9]/.test(all);
+		view ||= /<(?:\w+:)?tabColor\s/.test(rest) || [...elements(rest, 'sheetView')].some(({ tag }) => /\s(?:showGridLines|showRowColHeaders)="(?:0|false)"|\srightToLeft="(?:1|true)"/.test(tag) || !['100', '0', undefined].includes(attribute(tag, 'zoomScale')));
+		rich ||= /<(?:\w+:)?is>\s*(?:<(?:\w+:)?r>[\s\S]*?)?<(?:\w+:)?r>\s*<(?:\w+:)?rPr>/.test(rows);
+		const width = Number(attribute(/<(?:\w+:)?sheetFormatPr\s[^>]*>/.exec(rest)?.[0] ?? '', 'defaultColWidth')) * 7 + 5;
+		widths ||= width > 0 && (width < 57 || width > 603);
 		colors += [...elements(rest, 'cfRule')].filter(({ tag }) => attribute(tag, 'id')).length; // Newer rules, kept in a part of their own.
 		choices += (rest.match(/<(?:\w+:)?dataValidation\s/g) ?? []).length;
 		links += (rest.match(/<(?:\w+:)?hyperlink\s/g) ?? []).length;
@@ -96,7 +143,7 @@ export function partsOf(zip: Zip): FileParts {
 		print ||= setUpToPrint(rest);
 		for (const at of new Set(numbers.values())) {
 			const missing = styles.missing[at];
-			fonts ||= !!missing?.fonts; lines ||= !!missing?.lines; other ||= !!missing?.other;
+			fonts ||= !!missing?.fonts; lines ||= !!missing?.lines; other ||= !!missing?.other; formats ||= !!missing?.formats;
 		}
 		for (const target of linked(path).values()) {
 			const table = /\/tables\/[^/]+\.xml$/i.test(target) ? elements(read(target), 'table')[Symbol.iterator]().next().value : undefined;
@@ -108,14 +155,14 @@ export function partsOf(zip: Zip): FileParts {
 				columns: [...elements(table.inner, 'tableColumn')].map(({ tag }) => (attribute(tag, 'name') ?? '').replace(/_x000a_/gi, '\n'))
 			});
 		}
-		sheets.push({ name, xml: all, numbers, rules, beyond: cut >= 0 && /<(?:\w+:)?(?:v|f|is)[\s>]/.test(all.slice(cut)) });
+		sheets.push({ name, xml: all, numbers, rules, merges, filled: filledFormulas(rows), ...(width > 0 ? { width } : {}), beyond: cut >= 0 && /<(?:\w+:)?(?:v|f|is)[\s>]/.test(all.slice(cut)) });
 	}
 	const names = [...elements(book, 'definedName')].map(({ tag, inner }) => ({ name: attribute(tag, 'name') ?? '', sheet: listed[Number(attribute(tag, 'localSheetId') ?? -1)]?.name ?? null, text: plain(inner) }));
 	const own = names.filter(({ name }) => !/^_xl/i.test(name)), shared = read('xl/sharedStrings.xml');
 	print ||= names.some(({ name }) => /^_xlnm\.Print_/i.test(name));
 	const notes = paths.filter((path) => /^xl\/comments[^/]*\.xml$/i.test(path)).reduce((sum, path) => sum + (read(path).match(/<(?:\w+:)?comment\s/g) ?? []).length, 0);
-	const drawn = paths.filter((path) => /^xl\/drawings\/drawing\d*\.xml$/i.test(path)).reduce((sum, path) => sum + (read(path).match(/<xdr:(?:pic|sp)[\s>]/g) ?? []).length, 0);
-	const several = ([['charts', count(/^xl\/charts\/chart(?:Ex)?\d*\.xml$/i) + tiny], ['pictures', drawn], ['pivots', count(/^xl\/pivotTables\/pivotTable\d*\.xml$/i)], ['notes', notes], ['choices', choices], ['links', links], ['colors', colors], ['names', own.length], ['tables', tables.size]] as const);
-	const there = ([['outside', !!count(/^xl\/(?:connections\.xml$|externalLinks\/externalLink)/i)], ['fonts', fonts], ['lines', lines], ['widths', widths], ['other', other], ['rich', /<(?:\w+:)?r>\s*<(?:\w+:)?rPr>/.test(shared)], ['heights', heights], ['hidden', hidden], ['panes', panes], ['filters', filters], ['locks', locks], ['print', print]] as const);
+	const drawn = paths.filter((path) => /^xl\/drawings\/drawing\d*\.xml$/i.test(path)).reduce((sum, path) => sum + (read(path).match(/<xdr:(?:pic|sp|cxnSp)[\s>]/g) ?? []).length, 0), controls = count(/^xl\/(?:ctrlProps|slicers|timelines|activeX)\/[^/]*\.xml$/i);
+	const several = ([['charts', count(/^xl\/charts\/chart(?:Ex)?\d*\.xml$/i) + tiny], ['pictures', Math.max(0, drawn - controls)], ['controls', controls], ['unmerged', unmerged], ['pivots', count(/^xl\/pivotTables\/pivotTable\d*\.xml$/i)], ['notes', notes], ['choices', choices], ['links', links], ['colors', colors], ['names', own.length], ['tables', tables.size]] as const);
+	const there = ([['outside', !!count(/^xl\/(?:connections\.xml$|externalLinks\/externalLink)/i)], ['fonts', fonts], ['lines', lines], ['widths', widths], ['other', other], ['rich', rich || /<(?:\w+:)?r>\s*<(?:\w+:)?rPr>/.test(shared)], ['formats', formats], ['groups', groups], ['view', view], ['heights', heights], ['hidden', hidden], ['panes', panes], ['filters', filters], ['locks', locks], ['print', print]] as const);
 	return { sheets, looks: styles.looks, names: own, tables, left: [...(arrays.length ? [{ what: 'arrays' as const, count: arrays.length, where: placesNamed(arrays) }] : []), ...several.filter(([, number]) => number).map(([what, number]) => ({ what, count: number })), ...there.filter(([, yes]) => yes).map(([what]) => ({ what }))] };
 }
