@@ -141,8 +141,10 @@ export function writtenOut(formula: string, sheet: string, row: number, names: N
 	}
 	return out;
 }
-/** The functions a formula calls, as they stand in its text. */
-export const functionsNamed = (formula: string): string[] => [...formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, ' ').matchAll(/([\p{L}_][\p{L}\p{N}_.]*)\(/gu)].map(([, name]) => name.toUpperCase());
+/** A text or the name of a sheet, whichever begins first: each may hold the other's sign. */
+const QUOTED = /"(?:[^"]|"")*"|'(?:[^']|'')*'/g;
+/** The functions a formula calls, as they stand in its text. Excel reads one with a space before its bracket too. */
+export const functionsNamed = (formula: string): string[] => [...formula.replace(QUOTED, ' ').matchAll(/([\p{L}_][\p{L}\p{M}\p{N}_.]*)\s*\(/gu)].map(([, name]) => name.toUpperCase());
 
 /* ---- Out ---- */
 
@@ -189,10 +191,13 @@ const renamed = (expr: Expr, format: string): Expr => {
 function textOnlyCalculates(input: string, sheets: string[]): boolean {
 	const known = new Set(sheets.map((name) => name.toLowerCase()));
 	let fine = true;
-	const rest = input.slice(1).replace(/"(?:[^"]|"")*"/g, '""').replace(/'((?:[^']|'')*)'!/g, (_, name: string) => ((fine &&= known.has(name.replaceAll("''", "'").toLowerCase())), ''))
-		.replace(/#(?:N\/A|NULL!|DIV\/0!|VALUE!|NAME\?|NUM!)/g, '0');
+	const rest = input.slice(1).replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'!?/g, (part) => {
+		if (part.startsWith('"')) return '""';
+		fine &&= part.endsWith('!') && known.has(part.slice(1, -2).replaceAll("''", "'").toLowerCase());
+		return '';
+	}).replace(/#(?:N\/A|NULL!|DIV\/0!|VALUE!|NAME\?|NUM!)/g, '0');
 	if (!fine || !/^[\p{L}\p{M}\p{N}_.$:,;()+\-*/^&=<>%{}"!@#\s]*$/u.test(rest) || /#(?!\s*(?:[),;+\-*/^&=<>%]|$))/.test(rest)) return false;
-	for (const [, word, after] of rest.matchAll(/([\p{L}_][\p{L}\p{M}\p{N}_.]*)([(!]?)/gu)) {
+	for (const [, word, after] of rest.matchAll(/([\p{L}_][\p{L}\p{M}\p{N}_.]*)\s*([(!]?)/gu)) {
 		const name = word.toUpperCase().replace(/^(?:_XLFN\.)?(?:_XLWS\.)?/, '');
 		if (/^_XLPM\.[\p{L}_][\p{L}\p{N}_]*$/u.test(name)) continue; // LET and LAMBDA name their own parts.
 		if (after === '(' ? FORMULA_FUNCTIONS.has(name) || HARMLESS.has(name) : after === '!' ? known.has(word.toLowerCase()) : ['TRUE', 'FALSE'].includes(name) || /^[A-Z]{1,3}\d*$/.test(name)) continue;
