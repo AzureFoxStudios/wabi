@@ -14,7 +14,7 @@
     import {download,Y,type ArtifactSession,type PrivateDraft} from '../session';
     import {request,WorkspaceError,type Meta,type ProtectedRange} from '../bridge';
     import {parseAnchor,rangeAnchor} from '../anchors';
-    import {axes,orderedSheets,snapshot,sheets,setCell,setCells,setStyle,styleOf,cfRules,addCfRule,removeCfRule,formatValue,newSheet as addSheet,renameSheet,reorderSheet,removeSheet,restoreSheet,insertAxis,removeAxis,reorderRows,columnWidth,hasWidth,numberWidth,setColumnWidth,fill,recoverRemoved,cachedResultIsStale,cellKey,heads,inputOf,type CellStyle,type CellTarget,type Change} from './model';
+    import {axes,orderedSheets,snapshot,sheets,setCell,setCells,setStyle,styleOf,cfRules,addCfRule,removeCfRule,formatValue,newSheet as addSheet,renameSheet,reorderSheet,removeSheet,restoreSheet,insertAxis,removeAxis,cornersAfter,reorderRows,columnWidth,hasWidth,numberWidth,setColumnWidth,fill,recoverRemoved,cachedResultIsStale,cellKey,heads,inputOf,type CellStyle,type CellTarget,type Change} from './model';
     import {CF_OPS,cfResolve,cfStyleAt,type CfOp,type CfRule} from './conditional';
     import {columnName,literal,parseFormula,type CellVersion,type Scalar} from './formula';
     import {editInput,isoText,resultFormat,understand,wayOf} from './typing';
@@ -845,9 +845,11 @@
     function applyOrder(){
         attempt(()=>{
             if(!commit()||!current||!ysheet)return;
-            const before=placesIn(ysheet),after:Places=(kind,id)=>(kind==='rows'?rowIndex.get(id):undefined)??before(kind,id);
-            if(cfList.some(rule=>underRule(rule,before)!==underRule(rule,after)))throw new Told('office.sheets.order_protected');
-            reorderRows(session.data,current.id,rows.map(row=>row.id),session.origin);sort='none';
+            const before=placesIn(ysheet),after:Places=(kind,id)=>(kind==='rows'?rowIndex.get(id):undefined)??before(kind,id),ids=rows.map(row=>row.id);
+            // Only the owner may give a rule over a protected cell other corners, or other cells.
+            const changed=(rule:typeof selectionCorners)=>{const then=cornersAfter(ysheet!,ids,rule),was=underRule(rule,before),is=underRule(then,after);return was!==is||(is!==''&&(then.r0!==rule.r0||then.r1!==rule.r1));};
+            if(cfList.some(changed))throw new Told('office.sheets.order_protected');
+            reorderRows(session.data,current.id,ids,session.origin);sort='none';
         });
     }
     /** 30/12/2026, 5 % and 1,5 mean the same in a rule as in a cell. The rules about letters keep what was typed. */
