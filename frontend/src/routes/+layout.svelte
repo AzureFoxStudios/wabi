@@ -265,7 +265,9 @@ function isLocalPreviewHost(): boolean {
 			const checkForUpdate = () => {
 				if (document.visibilityState === 'visible' && navigator.onLine) {
 					void registrationForChecks?.update().catch(() => {});
-					askWorkerForNews();
+					// A complete new version waits until the worker before it has nothing to do any more, and
+					// then says so by itself. A question now would only wake that one up again.
+					if (!registrationForChecks?.waiting) askWorkerForNews();
 				}
 			};
 			// Another version than this page is complete on the device, or the server has moved on so far
@@ -301,7 +303,8 @@ function isLocalPreviewHost(): boolean {
 				}));
 				console.log('✅ Service Worker registered:', registration);
 				registrationForChecks = registration;
-				checkForUpdate();
+				// Often the very moment a new version gets ready, see above.
+				void registration.update().catch(() => {});
 				startupMark('layout:sw:register:end');
 				startupMeasure('layout:sw:register', 'layout:sw:register:start', 'layout:sw:register:end');
 			}).catch((error) => {
