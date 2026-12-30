@@ -345,12 +345,18 @@ fn color_rule(id: &str, rule: &Value) -> Result<()> {
 /// neither changes nor hides a protected cell.
 fn chart(id: &str, chart: &Value) -> Result<()> {
     valid_id(id)?;
-    allowed(chart, &["id", "kind", "r0", "c0", "r1", "c1", "order"])?;
+    allowed(
+        chart,
+        &["id", "kind", "r0", "c0", "r1", "c1", "order", "turned"],
+    )?;
     if chart["id"] != id || !finite(&chart["order"]) {
         return Err(bad("Invalid chart identity"));
     }
     if !["bar", "line", "pie"].contains(&chart["kind"].as_str().unwrap_or("")) {
         return Err(bad("Unsupported kind of chart"));
+    }
+    if !chart["turned"].is_null() && !chart["turned"].is_boolean() {
+        return Err(bad("Invalid direction of a chart"));
     }
     for corner in ["r0", "c0", "r1", "c1"] {
         valid_id(chart[corner].as_str().ok_or_else(|| bad("Invalid chart range"))?)?;
@@ -781,10 +787,10 @@ mod tests {
             validate(&book)
         };
         // A corner that is gone draws less; undoing a new row must not hold up the sheet.
-        for changes in [json!({}), json!({"kind":"pie"}), json!({"kind":"line","r1":ROWS[4]}), json!({"r0":"00000000-0000-4000-8000-0000000000af"})] {
+        for changes in [json!({}), json!({"kind":"pie","turned":true}), json!({"turned":null}), json!({"kind":"line","r1":ROWS[4]}), json!({"r0":"00000000-0000-4000-8000-0000000000af"})] {
             assert!(with(RULE, changes.clone()).is_ok(), "{changes}");
         }
-        for changes in [json!({"kind":"script"}), json!({"kind":null}), json!({"order":"1"}), json!({"id":ROWS[0]}), json!({"r0":"A1"}), json!({"c1":null}), json!({"title":"x"})] {
+        for changes in [json!({"kind":"script"}), json!({"kind":null}), json!({"order":"1"}), json!({"id":ROWS[0]}), json!({"r0":"A1"}), json!({"c1":null}), json!({"title":"x"}), json!({"turned":"yes"})] {
             assert!(with(RULE, changes.clone()).is_err(), "{changes}");
         }
         assert!(with("first", json!({})).is_err());

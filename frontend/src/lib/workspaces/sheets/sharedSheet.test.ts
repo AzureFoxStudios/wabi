@@ -82,7 +82,7 @@ function everything(): Y.Doc {
 	addCfRule(data, main.id, { ...corners, op: 'eq', a: 'x'.repeat(200), bold: true }, by);
 	removeCfRule(data, main.id, addCfRule(data, main.id, { ...corners, op: 'error', bold: true }, by).id, by);
 
-	for (const kind of CHART_KINDS) addChart(data, main.id, { ...corners, kind }, by);
+	for (const kind of CHART_KINDS) addChart(data, main.id, { ...corners, kind, ...(kind === 'line' ? { turned: true } : {}) }, by);
 
 	insertAxis(data, main.id, 'rows', 0, by);
 	insertAxis(data, main.id, 'columns', 2, by);

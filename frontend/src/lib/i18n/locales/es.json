@@ -1774,6 +1774,7 @@
       "filled_by": "Lo llena {cell}",
       "filled_help": "Una fórmula de otra celda llena esta. Para cambiarla, cambia esa fórmula.",
       "chart_change": "Otro tipo de gráfico",
+      "chart_turn": "Intercambiar filas y columnas",
       "chart_own": "solo tú ves este gráfico",
       "chart_left": "{count, plural, one {no cabe # fila más} other {no caben # filas más}}",
       "chart_left_columns": "{count, plural, one {# columna más no cabe} other {# columnas más no caben}}",

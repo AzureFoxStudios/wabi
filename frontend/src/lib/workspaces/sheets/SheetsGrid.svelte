@@ -5,7 +5,7 @@
     import Icon from '$lib/components/ui/Icon.svelte';
     import Menu from '$lib/components/ui/Menu.svelte';
     import SheetChart from './SheetChart.svelte';
-    import {addChart,changeChart,chartsOf,drawn,removeChart,CHART_KINDS,type ChartKind,type SheetChart as Chart} from './charts';
+    import {addChart,changeChart,chartsOf,drawn,placesOf,removeChart,CHART_KINDS,type ChartKind,type SheetChart as Chart} from './charts';
     import Notice from '$lib/components/ui/Notice.svelte';
     import Tooltip from '$lib/components/ui/Tooltip.svelte';
     import type {IconName} from '$lib/components/ui/icons';
@@ -797,24 +797,36 @@
     function makeChart(kind:ChartKind){
         attempt(()=>{
             if(!commit()||!current)return;const corners=chartCorners();if(!corners)throw new Told('office.sheets.select_first');
-            if(keepsCharts())addChart(session.data,current.id,{kind,...corners},session.origin);
-            else ownChart={sheet:current.id,chart:{id:'own',kind,...corners,order:Infinity}};
+            const{series,turned}=drawing(corners),made={kind,...corners,...(series.length?{turned}:{})};
+            if(keepsCharts())addChart(session.data,current.id,made,session.origin);
+            else ownChart={sheet:current.id,chart:{id:'own',...made,order:Infinity}};
             void tick().then(()=>chartList?.lastElementChild?.scrollIntoView({block:'nearest'}));
         });
     }
     let chartList=$state<HTMLDivElement|null>(null);
     const mayChange=(chart:Chart)=>chart.id==='own'||editable;
-    function turnChart(chart:Chart,kind:ChartKind){attempt(()=>{if(chart.id==='own')ownChart={sheet:current!.id,chart:{...chart,kind}};else changeChart(session.data,current!.id,chart.id,{kind},session.origin);});}
+    function alterChart(chart:Chart,patch:Partial<Pick<Chart,'kind'|'turned'>>){attempt(()=>{if(chart.id==='own')ownChart={sheet:current!.id,chart:{...chart,...patch}};else changeChart(session.data,current!.id,chart.id,patch,session.origin);});}
     function dropChart(chart:Chart){attempt(()=>{if(chart.id==='own')ownChart=null;else removeChart(session.data,current!.id,chart.id,session.origin);});}
-    /** The rows between the corners in the sheet's own order, whatever somebody sorts or filters. */
+    /** The rows and columns between the corners in the sheet's own order, whatever somebody sorts or filters. */
+    function charted(corners:Corners){const covers=coveredBy(cfPlaces,corners);return{rs:current!.rows.filter(row=>covers('rows',row.id)),cs:current!.columns.filter(column=>covers('columns',column.id))};}
+    /** A day from a bank's file is a text that counts as a number: 2026-12-30 names a row, it is no amount of 46,386. */
+    const isDay=(row:string,column:string)=>['date','datetime'].includes(lookAt(row,column).format??'')||calculations.counts?.[`${current!.id}/${cellKey(row,column)}`]!==undefined&&/^\s*\d{4}-\d{1,2}-\d{1,2}(?!\d)/.test(value(row,column));
+    function drawing(corners:Corners,turn?:boolean){
+        const{rs,cs}=charted(corners);return drawn(rs.length,cs.length,(r,c)=>raw(rs[r].id,cs[c].id) as Scalar|undefined,(r,c)=>value(rs[r].id,cs[c].id),(r,c)=>isDay(rs[r].id,cs[c].id),turn);
+    }
     function chartOf(chart:Chart){
-        const covers=coveredBy(cfPlaces,chart),rs=current!.rows.filter(row=>covers('rows',row.id)),cs=current!.columns.filter(column=>covers('columns',column.id));
+        const{rs,cs}=charted(chart),data=drawing(chart,chart.turned);
         const lookOf=(r:number,c:number)=>lookAt(rs[r].id,cs[c].id),told=(style:CellStyle)=>style.format&&style.format!=='general'&&style.format!=='text';
-        const data=drawn(rs.length,cs.length,(r,c)=>raw(rs[r].id,cs[c].id) as Scalar|undefined,(r,c)=>value(rs[r].id,cs[c].id),(r,c)=>['date','datetime'].includes(lookOf(r,c).format??''));
         // Money is money and a share a share, side by side too. The numbers along the side belong to all of them.
         const looks=data.series.map(({at})=>(data.turned?cs.map((_,c)=>lookOf(at,c)):rs.map((_,r)=>lookOf(r,at))).find(told)??{}),same=looks.every(look=>look.format===looks[0].format&&look.currency===looks[0].currency);
-        const format=(number:number,which?:number)=>{const look=(which===undefined?same&&looks[0]:looks[which])||{};return formatValue(number,look.format==='currency'&&Number.isInteger(number)?{...look,precision:0}:look,$dateLocale);};
-        return{data,format,range:cfRangeLabel(chart)};
+        const whole=(number:number,look:CellStyle)=>look.format==='currency'&&Number.isInteger(number)?{...look,precision:0}:look;
+        const format=(number:number,which:number)=>formatValue(number,whole(number,looks[which]??{}),$dateLocale);
+        // As many decimals as tell the lines apart, whatever the cells show: 0, 0.5, 1 and not 0, 1, 1.
+        const side=(number:number,step:number)=>{
+            const look=same&&looks[0]||{},places=placesOf(look.format==='percent'?step*100:step);
+            return formatValue(number,!look.format||look.format==='general'?{}:{...look,precision:look.format==='currency'&&places?Math.max(2,places):places},$dateLocale);
+        };
+        return{data,format,side,range:cfRangeLabel(chart)};
     }
 
     // ---- the editor's chrome (design contract §8.8 Sheets) ----
@@ -889,6 +901,7 @@
             // Only the owner may give a rule over a protected cell other corners, or other cells.
             const changed=(rule:typeof selectionCorners)=>{const then=cornersAfter(ysheet!,ids,rule),was=underRule(rule,before),is=underRule(then,after);return was!==is||(is!==''&&(then.r0!==rule.r0||then.r1!==rule.r1));};
             if(cfList.some(changed))throw new Told('office.sheets.order_protected');
+            if(ownChart?.sheet===current.id)ownChart={...ownChart,chart:{...ownChart.chart,...cornersAfter(ysheet,ids,ownChart.chart)}};
             reorderRows(session.data,current.id,ids,session.origin);sort='none';
         });
     }
@@ -1147,8 +1160,8 @@
     {#if current&&charts.length}
         <!-- The charts: collapsible cards below the grid, in the palette's series colours. -->
         <div class="sheet-charts" bind:this={chartList}>
-            {#each charts as chart (chart.id)}{@const {data,format,range}=chartOf(chart)}
-                <SheetChart kind={chart.kind} {data} {format} {range} colors={PIE} note={chart.id==='own'?$_('office.sheets.chart_own'):''} mine={mayChange(chart)} onkind={kind=>turnChart(chart,kind)} onremove={()=>dropChart(chart)} />
+            {#each charts as chart (chart.id)}{@const {data,format,side,range}=chartOf(chart)}
+                <SheetChart kind={chart.kind} {data} {format} {side} {range} colors={PIE} note={chart.id==='own'?$_('office.sheets.chart_own'):''} mine={mayChange(chart)} onkind={kind=>alterChart(chart,{kind})} onturn={()=>alterChart(chart,{turned:!data.turned})} onremove={()=>dropChart(chart)} />
             {/each}
         </div>
     {/if}

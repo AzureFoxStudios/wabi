@@ -1774,6 +1774,7 @@
       "filled_by": "Filled by {cell}",
       "filled_help": "A formula in another cell filled this one. To change it, change that formula.",
       "chart_change": "Another kind of chart",
+      "chart_turn": "Swap rows and columns",
       "chart_own": "only you see this chart",
       "chart_left": "{count, plural, one {# more row doesn’t fit} other {# more rows don’t fit}}",
       "chart_left_columns": "{count, plural, one {# more column doesn’t fit} other {# more columns don’t fit}}",
