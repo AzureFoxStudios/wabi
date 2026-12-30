@@ -46,8 +46,8 @@ pub(crate) fn ensure_authority_not_fenced(data_dir: &str) -> anyhow::Result<()> 
     Ok(())
 }
 
-/// In-memory message cache shared between Socket.IO and HTTP handlers.
-/// channel_id → Vec of message JSON objects (capped at 1000 per channel).
+/// The messages of Live rooms, as the apps get them, by room. They are kept nowhere else,
+/// and only the last thousand of each. What a stored room holds is asked from the database.
 pub type SessionMessages = Arc<RwLock<HashMap<String, Vec<serde_json::Value>>>>;
 
 /// Composed (brand-injected) index.html, cached against the read policy value.
@@ -102,6 +102,7 @@ pub struct AppState {
     #[allow(dead_code)]
     pub channels: RwLock<ChannelManager>,
     pub session_messages: SessionMessages,
+    pub sent_ids: crate::sent_ids::SentIds,
     /// Orders the rules a room's text is stored under (how long it is kept,
     /// whether it must be encrypted, who may read it) against the text itself.
     /// Whoever stores text takes it with `read`, side by side with everybody
@@ -834,6 +835,7 @@ impl AppState {
                 channel_broadcasts: std::collections::HashMap::new(),
             }),
             session_messages: Arc::new(RwLock::new(HashMap::new())),
+            sent_ids: Default::default(),
             retention_policy_lock: tokio::sync::RwLock::new(()),
             live_channel_ttl_ms: Arc::new(RwLock::new(HashMap::new())),
             live_channel_cap: Arc::new(RwLock::new(HashMap::new())),
@@ -1099,6 +1101,20 @@ impl AppState {
             _ => 0,
         };
         rank(&current) >= rank(role)
+    }
+
+    /// Keep a message of a Live room. It is kept nowhere else, and when there are too many
+    /// of a room, the oldest go.
+    pub(crate) async fn keep_live_message(&self, room: &str, view: serde_json::Value) {
+        // A delete that is closing a file must see that this message shows it.
+        let _names_upload = self.wdb.upload_writes.begin("live_message", view.to_string().as_bytes()).await;
+        let most = self.live_channel_cap.read().await.get(room).copied().unwrap_or(1000) as usize;
+        let mut session = self.session_messages.write().await;
+        let messages = session.entry(room.to_owned()).or_default();
+        if messages.len() >= most {
+            messages.drain(0..messages.len() - most.saturating_sub(1));
+        }
+        messages.push(view);
     }
 
     /// Returns true if the user is the server owner, is listed in the

@@ -75,6 +75,7 @@ pub(crate) mod room_news;
 pub mod secret_compare;
 pub mod secrets;
 pub mod seen_files;
+pub mod sent_ids;
 pub mod sidecar_store;
 pub mod small_copies;
 pub mod small_files;

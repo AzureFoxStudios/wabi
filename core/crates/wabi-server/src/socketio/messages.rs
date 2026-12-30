@@ -452,14 +452,10 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     };
     state.app.small_copies.mark(&mut message_view);
 
-    {
-        // Kept nowhere else, so a delete that is closing a file must see it here.
-        let _names_upload = if is_live { state.app.wdb.upload_writes.begin("live_message", message_view.to_string().as_bytes()).await } else { None };
-        let mut session = state.app.session_messages.write().await;
-        let msgs = session.entry(channel_id.clone()).or_default();
-        let cap = if is_live { state.app.live_channel_cap.read().await.get(&channel_id).copied().unwrap_or(1000) } else { 1000 };
-        if msgs.len() >= cap as usize { msgs.drain(0..msgs.len() - (cap as usize).saturating_sub(1)); }
-        msgs.push(message_view.clone());
+    if is_live {
+        state.app.keep_live_message(&channel_id, message_view.clone()).await;
+    } else if let Some(sent) = &client_message_id {
+        state.app.sent_ids.remember(&message_id, sent);
     }
     // Somebody may delete it now, although the room was not told of it yet: they
     // take the room's turn before they tell of that.
@@ -524,24 +520,21 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
         refuse("failed", "Choose one history cursor");
         return;
     }
-    let session_msgs: Vec<Value> = {
-        let session = state.app.session_messages.read().await;
-        session.get(&channel_id).map(|msgs| msgs.iter().rev().take(limit).rev().cloned().collect()).unwrap_or_default()
-    };
     let is_live = match state.app.wdb.room_is_live(&channel_id) {
         Ok(live) => live,
         Err(error) => { unreadable(&error); return; }
     };
     let mut has_newer = false;
     let (mut messages, has_more): (Vec<Value>, bool) = if is_live {
-        match crate::message_content::views_since(&state.app, cutoff, &channel_id, session_msgs).await {
+        let live: Vec<Value> = {
+            let session = state.app.session_messages.read().await;
+            session.get(&channel_id).map(|msgs| msgs.iter().rev().take(limit).rev().cloned().collect()).unwrap_or_default()
+        };
+        match crate::message_content::views_since(&state.app, cutoff, &channel_id, live).await {
             Ok(messages) => (messages, false),
             Err(error) => { unreadable(&error); return; }
         }
     } else {
-        // For persisted rooms the durable tail is authoritative. A nonempty
-        // session cache can be missing REST sends or older messages, so it
-        // must never replace that tail (especially limit:1 DM previews).
         let history = if let Some(id) = around {
             // Of another room, removed, or hidden from this person: the same answer.
             match state.app.wdb.get_message_typed(id).await {
@@ -591,7 +584,7 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
                 }
             }
         }
-        let mut messages = stored_views(&state, typed_msgs, session_msgs).await;
+        let mut messages = stored_views(&state, typed_msgs).await;
         if let Err(error) = crate::message_content::hide_quotes(&state.app, cutoff, &channel_id, &mut messages).await {
             unreadable(&error);
             return;
@@ -605,22 +598,17 @@ async fn on_load_history(socket: SocketRef, req: Value, state: SioState) {
     }));
 }
 
-/// Stored messages as the app is sent them, with a name for each author. One
-/// that is still in session memory is taken from there.
-async fn stored_views(state: &SioState, messages: Vec<wabidb::domain::Message>, session: Vec<Value>) -> Vec<Value> {
-    let cache_by_id: std::collections::HashMap<String, Value> = session.into_iter()
-        .filter_map(|message| message.get("id").and_then(Value::as_str)
-            .map(|id| (id.to_string(), message.clone())))
-        .collect();
+/// Stored messages as the app is sent them, with a name for each author.
+async fn stored_views(state: &SioState, messages: Vec<wabidb::domain::Message>) -> Vec<Value> {
     let mut name_by_id: std::collections::HashMap<u64, String> = std::collections::HashMap::new();
     for id in messages.iter().map(|m| m.author_user_id).collect::<std::collections::HashSet<u64>>() {
         if let Ok(Some(u)) = state.app.wdb.get_user(id).await { name_by_id.insert(id, u.username); }
     }
     messages.into_iter().map(|m| {
-        if let Some(cached) = cache_by_id.get(&m.message_id) { return cached.clone(); }
         let uname = m.author_username.clone().filter(|s| !s.is_empty())
             .or_else(|| name_by_id.get(&m.author_user_id).cloned()).unwrap_or_default();
         let mut view = crate::message_content::stored_message_view(&m, &uname);
+        if let Some(sent) = state.app.sent_ids.of(&m.message_id) { view["clientMessageId"] = json!(sent); }
         state.app.small_copies.mark(&mut view);
         view
     }).collect()
@@ -640,7 +628,7 @@ async fn on_load_pins(socket: SocketRef, req: Value, state: SioState) {
         let cutoff = dm_cutoff(&state, identity.user_id, &channel_id).await?;
         let mut pinned = state.app.wdb.pinned_messages(&channel_id).await?;
         pinned.retain(|message| !crate::ai_spaces::is_hidden(cutoff, message.created_at_micros));
-        let mut messages = stored_views(&state, pinned, Vec::new()).await;
+        let mut messages = stored_views(&state, pinned).await;
         crate::message_content::hide_quotes(&state.app, cutoff, &channel_id, &mut messages).await?;
         crate::error::Result::Ok(messages)
     };

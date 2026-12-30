@@ -242,7 +242,8 @@ async fn a_reopened_dm_holds_nothing_from_before_the_delete_on_any_way_in() {
         json!({"id": "no-time", "userId": user(s.ben), "text": "canary-old"}),
     ]);
     let (_, sync) = anna.ask("sync-newer", json!({"channelId": dm}), &["sync-newer-result", "sync-error"]).await;
-    assert_eq!(sync["messages"], json!([]), "{sync}");
+    assert_eq!(ids(&sync["messages"]), fresh, "{sync}");
+    clean("sync-newer", &sync);
     s.state.session_messages.write().await.clear();
 
     // REST lists.

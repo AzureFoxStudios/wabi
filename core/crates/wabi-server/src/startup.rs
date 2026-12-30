@@ -578,7 +578,16 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
 
                         let mut live_channels: Vec<String> =
                             state.session_messages.read().await.keys().cloned().collect();
-                        live_channels.retain(|room| state.wdb.room_is_live(room).unwrap_or(false));
+                        let mut stored = Vec::new();
+                        live_channels.retain(|room| match state.wdb.room_is_live(room) {
+                            Ok(true) => true,
+                            Ok(false) => { stored.push(room.clone()); false }
+                            Err(_) => false,
+                        });
+                        // It keeps its messages now. What was said before is not shown any more.
+                        for room in &stored {
+                            state.session_messages.write().await.remove(room);
+                        }
 
                         for channel in &live_channels {
                             // Resolve per-channel TTL and cap.

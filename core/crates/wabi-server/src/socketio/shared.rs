@@ -2785,7 +2785,7 @@ mod socket_event_admission_tests {
         app.wdb.engine().fence_local_writer().await.unwrap();
         event(on_edit_message(socket, edit("third"), state, io)).await;
         assert_eq!(app.wdb.get_message_typed(&id).await.unwrap().unwrap().content, "second");
-        assert_eq!(app.session_messages.read().await[&channel][0]["text"], "second");
+        assert!(app.session_messages.read().await.is_empty(), "the memory holds nothing of a stored room");
     }
 
     #[tokio::test]
@@ -2887,14 +2887,6 @@ mod socket_event_admission_tests {
         let messages = app.wdb.list_messages_typed(&channel, 100).await.unwrap();
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].content, "owned-credential-canary");
-        assert!(app
-            .session_messages
-            .read()
-            .await
-            .get(&channel)
-            .unwrap()
-            .iter()
-            .any(|message| message["text"] == "owned-credential-canary"));
         let checkpoint =
             tokio::time::timeout(Duration::from_secs(5), app.instance_operations.quiesce())
                 .await

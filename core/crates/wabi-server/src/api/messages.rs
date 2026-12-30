@@ -317,12 +317,7 @@ async fn send_message(
             "type": &message_type, "isSpoiler": is_spoiler, "encrypted": e2ee, "files": [],
         });
         if is_live {
-            let cap = state.live_channel_cap.read().await.get(&req.channel_id).copied().unwrap_or(1000);
-            let _names_upload = state.wdb.upload_writes.begin("live_message", req.content.as_bytes()).await;
-            let mut session = state.session_messages.write().await;
-            let msgs = session.entry(req.channel_id.clone()).or_default();
-            if msgs.len() >= cap as usize { msgs.drain(0..msgs.len() - (cap as usize).saturating_sub(1)); }
-            msgs.push(view.clone());
+            state.keep_live_message(&req.channel_id, view.clone()).await;
         }
         drop(retention_guard);
 
