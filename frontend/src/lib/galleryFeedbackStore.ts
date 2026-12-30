@@ -60,6 +60,8 @@ export interface GalleryFeedbackSession {
 	feedbackItems: Writable<GalleryFeedback[]>;
 	feedbackLoading: Writable<boolean>;
 	feedbackError: Writable<GalleryFeedbackFault | null>;
+	/** The list of the work on screen is here, so what it lacks is not there. */
+	feedbackListed: Writable<boolean>;
 	onRetired: (listener: () => void) => () => void;
 	load: (channelId: string, workId: string) => Promise<void>;
 	add: (
@@ -162,6 +164,7 @@ export function createGalleryFeedbackSession(
 	const feedbackItems = writable<GalleryFeedback[]>([]);
 	const feedbackLoading = writable<boolean>(false);
 	const feedbackError = writable<GalleryFeedbackFault | null>(null);
+	const feedbackListed = writable(false);
 
 	let disposed = false;
 	let retirement = 0;
@@ -177,6 +180,7 @@ export function createGalleryFeedbackSession(
 	function show(key: string, rows: GalleryFeedback[]): void {
 		seq += 1;
 		loadedKey = key;
+		feedbackListed.set(true);
 		feedbackItems.set(rows.filter((row) => !deleted.has(row.feedbackId)));
 		feedbackError.set(null);
 		feedbackLoading.set(false);
@@ -223,6 +227,7 @@ export function createGalleryFeedbackSession(
 		currentKey = null;
 		loadedKey = null;
 		deleted.clear();
+		feedbackListed.set(false);
 		feedbackItems.set([]);
 		feedbackError.set(reason);
 		feedbackLoading.set(false);
@@ -292,6 +297,7 @@ export function createGalleryFeedbackSession(
 		if (!scope.token) {
 			if (my !== seq || disposed) return;
 			loadedKey = null;
+			feedbackListed.set(false);
 			feedbackItems.set([]);
 			feedbackError.set('session');
 			feedbackLoading.set(false);
@@ -301,7 +307,10 @@ export function createGalleryFeedbackSession(
 		feedbackError.set(null);
 		// Clear synchronously so a previous scope's items never render under
 		// the new key while its request is in flight.
-		if (loadedKey !== key) feedbackItems.set([]);
+		if (loadedKey !== key) {
+			feedbackListed.set(false);
+			feedbackItems.set([]);
+		}
 		try {
 			const res = await requestFeedback(scope);
 			if (disposed || my !== seq || currentKey !== key) return;
@@ -339,11 +348,14 @@ export function createGalleryFeedbackSession(
 			}
 			return null;
 		}
+		const here = () => !disposed && sessionAlive(scope) && (currentKey === null || currentKey === key);
+		let answered = false;
 		try {
 			const res = await requestFeedback(scope, {
 				method: 'POST',
 				body: JSON.stringify({ comment, xPercent, yPercent })
 			});
+			answered = true;
 			if (disposed || !sessionAlive(scope)) return null;
 			if (!res.ok) throw new Error(`Failed to add feedback (${res.status}).`);
 			const data = await res.json().catch(() => null);
@@ -362,10 +374,18 @@ export function createGalleryFeedbackSession(
 			}
 			return sessionAlive(scope) ? id : null;
 		} catch (err) {
-			if (!disposed && sessionAlive(scope) && (currentKey === null || currentKey === key)) {
-				console.error('[gallery] a comment was not sent', err);
-				feedbackError.set('add');
+			if (!here()) return null;
+			console.error('[gallery] a comment was not sent', err);
+			if (!answered) {
+				// It may have arrived all the same. Look before asking for it a second time.
+				await load(channelId, workId);
+				if (!here()) return null;
+				const near = (a: number, b: number) => Math.abs(a - b) < 0.01;
+				const sent = get(feedbackItems).find((row) =>
+					row.comment === comment && String(row.authorUserId) === scope.account && near(row.xPercent, xPercent) && near(row.yPercent, yPercent));
+				if (sent) return sent.feedbackId;
 			}
+			feedbackError.set('add');
 			return null;
 		}
 	}
@@ -420,6 +440,7 @@ export function createGalleryFeedbackSession(
 		feedbackItems,
 		feedbackLoading,
 		feedbackError,
+		feedbackListed,
 		onRetired: (listener) => {
 			retirementListeners.add(listener);
 			return () => { retirementListeners.delete(listener); };

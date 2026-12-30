@@ -54,7 +54,8 @@
 	const {
 		feedbackItems: feedbackItemsStore,
 		feedbackLoading: feedbackLoadingStore,
-		feedbackError: feedbackErrorStore
+		feedbackError: feedbackErrorStore,
+		feedbackListed: feedbackListedStore
 	} = feedbackSession;
 
 	$: currentItem = items[currentIndex] || null;
@@ -92,7 +93,7 @@
 	$: feedbackLoading = $feedbackLoadingStore;
 	$: feedbackError = $feedbackErrorStore;
 	/** Before the list is here, or when it does not come, nobody knows how many there are. */
-	$: countKnown = feedbackList.length > 0 || !(feedbackLoading || feedbackError === 'load' || feedbackError === 'session' || feedbackError === 'context');
+	$: countKnown = $feedbackListedStore;
 
 	$: if (visible && channelId && activeWorkId) {
 		void feedbackSession.load(channelId, activeWorkId);
@@ -355,7 +356,7 @@
 			{:else if feedbackMode}
 				<div class="feedback" tabindex="-1" bind:this={feedbackEl}>
 					<header><h3>{countKnown ? $_('gallery.feedback_count', { values: { count: feedbackList.length } }) : $_('gallery.feedback')}</h3>{#if !isClip}<span>{pendingMarker ? $_('gallery.hint_type_send') : $_('gallery.hint_click_marker')}</span>{/if}</header>
-					{#if feedbackError}<div class="fault"><Notice title={$_(FAULTS[feedbackError])} onretry={feedbackError === 'load' && channelId && activeWorkId ? () => void feedbackSession.load(channelId, activeWorkId) : undefined} retryLabel={$_('common.retry')} /></div>{/if}
+					{#if feedbackError}<div class="fault"><Notice title={$_(FAULTS[feedbackError])} onretry={feedbackError !== 'session' && !countKnown && channelId && activeWorkId ? () => void feedbackSession.load(channelId, activeWorkId) : undefined} retryLabel={$_('common.retry')} /></div>{/if}
 					<div class="notes">
 						{#if feedbackLoading && feedbackList.length === 0}
 							<p class="quiet">{$_('gallery.loading_feedback')}</p>

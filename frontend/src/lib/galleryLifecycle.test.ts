@@ -533,7 +533,8 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			expect(await workspace.look('channel-a')).toBe('all');
 			itemsImpl = async (id) => { if (id === 2) throw new Error('album 2'); return { album: album(id), items: [] }; };
 			expect(await workspace.look('channel-a')).toBe('some');
-			expect(get(workspace.galleryItemsStore)).toHaveLength(2);
+			// What the first album lacks now is gone. Nobody could say about the second.
+			expect(get(workspace.galleryItemsStore).map((item) => item.albumId)).toEqual([2]);
 			itemsImpl = async (id) => ({ album: album(id), items: [row(id, 1)] });
 			const loading = workspace.loadGallery('channel-a');
 			expect(await workspace.look('channel-a')).toBe('later');
@@ -588,11 +589,28 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 			await workspace.refresh('channel-a');
 			albumsResult = new Error('offline');
 			await workspace.refresh('channel-a');
-			expect(names()).toEqual(['pic-2.png', 'pic-1.png']);
+			expect(names()).toEqual(['pic-9.png', 'pic-2.png', 'pic-1.png']);
 			expect(get(workspace.galleryErrorStore)).toBeNull();
 			expect(get(workspace.galleryWarningStore)).toBeNull();
 			expect(loading).toEqual([false]);
 			workspace.dispose();
+		});
+
+		test('leaving ends a request of the upload that hangs', async () => {
+			resetDeps();
+			const workspace = createGalleryWorkspace();
+			albumsResult = [album(1)];
+			itemsImpl = async (id) => ({ album: album(id), items: [] });
+			await workspace.loadGallery('channel-a');
+			const before = (globalThis as Record<string, unknown>).fetch;
+			(globalThis as Record<string, unknown>).fetch = (_url: unknown, init?: RequestInit) =>
+				new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError'))));
+			const upload = workspace.uploadGalleryImages('channel-a', [file('a.png', 'image/png'), file('b.png', 'image/png')]);
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			workspace.dispose();
+			const result = await upload;
+			expect([result.uploaded, result.failed.map((one) => one.name)]).toEqual([0, ['a.png', 'b.png']]);
+			(globalThis as Record<string, unknown>).fetch = before;
 		});
 
 		test('a quiet look for a gallery that was left is dropped', async () => {

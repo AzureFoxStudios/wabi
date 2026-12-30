@@ -277,6 +277,12 @@ try {
 		await paste(page, 'unseen.png', paintings[4]);
 		await page.waitForTimeout(1500);
 		await closeViewer(page);
+		// The room shows something else over its gallery, which is still there underneath.
+		const hide = (hidden) => page.evaluate((hidden) => { document.querySelector('.main-content .gallery-channel').parentElement.style.display = hidden ? 'none' : ''; }, hidden);
+		await hide(true);
+		await paste(page, 'behind.png', paintings[4]);
+		await page.waitForTimeout(1500);
+		await hide(false);
 		assert.deepEqual(await works(attic), ['pasted.png']);
 		assert.deepEqual(await works(art), ['cliff.png', 'harbour.png']);
 		await paste(page, 'seen.png', paintings[4]);
@@ -435,7 +441,7 @@ try {
 		}
 	});
 
-	await step('a link opens on its own server, whichever one was used here last', async () => {
+	await step('a link opens on its own server, and other tabs stay with theirs', async () => {
 		const context = await device(jonas);
 		await context.addInitScript(() => {
 			if (location.protocol === 'about:' || localStorage.getItem('wabi.serverUrl')) return;
@@ -447,7 +453,10 @@ try {
 		await tab.goto(link);
 		await viewer(tab).waitFor();
 		assert.equal(await viewer(tab).locator('.viewer__name').textContent(), 'harbour.png');
-		assert.equal(await tab.evaluate(() => localStorage.getItem('wabi.serverUrl')), origin);
+		assert.equal(await tab.evaluate(() => localStorage.getItem('wabi.serverUrl')), 'http://127.0.0.1:9');
+		// This tab stays there, also after a reload.
+		await tab.reload();
+		await tab.locator('.main-content .chat-surface').first().waitFor();
 		await context.close();
 	});
 

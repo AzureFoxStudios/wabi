@@ -160,12 +160,16 @@ async function openPlace(target: Extract<WabiNavTarget, { kind: 'place' }>): Pro
 }
 
 let shellReady = false;
-let waiting: WabiNavTarget | null = null;
+/** Asked for before the app was there, with the server it is about: they may choose another one before signing in. */
+let waiting: { target: WabiNavTarget; server: string } | null = null;
+/** Counts what was asked for. A search for an older one opens nothing any more. */
+let asks = 0;
 
 /** Go to a place now, or as soon as the app is there to show it; the last one asked for wins. */
 export function askForPlace(target: WabiNavTarget): void {
 	noteAskedPlace();
-	if (!shellReady) waiting = target;
+	asks += 1;
+	if (!shellReady) waiting = { target, server: getServerUrl() };
 	// A message can come from a room so new that the list lacks it; what a link names is in a listed one.
 	else if (isInsideRoom(target) && !hasRoom(target)) void lookFurther(target);
 	else applyWabiNavTarget(target);
@@ -175,12 +179,14 @@ export function askForPlace(target: WabiNavTarget): void {
 async function lookFurther(target: WabiNavTarget): Promise<void> {
 	if (target.kind === 'gallery_work') {
 		// An old link can name the room somebody came from, and not the one the work is in.
-		const from = get(currentChannel);
+		const from = get(currentChannel), ask = asks, server = getServerUrl();
+		const wentOn = () => get(currentChannel) !== from || asks !== ask || getServerUrl() !== server;
 		try {
 			const channelId = await (await import('$lib/galleryRef')).findWorkRoom(target.workId);
-			if (get(currentChannel) !== from) return; // they went on meanwhile
+			if (wentOn()) return;
 			if (channelId && hasRoom({ ...target, channelId })) return applyWabiNavTarget({ ...target, channelId });
 		} catch {
+			if (wentOn()) return;
 			toast(get(_)('gallery.link_failed'), { tone: 'error' });
 			return;
 		}
@@ -201,9 +207,10 @@ export function startAskedPlaces(): () => void {
 	if (elsewhere && !waiting) askForPlace({ kind: 'channel', channelId: elsewhere });
 	const stop = whenRoomsAreHere(() => {
 		shellReady = true;
-		const target = waiting;
+		const asked = waiting;
 		waiting = null;
-		if (!target) return;
+		if (!asked || asked.server !== getServerUrl()) return;
+		const { target } = asked;
 		if (hasRoom(target)) applyWabiNavTarget(target);
 		else void lookFurther(target);
 	});
@@ -229,7 +236,7 @@ function openPressedLink(event: MouseEvent): void {
 function isForThisPagesServer(): boolean {
 	const own = serverOfPage();
 	if (!own || new URL(getServerUrl()).origin === own) return false;
-	switchToSavedServer(own);
+	switchToSavedServer(own, true);
 	return true;
 }
 

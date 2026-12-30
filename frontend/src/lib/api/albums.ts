@@ -118,7 +118,7 @@ export async function listMediaAlbums(
 	});
 	if (!res.ok) {
 		const error = (await safeJsonParse(res)) as Record<string, any>;
-		throw new Error(error.error || 'Failed to list media albums');
+		throw new MediaAlbumApiError(error.error || 'Failed to list media albums', { status: res.status });
 	}
 	let data: unknown;
 	try {
@@ -128,7 +128,9 @@ export async function listMediaAlbums(
 		console.error('[listMediaAlbums] Server returned non-JSON:', res.status, text.slice(0, 500));
 		throw new Error(`Server returned invalid JSON (${res.status}). Check console for details.`);
 	}
-	return Array.isArray((data as any)?.albums) ? (data as any).albums.map(normalizeAlbum) : [];
+	// An answer without a list is not a room without albums.
+	if (!Array.isArray((data as any)?.albums)) throw new Error('Invalid response from server while listing media albums');
+	return (data as any).albums.map(normalizeAlbum);
 }
 
 /** The room an album is in, or null when this account finds no such album. Throws when nobody could say. */
@@ -188,7 +190,7 @@ export async function listMediaAlbumItems(
 		const data = await res.json();
 		return {
 			album: normalizeAlbum(data.album),
-			items: Array.isArray(data.items) ? data.items.map(normalizeAlbumItem) : []
+			items: data.items.map(normalizeAlbumItem)
 		};
 	} catch {
 		throw new Error('Invalid response from server while listing media album items');

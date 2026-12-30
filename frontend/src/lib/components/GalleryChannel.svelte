@@ -88,10 +88,10 @@
 	let lightboxItems: GalleryItem[] = [];
 	/** Works this person is taking out, so the viewer closes without a word when they go. */
 	const takingOut = new Set<string>();
-	$: syncViewer(allItems, !isLoading && !error && !warning);
+	$: syncViewer(allItems, !isLoading && !error);
 	/**
-	 * The viewer keeps its order while others add works, and shows each one as it is now. A work is only
-	 * gone when a whole list came without it: an album that did not load must not shut the picture.
+	 * The viewer keeps its order while others add works, and shows each one as it is now. `whole`: the list
+	 * is here. Works of an album that did not load are still in it, so one that is missing is gone.
 	 */
 	function syncViewer(works: GalleryItem[], whole: boolean) {
 		const open = lightboxVisible ? lightboxItems[lightboxIndex] : undefined;
@@ -527,6 +527,8 @@
 
 	/** Paste images or files from the clipboard into the open gallery (not while typing in a field). */
 	function handlePaste(event: ClipboardEvent) {
+		// Somebody else took it (the whiteboard over this gallery), or this gallery is not on the screen.
+		if (event.defaultPrevented || !contentEl?.getClientRects().length) return;
 		const target = event.target;
 		if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [contenteditable]'))) return;
 		// Under a window that lies on top (another gallery's preview, an open picture) nobody would see what they add here.
@@ -593,6 +595,7 @@
 
 	onDestroy(() => {
 		uploadRun += 1;
+		wanted = null;
 		stopUsers();
 		stopMembers();
 		for (const state of videoState.values()) {

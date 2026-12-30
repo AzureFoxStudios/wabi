@@ -211,10 +211,14 @@ export function createGalleryWorkspace() {
 	let outdated = 0;
 	/** Files that are on the server but not in the gallery yet, for another try. */
 	let arrived = new WeakMap<File, Arrived>();
+	/** Ends the requests of an upload that was left behind. */
+	let leaving = new AbortController();
 
 	function clear() {
 		generation += 1;
 		loadRequestId += 1;
+		leaving.abort();
+		leaving = new AbortController();
 		takenOut.clear();
 		arrived = new WeakMap();
 		galleryLeaving.set(new Set());
@@ -353,9 +357,14 @@ export function createGalleryWorkspace() {
 		};
 	}
 
-	/** Every album's works in one list, newest first. */
+	/**
+	 * Every album's works in one list, newest first. What the page shows of an album that could
+	 * not be read stays in it, so a work that is missing afterwards is really gone.
+	 */
 	function collectItems(albums: MediaAlbum[], results: PromiseSettledResult<{ album: MediaAlbum; items: MediaAlbumItem[] }>[]) {
 		const allItems: GalleryItem[] = [];
+		const shown = get(galleryItems);
+		const keep = (from: (item: GalleryItem) => boolean) => allItems.push(...shown.filter((item) => from(item) && !takenOut.has(item.id)));
 		let failures = 0;
 		let cutShort = false;
 		for (let i = 0; i < results.length; i++) {
@@ -364,14 +373,16 @@ export function createGalleryWorkspace() {
 			if (!album) continue;
 			if (result.status !== 'fulfilled') {
 				failures++;
+				keep((item) => item.albumId === album.id);
 				continue;
 			}
-			if (result.value.items.length < result.value.album.itemCount) cutShort = true;
 			for (const raw of result.value.items) {
 				const item = toGalleryItem(album, raw);
 				if (item && !takenOut.has(item.id)) allItems.push(item);
 			}
+			if (result.value.items.length < result.value.album.itemCount) cutShort = true;
 		}
+		if (albums.length >= GALLERY_ALBUM_LIMIT) keep((item) => !albums.some((album) => album.id === item.albumId));
 		allItems.sort((a, b) => b.uploadedAt - a.uploadedAt);
 		return { allItems, failures, cutShort };
 	}
@@ -391,7 +402,7 @@ export function createGalleryWorkspace() {
 
 	/**
 	 * What others added or took out since, for a gallery that stays open. It says nothing while it
-	 * runs, and when any part of it fails the page keeps what it shows.
+	 * runs, and of an album that did not load the page keeps what it shows.
 	 */
 	async function look(channelId: string): Promise<GalleryLook> {
 		const current = capture(channelId);
@@ -410,11 +421,12 @@ export function createGalleryWorkspace() {
 			);
 			if (!counts()) return 'later';
 			const { allItems, failures, cutShort } = collectItems(albums, results);
-			if (failures > 0) return 'some';
 			outdated = mine;
 			const warning = warningText(albums.length, failures, cutShort);
-			galleryError.set(null);
-			galleryWarning.set(warning);
+			if (failures === 0) {
+				galleryError.set(null);
+				galleryWarning.set(warning);
+			}
 			const works = (items: GalleryItem[]) => JSON.stringify(items.map((item) => ({ ...item, creator: null })));
 			if (works(allItems) !== works(get(galleryItems))) {
 				const creators = applyCreatorLabels(allItems, knownPeople());
@@ -509,7 +521,7 @@ export function createGalleryWorkspace() {
 
 	/** Put a file into an album. A second try sends nothing the server has already, and adds it only once. */
 	async function putInAlbum(channelId: string, albums: MediaAlbum[], album: MediaAlbum, file: File, spoiler: boolean, isCurrent: () => boolean) {
-		const there: Arrived = arrived.get(file) ?? { upload: await uploadAlbumFile(channelId, file, isCurrent), askedIn: null };
+		const there: Arrived = arrived.get(file) ?? { upload: await uploadAlbumFile(channelId, file, isCurrent, leaving.signal), askedIn: null };
 		arrived.set(file, there);
 		const token = getAuthToken();
 		if (!token || !isCurrent()) throw new Error(`Uploaded ${file.name} but the gallery changed; it was not added to the album`);
@@ -680,7 +692,7 @@ export function createGalleryWorkspace() {
 				let gone = statusOf(error) === 404; // somebody else was quicker
 				if (!answered(error) && here()) {
 					await look(channelId);
-					gone = !listed() && !get(galleryError) && !get(galleryWarning);
+					gone = !listed() && !get(galleryError);
 				}
 				if (!gone) throw error;
 			}

@@ -45,7 +45,7 @@ export function galleryNavigation(q: URLSearchParams) {
 export function readShareLink(url: URL) {
  if (!/^\/c(?:\/|$)/.test(url.pathname)) return null;
  const ref = forumShareNavigation(url.href, url.origin);
- if (ref?.kind === 'place') return isId(ref.placeId) ? {kind: ref.kind, placeId: ref.placeId} : null;
+ if (ref?.kind === 'place') return /^[a-zA-Z0-9._-]{1,128}$/.test(ref.placeId ?? '') ? {kind: ref.kind, placeId: ref.placeId} : null;
  if (!ref || !('channelId' in ref) || !isId(ref.channelId)) return null;
  const {channelId} = ref;
  if (ref.kind === 'gallery_work') return isWorkId(ref.workId) ? {kind: ref.kind, channelId, workId: ref.workId} : null;

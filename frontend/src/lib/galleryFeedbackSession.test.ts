@@ -397,6 +397,43 @@ if (process.env[GALLERY_FEEDBACK_FIXTURE] !== '1') {
 			session.dispose();
 		});
 
+		test('a comment whose answer got lost is looked up, and is not asked for again when it arrived', async () => {
+			const harness = makeHarness();
+			const session = createGalleryFeedbackSession(harness.deps);
+			await session.load('ch-a', 'work-1');
+			let kept: unknown[] = [];
+			harness.handler(async (_channel, _url, options) => {
+				if (options?.method === 'POST') {
+					kept = [feedbackRow()];
+					throw new TypeError('Failed to fetch');
+				}
+				return Response.json({ feedback: kept });
+			});
+			expect(await session.add('ch-a', 'work-1', 'Nice light', 12.5, 40)).toBe('feedback_1');
+			expect(get(session.feedbackError)).toBeNull();
+			// The same words on another spot are another comment, and that one did not arrive.
+			harness.handler(async (_channel, _url, options) => {
+				if (options?.method === 'POST') throw new TypeError('Failed to fetch');
+				return Response.json({ feedback: kept });
+			});
+			expect(await session.add('ch-a', 'work-1', 'Nice light', 70, 40)).toBeNull();
+			expect(get(session.feedbackError)).toBe('add');
+			session.dispose();
+		});
+
+		test('nobody knows how many comments there are until the list came, whatever else fails', async () => {
+			const harness = makeHarness();
+			harness.handler(async () => new Response('{}', { status: 503 }));
+			const session = createGalleryFeedbackSession(harness.deps);
+			await session.load('ch-a', 'work-1');
+			expect(await session.add('ch-a', 'work-1', 'Nice light', 12.5, 40)).toBeNull();
+			expect([get(session.feedbackError), get(session.feedbackListed)]).toEqual(['add', false]);
+			harness.handler(async () => Response.json({ feedback: [] }));
+			await session.load('ch-a', 'work-1');
+			expect([get(session.feedbackError), get(session.feedbackListed)]).toEqual([null, true]);
+			session.dispose();
+		});
+
 		test('a deleted comment leaves the list at once, and the list is not read again for it', async () => {
 			const harness = makeHarness();
 			const rows = [feedbackRow(), feedbackRow({ feedback_id: 'feedback_2', comment: 'Typo hree' })];

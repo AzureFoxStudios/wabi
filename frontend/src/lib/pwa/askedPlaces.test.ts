@@ -17,7 +17,7 @@ mock.module('$app/environment', () => ({ browser: true }));
 mock.module('$lib/channelStore', () => ({ channels, currentChannel }));
 mock.module('$lib/socketConnection', () => ({ connected }));
 mock.module('$lib/serverUrl', () => ({ getServerUrl: () => server, serverOfPage: () => own }));
-mock.module('$lib/savedServerActions', () => ({ switchToSavedServer: (url: string) => void switched.push(url) }));
+mock.module('$lib/savedServerActions', () => ({ switchToSavedServer: (url: string, onlyHere?: boolean) => void switched.push(onlyHere ? url : `for every tab: ${url}`) }));
 mock.module('$lib/galleryRef', () => ({ findWorkRoom: (id: string) => findWorkRoom(id) }));
 mock.module('$lib/placeRegistry', () => ({
 	placeRegistryLoaded,
@@ -180,6 +180,7 @@ test('a gallery link that names another room finds the one the work is in', asyn
 	await soon();
 	expect(went).toEqual([work('art')]);
 	askForPlace(work('general', 'album-alb_5-item-item_1')); // its room is closed to this account
+	await soon();
 	askForPlace(work('general', 'album-alb_7-item-item_1')); // its album is gone
 	await soon();
 	expect(said).toEqual(['messages.jump.no_room', 'messages.jump.no_room']);
@@ -188,6 +189,29 @@ test('a gallery link that names another room finds the one the work is in', asyn
 	await soon();
 	expect(said.at(-1)).toBe('gallery.link_failed');
 	expect(went).toHaveLength(1);
+	stop();
+});
+
+test('a link pressed for one server is not opened on another one chosen before signing in', async () => {
+	askForPlace(work('art'));
+	server = 'https://other.test';
+	const stop = await shell({ id: 'art', type: 'gallery' });
+	expect([went, said]).toEqual([[], []]);
+	stop();
+});
+
+test('of two links the last one opens, also when the first is looked up for longer', async () => {
+	const answers: Array<(room: string) => void> = [];
+	findWorkRoom = () => new Promise((resolve) => { answers.push(resolve); });
+	const stop = await shell({ id: 'art', type: 'gallery' });
+	askForPlace(work('general', 'album-alb_1-item-item_1'));
+	askForPlace(work('general'));
+	await soon();
+	answers[1]('art');
+	await soon();
+	answers[0]('art');
+	await soon();
+	expect(went).toEqual([work('art')]);
 	stop();
 });
 

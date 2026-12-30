@@ -6,6 +6,8 @@ const PERSISTED_URL_KEY = 'wabi.serverUrl';
 const PERSISTED_REMEMBER_KEY = 'wabi.serverUrlRemember';
 const PERSISTED_URL_CACHED_AT_KEY = 'wabi.serverUrlCachedAt';
 const SESSION_URL_KEY = 'wabi.serverUrlSession';
+/** The server a copied link brought this tab to. Other tabs keep the one they are in. */
+const TAB_URL_KEY = 'wabi.serverUrlOfTab';
 const URL_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 export const activeServerUrl = writable<string>(browser ? resolveServerUrlInternal().url : 'http://localhost:8080');
@@ -49,6 +51,8 @@ export function normalizeServerUrl(value: string): string | null {
 export function getConfiguredServerUrl(): string | null {
 	if (!browser) return null;
 	try {
+		const ofTab = sessionStorage.getItem(TAB_URL_KEY);
+		if (ofTab) return ofTab;
 		const remembered = localStorage.getItem(PERSISTED_REMEMBER_KEY) === 'true';
 		if (remembered) {
 			const cachedAt = parseInt(localStorage.getItem(PERSISTED_URL_CACHED_AT_KEY) || '0', 10);
@@ -76,6 +80,7 @@ export function getConfiguredServerUrl(): string | null {
 export function serverIsThisWindowsOnly(): boolean {
 	if (!browser) return false;
 	try {
+		if (sessionStorage.getItem(TAB_URL_KEY)) return true;
 		const kept = localStorage.getItem(PERSISTED_REMEMBER_KEY) === 'true' && localStorage.getItem(PERSISTED_URL_KEY);
 		return !kept && Boolean(sessionStorage.getItem(SESSION_URL_KEY));
 	} catch {
@@ -99,6 +104,7 @@ export function setConfiguredServerUrl(value: string, remember: boolean): string
 	}
 
 	if (browser) {
+		sessionStorage.removeItem(TAB_URL_KEY);
 		if (remember) {
 			localStorage.setItem(PERSISTED_URL_KEY, normalized);
 			localStorage.setItem(PERSISTED_REMEMBER_KEY, 'true');
@@ -113,6 +119,14 @@ export function setConfiguredServerUrl(value: string, remember: boolean): string
 	}
 
 	return normalized;
+}
+
+/** Use a server in this tab until another one is chosen here, and leave what is remembered for all tabs alone. */
+export function useServerInThisTab(url: string): void {
+	const normalized = normalizeServerUrl(url);
+	if (!browser || !normalized) return;
+	sessionStorage.setItem(TAB_URL_KEY, normalized);
+	activeServerUrl.set(normalized);
 }
 
 export function getServerUrl(): string {
