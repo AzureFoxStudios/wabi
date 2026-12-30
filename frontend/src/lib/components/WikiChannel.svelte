@@ -1152,7 +1152,7 @@
 						</div></div>
 					{/if}
 					<div class="wiki-page">
-						<WikiContents pages={allPages} titleId={`wiki-start-title-${draftSurface}`} formatTime={formatWikiTime} onopen={selectPage} onwrite={canWrite ? writeWanted : undefined}>
+						<WikiContents pageThing={(page) => pageThing(page, canWrite)} pages={allPages} titleId={`wiki-start-title-${draftSurface}`} formatTime={formatWikiTime} onopen={selectPage} onwrite={canWrite ? writeWanted : undefined}>
 							{#snippet heading()}<h1 class="wiki-start-title" id={`wiki-start-title-${draftSurface}`} tabindex="-1" bind:this={startTitleEl}>{$_('wiki.contents')}</h1>{/snippet}
 						</WikiContents>
 					</div>
@@ -1307,7 +1307,7 @@
 									<p>{$_('wiki.no_sources')} {canWrite && !viewRevision ? $_('wiki.source_hint') : ''}</p>
 								{/if}
 							</section>
-							{#if !viewRevision}<WikiPageEnd pages={allPages} page={selectedPage} onopen={selectPage} />{/if}
+							{#if !viewRevision}<WikiPageEnd pageThing={(page) => pageThing(page, canWrite)} pages={allPages} page={selectedPage} onopen={selectPage} />{/if}
 						</article>
 						{#if outlineVisible && outlineAt === 'margin'}
 							<aside class="wiki-margin">{@render outlineList(outline, true)}</aside>

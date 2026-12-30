@@ -41,6 +41,25 @@ describe('the menu of a thing', () => {
 		expect(buildThingMenu({ href: 'http://127.0.0.1:1/x', open: run }, world({ outside: () => null })).map((row) => row.id)).toEqual(['open']);
 	});
 
+	test('a stored picture opens in a tab without giving its address away, and the desktop app has no tabs', () => {
+		expect(arrangeOf(buildThingMenu({ open: run, newTab: run }, world()))).toBe('open new-tab');
+		expect(arrangeOf(buildThingMenu({ open: run, newTab: run }, world({ desktop: true })))).toBe('open');
+	});
+
+	test('a list to pick from has a heading, marks the one it is on, and picking that again does nothing', () => {
+		const picked: string[] = [];
+		const options = ['todo', 'done'].map((id) => ({ id, label: id, checked: id === 'todo', run: () => void picked.push(id) }));
+		const rows = buildThingMenu({ open: run, choices: [{ id: 'lane', label: 'Move to', options }], remove: { run, asks: 'undo' } }, world());
+		expect(arrangeOf(rows)).toBe('open | lane-heading lane-todo lane-done | remove');
+		expect(rows[3]).toMatchObject({ role: 'menuitemradio', checked: true });
+		rows[3].onSelect!();
+		rows[4].onSelect!();
+		expect(picked).toEqual(['done']);
+		const [, , grey] = buildThingMenu({ open: run, choices: [{ id: 'lane', label: 'Move to', options, off: 'Read only' }] }, world()).slice(1);
+		expect(grey).toMatchObject({ disabled: true, hint: 'Read only' });
+		expect(arrangeOf(buildThingMenu({ open: run, choices: [{ id: 'lane', label: 'Move to', options: options.slice(1) }] }, world()))).toBe('open');
+	});
+
 	test('delete asks first, and No means no', async () => {
 		let gone = 0;
 		const remove = { ask: { title: 'Delete it?' }, run: () => void gone++ };

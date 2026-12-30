@@ -1,4 +1,6 @@
-/** The menu of a picture, wherever one is shown. */
+/** The menu of a picture or a file that somebody put on the server, wherever one is shown. */
+import { openUploadAndTell } from '$lib/openUpload';
+import { mediaUrl } from '$lib/mediaUrl';
 import { canCopyPicture, copyPicture, downloadThing, shareFile, storedFile } from './thingActs';
 import type { Thing } from './openThing';
 import type { ThingActions } from './thingItems';
@@ -18,10 +20,24 @@ export function pictureThing({ title, url, sealed, open, more }: {
 		title,
 		actions: () => ({
 			open,
+			newTab: sealed ? undefined : () => window.open(mediaUrl(url), '_blank', 'noopener'),
 			copyPicture: canCopyPicture() ? () => copyPicture(bytes) : undefined,
 			share: shareFile(title, bytes),
 			download: () => downloadThing(title, bytes),
 			...more?.()
+		})
+	};
+}
+
+export function uploadThing(name: string, url: string): Thing {
+	const bytes = () => storedFile(url);
+	return {
+		kind: 'file',
+		title: name,
+		actions: () => ({
+			open: () => openUploadAndTell(mediaUrl(url), { name }),
+			share: shareFile(name, bytes),
+			download: () => downloadThing(name, bytes)
 		})
 	};
 }

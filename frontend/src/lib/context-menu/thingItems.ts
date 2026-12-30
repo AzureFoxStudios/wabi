@@ -39,6 +39,11 @@ export interface ThingActions {
 	open?: Act;
 	/** The whole address, with the server in front (thingLinks.ts). Gives "new tab" and "Copy link". */
 	href?: string | null;
+	/**
+	 * For a thing without an address to give away, such as a stored picture, whose link is a key:
+	 * shows it in a new tab. The desktop app has none, so the entry stays away there.
+	 */
+	newTab?: Run;
 	/** A panel or window of its own in Wabi. */
 	window?: Act;
 	beside?: Act;
@@ -91,7 +96,7 @@ export function buildThingMenu(actions: ThingActions, world: ThingWorld): MenuEn
 	const groups: MenuEntry[][] = [
 		[
 			...entry('open', actions.open, 'thing_menu.open', 'arrowRight'),
-			...entry('new-tab', href ? () => world.newTab(href) : undefined, world.desktop ? 'thing_menu.open_browser' : 'thing_menu.open_new_tab', 'externalLink'),
+			...entry('new-tab', href ? () => world.newTab(href) : world.desktop ? undefined : actions.newTab, world.desktop ? 'thing_menu.open_browser' : 'thing_menu.open_new_tab', 'externalLink'),
 			...entry('window', actions.window, 'thing_menu.open_window', 'windowNew'),
 			...entry('beside', actions.beside, 'thing_menu.open_beside', 'sidebarRight')
 		],
