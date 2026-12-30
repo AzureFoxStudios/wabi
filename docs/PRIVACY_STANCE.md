@@ -53,6 +53,8 @@ The upload registry also stores filenames revoked from the `/uploads/` capabilit
 
 Experimental encryption leaves some things visible to whoever runs the server: who is in a conversation, when messages are sent, and sizes. With small previews of photos (on the branch `claude/photo-previews`, not in `main` yet) also which files are photos and how large each preview is. The app says this before such a photo is sent and in the panel behind the privacy label.
 
+Photos and films lose the place they were taken before they leave the device, in every conversation, room, gallery, board and profile (`frontend/src/lib/privacy/photoPlace.ts`; on by default, one switch per device in Settings, Privacy & security). The place is overwritten in the file, together with serial numbers, the owner's name in the camera and the maker's private notes; the picture is not saved anew. It covers JPEG, PNG, WebP, GIF, HEIC, AVIF, TIFF and the raw formats built on it, MP4, MOV and 3GP. It does not read Matroska/WebM, AVI, AVCHD, CR3 or PDF, does not cover the terminal client or files sent by a program through the API, and cannot hide what is to be seen in the picture. Files, Lore and the journal on the device keep a file byte by byte. What was sent before still has its place.
+
 Only a correctly implemented end-to-end encrypted path can remove the server operator from the content-confidentiality boundary.
 
 ## Experimental encryption is not a verified E2EE guarantee
