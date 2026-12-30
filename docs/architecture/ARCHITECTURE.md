@@ -50,13 +50,13 @@ A client can save/switch among multiple independent Authorities. That is **not f
 - optional helper/integration coordination;
 - serving the compiled static frontend through `rust_embed`.
 
-The normal server does not require PostgreSQL, SQLite, SpacetimeDB, Redis, or another external state service. WabiDB is linked in-process.
+The normal server needs no PostgreSQL, SpacetimeDB, Redis, or another service beside it. WabiDB is linked in-process and keeps everything in one SQLite file.
 
 Optional TURN/SFU/tunnel/media helpers are separate deployment choices; they do not replace the Authority as source of truth.
 
 ## 3. WabiDB mental model
 
-Durable state follows the event-sourced path:
+Everything that is kept takes this path:
 
 ```text
 request / socket command
@@ -68,36 +68,34 @@ request / socket command
      WabiStore
         │
         ▼
-   CommandCommit
+   CommandCommit (a few events)
         │
         ▼
- single sequencer
+ the one writer thread
+        │  checks the command
+        │  gives each event to its projection, which writes rows
+        │  commits: one transaction, on the disk
+        ▼
+ wabidb/wabi.sqlite3
         │
-        ├─ encrypted event segment(s)
-        ├─ global commit index
-        └─ projection application
-                 │
-                 ▼
-          typed read projections
-                 │
-                 └─ response / live broadcast
+        └─ response / live broadcast
 ```
 
 Key properties of the current engine:
 
-- one sequenced durable writer;
-- monotonic commit ordering;
-- encrypted append-only stream segments plus commit index;
-- in-memory materialized projections rebuilt/recovered from durable state;
-- command success is tied to the engine/application completion contract, not merely “bytes were handed to a socket”;
-- projection/read models are the normal query path;
-- durable-record compatibility matters because old events must remain replayable.
+- one thread writes, and every change has a number, in the order in which they were saved;
+- a command is saved whole or not at all, and an answer comes only when it is on the disk;
+- changes that wait at the same moment are saved together, with one disk wait;
+- the rows are the only truth: there is no log of events, no snapshot, and nothing to rebuild at a start;
+- reading never waits for the writer, and is not done from memory: the memory a server needs does not grow with its history;
+- the file is not encrypted, only its owner can read it;
+- old records must stay readable, because the rows stay.
 
-See [`PERSISTENCE_MODEL.md`](PERSISTENCE_MODEL.md), [`STORAGE_FORMAT.md`](STORAGE_FORMAT.md), [`STORAGE_MANIFEST.md`](STORAGE_MANIFEST.md), and `../ai/`.
+See [`PERSISTENCE_MODEL.md`](PERSISTENCE_MODEL.md), [`STORAGE_FORMAT.md`](STORAGE_FORMAT.md), and `../ai/`.
 
 ### Persistent schema rule
 
-Many records are postcard-encoded. Adding/reordering fields without a versioned/dual-decode path can make old events unreadable. Persistent-record evolution is therefore an architectural migration, not a casual Rust-struct edit. Thirty record types carry a per-type version header for this (`wabidb::format::versioned`; `docs/architecture/STORAGE_FORMAT.md` §7.1): a field change is a new version there, with the old decoder kept.
+Many records are postcard-encoded. Adding/reordering fields without a versioned/dual-decode path can make old rows unreadable. Persistent-record evolution is therefore an architectural migration, not a casual Rust-struct edit. Thirty record types carry a per-type version header for this (`wabidb::format::versioned`; `docs/architecture/STORAGE_FORMAT.md` §4.1): a field change is a new version there, with the old decoder kept.
 
 ## 4. Retention is decided before persistence
 

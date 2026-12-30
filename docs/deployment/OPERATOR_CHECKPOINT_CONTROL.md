@@ -97,7 +97,7 @@ exception text. A failed drain/copy releases this job; an interrupted admitted
 application operation still vetoes further checkpoints until restart/recovery.
 
 A completed job produces `<id>.age` and a private `<id>.json` record. Receipts
-contain commit position, byte/count values and SHA-256 digests, with
+contain the number of the last change, byte/count values and SHA-256 digests, with
 `fullInstanceReady: false`. The decrypted archive contains secret configuration;
 status does not. Job records are atomically replaced and synced. On restart,
 persisted unfinished jobs become `failed` with `process_interrupted`; restart
@@ -114,7 +114,7 @@ retention cleanup; never treat them as recovery-ready merely because they exist.
 With `WABI_CHECKPOINT_SOURCE_CONTEXT=1` the server also writes a separate private
 `<id>.source-context.json`. Existing V2 archives, export receipts and job
 records keep their existing schema. This file binds the actual paused
-community/node/bootstrap identity and applied prefix to the completed
+community/node/bootstrap identity and the last change to the completed
 ciphertext/inventory digest and size, using the community P256 key and a
 separate signature domain. It contains no private key, server configuration
 or operator path. Allocation knowledge remains `unknown`.
@@ -137,7 +137,7 @@ need explicit inspection/retention cleanup. Preserve matching archive, job
 record and sidecar together. No automatic cleanup or writer activation occurs.
 
 A signature proves historical community-key claims, not current source role,
-payload encryption, inactive replay, durable majority or complete recovery.
+payload encryption, a verified copy, durable majority or complete recovery.
 
 ### Existing protected inbox transfer
 

@@ -37,38 +37,32 @@ For a normal Docker/Podman deployment, the important host paths are:
 
 | Path / value | Why it matters |
 |---|---|
-| `data/wabi-server/` | WabiDB streams/indexes/checkpoints plus persisted server secrets such as the generated root key/JWT secret when env overrides are not used |
+| `data/wabi-server/` | The database (`wabidb/wabi.sqlite3`), settings, and the generated keys (root key, sign-in key) when no environment variables replace them |
 | `data/wabi-server/uploads/` or explicitly configured `uploads/` | Default uploads are inside the data directory. Preserve the external path too when `WABI_UPLOADS_DIR=/app/uploads` is configured; bytes are not reconstructed from events |
 | `.env` | Only if you use externally managed secrets/configuration; treat it as sensitive |
 | `wabi.config` | Operator-friendly launch configuration when you use `scripts/launch.sh` |
 | `plugins/` | Installed runtime plugin packages/configuration if plugin mode is used |
 | optional helper config/certs | TURN, reverse-proxy, tunnel, or other operator-managed files needed by your deployment |
 
-The **WabiDB root key is critical**. A backup of encrypted data without the key used to encrypt it may be unrecoverable. If `WABIDB_ROOT_KEY` is supplied externally rather than persisted under the data directory, back that secret up separately in a secure secret store. **Never add or change `WABIDB_ROOT_KEY` on a server that already has data.** It wins over the key file. The version that is live on 23 December 2026 starts with a wrong one without a word, and what is written then can no longer be rebuilt with either key ([what was seen](../plans/2026-12-23-update-rehearsal.md)). Since 24 December 2026 `main` refuses to start instead: see [the wrong root key](#the-wrong-root-key).
+**Keep the root key with the data.** It is the file `wabidb/root_key`, or `WABIDB_ROOT_KEY` when you set that; then keep it in a safe place of its own. The database can be read without it, but it is who your server is: see [the wrong root key](#the-wrong-root-key).
 
-JWT material is also sensitive. Losing/rotating it is primarily a session/login problem; losing the WabiDB root key is a data-recovery problem. Release builds refuse the known development JWT default and signing keys shorter than 32 bytes, including persisted files and legacy `JWT_SECRET` overrides. Configure a strong random `WABI_JWT_KEY` explicitly when upgrading such an installation; keys are never silently replaced. A signing-key change invalidates existing sessions. First-boot secret publication uses a permanent advisory publication lock and atomically publishes complete synced bytes, including on filesystems without hard-link support.
+JWT material is also sensitive. Losing or changing it signs everybody out, nothing worse. Release builds refuse the known development JWT default and signing keys shorter than 32 bytes, including persisted files and legacy `JWT_SECRET` overrides. Configure a strong random `WABI_JWT_KEY` explicitly when upgrading such an installation; keys are never silently replaced. A signing-key change invalidates existing sessions. First-boot secret publication uses a permanent advisory publication lock and atomically publishes complete synced bytes, including on filesystems without hard-link support.
 
 ### The wrong root key
 
-*In `main` since 24 December 2026 (built 23 December 2026).*
+The apps of your members recognise the server by a key that is made from the root key, and take new addresses of the server only from the one they know. The root key is the file `wabidb/root_key` in the data folder, or the line `WABIDB_ROOT_KEY` in `.env`, which wins.
 
-Everything in the database is locked with one key: the file `wabidb/root_key` in the data folder, or the line `WABIDB_ROOT_KEY` in `.env`, which wins. At every start, before anything is written, Wabi tries the key on the newest, a middle and the first stored entry. When the key opens none of them and none of up to 64 more, Wabi does not start and says that this is not the key of this data, where the key came from, and what to do. It never prints a key and changes nothing in the database. One damaged entry does not switch the check off; only when too few entries can be read to tell does Wabi start as before.
+The database knows which key it belongs to. With another one Wabi does not start, says where the key came from, and changes nothing. It never prints a key.
 
-- **The key came from `.env`:** if the line was added or changed, put the old value back, or take the line out if the server used its own file before. The message says so when the file does fit.
+- **The key came from `.env`:** if the line was added or changed, put the old value back, or take the line out if the server used its own file before.
 - **The key came from the file:** put the `root_key` that belongs to this data back; it is in every full backup.
-- **The data went through a change of key long ago:** the server starts and writes a warning to the log. Keep every key that was ever used, and keep full backups: such data cannot be rebuilt from the log.
-- **It was written with another key until just now,** and then the right key was put back: Wabi can stop with "not all indexed events could be recovered", and the log says that this data was written with more than one key. The last things written are then only in the log, locked with the other key. Start once with that other key, stop in the ordinary way, and put the right key back. Nothing is lost that way. Do not quarantine anything: that throws those last things away.
-- **The right key is lost for good:** copy the whole data folder, then start with `WABIDB_ACCEPT_LOST_ROOT_KEY=yes`. What the saved state still holds can be read; the old log can never be read again. After the first change has been written the line is no longer needed; take it out.
+- **The right key is lost for good:** copy the whole data folder, then start once with `WABIDB_ACCEPT_LOST_ROOT_KEY=yes`. Everything is still there: nothing in the database is locked with the key. From then on the data belongs to the new key; take the line out again. Apps that knew the server keep working at the addresses they have, but take no new ones from it: for them it is another server now.
 
-An empty server, damaged entries, entries set aside by quarantine and entries from before encryption never count against a key. An older version of Wabi has no such check: never add or change `WABIDB_ROOT_KEY` on a server that already has data.
+### When the disk is full or fails
 
-### After a full disk
+**Full:** Wabi refuses new messages and changes, and says so to whoever sends one, in Admin › Overview, on the screen of the server (`docker logs`) and in its log. Reading still works. Make room; it goes on by itself within a few seconds, without a restart. Everything that was confirmed as saved is there (test: `tests::store_flow::a_full_disk_saves_nothing_and_later_changes_work_again` in `core/crates/wabidb`).
 
-*In `main` since 24 December 2026 (built 23 December 2026).*
-
-When the disk is full, Wabi may stop taking messages and changes. It then says so in the log, on the screen of the server (`docker logs`), every ten minutes, and in Admin › Overview under the server's health. Reading still works. **Make room, then restart the server.** It does not start writing again by itself: after a write that broke off half way only a new start can find out what reached the disk. Everything that was confirmed as saved is there after the restart.
-
-Two mistakes around this moment were repaired. In older versions an entry written after a full disk, without a restart in between, could be confirmed and yet be missing when the database was rebuilt; and a clean stop after a full disk could leave an index the next start refused.
+**A disk that fails** while something is being saved is worse: nobody can say then what reached it. Wabi stops writing and asks for a restart, and the start finds out. Look at the disk before you go on.
 
 ### A damaged small file
 
@@ -275,32 +269,15 @@ What happens when something is missing or broken:
 
 Mutes and deafens that staff put on somebody are stored as before, and still per room. The newer version also applies them in the rooms under that room. The previous version does not: after going back, somebody muted in the main room can speak in its breakout rooms again. The mute itself is not lost.
 
-## Voice moderation upgrade recovery
-
-Older server builds committed mute/deafen events without projecting them into
-enforced restrictions. The corrected engine detects those ignored-event
-markers in an older snapshot and rebuilds restrictions from committed history
-before serving requests. It preserves legacy JSON payloads and does not alter
-postcard record schemas. Mutes honor their expiry; `i64::MAX` is indefinite,
-and deafen persists until an undeafen event.
-
-Keep the full matching WabiDB data tree, including streams, commit index,
-snapshot, and root key, when upgrading. This one-time repair validates all
-indexed pre-checkpoint kind-1 history because the old snapshot markers do not
-identify every affected pair. Missing or corrupt required history blocks
-startup instead of treating affected users as unrestricted. Preserve the
-failed tree and restore a matching stopped backup; do not delete the markers
-or create empty restriction indexes to bypass recovery.
-
 ## Experimental encryption registry
 
-Include `e2ee_state.json`, when present, in the full stopped data-directory backup. It stores device public keys and wrapped room-key metadata; it is separate from WabiDB's at-rest root key. Keep client-owned private keys and local browser data under their own recovery procedures—an Authority backup does not recreate them.
+Include `e2ee_state.json`, when present, in the full stopped data-directory backup. It stores device public keys and wrapped room-key metadata; it has nothing to do with the server's root key. Keep client-owned private keys and local browser data under their own recovery procedures—an Authority backup does not recreate them.
 
-If Wabi reports that encryption state cannot be read, preserve the damaged file and restore the registry from the matching backup. Do not remove it or replace it with `{}` to make sending resume. Malformed or unreadable state pauses sends and registry updates; a missing file is still treated as an unused registry. That means a data directory restored or moved without `e2ee_state.json` puts every room that had experimental encryption back on the earlier server-readable policy: new plaintext messages are accepted there and stored as server-readable, even though the room's history is ciphertext. Always copy the registry with WabiDB. Restoring an older valid registry can roll back device revocations and room epochs, so this is not a standalone safe rollback procedure. Coordinate recovery of the complete instance and affected devices.
+If Wabi reports that encryption state cannot be read, preserve the damaged file and restore the registry from the matching backup. Do not remove it or replace it with `{}` to make sending resume. Malformed or unreadable state pauses sends and registry updates; a missing file is still treated as an unused registry. That means a data directory restored or moved without `e2ee_state.json` puts every room that had experimental encryption back on the earlier server-readable policy: new plaintext messages are accepted there and stored as server-readable, even though the room's history is ciphertext. Always copy the registry with the database. Restoring an older valid registry can roll back device revocations and room epochs, so this is not a standalone safe rollback procedure. Coordinate recovery of the complete instance and affected devices.
 
 ## Shared conversation notes
 
-The follow-up Shared notes feature writes `conversation_notes.json` beside the WabiDB data, outside WabiDB's event log. Preserve it with the **stopped** Authority data-directory backup, including when restoring to another machine. A WabiDB-only export cannot recover these notes. Personal browser Notes are separate and require their own client-side backup.
+The follow-up Shared notes feature writes `conversation_notes.json` beside the database. Preserve it with the **stopped** Authority data-directory backup, including when restoring to another machine. A WabiDB-only export cannot recover these notes. Personal browser Notes are separate and require their own client-side backup.
 
 The sidecar holds readable note text for server-readable rooms and signed ciphertext envelopes for experimental encrypted rooms. Treat it and its backups as sensitive. A missing sidecar means no saved shared notes; an unreadable or damaged sidecar is preserved and note operations fail closed rather than silently replacing it. If recovery is needed, keep the damaged file for diagnosis and restore `conversation_notes.json` from a matching stopped backup with the corresponding WabiDB and `e2ee_state.json` state. Recipients still need their client-owned keys to decrypt encrypted notes. Removing a note or room from the live server does not erase earlier backups.
 
@@ -330,9 +307,9 @@ Include this sidecar in the **stopped** full data-directory backup. A WabiDB-onl
 
 ## Upload registry and revocations
 
-Include `upload_registry.json` in the stopped data-directory backup with the matching configured uploads directory. It contains upload ownership and revoked filenames. New revocation decisions also enter WabiDB events and are merged into the registry at Authority startup; upload metadata and bytes still need their matching stopped copy. A malformed registry blocks Authority startup. A missing registry also blocks startup when the uploads directory is nonempty, because the server cannot tell whether old upload URLs were revoked. An absent or empty uploads directory can start without a registry on a fresh installation. The registry is saved before the first upload writes a byte, so a new server that is stopped during that upload starts again (in `main` since 24 December 2026; before, it refused).
+Include `upload_registry.json` in the stopped data-directory backup with the matching configured uploads directory. It contains upload ownership and revoked filenames. New revocations are also in the database and are merged into the registry at a start; upload metadata and bytes still need their matching stopped copy. A malformed registry blocks Authority startup. A missing registry also blocks startup when the uploads directory is nonempty, because the server cannot tell whether old upload URLs were revoked. An absent or empty uploads directory can start without a registry on a fresh installation. The registry is saved before the first upload writes a byte, so a new server that is stopped during that upload starts again (in `main` since 24 December 2026; before, it refused).
 
-If startup reports a missing or damaged registry, keep the Authority stopped. Preserve the current data and uploads trees for diagnosis, then restore the **matching stopped** data and uploads trees, including `upload_registry.json`, from a trusted backup. Do not create an empty registry or copy one from a different point in time to clear the error. If this is a legacy installation that never had a registry, keep its existing uploads out of the served directory while you inventory their ownership and past access policy; do not publish the old URLs as if they were fresh uploads. A valid but stale registry is repaired only for revocations already represented in the matching WabiDB history; older unimported decisions and upload ownership cannot be reconstructed from those events. See the [local persistence check](../testing/UPLOAD_REVOCATION_RECOVERY_2026-09-27.md).
+If startup reports a missing or damaged registry, keep the Authority stopped. Preserve the current data and uploads trees for diagnosis, then restore the **matching stopped** data and uploads trees, including `upload_registry.json`, from a trusted backup. Do not create an empty registry or copy one from a different point in time to clear the error. If this is a legacy installation that never had a registry, keep its existing uploads out of the served directory while you inventory their ownership and past access policy; do not publish the old URLs as if they were fresh uploads. A valid but older registry is repaired only for revocations that are in the database; decisions from before that, and who owns which upload, cannot be made again from it. See the [local persistence check](../testing/UPLOAD_REVOCATION_RECOVERY_2026-09-27.md).
 
 ## How uploaded files open
 
@@ -365,7 +342,7 @@ Changing the server's sign-in secret ends every signed link, like every sign-in.
 
 ## Community entry-point roster
 
-The Authority imports an existing `community_roster.json` once into the WabiDB event store. Subsequent owner changes are canonical WabiDB events; the legacy file remains as it was and can be stale. Preserve the whole stopped data tree, including both WabiDB and any legacy file. A restored Authority with the same root key re-signs the database roster under the same community identity. Database catch-up can carry this roster event, and an optional narrow sidecar lane can copy selected files, but neither creates a consistent whole-instance recovery point. An older binary may use the stale file or fail to replay the new event; roll back only with a matching stopped backup or a deliberate migration.
+The list of addresses is in the database. An existing `community_roster.json` is taken over once; the file stays as it was and is not read again. A restored server with the same root key signs the list as the same community.
 
 ## Safest supported backup: stop, copy, start
 
@@ -538,52 +515,45 @@ This puts back the backup you made just before the update, together with the ver
 4. Make every old sign-in invalid, as in step 7 above. If you cannot build that tool, start the server without it: people stay signed in, and whoever was banned or signed out since the update is not any more, so repeat that first.
 5. Start the server (`docker compose up -d wabi-server`), check `/livez` and `/readyz`, and sign in.
 
-Do not restore by copying selected `.wseg`/`.widx` files into an unrelated live data directory. WabiDB state has ordering, encryption, projection, and checkpoint relationships that should be recovered as one data set.
+Put back whole folders only. A `wabi.sqlite3` from one day with the `wabi.sqlite3-wal`, the settings or the uploads of another day is not a backup of anything.
 
 ## Version compatibility
 
-Do not assume arbitrary forward/backward restore compatibility between distant Wabi versions.
+Before every update of a server that matters: stop it, make a backup, write down the version you leave (`git rev-parse HEAD`), then update.
 
-The advisory-lock candidate requires a stopped upgrade from PID-based binaries: stop every old Authority/receiver process first and keep the engine lock inode in place. Old binaries do not participate in the new OS lock; mixed-version concurrent opens are unsafe. This is local filesystem exclusion, not distributed fencing or HA.
+A newer version can change how things are stored. It can always open the data of an older one. The other way round it often cannot, and then it refuses to start instead of guessing.
 
-Stream directory names changed on 2026-11-10 (PR 293) and the change is forward-only. WabiDB stores each stream under `streams/<kind>/<name>/`. Older builds used the stream id as the name unchanged, including ids with a colon such as `community-roster:v1`. Current builds percent-encode any id outside `[A-Za-z0-9._-]` when they create a **new** stream directory (`community-roster%3Av1`), because Windows forbids `:` in file names. Existing directories are never renamed: a stream that already has a raw-named directory keeps using it, and replay reads both spellings. Consequences:
+### The move into one database
 
-- **No rollback past this change once it has run.** A build from before PR 293 does not understand encoded directory names. If the newer build has created any new stream with such an id (for example a new user, channel membership or call session), the older build derives the wrong key for that directory and cannot decrypt its events. It then either refuses to start ("not all indexed events could be recovered", when those events are newer than the last projection snapshot) or starts from the snapshot and writes the same stream into a second, raw-named directory. Neither state is supported. Restore the pre-upgrade stopped backup instead of downgrading the binary.
-- **A data tree that contains raw colon directories cannot be restored on Windows.** That is every tree first written by a pre-PR 293 build on Linux or macOS. Trees first created by a current build use only portable names. There is no conversion tool yet.
+*Not in `main` yet (built 30 December 2026).*
 
-Messages moved to a SQLite read model (Task 3.5.1, PR 334), then channels (Task 3.5.2, PR 343), then channel members (Task 3.5.3), and each change is forward-only too. `wabidb/projections/read-model.sqlite3` holds the messages, channels and channel_members projections; `snapshot.json` keeps every other projection. The file is derived from the log, is not encrypted (it holds message bodies, channel metadata and who belongs to which channel, as `snapshot.json` did) and is created with mode 0600 (tests: `tests::read_model_messages::deleting_the_read_model_file_changes_no_read`, `tests::read_model_channels::deleting_the_read_model_file_changes_no_channel_read`, `tests::read_model_channel_members::deleting_the_read_model_file_changes_no_member_read`, `tests::read_model_messages::the_read_model_file_is_owner_only_and_messages_leave_the_snapshot`).
+Until then Wabi kept an encrypted log of every change, with several files beside it. Now everything is in one SQLite file, `wabidb/wabi.sqlite3`. **The first start moves the data over, once.**
 
-- **Deleted and edited-out text leaves the read model (read-model generation 6).** (28 December 2026.) The first start of this build rebuilds `projections/read-model.sqlite3` from the log, which removes such text from older messages too. The steps, disk space and time below apply to this rebuild as well, and so does the refusal of a directory with an incomplete log. Backups taken earlier still hold the text until they are deleted, and the encrypted log keeps the original events.
-- **Message record version 2 (read-model generation 5) is forward-only.** (22 December 2026, in `main` since 24 December.) From this build on, a message that is pinned, answers another message, or carries a GIF, a large emoji or a marked reference is stored in a layout older builds cannot read.
-  - **Before upgrading a server that matters:** stop it, take a backup, copy the data to another folder and run the new build's `wabidb-cli check <copy>/wabidb` on the copy. Then start the new build on the copy. The check reports a directory recorded as having an incomplete log (`global/incomplete-log.json`): the older build runs on it, the new one refuses it, because its first start would have to rebuild from a log with a hole and drop what the missing commits did. That refusal is deliberate. If the check reports it, stay on the older build and do not upgrade that server until the whole directory is restored from a backup taken before the hole.
-  - **Disk space:** the first start deletes `projections/read-model.sqlite3` and rebuilds it from the log. Keep about the size of that file free, roughly 120 MB for every 100,000 short messages; if the file is already gone, twice that. If the disk fills up, the server stops with "database or disk is full". Nothing is lost: free space and start again. Never quarantine a commit for a disk error; quarantine is for a damaged record and drops it for good.
-  - **Time:** the port stays closed until the rebuild is done (38 seconds for 100,000 messages in a debug build). `logs/wabi-server.log` says "rebuilding the projection read model" when it starts and "the projection read model is rebuilt" when it ends.
-  - **Going back** to the older build works only until the first message of the new layout is written. After that the older build refuses to start ("unknown record version 2; written by a newer build?"). It leaves the log alone but replaces the derived `read-model.sqlite3`, so the newer build, which still opens the directory, rebuilds once more. The older build's `wabidb-cli check` and `verify` pass on such a directory, so they do not tell you whether it will start. Do not follow the older build's advice to quarantine the commit: it would drop the message. Going back then means restoring the backup, which loses everything written since (rehearsal with two binaries: `scripts/authority-message-restart-smoke.mjs --first-binary OLD --binary NEW`).
-- **Going back after somebody added a picture to an album (album item record version 2).** (23 December 2026, in `main` since 24 December.) From the first item added since the upgrade, an older build, `f66c6aa` (live until 26 December) included, **may not start at all** ("unknown record version 2; written by a newer build?"). That is what it does while the new item is only in the log: after a crash, when `projections/snapshot.json` is missing, and **also after an ordinary stop when anybody was still connected**, because those builds write the last snapshot only when nobody is (seen in the update rehearsal with both; repaired since, in `main` since 24 December 2026, so a newer build writes it at every ordinary stop). When a later snapshot already holds the item, the older build starts and does not show the items added since the upgrade. Either way go forward again and every item is back, or restore the backup from before the upgrade. Do not follow its advice to quarantine the commit: that drops the item for good. The older `wabidb-cli check` and `verify` pass on such a directory, so they do not tell you whether it will start. An older build that already closes the files of deleted messages (`67227e6` or later; the live one does not) leaves a file open for good when its message is deleted there and the file was ever in such an item. (Rehearsed with real servers and made-up data: `scripts/authority-album-adder-restart-smoke.mjs --first-binary OLD --binary NEW`, and `scripts/update-rehearsal/` with everything else the newer build stores. An older experimental replication receiver refuses such an item and stops there: update it first.)
-- **Going back after somebody marked a picture as a spoiler (album item record version 3).** Only marked pictures are stored in the new form; taking a mark off puts the old form back.
-  - **After an ordinary stop** the build before it starts and leaves the marked pictures out. It never shows one uncovered.
-  - **After a crash** it can refuse to start ("unknown record version 3; written by a newer build?"), because it reads the newest changes from the log. Do not follow its advice to quarantine the commit: that loses the mark, and the picture with it when it was added as a spoiler.
-  - **To go back with every picture:** take all marks off in the newer build, stop it in the ordinary way, then start the older one.
-  - Going forward again brings back every picture and every mark in all three cases. `wabidb-cli check` and `verify` of the newer build pass. Rehearsed with real servers and made-up data against `main` of 28 December 2026: `scripts/authority-album-spoiler-restart-smoke.mjs --first-binary OLD --binary NEW`.
-- **Going back from the December 2026 build when nobody added a picture to an album since:** `f66c6aa` (live until 26 December) starts, after an ordinary stop and after a crash, and shows everything it knows. Rehearsed on 23 December 2026 with every new setting changed and every other new kind of data stored: nothing was lost, and after going forward again the new settings, members' own AIs, hidden chats and closed files were as before, also after people had used the older build in between. What the older build does meanwhile is told in the sections above: every file opens from its plain address, a DM somebody deleted is back in their list, the Reference Desk can be read without signing in, and every rule the older build does not know has no effect.
-- **Forum scores across the update.** (23 December 2026, in `main` since 24 December.) The first start of the newer build counts saved forum scores once more from the log, so that repeated presses by one account count once; the log itself is never changed. Where the log does not hold the whole history the old scores stay, and the server's log says "the saved counts up to commit N stay as an older version counted them" with the reason. An older build that is put back starts and shows the newer scores; when it has to read its log again (after a crash, or without `projections/snapshot.json`) it can show the old ones instead. It counts every press again, and does not say who voted; going forward again counts everything once more. The old scores themselves only come back with the backup from before the update. **An older build's `wabi-instance-snapshot` refuses a backup made by the newer one** ("invalid inspection projection schema"): check and restore a backup with the tool of the version that made it.
-- **Going back after somebody put an album in order by hand:** nothing has to be changed. An older build, `f66c6aa` (live until 26 December) included, shows the same order, also after a crash. An item added there may land further up instead of at the end; going forward again keeps everything. (Same rehearsal script.)
-- **Directories written before Task 3.5.3 (channel members in the read model) are not supported either. Wipe them and start fresh.** Such a directory opens: its read model (schema version 2, generation 2) is replaced and rebuilt from the log with the memberships, and the `channel_members` and `channel_membership_versions` indexes in its `snapshot.json` are ignored. The legacy repair for snapshots saved before `channel_member_removed` was handled is gone, because memberships no longer come from a snapshot. Not run against a long-lived real data directory; no upgrade path or check is offered.
-- **Directories written before Task 3.5.2 (channels in the read model) are not supported either. Wipe them and start fresh.** Such a directory opens: its read model (schema version 1, generation 1) is replaced and rebuilt from the log with the channels. But its `snapshot.json` still holds the old `channels` index, which nothing reads any more and every later snapshot carries along, so offline inspection and checkpoint verification of that directory are expected to refuse ("replay differs from persisted projection"; read from the code, not tested). No upgrade path or check is offered for it.
-- **Directories written before PR 334 are not supported.** Wabi has no released data to carry forward. A directory written by an earlier build has no read model; the engine ignores the message indexes in its `snapshot.json` and rebuilds the messages from the log, with no check that the log still holds everything that snapshot did. Wipe such a directory and start fresh, or delete `projections/snapshot.json` and accept a full replay at your own risk. The rebuild is not run against any long-lived real data directory (test: `tests::pre_versioning_fixture::opening_rebuilds_messages_from_the_log_not_the_snapshot`; a failed replay leaves the read model unwritten: `tests::read_model_messages::a_failed_startup_replay_leaves_none_of_its_messages_in_the_file`).
-- **A log shorter than the checkpoint is refused.** If the commit index ends below the watermark of `snapshot.json`, and there is no usable read model at exactly that watermark, the engine refuses to start, because rebuilding would discard what only the checkpoint still holds. Restore the missing `streams/` and `global/commit-index/` files, or keep running the previous build (test: `tests::read_model_messages::a_log_shorter_than_the_checkpoint_is_never_rebuilt_from`). `wabidb-cli check` reports the same refusal (test: `cli::check::tests::check_and_verify_agree_with_the_engine_about_a_missing_read_model`).
-- **What a refusal may touch.** A refused start changes no saved projection. The probe opens the read model read-only, so it never folds SQLite's write-ahead log into the file or removes it, also after a crash that left frames in the log (test: `tests::read_model_messages::a_refusal_from_an_unclean_stop_leaves_the_database_and_its_log_as_they_were`). It may do two things, and the refusal text says both: raise `highest_commit_seq` in `storage-manifest.json` (atomically) to the highest commit any file names, and let SQLite recreate `projections/read-model.sqlite3-shm`, an index it rebuilds. The manifest raise is deliberate: if a file claimed commit 40 over a log that ends at 5, and you then delete that file, the next commit is 41, not 6 (test: `tests::read_model_messages::an_unusable_read_model_claiming_more_than_the_log_is_refused_and_its_claim_is_kept`).
-- **A directory with an incomplete log.** When the first start keeps the saved projections over a log shorter than its checkpoint (both stores at the same commit N, the case that opened before this change), the engine records it in `global/incomplete-log.json` and copies the number into `storage-manifest.json` and the snapshot. From then on the engine **never rebuilds from the log**, even after new commits have made the log look healthy, because nothing in the commit index shows that commits below its first entry are missing (commit numbers are legitimately missing from an index: rejected commands burn theirs). It runs, logs a warning at every start, and `wabidb-cli check` and `verify` print the same warning. **Back up the whole data directory at once.** Anything that needs a rebuild now makes the start refuse with "the log of this directory is incomplete below commit N": losing or deleting the read model, a read-model generation change in a new release, a rebuild request left by run-time damage, a missing snapshot, `wabidb-cli quarantine` (which refuses up front and writes nothing). Removing the record file does not help, because the manifest and the snapshot carry the same number (test: `tests::read_model_messages::removing_the_record_alone_does_not_allow_a_rebuild`). The two ways out: **restore the whole data directory from a backup taken before the log lost its commits**, losing the commits written since; or **keep running on the read model you have** and take a fresh backup now. Do not copy the missing log files into the directory: once commits were written after the loss they share the new commits' file names, so copying without overwriting restores nothing and copying with overwriting destroys the newer log (same test). Tests: `tests::read_model_messages::a_directory_recorded_as_incomplete_never_rebuilds_from_its_log`, `tests::read_model_messages::quarantine_refuses_a_directory_recorded_as_incomplete`. A live checkpoint export carries the record but not the read model, so the restored copy refuses to start until it gets a read model from the source directory (tests: `tests::read_model_messages::a_copy_without_the_read_model_keeps_the_record_and_refuses`, `instance_archive::live::tests::the_incomplete_log_record_is_exported`).
-- **A rebuild request on an incomplete-log directory means restore from backup.** If `projections/read-model.rebuild` exists beside `global/incomplete-log.json`, the engine will not start. Do not delete either file to make it start: deleting the request starts the engine on a read model that SQLite reported as damaged.
-- **Recovery rule for the read model: when deleting `projections/read-model.sqlite3*` by hand is safe, and when it is not.** With the server stopped, deleting `read-model.sqlite3`, `-wal`, `-shm` and `read-model.rebuild` and starting again rebuilds the read model from the log (test: `tests::read_model_messages::deleting_the_read_model_file_changes_no_read`). It is safe only if **the log is whole**, and the engine can only vouch for that much: `wabidb-cli check` on a copy reports no error and no incomplete-log warning, the record, the manifest and the snapshot carry no `incomplete_log_below`, the manifest's `log_head_commit` equals the lowest commit in the commit index, and the index reaches the snapshot's watermark. Commit numbers missing from the index are not a sign of a hole (see above), so the index being contiguous is not part of the rule and not something to check by hand. It is **not safe** when you know or suspect that log files were lost: the read model can then be the only copy of what the lost commits held, and after the deletion the engine refuses to start (tests: `tests::read_model_messages::a_log_shorter_than_the_checkpoint_is_never_rebuilt_from`, `tests::read_model_messages::a_directory_recorded_as_incomplete_never_rebuilds_from_its_log`). Copy the data directory first. Deleting only the `-wal` file of an unclean stop discards the commits in it, so it is never part of the rule. The engine replaces a read model by itself, under the same conditions, when the file is another build's or damaged (tests: `tests::read_model_messages::a_read_model_of_another_generation_is_rebuilt_from_the_log`, `tests::read_model_messages::a_damaged_read_model_is_rebuilt_from_a_whole_log_and_kept_when_the_log_is_short`).
-- **Do not open the live read model with other tools, and copy it only with the engine stopped.** The engine keeps its write-ahead log small by holding back its own readers for at most 50 ms. It cannot hold back a reader in another process: an `sqlite3` shell, or a backup tool copying `read-model.sqlite3` while the engine runs, that keeps a read transaction open pins the log. Measured with such a reader: 344 MiB of log over 8,000 commits and a 118 ms commit every 16 commits. A file copied that way is also not a state the engine wrote (the live checkpoint export leaves the read model out for this reason).
+- It takes seconds for a small community, and says on the screen when it is done. Do not stop it. If it is cut off all the same, nothing is lost: the next start begins again.
+- Every row is compared with the old files before they are put away. When something does not fit, the server does not start, says why, and has changed nothing: the version before still runs on that folder.
+- It needs about as much room as the folder `wabidb/projections` has now. Without that room it says how much is missing, and changes nothing.
+- The old files are in `wabidb/before-sqlite` for a week, then the server deletes them. **What somebody deletes in that week is still in there.** If you do not need them, delete the folder yourself.
+- The database is not encrypted on the disk. Before, the log was, but the messages were also readable in the files beside it. If the disk can be stolen, encrypt the disk.
 
-Stored records carry a version header since 2026-11-11 (PR 320, and PR 325 for four event payloads), and this change is forward-only as well. A durable record of 30 types, and four event payloads, is now written as ten `0xFF` bytes, a four-letter type tag and a version byte, followed by the same bytes as before (`docs/architecture/STORAGE_FORMAT.md` §7.1). Records written by older builds have no header and still load, from the checkpoint and from the log (tests: `tests::pre_versioning_fixture::pre_versioning_snapshot_still_decodes`, `tests::pre_versioning_fixture::pre_versioning_log_replays_to_the_same_state`, `tests::pre_versioning_fixture::pre_versioning_log_with_new_writes_replays`).
+**Backups from before** can be put back on this version: the first start moves them over in the same way. The other way round, the version before refuses a backup of this one, before it unpacks anything.
 
-- **No rollback past this change once the newer build has written anything.** A build from before PR 320 cannot decode a record that has the header. No test runs an older build against newer data, so do not rely on how it fails. The way back is the stopped backup from before the upgrade: take one first.
-- **A tree that spans the upgrade still passes offline inspection** (tests: `tests::pre_versioning_fixture::pre_versioning_directory_passes_offline_inspection`, `tests::pre_versioning_fixture::upgraded_directory_passes_offline_inspection`). Inspection compares content, so a row saved before the upgrade and the same row rebuilt after it count as equal.
+**Data older than the summer of 2026**, or from a version that did not know voice mutes yet (before the end of September 2026): when the start refuses and asks for it, start the last version with a log once (Git tag `before-sqlite`), stop it in the ordinary way, and start this one again.
 
-Startup replay is stricter since 2026-11-10 (PR 299). It merges the stream directories in commit order instead of loading every event and sorting. If any one stream directory holds its indexed records out of commit order, the Authority now refuses to start with a `Corrupt` error that names the directory ("indexed records out of commit order") or the commit ("not all indexed events could be recovered"). Earlier builds started on such a tree. No normal write path produces one, so treat the error as real damage: keep the data tree as it is and restore the last good stopped backup. For the first upgrade across this change, start the new build against a **stopped copy** of the data directory before touching the live one.
+**Going back**, to the state before the move, within the week:
+
+```bash
+# The server is stopped.
+cd data/wabi-server/wabidb
+rm wabi.sqlite3* projections
+mv before-sqlite/* .
+rmdir before-sqlite
+```
+
+Then start the version from before the update. Everything written since is lost. To take it along, run this first, with the server stopped, and follow what it prints:
+
+```bash
+wabi-server --data-dir data/wabi-server --write-older-files ../older
+```
 
 ### What changes by itself with the update of December 2026
 
@@ -661,11 +631,11 @@ If a release changes persistent record formats or WabiDB recovery semantics, its
 
 There are none. A server that copied itself to another one while running existed as an experiment and was taken out on 30 December 2026 (the git tag `takeover-code-2026-12-30`). Use backups.
 
-### Filesystem copy of a running Authority
+### Copying the folder of a running server
 
-A convenient live copy is not automatically crash-consistent across every file WabiDB and Wabi manage. Use the stopped-server procedure unless/until a documented hot snapshot path explicitly guarantees otherwise.
+A database file and its `wabi.sqlite3-wal` that were copied at different moments do not fit together, and the settings beside them can be from another moment too. Stop the server first, or use the live backup ([LIVE_CHECKPOINT_ARCHIVE.md](LIVE_CHECKPOINT_ARCHIVE.md)).
 
-The SQLite read model makes this more likely to go wrong: `read-model.sqlite3` and its `-wal` file are only consistent together, and a copy of a running engine can catch them at different moments. The live checkpoint export therefore leaves all three read-model files out; the restored copy has no read model and the engine builds one from the checkpoint's log at its first start (test: `core/crates/wabi-server/src/instance_archive/live/tests.rs::the_derived_read_model_is_not_exported`). Verification of a restored checkpoint does not pass when a read model is present and was not compared with the log (test: `core/crates/wabi-server/tests/live_checkpoint_archive_contract.rs`).
+For the database alone, `wabidb-cli copy <data>/wabidb <new file>` makes a whole copy while the server runs. It is not a backup of the server: uploads, settings and keys are missing.
 
 ## Recovery priorities
 
@@ -675,50 +645,17 @@ When a host fails, preserve evidence before experimenting:
 - copy it before attempting repair or format conversion;
 - preserve the exact root key/configuration that belonged to that data;
 - avoid repeatedly starting different Wabi versions against the only copy;
-- prefer restoring a known-good backup to a clean host over hand-editing encrypted engine files.
+- put back a backup that is known to be good, instead of repairing files by hand.
 
-For engine-level corruption or replay failures, use the WabiDB storage/recovery tooling and architecture docs rather than deleting indexes or segments by guesswork.
 
-## Startup refuses one commit: quarantine it
+## When the database is damaged
 
-Since 2026-11-10 an operator can get past a single durable commit that stops startup, instead of restoring a backup. This is a last-resort repair. Restoring a known-good backup is still the safer choice when you have one.
+A power cut or a crash does not damage it. A failing disk can, or a program that wrote into the file. Wabi says so when it finds it, writes nothing more, and still lets people read what can be read.
 
-This section is not for a full or failing disk. A start that stops with "database or disk is full" or an I/O error names no commit to skip: free space or repair the disk and start again; nothing is lost (test: `engine::quarantine_tests::a_full_disk_at_startup_asks_for_space_and_never_for_quarantine`). Builds before that test suggested quarantine there too. Do not follow it.
-
-**When it applies.** The Authority refuses to start and its log names one commit, for example:
-
-```text
-corrupt projection message_created at commit 1234: replay failed: ...; repair required before startup (copy the data directory, then `wabidb-cli quarantine --seq 1234` skips this commit)
-corrupt projection message_created at commit 1234: handler panicked: ...; repair required before startup (...)
-```
-
-The first means the projection code rejected that event. The second means it panicked; startup now reports the panic as this error instead of crashing (tests: `core/crates/wabidb/src/engine/quarantine_tests.rs` `failing_handler_is_named_at_startup_and_quarantine_skips_it`, `panicking_handler_is_named_at_startup_and_quarantine_skips_it`). Both usually point at a server bug rather than disk damage. While the server was running, the same event halted the engine (the log said "engine halted, repair required before retry").
-
-Quarantine also skips a commit whose stored records are damaged ("commit N: not all indexed events could be recovered") (test: `cli::check::tests::quarantined_corrupt_commit_is_reported_as_quarantined`). That is real data damage, so restore a backup if you can.
-
-**What it costs.** A quarantined commit stays in the log, but no part of the server's state ever applies it again. Whatever that command did (a message, an edit, a membership or settings change) is gone from what users see, and later commands that depended on it may behave differently. Keep `quarantine.json`. Deleting it does not bring the commit back, and it can make a later startup refuse the same commit again (test: `engine::quarantine_tests::failing_handler_is_named_at_startup_and_quarantine_skips_it` refuses before the file exists and starts after).
-
-**Procedure.**
-
-1. Stop the Authority: `docker compose stop wabi-server`.
-2. Copy the whole data directory first, exactly as in [the stopped backup above](#safest-supported-backup-stop-copy-start). Do not skip this step.
-3. Read the commit number N from the startup error: `docker compose logs wabi-server`.
-4. Build the tool from the same checkout and release as the server: `cargo build --release -p wabidb --bin wabidb-cli`. The server image does not contain it.
-5. Run it against the engine directory, as the user that owns the data (UID 1000 for the Docker image):
-
-   ```bash
-   target/release/wabidb-cli quarantine --seq N data/wabi-server/wabidb
-   ```
-
-   It takes the engine's advisory lock while it runs, so it fails with `AlreadyRunning` if anything still holds the data directory open (test: `cli::quarantine::tests::quarantine_fails_while_the_lock_is_held`). It refuses a directory without `data/wabi-server/wabidb/.lock` (test: `cli::quarantine::tests::quarantine_refuses_a_directory_without_a_lock_file`), and refuses an N that is not in the commit index (test: `cli::quarantine::tests::quarantine_appends_once_and_refuses_unindexed_seqs`). It adds N to `data/wabi-server/wabidb/global/quarantine.json` atomically (same test). It never creates or deletes `.lock` (test: `cli::quarantine::tests::quarantine_fails_while_the_lock_is_held` checks the lock inode is unchanged); never delete it yourself (step 6 of [restore onto a clean Authority](#restore-onto-a-clean-authority)).
-6. Optional: `target/release/wabidb-cli check data/wabi-server/wabidb` lists N under `quarantined_commits`. `check` and `verify` report a quarantined commit as quarantined, not as damage (tests: `cli::check::tests::quarantined_corrupt_commit_is_reported_as_quarantined`, `cli::check::tests::quarantine_entry_above_every_commit_is_not_ok`). Of the `wabidb-cli` commands, `check`, `verify`, `status` and `list-streams` only read, and `quarantine` is the one that writes (test: `cli::tests::commands_are_read_only_and_never_touch_the_lock`).
-7. Start the Authority and verify `/livez` and `/readyz`. Its log shows a warning for every quarantined commit it skips: `replay: skipping quarantined commit N` (test: `engine::quarantine_tests::failing_handler_is_named_at_startup_and_quarantine_skips_it`).
-
-The quarantine command also leaves `projections/read-model.rebuild`, so the next start rebuilds the SQLite read model without the quarantined commit, which it may already have applied (test: `tests::read_model_messages::quarantining_a_commit_the_read_model_holds_removes_it_from_the_read_model`). That start therefore replays the whole log, so the command refuses on a directory recorded as having an incomplete log (test: `tests::read_model_messages::quarantine_refuses_a_directory_recorded_as_incomplete`).
-
-If startup then refuses a different commit, it is safe to repeat the procedure for that commit. If more than one or two commits fail, stop: a bad build or wider damage is more likely than a few bad events, so restore the backup instead.
-
-The Authority refuses to start if `quarantine.json` cannot be parsed, or if it lists a commit above every commit on disk (the next write would receive that number and be skipped) (tests: `engine::quarantine_tests::unparseable_quarantine_file_refuses_startup`, `engine::quarantine_tests::quarantine_file_listing_a_future_seq_refuses_startup`). Restore the file from the copy taken in step 2.
+1. Stop the server and copy the whole data folder. Work on nothing but copies from here on.
+2. `wabidb-cli check <data>/wabidb` lists what is wrong. Build the tool from the same version as the server: `cargo build --release -p wabidb --bin wabidb-cli`. The server image does not contain it.
+3. Put back the newest backup, on another disk if this one is failing.
+4. If the backup is too old to lose what came after it, SQLite's own tool can save what is still readable, from the copy: `sqlite3 wabi.sqlite3 .recover | sqlite3 saved.sqlite3`. Look at the result with `check` before you use it, and expect gaps.
 
 ## Candidate first-boot and disposable restore gate
 

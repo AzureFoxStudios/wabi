@@ -1,5 +1,7 @@
 # Cloudflared WS + WabiDB lock recipes
 
+> **Old engine.** Written before the database became one SQLite file (`docs/architecture/STORAGE_FORMAT.md`). There is no `snapshot.json`, no `.wseg` file and no replay any more; what this page says about them no longer applies.
+
 ## WebSockets through Cloudflare (socket.io)
 
 socket.io client: `frontend/src/lib/socketConnectionCore.ts`. It had `transports: ['websocket']` (WS-only, no fallback). Cloudflared **`quic`** tunnels (and sometimes the edge) strip the `Upgrade: websocket` header, so the WS handshake returns HTTP 200 instead of `101 Switching Protocols` → connection fails, no fallback.

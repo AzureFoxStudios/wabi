@@ -24,7 +24,7 @@ mistakes here, and which kinds are not kept.
 | `scripts` | `python3 scripts/check-runtime-files.py`; `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` (needs `pwsh`) |
 | `test` | `npm ci` in `frontend/`; `STATIC_BUILD=1 npm run build` (+ `test -f build/index.html`); `cargo nextest run --locked --workspace --no-fail-fast` and `cargo test --locked --workspace --doc`, which together are the tests of `cargo test --locked --workspace`; then backup/restore, retention and restart smokes (`scripts/authority-backup-restore-smoke.mjs`, `scripts/authority-retention-smoke.mjs`, `scripts/authority-message-restart-smoke.mjs`) against the `target/debug/wabi-server` those tests built |
 | `features-full` | frontend static build, `cargo check --locked -p wabi-server --features full`, `cargo test --locked -p wabi-server --features wabi-lore --lib -- lore`, and each `core/crates/wabi-server/tests/lore_*.rs` plus `wabi_sync_contract.rs` with `--features wabi-lore --test <name>` (they are `#![cfg(feature = "wabi-lore")]`, so the workspace run compiles them to nothing) |
-| `power-loss` | `cargo test --locked -p wabidb --features test-harness --lib tests::power_loss -- --ignored`, then `cargo test --locked -p wabidb --features test-harness --lib` (crash-injection tests are `#[ignore]` and need the feature; no other job runs them) |
+| `power-loss` | `cargo test --locked -p wabidb --features test-harness --lib`: the engine's tests again, with the ones in which a process stops while it saves. The power cuts of `tests::power_cut` need no feature and run everywhere |
 | `container-install` | Docker image build + `scripts/authority-compose-smoke.mjs` |
 | `supply-chain` | `scripts/security/*` pin, lifecycle-script and audit gates |
 

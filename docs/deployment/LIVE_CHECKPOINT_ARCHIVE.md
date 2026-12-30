@@ -10,12 +10,13 @@ corruption/refusal cases and existing stopped-backup/boundary regressions.
 ## Capture contract
 
 An Authority control task first obtains the
-[coordinated boundary](CHECKPOINT_BOUNDARY.md) outside ordinary request
-admission. `InstanceCheckpointBoundary::export_encrypted` consumes that boundary
-and owns application, engine and projection-snapshot guards throughout blocking
-I/O. It streams an age-encrypted **V2** archive directly to a private temporary
+[moment of the backup](CHECKPOINT_BOUNDARY.md) outside ordinary request
+admission. `InstanceCheckpointBoundary::export_encrypted` consumes it: the
+application stands still and the database takes no changes until the files are
+copied. It streams an age-encrypted **V2** archive directly to a private temporary
 ciphertext file, then publishes a complete file without replacing an existing
-output. There is no plaintext staging tree.
+output. The only thing written unencrypted on the way is a copy of the database
+in `wabidb/copies/`, beside the database itself; it is deleted at the end.
 
 The archive includes the entire configured data and uploads roots, including
 unknown regular files and empty directories. Uploads may be a separate root or
@@ -28,6 +29,8 @@ The explicit differences from source files are:
 |---|---|
 | `data/.lock`, `data/wabidb/.lock`, `data/.wabi-secret-publication.lock`, `data/wabidb/.wabi-secret-publication.lock` | Omit process-local coordination files. The new restore directory has no process. |
 | `data/tailcat/addr.txt` | Omit the listener's mutable runtime address; a future activated process must produce its own address. |
+| `data/wabidb/wabi.sqlite3` | Write the copy that was made for this backup, which is whole by itself. |
+| `data/wabidb/wabi.sqlite3-wal`, `-shm`, `wabi.sqlite3.new`, `copies/`, `before-sqlite/` | Omit what belongs to the running database, and the files of the version before SQLite. |
 | `data/jwt_secret` | Write the actual running signing secret into the encrypted archive, rather than copying an absent or stale persisted file. |
 | `data/wabidb/root_key` | Write the actual running engine bootstrap key into the encrypted archive, rather than copying an absent or stale persisted file. |
 
@@ -37,10 +40,9 @@ configuration cannot round-trip through the persisted signing-key resolver are
 refused. The substitutions and runtime omissions are declared in the protected
 header; they are not an allowlist for the rest of the tree.
 
-Older V2 headers with the original three runtime exclusions remain readable.
-Current exports declare and omit the two additional secret-publication lock
-files. Unknown exclusion lists are refused; persistent record layouts are
-unchanged.
+The header has `schemaVersion` 2 for a backup with the database and 1 for one of a version
+that kept a log. Both can be restored. A version from before SQLite reads 1 only and refuses
+the other before it unpacks anything. Lists of omitted files that nobody knows are refused.
 
 ## Inventory and limits
 
@@ -51,8 +53,9 @@ That integrity check does not authenticate the archive's producer: anyone with
 the public recipient can encrypt an archive. Offsite recovery must bind the
 ciphertext digest to an authenticated receipt from the trusted source. The
 protected header's identity/fingerprints alone are not an enrollment proof.
-The header captures the applied commit position, commit-prefix fingerprint,
-bootstrap fingerprint, local node identity and resolved `ServerConfig`.
+The header holds the number of the last change, the fingerprint of everything in the
+database, the name of the root key, the local node identity and the resolved
+`ServerConfig`.
 That configuration contains secrets and must never be exposed through status
 endpoints or ordinary logs.
 
@@ -77,8 +80,12 @@ digests, with `fullInstanceReady: false`. It contains no secret configuration.
 The shared snapshot CLI continues to export/read **V1 stopped archives**. Older
 restorers reject V2 rather than treating a live archive as an ordinary stopped
 copy. The current restorer accepts V2, verifies entry hashes and the inventory
-footer, then requires commit-index prefix, projection watermark and active-key
-continuity to match the protected header.
+footer, and then opens the restored database: its number, its fingerprint and the root key
+must be the ones of the protected header, and SQLite's own check of the file must find
+nothing. Otherwise the folder is not published (test:
+`core/crates/wabi-server/src/instance_archive/live/tests.rs::a_damaged_database_is_not_restored`).
+A backup of a version with a log is checked by that log; its rows are compared when it moves
+into a database, or by `verify-inactive`.
 
 It publishes a new private restore directory containing data/uploads and a
 private `live-checkpoint.json` with the captured configuration. Paths and
@@ -107,13 +114,11 @@ wabi-instance-snapshot verify-inactive \
   --source-receipt /private/authenticated-source-receipt.json
 ```
 
-This command keeps the stopped tree's persistent advisory lock and both live
-guards. It does not start an Authority or call the ordinary engine open/drop
-path, which can update persisted state even on a fenced engine. It independently
-replays the complete indexed history into a new in-memory projection view and
-compares every nonempty index, key, value and applied watermark with the saved
-projection. Missing/pruned history, mismatched prefix, malformed snapshots,
-duplicate decoded keys and unsupported filesystem entries refuse this profile.
+This command holds the lock of the restored folder and leaves both live guards. It does
+not start an Authority and does not open the engine; it only reads. It counts and compares:
+every table of the database is read, and the fingerprint must be the one of the header. For a
+backup of a version with a log it makes the database in a folder of its own beside the
+restored one, with every check of the move, and deletes it again.
 
 The verifier hashes the source ciphertext and checks its private header against
 the restored metadata. It also recomputes the source's exact ordered whole-root
@@ -127,9 +132,9 @@ size and SHA-256. Canonical upload denials must match the registry. An older
 nonrevoked registered upload without a canonical publication record refuses
 verification until the stopped source has a documented canonical backfill.
 Revoked historical bytes are not certified as physically erased. The whole
-restore tree is hashed before and after inspection, and inspection does not
-repair a registry, rewrite a snapshot or remove an inactive marker. Creating a
-missing persistent engine lock is the only intended filesystem mutation.
+restore tree is hashed before and after inspection, and inspection repairs
+nothing and removes no inactive marker. Creating a missing lock file is the only
+intended change.
 
 The support profile is `inactive-live-core-complete-history-v1`. Enabled Lore
 (including a persisted addon switch), legacy mesh, runtime plugin directories
@@ -138,13 +143,11 @@ it does not inspect operator environment files, deployment configuration,
 external stores or helper/client private state. Unknown bundled files are
 preserved and compared; that does not validate their application semantics.
 
-Default limits are 10,000 inventory/projection entries, 64 MiB whole-tree file
-bytes, 4 MiB projection JSON and 60 seconds. Hard ceilings are 100,000 entries,
-256 MiB files, 16 MiB projection JSON and 300 seconds. Ciphertext is limited to
+Default limits are 10,000 files and folders, 64 MiB of files and 60 seconds; the highest
+that can be asked for are 100,000, 256 MiB and 300 seconds. Ciphertext is limited to
 the file-byte budget plus 2 MiB for archive/encryption framing; depth is 64 and
 inventory path bytes are bounded at 4 MiB. The deadline is cooperative between
 filesystem operations. Individual synchronous I/O calls cannot be preempted.
-Large or pruned installations need a separately validated support profile.
 
 PASS reports aggregate positions/counts/digests and matching active-key/guard
 checks, with `externalStateVerified: false` and `fullInstanceReady: false`.
@@ -164,8 +167,7 @@ other external services/secrets, deployment/TLS/TURN configuration and helper
 re-pairing still require the
 [complete inventory](../architecture/INSTANCE_RECOVERY_INVENTORY.md).
 Active calls, Live messages and incomplete transfers do not acquire restart
-guarantees. Historical encrypted segments/backups are not proof of physical
-erasure merely because current history or upload access denies an item.
+guarantees. An older backup still holds what was deleted after it was made.
 
 The header explicitly keeps `externalStateVerified: false` and
 `fullInstanceReady: false`. This component does not complete Gate B. A durable

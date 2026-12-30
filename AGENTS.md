@@ -4,7 +4,7 @@ Read this before making non-trivial changes. The canonical product maturity boun
 
 ## What Wabi is
 
-Wabi is a FOSS, self-hosted **communication and collaborative-workspace app for small communities**. The normal deployment is one Rust **Authority** server with an embedded SvelteKit frontend and embedded event-sourced **WabiDB** storage engine.
+Wabi is a FOSS, self-hosted **communication and collaborative-workspace app for small communities**. The normal deployment is one Rust **Authority** server with an embedded SvelteKit frontend and the embedded **WabiDB** storage engine, which keeps everything in one SQLite database.
 
 A single client can save/switch among multiple independent Wabi servers. **That is not federation.** Servers do not share a global identity database or community state.
 
@@ -24,7 +24,7 @@ Single root Cargo workspace (`Cargo.toml`):
 |---|---|
 | `crates/wabi-core/` | Protocol types (`UserView`, `ChannelView`, …). `--features ts` runs ts-rs codegen → `packages/wabi-protocol/` |
 | `core/crates/wabi-server/` | Authority binary: Axum API, Socket.IO/WebSocket, auth, `WdbAdapter`, helpers/jobs |
-| `core/crates/wabidb/` | Embedded event-sourced engine: sequencer, projections, storage, recovery |
+| `core/crates/wabidb/` | Embedded engine: one writer, projections, one SQLite file, moving older data folders over (`docs/ai/wabidb-engine.md`) |
 | `core/crates/wabi-tui/` | Terminal client |
 | `core/addons/` | Curated/compiled integrations; `mesh` material is legacy/compatibility, not current HA |
 | `frontend/` | SvelteKit app (adapter-static, Svelte 5 runes), workspace UI, browser clients |
@@ -45,12 +45,12 @@ HTTP / Socket.IO / WebSocket
            │
            ▼
         WabiDB
- command → event → durable commit → projection application
+ command → events → one writer: checks, rows of the projections, commit to the disk
                                   │
                                   └→ response / live push
 ```
 
-WabiDB uses a single sequenced writer for durable commands. Projections are the read model. Realtime clients receive snapshots/incremental events from server-owned state.
+One thread writes, and every command is one transaction of the SQLite file `wabidb/wabi.sqlite3`. An event is only the description of a change on its way there: there is no log of events, and nothing is replayed. The rows are what everything reads. Realtime clients receive snapshots/incremental events from server-owned state.
 
 Message retention (`live` / timed / `forever`) is decided before the durable write path. “Live/not retained” is not E2EE.
 
@@ -104,15 +104,15 @@ These are repository invariants that have caused real regressions when ignored.
 
 4. **`packages/wabi-protocol` is generated.** `cargo test -p wabi-core --features ts` regenerates TypeScript. Do not depend on manual edits surviving codegen. If a compatibility patch is still required, follow the current documented generation workflow rather than editing generated output casually.
 
-5. **Postcard-encoded persistent records require compatibility planning.** Do not add/remove/reorder fields on durable record types without a versioned/dual-decode migration path. Breaking replay can destroy access to real stored state. The path is `wabidb::format::versioned` (`docs/architecture/STORAGE_FORMAT.md` §7.1): capture golden bytes from the current encoder first, keep the old layout as its own struct, bump the version, and keep a decoder for every version ever written. A record type not yet on that helper gets converted before its fields change.
+5. **Postcard-encoded persistent records require compatibility planning.** Do not add/remove/reorder fields on durable record types without a versioned/dual-decode migration path. A row that nobody can read any more is lost data. The path is `wabidb::format::versioned` (`docs/architecture/STORAGE_FORMAT.md` §4.1): capture golden bytes from the current encoder first, keep the old layout as its own struct, bump the version, and keep a decoder for every version ever written. A record type not yet on that helper gets converted before its fields change.
 
 6. **Lore is an optional external integration, but the Wabi Lore workspace is real product UI.** The backend may depend on an external Lore service/CLI; do not pretend that dependency is bundled. Equally, do not dismiss the existing Wabi workspace as “out of scope” when the task is explicitly about Lore UX/integration.
 
 7. **UI validation needs a real rendering environment.** Historical headless Chromium/Skia limitations have made some screenshot claims unreliable. HTTP/compile tests are not substitutes for real browser/native acceptance when visual/media behavior matters.
 
-8. **Adapter emit/write shapes are not globally uniform.** When adding a WabiDB event through `WdbAdapter`, copy the established pattern in the target module and verify persistence/replay. A call that compiles can still bypass the intended durable path.
+8. **Adapter emit/write shapes are not globally uniform.** When adding a WabiDB event through `WdbAdapter`, copy the established pattern in the target module and verify that it is stored and there after a restart. A call that compiles can still bypass the intended durable path. A read that fails is an error, never "there is nothing": otherwise something gets deleted or somebody gets in.
 
-9. **Preserve the advisory lock inode when recovering/deploying.** Current WabiDB holds an OS lock on persistent `data/wabi-server/wabidb/.lock`; PID text is diagnostic and file presence does not mean a live writer. Never unlink that file to admit a writer. A root `data/wabi-server/.lock` is legacy and may be removed only after confirming every old process is stopped. Do not run pre-advisory and advisory-lock binaries against one data tree. See `docs/deployment/BACKUP_AND_RECOVERY.md`.
+9. **Preserve the advisory lock inode when recovering/deploying.** Current WabiDB holds an OS lock on persistent `data/wabi-server/wabidb/.lock`; PID text is diagnostic and file presence does not mean a live writer. Never unlink that file to admit a writer. Never open `wabi.sqlite3` with other tools while a server runs; `wabidb-cli` may. A root `data/wabi-server/.lock` is legacy and may be removed only after confirming every old process is stopped. Do not run pre-advisory and advisory-lock binaries against one data tree. See `docs/deployment/BACKUP_AND_RECOVERY.md`.
 
 10. **Multi-server client UX is not federation.** Keep credentials/offline state scoped by server/account. Do not add cross-server server-side state sharing as a convenience shortcut.
 

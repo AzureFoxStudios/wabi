@@ -43,7 +43,7 @@ made recoverable by this gate.
 - `spawn(future)` captures a current lease synchronously, then owns the future
   in a task. Without an inherited lease it waits for admission itself.
 - The HTTP middleware and `scoped` Socket.IO wrapper use owned tasks. This
-  avoids dropping admission while a cancelled handler's sequencer command or
+  avoids dropping admission while a cancelled handler's change of the database or
   other accepted work continues.
 - `quiesce()` must be called outside an admitted operation. Calling it from
   inside that instance's operation returns an error instead of waiting for its
@@ -70,11 +70,9 @@ deadline while retaining its guards until it actually stops.
 
 ## Work still required for complete recovery
 
-The gate does not cover arbitrary direct adapter/engine calls, plugin workers,
-external processes or writes by an operator. A separate
-[coordinated engine/copy boundary](CHECKPOINT_BOUNDARY.md) now holds local commit
-windows, inbound ingestion and the projection snapshot writer after application
-drain, and owns those guards during blocking I/O. Helper subprocess runtime
+The gate does not cover plugin workers, external processes or writes by an operator. After it,
+the [moment of a backup](CHECKPOINT_BOUNDARY.md) also holds every change of the database, and
+keeps both until the copying ends. Helper subprocess runtime
 files, logs/cache/temp paths, external stores and the complete inventory still
 require coordination. The local interruption veto does not make unregistered
 blocking I/O or an error-returning partial workflow recoverable.

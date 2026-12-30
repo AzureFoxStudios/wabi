@@ -1,94 +1,41 @@
-# Coordinated checkpoint boundary
+# The moment a live backup is taken
 
-**Date:** 2026-10-02
+**Status:** Experimental. Used by the opt-in
+[local operator control](OPERATOR_CHECKPOINT_CONTROL.md). It says nothing about whether a
+restored copy may take over.
 
-**Status:** Experimental local ordering component used by the opt-in operator
-core live-checkpoint exporter. No complete-instance readiness or promotion
-permit is enabled.
+A backup of a running server has two parts that must belong to the same moment: the
+database, and the files beside it (uploads, settings, keys).
+`InstanceCheckpointBoundary::prepare` makes that moment, in this order:
 
-## Ordering
+1. **The application stands still.** Requests, socket messages and background work that
+   have begun come to their end; new ones wait ([RUNTIME_OPERATION_PAUSE.md](RUNTIME_OPERATION_PAUSE.md)).
+   So a file that belongs to a change in the database is on the disk.
+2. **The database takes no changes** (`engine.hold_changes()`), also not from work that goes
+   past the first step. The changes from before are answered. Reading goes on.
+3. **The database is copied** into `wabidb/copies/` by SQLite itself (`VACUUM INTO`), and
+   the fingerprint of everything in it is computed from that copy, with a check of every
+   page. The copy is private (0600) and goes into the backup as `wabidb/wabi.sqlite3`. It is
+   deleted when the backup ends, and one that a crash leaves behind at the next start.
 
-`InstanceCheckpointBoundary::prepare` is an internal Authority control path,
-called outside ordinary HTTP/Socket.IO admission. It first drains registered
-application operations, then pauses both engine mutation paths. This order
-allows a database commit's following sidecar/upload publication to finish before
-the copy boundary is chosen.
+Then the files are copied (`with_files`), and everything goes on when that is done.
 
-The database pause takes the inbound-ingestion lock before the local writer
-lock, matching ingestion's order. The sequencer holds its reader through
-segment/index fsync, complete projection application and acknowledgment.
-An ongoing commit window finishes before the pause is returned; another window
-waits until release. Unacknowledged commands still outside a commit window are
-pending work, not part of the captured applied prefix.
+A server that takes no changes any more because its disk failed makes no backup: what is on
+the disk is not sure enough then. With the deadline of `prepare_with_timeout` it gives up
+waiting and lets everything go on. The deadline does not stop a copy that has begun; the
+backup has its own for that.
 
-`prepare_with_timeout` sets an asynchronous admission/engine drain deadline.
-An expired deadline drops the waiting preparation and any acquired guards
-before file I/O starts; it does not abort already admitted work or veto later checkpoints. Its timeout
-must be positive and representable. Synchronous index validation cannot be
-preempted by the timer; preparation also refuses a result that completes after
-the deadline. This is not a hard wall-clock bound for blocking work and does
-not bound a started copy, whose guards remain held until it actually finishes.
+Whoever asked for the backup can go away: the guards belong to the copying itself and are
+held until it really ends. A copy that panics leaves the server as it was (test:
+`core/crates/wabi-server/tests/instance_checkpoint_contract.rs::a_panicking_copy_leaves_the_server_as_it_was`).
 
-The engine checks that the database is healthy, flushes the commit-index
-batcher and requires the indexed position to equal the applied position. The
-guard records that position and its commit-prefix fingerprint and retains the
-engine so shutdown cannot release its process lock during a copy. The existing
-durable writer fence is preserved; a temporary pause creates no fence marker
-and cannot elect or activate a replacement.
+**After an interruption no backup is made.** When admitted work panics or is cancelled in
+the middle, nobody knows what it left half done. A running server refuses backups from then
+on; after a restart it makes them again.
 
-## Projection snapshot and cancellation
+## What it does not cover
 
-The dispatcher can start a periodic projection snapshot **after** acknowledging
-application. Pausing the sequencer does not by itself freeze that file.
-`PausedEngine::with_projection_checkpoint` saves the ordinary healthy snapshot
-while holding its application/snapshot lock and keeps that lock through the
-synchronous file-copy closure. This drains an earlier periodic snapshot and
-holds a later one until the copy returns.
-
-`InstanceCheckpointBoundary::with_files` moves the application and engine
-guards into the blocking task before copying. A disconnected caller cannot
-release those guards while started blocking I/O continues. An error result
-releases the guards; a panicking closure poisons the shared projection lock and
-prevents later checkpoint certification until restart/recovery. The closure
-must not await, invoke another snapshot, call admitted handlers or write through
-WabiDB while it holds these locks.
-
-## Interruption veto
-
-Admitted operations track normal completion. Panic or cancellation **after
-entry** sets an in-process checkpoint veto before the last lease can release
-admission. A waiting pause then refuses instead of certifying an unknown
-partial operation. Cancelling a queued operation, or returning an ordinary
-validation/error result, does not set this flag. Owned handlers continuing
-after an HTTP caller disconnects are still admitted and can complete normally.
-
-The veto has no running-process reset. Reconstruct and validate the instance
-after restart before attempting a checkpoint. Ordinary operation admission is
-not globally disabled by this flag; it is a checkpoint safety decision.
-Successful completion of an error-returning handler also does not prove that
-all canonical files are restorable: the export and independent restore checks
-must validate the files required by their support profile.
-
-## Remaining exporter and recovery gates
-
-This component freezes participating application work, canonical engine commit
-windows, inbound engine ingestion and the projection snapshot writer. It does
-not certify an operator's whole instance. Direct sidecar/file mutation, plugin
-workers, helper subprocess files, logs/temp/cache paths, external secrets and
-optional external stores still need the [complete inventory](../architecture/INSTANCE_RECOVERY_INVENTORY.md).
-The prefix check is not an archive manifest or proof that every archived byte
-is intact and readable.
-
-The internal [encrypted live archive candidate](LIVE_CHECKPOINT_ARCHIVE.md)
-now consumes this boundary, supplies bounded copying, streams both core roots
-to age ciphertext, records the active keys and resolved server configuration,
-and restores V2 archives inactive. Its inventory and key/prefix checks are
-component checks. The opt-in [local operator control](OPERATOR_CHECKPOINT_CONTROL.md)
-starts owned, bounded core exports; no complete-instance readiness verdict is enabled. Explicit participant/path classification, external/operator/plugin
-inventory and comprehensive clean restore acceptance remain required. A private staging
-copy must not be labeled recovery-ready until those checks pass. Manual
-unavailable-host promotion, durable distributed fencing and old-node reseeding
-come afterward.
-
-Local evidence and fixture-specific limits are recorded in
-[the dated checks](../testing/CHECKPOINT_BOUNDARY_2026-09-28.md).
+Things that write outside of these two parts: runtime plugins, helper programs, logs, stores
+of other services, and whatever an operator changes by hand. The list is in the
+[inventory](../architecture/INSTANCE_RECOVERY_INVENTORY.md). What goes into the archive, and
+how it is checked, is in [LIVE_CHECKPOINT_ARCHIVE.md](LIVE_CHECKPOINT_ARCHIVE.md).

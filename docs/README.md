@@ -28,7 +28,8 @@ The product is deliberately **not a federated network**: one client may know man
 | [architecture/WABI_ECOSYSTEM_DIRECTION.md](architecture/WABI_ECOSYSTEM_DIRECTION.md) | Optional ecosystem/control-plane direction, proven Tailcat evidence, authorization and privacy guardrails; not a shipped-feature claim |
 | [architecture/ARCHITECTURE.md](architecture/ARCHITECTURE.md) | Full system reference; older sections should be read with PROJECT_STATUS when they discuss multi-node work |
 | [architecture/PERSISTENCE_MODEL.md](architecture/PERSISTENCE_MODEL.md) | WabiDB persistence/retention model |
-| [architecture/STORAGE_FORMAT.md](architecture/STORAGE_FORMAT.md) · [architecture/STORAGE_MANIFEST.md](architecture/STORAGE_MANIFEST.md) | On-disk storage details |
+| [architecture/STORAGE_FORMAT.md](architecture/STORAGE_FORMAT.md) | What the data folder holds: the database file, its tables and records, and how an older folder is moved over |
+| [ai/wabidb-engine.md](ai/wabidb-engine.md) · [ai/wabidb-projections.md](ai/wabidb-projections.md) | For changing the engine: the way of a change, the tables and what writes them |
 | [architecture/CALLING_TRANSPORT_ARCHITECTURE.md](architecture/CALLING_TRANSPORT_ARCHITECTURE.md) | Calling/media transport design and boundaries |
 | [architecture/MEDIA_BACKEND_AND_CERTIFICATION.md](architecture/MEDIA_BACKEND_AND_CERTIFICATION.md) | Provider-neutral media contract, simple-setup invariant, CGNAT Media Node model, version strategy, and certification gates |
 | [architecture/SHARED_MEDIA_NODES.md](architecture/SHARED_MEDIA_NODES.md) | Multi-tenant shared Media Nodes, tenant isolation, Media Pools, quotas, pairing, privacy, and CGNAT behavior |

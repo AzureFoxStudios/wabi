@@ -1,5 +1,7 @@
 # Lore lost registration + "Repository already exist in path" (2026-08-21)
 
+> **Old engine.** Written before the database became one SQLite file (`docs/architecture/STORAGE_FORMAT.md`). There is no `snapshot.json`, no `.wseg` file and no replay any more; what this page says about them no longer applies.
+
 ## Symptom
 
 Project-channel setup click fails with:
