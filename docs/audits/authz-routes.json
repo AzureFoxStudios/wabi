@@ -745,6 +745,13 @@
    "gate": null
   },
   {
+   "method": "PUT",
+   "path": "/albums/{id}/items/{item_id}/words",
+   "handler": "set_item_words",
+   "source": "core/crates/wabi-server/src/api/albums.rs",
+   "gate": null
+  },
+  {
    "method": "POST",
    "path": "/auth/change-password",
    "handler": "handle_change_password",
