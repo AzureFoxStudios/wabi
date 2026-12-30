@@ -43,6 +43,7 @@ try {
 		const page = await context.newPage();
 		await page.goto(address, { waitUntil: 'load', timeout: 90_000 });
 		await page.waitForFunction((code) => document.documentElement.lang === code && localStorage.getItem('wabi_locale') === code, wanted, { timeout: 60_000 });
+		await page.locator('input[type=password]').first().waitFor({ timeout: 60_000 });
 		await app.picture(page, `first-visit-${locale}`);
 		// A choice stays, whatever the device speaks.
 		await app.setLanguage(page, 'en');
@@ -73,7 +74,7 @@ try {
 		assert.ok(box.x >= 0 && box.x + box.width <= page.viewportSize().width, `${name}: fits`);
 		assert.ok(await badge.evaluate((node) => node.scrollHeight <= node.clientHeight + 1 && node.scrollWidth <= node.clientWidth + 1), `${name}: nothing is cut off`);
 		await app.picture(page, `reconnecting-${name}`);
-		console.log(`${name}: badge ends at ${Math.round(box.y + box.height)}, message box starts at ${Math.round(field.y)}`);
+		assert.ok(box.y + box.height <= field.y, `${name}: the message box stays free (${Math.round(box.y + box.height)}, ${Math.round(field.y)})`);
 	}
 	console.log('The line under the message box, the first language and a home that is off passed.');
 } catch (error) {

@@ -123,6 +123,10 @@
 			right: 10px;
 			bottom: calc(var(--mobile-nav-height, 56px) + var(--w-foot, 80px) + env(safe-area-inset-bottom, 0px) + 10px);
 		}
+		/* As wide as the message box: it stands clear of it, also when the line under the box takes three rows. */
+		.badge-region:has(.badge__why) {
+			bottom: calc(var(--mobile-nav-height, 56px) + var(--w-foot, 80px) + env(safe-area-inset-bottom, 0px) + 46px);
+		}
 	}
 	.badge {
 		display: flex;
