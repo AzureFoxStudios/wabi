@@ -286,7 +286,7 @@ describe('what people type anyway', () => {
 	test('a rule counts by the cycle of the map, not by anything else', () => {
 		const rule = (unit: string) => read(`round: 1 h\ncycle: week, 7 days\nA -> B\nrule R: when B gets 18 a ${unit}, stop A`);
 		expect(rule('week').mistakes).toEqual([]);
-		expect(rule('day').mistakes).toEqual([{ line: 4, why: 'word', what: 'a day' }]);
+		expect(rule('day').mistakes).toEqual([{ line: 4, why: 'word', what: '18 a day' }]);
 	});
 	describe('times', () => {
 		const every = (line: string, head = 'round: 1 day\nlength: 360 days') => {
@@ -362,7 +362,8 @@ describe('what people type anyway', () => {
 		});
 		test('money, percent and packs', () => {
 			expect([link('$70'), link('70\u20ac'), link('$1,500')]).toEqual([[70, '$', undefined], [70, '\u20ac', undefined], [1500, '$', undefined]]);
-			expect([link('2 200 g bags'), link('1 500 ml bottle'), link('1 500 in cash')]).toEqual([[2, '200 g bags', undefined], [1, '500 ml bottle', undefined], [1500, 'in cash', undefined]]);
+			expect([link('2 "200 g bags"'), link('2 500 g'), link('1 500 in cash')]).toEqual([[2, '200 g bags', undefined], [2500, 'g', undefined], [1500, 'in cash', undefined]]);
+			expect([link('2 200 g bags'), link('33,3 coins'), link('1.000 coins')]).toEqual([['word 2 200 g bags'], ['word 33,3', 'word 3 coins'], ['word 1.000']]);
 			const share = (line: string) => read(`Coin -> Flip?\nFlip? -> Heads: ${line}`);
 			for (const [line, is] of [['40 percent', 40], ['half', 50], ['half the time', 50], ['1 out of 4', 25], ['one in every four', 25]] as const) expect({ line, is: share(line).doc.links[1].share, mistakes: share(line).mistakes }).toEqual({ line, is, mistakes: [] });
 		});
@@ -392,6 +393,39 @@ describe('what people type anyway', () => {
 		expect(mistakes).toEqual([]);
 		expect(doc.numbers.map(({ part, count }) => [part, count])).toEqual([['Save 10 000', 1], ['100 push-ups', 1], ['Save 10 000', undefined], ['Purse', 1500]]);
 		expect([part(doc, 'Done').rule!.of, part(doc, 'Done').note, part(doc, 'Rich').rule!.than]).toEqual(['Save 10 000', 'at 1 000', 1500]);
+		expect(readFlowText(writeFlowText(doc)).doc).toEqual(doc);
+	});
+	test('starts, limits and rules read numbers like everything else', () => {
+		const { doc, mistakes } = read('round: 1 h\nstore Tank: start 2 dozen l, limit 50 000 l\nWork -> Tank\nrule Full: when Tank has 5 thousand, stop Work\nrule Busy: when Tank gets $1,500 daily, stop Work\nrule Slow: when Tank gets under 12 every day, open Work');
+		expect(mistakes).toEqual([]);
+		expect([part(doc, 'Tank').start, part(doc, 'Tank').limit]).toEqual([24, 50_000]);
+		expect(['Full', 'Busy', 'Slow'].map((name) => [part(doc, name).rule!.than, !!part(doc, name).rule!.today])).toEqual([[5000, false], [1500, true], [12, true]]);
+		for (const says of ['gets 12 every week', 'gets 12 weekly', 'gets 12 / week', 'gets 12 every hour', 'gets 12 every 2 days', 'gets 12 twice a day', 'has a few', 'gets 2 a night'])
+			expect({ says, why: read(`round: 1 h\nWork -> Purse\nrule R: when Purse ${says}, stop Work`).mistakes.map(({ why }) => why) }).toEqual({ says, why: ['word'] });
+		expect(read('A -> B -> C\nstore B: limit a few, start 5 to 10').mistakes.map(({ why }) => why)).toEqual(['word', 'word']);
+		expect(read('A -> B\ndial P: 5 thousand coins, 0-10').mistakes).toEqual([{ line: 2, why: 'word', what: '5 thousand coins' }]);
+	});
+	test('half a time a day is every second day', () => {
+		const tape = recordRun(read('round: 1 h\nlength: 10 days\nsource Rain: 0.5 times a day\nRain -> Tank').doc);
+		expect(countAt(tape, tape.frames - 1, 1)).toBe(5);
+		expect(read('round: 1 h\nsource Pay: 2.5 times a week\nPay -> Purse').mistakes).toEqual([]);
+	});
+	test('signs and prices in a name', () => {
+		const text = 'Work -> Save $50 -> 100\n100 percent wool -> Hat: first aid kits\nnumber a: days to 1 Save $50\nnumber b: chance of 100\nnumber c: 100 percent wool per day\nrule Done: when Save $50 has 50, stop Work';
+		const { doc, mistakes } = read(`round: 1 h\n${text}`);
+		expect(mistakes).toEqual([]);
+		expect([doc.links[2].thing, doc.numbers.map((one) => one.part), part(doc, 'Done').rule!.of]).toEqual(['first aid kits', ['Save $50', '100', '100 percent wool'], 'Save $50']);
+		expect(readFlowText(writeFlowText(doc))).toEqual({ doc, mistakes: [] });
+	});
+	test('a cycle has a name that can stand behind "every"', () => {
+		for (const name of ['100', '2nd act', 'round', '"a, b"']) expect({ name, is: read(`cycle: ${name}, 9 rounds\nA -> B`).mistakes.map(({ why }) => why) }).toEqual({ name, is: ['word'] });
+		for (const name of ['x', 'a', 'times', 'day 2', 'constructor', 'half']) {
+			const { doc, mistakes } = read(`cycle: ${name}, 9 rounds\nlength: 3 ${name}\nA -> B\nsource A: 5 every 2 ${name}\nrule R: when B gets 5 a ${name}, stop A\nnumber n: B per ${name}`);
+			expect({ name, mistakes }).toEqual({ name, mistakes: [] });
+			expect(readFlowText(writeFlowText(doc)).doc).toEqual(doc);
+		}
+		// A slider three times a day.
+		const { doc } = read('round: 1 h\ndial Fee: 6\nsource Pills: {Fee}, 3 times a day\nPills -> Me');
 		expect(readFlowText(writeFlowText(doc)).doc).toEqual(doc);
 	});
 	test('a year is twelve months, whatever a month is', () => {

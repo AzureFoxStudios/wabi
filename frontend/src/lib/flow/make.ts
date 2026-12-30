@@ -73,14 +73,20 @@ async function open<View extends { default: unknown }>(load: () => Promise<View>
 	if (coming) return coming.say();
 	// On a weak line nobody should wonder whether the button did anything.
 	let note: ToastHandle | null = null;
-	const mine = (coming = { say: () => void (note ??= toast(get(_)('common.loading'), { timeout: 120_000 })) });
+	const mine = (coming = { say: () => void (note = toast(get(_)('common.loading'), { timeout: 120_000 })) });
 	const slow = setTimeout(mine.say, 1200);
+	const arrived = () => {
+		clearTimeout(slow);
+		note?.dismiss();
+		if (coming === mine) coming = null;
+	};
 	let app: Record<string, unknown> | null = null;
 	let over = false;
 	let take = (_app: Record<string, unknown>): void => {};
 	const close = () => {
 		over = true;
 		off();
+		arrived();
 		const gone = app;
 		app = null;
 		if (gone) take(gone);
@@ -96,11 +102,9 @@ async function open<View extends { default: unknown }>(load: () => Promise<View>
 		app = mount(view.default as never, { target: document.body, props: { ...given, onclose: close } as never });
 	} catch (error) {
 		off();
-		noLine(error);
+		if (!over) noLine(error);
 	} finally {
-		clearTimeout(slow);
-		(note as ToastHandle | null)?.dismiss();
-		coming = null;
+		arrived();
 	}
 }
 

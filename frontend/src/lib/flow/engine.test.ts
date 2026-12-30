@@ -132,6 +132,33 @@ describe('passing over quiet rounds', () => {
 		expect(passed).toBeGreaterThan(20_000);
 	});
 
+	test('steps in each other\u2019s way: passing over is the same as playing there too', () => {
+		const same = (doc: FlowDoc, name: unknown) => {
+			const net = readyToRun(doc);
+			const [quick, slow] = [startRun(net), startRun(net)];
+			while (quick.round < 300) {
+				if (!playRound(net, quick)) passOver(net, quick, Math.min(quietRounds(net, quick), 300 - quick.round));
+				while (slow.round < quick.round) playRound(net, slow);
+				expect({ name, round: quick.round, is: [...quick.have, ...quick.worked, ...quick.job] }).toEqual({ name, round: slow.round, is: [...slow.have, ...slow.worked, ...slow.job] });
+			}
+		};
+		same(readFlowText('store F1: start 7\nstore F2: start 33\nstore X0: limit 9, start 1\nstore X1: limit 9, start 4\nstep S0\nstep S1: takes 5 rounds\nstep S2: takes 8 rounds\nsource W: 3 every 30 rounds, chance 50%\nW -> X0\nF1 -> S0: 1\nF2 -> S1: 2\nF2 -> S2: 2\nS0 -> X1: 6\nS2 -> X0: 1\nS1 -> X0: 2\nS2 -> X1: 6\nS0 -> X0: 4').doc, 'found');
+		for (let seed = 1; seed <= 1500; seed++) {
+			const pick = seeded(seed);
+			const parts: (Partial<Part> & { id: string; kind: Part['kind'] })[] = [];
+			const links: (Partial<Link> & { from: string; to: string })[] = [];
+			for (let i = 0; i < 3; i++) parts.push({ id: `x${i}`, kind: 'store', limit: 4 + pick(8), start: pick(5) }, { id: `f${i}`, kind: 'store', start: 5 + pick(30) });
+			for (let i = 0; i < 2 + pick(3); i++) {
+				parts.push({ id: `s${i}`, kind: 'step', ...(pick(2) ? { takes: { from: 1 + pick(9), to: 10, unit: 'round' } } : {}) });
+				links.push({ from: `f${pick(3)}`, to: `s${i}`, amount: 1 + pick(3) });
+				for (let k = 0; k < 1 + pick(3); k++) links.push({ from: `s${i}`, to: `x${pick(3)}`, amount: 1 + pick(6) });
+			}
+			parts.push({ id: 'w', kind: 'source', gives: 1 + pick(3), odds: 50, every: { from: 5 + pick(30), to: 40, unit: 'round' } }, { id: 'out', kind: 'exit' }, { id: 'r', kind: 'rule', rule: { of: 'x0', when: 'over', than: 3, then: 'slow', speed: 30, on: ['x1', 's0'] } });
+			links.push({ from: 'w', to: 'x0' });
+			if (pick(2)) links.push({ from: 'x1', to: 'out' });
+			same(map(parts, links, { length: 300, seed }), seed);
+		}
+	});
 	test('nothing is ever made out of nothing or below zero', () => {
 		for (let seed = 1; seed <= 300; seed++) {
 			const net = readyToRun(newMap(seed));

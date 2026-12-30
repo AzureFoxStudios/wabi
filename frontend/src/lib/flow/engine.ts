@@ -137,6 +137,8 @@ export interface FlowState {
 	grew: Int32Array;
 	/** For how many rounds nothing moved while a step only stood still because another one was first in line for the same room. Every round has another order. */
 	crowded: number;
+	/** What wanted to move in the last round. Something else, and every order has to be tried again. */
+	wanted: number;
 	/** Rules that are on. */
 	on: Uint8Array;
 	/** What went along each link in the last round. */
@@ -396,6 +398,7 @@ export function startRun(net: FlowNet): FlowState {
 		got: new Float64Array(n),
 		grew: new Int32Array(n),
 		crowded: 0,
+		wanted: 0,
 		on: new Uint8Array(n),
 		moved: new Float64Array(m),
 		lost: new Float64Array(n)
@@ -554,8 +557,6 @@ export function playRound(net: FlowNet, s: FlowState): boolean {
 	const x = scratchOf(net);
 	const { speed, offer, ready, works, claimed, want, flow, cap } = x;
 	const t = s.round;
-	const crowded = s.crowded;
-	s.crowded = 0;
 	// Where a day is a single round, a rule looks at the one before: this one has nothing yet.
 	if (net.cycle > 1 && t % net.cycle === 0) s.today.fill(0);
 	readRules(net, s, speed);
@@ -611,6 +612,11 @@ export function playRound(net: FlowNet, s: FlowState): boolean {
 		}
 	}
 
+	let wanted = 0;
+	for (let i = 0; i < n; i++) wanted = Math.imul(wanted ^ (works[i] * 2 + ready[i]), 16_777_619) + i;
+	const crowded = wanted === s.wanted ? s.crowded : 0;
+	s.wanted = wanted;
+	s.crowded = 0;
 	if (!settle(net, s, x, true)) settle(net, s, x, false);
 
 	// Everything moves at once.
