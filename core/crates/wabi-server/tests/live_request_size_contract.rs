@@ -202,7 +202,8 @@ fn letters(bytes: usize) -> String {
 async fn a_whole_board_is_saved_in_one_request() {
     let place = place().await;
     let mut member = Client::signed_in(&place.app, &place.member).await;
-    assert!(member.largest > 2 * 1024 * 1024, "the app is told {} bytes", member.largest);
+    // The app splits what waits at this size, so that a guest's queue is not refused as one.
+    assert_eq!(member.largest, 100_000);
     member.emit("join", json!("nobody")).await;
     member.event("init").await;
     member.emit("whiteboard:join", json!({ "boardId": place.board })).await;

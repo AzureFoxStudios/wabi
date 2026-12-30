@@ -10,6 +10,10 @@
 const MEMBER_REQUEST_BYTES: u64 = 3_000_000;
 
 /// Who has not signed in only has to say who they are. Guests draw no boards.
+///
+/// Every app is told this one when it connects. It splits what waits accordingly, so
+/// only a single event that is larger by itself travels in a larger request. Else a
+/// guest's messages of a minute without signal would come as one, and be refused as one.
 const STRANGER_REQUEST_BYTES: u64 = 100_000;
 
 /// A member's request that is too large is still read up to here and thrown away:
@@ -22,6 +26,25 @@ fn socket_named_in(state: &AppState, query: &str) -> Option<SocketRef> {
     state.socket_io()?.get_socket(sid)
 }
 
+/// The library's hello names its own limit. See `STRANGER_REQUEST_BYTES`.
+async fn tell_the_smaller_limit(answer: axum::response::Response) -> axum::response::Response {
+    use axum::{body::{to_bytes, Body}, http::{header, StatusCode}, response::IntoResponse};
+    // A WebSocket has nothing to split, and a refusal names no limit.
+    if answer.status() != StatusCode::OK {
+        return answer;
+    }
+    let (mut parts, body) = answer.into_parts();
+    let Ok(hello) = to_bytes(body, 64 * 1024).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let hello = String::from_utf8_lossy(&hello).replace(
+        &format!("\"maxPayload\":{MEMBER_REQUEST_BYTES}"),
+        &format!("\"maxPayload\":{STRANGER_REQUEST_BYTES}"),
+    );
+    parts.headers.remove(header::CONTENT_LENGTH);
+    axum::response::Response::from_parts(parts, Body::from(hello))
+}
+
 /// Goes around the Socket.IO layer. A member may send a whole board at once, others
 /// little. What is too large even for a member is not done, the member is told, and
 /// the connection stays.
@@ -32,7 +55,13 @@ pub async fn live_request_size(
 ) -> axum::response::Response {
     use axum::{body::Body, http::{header, Method, StatusCode}, response::IntoResponse};
 
-    if request.method() != Method::POST || !request.uri().path().starts_with("/socket.io") {
+    if !request.uri().path().starts_with("/socket.io") {
+        return next.run(request).await;
+    }
+    if request.method() == Method::GET && !crate::rate_limit::names_a_connection(request.uri().query().unwrap_or_default()) {
+        return tell_the_smaller_limit(next.run(request).await).await;
+    }
+    if request.method() != Method::POST {
         return next.run(request).await;
     }
     let socket = socket_named_in(&state, request.uri().query().unwrap_or_default());
@@ -41,7 +70,8 @@ pub async fn live_request_size(
     let announced = request.headers().get(header::CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok()?.parse::<u64>().ok());
     if !announced.is_some_and(|bytes| bytes > most) {
-        // One that does not say its size, or says it wrong, is cut off at the same place.
+        // One that does not say its size, or says it wrong, is cut off at the same place,
+        // and the library ends that connection. Browsers always say it.
         return next.run(request.map(|body| Body::new(http_body_util::Limited::new(body, most as usize)))).await;
     }
     let Some(socket) = socket.filter(|_| announced.is_some_and(|bytes| bytes <= THROWN_AWAY_BYTES)) else {

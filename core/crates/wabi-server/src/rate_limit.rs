@@ -393,7 +393,7 @@ pub async fn rate_limit_middleware(
 
 /// Whether the library will look for an open connection. A `sid` it cannot read it
 /// passes over, and opens a new one.
-fn names_a_connection(query: &str) -> bool {
+pub(crate) fn names_a_connection(query: &str) -> bool {
     query.split('&').find_map(|part| part.strip_prefix("sid="))
         .is_some_and(|sid| sid.len() == 16 && sid.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
 }
