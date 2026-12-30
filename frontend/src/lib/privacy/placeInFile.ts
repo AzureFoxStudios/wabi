@@ -153,6 +153,7 @@ async function text(view: View): Promise<void> {
 	for (const kind of OWNERS) for (const match of words.matchAll(kind)) wipe(match.index, match[0].length);
 	for (const match of words.matchAll(IN_JSON)) {
 		const [, name, value] = match, from = match.index + name.length;
+		if (!/[^\s"0]/.test(value)) continue;
 		if (value[0] === '"') wipe(from + 1, value.length - 2);
 		else { wipe(from, value.length); const last = from + value.length - 1; bytes[spots ? spots[last] : last] = 0x30; }
 		view.book.place = true;
@@ -170,7 +171,7 @@ async function iptc(view: View): Promise<void> {
 	for (let at = 0; at + 5 <= bytes.length && bytes[at] === 0x1c; ) {
 		const length = u16(bytes, at + 3);
 		if (length & 0x8000 || at + 5 + length > bytes.length) return;
-		if (bytes[at + 1] === 2 && IPTC_PLACES.includes(bytes[at + 2]) && length) {
+		if (bytes[at + 1] === 2 && IPTC_PLACES.includes(bytes[at + 2]) && bytes.subarray(at + 5, at + 5 + length).some((byte) => byte !== SPACE)) {
 			view.write(at + 5, new Uint8Array(length).fill(SPACE));
 			view.book.place = true;
 		}
@@ -261,9 +262,11 @@ async function exif(view: View, whole = false): Promise<void> {
 		if (here.bytes.length >= after + 4) queue.push(n32(here.bytes, after));
 		if (!gone.size) continue;
 		// The rest of the list moves up. Values are found by their address, and those stay.
-		const shorter = new Uint8Array(here.bytes.length), kept = here.entries.filter((entry) => !gone.has(entry.spot));
+		const shorter = new Uint8Array(here.bytes.length), kept = here.entries.filter((entry) => !gone.has(entry.spot)).map((entry) => here.bytes.subarray(entry.spot, entry.spot + 12));
+		// An empty list is a damaged file to some readers (libtiff), so it gets one entry that means "padding": four zeros.
+		if (!kept.length) kept.push(Uint8Array.from(little ? [0x1c, 0xea, 7, 0, 4, 0, 0, 0, 0, 0, 0, 0] : [0xea, 0x1c, 0, 7, 0, 0, 0, 4, 0, 0, 0, 0]));
 		shorter.set(little ? [kept.length & 255, kept.length >> 8] : [kept.length >> 8, kept.length & 255]);
-		kept.forEach((entry, index) => shorter.set(here.bytes.subarray(entry.spot, entry.spot + 12), 2 + index * 12));
+		kept.forEach((entry, index) => shorter.set(entry, 2 + index * 12));
 		shorter.set(here.bytes.subarray(after), 2 + kept.length * 12);
 		view.write(at, shorter);
 	}
@@ -321,7 +324,7 @@ async function behind(view: View, from: number): Promise<void> {
 				if (film < 0) continue;
 				const size = u32(await view.read(film, 4), 0);
 				if (size >= 16 && size <= 512 && size % 4 === 0) await each(() => boxes(view.slice(film)));
-			} else if (letter === 0x4d && word(bytes, at, 8) === 'MCC_Data' && start + at + 11 <= view.size) {
+			} else if (letter === 0x4d && word(bytes, at, 8) === 'MCC_Data' && /^\d{3}$/.test(word(bytes, at + 8, 3)) && word(bytes, at + 8, 3) !== '000') {
 				view.write(start + at + 8, new Uint8Array(3).fill(0x30));
 				view.book.place = true;
 			}
@@ -617,9 +620,13 @@ async function track(view: View, file: View, inPieces: boolean): Promise<void> {
 		const first = runs[0] && runs[0].at + runs[0].length <= file.size ? latin.decode(await file.read(runs[0].at, Math.min(runs[0].length, 4096))) : '';
 		if (!/\bGPS\b|latitude|longitude/i.test(first)) return;
 	}
+	const inside = runs.filter((run) => run.at + run.length <= file.size);
+	const ends = await Promise.all([...inside.slice(0, 1), ...inside.slice(-1)].map((run) => file.read(run.at, Math.min(run.length, WINDOW))));
+	// Taken out before, for example by the one who sent it here.
+	if (ends.length && ends.every((bytes) => bytes.every((byte) => byte === 0))) return;
 	view.book.place = true;
-	if (!runs.length && inPieces) view.book.left = true;
-	for (const run of runs) if (run.at + run.length <= file.size) file.clear(run.at, run.length);
+	if (!inside.length && inPieces) view.book.left = true;
+	for (const run of inside) file.clear(run.at, run.length);
 }
 
 /** Where the pieces of a track are. */

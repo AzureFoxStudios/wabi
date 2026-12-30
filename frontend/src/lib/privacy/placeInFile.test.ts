@@ -36,7 +36,7 @@ function picture(name: string, bytes: Uint8Array): string {
 	if (name.endsWith('.jpg')) return all.slice(all.indexOf('\xff\xda'));
 	if (name.endsWith('.png')) return all.slice(all.indexOf('IDAT'), all.lastIndexOf('IDAT') + 400).split('eXIf')[0].split('tEXt')[0];
 	if (name.endsWith('.webp')) return all.slice(0, all.indexOf('EXIF'));
-	if (name.endsWith('.tif')) return all.slice(280, 280 + 4608);
+	if (name.endsWith('.tif')) return all.slice(412, 412 + 4608);
 	const mdat = all.indexOf('mdat');
 	return all.slice(mdat, mdat + new DataView(bytes.buffer, bytes.byteOffset).getUint32(mdat - 4) - 4).split('Exif\0\0')[0].split('\0\0\0\x06')[0];
 }
@@ -108,6 +108,11 @@ describe('places in less usual spots', () => {
 		expect(n16(10 + 12 + 8)).toBe(6);
 		expect(bytes.toString('latin1', n32(10 + 24 + 8), n32(10 + 24 + 8) + 9)).toBe('behind it');
 		expect(n32(10 + 36)).toBe(0);
+	});
+
+	test('no list of entries is left empty, because some readers call that damaged', async () => {
+		const after = text(await without(jpeg(app1(exif(false, [], [[1, 2, ascii('N')]])))));
+		expect(after.slice(after.indexOf('MM\0*') + 8)).toStartWith('\0\x01\xea\x1c\0\x07\0\0\0\x04');
 	});
 
 	test("Apple's own notes stay, because its HDR pictures need them, and those of other makers go", async () => {

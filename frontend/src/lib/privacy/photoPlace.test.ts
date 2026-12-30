@@ -1,10 +1,12 @@
 import { beforeEach, expect, mock, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { readable } from 'svelte/store';
 
 let asked: string[] = [];
 let answer = true;
 mock.module('$lib/confirm', () => ({ confirmAction: async (options: { title: string }) => { asked.push(options.title); return answer; } }));
+mock.module('$lib/i18n', () => ({ _: readable((key: string, options: { values: { name: string } }) => `${key} ${options?.values.name}`) }));
 const { withoutPlace, setPhotoPlaceOut } = await import('./photoPlace');
 
 const LIB = join(import.meta.dir, '..');
@@ -33,7 +35,7 @@ test('whoever wants to keep the place keeps it', async () => {
 test('a place that cannot be taken out is said before sending', async () => {
 	const file = dashcam();
 	expect(await withoutPlace(file)).toBe(file);
-	expect(asked).toHaveLength(1);
+	expect(asked).toEqual(['photo_place.left_title drive.mp4']);
 	answer = false;
 	await expect(withoutPlace(dashcam())).rejects.toThrow('Not sent');
 });
