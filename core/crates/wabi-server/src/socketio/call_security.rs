@@ -312,6 +312,13 @@ pub fn recording_presence_enter(channel_id: &str, stable_id: &str, mut tell: imp
     }
 }
 
+/// Name everybody who records `channel_id` now. `tell` runs under the lock, so the
+/// word of a later start comes after it.
+pub fn recording_presence_recorders(channel_id: &str, tell: impl FnOnce(Vec<&str>)) {
+    let map = recording_presence_map().read().expect("recording presence lock");
+    tell(map.values().filter(|entry| entry.channel_ids.iter().any(|id| id == channel_id)).map(|entry| entry.stable_id.as_str()).collect());
+}
+
 /// Forget a socket's recording (explicit stop or disconnect). Returns the
 /// entry so the caller can broadcast the deactivation.
 pub fn recording_presence_remove(socket_id: &str) -> Option<RecordingPresenceEntry> {

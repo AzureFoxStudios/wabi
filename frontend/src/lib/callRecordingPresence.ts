@@ -115,6 +115,16 @@ export function applyRemoteRecordingPresence(payload: RemoteRecordingPresenceEve
 }
 
 /** Drop one peer's direct-call REC badge (their call with us ended). */
+/** Said on coming into a room or group call: who records there now. Whoever isn't named has stopped meanwhile. */
+export function keepRecorders(channelId: string, recorders: string[]): void {
+	for (const store of [groupCallRecordingParticipants, voiceCallRecordingParticipants]) {
+		store.update(({ [channelId]: here, ...others }) => {
+			const still = here?.filter((one) => recorders.includes(one.userId)) ?? [];
+			return still.length ? { ...others, [channelId]: still } : others;
+		});
+	}
+}
+
 export function removeDirectRecordingParticipant(userId: string): void {
 	directCallRecordingParticipants.update((list) => list.filter((p) => p.userId !== userId));
 }

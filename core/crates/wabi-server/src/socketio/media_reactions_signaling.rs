@@ -1060,13 +1060,18 @@ fn tell_sign(device: &SocketRef, entry: &RecordingPresenceEntry, at: &SignAt) ->
     line
 }
 
+/// Until the connection of this device is over. The library leaves an open question open then.
+async fn gone(device: &SocketRef) {
+    while device.connected() { tokio::time::sleep(Duration::from_millis(100)).await; }
+}
+
 /// Wait until the page has put up the sign. True as well when it can't say so, or
 /// when the device is gone.
 async fn sign_is_up(device: &SocketRef, entry: &RecordingPresenceEntry, at: &SignAt, mut line: Line) -> bool {
     loop {
         match line {
             Line::Sent => return true,
-            Line::Asked(seen) => return match seen.await {
+            Line::Asked(seen) => return match tokio::select! { said = seen => said, () = gone(device) => return true } {
                 Err(AckError::Timeout) => false,
                 Err(AckError::Socket(_)) => true,
                 _ => {
@@ -1125,6 +1130,10 @@ async fn tell_who_records(io: &SocketIo, channel_id: &str, socket_id: &str, stab
     let Some(target) = io.sockets().into_iter().find(|socket| socket.id.to_string() == socket_id) else { return; };
     let mut running = Vec::new();
     recording_presence_enter(channel_id, stable_id, |entry| running.push(entry.clone()));
+    // They may have been away when an earlier one ended.
+    recording_presence_recorders(channel_id, |recorders| {
+        let _ = target.emit("call-recording-recorders", &json!({"channelId": channel_id, "recorders": recorders}));
+    });
     for entry in running {
         let at = SignAt::new(&target, &entry, Some(channel_id), stable_id);
         if matches!(tell_sign(&target, &entry, &at), Line::Full) { tell_when_there_is_room(target.clone(), &entry, &at); }

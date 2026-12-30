@@ -31,7 +31,7 @@ import { groupMembership, captureGroupAccess } from './groupAccess';
 import { membershipRevision } from './groupMembership';
 import { cancelGroupOperations } from './groupOperations';
 import { removeConversationView, updateGroupPanels } from './groupClientState';
-import { applyRemoteRecordingPresence } from './callRecordingPresence';
+import { applyRemoteRecordingPresence, keepRecorders } from './callRecordingPresence';
 import { applyServerRoleUpdate, parseServerRoleUpdate } from './serverRoleUpdates';
 import { isCurrentUserProfile } from './profileIdentity';
 import { editRefusalText, limitRefusalText, sendRefusalText } from './limitRefusal';
@@ -1749,6 +1749,9 @@ export class SocketManager {
 			});
 			// Nobody records before every page in the call has said this.
 			if (isUp) void tick().then(() => isUp(true));
+		});
+		on('call-recording-recorders', (payload: { channelId?: string; recorders?: string[] }) => {
+			if (payload?.channelId && Array.isArray(payload.recorders)) keepRecorders(payload.channelId, payload.recorders);
 		});
 
 		on('webrtc-offer', (payload: { channelId?: string; requestId?: string; senderId?: string; username?: string; offer?: RTCSessionDescriptionInit }) => {

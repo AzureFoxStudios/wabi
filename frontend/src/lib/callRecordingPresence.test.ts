@@ -5,6 +5,7 @@ import {
 	clearAllRecordingPresence,
 	directCallRecordingParticipants,
 	groupCallRecordingParticipants,
+	keepRecorders,
 	namedRecorders,
 	namesRecorders,
 	recordersIn,
@@ -71,6 +72,15 @@ describe('applyRemoteRecordingPresence — server delta reducer', () => {
 		});
 		expect(get(groupCallRecordingParticipants)['grp-1'].map((p) => p.userId)).toEqual(['user-5']);
 		expect(get(voiceCallRecordingParticipants)).toEqual({});
+	});
+
+	test('back in a room, only those stay who record there now', () => {
+		for (const channel of ['ch-1', 'ch-2']) for (const userId of ['user-1', 'user-2']) applyRemoteRecordingPresence({ active: true, scope: 'channel', channelIds: [channel], recorder: { userId } });
+		keepRecorders('ch-1', ['user-2']);
+		expect(get(voiceCallRecordingParticipants)['ch-1'].map((p) => p.userId)).toEqual(['user-2']);
+		keepRecorders('ch-1', []);
+		expect(get(voiceCallRecordingParticipants)['ch-1']).toBeUndefined();
+		expect(get(voiceCallRecordingParticipants)['ch-2'].length).toBe(2);
 	});
 
 	test('events without a recorder id are ignored', () => {
