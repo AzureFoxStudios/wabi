@@ -9,6 +9,8 @@ import {Told} from './told';
 export interface CellStyle {
     bold?:boolean;italic?:boolean;underline?:boolean;format?:'general'|'number'|'percent'|'currency'|'text'|'date'|'time'|'datetime';
     align?:'left'|'center'|'right';fill?:string;color?:string;wrap?:boolean;border?:boolean;precision?:number;currency?:string;
+    /** How the Excel file writes this number, kept for the next file. It only counts while it says the same as `format` (codeOf). */
+    code?:string;
 }
 export type YSheet=Y.Map<unknown>;
 export interface CellTarget {row:string;column:string;}
@@ -112,6 +114,7 @@ function checkStyle(data:Y.Map<unknown>,patch:CellStyle):CellStyle{
     if(patch.color&&!/^#[0-9a-f]{6}$/i.test(patch.color))throw new Error('Use a six-digit hexadecimal text color.');
     if(patch.precision!==undefined&&(!Number.isInteger(patch.precision)||patch.precision<0||patch.precision>10))throw new Told('office.sheets.decimals_range');
     if(patch.currency!==undefined&&!/^[A-Z]{3}$/.test(patch.currency))throw new Error('Use a three-letter currency code.');
+    if(patch.code!==undefined&&patch.code.length>100)throw new Error('This number code is too long.');
     return admitStyle(data,patch);
 }
 export function setStyle(data:Y.Map<unknown>,sheetId:string,cells:CellTarget[],patch:CellStyle,origin:unknown){

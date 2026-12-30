@@ -9,7 +9,7 @@
  * A formula can give more than one value (UNIQUE, or A1:A9*2). They go into the empty cells below and
  * beside it, and #SPILL! says when something is in the way.
  */
-import { heads, literal, FormulaError, type Expr, type Ref, type Scalar, type WorkbookSnapshot } from './formula';
+import { heads, literal, FormulaError, type CellVersion, type Expr, type Ref, type Scalar, type WorkbookSnapshot } from './formula';
 import { ARITY, MAX_TEXT, dateDif, dateToSerial, formatText, hasWildcard, parseIsoDate, parseNumberText, serialToDate, shiftMonths, timeSeconds, weekNumber, weekday, weekdayIndex, wildcardFind } from './formulaFunctions';
 import { TINY, roundTo, sameNumber, seen } from './numbers';
 import { EXCEL_ERRORS, Fault, Sum, add, compare, condition, fail, finite, floor, holds, lookedFor, number, plain, power, remainder, sameKind, text, truth, type Item, type Wanted } from './values';
@@ -19,6 +19,8 @@ export interface Calculation {
 	errors: Record<string, string>;
 	/** Cells that hold a value of a formula somewhere else, and where that formula stands. */
 	filled?: Record<string, string>;
+	/** Cells that show the last result from an Excel file, because Wabi doesn't know their formula, and those that count with one. */
+	kept?: Record<string, 'own' | 'counts'>;
 }
 
 /** Steps before a workbook gives up with #LIMIT!. About ten times a full sheet of running totals. */
@@ -33,7 +35,12 @@ const SUBTOTALS = ['AVERAGE', 'COUNT', 'COUNTA', 'MAX', 'MIN', 'PRODUCT', 'STDEV
 /** The letters behind CHAR and CODE: those of Windows, as in Excel. */
 const WINDOWS = new TextDecoder('windows-1252');
 
-const NEW = 0, BUSY = 1, WAITING = 2, DONE = 3, FAILED = 4;
+const NEW = 0, BUSY = 1, WAITING = 2, DONE = 3, FAILED = 4, KEPT = 5;
+/** The result a formula had in the file it came from. */
+function lastResult({ cached }: CellVersion): Item | undefined {
+	if (cached === undefined || cached === null) return undefined;
+	return typeof cached === 'string' && EXCEL_ERRORS.has(cached) ? new Fault(cached) : cached;
+}
 
 interface Page {
 	id: string;
@@ -99,7 +106,7 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 	const pages = new Map<string, Page>();
 	const ids: string[] = [], homes: Page[] = [], rowOf: number[] = [], columnOf: number[] = [];
 	const formulas: (Expr | undefined)[] = [], results: Item[] = [], state: number[] = [];
-	const values: Calculation['values'] = {}, errors: Calculation['errors'] = {}, maybeWide: number[] = [], filled: Record<string, string> = {};
+	const values: Calculation['values'] = {}, errors: Calculation['errors'] = {}, maybeWide: number[] = [], filled: Record<string, string> = {}, kept: NonNullable<Calculation['kept']> = {}, last = new Map<number, Item>();
 
 	for (const sheet of book.sheets) {
 		const page: Page = {
@@ -120,20 +127,26 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 			const cell = ids.length, version = latest[0];
 			(page.cells[column] ??= new Int32Array(page.rows))[row] = cell + 1;
 			ids.push(id); homes.push(page); rowOf.push(row); columnOf.push(column);
-			let formula: Expr | undefined, result: Item = null;
+			const saved = lastResult(version);
+			let formula: Expr | undefined, result: Item = null, own = false;
 			if (latest.length > 1) result = new Fault('#CONFLICT!');
-			else if (version.parseError) result = new Fault(version.parseError);
+			else if (version.parseError) {
+				own = saved !== undefined;
+				result = saved ?? new Fault(version.parseError);
+			}
 			else if (version.expression) formula = version.expression;
 			else result = version.literal !== undefined ? version.literal : literal(version.input);
 			if (typeof result === 'number' && !Number.isFinite(result)) result = new Fault('#NUM!');
 			formulas.push(formula); results.push(result);
-			state.push(formula ? NEW : result instanceof Fault ? FAILED : DONE);
+			state.push(formula ? NEW : result instanceof Fault ? FAILED : own ? KEPT : DONE);
+			if (own) kept[id] = 'own';
+			if (formula && saved !== undefined) last.set(cell, saved);
 			// A file from Excel says itself which of its formulas give several values; the others mean one.
 			if (formula && !version.imported) maybeWide.push(cell);
 		}
 	}
 
-	let work = 0, depth = 0, current = -1, clock = now;
+	let work = 0, depth = 0, current = -1, clock = now, leans = false;
 	const spend = (steps: number) => {
 		work += steps;
 		if (work > MOST_WORK) fail('#LIMIT!');
@@ -145,6 +158,10 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 	function itemOf(cell: number): Item {
 		if (state[cell] === NEW) settle(cell);
 		if (state[cell] === DONE) return results[cell];
+		if (state[cell] === KEPT) {
+			leans = true;
+			return results[cell];
+		}
 		if (state[cell] === FAILED) {
 			const fault = results[cell] as Fault;
 			return EXCEL_ERRORS.has(fault.code) ? fault : fail(fault.code);
@@ -153,9 +170,10 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 	}
 	function settle(cell: number) {
 		if (depth > DEEP) throw new Later(cell);
-		const asked = current, level = depth;
+		const asked = current, level = depth, before = leans;
 		state[cell] = BUSY;
 		current = cell;
+		leans = false;
 		try {
 			const found = evaluate(formulas[cell]!), result = found instanceof Area && found.size > 1 ? fill(cell, found) : single(found);
 			put(cell, result);
@@ -164,9 +182,12 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 				state[cell] = NEW;
 				throw error;
 			}
-			results[cell] = new Fault(error instanceof FormulaError ? error.code : '#ERROR!');
-			state[cell] = FAILED;
+			const code = error instanceof FormulaError ? error.code : '#ERROR!', saved = code === '#UNSUPPORTED!' ? last.get(cell) : undefined;
+			results[cell] = saved ?? new Fault(code);
+			state[cell] = results[cell] instanceof Fault ? FAILED : KEPT;
+			if (saved !== undefined) kept[ids[cell]] = 'own';
 		} finally {
+			leans = before;
 			current = asked;
 			depth = level;
 		}
@@ -174,7 +195,8 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 	function put(cell: number, result: Item) {
 		// A formula that points at an empty cell shows 0, and there is no such thing as minus zero.
 		results[cell] = result === null || result === 0 ? 0 : result;
-		state[cell] = result instanceof Fault ? FAILED : DONE;
+		state[cell] = result instanceof Fault ? FAILED : leans ? KEPT : DONE;
+		if (state[cell] === KEPT) kept[ids[cell]] = 'counts';
 	}
 	/** Writes the values of a formula into the cells below and beside it; the first one is the formula's own. */
 	function fill(cell: number, found: Area): Item {
@@ -479,7 +501,7 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 			page.cells[column]?.forEach((number, row) => {
 				if (!number) return;
 				const cell = number - 1, one = results[cell];
-				if (formulas[cell] || one instanceof Fault) found.live.push(row);
+				if (formulas[cell] || state[cell] === KEPT || one instanceof Fault) found.live.push(row);
 				else if (typeof one === 'number') note(found.values, seen(one), row);
 				else if (typeof one === 'string') {
 					note(found.values, plain(one), row);
@@ -1115,5 +1137,5 @@ export function calculate(book: WorkbookSnapshot, now?: Date, random: () => numb
 		if (result instanceof Fault) errors[ids[cell]] = result.code;
 		else values[ids[cell]] = result;
 	}
-	return { values, errors, ...(Object.keys(filled).length ? { filled } : {}) };
+	return { values, errors, ...(Object.keys(filled).length ? { filled } : {}), ...(Object.keys(kept).length ? { kept } : {}) };
 }

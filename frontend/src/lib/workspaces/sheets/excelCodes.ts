@@ -56,9 +56,14 @@ export function lookOfCode(code: unknown): Pick<CellStyle, 'format' | 'precision
 }
 
 const SHOWN: Record<string, string> = { USD: '[$$-409]', EUR: '[$€-2]\\ ', GBP: '[$£-809]', THB: '[$฿-41E]', JPY: '[$¥-411]', CNY: '[$¥-804]', INR: '[$₹-4009]', KRW: '[$₩-412]', VND: '[$₫-42A]\\ ', PHP: '[$₱-3409]', RUB: '[$₽-419]\\ ', TRY: '[$₺-41F]', UAH: '[$₴-422]', ILS: '[$₪-40D]\\ ' };
+/** Whether the code of the file still says what the cell looks like. Somebody may have picked another format since, also on an older page. */
+function stillSays({ code, format, precision, currency }: CellStyle): boolean {
+	const said = lookOfCode(code);
+	return said.code === code && said.format === format && said.precision === precision && said.currency === currency;
+}
 /** The code that lets another program show this value as Wabi does. */
 export function codeOf(style: CellStyle, value?: unknown): string {
-	if (style.code) return style.code;
+	if (style.code && stillSays(style)) return style.code;
 	const decimals = (most: number, scale = 1) => {
 		const said = style.precision ?? (typeof value === 'number' && Number.isFinite(value) ? Math.min(most, /\.(\d+)$/.exec(numberText(Number((value * scale).toFixed(most))))?.[1].length ?? 0) : 0);
 		return said > 0 ? `.${'0'.repeat(Math.min(10, said))}` : '';

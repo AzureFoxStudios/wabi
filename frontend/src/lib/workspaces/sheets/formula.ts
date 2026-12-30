@@ -36,8 +36,11 @@ function tokenize(input:string):Token[]{const result:Token[]=[];let at=0;while(a
  * from left to right, powers too, and a sign belongs to its number before the power does. -2^2 is 4.
  */
 const STRENGTH:Record<string,number>={'=':1,'<>':1,'<':1,'>':1,'<=':1,'>=':1,'&':2,'+':3,'-':3,'*':4,'/':4,'^':5},SIGN=6;
-/** `known`: the references in the order they are written, for text that is older than the rows and columns of today. */
-export function parseFormula(input:string,book:WorkbookSnapshot,sheetId:string,known?:Ref[]):Expr{
+/**
+ * `known`: the references in the order they are written, for text that is older than the rows and columns of today.
+ * `also`: functions Wabi can't work out and still reads, so a formula from a file stays one and moves along with its cells.
+ */
+export function parseFormula(input:string,book:WorkbookSnapshot,sheetId:string,known?:Ref[],also?:ReadonlySet<string>):Expr{
     if(input.length>8192)throw new FormulaError('#LIMIT!');const tokens=tokenize(input.slice(1));let at=0,depth=0,next=0;
     const peek=()=>tokens[at]?.kind;const take=(kind?:string)=>{const token=tokens[at++];if(!token||(kind&&token.kind!==kind))throw new FormulaError('#PARSE!');return token;};
     function reference(text:string,defaultSheet=sheetId):Ref{if(known)return known[next++]??fail('#REF!');const split=text.lastIndexOf('!');let id=defaultSheet,address=text;if(split>=0){let name=text.slice(0,split);if(name.startsWith("'"))name=name.slice(1,-1).replaceAll("''","'");const matches=book.sheets.filter(s=>s.name.toLowerCase()===name.toLowerCase());if(matches.length!==1)throw new FormulaError('#REF!');id=matches[0].id;address=text.slice(split+1);}const m=/^(\$?)([A-Za-z]+)(\$?)(\d+)$/.exec(address);const sheet=book.sheets.find(s=>s.id===id);if(!m||!sheet)throw new FormulaError('#REF!');const row=sheet.rows[Number(m[4])-1],column=sheet.columns[columnIndex(m[2])];if(!row||!column)throw new FormulaError('#REF!');return{type:'ref',sheet:id,row:row.id,column:column.id,absoluteRow:!!m[3],absoluteColumn:!!m[1]};}
@@ -54,7 +57,7 @@ export function parseFormula(input:string,book:WorkbookSnapshot,sheetId:string,k
         else if(token.kind==='whole')left=whole(token.text);
         else if(token.kind==='ref'){const from=reference(token.text);if(peek()===':'){take(':');left={type:'range',from,to:reference(take('ref').text,from.sheet)};}else left=from;}
         else if(token.kind==='name'&&['TRUE','FALSE'].includes(token.text)&&peek()!=='(')left={type:'value',value:token.text==='TRUE'};
-        else if(token.kind==='name'&&FORMULA_FUNCTIONS.has(token.text)){take('(');const args:Expr[]=[];if(peek()!==')'){do{args.push(peek()===','||peek()===')'?{type:'value',value:null}:expression());if(peek()!==',')break;take(',');}while(args.length<128);}take(')');left={type:'call',name:token.text,args};}
+        else if(token.kind==='name'&&(FORMULA_FUNCTIONS.has(token.text)||also?.has(token.text))){take('(');const args:Expr[]=[];if(peek()!==')'){do{args.push(peek()===','||peek()===')'?{type:'value',value:null}:expression());if(peek()!==',')break;take(',');}while(args.length<128);}take(')');left={type:'call',name:token.text,args};}
         else throw new FormulaError('#UNSUPPORTED!');
         while(peek()==='%'){take('%');left={type:'binary',op:'/',left,right:{type:'value',value:100}};}
         while(peek()&&STRENGTH[peek()!]>=min){const op=take().kind;left={type:'binary',op,left,right:expression(STRENGTH[op]+1)};}

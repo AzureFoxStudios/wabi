@@ -12,25 +12,25 @@ import type { ProtectedRange } from '../bridge';
 import type { CfRule } from './conditional';
 
 /** The names the server uses (RULES in workspace_sheets.rs). */
-export type SheetRule = 'functions' | 'underline' | 'color' | 'colorRules' | 'times' | 'whole' | 'charts';
+export type SheetRule = 'functions' | 'underline' | 'color' | 'colorRules' | 'times' | 'whole' | 'charts' | 'merges' | 'codes';
 /** The server's answer; null while it has never answered this device. */
 export type Takes = ReadonlySet<string> | null;
 
 /** Thrown before anything is changed. SheetsGrid and SheetsWorkspace say it in words. */
 export class NotTaken extends Error {
     /** `answered`: the server has said what it takes, so asking again won't help. `name`: the function, or where a long formula is. */
-    constructor(readonly what: SheetRule | 'long', readonly answered: boolean, readonly name = '') { super(`Not for this shared spreadsheet: ${what} ${name}`.trim()); }
+    constructor(readonly what: Exclude<SheetRule, 'codes'> | 'long', readonly answered: boolean, readonly name = '') { super(`Not for this shared spreadsheet: ${what} ${name}`.trim()); }
 }
-/** What isn't a function goes by a name from the language files. */
-export const THINGS: Record<Exclude<SheetRule, 'functions'>, string> = {
-    underline: 'office.sheets.thing_underline', color: 'office.sheets.thing_color', colorRules: 'office.sheets.thing_color_rules', times: 'office.sheets.thing_times', whole: 'office.sheets.thing_whole', charts: 'office.sheets.thing_charts'
+/** What isn't a function goes by a name from the language files. Nobody misses a number code (`codes`), so it is left out without a word. */
+export const THINGS: Record<Exclude<SheetRule, 'functions' | 'codes'>, string> = {
+    underline: 'office.sheets.thing_underline', color: 'office.sheets.thing_color', colorRules: 'office.sheets.thing_color_rules', times: 'office.sheets.thing_times', whole: 'office.sheets.thing_whole', charts: 'office.sheets.thing_charts', merges: 'office.sheets.thing_merges'
 };
 
 const shared = new WeakMap<Y.Map<unknown>, Takes>();
 /** From now on only what the server takes goes into this workbook. */
 export function limitTo(data: Y.Map<unknown>, takes: Takes): void { shared.set(data, takes); }
 
-function need(data: Y.Map<unknown>, rule: SheetRule, name = ''): void {
+function need(data: Y.Map<unknown>, rule: Exclude<SheetRule, 'codes'>, name = ''): void {
     if (!shared.has(data)) return;
     const takes = shared.get(data) ?? null;
     if (!takes?.has(rule)) throw new NotTaken(rule, !!takes, name);
@@ -62,6 +62,7 @@ const NEWER_STYLES = ['underline', 'color'] as const;
 /** The change as this server takes it: taking an underline or a colour off again needs nothing new. */
 export function admitStyle(data: Y.Map<unknown>, patch: CellStyle): CellStyle {
     const admitted = { ...patch };
+    if (shared.has(data) && !shared.get(data)?.has('codes')) delete admitted.code;
     if (isTime(admitted)) need(data, 'times');
     for (const rule of NEWER_STYLES) {
         if (!(rule in admitted) || !shared.has(data) || shared.get(data)?.has(rule)) continue;
@@ -72,6 +73,7 @@ export function admitStyle(data: Y.Map<unknown>, patch: CellStyle): CellStyle {
 }
 export function admitColorRule(data: Y.Map<unknown>): void { need(data, 'colorRules'); }
 export function admitChart(data: Y.Map<unknown>): void { need(data, 'charts'); }
+export function admitMerge(data: Y.Map<unknown>): void { need(data, 'merges'); }
 /** Whether a chart can stay in the file here; otherwise only the person who made it sees it, until they leave. */
 export const takesCharts = (data: Y.Map<unknown>): boolean => !shared.has(data) || !!shared.get(data)?.has('charts');
 
@@ -101,18 +103,20 @@ export function refusedIn(data: Y.Map<unknown>, takes: Takes): NotTaken[] {
         if (!takes?.has('times') && [...styles.values()].some(isTime)) refuse('times');
         if (!takes?.has('colorRules') && [...sheet.keys()].some((key) => key.startsWith('cf:'))) refuse('colorRules');
         if (!takes?.has('charts') && [...sheet.keys()].some((key) => key.startsWith('chart:'))) refuse('charts');
+        if (!takes?.has('merges') && [...sheet.keys()].some((key) => key.startsWith('merge:'))) refuse('merges');
     }
     return [...found.values()];
 }
 
-/** "Not underlined" says nothing, but an older server stumbles over the word itself: it is left out before sharing. */
+/** "Not underlined" says nothing, but an older server stumbles over the word itself: it is left out before sharing. So is the number code of a file. */
 export function dropIdleStyles(data: Y.Map<unknown>, takes: Takes, origin: unknown): void {
     data.doc!.transact(() => {
         for (const sheet of (data.get('sheets') as Y.Map<Y.Map<unknown>>).values()) {
             const styles = sheet.get('styles') as Y.Map<CellStyle>;
             for (const [cell, style] of [...styles]) {
-                const idle = NEWER_STYLES.filter((rule) => rule in style && !style[rule] && !takes?.has(rule));
-                if (idle.length) styles.set(cell, Object.fromEntries(Object.entries(style).filter(([key]) => !(idle as string[]).includes(key))));
+                const idle: string[] = NEWER_STYLES.filter((rule) => rule in style && !style[rule] && !takes?.has(rule));
+                if ('code' in style && !takes?.has('codes')) idle.push('code');
+                if (idle.length) styles.set(cell, Object.fromEntries(Object.entries(style).filter(([key]) => !idle.includes(key))));
             }
         }
     }, origin);

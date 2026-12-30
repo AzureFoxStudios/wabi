@@ -112,7 +112,7 @@ export async function importBook(buffer: ArrayBuffer, name: string, delimiter?: 
 			if (++count > MOST_CELLS) throw new Told('office.sheets.file_cells', { count: MOST_CELLS });
 			lastRow = Math.max(lastRow, r); lastColumn = Math.max(lastColumn, c);
 			const input = formula ? `=${names ? writtenOut(formula, sheetName, r, names) : formula.replace(/_xlfn\.(?:_xlws\.)?/gi, '')}` : cell.t === 'e' && value === '#N/A' ? '=NA()' : text(value);
-			cells.push({ r, c, input, ...(input.startsWith('=') && (formula || cell.t === 'e') ? { cached: value } : { literal: delimited ? String(value) : value }), ...(several ? { several: true as const } : {}), ...(Object.keys(style).length ? { style } : {}) });
+			cells.push({ r, c, input, ...(input.startsWith('=') && (formula || cell.t === 'e') ? (value === null ? {} : { cached: value }) : { literal: delimited ? String(value) : value }), ...(several ? { several: true as const } : {}), ...(Object.keys(style).length ? { style } : {}) });
 		}
 		if (part ? part.beyond : full.e.r >= 10000) throw new Told('office.sheets.file_grid', { sheet: sheetName, rows: 10000, columns: 256 });
 		if (delimited) numberColumns(cells, separator === ';');
@@ -136,8 +136,8 @@ const inOrder = (left: Loss[]) => left.sort((a, b) => ORDER.indexOf(a.what) - OR
 function notWorkedOut(sheets: ImportedSheet[]): string[] {
 	const axis = (count: number) => Array.from({ length: count }, (_, i) => ({ id: String(i), position: i }));
 	const book: WorkbookSnapshot = { sheets: sheets.map(({ name, rows, columns }, i) => ({ id: String(i), name, rows: axis(rows), columns: axis(columns), cells: {} })) };
-	return sheets.flatMap(({ name, cells }, i) => cells.filter(({ input, cached }) => {
-		if (cached === undefined) return false;
+	return sheets.flatMap(({ name, cells }, i) => cells.filter(({ input, literal }) => {
+		if (literal !== undefined || !input.startsWith('=')) return false;
 		try { parseFormula(input, book, String(i)); return false; } catch { return true; }
 	}).map(({ r, c }) => `${sheets.length > 1 ? `${name}!` : ''}${columnName(c)}${r + 1}`));
 }
