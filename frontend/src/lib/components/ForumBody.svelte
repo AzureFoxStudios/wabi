@@ -4,6 +4,7 @@ import { thing } from '$lib/context-menu/thing';
  import { onMount, onDestroy } from 'svelte';
  import { wikiCardExcerpt } from '$lib/forumPreview';
  import { parseMessage } from '$lib/markdown';
+ import { flowMaps } from '$lib/flow/show';
  import { objectRefStore, resolveObjectRef } from '$lib/objectRefRegistry';
  import { forumAuthors } from '$lib/forumIdentity';
  import { currentUser } from '$lib/presenceIdentity';
@@ -126,7 +127,7 @@ import { thing } from '$lib/context-menu/thing';
  }
 </script>
 <!-- Sanitized by the shared chat renderer; navigation is delegated to Wabi. -->
-<div class="forum-rich-body w-prose" bind:this={container}>{@html html}</div>
+<div class="forum-rich-body w-prose" bind:this={container} use:flowMaps={{ html }}>{@html html}</div>
 {#each objectCards as record (`${record?.kind}:${record?.id}`)}{#if record}<button class="object-card" type="button" use:thing={{ kind: OBJECT_THING[record.kind], title: record.title, actions: () => ({ open: () => openObject(null, record), ...refActions(record), own: [refEntry(record)] }) }} onclick={(event)=>openObject(event,record)} >{#if record.thumbUrl}<img src={record.thumbUrl} alt="" loading="lazy" />{/if}<span><small>{record.kind==='wiki_page'?'Wiki page':record.kind==='gallery_work'?'Gallery work':record.kind==='forum_post'?'Forum thread':'Map place'}</small><strong>{record.title}</strong>{#if record.subtitle}<span>{record.subtitle}</span>{/if}</span></button>{/if}{/each}
 {#each lorePreviews as ref (`${ref.channelId}:${ref.filePath}:${ref.lines?.start ?? ''}-${ref.lines?.end ?? ''}`)}<ForumLorePreview channelId={ref.channelId} filePath={ref.filePath} lines={ref.lines} />{/each}
 {#each previewUrls as url (url)}<LinkPreview {url} />{/each}
