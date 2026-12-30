@@ -3,6 +3,7 @@ import { derived, get } from 'svelte/store';
 import { ensureFreshAccessToken } from '$lib/api/authRefresh';
 import { getAuthToken, onAuthSessionCleared } from '$lib/authSession';
 import { activeServerUrl } from '$lib/serverUrl';
+import { isGuestAccount } from '$lib/guestAccount';
 import { currentUser, serverMembers } from '$lib/presenceIdentity';
 import { authorAccountId, dropAiLists, noteAiAuthor, placeKey, refreshRoomAiAccounts, roomAiLists, type AiListDeps, type AiPlace, type RoomAiAccounts } from './roomAiAccounts';
 
@@ -26,6 +27,8 @@ export const roomAiListOf = derived([roomAiLists, viewer], ([$lists, $viewer]) =
 	(channel: string | null | undefined): RoomAiAccounts | undefined => ($viewer && channel ? $lists[placeKey({ ...$viewer, channel })] : undefined));
 
 const bots = derived(serverMembers, ($members) => new Set($members.filter((member) => member.isBot === true).map((member) => member.dbUserId)));
+/** Whether this server has any AI account at all. A guest knows only the people of a few rooms, so for a guest it may always have one. */
+export const anyAiHere = derived([bots, currentUser], ([$bots, $user]) => $bots.size > 0 || isGuestAccount($user));
 /**
  * Whether this message is by an AI account. An older message has no mark of its own, and an AI
  * that is not connected is missing among the people online, so the member list is asked too.
