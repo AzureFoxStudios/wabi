@@ -8,7 +8,7 @@ const requests = [];
 const deletedCaches = [];
 const worker = {
   location: { origin: 'https://wabi.test' },
-  clients: { async claim() {} },
+  clients: { async claim() {}, async matchAll() { return []; } },
   addEventListener(name, handler) { handlers.set(name, handler); },
 };
 const source = readFileSync(new URL('../../frontend/static/sw.js', import.meta.url), 'utf8');
