@@ -90,8 +90,10 @@ try {
 	await shows('.settings-parts__tab[aria-selected="true"]', /Reading/);
 	await open.admin('Roles');
 	await shows('.admin-heading', /Roles/);
-	await open.project('Decisions');
-	await shows('.project-tabs [aria-current="page"]', /Decisions/);
+	for (const name of ['Decisions', 'Calendar', 'Discussion']) {
+		await open.project(name);
+		await shows('.project-tabs [aria-current="page"]', new RegExp(name));
+	}
 	assert.equal(await page.locator('.compact-sidebar-toggle').getAttribute('aria-expanded'), 'false', 'the list of rooms lies over the page');
 	await open.profile('leo'); // who is offline, and those are folded away
 	await shows('.popout-container .pp', /Leo Martin/);

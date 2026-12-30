@@ -527,17 +527,6 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
         anyhow::bail!("Create the owner with local-only hosting before enabling LAN sharing");
     }
 
-    // Auto-register the Hermes service bot on startup so cron jobs and
-    // outbound deliveries can emit messages as this bot account.
-    let hermes_state = state.clone();
-    let hermes_operations = hermes_state.instance_operations.clone();
-    hermes_operations.spawn(async move {
-        match crate::api::bots::ensure_hermes_bot(&hermes_state).await {
-            Ok(id) => tracing::info!("[bot:hermes] ready: {}", id),
-            Err(e) => tracing::warn!("[bot:hermes] registration failed: {e}"),
-        }
-    });
-
     // Stale heartbeat detector: marks helpers offline if >120s since last heartbeat
     {
         let state = state.clone();

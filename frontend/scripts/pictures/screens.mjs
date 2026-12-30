@@ -83,10 +83,9 @@ export function screensOf(page, world) {
 		/** A page of the project Driftwood: Board, Calendar, Discussion, Decisions … */
 		async project(name = 'Board') {
 			await ways.room('Driftwood');
-			const strip = page.locator('.project-tabs');
-			await strip.waitFor(FIRST);
-			const here = await words(strip.getByRole('button')), folded = MENUS.flat();
-			check([...here.filter((one) => one !== 'More' && !folded.includes(one)), ...MENUS.flatMap(([, ...pages]) => pages)], name, 'page of the project');
+			await page.locator('.project-tabs').waitFor(FIRST);
+			// Where the row is tight, "More" holds pages too: what stands in the row is not all of them.
+			check(['Board', 'Calendar', 'Catch up', 'Discussion', ...MENUS.flatMap(([, ...pages]) => pages)], name, 'page of the project');
 			await closePanel();
 			await projectTab(page, name);
 		},
