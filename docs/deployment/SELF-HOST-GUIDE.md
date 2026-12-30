@@ -54,8 +54,10 @@ person's system camera or copy the matching link; no IP entry is
 needed for a single detected address. If none is found, connect to Wi-Fi or
 Ethernet and retry. Configurable mode also accepts a reachable private HTTP
 or public HTTPS address and lets you choose the invitation lifetime.
-The recipient can scan the QR or choose **Join a community**, paste
-the link, and create an account on that server. Existing members can sign in
+The recipient can scan the QR or choose **Join a community** and paste
+the link. The page shows the name and picture of your community, asks for a
+name and one password, and leads into the first text channel; a Welcome page
+you have filled in comes before that. Existing members can sign in
 using the server address. A loopback address such as `127.0.0.1` points to each
 person's own computer and cannot be shared with someone on another device.
 

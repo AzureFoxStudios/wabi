@@ -1,4 +1,6 @@
 import { get } from 'svelte/store';
+import { findAlbumRoom } from './api/albums';
+import { getAuthToken } from './authSession';
 import { _ } from './i18n';
 import { slugify, type ObjectRefRecord } from './objectRefRegistry';
 import type { GalleryItem } from './galleryStore';
@@ -16,4 +18,11 @@ export function galleryRef(item: GalleryItem, channelId: string): ObjectRefRecor
 		thumbUrl: item.spoiler ? undefined : item.attachmentUrl,
 		updatedAt: item.uploadedAt
 	};
+}
+
+/** The room a work is in, by its album. Null when this account finds no such album; throws when nobody could say. */
+export async function findWorkRoom(workId: string): Promise<string | null> {
+	const albumId = /^album-(.+?)-item-/.exec(workId)?.[1];
+	const token = getAuthToken();
+	return albumId && token ? findAlbumRoom(token, albumId) : null;
 }
