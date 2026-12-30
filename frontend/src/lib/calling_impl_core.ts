@@ -2,8 +2,10 @@ import { get } from 'svelte/store';
 import { releasePeerMicrophones, replacePeerMicrophone } from './peerMicrophone';
 import { requestVoiceAdmission, requestGroupCallAnswer, requestGroupCallStart, requestGroupCallReadmission } from './voiceAdmission';
 import { _, currentLocale } from './i18n';
+import { callRefusedOnPhone } from './refusedOnPhone';
 import { getVoiceAdmission, isMutedByRoom, keepRoomMute, keptRoomMute, setMutedByRoom, updateVoiceRestrictions, voiceAdmissionBlocksMicrophone } from './voiceAdmissionState';
 import { voiceRestrictionText } from './voiceRestrictionText';
+import { NoMediaHereError } from './noMediaHere';
 import { VoiceTimeoutError, voiceTimeoutText } from './voiceTimeout';
 import { registerCallSocketOwner } from './callSocketLifecycle';
 import { directCallName } from './callSessionTypes';
@@ -60,7 +62,8 @@ import { clearActiveAudioCaptureSession,
 	prepareActiveAudioCaptureSession,
 	getActiveAudioCaptureSession,
 	getRTCConfig,
-	requestCameraStream
+	requestCameraStream,
+	assertMediaDevicesAvailable
 } from './audioCapture';
 import {
 	startAudioMonitoring,
@@ -2034,6 +2037,8 @@ async function joinVoiceChannelAttempt(socket: Socket, channelId: string, signal
 	const hasPrimaryVoiceChannel = Boolean(activeVoiceChannelId);
 
 	try {
+		// Nobody hears of a visit that a page without a microphone could not keep up.
+		assertMediaDevicesAvailable();
 		// Admission precedes microphone permission, optimistic UI and all media
 		// routes. Socket.IO handlers are async: emit order is not completion.
 		await requestVoiceAdmission(socket, channelId, alreadyInCall || hasPrimaryVoiceChannel, ensureChannelMembership, signal);
@@ -2640,8 +2645,13 @@ function beginGroupCall(
 		startedAt: Date.now(), status: 'connecting', scope: 'group', localDisplayName
 	});
 	run.operation = (async () => {
+		let asked = false;
 		try {
+			// First of all: a page that gets no microphone rings nobody, and an answer it can't
+			// give leaves this person's other devices ringing.
+			assertMediaDevicesAvailable();
 			let alreadyEstablished = false;
+			asked = true;
 			if (callerId) await requestGroupCallAnswer(socket, channelId, callerId, isVideoCall, ensureChannelMembership, run.controller.signal);
 			else alreadyEstablished = await requestGroupCallStart(socket, channelId, isVideoCall, ensureChannelMembership, run.controller.signal);
 			checkGroupRun(run);
@@ -2687,7 +2697,7 @@ function beginGroupCall(
 			if (groupCallRun === run) {
 				// Same-connection cleanup only. Never buffer a leave that could
 				// later remove a fresh call after reconnect or re-add.
-				if (socket.connected && socket.id === run.socketId && run.access()) socket.emit('group-call-leave', { channelId });
+				if (asked && socket.connected && socket.id === run.socketId && run.access()) socket.emit('group-call-leave', { channelId });
 				revokeGroupCall(channelId);
 				if (!(error instanceof DOMException && error.name === 'AbortError')) {
 					callOfflineNotice.set(error instanceof Error ? error.message : 'Could not join the group call');
@@ -3419,7 +3429,8 @@ export function toggleVideo(socket?: Socket): Promise<void> {
 				// Some of a group may have got it already: take it back there, and say so.
 				if (stream && get(isVideoOff)) await Promise.allSettled(cameraPeers().map(key => applyCamera(key, socket, mine, null, stream)));
 				console.error('[Calling] Camera toggle failed:', error);
-				handleMediaError(error as DOMException, 'starting');
+				// LiveKit opens the camera itself, and its error does not say which device it was.
+				handleMediaError(Object.assign(error as DOMException, { device: 'camera' }), 'starting', true);
 			}
 		}
 	})();
@@ -4049,21 +4060,17 @@ export function isSfuMediaTransportActive(): boolean {
 // Utility Functions
 // ============================================================================
 
-function handleMediaError(error: DOMException | Error, action: string) {
-	const message = error?.message || String(error);
-	const insecure =
-		message.includes('mediaDevices') ||
-		message.includes('secure context') ||
-		message.includes('127.0.0.1');
-	if (insecure) {
-		showToast(
-			`Cannot ${action === 'starting' ? 'start' : 'answer'} call: mic/camera API is blocked. Open ${brandName} at http://127.0.0.1:5173 (or HTTPS), not a plain LAN IP over HTTP.`,
-			'error'
-		);
+/** `running`: the call goes on, and a notice that stands over it is not about this. */
+function handleMediaError(error: DOMException | Error, action: string, running = false) {
+	if (error instanceof NoMediaHereError) {
+		callOfflineNotice.set(null); // it says that the connection is to blame
+		showToast(error.message, 'error');
 		return;
 	}
+	const message = error?.message || String(error);
 	if (error instanceof DOMException && error.name === 'NotAllowedError') {
-		showToast(`Permission denied: Please allow camera and microphone access to ${action === 'starting' ? 'start' : 'answer'} a call.`, 'error');
+		if (!running) callOfflineNotice.set(null); // it says that the connection is to blame
+		showToast(callRefusedOnPhone(error) ?? `Permission denied: Please allow camera and microphone access to ${action === 'starting' ? 'start' : 'answer'} a call.`, 'error');
 	} else if (error instanceof DOMException && error.name === 'NotFoundError') {
 		showToast(`No camera or microphone found to ${action === 'starting' ? 'start' : 'answer'} the call.`, 'error');
 	} else if (

@@ -22,7 +22,24 @@ use crate::confined_fs::{InternalFile, RepoDir};
 #[derive(Debug, Clone)]
 pub struct LazyRepoFilter {
     working_tree: PathBuf,
-    cache: Arc<RwLock<Option<(Gitignore, u64)>>>,
+    cache: Arc<RwLock<Option<(Arc<Gitignore>, u64)>>>,
+}
+
+/// The patterns of one repo as they are now. Checking many paths takes one of
+/// these: [`LazyRepoFilter::is_ignored`] looks at the ignore file every time.
+pub struct RepoFilter(Arc<Gitignore>);
+
+impl RepoFilter {
+    pub fn is_ignored(&self, rel_path: &str) -> bool {
+        self.0.matched_path_or_any_parents(Path::new(rel_path), false).is_ignore()
+    }
+
+    /// Everything below this directory is ignored, so nobody has to look
+    /// inside. Not certain, and then false, when a pattern brings files back
+    /// (`!keep.txt`): it may name one further down.
+    pub fn hides_directory(&self, rel_path: &str) -> bool {
+        self.0.num_whitelists() == 0 && self.0.matched(Path::new(rel_path), true).is_ignore()
+    }
 }
 
 impl LazyRepoFilter {
@@ -33,31 +50,24 @@ impl LazyRepoFilter {
         }
     }
 
+    /// The patterns as the ignore file has them now.
+    pub fn now(&self) -> RepoFilter {
+        RepoFilter(self.load().0)
+    }
+
     /// Check if a relative path is ignored.
     pub fn is_ignored(&self, rel_path: &str) -> bool {
-        let (matcher, _) = self.load();
-        matches!(
-            matcher.matched_path_or_any_parents(Path::new(rel_path), false),
-            ignore::Match::Ignore(_)
-        )
+        self.now().is_ignored(rel_path)
     }
 
     /// Filter a list of paths, returning only allowed ones.
     pub fn allowed<'a>(&self, paths: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
-        let (matcher, _) = self.load();
-        paths
-            .into_iter()
-            .filter(|p| {
-                !matches!(
-                    matcher.matched_path_or_any_parents(Path::new(*p), false),
-                    ignore::Match::Ignore(_)
-                )
-            })
-            .collect()
+        let filter = self.now();
+        paths.into_iter().filter(|path| !filter.is_ignored(path)).collect()
     }
 
     /// Load or rebuild the matcher, checking mtime for staleness.
-    fn load(&self) -> (Gitignore, u64) {
+    fn load(&self) -> (Arc<Gitignore>, u64) {
         {
             let cache = self.cache.read().unwrap();
             if let Some((ref matcher, cached_mtime)) = *cache {
@@ -77,21 +87,20 @@ impl LazyRepoFilter {
                         }
                     }
                 }
-                // Cache is still valid — clone the matcher
-                // (Gitignore is cheap to clone for our scale)
                 return (matcher.clone(), cached_mtime);
             }
         }
         self.rebuild()
     }
 
-    fn rebuild(&self) -> (Gitignore, u64) {
+    fn rebuild(&self) -> (Arc<Gitignore>, u64) {
         let wabiignore = self.working_tree.join(".wabiignore");
         let (matcher, mtime) = if wabiignore.exists() {
             Self::build_from_file(&wabiignore)
         } else {
             Self::build_from_defaults()
         };
+        let matcher = Arc::new(matcher);
         let mut cache = self.cache.write().unwrap();
         *cache = Some((matcher.clone(), mtime));
         (matcher, mtime)
@@ -199,6 +208,25 @@ mod tests {
         let paths = vec!["src/main.rs", "node_modules/index.js", "Cargo.toml", ".env"];
         let allowed = filter.allowed(paths);
         assert_eq!(allowed, vec!["src/main.rs", "Cargo.toml"]);
+    }
+
+    #[test]
+    fn a_folder_is_skipped_only_when_nothing_in_it_can_come_back() {
+        let dir = TempDir::new().unwrap();
+        let filter = LazyRepoFilter::new(dir.path().to_path_buf()).now();
+        assert!(filter.hides_directory("node_modules"));
+        assert!(filter.hides_directory("app/target"));
+        assert!(!filter.hides_directory("src"));
+
+        fs::write(dir.path().join(".wabiignore"), "logs/\n/old\n").unwrap();
+        let filter = LazyRepoFilter::new(dir.path().to_path_buf()).now();
+        assert!(filter.hides_directory("logs"));
+        assert!(filter.hides_directory("old"));
+        assert!(!filter.hides_directory("src/old"));
+
+        fs::write(dir.path().join(".wabiignore"), "logs/\n!logs/keep.txt\n").unwrap();
+        let filter = LazyRepoFilter::new(dir.path().to_path_buf()).now();
+        assert!(!filter.hides_directory("logs"), "keep.txt would never be looked at");
     }
 
     #[test]

@@ -7,12 +7,13 @@ class Storage {
 	setItem = (key: string, value: string) => { this.items.set(key, value); };
 	removeItem = (key: string) => { this.items.delete(key); };
 }
+let phone = false;
 const location = { origin: 'https://app.example', hostname: 'app.example', protocol: 'https:', port: '', pathname: '/', href: 'https://app.example/' };
-const win: Record<string, unknown> = { location, addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }), innerWidth: 1440, innerHeight: 900 };
+const win: Record<string, unknown> = { location, addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: phone, addEventListener() {}, removeEventListener() {} }), innerWidth: 1440, innerHeight: 900 };
 Object.assign(globalThis, { window: win, location, localStorage: new Storage(), sessionStorage: new Storage(), document: { visibilityState: 'visible', addEventListener() {}, documentElement: { dataset: {}, classList: { toggle() {}, add() {}, remove() {} }, style: { setProperty() {} } }, querySelector: () => null } });
-let desktop = false;
+let desktop = false, phoneApp = false;
 mock.module('$app/environment', () => ({ browser: true, building: false, dev: false }));
-mock.module('$lib/tauri-platform', () => ({ isDesktopTauri: () => desktop, isTauriRuntime: () => desktop }));
+mock.module('$lib/tauri-platform', () => ({ isDesktopTauri: () => desktop, isMobileTauri: () => phoneApp, isTauriRuntime: () => desktop || phoneApp }));
 const windows = writable(true);
 mock.module('$lib/motion/animationQuality', () => ({ windowsEnabled: windows }));
 mock.module('$lib/i18n', () => ({ _: readable((key: string) => key) }));
@@ -67,4 +68,16 @@ test('"Keep panels inline" does what it says: no panel or room is offered a wind
 		expect([canOpenInWindow(chat), canOpenDetachedPanel()]).toEqual([false, false]);
 	}
 });
-afterEach(() => { desktop = false; windows.set(true); });
+// Regression: the menu of a room on a phone offered a window of its own.
+test('a phone has one window', () => {
+	phone = true;
+	expect(canOpenDetachedPanel()).toBe(false);
+	phone = false;
+	expect(canOpenDetachedPanel()).toBe(true);
+});
+// A tablet is as wide as a computer. A window would come in place of Wabi there, or not at all.
+test('so has the phone app, on a tablet too', () => {
+	phoneApp = true;
+	expect([canOpenInWindow(channelPanelManifest({ id: 'c1', name: 'general' })!), canOpenDetachedPanel()]).toEqual([false, false]);
+});
+afterEach(() => { desktop = phoneApp = false; windows.set(true); });

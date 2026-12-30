@@ -233,18 +233,17 @@ async fn operator_door_refusals_say_what_happened() {
     assert_eq!(status, StatusCode::FORBIDDEN, "reset-owner forwarded with a bad body");
     assert_eq!(body["error"], FORWARDED_TEXT);
 
-    // Starting a peer verification also checks the secret before it reads
-    // the body, so the refusal never describes the command's fields.
-    let peer = "/api/operator/checkpoints/peer-verifications";
+    // Starting a backup also checks the secret first, whatever the body says.
+    let backup = "/api/operator/checkpoints";
     for bad in ["not json", r#"{"unknownField":1}"#] {
         for secret in [Some("wrong"), None] {
-            let (status, body) = call(&door, "POST", peer, secret, false, bad).await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "{peer} body {bad}, secret given: {}", secret.is_some());
-            assert_eq!(body["error"], WRONG_SECRET_TEXT, "{peer} body {bad}, secret given: {}", secret.is_some());
+            let (status, body) = call(&door, "POST", backup, secret, false, bad).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{backup} body {bad}, secret given: {}", secret.is_some());
+            assert_eq!(body["error"], WRONG_SECRET_TEXT, "{backup} body {bad}, secret given: {}", secret.is_some());
         }
-        let (status, body) = call(&door, "POST", peer, Some(SECRET), true, bad).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{peer} forwarded with body {bad}");
-        assert_eq!(body["error"], FORWARDED_TEXT, "{peer} forwarded with body {bad}");
+        let (status, body) = call(&door, "POST", backup, Some(SECRET), true, bad).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{backup} forwarded with body {bad}");
+        assert_eq!(body["error"], FORWARDED_TEXT, "{backup} forwarded with body {bad}");
     }
 
     for bad in ["not json", "{}", r#"{"userId":"two"}"#] {
@@ -344,7 +343,7 @@ async fn main_router_refuses_operator_paths_even_for_a_console_caller() {
         ("POST", "/api/operator/reset-owner", &reset_other),
         ("GET", "/api/operator/checkpoints/", ""),
         ("GET", "/api/operator/checkpoints", ""),
-        ("GET", "/api/operator/checkpoints/peer-verifications", ""),
+        ("GET", "/api/operator/checkpoints/none/source-context", ""),
     ];
     for (method, path, body) in requests {
         let (status, answer) = call(&main, method, path, Some(SECRET), false, body).await;
@@ -368,11 +367,16 @@ async fn main_router_refuses_operator_paths_even_for_a_console_caller() {
     for (method, path) in [
         ("GET", "/api/operator/status"),
         ("GET", "/api/operator/checkpoints/"),
-        ("GET", "/api/operator/checkpoints/peer-verifications"),
     ] {
         let (status, answer) = call(&door, method, path, Some(SECRET), false, "").await;
         assert_eq!(status, StatusCode::OK, "{method} {path} on the door: {answer}");
     }
+    // There is no backup called "none". The command itself says so, not the
+    // answer for paths the door does not know.
+    let (status, answer) =
+        call(&door, "GET", "/api/operator/checkpoints/none/source-context", Some(SECRET), false, "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "source-context on the door: {answer}");
+    assert_ne!(answer["error"], FALLBACK_TEXT, "source-context is a command of the door");
     let (status, answer) =
         call(&door, "POST", "/api/operator/reset-owner", Some(SECRET), false, &reset_other).await;
     assert_eq!(status, StatusCode::OK, "reset-owner on the door: {answer}");

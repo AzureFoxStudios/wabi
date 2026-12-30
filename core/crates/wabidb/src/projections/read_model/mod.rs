@@ -16,8 +16,8 @@
 //!   inspection. Nothing on disk is created or changed.
 //!
 //! Transactions: the first write after a commit boundary opens one, and the
-//! caller that owns the boundary closes it. The dispatcher and replication
-//! ingest call [`ReadModel::finish_commit`] once per durable commit, so a
+//! caller that owns the boundary closes it. The dispatcher
+//! calls [`ReadModel::finish_commit`] once per durable commit, so a
 //! commit's rows and its `applied_commit_seq` row become visible together.
 //! Startup replay never calls it, so everything replay writes is one
 //! transaction, committed by [`ReadModel::commit_startup`] only after replay
@@ -1040,8 +1040,8 @@ impl ReadModel {
             if self.file.is_some() {
                 // The dispatcher ends every commit before it releases the
                 // application lock. An open transaction here is a commit
-                // still being applied by a path that does not take that lock
-                // (replication ingest). Its rows must not be committed early.
+                // still being applied by a path that does not take that lock.
+                // Its rows must not be committed early.
                 return Err(WabiError::InternalInvariantViolated {
                     invariant: "projection checkpoint during an unfinished read-model commit"
                         .into(),

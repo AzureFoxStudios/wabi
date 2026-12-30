@@ -614,6 +614,30 @@ async fn a_computer_ends_with_the_last_approved_ai_and_with_its_member() {
     assert_eq!(w.call(Method::GET, "/bot/ais", &w.person(w.owner), Value::Null).await.1["ais"], json!([]), "both are gone from the table");
 }
 
+#[tokio::test]
+async fn a_computer_waits_while_the_owner_has_paused_every_ai_of_its_member() {
+    let w = world().await;
+    let web = Web::of(&w);
+    let first = approved(&w, w.hana, "hana-claude", &[]).await;
+    let second = approved(&w, w.hana, "hana-codex", &[]).await;
+    let (program, _) = computer_in(&w, &web, w.hana).await;
+    let reports = || web.tool(&program, "sync_computer", report(50));
+    // The member's own pause is about that AI alone.
+    assert_eq!(pause(&w, w.hana, &first, true).await.0, 200);
+    assert_eq!(pause(&w, w.hana, &second, true).await.0, 200);
+    assert!(reports().await.is_ok());
+    assert_eq!(pause(&w, w.owner, &first, true).await.0, 200);
+    assert!(reports().await.is_ok(), "one is left");
+    assert_eq!(pause(&w, w.owner, &second, true).await.0, 200);
+    assert!(reports().await.unwrap_err().to_string().contains("that the server owner approved is on"));
+    // It goes on by itself, without a new sign-in.
+    assert_eq!(pause(&w, w.owner, &second, false).await.0, 200);
+    assert!(reports().await.is_ok());
+    // An AI that is switched off carries it no more than a paused one.
+    assert_eq!(post(&w, &w.person(w.owner), "/bot/disable", None, json!({"botUserId": second.id})).await.0, 200);
+    assert!(reports().await.is_err());
+}
+
 /// The owner sees it nowhere any more, so it may not be what lets a computer in.
 #[tokio::test]
 async fn a_computer_does_not_rest_on_an_ai_that_is_switched_off() {

@@ -352,8 +352,6 @@ async fn open(data_dir: &Path) -> Result<WabiDbEngine> {
         bootstrap_source: crate::crypto::bootstrap::BootstrapSource::Provided([7; 32]),
         bootstrap_salt: None,
         allow_init: true,
-        replication_config: None,
-        sync_transport: None,
         test_boot_wallclock_override: None,
         accept_unmatched_root_key: false,
         numbers_in_use: Vec::new(),

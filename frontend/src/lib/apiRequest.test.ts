@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { accountTokenSubject, apiRequestScope, createApiRequester, uploadTimeoutMs, type ApiRequestSession } from './apiRequest';
+import { accountTokenSubject, apiRequestScope, createApiRequester, RequestTimeoutError, uploadTimeoutMs, type ApiRequestSession } from './apiRequest';
 
 const A = 'https://alpha.test/prefix';
 const B = 'https://beta.test';
@@ -176,7 +176,7 @@ describe('bounded transport and cancellation', () => {
 	test('deadlines bound fetch and refresh even when they ignore abort', async () => {
 		for (const duringRefresh of [false, true]) {
 			const f = fixture(); f.send(async () => duringRefresh ? unauthorized() : new Promise(() => {})); f.refresh(() => new Promise(() => {}));
-			await expect(f.request(A + '/api/channels', { headers: f.headers(), timeoutMs: 1, retries: 2 })).rejects.toThrow('timed out');
+			await expect(f.request(A + '/api/channels', { headers: f.headers(), timeoutMs: 1, retries: 2 })).rejects.toBeInstanceOf(RequestTimeoutError);
 			expect(f.calls.length).toBe(1); expect(f.calls[0].options.signal?.aborted).toBe(true);
 		}
 	});
