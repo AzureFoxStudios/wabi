@@ -1,6 +1,7 @@
 <script lang="ts">
 	/** The window behind "Invite a friend" in the channel list. The place this computer runs has its own page for it. */
 	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { _ } from '$lib/i18n';
 	import { getPublicAuthPolicy } from '$lib/api/config';
 	import { canUseDesktopHosting, hostCommand, type HostStatus } from '$lib/desktopHosting';
@@ -19,7 +20,7 @@
 		void (async () => {
 			if (await canUseDesktopHosting().catch(() => false)) {
 				const host = await hostCommand<HostStatus>('host_status').catch(() => null);
-				if (host?.localUrl === server) { window.location.assign('/host#invite'); return; }
+				if (host?.localUrl === server) { onclose(); void goto('/host#invite'); return; }
 			}
 			const policy = await getPublicAuthPolicy(server);
 			shut = policy ? !policy.allowRegister : null;

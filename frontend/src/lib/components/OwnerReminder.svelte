@@ -101,7 +101,8 @@
 <style>
 	.owner-reminder {
 		position: fixed;
-		z-index: 59;
+		/* Over the panel beside the room, under every menu and window. */
+		z-index: calc(var(--z-sticky, 100) + 1);
 		/* Under the masthead: two bars on a desktop, one on a phone. */
 		top: calc(var(--desktop-titlebar-height, 0px) + env(safe-area-inset-top, 0px) + 104px);
 		left: 50%;

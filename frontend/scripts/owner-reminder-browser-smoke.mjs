@@ -15,6 +15,8 @@ const reminder = (page) => page.locator('.owner-reminder');
 const invite = (page) => page.locator('.sb-invite').filter({ visible: true });
 const inside = async (page, target, what) => {
 	const box = await target.boundingBox(), size = page.viewportSize();
+	const covered = await target.evaluate((node) => { const { left, right, top, height } = node.getBoundingClientRect(); return [left + 6, right - 6].some((x) => !node.contains(document.elementFromPoint(x, top + height / 2))); });
+	assert.ok(!covered, `${what} lies on top`);
 	assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= size.width + 1 && box.y + box.height <= size.height + 1, `${what} fits on the screen: ${JSON.stringify(box)}`);
 };
 
@@ -81,10 +83,7 @@ try {
 	await page.context().close();
 
 	const small = await app.tab(await app.device({ viewport: phone }), owner);
-	await secondDay(small);
-	await small.evaluate((key) => localStorage.setItem(key, JSON.stringify({ since: 1, later: Date.now() + 1e9 })), codesKey);
-	await small.locator('.w-stagebar, .stagebar, header').first().waitFor();
-	if (!await invite(small).count()) await small.getByRole('button', { name: /channels/i }).filter({ visible: true }).first().click();
+	await small.locator('.mobile-nav button, nav button').filter({ hasText: 'Channels', visible: true }).first().click();
 	await invite(small).waitFor();
 	await app.picture(small, 'invite-phone-list');
 	await invite(small).click();
@@ -106,7 +105,7 @@ try {
 	for (const [name, viewport, state, words] of [['closed', desktop, host, 'is closed'], ['alone', desktop, { ...host, running: true, ready: true }, 'Only you get into'], ['open', desktop, { ...host, running: true, ready: true, sharing: 'lan' }, null], ['closed-small', phone, host, 'is closed']]) {
 		const context = await app.device({ viewport });
 		await context.addInitScript((state) => {
-			localStorage.setItem('wabi.host.shared.v1', JSON.stringify({ serverId: state.serverId, address: 'http://192.168.1.25:43129' }));
+			localStorage.setItem('wabi.host.shared.v1', JSON.stringify({ serverId: state.serverId, address: 'http://192.0.2.25:43129' }));
 			globalThis.__TAURI_INTERNALS__ = {
 				metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } }, transformCallback: () => 1, unregisterCallback: () => {},
 				invoke: async (command) => {
