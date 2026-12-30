@@ -45,6 +45,8 @@
 	export let enlargedVideo: string | null = null;
 	export let currentImageGallery: string[] = [];
 	export let sharedFileName: (url: string) => string | null | undefined = () => null;
+	export let sharedSmallCopy: (url: string) => string | null = () => null;
+	export let sharedFileSize: (url: string) => number | null = () => null;
 	export let quickMentionEnabled = false;
 	export let personalPinsEnabled = false;
 
@@ -196,5 +198,5 @@
 	/>
 {/if}
 
-<ImageLightbox imageUrl={enlargedImage} gallery={currentImageGallery} nameOf={sharedFileName} onClose={closeEnlargedImage} />
+<ImageLightbox imageUrl={enlargedImage} gallery={currentImageGallery} nameOf={sharedFileName} smallOf={sharedSmallCopy} weightOf={sharedFileSize} onClose={closeEnlargedImage} />
 <VideoLightbox videoUrl={enlargedVideo} nameOf={sharedFileName} onClose={closeEnlargedVideo} />
