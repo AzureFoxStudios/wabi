@@ -7,8 +7,9 @@ class Storage {
 	setItem = (key: string, value: string) => { this.items.set(key, value); };
 	removeItem = (key: string) => { this.items.delete(key); };
 }
+let phone = false;
 const location = { origin: 'https://app.example', hostname: 'app.example', protocol: 'https:', port: '', pathname: '/', href: 'https://app.example/' };
-const win: Record<string, unknown> = { location, addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }), innerWidth: 1440, innerHeight: 900 };
+const win: Record<string, unknown> = { location, addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: phone, addEventListener() {}, removeEventListener() {} }), innerWidth: 1440, innerHeight: 900 };
 Object.assign(globalThis, { window: win, location, localStorage: new Storage(), sessionStorage: new Storage(), document: { visibilityState: 'visible', addEventListener() {}, documentElement: { dataset: {}, classList: { toggle() {}, add() {}, remove() {} }, style: { setProperty() {} } }, querySelector: () => null } });
 let desktop = false;
 mock.module('$app/environment', () => ({ browser: true, building: false, dev: false }));
@@ -66,5 +67,12 @@ test('"Keep panels inline" does what it says: no panel or room is offered a wind
 		windows.set(false);
 		expect([canOpenInWindow(chat), canOpenDetachedPanel()]).toEqual([false, false]);
 	}
+});
+// Regression: the menu of a room on a phone offered a window of its own.
+test('a phone has one window', () => {
+	phone = true;
+	expect(canOpenDetachedPanel()).toBe(false);
+	phone = false;
+	expect(canOpenDetachedPanel()).toBe(true);
 });
 afterEach(() => { desktop = false; windows.set(true); });

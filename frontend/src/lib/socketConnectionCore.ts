@@ -1245,6 +1245,12 @@ export class SocketManager {
 			_setPins(channelId, []);
 		});
 
+		// Also for a conversation that nobody has open here: what this device knew of it no longer holds.
+		on('e2ee-room-updated', (payload: { channelId?: string; enabled?: boolean }) => {
+			const id = payload?.enabled && payload.channelId;
+			if (id) void import('./dm/dmE2eeState').then(({ encryptionIsOn }) => encryptionIsOn(id)).catch(() => {});
+		});
+
 		on('channel-updated', (payload: any) => {
 			const id = payload?.channelId || payload?.id;
 			if (!id) return;

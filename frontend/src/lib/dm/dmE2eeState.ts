@@ -10,7 +10,7 @@
  * render, and exposes one enable action that both DmConversationView and DMTab
  * call.
  */
-import { allowServerReadableRoom, setAlbumsAgreement, e2eeClientRealmKey, enableE2eeRoom, ensureE2eeDeviceRegistered, getE2eeRoomStatus, rekeyE2eeRoom, storedE2eeRoomStatus, type E2eeRoomStatus } from '$lib/e2ee';
+import { allowServerReadableRoom, setAlbumsAgreement, e2eeClientRealmKey, enableE2eeRoom, ensureE2eeDeviceRegistered, forgetReadable, getE2eeRoomStatus, rekeyE2eeRoom, storedE2eeRoomStatus, type E2eeRoomStatus } from '$lib/e2ee';
 import { canKeepKeys } from '$lib/canKeepKeys';
 import { deviceGetsNoKey } from '$lib/e2eeSendFailure';
 import { roomKeepReason, type KeepReason } from '$lib/privacy/contentEgress';
@@ -218,7 +218,13 @@ export async function prepareNewConversationEncryption(channelId: string): Promi
 	const found = await getE2eeRoomStatus(channelId, false);
 	if (found.enabled || found.serverReadableSelected || found.missingUserIds.length) return remember(channelId, found);
 	// Nobody hears of a status that ends here: a message field would open for it, server-readable.
-	return turnOnE2ee(channelId);
+	try { return await turnOnE2ee(channelId); }
+	catch (error) {
+		// Somebody chose server-readable messages meanwhile. That goes before what this device does by itself.
+		const now = cachedE2eeStatus(channelId);
+		if (now?.serverReadableSelected) return now;
+		throw error;
+	}
 }
 
 export async function chooseServerReadable(channelId: string): Promise<E2eeRoomStatus> {
@@ -270,12 +276,21 @@ export async function probeE2eeOnce(): Promise<void> {
 export async function turnOnE2ee(channelId: string, withoutAiAccounts: number[] = []): Promise<E2eeRoomStatus> {
 	try { return remember(channelId, await enableE2eeRoom(channelId, withoutAiAccounts)); }
 	catch (error) {
-		// Another participant may have enabled encryption or explicitly chosen server-readable mode
-		// while this device wrapped the room key, or only the answer got lost.
-		const status = await refreshE2eeStatus(channelId);
-		if (status.enabled || status.serverReadableSelected) return status;
+		// Another participant may have turned it on while this device wrapped the room key, or only the answer got lost.
+		const status = await refreshE2eeStatus(channelId).catch(() => null);
+		if (status?.enabled) return status;
 		throw error;
 	}
+}
+
+/** The server says that encryption is on in a conversation now. An older "server-readable" no longer counts here, also without a line. */
+export function encryptionIsOn(channelId: string): void {
+	const key = cacheKey(channelId);
+	if (!key || statusCache.get(key)?.enabled) return;
+	forgetReadable(channelId);
+	statusCache.delete(key);
+	freshStatus.delete(key);
+	e2eeStatusRevision.update((value) => value + 1);
 }
 
 /** Rekey after membership changes (or when the server reports needsRekey). */

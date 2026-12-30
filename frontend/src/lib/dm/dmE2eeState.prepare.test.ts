@@ -4,7 +4,7 @@ import type { E2eeRoomStatus } from '$lib/e2ee';
 
 const readable: E2eeRoomStatus = { enabled: false, pendingDefault: false, serverReadableSelected: false, epoch: 0, membershipRevision: '', currentMembershipRevision: '', needsRekey: false, devices: [], missingUserIds: [], keyEnvelopes: [], downgradeAllowed: false };
 const encrypted: E2eeRoomStatus = { ...readable, enabled: true, epoch: 1 };
-let answers: E2eeRoomStatus[] = [];
+let answers: Array<E2eeRoomStatus | Error> = [];
 let turnOn: () => Promise<E2eeRoomStatus> = async () => encrypted;
 let device: () => Promise<void> = async () => {};
 /** What the real one writes down of every answer, for the next start. */
@@ -14,13 +14,18 @@ mock.module('$lib/e2ee', () => ({
 	e2eeClientRealmKey: () => 'https://here.test|1',
 	storedE2eeRoomStatus: () => stored,
 	ensureE2eeDeviceRegistered: () => device(),
-	getE2eeRoomStatus: async () => (stored = answers.shift() ?? null),
+	forgetReadable: () => { if (!stored?.enabled) stored = null; },
+	getE2eeRoomStatus: async () => {
+		const answer = answers.shift() ?? null;
+		if (answer instanceof Error) throw answer;
+		return stored = answer;
+	},
 	enableE2eeRoom: () => turnOn(),
 	rekeyE2eeRoom: async () => encrypted,
 	allowServerReadableRoom: async () => {},
 	setAlbumsAgreement: async () => {}
 }));
-const { cachedE2eeStatus, clearE2eeCache, e2eeStatusRevision, prepareNewConversationEncryption, timesToLook, turnOnE2ee, whyNoKeyHere, worthAnotherLook } = await import('./dmE2eeState');
+const { cachedE2eeStatus, clearE2eeCache, e2eeStatusRevision, encryptionIsOn, prepareNewConversationEncryption, timesToLook, turnOnE2ee, whyNoKeyHere, worthAnotherLook } = await import('./dmE2eeState');
 
 let heard: Array<E2eeRoomStatus | null> = [];
 e2eeStatusRevision.subscribe(() => { heard.push(cachedE2eeStatus('dm-1')); });
@@ -56,6 +61,28 @@ test('the button counts as pressed when only the answer to it was lost', async (
 	expect(await turnOnE2ee('dm-1', [5])).toEqual(encrypted);
 	answers = [readable];
 	await expect(turnOnE2ee('dm-1', [5])).rejects.toThrow('Failed to fetch');
+});
+
+test('where somebody chose server-readable: the button says when it failed, and what starts by itself gives way', async () => {
+	const chosen = { ...readable, serverReadableSelected: true };
+	turnOn = async () => { throw new Error('E2EE request failed (403).'); };
+	for (const next of [chosen, new Error('Failed to fetch')]) {
+		answers = [next];
+		await expect(turnOnE2ee('dm-1')).rejects.toThrow('403');
+	}
+	answers = [readable, chosen];
+	expect(await prepareNewConversationEncryption('dm-1')).toEqual(chosen);
+});
+
+test('when the server says that it is on, an older "readable" counts no longer, and what knows more stays', async () => {
+	answers = [{ ...readable, missingUserIds: [7] }];
+	await prepareNewConversationEncryption('dm-1');
+	encryptionIsOn('dm-1');
+	expect(cachedE2eeStatus('dm-1')).toBeNull();
+	answers = [encrypted];
+	await prepareNewConversationEncryption('dm-1');
+	encryptionIsOn('dm-1');
+	expect(cachedE2eeStatus('dm-1')).toEqual(encrypted);
 });
 
 test('a device that gets no key: what needs none is open, the rest says why, and a dropped line changes neither', async () => {

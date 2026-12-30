@@ -275,9 +275,21 @@ struct ChannelResponse {
     parent_id_camel: Option<String>,
 }
 
+/// The answer to "what came after this message?"
+#[derive(Debug)]
+pub enum NewerMessages {
+    These(Vec<Message>),
+    /// A server from before that question sends the room as it is.
+    WholeRoom(Vec<Message>),
+    /// The server does not know that message here any more, or more came than fits one page.
+    LoadTheRoom,
+}
+
 #[derive(Deserialize)]
 struct MessagesResponse {
     messages: Vec<MessageResponse>,
+    #[serde(default, alias = "hasMore")]
+    has_more: bool,
 }
 
 #[derive(Deserialize)]
@@ -596,6 +608,27 @@ impl ApiClient {
             .into_iter()
             .map(MessageResponse::into_message)
             .collect())
+    }
+
+    /// What was written after a message.
+    pub async fn get_messages_after(&self, channel_id: &str, limit: u32, after: &str) -> Result<NewerMessages> {
+        // The server gives message ids out itself; they need no escaping.
+        let url = format!("{}/api/messages/{channel_id}?limit={limit}&after={after}", self.base_url);
+        let resp = self.auth(self.client.get(&url)).send().await?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(NewerMessages::LoadTheRoom);
+        }
+        if !resp.status().is_success() {
+            anyhow::bail!("Messages request failed: {}", resp.status());
+        }
+        let data: MessagesResponse = resp.json().await.context("Failed to parse messages")?;
+        let ignored = data.messages.iter().any(|m| m.id == after);
+        let messages = data.messages.into_iter().map(MessageResponse::into_message).collect();
+        Ok(match (ignored, data.has_more) {
+            (true, _) => NewerMessages::WholeRoom(messages),
+            (false, true) => NewerMessages::LoadTheRoom,
+            (false, false) => NewerMessages::These(messages),
+        })
     }
 
     /// Send a message. Returns the created message when the server echoed a
@@ -1077,6 +1110,26 @@ mod tests {
             }
         });
         format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn newer_messages_or_the_room_anew() {
+        let ask = |reply| async move {
+            let api = ApiClient::new(&one_shot_server(Some(reply)).await);
+            api.get_messages_after("ch_1", 80, "m1").await.expect("an answer")
+        };
+        let ids = |rows: Vec<Message>| rows.into_iter().map(|m| m.id).collect::<Vec<_>>();
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n";
+        let answer = |messages: &str, more: bool| -> &'static str {
+            Box::leak(format!(r#"{head}{{"messages":[{messages}],"has_more":{more}}}"#).into_boxed_str())
+        };
+        let row = |id: &str| format!(r#"{{"id":"{id}","channel_id":"ch_1"}}"#);
+        assert!(matches!(ask(answer(&row("m2"), false)).await, NewerMessages::These(rows) if ids(rows.clone()) == ["m2"]));
+        assert!(matches!(ask(answer("", false)).await, NewerMessages::These(rows) if rows.is_empty()));
+        assert!(matches!(ask(answer(&row("m2"), true)).await, NewerMessages::LoadTheRoom));
+        let both = format!("{},{}", row("m1"), row("m2"));
+        assert!(matches!(ask(answer(&both, true)).await, NewerMessages::WholeRoom(rows) if rows.len() == 2));
+        assert!(matches!(ask("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await, NewerMessages::LoadTheRoom));
     }
 
     /// The server names a staff reset at sign-in until the member chooses a

@@ -1134,6 +1134,9 @@ a.pp-head__link:hover {
 
 /* ---- narrow windows, coarse pointers, and people who want less ---- */
 @media (max-width: 640px) {
+	/* The words get a line of their own, so that the buttons share the next one. */
+	.pp-save > p { flex-basis: 100%; }
+	.pp-save > .w-btn { flex: 1 1 auto; }
 	.popout-container.profile-expanded.profile-paged,
 	.popout-container.profile-expanded.profile-paged:is(.profile-paged--small, .profile-paged--fit) {
 		width: 100vw;

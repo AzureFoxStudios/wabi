@@ -4,7 +4,7 @@
  */
 import { expect, test } from 'bun:test';
 import { addMessages, init } from 'svelte-i18n';
-import { deviceGetsNoKey, encryptionFailureText } from './e2eeSendFailure';
+import { E2eeUnansweredError, deviceGetsNoKey, encryptionFailureText } from './e2eeSendFailure';
 import en from './i18n/locales/en.json';
 
 addMessages('en', en as never);
@@ -26,7 +26,6 @@ const THROWN = [
 	'Room-key signature verification failed. Wabi refused the key.',
 	'Invalid E2EE room key length.',
 	'E2EE request failed (429).',
-	'The answer does not say whether this conversation is encrypted.',
 	'Failed to fetch',
 	'signal timed out',
 	'Unexpected end of JSON input',
@@ -58,14 +57,22 @@ test('each cause gets its own plain sentence', () => {
 	expect(say(THROWN[8])).toContain('A device in this conversation changed');
 	expect(say(THROWN[9])).toContain('A device in this conversation changed');
 	expect(say(THROWN[12])).toBe('This message couldn’t be sent with experimental encryption. Nothing was sent.');
-	for (const raw of THROWN.slice(13, 18)) expect(say(raw)).toBe('Couldn’t check who can read this conversation. Nothing was sent. Try again.');
-	expect(say(THROWN[18])).toBe('This device has no key yet: eight other devices of your account already have one, and that is the most. Remove one you no longer use in Settings › Privacy & security. Nothing was sent.');
-	expect(say(THROWN[19])).toBe('Encryption starts once somebody opens this conversation. Nothing was sent. Open it, then try again.');
+	for (const raw of THROWN.slice(13, 17)) expect(say(raw)).toBe('Couldn’t check who can read this conversation. Nothing was sent. Try again.');
+	expect(say(THROWN[17])).toBe('This device has no key yet: eight other devices of your account already have one, and that is the most. Remove one you no longer use in Settings › Privacy & security. Nothing was sent.');
+	expect(say(THROWN[18])).toBe('Encryption starts once somebody opens this conversation. Nothing was sent. Open it, then try again.');
 	expect(encryptionFailureText('not an error object', 'edit')).toBe('This edit couldn’t be saved with experimental encryption. The message was not changed.');
 });
 
+test('when nobody could say who reads along, that is what the person hears, in whatever words the server refused', () => {
+	const say = (raw: unknown) => encryptionFailureText(new E2eeUnansweredError(raw), 'message');
+	const unknown = 'Couldn’t check who can read this conversation. Nothing was sent. Try again.';
+	for (const raw of ['Rate limit exceeded. Please slow down.', 'Too many requests', 'Internal server error', 'The answer does not say whether this conversation is encrypted.']) expect(say(new Error(raw))).toBe(unknown);
+	expect(say(undefined)).toBe(unknown);
+	expect(say(new Error(THROWN[4]))).toContain('Your session ended');
+});
+
 test('a device that gets no key is told from a line that dropped', () => {
-	const noKey = [THROWN[0], THROWN[3], THROWN[18]];
+	const noKey = [THROWN[0], THROWN[3], THROWN[17]];
 	for (const raw of [...THROWN, 'The operation timed out.']) expect([raw, deviceGetsNoKey(new Error(raw))]).toEqual([raw, noKey.includes(raw)]);
 	expect(deviceGetsNoKey(undefined)).toBe(false);
 });
