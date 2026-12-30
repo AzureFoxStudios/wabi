@@ -117,7 +117,7 @@ A new `service_access_replaced_v1` event and `service_access` JSON projection
 store the whole versioned aggregate, with actor attribution. Existing RBAC,
 user and postcard record layouts are unchanged. Old databases start with six
 protected built-ins and zero grants; no old role gains service access during
-upgrade. Normal WabiDB commit/replay restores grants and memberships. Malformed
+upgrade. Grants and memberships are there again after a restart. Malformed
 projection data returns 503 and is never replaced with permissive defaults.
 The host endpoint file is separate operator configuration; include it alongside
 normal database backups. No operator file is created by opening Admin Roles.
@@ -131,8 +131,8 @@ server-role behavior; the new UI reports unsupported servers explicitly.
 
 `cargo test -p wabi-server --test service_access_contract --test admin_role_contract --test tailcat_private_access_contract`
 checks real TCP transfer, pre-connection denials, live grant deletion, exposure
-separation, admin-only actions, malformed state, stale revisions and replay in
-a fresh process. The ignored child fixture is invoked by the replay test.
+separation, admin-only actions, malformed state, stale revisions and a restart in
+a fresh process. The ignored child fixture is invoked by the restart test.
 
 `node frontend/scripts/service-roles-browser-smoke.mjs` renders the real component
 in headful Chromium against an isolated API fixture. It covers inline CRUD,

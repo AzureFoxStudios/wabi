@@ -19,7 +19,7 @@ complete distributed room-write fence remain open. See the
 
 1. Choose the stable `WABI_NODE_ID` that this Authority will use. The default is `node-1`. Keep it the same on every restart. If existing placements have another owner, the tool refuses the directory; inspect the configuration and restore the original ID instead of rewriting events.
 
-   The tool selects this ID at engine open, sharing it with its sequencer;
+   The tool selects this ID at engine open, sharing it with its writer;
    a running adapter can no longer change its engine identity. See the
    [runtime identity contract](NODE_RUNTIME_IDENTITY.md).
 2. Stop the Authority and any other process that could open its WabiDB directory. The tool opens WabiDB with its exclusive engine lock **even for preview**, and opening may perform normal engine recovery or write derived state.

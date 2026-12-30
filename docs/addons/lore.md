@@ -61,7 +61,7 @@ channel) the ability to host a **Lore repository** where files get:
 WabiDB itself only ever stores **metadata** about Lore (which channel owns
 which repo, what the latest revision hash is, who committed what). The actual
 bytes live in the Lore server. This separation is the whole point: WabiDB stays
-a small, fast event log, while heavy binaries live in a system built for them.
+small and fast, while heavy binaries live in a system built for them.
 
 ---
 
@@ -900,7 +900,7 @@ cd frontend && npm run check
 ### 13.3 Key invariants to respect
 
 - **Never store Lore bytes in WabiDB.** Only metadata (repo records, commit
-  records) belong in the event log.
+  records) belongs there.
 - **The `repos` map is a cache.** Always be able to rebuild it (rehydration).
 - **Frontend Lore code belongs in `loreRecording.ts`** (for recordings) or
   `api/lore.ts` (generic). Keep `callRecording.ts` Lore-agnostic.

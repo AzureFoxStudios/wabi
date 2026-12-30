@@ -5,7 +5,7 @@
 
 ## Recovery unit
 
-The safe recovery unit today is the **entire stopped Authority data directory**, the **entire configured uploads directory**, and the external secrets/configuration needed to interpret them. Do not build a backup from a table allowlist or selected WabiDB segments. New sidecars can appear as features are enabled, and the event store, projections, keys, uploads, and file-backed policy must agree at one stopped point in time.
+The safe recovery unit today is the **entire stopped Authority data directory**, the **entire configured uploads directory**, and the external secrets/configuration needed to interpret them. Do not build a backup from a list of tables. New sidecars can appear as features are enabled, and the database, keys, uploads, and file-backed policy must agree at one stopped point in time.
 
 The disposable [backup/restore rehearsal](../../scripts/authority-backup-restore-smoke.mjs) hashes every file in its stopped `data/` and `uploads/` trees and compares the copied snapshot and clean restore by path, size, and SHA-256. Its optional encrypted-tool path also exports and restores an age archive, compares all restored files, and reads the account, message, and upload through the restored Authority. The plain copy path additionally proves key continuity and post-restore writes. This [recorded check](../testing/INSTANCE_RECOVERY_2026-09-26.md) covers the disposable fixture and same binary only; it does not certify an operator's installation or a running-server copy.
 
@@ -18,9 +18,10 @@ A [disposable two-network controlled-move check](../testing/REMOTE_CONTROLLED_MO
 The separate [encrypted instance inbox](../deployment/ENCRYPTED_INSTANCE_INBOX.md) can stream that stopped archive to another site, store immutable ciphertext, and return a hash-checked copy for isolated restore. The [disposable loopback check](../testing/ENCRYPTED_INSTANCE_INBOX_2026-09-27.md) covers this transport and restore path. It does not add a live checkpoint, incremental catch-up, or promotion authority.
 
 The October 1 [inactive core verifier](../testing/INACTIVE_CORE_VERIFY_2026-10-01.md)
-adds independent complete-history projection replay and source-receipt-bound
-whole-root comparison for actual V2 restores, without starting an Authority or
-rewriting persisted projections. A disposable live capture produced matching
+compares a restored V2 archive with the receipt of its source, without starting an
+Authority or changing the database. (Until 30 December 2026 it did so by reading the
+whole log again; since then it checks the database's fingerprint, its position and
+its pages, and an older archive is still compared with its log.) A disposable live capture produced matching
 inactive verification on dotRonin and Ronin. This restricted core profile keeps
 both live guards and refuses supported detections of enabled external topology;
 it does not certify all enabled components or authorize promotion.
@@ -29,9 +30,9 @@ it does not certify all enabled components or authorize promotion.
 
 | State | Where source puts it | Recovery rule |
 |---|---|---|
-| WabiDB engine, manifest, streams, indexes, projections, and root key | `<data_dir>/wabidb/` via `AppState::new`; the key is normally `wabidb/root_key` | Copy the whole tree from a stopped process. An externally supplied `WABIDB_ROOT_KEY` must be preserved separately. |
-| WabiDB quarantine list | `<data_dir>/wabidb/global/quarantine.json`, when an operator ran `wabidb-cli quarantine` | Copy it with the database. Replay reads it and skips each listed commit; without it, startup can refuse that commit again whenever replay covers it (test: `engine::quarantine_tests::failing_handler_is_named_at_startup_and_quarantine_skips_it` refuses with the file absent because replay reaches the bad commit, then starts once the file lists it; once a checkpoint covers the commit, startup does not replay it and does not refuse, and no test pins that case). Startup also refuses a file it cannot parse or that lists a commit above every commit on disk (tests: `engine::quarantine_tests::unparseable_quarantine_file_refuses_startup`, `engine::quarantine_tests::quarantine_file_listing_a_future_seq_refuses_startup`). |
-| Local WabiDB writer fence | `<data_dir>/wabidb/writer-fenced-v1`, when present | Copy it with the database. Presence makes local canonical commits fail closed and now prevents the full Authority from starting, including sidecar routes. Removing it is not a promotion protocol and is unsafe without proof the former writer is fenced and the state is complete. |
+| Database and root key | `<data_dir>/wabidb/` via `AppState::new`: `wabi.sqlite3` (while the server runs also `-wal` and `-shm`), the key, normally `root_key`, and the small file `projections`, which keeps older versions out | Copy the whole tree from a stopped process. An externally supplied `WABIDB_ROOT_KEY` must be preserved separately. |
+| The older files after the move into one database | `<data_dir>/wabidb/before-sqlite/`, for a week | Not in a backup made with Wabi's own tools. They hold what was deleted since the move. |
+| Local WabiDB writer fence | `<data_dir>/wabidb/writer-fenced-v1`, when present | Copy it with the database. Presence makes the database refuse changes and prevents the full Authority from starting, including sidecar routes. Removing it is not a promotion protocol and is unsafe without proof the former writer is fenced and the state is complete. |
 | Controlled-move activation guard | `<data_dir>/wabidb/activation-pending-v1`, when `restore --controlled-move` created the tree | Keep it until `activate-restored` verifies a matching receipt from the fenced old tree. Presence refuses WabiDB writes and full Authority startup; this is a planned move guard, not quorum failover. |
 | Inactive live checkpoint guard | `<data_dir>/wabidb/live-checkpoint-v1`, created with `writer-fenced-v1` on every V2 live archive restore | Preserve both markers. Either marker prevents Authority startup; the live marker alone also prevents local engine commands. Stopped-move activation refuses these copies. No unavailable-source promotion protocol is enabled. The copy keeps the checkpoint's sign-in key; the start refusal says so. Whatever may one day make such a copy serve must first write a new sign-in key and the sign-out marker (`scripts/tests/test_live_checkpoint_activation.py` lists every file that knows the guard). |
 | JWT signing secret | `<data_dir>/jwt_secret` unless `WABI_JWT_KEY` or legacy `JWT_SECRET` overrides it | Preserve the matching secret so sessions and identity continuity are predictable. A plain `wabi-instance-snapshot restore`, `wabi-instance-snapshot rotate-signing-key` and the desktop snapshot restore replace it with a new key, so every earlier sign-in ends (owner's answer 42); `--controlled-move` and inactive live (V2) restores keep the archive's key, and an `--inactive` restore, which is only for looking at a backup, holds none. See [Backup and Recovery](../deployment/BACKUP_AND_RECOVERY.md). |

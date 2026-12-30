@@ -1,22 +1,21 @@
 # Session revocations and recovery copies
 
-**Status:** in `main`. Session denials now use WabiDB's
-ordered log; this is one recovery component, not a complete standby checkpoint.
+**Status:** in `main`. Session denials are in the database;
+this is one recovery component, not a complete standby checkpoint.
 
 ## Canonical state
 
 Single-token denials, account issue-time floors, the current-session exemption,
 the global issue-time floor and imported legacy permanent user denials live in
 the `auth_revocations_v1` projection. `auth_revocations_updated_v1` is an additive
-versioned JSON event on `auth-revocations:v1`, stream kind 6. Each command writes
-one bounded delta to that stream, avoiding same-stream nonce reuse. Existing
+versioned JSON event on the stream `auth-revocations:v1`. Each command writes
+one bounded delta. Existing
 postcard record layouts are unchanged.
 
-The sequencer isolates these control commands and checks their complete delta
-before encryption/preparation. A stale account/global floor, invalid payload,
-wrong stream/kind or mixed command is refused without a commit or partial index
-mutation. Later queued commands see the preceding applied floor. The projection
-validates the entire delta before changing any index row, including replay.
+These commands stand alone, and the writer checks their complete delta before it
+changes a row. A stale account/global floor, invalid payload,
+wrong stream or mixed command is refused and changes nothing. Later queued
+commands see the floor that the one before them set.
 
 Token entries are keyed separately, as are account floors; an ordinary mutation
 does not serialize the entire denial set. Floors cannot decrease. A token's
@@ -71,10 +70,8 @@ tree and assume sessions remain revoked.
 
 ## Recovery boundary
 
-A fenced database receiver can apply these encrypted events in commit order and
-retain their index state after restart or full event replay. This replaces the
-eventually copied sidecar as the canonical source for session revocations on a
-matching binary. The migration marker certifies this component only; it is not
+Session revocations are in the database and so in every backup of it, no longer in
+a file that was copied at another moment. The migration marker certifies this component only; it is not
 `fullInstanceReady`, a node enrollment credential, a quorum decision or permission
 to promote a receiver.
 
@@ -83,9 +80,8 @@ Recovery codes and code-based ownership recovery now have their own
 sidecars, uploads, configuration, external stores and remaining compound
 operation boundaries still need the complete
 [instance consistency contract](../architecture/INSTANCE_RECOVERY_INVENTORY.md).
-Replica lag must be respected: restoring an older prefix can still lack a later
-revocation. Current asynchronous catch-up does not prove zero acknowledged data
-loss, complete live recovery or survival of an unavailable Authority.
+An older backup lacks the revocations that came after it. That is why a plain
+restore signs everybody out.
 
 See [focused evidence](../testing/SESSION_REVOCATION_RECOVERY_2026-09-28.md) and
 the [geographic community plan](../plans/2026-09-26-geographic-community-nodes.md).

@@ -1,6 +1,6 @@
 # Wabi Documentation
 
-Wabi is a self-hosted communication and collaborative-workspace app built around an independent **Authority** server, an embedded event-sourced database (**WabiDB**), and web/native clients that can connect to more than one independent Wabi server.
+Wabi is a self-hosted communication and collaborative-workspace app built around an independent **Authority** server, a database inside the server (**WabiDB**, one SQLite file), and web/native clients that can connect to more than one independent Wabi server.
 
 The product is deliberately **not a federated network**: one client may know many servers, but accounts and community state stay inside each server's trust boundary.
 

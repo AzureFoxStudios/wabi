@@ -296,7 +296,7 @@ See [`../deployment/BACKUP_AND_RECOVERY.md`](../deployment/BACKUP_AND_RECOVERY.m
 | Path | Responsibility |
 |---|---|
 | `core/crates/wabi-server/` | Authority/API/realtime/auth/integration coordinator |
-| `core/crates/wabidb/` | Event store, sequencer, projections, recovery |
+| `core/crates/wabidb/` | The database: one SQLite file, its writer, projections, the move from older versions |
 | `crates/wabi-core/` | Shared protocol/domain wire types and TS generation |
 | `frontend/` | Web/static client and workspace UI |
 | `src-tauri/` | Native shell |

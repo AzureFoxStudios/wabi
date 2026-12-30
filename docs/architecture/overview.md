@@ -199,9 +199,11 @@ compatibility and the unimplemented native repository-recovery boundary.
 | Engine ↔ API bridge | `core/crates/wabi-server/src/adapter/mod.rs` (`WdbAdapter`) |
 | App state | `core/crates/wabi-server/src/state.rs` |
 | WabiStore trait + test impl | `core/crates/wabidb/src/engine/wabi_store.rs` |
-| Sequencer / engine | `core/crates/wabidb/src/engine/*` |
-| Projections | `core/crates/wabidb/src/projections/*.rs` (+ registry in `engine/mod.rs`) |
-| Storage formats | `core/crates/wabidb/src/storage/*` |
+| Engine: opening, commands, the lock on the folder | `core/crates/wabidb/src/engine/*` |
+| The file: tables, writer thread, readers, upkeep | `core/crates/wabidb/src/store/*` |
+| The move from versions with a log, and the way back | `core/crates/wabidb/src/import/*` |
+| Projections | `core/crates/wabidb/src/projections/*.rs` (list: `engine/handlers.rs`) |
+| How a record is written down, with every older layout | `core/crates/wabidb/src/format/versioned.rs` |
 | Protocol types (source) | `crates/wabi-core/src/` (e.g. `workspace/mod.rs` = UserView/ChannelView) |
 | Generated protocol TS | `packages/wabi-protocol/src/generated/*.ts` |
 | Frontend components | `frontend/src/lib/components/` (`admin/`, `business/`, `settings/`, `sidebar/`, …) |
@@ -209,11 +211,9 @@ compatibility and the unimplemented native repository-recovery boundary.
 | Frontend WabiDB client | `frontend/src/lib/wabidb/` |
 | Plans / handoffs | `docs/plans/`, `docs/HANDOFF-hermes.md` |
 
-### Timed retention query (Tim release branch, not yet merged)
+### Messages whose time is over
 
-The Authority's full sweep runs once per minute, while channels with a five-second, thirty-second or one-minute policy generation are checked each second. It selects up to 1,000 undeleted expired records per channel and policy generation from `messages_by_channel_time`, bounding the indexed creation-time range before applying the batch limit. Recent traffic and older messages from a forever-retained generation therefore cannot hide expired records. The existing commit-sequence suffix resolves edit/delete versions before counting candidates. This adds no events, record fields, indexes or postcard migration. Timestamps use the existing nonnegative Unix-microsecond ordering.
-
-Expiry still calls ordinary logical deletion. It does not purge the original event history, attachment files, saved reports, caches or external backups. `message_retention_contract` verifies deleted-body retention and stopped-backup restoration using canaries; `scripts/authority-retention-smoke.mjs` exercises the real runtime sweep and exact policy hydration across restarts.
+A sweep looks at every room once a minute, and once a second at rooms with a timer of a minute or less. It reads the messages of one stretch of time and deletes up to 200 of them in one save, until nothing is due; between two saves everybody else can send. A message that the sweep deletes loses its text like one that somebody deletes by hand. Files, saved reports, other people's devices and backups have rules of their own. `message_retention_contract` checks what a delete leaves and what an older backup still has; `scripts/authority-retention-smoke.mjs` tries the sweep and a restart on a real server.
 
 Exact retention labels and policy epochs are initialized synchronously in `AppState::new` from validated `channel_retention.json` before WabiDB opens. Changing retention now appends an effective-at boundary: messages already sent keep the policy that applied when they were written; only later messages take the new policy. Existing sidecars containing only `channels` decode as one time-zero generation with their previous label. The authenticated retention endpoint returns these generations for the message countdown UI. Empty past generations are compacted on policy changes, and a per-channel bound prevents unbounded sidecar growth. Malformed/unreadable files fail startup; reads and mutations propagate errors instead of synthesizing an empty policy map. No persistent message record schema changed. While Live mode is selected, the session-only history view may hide earlier durable messages until the room leaves Live mode; their original policy still applies in storage. An older binary ignores the epoch history and must not be used as a simple rollback after epoch writes (see the backup procedure).
 

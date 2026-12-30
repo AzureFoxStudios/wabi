@@ -133,6 +133,9 @@ jobs:
       - name: A room shows the same messages after a restart
         run: node scripts/authority-message-restart-smoke.mjs --binary target/debug/wabi-server
 
+      - name: What a message costs the disk, and that everybody gets it
+        run: node scripts/message-speed.mjs --server target/debug/wabi-server --only quiet,rooms --seconds 5 --check
+
       # ------------------------------------------------------------------
       # Placeholder: future "deploy to a test box + smoke wabi.chat"
       # Uncomment and adapt when you have a test target (e.g. dotZephyrus).

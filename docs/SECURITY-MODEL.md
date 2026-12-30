@@ -1417,17 +1417,13 @@ issued tokens (users re-authenticate).
 
 ---
 
-## 9. wabiDB backing — the `rbac_roles` index
+## 9. Where roles are kept: the table `rbac_roles`
 
-`AuditProjection` (`projections/audit.rs`) now maintains a secondary
-**`rbac_roles`** index keyed by `workspace_id` + `user_id`, updated on
-`role_assigned` / `role_removed` events (reverts to `Member` on removal).
-`get_role(state, workspace_id, user_id)` (`audit.rs:130`) reads it.
-
-`WabiStore::get_user_role(workspace_id, user_id)` (`engine/wabi_store.rs:144`)
-exposes this to the server; `LocalWabiStore` (in-memory test store) returns
-`Ok(None)` since it has no role tracking. This index is what makes `is_admin`
-and `has_role` O(1) and live, instead of a hardcoded constant.
+`AuditProjection` (`projections/audit.rs`) keeps the table `rbac_roles`, one row per
+workspace and user, and changes it with `role_assigned` and `role_removed` (back to
+`Member`). `WabiStore::get_user_role(workspace_id, user_id)` reads that one row, so
+`is_admin` and `has_role` are quick and see a change at once. `LocalWabiStore` (the store
+in memory for tests) returns `Ok(None)`: it knows no roles.
 
 ---
 

@@ -43,7 +43,7 @@ cargo build --locked --release -p wabi-server
 
 The server keeps running in that terminal and **prints nothing there**. Its log goes to `./logs/wabi-server.log.<date>` (set `WABI_LOG_DIR` to move it). Stop it with Ctrl+C. Run the checks below from a second terminal. Keeping it running after you log out (a systemd unit or similar) is not covered here yet.
 
-Secrets: first boot generates `<data_dir>/jwt_secret` and `<data_dir>/wabidb/root_key` (mode 0600) if no env var provides them. To manage secrets externally instead, export `WABI_JWT_KEY` (JWT_SECRET is a legacy alias) and `WABIDB_ROOT_KEY` (64 hex chars) — env always wins over the files. **Back the data dir up**: the root key is not recoverable, and losing it loses the data. Never add or change `WABIDB_ROOT_KEY` on a server that already has data: see [the wrong root key](BACKUP_AND_RECOVERY.md#the-wrong-root-key).
+Secrets: first boot generates `<data_dir>/jwt_secret` and `<data_dir>/wabidb/root_key` (mode 0600) if no env var provides them. To manage secrets externally instead, export `WABI_JWT_KEY` (JWT_SECRET is a legacy alias) and `WABIDB_ROOT_KEY` (64 hex chars) — env always wins over the files. **Back the data dir up**, the root key with it: your members' apps know the server by it. Never add or change `WABIDB_ROOT_KEY` on a server that already has data: see [the wrong root key](BACKUP_AND_RECOVERY.md#the-wrong-root-key).
 
 **Check:**
 ```bash
@@ -180,7 +180,7 @@ Also standard: run behind HTTPS (`Caddyfile.proxy` with `docker-compose.proxy.ym
 
 6. **Some proxies and tunnels drop WebSocket upgrades.** Caddy passes them on. If your app disconnects immediately behind another one, look for its WebSocket setting first, or set `transports: ['websocket', 'polling']` in the socket.io client. See `docs/NETWORKING.md`.
 
-7. **Back up the data dir — it holds the root key.** `data/wabi-server/wabidb/root_key` (auto-generated on first boot) encrypts the engine's stream keys. Losing it loses the data; it is not derivable from anywhere else. The whole `data/` directory is the backup unit.
+7. **Back up the data dir — it holds the database and the root key.** `data/wabi-server/wabidb/root_key` (made at the first start) is what your members' apps know the server by, and it cannot be made again ([what happens without it](BACKUP_AND_RECOVERY.md#the-wrong-root-key)). The whole `data/` directory is the backup unit.
 
 8. **Stale scripts in this repo are removed.** `scripts/setup.sh` and `docker-compose.bun.yml` are gone. The canonical paths are `docker-compose.yml` + optional `.env` (Docker) or bare cargo.
 

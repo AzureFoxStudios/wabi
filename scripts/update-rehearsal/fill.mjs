@@ -266,6 +266,7 @@ export async function fill(server, { messages = 2000, settings = true, say = () 
 	await toggle(owner, 'question'); await toggle(owner, 'several_files'); await toggle(owner, 'unpinned'); await toggle(owner, 'unpinned');
 	await P.member_03.ask('edit-message', { channelId: R.lobby, messageId: M.question.id, newText: 'Who brings the big cake?' }, 'message-edited', value => value.messageId === M.question.id, 'edit-error');
 	for (const [who, key] of [[P.member_03, 'deleted'], [P.member_02, 'deleted_with_file'], [P.moderator, 'removed_by_staff']]) await who.ask('delete-message', { channelId: R.lobby, messageId: M[key].id }, 'message-deleted', value => value.messageId === M[key].id, 'delete-error');
+	world.files.of_deleted_message.closed = true;
 	const react = async (who, key, emoji) => {
 		await who.ask('add-emoji-reaction', { channelId: R[M[key].room], messageId: M[key].id, ...emoji }, 'emoji-reaction-added', value => value.userId === who.id && value.messageId === M[key].id, 'reaction-error');
 	};
@@ -276,6 +277,7 @@ export async function fill(server, { messages = 2000, settings = true, say = () 
 	await big('of_deleted_room', owner, deleting, 'of-deleted-room.png', 'image/png', picture(6));
 	await owner.say(deleting, { type: 'file', text: 'Shared: of-deleted-room.png', fileUrl: world.files.of_deleted_room.url, fileName: 'of-deleted-room.png', fileSize: world.files.of_deleted_room.size });
 	await owner.remove(`/api/channels/${deleting}`); await owner.remove(`/api/channels/${R.deleted}`);
+	world.files.of_deleted_room.closed = true;
 
 	say('forum, wiki, projects, gallery, albums, boards, documents');
 	const thread = await P.member_01.post(`/api/forum/${R.forum}/threads`, { title: 'How deep do I plant?', body: 'Made-up question.', tags: ['garden', 'help'], category: 'questions' });

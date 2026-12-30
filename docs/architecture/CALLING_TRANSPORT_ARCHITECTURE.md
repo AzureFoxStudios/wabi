@@ -194,7 +194,7 @@ The relay name does **not** mean that microphone samples are persisted as
 WabiDB events. Call control uses the server's session/API/WebSocket machinery;
 live audio/video envelopes use authenticated Socket.IO rooms. The server
 maintains a bounded, ephemeral cache of initial Opus headers for late joiners.
-The event-sourced database remains responsible for persistent application
+The database remains responsible for persistent application
 state, not an append-only audio recording. Optional recording is separate.
 
 ## Direct-call route handshake (2026-11-29)

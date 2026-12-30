@@ -46,6 +46,8 @@ cargo test -p wabidb --features test-harness --lib    # also a process that stop
 cargo test -p wabi-server --test <the contract>       # what a user would notice
 ```
 
-How fast it is, from sending until everybody has it: `scripts/speed.mjs` against a release build,
-before and after, on a machine that does nothing else. `cargo bench -p wabidb` measures the engine
-alone.
+How long a message takes from sending until everybody has it, and what it costs the processor, the
+disk and memory: `node scripts/message-speed.mjs --server <release build>`, before and after in
+turns, on a machine that does nothing else. GitHub runs it with `--check`, which fails when a
+message writes too much to the disk or does not reach everybody. `cargo bench -p wabidb` measures
+the engine alone.

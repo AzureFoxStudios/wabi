@@ -63,7 +63,7 @@ The default host state lives under:
 
 Before the server becomes important, read [BACKUP_AND_RECOVERY.md](BACKUP_AND_RECOVERY.md) and take a baseline stopped-server backup.
 
-The WabiDB root key is part of the recovery boundary. Do not lose it or casually replace it.
+The WabiDB root key belongs in every backup. Do not lose or replace it: the apps of your members know this server by it.
 
 ## 4. Optional explicit configuration
 
@@ -274,7 +274,7 @@ Before a meaningful upgrade:
 6. log in and prove representative reads/writes;
 7. only then clean up the pre-upgrade backup.
 
-Do not assume a green process-liveness check means WabiDB application/replay is healthy; readiness is the stronger gate.
+A green liveness check does not mean that the database is healthy; readiness is the stronger gate.
 
 ### Before you stop the server
 

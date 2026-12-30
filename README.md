@@ -20,7 +20,7 @@ Wabi is under active development. See **[Project status](docs/PROJECT_STATUS.md)
 - **Lore project workspace** — file/history/review workflows and local-folder tooling around the optional external Lore backend.
 - **Customization** — themes, theme editing, animated/sprite emotes, pointer effects, and a local visual-effects host that does not require arbitrary JavaScript execution.
 - **Private access** — optional Tailcat-based access for desktop clients when a community should be reachable without opening a public inbound port or running a public domain.
-- **Self-contained core** — one Rust `wabi-server` binary serves the API, realtime layer, embedded SvelteKit frontend, and embedded event-sourced **WabiDB** storage engine. No external database service is required for the normal single-server deployment.
+- **Self-contained core** — one Rust `wabi-server` binary serves the API, realtime layer, embedded SvelteKit frontend, and **WabiDB**, its database: one SQLite file. No external database service is required for the normal single-server deployment.
 
 ### Current maturity
 
@@ -153,7 +153,7 @@ Important directories:
 | Path | Purpose |
 |---|---|
 | `core/crates/wabi-server/` | Authority server: Axum API, auth, Socket.IO/WebSocket, jobs/helpers |
-| `core/crates/wabidb/` | Embedded event-sourced storage engine and projections |
+| `core/crates/wabidb/` | The database: one SQLite file, and the projections that fill its tables |
 | `frontend/` | SvelteKit/Svelte 5 client and workspace UI |
 | `src-tauri/` | Native desktop shell |
 | `core/addons/` / `addons/` | Curated integrations and compatibility/sample addon material |
