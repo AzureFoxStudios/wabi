@@ -8,6 +8,7 @@
  */
 
 export type LeftOut = 'camera' | 'screen' | 'screen-sound';
+export const EVERYTHING: readonly LeftOut[] = ['camera', 'screen', 'screen-sound'];
 
 const ANSWER_MS = 3_000;
 /** So many missing answers, and none before: this server does not seem to know the question. */

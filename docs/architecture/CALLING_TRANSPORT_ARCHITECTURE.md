@@ -538,7 +538,7 @@ without LiveKit. One of them has no `RTCPeerConnection`, as the Linux app.
 ## Pictures over the relay, and a weak line (2026-12-30)
 
 Voices, pictures and chat share the one Socket.IO connection, and what is handed
-over leaves it in order. So a picture that goes out faster than the line carries
+over reaches the Authority in order. So a picture that goes out faster than the line carries
 it holds up every word behind it. The rule is: **the voice never waits for a
 picture.** On a line that gets weak a picture gets smaller, then it is one now
 and then, then there is none, and it comes back by itself.
@@ -555,6 +555,7 @@ and then, then there is none, and it comes back by itself.
 | `pictureWish.ts` | Asks the Authority to leave some out for this connection |
 | `pictureStreams.ts`, `pictureTrouble.ts` | What the screens show: the pictures, and why one is missing |
 | `thinVoice.ts` | Notices that the voices are too much for this line (next section) |
+| `inOrder.ts` | Puts the pieces of a voice in order before they are played |
 | `wabidbVideoLane.ts` | One lane for each call; puts all of this together |
 | `pictureWire.ts` | The messages |
 
@@ -573,7 +574,8 @@ trip, and then it comes in one go: that is one moment, and it changes nothing. A
 line that is late now and then without any picture on it may be a little later
 than that. And when every answer takes longer for three seconds, with no picture in
 the way, then the way itself has become longer: that is what counts as usual from
-then on, and the pictures grow quickly again. An Authority that never answers leaves
+then on, and the pictures grow quickly again. A picture of somebody else counts as in
+the way only when it was late itself. An Authority that never answers leaves
 only the queue of the browser to look at.
 
 **The line of whoever watches.** Every piece carries the clock of its sender
@@ -619,8 +621,9 @@ the Authority passes on nothing of theirs. So for them it leaves the pictures ou
 a room of two as well.
 
 **The sound of a shared screen** is as much as a voice and counts as a part of the
-picture: it stops while there is no room for it beside the smallest picture, and
-for somebody who does without pictures the Authority leaves it out as well.
+picture: it stops while there is no room for it beside the smallest picture, or when
+words are 0.7 seconds late because of it, and for somebody who does without pictures
+the Authority leaves it out as well.
 
 **Words in `wabidb-media`** that the Authority passes on as they are. An older app
 passes over them; one from late December 2026 reads the last two as "switched off":
@@ -639,12 +642,19 @@ passes over them; one from late December 2026 reads the last two as "switched of
 | `ended: true` with `source` and `goesOn` | It goes on in another shape: a phone was turned |
 | `ended: true` with `source` and `why: 'line'` | No room for it for now |
 
+What reaches the Authority in one go it may pass on in another order: each packet is
+a task of its own there. That happens after every lost packet. So each word about a
+picture carries `at` as well, and a piece that is older than the word that its picture
+ends counts for nothing. A piece of a voice that is ahead (`seq`) waits up to 0.1
+seconds for the ones before it.
+
 A full picture goes out when somebody asks, and for apps that cannot ask every 3
 seconds (camera), 8 (screen) or 30 (a screen on which nothing moves). On a weak
 line that takes longer, ten times as long as one full picture needs there.
 
 **Behind another tab** a page gets no animation frames and its timers come once a
-second. A worker gives the beat instead.
+second. A worker gives the beat instead. A shared screen is sent once a second there,
+because nobody may count what is new on it.
 
 What people see is in `wabidbPictureTrouble`: small, still, off, or nothing comes
 although the camera is on. The tile of a picture shows it in a few words. A screen
@@ -668,7 +678,7 @@ fit, whatever the pictures do. There the voices are packed **thin**:
 | Opus | the encoder's own choice, 20 ms frames | 13 kbit/s, for speech, 60 ms frames |
 | One packet | 40 ms | 120 ms |
 | With all its words on the line | about 15 kB a second | about 4 kB a second |
-| Pauses | go out like words | one packet a second |
+| Pauses | go out like words | one packet a second. The last one before a word goes out in the same packet as the word |
 
 `thinVoice.ts` decides that for a whole device, because all voices on its line wait
 in the same row: its own, and those of the others.
@@ -689,7 +699,9 @@ in the same row: its own, and those of the others.
   they would wait that long on the way out. The call then says "No signal right now",
   after three seconds when nothing comes and at once when nothing gets out. Whoever
   comes back is heard with what they say then. What the others said meanwhile waits at
-  the Authority (128 packets) and comes first.
+  the Authority (128 packets) and comes first. When words still wait as long after five
+  seconds, something big goes out over the same line, such as a file: then they go out
+  late, and are held back again after half a minute at the earliest.
 
 No word is lost at the change. The new encoder stands ready while the old one still
 sends, and takes over at the end of one of its pieces: on the own weak line at once,

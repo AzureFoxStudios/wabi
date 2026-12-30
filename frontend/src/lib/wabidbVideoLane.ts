@@ -26,7 +26,7 @@ import { setLocalPreview, setWabidbRemoteVideoStream, splitStreamKey, stableUser
 import { tellTrouble, troubledPictures } from './pictureTrouble';
 import { PictureViewer, PLENTY, type PictureOffer } from './pictureViewer';
 import { parseWabidbMediaEnvelope, WabidbVideoReassembler, type WabidbMediaEnvelope } from './pictureWire';
-import { PictureWish, type LeftOut } from './pictureWish';
+import { EVERYTHING, PictureWish, type LeftOut } from './pictureWish';
 import { VoicesOnTheirWay } from './pieceDelay';
 import type { VoiceShape } from './relayAudioCapture';
 import { voiceRoom, type VoiceRoom } from './thinVoice';
@@ -51,9 +51,9 @@ export interface WabidbVideoLaneConfig {
   onPaused?: (source: WabidbVideoSource, paused: boolean) => void;
   /** Nor for the sound of the own screen, which is as much as a voice (`soundWent`). */
   onScreenSound?: (paused: boolean) => void;
-  /** How the own voice goes out from now on. `inAPause`: it can wait until nobody speaks. */
+  /** How the own voice goes out, said again and again. `inAPause`: a change can wait until nobody speaks. */
   onVoice?: (shape: VoiceShape, inAPause: boolean) => void;
-  /** Nothing of it gets out just now, or it does again. */
+  /** Whether nothing of it gets out just now. */
   onVoiceStuck?: (stuck: boolean) => void;
   /** The one of this device, but for tests. */
   voices?: VoiceRoom;
@@ -120,12 +120,13 @@ const WEAK_FOR_MS = 60_000;
 /** The sound of a screen, and the smallest picture beside it. Once it had to stop it needs some more to come back. */
 const SOUND_NEEDS = SCREEN_SOUND + roomNeeded(STEPS.screen[STEPS.screen.length - 1]);
 const SOUND_COMES_BACK = 1.4;
+/** It fills a line just as well when the picture beside it stands still. When words are so late it has to wait. */
+const SOUND_IN_THE_WAY_MS = 700;
 /** The least that everybody else still gets when one person's line is weak: the text on a screen stays readable. */
 const FLOOR: Record<WabidbVideoSource, number> = { camera: roomFor(STEPS.camera[3]), screen: roomFor(STEPS.screen[2]) };
 /** And when the server can leave pictures out for that person alone: hardly less than on a good line. */
 const FLOOR_WITH_HELP: Record<WabidbVideoSource, number> = { camera: roomFor(STEPS.camera[1]), screen: roomFor(STEPS.screen[1]) };
 const least = (sources: readonly WabidbVideoSource[], floor: Record<WabidbVideoSource, number>) => sources.reduce((sum, source) => sum + floor[source], 0);
-const EVERYTHING: readonly LeftOut[] = ['camera', 'screen', 'screen-sound'];
 /** So often everybody hears which pictures there are: somebody may do without them, and know of none. */
 const SHOW_EVERY_MS = 10_000;
 
@@ -194,8 +195,8 @@ export class WabidbVideoLane {
   private readonly receivers = new Map<string, PictureReceiver>();
   private readonly viewer: PictureViewer;
   private readonly cameAt = new Map<string, number>();
-  /** When somebody said that a picture ends, for good or for now. */
-  private readonly endedAt = new Map<string, number>();
+  /** When somebody said that a picture ends, for good or for now, by this clock and by theirs. */
+  private readonly ended = new Map<string, { now: number; at?: number }>();
   /** Whose screens have a sound. */
   private readonly sounds = new Set<string>();
   private askedAt = -Infinity;
@@ -214,8 +215,6 @@ export class WabidbVideoLane {
   private readonly thinFor = new Map<string, number>();
   private pictureAt = -Infinity;
   private askedThin: number | null = null;
-  private shape: VoiceShape;
-  private stuck = false;
   /** The own screen has a sound, and it waits for more room. */
   private hasSound = false;
   private soundWaits = false;
@@ -228,7 +227,6 @@ export class WabidbVideoLane {
     this.line = lineOf(cfg.socket);
     this.viewer = new PictureViewer();
     this.voices = cfg.voices ?? voiceRoom;
-    this.shape = this.voices.thin ? 'thin' : 'full'; // so did the call begin
   }
 
   canSend(): boolean { return !this.closed && (this.cfg.canSend?.() ?? true); }
@@ -257,9 +255,11 @@ export class WabidbVideoLane {
     }, NEWCOMER_MS);
   }
 
+  /** A word about a picture says when it was, because the server may swap it with a piece of that picture. */
   private say(words: Partial<WabidbMediaEnvelope>): void {
     if (this.canSend()) this.socket.emit('wabidb-media', {
-      sessionId: this.sessionId, userId: this.userId, kind: 'video', seq: 0, payload: '', ended: true, ...words
+      sessionId: this.sessionId, userId: this.userId, kind: 'video', seq: 0, payload: '', ended: true,
+      ...(words.source && { at: Math.round(performance.now()) }), ...words
     });
   }
 
@@ -366,7 +366,7 @@ export class WabidbVideoLane {
       this.sayWhatCame(now);
       this.lookAtOthers(now);
       this.lookAtVoices(now);
-      this.lookAtSound();
+      this.lookAtSound(now);
     }
     if (now - this.lookedAt >= LOOK_EVERY_MS) {
       this.lookedAt = now;
@@ -408,7 +408,8 @@ export class WabidbVideoLane {
   }
 
   /** It goes on as long as there is room for a picture beside it. */
-  private lookAtSound(): void {
+  private lookAtSound(now: number): void {
+    if (this.sound && this.line.voicesLate() > SOUND_IN_THE_WAY_MS) this.room.look(now, 2, SOUND_NEEDS);
     // With more than two people it is there for all the others, whatever one of them has room for.
     const room = this.shared ? this.room.value : Math.min(this.room.value, this.limit ?? Infinity);
     const waits = this.hasSound && room < SOUND_NEEDS * (this.soundWaits ? SOUND_COMES_BACK : 1);
@@ -502,10 +503,9 @@ export class WabidbVideoLane {
     }
     voices.tryAgain(now, (bytes, back) => line.tryWith(bytes, back));
     const asked = [...this.thinFor.values()].some(until => until > now);
-    const shape = voices.thin || asked ? 'thin' : 'full';
     // On the own weak line every word counts, so it changes at once. For somebody else's it waits for a moment nobody hears.
-    if (shape !== this.shape) this.cfg.onVoice?.(this.shape = shape, shape === 'thin' && !voices.thin);
-    if (voices.stuck !== this.stuck) this.cfg.onVoiceStuck?.(this.stuck = voices.stuck);
+    this.cfg.onVoice?.(voices.thin || asked ? 'thin' : 'full', asked && !voices.thin);
+    this.cfg.onVoiceStuck?.(voices.stuck);
     tellTrouble(this, 'own:voice', silent > NO_SIGNAL_MS || voices.full ? 'gone' : null);
   }
 
@@ -539,19 +539,19 @@ export class WabidbVideoLane {
       : env.userId === this.userId;
     if (isSelf) return;
     this.diag.receiver.envelopesReceived++;
-    this.line.heard(!env.ended);
+    this.line.heard();
     const now = performance.now();
     if (env.ended) {
       this.hear(env, String(raw.senderSocket ?? env.userId), now);
       return;
     }
     const key = videoStreamKey(env.userId, env.source);
-    // What follows the word that this picture ends begins with a full one.
-    if (!env.keyFrame && this.overtaken(key, now)) return;
+    if (this.overtaken(key, now, env)) return;
     this.deaf = env.at === undefined;
     this.got.at = Math.max(this.got.at, env.at ?? 0);
     this.sayWhatCame(now);
-    this.viewer.piece(key, env.at, env.payload.length + PIECE_WORDS, now);
+    // Pictures that come on time keep nothing waiting: when the answers are late all the same, the way has become longer.
+    if (this.viewer.piece(key, env.at, env.payload.length + PIECE_WORDS, now) >= STRAINED_MS) this.line.heard(true);
     // While this one is left out it is only what was still under way.
     if (!this.cameAt.has(key) || !(this.viewer.away || this.viewer.leftOut.includes(env.source ?? 'camera'))) this.cameAt.set(key, now);
     this.pictureAt = now;
@@ -566,7 +566,7 @@ export class WabidbVideoLane {
    *  `from`: their connection. */
   voiceCame({ payload, source, userId, at }: Pick<WabidbMediaEnvelope, 'payload' | 'source' | 'userId' | 'at'>, from = userId): void {
     const now = performance.now(), bytes = payload.length + VOICE_WORDS;
-    this.line.heard(!!source);
+    this.line.heard();
     if (!this.stopListening) return;
     if (!source) {
       if (at !== undefined) {
@@ -586,7 +586,7 @@ export class WabidbVideoLane {
     if (env.source) {
       if (env.goesOn) return;
       const key = videoStreamKey(env.userId, env.source);
-      this.endedAt.set(key, now);
+      this.ended.set(key, { now, at: env.at });
       // Without this the last picture would stay on screen.
       if (!env.why) { this.forgetPicture(key); return; }
       // Only for now: it keeps its place, with a word in it.
@@ -617,8 +617,12 @@ export class WabidbVideoLane {
     }
   }
 
-  /** Maybe it was sent before the word that this picture ends. */
-  private overtaken(key: string, now: number): boolean { return now - (this.endedAt.get(key) ?? -Infinity) < OVERTAKEN_MS; }
+  /** Maybe it was sent before the word that this picture ends. An older app does not say when: there a new picture begins with a full one. */
+  private overtaken(key: string, now: number, piece?: WabidbMediaEnvelope): boolean {
+    const ended = this.ended.get(key);
+    if (!ended || now - ended.now >= OVERTAKEN_MS) return false;
+    return piece?.at === undefined || ended.at === undefined ? !piece?.keyFrame : piece.at <= ended.at;
+  }
 
   private receiverOf(key: string, env: WabidbMediaEnvelope): PictureReceiver {
     let receiver = this.receivers.get(key);

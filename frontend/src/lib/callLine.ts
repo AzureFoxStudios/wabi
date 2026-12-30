@@ -152,10 +152,11 @@ export class CallLine {
 		return Math.max(0, this.now() - Math.max(this.heardAt, due));
 	}
 
-	/** Something else came in over this line, so it is not dead. `picture`: something that can fill it. */
-	heard(picture = false): void {
+	/** Something else came in over this line, so it is not dead. `inTheWay`: a picture that had to wait, so an answer may have
+	 *  waited behind it. */
+	heard(inTheWay = false): void {
 		this.heardAt = this.now();
-		if (picture) this.othersAt = this.heardAt;
+		if (inTheWay) this.othersAt = this.heardAt;
 	}
 
 	/** How late the line is now and then without any picture on it. */
@@ -211,7 +212,7 @@ export class CallLine {
 		this.answered = true;
 		this.readUntil = mark.at;
 		this.heard();
-		const came = Math.max(0, mark.handed - this.arrived), quiet = mark.ahead <= 0 && this.othersAt < mark.at;
+		const came = Math.max(0, mark.handed - this.arrived), quiet = !mark.tried && mark.ahead <= 0 && this.othersAt < mark.at;
 		this.arrived += came;
 		this.trips = [...this.trips.slice(-2), trip];
 		const before = this.moments.at(-1);

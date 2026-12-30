@@ -173,6 +173,11 @@ class Way {
 		if (this.waiting.push({ bytes, run }) === 1) this.begin();
 		return true;
 	}
+	/** Something big goes over the same line from now on, and so many seconds of it wait in front of everything else. */
+	alsoCarries(seconds: number): void {
+		const piece = () => { this.send(this.rate / 20, piece); };
+		for (let i = 0; i < seconds * 20; i++) piece();
+	}
 	change(kilobits: number): void {
 		if (this.waiting.length) this.waiting[0].bytes -= this.rate * (now - this.since) / 1000;
 		this.rate = kilobits * 125;

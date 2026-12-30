@@ -294,7 +294,7 @@ describe('wabidb video lane receiver display path', () => {
 		const sender = new WabidbVideoLane({ sessionId: 'channel:c1', userId: '6', socket: { emit: (_event: string, data: any) => sent.push(data) } });
 		await sender.startLocalVideo('screen', { getTracks: () => [{ stop() {} }] } as any);
 		sender.stopLocalVideoSource('screen');
-		expect(sent).toEqual([{ sessionId: 'channel:c1', userId: '6', kind: 'video', source: 'screen', seq: 0, payload: '', ended: true }]);
+		expect(sent).toEqual([{ sessionId: 'channel:c1', userId: '6', kind: 'video', source: 'screen', seq: 0, payload: '', ended: true, at: expect.any(Number) }]);
 		// A second one that replaces the first is no end: the picture just goes on.
 		await sender.startLocalVideo('screen', { getTracks: () => [{ stop() {} }] } as any);
 		await sender.startLocalVideo('screen', { getTracks: () => [{ stop() {} }] } as any);
@@ -329,11 +329,12 @@ describe('wabidb video lane receiver display path', () => {
 
 	test('voices go out thin for whoever asked, and this end asks for thin ones when its own line is weak', async () => {
 		const told: any[] = [], sent: any[] = [], voices = { thin: false, stuck: false, look() {}, tryAgain() {} };
-		let silent = 0;
+		let silent = 0, voice = 'full', held = false; // it is said again and again, only a change counts
 		const laneFor = (shared: boolean) => {
 			const lane = new WabidbVideoLane({ sessionId: 'channel:c1', userId: '2', shared: () => shared, voices: voices as any,
 				socket: { id: 'sock-self', emit: (_event: string, { voice }: any) => { if (voice) sent.push(voice); } },
-				onVoice: (shape, inAPause) => told.push(inAPause ? `${shape} in a pause` : shape), onVoiceStuck: (stuck) => told.push({ stuck }) });
+				onVoice: (shape, inAPause) => { if (shape !== voice) told.push(inAPause ? `${shape} in a pause` : shape); voice = shape; },
+				onVoiceStuck: (stuck) => { if (stuck !== held) told.push({ stuck }); held = stuck; } });
 			Object.assign((lane as any).line, { silent: () => silent, heard: () => { silent = 0; } });
 			return lane;
 		};
@@ -495,6 +496,17 @@ describe('a weak line in a call', () => {
 		expect(shows()).toEqual([]);
 		during(2);
 		expect(shows()).toEqual(['camera,screen']);
+	});
+
+	test('a piece that the server swapped with the word that its picture ends does not bring it back, and the next picture does', () => {
+		const { comes, hears } = inTheRoom(), there = () => get(wabidbRemoteVideoStreams).has('user-3:camera');
+		comes('3', 'camera', 500);
+		expect(there()).toBe(true);
+		hears('3', { source: 'camera', at: 520 });
+		comes('3', 'camera', 515);
+		expect(there()).toBe(false);
+		comes('3', 'camera', 530);
+		expect(there()).toBe(true);
 	});
 
 	test('in a call of two a picture that begins while there is no room for any gets its word too', async () => {

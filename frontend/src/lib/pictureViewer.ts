@@ -11,7 +11,7 @@
  * screen counts as a part of its picture.
  */
 import { Allowance, roomNeeded, STEPS } from './pictureBrake';
-import type { LeftOut } from './pictureWish';
+import { EVERYTHING, type LeftOut } from './pictureWish';
 import { PieceDelay } from './pieceDelay';
 
 /** Nobody's pictures take more than this: there is no limit. */
@@ -50,7 +50,6 @@ const FORGET_AFTER_MS = 300_000;
 /** Pictures that may come: they need so many bytes a second at least, and `without` is what the server leaves out. */
 export interface PictureOffer { need: number; without: readonly LeftOut[] }
 const JUST_SMALL: readonly PictureOffer[] = [{ need: LEAST, without: [] }];
-const NO_PICTURES: readonly LeftOut[] = ['camera', 'screen', 'screen-sound'];
 /** Not even the last offer has room. */
 const NONE = Infinity;
 
@@ -94,21 +93,22 @@ export class PictureViewer {
 	get away(): boolean { return this.holding && this.at === NONE; }
 
 	/** What this person does without now. */
-	get without(): readonly LeftOut[] { return this.holding ? NO_PICTURES : this.leftOut; }
+	get without(): readonly LeftOut[] { return this.holding ? EVERYTHING : this.leftOut; }
 	/** The same, but for the moment in which nothing comes until the line is free. */
 	get leftOut(): readonly LeftOut[] { return this.offer.without; }
 
 	private get choice(): readonly PictureOffer[] { return this.offers ?? JUST_SMALL; }
 	private get offer(): PictureOffer { return this.choice[Math.min(this.at, this.choice.length - 1)]; }
 
-	/** A piece of a picture. `key`: which one; `at`: its sender's clock, which older apps do not say. */
-	piece(key: string, at: number | undefined, bytes: number, now: number): void {
+	/** A piece of a picture. `key`: which one; `at`: its sender's clock, which older apps do not say. Says how late it came:
+	 *  when nobody knows, it may have waited for any time. */
+	piece(key: string, at: number | undefined, bytes: number, now: number): number {
 		this.came.push({ at: now, bytes, voice: false });
 		this.cameAt = now;
-		if (at === undefined) return;
+		if (at === undefined) return Infinity;
 		let delay = this.delays.get(key);
 		if (!delay) this.delays.set(key, delay = new PieceDelay());
-		delay.came(at, now);
+		return delay.came(at, now);
 	}
 
 	/** A piece of the sound of a shared screen. */

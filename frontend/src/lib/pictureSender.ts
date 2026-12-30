@@ -224,10 +224,13 @@ export class PictureSender {
 		if (!step || !this.video || !this.encoder || !this.host.canSend()) return;
 		if (now - this.takenAt < (1000 / step.fps) * 0.9 && !this.fullWanted) return;
 		const isNew = this.hasNew(now);
-		if (isNew) {
+		if (isNew === 'maybe' && this.source === 'screen') {
+			// Worth a look. But it does not begin anew to get sharp, and is no reason for a full picture.
+			this.sharpen = Math.max(this.sharpen, 1);
+			if (this.sharpen === 1) this.again = false;
+		} else if (isNew) {
 			this.fresh = true;
-			// Maybe new: that is worth a look, but it does not begin anew to get sharp.
-			if (isNew !== 'maybe') this.sharpen = this.source === 'screen' ? SHARP_AFTER : 0;
+			if (this.source === 'screen') this.sharpen = SHARP_AFTER;
 		}
 		const sinceFull = now - this.fullAt;
 		if (sinceFull > this.fullPause(this.fresh ? FULL_EVERY_MS[this.source] : STILL_FULL_EVERY_MS, 10) || (this.asked && sinceFull > this.fullPause(1_000, 2))) this.fullWanted = true;
