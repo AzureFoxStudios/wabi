@@ -281,7 +281,7 @@ their AIs can pass work to the GPT sessions there. Both come from T3 Code, which
 the owner has paused all of them, there is no computer. Each member has one. The owner sees it in Server Center › AI, as
 "joey's computer", and can pause or retire it. It ends with the member's last AI, and after that needs a new approval. The server owner can connect
 their own computer without an approved AI. Only the account made this way can report as the computer: a program that was
-connected through an **Other** invite instead has to be connected once more, here.
+connected through an **Other** invite instead has to be connected once more, here, and gets its rooms ticked again.
 
 The member's AIs, their own and the shared ones they signed in to, then have these tools:
 

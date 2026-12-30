@@ -2629,7 +2629,7 @@ async fn with_bridge() -> (Rooms, String, String) {
     let r = rooms().await;
     let (id, bot) = r.w.server_connection_of("other").await;
     r.w.room_access(bot, &r.forum, true).await;
-    r.w.state.member_ais.add_computer(r.w.member, "member-computer", bot, true, &Default::default()).unwrap().unwrap();
+    r.w.state.member_ais.add_computer(r.w.member, "member-computer", bot, true, &Default::default()).unwrap().ok().unwrap();
     let (_, tokens) = r.w.sign_in(&id).await;
     (r, id, tokens["access_token"].as_str().unwrap().to_owned())
 }
@@ -2724,7 +2724,10 @@ async fn only_the_members_own_ais_and_screen_see_their_computer() {
     // An AI cannot pass for the computer, and is not offered the bridge's call.
     assert!(r.refused("sync_computer", &computer(json!([]))).await.contains("own computer reports here"));
     // The same for a program that the member connected in the same way under another account.
-    let (other, _) = r.w.server_connection_of("other").await;
+    let (status, made) = r.w.proven(Method::POST, "/api/ai-connections/server", json!({"app": "other", "origin": ORIGIN, "name": "helper"})).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let other = made["id"].as_str().unwrap().to_owned();
+    assert_ne!(other, id);
     let (_, tokens) = r.w.sign_in(&other).await;
     let (_, answer) = r.w.rpc(&other, tokens["access_token"].as_str().unwrap(), "tools/call", json!({"name": "sync_computer", "arguments": computer(json!([]))})).await;
     assert!(answer["result"]["isError"] == json!(true) && answer.to_string().contains("own computer reports here"), "{answer}");
