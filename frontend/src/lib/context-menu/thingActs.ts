@@ -8,6 +8,7 @@ import { closedToOthers } from '$lib/tunnelDoor';
 import { addressForBrowser } from '$lib/tailcatConnection';
 import { hasShareSheet, shareOutAndSay } from '$lib/share/shareOut';
 import { copyToClipboard } from '$lib/shareToChannel';
+import { realUrl } from '$lib/fileLinks/uploadLinks';
 import { fileName } from './fileName';
 import type { Act, ThingWorld } from './thingItems';
 
@@ -50,12 +51,20 @@ export async function downloadThing(name: string, bytes: () => Blob | Promise<Bl
 	}
 }
 
+/** The whole address of a stored file: an upload is kept as `/uploads/…`, and only with its server in front can it get a signed link. */
+async function wholeAddress(url: string): Promise<string> {
+	const address = realUrl((await import('$lib/privacy/remoteMedia')).resolveAttachmentUrl(url).url);
+	if (!address) throw new Error('No address');
+	return address;
+}
+
 /** The bytes of a stored file, through its signed link, and opened when it came sealed. */
 export async function storedFile(url: string, sealed?: { channelId: string; encryption: Parameters<typeof import('$lib/e2ee')['decryptAttachmentBlob']>[2] } | null): Promise<Blob> {
+	url = realUrl(url);
 	if (url.startsWith('data:')) return insideBytes(url);
 	if (url.startsWith('blob:')) return (await fetch(url)).blob();
-	const [{ resolveAttachmentUrl }, { fetchUpload }] = await Promise.all([import('$lib/privacy/remoteMedia'), import('$lib/fileLinks/fetchSigned')]);
-	const response = await fetchUpload(resolveAttachmentUrl(url).url);
+	const [address, { fetchUpload }] = await Promise.all([wholeAddress(url), import('$lib/fileLinks/fetchSigned')]);
+	const response = await fetchUpload(address);
 	if (!response.ok) throw new Error(`File not available (${response.status})`);
 	const blob = await response.blob();
 	return sealed ? (await import('$lib/e2ee')).decryptAttachmentBlob(sealed.channelId, blob, sealed.encryption) : blob;
@@ -63,9 +72,10 @@ export async function storedFile(url: string, sealed?: { channelId: string; encr
 
 /** The browser saves a stored file by itself and shows how far it is; only what it cannot read goes through the page. */
 export async function downloadStored(name: string, url: string, sealed?: Parameters<typeof storedFile>[1]): Promise<unknown> {
+	url = realUrl(url);
 	if (sealed || /^(?:data|blob):/.test(url)) return downloadThing(name, () => storedFile(url, sealed));
 	try {
-		return await (await import('$lib/fileLinks/takeFile')).downloadFile(url, fileName(name, '', url));
+		return await (await import('$lib/fileLinks/takeFile')).downloadFile(await wholeAddress(url), fileName(name, '', url));
 	} catch (error) {
 		console.warn('[thing] download failed', error);
 		say('thing_menu.download_failed');

@@ -4,6 +4,7 @@
 // Real server, the app of this checkout. WABI_SMOKE_SCREENSHOTS names a folder for pictures.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
 
@@ -207,6 +208,27 @@ try {
 		await page.getByRole('menuitem', { name: 'Add to favorites' }).click();
 		await page.locator('[role=menu]').waitFor({ state: 'detached' });
 		assert.ok(await page.locator('.composer .emoji-picker').isVisible(), 'the picker stays open');
+		await page.context().close();
+	});
+
+	// Forum files and pictures of reviews are kept as `/uploads/…`, without their server. Last on this
+	// server with a mouse: from here on every file needs a signed link.
+	await right('a download where files need a signed link', async () => {
+		const form = new FormData();
+		form.append('file', new Blob([picture], { type: 'image/png' }), 'heron.png');
+		const kept = await fetch(`${app.server.origin}/api/upload`, { method: 'POST', headers: { Authorization: `Bearer ${owner.token}` }, body: form }).then((answer) => answer.json());
+		const path = new URL(kept.fileUrl, app.server.origin).pathname;
+		assert.match(path, /^\/uploads\/.+\.png$/);
+		const { status, body } = await api('/admin/policies/upload_links', { token: owner.token, headers: { 'x-stepup-token': await api.stepup(owner.token) }, body: { plainLinksWork: false } });
+		assert.equal(status, 200, JSON.stringify(body));
+		assert.ok(!(await fetch(`${app.server.origin}${path}`)).ok, 'the plain address is closed');
+		const page = await open(await app.device({ deviceScaleFactor: 1 }));
+		const [file] = await Promise.all([
+			page.waitForEvent('download', { timeout: 15_000 }),
+			page.evaluate(async (path) => (await import('/src/lib/context-menu/thingActs.ts')).downloadStored('A heron', path), path)
+		]);
+		assert.equal(file.suggestedFilename(), 'A heron.png');
+		assert.deepEqual(await readFile(await file.path()), picture);
 		await page.context().close();
 	});
 
