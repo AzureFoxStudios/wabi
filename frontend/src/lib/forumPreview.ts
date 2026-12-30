@@ -1,3 +1,4 @@
+import { veiled } from './hiddenWords';
 import { stripHtmlTags } from './stripHtmlTags';
 /** Automatic file previews are deliberately small, text-only, and escaped by Svelte. */
 export function canPreviewLoreText(path: string, bytes: number): boolean {
@@ -22,8 +23,7 @@ export function wikiCardExcerpt(body: string): string {
 
 /** A post or page as plain words on one line: no Markdown marks, link targets, table rules or list dashes, and nothing a spoiler hides (the marks `markdown.ts` reads). */
 export function plainWords(body: string): string {
- const words = body
-  .replace(/\|\|.+?\|\|/g,'•••')
+ const words = veiled(body)
   .replace(/!\[[^\]]*\]\([^)]*\)/g,'')
   .replace(/\[\[(?:[^\]|\n]*\|)?([^\]\n]+)\]\]/g,'$1')
   .replace(/\[([^\]]+)\]\([^)]*\)/g,'$1')

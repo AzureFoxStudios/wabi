@@ -1,5 +1,6 @@
 import type { WikiPage } from './wikiStore';
 import { clip, plainWords } from './forumPreview';
+import { veiled } from './hiddenWords';
 import { voiceModeratorOutranks } from './voiceModerationRank';
 
 export interface WikiTreeNode {
@@ -306,7 +307,7 @@ export function searchWikiPages(pages: WikiPage[], query: string, excerptRadius 
 		let passage = plainWords(page.body);
 		let pos = needle ? passage.toLowerCase().indexOf(needle) : 0;
 		if (pos < 0) {
-			const source = page.body.replace(/\|\|.+?\|\|/g, '•••');
+			const source = veiled(page.body);
 			pos = source.toLowerCase().indexOf(needle!);
 			if (pos >= 0) passage = source;
 		}
