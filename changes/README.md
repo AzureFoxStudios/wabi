@@ -29,13 +29,42 @@ Only what whoever runs a server has to do or know: before updating, before going
 | `kind` | `new`, `better` or `fixed` |
 | `area` | Where in Wabi, in one or two words |
 | `pr` | Optional: `464` or `464, 473` |
-| `picture`, `picture-text` | Optional: a webp, png or jpg in the same folder, 400 KB at most, and what it shows |
+| `picture`, `picture-text` | When people can see the change: a webp, png or jpg in the same folder, 400 KB at most, and what it shows. [One command takes it](#its-picture) |
 | `headline` | Optional, for up to four notes of an update: a few words, 40 characters at most. The note goes on top, large and with its picture. The text goes on from the headline and does not say it again |
 | `## Hosts` | Optional. Owners and admins see it in the app, and it is in the GitHub text. The room does not get it |
 
 **The words.** Say what somebody can do now, or what stopped being broken. Name the thing. One to three short sentences, no file names, no "improved" without what. Limits and privacy facts have to be true. A change only hosts notice has nothing above `## Hosts`.
 
 **Nothing to tell?** Then a commit message says why, on a line of its own: `Nothing to tell: only moves code`. GitHub asks for one of the two when a pull request changes the app.
+
+## Its picture
+
+Every change people can see brings its own picture. One command takes it, in the real app, with made-up people and what they made up:
+
+```bash
+node scripts/changes.mjs picture crt-slider
+```
+
+1. The first time it writes `crt-slider.mjs` beside the note. Say in there how to get to what changed, and give back the part that changed, not the whole app. These are the steps for the picture of `2026-12-30/project-calendar`:
+
+   ```js
+   export default async ({ page, open }) => {
+   	await open.project('Calendar');
+   	return page.locator('.pcal');
+   };
+   ```
+
+2. Run it again and look at `crt-slider.webp`.
+3. Put the two lines it prints into the note, and commit the note, the steps and the picture. With the steps anybody takes the same picture again later, after a redesign for example.
+
+| | |
+|---|---|
+| `open.room('general')`, `open.chat('Nora Ellis')`, `open.settings('Appearance')` … | The ways to the screens; all of them are in `frontend/scripts/pictures/screens.mjs`. A wrong name gets the right ones as an answer |
+| `--phone`, `--theme aero` | Tries it on a phone or in another theme and leaves the picture of the note alone |
+| `--before` | Puts the same place in the older version beside it, for a change that is easier to get that way |
+| `export const look = { phone: true, before: '4c13ca81c' }` | The same for good, in the steps. There are also `theme`, `as: 'mira'` (she runs the server), `width`, `height` and `margin` |
+
+If it gets stuck, it leaves a picture of where, and the words on that page. It needs a browser (`npx playwright install chromium` in `frontend/`) and a server. The server comes from GitHub, which builds one for every pull request, with its changes in the Rust code: sign in with `gh auth login` once. Not on Linux x64? Build one and name it: `WABI_SMOKE_SERVER_BINARY=target/debug/wabi-server`.
 
 ## Going live
 
@@ -50,6 +79,20 @@ A second update on one day is `2026-12-28-2`. `release.json` in the folder holds
 
 Pick the headlines now, when it is clear what stands out, and give each a picture. A picture for the whole update is `cover.webp` (or png, jpg) in the folder.
 
-After the update, `node scripts/changes.mjs print --for room` prints the post and names its pictures. An announcement channel shows it as a card, and **Read it all** opens the rest in the Reader. Attach the pictures in the printed order and under the printed names: the card puts a picture at the line it is named after. A person agrees before it is posted.
+## Telling people
+
+On the testing server, once `/api/public/build-info` names the new commit:
+
+| What went live | What people get |
+|---|---|
+| Only small fixes, no headline | Nothing in the room. What's new has them |
+| At least one headline | One post in Wabi Updates within the hour, without asking first |
+| A numbered version (0.9 and later) | The big page: an opening picture, one section per part of Wabi, every change people can see with its own picture, the part for hosts, the downloads. The same text on GitHub. The post in the room is the short form and leads there |
+| Something broke and people felt it | Two or three honest lines: what, since when, whether anything was lost, that it is fixed |
+| A planned restart | Only the "going down" notice (`scripts/going-down.sh`) |
+
+Several updates on one day get one post for all of them, not one each.
+
+`node scripts/changes.mjs print --for room` prints the post and names its pictures. An announcement channel shows it as a card, and **Read it all** opens the rest in the Reader: at most four headlines and about 2,000 characters, the rest is behind that button. Attach the pictures in the printed order and under the printed names: the card puts a picture at the line it is named after. Read the channel before and after. It keeps its posts forever.
 
 Notes start on 27 December 2026. Older changes are in the Git history.

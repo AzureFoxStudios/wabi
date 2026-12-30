@@ -82,7 +82,7 @@ jobs:
       # web app, so only `node scripts/check.mjs` runs it.
       - name: Tests of the Node scripts and of the service worker
         run: |
-          node --test scripts/tests/agent-inbox.test.mjs scripts/tests/agent-settled.test.mjs scripts/tests/changes.test.mjs \
+          node --test scripts/tests/agent-inbox.test.mjs scripts/tests/agent-settled.test.mjs scripts/tests/changes.test.mjs scripts/tests/change-picture.test.mjs \
             scripts/tests/desktop-host-evidence.test.mjs scripts/tests/revocable-media-sw.test.mjs \
             scripts/tests/turn-credential-lifetime-proof.test.mjs
 
