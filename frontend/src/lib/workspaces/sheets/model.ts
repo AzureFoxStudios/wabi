@@ -83,7 +83,7 @@ export function setCell(data:Y.Map<unknown>,sheetId:string,row:string,column:str
     data.doc!.transact(()=>ops.set(id,version),origin);
 }
 /** `keep`: what is known already and carries along; `input` is its text. */
-export interface Change extends CellTarget{input:string;keep?:Pick<CellVersion,'expression'|'cached'|'imported'>;}
+export interface Change extends CellTarget{input:string;keep?:Pick<CellVersion,'expression'|'literal'|'cached'|'imported'>;}
 /** Cells that travel together. A big paste goes out in steps, because a weak line can't carry it in one piece. */
 const STEP=200;
 /** Preflight the whole batch: Yjs transactions do not roll back thrown errors. */

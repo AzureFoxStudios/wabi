@@ -29,6 +29,14 @@ export const THINGS: Record<Exclude<SheetRule, 'functions'>, string> = {
 const shared = new WeakMap<Y.Map<unknown>, Takes>();
 /** From now on only what the server takes goes into this workbook. */
 export function limitTo(data: Y.Map<unknown>, takes: Takes): void { shared.set(data, takes); }
+export function limitLike(data: Y.Map<unknown>, other: Y.Map<unknown>): void { if (shared.has(other)) shared.set(data, shared.get(other)!); }
+/** The server takes 12 MB and 300,000 values, the history included (`walk` in workspace_crdt.rs). Some room is left to go on writing. */
+export function fitsServer(data: Y.Map<unknown>): boolean {
+    if (Y.encodeStateAsUpdate(data.doc!).byteLength > 11 * 1024 * 1024) return false;
+    let count = 0;
+    const walk = (value: unknown): boolean => ++count <= 290_000 && (typeof value !== 'object' || value === null || Object.values(value).every(walk));
+    return walk(data.toJSON());
+}
 
 function need(data: Y.Map<unknown>, rule: SheetRule, name = ''): void {
     if (!shared.has(data)) return;

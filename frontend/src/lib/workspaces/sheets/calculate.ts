@@ -6,7 +6,7 @@
  * thousand rows, typed from the bottom up) would be too deep for the browser that way, so past a
  * certain depth the needed cell goes on a list of its own and the asking cell starts again later.
  */
-import { heads, literal, FormulaError, type Expr, type Ref, type Scalar, type WorkbookSnapshot } from './formula';
+import { heads, literal, onlyText, FormulaError, type Expr, type Ref, type Scalar, type WorkbookSnapshot } from './formula';
 import { ARITY, MAX_TEXT, dateDif, dateToSerial, formatText, hasWildcard, parseIsoDate, parseNumberText, serialToDate, shiftMonths, weekday, wildcardFind } from './formulaFunctions';
 import { TINY, roundTo, sameNumber, seen } from './numbers';
 import { EXCEL_ERRORS, Fault, Sum, add, compare, condition, fail, finite, floor, holds, lookedFor, number, plain, power, remainder, sameKind, text, truth, typedNumber, type Item, type Wanted } from './values';
@@ -62,12 +62,6 @@ class Later {
 	constructor(readonly cell: number) {}
 }
 
-/**
- * A CSV file came in with every column as text, so its numbers are texts too. An Excel file knows the difference:
- * it has numbers of its own or formulas, and what is text in there is meant.
- */
-const onlyText = (sheet: WorkbookSnapshot['sheets'][number]) =>
-	!Object.values(sheet.cells).some((versions) => versions.some(({ imported, literal: kept, input }) => imported && (typeof kept === 'number' || typeof kept === 'boolean' || (kept === undefined && input.startsWith('=')))));
 /** `now` only feeds TODAY and NOW and is read once, so one calculation never sees two dates. */
 export function calculate(book: WorkbookSnapshot, now?: Date): Calculation {
 	const pages = new Map<string, Page>();

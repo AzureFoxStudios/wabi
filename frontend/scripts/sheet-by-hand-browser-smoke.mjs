@@ -17,6 +17,7 @@ async function drag(page, from, to) {
 	await page.mouse.move(...await middle(page, to), { steps: 4 });
 	await page.mouse.up();
 }
+const empties = async (page, name) => { const place = await cell(page, name).elementHandle(); await page.waitForFunction((node) => node.textContent.trim() === '', place); };
 const tool = (page, name) => page.getByRole('button', { name, exact: true });
 const sort = async (page, entry) => { await page.getByRole('button', { name: /^Sort my view/ }).click(); await page.getByRole('menuitemradio', { name: entry }).click(); };
 /** The numbers beside the rows somebody sees. */
@@ -102,6 +103,32 @@ try {
 	await shows(page, 'C3', 'after');
 	assert.equal(await page.locator('.sheet-notice').count(), 0);
 	console.log('- the chosen entry goes into its own cell');
+
+	// ---- Two entries can't travel as one ----
+	await file('Both', { A1: '1', B2: ['12', '13'] });
+	await shows(page, 'B2', '#CONFLICT!');
+	await choose(page, 'B2'); await page.keyboard.press('Control+x');
+	await page.getByText('Two people wrote in one of these cells at once').waitFor();
+	await app.picture(page, 'cut-conflict');
+	await page.locator('.sheet-notice').getByRole('button', { name: '12', exact: true }).click();
+	await shows(page, 'B2', '12');
+	await choose(page, 'B2'); await page.keyboard.press('Control+x');
+	await choose(page, 'D4'); await page.keyboard.press('Control+v');
+	await shows(page, 'D4', '12');
+	await empties(page, 'B2');
+	console.log('- a cell with two entries is not cut before one is chosen');
+
+	// ---- Cut and put down in the same place ----
+	await file('Same place', { A1: '7', B1: '=A1+1', C1: '=B1*2' });
+	await choose(page, 'A3'); await page.keyboard.type('5'); await page.keyboard.press('Enter');
+	await shows(page, 'A3', '5');
+	await page.waitForTimeout(1000);
+	await drag(page, 'A1', 'B1'); await page.keyboard.press('Control+x'); await page.keyboard.press('Control+v');
+	await page.waitForTimeout(1000);
+	await page.keyboard.press('Control+z');
+	await empties(page, 'A3');
+	await shows(page, 'C1', '16');
+	console.log('- cells put down where they came from have not moved');
 
 	// ---- What a color rule covers, by the sheet’s own rows ----
 	await file('Colors', list);
