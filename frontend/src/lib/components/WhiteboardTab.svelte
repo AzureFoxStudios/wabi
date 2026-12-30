@@ -7,8 +7,8 @@
 		getChannelBoardId,
 		type WhiteboardPresenceUser
 	} from '$lib/whiteboard/boardTypes';
-	import { boardFlowRuns, createSyncSession, boardSyncError, boardSyncReady, emitFlowRun, type SyncSession } from '$lib/whiteboard/boardSync';
-	import { boardStore, boardState, elements, policy, selection } from '$lib/whiteboard/boardStore';
+	import { boardFill, boardFlowRuns, boardRefused, createSyncSession, boardSyncError, boardSyncReady, emitFlowRun, tryBoardAgain, type SyncSession } from '$lib/whiteboard/boardSync';
+	import { boardStore, boardState, elements, isDirty, policy, selection } from '$lib/whiteboard/boardStore';
 	import { generateElementId } from '$lib/whiteboard/elementTypes';
 	import { isFlowNode, readFlowMap } from '$lib/whiteboard/flowMap';
 	import { createFlowPlayer, type FlowPlayer } from '$lib/whiteboard/flowPlayer';
@@ -61,11 +61,8 @@
 	let exportBusy = false;
 	let errorTimer: ReturnType<typeof setTimeout> | null = null;
 
-	/** Show a transient error banner that auto-clears after a few seconds
-	 *  (socket whiteboard:error events can otherwise linger behind the
-	 *  toolbar and read as a stuck red bar). Identical messages inside the
-	 *  display window are swallowed — one failure surfaces once, not per
-	 *  rejoin/patch attempt. */
+	/** Show a transient error banner that auto-clears after a few seconds.
+	 *  Identical messages inside the display window are swallowed. */
 	let lastErrorMessage = '';
 	function showTransientError(message: string): void {
 		if (message === lastErrorMessage && errorMessage !== '') return;
@@ -83,6 +80,8 @@
 	let syncReady = false;
 	/** How many things this person and somebody else both changed while the connection was away. */
 	let keptBoth = 0;
+	/** How full, in percent, the board was when this person last closed the notice about it. */
+	let fillSeen = 0;
 	let mounted = false;
 	let activeChannelId = '';
 	let activeChannel: { id: string; name: string; type?: string } | null = null;
@@ -107,14 +106,21 @@
 
 	const isDesktopClient = isTauriRuntime();
 
-	$: boardSyncErrorText = $boardSyncError;
-	$: desktopRequired = !!boardSyncErrorText && boardSyncErrorText.includes('desktop-only');
+	/** Why the server does not open a board or does not take what is drawn, by its code. With those `FOR_GOOD` trying again changes nothing. */
+	const WHY: Record<string, string> = {
+		RESTRICTED: 'restricted', RULES_REQUIRED: 'rules', UNAUTHORIZED: 'no_access', ACCESS_DENIED: 'no_access',
+		READ_ONLY: 'look_only', ANNOUNCEMENT_STAFF_ONLY: 'staff', ENCRYPTED_CONVERSATION: 'encrypted'
+	};
+	const FOR_GOOD = ['READ_ONLY', 'ANNOUNCEMENT_STAFF_ONLY'];
+	$: why = (code: string) => $_(`wb.why_${WHY[code] ?? 'failed'}`);
+
+	$: desktopRequired = $boardSyncError === 'DESKTOP_REQUIRED';
 	$: roleCanDraw = boardRoleAllowsDrawing($policy, $currentUser)
 		&& !composerPostingBlocked($channels.find((channel) => channel.id === channelId)?.type, $currentUser?.highestRole);
-	$: readOnly = !roleCanDraw || !isDesktopClient && (($policy?.writeAccess === 'desktop') || (!!boardSyncErrorText && boardSyncErrorText.includes('read-only')));
-	// The sync store carries real failures. Surface them in the banner unless they are
-	// the desktop/read-only gates (those render their own full-screen UI).
-	$: syncErrorToShow = !desktopRequired && boardSyncErrorText && !boardSyncErrorText.includes('read-only') ? boardSyncErrorText : '';
+	$: desktopToDraw = !isDesktopClient && $policy?.writeAccess === 'desktop';
+	$: readOnly = !roleCanDraw || desktopToDraw || $boardSyncError === 'READ_ONLY';
+	/** The board says that it fills up twice: early, and shortly before the end. */
+	$: almostFull = [95, 80].find((percent) => $boardFill * 100 >= percent) ?? 0;
 
 	$: selectedStrokeCount = (() => {
 		const sel = $selection;
@@ -184,6 +190,7 @@
 		movedAt.clear();
 		syncReady = false;
 		keptBoth = 0;
+		fillSeen = 0;
 		errorMessage = '';
 	}
 
@@ -260,10 +267,6 @@
 					syncReady = true;
 				}
 				errorMessage = '';
-			},
-			onError(payload) {
-				// That one is put right without anybody having to know.
-				if (payload.code !== 'VERSION_CONFLICT') showTransientError(payload.message || 'Whiteboard error');
 			}
 		});
 	}
@@ -334,8 +337,10 @@
 		const strokes = selectedForRecognition;
 		const trimmed = editedLatex.trim();
 		if (strokes && strokes.length > 0 && trimmed) {
-			boardStore.deleteElements(strokes.map((s) => s.id));
-			boardStore.addElement(buildMathElementFromRecognition(strokes, trimmed));
+			boardStore.asOneStep(() => {
+				boardStore.deleteElements(strokes.map((s) => s.id));
+				boardStore.addElement(buildMathElementFromRecognition(strokes, trimmed));
+			});
 		}
 		clearRecognition();
 	}
@@ -398,7 +403,7 @@
 				{/each}
 				{#if boardParticipantOverflow > 0}<span class="wb-person wb-person--more">+{boardParticipantOverflow}</span>{/if}
 			</span>
-			{#if !syncReady && !desktopRequired}
+			{#if !syncReady && !$boardSyncError}
 				<span role="status">{$_('wb.joining')}</span>
 			{:else if boardParticipants.length > 1}
 				<span>{$_('wb.active_count', { values: { count: boardParticipants.length } })}</span>
@@ -452,16 +457,28 @@
 			</div>
 		{:else}
 			<div class="whiteboard-stage" class:has-flow={flowOnBoard}>
-				{#if errorMessage || syncErrorToShow}
-					<div class="wb-notice"><Notice title={errorMessage || syncErrorToShow || ''} ondismiss={errorMessage ? dismissError : undefined} dismissLabel={$_('wb.dismiss_error')} /></div>
+				{#if errorMessage}
+					<div class="wb-notice"><Notice title={errorMessage} ondismiss={dismissError} dismissLabel={$_('wb.dismiss_error')} /></div>
+				{:else if $boardRefused}
+					<div class="wb-notice wb-notice--drawing"><Notice title={$_('wb.not_saved')} text={$_('wb.not_saved_text', { values: { why: why($boardRefused) } })} onretry={FOR_GOOD.includes($boardRefused) ? handleExportJson : () => tryBoardAgain(boardId)} retryLabel={FOR_GOOD.includes($boardRefused) ? $_('wb.save_copy') : $_('common.retry')} /></div>
+				{:else if $boardFill > 1 && $isDirty}
+					<div class="wb-notice wb-notice--drawing"><Notice title={$_('wb.full')} text={$_('wb.full_text')} onretry={handleExportJson} retryLabel={$_('wb.save_copy')} /></div>
+				{:else if $boardSyncError && $boardSyncError !== 'READ_ONLY'}
+					{#if $boardSyncReady}
+						<div class="wb-notice"><Notice title={why($boardSyncError)} ondismiss={() => boardSyncError.set(null)} dismissLabel={$_('common.dismiss')} /></div>
+					{:else}
+						<div class="wb-notice"><Notice title={$_('wb.not_opened')} text={why($boardSyncError)} onretry={() => tryBoardAgain(boardId)} retryLabel={$_('common.retry')} /></div>
+					{/if}
 				{:else if readOnly}
-					<div class="wb-notice"><Notice tone="info" icon="lock" title={$_('wb.view_only')} /></div>
+					<div class="wb-notice"><Notice tone="info" icon="lock" title={desktopToDraw ? $_('wb.view_only') : $_('wb.why_look_only')} /></div>
 				{:else if syncReady && !$boardSyncReady}
 					<div class="wb-notice wb-notice--drawing"><Notice tone="warn" title={$_('wb.away')} text={$_('wb.away_text')} /></div>
 				{:else if $paintHeld.includes(boardId) && typeof $currentUser?.dbUserId === 'number'}
 					<div class="wb-notice wb-notice--drawing"><Notice tone="warn" title={$_('wb.paint_held')} text={$_('wb.paint_held_text')} onretry={() => void commitUnsentLayers(boardId)} retryLabel={$_('common.retry')} /></div>
 				{:else if keptBoth > 0}
 					<div class="wb-notice wb-notice--drawing"><Notice tone="info" title={$_('wb.kept_both')} text={$_('wb.kept_both_text', { values: { count: keptBoth } })} ondismiss={() => (keptBoth = 0)} dismissLabel={$_('common.dismiss')} /></div>
+				{:else if almostFull > fillSeen}
+					<div class="wb-notice wb-notice--drawing"><Notice tone="warn" title={$_('wb.almost_full', { values: { percent: almostFull } })} text={$_('wb.almost_full_text')} ondismiss={() => (fillSeen = almostFull)} dismissLabel={$_('common.dismiss')} /></div>
 				{/if}
 				<WhiteboardCanvas
 					{remoteCursors}

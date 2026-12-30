@@ -211,7 +211,7 @@
 			<button class="desktop-menu-item w-menu__item" onclick={() => action('about')}><Icon name="info" size={16} /><span class="w-menu__label">{$_('titlebar.about')}</span><span class="w-menu__hint">{$desktopShell.version}</span></button>
 			<hr />
 			<button class="desktop-menu-item w-menu__item" aria-pressed={$desktopShell.quitOnClose} onclick={() => setQuitOnClose(!$desktopShell.quitOnClose)}><span class="w-menu__label">{$_('titlebar.quit_when_closed')}</span>{#if $desktopShell.quitOnClose}<Icon name="check" size={16} class="w-menu__check" />{/if}</button>
-			<button class="desktop-menu-item w-menu__item w-menu__item--danger" onclick={() => action('quit')}><Icon name="logout" size={16} /><span class="w-menu__label">{$_('host_page.quit_app')}</span><kbd class="w-menu__key">{modifier}Q</kbd></button>
+			<button class="desktop-menu-item w-menu__item w-menu__item--danger" onclick={() => action('quit')}><Icon name="logout" size={16} /><span class="w-menu__label">{$_('titlebar.quit')}</span><kbd class="w-menu__key">{modifier}Q</kbd></button>
 			<p class="desktop-menu-note">{$desktopShell.quitOnClose ? $_('titlebar.note_quit') : $_('titlebar.note_keep')} {$_('titlebar.note_hosted')}</p>
 		</div>
 	{/if}
