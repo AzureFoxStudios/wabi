@@ -165,7 +165,7 @@
 		gap: 6px;
 		margin: 0;
 	}
-	figcaption {
+	.chart figcaption {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 2px 16px;
@@ -173,7 +173,7 @@
 		font: var(--w-t-small);
 		font-variant-numeric: tabular-nums;
 	}
-	figcaption b {
+	.chart figcaption b {
 		color: var(--w-text);
 		font-weight: 600;
 	}
@@ -263,7 +263,7 @@
 		stroke-width: 1;
 		stroke-dasharray: 3 3;
 	}
-	summary {
+	.chart summary {
 		width: fit-content;
 		color: var(--w-mute);
 		font: var(--w-t-small);
@@ -274,19 +274,19 @@
 		margin-top: 8px;
 		overflow: auto;
 	}
-	table {
+	.chart table {
 		width: 100%;
 		border-collapse: collapse;
 		color: var(--w-text);
 		font: var(--w-t-small);
 		font-variant-numeric: tabular-nums;
 	}
-	:is(th, td) {
+	.chart :is(th, td) {
 		padding: 5px 10px 5px 0;
 		border-bottom: var(--w-bw) solid var(--w-line);
 		text-align: start;
 	}
-	th {
+	.chart th {
 		color: var(--w-mute);
 		font-weight: 500;
 	}

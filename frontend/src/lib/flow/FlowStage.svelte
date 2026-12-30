@@ -38,7 +38,7 @@
 			<div>
 				{#if titled}
 					<h3>{doc.title || $_('flow.map')}</h3>
-					{#if doc.about}<p>{doc.about}</p>{/if}
+					{#if doc.about}<div class="says">{doc.about}</div>{/if}
 				{/if}
 			</div>
 			{@render actions?.()}
@@ -61,7 +61,7 @@
 				<FlowMap {run} />
 				<div class="under"><FlowKey {doc} /></div>
 			{:else if view === 'chart'}
-				<p class="small">{$_(run.stats ? 'flow.chart_note' : 'flow.chart_note_one', { values: { n: run.stats?.runs ?? 1 } })}</p>
+				<div class="small">{$_(run.stats ? 'flow.chart_note' : 'flow.chart_note_one', { values: { n: run.stats?.runs ?? 1 } })}</div>
 				<FlowChart {run} />
 			{:else if view === 'compare'}<FlowCompare {run} />{/if}
 		</div>
@@ -74,9 +74,9 @@
 		--flow-fill: color-mix(in srgb, var(--w-text) 5%, var(--flow-paper));
 		--flow-line: color-mix(in srgb, var(--w-text) 52%, var(--flow-paper));
 		--flow-1: var(--w-accent);
-		--flow-2: var(--w-online);
-		--flow-3: var(--w-seal);
-		--flow-4: var(--w-warn);
+		--flow-2: color-mix(in srgb, var(--w-online) 84%, var(--w-text));
+		--flow-3: color-mix(in srgb, var(--w-seal) 84%, var(--w-text));
+		--flow-4: color-mix(in srgb, var(--w-warn) 84%, var(--w-text));
 		--flow-alert: var(--w-warn);
 		container: flow / inline-size;
 		display: grid;
@@ -84,7 +84,16 @@
 		gap: 16px;
 		width: 100%;
 		color: var(--w-text);
+		/* A map looks the same in a message, a page and a note, whatever their text looks like. */
+		font: var(--w-t-ui);
+		letter-spacing: normal;
 		text-align: start;
+		text-transform: none;
+		text-wrap: wrap;
+		white-space: normal;
+		word-break: normal;
+		overflow-wrap: break-word;
+		hyphens: manual;
 	}
 	.flow--card {
 		--flow-paper: var(--w-bg2);
@@ -98,32 +107,36 @@
 	.flow--page {
 		gap: 28px;
 	}
-	header {
+	.flow header {
 		display: flex;
 		align-items: start;
 		justify-content: space-between;
 		gap: 12px;
 	}
-	h3 {
+	.flow :is(h3, h4) {
+		letter-spacing: normal;
+		text-wrap: balance;
+	}
+	.flow h3 {
 		margin: 0;
 		color: var(--w-text);
 		font: var(--w-t-subhead);
-		text-wrap: balance;
 	}
 	.flow--page h3 {
 		font: var(--w-t-heading);
 	}
-	h4 {
+	.flow h4 {
 		margin: 0 0 12px;
 		color: var(--w-text);
 		font: var(--w-t-subhead);
 	}
-	p {
+	.says,
+	.small {
 		margin: 2px 0 0;
 		color: var(--w-mute);
 		font: var(--w-t-small);
 	}
-	h4 + .small {
+	.flow h4 + .small {
 		margin: -10px 0 8px;
 	}
 	.flow--page .playbar {

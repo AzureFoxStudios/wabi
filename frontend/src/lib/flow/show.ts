@@ -83,12 +83,12 @@ export function flowMaps(node: HTMLElement, place: FlowPlace) {
 
 function show(pre: HTMLElement, mode: Mode): Shown {
 	const source = pre.textContent ?? '';
-	const { box, height } = sketch(source);
 	const host = document.createElement('div');
 	host.className = 'flow-place';
-	host.append(box);
 	pre.style.display = 'none';
 	pre.after(host);
+	const { box, height } = sketch(source, host.clientWidth);
+	host.append(box);
 	const key = () => `${mode} ${Math.round(host.clientWidth / 20)} ${source}`;
 	box.style.minHeight = `${heights.get(key()) ?? height}px`;
 	// Holding a slider is no long press on the message.
@@ -136,8 +136,9 @@ function show(pre: HTMLElement, mode: Mode): Shown {
 }
 
 /** Title, a line about it and the longest way through, drawn with nothing but what the page has already. */
-function sketch(source: string): { box: HTMLElement; height: number } {
-	const { title, about, way } = sketchOf(source);
+function sketch(source: string, width: number): { box: HTMLElement; height: number } {
+	const { title, about, way, numbers, views } = sketchOf(source);
+	const flat = way.length * 96 <= width - 34;
 	const box = document.createElement('div');
 	box.className = 'flow-sketch';
 	const add = (to: HTMLElement, tag: string, text = '') => {
@@ -149,10 +150,11 @@ function sketch(source: string): { box: HTMLElement; height: number } {
 	if (title) add(box, 'strong', title);
 	if (about) add(box, 'span', about);
 	const path = add(box, 'div');
-	path.className = 'flow-sketch__way';
+	path.className = `flow-sketch__way${flat ? ' is-flat' : ''}`;
 	way.forEach((name, i) => {
 		if (i) add(path, 'i');
 		add(path, 'span', name);
 	});
-	return { box, height: 300 + 95 * way.length };
+	// About as high as the map will be: its bar and key, and what else it says it has.
+	return { box, height: 190 + (about ? 20 : 0) + (numbers ? 70 : 0) + (views ? 45 : 0) + (flat ? 100 : 97 * way.length) };
 }

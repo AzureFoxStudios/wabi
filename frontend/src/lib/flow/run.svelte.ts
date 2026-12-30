@@ -42,9 +42,9 @@ export class FlowRun {
 		this.#wanted = !calm;
 	}
 
-	/** Somebody pressed play or pause. */
-	get wanted(): boolean {
-		return this.#wanted;
+	/** It runs, or would if it were on the screen. One that waits for another map to stop does not. */
+	get going(): boolean {
+		return this.#wanted && (this.#leads || !this.#seen);
 	}
 	get calm(): boolean {
 		return this.#calm;
@@ -54,7 +54,7 @@ export class FlowRun {
 	}
 
 	toggle(): void {
-		this.#wanted = !this.#wanted;
+		this.#wanted = !this.going;
 		if (this.#wanted) this.#lead();
 	}
 	pause(): void {

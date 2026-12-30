@@ -48,29 +48,35 @@
 	.compare {
 		overflow-x: auto;
 	}
-	table {
+	.compare :is(th, td) {
+		border: 0;
+		font: var(--w-t-small);
+		overflow-wrap: break-word;
+	}
+	.compare table {
+		max-width: none;
 		width: 100%;
 		border-collapse: collapse;
 		color: var(--w-text);
 		font: var(--w-t-small);
 		font-variant-numeric: tabular-nums;
 	}
-	thead th {
+	.compare thead th {
 		padding: 0 14px 6px 0;
 		color: var(--w-mute);
 		font-weight: 400;
 		text-align: start;
 		vertical-align: bottom;
 	}
-	tbody tr {
+	.compare tbody tr {
 		border-top: var(--w-bw) solid var(--w-line);
 	}
-	tbody th {
+	.compare tbody th {
 		padding: 0;
 		font-weight: 400;
 		text-align: start;
 	}
-	button {
+	.compare button {
 		display: grid;
 		width: 100%;
 		margin: 0;
@@ -82,18 +88,18 @@
 		text-align: start;
 		cursor: pointer;
 	}
-	button:hover {
+	.compare button:hover {
 		color: var(--flow-1);
 	}
-	small {
+	.compare small {
 		color: var(--w-mute);
 		font: var(--w-t-small);
 	}
-	td {
+	.compare td {
 		min-width: 74px;
 		padding: 7px 14px 7px 0;
 	}
-	b {
+	.compare b {
 		display: block;
 		font-weight: 600;
 	}

@@ -41,3 +41,30 @@
 	min-height: 20px;
 	background: color-mix(in srgb, var(--w-text) 40%, transparent);
 }
+.flow-sketch__way.is-flat {
+	flex-direction: row;
+	justify-content: center;
+	padding: 0;
+}
+.is-flat i {
+	width: auto;
+	min-width: 12px;
+	max-width: 80px;
+	height: 1.5px;
+	min-height: 0;
+}
+/* The Reader has paper and ink of its own, whatever the rest of Wabi looks like. */
+.reader-document-body .flow-place {
+	--w-bg: var(--reader-paper);
+	--w-bg2: var(--reader-paper);
+	--w-text: var(--reader-ink);
+	--w-mute: var(--reader-muted);
+	--w-faint: var(--reader-muted);
+	--w-line: var(--reader-rule);
+	--w-line-strong: color-mix(in srgb, var(--reader-ink) 45%, var(--reader-paper));
+	--w-raise: color-mix(in srgb, var(--reader-ink) 8%, var(--reader-paper));
+	--w-lift: color-mix(in srgb, var(--reader-ink) 4%, var(--reader-paper));
+	--w-sink: color-mix(in srgb, var(--reader-ink) 5%, var(--reader-paper));
+	--w-accent: var(--reader-link);
+	break-inside: avoid;
+}

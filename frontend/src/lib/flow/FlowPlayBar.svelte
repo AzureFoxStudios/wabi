@@ -20,8 +20,8 @@
 	const faster = () => (run.speed = SPEEDS[(SPEEDS.indexOf(run.speed as (typeof SPEEDS)[number]) + 1) % SPEEDS.length]);
 </script>
 
-<div class="bar">
-	<button type="button" class="w-ibtn play" aria-label={run.wanted ? $_('flow.pause') : $_('flow.play')} aria-pressed={run.wanted} onclick={() => run.toggle()}><Icon name={run.wanted ? 'pause' : 'play'} size={18} /></button>
+<div class="bar" class:has-players={doc.players.length > 1}>
+	<button type="button" class="w-ibtn play" aria-label={run.going ? $_('flow.pause') : $_('flow.play')} aria-pressed={run.going} onclick={() => run.toggle()}><Icon name={run.going ? 'pause' : 'play'} size={18} /></button>
 	<div class="clock">
 		<strong>{clock}</strong>
 		{#if says}<span>{says}</span>{/if}
@@ -51,7 +51,7 @@
 		display: grid;
 		min-width: 0;
 	}
-	strong {
+	.bar strong {
 		overflow: hidden;
 		color: var(--w-text);
 		font: 600 calc(17px * var(--w-fs)) / calc(22px * var(--w-fs)) var(--w-sans);
@@ -71,9 +71,10 @@
 		align-items: center;
 		gap: 4px;
 	}
-	.speed {
+	.bar .speed {
 		min-width: 40px;
 		padding-inline: 8px;
+		font: var(--w-t-label-sm);
 		font-variant-numeric: tabular-nums;
 	}
 	.slider {
@@ -82,12 +83,14 @@
 		margin: 0;
 	}
 	@container flow (max-width: 380px) {
-		.bar {
+		.has-players {
 			grid-template-columns: auto minmax(0, 1fr);
 		}
-		.tools {
+		.has-players .tools {
 			grid-column: 1 / -1;
-			justify-content: space-between;
+		}
+		.has-players .speed {
+			margin-inline-start: auto;
 		}
 	}
 </style>

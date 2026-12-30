@@ -88,7 +88,7 @@
 			{/each}
 		</div>
 	{/if}
-	{#if !fields.length && !part.rule && ways.length < 2}<p>{$_('flow.nothing_to_turn')}</p>{/if}
+	{#if !fields.length && !part.rule && ways.length < 2}<div class="says">{$_('flow.nothing_to_turn')}</div>{/if}
 </div>
 
 <style>
@@ -101,21 +101,21 @@
 		border-radius: var(--radius-lg);
 		background: var(--w-bg2);
 	}
-	header {
+	.part header {
 		display: flex;
 		align-items: start;
 		justify-content: space-between;
 		gap: 12px;
 	}
-	header div {
+	.part header div {
 		display: grid;
 	}
-	strong {
+	.part strong {
 		color: var(--w-text);
 		font: var(--w-t-label);
 	}
-	header span,
-	p {
+	.part header span,
+	.part .says {
 		margin: 0;
 		color: var(--w-mute);
 		font: var(--w-t-small);
@@ -142,7 +142,7 @@
 	.stepper input::-webkit-inner-spin-button {
 		display: none;
 	}
-	small {
+	.part small {
 		min-width: 34px;
 		color: var(--w-mute);
 		font: var(--w-t-small);

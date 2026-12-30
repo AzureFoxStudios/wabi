@@ -27,6 +27,9 @@ export interface FlowSketch {
 	about: string;
 	/** The longest way through the map, for the small picture that stands there until it plays. */
 	way: string[];
+	/** Does it have big numbers, and more than one view? Then it is higher. */
+	numbers: boolean;
+	views: boolean;
 }
 
 /** The little that can be told without reading the whole map. */
@@ -59,7 +62,8 @@ export function sketchOf(source: string): FlowSketch {
 		const found = from(name, 0);
 		if (found.length > way.length) way = found;
 	}
-	return { title: head('title').slice(0, 120), about: head('about').slice(0, 300), way };
+	const has = (words: string) => new RegExp(`^[ \\t]*(?:${words})\\b`, 'im').test(source);
+	return { title: head('title').slice(0, 120), about: head('about').slice(0, 300), way, numbers: has('number'), views: has('chart|row|loop|player') };
 }
 
 /** For previews of one line: the title of the map in place of its lines. */

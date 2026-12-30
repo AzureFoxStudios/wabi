@@ -40,7 +40,7 @@
 		flex-direction: column-reverse;
 		justify-content: flex-end;
 	}
-	dd {
+	.numbers dd {
 		margin: 0;
 		color: var(--w-text);
 		font: 600 calc(27px * var(--w-fs)) / calc(33px * var(--w-fs)) var(--w-sans);
@@ -49,7 +49,7 @@
 	.is-long dd {
 		font-size: calc(17px * var(--w-fs));
 	}
-	dt {
+	.numbers dt {
 		color: var(--w-mute);
 		font: var(--w-t-small);
 		text-wrap: balance;

@@ -34,14 +34,14 @@
 		color: var(--w-mute);
 		font: var(--w-t-small);
 	}
-	li {
+	.key li {
 		display: inline-flex;
 		align-items: center;
 		gap: 7px;
 		margin: 0;
 	}
-	li::before,
-	li::marker {
+	.key li::before,
+	.key li::marker {
 		content: none;
 	}
 	.form {

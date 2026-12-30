@@ -55,7 +55,7 @@
 		width: 100%;
 		margin: 0;
 	}
-	output {
+	.try output {
 		font-variant-numeric: tabular-nums;
 		font-weight: 600;
 	}
