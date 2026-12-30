@@ -1187,10 +1187,12 @@
     min-height: var(--w-foot, 80px);
   }
   .dm-gate,
-  .dm-notice {
+  .dm-notice,
+  .dm-composer :global(.albums-agreement-notice) {
     margin: 0 var(--w-gutter, 32px) 12px;
   }
-  .dm-notice {
+  .dm-notice,
+  .dm-composer :global(.albums-agreement-notice) {
     margin-top: 8px;
   }
   .dm-gate {
@@ -1215,7 +1217,8 @@
       margin-top: 8px;
     }
     .dm-gate,
-    .dm-notice {
+    .dm-notice,
+    .dm-composer :global(.albums-agreement-notice) {
       margin-inline: 16px;
     }
     .dm-jump-latest {

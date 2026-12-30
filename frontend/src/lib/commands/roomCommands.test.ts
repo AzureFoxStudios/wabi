@@ -98,6 +98,15 @@ test('/pay knows the amount by its sign before any other number', () => {
 	]);
 });
 
+test('/pay leaves a sign with the number it stands behind', () => {
+	const cases: [rest: string, amountInput: string, description: string][] = [
+		['10 € 2 pizzas', '10€', '2 pizzas'], ['100 ฿ 2 beers', '100฿', '2 beers'], ['dinner 12 € 3 people', '12€', 'dinner 3 people'],
+		['10€ 2 pizzas', '10€', '2 pizzas'], ['tickets 5€ 7 pm', '5€', 'tickets 7 pm'], ['1 250,50 € rent', '1250,50€', 'rent'],
+		['1 250,50 rent', '1250,50', 'rent'], ['5 100 roses', '5', '100 roses']
+	];
+	for (const [rest, amountInput, description] of cases) expect([rest, readPayWords(rest)]).toEqual([rest, { amountInput, description }]);
+});
+
 test('/search still takes -by and -has', () => {
 	expect(readSearchWords('cats -by mira -has image')).toBe('cats by:mira has:image');
 	expect(readSearchWords('-by "Mira Sol" well-known')).toBe('by:"Mira Sol" well-known');

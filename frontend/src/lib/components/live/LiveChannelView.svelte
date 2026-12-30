@@ -173,7 +173,10 @@
     if (!text) return;
     textInput = '';
     const sent = await sendMessage(channel.id, text, 'text');
-    if (sent.ok) return;
+    if (sent.ok) {
+      if (sent.queuedOffline) showToast($_('delivery.queued'), 'info');
+      return;
+    }
     // What did not leave comes back into the field, before anything typed since.
     textInput = textInput ? `${typed} ${textInput}` : typed;
     showToast($_('channel_picker.not_sent'), 'error');

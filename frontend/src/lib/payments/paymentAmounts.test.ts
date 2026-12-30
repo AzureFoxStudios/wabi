@@ -50,7 +50,12 @@ describe('an amount as people type it', () => {
 
 	test('thousands may be grouped the way any country does', () => {
 		for (const typed of ['1250.50', '1,250.50', '1.250,50', "1'250.50", '1’250.50', '1 250,50', '1\u202f250,50']) expect([typed, cents(typed)]).toEqual([typed, 125_050]);
-		expect([cents('1,250'), cents('1.250.000'), cents('1,00,000')]).toEqual([125_000, 125_000_000, 10_000_000]);
+		expect([cents('1,250'), cents('1.250'), cents('1.250.000'), cents('1,00,000')]).toEqual([125_000, 125_000, 125_000_000, 10_000_000]);
+	});
+
+	test('a coin has places for three digits, so a comma before them could be either', () => {
+		expect([cents('1.250', 'USDC'), cents('0,125', 'USDC'), cents('1,25', 'USDC'), cents('1,250.5', 'USDC')]).toEqual([1_250_000, 125_000, 1_250_000, 1_250_500_000]);
+		expect([cents('1,250', 'USDC'), cents('12,500', 'BTC'), cents('1,250', 'KWD')]).toEqual([0, 0, 0]);
 	});
 
 	test('what could mean two things is no amount, and neither is another currency', () => {

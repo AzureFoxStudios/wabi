@@ -9477,8 +9477,8 @@
     "explain": "Los álbumes no forman parte del cifrado de esta conversación. Los nombres, las descripciones y los archivos de los álbumes se guardan de forma legible por el servidor, así que el operador del servidor podría verlos.",
     "rule": "Los álbumes se abren aquí cuando todos los miembros están de acuerdo. Los mensajes no se ven afectados. Cualquiera puede retirar su acuerdo después, lo que cierra los álbumes a nuevas incorporaciones.",
     "nobody": "Nadie ha aceptado todavía.",
-    "others_agreed": "{n} miembro(s) han aceptado. Los álbumes se abren cuando tú y los demás aceptéis.",
-    "waiting": "Has aceptado. Esperando a {n} miembro(s) más.",
+    "others_agreed": "{n, plural, one {# miembro ha aceptado} other {# miembros han aceptado}}. Los álbumes se abren cuando tú y los demás aceptéis.",
+    "waiting": "Has aceptado. Esperando a {n, plural, one {# miembro} other {# miembros}} más.",
     "agree": "Aceptar álbumes aquí",
     "withdraw": "Retirar mi acuerdo",
     "closed_by_ai": "Hay una cuenta de IA en esta conversación. Podría leer los álbumes, así que permanecen cerrados mientras esté aquí.",
@@ -10319,7 +10319,11 @@
     "remove": "Quitar",
     "box_closed": "El cuadro de mensaje no puede recibirlo ahora. El texto sigue aquí.",
     "not_sent": "No enviado: {reason}",
-    "edit_not_saved": "No se guardó el cambio. {reason}"
+    "edit_not_saved": "No se guardó el cambio. {reason}",
+    "edit_offline": "Sin conexión. El mensaje no se cambió.",
+    "edit_too_early": "Este mensaje aún no ha llegado. Guárdalo otra vez en un momento.",
+    "edit_not_open": "Este mensaje no está abierto en este dispositivo, así que no se puede editar aquí. No se cambió.",
+    "why_not_kept": "Este dispositivo no pudo guardarlo para después."
   },
   "limit_refusal": {
     "message_too_long": "Un mensaje puede tener como máximo 20.000 caracteres. Envía el resto en otro mensaje o como archivo.",

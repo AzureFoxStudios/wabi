@@ -9477,8 +9477,8 @@
     "explain": "Albums are not part of this conversation's encryption. Album names, captions and files are stored server-readable, so the server operator could see them.",
     "rule": "Albums open here once every member agrees. Messages are not affected. Anyone can withdraw later, which closes albums for new additions.",
     "nobody": "Nobody has agreed yet.",
-    "others_agreed": "{n} member(s) agreed. Albums open when you and everyone else agree.",
-    "waiting": "You agreed. Waiting for {n} more member(s).",
+    "others_agreed": "{n, plural, one {# member} other {# members}} agreed. Albums open when you and everyone else agree.",
+    "waiting": "You agreed. Waiting for {n, plural, one {# more member} other {# more members}}.",
     "agree": "Agree to albums here",
     "withdraw": "Withdraw my agreement",
     "closed_by_ai": "There is an AI account in this conversation. It could read the albums, so they stay closed while it is here.",
@@ -10319,7 +10319,11 @@
     "remove": "Remove",
     "box_closed": "The message box cannot take it right now. The text stays here.",
     "not_sent": "Not sent: {reason}",
-    "edit_not_saved": "The edit was not saved. {reason}"
+    "edit_not_saved": "The edit was not saved. {reason}",
+    "edit_offline": "Not connected. The message was not changed.",
+    "edit_too_early": "This message has not arrived yet. Save it again in a moment.",
+    "edit_not_open": "This message is not open on this device, so it can’t be edited here. It was not changed.",
+    "why_not_kept": "This device could not keep it for later."
   },
   "limit_refusal": {
     "message_too_long": "A message can have at most 20,000 characters. Send the rest in a second one, or as a file.",

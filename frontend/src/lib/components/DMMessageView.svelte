@@ -659,10 +659,12 @@
 
 	/* The row that replaces the composer while sending is paused; the glyph is the seal. */
 	.dm-gate,
-	.dm-notice {
+	.dm-notice,
+	.dm-conversation-composer :global(.albums-agreement-notice) {
 		margin: 0 12px 12px;
 	}
-	.dm-notice {
+	.dm-notice,
+	.dm-conversation-composer :global(.albums-agreement-notice) {
 		margin-top: 8px;
 	}
 	.dm-gate {

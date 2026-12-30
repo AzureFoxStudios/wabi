@@ -6,11 +6,10 @@
  * step, so that whatever opens keeps the focus it takes.
  */
 import { get } from 'svelte/store';
-import { requestPlannerView, type PlannerView } from '$lib/business/plannerBoard';
+import { requestPlannerView, type PlannerView } from '$lib/business/plannerView';
 import { chatSearch, chatStageInfo, setChatSearchQuery } from '$lib/components/chat/ChatHeader.svelte';
 import { confirmAction } from '$lib/confirm';
 import { isDetachedWindow } from '$lib/detachedSession';
-import { pushLocalDirectionsCard } from '$lib/directionsAssist';
 import { resolveDmEntry } from '$lib/dmEntry';
 import { findDmDirectoryUserByUsername } from '$lib/dmUserDirectory';
 import { dmRefusalKey } from '$lib/guestAccount';
@@ -119,7 +118,8 @@ export async function prepareRoomCommand({ name, rest }: RoomCommand, host: Room
 		}
 		case 'directions':
 			if (!rest) refuse('dmconv.enter_place');
-			if (!(await pushLocalDirectionsCard(host.channelId, rest))) refuse('dmconv.place_not_found', { place: rest });
+			// The places come with it, and hardly any chat needs them.
+			if (!(await (await import('$lib/directionsAssist')).pushLocalDirectionsCard(host.channelId, rest))) refuse('dmconv.place_not_found', { place: rest });
 			return () => {};
 		case 'pin':
 		case 'unpin': return bookmark(name, rest, host.channelId);

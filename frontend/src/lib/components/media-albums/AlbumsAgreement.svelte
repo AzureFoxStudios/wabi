@@ -122,10 +122,7 @@
 		color: var(--w-mute);
 		font: var(--w-t-small);
 	}
-	.albums-agreement-notice {
-		margin: 0 0 8px;
-	}
-	/* Three answers do not fit beside the words in the side panel. */
+	/* Its place decides the margins, like those of its other notices. Three answers do not fit beside the words in the side panel. */
 	.albums-agreement-notice .w-notice__actions {
 		grid-column: 2 / span 2;
 		grid-row: auto;

@@ -51,3 +51,9 @@ export function captureDraft(draft: ComposerDraft, file: File, forWabi = false):
   if (draft.files.length || draft.editing) return { ...alone, text: '', entities: [], reply: null };
   return forWabi ? { ...alone, text: '', entities: [] } : alone;
 }
+
+/** The edit was saved: its field is empty again, also in an editor that was opened anew meanwhile. Words changed since stay. */
+export function settleComposerEdit(draft: ComposerDraft, submitted: ComposerDraft): ComposerDraft {
+  return draft.editing?.id === submitted.editing?.id && draft.text === submitted.text
+    ? { ...draft, editing: null, text: '', entities: [] } : draft;
+}
