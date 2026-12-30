@@ -110,8 +110,59 @@ export function shownWords(
 	};
 }
 
+/** A text for a quote, a list or a search, with ••• for what it hides. */
+export const veiled = (text: string): string => shownWords(text, [], () => false, '•••').text;
+
+/**
+ * For a page that is put together from the words of a message, as in the Reader: `text` with a place
+ * for each hidden piece, and the pieces as they were typed. A block of code has a paragraph for itself.
+ */
+export function takePieces(text: string): { text: string; pieces: { words: string; block: boolean }[] } {
+	const { text: withoutCode, code } = takeCode(text);
+	const { text: plain, math } = takeMath(withoutCode);
+	const pieces: { words: string; block: boolean }[] = [];
+	const asTyped = (part: string) => putBack(putBack(part, math), code);
+	const around = mapPieces(plain, ({ words, index, block }) => {
+		// The closing ``` gets a line of its own.
+		pieces.push({ words: block ? asTyped(words).replace(/([^\n])```$/, '$1\n```') : asTyped(words), block });
+		return block ? `\n\n${placeOf(index)}\n\n` : placeOf(index);
+	});
+	return { text: asTyped(around), pieces };
+}
+
 /** The cover that parseMessage draws. emoteSize.ts knows it too. */
 export const COVER = '<span class="spoiler" data-spoiler="true">';
+
+/** Where a hidden piece goes once what stands around it is drawn. A link ends in front of it, and no star reaches over it. */
+export const placeOf = (piece: number): string => `<wabi-hidden ${piece}>`;
+export const holdsPlace = (text: string): boolean => text.includes('<wabi-hidden ');
+/**
+ * What hidden words may hold: only what stands in a line, and no link in a link. The browser moves
+ * anything else out of the paragraph or the link around it, and so out of its cover.
+ */
+export const tagsInPiece = (inLink: boolean): string[] =>
+	['br', 'strong', 'em', 'u', 's', 'del', 'code', 'img', 'span', 'small', ...(inLink ? [] : ['a'])];
+/** A tag as a cleaned page writes it, or a place. */
+const TAG_OR_PLACE = /<\/?([a-z][^\s>]*)(?: [^\s=>]+="[^"]*")*>|&lt;wabi-hidden (\d+)&gt;/gi;
+
+/**
+ * Puts each piece under its cover. `html` is drawn and cleaned, and `draw` draws and cleans a piece on
+ * its own: a star, a link or a tag that begins before a piece and ends in it would close the cover
+ * early, and the rest of the piece would stand there to read. In a tag, as the words of a picture or
+ * a tooltip, nothing can be covered.
+ */
+export function putPieces(html: string, draw: (piece: number, inLink: boolean) => string | undefined): string {
+	let inLink = false;
+	return html.replace(TAG_OR_PLACE, (found: string, tag?: string, piece?: string) => {
+		if (tag) {
+			if (tag.toLowerCase() === 'a') inLink = !found.startsWith('</');
+			return found.replace(/(?:<|&lt;)wabi-hidden \d+(?:>|&gt;)/g, '•••');
+		}
+		const words = draw(Number(piece), inLink);
+		return words === undefined ? found : `${COVER}${words}</span>`;
+	});
+}
+
 /** How many covers a drawn message has. */
 export const coversIn = (html: string): number => html.split(COVER).length - 1;
 

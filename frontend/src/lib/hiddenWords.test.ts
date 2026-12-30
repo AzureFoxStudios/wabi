@@ -1,8 +1,9 @@
 /** What stands between ||marks||: how it is drawn, and which of it counts as open for what hangs below a message. */
 import { expect, mock, test } from 'bun:test';
 
-// The sanitizer needs a browser, so it steps aside here.
-mock.module('dompurify', () => ({ default: { sanitize: (html: string) => html } }));
+// The sanitizer needs a browser. Here it only takes away the tags that a piece may not hold.
+mock.module('dompurify', () => ({ default: { sanitize: (html: string, { ALLOWED_TAGS }: { ALLOWED_TAGS: string[] }) =>
+	html.replace(/<\/?([a-z]\w*)(?:"[^"]*"|[^">])*>/gi, (tag, name) => (ALLOWED_TAGS.includes(name.toLowerCase()) ? tag : '')) } }));
 const { parseMessage } = await import('./markdown');
 const { COVER, coversIn, dressCovers, shownWords } = await import('./hiddenWords');
 
@@ -86,6 +87,43 @@ test('the words and the drawn message mean the same piece', () => {
 	}
 	const picked = [{ kind: 'user', targetId: 'mira', label: 'mira', start: 2, end: 7 }, { kind: 'wiki_page', targetId: 'p1', label: 'a || b', start: 10, end: 16 }] as never[];
 	expect(shownWords('||@mira|| a || b', picked, () => false)).toEqual({ text: '  a || b', entities: [picked[1]] });
+});
+
+/** What is left to read with every cover taken away, as a browser has it: an end tag also ends whatever began after its start. */
+function leftToRead(html: string): string {
+	const open: { tag: string; cover: boolean }[] = [];
+	let left = '';
+	for (const [whole, end, tag, said] of html.matchAll(/<(\/?)([a-z]\w*)(?:"[^"]*"|[^">])*>|([^<]+)/g)) {
+		const at = open.map((one) => one.tag).lastIndexOf(tag);
+		// A link in a link ends the one around it.
+		if (at >= 0 && (end || tag === 'a')) open.length = at;
+		if (!end && tag && !/^(br|img|hr)$/.test(tag)) open.push({ tag, cover: whole === COVER });
+		if (!open.some((one) => one.cover)) left += said ?? whole;
+	}
+	return left;
+}
+
+test('whatever stands around hidden words, all of them stay under the cover', () => {
+	const ways = [
+		'2*3 ||is 6 and 2*4 is BUTLER||', '**x ||y** BUTLER||', '~~x ||y~~ BUTLER||', '__x ||y__ BUTLER||', '||a *b|| c ||d* BUTLER||',
+		'[x ||y](https://a.example) BUTLER||', '[||BUTLER||](https://a.example)', '[||see https://b.example BUTLER||](https://a.example)',
+		'![||BUTLER||](https://a.example/a.png) ||y||', '[x](https://a.example "||BUTLER||") ||y||', 'https://a.example||BUTLER||',
+		'| a | b |\n|---|---|\n| ||y|BUTLER|| | z |', '```\n||BUTLER||', '```js\n||BUTLER||', 'x\n\n    ||BUTLER||', '`x\n||BUTLER||`'
+	];
+	for (const options of [{}, { allowTables: true }]) for (const text of ways) {
+		const html = parseMessage(text, [], options);
+		expect({ text, covers: coversIn(html) > 0, left: /BUTLER|wabi|data-spoiler/i.exec(leftToRead(html))?.[0] }).toEqual({ text, covers: true, left: undefined });
+	}
+	expect(parseMessage('see https://a.example||z||')).toContain(`>https://a.example</a>${COVER}z</span>`);
+	expect(parseMessage('[<name> here](https://a.example)')).toContain('>&lt;name&gt; here</a>');
+	// Somebody who writes such a place in their own words gets words.
+	expect(words(parseMessage('<wabi-hidden 7> ||z||')).trim()).toBe('&lt;wabi-hidden 7&gt; z');
+});
+
+test('a message of very many hidden words holds nobody up', () => {
+	const start = performance.now();
+	expect(coversIn(parseMessage('||a|| '.repeat(3000)))).toBe(3000);
+	expect(performance.now() - start).toBeLessThan(3000);
 });
 
 test('a cover says which one it is, and only what can be pressed is a button', () => {

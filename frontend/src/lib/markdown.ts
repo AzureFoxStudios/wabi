@@ -16,7 +16,7 @@ import type { MessageEntity } from './socket-types';
 import { standardEmoji } from './emojiShortcodes';
 import { readableCodeReferences } from './codeReferences';
 import { readTable } from './messageTables';
-import { COVER, mapPieces, putBack, takeChips, takeCode, takeMath, type Chip, type Formula, type TakenOut } from './hiddenWords';
+import { COVER, holdsPlace, mapPieces, placeOf, putBack, putPieces, tagsInPiece, takeChips, takeCode, takeMath, type Chip, type Formula, type TakenOut } from './hiddenWords';
 
 // Emote store (will be populated from server)
 export const emotes = new Map<string, {
@@ -112,7 +112,8 @@ const renderer = {
       lang = languageAliases[lang.toLowerCase()];
     }
 
-    if (lang && Prism.languages[lang]) {
+    // Code with no end reaches over hidden words. Colored, their place would fall apart.
+    if (lang && Prism.languages[lang] && !holdsPlace(code)) {
       try {
         const highlighted = Prism.highlight(code, Prism.languages[lang], lang);
         return `<pre class="language-${lang}"><code class="language-${lang}">${highlighted}</code></pre>`;
@@ -126,7 +127,7 @@ const renderer = {
   link(token: any) {
     const href = token?.href || '';
     const title = token?.title ? ` title="${escapeHtml(String(token.title))}"` : '';
-    const text = token?.text || href;
+    const text = unknownTagsAsText(token?.text || href);
     if (!isSafeUrl(href)) {
       return escapeHtml(text);
     }
@@ -276,7 +277,7 @@ const chatTableRenderer = {
   },
   tablecell(this: any, cell: Tokens.TableCell) {
     const tag = cell.header ? 'th' : 'td';
-    const classes = [cell.align === 'right' ? 'md-end' : cell.align === 'center' ? 'md-center' : '', cell.text.length > 24 ? 'md-words' : ''].filter(Boolean).join(' ');
+    const classes = [cell.align === 'right' ? 'md-end' : cell.align === 'center' ? 'md-center' : '', cell.text.length > 24 || holdsPlace(cell.text) ? 'md-words' : ''].filter(Boolean).join(' ');
     return `<${tag}${classes ? ` class="${classes}"` : ''}>${this.parser.parseInline(cell.tokens)}</${tag}>`;
   }
 };
@@ -409,6 +410,56 @@ function putBlocksBack(text: string, code: readonly TakenOut[]): string {
 	return out;
 }
 
+/** What a message may hold once it is drawn. */
+const MESSAGE_HTML = {
+	ALLOWED_TAGS: [
+		'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption',
+		'p',
+		'br',
+		'strong',
+		'em',
+		'u',
+		's',
+		'del',
+		'code',
+		'pre',
+		'a',
+		'img',
+		'blockquote',
+		'ul',
+		'ol',
+		'li',
+		'h1',
+		'h2',
+		'h3',
+		'h4',
+		'h5',
+		'h6',
+		'hr',
+		'span',
+		'small'
+	],
+	ALLOWED_ATTR: [
+		'href',
+		'src',
+		'alt',
+		'class',
+		'title',
+		'target',
+		'rel',
+		'data-spoiler',
+		'data-place-id',
+		'data-place-layer-id',
+		'data-place-poi-id',
+		'data-place-name',
+		'data-ref-kind',
+		'data-ref-id',
+		'data-ref-label'
+	],
+	FORBID_TAGS: ['style', 'script'],
+	FORBID_ATTR: ['style', 'onerror', 'onload']
+};
+
 export type ParseMessageOptions = {
 	/** A document (wiki, forum, journal): its own Markdown, and tables that fit the page. Chat draws a table in a box that scrolls. */
 	allowTables?: boolean;
@@ -457,74 +508,35 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 					`data-ref-id="${escapeHtml(name)}" ` +
 					`data-ref-label="#${escapeHtml(name)}">#${escapeHtml(name)}</span>`
 			);
-	// ||words|| can be clicked to reveal them. Each piece is read on its own, so that nothing in it takes the marks for its own.
-	// Around a block of code the marks stay for `hiddenCode`.
-	text = mapPieces(plain, ({ words, block }) => (block ? `||${words}||` : `${COVER}${linked(words)}</span>`), linked);
+	// ||words|| can be clicked to reveal them. Each piece is drawn on its own and put in at the end, so that
+	// nothing in it takes the marks for its own, and nothing before it ends in it. Around a block of code
+	// the marks stay for `hiddenCode`.
+	const pieces: string[] = [];
+	text = mapPieces(plain, ({ words, index, block }) => {
+		if (block) return `||${words}||`;
+		pieces[index] = putBack(linked(words), code);
+		return placeOf(index);
+	}, linked);
 	text = putBack(putBlocksBack(text, code), code);
 
-	// First, parse markdown - use parseInline for single-line or parse for multi-line
-	let html: string;
-	try {
-		cellsLeft = CHAT_TABLE_CELLS;
-		const result = (options.allowTables ? documentMarked : messageMarked).parse(text, { async: false });
-		html = typeof result === 'string' ? result : String(result);
-	} catch (e) {
-		console.error('Markdown parse error:', e);
-		html = text; // Fallback to plain text
-	}
-
-
-	for (const chip of chips) html = html.split(chip.token).join(chipHtml(chip, options.reader));
-
-	// Sanitize HTML to prevent XSS (math still opaque tokens — safe plain text)
-	const clean = DOMPurify.sanitize(html, {
-		ALLOWED_TAGS: [
-			'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'caption',
-			'p',
-			'br',
-			'strong',
-			'em',
-			'u',
-			's',
-			'del',
-			'code',
-			'pre',
-			'a',
-			'img',
-			'blockquote',
-			'ul',
-			'ol',
-			'li',
-			'h1',
-			'h2',
-			'h3',
-			'h4',
-			'h5',
-			'h6',
-			'hr',
-			'span',
-			'small'
-		],
-		ALLOWED_ATTR: [
-			'href',
-			'src',
-			'alt',
-			'class',
-			'title',
-			'target',
-			'rel',
-			'data-spoiler',
-			'data-place-id',
-			'data-place-layer-id',
-			'data-place-poi-id',
-			'data-place-name',
-			'data-ref-kind',
-			'data-ref-id',
-			'data-ref-label'
-		],
-		FORBID_TAGS: ['style', 'script'],
-		FORBID_ATTR: ['style', 'onerror', 'onload']
-	});
+	const parser = options.allowTables ? documentMarked : messageMarked;
+	/** Markdown to HTML that is safe to show: the message, or one hidden piece of it with fewer tags allowed. */
+	const draw = (words: string, pieceTags?: string[]): string => {
+		let html: string;
+		try {
+			html = String(pieceTags ? parser.parseInline(words, { async: false }) : parser.parse(words, { async: false }));
+		} catch (e) {
+			console.error('Markdown parse error:', e);
+			html = words; // Fallback to plain text
+		}
+		for (const chip of chips) html = html.split(chip.token).join(chipHtml(chip, options.reader));
+		// Sanitize HTML to prevent XSS (math still opaque tokens — safe plain text)
+		return DOMPurify.sanitize(html, pieceTags ? { ...MESSAGE_HTML, ALLOWED_TAGS: pieceTags } : MESSAGE_HTML);
+	};
+	cellsLeft = CHAT_TABLE_CELLS;
+	const around = draw(text);
+	const clean = pieces.length === 0 ? around : putPieces(around, (piece, inLink) =>
+		(pieces[piece] === undefined ? undefined : draw(pieces[piece], tagsInPiece(inLink))));
 
 	// Content kept on the device: on the parsed, sanitized DOM, anything that would fetch from
 	// another host becomes a link (a regex before sanitizing can be bypassed by the parser).
