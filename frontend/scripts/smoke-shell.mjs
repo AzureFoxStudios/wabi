@@ -13,7 +13,7 @@
 /**
  * Wait until the signed-in shell (MainLayout) has mounted. `.main-content` only exists once
  * `+page.svelte` has a signed-in session and has finished its initial load, which is what the
- * old `.workspace-trigger` wait proved. The StageBar is not used here: a fresh owner lands on
+ * old `.workspace-trigger` wait proved. The StageBar is not used here: a new member lands on
  * the server Welcome hub, which has its own header and no StageBar.
  */
 export async function waitForAppShell(page, { timeout = 60000 } = {}) {
@@ -78,6 +78,17 @@ export const WORKSPACES = {
 	model: { view: 'model', label: '3D viewer' }
 };
 
+/**
+ * Go to a room by the channel list. The owner of a new server already stands in its first room:
+ * `openWorkspace` stays in the room that is open, so a check with a room of its own comes here first.
+ */
+export async function openRoom(page, channel) {
+	const channels = page.locator('.mobile-bottom-nav .mnav-tab[data-nav="channels"]');
+	if (await channels.isVisible()) await channels.click();
+	await page.getByRole('button', { name: new RegExp(escape(channel)) }).first().click();
+	await page.locator('.stage-bar').waitFor({ state: 'visible' });
+}
+
 /** The control that opens workspace navigation in the current viewport. */
 export function workspaceNavigation(page) {
 	return page.locator('.stage-bar .w-folio-trigger:visible, .stage-bar .w-folio:visible').first();
@@ -102,14 +113,9 @@ export async function openWorkspace(page, { view, label, channel = 'general' }) 
 }
 
 async function switchWorkspace(page, view, label, channel, timeout) {
-	// A fresh owner lands on the server Welcome hub, which has no StageBar; open a text channel
+	// A new member lands on the server Welcome hub, which has no StageBar; open a text channel
 	// first, as a person would, so the workspace masthead is there to navigate from.
-	if (!(await page.locator('.stage-bar').isVisible())) {
-		const channels = page.locator('.mobile-bottom-nav .mnav-tab[data-nav="channels"]');
-		if (await channels.isVisible()) await channels.click();
-		await page.getByRole('button', { name: new RegExp(escape(channel)) }).first().click();
-		await page.locator('.stage-bar').waitFor({ state: 'visible' });
-	}
+	if (!(await page.locator('.stage-bar').isVisible())) await openRoom(page, channel);
 	const phoneTrigger = page.locator('.stage-bar .w-folio-trigger');
 	if (await phoneTrigger.isVisible()) {
 		await phoneTrigger.click({ timeout });

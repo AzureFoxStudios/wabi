@@ -105,7 +105,7 @@ async function read(page, name) {
 
 const errors = [];
 try {
-	// The first account owns the server. The app takes its owner to the set-up and new people to Welcome first.
+	// The first account owns the server. New people meet Welcome first.
 	const owner = await app.api.register('owner'), anna = await app.api.register('anna'), ben = await app.api.register('ben');
 	for (const person of [anna, ben]) await app.api('/server-center/reception/complete', { token: person.token });
 	await app.api('/workspace/capabilities', { token: owner.token, method: 'PUT', body: { sheets: true, present: true } });
