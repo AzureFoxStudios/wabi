@@ -88,6 +88,21 @@ describe('the view, the layer and the selection of a person', () => {
 		expect(ann.place().viewport).toEqual(HERS);
 	});
 
+	test('stay when the server refuses a save, and what was drawn goes with the next one', async () => {
+		const { all, ann, ben } = await annAndBen();
+		all.refuses = 'RESTRICTED';
+		draw(ann, 'refused');
+		await all.pass();
+		expect(ann.place()).toEqual(hers);
+		all.refuses = '';
+		draw(ben, 'theirs');
+		await all.pass();
+		draw(ann, 'next');
+		await all.pass();
+		expect(all.board.elements.map(({ id }: Any) => id).sort()).toEqual(['a', 'b', 'c', 'next', 'refused', 'theirs']);
+		expect(ann.place()).toEqual(hers);
+	});
+
 	test('what somebody else erased is not selected any more, and a layer they erased is not drawn on', async () => {
 		const { all, ann, ben } = await annAndBen();
 		ben.app.boardStore.deleteElements(['a']);
@@ -112,5 +127,68 @@ describe('the view, the layer and the selection of a person', () => {
 		await ann.reload();
 		await all.pass();
 		expect(ann.place().viewport).toEqual({ x: 10, y: 20, zoom: 2 });
+	});
+
+	test('are there again at once, for somebody who draws before the board has arrived', async () => {
+		const { all, ann } = await annAndBen();
+		ann.leave();
+		await all.pass();
+		ann.open();
+		expect(ann.place().viewport).toEqual(HERS);
+		ann.app.boardStore.addElement(rect('early', { layerId: undefined }));
+		await all.pass();
+		expect(ids(ann)).toEqual(['a', 'b', 'c', 'early']);
+		expect(ann.place()).toEqual({ ...hers, selected: [] });
+	});
+
+	test('are not there for somebody else who signs in on the same page', async () => {
+		const { all, ann } = await annAndBen();
+		ann.leave();
+		await all.pass();
+		ann.becomes(7);
+		ann.open();
+		await all.pass();
+		expect(ann.place()).toEqual({ viewport: { x: 10, y: 20, zoom: 2 }, layer: 'notes', selected: [] });
+	});
+});
+
+describe('a layer that takes no stroke', () => {
+	/** A pasted picture is on a layer of its own, which is the lowest one and locked. */
+	const boardWithPicture = (activeLayerId: string) => ({
+		boardId: BOARD, version: 1, elements: [rect('a')],
+		layers: [{ id: 'picture', name: 'Picture', order: -1, locked: true }, { id: 'main', name: 'Main', order: 0 }, { id: 'sketch', name: 'Sketch', order: 1 }],
+		activeLayerId, viewport: { x: 0, y: 0, zoom: 1 }
+	});
+
+	test('is not what somebody gets when their own is deleted, on the board or away from it', async () => {
+		const all = new BoardPeople(2, { message: 50, upload: 50 });
+		all.board = boardWithPicture('sketch');
+		const ann = await all.person('ann'), ben = await all.person('ben'), cleo = await all.person('cleo');
+		for (const one of [ann, ben, cleo]) one.open();
+		await all.pass();
+		cleo.leave();
+		await all.pass();
+		expect([ann.place().layer, ben.place().layer]).toEqual(['sketch', 'sketch']);
+		ben.app.boardStore.deleteLayer('sketch');
+		expect(ben.place().layer).toBe('main');
+		await all.pass(1000);
+		expect(ann.place().layer).toBe('main');
+		await all.pass();
+		cleo.open();
+		await all.pass();
+		expect([ann.place().layer, cleo.place().layer]).toEqual(['main', 'main']);
+	});
+
+	test('is not where a board opens, but whoever picks one stays on it', async () => {
+		const all = new BoardPeople(3, { message: 50, upload: 50 });
+		all.board = boardWithPicture('picture');
+		const ann = await all.person('ann'), ben = await all.person('ben');
+		for (const one of [ann, ben]) one.open();
+		await all.pass();
+		expect(ann.place().layer).toBe('main');
+		ann.app.boardStore.setActiveLayerId('picture');
+		ben.app.boardStore.addElement(rect('theirs'));
+		await all.pass();
+		expect(ann.place().layer).toBe('picture');
 	});
 });

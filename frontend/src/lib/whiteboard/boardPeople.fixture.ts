@@ -329,6 +329,9 @@ export class Person {
 		this.app.boardStore.reset();
 	}
 
+	/** Somebody else signs in on this page. */
+	becomes(id: number) { this.#env.currentUser.set({ id: `s${id}`, dbUserId: id }); }
+
 	/** Whether the browser asks before it closes this page. */
 	asksBeforeClosing(): boolean {
 		let asked = false;

@@ -4,4 +4,4 @@ area: Whiteboard
 picture: board-view-stays.webp
 picture-text: One board, two people, each looking at their own part of it
 ---
-Your place on a whiteboard stays yours. When somebody else saved or picked a layer, you were pulled to where they were, you drew on their layer, and what you had selected was gone. Leave the board and come back: you're where you left off.
+Your place on a whiteboard stays yours, also when you look at the chat and come back. Until now, whenever somebody else saved or picked a layer, you were pulled to where they were, drew on their layer and lost your selection. Above the board you see who else was active in the last minute.
