@@ -6,8 +6,8 @@ import { isAbsolute, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { MARGIN, SMALLEST, arrange, cutOut } from '../../frontend/scripts/pictures/camera.mjs';
-import { commit, twinOf } from '../../frontend/scripts/pictures/ready.mjs';
-import { git, isOurs, missing, rustState, serverProgram, statesOf } from '../../frontend/scripts/pictures/server-program.mjs';
+import { commit, holds, twinOf } from '../../frontend/scripts/pictures/ready.mjs';
+import { git, isOurs, missing, remarkOn, rustState, serverProgram, statesOf } from '../../frontend/scripts/pictures/server-program.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const view = { width: 1280, height: 800 };
@@ -116,8 +116,27 @@ test('a named server is found from where it was typed, and says when it is not t
 		process.env.WABI_SMOKE_SERVER_BINARY = 'target/nothing/here';
 		assert.throws(() => serverProgram(), /There is no server at target\/nothing\/here/);
 	} finally { for (const key of ['WABI_SMOKE_SERVER_BINARY', 'WABI_SMOKE_SERVER_BINARY_BEFORE']) if (kept[key] === undefined) delete process.env[key]; else process.env[key] = kept[key]; }
-	assert.deepEqual([missing(undefined), missing('0123456789')], [[], []], 'nobody knows what it lacks');
 	assert.throws(() => commit('no-such-commit'), /Git knows no commit "no-such-commit" here/);
+});
+
+test('what a server lacks is said, and also that nobody can tell', () => {
+	const head = git(['rev-parse', 'HEAD']);
+	assert.deepEqual([missing(head, head), remarkOn('It', { from: head }, head)], [[], undefined]);
+	assert.match(remarkOn('It', {}), /It was taken with a server that does not say what it was built from\./);
+	assert.match(remarkOn('It', { from: '0123456789abcdef' }), /built from 012345678, which Git does not know here\./);
+});
+
+test('only packages that npm has finished with, and that are the ones of this version, are lent', () => {
+	const folder = mkdtempSync(join(tmpdir(), 'wabi-packages-')), list = { packages: { '': { name: 'app' }, 'node_modules/vite': { version: '7.1.0' }, 'node_modules/only-on-a-mac': { version: '1.0.0', optional: true } } };
+	const installed = (packages) => writeFileSync(join(folder, 'node_modules/.package-lock.json'), JSON.stringify({ packages }));
+	try {
+		mkdirSync(join(folder, 'node_modules/vite'), { recursive: true });
+		assert.equal(holds(folder, list), false, 'npm is still at it');
+		installed({ 'node_modules/vite': { version: '7.1.0' } });
+		assert.equal(holds(folder, list), true);
+		installed({ 'node_modules/vite': { version: '7.0.9' } });
+		assert.equal(holds(folder, list), false, 'an older one');
+	} finally { rmSync(folder, { recursive: true, force: true }); }
 });
 
 test('borrowed packages are a folder of their own: emptying it leaves the other one whole', () => {
@@ -126,11 +145,14 @@ test('borrowed packages are a folder of their own: emptying it leaves the other 
 		for (const folder of ['vite/bin', '.bin', '.vite/deps']) mkdirSync(join(from, folder), { recursive: true });
 		writeFileSync(join(from, 'vite/bin/vite.js'), 'vite');
 		writeFileSync(join(from, '.vite/deps/x'), 'compiled there');
+		writeFileSync(join(from, '.package-lock.json'), 'what npm did');
 		symlinkSync('../vite/bin/vite.js', join(from, '.bin/vite'));
 		twinOf(from, to);
 		assert.equal(statSync(join(to, 'vite/bin/vite.js')).ino, statSync(join(from, 'vite/bin/vite.js')).ino, 'it takes no room');
 		assert.equal(readlinkSync(join(to, '.bin/vite')), '../vite/bin/vite.js');
 		assert.equal(existsSync(join(to, '.vite')), false);
+		writeFileSync(join(to, '.package-lock.json'), 'one package more');
+		assert.equal(readFileSync(join(from, '.package-lock.json'), 'utf8'), 'what npm did', 'npm changes its list in place');
 		rmSync(to, { recursive: true });
 		assert.equal(readFileSync(join(from, 'vite/bin/vite.js'), 'utf8'), 'vite');
 	} finally { rmSync(top, { recursive: true, force: true }); }

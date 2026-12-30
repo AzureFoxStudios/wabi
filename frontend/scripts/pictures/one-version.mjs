@@ -27,16 +27,18 @@ const app = await startApp(chromium, { WABI_RATE_LIMIT_RPS: '1000', WABI_RATE_LI
 const began = Date.now();
 const lap = (what) => console.log(`  ${String(Math.round((Date.now() - began) / 1000)).padStart(3)} s  ${what}`);
 let page, failed = false;
+/** Everybody whose page is open, by their short name. */
+const pages = new Map();
 /** The whole window as it was at the end, with a frame around what was cut out, and all words and buttons on it. */
-const keepWindow = async (cut) => {
-	if (cut) await page.evaluate(({ x, y, width, height }) => {
+const keepWindow = async (tab, path, cut) => {
+	if (cut) await tab.evaluate(({ x, y, width, height }) => {
 		const frame = Object.assign(document.createElement('div'), { popover: 'manual' }); // stands above everything, a dialog too
 		frame.style.cssText = `inset: ${y}px auto auto ${x}px; box-sizing: border-box; width: ${width}px; height: ${height}px; margin: 0; padding: 0; border: 3px solid #f0f; background: none; pointer-events: none`;
 		document.body.append(frame);
 		frame.showPopover();
 	}, cut);
-	await page.screenshot({ path: `${job.window}.jpg`, type: 'jpeg', quality: 80, scale: 'css' });
-	writeFileSync(`${job.window}.txt`, await page.locator('body').ariaSnapshot());
+	await tab.screenshot({ path: `${path}.jpg`, type: 'jpeg', quality: 80, scale: 'css' });
+	writeFileSync(`${path}.txt`, await tab.locator('body').ariaSnapshot());
 };
 try {
 	const world = await fillWorld(app);
@@ -62,6 +64,7 @@ try {
 		const tab = await app.tab(context, person);
 		tab.setDefaultTimeout(30_000);
 		page ??= tab;
+		pages.set(who, tab);
 		if (look.theme) {
 			const known = await tab.evaluate(async () => Object.keys((await import('/src/lib/theme/themes.ts')).THEMES));
 			if (!known.includes(look.theme)) throw new Error(`There is no theme "${look.theme}". There are ${known.join(', ')}.`);
@@ -82,11 +85,14 @@ try {
 	writeFileSync(job.about, JSON.stringify(about));
 	lap(around ? `picture taken. Around the part: ${Object.entries(around).map(([side, size]) => `${Math.round(size)} ${side}`).join(', ')}` : 'picture of the whole window taken');
 	if (around && Object.values(around).some((size) => Math.abs(size - margin) > 2)) console.log(`         Not ${margin} everywhere: a small or flat part gets more of the page, and an edge moves when it would cut through words.\n         Something in it that does not belong? Give back a taller or a narrower part.`);
-	await keepWindow(clip).catch((error) => console.error(`The whole window could not be kept: ${error.message}`));
+	await keepWindow(page, job.window, clip).catch((error) => console.error(`The whole window could not be kept: ${error.message}`));
 } catch (error) {
 	failed = true;
 	console.error(`\n${error.stack ?? error}`);
-	if (page) await keepWindow().then(() => console.error(`\nThis is where it stopped: ${job.window}.jpg\nAll words and buttons there: ${job.window}.txt`), () => {});
+	for (const [who, tab] of pages) {
+		const path = pages.size > 1 ? `${job.window}-${who}` : job.window;
+		await keepWindow(tab, path).then(() => console.error(`\nThis is where it stopped${pages.size > 1 ? ` for ${who}` : ''}: ${path}.jpg\nAll words and buttons there: ${path}.txt`), () => {});
+	}
 } finally {
 	await app.stop();
 }

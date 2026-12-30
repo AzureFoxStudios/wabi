@@ -78,7 +78,9 @@ try {
 	const visit = async (who, width) => {
 		const context = await app.device({ viewport: { width, height: 800 }, reducedMotion: 'reduce', locale: 'en-GB', permissions: ['microphone', 'camera'] });
 		watchLoading(context);
-		return app.tab(context, world.people[who]);
+		const tab = await app.tab(context, world.people[who]);
+		tab.setDefaultTimeout(30_000); // as in one-version.mjs
+		return tab;
 	};
 	const page = await visit('mira', 900), open = screensOf(page, world);
 	const shows = async (selector, words) => assert.match(await page.locator(selector).first().innerText(), words);
@@ -91,22 +93,26 @@ try {
 	await open.project('Decisions');
 	await shows('.project-tabs [aria-current="page"]', /Decisions/);
 	assert.equal(await page.locator('.compact-sidebar-toggle').getAttribute('aria-expanded'), 'false', 'the list of rooms lies over the page');
+	await open.profile('leo'); // who is offline, and those are folded away
+	await shows('.popout-container .pp', /Leo Martin/);
 	for (const [way, name, right] of [['room', 'game night', 'game-night'], ['project', 'Timeline', 'Calendar'], ['workspace', 'Planner', 'My Planner'], ['settings', 'Look', 'Appearance'], ['admin', 'Role', 'Roles'], ['profile', 'Sofia', 'sofia']]) {
 		const began = Date.now();
 		await assert.rejects(open[way](name), new RegExp(`There is no .*"${name}"\\. There are .*${right}`));
 		assert(Date.now() - began < 10_000, `a wrong name for ${way} was waited for`);
 	}
 
-	// A picture says what it cannot show. Two parts far from each other make the window higher.
+	// Two parts are both on the picture: also when showing the second one scrolls the first one away, and when the window has to grow for them.
 	const wide = await visit('theo', 1280), go = screensOf(wide, world), line = (text) => wide.locator('[data-message-id]').filter({ hasText: text }).first();
 	await go.room('general');
-	const parts = [line('server is back'), line('then you sit in the Loud Room')], said = [];
-	const { clip } = await photograph(wide, parts, { say: (words) => said.push(words) });
-	for (const part of parts) {
-		const { y, height } = await part.boundingBox();
-		assert(y >= clip.y && y + height <= clip.y + clip.height, `${part} is not on the picture`);
+	for (const parts of [[line("we don't know that"), line('who is in tonight')], [line('server is back'), line('then you sit in the Loud Room')]]) {
+		const said = [], { clip } = await photograph(wide, parts, { say: (words) => said.push(words) });
+		for (const part of parts) {
+			const { y, height } = await part.boundingBox();
+			assert(y >= clip.y && y + height <= clip.y + clip.height, `${part} is not on the picture`);
+		}
+		assert.deepEqual(said, []);
 	}
-	assert.deepEqual(said, []);
+	// What nobody sees is no picture.
 	await assert.rejects(photograph(wide, wide.locator('.message-actions').first()), /Nobody sees .*hover/);
 	assert.equal(pageOf(page.locator('.composer'), wide), page, 'a part on somebody else\'s page');
 	assert.throws(() => pageOf([page.locator('body'), wide.locator('body')], wide), /different people/);

@@ -2,7 +2,7 @@
 // app, and for a "before" the app as it was. Whatever is made here gets its name only when it is whole, so a
 // run that was cut off leaves nothing half done for the next one.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -30,20 +30,31 @@ export function twinOf(from, to, top = true) {
 		const there = join(from, one.name), here = join(to, one.name);
 		if (one.isDirectory()) twinOf(there, here, false);
 		else if (one.isSymbolicLink()) symlinkSync(readlinkSync(there), here);
+		else if (top) copyFileSync(there, here); // npm's own list, which it changes in place
 		else linkSync(there, here);
 	}
 }
 
-/** The packages of the app for a folder that has none. Another worktree with the same list has them already. */
+/** Whether npm has put all the packages of this list into the folder. It writes down there what it did, and that last. */
+export function holds(folder, { packages }) {
+	try {
+		const { packages: done } = JSON.parse(readFileSync(join(folder, 'node_modules/.package-lock.json'), 'utf8'));
+		return Object.entries(packages).every(([path, { version, optional }]) => !path || optional || done[path]?.version === version);
+	} catch { return false; }
+}
+
+/** The packages of the app for a folder that has none. Another worktree may have the same ones already. */
 export function lendPackages(folder) {
-	const packages = join(folder, 'node_modules');
+	const packages = join(folder, 'node_modules'), inCache = folder !== frontend;
+	// A folder in the cache has them on loan, and the lender may have got other ones since.
+	if (inCache && lstatSync(packages, { throwIfNoEntry: false })?.isSymbolicLink()) rmSync(packages);
 	if (existsSync(packages)) return;
-	const list = readFileSync(join(folder, 'package-lock.json'), 'utf8');
+	const list = JSON.parse(readFileSync(join(folder, 'package-lock.json'), 'utf8'));
 	const others = [frontend, ...git(['worktree', 'list', '--porcelain']).split('\n').filter((line) => line.startsWith('worktree ')).map((line) => join(line.slice(9), 'frontend'))];
-	const lender = others.find((other) => existsSync(join(other, 'node_modules/playwright')) && existsSync(join(other, 'package-lock.json')) && readFileSync(join(other, 'package-lock.json'), 'utf8') === list);
+	const lender = others.find((other) => holds(other, list));
 	rmSync(packages, { force: true }); // a link that leads nowhere
 	// Nobody runs `npm ci` in the cache, so a link is enough there. In a worktree npm would follow it and empty the other's folder.
-	if (lender && folder !== frontend) return symlinkSync(realpathSync(join(lender, 'node_modules')), packages);
+	if (lender && inCache) return symlinkSync(realpathSync(join(lender, 'node_modules')), packages);
 	const top = join(folder, 'test-results');
 	mkdirSync(top, { recursive: true });
 	for (const left of readdirSync(top).filter((name) => name.startsWith('packages-'))) rmSync(join(top, left), { recursive: true, force: true });
@@ -53,7 +64,8 @@ export function lendPackages(folder) {
 		if (!existsSync(whole)) {
 			console.log('Installing the packages of the app, which takes a minute or two …');
 			for (const file of ['package.json', 'package-lock.json']) copyFileSync(join(folder, file), join(half, file));
-			if (spawnSync('npm', ['ci', '--no-audit', '--no-fund'], { cwd: half, stdio: ['ignore', 'ignore', 'inherit'] }).status) throw new Error('The packages could not be installed.');
+			const { status, error } = spawnSync('npm', ['ci', '--no-audit', '--no-fund'], { cwd: half, stdio: ['ignore', 'ignore', 'inherit'] });
+			if (status !== 0) throw new Error(`The packages could not be installed${error ? `: ${error.message}` : ''}. Try "npm ci" in ${folder}.`);
 		}
 		renameSync(whole, packages);
 	} finally { rmSync(half, { recursive: true, force: true }); }

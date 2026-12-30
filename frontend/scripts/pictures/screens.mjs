@@ -130,7 +130,10 @@ export function screensOf(page, world) {
 				const people = page.locator('[data-panel-id="users"]');
 				if (await people.getAttribute('aria-pressed') !== 'true') await people.click();
 			}
-			await seen('.prow-shell').filter({ hasText: name }).locator('.prow').first().click(FIRST);
+			const row = seen('.prow-shell').filter({ hasText: name }), offline = seen('.people-head-toggle[aria-expanded="false"]');
+			await seen('.prow-shell').first().waitFor(FIRST);
+			if (!await row.count() && await offline.count()) await offline.click(); // who isn't here is folded away
+			await row.locator('.prow').first().click(FIRST);
 			await page.locator('.popout-container .pop-open').click();
 			await page.locator('.popout-container .pp').waitFor(FIRST);
 		}

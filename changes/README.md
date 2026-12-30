@@ -69,7 +69,7 @@ node scripts/changes.mjs picture crt-slider
 | `--before` | Puts the same place in the older version beside it, for a change that is easier to get that way |
 | `export const look = { phone: true, before: '4c13ca81c' }` | The same for good, in the steps. There are also `theme`, `as: 'mira'` (she runs the server), `width` and `height` of the window (1280 × 800) and `margin` around the part (20) |
 
-It needs a browser (`npx playwright install chromium` in `frontend/`) and a server. The server comes from GitHub, which builds one for every pull request, with its changes in the Rust code: sign in with `gh auth login` once. Not on Linux x64, or on one older than Ubuntu 24.04? Build one and name it: `WABI_SMOKE_SERVER_BINARY=target/debug/wabi-server`.
+It needs a browser (`npx playwright install chromium` in `frontend/`) and a server. The server comes from GitHub, which builds one for every pull request, with its changes in the Rust code: sign in with `gh auth login` once. Not on Linux x64, or on one older than Ubuntu 24.04? Build one (`mkdir -p frontend/build && cargo build -p wabi-server`) and name it: `WABI_SMOKE_SERVER_BINARY=target/debug/wabi-server`.
 
 ## Going live
 

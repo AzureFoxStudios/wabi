@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 export const project = fileURLToPath(new URL('../../../', import.meta.url));
 export const cache = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'wabi-pictures');
 const REPOSITORY = 'AzureFoxStudios/wabi';
-const BUILD = 'Or build one (cargo build -p wabi-server) and name it: WABI_SMOKE_SERVER_BINARY=target/debug/wabi-server';
+const BUILD = 'Or build one (mkdir -p frontend/build && cargo build -p wabi-server) and name it: WABI_SMOKE_SERVER_BINARY=target/debug/wabi-server';
 
 /** What the server is made of. The workflow names its artifact after these too. */
 export const RUST = ['core', 'crates', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'];
@@ -83,7 +83,7 @@ export function serverProgram(older, say = console.log) {
 	if (process.platform !== 'linux' || process.arch !== 'x64') throw new Error(`The server GitHub builds runs only on Linux with an x64 processor.\n${BUILD}`);
 	if (older) {
 		let path;
-		if (missing(older).length) try { path = fromGitHub([rustState(older)], say); } catch { /* then the one of this branch has to do */ }
+		if (missing(older)?.length !== 0) try { path = fromGitHub([rustState(older)], say); } catch { /* then the one of this branch has to do */ }
 		return path ? { path, from: older } : serverProgram(undefined, say);
 	}
 	const touched = git(['status', '--porcelain', '--', ...RUST]);
@@ -93,13 +93,19 @@ export function serverProgram(older, say = console.log) {
 	return { path, from: 'HEAD' };
 }
 
-/**
- * The Rust files a server built `from` that commit does not have as they are in `version`, or in this folder now.
- * What they change is not on a picture. Nothing when nobody knows.
- */
+/** The Rust files a server built `from` that commit does not have as they are in `version`, or in this folder now. Undefined when nobody can tell. */
 export function missing(from, version) {
-	if (!from) return [];
-	try { return git(['diff', '--name-only', from, ...(version ? [version] : []), '--', ...RUST]).split('\n').filter((path) => path && !/\/(?:tests|benches|examples)\/|\.md$/.test(path)); } catch { return []; }
+	if (!from) return;
+	try { return git(['diff', '--name-only', from, ...(version ? [version] : []), '--', ...RUST]).split('\n').filter((path) => path && !/\/(?:tests|benches|examples)\/|\.md$/.test(path)); } catch { /* Git does not know that commit here */ }
+}
+
+/** What to say about `what` when its server may have other Rust code than the version it shows: what that changes is not on a picture. */
+export function remarkOn(what, { from }, version) {
+	const files = missing(from, version), mine = version ? version.slice(0, 9) : 'this branch';
+	if (!files) return `${what} was taken with a server that ${from ? `was built from ${from.slice(0, 9)}, which Git does not know here` : 'does not say what it was built from'}. If the Rust code of ${mine} is another one, what that changes is not on it.`;
+	if (files.length) return `${what} was taken with a server ${from === 'HEAD' ? 'of this branch' : `from ${from.slice(0, 9)}`}. These Rust files are other ones in ${mine}, and what that changes is not on it:
+  ${files.slice(0, 5).join('\n  ')}${files.length > 5 ? `\n  and ${files.length - 5} more` : ''}
+If it matters, name another server: WABI_SMOKE_SERVER_BINARY${version ? '_BEFORE' : ''}=<program>`;
 }
 
 /** The folders in the cache are large, so only so many stay, and what somebody has used in the last two hours. */

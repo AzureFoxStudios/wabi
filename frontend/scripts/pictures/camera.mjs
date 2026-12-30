@@ -168,13 +168,15 @@ export async function photograph(page, given, { margin = MARGIN, widest = WIDEST
 	};
 	const look = () => Promise.all(found.map(sightOf)), high = ({ from, to }) => to.y - from.y + 2 * margin;
 	let boxes = await show(), sights = await look();
-	const { width, height } = page.viewportSize(), places = sights.filter((sight) => sight.high < 0.99).map(({ place }) => place);
-	const lacks = whole ? 0 : Math.max(high(hull(boxes)) - height, ...places.map((place) => high(hull(boxes)) - place));
-	if (lacks > 0) {
-		// A list keeps a line at its top while it scrolls, like the day in a chat: there is room for it too.
-		await page.setViewportSize({ width, height: Math.min(Math.ceil(height + lacks) + 100, 2400) });
-		await settle(page, { say });
-		// The highest one goes so far down that all of them stand in the middle.
+	const { width, height } = page.viewportSize(), tall = high(hull(boxes)), hidden = sights.filter((sight) => sight.high < 0.99);
+	if (!whole && (hidden.length || tall > height)) {
+		const lacks = Math.max(tall - height, ...hidden.map(({ place }) => tall - place));
+		if (lacks > 0) {
+			// A list keeps a line at its top while it scrolls, like the day in a chat: there is room for it too.
+			await page.setViewportSize({ width, height: Math.min(Math.ceil(height + lacks) + 100, 2400) });
+			await settle(page, { say });
+		}
+		// Showing the last part may have scrolled the first one away. The highest one goes so far down that all of them stand in the middle.
 		if (found.length) {
 			const now = await boxesOf(found), place = Math.min(...(await look()).map((sight) => sight.place));
 			await found[now.indexOf(now.toSorted((a, b) => a.y - b.y)[0])].evaluate((node, space) => { node.style.scrollMarginTop = `${space}px`; node.scrollIntoView({ block: 'start' }); }, Math.max(margin, (place - high(hull(now))) / 2 + margin));

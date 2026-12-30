@@ -1,12 +1,12 @@
 // The picture of one change: `node scripts/changes.mjs picture <note>` starts this. changes/README.md says how to use it.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readChangeNote } from '../../../shared/changeNotes.ts';
 import { toWebp } from './camera.mjs';
 import { alone, commit, frontend, lendPackages, olderApp } from './ready.mjs';
-import { git, missing, project, serverProgram } from './server-program.mjs';
+import { git, project, remarkOn, serverProgram } from './server-program.mjs';
 
 /** Pictures that are not for the note: other themes, the phone, notes that are live already. Git leaves them alone. */
 const extras = join(frontend, 'test-results/pictures'), work = join(frontend, 'test-results/.pictures');
@@ -64,7 +64,7 @@ if (!existsSync(steps)) {
 const { look: own = {} } = await import(pathToFileURL(steps).href);
 const look = { ...own, ...wishes };
 
-const began = Date.now(), remarks = [];
+const began = Date.now();
 /** What the older version is: a commit, or main where this branch left it. */
 const olderCommit = () => {
 	if (look.before !== LEFT) return commit(look.before);
@@ -78,16 +78,11 @@ try {
 	versions.push({ app: frontend, name: 'After', server: serverProgram() });
 	if (id) versions.unshift({ app: olderApp(id), id, name: 'Before', server: serverProgram(id) });
 } catch (error) { stop(error.constructor === Error ? error.message : error.stack); }
-for (const { id, server } of versions) {
-	const files = missing(server.from, id);
-	if (files.length) remarks.push(`${id ? '"Before"' : 'The picture'} was taken with a server ${server.from === 'HEAD' ? 'of this branch' : `from ${server.from.slice(0, 9)}`}. These Rust files are other ones in ${id ? id.slice(0, 9) : 'this branch'}, and what that changes is not on it:
-  ${files.slice(0, 5).join('\n  ')}${files.length > 5 ? `\n  and ${files.length - 5} more` : ''}
-If it matters, name another server: WABI_SMOKE_SERVER_BINARY${id ? '_BEFORE' : ''}=<program>`);
-}
+const remarks = versions.map(({ id, server }) => remarkOn(id ? '"Before"' : 'The picture', server, id)).filter(Boolean);
 for (const folder of [extras, work]) mkdirSync(folder, { recursive: true });
 /** What the whole window looked like, for a look around. */
 const windowOf = (old) => join(extras, `${name}-window${old ? '-before' : ''}`);
-for (const old of [true, false]) for (const kind of ['jpg', 'txt']) rmSync(`${windowOf(old)}.${kind}`, { force: true });
+for (const file of readdirSync(extras)) if (file.startsWith(`${name}-window`) && /\.(?:jpg|txt)$/.test(file)) rmSync(join(extras, file));
 const shots = [];
 for (const { app, id, name: version, server } of versions) {
 	if (id || shots.length) console.log(id ? `Before, ${id.slice(0, 9)}:` : 'After:');
