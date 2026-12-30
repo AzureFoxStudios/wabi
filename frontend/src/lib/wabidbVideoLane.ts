@@ -17,7 +17,7 @@ import { writable } from 'svelte/store';
 import { lineOf, type CallLine } from './callLine';
 import { ensureVideoCodecGlDisplay } from './mediaCapabilities';
 import {
-  Allowance, PIECE_WORDS, roomFor, roomNeeded, roomUsed, SCREEN_SOUND, shareOf, shareOfEach, stepFor, STEPS, weaknessOf
+  Allowance, PIECE_WORDS, roomFor, roomNeeded, roomUsed, SCREEN_SOUND, shareOf, shareOfEach, stepFor, STEPS, weaknessOf, type PictureWeakness
 } from './pictureBrake';
 import { PictureArrival } from './pictureArrival';
 import { PictureReceiver } from './pictureReceiver';

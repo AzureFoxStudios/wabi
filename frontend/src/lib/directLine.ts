@@ -116,7 +116,9 @@ export class DirectLine {
 
 	private mayTry(way: Way): boolean {
 		const next = this.held[this.held.length - 1], since = way.at - Math.max(this.heldAt, this.begunAt);
-		if (isPicture(next) && way.room !== null && way.room >= ENOUGH && !this.failed) return since >= SOON_MS;
+		// The line carries what went last, so the next one may follow. When it does not, that one shows within these seconds.
+		const holds = this.begunAt > this.heldAt;
+		if (holds || (isPicture(next) && way.room !== null && way.room >= ENOUGH && !this.failed)) return since >= SOON_MS;
 		return since >= this.wait;
 	}
 

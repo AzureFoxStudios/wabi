@@ -81,10 +81,11 @@ test('the camera gives way first, and the shared screen stays when that is enoug
 	expect(line.run(30, 'camera', 'screen').held).toEqual(['camera']);
 	line.fits = 40;
 	expect(line.run(30, 'camera', 'screen').held).toEqual(['camera', 'screen']);
-	// The one that went last comes back first. The camera was tried in between and failed, so it takes longer.
+	// The one that went last comes back first.
 	line.fits = 3000;
-	expect(line.run(30, 'camera', 'screen').held).toEqual(['camera']);
-	expect(line.run(15, 'camera', 'screen').held).toEqual([]);
+	const back = [];
+	for (let seconds = 0; seconds < 60; seconds++) back.push(line.run(1, 'camera', 'screen').held.join());
+	expect([...new Set(back)]).toEqual(['camera,screen', 'camera', '']);
 });
 
 test('a late answer is not enough while there is a lot of room: the other side has the weak line', () => {
