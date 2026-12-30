@@ -91,7 +91,9 @@ export async function request<T>(scope:Scope,path:string,body?:unknown,method?:s
     const send=()=>{
         const token=getAuthToken(scope.server);
         if(!token)throw new WorkspaceError(401,'Sign in to share work. Local editing remains available.');
-        return fetch(`${scope.server}/api/workspace${path}`,{method:method||(body===undefined?'GET':'POST'),headers:{Authorization:`Bearer ${token}`,...(body===undefined?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body),signal:controller.signal});
+        // Something small still arrives when the window closes behind it. Browsers don't allow that for more than 64 KB.
+        const text=body===undefined?undefined:JSON.stringify(body),keepalive=typeof document!=='undefined'&&document.hidden&&!!text&&text.length<30_000;
+        return fetch(`${scope.server}/api/workspace${path}`,{method:method||(body===undefined?'GET':'POST'),headers:{Authorization:`Bearer ${token}`,...(body===undefined?{}:{'Content-Type':'application/json'})},body:text,keepalive,signal:controller.signal});
     };
     try {
         let response=await send();

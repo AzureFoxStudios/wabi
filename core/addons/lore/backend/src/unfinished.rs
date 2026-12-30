@@ -161,6 +161,10 @@ impl LoreService {
         let mut changes = self.unfinished(channel_id);
         let Some(repo) = self.get_repo(channel_id).await.filter(|repo| !repo.read_only()) else { return Vec::new() };
         let _io = self.io_gate.lock().await;
+        if let Err(error) = self.settle_set(&repo).await {
+            warn!(channel_id, %error, "a Lore change of several files cannot be settled yet; what else is unfinished waits for it");
+            return Vec::new();
+        }
         if changes.is_empty() {
             self.put_back_after(&repo).await;
             return Vec::new();
@@ -294,6 +298,8 @@ impl LoreService {
 
     async fn go_back_to(&self, repo: &LoreRepo, branch: &str) -> anyhow::Result<()> {
         if self.current_branch_name(repo).await? != branch {
+            // Only here can it be told whether a change of several files was committed.
+            self.settle_set(repo).await?;
             run_lore(&self.config.lore_binary_path, &repo.working_tree, &["branch", "switch", branch], self.config.mode).await?;
         }
         Ok(())

@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { channels } from '$lib/socket';
+	import { channels, currentUser } from '$lib/socket';
 	import type { Channel } from '$lib/socket-types';
 	import { _ } from '$lib/i18n';
 	import { channelGlyph, takesMessages } from '$lib/channelGlyph';
@@ -41,7 +41,7 @@
 	let busy = $state(false);
 	const rows = $derived.by(() => {
 		const wanted = query.trim().toLowerCase().replace(/^#/, '');
-		return $channels.filter((channel) => channel.id !== except && takesMessages(channel.type) && fits(channel) && nameOf(channel).toLowerCase().includes(wanted));
+		return $channels.filter((channel) => channel.id !== except && takesMessages(channel.type, $currentUser?.highestRole) && fits(channel) && nameOf(channel).toLowerCase().includes(wanted));
 	});
 	const target = $derived(rows.find((channel) => channel.id === chosen) ?? null);
 

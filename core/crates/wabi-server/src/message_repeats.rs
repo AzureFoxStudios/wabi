@@ -43,6 +43,14 @@ impl LiveSent {
     }
 }
 
+/// Messages are written side by side. Two copies of the same one take turns, so that the second
+/// finds the first. Others only wait for each other when they happen to share one of these places.
+pub struct MessageTurns([tokio::sync::Mutex<()>; 64]);
+
+impl Default for MessageTurns {
+    fn default() -> Self { Self(std::array::from_fn(|_| Default::default())) }
+}
+
 /// What makes a message this one and no other.
 pub(crate) struct Sent<'a> {
     pub user_id: i64,
@@ -76,6 +84,13 @@ impl Sent<'_> {
     pub fn message_id(&self, live: bool) -> String {
         let number = self.number().unwrap_or_else(uuid::Uuid::new_v4);
         if live { format!("live_{number}") } else { format!("msg_{}", number.simple()) }
+    }
+
+    /// Held from the look at `known` until the message is written. Taken after
+    /// `retention_policy_lock`, never before it.
+    pub async fn turn<'s>(&self, state: &'s AppState) -> Option<tokio::sync::MutexGuard<'s, ()>> {
+        let place = usize::from(self.number()?.as_bytes()[0]) % state.message_turns.0.len();
+        Some(state.message_turns.0[place].lock().await)
     }
 
     /// The same message from before, also one that was deleted since.
