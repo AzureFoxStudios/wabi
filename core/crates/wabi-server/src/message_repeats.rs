@@ -23,9 +23,10 @@ use wabidb::engine::wabi_store::WabiStore;
 /// An app sends a message to such a room again for ten minutes (`messageDelivery.ts`).
 const REMEMBER_LIVE_FOR: Duration = Duration::from_secs(15 * 60);
 
-/// The messages of rooms that keep nothing: id and time, never what they say.
+/// The messages of rooms that keep nothing: id, time, and whether it only made room for newer
+/// ones. Never what they say.
 #[derive(Default)]
-pub struct LiveSent(Mutex<(HashMap<String, i64>, VecDeque<(Instant, String)>)>);
+pub struct LiveSent(Mutex<(HashMap<String, (i64, bool)>, VecDeque<(Instant, String)>)>);
 
 impl LiveSent {
     pub(crate) fn remember(&self, message_id: &str, timestamp: i64) {
@@ -34,11 +35,20 @@ impl LiveSent {
         while order.front().is_some_and(|(at, _)| at.elapsed() > REMEMBER_LIVE_FOR) {
             if let Some((_, old)) = order.pop_front() { times.remove(&old); }
         }
-        times.insert(message_id.to_owned(), timestamp);
+        times.insert(message_id.to_owned(), (timestamp, false));
         order.push_back((Instant::now(), message_id.to_owned()));
     }
 
-    fn time_of(&self, message_id: &str) -> Option<i64> {
+    /// The oldest of a full room go, so that a new one fits. Nobody deleted them.
+    pub(crate) fn make_room(&self, rows: &mut Vec<Value>, most: usize) {
+        if rows.len() < most { return; }
+        let mut kept = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        for row in rows.drain(0..rows.len() - most.saturating_sub(1)) {
+            if let Some(sent) = row["id"].as_str().and_then(|id| kept.0.get_mut(id)) { sent.1 = true; }
+        }
+    }
+
+    fn time_of(&self, message_id: &str) -> Option<(i64, bool)> {
         self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).0.get(message_id).copied()
     }
 }
@@ -104,7 +114,7 @@ impl Sent<'_> {
         let shown = state.session_messages.read().await.get(self.channel_id)
             .and_then(|rows| rows.iter().rev().find(|row| row["id"] == live.as_str()).and_then(|row| row["timestamp"].as_i64()));
         if let Some(timestamp) = shown { return Ok(Some(Known { message_id: live, timestamp, deleted: false })); }
-        if let Some(timestamp) = state.live_sent.time_of(&live) { return Ok(Some(Known { message_id: live, timestamp, deleted: true })); }
+        if let Some((timestamp, made_room)) = state.live_sent.time_of(&live) { return Ok(Some(Known { message_id: live, timestamp, deleted: !made_room })); }
         let stored = state.wdb.get_message_typed(&self.message_id(false)).await?;
         Ok(stored.map(|message| Known { message_id: message.message_id, timestamp: message.created_at_micros / 1000, deleted: message.is_deleted }))
     }

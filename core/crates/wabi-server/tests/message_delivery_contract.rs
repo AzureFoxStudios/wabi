@@ -2324,6 +2324,14 @@ async fn a_message_sent_again_is_there_once_in_a_room_that_keeps_nothing() {
     sender.emit("message", message.clone()).await;
     assert_eq!(sender.event("message-accepted").await, first);
     assert_eq!(state.session_messages.read().await[&room].len(), 1);
+    // It only made room for a newer one. Its writer must not be told that it was deleted.
+    state.live_channel_cap.write().await.insert(room.clone(), 1);
+    for (id, text) in [("c2", "newer"), ("c1", "only now"), ("c3", "newest")] {
+        sender.emit("message", json!({"channelId": room, "clientMessageId": id, "text": text})).await;
+        let (event, answer) = sender.event_one_of(&["message-accepted", "message-deleted"]).await;
+        assert_eq!((event.as_str(), &answer["clientMessageId"]), ("message-accepted", &json!(id)));
+        if id == "c1" { assert_eq!(answer, first); }
+    }
     // The room keeps its messages from now on. This one is still the same.
     state.channel_auto_delete_label.write().await.remove(&room);
     sender.emit("message", message).await;

@@ -339,7 +339,7 @@ async fn send_message(
             let _names_upload = state.wdb.upload_writes.begin("live_message", req.content.as_bytes()).await;
             let mut session = state.session_messages.write().await;
             let msgs = session.entry(req.channel_id.clone()).or_default();
-            if msgs.len() >= cap as usize { msgs.drain(0..msgs.len() - (cap as usize).saturating_sub(1)); }
+            state.live_sent.make_room(msgs, cap as usize);
             msgs.push(view.clone());
             state.live_sent.remember(&message_id, created_at_micros / 1000);
         }

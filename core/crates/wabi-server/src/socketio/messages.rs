@@ -479,7 +479,7 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         let mut session = state.app.session_messages.write().await;
         let msgs = session.entry(channel_id.clone()).or_default();
         let cap = if is_live { state.app.live_channel_cap.read().await.get(&channel_id).copied().unwrap_or(1000) } else { 1000 };
-        if msgs.len() >= cap as usize { msgs.drain(0..msgs.len() - (cap as usize).saturating_sub(1)); }
+        state.app.live_sent.make_room(msgs, cap as usize);
         msgs.push(message_view.clone());
         if is_live { state.app.live_sent.remember(&message_id, timestamp); }
     }
