@@ -616,7 +616,11 @@ try {
 			const phone = await open(context);
 			await openRoom(phone, 'art');
 			await phone.locator('.gallery-recent .work__by').first().waitFor();
-			await phone.evaluate(() => Promise.all([...document.querySelectorAll('.gallery-content img')].map((image) => image.decode().catch(() => {}))));
+			// What lies outside the screen may never load, so this waits for what is in sight.
+			await phone.waitForFunction(() => [...document.querySelectorAll('.gallery-content img')].every((image) => {
+				const { top, left } = image.getBoundingClientRect();
+				return image.complete || top > innerHeight || left > innerWidth;
+			}));
 			await picture(phone, `phone-${language}`);
 			assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${language}: nothing sticks out`);
 			assert.deepEqual(await tooSmall(phone, '.gallery-channel'), [], language);
