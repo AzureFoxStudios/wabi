@@ -19,7 +19,8 @@ import type { MediaAlbum } from '$lib/api';
 	import { readSettingsCommand, settingsCommandIsComplete } from '$lib/commands/settingsCommands';
 	import { explainSettingsCommand, runSettingsCommand } from '$lib/commands/settingsCommandRun';
 	import { CommandRefusal, readRoomLine, readSaid, type RoomLine } from '$lib/commands/roomCommands';
-	import { expandInputWithChatAlias, isChatAlias } from '$lib/chatEnhancements';
+	import { prepareRoomCommand } from '$lib/commands/roomCommandRun';
+	import { expandInputWithChatAlias, isLoneAlias } from '$lib/chatEnhancements';
 	import { filterOutgoing } from '$lib/outgoingFilter';
 	import { getAuthToken } from '$lib/authSession';
 	import { composerEnhancementSettingsStore, splitMessageForSending } from '$lib/composerEnhancements';
@@ -33,7 +34,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { buildDefaultUploadAlbumName, buildPreviewEntries, enforcePreviewBudget, formatFileMb, getMediaAlbumScope, isAlbumEligibleFile, revokePreviewUrl } from './fileHandlers';
 	import FileUploadPreview from './FileUploadPreview.svelte';
 	import TextSuggestions from '../TextSuggestions.svelte';
-	import { chatProviders, proseProviders, type Completion } from '$lib/suggestions/providers';
+	import { chatProviders, privateChatProviders, proseProviders, type Completion } from '$lib/suggestions/providers';
 	import { placeComposerPicker } from '$lib/suggestions/placement';
 	import { applyMentionToInput } from './mentionSuggestions';
 	import { checkSendBurst, detectMessageKind, processOutgoingText } from './messageSend';
@@ -54,6 +55,7 @@ import type { MediaAlbum } from '$lib/api';
 	import { stageAiNotice, stagePrivacySummary } from './ChatHeader.svelte';
 	import { cachedE2eeStatus, refreshE2eeStatus } from '$lib/dm/dmE2eeState';
 	import { isPrivateConversationType, privacyStateFor, type PrivacyPolicy } from '$lib/privacy/privacyState';
+	import { userHasModeratorTools } from '$lib/moderationDeleteMode';
 	import { currentSavedServer } from '$lib/savedServers';
 	import { getSocket } from '$lib/socket';
 	import { composerAiSpaceWords, composerChannelType, composerFieldLabel, composerPostingBlocked, composerPrivacyInput, composerReadsRoomStatus, composerRetention, composerRoomFact, holdComposerColophon } from './composerPrivacy';
@@ -116,7 +118,14 @@ import type { MediaAlbum } from '$lib/api';
 	const restoredDraft = draftOwner.initial;
 	let mounted = true;
 	let isSending = $state(draftOwner.isSending());
+	/** A command or an edit is on its way. After a moment the field says that it waits. */
 	let commandBusy = $state(false);
+	let commandSlow = $state(false);
+	$effect(() => {
+		if (!commandBusy) return;
+		const timer = setTimeout(() => (commandSlow = true), 600);
+		return () => { clearTimeout(timer); commandSlow = false; };
+	});
 	const operationCurrent = () => mounted && draftOwner.current();
 	let messageInput = $state(restoredDraft?.text || '');
 	let gifCaptionInput = $state(restoredDraft?.gifCaption || '');
@@ -406,7 +415,7 @@ import type { MediaAlbum } from '$lib/api';
 	function handleKeyDown(e: KeyboardEvent) {
 		if (messageInput.startsWith('/') && !e.isComposing && e.keyCode !== 229) {
 			if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(e.key)) commandRowMarked = true;
-			else if (e.key === 'Enter' && !e.shiftKey && !commandRowMarked && (settingsCommandIsComplete(messageInput) || isChatAlias(messageInput))) { e.preventDefault(); void handleSubmit(); return; }
+			else if (e.key === 'Enter' && !e.shiftKey && !commandRowMarked && (settingsCommandIsComplete(messageInput) || isLoneAlias(messageInput))) { e.preventDefault(); void handleSubmit(); return; }
 		}
 		if (e.isComposing || e.keyCode === 229 || e.defaultPrevented || suggestions?.handleKey(e)) return;
 		if (e.key === 'ArrowUp' && !messageInput.trim() && !editingMessage) { e.preventDefault(); startEditingLastMessage(); }
@@ -484,12 +493,11 @@ import type { MediaAlbum } from '$lib/api';
 		}
 		commandBusy = true;
 		try {
-			const { prepareRoomCommand } = await import('$lib/commands/roomCommandRun');
 			const act = await prepareRoomCommand(line, { channelId: draftChannel, openPaymentSheet: paymentButtonEnabled ? onOpenPaymentSheet : null });
 			if (!operationCurrent()) return;
 			// The field first, so that what opens keeps the focus it takes.
 			if (messageInput === inputAtSubmit) await emptyField();
-			act();
+			void act();
 		} catch (error) {
 			if (!operationCurrent()) return;
 			if (!(error instanceof CommandRefusal)) console.error('[Command] Room command failed:', error);
@@ -517,7 +525,7 @@ import type { MediaAlbum } from '$lib/api';
 			catch (error) { console.error('[Command] Settings command failed:', error); showToast($_('settings_cmd.failed'), 'error'); }
 			return;
 		}
-		const roomLine = asMessage || editingMessage ? null : readRoomLine(typed);
+		const roomLine = asMessage || editingMessage ? null : readRoomLine(typed, userHasModeratorTools($currentUser));
 		if (roomLine) { await runRoomLine(roomLine); return; }
 		if (sendCooldownUntil > Date.now()) {
 			sendCooldownMessage = SEND_COOLDOWN_WORDS;
@@ -528,9 +536,13 @@ import type { MediaAlbum } from '$lib/api';
 			return;
 		}
 		if (editingMessage) {
+			const { id } = editingMessage;
 			const edited = filterOutgoing(messageInput.trim());
 			if (edited === null) return;
-			editMessage(effectiveChannel, editingMessage.id, edited);
+			commandBusy = true;
+			// An edit that did not leave stays open with its words, and the reason has been said.
+			const left = await editMessage(effectiveChannel, id, edited).finally(() => (commandBusy = false));
+			if (!left || !operationCurrent() || editingMessage?.id !== id || messageInput !== typed) return;
 			editingMessage = null;
 			clearAfterSend();
 			return;
@@ -649,7 +661,7 @@ import type { MediaAlbum } from '$lib/api';
 		// The words that go along. A line for Wabi, an edit and more than a caption holds stay in the field.
 		const typed = dedicatedCaption ? gifCaptionInput : expandInputWithChatAlias(messageInput);
 		const captioned = gifCaptionerEnabled && typed.trim().length <= MAX_GIF_CAPTION_LENGTH
-			&& (dedicatedCaption || (!editingMessage && !readSettingsCommand(typed) && !readRoomLine(typed)));
+			&& (dedicatedCaption || (!editingMessage && !readSettingsCommand(typed) && !readRoomLine(typed, userHasModeratorTools($currentUser))));
 		const out = outgoing(captioned ? typed : '');
 		if (!out) return;
 		const caption = out.text;
@@ -953,7 +965,7 @@ import type { MediaAlbum } from '$lib/api';
 				{/if}
 			</div>
 		{/if}
-		<TextSuggestions bind:this={suggestions} field={textareaElement} providers={editingMessage ? proseProviders : chatProviders}
+		<TextSuggestions bind:this={suggestions} field={textareaElement} providers={editingMessage ? proseProviders : isPrivateConversationType(roomType) ? privateChatProviders : chatProviders}
 			includeGames={!editingMessage} replace={insertSuggestion} />
 		<EditReplyStatus {editingMessage} {replyingTo} onCancelEdit={cancelEdit} onCancelReply={cancelReply} />
 		{#if filePreviews.length > 0 && !isUploading}<FileUploadPreview {filePreviews} bind:markAsSpoiler spoilerLocked={channelForceSpoiler} {albumEligibleSelection} {createAlbumFromUpload} bind:uploadAlbumName albums={uploadAlbums} bind:targetAlbumId={uploadTargetAlbumId} onAlbumTargetChange={(id) => (uploadTargetAlbumId = id)} buildDefaultUploadAlbumName={() => buildDefaultUploadAlbumName($channels.find(ch => ch.id === effectiveChannel)?.name || effectiveChannel, messageInput)} onAlbumUploadToggle={handleAlbumUploadToggle} onCancelUpload={clearFilePreviews} onRemoveFile={removeFile} />{/if}
@@ -981,6 +993,7 @@ import type { MediaAlbum } from '$lib/api';
 		</div>
 		<input type="file" bind:this={fileInput} onchange={handleFileSelect} multiple hidden />
 		<input type="file" bind:this={mediaInput} accept="image/*,video/*" onchange={handleFileSelect} multiple hidden data-media-input />
+		{#if commandSlow}<div class="composer__notice" role="status"><Icon name="clock" size={14} /><span>{$_('common.loading')}</span></div>{/if}
 		{#if sendCooldownMessage}<div class="composer__notice" role="status" aria-live="polite"><Icon name="clock" size={14} /><span>{sendCooldownMessage}</span></div>{/if}
 		{#if unicodeEmojisEnabled && unicodeComposerPreviewTokens > 0 && unicodeComposerPreview !== messageInput}<div class="composer__aside unicode-conversion-hint">{$_('chat_composer.unicode_preview', { values: { text: unicodeComposerPreview } })}</div>{/if}
 		{#if gifCaptionerEnabled && gifCaptionerDedicatedCaptionFieldEnabled}<div class="gif-caption-draft-row"><input type="text" class="w-field gif-caption-draft-input" bind:value={gifCaptionInput} maxlength={MAX_GIF_CAPTION_LENGTH} placeholder={$_('chat_composer.gif_caption_placeholder')} aria-label={$_('chat_composer.gif_caption_label')} /><span class="gif-caption-draft-count" class:warn={gifCaptionDraftWarn}>{gifCaptionDraftLength} / {MAX_GIF_CAPTION_LENGTH}</span></div>{#if unicodeEmojisEnabled && unicodeGifCaptionPreviewTokens > 0 && unicodeGifCaptionPreview !== gifCaptionInput}<div class="composer__aside unicode-conversion-hint">{$_('chat_composer.gif_caption_preview', { values: { text: unicodeGifCaptionPreview } })}</div>{/if}{/if}

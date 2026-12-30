@@ -1,5 +1,6 @@
 import { matchRank, ranked } from './suggestions/matching';
 import { brandName } from '$lib/branding';
+import { isLoneAlias } from '$lib/chatEnhancements';
 import { QUICK_SETTINGS, QUICK_WORDS, quickSetting, type QuickVerb } from '$lib/commands/quickSettings';
 import { settingsCommandChoices } from '$lib/commands/settingsCommands';
 
@@ -179,7 +180,8 @@ export function getMatchingCommands(input: string): Command[] {
 	if (choices) return choices;
 
 	const commandName = input.slice(1).toLowerCase();
-	return ranked(COMMANDS, command => {
+	// The person's own shortcut goes before a command of the same name, so that row would do something else.
+	return ranked(COMMANDS.filter(({ name }) => !isLoneAlias(`/${name}`)), command => {
 		const rank = matchRank(commandName, [command.name, ...command.aliases ?? []]);
 		return rank > 1 ? Infinity : rank * 2 + Number(Boolean(commandName) && command.name !== commandName);
 	});

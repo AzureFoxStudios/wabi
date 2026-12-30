@@ -49,6 +49,7 @@
     "close": "Cerrar",
     "regenerate": "Regenerar",
     "cancel": "Cancelar",
+    "continue": "Continuar",
     "save": "Guardar",
     "more": "Más",
     "open": "Abrir",
@@ -8741,10 +8742,8 @@
   },
   "dmconv": {
     "group_message": "Mensaje de grupo",
-    "no_conversation": "La conversación no está disponible.",
     "enter_place": "Escribe un lugar después de /directions.",
     "place_not_found": "No se encontró el lugar \"{place}\".",
-    "not_sent_retry": "El mensaje no se envió. Inténtalo de nuevo.",
     "another_call": "Hay otra llamada en curso",
     "the_group": "el grupo",
     "user_suffix": "Usuario de {brand}",

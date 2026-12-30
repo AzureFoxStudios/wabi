@@ -36,16 +36,19 @@ const NAMES = new Map<string, string>([
 	...Object.entries(UNLISTED)
 ]);
 
-/** One slip of the finger: a letter wrong, missing, too many, or two swapped. */
-function oneSlip(a: string, b: string): boolean {
+/** One slip of the finger: a letter wrong, missing, too many, or two swapped. In a short name only a doubled or a swapped one: "/say" is not "/pay". */
+function oneSlip(typed: string, known: string): boolean {
+	if (typed === known || known.length < 2) return false;
 	let same = 0;
-	while (same < a.length && a[same] === b[same]) same++;
-	const rest = (left: number, right: number) => a.slice(same + left) === b.slice(same + right);
-	return a !== b && (rest(1, 1) || rest(1, 0) || rest(0, 1) || (a[same] === b[same + 1] && a[same + 1] === b[same] && rest(2, 2)));
+	while (same < typed.length && typed[same] === known[same]) same++;
+	const rest = (left: number, right: number) => typed.slice(same + left) === known.slice(same + right);
+	if (typed[same] === known[same + 1] && typed[same + 1] === known[same] && rest(2, 2)) return true;
+	if (known.length < 4) return rest(1, 0) && typed[same] === typed[same - 1];
+	return typed.length >= 4 && (rest(1, 1) || rest(1, 0) || rest(0, 1));
 }
 
-/** What the line asks Wabi for; null when it is a message. */
-export function readRoomLine(input: string): RoomLine | null {
+/** What the line asks Wabi for; null when it is a message. Only `staff` are reminded of the commands of the staff. */
+export function readRoomLine(input: string, staff = false): RoomLine | null {
 	const line = LINE.exec(input.trim());
 	if (!line) return null;
 	const typed = line[1].toLowerCase();
@@ -58,8 +61,7 @@ export function readRoomLine(input: string): RoomLine | null {
 			? { kind: 'ask', about: 'no_words', name: typed, typed }
 			: { kind: 'run', name: name as RoomCommandName, rest };
 	}
-	// Short words are left alone: "/ops" is not a slip for "/up".
-	const near = typed.length >= 4 && !name ? [...NAMES.keys()].find((known) => known.length >= 4 && oneSlip(typed, known)) : undefined;
+	const near = name ? undefined : [...NAMES.keys()].find((known) => (staff || !Object.hasOwn(UNLISTED, known)) && oneSlip(typed, known));
 	return near ? { kind: 'ask', about: 'near', name: near, typed } : null;
 }
 
@@ -79,11 +81,16 @@ export function readSaid(input: string): { words: string; dress: (words: string)
 	return name === 'spoiler' ? { words: words.replaceAll('||', ''), dress: dressed('||'), spoiler: true } : null;
 }
 
-/** "/pay 12,50 pizza": the first number is the amount, as it was typed; the rest is what it is for. */
+/**
+ * "/pay 12,50 pizza": the amount, as it was typed, and what it is for. A number with the sign of a
+ * currency is the amount wherever it stands ("for 2 pizzas 10€"); without one the first number is.
+ */
 export function readPayWords(rest: string): { amountInput: string; description: string } {
-	const words = rest.split(/\s+/).filter(Boolean);
-	const amount = words.findIndex((word) => /^\d+(?:[.,]\d+)?$/.test(word));
-	return { amountInput: words[amount] ?? '', description: words.filter((_, index) => index !== amount).join(' ') };
+	const words = rest.replace(/(\p{Sc})\s+(?=\d)/gu, '$1').replace(/(\d)\s+(\p{Sc})(?=\s|$)/gu, '$1$2').split(/\s+/).filter(Boolean);
+	const numbers = words.map((word) => /^\p{Sc}?[.,]?\d(?:[\d.,'’]*\d)?\p{Sc}?(?=[.,;:!?]*$)/u.exec(word)?.[0]);
+	const signed = numbers.findIndex((number) => /\p{Sc}/u.test(number ?? ''));
+	const at = signed < 0 ? numbers.findIndex(Boolean) : signed;
+	return { amountInput: numbers[at] ?? '', description: words.filter((_, index) => index !== at).join(' ') };
 }
 
 /** "/search -by mira" is the older way to write "by:mira". */

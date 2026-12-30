@@ -49,6 +49,7 @@
     "close": "ปิด",
     "regenerate": "สร้างใหม่",
     "cancel": "ยกเลิก",
+    "continue": "ดำเนินการต่อ",
     "save": "บันทึก",
     "more": "เพิ่มเติม",
     "open": "เปิด",
@@ -8741,10 +8742,8 @@
   },
   "dmconv": {
     "group_message": "ข้อความกลุ่ม",
-    "no_conversation": "ไม่สามารถใช้การสนทนานี้ได้",
     "enter_place": "กรอกสถานที่หลัง /directions",
     "place_not_found": "ไม่พบสถานที่ \"{place}\"",
-    "not_sent_retry": "ยังไม่ได้ส่งข้อความ ลองอีกครั้ง",
     "another_call": "มีการโทรอื่นกำลังดำเนินอยู่",
     "the_group": "กลุ่ม",
     "user_suffix": "ผู้ใช้ {brand}",
