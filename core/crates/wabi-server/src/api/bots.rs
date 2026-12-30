@@ -849,9 +849,14 @@ async fn store_bot_post(
     let admitted = async {
         // Before the post's own locks, because it moves files.
         let pictures = finish_pictures(&state, &auth, answer, member, &req.pictures).await?;
-        Ok::<_, AppError>((authorize_bot_post(&state, &auth, answer, member).await?, pictures))
+        let admitted = authorize_bot_post(&state, &auth, answer, member).await?;
+        // Held until the people in the room have been told, as a person's message
+        // does: a DM deleted at this moment is deleted after they were, not between.
+        let turn = crate::channel_access::message_turn(&state, &req.channel_id).await;
+        require_still_welcome(&state, &auth, &req.channel_id, member).await?;
+        Ok::<_, AppError>((admitted, turn, pictures))
     };
-    let (Admitted { credential, retention: retention_guard, place, flag }, (held_pictures, files)) = match admitted.await {
+    let (Admitted { credential, retention: retention_guard, place, flag }, turn, (held_pictures, files)) = match admitted.await {
         Ok(admitted) => admitted,
         Err(error) => {
             drop(membership);
@@ -867,9 +872,6 @@ async fn store_bot_post(
             return Err(error);
         }
     };
-    // Held until the people in the room have been told, as a person's message
-    // does: a DM deleted at this moment is deleted after they were, not between.
-    let publication = crate::channel_access::publication_gate(&state, &req.channel_id).lock().await;
     let created_at_micros = state.wdb.now_in(&req.channel_id);
 
     let channel_force_spoiler = state
@@ -926,7 +928,7 @@ async fn store_bot_post(
         if let Some(io) = state.socket_io() {
             let _ = io.to(format!("user-{}", member.id)).emit("message", &json!({ "channelId": &req.channel_id, "message": message_view })).await;
         }
-        drop(publication);
+        drop(turn);
         state.bot_policy.record(posted).await;
         report_flag(&state, flag, &req.channel_id, &message_id, sender_id, &sender_username).await?;
         super::push::spawn_notify(state.clone(), member.id, super::push::PushKind::DirectMessage, sender_username.clone(), req.channel_id.clone());
@@ -953,7 +955,7 @@ async fn store_bot_post(
     if let Some(io) = state.socket_io() {
         let _ = io.to(req.channel_id.clone()).emit("message", &msg_payload).await;
     }
-    drop(publication);
+    drop(turn);
     state.bot_policy.record(posted).await;
     report_flag(&state, flag, &req.channel_id, &message_id, sender_id, &sender_username).await?;
 
@@ -1078,10 +1080,37 @@ struct Answer<'a> {
     text: Option<&'a str>,
 }
 
+/// A member's AI is told about the bot, not about the member.
+fn about_the_bot(error: AppError) -> AppError {
+    match error {
+        AppError::Restricted { code, message, until } => {
+            AppError::Restricted { code, message: message.replacen("You are", "Bot is", 1), until }
+        }
+        other => other,
+    }
+}
+
+/// What staff or the member can have taken away while the post waited for the room's other
+/// messages. The AI's key is held meanwhile, so this waits for no key and no sign-in: one
+/// that is ending at this moment has not ended yet.
+async fn require_still_welcome(state: &AppState, auth: &AuthUser, channel_id: &str, member: Option<Member>) -> Result<()> {
+    if let Some(member) = member {
+        if let Some(signed_in) = member.try_require_allowed(state).await {
+            signed_in?;
+        }
+        if member.keeps.is_none() {
+            let channel = crate::channel_access::require_participation_but_rules(state, member.id, channel_id).await?;
+            crate::channel_access::require_announcement_poster(state, member.id, channel.channel_kind).await?;
+        }
+    }
+    let channel = crate::channel_access::require_participation_but_rules(state, auth.user_id, channel_id).await.map_err(about_the_bot)?;
+    crate::channel_access::require_bot_poster(state, auth, &channel).await
+}
+
 /// What a post holds until it is stored. The last three are `None` for a question.
 struct Admitted<'a> {
     credential: crate::auth_extractor::CurrentAuthorizationGuard,
-    retention: Option<tokio::sync::MutexGuard<'a, ()>>,
+    retention: Option<tokio::sync::RwLockReadGuard<'a, ()>>,
     place: Option<Place<'a>>,
     /// A word filter that lets the post through and reports it.
     flag: Option<SafetyRule>,
@@ -1093,11 +1122,11 @@ async fn lock_and_credential<'a>(
     state: &'a AppState,
     auth: &AuthUser,
     member: Option<Member>,
-) -> Result<(tokio::sync::MutexGuard<'a, ()>, crate::auth_extractor::CurrentAuthorizationGuard)> {
+) -> Result<(tokio::sync::RwLockReadGuard<'a, ()>, crate::auth_extractor::CurrentAuthorizationGuard)> {
     // Each turn waits for a change to end, so many are only needed while keys or
     // sign-ins change without a pause.
     for _ in 0..200 {
-        let retention = state.retention_policy_lock.lock().await;
+        let retention = state.retention_policy_lock.read().await;
         let signed_in = match member {
             Some(member) => member.try_require_allowed(state).await.transpose()?,
             None => Some(()),
@@ -1153,13 +1182,6 @@ async fn authorize_bot_post<'a>(
             flag = require_unfiltered(state, member.id, text, own_chat).await?;
         }
     }
-    // A member's AI is told about the bot, not about the member.
-    let about_the_bot = |error| match error {
-        AppError::Restricted { code, message, until } => {
-            AppError::Restricted { code, message: message.replacen("You are", "Bot is", 1), until }
-        }
-        other => other,
-    };
     let channel = crate::channel_access::require_participation(state, auth.user_id, channel_id).await.map_err(about_the_bot)?;
     // Answer 14: bots hold no staff rank, so in an Announcement channel only an AI
     // picked for it posts. The member it posts for needs a rank of their own (above).

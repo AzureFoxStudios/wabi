@@ -2,11 +2,12 @@
 // a wrong upload is taken out and leaves everybody else's page too, a comment with a typo is deleted,
 // files a gallery cannot show and files that did not get through are named, an answer that gets lost on
 // the way counts for what the server did, a copied link opens the very work it names (in a new tab, before
-// signing in, with another server in use, pressed in chat, in a Project), and nothing opens by itself afterwards.
+// signing in, with another server in use, pressed in chat, in a Project), a work opens in a tab of its own and is
+// downloaded, and nothing opens by itself afterwards.
 // Run from frontend, after a static build: node scripts/gallery-tidy-browser-smoke.mjs
 // WABI_SMOKE_SCREENSHOTS=<folder> keeps pictures of the screen there.
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { emptyServer } from './disposable-server.mjs';
 import { openWorkspace, waitForAppShell, WORKSPACES } from './smoke-shell.mjs';
@@ -65,7 +66,8 @@ async function device(person, more = {}) {
 	context.setDefaultTimeout(20_000);
 	context.on('page', (page) => page.on('pageerror', (error) => errors.push(error.stack ?? error.message)));
 	await context.addInitScript(({ origin, person }) => {
-		if (location.origin !== origin) return;
+		// A picture in a tab of its own is locked in by the server: it has no storage, and says "null" here.
+		if (self.origin !== origin) return;
 		localStorage.setItem('notificationsEnabled', 'false');
 		if (!person) return;
 		const scope = encodeURIComponent(origin);
@@ -95,6 +97,8 @@ const card = (page, name) => page.locator(`.gallery-card[aria-label="Open ${name
 const dots = (page, name) => work(page, name).getByRole('button', { name: `Actions for ${name}`, exact: true });
 const row = (page, name) => page.getByRole('menuitem', { name, exact: true });
 const rows = (page) => page.getByRole('menuitem').allTextContents().then((all) => all.map((text) => text.trim()));
+/** What everybody can do with a work, on its tile and in the viewer. */
+const ANYBODY = ['Open in new tab', 'Copy link', 'Copy reference', 'Download', 'Share to a channel'];
 const question = (page) => page.getByRole('alertdialog');
 const said = (page, text) => page.locator('.w-toast__msg', { hasText: text }).waitFor();
 const add = (page, files) => page.locator('.gallery-channel input[type=file]').setInputFiles(files.map(([name, buffer]) => ({ name, mimeType: name.endsWith('.png') ? 'image/png' : 'application/octet-stream', buffer })));
@@ -105,7 +109,7 @@ const paste = (page, name, buffer) => page.evaluate(({ name, data }) => {
 	document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: files, bubbles: true, cancelable: true }));
 }, { name, data: buffer.toString('base64') });
 /** What can be pressed in there and is less than a finger wide or high. */
-const tooSmall = (page, inside) => page.evaluate((inside) => [...document.querySelectorAll(`${inside} :is(button:not([role="switch"]), label, a, textarea)`)].flatMap((node) => {
+const tooSmall = (page, inside) => page.evaluate((inside) => [...document.querySelectorAll(`${inside} :is(button:not([role="switch"]), label:not([for]), a, textarea)`)].flatMap((node) => {
 	const { width, height } = node.getBoundingClientRect();
 	return width > 0 && (width < 44 || height < 44) ? [`${node.className} ${node.ariaLabel ?? node.textContent.trim()}: ${Math.round(width)} × ${Math.round(height)}`] : [];
 }), inside);
@@ -162,7 +166,7 @@ try {
 		await viewer(other).waitFor();
 		await dots(page, 'wrong.png').click();
 		await row(page, 'Remove from gallery').waitFor();
-		assert.deepEqual(await rows(page), ['Share to a channel', 'Copy link', 'Copy reference', 'Mark as spoiler', 'Remove from gallery']);
+		assert.deepEqual(await rows(page), ['Open', ...ANYBODY, 'Edit title and caption', 'Mark as spoiler', 'Remove from gallery']);
 		await picture(page, 'menu');
 		await row(page, 'Remove from gallery').click();
 		await question(page).getByRole('heading', { name: 'Remove “wrong.png” from the gallery?' }).waitFor();
@@ -204,15 +208,239 @@ try {
 		assert.deepEqual(await works(art), ['cliff.png', 'harbour.png']);
 	});
 
+	await step('title and caption can be changed by whoever added the work, and by nobody else', async () => {
+		const form = page.getByRole('dialog', { name: 'Edit title and caption' });
+		const title = form.getByLabel('Title', { exact: true }), caption = form.getByLabel('Caption', { exact: true });
+		const save = form.getByRole('button', { name: 'Save', exact: true });
+		await dots(page, 'harbour.png').click();
+		await row(page, 'Edit title and caption').click();
+		assert.equal(await title.inputValue(), 'harbour', 'the end of the file name is no part of the title');
+		assert.ok(await title.evaluate((node) => node === document.activeElement));
+		await title.fill('Harbour at dusk');
+		await caption.fill('Second try, warmer light');
+		await picture(page, 'words');
+		// It does not get through: every word is still there.
+		await page.route('**/words', (route) => route.abort());
+		await save.click();
+		await form.getByText('That wasn\'t saved. What you wrote is still here.').waitFor();
+		assert.deepEqual([await title.inputValue(), await caption.inputValue()], ['Harbour at dusk', 'Second try, warmer light']);
+		await picture(page, 'words-not-saved');
+		await page.unroute('**/words');
+		await save.click();
+		await form.waitFor({ state: 'detached' });
+		await work(page, 'Harbour at dusk').getByText('Harbour at dusk', { exact: true }).waitFor();
+		// The other person's page shows it without a reload, and does not offer to change it.
+		await card(other, 'Harbour at dusk').click();
+		await viewer(other).getByText('Second try, warmer light', { exact: true }).waitFor();
+		await closeViewer(other);
+		await dots(other, 'Harbour at dusk').click();
+		await row(other, 'Copy link').waitFor();
+		assert.equal(await row(other, 'Edit title and caption').count(), 0);
+		await other.keyboard.press('Escape');
+		// From the viewer, and back to what it was for the rest of this check.
+		await card(page, 'Harbour at dusk').click();
+		const edit = async () => {
+			await viewer(page).getByRole('button', { name: 'More actions', exact: true }).click();
+			await row(page, 'Edit title and caption').click();
+			await form.waitFor();
+		};
+		await edit();
+		// Back closes what lies on top, and the picture under it stays open.
+		await page.evaluate(() => history.back());
+		await form.waitFor({ state: 'detached' });
+		assert.ok(await viewer(page).isVisible());
+		// An answer that never comes holds nobody: they can close it, and hear how it ended.
+		let end;
+		await page.route('**/words', (route) => { end = () => route.abort(); });
+		await edit();
+		await title.fill('Lost on the way');
+		await save.click();
+		await form.getByRole('button', { name: 'Cancel', exact: true }).click();
+		await form.waitFor({ state: 'detached' });
+		end();
+		await page.locator('.w-toast__msg', { hasText: "The new title and caption weren't saved." }).waitFor();
+		await page.unroute('**/words');
+		await edit();
+		await title.fill('harbour.png');
+		await caption.fill('');
+		await title.press('Enter');
+		await form.waitFor({ state: 'detached' });
+		await viewer(page).locator('.viewer__name', { hasText: 'harbour.png' }).waitFor();
+		await closeViewer(page);
+		await card(other, 'harbour.png').waitFor();
+	});
+
 	await step('a right-click opens the same menu where it was, and who may not remove is not offered it', async () => {
+		// All of it in sight first: a click that has to scroll would move the place that was measured.
+		await card(other, 'cliff.png').evaluate((node) => node.scrollIntoView({ block: 'center' }));
 		const box = await card(other, 'cliff.png').boundingBox();
 		await card(other, 'cliff.png').click({ button: 'right', position: { x: 60, y: 40 } });
 		await row(other, 'Copy link').waitFor();
-		assert.deepEqual(await rows(other), ['Share to a channel', 'Copy link', 'Copy reference']);
+		assert.deepEqual(await rows(other), ['Open', ...ANYBODY]);
 		const menu = await other.getByRole('menu').boundingBox();
 		assert.ok(Math.abs(menu.x - box.x - 60) < 12 && Math.abs(menu.y - box.y - 40) < 12, `the menu is at the pointer: ${JSON.stringify({ box, menu })}`);
 		await other.keyboard.press('Escape');
 		await other.getByRole('menu').waitFor({ state: 'detached' });
+	});
+
+	await step('a work opens in a tab of its own and comes down as a file, also where files need a signed link', async () => {
+		const tile = card(other, 'cliff.png');
+		/** The tab a press opens, and the picture in it. */
+		const newTab = async (press) => {
+			const [tab] = await Promise.all([theirs.waitForEvent('page'), press()]);
+			await tab.waitForLoadState();
+			assert.equal(await viewer(other).count(), 0, 'nothing opens here');
+			const width = await tab.evaluate(() => document.images[0]?.naturalWidth ?? 0);
+			const address = new URL(tab.url());
+			await tab.close();
+			assert.ok(width > 0, `the picture is there: ${address.pathname}`);
+			assert.ok(address.pathname.startsWith('/uploads/'), address.pathname);
+			return address;
+		};
+		const fromMenu = async (name) => { await dots(other, 'cliff.png').click(); await row(other, name).click(); };
+		const comesDown = async (press) => {
+			const [file] = await Promise.all([other.waitForEvent('download'), press()]);
+			assert.equal(file.suggestedFilename(), 'cliff.png');
+			assert.deepEqual(await readFile(await file.path()), paintings[4], 'the file somebody uploaded, whole');
+		};
+		await newTab(() => tile.click({ button: 'middle' }));
+		await newTab(() => tile.click({ modifiers: ['ControlOrMeta'] }));
+		await newTab(() => fromMenu('Open in new tab'));
+		await comesDown(() => fromMenu('Download'));
+
+		const { stepupToken } = await call('/auth/stepup', 'POST', { password: PASSWORD }, mira);
+		const plainLinksWork = async (yes) => {
+			const answer = await fetch(`${origin}/api/admin/policies/upload_links`, {
+				method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mira.accessToken}`, 'x-stepup-token': stepupToken }, body: JSON.stringify({ plainLinksWork: yes })
+			});
+			assert.ok(answer.ok, await answer.text());
+		};
+		await plainLinksWork(false);
+		await other.reload();
+		await openRoom(other, 'art');
+		await tile.waitFor();
+		assert.equal((await newTab(() => tile.click({ button: 'middle' }))).searchParams.get('lk'), '1');
+		assert.equal((await newTab(() => fromMenu('Open in new tab'))).searchParams.get('lk'), '1');
+		await comesDown(() => fromMenu('Download'));
+		// Pressed before the link is there: the tab opens once it is, and never an empty page.
+		let ready;
+		const held = new Promise((done) => (ready = done));
+		await other.route('**/api/upload/links', async (route) => { await held; await route.continue().catch(() => {}); });
+		await other.reload();
+		await openRoom(other, 'art');
+		await tile.waitFor();
+		assert.match(await tile.getAttribute('href'), /^data:/);
+		assert.equal((await newTab(async () => { await tile.click({ button: 'middle' }); ready(); })).searchParams.get('lk'), '1');
+		await other.unroute('**/api/upload/links');
+		await plainLinksWork(true);
+		await other.reload();
+		await openRoom(other, 'art');
+
+		// The keyboard opens it here, with both keys a button knows.
+		for (const key of ['Enter', ' ']) {
+			await tile.focus();
+			await other.keyboard.press(key);
+			await viewer(other).waitFor();
+			await closeViewer(other);
+		}
+	});
+
+	await step('a film and a text open in Wabi in their own tab: as a bare file they would stay empty there', async () => {
+		const film = Buffer.from(await other.evaluate(async () => {
+			const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 240 }), pen = canvas.getContext('2d');
+			const recorder = new MediaRecorder(canvas.captureStream(25)), parts = [];
+			recorder.ondataavailable = (event) => parts.push(event.data);
+			recorder.start();
+			for (let n = 0; n < 12; n++) { pen.fillStyle = `hsl(${n * 30} 60% 50%)`; pen.fillRect(0, 0, 320, 240); await new Promise((done) => setTimeout(done, 40)); }
+			await new Promise((done) => { recorder.onstop = done; recorder.stop(); });
+			return new Promise((done) => { const reader = new FileReader(); reader.onload = () => done(reader.result.split(',')[1]); reader.readAsDataURL(new Blob(parts)); });
+		}), 'base64');
+		await page.locator('.gallery-channel input[type=file]').setInputFiles([
+			{ name: 'waves.webm', mimeType: 'video/webm', buffer: film },
+			{ name: 'about.md', mimeType: 'text/markdown', buffer: Buffer.from('# About the harbour') }
+		]);
+		const inTab = async (name) => {
+			await card(other, name).waitFor();
+			const [tab] = await Promise.all([theirs.waitForEvent('page'), card(other, name).click({ button: 'middle' })]);
+			await tab.waitForLoadState();
+			return tab;
+		};
+		const waves = await inTab('waves.webm');
+		assert.ok(new URL(waves.url()).pathname.startsWith('/c/'), waves.url());
+		await viewer(waves).locator('video').waitFor();
+		await waves.waitForFunction(() => document.querySelector('.viewer video')?.videoWidth === 320);
+		await waves.close();
+		const about = await inTab('about.md');
+		assert.ok(new URL(about.url()).pathname.startsWith('/c/'), about.url());
+		await about.getByRole('heading', { name: 'About the harbour' }).waitFor();
+		await about.close();
+		await dots(other, 'about.md').click();
+		const [file] = await Promise.all([other.waitForEvent('download'), row(other, 'Download').click()]);
+		assert.equal(file.suggestedFilename(), 'about.md');
+		await takeOut(art, 'waves.webm');
+		await takeOut(art, 'about.md');
+		await card(other, 'about.md').waitFor({ state: 'detached' });
+	});
+
+	await step('the opened picture has the same menu under the right button, and not the browser’s', async () => {
+		await card(other, 'cliff.png').click();
+		const box = await viewer(other).locator('.stand').boundingBox();
+		await viewer(other).locator('.stand').click({ button: 'right', position: { x: 80, y: 60 } });
+		await row(other, 'Download').waitFor();
+		assert.deepEqual(await rows(other), ANYBODY);
+		await picture(other, 'viewer-menu');
+		// Something changes in the gallery meanwhile: the menu stays where somebody is about to press.
+		const [{ album, attachment_url }] = await entries(art);
+		await call(`/albums/${album}/items`, 'POST', { attachmentUrl: attachment_url, attachmentName: 'meanwhile.png', attachmentMime: 'image/png' }, mira);
+		await card(other, 'meanwhile.png').waitFor({ state: 'attached' });
+		assert.ok(await row(other, 'Download').isVisible(), 'the menu is still there');
+		await takeOut(art, 'meanwhile.png');
+		await card(other, 'meanwhile.png').waitFor({ state: 'detached' });
+		const menu = await other.getByRole('menu').boundingBox();
+		assert.ok(Math.abs(menu.x - box.x - 80) < 12 && Math.abs(menu.y - box.y - 60) < 12, `the menu is at the pointer: ${JSON.stringify({ box, menu })}`);
+		const [file] = await Promise.all([other.waitForEvent('download'), row(other, 'Download').click()]);
+		assert.equal(file.suggestedFilename(), 'cliff.png');
+		assert.equal(await viewer(other).locator('.lightbox-markers .marker').count(), 0, 'and it sets no dot');
+		await viewer(other).locator('.stand').click({ button: 'right', position: { x: 80, y: 60 } });
+		await row(other, 'Download').waitFor();
+		await other.keyboard.press('Escape');
+		await other.getByRole('menu').waitFor({ state: 'detached' });
+		assert.ok(await viewer(other).isVisible(), 'Escape closes the menu and leaves the picture');
+		// A picture dragged away from here or from its tile says that it is one of Wabi's own.
+		for (const from of [viewer(other).locator('.stand img').first(), card(other, 'cliff.png')]) {
+			assert.ok(await from.evaluate((node) => {
+				const dataTransfer = new DataTransfer();
+				dataTransfer.setData('text/uri-list', location.href);
+				node.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer }));
+				return dataTransfer.types.includes('application/x-wabi-file');
+			}), 'a dragged work is marked');
+		}
+		await viewer(other).locator('.stand').click({ button: 'right', position: { x: 80, y: 60 } });
+		await row(other, 'Download').waitFor();
+		await other.goBack();
+		await viewer(other).waitFor({ state: 'detached' });
+		await card(other, 'cliff.png').click();
+		await viewer(other).waitFor();
+		assert.equal(await other.getByRole('menu').count(), 0, 'the menu does not come back with the picture');
+		await closeViewer(other);
+	});
+
+	await step('a covered work stays covered in a tab of its own', async () => {
+		const [{ album, attachment_url }] = await entries(art);
+		await call(`/albums/${album}/items`, 'POST', { attachmentUrl: attachment_url, attachmentName: 'secret.png', attachmentMime: 'image/png', spoiler: true }, mira);
+		const lid = other.locator('.works .gallery-card[aria-label="Spoiler. Click to show it"]');
+		await lid.waitFor();
+		await lid.click({ button: 'right' });
+		await row(other, 'Show spoiler').waitFor();
+		assert.deepEqual(await rows(other), ['Show spoiler', ...ANYBODY]);
+		await other.keyboard.press('Escape');
+		const [tab] = await Promise.all([theirs.waitForEvent('page'), lid.click({ button: 'middle' })]);
+		await viewer(tab).getByRole('button', { name: 'Spoiler. Click to show it', exact: true }).waitFor();
+		assert.equal(await tab.getByText('secret', { exact: false }).count(), 0);
+		await tab.close();
+		assert.equal(await lid.count(), 1, 'here it is still covered too');
+		await takeOut(art, 'secret.png');
+		await lid.waitFor({ state: 'detached' });
 	});
 
 	await step('a removal that does not get through leaves the work and says so', async () => {
@@ -483,7 +711,7 @@ try {
 		assert.equal(await tab.locator('.gallery-upload, .gallery-hide').count(), 0);
 		await dots(tab, 'cliff.png').click();
 		await row(tab, 'Copy link').waitFor();
-		assert.deepEqual(await rows(tab), ['Share to a channel', 'Copy link', 'Copy reference']);
+		assert.deepEqual(await rows(tab), ['Open', ...ANYBODY]);
 		await tab.keyboard.press('Escape');
 		await paste(tab, 'mine.png', paintings[4]);
 		await said(tab, "You're not allowed to add anything here.");
@@ -643,6 +871,12 @@ try {
 			await dots(phone, 'beach.png').tap();
 			await row(phone, 'Remove from gallery').waitFor();
 			await picture(phone, 'phone-menu');
+			await row(phone, 'Edit title and caption').tap();
+			await phone.getByRole('dialog', { name: 'Edit title and caption' }).waitFor();
+			await picture(phone, 'phone-words');
+			assert.deepEqual(await tooSmall(phone, '.w-dialog'), [], 'the words');
+			await phone.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).tap();
+			await dots(phone, 'beach.png').tap();
 			await row(phone, 'Remove from gallery').tap();
 			await question(phone).getByRole('button', { name: 'Remove from gallery', exact: true }).tap();
 			await card(phone, 'beach.png').waitFor({ state: 'detached' });

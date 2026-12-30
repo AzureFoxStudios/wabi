@@ -786,6 +786,11 @@ async fn album_ids_resolve_to_their_persisted_channel_before_access() {
                 format!("/albums/{album}/items/{item}/spoiler"),
                 json!({"spoiler": true}),
             ),
+            (
+                Method::PUT,
+                format!("/albums/{album}/items/{item}/words"),
+                json!({"attachmentName": "changed", "caption": "changed"}),
+            ),
             (Method::DELETE, format!("/albums/{album}"), json!(null)),
         ] {
             // Asked by its number, an album of a private chat answers an outsider like
@@ -3535,7 +3540,7 @@ async fn exact_retention_overrides_stale_database_day_count() {
                 .days,
             1
         );
-        let _guard = state.retention_policy_lock.lock().await;
+        let _guard = state.retention_policy_lock.write().await;
         assert_eq!(
             wabi_server::api::retention_policy::channel_expiry_micros(&state, &room)
                 .await
