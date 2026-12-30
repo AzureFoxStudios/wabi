@@ -13,6 +13,7 @@
 	import Icon from '$lib/components/ui/Icon.svelte';
 	import { revisionAuthor } from '$lib/lore/revisionAuthor';
 	import { copyToClipboard } from '$lib/shareToChannel';
+	import { toast } from '$lib/toast';
 	import { getLoreFileHistory, getLoreFileDiff, getSignedLoreUrl, type LoreRevision, type LoreChangeEntry } from '$lib/api/lore';
 	import { newestFirst, revisionSummary, revisionTime, formatRevisionTime, previewKind, SelectionEpoch } from '$lib/lore/workspacePresentation';
 	import { filesByRevision, type ChangedFile } from '$lib/lore/whatsNew';
@@ -161,7 +162,7 @@
 					<dl class="cl-facts">
 						<dt>{$_('lore_log.author')}</dt><dd><span class="cl-stamp" aria-hidden="true">{initial(author(selected))}</span>{author(selected)}</dd>
 						<dt>{$_('lore_log.date')}</dt><dd>{formatRevisionTime(selected.timestamp)}</dd>
-						<dt>{$_('lore_log.revision')}</dt><dd><code>{selected.hash}</code><button class="w-btn w-btn--sm w-btn--quiet" onclick={() => void copyToClipboard(selected!.hash)}>{$_('lore_log.copy')}</button></dd>
+						<dt>{$_('lore_log.revision')}</dt><dd><code>{selected.hash}</code><button class="w-btn w-btn--sm w-btn--quiet" onclick={() => void copyToClipboard(selected!.hash).catch(() => toast($_('image_viewer.copy_failed'), { tone: 'error' }))}>{$_('lore_log.copy')}</button></dd>
 					</dl>
 					<h3 class="cl-subject">{summary.title}</h3>
 					{#if summary.detail}<p class="cl-body">{summary.detail}</p>{/if}

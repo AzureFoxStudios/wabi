@@ -9,8 +9,13 @@ import { getTauriPlatform, isDesktopTauri, isMainWindow } from '$lib/tauri-platf
 import { installTunnelDoor } from '$lib/tunnelDoor';
 import { installShowcaseBoundary } from '$lib/showcase/boundary';
 
-// SvelteKit awaits native remember-me credentials before session bootstrap.
+// The start screen does not wait for the app's stylesheets (src/app.html), so everything behind it has to.
 export const init: ClientInit = async () => {
+	await Promise.all([begin(), window.__wabiLook?.()]);
+};
+
+// SvelteKit awaits native remember-me credentials before session bootstrap.
+async function begin(): Promise<void> {
 	installShowcaseBoundary();
 	if (isDesktopTauri()) {
 		installOutsideLinks();
@@ -43,4 +48,4 @@ export const init: ClientInit = async () => {
 	// Call comfort for backgrounded PWAs (wake lock, media session, audio resume).
 	// Lazy so the call stores stay out of the boot path.
 	void import('$lib/callBackgroundSupport').then((m) => m.installCallBackgroundSupport()).catch(() => undefined);
-};
+}

@@ -8,6 +8,8 @@ mock.module('./tauri-platform', () => ({ isTauriRuntime: () => inApp, isDesktopT
 let nativeCall: (command: string) => Promise<unknown> = async () => null;
 mock.module('@tauri-apps/api/core', () => ({ invoke: (command: string) => nativeCall(command) }));
 mock.module('./tunnelDoor', () => ({ forgetTunnelAddress: () => {} }));
+const ended: unknown[] = [];
+mock.module('./endServerSignIn', () => ({ endSignInOnServer: async (...what: unknown[]) => { ended.push(what); return 'ended'; } }));
 const named: unknown[] = [];
 mock.module('./savedServerActions', () => ({
 	recordSuccessfulServerConnection: (entry: unknown) => void named.push(entry),
@@ -20,18 +22,18 @@ function memoryStorage(): Storage {
 		removeItem(key) { values.delete(key); }, setItem(key, value) { values.set(key, value); } };
 }
 const gone: string[] = [];
-const location = { origin: 'http://192.168.1.23:3001', hostname: '192.168.1.23', protocol: 'http:', port: '3001', assign: (to: string) => void gone.push(to) };
+const location = { origin: 'http://192.168.1.23:3001', hostname: '192.168.1.23', protocol: 'http:', port: '3001', assign: (to: string) => void gone.push(to), replace: (to: string) => void gone.push(`instead ${to}`) };
 Object.defineProperty(globalThis, 'localStorage', { value: memoryStorage(), configurable: true });
 Object.defineProperty(globalThis, 'sessionStorage', { value: memoryStorage(), configurable: true });
 Object.defineProperty(globalThis, 'window', { value: { location }, configurable: true });
 Object.defineProperty(globalThis, 'document', { value: {}, configurable: true });
-const { openCommunity, useCommunityAccount } = await import('./desktopHosting');
+const { leaveCommunityAccount, openCommunity, useCommunityAccount } = await import('./desktopHosting');
 const { getRefreshToken } = await import('./api/authRefresh');
-const { getAuthToken } = await import('./authSession');
+const { getAuthToken, getStoredUsername, isTemporaryGuestSession, setAuthToken, setTemporaryGuestSession } = await import('./authSession');
 
 const server = 'http://192.168.1.23:3001';
 const account = { accessToken: 'access', refreshToken: 'refresh', user: { id: 7, username: 'Mia' } };
-beforeEach(() => { localStorage.clear(); sessionStorage.clear(); named.length = gone.length = 0; inApp = false; });
+beforeEach(() => { localStorage.clear(); sessionStorage.clear(); named.length = gone.length = ended.length = 0; inApp = false; });
 
 test('a new account is still signed in after the browser was closed', () => {
 	useCommunityAccount(server, account, 'Kitchen table');
@@ -39,6 +41,31 @@ test('a new account is still signed in after the browser was closed', () => {
 	sessionStorage.clear(); // the phone closed the page
 	expect(getAuthToken(server)).toBe('access');
 	expect(getRefreshToken(server)).toBe('refresh');
+});
+
+// REAL BUG. The mark of a guest's visit stayed in the tab, and the first page then threw the new account out.
+test('a guest who takes an account in the same tab stays signed in', () => {
+	setAuthToken('guest token', server);
+	setTemporaryGuestSession(true, server);
+	useCommunityAccount(server, account);
+	expect(isTemporaryGuestSession(server)).toBe(false);
+	expect(getAuthToken(server)).toBe('access');
+	expect(ended).toEqual([[server, 'guest token']]);
+});
+
+test('somebody else on the same device does not come in as the one before', () => {
+	useCommunityAccount(server, account);
+	expect(ended).toEqual([]);
+	leaveCommunityAccount(server);
+	expect([getAuthToken(server), getRefreshToken(server), getStoredUsername(server)]).toEqual([null, null, null]);
+	expect(ended).toEqual([[server, 'access']]);
+	leaveCommunityAccount(server); // nobody is signed in any more
+	expect(ended).toHaveLength(1);
+});
+
+test('whoever has joined does not come back to the invitation', async () => {
+	await openCommunity(server, true);
+	expect(gone).toEqual(['instead /']);
 });
 
 test('a community opens on the first page, where the sign-in is picked up', async () => {
