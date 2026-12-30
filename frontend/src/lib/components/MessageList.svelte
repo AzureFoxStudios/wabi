@@ -59,7 +59,7 @@
 	import { copyOrShow } from './message/copyOrShow';
 	import { authorOf, people } from './message/streamPeople';
 	import { getUserByUsername } from '$lib/userLookupStore';
-	import { isCovered, uncover } from '$lib/spoilers';
+	import { coverAgain, isCovered, uncover } from '$lib/spoilers';
 	import { quotedWords, quoteState } from '$lib/messageQuote';
 	import { longpress } from '$lib/actions/longpress';
 	import { activeServerUrl, getServerUrl } from '$lib/serverUrl';
@@ -1680,8 +1680,8 @@
 
 	/** Words and pictures open where they stand. A whole message stays open, and its quotes open with it. */
 	function showHidden(item: HTMLElement, show: boolean): void {
-		if (!item.dataset.covers) item.classList.toggle('revealed', show);
-		else if (show) uncover(item.dataset.covers);
+		if (item.dataset.covers) (show ? uncover : coverAgain)(item.dataset.covers);
+		else item.classList.toggle('revealed', show);
 	}
 
 	// Every list on the page hears every click, and what is hidden outside a list opens here too: the

@@ -61,10 +61,15 @@
   void hydration.hydrate(text,sources).then(()=>{if(current)referenceNotice=required.some(token=>resolveObjectRef(token).status!=='unique')?'Some linked items are unavailable or ambiguous.':'';});
   return ()=>{current=false;};
  });
+ // What hangs below a post waits until the hidden words it belongs to are open.
+ const CLOSED = '.spoiler:not(.revealed)';
+ let opened = $state(0), hiddenRefs = $state<(string | undefined)[]>([]);
  $effect(() => {
-  html; if (!container) return;
-  lorePreviews = [...new Map([...container.querySelectorAll<HTMLAnchorElement>('a[href]')].map(a=>forumShareNavigation(a.href,getServerUrl() || location.origin)).filter((ref): ref is Extract<NavRef,{kind:'lore_file'}> => ref?.kind === 'lore_file').map(ref=>[`${ref.channelId}:${ref.filePath}:${ref.lines ? ref.lines.start + '-' + ref.lines.end : ''}`,ref])).values()].slice(0,4);
-  previewUrls = [...new Set([...container.querySelectorAll<HTMLAnchorElement>('a[href]')].filter(a => !a.closest('code, pre') && !forumShareNavigation(a.href, getServerUrl() || location.origin)).map(a => a.href).filter(href => /^https?:\/\//.test(href)))].slice(0,4);
+  html; opened; if (!container) return;
+  hiddenRefs = [...container.querySelectorAll<HTMLElement>(`${CLOSED} [data-ref-id]`)].map(chip => chip.dataset.refId);
+  const links = [...container.querySelectorAll<HTMLAnchorElement>('a[href]')].filter(a => !a.closest(CLOSED));
+  lorePreviews = [...new Map(links.map(a=>forumShareNavigation(a.href,getServerUrl() || location.origin)).filter((ref): ref is Extract<NavRef,{kind:'lore_file'}> => ref?.kind === 'lore_file').map(ref=>[`${ref.channelId}:${ref.filePath}:${ref.lines ? ref.lines.start + '-' + ref.lines.end : ''}`,ref])).values()].slice(0,4);
+  previewUrls = [...new Set(links.filter(a => !a.closest('code, pre') && !forumShareNavigation(a.href, getServerUrl() || location.origin)).map(a => a.href).filter(href => /^https?:\/\//.test(href)))].slice(0,4);
  });
  let { text }: { text: string } = $props();
  let ready = $state(false);
@@ -100,7 +105,7 @@
  async function activate(event: MouseEvent | KeyboardEvent) {
   if (!(event.target instanceof Element)) return;
   const target = event.target.closest<HTMLElement>('[data-ref-kind], .mention-token, a, .spoiler'); if (!target) return;
-  if (target.classList.contains('spoiler')) { target.classList.add('revealed'); return; }
+  if (target.classList.contains('spoiler')) { target.classList.add('revealed'); opened++; return; }
   let ref: NavRef | null = null;
   const id = target.dataset.refId;
   if (id) {
@@ -124,7 +129,7 @@
 </script>
 <!-- Sanitized by the shared chat renderer; navigation is delegated to Wabi. -->
 <div class="forum-rich-body w-prose" bind:this={container}>{@html html}</div>
-{#each objectCards as record (`${record?.kind}:${record?.id}`)}{#if record}<button class="object-card" type="button" onclick={(event)=>openObject(event,record)} >{#if record.thumbUrl}<img src={record.thumbUrl} alt="" loading="lazy" />{/if}<span><small>{record.kind==='wiki_page'?'Wiki page':record.kind==='gallery_work'?'Gallery work':record.kind==='forum_post'?'Forum thread':'Map place'}</small><strong>{record.title}</strong>{#if record.subtitle}<span>{record.subtitle}</span>{/if}</span></button>{/if}{/each}
+{#each objectCards as record (`${record?.kind}:${record?.id}`)}{#if record && !hiddenRefs.includes(record.id)}<button class="object-card" type="button" onclick={(event)=>openObject(event,record)} >{#if record.thumbUrl}<img src={record.thumbUrl} alt="" loading="lazy" />{/if}<span><small>{record.kind==='wiki_page'?'Wiki page':record.kind==='gallery_work'?'Gallery work':record.kind==='forum_post'?'Forum thread':'Map place'}</small><strong>{record.title}</strong>{#if record.subtitle}<span>{record.subtitle}</span>{/if}</span></button>{/if}{/each}
 {#each lorePreviews as ref (`${ref.channelId}:${ref.filePath}:${ref.lines?.start ?? ''}-${ref.lines?.end ?? ''}`)}<ForumLorePreview channelId={ref.channelId} filePath={ref.filePath} lines={ref.lines} />{/each}
 {#each previewUrls as url (url)}<LinkPreview {url} />{/each}
 <span class="forum-ref-status" role="status">{navigationError || referenceNotice}</span>

@@ -1,0 +1,139 @@
+/** Words hidden between ||marks|| in a message: what shows before and after they are opened. On the real components, server-rendered. */
+import { afterEach, expect, mock, test } from 'bun:test';
+import { registerSvelteServerPlugin } from '../../../../test/svelteServerPlugin';
+
+registerSvelteServerPlugin();
+// The sanitizer needs a browser, so it steps aside here.
+mock.module('dompurify', () => ({ default: { sanitize: (html: string) => html, addHook: () => {} } }));
+mock.module('$lib/addonInventory', () => ({ hasAddonCapability: async () => false }));
+
+(await import('$lib/i18n')).initI18n();
+const { render } = await import('svelte/server');
+const { uncover, coverAgain } = await import('$lib/spoilers');
+const { setServerSpoilAll, setServerUnspoilAll } = await import('$lib/serverSettings');
+const { default: MessageContent } = await import('./MessageContent.svelte');
+const { default: LinkPreviewMarker } = await import('../../../../test/fixtures/LinkPreviewMarker.svelte');
+
+const noop = () => {};
+const ROOM = { id: 'general', type: 'text', name: 'general' };
+const LINK = 'https://news.example/who';
+let count = 0;
+
+/** A message with an id of its own, because what was opened stays open. */
+function message(text: string, more: Record<string, unknown> = {}) {
+	const own = { id: `m-${++count}`, user: 'iris', userId: 'user-2', timestamp: 1, type: 'text', text, ...more };
+	return {
+		id: own.id,
+		draw: (room: Record<string, unknown> = ROOM, props: Record<string, unknown> = {}): string => render(MessageContent as any, {
+			props: {
+				message: own, messageText: text, albumAnnouncementUploadName: null, translatedText: undefined, translationLoading: false,
+				gifCaptionStyleClass: '', displayEnhancementSettingsStore: {}, currentChannel: room.id, channels: [room],
+				onOpenMapPanel: noop, onOpenFullMapTab: noop, onOpenPreferredMapSurface: noop, onOpenDirectionsExternal: noop,
+				onHandleAlbumActivate: noop, onTriggerAlbumUpload: noop, onOpenAlbumPanel: noop, onOpenAlbumPreview: noop,
+				onEnlargeImage: noop, onEnlargeVideo: noop, onImageContextMenu: noop, onDownloadAttachment: noop, onHandleMarkdownContentClick: noop,
+				LinkPreviewComponent: LinkPreviewMarker, ensureLinkPreviewLoaded: noop, onHandleAlbumAnnouncementKeydown: noop, ...props
+			}
+		}).body
+	};
+}
+const cards = (html: string) => html.split('data-link-preview').length - 1;
+/** Covers that can be pressed. */
+const buttons = (html: string) => (html.match(/data-covers="[^>]*role="button"/g) ?? []).length;
+
+afterEach(() => { setServerUnspoilAll(false); setServerSpoilAll(false); });
+
+test('a link in hidden words shows its card once they are open, and not before', () => {
+	for (const more of [{}, { type: 'gif', gifUrl: '/uploads/a.gif' }, { type: 'file', fileUrl: '/uploads/a.png', fileName: 'a.png', fileSize: 1 }]) {
+		const { id, draw } = message(`it ends ||like ${LINK} says||`, more);
+		expect(cards(draw())).toBe(0);
+		expect(buttons(draw())).toBe(1);
+		uncover(`${id}/0`);
+		expect(cards(draw())).toBe(1);
+		expect(draw()).toContain('class="spoiler revealed"');
+		coverAgain(`${id}/0`);
+		expect(cards(draw())).toBe(0);
+	}
+});
+
+test('each piece opens on its own, and a link beside them keeps its card', () => {
+	const { id, draw } = message(`||one ${LINK}/1|| and ${LINK}/2 and ||three ${LINK}/3||`);
+	expect(cards(draw())).toBe(1);
+	uncover(`${id}/1`);
+	expect(cards(draw())).toBe(2);
+	expect(draw()).not.toContain(`data-link-preview="${LINK}/1"`);
+});
+
+test('the card of a linked page and of code waits too', () => {
+	const entities = [{ kind: 'wiki_page', targetId: 'p1', label: 'Who did it', previewTitle: 'Who did it', start: 9, end: 12 }];
+	const page = message('it was ||who|| there', { entities });
+	expect(page.draw()).not.toContain('class="unfurl');
+	uncover(`${page.id}/0`);
+	expect(page.draw()).toContain('class="unfurl');
+	const project = { id: 'pro', type: 'lore', name: 'pro' };
+	const code = message('see ||^c/src/app.ts||');
+	expect(code.draw(project)).not.toContain('class="chat-citation-list');
+	uncover(`${code.id}/0`);
+	expect(code.draw(project)).toContain('class="chat-citation-list');
+});
+
+test('one press: a message covered as a whole, by its writer or its room, has one button and is open after it', () => {
+	for (const [more, room] of [[{ isSpoiler: true }, ROOM], [{}, { ...ROOM, forceSpoiler: true }]]) {
+		const { id, draw } = message(`||like ${LINK} says||`, more);
+		expect(buttons(draw(room))).toBe(1);
+		expect(cards(draw(room))).toBe(0);
+		uncover(id);
+		expect(buttons(draw(room))).toBe(0);
+		expect(draw(room)).not.toContain('data-spoiler="true"');
+		expect(cards(draw(room))).toBe(1);
+	}
+});
+
+test('somebody who hides everything for themselves still opens hidden words one by one', () => {
+	setServerSpoilAll(true);
+	const { id, draw } = message(`it ends ||like ${LINK} says||`);
+	uncover(id);
+	expect(buttons(draw())).toBe(1);
+	expect(cards(draw())).toBe(0);
+	uncover(`${id}/0`);
+	expect(cards(draw())).toBe(1);
+});
+
+test('somebody who shows everything sees hidden words at once', () => {
+	const { draw } = message(`it ends ||like ${LINK} says||`);
+	setServerUnspoilAll(true);
+	expect(draw()).not.toContain('data-spoiler="true"');
+	expect(cards(draw())).toBe(1);
+});
+
+test('a translation and the start of a long message keep hidden words to themselves', () => {
+	const text = 'it was ||the butler||';
+	const { draw } = message(text);
+	expect(draw(ROOM, { translatedText: 'fue ||el mayordomo||', translationSourceLang: 'es' })).not.toContain('mayordomo');
+	const long = message(`# ||The butler|| did it\n\n||The butler|| came in.\n\n${'He walked on. '.repeat(200)}`);
+	for (const room of [ROOM, { ...ROOM, type: 'announcement' }]) {
+		const html = long.draw(room).replace(/<span class="spoiler".*?<\/span>/gs, '');
+		expect(html).toContain('walked on');
+		expect(html).not.toContain('butler');
+	}
+});
+
+const NEWS = { id: 'news', type: 'announcement', name: 'news' };
+const soup = { type: 'file', fileUrl: '/uploads/soup.png', fileName: 'soup.png', fileSize: 1 };
+
+test('in a post, hidden words are a cover like any other', () => {
+	const { id, draw } = message('**Soup**\n\nIt is ||pumpkin|| again.\n\n- **Bread**: ||none left||', soup);
+	expect(draw(NEWS)).toContain('<article class="post');
+	expect(buttons(draw(NEWS))).toBe(2);
+	uncover(`${id}/w0/0`);
+	expect(buttons(draw(NEWS))).toBe(1);
+	expect(draw(NEWS)).toContain('class="spoiler revealed"');
+	setServerUnspoilAll(true);
+	expect(buttons(draw(NEWS))).toBe(0);
+});
+
+test('in a post, a picked name stands where it was picked', () => {
+	const entities = [{ kind: 'user', targetId: 'mira', label: 'mira', displayText: '@mira', start: 14, end: 19 }];
+	const { draw } = message('**Soup**\n\nAsk @mira first, then everybody who likes soup can come.', { ...soup, entities });
+	expect(draw(NEWS).replace(/<[^>]+>/g, '')).toContain('Ask @mira first, then everybody who likes soup can come.');
+	expect(draw(NEWS)).toContain('data-ref-id="mira"');
+});

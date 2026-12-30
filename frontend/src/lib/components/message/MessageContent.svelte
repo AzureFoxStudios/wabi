@@ -27,6 +27,8 @@
 	} from './messageItemUtils';
 	import { activeServerSpoilAll, activeServerUnspoilAll } from '$lib/serverSettings';
 	import { isCovered } from '$lib/spoilers';
+	import { pressCover } from './spoilerClick';
+	import { coversIn, dressCovers, pieceKey, shownWords } from '$lib/hiddenWords';
 	import {
 		deletedAlbumNames,
 		isAlbumDeletedByNameSet
@@ -110,7 +112,7 @@
 	);
 	$: keepReason = keepReasonFor(message, roomKeep);
 	$: contentOnDevice = keepReason !== null;
-	$: reader = $currentUser?.username;
+	$: drawing = { remoteImages: !contentOnDevice, reader: $currentUser?.username };
 	// The same URLs MessageFileContent renders (resolveAttachmentUrl), so the gate decides on
 	// exactly what would load.
 	$: remoteAttachments = contentOnDevice ? remoteAttachmentUrls(message) : [];
@@ -141,18 +143,25 @@
 	$: coveredWhole = covered && (albumAnnouncement !== null || message.type === 'role_gate'
 		|| (message.type === 'file' && !(message.files?.length ? message.files : [message]).every((file) => hasOwnCover(file, contentOnDevice))));
 
-	/** Enter or Space on a cover is a press on it; the list opens it (MessageList.svelte). */
-	function pressCover(event: KeyboardEvent): void {
-		if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
-		event.preventDefault();
-		(event.currentTarget as HTMLElement).click();
-	}
+	// Words between ||marks|| open piece by piece (hiddenWords.ts). A message that its writer or its
+	// room covers as a whole opens whole: one press, not two.
+	$: allShown = $activeServerUnspoilAll || (Boolean(message.isSpoiler || currentChannelRecord?.forceSpoiler) && !covered);
+	$: pieceCovered = (piece: number) => $isCovered(pieceKey(message.id, piece), true);
+	$: dress = (html: string) => dressCovers(html, message.id, (piece) =>
+		allShown ? 'shown' : covered ? 'covered' : pieceCovered(piece) ? 'closed' : 'open', $_('gallery.show_spoiler'));
+	// What is still covered has nothing below the message either: no card of a link, a page or a game.
+	$: hides = !allShown && messageText.includes('||');
+	$: drawnCovers = hides && !isLongReaderMessage && !isAnnouncementPost ? coversIn(parseMessage(messageText, message.entities || [], drawing)) : 0;
+	// Where the covers are not the pieces of the words one by one, none counts as open.
+	$: pieceOpen = (piece: number, count: number) => count === drawnCovers && !pieceCovered(piece);
+	$: readable = hides ? shownWords(messageText, message.entities ?? [], pieceOpen) : { text: messageText, entities: message.entities ?? [] };
+	$: translation = hides ? shownWords(translatedText ?? '', [], pieceOpen, '•••').text : translatedText;
 
 	const OBJECT_ENTITY_KINDS = new Set(['forum_post', 'wiki_page', 'gallery_work', 'place']);
 
-	$: firstObjectEntity = findFirstObjectEntity(message.entities ?? []);
+	$: firstObjectEntity = findFirstObjectEntity(readable.entities);
 	$: currentChannelRecord = channels.find((channel) => channel.id === currentChannel);
-	$: chatCitations = messageText.includes('^c/') ? parseCodeReferences(messageText, channels, currentChannel ?? '') : [];
+	$: chatCitations = readable.text.includes('^c/') ? parseCodeReferences(readable.text, channels, currentChannel ?? '') : [];
 	$: isLongReaderMessage = shouldPromoteLongMessage(message.type, messageText);
 	$: longMessageContextLabel = currentChannelRecord?.name ? `#${currentChannelRecord.name}` : $_('places.chat');
 
@@ -396,7 +405,7 @@
 					on:click={onHandleMarkdownContentClick}
 					on:keydown={pressCover}
 				>
-			{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice, reader })}{/if}
+			{#if showTranslation}<span class="translated-text">{translation}</span>{:else}{@html dress(parseMessage(messageText, message.entities || [], drawing))}{/if}
 		</div>
 			{/if}
 		</div>
@@ -454,7 +463,7 @@
 		{#if !albumAnnouncement && messageText && (message.files ? messageText !== `Shared ${message.files.length} files` : messageText !== `Shared: ${message.fileName}`)}
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
 			<div class="markdown-content" class:spoiler={covered} {...cover} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
-				{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice, reader })}{/if}
+				{#if showTranslation}<span class="translated-text">{translation}</span>{:else}{@html dress(parseMessage(messageText, message.entities || [], drawing))}{/if}
 			</div>
 		{/if}
 	{:else if sentAsEmote && message.emojiUrl}
@@ -481,11 +490,11 @@
 			keepOnDevice={contentOnDevice}
 		/>
 	{:else}
-		{@const body = showTranslation ? '' : parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice, reader })}
+		{@const body = showTranslation ? '' : parseMessage(messageText, message.entities || [], drawing)}
 		<div class="message-text" class:is-clamped={textCollapsible && !textExpanded && !covered} use:measureLongText>
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
 			<div class="markdown-content" class:spoiler={covered} {...cover} data-emotes={largeEmotes(showTranslation ? (translatedText ?? '').replace(/</g, '&lt;') : body)} on:click={onHandleMarkdownContentClick} on:keydown={pressCover}>
-				{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html body}{/if}
+				{#if showTranslation}<span class="translated-text">{translation}</span>{:else}{@html dress(body)}{/if}
 			</div>
 		</div>
 		{#if textCollapsible && !covered}
@@ -514,7 +523,7 @@
 		{#if !isLongReaderMessage}
 			<MessageLinkEmbeds
 				{message}
-				{messageText}
+				messageText={readable.text}
 				{currentChannel}
 				{channels}
 				{displayEnhancementSettingsStore}
@@ -527,7 +536,7 @@
 			<UnfurlCard entity={firstObjectEntity} showThumb={!contentOnDevice} />
 		{/if}
 
-		<SteamJoinButton {messageText} />
+		<SteamJoinButton messageText={readable.text} />
 	{/if}
 	<style>
 	.unreadable-row { margin: 0; color: var(--w-mute); }
