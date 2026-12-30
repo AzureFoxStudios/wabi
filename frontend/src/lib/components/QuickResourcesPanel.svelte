@@ -156,6 +156,8 @@
 	}
 
 	function handleDmKeydown(event: KeyboardEvent): void {
+		// Enter that ends a word of an input method is not Enter.
+		if (event.isComposing || event.keyCode === 229) return;
 		if (event.key === 'Enter' && !event.shiftKey) {
 			event.preventDefault();
 			sendMicroDm();

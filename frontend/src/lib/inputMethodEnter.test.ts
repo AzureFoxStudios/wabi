@@ -12,7 +12,10 @@ const fields: Array<[file: string, handler: string]> = [
 	['components/UserPopoutImpl.svelte', 'function handleNicknameKeydown('],
 	['components/sidebar/CreateChannelForm.svelte', 'function submitOnEnter('],
 	['components/ServerSwitcherPanel.svelte', 'function editorKeydown('],
-	['components/media-albums/MediaAlbumsTabImpl.svelte', 'bind:value={newAlbumName}'],
+	['components/QuickResourcesPanel.svelte', 'function handleDmKeydown('],
+	['components/DirectDmDialog.svelte', 'function composerKey('],
+	['components/sidebar/ChannelSettingsModal.svelte', 'function handleLoreKeydown('],
+	['components/sidebar/ChannelSettingsModal.svelte', 'function handleDescriptionKeydown('],
 	['components/settings/addons/UtilitiesSection.svelte', 'bind:value={editingAliasDraft}'],
 	['games/GameFind.svelte', 'function onkeydown(']
 ];
