@@ -22,6 +22,7 @@ import { tryRefresh } from './api/authRefresh';
 import { transportWatchdog } from './callingWatchdog';
 import { getStoredCallTransportMode } from './mediaRuntime';
 import { bindCallSessionAudio, callSessionManager } from './callSessionManager';
+import { voiceChannelMembers } from './presenceStore';
 import {
 	setSessionVolume as graphSetSessionVolume,
 	detachSession as graphDetachSession,
@@ -702,7 +703,9 @@ async function doConnectWabidbCall(
 			lane: new Lane({
 				sessionId: newSessionId, userId: String(userId), socket,
 				viewSessionId: audioSessionId,
-				shared: !isDirectCall,
+				// A room has its people from the server, a group knows the others it has met. Whoever only listens is in no list.
+				shared: () => !isDirectCall && (get(voiceChannelMembers)[targetChannelId]?.length ?? 1 + (callSessionManager.get(audioSessionId)?.participants.length ?? 2)) > 2,
+				listens: listenOnly,
 				onVoice: (shape, inAPause) => relay.useVoice(shape, inAPause),
 				onVoiceStuck: stuck => relay.holdVoice(stuck),
 				onScreenSound: paused => relay.pauseScreenAudio(paused),
