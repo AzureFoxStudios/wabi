@@ -313,6 +313,25 @@ impl RepoDir {
         parent.dir.remove_file(&name)
     }
 
+    /// After a file is gone: its folders, from the inside out, as long as they are empty.
+    pub(crate) fn remove_empty_parents(&self, path: &str) {
+        for folder in Path::new(path).ancestors().skip(1).take_while(|folder| !folder.as_os_str().is_empty()) {
+            if self.dir.remove_dir(folder).is_err() { return; }
+        }
+    }
+
+    /// What a publish that a kill cut off left beside `path`.
+    pub(crate) fn clear_leftovers(&self, path: &str) {
+        let Ok((parent, _)) = self.parent(path, false) else { return };
+        for entry in parent.dir.entries().into_iter().flatten().flatten() {
+            if entry.file_name().to_string_lossy().starts_with(".wabi-publish-") { let _ = parent.dir.remove_file(entry.file_name()); }
+        }
+    }
+
+    pub(crate) fn is_folder(&self, path: &str) -> bool {
+        self.dir.symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+    }
+
     pub(crate) fn remove_child_tree(&self, name: &OsStr) -> io::Result<()> {
         // Refuse a linked root before recursive removal; the capability
         // implementation also confines descendant removal to this directory.

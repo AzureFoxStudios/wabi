@@ -826,6 +826,7 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
             if let Ok(records) = state.wdb.list_lore_repos().await {
                 if !records.is_empty() {
                     let count = records.len();
+                    let projects: Vec<i64> = records.iter().map(|record| record.channel_id).collect();
                     service
                         .load_existing_repos(
                             records
@@ -840,6 +841,9 @@ async fn serve(args: Args, modules: Vec<crate::domain_modules::DomainModule>) ->
                                 .collect(),
                         )
                         .await;
+                    for project in projects {
+                        crate::api::lore::finish_earlier_changes(&state, &service, project).await;
+                    }
                     tracing::info!("[lore] Rehydrated {} Lore repo(s) from WDB", count);
                 }
             }

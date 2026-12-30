@@ -293,7 +293,7 @@ where
     // failed, and later batches skip rescanning those tombstones.
     let mut resume: std::collections::HashMap<i64, i64> = std::collections::HashMap::new();
     loop {
-        let policy_guard = state.retention_policy_lock.lock().await;
+        let policy_guard = state.retention_policy_lock.write().await;
         let mut ranges = match epochs(&state.config.data_dir, channel_id)? {
             Some(epochs) => expired_ranges(&epochs, now_micros),
             None => match channel_expiry_micros(state, channel_id).await? {
@@ -690,7 +690,7 @@ mod tests {
                     // A message send queues for the lock during the first batch.
                     let (flag, sender) = (flag.clone(), st.clone());
                     tokio::spawn(async move {
-                        let _guard = sender.retention_policy_lock.lock().await;
+                        let _guard = sender.retention_policy_lock.read().await;
                         flag.store(true, std::sync::atomic::Ordering::SeqCst);
                     });
                     tokio::time::sleep(std::time::Duration::from_millis(20)).await;

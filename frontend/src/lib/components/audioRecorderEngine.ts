@@ -1,3 +1,5 @@
+import { refusedOnPhone } from '$lib/refusedOnPhone';
+
 const MAX_DURATION = 300;
 const MIME_TYPES = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg'];
 
@@ -116,7 +118,7 @@ export async function startRecording(opts: StartRecordingOpts): Promise<{ stream
 		let error = opts.t('audio.errors.start_failed');
 		let permissionDenied = false;
 		if (err instanceof Error) {
-			if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') { error = opts.t('audio.errors.access_required'); permissionDenied = true; }
+			if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') { error = refusedOnPhone('microphone') ?? opts.t('audio.errors.access_required'); permissionDenied = true; }
 			else if (err.name === 'NotFoundError') error = opts.t('audio.errors.not_found');
 		}
 		opts.onError(error, permissionDenied);
