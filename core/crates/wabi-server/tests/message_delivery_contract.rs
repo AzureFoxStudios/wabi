@@ -2220,7 +2220,7 @@ async fn a_message_sent_again_is_there_once_whichever_way_it_comes_and_after_a_r
     async fn post(app: &Router, bearer: &str, room: &str, id: Option<&str>, text: &str) -> Value {
         let mut body = json!({"channel_id": room, "content": text});
         if let Some(id) = id { body["client_message_id"] = json!(id); }
-        let answer = app.clone().oneshot(Request::builder().method(Method::POST).uri("/api/messages")
+        let answer = app.clone().oneshot(Request::builder().method(Method::POST).uri("/messages")
             .header("content-type", "application/json").header("authorization", format!("Bearer {bearer}"))
             .body(Body::from(body.to_string())).unwrap()).await.unwrap();
         assert_eq!(answer.status(), StatusCode::OK);
