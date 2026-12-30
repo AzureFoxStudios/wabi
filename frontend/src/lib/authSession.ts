@@ -23,7 +23,13 @@ export function persistRememberedAuthAfterRefresh(serverUrl: string): void {
 	if (isTauriLikeRuntime()) {
 		// A saved server that is not the open one is renewed too, and nothing on this page has asked
 		// the store about it yet.
-		void import('./nativeAuthPersistence').then(({ keepRenewalIfRemembered }) => keepRenewalIfRemembered(scope))
+		const generation = authSessionGeneration(scope);
+		const renewed = getAuthToken(scope);
+		void import('./nativeAuthPersistence')
+			.then(({ keepRenewalIfRemembered }) => {
+				// Signed out, or in again, in the meantime: what was asked for then stands.
+				if (authSessionGeneration(scope) === generation && getAuthToken(scope) === renewed) return keepRenewalIfRemembered(scope);
+			})
 			.catch((error) => console.warn('[auth] Native remember-me storage unavailable:', error));
 		return;
 	}
