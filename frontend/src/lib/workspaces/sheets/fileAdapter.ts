@@ -108,6 +108,7 @@ export async function importBook(buffer: ArrayBuffer, name: string, delimiter?: 
 			const { r, c } = XLSX.utils.decode_cell(address), cell = sheet[address] as CellObject & { F?: string };
 			const { code, ...shown } = delimited ? {} as CellStyle : lookOfCode(cell.z), look = part ? parts!.looks[part.numbers.get(address) ?? 0] : undefined;
 			const style: CellStyle = { ...look, ...shown, ...(code ? { code } : {}) };
+			if (cell.t === 's') cell.v = part?.texts.get(address) ?? cell.v;
 			let value: Scalar = cell.t === 'e' ? (cell.w ?? '#VALUE!') : typeof cell.v === 'number' || typeof cell.v === 'boolean' || typeof cell.v === 'string' ? cell.v : null;
 			if (days && typeof value === 'number' && ['date', 'datetime'].includes(shown.format ?? '')) value += days;
 			// Delimited text never acquires executable formula semantics from a parser heuristic.

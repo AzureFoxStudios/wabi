@@ -319,9 +319,9 @@ describe('nothing goes missing without a word', () => {
 	test('a text that looks like a code of the file format stays that text', async () => {
 		for (const format of ['xlsx', 'ods']) {
 			const book = fresh();
-			for (const [name, input] of Object.entries({ A1: '_x0041_', A2: 'IMG_X1024_file_x0042_', A3: 'a\r\nb', B1: '=IF(A1="_x0041_",1,0)' })) book.type(name, input);
+			for (const [name, input] of Object.entries({ A1: '_x0041_', A2: 'IMG_X1024_file_x0042_', A3: 'a\r\nb', A4: 'write &lt;b&gt; & &amp;amp;', B1: '=IF(A1="_x0041_",1,0)', B2: '=A4&" <x>"' })) book.type(name, input);
 			const again = opened(await importBook((await save(book, format)).bytes, `x.${format}`));
-			expect(['A1', 'A2', 'B1'].map((name) => again.shown.value(name))).toEqual(['_x0041_', 'IMG_X1024_file_x0042_', 1]);
+			expect(['A1', 'A2', 'A4', 'B1', 'B2'].map((name) => again.shown.value(name))).toEqual(['_x0041_', 'IMG_X1024_file_x0042_', 'write &lt;b&gt; & &amp;amp;', 1, 'write &lt;b&gt; & &amp;amp; <x>']);
 			expect(String(again.shown.value('A3')).replace('\r', '')).toBe('a\nb');
 		}
 	});

@@ -58,6 +58,15 @@ function filledFormulas(rows: string): Map<string, string> {
 	return found;
 }
 
+/** Texts beside their own cell, by cell, where the package would undo the signs of the file twice: &lt;b> written down would come back as <b>. */
+function textsReadOnce(rows: string): Map<string, string> {
+	const found = new Map<string, string>();
+	for (const [, tag, words] of rows.matchAll(/<(?:\w+:)?c(\s[^<>]*\bt="str"[^<>]*)>\s*(?:<(?:\w+:)?f\b[^<>]*(?:\/>|>[^<]*<\/(?:\w+:)?f>)\s*)?<(?:\w+:)?v\b[^<>]*>([^<]*)</g)) {
+		if (/&amp;|_x005f_/i.test(words)) found.set(attribute(tag, 'r') ?? '', plain(words).replace(/_x([0-9a-f]{4})_/gi, (_, sign) => String.fromCharCode(parseInt(sign, 16))).replaceAll('\r\n', '\n'));
+	}
+	return found;
+}
+
 /** A formula of the file that fills several cells and has a function Wabi doesn't know: only its results come in. */
 export const fillsUnknown = (formula: string, area: string) => /:/.test(area) && new Set(area.split(':')).size > 1 && functionsNamed(formula).some((name) => !FORMULA_FUNCTIONS.has(name.replace(/^(?:_XLFN\.)?(?:_XLWS\.)?/, '')));
 
@@ -70,6 +79,8 @@ export interface SheetPart {
 	merges: Block[];
 	/** Formulas the file says only once, by cell. */
 	filled: Map<string, string>;
+	/** Texts the package reads wrong, by cell. */
+	texts: Map<string, string>;
 	/** Of columns without one of their own, in pixels. */
 	width?: number;
 	/** The last row with something in it, when the file goes on past what Wabi reads. */
@@ -160,7 +171,7 @@ export function partsOf(zip: Zip): FileParts {
 				columns: [...elements(table.inner, 'tableColumn')].map(({ tag }) => (attribute(tag, 'name') ?? '').replace(/_x000a_/gi, '\n'))
 			});
 		}
-		sheets.push({ name, xml: all, numbers, rules, merges, filled: filledFormulas(rows), ...(width > 0 ? { width } : {}), beyond: cut >= 0 && /<(?:\w+:)?(?:v|f|is)[\s>]/.test(rows.slice(cut)) });
+		sheets.push({ name, xml: all, numbers, rules, merges, filled: filledFormulas(rows), texts: textsReadOnce(rows), ...(width > 0 ? { width } : {}), beyond: cut >= 0 && /<(?:\w+:)?(?:v|f|is)[\s>]/.test(rows.slice(cut)) });
 	}
 	const names = [...elements(book, 'definedName')].map(({ tag, inner }) => ({ name: attribute(tag, 'name') ?? '', sheet: listed[Number(attribute(tag, 'localSheetId') ?? -1)]?.name ?? null, text: plain(inner) }));
 	const own = names.filter(({ name }) => !/^_xl/i.test(name)), shared = read('xl/sharedStrings.xml');
