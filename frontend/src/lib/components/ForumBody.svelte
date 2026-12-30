@@ -21,6 +21,8 @@
  import { registerObjectRef, slugify } from '$lib/objectRefRegistry';
  import { authSessionGeneration } from '$lib/authSession';
  import { get } from 'svelte/store';
+ import { _ } from '$lib/i18n';
+ import { CLOSED, opensHidden } from './message/spoilerClick';
  import { createReferenceHydrator, type ReferenceSourceDescriptor } from '$lib/forumReferenceHydration';
  let referenceNotice = $state('');
  let previewUrls = $state<string[]>([]);
@@ -62,10 +64,9 @@
   return ()=>{current=false;};
  });
  // What hangs below a post waits until the hidden words it belongs to are open.
- const CLOSED = '.spoiler:not(.revealed)';
- let opened = $state(0), hiddenRefs = $state<(string | undefined)[]>([]);
+ let pressed = $state(0), hiddenRefs = $state<(string | undefined)[]>([]);
  $effect(() => {
-  html; opened; if (!container) return;
+  html; pressed; if (!container) return;
   hiddenRefs = [...container.querySelectorAll<HTMLElement>(`${CLOSED} [data-ref-id]`)].map(chip => chip.dataset.refId);
   const links = [...container.querySelectorAll<HTMLAnchorElement>('a[href]')].filter(a => !a.closest(CLOSED));
   lorePreviews = [...new Map(links.map(a=>forumShareNavigation(a.href,getServerUrl() || location.origin)).filter((ref): ref is Extract<NavRef,{kind:'lore_file'}> => ref?.kind === 'lore_file').map(ref=>[`${ref.channelId}:${ref.filePath}:${ref.lines ? ref.lines.start + '-' + ref.lines.end : ''}`,ref])).values()].slice(0,4);
@@ -74,15 +75,15 @@
  let { text }: { text: string } = $props();
  let ready = $state(false);
  let container = $state<HTMLDivElement>();
- $effect(() => { html; if (!container) return; for (const token of container.querySelectorAll<HTMLElement>('[data-ref-kind], .mention-token, .spoiler')) { token.tabIndex = 0; token.setAttribute('role', token.classList.contains('spoiler') ? 'button' : 'link'); } });
+ $effect(() => { html; if (!container) return; for (const token of container.querySelectorAll<HTMLElement>('[data-ref-kind], .mention-token')) { token.tabIndex = 0; token.setAttribute('role', 'link'); } });
  onMount(() => { ready = true; });
- // Links, references, mentions and spoilers inside the rendered HTML are delegated from the body.
+ // Links, references and mentions inside the rendered HTML are delegated from the body.
  // The body itself is not a control (its post is the <article>), so the listeners are attached here
  // instead of as attributes that would give a plain container pointer and key handlers.
  $effect(() => {
   const node = container; if (!node) return;
   const onClick = (event: MouseEvent) => { void activate(event); };
-  const onKey = (event: KeyboardEvent) => { if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof HTMLElement && event.target.matches('[data-ref-kind], .mention-token, .spoiler')) { event.preventDefault(); void activate(event); } };
+  const onKey = (event: KeyboardEvent) => { if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof HTMLElement && event.target.matches('[data-ref-kind], .mention-token')) { event.preventDefault(); void activate(event); } };
   node.addEventListener('click', onClick);
   node.addEventListener('keydown', onKey);
   return () => { node.removeEventListener('click', onClick); node.removeEventListener('keydown', onKey); };
@@ -104,8 +105,7 @@
  }
  async function activate(event: MouseEvent | KeyboardEvent) {
   if (!(event.target instanceof Element)) return;
-  const target = event.target.closest<HTMLElement>('[data-ref-kind], .mention-token, a, .spoiler'); if (!target) return;
-  if (target.classList.contains('spoiler')) { target.classList.add('revealed'); opened++; return; }
+  const target = event.target.closest<HTMLElement>('[data-ref-kind], .mention-token, a'); if (!target) return;
   let ref: NavRef | null = null;
   const id = target.dataset.refId;
   if (id) {
@@ -128,7 +128,7 @@
  }
 </script>
 <!-- Sanitized by the shared chat renderer; navigation is delegated to Wabi. -->
-<div class="forum-rich-body w-prose" bind:this={container}>{@html html}</div>
+<div class="forum-rich-body w-prose" bind:this={container} use:opensHidden={{ label: $_('gallery.show_spoiler'), changed: () => { pressed++; } }}>{@html html}</div>
 {#each objectCards as record (`${record?.kind}:${record?.id}`)}{#if record && !hiddenRefs.includes(record.id)}<button class="object-card" type="button" onclick={(event)=>openObject(event,record)} >{#if record.thumbUrl}<img src={record.thumbUrl} alt="" loading="lazy" />{/if}<span><small>{record.kind==='wiki_page'?'Wiki page':record.kind==='gallery_work'?'Gallery work':record.kind==='forum_post'?'Forum thread':'Map place'}</small><strong>{record.title}</strong>{#if record.subtitle}<span>{record.subtitle}</span>{/if}</span></button>{/if}{/each}
 {#each lorePreviews as ref (`${ref.channelId}:${ref.filePath}:${ref.lines?.start ?? ''}-${ref.lines?.end ?? ''}`)}<ForumLorePreview channelId={ref.channelId} filePath={ref.filePath} lines={ref.lines} />{/each}
 {#each previewUrls as url (url)}<LinkPreview {url} />{/each}

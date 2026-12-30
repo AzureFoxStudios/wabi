@@ -30,3 +30,56 @@ export async function pressCover(event: KeyboardEvent): Promise<void> {
 	// Hidden words are drawn anew when they open, and the keyboard stays where it was.
 	if (!cover.isConnected) words.querySelector<HTMLElement>(`[data-covers="${CSS.escape(id)}"]`)?.focus();
 }
+
+/** Hidden words that nobody has opened here. */
+export const CLOSED = '.spoiler[data-spoiler="true"]:not(.revealed)';
+
+/** What stands readable in a part of a page, for a list of headings or a bookmark. */
+export function readableText(part: Element): string {
+	if (!part.querySelector(CLOSED)) return part.textContent ?? '';
+	const copy = part.cloneNode(true) as Element;
+	for (const cover of copy.querySelectorAll(CLOSED)) cover.textContent = '•••';
+	return copy.textContent ?? '';
+}
+
+/**
+ * Hidden words outside a conversation: a wiki page, a journal entry, a forum post, a post in the
+ * Reader. A press or a key opens them where they stand and hides them again, and nobody remembers it.
+ * Put on what holds the words, with the name of a cover's button; `changed` hears of every press.
+ */
+export function opensHidden(page: HTMLElement, { label, changed }: { label: string; changed?: () => void }) {
+	const dress = (cover: HTMLElement) => {
+		const open = cover.classList.contains('revealed');
+		cover.tabIndex = open ? -1 : 0;
+		for (const [name, value] of [['role', 'button'], ['title', label], ['aria-label', label]]) {
+			if (open) cover.removeAttribute(name);
+			else cover.setAttribute(name, value);
+		}
+	};
+	const dressAll = () => page.querySelectorAll<HTMLElement>('.spoiler[data-spoiler="true"]').forEach(dress);
+	const press = (event: Event) => {
+		const target = event.target as Element;
+		const cover = target.closest<HTMLElement>('.spoiler[data-spoiler="true"]');
+		if (!cover || spoilerKeepsClick(cover, false, target)) return;
+		cover.classList.toggle('revealed');
+		dress(cover);
+		// A closed cover takes the press from the link under it.
+		event.preventDefault();
+		event.stopPropagation();
+		changed?.();
+	};
+	const key = (event: KeyboardEvent) => {
+		if ((event.key === 'Enter' || event.key === ' ') && (event.target as Element).matches('.spoiler')) press(event);
+	};
+	// A message list hears every press on the page. This says that the page answers itself.
+	page.dataset.opensHidden = '';
+	page.addEventListener('click', press, true);
+	page.addEventListener('keydown', key);
+	const drawnAnew = new MutationObserver(dressAll);
+	drawnAnew.observe(page, { childList: true, subtree: true });
+	dressAll();
+	return {
+		update(next: { label: string }) { if (next.label !== label) { label = next.label; dressAll(); } },
+		destroy() { drawnAnew.disconnect(); page.removeEventListener('click', press, true); page.removeEventListener('keydown', key); }
+	};
+}

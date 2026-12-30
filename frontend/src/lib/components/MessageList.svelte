@@ -1662,13 +1662,13 @@
 		else item.classList.toggle('revealed', show);
 	}
 
-	// Every list on the page hears every click, and what is hidden outside a list opens here too: the
-	// first list answers, or a second one would close it again.
+	// Every list on the page hears every click, and only the first one answers, or a second one would
+	// close it again. A page with hidden words of its own opens them itself (`opensHidden`).
 	function handleCapturedSpoilerClick(event: MouseEvent): void {
 		const target = event.target as HTMLElement | null;
 		if (!target || event.defaultPrevented) return;
 		const spoiler = target.closest('.spoiler[data-spoiler="true"]');
-		if (!(spoiler instanceof HTMLElement)) return;
+		if (!(spoiler instanceof HTMLElement) || spoiler.closest('[data-opens-hidden]')) return;
 		const revealAll = canUseRevealAllSpoilers() && (event.ctrlKey || event.metaKey);
 		if (spoilerKeepsClick(spoiler, revealAll, target)) return;
 		const show = !spoiler.classList.contains('revealed');
