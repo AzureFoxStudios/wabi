@@ -803,6 +803,13 @@
 		.wb-bar__who {
 			flex: 1 1 0;
 		}
+		/* Under the whole bar: under its button it would reach over the edge. */
+		.wb-paper {
+			position: static;
+		}
+		.wb-paper__sheet {
+			inset-inline-end: 12px;
+		}
 		.wb-bar__actions {
 			flex: 0 1 auto;
 			flex-wrap: wrap;

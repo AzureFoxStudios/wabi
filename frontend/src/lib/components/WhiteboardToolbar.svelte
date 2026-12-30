@@ -250,9 +250,15 @@
 	$: inMore = tools.find(({ id }) => id === $activeTool && !atHand.has(id));
 	onMount(() => {
 		const board = rail.parentElement!;
-		const measure = () => { slim = board.clientWidth <= 560; if (!slim) moreOpen = false; };
+		const measure = () => {
+			const now = board.clientWidth <= 560;
+			if (now === slim) return;
+			slim = now;
+			// Either card would cover half of it.
+			moreOpen = false;
+			if (slim) optionsOpen = false;
+		};
 		measure();
-		if (slim) optionsOpen = false;
 		const watch = new ResizeObserver(measure);
 		watch.observe(board);
 		return () => watch.disconnect();

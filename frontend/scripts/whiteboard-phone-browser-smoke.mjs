@@ -30,10 +30,11 @@ try {
 	const ann = await app.api.register('ann');
 	const made = await app.api('/channels', { token: ann.token, body: { name: 'second', channel_type: 'text' } });
 	assert.equal(made.status, 200, 'a second channel');
-	const page = await app.tab(await app.device({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, hasTouch: true }), ann);
+	const page = await app.tab(await app.device({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, hasTouch: true }), ann);
 	await skipOwnerSetup(page);
 	const board = async (channel) => {
 		await page.setViewportSize({ width: 1280, height: 800 });
+		if (channel) await page.getByRole('button', { name: new RegExp(channel) }).first().click();
 		await openWorkspace(page, channel ? { ...WORKSPACES.whiteboard, channel } : WORKSPACES.whiteboard);
 		await page.locator('.whiteboard-stage').waitFor();
 		await page.getByText('Joining board').waitFor({ state: 'detached' });
@@ -115,6 +116,8 @@ try {
 		await paper.tap();
 		const snap = page.getByRole('switch', { name: 'Snap to other things' });
 		await snap.tap();
+		const sheet = await page.locator('.wb-paper__sheet').boundingBox();
+		assert.ok(sheet.x >= 0 && sheet.x + sheet.width <= 390, `all of it is on screen: ${JSON.stringify(sheet)}`);
 		await app.picture(page, 'whiteboard-phone-snap');
 		await paper.tap();
 		assert.equal(await drag(), 203, 'and does not');

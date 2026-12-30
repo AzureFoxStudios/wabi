@@ -33,7 +33,6 @@
 	import { accessibilityReducedMotion } from '$lib/accessibility';
 	import { profileOsReducedMotion } from '$lib/profileAppearance';
 	import { createHands, FINGER_STARTS, firstToMove, HALF_MS, isEraserEnd } from '$lib/whiteboard/boardHands';
-	import { showToast } from '$lib/toast';
 	import { zoomGestures } from '$lib/zoom/gestures';
 	import type { Step } from '$lib/zoom/view';
 	import WhiteboardSelectionBar from './WhiteboardSelectionBar.svelte';
@@ -81,7 +80,7 @@
 	let uploadingImportId = '';
 	/** How often the server was away when this waiting picture was to be uploaded, and until when nothing is tried. */
 	let misses = { id: '', times: 0 }, pausedUntil = 0;
-	let importError = '';
+	let importError = '', fingerMoves = false;
 	let importErrorTimer: ReturnType<typeof setTimeout> | null = null;
 	let isDragHover = false;
 	let pendingImportsForChannel: PendingWhiteboardImport[] = [];
@@ -409,7 +408,11 @@
 			letGo();
 		}
 		if (touch && onlyMoves(e)) {
-			if (!readOnly && firstToMove()) showToast($_('wb.finger_moves'), 'info', 10_000);
+			if (!readOnly && firstToMove()) {
+				// Not where the app says such things: on a phone that is over the tools.
+				fingerMoves = true;
+				setTimeout(() => { fingerMoves = false; }, 10_000);
+			}
 			return;
 		}
 		if (touch) held = e;
@@ -911,7 +914,7 @@
 
 <div class="whiteboard-canvas-container" bind:this={containerEl} role="region" aria-label={$_('wb.canvas_label')} on:dragenter={handleDragEnter} on:dragover={handleDragOver} on:dragleave={handleDragLeave} on:drop={handleDrop} tabindex="-1">
 	<canvas bind:this={baseCanvas} class="whiteboard-layer base-layer"></canvas>
-	<canvas bind:this={interactionCanvas} class="whiteboard-layer interaction-layer" use:zoomGestures={{ onstep: look, ontwo: letGo, takes: (e) => hands.pressed(e) && !textEditing, drag: onlyMoves, wheel: 'move' }} style="cursor: {cursorStyle}" on:pointerdown={handlePointerDown} on:pointermove={handlePointerMove} on:pointerup={handlePointerUp} on:pointercancel={handlePointerCancel} on:dblclick={handleDoubleClick} on:contextmenu|preventDefault></canvas>
+	<canvas bind:this={interactionCanvas} class="whiteboard-layer interaction-layer" use:zoomGestures={{ onstep: look, ontwo: letGo, takes: (e) => hands.pressed(e) && !textEditing, drag: onlyMoves, wheel: 'move' }} style:cursor={cursorStyle} on:pointerdown={handlePointerDown} on:pointermove={handlePointerMove} on:pointerup={handlePointerUp} on:pointercancel={handlePointerCancel} on:dblclick={handleDoubleClick} on:contextmenu|preventDefault></canvas>
 
 	<WhiteboardSelectionBar {readOnly} oncopy={copySelected} onpaste={() => void pasteCopied()} ondelete={() => boardStore.deleteElements([...get(selection)])} />
 
@@ -919,9 +922,10 @@
 		<textarea bind:this={textOverlay} class="text-edit-overlay" class:is-code={textEditIsCode} style="left: {textEditX}px; top: {textEditY}px; transform: rotate({textEditAngle}rad); transform-origin: 0 0; font-size: {Math.max(11, textEditFontSize * get(viewport).zoom)}px;{textEditIsCode ? '' : ` color: ${textEditColor};`}" bind:value={textEditValue} on:blur={commitTextEdit} on:keydown={handleTextKeydown}></textarea>
 	{/if}
 
-	{#if importPreviewCards.length > 0 || importError || isDragHover}
+	{#if importPreviewCards.length > 0 || importError || isDragHover || fingerMoves}
 		<div class="whiteboard-import-hud">
 			{#if isDragHover}<div class="whiteboard-import-overlay" role="status" aria-live="polite"><div>{$_('wb.drop_images')}</div></div>{/if}
+			{#if fingerMoves}<div class="whiteboard-import-overlay" role="status"><div>{$_('wb.finger_moves')}</div></div>{/if}
 			{#if importError}<div class="whiteboard-import-overlay is-error" role="alert"><div>{importError}</div></div>{/if}
 			{#if importPreviewCards.length > 0}
 				<div class="whiteboard-import-queue" role="status" aria-live="polite">

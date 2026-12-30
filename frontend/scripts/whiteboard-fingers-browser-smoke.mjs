@@ -29,7 +29,7 @@ const until = async (look, wanted, message) => {
 
 try {
 	const ann = await app.api.register('ann');
-	const page = await app.tab(await app.device({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, hasTouch: true }), ann);
+	const page = await app.tab(await app.device({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, hasTouch: true }), ann);
 	await skipOwnerSetup(page);
 	await openWorkspace(page, WORKSPACES.whiteboard);
 	await page.locator('.whiteboard-stage').waitFor();
@@ -83,7 +83,7 @@ try {
 		near(moved.zoom, zoom, 0.05);
 		near((x - moved.x) * zoom, 40, 4);
 		near((y - moved.y) * zoom, 60, 4);
-		assert.equal(await rail.getByRole('button', { name: /^Undo/ }).isDisabled(), false);
+		assert.equal(await rail.getByRole('button', { name: /^Undo/ }).isDisabled(), true, 'nothing to take back');
 	});
 
 	await check('one finger draws, and a second one that comes later does not take the line away', async () => {
@@ -118,7 +118,7 @@ try {
 
 	await check('on a paint layer as well', async () => {
 		await wipe();
-		await store((board) => { const layer = board.ensureLayer({ id: 'paint', name: 'Paint', kind: 'custom', mode: 'raster', visible: true, locked: false, opacity: 1 }); board.setActiveLayer(layer.id); });
+		await store((board) => { const layer = board.ensureLayer({ id: 'paint', name: 'Paint', kind: 'custom', mode: 'raster', visible: true, locked: false, opacity: 1 }); board.setActiveLayerId(layer.id); });
 		await tool('Pen');
 		const painted = () => page.locator('.base-layer').evaluate((element) => { const { data } = element.getContext('2d').getImageData(0, 0, element.width, element.height); let dark = 0; for (let at = 0; at < data.length; at += 4) if (data[at + 3] > 100 && data[at] + data[at + 1] + data[at + 2] < 150) dark++; return dark; });
 		const before = await painted();
@@ -128,7 +128,7 @@ try {
 		await wipe();
 		await fingers([[100, 300], [250, 300]]);
 		await until(painted, (dark) => dark > before + 100, 'one finger paints');
-		await store((board) => board.setActiveLayer(board.getSnapshotDocument().layers.find(({ mode }) => mode !== 'raster').id));
+		await store((board) => board.setActiveLayerId(board.getSnapshotDocument().layers.find(({ mode }) => mode !== 'raster').id));
 	});
 
 	await check('a pen draws, the hand under it does nothing, and a finger moves the board', async () => {
@@ -171,6 +171,8 @@ try {
 		const before = (await things()).length;
 		await fingers([[100, 450], [220, 450]]);
 		await until(things, (all) => all.length === before + 1, 'the finger draws');
+		// A tap that comes at once after a swipe is none for the browser.
+		await pause(500);
 		await paper.tap();
 		await both.tap();
 		await paper.tap();
