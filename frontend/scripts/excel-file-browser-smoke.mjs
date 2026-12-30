@@ -74,7 +74,8 @@ try {
 		const [box, first, last] = [await joined.boundingBox(), await at('A1'), await at('D1')];
 		assert(Math.abs(box.x - first.x) < 1.5 && Math.abs(box.y - first.y) < 1.5 && Math.abs(box.x + box.width - last.x - last.width) < 1.5 && Math.abs(box.height - first.height) < 1.5, `the joined cell lies over its cells: ${JSON.stringify([box, first, last])}`);
 	};
-	await choose(page, 'A3'); // back to the left edge
+	await page.setViewportSize({ width: 2200, height: 900 }); // all five columns in sight, nothing scrolls
+	await choose(page, 'A3');
 	await page.waitForFunction(() => document.querySelector('.sheet-grid').scrollLeft === 0);
 	await covers();
 	const title = (await joined.innerText()).trim();
@@ -116,6 +117,7 @@ try {
 	await joined.waitFor({ state: 'detached' });
 	await page.getByRole('button', { name: /^Sort my view/ }).click(); await page.getByRole('menuitemradio', { name: 'Original row order' }).click();
 	await joined.waitFor();
+	await page.setViewportSize({ width: 1280, height: 900 });
 	await choose(page, 'E7');
 	console.log('- joined cells are one cell for the eye, the mouse and the keyboard, and can be parted and joined');
 
