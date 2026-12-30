@@ -476,6 +476,13 @@ test('ranges that belong together all go or none does', () => {
 	const half = book({ ...table, H1: '=SUMIF(A1:A5,"Rent",B1:B5)' });
 	expect([half.move(['A1', 'A2'], ['F1', 'F2']), half.text('H1'), half.value('H1')]).toEqual([0, '=SUMIF(F1:F5,"Rent",B1:B5)', 20]);
 });
+test('a row taken out of a list goes, whatever is still missing in it', () => {
+	const list = { A2: 'Food', A3: 'Rent', A4: 'Bus', A5: 'Phone', A6: 'Gym', B2: '10' };
+	for (const formula of ['=SUMIF(A:A,"Rent",B:B)', '=INDEX(B:B,MATCH("Rent",A:A,0))', '=SUMIF(A2:A6,"Rent",B2:B6)', '=SUMIFS(B2:B6,A2:A6,"Rent")', '=INDEX(B2:B6,MATCH("Rent",A2:A6,0))']) for (const more of [{}, { B3: '20' }]) for (const to of [['F2', 'G2', 'F3', 'G3'], ['A12', 'B12', 'A13', 'B13']]) {
+		const one = book({ ...list, ...more, H1: formula });
+		expect([formula, one.move(['A2', 'B2', 'A3', 'B3'].slice(0, 'B3' in more ? 4 : 2), to.slice(0, 'B3' in more ? 4 : 2)), one.text('H1')]).toEqual([formula, 0, formula]);
+	}
+});
 test('running totals are asked about when their heading would land among the numbers', () => {
 	const list = { A1: 'Amount', A2: '30', A3: '10', A4: '20', B2: '=SUM(A$2:A2)', B3: '=SUM(A$2:A3)', B4: '=SUM(A$2:A4)' };
 	expect(book(list).order(3, 4, 2, 1)).toBe(3);
@@ -483,12 +490,14 @@ test('running totals are asked about when their heading would land among the num
 	expect([down.order(1, 2, 4, 3), ...['B2', 'B3', 'B4'].map((name) => down.value(name))]).toEqual([0, 30, 50, 60]);
 	const up = book({ A1: '1', A2: '2', A3: '4', A4: 'End', B1: '=SUM(A1:A$3)', B2: '=SUM(A2:A$3)', B3: '=SUM(A3:A$3)' });
 	expect(up.order(4, 1, 2, 3)).toBe(3);
+	const back = book({ A1: '1', A2: '2', A3: '4', B1: '=SUM(A1:A$3)', B2: '=SUM(A2:A$3)', B3: '=SUM(A3:A$3)' });
+	expect(back.order(3, 2, 1)).toBe(0);
 });
 test('ten thousand pairs with a third sheet follow in a moment', () => {
 	const one = book({}), rows = axes(orderedSheets(one.data)[0].value, 'rows'), columns = axes(orderedSheets(one.data)[0].value, 'columns');
 	setCells(one.data, one.at('A1').sheet, rows.slice(0, 50).map(({ id }) => ({ row: id, column: columns[0].id, input: 'x' })), {});
 	addSheet(one.data, 'Many', 10000, 3);
-	const book3 = snapshot(one.data), many = book3.sheets[2], corner = (sheet: number, r: number, c: number) => ({ type: 'ref' as const, sheet: book3.sheets[sheet].id, row: book3.sheets[sheet].rows[r].id, column: book3.sheets[sheet].columns[c].id, absoluteRow: true });
+	const book3 = snapshot(one.data), many = book3.sheets[2], corner = (sheet: number, r: number, c: number) => ({ type: 'ref' as const, sheet: book3.sheets[sheet].id, row: book3.sheets[sheet].rows[r].id, column: book3.sheets[sheet].columns[c].id, absoluteRow: true, absoluteColumn: false });
 	const expression = { type: 'call' as const, name: 'SUMIF', args: [{ type: 'range' as const, from: corner(0, 0, 0), to: corner(0, 49, 0) }, { type: 'value' as const, value: 'x' }, { type: 'range' as const, from: corner(2, 0, 1), to: corner(2, 49, 1) }] };
 	many.rows.forEach(({ id }) => { const cell = cellKey(id, many.columns[0].id); many.cells[cell] = [{ id, cell, input: '=', parents: [], expression }]; });
 	const start = performance.now();

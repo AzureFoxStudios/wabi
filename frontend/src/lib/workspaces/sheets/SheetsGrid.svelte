@@ -31,9 +31,9 @@
     import {arrowAction,canPoint,liveSpan,pointInsert,type EditMode,type PointSpan} from './pointMode';
     import {cycleAbsolute,shiftFormulaText} from './refText';
     import {asOneStep,rehearse} from './rehearsal';
-    import {otherResults,shownBefore,type Shown} from './otherResults';
+    import {hasFormulas,type Move} from './moves';
     import {fillValues} from './fillSeries';
-    import {carried,followMove,followOrder,followRemoval,type Followed} from './follow';
+    import {carried,followMove,followOrder,followRemoval,type Followed,type Place} from './follow';
     import {findCells,replaceInput,stepHit,type FindCell,type FindOptions} from './sheetFind';
     import {autoSumRange,excelSerial,explainError} from './cellHelpers';
     import {coveredBy,limitTo,NotTaken,placesIn,protectedUnder,takesCharts,takesTimes,whatIsLeft,THINGS,type Corners,type Places} from './sharedLimits';
@@ -137,7 +137,7 @@
         return followed;
     }
     const sendAlong=(data:typeof session.data,followed:Followed)=>{for(const[sheet,cells]of followed)setCells(data,sheet,cells,session.origin);};
-    function attempt(fn:()=>void){error='';forget();try{fn();}catch(e){error=say(e);}}
+    function attempt(fn:()=>void){error='';try{fn();}catch(e){error=say(e);}}
     // ---- a shared spreadsheet holds only what its server takes (see sharedLimits.ts) ----
     let asking=false;
     async function askServer(){
@@ -158,18 +158,24 @@
     }
     $effect(()=>{if(current&&!current.rows.some(row=>row.id===selectedRow)){selectedRow=current.rows[0]?.id||'';endRow='';}if(current&&!current.columns.some(column=>column.id===selectedColumn)){selectedColumn=current.columns[0]?.id||'';endColumn='';}});
     $effect(()=>{if(!editing&&current)draft=selectedVersions.length===1?asTyped(selectedVersions[0]):'';});
-    /** Formulas that show another result since the last cut and paste, until the person does something else. */
-    let shownThen:Shown|null=null,toCompare=false,othersNow=$state<Parameters<typeof cellAt>[0][]>([]);
-    function forget(){shownThen=null;toCompare=false;othersNow=[];}
-    function compare(result:Calculation){
-        if(!shownThen)return;const now=otherResults(shownThen,result);
-        // Later on, somebody typing changes results too. Only what has gone back to how it was leaves the list.
-        othersNow=toCompare?now:othersNow.filter(place=>now.some(({sheet,row,column})=>sheet===place.sheet&&row===place.row&&column===place.column));toCompare=false;
-        if(!othersNow.length)shownThen=null;
+    /** Formulas that show another result because somebody cut and pasted here. It stays until it is read or the move is undone. */
+    let told=$state.raw<{sheet:string;cell:string;move:string;places:Place[]}[]>([]);
+    const comparing=new Set<SheetWorker>();
+    const othersNow=$derived.by(()=>{
+        const sheets=new Map(book.sheets.map(sheet=>[sheet.id,sheet])),there=({sheet,row,column}:Place)=>sheets.get(sheet)?.cells[cellKey(row,column)]?.some(({expression})=>expression);
+        const all=told.filter(({sheet,cell,move})=>sheets.get(sheet)?.cells[cell]?.some(({id})=>id===move)).flatMap(({places})=>places).filter(there);
+        return[...new Map(all.map(place=>[[place.sheet,place.row,place.column].join('|'),place])).values()];
+    });
+    /** Each move by a worker of its own: the one that calculates the sheet drops what is no longer the newest. */
+    function compare(move:Move){
+        if(!hasFormulas(move.before))return;
+        const [{sheet,row,column}]=move.to,cell=cellKey(row,column),version=heads(move.after.sheets.find(({id})=>id===sheet)?.cells[cell]||[])[0]?.id,worker=new SheetWorker();if(!version)return;
+        comparing.add(worker);
+        void worker.run<Place[]>('compare',move).then(places=>{if(!disposed&&places.length)told=[...told,{sheet,cell,move:version,places}];}).catch(e=>{if(!disposed)console.error('[sheets] comparing',e);}).finally(()=>{comparing.delete(worker);worker.close();});
     }
     $effect(()=>{
         const source=book,id=++calculationId;if(calculationTimer)clearTimeout(calculationTimer);calculating=true;
-        calculationTimer=setTimeout(()=>{void engine.run<Calculation>('calculate',source).then(result=>{if(!disposed&&id===calculationId){calculations=result;calculating=false;compare(result);}}).catch(e=>{if(!disposed&&id===calculationId){console.error('[sheets] calculation',e);error=$_('office.sheets.calculate_failed');calculating=false;}});},180);
+        calculationTimer=setTimeout(()=>{void engine.run<Calculation>('calculate',source).then(result=>{if(!disposed&&id===calculationId){calculations=result;calculating=false;}}).catch(e=>{if(!disposed&&id===calculationId){console.error('[sheets] calculation',e);error=$_('office.sheets.calculate_failed');calculating=false;}});},180);
     });
     $effect(()=>{
         let anchor:string|null=null;
@@ -181,7 +187,7 @@
         if(!commit())return;filter='';sort='none';sheetId=anchor.sheetId;selectedRow=anchor.rows[0];selectedColumn=anchor.columns[0];endRow=anchor.rows.at(-1)||'';endColumn=anchor.columns.at(-1)||'';
         const target=book.sheets.find(sheet=>sheet.id===anchor.sheetId),index=target?.rows.findIndex(row=>row.id===selectedRow)??-1;if(index>=0&&grid){grid.scrollTop=index*rowHeight;scrollTop=grid.scrollTop;grid.focus();}
     });
-    onDestroy(()=>{disposed=true;session.doc.off('update',changed);calculationId++;if(calculationTimer)clearTimeout(calculationTimer);engine.close();if(onPaper)dropPaper();});
+    onDestroy(()=>{disposed=true;session.doc.off('update',changed);calculationId++;if(calculationTimer)clearTimeout(calculationTimer);engine.close();for(const worker of comparing)worker.close();if(onPaper)dropPaper();});
     function value(row:string,column:string):string{
         if(!current||!ysheet)return'';const key=`${current.id}/${cellKey(row,column)}`,versions=heads(current.cells[cellKey(row,column)]||[]);
         if(versions.length>1)return'#CONFLICT!';if(calculations.errors[key])return calculations.errors[key];
@@ -257,7 +263,7 @@
                 const{input,look}=understood(draft,target.sheet,target.row,target.column);
                 setCell(session.data,target.sheet,target.row,target.column,input,session.origin,undefined,target.parents,look);
             }
-            session.stageDraft(bufferId,null);editing=false;editingTarget=null;error='';forget();return true;
+            session.stageDraft(bufferId,null);editing=false;editingTarget=null;error='';return true;
         }catch(e){error=say(e);return false;}
     }
     /** The check mark: keeps what was typed and stays on the cell. */
@@ -795,7 +801,6 @@
                 if(apart.some(stays))throw new Told('office.sheets.move_apart');
                 for(const cells of followed.values())along+=cells.length;
             }
-            const shown=wentTo.length&&!calculating?shownBefore(asItWas,calculations,lastClip!.cells.map(cell=>({sheet:lastClip!.sheet,...cell})),wentTo):null;
             // Tried out first, it is known already.
             let then:Followed|undefined;
             const write=(data:typeof session.data)=>{
@@ -805,7 +810,7 @@
             };
             const tried=!!cutFrom||along>0;if(tried)rehearse(session.data,write);
             asOneStep(session.data,session.undo,session.origin,list.length+left.length+along,write,tried);
-            shownThen=shown;toCompare=!!shown;
+            if(wentTo.length)compare({before:asItWas,after:snapshot(session.data),from:lastClip!.cells.map(cell=>({sheet:lastClip!.sheet,...cell})),to:wentTo});
             if(cutHome)lastClip=null;
             copied=new Set();
             // The pasted block becomes the selection, as in Excel (one cell over a selection keeps that selection).
@@ -1326,7 +1331,7 @@
     {#if error}
         <div class="sheet-notice"><Notice title={error} text={$_('office.sheets.unchanged')} ondismiss={()=>(error='')} /></div>
     {:else if othersNow.length}
-        <div class="sheet-notice"><Notice tone="warn" title={$_('office.sheets.other_results',{values:{count:othersNow.length,cells:othersNow.slice(0,5).map(cellAt).join(', ')+(othersNow.length>5?' …':'')}})} text={$_('office.sheets.other_results_text')} ondismiss={forget} /></div>
+        <div class="sheet-notice"><Notice tone="warn" title={$_('office.sheets.other_results',{values:{count:othersNow.length,cells:othersNow.slice(0,5).map(cellAt).join(', ')+(othersNow.length>5?' …':'')}})} text={$_('office.sheets.other_results_text',{values:{count:othersNow.length}})} ondismiss={()=>(told=[])} /></div>
     {/if}
     {#if selectedVersions.length>1}
         <div class="sheet-notice">

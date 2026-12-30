@@ -1,6 +1,6 @@
 import { Told } from './told';
 
-type Operation = 'calculate' | 'import' | 'export';
+type Operation = 'calculate' | 'compare' | 'import' | 'export';
 interface Job {
     id: number;
     type: Operation;
@@ -88,7 +88,7 @@ export class SheetWorker {
     }
 
     run<T>(type: Operation, payload: unknown): Promise<T> {
-        if (!['calculate', 'import', 'export'].includes(type)) return Promise.reject(new Error('Unknown spreadsheet operation.'));
+        if (!['calculate', 'compare', 'import', 'export'].includes(type)) return Promise.reject(new Error('Unknown spreadsheet operation.'));
         if (this.active && (type !== 'calculate' || this.active.type !== 'calculate')) {
             return Promise.reject(new Error('A spreadsheet file operation is already running. Cancel it before starting another.'));
         }
