@@ -1,6 +1,6 @@
 import { browser } from '$app/environment';
 import { getApiBase } from '$lib/api';
-import { getAuthToken } from '$lib/authSession';
+import { getAuthToken, getStoredDbUserId } from '$lib/authSession';
 import {
 	createDefaultLayoutState,
 	deserializeLayoutState,
@@ -24,8 +24,17 @@ function layoutApiUrl(): string {
 
 interface StoredLayout {
 	state: LayoutStateV1;
+	/** When it was changed, in milliseconds. */
 	updatedAt: number;
+	/** The server and the account that have yet to get it. Absent once they have it. */
+	unsent?: string;
 }
+
+/** A change belongs to the server and the account it was made for. */
+const whose = (): string => `${getApiBase()} ${getStoredDbUserId() ?? ''}`;
+
+/** The server counts in microseconds. */
+const inMilliseconds = (at: number): number => (at > 1e14 ? at / 1000 : at);
 
 function loadRemoteFromStorage(): StoredLayout | null {
 	try {
@@ -34,15 +43,16 @@ function loadRemoteFromStorage(): StoredLayout | null {
 		const parsed = JSON.parse(raw);
 		return {
 			state: parsed.state ?? parsed,
-			updatedAt: parsed.updatedAt ?? Date.now()
+			updatedAt: parsed.updatedAt ?? Date.now(),
+			unsent: parsed.unsent
 		};
 	} catch {
 		return null;
 	}
 }
 
-function saveRemoteToStorage(state: LayoutStateV1, updatedAt: number): void {
-	localStorage.setItem(API_LAYOUT_KEY, JSON.stringify({ state, updatedAt }));
+function saveRemoteToStorage(state: LayoutStateV1, updatedAt: number, unsent?: string): void {
+	localStorage.setItem(API_LAYOUT_KEY, JSON.stringify({ state, updatedAt, unsent }));
 }
 
 async function loadFromServer(token: string): Promise<{ layoutJson: string | null; updatedAt: number | null } | null> {
@@ -108,8 +118,9 @@ async function mergeOnce(token: string, slot: string, value: unknown): Promise<b
 }
 
 /**
- * Load layout state with server merge.
- * Server wins only if its updatedAt > local's.
+ * Load layout state with server merge. The account's copy counts, because it can come from another device.
+ * Only what was changed here and never got there (no line, or the page closed right after) comes first and
+ * is sent now, unless the account's copy was saved later than that.
  * Never throws — returns null on any error.
  */
 export async function loadLayoutState(): Promise<LayoutStateV1 | null> {
@@ -125,8 +136,11 @@ export async function loadLayoutState(): Promise<LayoutStateV1 | null> {
 		return local?.state ?? null;
 	}
 
-	const localUpdatedAt = local?.updatedAt ?? 0;
-	if (server.updatedAt !== null && server.updatedAt > localUpdatedAt) {
+	if (local?.unsent === whose() && inMilliseconds(server.updatedAt ?? 0) <= local.updatedAt) {
+		sendSoon(token, local.state, local.updatedAt);
+		return local.state;
+	}
+	if (server.updatedAt !== null) {
 		// Finding 25: never JSON.parse raw server layout outside a guard —
 		// deserializeLayoutState validates/migrates and falls back to default.
 		try {
@@ -140,8 +154,7 @@ export async function loadLayoutState(): Promise<LayoutStateV1 | null> {
 				}
 			} catch {}
 			const parsed = deserializeLayoutState(rawLayout);
-			const now = server.updatedAt;
-			saveRemoteToStorage(parsed, now);
+			saveRemoteToStorage(parsed, inMilliseconds(server.updatedAt));
 			return parsed;
 		} catch (err) {
 			console.warn('[Docking] Server layoutJson invalid; using local/default:', err);
@@ -157,14 +170,16 @@ export async function loadLayoutState(): Promise<LayoutStateV1 | null> {
  */
 export function queuePersist(state: LayoutStateV1): void {
 	const updatedAt = Date.now();
+	const token = getAuthToken();
 
 	// 1. LocalStorage — instant
-	saveRemoteToStorage(state, updatedAt);
+	saveRemoteToStorage(state, updatedAt, token ? whose() : undefined);
 
 	// 2. API — debounced, fire-and-forget
-	const token = getAuthToken();
-	if (!token) return;
+	if (token) sendSoon(token, state, updatedAt);
+}
 
+function sendSoon(token: string, state: LayoutStateV1, updatedAt: number): void {
 	if (apiSaveTimer) clearTimeout(apiSaveTimer);
 	apiSaveTimer = setTimeout(async () => {
 		// Serialize through the schema so the stored slot is always migrated/valid.
@@ -172,6 +187,9 @@ export function queuePersist(state: LayoutStateV1): void {
 		// Finding 27: surface failed layout saves (local already persisted)
 		if (!ok) {
 			console.warn('[Docking] Layout save failed: HTTP error');
+		} else if (loadRemoteFromStorage()?.updatedAt === updatedAt) {
+			// Nothing was changed meanwhile, so the server has what stands here.
+			saveRemoteToStorage(state, updatedAt);
 		}
 	}, API_DEBOUNCE_MS);
 }
