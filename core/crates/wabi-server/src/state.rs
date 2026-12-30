@@ -105,7 +105,13 @@ pub struct AppState {
     /// channel_id -> auto-delete duration in milliseconds (None/0 = off).
     /// In-memory for full preset support (5s..90d); also mirrored to WDB days when >= 1d.
     pub channel_auto_delete_ms: Arc<RwLock<HashMap<String, u64>>>,
-    pub retention_policy_lock: tokio::sync::Mutex<()>,
+    /// Orders the rules a room's text is stored under (how long it is kept,
+    /// whether it must be encrypted, who may read it) against the text itself.
+    /// Whoever stores text takes it with `read`, side by side with everybody
+    /// else who does; whoever changes a rule, or removes many messages at once,
+    /// takes it with `write` and is alone. Taken before a publication gate, and
+    /// never twice by one task: a waiting `write` stops every new `read`.
+    pub retention_policy_lock: tokio::sync::RwLock<()>,
     /// Channels with any sub-minute retention epoch. Hydrated before serving
     /// and updated with each policy change; the fast sweep never rereads the
     /// complete sidecar on every tick.
@@ -243,6 +249,9 @@ pub struct AppState {
     /// Bounded channel locks serialize receive admission, board policy/version
     /// writes, publication and completed eviction. See channel_access.
     pub channel_publication_gates: [Mutex<()>; 64],
+    /// Where a room's messages wait for each other before one of them goes on to
+    /// the gate above. Only `channel_access::message_turn` takes these.
+    pub(crate) channel_message_gates: [Mutex<()>; 64],
     /// Serialize each call's authorize/read/write/push boundary.
     pub call_session_locks: crate::call_access::SessionLocks,
     /// Channel that internal call-session handlers push (session_id, WsMessage) to.
@@ -288,6 +297,8 @@ pub struct AppState {
     /// mtime — admin rebrands are picked up on the next request without
     /// explicit invalidation.
     pub composed_index: tokio::sync::RwLock<Option<ComposedIndexCache>>,
+    /// The last renewal of each sign-in, for an answer that got lost. Runtime-only.
+    pub(crate) renewals: crate::lost_renewals::LostRenewals,
     /// Port of the loopback-only operator door (owner's answer 44), set once
     /// by startup when that listener is bound. Runtime-only: never a
     /// ServerConfig field and never persisted.
@@ -826,7 +837,7 @@ impl AppState {
             }),
             session_messages: Arc::new(RwLock::new(HashMap::new())),
             channel_auto_delete_ms: Arc::new(RwLock::new(retention_timers)),
-            retention_policy_lock: tokio::sync::Mutex::new(()),
+            retention_policy_lock: tokio::sync::RwLock::new(()),
             fast_retention_channels: Arc::new(RwLock::new(fast_retention_channels)),
             channel_auto_delete_label: Arc::new(RwLock::new(retention_labels)),
             live_channel_ttl_ms: Arc::new(RwLock::new(HashMap::new())),
@@ -887,6 +898,7 @@ impl AppState {
             file_offers,
             channel_tree_lock: Mutex::new(()),
             channel_publication_gates: std::array::from_fn(|_| Mutex::new(())),
+            channel_message_gates: std::array::from_fn(|_| Mutex::new(())),
             call_session_locks: Default::default(),
             call_session_push: {
                 let (tx, _) = broadcast::channel(1024);
@@ -907,6 +919,7 @@ impl AppState {
             lore_roles,
             profile_media_cache: Arc::new(RwLock::new(HashMap::new())),
             composed_index: tokio::sync::RwLock::new(None),
+            renewals: Default::default(),
             operator_port: std::sync::OnceLock::new(),
             downtime: Default::default(),
         };
@@ -1722,6 +1735,18 @@ impl AppState {
         let revocations = self.revocations.read().await;
         revocations.is_revoked(&claims.jti, sub, claims.iat)
             || revocations.from_before_a_restore(sub, claims.iat, claims.exp, claims.known_lifetime())
+    }
+
+    /// `is_session_token_refused` for an access token, the other way round: a good one counts as used
+    /// before the lock is gone, so a renewal at the same moment sees it (`lost_renewals`).
+    pub(crate) async fn accepts_access_token(&self, claims: &crate::auth_extractor::JwtClaims, sub: i64) -> bool {
+        let revocations = self.revocations.read().await;
+        let good = !revocations.is_revoked(&claims.jti, sub, claims.iat)
+            && !revocations.from_before_a_restore(sub, claims.iat, claims.exp, claims.known_lifetime());
+        if good {
+            self.renewals.used(sub, &claims.jti);
+        }
+        good
     }
 
     pub async fn is_token_revoked(&self, jti: &str, sub: i64, iat: i64) -> bool {

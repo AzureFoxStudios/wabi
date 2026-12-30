@@ -9,6 +9,7 @@
 	import { composerPostingBlocked } from '$lib/components/chat/composerPrivacy';
 	import { createForumWorkspace } from '$lib/forumStore';
 	import { prefersReducedMotion } from '$lib/motion/reducedMotion';
+	import { filterOutgoing } from '$lib/outgoingFilter';
 	import { channels, currentUser, getDMOtherUser, sendMessage, userLookup } from '$lib/socket';
 	import type { Channel } from '$lib/socket-types';
 	import { showToast, toast } from '$lib/toast';
@@ -68,7 +69,8 @@
 				forum.dispose();
 			}
 		}
-		finish(channelId, (await sendMessage(channelId, words(note))).ok);
+		const text = filterOutgoing(words(note));
+		if (text !== null) finish(channelId, (await sendMessage(channelId, text)).ok);
 	}
 
 	/** Nobody's page is changed without asking: a map with the same name is a question, not an answer. */
@@ -123,8 +125,7 @@
 	{nameOf}
 	focusSearch={false}
 	ready={!tooLong}
-	takes={(type) => !NOWHERE.has(type ?? '')}
-	fits={(channel) => !composerPostingBlocked(channel.type, $currentUser?.highestRole)}
+	takes={(type, role) => !NOWHERE.has(type ?? '') && !composerPostingBlocked(type, role)}
 	onpick={send}
 	{onclose}
 >

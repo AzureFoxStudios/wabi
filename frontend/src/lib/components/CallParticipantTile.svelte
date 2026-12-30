@@ -99,6 +99,7 @@
 <style>
 	.media-tile {
 		position: relative;
+		isolation: isolate; /* its name and pin stay under the call bar and what that says */
 		display: grid;
 		place-items: center;
 		overflow: hidden;

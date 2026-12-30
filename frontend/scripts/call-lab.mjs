@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from './browser-check-setup.mjs';
 import { emptyServer } from './disposable-server.mjs';
 import { apiOf } from './signed-in-page.mjs';
@@ -51,8 +51,29 @@ async function serveOld(root) {
 	return { address, stop: async () => { child.kill(); await rm(cache, { recursive: true, force: true }); } };
 }
 
-/** `chromium` comes from the check itself: run-browser-checks.mjs finds the checks by that import. */
-export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {}) {
+/** A sound file with somebody who talks: words of three syllables with a breath between them, over and over. */
+async function talking(folder) {
+	const rate = 48_000, file = join(folder, 'talking.wav'), sound = Buffer.alloc(44 + rate * 22 / 10);
+	sound.write('RIFF', 0); sound.writeUInt32LE(sound.length - 8, 4); sound.write('WAVEfmt ', 8);
+	sound.writeUInt32LE(16, 16); sound.writeUInt16LE(1, 20); sound.writeUInt16LE(1, 22);
+	sound.writeUInt32LE(rate, 24); sound.writeUInt32LE(2 * rate, 28); sound.writeUInt16LE(2, 32); sound.writeUInt16LE(16, 34);
+	sound.write('data', 36); sound.writeUInt32LE(sound.length - 44, 40);
+	for (let at = 0; at < 0.75 * rate; at++) {
+		const part = (at / rate % 0.25) / 0.18;
+		if (part >= 1) continue;
+		let voice = 0;
+		for (let tone = 1; tone <= 12; tone++) voice += Math.sin(2 * Math.PI * 130 * tone * at / rate) / tone;
+		sound.writeInt16LE(Math.round(9000 * Math.sin(Math.PI * part) * voice), 44 + 2 * at);
+	}
+	await writeFile(file, sound);
+	return file;
+}
+
+/**
+ * `chromium` comes from the check itself: run-browser-checks.mjs finds the checks by that import.
+ * `talk`: everybody's microphone hears somebody who talks. The browser's own only ticks, twice a second for 20 ms.
+ */
+export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, talk = false } = {}) {
 	const server = await emptyServer({ env });
 	const api = apiOf(server.origin);
 	process.env.VITE_SOCKET_URL = server.origin;
@@ -60,9 +81,11 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 	const app = await serve();
 	const oldRoot = process.env.WABI_CALL_TEST_OLD_APP;
 	let oldApp, registering = Promise.resolve();
+	const sounds = talk ? await mkdtemp(join(tmpdir(), 'wabi-talking-')) : null;
 	const browser = await chromium.launch({
 		headless: false,
-		args: ['--use-fake-device-for-media-stream=device-count=2', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required'],
+		args: ['--use-fake-device-for-media-stream=device-count=2', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required',
+			...(sounds ? [`--use-file-for-fake-audio-capture=${await talking(sounds)}`] : [])],
 		executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined
 	});
 
@@ -72,7 +95,8 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 		return { id: body.user.id, name: body.user.username, token: body.accessToken, refresh: body.refreshToken, origin: server.origin };
 	}
 
-	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false } = {}) {
+	/** `direct: false`: an app that has no connections from browser to browser, as the Linux app. */
+	async function person(name, { old = false, route = mode, account, guest = false, relayOnly = false, direct = true } = {}) {
 		if (old) {
 			assert.ok(oldRoot, 'WABI_CALL_TEST_OLD_APP names no older copy of the app');
 			oldApp ??= await serveOld(oldRoot);
@@ -80,7 +104,7 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 		// One after another: a new server refuses two first accounts at the same moment.
 		account ??= await (registering = registering.catch(() => undefined).then(() => guest ? visitor(name) : api.register(name)));
 		const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ['microphone', 'camera'] });
-		await context.addInitScript(({ account, route, guest, relayOnly }) => {
+		await context.addInitScript(({ account, route, guest, relayOnly, direct }) => {
 			const scope = encodeURIComponent(account.origin);
 			sessionStorage.setItem(`wabi_auth_token:${scope}`, account.token);
 			if (account.refresh) sessionStorage.setItem(`wabi_refresh_token:${scope}`, account.refresh);
@@ -96,7 +120,8 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 				constructor(config, ...rest) { super(relayOnly ? { ...config, iceTransportPolicy: 'relay' } : config, ...rest); window.__peers.push(this); }
 				setConfiguration(config) { super.setConfiguration(relayOnly ? { ...config, iceTransportPolicy: 'relay' } : config); }
 			};
-		}, { account, route, guest, relayOnly });
+			if (!direct) delete window.RTCPeerConnection;
+		}, { account, route, guest, relayOnly, direct });
 		const page = await context.newPage();
 		page.setDefaultTimeout(30_000);
 		page.setDefaultNavigationTimeout(90_000);
@@ -176,6 +201,33 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 				return [...new Set([...(c.callSessionManager.get(channelId)?.participants ?? []), ...read(c.activeCalls), ...read(c.screenShares)].map((one) => one.userId)
 					.concat([...read(selectedRemoteVideo).keys()].map((key) => key.split(':')[0])))];
 			}, channelId),
+			enter: (room) => me.call('joinVoiceChannel', room),
+			leave: (room) => me.call('leaveVoiceChannel', room),
+			/** What stands on this person's call screen: its title, the number of people it names, and everybody there with whether
+			 *  a picture of them moves and whether they are marked as speaking or muted. */
+			screen: () => page.evaluate(async () => {
+				(await import('/src/lib/calling.ts')).openChannelCallPanel();
+				await new Promise((resolve) => setTimeout(resolve, 100));
+				const text = (within, what) => within.querySelector(what)?.textContent.trim().replace(/\s+/g, ' ') ?? null;
+				const all = [...document.querySelectorAll('.call-stage :is(.media-tile, .cstage-person, .cstage-chip, .cstage-tile)')];
+				const seen = (one) => one.querySelector('video')?.getVideoPlaybackQuality().totalVideoFrames ?? 0, before = all.map(seen);
+				await new Promise((resolve) => setTimeout(resolve, 500));
+				return { title: text(document, '.call-head__title'), count: text(document, '.call-head__meta'), people: all.map((one, i) => ({
+					name: text(one, '.name > span, .cstage-person__name, .cstage-chip__name, .cstage-tile-label'),
+					...(one.querySelector('video') ? { moves: seen(one) > before[i] + 2 } : {}), ...(one.classList.contains('speaking') ? { speaking: true } : {}),
+					...(one.querySelector('[aria-label="Muted"], .cstage-mark--muted') ? { muted: true } : {}),
+					...(text(one, '.away, .cstage-person__state') ? { says: text(one, '.away, .cstage-person__state') } : {}) })) };
+			}),
+			/** How often the mark of who speaks comes or goes on somebody's tile in a call, within four seconds. */
+			markChanges: (other) => page.evaluate((name) => new Promise((resolve, reject) => {
+				const shown = () => [...document.querySelectorAll('.call-stage :is(.media-tile, .cstage-person)')].find((one) => one.querySelector('.name > span, .cstage-person__name')?.textContent.trim() === name);
+				if (!shown()) return reject(new Error(`${name} is not on the call screen`));
+				const on = () => Boolean(shown()?.classList.contains('speaking'));
+				let last = on(), changes = 0;
+				const watch = new MutationObserver(() => { const now = on(); if (now !== last) { last = now; changes++; } });
+				watch.observe(document.querySelector('.call-stage'), { subtree: true, childList: true, attributeFilter: ['class'] });
+				setTimeout(() => { watch.disconnect(); resolve(changes); }, 4000);
+			}), other.name),
 			ring: (other, video = false) => me.call('startCall', other.stable, video, { scope: 'dm', displayName: other.name }),
 			incoming: page.locator('.incoming-call-modal'),
 			answer: () => me.incoming.getByRole('button', { name: 'Answer' }).click(),
@@ -232,6 +284,18 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 		return me;
 	}
 
+	/** A voice room of the first person's, with everybody a member. */
+	async function room(owner, ...others) {
+		const asked = async (one, path, body) => {
+			const { status, body: answer } = await api(path, { token: one.account.token, body });
+			assert.equal(status, 200, `${one.name} ${path}: ${JSON.stringify(answer)}`);
+			return answer;
+		};
+		const { id } = await asked(owner, '/channels', { name: `room-${Math.random().toString(36).slice(2, 8)}`, channel_type: 'voice' });
+		for (const one of others) await asked(one, `/channels/${id}/join`);
+		return id;
+	}
+
 	/** Two people in a connected direct call. */
 	async function connect(caller, callee, video = false) {
 		await caller.ring(callee, video);
@@ -247,8 +311,8 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {} } = {
 		});
 	}
 
-	return { server, api, browser, person, connect, ended,
-		stop: async () => { await browser.close(); await app.stop(); await oldApp?.stop(); await server.stop(); } };
+	return { server, api, browser, person, room, connect, ended,
+		stop: async () => { await browser.close(); await app.stop(); await oldApp?.stop(); await server.stop(); if (sounds) await rm(sounds, { recursive: true, force: true }); } };
 }
 
 /**

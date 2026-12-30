@@ -94,7 +94,7 @@
 	export let onQuickReact: (messageId: string, emojiId: string) => void;
 	export let onToggleReaction: (messageId: string, emojiId: string) => void;
 	export let onJumpToMessage: (messageId: string) => void;
-	export let onSaveEdit: (messageId: string, text: string) => void;
+	export let onSaveEdit: (messageId: string, text: string) => Promise<boolean>;
 	export let onCancelEdit: () => void;
 	export let onEnlargeImage: (url: string, gallery?: string[]) => void;
 	export let onEnlargeVideo: (url: string) => void;
@@ -222,7 +222,7 @@
 			animate: shouldAnimateMessage
 		}}
 	>
-		{#if deletionModeEnabled && canDeleteInDeletionMode}
+		{#if deletionModeEnabled && canDeleteInDeletionMode && editingMessageId !== message.id}
 			<button
 				type="button"
 				class="deletion-mode-delete-btn w-btn w-btn--danger w-btn--sm"
@@ -235,7 +235,8 @@
 				<span>{deletionModeDeleting ? $_('msg_item.deleting') : $_('msg_item.delete')}</span>
 			</button>
 		{/if}
-		{#if !notOnServer}
+		<!-- While somebody changes the message they would lie over its text, on a phone all the time. -->
+		{#if !notOnServer && editingMessageId !== message.id}
 		<MessageItemActions
 			{message}
 			{ownMessage}

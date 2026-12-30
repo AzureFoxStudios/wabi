@@ -132,7 +132,7 @@ async fn erase(state: &AppState, channel_id: &str, mut left: usize, looked: Opti
         .keys().next().copied().unwrap_or(0);
     let there = state.wdb.get_channel(channel_id).await?.is_some();
     {
-        let _retention = state.retention_policy_lock.lock().await;
+        let _retention = state.retention_policy_lock.write().await;
         if !state.wdb.list_messages_typed(channel_id, 1).await?.is_empty() {
             state.wdb.clear_channel_messages(channel_id, actor).await?;
         }
@@ -153,7 +153,7 @@ async fn erase(state: &AppState, channel_id: &str, mut left: usize, looked: Opti
     crate::api::workspace::unlink_channel(state, channel_id).await?;
     state.conversation_bots.forget(channel_id).map_err(not_erased)?;
     {
-        let _retention = state.retention_policy_lock.lock().await;
+        let _retention = state.retention_policy_lock.write().await;
         crate::api::retention_policy::remove(&state.config.data_dir, channel_id)
             .map_err(|error| AppError::Internal(format!("retention entry: {error}")))?;
         state.channel_auto_delete_ms.write().await.remove(channel_id);
@@ -306,7 +306,7 @@ pub async fn finish_pending(state: &AppState) {
                 if !crate::api::conversation_notes::has_notes_before(&state.config.data_dir, &id, before)? {
                     return Ok(());
                 }
-                let _policy = state.retention_policy_lock.lock().await;
+                let _policy = state.retention_policy_lock.write().await;
                 crate::api::conversation_notes::remove_notes_before(&state.config.data_dir, &id, before)?;
             }
             Ok::<_, AppError>(())

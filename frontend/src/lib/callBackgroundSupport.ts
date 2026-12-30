@@ -21,8 +21,9 @@ import { keepLineFree } from './pwa/quietPage';
  * A new version of Wabi waits with its download until the call is over.
  *
  * None of this can keep capture alive on platforms that suspend background
- * microphones (notably iOS PWAs); the installed APK/desktop app is the answer
- * there. Everything degrades silently when an API is missing.
+ * microphones: iOS, and Android for its own app as well, because that has no
+ * foreground service. The desktop app is the answer there. Everything degrades
+ * silently when an API is missing.
  */
 export interface CallBackgroundDeps {
 	active: Readable<boolean>;

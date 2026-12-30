@@ -2,14 +2,14 @@
 	import { onMount, tick, type Snippet } from 'svelte';
 	import { _, currentLocale, getAvailableLocales, setAppLocale } from '$lib/i18n';
 	import { getAuthToken, getStoredUsername, isTemporaryGuestSession } from '$lib/authSession';
-	import { leaveCommunityAccount, openCommunity, useCommunityAccount } from '$lib/desktopHosting';
+	import { leaveCommunityAccount, openCommunity, readStoredSignIn, useCommunityAccount } from '$lib/desktopHosting';
 	import { cleanHandle, HANDLE_RULE, handleFromName, spareHandle } from '$lib/handleFromName';
 	import { parseInvitation, type JoinInvitation } from '$lib/hostInvites';
 	import { bringApp } from '$lib/hosting/bringApp';
+	import GetOnWithIt from '$lib/hosting/GetOnWithIt.svelte';
 	import { askForFace, checkCommunityForJoin, faceOnThisPage, skipWelcome, type Face } from '$lib/hosting/community';
 	import { joiningWith, MadeBefore } from '$lib/hosting/joining';
 	import { plainProblem, type Problem } from '$lib/hosting/plainProblem';
-	import { hydrateNativePersistentAuthToken } from '$lib/nativeAuthPersistence';
 	import { savedServers } from '$lib/savedServerStore';
 	import { isDesktopTauri, isTauriRuntime } from '$lib/tauri-platform';
 	import { initializeTheme } from '$lib/theme/initTheme';
@@ -78,10 +78,8 @@
 		const again = setInterval(() => { if (away && (!busy || view === 'in')) void reach().catch(() => {}); }, 8000);
 		return () => clearInterval(again);
 	});
-	/** The app has only read the sign-in of the community it opened with; this one may be in the system's store too. */
-	const stored = () => Promise.race([hydrateNativePersistentAuthToken(server), new Promise((resolve) => setTimeout(resolve, 2000))]);
 	async function begin() {
-		if (isTauriRuntime() && server) await stored();
+		if (isTauriRuntime() && server) await readStoredSignIn(server);
 		// Without the link there is no form. Whoever has used it already is still signed in here.
 		const member = !!server && !!getAuthToken(server) && !!getStoredUsername(server) && !isTemporaryGuestSession(server);
 		view = member ? 'known' : invitation ? 'form' : 'lost';
@@ -181,7 +179,7 @@
 	}
 	/** Under this account or another one, but never as whoever was here before. */
 	async function signIn() {
-		if (isTauriRuntime()) await stored();
+		if (isTauriRuntime()) await readStoredSignIn(server);
 		leaveCommunityAccount(server);
 		await openCommunity(server);
 	}
@@ -253,10 +251,7 @@
 			<button class="w-btn w-btn--primary w-btn--lg" aria-busy={busy === 'join'} disabled={!!busy}><span class="w-btn__swap"><span>{$_('join_page.join')}</span><span>{$_('join_page.joining')}</span></span></button>
 			<p class="w-field-hint waiting" role="status">{crowded ? $_('join_page.many_at_once') : slow ? $_('join_page.slow') : ''}</p>
 		</form>
-		<div class="get-on">
-			<button class="w-btn w-btn--quiet" aria-busy={busy === 'skip'} disabled={!!busy} onclick={() => void accept(true)}><span class="w-btn__swap"><span>{$_('common.get_on_with_it')}</span><span>{$_('join_page.joining')}</span></span></button>
-			<p>{$_('join_page.skips_welcome')}</p>
-		</div>
+		<GetOnWithIt does={$_('join_page.skips_welcome')} doing={$_('join_page.joining')} busy={busy === 'skip'} disabled={!!busy} onclick={() => void accept(true)} />
 		<footer>{$_('join_page.have_account')} <button type="button" class="text-link" disabled={!!busy} onclick={() => void run('open', signIn)}>{$_('join_page.sign_in')}</button></footer>
 	{:else if view === 'known'}
 		<p>{$_('join_page.known', { values: { name: me } })}</p>

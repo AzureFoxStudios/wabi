@@ -79,7 +79,9 @@ export function createRasterWhiteboardLayer(name = 'Paint', order = 0, now = Dat
 	return {
 		id: createLayerId(name), name, kind: 'content', visible: true, locked: false,
 		opacity: 1, order, createdAt: now, updatedAt: now,
-		blendMode: 'source-over', mode: 'raster', revision: 0
+		blendMode: 'source-over', mode: 'raster', revision: 0,
+		// As every later change leaves them, so that moving a slider changes nothing else.
+		lockPosition: false, lockPixels: false, lockAlpha: false
 	};
 }
 
@@ -126,6 +128,9 @@ export function withPictureOf<T extends object>(layer: T, from: Partial<Whiteboa
 const pictureOf = (name: string): string => name.replace(/#\w*$/, '');
 const makerOf = (name: string): string => name.slice(pictureOf(name).length);
 
+/** Who makes the pictures of this page. The strokes that are looked for in them live no longer than it. */
+export const MAKER = Math.random().toString(36).slice(2, 10);
+
 /** An older app leaves `holds` out or as it was. Then nothing is known of its picture but the picture itself. */
 export const saysWhatItHolds = ({ assetId, holds }: Partial<WhiteboardLayer>): boolean =>
 	!!assetId && !!holds?.length && pictureOf(holds[holds.length - 1]) === assetId;
@@ -152,6 +157,13 @@ export function holdsAfter(layer: Partial<WhiteboardLayer>, picture: string, mak
 		return last || back < NAMED_PICTURES || pictureOf(name) === saved;
 	}).reverse();
 }
+
+/** Whether somebody else has painted on a layer since it was like `then`. */
+export const othersPainted = (layer: Partial<WhiteboardLayer>, then: Partial<WhiteboardLayer>): boolean => {
+	if (!layer.assetId || layer.assetId === then.assetId) return false;
+	const before = picturesIn(then);
+	return !saysWhatItHolds(layer) || layer.holds!.some((name) => makerOf(name) !== `#${MAKER}` && !before.includes(pictureOf(name)));
+};
 
 export function goesOnFrom(layer: Partial<WhiteboardLayer>, earlier: Partial<WhiteboardLayer> | undefined): boolean {
 	return !earlier?.assetId || picturesIn(layer).includes(earlier.assetId);

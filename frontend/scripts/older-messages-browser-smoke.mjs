@@ -3,7 +3,7 @@
 // Reading back in a community room, in the real app against an empty server of its own: page by page
 // to the first message and forward again, without a jump, a gap or a message shown twice; what happens
 // to messages meanwhile; a page that fails; jumps to an old message; and changing rooms while a page
-// is on its way. At desktop and phone width.
+// is on its way; and a room is only called empty when the server has said so. At desktop and phone width.
 // WABI_SMOKE_SCREENSHOTS names a folder for pictures; without it none are kept.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
@@ -28,6 +28,7 @@ try {
 	};
 	const long = await make('long');
 	const short = await make('short');
+	const empty = await make('nothing yet');
 	const online = await personOnline(app.server.origin, other, 'history_peer');
 	peer = online.socket;
 	const { say } = online;
@@ -51,6 +52,60 @@ try {
 		const { rows, inView, scrollBy, store, loaded } = view;
 		const everyRowOnce = (what) => view.everyRowOnce(said, what);
 
+		// 0. On a weak signal the answer takes seconds. Until it is there nobody knows whether the room is empty.
+		await runInPage(page, async () => {
+			const socket = (await import('/src/lib/socketConnection.ts')).getSocket();
+			const real = socket.onevent;
+			const waiting = [];
+			socket.onevent = function (packet) { if (packet.data[0] === 'channel-messages' && !window.__answered) waiting.push(packet); else real.call(this, packet); };
+			window.__answer = () => { window.__answered = true; for (const packet of waiting.splice(0)) real.call(socket, packet); };
+			window.__held = () => waiting.length;
+		});
+		const calledEmpty = page.locator('.messages-pane').getByText('No messages yet.');
+		for (const [room, comes] of [[short, page.locator('.messages').getByText('the only one here', { exact: true }).first()], [empty, calledEmpty]]) {
+			await page.evaluate(() => { window.__answered = false; });
+			await go(room);
+			await page.waitForFunction(() => window.__held() > 0);
+			await page.locator('.stream-older--first').waitFor();
+			await page.waitForTimeout(300);
+			assert.equal(await calledEmpty.count(), 0, `${name}: called empty before the server answered`);
+			await page.evaluate(() => window.__answer());
+			await comes.waitFor();
+			await page.locator('.stream-older--first').waitFor({ state: 'detached' });
+		}
+		// The server refuses to open a room: that is said, with a way to ask again that opens it.
+		const refused = await make(`refused ${name}`);
+		await runInPage(page, async (refused) => {
+			const socket = (await import('/src/lib/socketConnection.ts')).getSocket();
+			const real = socket.onevent;
+			socket.onevent = function (packet) {
+				if (packet.data[0] !== 'channel-messages' || packet.data[1].channelId !== refused || window.__refused) return real.call(this, packet);
+				window.__refused = true;
+				real.call(this, { ...packet, data: ['join-error', { channelId: refused, error: 'Messages could not be loaded' }] });
+			};
+		}, refused);
+		await go(short); // the empty room is still fading out when the next one is there
+		await words('the only one here');
+		await calledEmpty.waitFor({ state: 'detached' });
+		await go(refused);
+		const again = page.locator('.messages-pane').getByRole('button', { name: 'Try again' });
+		await again.waitFor();
+		assert.equal(await calledEmpty.count(), 0, `${name}: a room that was refused is called empty`);
+		await again.click();
+		await calledEmpty.waitFor();
+
+		await go(short);
+		await words('the only one here');
+		// The request to open a room gets lost: Wabi asks again by itself, nobody presses anything.
+		const lost = await make(`lost ${name}`);
+		await calledEmpty.waitFor({ state: 'detached' });
+		let tries = 0;
+		const requests = (url) => url.pathname.endsWith(`/${lost}/join`);
+		await page.route(requests, (route) => (tries++ ? route.continue() : route.abort()));
+		await go(lost);
+		await calledEmpty.waitFor();
+		assert.ok(tries > 1, `${name}: asked ${tries} times`);
+		await page.unroute(requests);
 		await go(short);
 		await words('the only one here');
 		await go(long);

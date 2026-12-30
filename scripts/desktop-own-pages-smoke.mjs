@@ -141,7 +141,7 @@ function allRefused(name, report) {
 try {
   await waitFor(async () => (await request('GET', '/status')).ready, 'WebKit driver');
   session = (await request('POST', '/session', { capabilities: { alwaysMatch: { browserName: 'wry', 'webkitgtk:browserOptions': { binary }, timeouts: { pageLoad: 60_000, script: 30_000 } } } })).sessionId;
-  await waitFor(() => execute('return document.body.innerText.includes("My communities") && !document.getElementById("wabi-boot-shell")'), 'start page', 60_000);
+  await waitFor(() => execute('return Boolean(document.querySelector(".choice")) && !document.getElementById("wabi-boot-shell")'), 'start page', 60_000);
 
   // Pop-out on another site.
   await waitFor(() => reports.has('/pop-out'), 'report of the outside pop-out', 60_000).catch(() => {});
@@ -183,16 +183,13 @@ try {
 
   // A message in a real community on this computer.
   await go('tauri://localhost/');
-  await button('Host a community');
-  await waitFor(() => execute('document.querySelector(".mode-choice")?.click(); return Boolean(document.querySelector("#owner-name"))'), 'owner form');
+  await waitFor(() => execute('if (!document.querySelector("#owner-name")) document.querySelector(".choice:not(:disabled)")?.click(); return Boolean(document.querySelector("#owner-name"))'), 'owner form');
   await execute('for (const [id, value] of Object.entries(arguments[0])) { const input = document.getElementById(id); input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); }',
-    { 'community-name': 'Link test', 'owner-name': 'link_tester', 'owner-password': 'Disposable-Links-2026!', 'owner-confirm': 'Disposable-Links-2026!' });
-  await button('Host Server');
+    { 'community-name': 'Link test', 'owner-name': 'link_tester', 'owner-password': 'Disposable-Links-2026!' });
+  await button('Make it');
   await waitFor(() => execute('return document.body.innerText.includes("Invite a friend")'), 'community ready', 60_000);
-  await button('Open community');
-  await button('Skip set-up');
-  // The owner lands on the Welcome page; a room has to be opened first, and
-  // anew when a late Welcome page took it away again.
+  await button('I know, get on with it');
+  // It leads into the first room. Should the Welcome page take that away again, open it anew.
   await waitFor(() => execute('const room = [...document.querySelectorAll("button")].find((one) => /general/.test(one.textContent) && one.offsetParent); if (!document.querySelector(".composer__input")) room?.click(); return document.querySelector(".composer__input")?.getBoundingClientRect().height > 0 && !document.getElementById("wabi-boot-shell")'), 'message box');
   await click('.composer__input');
   const box = await request('POST', `/session/${session}/element`, { using: 'css selector', value: '.composer__input' });

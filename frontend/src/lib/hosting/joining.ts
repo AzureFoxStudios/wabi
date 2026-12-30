@@ -1,6 +1,6 @@
-import type { HostAccount } from '../desktopHostFlow';
 import type { JoinInvitation } from '../hostInvites';
 import { PlainProblem } from './plainProblem';
+import type { HostAccount } from './status';
 
 export interface Newcomer { username: string; handle: string; password: string }
 type Request = (url: string, options: RequestInit) => Promise<Response>;

@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { fetchUpload } from '$lib/fileLinks/fetchSigned';
-	import { plainUploadUrl } from '$lib/fileLinks/uploadLinks';
-	import { shownUrl, signedUploadUrl } from '$lib/fileLinks/uploadLinkStore';
+	import { isWaiting, plainUploadUrl } from '$lib/fileLinks/uploadLinks';
+	import { shownUrl } from '$lib/fileLinks/uploadLinkStore';
+	import { downloadFile, hasTabs, isOwnDrag, markOwnDrag, openInTab, showsInTab } from '$lib/fileLinks/takeFile';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { get } from 'svelte/store';
 	import { currentChannel, currentUser, channels, serverMembers, users } from '$lib/socket';
@@ -28,6 +29,7 @@
 		refresh,
 		uploadGalleryImages,
 		setSpoiler,
+		setWords,
 		removeWork,
 		refreshCreators,
 	} = galleryWorkspace;
@@ -50,10 +52,12 @@
 	import SpoilerCover from './ui/SpoilerCover.svelte';
 	import Switch from './ui/Switch.svelte';
 	import GalleryLightbox from './GalleryLightbox.svelte';
+	import GalleryWorkWords from './GalleryWorkWords.svelte';
 	import ProfileMedia from './ProfileMedia.svelte';
 	import { mayOfferItemRemoval } from './media-albums/albumItemRemoval';
 	import { MediaAlbumApiError } from '$lib/api/albums';
 	import { findWorkRoom, galleryRef } from '$lib/galleryRef';
+	import { fileNameOf, labelOf, nameForTitle, titleOf } from '$lib/galleryTitle';
 	import { isGuestAccount } from '$lib/guestAccount';
 	import { coverAgain, isCovered, uncover } from '$lib/spoilers';
 	import { toast } from '$lib/toast';
@@ -148,6 +152,7 @@
 		missedFiles = [];
 		uploadNoticeText = null;
 		uploadAsSpoiler = false;
+		rewording = null;
 		isDragOver = false;
 		dragDepth = 0;
 	}
@@ -189,13 +194,36 @@
 		menu = { id: item.id, from, opener, x: event.clientX, y: event.clientY, under: atPointer ? null : { left, top, right, bottom } };
 	}
 
+	/** What a tab of its own shows: the file, if a browser can, or else Wabi with this work open. There a cover stays on. */
+	$: tabAddress = (item: GalleryItem): string => {
+		return showsInTab(item.attachmentUrl) && !coveredNow(item) ? plainUploadUrl(mediaUrl(item.attachmentUrl)) : buildShareLink(galleryRef(item, effectiveChannel));
+	};
+
+	/** The tile's menu starts with what a press on the tile does. */
+	$: tileActions = (item: GalleryItem, strip: boolean): MenuEntry[] => [
+		coveredNow(item)
+			? { id: 'open', label: $_('gallery.uncover'), icon: 'eye', onSelect: () => uncover(item.id) }
+			: { id: 'open', label: $_('common.open'), icon: 'expand', onSelect: () => openWork(item, strip ? recentItems : mainItems) },
+		...workActions(item)
+	];
+	function openWork(item: GalleryItem, items: GalleryItem[]) {
+		wanted = null;
+		const place = items.findIndex((other) => other.id === item.id);
+		// A newer work can have pushed it out of the strip while the menu was open.
+		if (place < 0) openLightbox(0, [item]);
+		else openLightbox(place, items);
+	}
+
 	/** What can be done with a work: the same list on its tile and in the viewer. */
 	$: workActions = (item: GalleryItem): MenuEntry[] => {
 		const ref = galleryRef(item, effectiveChannel);
 		return [
-			{ id: 'share', label: $_('gallery.share'), icon: 'share', onSelect: () => openShareModal(ref) },
+			...(hasTabs() ? [{ id: 'tab', label: $_('messages.viewer.open_new_tab'), icon: 'externalLink' as const, onSelect: () => openInTab(tabAddress(item)) }] : []),
 			{ id: 'link', label: $_('gallery.copy_link'), icon: 'link', onSelect: () => copy(buildShareLink(ref), $_('image_viewer.link_copied')) },
 			{ id: 'ref', label: $_('gallery.copy_ref'), icon: 'at', onSelect: () => copy(buildShareRefText(ref), $_('gallery.ref_copied')) },
+			{ id: 'download', label: $_('context_menu.download'), icon: 'download', onSelect: () => downloadFile(plainUploadUrl(mediaUrl(item.attachmentUrl)), fileNameOf(item)) },
+			{ id: 'share', label: $_('gallery.share'), icon: 'share', onSelect: () => openShareModal(ref) },
+			...(mayReword(item) ? [{ id: 'words', label: $_('gallery.edit_words'), icon: 'pencil' as const, onSelect: () => { rewording = item; } }] : []),
 			...(mayCover(item) ? [
 				{ id: 'spoiler', label: $_(item.spoiler ? 'gallery.unmark_spoiler' : 'gallery.mark_spoiler'), icon: item.spoiler ? 'eye' as const : 'eyeOff' as const, onSelect: () => markSpoiler(item, !item.spoiler) },
 				{ id: 'remove', label: $_('gallery.remove'), icon: 'trash' as const, danger: true, disabled: $galleryLeavingStore.has(item.id), onSelect: () => takeOut(item) }
@@ -246,6 +274,14 @@
 
 	$: roomCovered = $channels.find((channel) => channel.id === effectiveChannel)?.forceSpoiler === true;
 	$: coveredNow = (item: GalleryItem) => $isCovered(item.id, item.spoiler, roomCovered);
+
+	/** Nobody rewrites somebody else's words, staff included. An old entry names no adder: then it is whoever uploaded the file. */
+	$: mayReword = (item: GalleryItem) => !!$currentUser?.dbUserId && (item.addedBy ?? item.uploadedBy) === $currentUser.dbUserId;
+	/** The work whose title and caption are being changed. */
+	let rewording: GalleryItem | null = null;
+	async function saveWords(item: GalleryItem, title: string, caption: string) {
+		if (await setWords(item, { name: nameForTitle(item, title), caption: caption || null })) toast($_('gallery.words_saved'));
+	}
 
 	/** Who may take a work out may cover it. */
 	$: mayCover = (item: GalleryItem) =>
@@ -454,6 +490,21 @@
 		else openLightbox(index, items);
 	}
 
+	/** The tile is a link: with the wheel, or with Ctrl, Cmd or Shift, the browser opens it in a tab or a window of its own. */
+	function followTile(event: MouseEvent, index: number, items: GalleryItem[]) {
+		if (event.button > 1) return; // The right button has its menu.
+		const aside = event.button === 1 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
+		if (aside && hasTabs()) {
+			// Its signed link is still on the way: the browser would open an empty page.
+			if (!isWaiting((event.currentTarget as HTMLAnchorElement).getAttribute('href') ?? '')) return;
+			event.preventDefault();
+			void openInTab(tabAddress(items[index]));
+			return;
+		}
+		event.preventDefault();
+		pressWork(index, items);
+	}
+
 	/** Photos and video open in the lightbox; models and documents hand off to the viewer that owns them. */
 	function openLightbox(index: number, items: GalleryItem[]) {
 		const picked = items[index];
@@ -461,7 +512,9 @@
 		// Relative /uploads paths must resolve against the Wabi server, not the page origin (desktop shell, multi-server).
 		const resolvedUrl = picked ? plainUploadUrl(mediaUrl(picked.attachmentUrl)) : '';
 		if (picked && kind === 'model') {
-			try { openModelAssetAt({ src: resolvedUrl, fileName: picked.attachmentName, source: 'chat' }, { kind: 'workspace' }); } catch { /* the viewer reports its own errors */ }
+			// The model viewer reads the name like an address, and would stop at these.
+			const fileName = picked.attachmentName.replace(/[?#]/g, ' ');
+			try { openModelAssetAt({ src: resolvedUrl, fileName, source: 'chat' }, { kind: 'workspace' }); } catch { /* the viewer reports its own errors */ }
 			return;
 		}
 		if (picked && kind === 'document') {
@@ -470,7 +523,7 @@
 			} else if (isBookFile(picked.attachmentName)) {
 				void openUploadedBook(picked.attachmentName, resolvedUrl);
 			} else {
-				void signedUploadUrl(resolvedUrl).then((url) => window.open(url, '_blank', 'noopener'));
+				void openInTab(resolvedUrl);
 			}
 			return;
 		}
@@ -501,17 +554,19 @@
 
 	function handleDragEnter(event: DragEvent) {
 		event.preventDefault();
+		if (isOwnDrag(event)) return;
 		dragDepth++;
 		isDragOver = mayAdd;
 	}
 
 	function handleDragOver(event: DragEvent) {
 		event.preventDefault();
-		if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+		if (event.dataTransfer) event.dataTransfer.dropEffect = isOwnDrag(event) ? 'none' : 'copy';
 	}
 
 	function handleDragLeave(event: DragEvent) {
 		event.preventDefault();
+		if (isOwnDrag(event)) return;
 		dragDepth = Math.max(0, dragDepth - 1);
 		if (dragDepth === 0) isDragOver = false;
 	}
@@ -520,6 +575,7 @@
 		event.preventDefault();
 		dragDepth = 0;
 		isDragOver = false;
+		if (isOwnDrag(event)) return;
 		const files = Array.from(event.dataTransfer?.files || []);
 		if (files.length === 0) return;
 		await runGalleryUpload(files);
@@ -652,22 +708,25 @@
 	{@const going = $galleryLeavingStore.has(item.id)}
 	{@const dots = `${hook} ${item.id}`}
 	<li class="work" class:work--leaving={going} aria-busy={going || undefined} style="--shape: {shapeOf(item, shapes)}">
-		<button
-			type="button"
+		<a
 			class="work__open {hook}"
+			href={shownUrl(tabAddress(item))}
+			data-sveltekit-preload-data="off"
 			data-work={item.id}
 			aria-label={covered ? $_('gallery.show_spoiler') : $_('gallery.open_work', { values: { name: item.attachmentName } })}
 			title={covered ? $_('gallery.show_spoiler') : undefined}
-			on:click={() => pressWork(index, items)}
+			on:click={(event) => followTile(event, index, items)}
+			on:auxclick={(event) => followTile(event, index, items)}
+			on:keydown={(event) => { if (event.key === ' ') { event.preventDefault(); if (!event.repeat) pressWork(index, items); } }}
 			on:contextmenu|preventDefault|stopPropagation={(event) => openMenu(event, item, `${dots} right-click`)}
-		><SpoilerCover on={covered}>{@render cover(item, covered)}</SpoilerCover></button>
+		><SpoilerCover on={covered}>{@render cover(item, covered)}</SpoilerCover></a>
 		<div class="work__line">
 			{#if creator}
 				<button type="button" class="work__by" on:click={() => toggleCreatorFilter(creator)}>{creator.username}</button>
 			{:else if covered}
 				<span class="work__name">{$_('gallery.spoiler')}</span>
 			{:else}
-				<span class="work__name" title={item.attachmentName}>{item.caption || item.attachmentName}</span>
+				<span class="work__name" title={item.attachmentName}>{labelOf(item)}</span>
 			{/if}
 			<time>{formatGalleryTime(item.uploadedAt, $dateLocale)}</time>
 			<button
@@ -698,6 +757,7 @@
 <div
 	class="gallery-channel"
 	role="group"
+	on:dragstart={markOwnDrag}
 	on:dragenter={handleDragEnter}
 	on:dragover={handleDragOver}
 	on:dragleave={handleDragLeave}
@@ -811,12 +871,17 @@
 		y={menu?.y ?? 0}
 		anchor={menu?.under ?? null}
 		align="end"
-		items={menuWork ? workActions(menuWork) : []}
+		items={menuWork && menu ? tileActions(menuWork, menu.from.startsWith('recent-card')) : []}
 		ariaLabel={$_('messages.viewer.more_actions')}
 		headerLabel={menuWork ? (coveredNow(menuWork) ? $_('gallery.spoiler') : menuWork.attachmentName) : null}
 		returnFocus={menu?.opener ?? null}
 		onClose={closeMenu}
 	/>
+
+	{#if rewording}
+		{@const item = rewording}
+		<GalleryWorkWords title={titleOf(item)} caption={item.caption ?? ''} save={(title, caption) => saveWords(item, title, caption)} onclose={() => (rewording = null)} />
+	{/if}
 
 	<GalleryLightbox
 		bind:visible={lightboxVisible}
@@ -882,7 +947,7 @@
 	.strip { overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x proximity; }
 	.strip .work { flex: none; width: calc(var(--shape) * 180px); scroll-snap-align: start; }
 
-	.work__open { position: relative; display: block; width: 100%; margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: var(--radius-sm); background: var(--w-sink); aspect-ratio: var(--shape); cursor: pointer; }
+	.work__open { position: relative; display: block; width: 100%; margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: var(--radius-sm); background: var(--w-sink); aspect-ratio: var(--shape); color: inherit; text-decoration: none; cursor: pointer; }
 	.work__open :is(img, video) { display: block; width: 100%; height: 100%; object-fit: cover; }
 	.work__open::after { content: ''; position: absolute; inset: 0; border: var(--w-bw) solid var(--w-line); border-radius: inherit; pointer-events: none; transition: border-color var(--w-dur-1) var(--w-ease); }
 	.work__open:hover::after { border-color: var(--w-text); }
