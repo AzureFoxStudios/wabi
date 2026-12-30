@@ -574,10 +574,11 @@ function cachedRoomStatus(channelId: string): E2eeRoomStatus | null {
 	return written?.enabled && !here?.enabled ? written : here ?? written;
 }
 
-/** This device no longer goes by "not encrypted" there: only the server can say it from now on. */
+/** This device no longer goes by "not encrypted" there: only the server can say it from now on, asked anew. */
 export function forgetReadable(channelId: string): void {
 	const key = roomStatusStorageKey(channelId);
 	if (cachedRoomStatus(channelId)?.enabled) return;
+	forgotten.set(key, (forgotten.get(key) ?? 0) + 1);
 	unwritten.delete(key);
 	safeLocalRemove(key);
 }
@@ -606,16 +607,24 @@ async function askForRoomStatus(channelId: string, allowCached: boolean, counts 
 	}
 }
 
-export async function getE2eeRoomStatus(channelId: string, allowCached = true): Promise<E2eeRoomStatus> {
+/**
+ * How things stand now. A "not encrypted" counts only when nothing has happened since the question went out: when
+ * encryption is being turned on here, or was turned on meanwhile, that comes first and the server is asked anew.
+ * The attempt that turns it on asks `itself` and does not wait for its own end.
+ */
+async function askHowItIs(channelId: string, allowCached: boolean, itself = false): Promise<E2eeRoomStatus> {
 	const key = roomStatusStorageKey(channelId);
 	for (;;) {
-		const before = enableRequests.get(key);
-		const counts = () => !turningOn.has(key) && enableRequests.get(key) === before;
+		const before = forgotten.get(key);
+		const counts = () => (itself || !turningOn.has(key)) && forgotten.get(key) === before;
 		const status = await askForRoomStatus(channelId, allowCached, counts);
 		if (status.enabled || counts()) return status;
-		// Encryption is being turned on here, or was since the question went out. Then that comes first.
-		await turnedOn(channelId);
+		if (!itself) await turnedOn(key);
 	}
+}
+
+export async function getE2eeRoomStatus(channelId: string, allowCached = true): Promise<E2eeRoomStatus> {
+	return askHowItIs(channelId, allowCached);
 }
 
 /** Ask for the status, but go by what this device knows when no answer comes in time. */
@@ -785,21 +794,19 @@ async function buildRoomEnvelopes(channelId: string, status: E2eeRoomStatus, epo
 	)));
 }
 
-async function setRoom(channelId: string, rekey: boolean, allowNewDevices: boolean, withoutAiAccounts: number[] = []): Promise<E2eeRoomStatus> {
+async function setRoom(channelId: string, rekey: boolean, allowNewDevices: boolean, withoutAiAccounts: number[] = [], byItself = false): Promise<E2eeRoomStatus> {
 	const identity = await ensureE2eeDeviceRegistered();
-	const status = await askForRoomStatus(channelId, false);
+	const status = await askHowItIs(channelId, false, true);
 	if (status.enabled && !rekey && !status.needsRekey) return status;
+	// The server would turn it on all the same, and there is no way back.
+	if (byItself && status.serverReadableSelected) return status;
 	if (!status.enabled && rekey) throw new Error('E2EE is not enabled in this conversation.');
 	const epoch = rekey ? status.epoch + 1 : 1;
 	const roomKey = crypto.getRandomValues(new Uint8Array(32));
 	const envelopes = await buildRoomEnvelopes(channelId, status, epoch, roomKey, allowNewDevices, withoutAiAccounts);
 	const endpoint = rekey ? 'rekey' : 'enable';
-	if (!status.enabled) {
-		// From here on only the server knows whether the conversation is still readable: the answer can get lost.
-		forgetReadable(channelId);
-		const key = roomStatusStorageKey(channelId);
-		enableRequests.set(key, (enableRequests.get(key) ?? 0) + 1);
-	}
+	// From here on only the server knows whether the conversation is still readable: the answer can get lost.
+	if (!status.enabled) forgetReadable(channelId);
 	await responseJson(await authorizedFetch(`/api/e2ee/channels/${encodeURIComponent(channelId)}/${endpoint}`, {
 		method: 'POST',
 		body: JSON.stringify({
@@ -821,23 +828,23 @@ async function setRoom(channelId: string, rekey: boolean, allowNewDevices: boole
 	return askForRoomStatus(channelId, true);
 }
 
-/** How many requests to turn encryption on went out for a conversation. An answer from before such a request says nothing about afterwards. */
-const enableRequests = new Map<string, number>();
+/** How often a conversation's "not encrypted" was forgotten: this device or somebody else turns encryption on. An answer to a question from before says nothing about afterwards. */
+const forgotten = new Map<string, number>();
 /** Conversations whose encryption is being turned on. What is sent there meanwhile waits until that is through, and is sealed. */
 const turningOn = new Map<string, Promise<unknown>>();
-async function turnedOn(channelId: string): Promise<void> {
-	const key = roomStatusStorageKey(channelId);
+async function turnedOn(key: string): Promise<void> {
 	while (turningOn.has(key)) await turningOn.get(key);
 }
 
 /**
  * Explicit user action: first-time enabling accepts/pins the currently shown participant devices.
  * `withoutAiAccounts` are the AI accounts the person was told get no key. Never fill it in for them.
+ * What starts `byItself` leaves a conversation alone where somebody chose server-readable messages.
  */
-export async function enableE2eeRoom(channelId: string, withoutAiAccounts: number[] = []): Promise<E2eeRoomStatus> {
+export async function enableE2eeRoom(channelId: string, withoutAiAccounts: number[] = [], { byItself = false } = {}): Promise<E2eeRoomStatus> {
 	const key = roomStatusStorageKey(channelId);
 	// One after the other: the second one finds it done.
-	const attempt = Promise.resolve(turningOn.get(key)).then(() => setRoom(channelId, false, true, withoutAiAccounts));
+	const attempt = Promise.resolve(turningOn.get(key)).then(() => setRoom(channelId, false, true, withoutAiAccounts, byItself));
 	const through = attempt.catch(() => {});
 	turningOn.set(key, through);
 	try { return await attempt; }
@@ -870,7 +877,7 @@ function opaqueFileRefs(options: Record<string, unknown>): Array<{ fileUrl: stri
 export async function encryptMessageForChannel(
 	channelId: string, text: string, type: string, options: Record<string, unknown> = {},
 ): Promise<null | { wireText: string; wireType: 'text'; wireOptions: Record<string, unknown>; epoch: number; membershipRevision: string }> {
-	await turnedOn(channelId);
+	await turnedOn(roomStatusStorageKey(channelId));
 	let status = await roomStatusForSealing(channelId);
 	if (!status.enabled) {
 		if (status.pendingDefault) throw new Error('Encryption is pending. Wait for participants to prepare their devices, or explicitly choose server-readable messages.');
@@ -1064,7 +1071,7 @@ function fileAad(channelId: string, epoch: number, fileId: string, index: number
 export async function encryptAttachmentForChannel(
 	channelId: string, file: File,
 ): Promise<null | { file: File; metadata: E2eeAttachmentMeta; originalName: string }> {
-	await turnedOn(channelId);
+	await turnedOn(roomStatusStorageKey(channelId));
 	let status = await getE2eeRoomStatus(channelId);
 	if (!status.enabled) {
 		if (status.pendingDefault) throw new Error('Encryption is pending. The file was not uploaded. Wait for participants or choose server-readable messages.');

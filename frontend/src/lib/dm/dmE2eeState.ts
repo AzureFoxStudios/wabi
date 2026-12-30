@@ -12,7 +12,7 @@
  */
 import { allowServerReadableRoom, setAlbumsAgreement, e2eeClientRealmKey, enableE2eeRoom, ensureE2eeDeviceRegistered, forgetReadable, getE2eeRoomStatus, rekeyE2eeRoom, storedE2eeRoomStatus, type E2eeRoomStatus } from '$lib/e2ee';
 import { canKeepKeys } from '$lib/canKeepKeys';
-import { deviceGetsNoKey } from '$lib/e2eeSendFailure';
+import { deviceGetsNoKey, E2eeUnansweredError } from '$lib/e2eeSendFailure';
 import { roomKeepReason, type KeepReason } from '$lib/privacy/contentEgress';
 import { getServerUrl } from '$lib/serverUrl';
 import { writable } from 'svelte/store';
@@ -218,7 +218,7 @@ export async function prepareNewConversationEncryption(channelId: string): Promi
 	const found = await getE2eeRoomStatus(channelId, false);
 	if (found.enabled || found.serverReadableSelected || found.missingUserIds.length) return remember(channelId, found);
 	// Nobody hears of a status that ends here: a message field would open for it, server-readable.
-	try { return await turnOnE2ee(channelId); }
+	try { return await turnOnE2ee(channelId, [], { byItself: true }); }
 	catch (error) {
 		// Somebody chose server-readable messages meanwhile. That goes before what this device does by itself.
 		const now = cachedE2eeStatus(channelId);
@@ -271,15 +271,15 @@ export async function probeE2eeOnce(): Promise<void> {
 /**
  * Turn on E2EE for a conversation. Rekeys when the participant set changed.
  * Returns the fresh status. Callers show the actual setup failure to the user, and how things stand
- * is known then all the same (`cachedE2eeStatus`).
+ * is known then all the same (`cachedE2eeStatus`), except after an `E2eeUnansweredError`.
  */
-export async function turnOnE2ee(channelId: string, withoutAiAccounts: number[] = []): Promise<E2eeRoomStatus> {
-	try { return remember(channelId, await enableE2eeRoom(channelId, withoutAiAccounts)); }
+export async function turnOnE2ee(channelId: string, withoutAiAccounts: number[] = [], how: { byItself?: boolean } = {}): Promise<E2eeRoomStatus> {
+	try { return remember(channelId, await enableE2eeRoom(channelId, withoutAiAccounts, how)); }
 	catch (error) {
 		// Another participant may have turned it on while this device wrapped the room key, or only the answer got lost.
 		const status = await refreshE2eeStatus(channelId).catch(() => null);
 		if (status?.enabled) return status;
-		throw error;
+		throw status ? error : new E2eeUnansweredError(error);
 	}
 }
 

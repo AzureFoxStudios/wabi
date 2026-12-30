@@ -10,8 +10,8 @@ function copyFromField(text: string): boolean {
 	const before = document.activeElement as HTMLElement | null;
 	const field = document.createElement('textarea');
 	field.value = text;
-	field.readOnly = true;
-	field.style.cssText = 'position:fixed;inset:0 auto auto 0;opacity:0';
+	field.readOnly = true; // no keyboard comes up on a phone
+	field.style.cssText = 'position:fixed;inset:0 auto auto 0;opacity:0;font-size:16px'; // smaller, and an iPhone zooms in on it
 	// What lies behind an open dialog cannot take the focus.
 	(before?.closest('dialog, [role="dialog"], [role="alertdialog"]') ?? document.body).append(field);
 	field.focus({ preventScroll: true });

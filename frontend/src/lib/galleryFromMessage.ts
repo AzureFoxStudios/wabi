@@ -50,7 +50,7 @@ export async function addAttachmentsToGallery(options: {
 	}
 	const failures = unreadable.map((fileName) => ({ fileName, message: 'Could not be read on this device' }));
 	if (files.length === 0) {
-		return { uploaded: 0, errors: failures.map((entry) => `${entry.fileName}: ${entry.message}`), perFileErrors: failures };
+		return { uploaded: 0, errors: failures.map((entry) => `${entry.fileName}: ${entry.message}`), perFileErrors: failures, skipped: [], failed: [] };
 	}
 	let result: GalleryUploadResult;
 	if (options.upload) {
@@ -68,7 +68,7 @@ export async function addAttachmentsToGallery(options: {
 		}
 	}
 	return {
-		uploaded: result.uploaded,
+		...result,
 		errors: [...result.errors, ...failures.map((entry) => `${entry.fileName}: ${entry.message}`)],
 		perFileErrors: [...result.perFileErrors, ...failures]
 	};
