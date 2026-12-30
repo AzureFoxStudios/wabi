@@ -91,3 +91,21 @@ describe('ensureE2eeStatus', () => {
 		expect(get(state.e2eeStatusRevision)).toBeGreaterThan(before);
 	});
 });
+
+describe('prepareNewConversationEncryption', () => {
+	test('without https it only asks how things stand, and an encrypted conversation stays one', async () => {
+		const { crypto } = globalThis;
+		const put = (value: unknown) => Object.defineProperty(globalThis, 'crypto', { configurable: true, writable: true, value });
+		put({});
+		try {
+			statusAnswers = [() => new Response(JSON.stringify({ ...readable, pendingDefault: true, missingUserIds: [12] }))];
+			expect(await state.prepareNewConversationEncryption('dm-6')).toMatchObject({ enabled: false, pendingDefault: true });
+			expect(state.roomContentKeepReason('dm-6', 'dm')).not.toBeNull();
+			statusAnswers = [() => new Response(JSON.stringify({ ...readable, enabled: true, epoch: 3 }))];
+			expect(await state.prepareNewConversationEncryption('dm-7')).toMatchObject({ enabled: true });
+			expect(state.roomContentKeepReason('dm-7', 'dm')).toBe('experimental-encryption');
+			// No key is made and nothing is chosen for anybody: two questions, no other request.
+			expect(statusRequests.map((url) => new URL(url).pathname)).toEqual(['/api/e2ee/channels/dm-6', '/api/e2ee/channels/dm-7']);
+		} finally { put(crypto); }
+	});
+});

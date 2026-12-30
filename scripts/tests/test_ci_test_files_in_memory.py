@@ -2,11 +2,11 @@ import pathlib
 import re
 import unittest
 
-CI = (pathlib.Path(__file__).resolve().parents[2] / '.github' / 'workflows' / 'ci.yml').read_text()
+CHECKS = (pathlib.Path(__file__).resolve().parents[2] / '.github' / 'workflows' / 'server-checks.yml').read_text()
 
 
 def job(name):
-    return re.search(rf'\n  {name}:\n(.*?)(?=\n  (?:#|[\w-]+:\n)|\Z)', CI, re.S).group(1)
+    return re.search(rf'\n  {name}:\n(.*?)(?=\n  (?:#|[\w-]+:\n)|\Z)', CHECKS, re.S).group(1)
 
 
 class TestFilesInMemoryTest(unittest.TestCase):
