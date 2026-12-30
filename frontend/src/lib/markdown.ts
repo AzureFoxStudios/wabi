@@ -16,6 +16,7 @@ import type { MessageEntity } from './socket-types';
 import { standardEmoji } from './emojiShortcodes';
 import { readableCodeReferences } from './codeReferences';
 import { readTable } from './messageTables';
+import { COVER, mapPieces, putBack, takeChips, takeCode, takeMath, type Chip, type Formula, type TakenOut } from './hiddenWords';
 
 // Emote store (will be populated from server)
 export const emotes = new Map<string, {
@@ -230,6 +231,21 @@ const quoteRest: TokenizerAndRendererExtension = {
   }
 };
 
+/** A block of code between ||marks||. parseMessage gives it lines of its own, and covers every other hidden piece itself. */
+const hiddenCode: TokenizerAndRendererExtension = {
+  name: 'hiddenCode',
+  level: 'block',
+  start: (src: string) => endsParagraphAt(src, /\n {0,3}\|\|\s*```/),
+  tokenizer(src: string) {
+    const match = /^ {0,3}\|\|\s*(```[^\n]*\n[\s\S]*?```)\s*\|\|[ \t]*(?:\n|$)/.exec(src);
+    if (!match) return undefined;
+    return { type: 'hiddenCode', raw: match[0], tokens: this.lexer.blockTokens(match[1], []) };
+  },
+  renderer(token: Tokens.Generic) {
+    return `${COVER}${this.parser.parse(token.tokens ?? [])}</span>\n`;
+  }
+};
+
 /** The most table cells one chat message draws. A larger table is shown as it was written. */
 const CHAT_TABLE_CELLS = 3000;
 /** Set for one parse: how many cells may still be drawn. */
@@ -291,9 +307,9 @@ function renderEmoteText(this: Renderer, token: Tokens.Text | Tokens.Escape | To
 }
 
 export const documentMarked = new Marked({ breaks: true, gfm: true });
-documentMarked.use({ renderer: { ...renderer, text: renderEmoteText } }, { extensions: [subtext, timestamp] });
+documentMarked.use({ renderer: { ...renderer, text: renderEmoteText } }, { extensions: [subtext, timestamp, hiddenCode] });
 export const messageMarked = new Marked({ breaks: true, gfm: true });
-messageMarked.use({ renderer: { ...renderer, text: renderEmoteText } }, { renderer: chatTableRenderer, tokenizer: chatTable, extensions: [subtext, timestamp, underline, quoteRest] });
+messageMarked.use({ renderer: { ...renderer, text: renderEmoteText } }, { renderer: chatTableRenderer, tokenizer: chatTable, extensions: [subtext, timestamp, underline, quoteRest, hiddenCode] });
 
 /**
  * Parse markdown and replace emotes
@@ -323,176 +339,74 @@ function selfMention(name: string, reader?: string): string {
 	return reader && (mentionsEverybody(name) || name.toLowerCase() === reader.toLowerCase()) ? ' mention-token-self' : '';
 }
 
-type MathSlot = { token: string; tex: string; displayMode: boolean };
-
-/**
- * Protect fenced + inline code so math extractors never touch $ inside code.
- * Returns text with code regions replaced by opaque tokens, plus restore map.
- */
-function protectCodeRegions(text: string): {
-	text: string;
-	restorations: Array<{ token: string; original: string }>;
-} {
-	const restorations: Array<{ token: string; original: string }> = [];
-	let i = 0;
-
-	const stash = (original: string): string => {
-		// A block of several lines keeps a line end, so that what ends with its line does not reach over it.
-		const token = `WABI_CODE_${i++}${original.includes('\n') ? '\n' : ''}_X`;
-		restorations.push({ token, original });
-		return token;
-	};
-
-	// Fenced code first (``` ... ```), then inline `...`
-	let out = text.replace(/```[\s\S]*?```/g, (m) => stash(m));
-	out = out.replace(/`[^`\n]+`/g, (m) => stash(m));
-	return { text: out, restorations };
-}
-
-function restoreCodeRegions(
-	text: string,
-	restorations: Array<{ token: string; original: string }>
-): string {
-	let out = text;
-	// Restore in reverse so nested-looking tokens stay stable
-	for (let i = restorations.length - 1; i >= 0; i--) {
-		const { token, original } = restorations[i];
-		out = out.split(token).join(original);
-	}
-	return out;
-}
-
-/**
- * Extract TeX math to opaque placeholders before marked mangles _, *, \\.
- * Supports $$...$$, $...$, \\[...\\], \\(...\\), and \\begin{env}...\\end{env}.
- * Caller must protect code regions first.
- */
-function extractMathPlaceholders(text: string): { text: string; slots: MathSlot[] } {
-	const slots: MathSlot[] = [];
-	let out = text;
-
-	const take = (tex: string, displayMode: boolean): string => {
-		const token = `WABIMATH${slots.length}X`;
-		slots.push({ token, tex, displayMode });
-		return token;
-	};
-
-	// Display $$...$$ (non-greedy, allow newlines)
-	out = out.replace(/\$\$([\s\S]+?)\$\$/g, (_m, tex: string) => take(tex, true));
-
-	// \\[ ... \\]
-	out = out.replace(/\\\[([\s\S]+?)\\\]/g, (_m, tex: string) => take(tex, true));
-
-	// \\begin{env}...\\end{env}
-	out = out.replace(
-		/\\begin\{([a-zA-Z*]+)\}([\s\S]*?)\\end\{\1\}/g,
-		(m) => take(m, true)
-	);
-
-	// \\( ... \\)
-	out = out.replace(/\\\(([\s\S]+?)\\\)/g, (_m, tex: string) => take(tex, false));
-
-	// Inline $...$ — single-line, non-empty, no leading/trailing space inside
-	// Avoid currency like $5 by requiring a non-digit start after $
-	out = out.replace(
-		/(?<![\\$])\$([^\s$][^$\n]*?[^\s$])\$(?!\$)/g,
-		(_m, tex: string) => take(tex, false)
-	);
-	// Single-char math: $x$
-	out = out.replace(/(?<![\\$])\$([^\s$])\$(?!\$)/g, (_m, tex: string) => take(tex, false));
-
-	return { text: out, slots };
-}
-
-function renderMathSlots(html: string, slots: MathSlot[]): string {
-	if (!slots.length) return html;
+function renderMath(html: string, math: Formula[]): string {
 	let out = html;
-	for (const slot of slots) {
+	for (const { token, tex, displayMode } of math) {
 		let rendered: string;
 		try {
-			rendered = katex.renderToString(slot.tex, {
+			rendered = katex.renderToString(tex, {
 				throwOnError: false,
-				displayMode: slot.displayMode,
+				displayMode,
 				output: 'html',
 				strict: 'ignore'
 			});
 		} catch {
-			rendered = `<code class="katex-error">${escapeHtml(slot.tex)}</code>`;
+			rendered = `<code class="katex-error">${escapeHtml(tex)}</code>`;
 		}
 		// KaTeX injects AFTER DOMPurify so inline styles/spans are not stripped
-		out = out.split(slot.token).join(rendered);
+		out = out.split(token).join(rendered);
 	}
 	return out;
 }
 
-function injectMessageEntityPlaceholders(
-	text: string,
-	entities: MessageEntity[] = [],
-	reader?: string
-): { preparedText: string; replacements: Array<{ token: string; html: string }> } {
-	if (!entities.length) {
-		return {
-			preparedText: text,
-			replacements: []
-		};
+const OBJECT_LABELS: Record<string, string> = { gallery_work: 'Gallery', forum_post: 'Forum', wiki_page: 'Wiki', place: 'Map' };
+
+/** What somebody picked from a list, as the chip that opens it. */
+function chipHtml({ entity, original }: Chip, reader?: string): string {
+	const { kind } = entity;
+	const shown = OBJECT_LABELS[kind] ? `${OBJECT_LABELS[kind]} · ${entity.label}` : entity.displayText || original || entity.label;
+	const place = kind === 'place'
+		? `data-place-id="${escapeHtml(entity.targetId)}" ` +
+			`data-place-layer-id="${escapeHtml(entity.layerId || '')}" ` +
+			`data-place-poi-id="${escapeHtml(entity.poiId || '')}" ` +
+			`data-place-name="${escapeHtml(entity.label)}" `
+		: '';
+	return `<span class="mention-token mention-token-${kind}${kind === 'user' ? selfMention(entity.targetId, reader) : ''}" ${place}` +
+		`data-ref-kind="${escapeHtml(kind)}" ` +
+		`data-ref-id="${escapeHtml(entity.targetId)}" ` +
+		`data-ref-label="${escapeHtml(entity.label)}">` +
+		`${escapeHtml(shown)}</span>`;
+}
+
+/** What a quote or a list puts in front of a line. */
+const LINE_SIGNS = /^(?:[ \t]*(?:>|(?:[*+-]|\d{1,9}[.)])(?=[ \t])))*[ \t]*/;
+
+/**
+ * Puts the blocks of code back, each on lines of its own as in Discord, and its closing ``` too. Words
+ * beside a block go to another line, or Markdown takes them for code, and the code for words.
+ */
+function putBlocksBack(text: string, code: readonly TakenOut[]): string {
+	let out = '';
+	let next = '';
+	for (const part of text.split(/(\|\|WABI_CODE_\d+\n_X\|\||WABI_CODE_\d+\n_X)/)) {
+		const token = /WABI_CODE_(\d+)\n_X/.exec(part);
+		const block = token && code[Number(token[1])];
+		// Words, and what somebody typed that only looks like the place of a block.
+		if (!block || block.token !== token[0]) {
+			out += (/^.*\S/.test(part) ? next : '') + part;
+			next = '';
+			continue;
+		}
+		const line = out.slice(out.lastIndexOf('\n') + 1);
+		const [signs] = LINE_SIGNS.exec(line)!;
+		// The next line in the same quote or list. `>>> ` stands once for all of them.
+		next = `\n${signs.replace(/>>>[ \t]+/, '').replace(/[^\s>]/g, ' ')}`;
+		const { original } = block;
+		const closed = /^[ \t>]*```$/.test(original.slice(original.lastIndexOf('\n') + 1));
+		const whole = closed ? original : `${original.slice(0, -3)}${next}\`\`\``;
+		out += (line === signs ? '' : next) + (part.startsWith('||') ? `||${whole}||` : whole);
 	}
-
-	const sorted = [...entities]
-		.sort((a, b) => a.start - b.start || a.end - b.end);
-
-	let cursor = 0;
-	let prepared = '';
-	const replacements: Array<{ token: string; html: string }> = [];
-
-	sorted.forEach((entity, index) => {
-		if (
-			entity.start < cursor ||
-			entity.start < 0 ||
-			entity.end <= entity.start ||
-			entity.end > text.length
-		) {
-			return;
-		}
-
-		const objectLabels: Record<string, string> = { gallery_work: 'Gallery', forum_post: 'Forum', wiki_page: 'Wiki', place: 'Map' };
-		const displayText = objectLabels[entity.kind] ? `${objectLabels[entity.kind]} · ${entity.label}` : entity.displayText || text.slice(entity.start, entity.end) || entity.label;
-		const token = `WABI_ENTITY_${index}_${entity.targetId.toUpperCase()}`;
-		const kind = entity.kind;
-
-		let html: string;
-		if (kind === 'place') {
-			html =
-				`<span class="mention-token mention-token-${kind}" ` +
-				`data-place-id="${escapeHtml(entity.targetId)}" ` +
-				`data-place-layer-id="${escapeHtml(entity.layerId || '')}" ` +
-				`data-place-poi-id="${escapeHtml(entity.poiId || '')}" ` +
-				`data-place-name="${escapeHtml(entity.label)}" ` +
-				`data-ref-kind="${escapeHtml(kind)}" ` +
-				`data-ref-id="${escapeHtml(entity.targetId)}" ` +
-				`data-ref-label="${escapeHtml(entity.label)}">` +
-				`${escapeHtml(displayText)}` +
-				`</span>`;
-		} else {
-			html =
-				`<span class="mention-token mention-token-${kind}${kind === 'user' ? selfMention(entity.targetId, reader) : ''}" ` +
-				`data-ref-kind="${escapeHtml(kind)}" ` +
-				`data-ref-id="${escapeHtml(entity.targetId)}" ` +
-				`data-ref-label="${escapeHtml(entity.label)}">` +
-				`${escapeHtml(displayText)}` +
-				`</span>`;
-		}
-
-		prepared += text.slice(cursor, entity.start);
-		prepared += token;
-		replacements.push({ token, html });
-		cursor = entity.end;
-	});
-
-	prepared += text.slice(cursor);
-	return {
-		preparedText: prepared,
-		replacements
-	};
+	return out;
 }
 
 export type ParseMessageOptions = {
@@ -518,52 +432,35 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 		return cached;
 	}
 
-	const { preparedText, replacements } = injectMessageEntityPlaceholders(text, entities, options.reader);
-	text = preparedText;
+	// What was picked, code and formulas step aside while the marks in the words are read: a $, a # or
+	// a || in code is code.
+	const { text: withoutChips, chips } = takeChips(text, entities);
+	const { text: withoutCode, code } = takeCode(withoutChips);
+	const { text: plain, math } = takeMath(withoutCode);
 
-	// 1) Protect code so math extractors never rewrite $ inside fences/backticks
-	const codeProtected = protectCodeRegions(text);
-	text = codeProtected.text;
-
-	// 2) Extract math → opaque tokens (before marked mangles TeX)
-	const mathExtracted = extractMathPlaceholders(text);
-	text = mathExtracted.text;
-	const mathSlots = mathExtracted.slots;
-
-	// The path as words: no sign in it is an emphasis, a mention or a room.
-	text = readableCodeReferences(text, (path) => `<span class="code-reference">${path.replace(/[^\p{L}\p{N} ./-]/gu, (sign) => `&#${sign.codePointAt(0)};`)}</span>`);
-	// 3) Mentions while code is still protected (C1) — never rewrite #/@ inside fences/backticks
-	text = text.replace(
-		/(^|[\s(])@(everyone|here|all|[a-zA-Z0-9._-]{2,32})\b/g,
-		(_match, prefix: string, mention: string) =>
-			`${prefix}<span class="mention-token${selfMention(mention, options.reader)}">@${mention}</span>`
-	);
-	// Clickable #channel (no space after # → not a markdown header).
+	// Clickable @name and #channel (no space after #, so not a markdown header). A name may stand right
+	// after a star or a bar, as in *@mira waves*: the server reads it as a mention there too.
 	// MessageList routes data-ref-kind=channel → navigateToRef; name→id resolve stays there.
-	text = text.replace(
-		/(^|[\s(])#([a-zA-Z][a-zA-Z0-9._-]{0,31})\b/g,
-		(_match, prefix: string, name: string) =>
-			`${prefix}<span class="mention-token mention-token-channel" ` +
-			`data-ref-kind="channel" ` +
-			`data-ref-id="${escapeHtml(name)}" ` +
-			`data-ref-label="#${escapeHtml(name)}">#${escapeHtml(name)}</span>`
-	);
-
-	// ||words|| can be clicked to reveal them. Code is still protected: its || is code (a || b).
-	text = text.replace(/\|\|(.+?)\|\|/g, '<span class="spoiler" data-spoiler="true">$1</span>');
-
-	// 4) Restore code regions for marked/Prism
-	text = restoreCodeRegions(text, codeProtected.restorations);
-
-	// Discord-style code block preprocessing: ensure closing ``` is on its own line
-	// Matches: ```lang\ncode``` and converts to: ```lang\ncode\n```
-	text = text.replace(/```(\w+)\n([\s\S]*?)```/g, (match, lang, code) => {
-		// If code doesn't end with newline, add one before closing backticks
-		if (!code.endsWith('\n')) {
-			return '```' + lang + '\n' + code + '\n```';
-		}
-		return match;
-	});
+	const linked = (part: string) =>
+		// The path as words: no sign in it is an emphasis, a mention or a room.
+		readableCodeReferences(part, (path) => `<span class="code-reference">${path.replace(/[^\p{L}\p{N} ./-]/gu, (sign) => `&#${sign.codePointAt(0)};`)}</span>`)
+			.replace(
+				/(^|[\s(*|])@(everyone|here|all|[a-zA-Z0-9._-]{2,32})\b/g,
+				(_match, prefix: string, mention: string) =>
+					`${prefix}<span class="mention-token${selfMention(mention, options.reader)}">@${mention}</span>`
+			)
+			.replace(
+				/(^|[\s(*|])#([a-zA-Z][a-zA-Z0-9._-]{0,31})\b/g,
+				(_match, prefix: string, name: string) =>
+					`${prefix}<span class="mention-token mention-token-channel" ` +
+					`data-ref-kind="channel" ` +
+					`data-ref-id="${escapeHtml(name)}" ` +
+					`data-ref-label="#${escapeHtml(name)}">#${escapeHtml(name)}</span>`
+			);
+	// ||words|| can be clicked to reveal them. Each piece is read on its own, so that nothing in it takes the marks for its own.
+	// Around a block of code the marks stay for `hiddenCode`.
+	text = mapPieces(plain, ({ words, block }) => (block ? `||${words}||` : `${COVER}${linked(words)}</span>`), linked);
+	text = putBack(putBlocksBack(text, code), code);
 
 	// First, parse markdown - use parseInline for single-line or parse for multi-line
 	let html: string;
@@ -577,9 +474,7 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	}
 
 
-	for (const replacement of replacements) {
-		html = html.split(replacement.token).join(replacement.html);
-	}
+	for (const chip of chips) html = html.split(chip.token).join(chipHtml(chip, options.reader));
 
 	// Sanitize HTML to prevent XSS (math still opaque tokens — safe plain text)
 	const clean = DOMPurify.sanitize(html, {
@@ -636,7 +531,7 @@ export function parseMessage(text: string, entities: MessageEntity[] = [], optio
 	const kept = remoteImages ? clean : neutralizeRemoteMediaHtml(clean, { noAudioVideo: true });
 
 	// 4) Inject trusted KaTeX HTML AFTER sanitize (keeps styles; no FORBID_ATTR widen)
-	const withMath = renderMathSlots(kept, mathSlots);
+	const withMath = renderMath(kept, math);
 
 	// "5 minutes ago" goes stale, so it is worked out again each time.
 	if (!/<t:-?\d+:R>/.test(cacheKey)) {

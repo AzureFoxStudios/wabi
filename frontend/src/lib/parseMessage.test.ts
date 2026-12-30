@@ -14,8 +14,6 @@ test('|| in code is code, and a spoiler may hold code', () => {
 	}
 	expect(parseMessage('it was ||the butler||')).toContain(`${SPOILER}the butler</span>`);
 	expect(parseMessage('||`rm -rf`||')).toContain(`${SPOILER}<code>rm -rf</code></span>`);
-	// Quotes and previews read it the same way (messageQuote.ts): only what stands on one line can be hidden.
-	expect(parseMessage('||```js\nboat\n```||')).not.toContain('spoiler');
 });
 
 test('your own name is marked, typed or picked, and everybody counts as you', () => {

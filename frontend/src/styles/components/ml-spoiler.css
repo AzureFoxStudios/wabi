@@ -30,6 +30,24 @@
 	.spoiler.spoiler.revealed * {
 		visibility: visible;
 	}
+	/* A block of code: the cover is as large as the block, which keeps its own look once it is open. */
+	.spoiler:has(> pre) {
+		display: block;
+		width: fit-content;
+		max-width: 100%;
+		margin: 6px 0;
+		border-radius: var(--radius-md);
+	}
+	.spoiler:has(> pre) > pre {
+		margin: 0;
+	}
+	/* Colors forced by the system would write the hidden words in plain text color. */
+	@media (forced-colors: active) {
+		.spoiler:not(img, video, .revealed) {
+			background: GrayText;
+			forced-color-adjust: none;
+		}
+	}
 
 
 /* A whole message: the word on a quiet plate. */
