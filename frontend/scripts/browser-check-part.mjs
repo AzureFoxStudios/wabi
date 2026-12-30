@@ -11,6 +11,7 @@ export const LONG = {
 	'signed-file-links-browser-smoke.mjs': 130,
 	'model-engine-trouble-browser-smoke.mjs': 120,
 	'workspace-browser-smoke.mjs': 110,
+	'direct-line-browser-smoke.mjs': 110,
 	'dm-call-camera-browser-smoke.mjs': 100,
 	'change-picture-browser-smoke.mjs': 90,
 	'first-visit-browser-smoke.mjs': 90,
