@@ -466,6 +466,25 @@ async fn a_file_this_build_cannot_use_is_refused_and_not_touched() {
     assert!(error.contains("not a regular file"), "{error}");
 }
 
+/// Layout 2 had no `server_notes`. The start only says that the file is of this layout
+/// now; the server brings the lists.
+#[tokio::test]
+async fn a_file_of_the_layout_before_is_brought_up_at_the_start() {
+    use crate::projections::server_notes::{are_here, take_over, DELETED_CHATS};
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path()).await;
+    engine.run_command(note(b"kept")).await.unwrap();
+    drop(engine);
+    meddle(dir.path(), "DROP TABLE server_notes; PRAGMA user_version = 2");
+    let engine = open(dir.path()).await;
+    let state = engine.projection_state();
+    assert_eq!(state.read(store::schema::layout_of).unwrap(), store::schema::SCHEMA_VERSION);
+    assert_eq!(engine.applied_commit_seq(), 1);
+    assert!(!are_here(state, DELETED_CHATS).unwrap());
+    engine.run_command(command(vec![take_over(DELETED_CHATS, Default::default(), 1)])).await.unwrap();
+    assert!(are_here(state, DELETED_CHATS).unwrap());
+}
+
 /// A server whose key is lost for good still has all its data. One whose key was
 /// changed by mistake does not become another server without a word.
 #[tokio::test]
