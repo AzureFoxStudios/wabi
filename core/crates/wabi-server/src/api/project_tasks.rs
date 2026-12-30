@@ -1,7 +1,7 @@
 //! Shared Project Kanban API. Human and bot credentials use the same channel guard.
 use std::sync::Arc;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -322,27 +322,74 @@ pub(crate) fn write_error(error: ProjectTaskWriteError) -> AppError {
     }
 }
 
-pub(super) async fn list_tasks(
+/// The newest `updatedAtMicros` among the cards a page has already.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Since {
+    changed_since: Option<i64>,
+}
+
+async fn list_tasks(
     State(state): State<Arc<AppState>>,
     auth: AuthUser,
     Path(channel_id): Path<String>,
+    Query(query): Query<Since>,
 ) -> Result<Json<Value>> {
-    let _membership = state.membership_gate.read().await;
-    let _authorization = auth.admit_current(&state).await?;
-    crate::channel_access::require_access(&state, auth.user_id, &channel_id).await?;
-    require_project(&state, &channel_id).await?;
-    let tasks = state.wdb.list_project_tasks(&channel_id)?;
+    match query.changed_since {
+        Some(since) => changed_tasks(&state, &auth, &channel_id, since).await,
+        None => all_tasks(&state, &auth, &channel_id).await,
+    }
+    .map(Json)
+}
+
+/// This account may read the cards of this Project now, and until the answer is dropped.
+pub(super) async fn admit_reader<'a>(
+    state: &'a AppState, auth: &AuthUser, channel_id: &str,
+) -> Result<(tokio::sync::RwLockReadGuard<'a, ()>, crate::auth_extractor::CurrentAuthorizationGuard)> {
+    let membership = state.membership_gate.read().await;
+    let authorization = auth.admit_current(state).await?;
+    crate::channel_access::require_access(state, auth.user_id, channel_id).await?;
+    require_project(state, channel_id).await?;
+    Ok((membership, authorization))
+}
+
+pub(super) async fn all_tasks(state: &AppState, auth: &AuthUser, channel_id: &str) -> Result<Value> {
+    let _admitted = admit_reader(state, auth, channel_id).await?;
+    let tasks = state.wdb.list_project_tasks(channel_id)?;
     let links = super::project_briefing::Links::of(&tasks);
     if auth.is_guest {
-        crate::socketio::name_authors_for_guest(&state, auth.user_id, tasks.iter().filter_map(|task| task.assignee_user_id).map(|id| id as i64)).await;
+        crate::socketio::name_authors_for_guest(state, auth.user_id, tasks.iter().filter_map(|task| task.assignee_user_id).map(|id| id as i64)).await;
     }
-    Ok(Json(
-        json!({ "tasks": tasks.iter().map(|task| {
-            let mut value = task_json(task.clone(), auth.is_bot);
-            links.add_to(&mut value, task);
-            value
-        }).collect::<Vec<_>>() }),
-    ))
+    Ok(json!({ "tasks": tasks.iter().map(|task| {
+        let mut value = task_json(task.clone(), auth.is_bot);
+        links.add_to(&mut value, task);
+        value
+    }).collect::<Vec<_>>() }))
+}
+
+/// Only the cards that changed since. A page looks again after every change and once a
+/// minute, and the whole list of a big Project has megabytes of text.
+///
+/// `revisions` is the sum over all cards of the Project. A page whose cards add up to
+/// something else has missed one and reads the whole list (`cardReads.ts`).
+async fn changed_tasks(state: &AppState, auth: &AuthUser, channel_id: &str, since: i64) -> Result<Value> {
+    let _admitted = admit_reader(state, auth, channel_id).await?;
+    let all = state.wdb.list_project_task_steps(channel_id)?;
+    let links = super::project_briefing::Links::of(&all);
+    let mut revisions: u64 = all.iter().map(|card| card.revision).sum();
+    let mut changed = Vec::new();
+    for step in all.iter().filter(|card| card.updated_at_micros > since) {
+        let Some(card) = state.wdb.get_project_task(channel_id, &step.task_id)? else { continue };
+        // It can have changed once more since the list was read.
+        revisions += card.revision.saturating_sub(step.revision);
+        let mut value = task_json(card.clone(), auth.is_bot);
+        links.add_to(&mut value, &card);
+        changed.push(value);
+    }
+    if auth.is_guest {
+        crate::socketio::name_authors_for_guest(state, auth.user_id, all.iter().filter_map(|card| card.assignee_user_id).map(|id| id as i64)).await;
+    }
+    Ok(json!({ "onlyChanged": true, "tasks": changed, "revisions": revisions }))
 }
 
 async fn list_members(

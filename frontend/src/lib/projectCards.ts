@@ -7,6 +7,7 @@
 import { readable, type Readable } from 'svelte/store';
 import { fetchChannel } from './api/channelAccess';
 import { getAuthToken, getStoredDbUserId, onAuthSessionCleared } from './authSession';
+import { readCards } from './business/cardReads';
 import { ROOM_CHANGED, watchRoom } from './roomChanges';
 import { getServerUrl } from './serverUrl';
 import { socket } from './socketConnectionState';
@@ -21,6 +22,7 @@ export interface ProjectCard {
 	createdByUserId: number;
 	createdAtMicros: number;
 	updatedAtMicros: number;
+	revision: number;
 	isArchived: boolean;
 }
 export type CardPerson = { id: number; name: string; isBot: boolean };
@@ -165,14 +167,12 @@ export function followProjectCards(channelId: string): Readable<ProjectCardsStat
 			}
 			if (account == null) return;
 			const mine = epoch;
-			const response = await fetchChannel(channelId, `${tasksPath(server, channelId)}/tasks`);
+			const { response, cards: all } = await readCards<ProjectCard>(server, account, channelId, (query) => fetchChannel(channelId, `${tasksPath(server, channelId)}/tasks${query}`));
 			if (stopped || mine !== epoch || !sameSession()) return;
 			if (refusal(response.status)) return forget();
-			if (!response.ok) return;
-			const body = await response.json();
-			if (stopped || mine !== epoch || !sameSession() || !Array.isArray(body.tasks)) return;
-			const { landed, stamped } = cardChanges(raw, body.tasks);
-			raw = body.tasks as ProjectCard[];
+			if (!all) return;
+			const { landed, stamped } = cardChanges(raw, all);
+			raw = all;
 			const cards = cardsToShow(raw);
 			const fresh = cards.filter((card) => landed.has(card.taskId)).map((card) => card.taskId);
 			landings.add(fresh);

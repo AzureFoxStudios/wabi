@@ -4,6 +4,7 @@
 	import { getAuthToken, getStoredDbUserId, onAuthSessionCleared } from '$lib/authSession';
 	import { fetchChannel } from '$lib/api/channelAccess';
 	import { getServerUrl } from '$lib/serverUrl';
+	import { readCards } from '$lib/business/cardReads';
 	import { ProjectCardQueue, type CardBatch } from '$lib/business/projectCardQueue';
 	import { projectColumns } from '$lib/business/projectColumns';
 	import type { Todo, TodoStatus } from '$lib/business/types';
@@ -156,13 +157,13 @@
 		const epoch = ++requestEpoch;
 		let refused = false;
 		try {
-			const response = await fetchChannel(channelId, path(), { headers: headers() });
+			const { response, cards } = await readCards<ProjectCard>(origin, user, channelId, (query) => fetchChannel(channelId, `${path()}${query}`, { headers: headers() }));
 			refused = response.status === 401 || response.status === 403 || response.status === 404;
 			if (!response.ok) throw new Error(response.status === 403 ? $_('project_schedule.access_removed') : $_('spb.load_failed_status', { values: { status: response.status } }));
-			const data = await response.json();
 			if (epoch !== requestEpoch || !currentVisit(owner)) return;
-			if (!Array.isArray(data.tasks)) throw new Error($_('spb.load_failed'));
-			tasks = data.tasks;
+			if (!cards) throw new Error($_('spb.load_failed'));
+			const changed = !shown || tasks !== cards;
+			tasks = cards;
 			shown = true;
 			const update = owner?.observe(tasks);
 			if (update) {
@@ -171,7 +172,7 @@
 				const arrivals = new Set(update.added);
 				if (tasks.some(task => arrivals.has(task.taskId) && !members.some(member => member.id === task.createdByUserId))) void loadMembers();
 			}
-			if (overviewVisible || showBurn) void loadHistory();
+			if ((overviewVisible || showBurn) && (changed || historyError)) void loadHistory();
 			error = '';
 		} catch (cause) {
 			if (epoch !== requestEpoch || !currentVisit(owner)) return;
@@ -209,7 +210,7 @@
 	}
 
 	// The history loads when the overview or the burndown comes up, however that happens, and then
-	// with every look at the board.
+	// with every change of the cards.
 	let historyOnScreen = false;
 	$: historyComesUp(overviewVisible || showBurn);
 	function historyComesUp(wanted: boolean): void {
