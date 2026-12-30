@@ -29,6 +29,8 @@ The first seven are the quick ones.
 
 **What a failure means.** Something is wrong until you know otherwise. A few tests cannot pass on some machines (no IPv6, signed in as root); `.agents/skills/wabi-run-tests/SKILL.md` lists them with the reason. The command does not hide them, so that a new failure is never mistaken for an old one.
 
+**On a bad signal.** `node scripts/one-bar/check.mjs --program target/release/wabi-server` opens the real app over a line as slow as one bar of phone signal and says when it got worse. Run it when you change how the page starts, the offline copy, the live connection or how a message is sent: [One bar of signal](ONE_BAR.md).
+
 **What it does not run.** The container install (`docker build`), the checks of the installed desktop app (`scripts/desktop-*-smoke.mjs`, see [Build the desktop client](../deployment/BUILD-NATIVE.md)), calls between real devices, and the Windows script tests where PowerShell 7 is missing. GitHub runs the last on every pull request, and the first on each one that changes more than the page.
 
 **A run on GitHub that says "cancelled".** A newer push to the same pull request stopped it, so look at the newest run: it holds the answer. Runs on `main`, for a tag, on the schedule or started by hand are never stopped this way.
