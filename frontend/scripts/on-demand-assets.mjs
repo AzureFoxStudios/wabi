@@ -44,12 +44,25 @@ export function lookAssets(files) {
 	const pictures = readdirSync(new URL('art/', looks)).filter((name) => name.endsWith('.webp'));
 	const faces = [...readFileSync(new URL('faces.css', looks), 'utf8').matchAll(/url\('[^']*\/([^'/]+\.woff2)'\)/g)].map((match) => match[1]);
 	return new Set([...pictures, ...faces].map((name) => {
-		const [, stem, type] = /^(.+)\.(\w+)$/.exec(name);
-		const built = files.find((file) => {
-			const base = file.slice(file.lastIndexOf('/') + 1);
-			return base.startsWith(`${stem}.`) && base.endsWith(`.${type}`) && !base.slice(stem.length + 1, -type.length - 1).includes('.');
-		});
+		const built = files.find((file) => builtFrom(file, name));
 		if (!built) throw new Error(`[build] ${name} of a look is not in the build where on-demand-assets.mjs looks for it`);
 		return built;
 	}));
+}
+
+/** `cover.webp` is built as `/_app/immutable/assets/cover.<hash>.webp`. */
+function builtFrom(file, name) {
+	const [, stem, type] = /^(.+)\.(\w+)$/.exec(name), base = file.slice(file.lastIndexOf('/') + 1);
+	return base.startsWith(`${stem}.`) && base.endsWith(`.${type}`) && !base.slice(stem.length + 1, -type.length - 1).includes('.');
+}
+
+/**
+ * The pictures of the change notes (changes/, shown in What's new): each update brings more, and few
+ * people look at them twice. A very small one is part of a script and has no file.
+ */
+export function changePictures(files) {
+	const notes = new URL('../../changes/', import.meta.url);
+	const names = readdirSync(notes, { withFileTypes: true }).filter((entry) => entry.isDirectory())
+		.flatMap((entry) => readdirSync(new URL(`${entry.name}/`, notes)).filter((name) => /\.(?:webp|png|jpg)$/.test(name)));
+	return files.filter((file) => names.some((name) => builtFrom(file, name)));
 }

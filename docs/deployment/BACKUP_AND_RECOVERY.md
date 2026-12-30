@@ -539,6 +539,8 @@ Until then Wabi kept an encrypted log of every change, with several files beside
 
 **Data older than the summer of 2026**, or from a version that did not know voice mutes yet (before the end of September 2026): when the start refuses and asks for it, start the last version with a log once (Git tag `before-sqlite`), stop it in the ordinary way, and start this one again.
 
+**When the version before no longer starts after a power cut**, with "not all indexed events could be recovered": a shared file of about 4 MB or more was enough for that in versions before 31 December 2026, and nothing was damaged. Start this version on the same data, and the file comes along (test: `import::tests::a_shared_file_too_large_for_the_older_version_comes_along`).
+
 **When the start says that a change does not open with the root key**, the server ran with another root key at the end (a `WABIDB_ROOT_KEY` that was added or changed). Start the version before once with that other key, stop it in the ordinary way, and start this one with the right key.
 
 **Going back**, to the state before the move, within the week:

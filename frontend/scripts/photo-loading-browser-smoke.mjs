@@ -131,7 +131,9 @@ const plugin = {
 				response.setHeader('Content-Type', 'text/javascript');
 				return response.end(worker.replace("const BUILD_ID = 'unversioned';", "const BUILD_ID = 'check';").replace('const APP_PRECACHE_URLS = [];', "const APP_PRECACHE_URLS = ['/kept.js'];"));
 			}
-			if (['/kept.js', '/offline.html', '/manifest.webmanifest', '/favicon.png', '/wabi-logo-boot.webp', '/'].includes(pathname)) return response.end('kept');
+			if (['/kept.js', '/offline.html', '/manifest.webmanifest', '/favicon.png', '/wabi-logo-boot.webp'].includes(pathname)) return response.end('kept');
+			// The worker takes only the start page of its own version.
+			if (pathname === '/') return response.setHeader('Content-Type', 'text/html').end('<!doctype html><meta name="wabi-version" content="check">');
 			if (pathname !== '/photos') return next();
 			response.setHeader('Content-Type', 'text/html');
 			response.end(`<!doctype html><html><head><style>body { margin: 0 } #room { height: 700px; overflow-y: auto } .row { padding: 8px }</style></head>

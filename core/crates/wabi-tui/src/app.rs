@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use tokio::sync::mpsc;
 
-use crate::api::{ApiClient, ChannelKind};
+use crate::api::{ApiClient, ChannelKind, NewerMessages};
 use crate::config::Config;
+use crate::room::{self, Change, Check, CheckClock};
 
 const LOG_CAP: usize = 200;
 const MSG_LIMIT: u32 = 80;
@@ -17,7 +18,9 @@ const TYPING_THROTTLE_MS: u64 = 3_000;
 #[derive(Debug)]
 pub enum BgMsg {
     Channels(Vec<Channel>),
-    Messages(String, Vec<Message>),
+    Messages(String, room::Answer),
+    /// The room, the number of the question, and why.
+    MessagesFailed(String, u64, String),
     Users(Vec<RegisteredUser>),
     Stats(ServerStats),
     Health(String),
@@ -80,6 +83,17 @@ pub enum BgMsg {
         channel_id: String,
         username: String,
     },
+    LiveChange {
+        channel_id: String,
+        change: Change,
+    },
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -214,6 +228,13 @@ pub struct App {
     pub bg_tx: mpsc::Sender<BgMsg>,
     pub bg_rx: mpsc::Receiver<BgMsg>,
     last_poll_ms: u64,
+    /// What was asked about each room and what is still on its way.
+    loading: HashMap<String, room::Loading>,
+    /// The live feed says it is up, but a question brought something it had not told us.
+    live_is_deaf: bool,
+    /// The live feed was up before in this sign-in, so the next connection is a new one.
+    live_was_up: bool,
+    questions: u64,
     /// UI needs a redraw (keys, bg results, timers).
     pub dirty: bool,
     /// Socket.IO live feed handle + health.
@@ -418,6 +439,10 @@ impl App {
             bg_tx,
             bg_rx,
             last_poll_ms: 0,
+            loading: HashMap::new(),
+            live_is_deaf: false,
+            live_was_up: false,
+            questions: 0,
             dirty: true,
             live: crate::live::LiveClient::new(),
             unread: HashMap::new(),
@@ -537,20 +562,78 @@ impl App {
         });
     }
 
-    pub fn spawn_load_messages(&self, channel_id: &str) {
+    /// The whole room, for whoever opens it or wants to be sure.
+    pub fn spawn_load_messages(&mut self, channel_id: &str) {
+        self.ask_for_messages(channel_id, true, false, false);
+    }
+
+    /// The arguments are those of [`room::Loading::ask`].
+    fn ask_for_messages(&mut self, channel_id: &str, whole: bool, fresh: bool, testing_live: bool) {
+        if self.config.token.is_none() {
+            return;
+        }
+        let loading = self.loading.entry(channel_id.to_string()).or_default();
+        let number = self.questions + 1;
+        let Some(after) = loading.ask(number, whole, fresh, testing_live) else { return };
+        self.questions = number;
+        self.last_poll_ms = unix_ms();
         let api = self.api.clone();
         let tx = self.bg_tx.clone();
         let ch_id = channel_id.to_string();
         tokio::spawn(async move {
-            match api.get_messages(&ch_id, MSG_LIMIT).await {
-                Ok(msgs) => {
-                    let _ = tx.send(BgMsg::Messages(ch_id, msgs)).await;
-                }
-                Err(e) => {
-                    let _ = tx.send(BgMsg::Error(format!("Messages: {e}"))).await;
-                }
-            }
+            let new = match &after {
+                Some(id) => api.get_messages_after(&ch_id, MSG_LIMIT, id).await,
+                None => Ok(NewerMessages::LoadTheRoom),
+            };
+            let answer = match new {
+                Ok(NewerMessages::These(msgs)) => Ok((false, msgs)),
+                Ok(NewerMessages::WholeRoom(msgs)) => Ok((true, msgs)),
+                Ok(NewerMessages::LoadTheRoom) => api.get_messages(&ch_id, MSG_LIMIT).await.map(|msgs| (true, msgs)),
+                Err(e) => Err(e),
+            };
+            let answer = match answer {
+                Ok((whole, came)) => BgMsg::Messages(ch_id, room::Answer { number, whole, came }),
+                Err(e) => BgMsg::MessagesFailed(ch_id, number, e.to_string()),
+            };
+            let _ = tx.send(answer).await;
         });
+    }
+
+    fn messages_arrived(&mut self, channel_id: String, answer: room::Answer) {
+        let Some(loading) = self.loading.get_mut(&channel_id) else { return };
+        let rows = self.messages.entry(channel_id.clone()).or_default();
+        let Some(outcome) = loading.answered(rows, answer, self.live.is_connected(), unix_ms()) else { return };
+        self.live_is_deaf |= outcome.live_is_deaf;
+        if let Some(whole) = outcome.ask_again {
+            self.ask_for_messages(&channel_id, whole, false, false);
+        }
+    }
+
+    /// Something happened in a room: on the screen now, and again on an answer that may be older.
+    fn change_room(&mut self, channel_id: &str, change: Change) {
+        if let Some(loading) = self.loading.get_mut(channel_id) {
+            loading.note(&change);
+        }
+        if let Some(rows) = self.messages.get_mut(channel_id) {
+            room::apply(rows, &change);
+        }
+    }
+
+    /// Asks about the open room when it is time.
+    fn check_open_room(&mut self) {
+        let Some(ch_id) = self.active_channel.clone() else { return };
+        let live = self.live.is_connected() && !self.live_is_deaf;
+        let check = room::due_check(&CheckClock {
+            now: unix_ms(),
+            live,
+            last_check: self.last_poll_ms,
+            whole_at: self.loading.get(&ch_id).map_or(0, |l| l.whole_at),
+            failures: self.loading.get(&ch_id).map_or(0, |l| l.failures),
+            poll_every: self.config.poll_ms(),
+        });
+        if check != Check::Nothing {
+            self.ask_for_messages(&ch_id, check == Check::WholeRoom, false, live);
+        }
     }
 
     /// Single funnel for changing the active channel: resets scroll/unread,
@@ -559,7 +642,7 @@ impl App {
     fn set_active_channel(&mut self, id: Option<String>) {
         self.active_channel = id;
         self.channel_privacy = None;
-        if let Some(ref ch_id) = self.active_channel {
+        if let Some(ref ch_id) = self.active_channel.clone() {
             self.unread.remove(ch_id);
             self.msg_scroll = 0;
             self.live.join_channel(ch_id);
@@ -1029,27 +1112,8 @@ impl App {
     }
 
     pub fn poll_bg(&mut self) {
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        let poll_every = self.config.poll_ms();
-        let live_ok = self.live.is_connected()
-            && now_ms.saturating_sub(
-                self.live
-                    .health
-                    .last_event_ms
-                    .load(std::sync::atomic::Ordering::Relaxed),
-            ) < 30_000;
-        if !live_ok && now_ms.saturating_sub(self.last_poll_ms) >= poll_every {
-            if self.screen == Screen::Chat {
-                if let Some(ref ch_id) = self.active_channel {
-                    if self.config.token.is_some() {
-                        self.spawn_load_messages(ch_id);
-                    }
-                }
-            }
-            self.last_poll_ms = now_ms;
+        if self.screen == Screen::Chat {
+            self.check_open_room();
         }
 
         while let Ok(msg) = self.bg_rx.try_recv() {
@@ -1076,8 +1140,13 @@ impl App {
                         self.spawn_live_connect();
                     }
                 }
-                BgMsg::Messages(ch_id, msgs) => {
-                    self.messages.insert(ch_id, msgs);
+                BgMsg::Messages(ch_id, answer) => self.messages_arrived(ch_id, answer),
+                BgMsg::MessagesFailed(ch_id, number, error) => {
+                    if !self.loading.get_mut(&ch_id).is_some_and(|l| l.failed(number)) {
+                        continue;
+                    }
+                    self.log(format!("err: messages: {error}"));
+                    self.set_error(format!("Messages: {error}"));
                 }
                 BgMsg::Users(users) => {
                     self.log(format!("loaded {} users", users.len()));
@@ -1128,37 +1197,20 @@ impl App {
                     local_id,
                     sent,
                 } => {
-                    // Reconcile the optimistic row in place instead of
-                    // reloading history. A server-confirmed copy may already
-                    // have arrived via the live feed — then dropping the
-                    // local row is the dedupe (never keep both).
-                    let Some(buffer) = self.messages.get_mut(&channel_id) else {
-                        self.spawn_load_messages(&channel_id);
+                    if self.config.token.is_none() {
                         continue;
-                    };
-                    let local_pos = buffer.iter().position(|m| m.id == local_id);
-                    let server_present = sent
-                        .as_ref()
-                        .is_some_and(|s| buffer.iter().any(|m| m.id == s.id));
-                    match (local_pos, sent) {
-                        (Some(pos), Some(confirmed)) if !server_present => {
-                            buffer[pos] = confirmed;
+                    }
+                    // The confirmed message takes the place of the local row. The live feed
+                    // may have brought it already; it is never there twice.
+                    if let Some(rows) = self.messages.get_mut(&channel_id) {
+                        rows.retain(|m| m.id != local_id);
+                    }
+                    match sent {
+                        Some(confirmed) if self.messages.contains_key(&channel_id) => {
+                            self.change_room(&channel_id, Change::Sent(confirmed));
                         }
-                        (Some(pos), _) => {
-                            buffer.remove(pos);
-                        }
-                        (None, Some(confirmed)) => {
-                            // Buffer was reloaded/rotated meanwhile; keep the
-                            // message as long as its server id isn't there.
-                            if !server_present {
-                                buffer.push(confirmed);
-                            }
-                        }
-                        (None, None) => {
-                            // Unexpected response shape — reload as fallback.
-                            drop(buffer);
-                            self.spawn_load_messages(&channel_id);
-                        }
+                        // The room was reloaded meanwhile, or the answer has an unexpected shape.
+                        _ => self.ask_for_messages(&channel_id, true, true, false),
                     }
                 }
                 BgMsg::SendFailed {
@@ -1276,6 +1328,19 @@ impl App {
                     if let Some(ref ch) = self.active_channel {
                         self.live.join_channel(ch);
                     }
+                    self.live_is_deaf = false;
+                    let again = std::mem::replace(&mut self.live_was_up, true);
+                    if again {
+                        // Nobody told us which of these are gone by now.
+                        for rows in self.messages.values_mut() {
+                            rows.retain(|m| !room::is_never_stored(m));
+                        }
+                    }
+                    // Whatever happened between the last look and this moment: after a gap also
+                    // deletions and edits, so the whole room.
+                    if let Some(ch) = self.active_channel.clone() {
+                        self.ask_for_messages(&ch, again, true, false);
+                    }
                 }
                 BgMsg::LiveDisconnected(reason) => {
                     // Poll loop re-engages automatically via live_ok guard.
@@ -1290,9 +1355,21 @@ impl App {
                     let _ = self.config.save();
                     self.api.clear_token();
                     self.user = None;
+                    // The next one to sign in here may be somebody else.
+                    self.messages.clear();
+                    self.loading.clear();
+                    self.unread.clear();
+                    self.live_was_up = false;
                     self.mode = AppMode::Login;
                     self.login_field = 0;
                     self.status = "Session expired — press Enter to log in".into();
+                }
+                BgMsg::LiveChange { channel_id, change } => {
+                    self.live_is_deaf = false;
+                    if matches!(change, Change::Cleared) {
+                        self.unread.remove(&channel_id);
+                    }
+                    self.change_room(&channel_id, change);
                 }
                 BgMsg::LiveMessage {
                     channel_id,
@@ -1302,22 +1379,14 @@ impl App {
                     if self.config.token.is_none() {
                         continue;
                     }
-                    let is_active = self.active_channel.as_deref() == Some(channel_id.as_str());
-                    let already = self
-                        .messages
-                        .entry(channel_id.clone())
-                        .or_default()
-                        .iter()
-                        .any(|m| m.id == message.id);
-                    if !already {
-                        if is_active {
-                            self.messages.get_mut(&channel_id).unwrap().push(message);
-                        } else {
-                            *self.unread.entry(channel_id.clone()).or_insert(0) += 1;
-                            // Keep the buffer warm so switching shows it.
-                            self.messages.entry(channel_id).or_default().push(message);
-                        }
+                    self.live_is_deaf = false;
+                    // Kept for rooms that are not open too, so that switching shows it.
+                    let rows = self.messages.entry(channel_id.clone()).or_default();
+                    let known = rows.iter().any(|m| m.id == message.id);
+                    if !known && self.active_channel.as_deref() != Some(channel_id.as_str()) {
+                        *self.unread.entry(channel_id.clone()).or_insert(0) += 1;
                     }
+                    self.change_room(&channel_id, Change::Came(message));
                 }
                 BgMsg::LiveTyping {
                     channel_id,
@@ -1326,9 +1395,10 @@ impl App {
                     if self.config.token.is_none() {
                         continue;
                     }
+                    self.live_is_deaf = false;
                     self.typing_channel = Some(channel_id);
                     self.typing_user = Some(username);
-                    self.typing_at_ms = now_ms;
+                    self.typing_at_ms = unix_ms();
                 }
             }
         }
@@ -1808,6 +1878,8 @@ impl App {
         self.user = None;
         self.stats = None;
         self.messages.clear();
+        self.loading.clear();
+        self.live_was_up = false;
         self.unread.clear();
         self.users.clear();
         self.typing_channel = None;
@@ -2804,6 +2876,80 @@ pub(crate) mod tests {
         app.bg_tx.try_send(BgMsg::Channels(list)).expect("queue");
         app.poll_bg();
         assert_eq!(app.active_channel.as_deref(), Some("t1"));
+    }
+
+    #[tokio::test]
+    async fn answers_and_live_news_meet_in_one_room() {
+        let _g = CONFIG_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut app, _) = signed_in_app("new").await;
+        let row = |id: &str| match live_message(id) {
+            BgMsg::LiveMessage { message, .. } => message,
+            _ => unreachable!(),
+        };
+        let ids = |app: &App| app.messages["ch_1"].iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+        let tell = |app: &mut App, news: Vec<BgMsg>| {
+            for one in news {
+                app.bg_tx.try_send(one).expect("queue");
+            }
+            app.poll_bg();
+        };
+        let changed = |change| BgMsg::LiveChange { channel_id: "ch_1".into(), change };
+        // The answer to the latest question.
+        let answer = |app: &App, whole, came| BgMsg::Messages("ch_1".into(), room::Answer { number: app.questions, whole, came });
+        app.screen = Screen::Chat;
+        app.active_channel = Some("ch_1".into());
+
+        app.poll_bg();
+        assert!(app.loading["ch_1"].whole_room_is_coming());
+        app.last_poll_ms = 0;
+        app.poll_bg();
+        assert_eq!(app.last_poll_ms, 0, "no second question while the first is on its way");
+
+        // The live feed is quicker than the answer.
+        app.last_poll_ms = unix_ms();
+        let first = answer(&app, true, vec![row("m0"), row("m1")]);
+        tell(&mut app, vec![live_message("m2"), changed(Change::Gone("m0".into())), first]);
+        assert_eq!(ids(&app), ["m1", "m2"]);
+
+        app.messages.get_mut("ch_1").unwrap().push(row("local-1"));
+        app.ask_for_messages("ch_1", false, false, false);
+        let sent = BgMsg::SendOk { channel_id: "ch_1".into(), local_id: "local-1".into(), sent: Some(row("m4")) };
+        let newer = answer(&app, false, vec![row("m2"), row("m3")]);
+        tell(&mut app, vec![sent, newer]);
+        assert_eq!(ids(&app), ["m1", "m2", "m4", "m3"], "all of them; these test rows share one time");
+
+        // An emptied room, and an answer nobody waits for any more.
+        let late = answer(&app, true, vec![row("m1")]);
+        tell(&mut app, vec![changed(Change::Cleared), late]);
+        assert!(ids(&app).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_reconnect_looks_again_even_with_an_answer_on_its_way() {
+        let _g = CONFIG_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut app, _) = signed_in_app("again").await;
+        let row = |id: &str| match live_message(id) {
+            BgMsg::LiveMessage { message, .. } => message,
+            _ => unreachable!(),
+        };
+        app.active_channel = Some("ch_1".into());
+        app.messages.insert("ch_1".into(), vec![row("live_1")]);
+        // The first connection: the room is just coming. The second one comes after a gap.
+        for (again, whole_room_follows) in [(false, false), (true, true)] {
+            app.live_is_deaf = true;
+            app.ask_for_messages("ch_1", true, false, false);
+            app.bg_tx.try_send(BgMsg::LiveConnected).expect("queue");
+            let answer = room::Answer { number: app.questions, whole: true, came: vec![row("m1")] };
+            app.live.fake_connected_for_test();
+            app.bg_tx.try_send(BgMsg::Messages("ch_1".into(), answer)).expect("queue");
+            app.poll_bg();
+            assert!(!app.live_is_deaf);
+            assert_eq!(app.messages["ch_1"].iter().any(|m| m.id == "live_1"), !again);
+            let number = app.questions;
+            let loading = app.loading.get_mut("ch_1").unwrap();
+            assert_eq!(loading.whole_room_is_coming(), whole_room_follows);
+            assert!(loading.failed(number), "the next question is on its way");
+        }
     }
 
     fn live_message(id: &str) -> BgMsg {

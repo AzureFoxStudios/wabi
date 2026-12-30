@@ -123,6 +123,11 @@ fn stands(request: &Request, off: &HashSet<u64>) -> bool {
     request.status == Status::Approved && request.bot_user_id.is_some_and(|bot| !off.contains(&bot))
 }
 
+/// What a member's computer rests on: an AI of theirs that works as far as the owner goes.
+fn carries(request: &Request, off: &HashSet<u64>) -> bool {
+    !request.is_computer() && stands(request, off) && !request.paused_by_owner
+}
+
 /// One computer each. An approval of the owner stands behind it: an AI that the member keeps
 /// and the owner did not pause or switch off, approved after any earlier computer was retired.
 fn computer_place(requests: &[Request], member: u64, is_owner: bool, off: &HashSet<u64>) -> ComputerPlace {
@@ -131,7 +136,7 @@ fn computer_place(requests: &[Request], member: u64, is_owner: bool, off: &HashS
         return ComputerPlace::Has(bot);
     }
     let ended = own().filter(|request| request.is_computer()).filter_map(|request| request.retired_at).max().unwrap_or(0);
-    let approved = own().any(|request| !request.is_computer() && stands(request, off) && !request.paused_by_owner && request.decided_at.unwrap_or(0) > ended);
+    let approved = own().any(|request| carries(request, off) && request.decided_at.unwrap_or(0) > ended);
     if is_owner || approved { ComputerPlace::MayAdd } else { ComputerPlace::NeedsApproval }
 }
 
@@ -402,6 +407,12 @@ impl MemberAis {
     /// `off`: the bots whose key is switched off, here and below.
     pub fn computer_place(&self, member: u64, is_owner: bool, off: &HashSet<u64>) -> std::result::Result<ComputerPlace, Unknown> {
         Ok(computer_place(&self.all()?, member, is_owner, off))
+    }
+
+    /// Whether the computer a member has may report. It waits while the owner paused or switched off
+    /// all of their AIs, and goes on by itself afterwards. The owner's own rests on nothing.
+    pub fn computer_may_report(&self, member: u64, is_owner: bool, off: &HashSet<u64>) -> std::result::Result<bool, Unknown> {
+        Ok(is_owner || self.all()?.iter().any(|request| request.member_user_id == member && carries(request, off)))
     }
 
     /// The account of the member's computer, made a moment ago. The rule is asked once more here.
