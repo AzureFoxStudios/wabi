@@ -52,6 +52,34 @@ try {
 		const { page, card } = await settings(owner);
 		const errors = [];
 		page.on('pageerror', (error) => errors.push(error.message));
+
+		// The Board used to request and draw this history as a second submenu.
+		// A nonempty response makes the duplicate visible before the fix.
+		const historyRoute = `**/api/addons/lore/repos/${project}/history`;
+		let historyReads = 0;
+		await page.route(historyRoute, route => {
+			historyReads++;
+			return route.fulfill({ json: [{ hash: 'abcdef0123456789', message: 'Fixture commit for project navigation', authorId: 1, timestamp: 1790000000 }] });
+		});
+		const tabs = page.locator('.project-tabs');
+		await tabs.getByRole('button', { name: 'Board', exact: true }).click();
+		await page.locator('.board-summary').waitFor();
+		assert.equal(await page.locator('.lore-workbench').count(), 0);
+		assert.equal(await page.getByRole('region', { name: 'All commits', exact: true }).count(), 0);
+		await tabs.getByRole('button', { name: 'Files', exact: true }).click();
+		await page.locator('.lore-workbench').getByRole('button', { name: 'All commits', exact: true }).click();
+		await page.locator('.lore-workbench').getByText('Fixture commit for project navigation', { exact: true }).first().waitFor();
+		assert.ok(historyReads > 0, 'Files still retrieves real history');
+		await tabs.getByRole('button', { name: 'Board', exact: true }).click();
+		await page.locator('.board-summary').waitFor();
+		assert.equal(await page.locator('.lore-workbench').count(), 0);
+		assert.equal(await page.getByRole('region', { name: 'All commits', exact: true }).count(), 0);
+		await page.unroute(historyRoute);
+		await tabs.getByRole('button', { name: 'Files', exact: true }).click();
+		await page.locator('.lore-workbench .lw-side-item', { hasText: 'Settings' }).first().click();
+		await page.locator('.lore-workbench').getByText('Review policy').first().waitFor();
+		ok('Board is free of duplicate repository history; Files still opens history and settings');
+
 		await card.getByRole('button', { name: 'Set up a backup' }).click();
 		await app.picture(page, 'git-backup-form');
 		await card.getByLabel('Repository address').fill('https://git.invalid/garden/copy.git');
