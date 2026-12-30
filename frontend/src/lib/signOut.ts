@@ -14,6 +14,8 @@ export function confirmSignOut(server = get(currentSavedServer)?.effectiveName |
 	return confirmAction({
 		title: words('settings.sign_out_confirm', { values }),
 		body: words('shell.you.sign_out_body', { values }),
-		confirm: words('settings.tabs.logout')
+		confirm: words('settings.tabs.logout'),
+		// The question opens on Cancel: a second Enter after "/logout" must not sign out.
+		danger: true
 	});
 }

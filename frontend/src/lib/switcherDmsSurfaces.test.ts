@@ -109,7 +109,7 @@ describe('DM conversations: truthful privacy, no raw errors, no jargon', () => {
 
 	test('"Request payment" from the People list is taken up by the conversation in the middle', () => {
 		const view = read('../lib/components/DmConversationView.svelte');
-		expect(view).toMatch(/takePaymentLaunch\(paymentLaunchStep\(\$pendingConversationPaymentLaunch, isGroup \? null : otherUser, \$paymentAccessStore\)\)/);
+		expect(view).toMatch(/askForMoney\(\$pendingConversationPaymentLaunch, isGroup \? null : otherUser\)/);
 		expect(read('../lib/components/MainLayout.svelte')).toMatch(/<DmConversationView context="center"[^>]*on:openSettings=/);
 	});
 

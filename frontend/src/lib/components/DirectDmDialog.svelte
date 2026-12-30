@@ -13,6 +13,7 @@
 	import BaseModal from './BaseModal.svelte';
 	import Icon from './ui/Icon.svelte';
 	import { connected } from '$lib/socketConnectionState';
+	import { filterOutgoing } from '$lib/outgoingFilter';
 	import {
 		DIRECT_MESSAGE_MAX_CHARS,
 		acceptDirectOffer,
@@ -95,9 +96,9 @@
 	}
 
 	async function send(): Promise<void> {
-		const text = draft;
-		if (!text.trim() || tooLong) return;
-		if (await sendDirectMessage(text)) draft = '';
+		if (!draft.trim() || tooLong) return;
+		const text = filterOutgoing(draft);
+		if (text !== null && await sendDirectMessage(text)) draft = '';
 	}
 
 	function composerKey(event: KeyboardEvent): void {

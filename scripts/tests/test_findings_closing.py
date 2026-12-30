@@ -13,7 +13,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 RESULTS = ROOT / "docs/audits/evidence/2026-12-authz/results"
 REPORT = ROOT / "docs/audits/2026-12-24-audit-closing.md"
 LABELS = {"confirmed", "owner-question", "unverified", "inaccurate"}
-ENDS = {"closed", "repaired", "rule", "waits-for-owner", "never-true"}
+# "taken-out": the part of Wabi it was about is gone, so no test can hold it.
+ENDS = {"closed", "repaired", "rule", "waits-for-owner", "never-true", "taken-out"}
 
 
 def places_of_tests():
@@ -50,6 +51,8 @@ class FindingsClosing(unittest.TestCase):
                 self.assertTrue(row["proof"].strip())
                 if row["end"] in ("closed", "repaired"):
                     self.assertTrue(row["test"], "no test holds it")
+                    self.assertTrue(row["commit"], "no commit is named")
+                if row["end"] == "taken-out":
                     self.assertTrue(row["commit"], "no commit is named")
                 if row["end"] == "waits-for-owner":
                     self.assertTrue(row["question"].endswith("?"))

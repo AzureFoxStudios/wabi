@@ -1,5 +1,7 @@
 # Geographic room-load observer regression — October 2
 
+> Some records named here went with the take-over code on 30 December 2026. They are under the git tag `takeover-code-2026-12-30`.
+
 **Current result:** 18 single-room and 24 many-room in-memory checks pass with
 zero failures. The isolated runner also passes both file groups; these counts
 are not additive. This changes
@@ -11,7 +13,7 @@ The earlier canary matched deliveries and acknowledgments by the test's
 canonical identity. Four new fixtures reproduced false `PASS` receipts for
 wrong-room delivery, wrong-room acknowledgment, two distinct sends receiving
 one canonical ID, and altered delivered text. The preserved
-[before receipt](geographic-2026-10-02/room-load-observer-before.json) records
+before receipt records
 the actual four passing/four failing tests and exact source hashes.
 
 The observer now checks the correlated envelope's room, nonempty string IDs,
@@ -26,7 +28,7 @@ Valid delivery-before-ack and ack-before-delivery both pass. Wrong-room events,
 changed bodies, empty/nonstring IDs, wrong message type, mismatched identities,
 duplicate deliveries/acknowledgments, and missing/changed retained history
 refuse. The existing resource/schedule, percentile and pre-aborted cleanup
-checks remain covered. The [acceptance receipt](geographic-2026-10-02/room-load-observer-acceptance.json)
+checks remain covered. The acceptance receipt
 records the actual command, 17/0 result, unchanged source hashes and compressed
 log digest. These tiny fake-transport checks ran during the thermal build hold;
 they opened no sockets and started no compiler or network workload.
@@ -84,7 +86,7 @@ accumulate credit for a later catch-up burst. Each room still waits for every
 expected delivery before sending again, so requested rate remains a ceiling;
 it is not a sustained-throughput claim or a hot-room stress generator.
 
-The [current exact receipt](geographic-2026-10-02/rooms-load-acceptance2.json)
+The current exact receipt
 records frozen hashes of all three scripts, actual direct 18/0 and 24/0 runs,
 the successful isolated two-file run, and compressed log digest. Positive
 fixtures cover two and four rooms. A deliberately stalled room also leaves

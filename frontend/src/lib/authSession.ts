@@ -20,7 +20,20 @@ export function persistRememberedAuthAfterRefresh(serverUrl: string): void {
 		setPersistentAuthToken(getAuthToken(serverUrl), serverUrl);
 		return;
 	}
-	if (browser && !isTauriLikeRuntime() && ownRememberedToken(serverUrl)) {
+	if (isTauriLikeRuntime()) {
+		// A saved server that is not the open one is renewed too, and nothing on this page has asked
+		// the store about it yet.
+		const generation = authSessionGeneration(scope);
+		const renewed = getAuthToken(scope);
+		void import('./nativeAuthPersistence')
+			.then(({ keepRenewalIfRemembered }) => {
+				// Signed out, or in again, in the meantime: what was asked for then stands.
+				if (authSessionGeneration(scope) === generation && getAuthToken(scope) === renewed) return keepRenewalIfRemembered(scope);
+			})
+			.catch((error) => console.warn('[auth] Native remember-me storage unavailable:', error));
+		return;
+	}
+	if (browser && ownRememberedToken(serverUrl)) {
 		setPersistentAuthToken(getAuthToken(serverUrl), serverUrl);
 	}
 }
@@ -84,7 +97,7 @@ function signInIdOf(claims: { jti?: unknown } | null): string | null {
  * belong to somebody else, or to a second sign-in. Tokens that do not say whose they are count as
  * the same, as they always did.
  */
-function sameSignIn(a: string, b: string): boolean {
+export function sameSignIn(a: string, b: string): boolean {
 	if (a === b) return true;
 	const [first, second] = [tokenClaims(a), tokenClaims(b)];
 	const [firstId, secondId] = [signInIdOf(first), signInIdOf(second)];

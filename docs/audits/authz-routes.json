@@ -2930,41 +2930,6 @@
   },
   {
    "method": "POST",
-   "path": "/standby/promote",
-   "handler": "manual_promote_stub",
-   "source": "core/crates/wabi-server/src/api/standby.rs",
-   "gate": null
-  },
-  {
-   "method": "POST",
-   "path": "/standby/snapshots",
-   "handler": "receive_snapshot",
-   "source": "core/crates/wabi-server/src/api/standby.rs",
-   "gate": null
-  },
-  {
-   "method": "POST",
-   "path": "/standby/snapshots/export",
-   "handler": "export_snapshot",
-   "source": "core/crates/wabi-server/src/api/standby.rs",
-   "gate": null
-  },
-  {
-   "method": "POST",
-   "path": "/standby/snapshots/import",
-   "handler": "manual_import_stub",
-   "source": "core/crates/wabi-server/src/api/standby.rs",
-   "gate": null
-  },
-  {
-   "method": "GET",
-   "path": "/standby/status",
-   "handler": "status",
-   "source": "core/crates/wabi-server/src/api/standby.rs",
-   "gate": null
-  },
-  {
-   "method": "POST",
    "path": "/steam/achievements",
    "handler": "super::achievements::list",
    "source": "core/crates/wabi-server/src/api/steam.rs",
@@ -3025,27 +2990,6 @@
    "handler": "unlink",
    "source": "core/crates/wabi-server/src/api/steam.rs",
    "gate": null
-  },
-  {
-   "method": "POST",
-   "path": "/sync/pull",
-   "handler": "handle_pull",
-   "source": "core/crates/wabi-server/src/api/sync.rs",
-   "gate": "env:WABIDB_EXPERIMENTAL_REPLICATION"
-  },
-  {
-   "method": "POST",
-   "path": "/sync/push",
-   "handler": "handle_push",
-   "source": "core/crates/wabi-server/src/api/sync.rs",
-   "gate": "env:WABIDB_EXPERIMENTAL_REPLICATION"
-  },
-  {
-   "method": "GET",
-   "path": "/sync/status",
-   "handler": "handle_status",
-   "source": "core/crates/wabi-server/src/api/sync.rs",
-   "gate": "env:WABIDB_EXPERIMENTAL_REPLICATION"
   },
   {
    "method": "GET",

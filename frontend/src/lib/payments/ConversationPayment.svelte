@@ -10,6 +10,7 @@
 <script lang="ts">
 	import { _ } from '$lib/i18n';
 	import { toast } from '$lib/toast';
+	import { loadPaymentSheet } from './loadSheet';
 
 	let { channelId, label, kind, onManageConnections }: {
 		channelId: string;
@@ -26,7 +27,7 @@
 
 	export async function show(next: PaymentPrefill = {}): Promise<void> {
 		try {
-			Sheet ??= (await import('./PaymentSheet.svelte')).default;
+			Sheet ??= await loadPaymentSheet();
 		} catch (error) {
 			console.warn('[Payments] the sheet did not load:', error);
 			toast($_('payment_sheet.not_loaded'), { tone: 'warning' });

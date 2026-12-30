@@ -1,5 +1,6 @@
 // A whiteboard while the connection goes away and comes back: what is drawn meanwhile stays on screen, is
-// saved on top of what somebody else drew in between, and does not bring back what they erased.
+// saved on top of what somebody else drew in between, and does not bring back what they erased. Where each of them
+// looks stays theirs through all of it.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { startApp } from './signed-in-page.mjs';
@@ -8,10 +9,10 @@ import { openWorkspace, skipOwnerSetup, WORKSPACES } from './smoke-shell.mjs';
 const app = await startApp(chromium);
 const board = (page) => page.evaluate(async () => {
 	const { boardStore } = await import('/src/lib/whiteboard/boardStore.ts');
-	const { elements, layers } = boardStore.getSnapshotDocument();
+	const { elements, layers, version } = boardStore.getSnapshotDocument();
 	let unsaved;
 	boardStore.subscribe((state) => { unsaved = state.isDirty; })();
-	return { ids: elements.map(({ id }) => id), painted: layers.filter(({ mode, assetUrl }) => mode === 'raster' && assetUrl).length, unsaved };
+	return { ids: elements.map(({ id }) => id), painted: layers.filter(({ mode, assetUrl }) => mode === 'raster' && assetUrl).length, unsaved, version };
 });
 const until = async (page, wanted, message) => {
 	for (let attempt = 0; attempt < 100; attempt++) {
@@ -35,6 +36,17 @@ const draw = async (page, x, y) => {
 	const { ids } = await until(page, ({ ids }) => ids.length > before.length, 'a stroke is on the board');
 	return ids.find((id) => !before.includes(id));
 };
+const HERS = { x: 40, y: 30, zoom: 1.25 }, HIS = { x: -50, y: 60, zoom: 0.8 };
+const lookAt = (page, viewport) => page.evaluate(async (to) => (await import('/src/lib/whiteboard/boardStore.ts')).boardStore.setViewport(to), viewport);
+const place = (page) => page.evaluate(async () => {
+	const { boardStore } = await import('/src/lib/whiteboard/boardStore.ts');
+	return boardStore.getSnapshotDocument().viewport;
+});
+/** Whether something lies over the board: with nothing selected or begun that is somebody else's arrow. */
+const arrow = (page, there) => page.waitForFunction((there) => {
+	const canvas = document.querySelector('.whiteboard-stage .interaction-layer');
+	return there === canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some((value) => value > 0);
+}, there, { polling: 200 });
 const setConnected = async (page, on) => {
 	await page.context().setOffline(!on);
 	if (!on) await page.evaluate(async () => (await import('/src/lib/socket-manager.ts')).getSocket().io.engine.close());
@@ -50,9 +62,17 @@ try {
 		await page.getByText('Joining board').waitFor({ state: 'detached' });
 		await page.evaluate(async () => (await import('/src/lib/whiteboard/boardStore.ts')).boardStore.setTool('pen'));
 	}
+	await lookAt(ann, HERS);
+	await lookAt(ben, HIS);
 	const stays = await draw(ann, 300, 200), erased = await draw(ann, 300, 300);
 	await until(ben, ({ ids }) => ids.includes(stays) && ids.includes(erased), 'the other sees both');
-	await until(ann, ({ unsaved }) => !unsaved, 'both are saved');
+	// Her arrow is there while she moves and goes when she rests. She is still counted.
+	await arrow(ben, true);
+	await arrow(ben, false);
+	await ben.getByText('2 active', { exact: true }).waitFor();
+	const { version } = await until(ann, ({ unsaved }) => !unsaved, 'both are saved');
+	await until(ben, (now) => now.version === version, 'the saved board has reached the other');
+	assert.deepEqual(await place(ben), HIS, 'her save did not move him');
 
 	await setConnected(ann, false);
 	const notice = ann.locator('.wb-notice');
@@ -72,11 +92,13 @@ try {
 	await until(ben, complete, 'the other has it too');
 	await notice.waitFor({ state: 'detached' });
 	await app.picture(ann, 'whiteboard-back');
+	assert.deepEqual([await place(ann), await place(ben)], [HERS, HIS], 'saves of both and a lost connection moved nobody');
 
 	// The server has it: a new page shows the same.
 	await ben.reload();
 	await openWorkspace(ben, WORKSPACES.whiteboard);
 	await until(ben, complete, 'after opening the app again');
+	await lookAt(ben, HIS);
 
 	// The server starts again while somebody draws, who then goes to the chat before it is back.
 	await app.server.restart(async () => {
@@ -86,8 +108,12 @@ try {
 		await openWorkspace(ann, WORKSPACES.chat);
 	});
 	await until(ben, complete, 'saved although the board was left');
+	everything.push(await draw(ben, 200, 350));
+	everything.sort();
+	await until(ben, complete, 'and he goes on, looking elsewhere');
 	await openWorkspace(ann, WORKSPACES.whiteboard);
 	await until(ann, complete, 'and there on opening the board again');
+	assert.deepEqual(await place(ann), HERS, 'she is where she was before she went to the chat');
 
 	// A painted layer is a picture; one that could not be sent goes when the connection is back.
 	await setConnected(ann, false);

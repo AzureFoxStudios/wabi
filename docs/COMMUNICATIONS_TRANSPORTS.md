@@ -34,7 +34,7 @@ Do not describe Wabi as replacing the Internet, creating worldwide coverage, or 
 - The normal Wabi shape is one Authority owning community identity, permissions, and durable state. Clients may switch between independent Authorities; they do not federate.
 - Voice, video, and screensharing use Wabi's existing browser calling stack and optional media helpers. Physical-device/network acceptance is still a project-status item.
 - The working-tree Service Access feature is an authenticated TCP gateway for explicitly registered services. It does not provide UDP, arbitrary network routing, SMS, SIP, or radio bridging.
-- WabiDB replication and warm standby remain experimental. Do not use them as the foundation for phone-to-phone message sync or describe them as mesh/failover.
+- One server holds the state. Nothing copies its database to a phone or to another server.
 
 See [Networking Model](NETWORKING.md), [Calling Transport Architecture](architecture/CALLING_TRANSPORT_ARCHITECTURE.md), [Service Access](features/SERVICE_ACCESS.md), and [Project Status](PROJECT_STATUS.md).
 

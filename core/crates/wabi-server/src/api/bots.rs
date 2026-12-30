@@ -50,8 +50,9 @@ use crate::state::{AiTalkPolicy, AppState};
 use wabidb::engine::wabi_store::WabiStore;
 use wabidb::projections::messages::FileAttachmentRecord;
 
-/// The canonical username for the Hermes service bot.
-/// Auto-registered on startup so cron / deliveries can emit as this bot.
+/// The bot account every server made for itself at its first start until December 2026.
+/// Nothing used it, so a new server starts without one. Servers from before keep theirs,
+/// and on every server the name and its look-alikes stay closed (`is_service_bot_name`).
 pub const HERMES_BOT_USERNAME: &str = "hermes-bot";
 
 pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
@@ -147,7 +148,7 @@ async fn handle_create(
     if username.is_empty() {
         return Err(AppError::BadRequest("Bot username cannot be empty".into()));
     }
-    if state.wdb.get_user_by_username(&username).await?.is_some() {
+    if wabidb::projections::users::is_service_bot_name(&username) || state.wdb.get_user_by_username(&username).await?.is_some() {
         return Err(AppError::BadRequest("Username already taken".into()));
     }
 
@@ -1006,49 +1007,6 @@ async fn report_flag(state: &AppState, flag: Option<SafetyRule>, channel_id: &st
     let Some(rule) = flag else { return Ok(()) };
     super::server_center::record_safety_flag(state, channel_id, message_id, bot as i64, name, &rule).await
         .map_err(|error| AppError::Internal(format!("Message {message_id} was saved, but its safety flag could not be recorded: {error}")))
-}
-
-/// Ensure the Hermes service bot exists and return its token.
-/// Called once on startup; idempotent if the bot already exists.
-pub async fn ensure_hermes_bot(state: &AppState) -> Result<String> {
-    // Check if a bot with username "hermes-bot" already exists.
-    if let Ok(Some(user)) = state.wdb.get_user_by_username(HERMES_BOT_USERNAME).await {
-        // Verify it's registered as a bot in the registry; if not, re-create
-        // the token record.
-        if state.bot_registry.is_bot(user.user_id).await {
-            // Token is one-shot at creation; store in memory for internal use.
-            // The token is never exposed via API — only the server process uses it.
-            tracing::info!(
-                "[bot:hermes] bot account already exists (id={})",
-                user.user_id
-            );
-            return Ok(format!("user-{}", user.user_id));
-        }
-    }
-    // No existing bot — create one via the registry.
-    let dummy_password = bcrypt::hash(&uuid::Uuid::new_v4().to_string(), bcrypt::DEFAULT_COST)
-        .map_err(|e| AppError::Internal(format!("bcrypt error: {e}")))?;
-    // Claiming a name waits for GRANTS, as registration does.
-    let grants_guard = super::invites::GRANTS.lock().await;
-    state.sync_name_rule().await;
-    let user_id = state
-        .wdb
-        .create_user(
-            HERMES_BOT_USERNAME,
-            Some(&HERMES_BOT_USERNAME.to_lowercase()),
-            &dummy_password,
-        )
-        .await
-        .map_err(|e| AppError::Internal(format!("create_user failed: {e}")))?;
-    drop(grants_guard);
-    state.member_ais.forget_reused(user_id);
-    let (_token, _) = first_key(state, user_id).await?;
-    state.bot_policy.record(AuditEvent::new(user_id, "created")).await;
-    tracing::info!(
-        "[bot:hermes] registered hermes-bot account (id={})",
-        user_id
-    );
-    Ok(format!("user-{}", user_id))
 }
 
 /// A member's AI does not say what the server's word filters stop the member

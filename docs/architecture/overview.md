@@ -33,7 +33,7 @@ socket.io ────┤→ WabiStore trait (WdbAdapter) → CommandCommit → 
 
 ### REST API — verified nest list (`src/api/routes.rs`)
 
-`/public /setup /auth /bot /user /friends /following /channels /messages /upload /albums /wiki /forum /gallery /incidents /calls /admin /payments /nodes /blobs /mesh /operator /addons /places /emoji /steam /media /jobs /standby /sync /whiteboard /lan /media-turn`
+`/public /setup /auth /bot /user /friends /following /channels /messages /upload /albums /wiki /forum /gallery /incidents /calls /admin /payments /nodes /blobs /mesh /operator /addons /places /emoji /steam /media /jobs /whiteboard /lan /media-turn`
 
 Each group is a module with a `routes()` → `axum::Router`, declared in `api/mod.rs`, nested in `api/routes.rs`. Handlers extract `State<Arc<AppState>>`; `state.wdb` is the `Arc<WdbAdapter>`.
 
@@ -166,10 +166,9 @@ The question before a delete says this in short, with the number of rooms at eve
 
 `crates/wabi-core` defines the wire types; `cargo test -p wabi-core --features ts` runs ts-rs codegen → `packages/wabi-protocol/src/generated/*.ts` (consumed by the frontend). **The regen STRIPS manual edits** — follow `AGENTS.md` for the existing `position`/`parentId` compatibility additions in `ChannelView.ts`. `Category` and `Lore` are native Rust variants now; do not manually re-add them to `ChannelType.ts`. Parallel workers doing `git checkout`/stash in the shared workdir can silently wipe uncommitted changes — re-verify `git diff` before relying on prior patches.
 
-## 9. Replication / standby / mesh (brief)
+## 9. Several computers (brief)
 
-- **Replication** (experimental, not HA; `docs/PROJECT_STATUS.md`): a `SyncTransport` trait and a `/api/v1/sync/*` REST group, gated by `WABIDB_EXPERIMENTAL_REPLICATION`. With the gate off the Authority does not mount the sync routes at all (read `core/crates/wabi-server/src/api/routes.rs`: `router.nest("/sync", ...)` runs only when `experimental_replication_enabled()` is true); no test covers that. With it on, each route's guard answers 503 or 401 for a missing or wrong `WABI_SYNC_TOKEN` (test: `core/crates/wabi-server/src/api/sync.rs::tests::sync_api_requires_experimental_mode_and_exact_token`, which calls `sync_token_guard_with` with the gate passed in as a boolean, so it does not read the environment variable; the variable is read by `sync_token_guard` in the same file. The helper also answers 503 "experimental sync is disabled" when that boolean is false). Outbound sync requests are refused without the gate and a token (test: `core/crates/wabi-server/src/replication_transport.rs::tests::replication_requests_require_explicit_experimental_opt_in_and_sync_token`, which also passes the gate as a boolean). No test calls the Authority's sync routes with the variable set. `core/crates/wabi-server/tests/db_replica_process_contract.rs` does set it, but it talks to the separate `wabi-db-replica-dev` binary's `/api/v1/sync/status`. Separately, the engine refuses to open with a replication config and no transport, before creating any data (test: `core/crates/wabidb/src/tests/integration.rs::configured_replication_refuses_missing_transport_before_creating_data`; that test does not involve the environment variable). The `SyncWorker` type was removed in PR 302.
-- **Standby**: `/standby` receives snapshots for warm-standby nodes.
+- **No copying between servers, no take-over.** One Authority holds the state. The experiment that copied the database to another computer was taken out on 30 December 2026 (git tag `takeover-code-2026-12-30`).
 - **Mesh**: `/mesh` multi-node coordination; `core/addons/mesh/backend` is a workspace addon. Helper nodes via `/nodes`; media via `/media` + `/media-turn` (SFU assignment).
 
 ### Optional Project worker coordination (development candidate)

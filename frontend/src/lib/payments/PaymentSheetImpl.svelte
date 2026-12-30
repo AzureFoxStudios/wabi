@@ -20,6 +20,7 @@
 		type PaymentActionResult
 	} from '$lib/payments/paymentSheetActions';
 	import {
+		amountForRoute,
 		buildRoutePresets,
 		isMethodEligibleForDraft,
 		isRecord,
@@ -90,7 +91,10 @@
 	let providers = $state<PaymentProviderCapability[]>([]);
 	let selectedProviderId = $state('');
 	let selectedMethodId = $state('');
-	let amountInput = $state('100.00');
+	const FIRST_SUGGESTION = '100.00';
+	let amountInput = $state(FIRST_SUGGESTION);
+	/** What this sheet put into the amount field by itself. */
+	let suggestedAmount = FIRST_SUGGESTION;
 	let currency = $state('');
 	let countryCode = $state('');
 	let channelId = $state('');
@@ -193,21 +197,12 @@
 	}
 
 	function applyRoutePresetInternal(preset: RoutePreset, persistPreference: boolean): void {
-		const currentAmount = String(amountInput || '').trim();
-		const currentRouteDefault = String(selectedRoutePreset?.defaultAmountInput || '').trim();
 		selectedProviderId = preset.providerId;
 		selectedMethodId = preset.methodId;
 		countryCode = preset.countryCode;
 		currency = preset.currency;
-		if (
-			(!currentAmount ||
-				currentAmount === currentRouteDefault ||
-				currentAmount === '100.00' ||
-				currentAmount === '10.00') &&
-			preset.defaultAmountInput
-		) {
-			amountInput = preset.defaultAmountInput;
-		}
+		const amount = amountForRoute(amountInput, suggestedAmount, preset);
+		if (amount !== amountInput) suggestedAmount = amountInput = amount;
 		showAdvancedRouting = false;
 		if (persistPreference) {
 			persistPreferredRouteKey(preset.key);
@@ -265,7 +260,7 @@
 	}
 
 	function resetDraftState(): void {
-		amountInput = '100.00';
+		suggestedAmount = amountInput = FIRST_SUGGESTION;
 		currency = '';
 		countryCode = '';
 		channelId = defaultChannelId?.trim() || '';
@@ -293,7 +288,10 @@
 		const nextProviderId = normalizePrefillValue(initialProviderId);
 		const nextMethodId = normalizePrefillValue(initialMethodId);
 
-		if (nextAmount !== null) amountInput = nextAmount;
+		if (nextAmount !== null) {
+			amountInput = nextAmount;
+			suggestedAmount = '';
+		}
 		if (nextCurrency !== null) currency = nextCurrency.toUpperCase();
 		if (nextCountryCode !== null) countryCode = nextCountryCode.toUpperCase();
 		if (nextDescription !== null) {
@@ -420,13 +418,13 @@
 			actionError = accessStatus.reason || 'Your account cannot create payments on this server.';
 			return;
 		}
-		if (!selectedProviderId || !selectedMethodId) {
-			actionError = 'No payment method is currently available for this amount and provider.';
-			return;
-		}
 		const amountMinor = parseAmountMinor(amountInput);
 		if (amountMinor <= 0) {
 			actionError = 'Enter a valid amount.';
+			return;
+		}
+		if (!selectedProviderId || !selectedMethodId) {
+			actionError = 'No payment method is currently available for this amount and provider.';
 			return;
 		}
 		const normalizedCurrency = currency.trim().toUpperCase();
@@ -582,6 +580,7 @@
 	onClose={handleClose}
 	{overlayZIndex}
 	{defaultTargetLabel}
+	privateTarget={defaultTargetKind === 'dm' || defaultTargetKind === 'group'}
 	bind:channelId
 	{loadingProviders}
 	{providersLoaded}

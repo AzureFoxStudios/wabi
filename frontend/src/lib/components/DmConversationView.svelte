@@ -59,14 +59,14 @@
   import { channelPins, pinnedIn } from '$lib/channelPins';
   import PinnedMessagesModal from './PinnedMessagesModal.svelte';
   import ConversationPayment, { type PaymentPrefill } from '$lib/payments/ConversationPayment.svelte';
-  import { paymentAccessStore, refreshPaymentAccess } from '$lib/payments/paymentAccessStore';
-  import { clearConversationPaymentLaunch, paymentLaunchStep, pendingConversationPaymentLaunch } from '$lib/payments/paymentLaunch';
+  import { askPaymentAccess, paymentAccessStore, paymentRefusalKey } from '$lib/payments/paymentAccessStore';
+  import { doesConversationPaymentLaunchMatch, pendingConversationPaymentLaunch, takeConversationPaymentLaunch, type PendingConversationPaymentLaunch } from '$lib/payments/paymentLaunch';
   import type { Channel, Message, User } from '$lib/socket-types';
   import { resolveDmOtherUser } from '$lib/dmConversations';
   import { groupRecipientSummary, livePresenceForUser, missingDeviceParticipantLabel } from '$lib/dmPresentation';
   import { mediaUrl } from '$lib/mediaUrl';
   import ProfileMedia from './ProfileMedia.svelte';
-  import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, prepareNewConversationEncryption, rekeyE2ee, turnOnE2ee } from '$lib/dm/dmE2eeState';
+  import { cachedE2eeStatus, chooseServerReadable, e2eeStatusRevision, prepareNewConversationEncryption, rekeyE2ee, turnOnE2ee, whyNoKeyHere, worthAnotherLook } from '$lib/dm/dmE2eeState';
   import { changeConversation, conversationsChanging } from '$lib/dm/dmE2eeBusy';
   import { aiAccountsToLeaveOut, aiAccountsWithoutKey, peopleWaitedFor } from '$lib/dm/aiAccountsInEncryption';
   import { confirmAction } from '$lib/confirm';
@@ -253,37 +253,38 @@
     closedRevision += 1;
   }
   // The pause itself says that the check failed: no second notice, and no chip that is still checking.
-  $: checkFailed = sendGate?.kind === 'checking' && e2eeError?.action === 'check' ? e2eeError : null;
+  $: checkFailed = noKeyError ?? (e2eeError?.action === 'check' && sendGate?.kind === 'checking' ? e2eeError : null);
   $: errorNotice = Boolean(e2eeError && !checkFailed);
   $: dmNotice = (errorNotice ? 'error'
     : canTalkDirectly && noticeOpen(channelId, 'direct', closedRevision) ? 'direct'
     : 'albums') as DmNotice;
 
   $: e2eeEnabled = !!e2eeStatus?.enabled;
-  $: sendGate = dmSendGate(e2eeStatus, missingDeviceLabel, aiWords);
+  // A device that was refused a key: what needs one stays shut here and says why, everything else is open.
+  $: noKey = whyNoKeyHere($e2eeStatusRevision);
+  $: noKeyError = noKey && (e2eeStatus?.enabled || e2eeStatus?.pendingDefault) ? dmEncryptionError('check', noKey) : null;
+  $: sendGate = noKey && e2eeStatus?.enabled ? dmSendGate(null) : dmSendGate(e2eeStatus, missingDeviceLabel, aiWords);
   // Standing choices (dm/dmSendPreferences.ts) that settle a pause without a click: one attempt
   // per conversation state, and a failure leaves the gate and its button in place.
   const autoGateTried = new Set<string>();
   function settleGateAutomatically(status: E2eeRoomStatus | null, busy: boolean, autoUpdateKeys: boolean, readableByDefault: boolean): void {
     if (!status || !channelId || busy) return;
     const action = automaticGateAction(status, { autoUpdateKeys, readableByDefault });
-    if (!action) return;
+    if (!action || (action === 'rekey' && whyNoKeyHere())) return;
     const key = automaticGateKey(channelId, action, status);
     if (autoGateTried.has(key)) return;
     autoGateTried.add(key);
     if (action === 'rekey') {
-      void updateEncryptionKeys().then((ran) => { if (ran && !e2eeError) showToast($_('dmconv.keys_updated'), 'info'); });
+      void updateEncryptionKeys().then((updated) => { if (updated) showToast($_('dmconv.keys_updated'), 'info'); });
     } else {
       void useServerReadable();
     }
   }
-  // The side panel can show this conversation too: what it learned or changed counts here as well.
+  // The side panel can show this conversation too: what it changed counts here as well. The first word is
+  // this view's own check, because only that one gives this device a key and turns encryption on. Until
+  // then the message field would open for a conversation that is about to be encrypted.
   $: sharedStatus = channelId && statusChannelId === channelId && $e2eeStatusRevision ? cachedE2eeStatus(channelId) : null;
-  $: if (sharedStatus) e2eeStatus = sharedStatus;
-  $: forgetFailedCheck(sharedStatus);
-  function forgetFailedCheck(known: E2eeRoomStatus | null): void {
-    if (known && e2eeError?.action === 'check') e2eeError = null;
-  }
+  $: if (sharedStatus && e2eeStatus && e2eeStatus !== sharedStatus) e2eeStatus = sharedStatus;
   $: settleGateAutomatically(statusChannelId === channelId ? e2eeStatus : null, e2eeBusy, $dmAutoUpdateKeys, $dmReadableByDefault);
 
   // An older server-readable room (or one this member chose server-readable) whose devices are
@@ -317,8 +318,10 @@
       e2eeStatus = null;
       return;
     }
-    statusChannelId = targetChannelId;
-    e2eeStatus = cachedE2eeStatus(targetChannelId) ?? null;
+    if (statusChannelId !== targetChannelId || e2eeStatus) {
+      statusChannelId = targetChannelId;
+      e2eeStatus = cachedE2eeStatus(targetChannelId) ?? null;
+    }
     e2eeChecking = true;
     try {
       const status = await prepareNewConversationEncryption(targetChannelId);
@@ -347,18 +350,21 @@
     });
   }
 
+  /** Says whether the conversation on screen has new keys now. */
   async function updateEncryptionKeys(): Promise<boolean> {
-    return changeConversation(channelId, async (targetChannelId) => {
+    let updated = false;
+    await changeConversation(channelId, async (targetChannelId) => {
       e2eeError = null;
       try {
         const status = await rekeyE2ee(targetChannelId);
         if (channelId !== targetChannelId) return;
-        if (status) e2eeStatus = status;
+        if (status) { e2eeStatus = status; updated = true; }
         else e2eeError = failed('rekey', null);
       } catch (error) {
         if (channelId === targetChannelId) e2eeError = failed('rekey', error);
       }
     });
+    return updated;
   }
 
   /** The button in the header: with an AI account here the person first reads what it loses. */
@@ -443,7 +449,7 @@
     bindSocket();
     const poll = window.setInterval(() => {
       bindSocket();
-      if (channelId && e2eeStatus && !e2eeStatus.enabled && !e2eeStatus.serverReadableSelected && !e2eeChecking && !e2eeBusy) void loadE2eeStatus(channelId);
+      if (channelId && worthAnotherLook(e2eeStatus, noKey) && !e2eeChecking && !e2eeBusy) void loadE2eeStatus(channelId);
     }, 5000);
     return () => {
       document.removeEventListener('visibilitychange', markVisibleMessagesRead);
@@ -562,17 +568,15 @@
   let paymentSheet: ConversationPayment;
   const openPaymentSheet = (prefill: PaymentPrefill = {}) => void paymentSheet?.show(prefill);
   $: paymentButtonEnabled = Boolean($currentUser?.dbUserId) && $paymentAccessStore.canCreate;
-  // Asked at most once a session: a channel has usually asked already.
-  $: if ($currentUser?.dbUserId && !$paymentAccessStore.loaded) void refreshPaymentAccess();
-  $: void takePaymentLaunch(paymentLaunchStep($pendingConversationPaymentLaunch, isGroup ? null : otherUser, $paymentAccessStore));
-  async function takePaymentLaunch(step: ReturnType<typeof paymentLaunchStep>): Promise<void> {
-    if (step === 'none' || step === 'wait') return;
-    clearConversationPaymentLaunch();
-    if (step === 'refuse') showToast($_('payment_sheet.cannot_create'), 'warning');
-    if (step !== 'open') return;
-    // The sheet of this conversation, not of the one that was here a moment ago.
+  $: void askForMoney($pendingConversationPaymentLaunch, isGroup ? null : otherUser);
+  async function askForMoney(launch: PendingConversationPaymentLaunch | null, user: User | null): Promise<void> {
+    if (!takeConversationPaymentLaunch(launch, user)) return;
+    const refusal = paymentRefusalKey(await askPaymentAccess());
     await tick();
-    openPaymentSheet();
+    // The answer can take a while: the form opens in the chat with this person or not at all.
+    if (isGroup || !doesConversationPaymentLaunchMatch(launch, otherUser)) return;
+    if (refusal) showToast($_(refusal), 'warning');
+    else openPaymentSheet();
   }
 
   // Phones keep one bar: row B's tools and the calls move into ⋯.

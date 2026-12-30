@@ -3,7 +3,12 @@
  * error, never says "E2EE", and never makes a claim the contract forbids (§9.2).
  */
 import { expect, test } from 'bun:test';
-import { encryptionFailureText } from './e2eeSendFailure';
+import { addMessages, init } from 'svelte-i18n';
+import { deviceGetsNoKey, encryptionFailureText } from './e2eeSendFailure';
+import en from './i18n/locales/en.json';
+
+addMessages('en', en as never);
+init({ fallbackLocale: 'en', initialLocale: 'en' });
 
 // Every error e2ee.ts can throw on the send or edit path, word for word.
 const THROWN = [
@@ -20,7 +25,8 @@ const THROWN = [
 	'A new participant device needs verification before Wabi can rotate this room key.',
 	'Room-key signature verification failed. Wabi refused the key.',
 	'Invalid E2EE room key length.',
-	'E2EE request failed (429).'
+	'E2EE request failed (429).',
+	'E2EE devices are limited to 8 active devices per account'
 ];
 
 test('no thrown message is ever shown as it is, and none says E2EE', () => {
@@ -37,6 +43,7 @@ test('no thrown message is ever shown as it is, and none says E2EE', () => {
 
 test('each cause gets its own plain sentence', () => {
 	const say = (raw: string) => encryptionFailureText(new Error(raw), 'message');
+	expect(say(THROWN[0])).toContain('the address starts with http');
 	expect(say(THROWN[1])).toContain('registered account');
 	expect(say(THROWN[4])).toContain('Your session ended');
 	expect(say(THROWN[3])).toContain('can’t keep encryption keys');
@@ -46,5 +53,12 @@ test('each cause gets its own plain sentence', () => {
 	expect(say(THROWN[8])).toContain('A device in this conversation changed');
 	expect(say(THROWN[9])).toContain('A device in this conversation changed');
 	expect(say(THROWN[13])).toBe('This message couldn’t be sent with experimental encryption. Nothing was sent.');
+	expect(say(THROWN[14])).toBe('This device has no key yet: eight other devices of your account already have one, and that is the most. Remove one you no longer use in Settings › Privacy & security. Nothing was sent.');
 	expect(encryptionFailureText('not an error object', 'edit')).toBe('This edit couldn’t be saved with experimental encryption. The message was not changed.');
+});
+
+test('a device that gets no key is told from a line that dropped', () => {
+	const noKey = [THROWN[0], THROWN[3], THROWN[14]];
+	for (const raw of [...THROWN, 'Failed to fetch', 'The operation timed out.']) expect([raw, deviceGetsNoKey(new Error(raw))]).toEqual([raw, noKey.includes(raw)]);
+	expect(deviceGetsNoKey(undefined)).toBe(false);
 });

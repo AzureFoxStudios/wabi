@@ -15,7 +15,9 @@ const search = writable({ query: '', expanded: false });
 const me = writable<Record<string, unknown> | null>(null);
 const signOut = writable<(() => void) | null>(null);
 const showView = writable<((view: string) => void) | null>(null);
+const phone = writable(false);
 let ownWindow = false, sure = true, placeFound = true;
+let access = { canCreate: true, loaded: true, unanswered: false }, formLoads = true, asked = 0;
 let dmAnswer: { ok: boolean; channelId?: string; error?: string } = { ok: true, channelId: 'dm-1' };
 const rooms = [{ id: 'general', name: 'General', type: 'text' }, { id: 'garden', name: 'Garden Club', type: 'text' }, { id: 'dm-1', name: 'Mira', type: 'dm' }];
 const people = [{ id: 'user-2', dbUserId: 2, username: 'Mira', status: 'active' }];
@@ -24,9 +26,13 @@ mock.module('$lib/components/chat/ChatHeader.svelte', () => ({ chatSearch: searc
 mock.module('$lib/confirm', () => ({ confirmAction: async () => sure }));
 mock.module('$lib/detachedSession', () => ({ isDetachedWindow: () => ownWindow }));
 mock.module('$lib/directionsAssist', () => ({ pushLocalDirectionsCard: async (...args: string[]) => { if (placeFound) called('directions')(...args); return placeFound; } }));
-mock.module('$lib/layoutStoreStates', () => ({ isMobile: writable(false) }));
+mock.module('$lib/layoutStoreStates', () => ({ isMobile: phone }));
+mock.module('$lib/layoutStoreRightPanel', () => ({ closeRightPanel: called('sheet closed') }));
 mock.module('$lib/mapWorkspace', () => ({ openFullMapTab: called('map') }));
 mock.module('$lib/modelViewportTab', () => ({ openModelViewportSurface: called('3d') }));
+const paymentRefusalKey = (now: typeof access) => (now.canCreate ? null : now.loaded && !now.unanswered ? 'payment_sheet.cannot_create' : 'payment_sheet.access_unknown');
+mock.module('$lib/payments/paymentAccessStore', () => ({ askPaymentAccess: async () => { asked += 1; return access; }, paymentRefusalKey }));
+mock.module('$lib/payments/loadSheet', () => ({ loadPaymentSheet: async () => { if (!formLoads) throw new Error('error loading dynamically imported module'); } }));
 mock.module('$lib/plannerWorkspace', () => ({ openPlannerSurface: called('planner') }));
 mock.module('$lib/readerWorkspace', () => ({ openReaderSurface: called('reader') }));
 mock.module('$lib/scratchpadPanel', () => ({ openScratchpad: called('scratchpad') }));
@@ -46,12 +52,12 @@ const { plannerNewRequest } = await import('../business/plannerBoard');
 
 const pay = (prefill: unknown) => called('pay')(prefill);
 /** What the line does, or the words it is refused with. */
-async function run(line: string, channelId = 'general', openPaymentSheet: typeof pay | null = pay): Promise<string> {
+async function run(line: string, channelId = 'general'): Promise<string> {
 	calls = [];
 	const read = readRoomLine(line);
 	if (read?.kind !== 'run') throw new Error(`${line} is no command`);
 	try {
-		(await prepareRoomCommand(read, { channelId, openPaymentSheet }))();
+		await (await prepareRoomCommand(read, { channelId, openPaymentSheet: pay }))();
 	} catch (error) {
 		if (error instanceof CommandRefusal) return `refused: ${error.message}`;
 		throw error;
@@ -60,7 +66,8 @@ async function run(line: string, channelId = 'general', openPaymentSheet: typeof
 }
 
 beforeEach(() => {
-	ownWindow = false; sure = true; placeFound = true; dmAnswer = { ok: true, channelId: 'dm-1' };
+	access = { canCreate: true, loaded: true, unanswered: false }; formLoads = true; asked = 0;
+	ownWindow = false; sure = true; placeFound = true; phone.set(false); dmAnswer = { ok: true, channelId: 'dm-1' };
 	me.set({ id: 'user-1', dbUserId: 1, username: 'Kai', highestRole: 'owner', roles: ['owner'] });
 	stage.set({ channelId: 'general', searchable: true });
 	search.set({ query: '', expanded: false });
@@ -94,11 +101,20 @@ describe('where a command leads', () => {
 		expect(await run('/dm')).toBe('navigate {"preserveRightPanel":true,"view":"dm"}');
 	});
 
-	test('/pay opens the sheet filled in, and says so when this account cannot ask for money', async () => {
+	test('/pay opens the form filled in, and says so when this account cannot ask for money', async () => {
 		expect(await run('/pay 12,50 pizza')).toBe('pay {"amountInput":"12,50","description":"pizza"}');
-		expect(await run('/pay 5', 'general', null)).toBe('refused: Your account cannot create payments on this server.');
-		me.set({ id: 'guest-1' });
-		expect(await run('/pay 5', 'general', null)).toBe('refused: Sign in with a registered account to create payments.');
+		access = { canCreate: false, loaded: true, unanswered: false };
+		expect(await run('/pay 5')).toBe('refused: Your account cannot create payments on this server.');
+		me.set({ id: 'guest-1' }); asked = 0;
+		expect(await run('/pay 5')).toBe('refused: Sign in with a registered account to create payments.');
+		expect(asked).toBe(0);
+	});
+
+	test('/pay on a line that drops is no "you may not", and the words stay in the field', async () => {
+		access = { canCreate: false, loaded: true, unanswered: true };
+		expect(await run('/pay 5')).toBe("refused: Couldn't ask the server whether you may request payments. Try again.");
+		access = { canCreate: true, loaded: true, unanswered: false }; formLoads = false;
+		expect(await run('/pay 5')).toBe("refused: The payment form didn't load. Reload the page and try again.");
 	});
 
 	test('/search works in the channel in the middle only', async () => {
@@ -124,6 +140,15 @@ describe('where a command leads', () => {
 		expect(await run('/logout')).toBe('sign out');
 		sure = false;
 		expect(await run('/logout')).toBe('');
+	});
+
+	test('on a phone nothing opens behind the sheet the line was typed in', async () => {
+		for (const line of ['/map', '/todo', '/read', '/3d', '/business', '/mainchat']) {
+			expect([line, await run(line)]).toEqual([line, expect.not.stringContaining('sheet closed')]);
+			phone.set(true);
+			expect([line, await run(line)]).toEqual([line, expect.stringMatching(/^sheet closed, ./)]);
+			phone.set(false);
+		}
 	});
 
 	test('a window of its own has no center stage', async () => {

@@ -97,7 +97,7 @@ pub mod format;
 pub mod fuzz;
 pub mod maintenance;
 pub mod projections;
-pub mod replication;
+pub mod fingerprint;
 pub mod retention;
 pub mod sequencer;
 pub mod snapshots;

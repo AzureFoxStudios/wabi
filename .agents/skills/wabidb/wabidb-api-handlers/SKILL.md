@@ -227,8 +227,6 @@ The `?` operator converts `wabidb::error::WabiError` to `AppError` automatically
 | Mesh | — | `mesh.rs` | legacy, not mounted in `api/routes.rs`; not a production topology |
 | Media | `/media` | `media.rs` | SFU assignment |
 | Jobs | `/jobs` | `jobs.rs` | async job queue |
-| Standby | `/standby` | `standby.rs` | experimental warm standby; not a backup or HA path |
-| Sync | `/sync` | `sync.rs` | experimental replication, gated (`replication_transport.rs`, `WABIDB_EXPERIMENTAL_REPLICATION`); not HA |
 | LAN | `/lan` | `lan.rs` | local route tokens |
 
 ### Admin auth (headers-based)

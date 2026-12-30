@@ -1,5 +1,7 @@
 # Three-uplink bounded Wabi field check — 2026-10-01
 
+> Some records named here went with the take-over code on 30 December 2026. They are under the git tag `takeover-code-2026-12-30`.
+
 **Result:** PASS for the executed transport and bounded chat assertions.
 Main Wabi candidate; no merge, deployment, automatic recovery or capacity
 certification. Gates A–D remain open.
@@ -29,7 +31,7 @@ network protocol check, not an installed desktop, Tailcat or public-IP test.
 
 The existing real-Authority harness ran with six clients, twenty 512-byte
 messages, a two-message/second ceiling and a 90-second deadline. The
-[field receipt](geographic-2026-10-01/field-load-receipt.json) records:
+field receipt records:
 
 | Measurement | Result |
 |---|---:|
@@ -58,7 +60,7 @@ confirms the current Authority dependency; the test did not recover it.
 An independent loopback run using the **same frozen binary** also passed
 6/20/120 with zero missing/duplicate/mismatched IDs; acknowledgment p95 was
 18.60 ms and delivery p95 was 18.91 ms. Its
-[receipt](geographic-2026-10-01/frozen-local-load-receipt.json) is separate from
+receipt is separate from
 the physical-network evidence.
 
 ## Cleanup and outstanding work
@@ -68,7 +70,7 @@ zero remaining test processes on both remote computers, then removed both the
 old September 30 stages and fresh October 1 stages. Removed logical bytes were
 307,327,976 on Iyoku and 306,833,586 on Ronin; the recovered 153,260,768-byte
 local binary was removed too. Production installations, data and normal build
-outputs were preserved. See the [cleanup receipt](geographic-2026-10-01/cleanup-receipt.json).
+outputs were preserved. See the cleanup receipt.
 
 This supersedes the September 30 pending field launch; that earlier NOT_RUN
 receipt remains accurate for its date. The shared Codex test geographic card
