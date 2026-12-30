@@ -65,10 +65,11 @@ function event(socket, name, predicate = () => true, timeoutMs = 20000) {
 	});
 }
 
-async function api(path, method, body, token) {
+async function api(path, method, body, token, headers = {}) {
 	const response = await fetch(`${origin}${path}`, {
 		method,
 		headers: {
+			...headers,
 			...(token ? { Authorization: `Bearer ${token}` } : {}),
 			...(body ? { 'Content-Type': 'application/json' } : {})
 		},
@@ -108,6 +109,8 @@ try {
 	const alice = await api('/api/auth/register', 'POST', { username: 'dm_alice', password: 'Local-only-dm-9825!' });
 	const bob = await api('/api/auth/register', 'POST', { username: 'dm_bob', password: 'Local-only-dm-9825!' });
 	const charlie = await api('/api/auth/register', 'POST', { username: 'dm_charlie', password: 'Local-only-dm-9825!' });
+	const { stepupToken } = await api('/api/auth/stepup', 'POST', { password: 'Local-only-dm-9825!' }, alice.accessToken);
+	await api('/api/bot/create', 'POST', { username: 'dm_helper' }, alice.accessToken, { 'X-Stepup-Token': stepupToken });
 	const a = await connect(alice);
 	const b = await connect(bob);
 
@@ -521,9 +524,12 @@ try {
 	}
 	await pwaPhone.screenshot({ path: `${scratch}/dm-phone-pwa-reconnected.png` });
 	await openFriends(pwaPhone);
-	await pwaPhone.locator('#friends-search').fill('hermes-bot');
-	const hermesRows = pwaPhone.locator('.friends-panel .friend-row').filter({ hasText: 'hermes-bot' });
-	assert.equal(await hermesRows.getByRole('button', { name: 'Add friend' }).count(), 0, 'bot account is never an Add friend candidate');
+	// The app knows the bot, and lists a person it would stand next to.
+	assert.ok(b.init.serverMembers.some((member) => member.username === 'dm_helper' && member.isBot), 'the bot is in the list of members');
+	await pwaPhone.locator('#friends-search').fill('dm_');
+	const candidates = pwaPhone.locator('.friends-panel .friend-row').filter({ has: pwaPhone.getByRole('button', { name: 'Add friend' }) });
+	await candidates.filter({ hasText: 'dm_charlie' }).waitFor();
+	assert.equal(await candidates.filter({ hasText: 'dm_helper' }).count(), 0, 'bot account is never an Add friend candidate');
 
 	// Retention is assigned when each message is sent. A later shorter policy
 	// must not wipe the conversation's earlier history or extend a 5s message.
