@@ -615,6 +615,18 @@ async fn a_blank_machine_reaches_two_people_talking_and_a_restored_backup() {
         );
     }
 
+    // Nobody is on the server but the people who came in. Until December 2026
+    // it made a bot account for itself, which counted among them.
+    let people = ok(&server, Method::GET, "/users", Some(&owner_token), None).await;
+    let mut names: Vec<_> = people
+        .as_array()
+        .unwrap_or_else(|| panic!("people: {people}"))
+        .iter()
+        .map(|person| person["username"].as_str().unwrap_or_default())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, [OWNER.0, FRIEND.0], "{people}");
+
     // 5. Backup: stop, copy the data directory, (start again).
     server.stop();
     let backup = root.path().join("wabi-backups/2026-11-13");
