@@ -109,6 +109,37 @@ try {
 		assert.notEqual(script, fraktur, 'a script A and a Fraktur A look different');
 	});
 
+	const wipe = () => store((board) => { board.setViewport({ x: 0, y: 0, zoom: 1 }); board.selectAll(); board.deleteElements(board.getSnapshotDocument().elements.map(({ id }) => id)); });
+	/** What the board shows from there on, `count` pixels to the right, each as its red, green and blue. */
+	const pixels = (x, y, count) => page.locator('.whiteboard-stage canvas').first().evaluate((element, [x, y, count]) => {
+		const { data } = element.getContext('2d').getImageData(x, y, count, 1);
+		return Array.from({ length: count }, (_, n) => [...data.slice(n * 4, n * 4 + 3)].join());
+	}, [x, y, count]);
+
+	await check('what is zoomed in is sharp', async () => {
+		await wipe();
+		await rect('edge', 100, 50);
+		await store((board) => board.setViewport({ x: 0, y: 0, zoom: 4 }));
+		await page.waitForTimeout(600);
+		// From the paper over the 12 pixels of the line into the box: two edges, each at most one pixel in between.
+		const row = await pixels(380, 400, 60), colors = row.filter((color, n) => color !== row[n - 1]);
+		await app.picture(page, 'whiteboard-zoomed');
+		assert.ok(row.includes('204,0,0') && colors.length <= 5, `sharp edges: ${colors.join(' ')}`);
+	});
+
+	await check('two things far from each other are both there', async () => {
+		await wipe();
+		await rect('here', 400, 200);
+		await rect('there', 24400, 20200);
+		const seen = async (x, y) => {
+			await store((board, at) => board.setViewport({ ...at, zoom: 1 }), { x, y });
+			await page.waitForTimeout(400);
+			return (await pixels(480, 250, 1))[0];
+		};
+		assert.deepEqual([await seen(0, 0), await seen(24000, 20000)], ['255,204,204', '255,204,204']);
+		await wipe();
+	});
+
 	await check('a board with many formulas is drawn once, not for ever', async () => {
 		await store((board) => {
 			const { viewport, activeLayerId } = board.getSnapshotDocument();

@@ -86,6 +86,10 @@
 	let closed = false;
 	let renderScheduled = false;
 	let baseDirty = false;
+	/** The zoom the board was last drawn with. While it changes the layers are only stretched, and drawn sharp when it rests. */
+	let drawnZoom = 0;
+	let sharp = true;
+	let zoomRests: ReturnType<typeof setTimeout> | null = null;
 	let overlayDirty = false;
 	// While a RASTER stroke is active its dabs land in the layer bitmap, so the
 	// base canvas must keep updating — but only inside the stroke's dirty rect
@@ -154,7 +158,7 @@
 		// the stroke's dirty rect so untouched board regions keep last frame's
 		// pixels. This is the Krita-style tile/dirty-rect compositing win.
 		let strokeClip: { x: number; y: number; w: number; h: number } | null = null;
-		if (rasterStrokeActive && currentInteraction) {
+		if (rasterStrokeActive && currentInteraction && sharp) {
 			const bs = get(boardStore);
 			const bounds = getRasterStrokeDirtyBounds(bs.activeLayerId);
 			if (bounds) {
@@ -187,7 +191,10 @@
 		const currentLayers = get(layers);
 		const figures = flow.shown ? flowFigures(readFlowMap(els), flow.shown) : undefined;
 		if (currentLayers.length > 0) {
-			renderLayersWithBlend(baseCtx, els, vp, currentLayers, canvasWidth, canvasHeight, dpr, figures);
+			sharp = renderLayersWithBlend(baseCtx, els, vp, currentLayers, canvasWidth, canvasHeight, dpr, figures, vp.zoom !== drawnZoom);
+			drawnZoom = vp.zoom;
+			if (zoomRests) clearTimeout(zoomRests);
+			zoomRests = sharp ? null : setTimeout(requestRender, 120);
 		} else {
 			renderElements(baseCtx, els, vp, currentLayers, figures);
 		}
@@ -755,6 +762,7 @@
 		cancelAnimationFrame(animFrameId);
 		if (cursorAnimId) cancelAnimationFrame(cursorAnimId);
 		unsubEls(); unsubVp(); unsubSel(); unsubTextPlacement(); unsubFontsLoaded();
+		if (zoomRests) clearTimeout(zoomRests);
 		clearImportError();
 		for (const previewUrl of importPreviewUrls.values()) URL.revokeObjectURL(previewUrl);
 		importPreviewUrls.clear();

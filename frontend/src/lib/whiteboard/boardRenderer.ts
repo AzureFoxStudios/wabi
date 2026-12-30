@@ -11,7 +11,7 @@ import { strokeWidthAt } from './tools';
 import { renderMathToCanvas } from './mathRender';
 import { getPictureEpoch, pictureLoaded } from './pictureEpoch';
 import { renderRasterLayer } from './rasterLayers';
-import { CODE_CARD_METRICS, CODE_FONT_STACK, TEXT_LINE_HEIGHT_FACTOR, codeFont } from './textMetrics';
+import { CODE_CARD_METRICS, CODE_FONT_STACK, TEXT_LINE_HEIGHT_FACTOR, codeFont, measureCodeCard, measureText } from './textMetrics';
 import { CODE_CARD_BG, CODE_CARD_BORDER, CODE_LANGUAGE_TAG_COLOR, highlightCodeLines, tokenColor, type HighlightedLine } from './codeHighlight';
 import { drawFlowElement, flowDrawKey, restingFigures } from './flowDraw';
 import { placeFlowLinks } from './flowMap';
@@ -140,34 +140,29 @@ export function renderElements(
 // Layer blend compositing (canonical render path)
 // ---------------------------------------------------------------------------
 
-interface LayerOffscreen {
+/** The part of a layer that is on screen, and a bit around it, drawn as large as it is shown. */
+interface LayerDrawing {
 	canvas: HTMLCanvasElement;
 	ctx: CanvasRenderingContext2D;
-	// Backing pixel dimensions of the bitmap.
-	pxW: number;
-	pxH: number;
-	dpr: number;
-	// Board-space rectangle this bitmap covers (top-left origin + size, board units).
-	originX: number;
-	originY: number;
-	contentW: number;
-	contentH: number;
-	blendMode: string;
+	/** Pixels per board unit. */
+	scale: number;
+	/** Its corner on the board, in whole pixels: so all layers lie on the same grid when they are put together. */
+	left: number;
+	top: number;
 	contentKey: string;
 	// Monotonic clock for LRU eviction.
 	lastUsed: number;
 }
 
-// Cached per-layer offscreen canvases, keyed by layer id. Each bitmap holds a
-// layer's vector content rasterized in BOARD space (independent of the current
-// viewport), so pan/zoom only re-blits the cached bitmap instead of
-// re-rasterizing. The cache key is content identity only (see contentKey
-// construction in renderLayersWithBlend), never the viewport.
-const layerCanvasCache = new Map<string, LayerOffscreen>();
+interface Box { minX: number; minY: number; maxX: number; maxY: number }
 
-// Extra board-space padding around a layer's content bbox so strokes / soft
-// edges / shadows are never clipped by the bitmap boundary.
+const layerCanvasCache = new Map<string, LayerDrawing>();
+
+// What a thing draws outside its own box, in board units: heads of arrows, soft edges, names of flow parts.
 const LAYER_MARGIN = 256;
+
+/** How far beyond the screen a layer is drawn, as a part of the screen. So far one can move without drawing it anew. */
+const BEYOND = 0.25;
 
 // Cap on simultaneously cached layer bitmaps.
 const MAX_CACHED_LAYER_BITMAPS = 8;
@@ -177,51 +172,34 @@ let layerCacheClock = 0;
 let drawnAt = 0;
 let drawnBefore = 0;
 
-function getLayerCanvas(
-	layerId: string,
-	pxW: number,
-	pxH: number,
-	dpr: number,
-	originX: number,
-	originY: number,
-	contentW: number,
-	contentH: number,
-	blendMode: string
-): LayerOffscreen {
-	const cached = layerCanvasCache.get(layerId);
-	if (
-		cached &&
-		cached.pxW === pxW &&
-		cached.pxH === pxH &&
-		cached.dpr === dpr &&
-		cached.originX === originX &&
-		cached.originY === originY &&
-		cached.contentW === contentW &&
-		cached.contentH === contentH &&
-		cached.blendMode === blendMode
-	) {
-		return cached;
-	}
-	const canvas = document.createElement('canvas');
-	canvas.width = Math.max(1, Math.round(pxW));
-	canvas.height = Math.max(1, Math.round(pxH));
-	const entry: LayerOffscreen = {
-		canvas,
-		ctx: canvas.getContext('2d')!,
-		pxW,
-		pxH,
-		dpr,
-		originX,
-		originY,
-		contentW,
-		contentH,
-		blendMode,
-		contentKey: '',
-		lastUsed: ++layerCacheClock
-	};
-	layerCanvasCache.set(layerId, entry);
+const grown = (box: Box, x: number, y = x): Box => ({ minX: box.minX - x, minY: box.minY - y, maxX: box.maxX + x, maxY: box.maxY + y });
+const shared = (a: Box, b: Box): Box => ({ minX: Math.max(a.minX, b.minX), minY: Math.max(a.minY, b.minY), maxX: Math.min(a.maxX, b.maxX), maxY: Math.min(a.maxY, b.maxY) });
+const isEmpty = (box: Box): boolean => !(box.maxX > box.minX && box.maxY > box.minY);
+
+/** Whether the drawing has all of this part of the board. Half a pixel may be missing: that is rounding. */
+function covers({ canvas, scale, left, top }: LayerDrawing, part: Box): boolean {
+	return part.minX * scale >= left - 0.5 && part.minY * scale >= top - 0.5
+		&& part.maxX * scale <= left + canvas.width + 0.5 && part.maxY * scale <= top + canvas.height + 0.5;
+}
+
+/** This part of a layer, drawn at this scale. */
+function drawLayer(layerId: string, els: BoardElement[], part: Box, scale: number, contentKey: string, figures: ReadonlyMap<string, string>): LayerDrawing {
+	const canvas = layerCanvasCache.get(layerId)?.canvas ?? document.createElement('canvas');
+	const left = Math.floor(part.minX * scale), top = Math.floor(part.minY * scale);
+	const width = Math.max(1, Math.ceil(part.maxX * scale) - left), height = Math.max(1, Math.ceil(part.maxY * scale) - top);
+	if (canvas.width !== width) canvas.width = width;
+	if (canvas.height !== height) canvas.height = height;
+	const ctx = canvas.getContext('2d')!;
+	ctx.clearRect(0, 0, width, height);
+	ctx.save();
+	ctx.translate(-left, -top);
+	ctx.scale(scale, scale);
+	drawSortedElements(ctx, els.filter((el) => !isEmpty(shared(grown(getElementBBox(el), LAYER_MARGIN), part))), figures);
+	ctx.restore();
+	const drawing = { canvas, ctx, scale, left, top, contentKey, lastUsed: ++layerCacheClock };
+	layerCanvasCache.set(layerId, drawing);
 	enforceLayerCacheCap();
-	return entry;
+	return drawing;
 }
 
 /**
@@ -238,8 +216,7 @@ function enforceLayerCacheCap(): void {
 /**
  * Draw a flat, zIndex-sorted list of elements into the current context using
  * the element renderers. Each element's own opacity is applied via globalAlpha.
- * Shared by both the viewport-based orphan path and the board-space layer
- * rasterizer, so cached bitmaps are pixel-identical to a direct draw.
+ * Shared by the orphan path and the drawings of the layers, so both look the same.
  */
 function drawSortedElements(ctx: CanvasRenderingContext2D, els: BoardElement[], figures: ReadonlyMap<string, string>): void {
 	const sorted = [...els].sort((a, b) => a.zIndex - b.zIndex);
@@ -304,7 +281,7 @@ function drawElementsToCtx(
  * and soft-edge shadow bleed; the layer-level LAYER_MARGIN provides the bulk of
  * the safety margin.
  */
-function getElementBBox(el: BoardElement): { minX: number; minY: number; maxX: number; maxY: number } {
+function getElementBBox(el: BoardElement): Box {
 	if (el.type === 'stroke') {
 		const pts = (el as StrokeElement).points;
 		if (pts.length === 0) {
@@ -335,10 +312,26 @@ function getElementBBox(el: BoardElement): { minX: number; minY: number; maxX: n
 	const minY = Math.min(y, y + h);
 	const maxY = Math.max(y, y + h);
 	const pad = (el.type === 'line' || el.type === 'arrow') ? (el.strokeWidth || 1) / 2 : 0;
-	return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
+	return withLetters(el, { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad });
 }
 
-function computeLayerBBox(els: BoardElement[]): { minX: number; minY: number; maxX: number; maxY: number } {
+const lettersCache = new WeakMap<BoardElement, { font: string; box: Box }>();
+
+/** `box` with the letters that stand out of it: whoever pulls at a text makes its box smaller, not the letters. */
+function withLetters(el: BoardElement, box: Box): Box {
+	if (el.type !== 'text' && el.type !== 'code') return box;
+	const font = el.type === 'text' ? resolveFontFamily(getActiveFontScope(), el.fontId, el.fontFamily || 'sans-serif') : '', epoch = `${getFontEpoch()} ${font}`;
+	const known = lettersCache.get(el);
+	if (known?.font === epoch) return known.box;
+	const { width, height } = el.type === 'text' ? measureText(el.text, el.fontSize || 16, font) : measureCodeCard(String(el.code || ''), el.fontSize || 13);
+	const align = el.type === 'text' ? el.textAlign : 'left';
+	const left = align === 'center' ? (box.minX + box.maxX - width) / 2 : align === 'right' ? box.maxX - width : box.minX;
+	const all = { minX: Math.min(box.minX, left), minY: box.minY, maxX: Math.max(box.maxX, left + width), maxY: Math.max(box.maxY, box.minY + height) };
+	lettersCache.set(el, { font: epoch, box: all });
+	return all;
+}
+
+function computeLayerBBox(els: BoardElement[]): Box {
 	let minX = Infinity;
 	let minY = Infinity;
 	let maxX = -Infinity;
@@ -357,37 +350,15 @@ function computeLayerBBox(els: BoardElement[]): { minX: number; minY: number; ma
 }
 
 /**
- * Rasterize a layer's elements into BOARD space: scale by dpr, then translate so
- * the layer's bitmap origin (originX/originY, already including LAYER_MARGIN)
- * maps to bitmap pixel (0,0). The viewport is intentionally NOT applied — pan/zoom
- * are handled at composite time by transforming the cached bitmap.
- */
-function rasterizeLayerToCanvas(
-	ctx: CanvasRenderingContext2D,
-	els: BoardElement[],
-	originX: number,
-	originY: number,
-	dpr: number,
-	figures: ReadonlyMap<string, string>
-): void {
-	ctx.save();
-	ctx.scale(dpr, dpr);
-	ctx.translate(-originX, -originY);
-	drawSortedElements(ctx, els, figures);
-	ctx.restore();
-}
-
-/**
  * Bottom-to-top layer compositing with per-layer opacity + blend mode.
  *
- * Each visible vector layer is rasterized into a BOARD-space offscreen bitmap
- * (sized to the layer's content bbox + LAYER_MARGIN, dpr-scaled) the first time
- * its content identity changes, then cached. At composite time the cached bitmap
- * is transformed by the current viewport and blitted — so pan/zoom only re-blits,
- * it never re-rasterizes. Layer opacity is applied via globalAlpha at composite
- * time (never baked into the cache key), so the opacity slider recomposites
- * without re-rasterizing. The grid is intentionally NOT part of any layer —
- * render it on the main canvas before calling this.
+ * Of each visible layer the part on screen is drawn on a canvas of its own, at the zoom it is shown with, and kept. It
+ * is drawn anew when something on the layer changes, when somebody has moved past what it holds, and for another zoom.
+ * So it never gets larger than a screen and a half each way, however far apart the things on it lie. Layer opacity comes
+ * in when the layers are put together, so its slider draws nothing anew. The grid is no layer: draw it before.
+ *
+ * `moving`: the zoom is changing right now. What is there may be stretched then, as long as it reaches. Returns whether
+ * everything is as sharp as it gets; if not, draw once more when the zoom rests.
  */
 export function renderLayersWithBlend(
 	ctx: CanvasRenderingContext2D,
@@ -398,8 +369,9 @@ export function renderLayersWithBlend(
 	canvasH: number,
 	dpr: number,
 	/** The numbers of a running flow map. Without them its parts show how they start. */
-	flowFigures?: ReadonlyMap<string, string>
-): void {
+	flowFigures?: ReadonlyMap<string, string>,
+	moving = false
+): boolean {
 	drawnBefore = drawnAt;
 	drawnAt = layerCacheClock;
 	const figures = flowFigures ?? restingFigures(elements);
@@ -429,6 +401,10 @@ export function renderLayersWithBlend(
 		drawElementsToCtx(ctx, orphaned, viewport, 1, figures);
 	}
 
+	const { x, y, zoom } = viewport, scale = dpr * zoom;
+	const screen: Box = { minX: x, minY: y, maxX: x + canvasW / zoom, maxY: y + canvasH / zoom };
+	let sharp = true;
+
 	for (const layer of sortWhiteboardLayers(layers)) {
 		if (layer.visible === false) continue;
 		const els = byLayer.get(layer.id);
@@ -451,43 +427,37 @@ export function renderLayersWithBlend(
 			? layer.blendMode
 			: 'source-over';
 
-		// Content-identity cache key — viewport is deliberately absent so pan/zoom
-		// reuse the cached bitmap. Layer opacity is also absent (applied at
-		// composite), so the opacity slider recomposites without re-rasterizing.
+		const box = grown(computeLayerBBox(els), LAYER_MARGIN), part = shared(screen, box);
+		if (isEmpty(part)) continue;
+
 		// The font epoch folds in async custom-font loads: text elements' updatedAt
 		// do not change when their font finishes loading, but their raster must. So does the
 		// picture epoch for an image or a formula that arrives late.
-		const contentKey = `${blendMode}:${dpr}:${getFontEpoch()}:${getPictureEpoch()}|${els
+		const contentKey = `${getFontEpoch()}:${getPictureEpoch()}|${els
 			.map((el) => `${el.id}:${el.updatedAt}:${el.zIndex}:${el.opacity}:${el.locked}${flowDrawKey(el, figures)}`)
 			.join('|')}`;
 
-		const box = computeLayerBBox(els);
-		const originX = box.minX - LAYER_MARGIN;
-		const originY = box.minY - LAYER_MARGIN;
-		const contentW = box.maxX - box.minX + LAYER_MARGIN * 2;
-		const contentH = box.maxY - box.minY + LAYER_MARGIN * 2;
-		const pxW = Math.max(1, Math.ceil(contentW * dpr));
-		const pxH = Math.max(1, Math.ceil(contentH * dpr));
-
-		const off = getLayerCanvas(layer.id, pxW, pxH, dpr, originX, originY, contentW, contentH, blendMode);
-		if (off.contentKey !== contentKey) {
-			off.ctx.clearRect(0, 0, off.canvas.width, off.canvas.height);
-			rasterizeLayerToCanvas(off.ctx, els, originX, originY, dpr, figures);
-			off.contentKey = contentKey;
+		let drawing = layerCanvasCache.get(layer.id);
+		if (!drawing || drawing.contentKey !== contentKey || !(drawing.scale === scale || moving) || !covers(drawing, part)) {
+			const around = grown(screen, BEYOND * (screen.maxX - screen.minX), BEYOND * (screen.maxY - screen.minY));
+			drawing = drawLayer(layer.id, els, shared(around, box), scale, contentKey, figures);
 		}
-		off.lastUsed = ++layerCacheClock;
+		drawing.lastUsed = ++layerCacheClock;
 
-		// Composite: the main context is already dpr-scaled by the caller. Apply
-		// the viewport transform, then blit the board-space bitmap at its board
-		// rect. This is mathematically equivalent to drawing the elements with
-		// scale(dpr) · scale(zoom) · translate(-vp) directly — pan/zoom only
-		// change this transform, never the cached pixels.
+		const { canvas, left, top } = drawing;
 		ctx.save();
-		ctx.scale(viewport.zoom, viewport.zoom);
-		ctx.translate(-viewport.x, -viewport.y);
 		ctx.globalAlpha = Math.max(0, Math.min(1, layer.opacity ?? 1));
 		ctx.globalCompositeOperation = blendMode as GlobalCompositeOperation;
-		ctx.drawImage(off.canvas, originX, originY, contentW, contentH);
+		// The main context is already dpr-scaled by the caller.
+		if (drawing.scale === scale) {
+			// Pixel on pixel. Between two pixels everything would be blurred again.
+			ctx.scale(1 / dpr, 1 / dpr);
+			ctx.drawImage(canvas, left - Math.round(x * scale), top - Math.round(y * scale));
+		} else {
+			sharp = false;
+			const by = zoom / drawing.scale;
+			ctx.drawImage(canvas, left * by - x * zoom, top * by - y * zoom, canvas.width * by, canvas.height * by);
+		}
 		ctx.restore();
 	}
 
@@ -503,6 +473,7 @@ export function renderLayersWithBlend(
 			layerCanvasCache.delete(id);
 		}
 	}
+	return sharp;
 }
 
 // ---------------------------------------------------------------------------
@@ -521,9 +492,12 @@ function renderStroke(ctx: CanvasRenderingContext2D, el: StrokeElement): void {
 	ctx.lineCap = 'round';
 	ctx.lineJoin = 'round';
 
-	// Soft edge: bloom via shadowBlur when hardness < 1.
-	ctx.shadowColor = color;
-	ctx.shadowBlur = hardness < 0.999 ? (1 - hardness) * size * 2 : 0;
+	// Soft edge: bloom via shadowBlur when hardness < 1. A canvas does not scale that by itself.
+	if (hardness < 0.999) {
+		const { a, b } = ctx.getTransform();
+		ctx.shadowColor = color;
+		ctx.shadowBlur = (1 - hardness) * size * 2 * Math.hypot(a, b);
+	}
 
 	if (pts.length === 1) {
 		const r = Math.max(0.5, strokeWidthAt(pts[0].pressure, size) / 2);
