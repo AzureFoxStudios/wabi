@@ -421,7 +421,7 @@ if (process.env[GALLERY_LIFECYCLE_FIXTURE] !== '1') {
 				if (String(url).endsWith('/init')) {
 					const body = JSON.parse(String(init?.body));
 					inits.push(body);
-					if (body.fileName === 'bad-clip.mp4') throw new Error('network blew up');
+					if (body.fileName === 'bad-clip.mp4') return { ok: false, status: 415, json: async () => ({}) };
 					return ok({ uploadId: `u${inits.length}`, uploadToken: 't', uploadedBytes: 0 });
 				}
 				if (String(url).includes('/chunk')) return ok({ uploadedBytes: (init?.body as Blob).size });
