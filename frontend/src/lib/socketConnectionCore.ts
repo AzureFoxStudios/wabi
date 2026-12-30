@@ -806,8 +806,8 @@ export class SocketManager {
 			downtime?: unknown;
 			knowsRepeats?: string;
 		}) => {
-			setDowntime(payload?.downtime);
 			noteKnowsRepeats(sock, payload?.knowsRepeats);
+			setDowntime(payload?.downtime);
 			_restartHistoryRequests();
 			_resetPendingReorders();
 			void refreshRoleHolders();
