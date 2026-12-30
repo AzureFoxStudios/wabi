@@ -168,7 +168,7 @@ describe('words in the reader\'s language', () => {
 		}).body;
 		expect(header('mod')).toContain('title="Moderador"');
 		expect(header('admin')).toContain('title="Administrador de la comunidad"');
-		expect(header('owner')).toContain('title="Propietario de la comunidad"');
+		expect(header('owner')).toMatch(/title="Propietario de la comunidad"[^>]*>\s*Propietario\s*</);
 	});
 
 	test('the card of a shared album', () => {

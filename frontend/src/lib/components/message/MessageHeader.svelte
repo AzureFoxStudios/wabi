@@ -33,7 +33,7 @@
 		const tone = getTopRoleBadgeTone(user);
 		const shown = shouldShowStaffTag(user) || (tone === 'owner' && Boolean(getTopRoleBadgeLabel(user)));
 		if (!shown) return null;
-		if (tone === 'owner') return { word: t('upop.role_admin'), title: t('msg_item.title_owner') };
+		if (tone === 'owner') return { word: t('upop.role_owner'), title: t('msg_item.title_owner') };
 		if (tone === 'admin') return { word: t('upop.role_admin'), title: t('msg_item.title_admin') };
 		if (tone === 'mod') return { word: t('msg_item.mod_short'), title: t('ulist.role_title_mod') };
 		return null;
