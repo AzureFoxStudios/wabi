@@ -6,10 +6,11 @@
 import { derived } from 'svelte/store';
 import { _ } from './i18n';
 import { channels } from './channelStore';
-import { isImage, isVideo } from './components/message/messageItemUtils';
+import { isImage, isVideo, parseAlbumAnnouncement } from './components/message/messageItemUtils';
 import { emojis } from './emoji-store';
 import { isSticker } from './emoteSize';
 import { quotedWords, quoteState } from './messageQuote';
+import { postWords } from './posts/openPost';
 import type { Emoji, FileAttachment, Message } from './socket-types';
 import { isCovered } from './spoilers';
 import { bundledSticker, namesPicture } from './stickers/catalog';
@@ -24,7 +25,7 @@ export interface FewWords {
 	own: boolean;
 }
 
-/** An encrypted file has a made-up name (`e2ee-….wabi`); its kind stands beside it. */
+/** An encrypted file says its kind itself; of any other its name does. */
 function kindOf({ fileName, attachmentEncryption }: Partial<FileAttachment>): 'image' | 'video' | 'file' {
 	const type = attachmentEncryption?.mimeType?.toLowerCase() ?? '';
 	if (type.startsWith('image/') || isImage(fileName)) return 'image';
@@ -40,13 +41,23 @@ function whatItIs(message: Told, named: 'emote' | 'sticker' | null, list: Emoji[
 		return t(sticker ? 'emoji_tab.type_sticker' : 'emoji_tab.type_emoji');
 	}
 	const files: Partial<FileAttachment>[] = message.files?.length ? message.files : message.fileUrl ? [message] : [];
-	if (!files.length) return t('messages.message');
+	if (!files.length) {
+		const album = parseAlbumAnnouncement(message.text);
+		return album ? `${t('media_albums.album_label')}: ${album.name}` : t('messages.message');
+	}
 	const kinds = files.map(kindOf);
 	if (kinds.every((kind) => kind === 'image')) return t(files.length === 1 ? 'wb.export_image' : 'gallery.filter_images');
 	if (files.length > 1) return t('lore_channel.files_many', { values: { count: files.length } });
 	if (kinds[0] === 'video') return t('gallery.filter_video');
-	return (!files[0].attachmentEncryption && files[0].fileName) || t('messages.file');
+	return files[0].fileName || t('messages.file');
 }
+
+/**
+ * The words somebody wrote. Files sent without any carry a line the app put there, and so does an
+ * album: English for everybody, and the message itself does not show it either.
+ */
+const typedWords = (message: Told): string =>
+	parseAlbumAnnouncement(message.text) ? '' : postWords(message as Message, message.text ?? '');
 
 /**
  * `$inFewWords(message, channelId)`, with the channel it is in: a channel can cover everything.
@@ -63,7 +74,8 @@ export const inFewWords = derived(
 		// after one, the words are what the message says (as in MessageContent).
 		const named = message.type === 'emoji' && message.emojiUrl ? namesPicture(message.text ?? '', message.emojiName ?? '') : null;
 		// One that cannot be opened on this device carries a sentence about that in place of its words.
-		if (message.text?.trim() && !named) return { words: quotedWords(message.text), own: !message.e2eeUnreadable };
+		const typed = named ? '' : typedWords(message);
+		if (typed.trim()) return { words: quotedWords(typed), own: !message.e2eeUnreadable };
 		return { words: whatItIs(message, named, $emojis, $_), own: false };
 	}
 );

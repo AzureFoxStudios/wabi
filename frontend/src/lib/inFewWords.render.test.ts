@@ -77,7 +77,10 @@ for (const [place, show] of Object.entries(PLACES)) {
 		});
 
 		test('a message without words says what it is', () => {
-			expect(show({ type: 'file', fileUrl: '/uploads/a.png', fileName: 'a.png' })).toContain('Image');
+			// Files sent without words carry a line the app wrote, and the message does not show it either.
+			const picture = show({ type: 'file', text: 'Shared: a.png', fileUrl: '/uploads/a.png', fileName: 'a.png' });
+			expect(picture).not.toContain('Shared');
+			expect(picture).toContain('Image');
 			expect(show({ type: 'gif', gifUrl: 'https://example.org/a.gif' })).toContain('GIF');
 			const sticker = show({ type: 'emoji', text: ':pals_tea:', emojiName: 'pals_tea', emojiUrl: '/stickers/parcel-pals/tea.webp' });
 			expect(sticker).not.toContain('pals_tea');
@@ -95,6 +98,20 @@ test('a report that sends the words shows exactly them, a spoiler too: the perso
 test('what Wabi says about a message is not set like the words of whoever wrote it', () => {
 	const own = (fields: Fields) => get(inFewWords)(message(fields), 'room').own;
 	expect([own({ text: 'Soup at seven' }), own({ text: 'Soup at seven', isSpoiler: true }), own({ text: NO_KEY_TEXT, e2eeUnreadable: 'no-key' })]).toEqual([true, false, false]);
+});
+
+test('files and albums are named by what they are, never by the English line the app put there', () => {
+	const words = (fields: Fields) => get(inFewWords)(message(fields), 'room').words;
+	const file = (fileName: string) => ({ fileUrl: `/uploads/${fileName}`, fileName });
+	const sealed = { attachmentEncryption: { scheme: 'dm-e2ee-v1', iv: 'aXY=', mimeType: 'application/pdf' } };
+	expect([
+		words({ type: 'file', text: 'Shared: menu.pdf', ...file('menu.pdf') }),
+		words({ type: 'file', text: 'Shared: menu.pdf', ...file('menu.pdf'), ...sealed }),
+		words({ type: 'file', text: 'Shared 2 files', files: [file('a.png'), file('menu.pdf')] }),
+		words({ type: 'file', text: 'Shared 2 photos in album "Trip"', files: [file('a.png'), file('b.png')] }),
+		words({ text: 'Opened album "Trip" for this channel. Add images from the Albums tab.' }),
+		words({ type: 'file', text: 'Our table', ...file('a.png') })
+	]).toEqual(['menu.pdf', 'menu.pdf', '2 files', 'Images', 'Album: Trip', 'Our table']);
 });
 
 test('a room that hides everything hides its pins too', () => {
