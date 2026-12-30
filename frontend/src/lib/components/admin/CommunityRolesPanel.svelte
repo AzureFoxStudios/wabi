@@ -165,7 +165,8 @@
 	.self-pick input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--w-accent); }
 	.rooms-note { margin: 0 0 10px; }
 	@media (max-width: 650px) {
-		.role-row { grid-template-columns: minmax(0, 1fr); }
+		.role-row, .role-row--fixed { grid-template-columns: minmax(0, 1fr); }
+		.role-row--fixed { gap: 2px; }
 		.role-row > .w-btn { justify-self: start; }
 		.self-pick, .hide-role { grid-column: auto; grid-row: auto; }
 	}

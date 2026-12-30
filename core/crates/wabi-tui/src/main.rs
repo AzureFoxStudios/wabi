@@ -5,6 +5,7 @@ mod app;
 mod commands;
 mod config;
 mod live;
+mod room;
 mod text;
 mod theme;
 mod ui;
