@@ -528,6 +528,8 @@
     "not_here_yet": "No connection right now, and this room's messages aren't on this device. They'll show up as soon as there's a signal.",
     "room_no_answer": "The server did not answer, so this room did not open. Try again in a moment.",
     "room_behind": "The server has not answered yet, so messages can be missing here. Wabi keeps asking.",
+    "time_unknown": "The server did not answer, so the new time may or may not be saved. Check it before trying again.",
+    "time_not_saved": "The change was not saved. Your earlier choice still holds.",
     "did_not_open": "This room's messages didn't come.",
     "pagination": {
       "loading": "Loading…",
@@ -8974,7 +8976,6 @@
     "apply_lifetime": "Applies to new messages. Earlier messages keep their own lifetime.",
     "keep_new_for": "Keep new messages for",
     "change_kept": "{kept}. Change how long new messages are kept",
-    "lifetime_unknown": "The server did not answer, so the new time may or may not be saved. Check it before trying again.",
     "ai_before": "AI accounts here: {names}. If you turn on experimental encryption, they stay in the member list but get no key: they cannot read new messages or post here.",
     "ai_choose": "What was sent server-readable before stays readable to them. Encryption cannot be turned off again.",
     "ai_after": "AI accounts here: {names}. They have no key, so they cannot read encrypted messages or post here.",

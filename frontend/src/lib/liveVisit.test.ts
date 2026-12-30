@@ -1,6 +1,7 @@
 /** A room set to Live: what this device asks for and holds before, during and after a visit, and coming back to a room after a lost connection. The real connection code, a made-up server. */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { get } from 'svelte/store';
+import './prism'; // First: with the half-made page of the fixture around it, the highlighter takes it for a browser.
 import { ME, SERVER, connect, settle, type FixtureSocket } from '../../test/callCoreFixture';
 
 const { SocketManager } = await import('./socketConnectionCore');

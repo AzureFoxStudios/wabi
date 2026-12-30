@@ -479,7 +479,7 @@ async function changeLifetime(channelId: string, value: string | number | null):
 		channels.update((list) => list.map((ch) => ch.id === channelId ? { ...ch, autoDeleteAfter: held as Channel['autoDeleteAfter'] } : ch));
 		if (answer === 'unknown' && held !== undefined) answer = roomRetention({ autoDeleteAfter: held }) === roomRetention({ autoDeleteAfter: value }) ? 'saved' : 'not saved';
 	}
-	if (answer !== 'saved') showToast(get(_)(answer === 'unknown' ? 'dmconv.lifetime_unknown' : 'file_offers.save_error'), 'error');
+	if (answer !== 'saved') showToast(get(_)(answer === 'unknown' ? 'messages.time_unknown' : 'messages.time_not_saved'), 'error');
 	return answer === 'saved';
 }
 
