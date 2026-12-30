@@ -93,7 +93,8 @@ Tried on 30 December 2026, all on Linux, with made-up cameras and microphones:
 | An hour over the server, both cameras and a shared screen | The same Chromium: 3601 seconds, 120 MB, everybody in it to the end. The page stayed near 100 MB. The recorder's own sound and picture stayed within 0.2 s of each other, the other person's within 1 s, and neither drifted |
 | Writing an .mp4 | Not tried: none of these browsers can write H.264 with AAC |
 | Chrome, Edge, Safari, iPhone, Android, Windows, Mac, the desktop apps, real cameras | Not tried |
-| A very weak line | Not tried |
+| A long line, 250 ms there and back, 1 packet in 100 lost (`one-bar all --steady --line florida`) | The same Chromium, 13 of 14 steps. In the other one everything was in the file, but how well the other person's voice fits their picture could not be measured |
+| One bar of signal | Not tried |
 
 ## What it can't do
 
