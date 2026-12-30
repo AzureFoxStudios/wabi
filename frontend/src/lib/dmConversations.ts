@@ -1,5 +1,6 @@
 import type { Channel, Message, User } from './socket-types';
 import { getDmDirectoryKey } from './dmUserDirectory';
+import { latestNews } from './historyWindow';
 
 const FALLBACK_DM_COLOR = '#98D8C8';
 
@@ -163,7 +164,7 @@ export function sortConversations(
 		.map((channel) => ({
 			channel,
 			pinned: pinned.has(channel.id),
-			last: messages[channel.id]?.at(-1),
+			last: latestNews(messages[channel.id]),
 			name: (channel.type === 'group' ? channel.name : resolveDmOtherUser(channel, self, onlineUsers, serverMembers)?.username) || ''
 		}))
 		.sort((a, b) =>

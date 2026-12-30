@@ -47,9 +47,9 @@ const CHANGED = 'Couldn’t check who can read this conversation. Nothing was se
 describe('a photo that did not get through says why', () => {
 	beforeEach(() => { asked = []; answers = {}; sealing = null; });
 
-	test('the server refuses it: its reason, also between two pieces, and nobody asks again', async () => {
+	test('the server refuses it: its reason, in the reader’s language where Wabi knows it, also between two pieces, and nobody asks again', async () => {
 		answers = { init: refusal(MUTED, { code: 'muted', until: null }) };
-		expect(await said('text')).toBe(MUTED);
+		expect(await said('text')).toBe(en.delivery.why_muted);
 		asked = [];
 		answers = { piece: refusal('Invalid upload token'), again: refusal(MUTED) };
 		expect(await said('text')).toBe(MUTED);

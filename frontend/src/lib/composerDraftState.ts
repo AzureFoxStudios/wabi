@@ -15,7 +15,7 @@ export type ComposerDraft = {
 };
 /** A draft of nothing but words. */
 export const draftOf = (text: string): ComposerDraft => ({
-  text, gifCaption: '', entities: [], files: [], spoiler: false, createAlbum: false, albumName: '', reply: null, editing: null
+  text, gifCaption: '', entities: [], files: [], spoiler: false, createAlbum: false, albumName: '', album: null, reply: null, editing: null
 });
 export function composerDraftRealm(): string | null {
   const account = groupContext();

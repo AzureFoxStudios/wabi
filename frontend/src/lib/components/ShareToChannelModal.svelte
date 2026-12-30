@@ -19,7 +19,7 @@
 		const result = await sendMessage(channelId, text, 'text', { entities });
 		// Kept open on a failure, so the choice and the words are not lost.
 		if (result.ok) onclose();
-		else showToast($_('channel_picker.not_sent'), 'error');
+		else if (result.ok === false && !result.told) showToast($_('channel_picker.not_sent'), 'error');
 	}
 </script>
 

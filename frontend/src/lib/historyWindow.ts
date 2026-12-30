@@ -29,6 +29,9 @@ export function isStoredRow(message: Message): boolean {
 /** The latest message of the room itself: what was not sent yet stands behind it. */
 export const latestStored = (rows: Message[] = []): Message | undefined => rows.findLast(isStoredRow);
 
+/** What a list of rooms says about one: its latest message, or what is just being sent there. One that was refused stands in its room and is no news. */
+export const latestNews = (rows: readonly Message[] = []): Message | undefined => rows.findLast((row) => !row.localCard && row.deliveryState !== 'failed');
+
 /** Written here and not in the room yet: on its way, waiting, or refused. */
 const isUnsent = (message: Message): boolean => isLocalRow(message) && !message.localCard;
 

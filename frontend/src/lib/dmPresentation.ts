@@ -1,5 +1,6 @@
 import { getDmIdentityCandidates, normalizeDmIdentityId, userMatchesIdentity } from './dmConversations';
 import type { Translate } from './i18n/translate';
+import { latestNews } from './historyWindow';
 import { isOwnMessage } from './messageDelivery';
 import { quotedWords, quoteState } from './messageQuote';
 import type { Channel, Message, User } from './socket-types';
@@ -62,7 +63,7 @@ export function lastMessageWords(
 	t: Translate
 ): string {
 	if (!messages) return t('dm_hub.open_to_load');
-	const last = messages.at(-1);
+	const last = latestNews(messages);
 	if (!last) return t('dm_hub.no_messages');
 	const state = quoteState(last, isCovered, channel.forceSpoiler === true);
 	if (last.e2eeUnreadable === 'no-key') return t('dm_hub.no_key');

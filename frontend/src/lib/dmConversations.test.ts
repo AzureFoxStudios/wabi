@@ -25,6 +25,8 @@ test('both lists put pinned conversations first, then the newest', () => {
   expect(order(['b', 'c'])).toEqual(['b', 'c', 'a']);
   // A pin of a conversation that is not in the list (another server's) changes nothing.
   expect(order(['elsewhere'])).toEqual(['a', 'b', 'c']);
+  // A message that was refused moves nothing up.
+  expect(order([], rooms, { ...messages, c: [...said(10), { id: 'optimistic:x', timestamp: 40, deliveryState: 'failed' } as Message] })).toEqual(['a', 'b', 'c']);
   // The same millisecond: the later message number. Nothing said yet: by name.
   expect(order([], rooms, { a: said(30, 'msg_9'), b: said(30, 'msg_a') })).toEqual(['b', 'a', 'c']);
   const bea = { id: 'dm-bea', name: 'dm-bea', type: 'dm', members: ['user-1', 'user-2'] } as Channel;

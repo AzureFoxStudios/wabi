@@ -32,6 +32,7 @@
   import ProfileMedia from './ProfileMedia.svelte';
   import { leaveSelectedGroupChannels } from '$lib/dmGroupBatch';
   import { conversationFacts, lastMessageWords, livePresenceForUser } from '$lib/dmPresentation';
+  import { latestNews } from '$lib/historyWindow';
 
   import { canOpenDetachedPanel, openChannelWindow } from '$lib/detachedPanels';
   import { _ } from '$lib/i18n';
@@ -160,9 +161,8 @@
   }
 
   function lastMessageTime(msgs: Message[] | undefined): string {
-    msgs ||= [];
-    if (msgs.length === 0) return '';
-    const ts = msgs[msgs.length - 1].timestamp;
+    const ts = latestNews(msgs)?.timestamp;
+    if (!ts) return '';
     const d = new Date(ts);
     const now = new Date();
     const isToday = d.toDateString() === now.toDateString();

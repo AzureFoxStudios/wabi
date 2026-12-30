@@ -36,6 +36,7 @@
 	import ProfileName from './ProfileName.svelte';
 	import ProfileMedia from './ProfileMedia.svelte';
 	import { conversationRowWords, lastMessageWords, livePresenceForUser } from '$lib/dmPresentation';
+	import { latestNews } from '$lib/historyWindow';
 	import { isCovered } from '$lib/spoilers';
 	import type { Translate } from '$lib/i18n/translate';
 
@@ -148,9 +149,7 @@
 	}
 
 	function relativeTime(messages: Record<string, Message[]>, channelId: string, t: Translate): string {
-		const msgs = messages[channelId] || [];
-		if (msgs.length === 0) return '';
-		const ts = msgs[msgs.length - 1].timestamp ?? 0;
+		const ts = latestNews(messages[channelId])?.timestamp;
 		if (!ts) return '';
 		const diff = Date.now() - ts;
 		if (diff < 60000) return t('dm.time_now');

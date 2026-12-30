@@ -67,5 +67,10 @@ test('the last message in a few words: never the envelope, never what a spoiler 
 	expect(words({ type: 'file', text: 'Shared: menu.pdf', fileName: 'menu.pdf' })).toBe('menu.pdf');
 	expect(words({ type: 'file', text: 'Shared 3 files', files: [{}, {}, {}] as Message['files'] })).toBe('3 files');
 	expect(words(null)).toBe('No messages yet');
+	// What is just being sent is news. One that was refused stands last in its room, and what came after it is.
+	const news = (deliveryState: 'sending' | 'failed') => lastMessageWords([
+		{ id: 'm', userId: 'user-2', type: 'text', text: 'soup at seven' }, { id: 'optimistic:a', userId: 'user-1', type: 'text', text: 'at eight?', deliveryState }
+	] as Message[], {}, self, uncovered, speak(en));
+	expect([news('sending'), news('failed')]).toEqual(['You: at eight?', 'soup at seven']);
 	expect(lastMessageWords(undefined, {}, self, uncovered, speak(en))).toBe('Open to load the conversation');
 });
