@@ -1,41 +1,40 @@
 <script lang="ts">
-	import {
-		albumItemKindLabel,
-		formatTimestamp,
-		isImageAlbumItem,
-		isVideoAlbumItem,
-		resolveAlbumAssetUrl
-	} from './mediaAlbumHelpers';
-	import { formatBytes as fmtBytes } from './mediaAlbumHelpers';
-	import { _ } from '$lib/i18n';
+	import { albumItemKind, formatBytes, formatTimestamp, isImageAlbumItem, isVideoAlbumItem, resolveAlbumAssetUrl } from './mediaAlbumHelpers';
+	import { _, dateLocale } from '$lib/i18n';
+	import Icon from '../ui/Icon.svelte';
 	import SpoilerCover from '../ui/SpoilerCover.svelte';
-	import type { MediaAlbum, MediaAlbumItem } from '$lib/api';
+	import type { MediaAlbumItem } from '$lib/api';
 
 	export let item: MediaAlbumItem;
-	export let album: MediaAlbum | null = null;
-	export let dragging: boolean = false;
-	export let canDrag: boolean = false;
-	export let deletingItemId: number | null = null;
-	export let canDeleteItem: (item: MediaAlbumItem, album: MediaAlbum | null) => boolean = () => false;
-
-	export let onOpen: (item: MediaAlbumItem) => void = () => {};
-	export let onDelete: (itemId: number) => void = () => {};
+	export let dragging = false;
+	export let canDrag = false;
+	export let deleting = false;
 	/** Still under its spoiler cover for this person. */
 	export let covered = false;
+
+	export let onOpen: () => void = () => {};
+	/** Its menu: under the three dots, or where the right-click was. */
+	export let onMenu: (event: MouseEvent, opener: HTMLElement) => void = () => {};
 	export let onUncover: () => void = () => {};
-	export let onSpoiler: (item: MediaAlbumItem) => void = () => {};
 	export let onDragStart: () => void = () => {};
 	export let onDragEnd: () => void = () => {};
 	export let onDrop: () => void = () => {};
+
+	let dots: HTMLButtonElement;
+	$: kind = albumItemKind(item);
+	$: kindLabel = kind.key ? $_(kind.key) : kind.name;
 </script>
 
 <div
 	class="item-row"
 	class:dragging
+	class:deleting
 	role="listitem"
+	aria-busy={deleting}
 	draggable={canDrag}
 	on:dragstart={onDragStart}
 	on:dragend={onDragEnd}
+	on:contextmenu|preventDefault={(event) => onMenu(event, dots)}
 	on:dragover|preventDefault
 	on:drop|preventDefault={onDrop}
 >
@@ -44,38 +43,22 @@
 			type="button"
 			class="item-preview"
 			title={covered ? $_('gallery.show_spoiler') : item.attachmentName}
-			aria-label={covered ? $_('gallery.show_spoiler') : `Open ${item.attachmentName}`}
-			on:click={() => onOpen(item)}
+			aria-label={covered ? $_('gallery.show_spoiler') : $_('gallery.open_work', { values: { name: item.attachmentName } })}
+			on:click={onOpen}
 		>
 			<SpoilerCover on={covered} small>
 			{#if isImageAlbumItem(item)}
-				<img
-					src={resolveAlbumAssetUrl(item.attachmentUrl)}
-					alt={covered ? '' : item.attachmentName}
-					loading="lazy"
-					decoding="async"
-				/>
+				<img src={resolveAlbumAssetUrl(item.attachmentUrl)} alt={covered ? '' : item.attachmentName} loading="lazy" decoding="async" />
 			{:else}
-				<video muted playsinline preload="metadata">
-					<source
-						src={resolveAlbumAssetUrl(item.attachmentUrl)}
-						type={item.attachmentMime || undefined}
-					/>
-				</video>
+				<video muted playsinline preload="metadata"><source src={resolveAlbumAssetUrl(item.attachmentUrl)} type={item.attachmentMime || undefined} /></video>
 			{/if}
 			</SpoilerCover>
 		</button>
 	{:else if covered}
 		<button type="button" class="item-preview" title={$_('gallery.show_spoiler')} aria-label={$_('gallery.show_spoiler')} on:click={onUncover}><SpoilerCover on small><span></span></SpoilerCover></button>
 	{:else}
-		<a
-			class="item-preview"
-			href={resolveAlbumAssetUrl(item.attachmentUrl)}
-			target="_blank"
-			rel="noreferrer"
-			title={item.attachmentName}
-		>
-			<div class="item-preview-fallback">{albumItemKindLabel(item)}</div>
+		<a class="item-preview" href={resolveAlbumAssetUrl(item.attachmentUrl)} target="_blank" rel="noreferrer" title={item.attachmentName}>
+			<div class="item-preview-fallback">{kindLabel}</div>
 		</a>
 	{/if}
 	<div class="item-main">
@@ -84,27 +67,24 @@
 		{:else}
 			<a href={resolveAlbumAssetUrl(item.attachmentUrl)} target="_blank" rel="noreferrer">{item.attachmentName}</a>
 		{/if}
-		<div class="item-kind-pill">{albumItemKindLabel(item)}</div>
+		<div class="item-kind-pill">{kindLabel}</div>
 		{#if item.caption && !covered}
 			<div class="item-caption">{item.caption}</div>
 		{/if}
 	</div>
 	<div class="item-meta">
 		{#if item.attachmentSize !== null}
-			<div>{(item.attachmentSize / 1024 / 1024).toFixed(2)} MB</div>
+			<div>{formatBytes(item.attachmentSize)}</div>
 		{/if}
-		<div>{formatTimestamp(item.uploadedAt)}</div>
-		{#if canDeleteItem(item, album)}
-			<button type="button" class="w-btn w-btn--quiet w-btn--sm" on:click={() => onSpoiler(item)}>{$_(item.spoiler ? 'gallery.unmark_spoiler' : 'gallery.mark_spoiler')}</button>
-		{/if}
-		<button
-			type="button"
-			class="w-btn w-btn--quiet w-btn--sm"
-			on:click={() => onDelete(item.id)}
-			disabled={deletingItemId !== null || !canDeleteItem(item, album)}
-			title="Delete item from album"
-		>
-			{deletingItemId === item.id ? 'Deleting...' : 'Delete'}
-		</button>
+		<div>{formatTimestamp(item.uploadedAt, $dateLocale)}</div>
 	</div>
+	<button
+		bind:this={dots}
+		type="button"
+		class="w-ibtn item-more"
+		aria-haspopup="menu"
+		aria-label={$_('gallery.work_actions', { values: { name: covered ? $_('gallery.spoiler') : item.attachmentName } })}
+		title={$_('messages.viewer.more_actions')}
+		on:click={(event) => onMenu(event, dots)}
+	><Icon name="more" /></button>
 </div>

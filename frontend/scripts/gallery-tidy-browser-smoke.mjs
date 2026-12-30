@@ -7,90 +7,13 @@
 // Run from frontend, after a static build: node scripts/gallery-tidy-browser-smoke.mjs
 // WABI_SMOKE_SCREENSHOTS=<folder> keeps pictures of the screen there.
 import assert from 'node:assert/strict';
-import { mkdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
-import { emptyServer } from './disposable-server.mjs';
-import { openWorkspace, waitForAppShell, WORKSPACES } from './smoke-shell.mjs';
+import { pictureRooms } from './picture-rooms.mjs';
+import { openWorkspace, WORKSPACES } from './smoke-shell.mjs';
 
-const { origin, stop } = await emptyServer();
-async function call(path, method = 'GET', body, person) {
-	const response = await fetch(`${origin}/api${path}`, {
-		method, headers: { 'Content-Type': 'application/json', ...(person ? { Authorization: `Bearer ${person.accessToken}` } : {}) },
-		body: body ? JSON.stringify(body) : undefined
-	});
-	const text = await response.text();
-	assert.ok(response.ok, `${method} ${path}: ${response.status} ${text}`);
-	return text ? JSON.parse(text) : null;
-}
-const PASSWORD = 'Disposable-Tidy-2026!';
-const register = (username) => call('/auth/register', 'POST', { username, password: PASSWORD });
-async function room(name, channel_type, owner, ...others) {
-	const made = await call('/channels', 'POST', { name, channel_type }, owner);
-	const id = made.id ?? made.channel.id;
-	for (const person of others) await call(`/channels/${id}/join`, 'POST', undefined, person);
-	return id;
-}
-
-const browser = await chromium.launch({ headless: process.env.WABI_SMOKE_HEADLESS === '1', executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH });
-const errors = [];
-let shots = 0;
-const folder = process.env.WABI_SMOKE_SCREENSHOTS;
-if (folder) await mkdir(folder, { recursive: true });
-const picture = async (page, name) => {
-	if (!folder) return;
-	await page.waitForTimeout(400); // whatever fades in is there by then
-	await page.screenshot({ path: `${folder}/gallery-tidy-${String(++shots).padStart(2, '0')}-${name}.png` });
-};
-/** Pictures with something to see in them: a sky, hills and a sun in other colours each time. */
-async function paint(count) {
-	const page = await browser.newPage();
-	const data = await page.evaluate((count) => Array.from({ length: count }, (_, n) => {
-		const canvas = Object.assign(document.createElement('canvas'), { width: n % 3 === 1 ? 480 : 960, height: 640 });
-		const pen = canvas.getContext('2d'), sky = pen.createLinearGradient(0, 0, 0, 640), hue = (n * 67 + 210) % 360;
-		sky.addColorStop(0, `hsl(${hue} 60% 30%)`); sky.addColorStop(1, `hsl(${hue + 60} 75% 72%)`);
-		pen.fillStyle = sky; pen.fillRect(0, 0, 960, 640);
-		pen.fillStyle = '#fff3c4'; pen.beginPath(); pen.arc(180 + n * 60, 170, 56, 0, 7); pen.fill();
-		for (const layer of [0, 1, 2]) {
-			pen.fillStyle = `hsl(${hue + 120} 35% ${34 - layer * 10}%)`; pen.beginPath(); pen.moveTo(0, 640);
-			for (let x = 0; x <= 960; x += 8) pen.lineTo(x, 380 + layer * 70 + Math.sin(x / (90 - layer * 20) + n + layer) * 46);
-			pen.lineTo(960, 640); pen.fill();
-		}
-		return canvas.toDataURL('image/png').split(',')[1];
-	}), count);
-	await page.close();
-	return data.map((one) => Buffer.from(one, 'base64'));
-}
-/** A browser of its own for one person; every page of it is signed in. Without a person, nobody is. */
-async function device(person, more = {}) {
-	const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'], ...more });
-	context.setDefaultTimeout(20_000);
-	context.on('page', (page) => page.on('pageerror', (error) => errors.push(error.stack ?? error.message)));
-	await context.addInitScript(({ origin, person }) => {
-		// A picture in a tab of its own is locked in by the server: it has no storage, and says "null" here.
-		if (self.origin !== origin) return;
-		localStorage.setItem('notificationsEnabled', 'false');
-		if (!person) return;
-		const scope = encodeURIComponent(origin);
-		sessionStorage.setItem(`wabi_auth_token:${scope}`, person.accessToken);
-		localStorage.setItem(`wabi_username:${scope}`, person.user.username);
-		localStorage.setItem(`wabi_db_user_id:${scope}`, String(person.user.id));
-		if (!person.guest) return;
-		sessionStorage.setItem(`wabi_temp_guest:${scope}`, '1');
-		sessionStorage.setItem(`wabi_guest_stays_until:${scope}`, String(Date.now() + 3_600_000));
-	}, { origin, person });
-	return context;
-}
-async function open(context, address = origin) {
-	const page = await context.newPage();
-	await page.goto(address);
-	await waitForAppShell(page);
-	return page;
-}
-async function openRoom(page, name) {
-	const channels = page.locator('.mobile-bottom-nav .mnav-tab[data-nav="channels"]');
-	if (await channels.isVisible()) await channels.click();
-	await page.getByRole('button', { name: new RegExp(`\\b${name}\\b`) }).first().click();
-}
+const app = await pictureRooms(chromium, 'gallery-tidy');
+const { origin, errors, call, register, room, paint, device, open, openRoom, picture, tooSmall, step } = app;
 const viewer = (page) => page.locator('.viewer');
 const work = (page, name) => page.locator(`.works .work:has(.gallery-card[aria-label="Open ${name}"])`);
 const card = (page, name) => page.locator(`.gallery-card[aria-label="Open ${name}"]`);
@@ -108,11 +31,6 @@ const paste = (page, name, buffer) => page.evaluate(({ name, data }) => {
 	files.items.add(new File([Uint8Array.from(atob(data), (sign) => sign.charCodeAt(0))], name, { type: 'image/png' }));
 	document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: files, bubbles: true, cancelable: true }));
 }, { name, data: buffer.toString('base64') });
-/** What can be pressed in there and is less than a finger wide or high. */
-const tooSmall = (page, inside) => page.evaluate((inside) => [...document.querySelectorAll(`${inside} :is(button:not([role="switch"]), label:not([for]), a, textarea)`)].flatMap((node) => {
-	const { width, height } = node.getBoundingClientRect();
-	return width > 0 && (width < 44 || height < 44) ? [`${node.className} ${node.ariaLabel ?? node.textContent.trim()}: ${Math.round(width)} × ${Math.round(height)}`] : [];
-}), inside);
 const closeViewer = async (page) => {
 	await viewer(page).getByRole('button', { name: 'Close image viewer', exact: true }).click();
 	await viewer(page).waitFor({ state: 'detached' });
@@ -127,7 +45,6 @@ async function comment(page, words, x = 120, y = 90) {
 	await viewer(page).locator('.lightbox-feedback-comment', { hasText: words }).waitFor();
 }
 const comments = (page) => viewer(page).locator('.lightbox-feedback-comment').allTextContents();
-const step = async (name, run) => { await run(); console.log(`ok  ${name}`); };
 
 try {
 	const [mira, jonas] = [await register('mira'), await register('jonas')];
@@ -308,7 +225,7 @@ try {
 		await newTab(() => fromMenu('Open in new tab'));
 		await comesDown(() => fromMenu('Download'));
 
-		const { stepupToken } = await call('/auth/stepup', 'POST', { password: PASSWORD }, mira);
+		const { stepupToken } = await call('/auth/stepup', 'POST', { password: app.password }, mira);
 		const plainLinksWork = async (yes) => {
 			const answer = await fetch(`${origin}/api/admin/policies/upload_links`, {
 				method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mira.accessToken}`, 'x-stepup-token': stepupToken }, body: JSON.stringify({ plainLinksWork: yes })
@@ -650,7 +567,7 @@ try {
 		const context = await device(null), tab = await context.newPage();
 		await tab.goto(link);
 		await tab.locator('.login-auth-panel input[autocomplete="username"]').fill('jonas');
-		await tab.locator('.login-auth-panel input[type="password"]').fill(PASSWORD);
+		await tab.locator('.login-auth-panel input[type="password"]').fill(app.password);
 		await tab.keyboard.press('Enter');
 		await viewer(tab).waitFor();
 		assert.equal(await viewer(tab).locator('.viewer__name').textContent(), 'harbour.png');
@@ -839,8 +756,7 @@ try {
 		const [{ album, attachment_url }] = await entries(art);
 		for (const name of ['dune.png', 'fjord.png', 'grove.png']) await call(`/albums/${album}/items`, 'POST', { attachmentUrl: attachment_url, attachmentName: name, attachmentMime: 'image/png' }, mira);
 		for (const language of ['th', 'es', 'en']) {
-			const context = await device(mira, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
-			await context.addInitScript(({ origin, language }) => { if (location.origin === origin) localStorage.setItem('wabi_locale', language); }, { origin, language });
+			const context = await app.phone(mira, language);
 			const phone = await open(context);
 			await openRoom(phone, 'art');
 			await phone.locator('.gallery-recent .work__by').first().waitFor();
@@ -889,6 +805,5 @@ try {
 	assert.deepEqual(errors, []);
 	console.log('gallery tidying: all steps passed');
 } finally {
-	await browser.close();
-	await stop();
+	await app.stop();
 }
