@@ -11683,6 +11683,7 @@
     "mistake_same": "«{what}» está encima de otra parte",
     "field_over": "Actúa por encima de",
     "field_under": "Actúa por debajo de",
+    "kept_unknown": "Esto salió de un chat antes de que Wabi anotara de cuál, así que no se puede enviar desde aquí. Cópialo.",
     "no_links": "Estas partes aún no están unidas a nada. Primero traza una línea entre dos de ellas.",
     "leave": "¿Descartar este mapa?",
     "leave_text": "Lo que escribiste no está guardado en ningún sitio.",

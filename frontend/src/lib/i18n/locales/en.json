@@ -11683,6 +11683,7 @@
     "mistake_same": "“{what}” sits on top of another part",
     "field_over": "Kicks in above",
     "field_under": "Kicks in below",
+    "kept_unknown": "This came out of a chat before Wabi wrote down which one, so it can't be sent from here. Copy it instead.",
     "no_links": "These parts aren't joined to anything yet. Draw a line between two of them first.",
     "leave": "Throw this map away?",
     "leave_text": "What you wrote isn't saved anywhere.",

@@ -611,7 +611,7 @@
 							</header>
 							<!-- The delegated handler only enhances real links and real code action buttons. -->
 							<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events (Delegated clicks originate from native links and buttons, which already support keyboard activation.) -->
-							<div class="reader-document-body" bind:this={body} use:flowMaps={{ html, mode: horizontal ? 'card' : 'page', kept: kept && forwardHint(kept) }} onclick={handleArticleClick}>{@html html}</div>
+							<div class="reader-document-body" bind:this={body} use:flowMaps={{ html, mode: horizontal ? 'card' : 'page', kept: kept && (origin?.roomId ? forwardHint(kept) : $_('flow.kept_unknown')) }} onclick={handleArticleClick}>{@html html}</div>
 						</article>
 						{#if post && outline.length > 1 && textLayout === 'scroll' && !sidebarOpen}
 							<nav class="post-margin" aria-label={$_('rti.toc_aria')}>{#each outline as heading (heading.id)}<button type="button" class:active={activeHeading === heading.id} aria-current={activeHeading === heading.id ? 'true' : undefined} onclick={() => goToHeading(heading.id)}>{heading.label}{#if heading.count}<span>{heading.count}</span>{/if}</button>{/each}</nav>

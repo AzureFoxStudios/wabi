@@ -76,7 +76,10 @@
 			if (row.every) {
 				// Too close together to tell apart: one long one, all day.
 				const every = row.every < across(6) ? whole : row.every;
-				return { ...row, every, kind: 'ticks' as const, marks: Array.from({ length: Math.max(1, Math.floor(whole / every)) }, (__, k) => k * every), count: 1, pieces: [] };
+				const marks: number[] = [];
+				for (let at = Math.ceil((day * whole) / every) * every - day * whole; at < whole; at += every) marks.push(at);
+				// Less than once a day: a mark on the days it falls on.
+				return { ...row, every, kind: every > whole ? ('marks' as const) : ('ticks' as const), marks, count: 1, pieces: [] };
 			}
 			return { ...row, kind: 'bars' as const, marks: [] as number[], ...lanes(row.bars) };
 		})
@@ -122,7 +125,7 @@
 							<span class="bar" class:is-now={inDay >= piece.from && inDay < piece.to} style:left={percent(piece.from)} style:width={percent(piece.to - piece.from)} style:--lane={piece.lane} title={piece.name}>{piece.head ? piece.name : ''}</span>
 						{/each}
 					{:else if row.kind === 'ticks'}
-						{#each row.marks as at (at)}<span class="tick" class:is-now={inDay >= at && inDay < at + row.every!} style:left={percent(at)} style:width="calc({percent(row.every!)} - 3px)"></span>{/each}
+						{#each row.marks as at (at)}<span class="tick" class:is-now={inDay >= at && inDay < at + row.every!} style:left={percent(at)} style:width="calc({percent(Math.min(row.every!, whole - at))} - 3px)"></span>{/each}
 					{:else}
 						{#each row.marks as at, i (i)}<span class="mark" class:is-past={inDay >= at} style:left={percent(at)}></span>{/each}
 					{/if}

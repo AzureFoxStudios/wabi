@@ -75,6 +75,17 @@ describe('from the whiteboard into a message', () => {
 		expect(readFlowText(text).mistakes).toEqual([]);
 	});
 
+	test('whatever a line is called on the board, it is called in the text', () => {
+		for (const resource of ['CO2', 'H2O', '2x4 planks', 'logs, wet', '50% milk', '20 baht', '100 g bags', 'all', 'all sorts', 'a coin', 'a few logs', 'half a log', 'songs a day', 'vitamin B 12', 'in 5 minutes', '"quoted"', '{Price}', '1,500', '$5', 'logs: big', 'daily', 'first', '+ 5'])
+			for (const rate of [1, 2]) {
+				const [tree, air] = [newFlowNode('source', 'Tree', 0, 0, 'layer', 1), newFlowNode('store', 'Air', 324, 0, 'layer', 2)];
+				const text = writeFlowText(boardToDoc([{ ...tree, rate }, air, { ...newFlowLink(tree, air, 3, rate), resource }], '', () => 'Source'));
+				const { doc, mistakes } = readFlowText(text);
+				const [link] = doc.links;
+				expect({ resource, rate, mistakes, is: [link.thing, link.label, link.all || link.amount === rate] }).toEqual({ resource, rate, mistakes: [], is: [resource.replaceAll('"', resource === '"quoted"' ? "'" : ''), undefined, true] });
+			}
+	});
+
 	test('only the chosen parts, and the links between them', () => {
 		const all = buildStarter('game', 0, 0, 1, (key) => key, (key) => key);
 		const some = new Set(all.filter(isFlowNode).filter((node) => ['forest', 'wood'].includes(node.label)).map((node) => node.id));

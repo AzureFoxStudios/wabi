@@ -37,7 +37,11 @@ describe('Reader first-edit contract', () => {
 		expect(documentKept(from({ source: 'document', kept: documentKept(kept)! }))).toEqual({ reason: 'encryption-pending', roomId: 'dm_1' });
 		expect(documentKept(from({ post }))).toBeNull();
 		// From before this was written down.
-		expect(documentKept({ source: 'chat' })).not.toBeNull();
-		expect(documentKept({ source: 'pasted' })).toBeNull();
+		const { kept: _kept, ...old } = from({ source: 'document' });
+		expect(documentKept({ ...old, source: 'chat' })).toEqual({ reason: 'encrypted-message', roomId: '' });
+		// Its draft was thrown away once, and it was changed again.
+		expect(old.sourceDocKey).toStartWith('chat:');
+		expect(documentKept(old)).not.toBeNull();
+		expect(documentKept({ source: 'pasted', sourceDocKey: 'pasted:1' })).toBeNull();
 	});
 });

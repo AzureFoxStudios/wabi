@@ -647,9 +647,9 @@ export function keptOf({ kept, post, remoteMedia }: ReaderDocumentSelection): Re
 	return post && remoteMedia === false ? { reason: post.kept ?? 'encrypted-message', roomId: post.roomId } : (kept ?? null);
 }
 
-/** Nobody wrote down where an older document out of a chat came from, so it counts as kept. */
-export function documentKept({ kept, source }: Pick<ReaderLocalDocument, 'kept' | 'source'>): ReaderKept | null {
-	return kept === undefined && source === 'chat' ? { reason: 'encrypted-message', roomId: '' } : (kept ?? null);
+/** Nobody wrote down which chat an older document came out of, so it counts as kept, without a room. */
+export function documentKept({ kept, source, sourceDocKey }: Pick<ReaderLocalDocument, 'kept' | 'source' | 'sourceDocKey'>): ReaderKept | null {
+	return kept === undefined && (source === 'chat' || sourceDocKey.startsWith('chat:')) ? { reason: 'encrypted-message', roomId: '' } : (kept ?? null);
 }
 
 export function findReaderDocumentForSelection(selection: ReaderDocumentSelection | null): ReaderLocalDocument | null {

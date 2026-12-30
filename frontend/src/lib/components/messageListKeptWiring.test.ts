@@ -101,7 +101,7 @@ describe('the rest of the kept-content plumbing', () => {
 		const content = read('./message/MessageContent.svelte');
 		expect(content).toContain("mapKept = serverReadableActionBlock('forward', message, roomKeep)");
 		expect(content.match(/use:flowMaps=\{\{[^}]*kept: mapKept[^}]*\}\}/g)).toHaveLength(content.match(/use:flowMaps/g)!.length);
-		expect(read('./ReaderTabImpl.svelte')).toContain('kept: kept && forwardHint(kept)');
+		expect(read('./ReaderTabImpl.svelte')).toContain("kept: kept && (origin?.roomId ? forwardHint(kept) : $_('flow.kept_unknown'))");
 		expect(read('../flow/FlowCard.svelte')).toContain('openFlowMaker({ source, kept: kept?.() })');
 		expect(read('../flow/FlowMaker.svelte')).toMatch(/disabled=\{nothing \|\| !!kept\}[^>]*onclick=\{send\}/);
 	});

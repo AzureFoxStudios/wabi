@@ -1,3 +1,4 @@
+import { UNIT_WORDS } from './amount';
 import { FLOW_LIMITS, type FlowChoices, type FlowDoc, type Link, type Num, type Part, type Span, type TimeUnit } from './types';
 
 // ---------------------------------------------------------------------------
@@ -99,6 +100,8 @@ export interface FlowNet {
 	rounds: number;
 	seed: number;
 	usesToday: boolean;
+	/** After so many rounds, every order in which steps can be first in line for room was tried. */
+	turns: number;
 	/** What it costs to go through everything once. */
 	weight: number;
 }
@@ -132,7 +135,7 @@ export interface FlowState {
 	today: Float64Array;
 	got: Float64Array;
 	grew: Int32Array;
-	/** 1 when a step only stood still because another one was first in line for the same room. The next round has another order. */
+	/** For how many rounds nothing moved while a step only stood still because another one was first in line for the same room. Every round has another order. */
 	crowded: number;
 	/** Rules that are on. */
 	on: Uint8Array;
@@ -151,15 +154,19 @@ export const SECONDS: Record<Exclude<TimeUnit, 'round' | 'cycle'>, number> = { s
 
 /** Seconds in a round. A map without a clock has them too when it says how many rounds a day is, or a week. 0: nobody knows. */
 export function secondsInRound(doc: Pick<FlowDoc, 'round' | 'cycle'>): number {
-	const long = doc.cycle.name.toLowerCase();
-	return doc.round || (doc.cycle.rounds > 1 && Object.hasOwn(SECONDS, long) ? SECONDS[long as keyof typeof SECONDS] / doc.cycle.rounds : 0);
+	const long = UNIT_WORDS[doc.cycle.name.toLowerCase()];
+	return doc.round || (doc.cycle.rounds > 1 && long && long in SECONDS ? SECONDS[long as keyof typeof SECONDS] / doc.cycle.rounds : 0);
 }
 
 /** How many rounds a stretch of time is. When nobody knows how long a round is, every unit is one. */
 export function roundsIn(doc: Pick<FlowDoc, 'round' | 'cycle'>, n: number, unit: TimeUnit): number {
 	if (unit === 'cycle') return n * doc.cycle.rounds;
 	const seconds = secondsInRound(doc);
-	return unit === 'round' || !seconds ? n : (n * SECONDS[unit]) / seconds;
+	if (unit === 'round' || !seconds) return n;
+	const rounds = (n * SECONDS[unit]) / seconds;
+	// Twelve months are a year and four weeks a month, whatever thirty days make of that.
+	const near = Math.round(rounds);
+	return !doc.round && near && /^(?:month|year)$/.test(UNIT_WORDS[doc.cycle.name.toLowerCase()] ?? '') && Math.abs(rounds / near - 1) < 0.1 ? near : rounds;
 }
 
 /** Rounds once around the clock, whatever the map counts its days as. */
@@ -255,6 +262,7 @@ export function readyToRun(doc: FlowDoc, choices: FlowChoices = {}): FlowNet {
 		rounds: Math.max(1, Math.min(FLOW_LIMITS.rounds, Math.round(doc.length * cycle))),
 		seed: (choices.seed ?? doc.seed) | 0,
 		usesToday: false,
+		turns: 1,
 		weight: n + m
 	};
 
@@ -266,6 +274,8 @@ export function readyToRun(doc: FlowDoc, choices: FlowChoices = {}): FlowNet {
 	}
 	net.outs = outs.map((list) => Int32Array.from(list));
 	net.ins = ins.map((list) => Int32Array.from(list));
+	const both = (a: number, b: number): number => (b ? both(b, a % b) : a);
+	for (const list of ins) if (list.length > 1) net.turns = Math.min(5040, (net.turns / both(net.turns, list.length)) * list.length);
 
 	// Out of a chance, a link without a share is what the others leave.
 	parts.forEach((part, i) => {
@@ -544,6 +554,7 @@ export function playRound(net: FlowNet, s: FlowState): boolean {
 	const x = scratchOf(net);
 	const { speed, offer, ready, works, claimed, want, flow, cap } = x;
 	const t = s.round;
+	const crowded = s.crowded;
 	s.crowded = 0;
 	// Where a day is a single round, a rule looks at the one before: this one has nothing yet.
 	if (net.cycle > 1 && t % net.cycle === 0) s.today.fill(0);
@@ -667,6 +678,7 @@ export function playRound(net: FlowNet, s: FlowState): boolean {
 		}
 	}
 	s.round = t + 1;
+	if (s.crowded && !any) s.crowded += crowded;
 	return any;
 }
 
@@ -859,7 +871,7 @@ function settle(net: FlowNet, s: FlowState, x: Scratch, reuseRoom: boolean): boo
 export function quietRounds(net: FlowNet, s: FlowState): number {
 	const { speed } = scratchOf(net);
 	const inCycle = s.round % net.cycle;
-	if (s.crowded || (inCycle === 0 && net.cycle > 1)) return 0;
+	if ((s.crowded && s.crowded <= net.turns) || (inCycle === 0 && net.cycle > 1)) return 0;
 	readRules(net, s, speed);
 	let quiet = Math.min(net.cycle > 1 ? net.cycle - inCycle : Infinity, net.day > 1 ? net.until[s.round % net.day] : Infinity);
 	for (let i = 0; i < net.parts.length; i++) {
@@ -885,6 +897,7 @@ export function quietRounds(net: FlowNet, s: FlowState): number {
 export function passOver(net: FlowNet, s: FlowState, rounds: number): void {
 	const { speed } = scratchOf(net);
 	const { round } = s;
+	s.crowded = 0;
 	readRules(net, s, speed);
 	for (let i = 0; i < net.parts.length; i++) {
 		if (net.kind[i] === SOURCE) {

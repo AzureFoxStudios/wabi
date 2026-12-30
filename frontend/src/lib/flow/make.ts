@@ -1,7 +1,7 @@
 import { get } from 'svelte/store';
 import { _ } from '$lib/i18n';
 import { onAuthSessionCleared } from '$lib/authSession';
-import { showToast } from '$lib/toast';
+import { showToast, toast, type ToastHandle } from '$lib/toast';
 import type { BoardElement, FlowRole } from '$lib/whiteboard/elementTypes';
 import { flowAt, putFlow } from './fences';
 import { NotLoaded, fetchQuietly } from './load';
@@ -25,18 +25,24 @@ export interface FlowSending {
 	onsent?: () => void;
 }
 
-export const openFlowMaker = (making: FlowMaking = {}): Promise<void> => open(() => import('./FlowMaker.svelte'), { ...making });
-export const openFlowSender = (sending: FlowSending): Promise<void> => open(() => import('./FlowSend.svelte'), { ...sending });
+export const openFlowMaker = (making: FlowMaking = {}): Promise<void> => open(() => import('./FlowMaker.svelte'), () => ({ ...making }));
+export const openFlowSender = (sending: FlowSending): Promise<void> => open(() => import('./FlowSend.svelte'), () => ({ ...sending }));
 
 /** The map on a whiteboard, or only the chosen parts of it. */
-export async function sendFromBoard(elements: readonly BoardElement[], nameOf: (role: FlowRole) => string, only?: ReadonlySet<string>): Promise<void> {
-	const parts = await fetchQuietly(() => Promise.all([import('./board'), import('./text')]), true).catch(noLine);
-	if (!parts) return;
-	const doc = parts[0].boardToDoc(elements, '', nameOf, only);
-	// Parts with nothing between them are no map anybody could play.
-	if (!doc.links.length) return showToast(get(_)('flow.no_links'));
-	await openFlowSender({ source: parts[1].writeFlowText(doc) });
-}
+export const sendFromBoard = (elements: readonly BoardElement[], nameOf: (role: FlowRole) => string, only?: ReadonlySet<string>): Promise<void> =>
+	open(
+		async () => {
+			const [view, board, text] = await Promise.all([import('./FlowSend.svelte'), import('./board'), import('./text')]);
+			return { ...view, ...board, ...text };
+		},
+		({ boardToDoc, writeFlowText }) => {
+			const doc = boardToDoc(elements, '', nameOf, only);
+			// Parts with nothing between them are no map anybody could play.
+			if (doc.links.length) return { source: writeFlowText(doc) };
+			showToast(get(_)('flow.no_links'));
+			return null;
+		}
+	);
 
 /** For a plain text box: starts with the map at the cursor, or a new one. */
 export function makeFlowIn(field: HTMLTextAreaElement | null | undefined, write: (text: string, cursor: number) => void): void {
@@ -59,16 +65,16 @@ export function makeFlowIn(field: HTMLTextAreaElement | null | undefined, write:
 	});
 }
 
-/** One window is on its way. A second press on a slow line must not bring a second one. */
-let coming = false;
+/** One window is on its way. A second press on a slow line must not bring a second one, only an answer. */
+let coming: { say: () => void } | null = null;
 
-const stillComing = () => showToast(get(_)('common.loading'));
-
-async function open(load: () => Promise<{ default: unknown }>, props: Record<string, unknown>): Promise<void> {
-	if (coming) return stillComing();
-	coming = true;
+/** Fetches a window and opens it. `props` may find that there is nothing to open, and say so. */
+async function open<View extends { default: unknown }>(load: () => Promise<View>, props: (view: View) => object | null): Promise<void> {
+	if (coming) return coming.say();
 	// On a weak line nobody should wonder whether the button did anything.
-	const slow = setTimeout(stillComing, 1200);
+	let note: ToastHandle | null = null;
+	const mine = (coming = { say: () => void (note ??= toast(get(_)('common.loading'), { timeout: 120_000 })) });
+	const slow = setTimeout(mine.say, 1200);
 	let app: Record<string, unknown> | null = null;
 	let over = false;
 	let take = (_app: Record<string, unknown>): void => {};
@@ -84,14 +90,17 @@ async function open(load: () => Promise<{ default: unknown }>, props: Record<str
 	try {
 		const [{ mount, unmount }, view] = await fetchQuietly(() => Promise.all([import('svelte'), load()]), true);
 		if (over) return;
+		const given = props(view);
+		if (!given) return off();
 		take = (gone) => void unmount(gone);
-		app = mount(view.default as never, { target: document.body, props: { ...props, onclose: close } as never });
+		app = mount(view.default as never, { target: document.body, props: { ...given, onclose: close } as never });
 	} catch (error) {
 		off();
 		noLine(error);
 	} finally {
 		clearTimeout(slow);
-		coming = false;
+		(note as ToastHandle | null)?.dismiss();
+		coming = null;
 	}
 }
 

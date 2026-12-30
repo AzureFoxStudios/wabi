@@ -299,7 +299,11 @@ describe('what people type anyway', () => {
 		});
 		test('one it does not know is named, and never becomes every round', () => {
 			expect(every('900 every payday')).toEqual(['4 time 900 every payday']);
-			expect(every('5 of a kind')).toEqual(['4 time 5 of a kind']);
+			expect(every('5 of a kind')).toEqual([5, undefined]);
+			for (const line of ['5 / visit', '1 a day at noon', '5 each visit']) expect({ line, is: every(line)[0] }).toEqual({ line, is: expect.stringContaining('time') });
+			for (const line of ['10 once', '900 on Friday', '5 coins, 3 gems', 'coins every day', '1-3 a day', '5 20 a day']) expect({ line, is: every(line)[0] }).toEqual({ line, is: expect.stringContaining('word') });
+			// What could be read of it counts all the same.
+			expect(part('source Pay: 900 on Friday\nPay -> Purse', 'Pay').gives).toBe(900);
 			expect(every('3 coins')).toEqual([3, undefined]);
 		});
 		test('what the map goes round in is a time too', () => {
@@ -343,9 +347,31 @@ describe('what people type anyway', () => {
 			expect(doc.dials[0]).toMatchObject({ value: 1500, min: 500, max: 5000 });
 			expect([part(doc, 'Coins').start, part(doc, 'Coins').limit, part(doc, 'Pay').gives, doc.numbers[0].count, doc.title, doc.links[2].label]).toEqual([12_000, 1_000_000, 2500, 1500, '1,000 ways', '1,000 more']);
 		});
-		test('in words', () => expect([link('two coins'), link('ten'), link('ten-pound hammer')]).toEqual([[2, 'coins', undefined], [10, undefined, undefined], [1, 'ten-pound hammer', undefined]]));
+		test('in words', () => {
+			expect([link('two coins'), link('ten'), link('ten-pound hammer'), link('a coin'), link('a dozen eggs'), link('two hundred and fifty coins')]).toEqual([[2, 'coins', undefined], [10, undefined, undefined], [1, 'ten-pound hammer', undefined], [1, 'coin', undefined], [12, 'eggs', undefined], [250, 'coins', undefined]]);
+			expect(link('a few coins')).toEqual(['word a few coins']);
+		});
+		test('a word behind the number never costs the number', () => {
+			for (const words of ['each', 'per member', 'a head', 'in cash', 'of each', 'or so', 'on Sundays', 'CO2'])
+				for (const [n, is] of [['70', 70], ['{Fee}', 'Fee'], ['1,500', 1500]] as const) {
+					const { doc, mistakes } = read(`dial Fee: 6\nstore Purse\nPurse -> Box: ${n} ${words}`);
+					expect({ n, words, mistakes, is: [doc.links[0].amount, doc.links[0].thing] }).toEqual({ n, words, mistakes: [], is: [is, words] });
+				}
+			// Named or not, the number stays.
+			expect(read('store A\nA -> B: 5 coins 3 gems').doc.links[0].amount).toBe(5);
+		});
+		test('money, percent and packs', () => {
+			expect([link('$70'), link('70\u20ac'), link('$1,500')]).toEqual([[70, '$', undefined], [70, '\u20ac', undefined], [1500, '$', undefined]]);
+			expect([link('2 200 g bags'), link('1 500 ml bottle'), link('1 500 in cash')]).toEqual([[2, '200 g bags', undefined], [1, '500 ml bottle', undefined], [1500, 'in cash', undefined]]);
+			const share = (line: string) => read(`Coin -> Flip?\nFlip? -> Heads: ${line}`);
+			for (const [line, is] of [['40 percent', 40], ['half', 50], ['half the time', 50], ['1 out of 4', 25], ['one in every four', 25]] as const) expect({ line, is: share(line).doc.links[1].share, mistakes: share(line).mistakes }).toEqual({ line, is, mistakes: [] });
+		});
+		test('all of it, where that can be', () => {
+			expect(read('source Rain: 6\nRain -> Barrel: all "CO 2"').doc.links[0]).toMatchObject({ all: true, thing: 'CO 2' });
+			expect(link('all')).toEqual(['word all']);
+		});
 		test('what a link cannot say is named', () => {
-			expect([link('2 a day'), link('5 coins, 3 gems'), link('1 in {Sides}'), link('5 20')]).toEqual([['word 2 a day'], ['word 3 gems'], ['word 1 in {Sides}'], ['word 5 20']]);
+			expect([link('2 every 3 rounds'), link('5 coins, 3 gems'), link('1 in {Sides}'), link('5 20')]).toEqual([['word 2 every 3 rounds'], ['word 3 gems'], ['word 1 in {Sides}'], ['word 5 20']]);
 			expect(link('2 per round')).toEqual([2, undefined, undefined]);
 			expect(link('2 coins each round')).toEqual([2, 'coins', undefined]);
 			expect(link('2 "20-packs"')).toEqual([2, '20-packs', undefined]);
@@ -360,6 +386,22 @@ describe('what people type anyway', () => {
 			expect(dial('65 %, 5%-100%')).toEqual([65, 5, 100, 1]);
 			expect(dial('70 coins, up to 200')).toEqual(['word up to 200']);
 		});
+	});
+	test('a number in a name stays in the name', () => {
+		const { doc, mistakes } = read('Work -> Purse -> Save 10 000\nGym -> 100 push-ups\nnumber a: rounds to 1 Save 10 000\nnumber b: rounds to 1 100 push-ups\nnumber c: Save 10 000 per round\nnumber d: rounds to 1 500 Purse\nrule Done: when Save 10 000 has 1, stop Work, "at 1 000"\nrule Rich: when Purse has 1 500, slow Work to 50%');
+		expect(mistakes).toEqual([]);
+		expect(doc.numbers.map(({ part, count }) => [part, count])).toEqual([['Save 10 000', 1], ['100 push-ups', 1], ['Save 10 000', undefined], ['Purse', 1500]]);
+		expect([part(doc, 'Done').rule!.of, part(doc, 'Done').note, part(doc, 'Rich').rule!.than]).toEqual(['Save 10 000', 'at 1 000', 1500]);
+		expect(readFlowText(writeFlowText(doc)).doc).toEqual(doc);
+	});
+	test('a year is twelve months, whatever a month is', () => {
+		for (const [cycle, every, rounds] of [['year, 12 months', 'month', 1], ['year, 12 rounds', '3 months', 3], ['year, 52 weeks', 'week', 1], ['month, 4 weeks', 'week', 1], ['month, 28 days', 'day', 1], ['year, 4 rounds', '3 months', 1], ['hour, 12 rounds', '10 min', 2], ['season, 1,000 rounds', 'season', 1000]] as const) {
+			const { doc, mistakes } = read(`cycle: ${cycle}\nPay -> Purse\nsource Pay: 5 every ${every}`);
+			expect({ cycle, mistakes, is: roundsIn(doc, part(doc, 'Pay').every!.from, part(doc, 'Pay').every!.unit) }).toEqual({ cycle, mistakes: [], is: rounds });
+			expect(readFlowText(writeFlowText(doc)).doc).toEqual(doc);
+		}
+		expect(read('round: 1,800 s\nA -> B').doc.round).toBe(1800);
+		expect(read('A -> B\nrow Bus: every 1,000 rounds').doc.rows[0].every).toBe(1000);
 	});
 	test('a share needs a chance to come from', () => {
 		const says = (text: string) => read(text).mistakes.map(({ line, why, what }) => `${line} ${why} ${what}`);

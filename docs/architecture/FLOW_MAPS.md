@@ -60,7 +60,7 @@ Every part can also have `planned` (drawn dashed, and readers can leave it out),
 
 ### Links
 
-Things come whole: what a source gives, amounts, prices, starts and limits have no fractions, and a slider used for one of them goes in whole steps. Shares and the number in a rule may have them. `1,500` and `1 500` are one number. Nothing is quicker than a round, so `every 5 min` needs a round of 5 minutes or less.
+Things come whole: what a source gives, amounts, prices, starts and limits have no fractions, and a slider used for one of them goes in whole steps. Shares and the number in a rule may have them. `1,500`, `1 500` and `a dozen` are numbers, and `$5` as 5 $. How often can be said the way people do: `900 euros, once a month`, `2 pills twice a day`, `5 coins/day`, `1 every other hour`. What can't be read for sure is named as a mistake, and the number in it still counts. Nothing is quicker than a round, so `every 5 min` needs a round of 5 minutes or less.
 
 `A -> B: 5 coins` carries at most five a round. Without a number it carries one, and out of a source all that it gives. Into a step it is what the step needs; out of a choice it is the price, and `20 coins, first 5, then +10` makes it change. In a chain such as `Rain -> Lands? -> Field: 80%` the share belongs to the part that is a chance. A share anywhere else is named as a mistake, and so is an arrow that can carry nothing, such as one out of a goal. `A ..> B: "helps"` is a dotted remark that does nothing; all of its line is words.
 
@@ -83,7 +83,7 @@ Anybody can write a map into a room, and nobody's page may stand still for it. S
 
 ## A round
 
-`flow/engine.ts` has the rules at the top, `whiteboard/flowSim.ts` has the ones the board needs. The same map and the same seed always give the same run, on every device.
+`flow/text.ts` reads and writes the lines. How many and how often is read word by word in `amount.ts`, and the writer asks it whether a line comes back as it was. `flow/engine.ts` has the rules at the top, `whiteboard/flowSim.ts` has the ones the board needs. The same map and the same seed always give the same run, on every device.
 
 - All counts are read first, then everything moves at once. What arrives in a round can leave in the next one.
 - What nobody takes from a source is not made.

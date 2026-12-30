@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { startFlow, step as oldStep } from '$lib/whiteboard/flowSim';
 import type { FlowMap } from '$lib/whiteboard/flowMap';
 import { copyState, countOf, passOver, playRound, quietRounds, readyToRun, roll, startRun, type FlowNet, type FlowState } from './engine';
+import { recordRun } from './tape';
 import { readFlowText } from './text';
 import { emptyDoc, type FlowChoices, type FlowDoc, type Link, type Part } from './types';
 
@@ -406,6 +407,10 @@ describe('maps people write', () => {
 			const { count } = run(`length: 60 rounds\nstore Flour: start 10\nstore Shelf: limit 10, start 5\nstore Bin: limit 3, start 3\nstep Kitchen\nstep Bakery\nFlour -> Kitchen\nFlour -> Bakery\n${order.join('\n')}\nBakery -> Bin: 1 crumbs`);
 			expect([count('Shelf'), count('Kitchen')]).toEqual([10, 1]);
 		}
+	});
+	test('two steps that are stuck for good do not make every round count', () => {
+		const tape = recordRun(readFlowText('round: 10 s\nlength: 28 days\nsource Farm: 1 every 1 h\nstore Flour: start 100\nstore Shelf: limit 10, start 5\nstore Bin: limit 3, start 3\nstep Kitchen\nstep Bakery\nFarm -> Barn\nFlour -> Kitchen\nFlour -> Bakery\nKitchen -> Shelf: 5\nBakery -> Shelf: 5\nKitchen -> Bin: 1\nBakery -> Bin: 1').doc);
+		expect([tape.cut, tape.rounds]).toEqual([false, 241_920]);
 	});
 	test('"gets 12" without a day is how many are in it', () => {
 		expect(run('length: 100 rounds\nsource Rain\nstore Barrel\nRain -> Barrel\nrule Full: when Barrel gets 12, stop Rain').count('Barrel')).toBe(12);
