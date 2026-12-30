@@ -86,7 +86,12 @@ export function readSaid(input: string): { words: string; dress: (words: string)
  * currency is the amount wherever it stands ("for 2 pizzas 10€"); without one the first number is.
  */
 export function readPayWords(rest: string): { amountInput: string; description: string } {
-	const words = rest.replace(/(\p{Sc})\s+(?=\d)/gu, '$1').replace(/(\d)\s+(\p{Sc})(?=\s|$)/gu, '$1$2').split(/\s+/).filter(Boolean);
+	const words = rest
+		// "1 250,50" is one number, "5 100 roses" may be two.
+		.replace(/\b[1-9]\d{0,2}(?:\s\d{3})+(?=[.,]\d{1,2}(?!\d))/g, (number) => number.replace(/\s/g, ''))
+		// The sign behind a number first: in "10 € 2 pizzas" it is not the sign of the pizzas.
+		.replace(/(\d)\s+(\p{Sc})(?=\s|$)/gu, '$1$2').replace(/(^|\s)(\p{Sc})\s+(?=\d)/gu, '$1$2')
+		.split(/\s+/).filter(Boolean);
 	const numbers = words.map((word) => /^\p{Sc}?[.,]?\d(?:[\d.,'’]*\d)?\p{Sc}?(?=[.,;:!?]*$)/u.exec(word)?.[0]);
 	const signed = numbers.findIndex((number) => /\p{Sc}/u.test(number ?? ''));
 	const at = signed < 0 ? numbers.findIndex(Boolean) : signed;

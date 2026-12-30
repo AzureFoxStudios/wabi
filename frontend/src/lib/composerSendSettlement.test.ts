@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ComposerDraftMemory } from './composerDrafts';
 import { sendComposerBatch } from './composerSendBatch';
-import { captureDraft, settleComposerUpload } from './composerSendSettlement';
+import { captureDraft, settleComposerEdit, settleComposerUpload } from './composerSendSettlement';
 import type { ComposerDraft } from './composerDraftState';
 
 const attachment = () => new File(['same bytes'], 'attachment.txt', { type: 'text/plain', lastModified: 1 });
@@ -126,4 +126,23 @@ test('files that still wait in the card stay covered when the ones before them h
   const submitted = draft([attachment()]);
   const later = attachment();
   expect(settleComposerUpload({ ...submitted, files: [...submitted.files, later] }, submitted, true)).toMatchObject({ files: [later], spoiler: true });
+});
+
+describe('an edit in the message box', () => {
+  const editing = (text: string, id = 'm1'): ComposerDraft => ({ ...draft([]), text, editing: { id, text: 'teh cat' } as ComposerDraft['editing'] });
+
+  test('is over once it is saved, also for whoever left the room meanwhile', () => {
+    const memory = new ComposerDraftMemory<ComposerDraft>(() => 'realm');
+    const before = memory.open('channel');
+    const submitted = editing('the cat');
+    before.save(submitted);
+    const transaction = before.beginSend()!;
+    transaction.settle(value => settleComposerEdit(value, submitted));
+    transaction.finish();
+    expect(memory.open('channel').initial).toMatchObject({ editing: null, text: '', reply: { id: 'submitted-reply' } });
+  });
+
+  test('stays open for words changed since, and leaves another edit alone', () => {
+    for (const later of [editing('the cat sat'), editing('the cat', 'm2')]) expect(settleComposerEdit(later, editing('the cat'))).toBe(later);
+  });
 });

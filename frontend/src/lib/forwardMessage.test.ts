@@ -3,8 +3,10 @@ import { readFileSync } from 'node:fs';
 import type { Message } from './socket-types';
 
 // What becomes of it on the way is in test/message-store-e2ee-boundary.fixture.test.ts.
-mock.module('./messageStore', () => ({ sendMessage: async () => ({ ok: true, clientMessageId: 'c' }) }));
-const { forwardedContent } = await import('./forwardMessage');
+const sent: unknown[][] = [];
+mock.module('./messageStore', () => ({ sendMessage: async (...what: unknown[]) => { sent.push(what); return { ok: true, clientMessageId: 'c' }; } }));
+const { forwardedContent, forwardMessage } = await import('./forwardMessage');
+const { setChatFilterSettings } = await import('./chatEnhancements');
 
 const said = (fields: Partial<Message>): Message => ({ id: 'msg_1', user: 'Mira', userId: 'user-1', text: '', type: 'text', timestamp: 1, ...fields } as Message);
 
@@ -26,6 +28,19 @@ test('every file goes along with its small copy, without the key it was sealed w
 
 test('a note about roles is forwarded as the words it shows', () => {
 	expect(forwardedContent(said({ text: 'Pick your role', type: 'role_gate' })).type).toBe('text');
+});
+
+test('a word you blocked goes along covered, and no mark is left on other words', async () => {
+	const entities = [{ type: 'post', offset: 8, length: 4 }] as unknown as Message['entities'];
+	setChatFilterSettings({ enabled: true, mode: 'censor', terms: ['rumor'], replacement: '***', applyToOutgoing: true });
+	try {
+		await forwardMessage('hall', said({ text: 'a rumor soup', entities }));
+		await forwardMessage('hall', said({ text: 'only the soup', entities }));
+	} finally { setChatFilterSettings({ enabled: false, terms: [] }); }
+	expect(sent).toEqual([
+		['hall', 'a ••• soup', 'text', {}, { filesFromElsewhere: true }],
+		['hall', 'only the soup', 'text', { entities }, { filesFromElsewhere: true }]
+	]);
 });
 
 // It once wrote into the waiting queue and onto the line by itself, past everything that seals, numbers and follows a message.

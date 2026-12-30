@@ -49,15 +49,16 @@ export function sealedFields(from: Record<string, unknown>): Record<string, unkn
 }
 
 /**
- * What an edit seals again beside the new words. The server keeps only the new envelope, and the
- * keys of the files are in the old one. It comes from what this device has read, never from the row,
- * where the server's fields stand too. Marked places are left out: they were positions in the old words.
+ * What an edit seals again beside the new words. The server keeps only the new envelope and shows no
+ * files beside one, and the keys of the files are in the old envelope. So it comes from what this device
+ * has read. A message from before the encryption has no envelope: there the row is what everybody sees.
+ * Marked places are left out: they were positions in the old words.
  * Null for a message this device has not opened, because then it cannot know what would be lost.
  */
 export function sealedBesideWords(message: { text?: unknown; type?: unknown } | undefined): { type: string; options: Record<string, unknown> } | null {
 	const record = (message as Record<symbol, unknown> | undefined)?.[E2EE_READ] as ReadRecord | undefined;
 	if (!message || isE2eeEnvelopeText(message.text) || (!record && isE2eeObserved(message))) return null;
-	const { entities: _places, ...options } = sealedFields(record?.fields ?? {});
+	const { entities: _places, ...options } = sealedFields(record?.fields ?? message as Record<string, unknown>);
 	return { type: String(record?.fields.type ?? message.type ?? 'text'), options };
 }
 

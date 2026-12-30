@@ -14,7 +14,7 @@ import { currentUser } from './presenceStore';
 import { groupMembership } from './groupAccess';
 import { authSessionGeneration, getGuestSessionId, onAuthSessionCleared } from './authSession';
 import { getServerUrl, normalizeServerUrl } from './serverUrl';
-import { messageDeliveries } from './messageDelivery';
+import { isOwnMessage, messageDeliveries } from './messageDelivery';
 import { MESSAGE_QUEUE_OWNERSHIP_ERROR } from './wabidb/queue/groupPolicy';
 import { sendRefusalText } from './limitRefusal';
 import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, prepareIncomingE2eeMessage } from './e2ee';
@@ -22,6 +22,7 @@ import { E2EE_OBSERVED, E2EE_READ, isE2eeObserved, isE2eeRead, keepE2eeRead, rem
 import { shouldAttemptE2eeForChannelType } from './e2eeChannelPolicy';
 import { findRow, inRuns, roomOf, rowsAt, runsOf } from './historyRuns';
 import { showToast } from './toast';
+import { _ } from './i18n';
 import { encryptionFailureText } from './e2eeSendFailure';
 
 export const channelMessages = writable<Record<string, Message[]>>({ general: [] });
@@ -431,13 +432,24 @@ export function rejectPendingEdit(messageId: string, error?: string): boolean {
 	return true;
 }
 
+/** The id a message has now. It may have got its real one from the server after it was opened for editing. */
+function presentId(channelId: string, messageId: string): string {
+	if (!isUnsentRow({ id: messageId })) return messageId;
+	const state = get(channelMessages);
+	return runsOf(channelId).flatMap((key) => state[key] ?? [])
+		.find((row) => row.clientMessageId === messageId && isOwnMessage(row, get(currentUser)))?.id ?? messageId;
+}
+
 /** True once the new words are on their way or wait for the connection. False when nothing changed; the person has been told why. */
 export async function editMessage(channelId: string, messageId: string, newText: string): Promise<boolean> {
-	const sock = getSocket();
-	if (!sock) {
-		showToast('Not connected. The message was not changed.', 'error');
+	const refused = (why: string) => {
+		showToast(get(_)(`delivery.${why}`), 'error');
 		return false;
-	}
+	};
+	const sock = getSocket();
+	if (!sock) return refused('edit_offline');
+	messageId = presentId(channelId, messageId);
+	if (isUnsentRow({ id: messageId })) return refused('edit_too_early');
 	const matches = (m: Message) => m.id === messageId;
 	newText = plainUploadText(newText);
 
@@ -445,8 +457,9 @@ export async function editMessage(channelId: string, messageId: string, newText:
 	if (await shouldAttemptE2eeForChannel(channelId)) {
 		try {
 			const row = findRow(get(channelMessages), channelId, messageId);
-			const kept = sealedBesideWords(row);
-			if (!kept) throw new Error('This message is not opened here.');
+			const beside = sealedBesideWords(row);
+			if (!beside) return refused('edit_not_open');
+			const kept = { type: beside.type, options: plainOutgoing(beside.options, true) };
 			const encrypted = await encryptMessageForChannel(channelId, newText, kept.type, kept.options);
 			if (encrypted) wireText = encrypted.wireText;
 			else if (isE2eeObserved(row)) throw new Error('A sealed message is never replaced by readable words.');
@@ -473,12 +486,19 @@ export async function editMessage(channelId: string, messageId: string, newText:
 	const db = getWabiDB();
 	const online = get(connected);
 	if (db && !online) {
+		try {
+			await db.enqueue({
+				scopeId: 'corechat',
+				type: 'edit-message',
+				payload: { channelId, messageId, newText: wireText }
+			});
+		} catch (error) {
+			console.warn('[queue] Could not keep an edit for later:', error);
+			const why = get(_)('delivery.edit_not_saved', { values: { reason: get(_)('delivery.why_not_kept') } });
+			if (!rejectPendingEdit(messageId, why)) showToast(why, 'error');
+			return false;
+		}
 		settlePendingEdit(messageId);
-		await db.enqueue({
-			scopeId: 'corechat',
-			type: 'edit-message',
-			payload: { channelId, messageId, newText: wireText }
-		});
 		updateOptimisticMessage(channelId, matches, { deliveryState: 'queued', deliveryError: undefined });
 		return true;
 	}

@@ -242,21 +242,38 @@ function escapeRegExp(value: string): string {
 }
 
 /** Code, links, names, rooms and emoji: cut a word out of one of these and it leads nowhere, or says something else. */
-const WHOLE = /```[^]*?(?:```|$)|`[^`\n]+`|\b(?:https?:\/\/|www\.)\S+|:[\w+-]+:|[@#^][\p{L}\p{N}_.-]+/giu;
+const WHOLE = /```[^]*?```|`[^`\n]+`|\b(?:https?:\/\/|www\.)\S+|:[\w+-]+:|[@#^][\p{L}\p{M}\p{N}_.-]+/giu;
 
-function coverTerms(text: string, terms: string[], replacement: string): string {
-	const any = new RegExp([...terms].sort((a, b) => b.length - a.length).map(escapeRegExp).join('|'), 'gi');
-	const cover = (words: string) => words.replace(any, () => replacement);
+/** The pieces of a message that stay whole. In "mira@example.org" no name begins, as the page reads it (markdown.ts). */
+const wholePieces = (text: string) => [...text.matchAll(WHOLE)]
+	.filter(({ 0: piece, index }) => !/^[@#^]/.test(piece) || /^[\s(*|]?$/.test(text.slice(index - 1, index)))
+	.map(({ 0: piece, index }) => ({ from: index, to: index + piece.length, isCode: piece.startsWith('`') }));
+
+/**
+ * A blocked word stays readable inside a piece that would break without it. "@kai", ":rumor:", "bad.example"
+ * or an address, blocked as such, covers itself and every piece it touches; in code it covers only itself.
+ */
+function coverOutgoing(text: string, terms: string[], replacement: string): string {
+	const pieces = wholePieces(text);
+	const covers = terms.flatMap((term) => [...text.matchAll(new RegExp(escapeRegExp(term), 'gi'))].flatMap(({ 0: found, index }) => {
+		const own = { from: index, to: index + found.length };
+		const touched = pieces.filter((piece) => piece.from < own.to && own.from < piece.to);
+		if (!/[^\p{L}\p{M}\p{N}\s]/u.test(found) && touched.some((piece) => piece.from <= own.from && own.to <= piece.to)) return [];
+		const all = [own, ...touched.filter((piece) => !piece.isCode)];
+		return [{ from: Math.min(...all.map(({ from }) => from)), to: Math.max(...all.map(({ to }) => to)) }];
+	})).sort((a, b) => a.from - b.from);
 	let covered = '';
 	let at = 0;
-	for (const { 0: piece, index } of text.matchAll(WHOLE)) {
-		// "@kai", ":rumor:" or "bad.example" blocked as such covers all of it.
-		const blocked = !piece.startsWith('`') && terms.some((term) => /[^\p{L}\p{N}\s]/u.test(term) && piece.toLowerCase().includes(term));
-		covered += cover(text.slice(at, index)) + (blocked ? replacement : piece);
-		at = index + piece.length;
+	for (const { from, to } of covers) {
+		if (from >= at) covered += text.slice(at, from) + replacement;
+		at = Math.max(at, to);
 	}
-	return covered + cover(text.slice(at));
+	return covered + text.slice(at);
 }
+
+/** What somebody else wrote: a word you blocked is covered wherever it stands, or "#word" would get past you. */
+const coverIncoming = (text: string, terms: string[], replacement: string): string =>
+	text.replace(new RegExp([...terms].sort((a, b) => b.length - a.length).map(escapeRegExp).join('|'), 'gi'), () => replacement);
 
 export function applyChatFilter(
 	text: string,
@@ -307,7 +324,7 @@ export function applyChatFilter(
 
 	return {
 		hidden: false,
-		text: coverTerms(text, matchedTerms, settings.replacement),
+		text: (direction === 'outgoing' ? coverOutgoing : coverIncoming)(text, matchedTerms, settings.replacement),
 		matchedTerms
 	};
 }

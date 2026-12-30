@@ -32,6 +32,7 @@
 		return { destroy: () => cancelAnimationFrame(frame) };
 	}
 
+	/** On its way. The words stand still meanwhile, or what is typed now would be gone when the form closes. */
 	let saving = false;
 	async function commit() {
 		const next = draft.trim();
@@ -50,6 +51,7 @@
 		on:compositionend={() => suggestions?.update()}
 		class="edit-textarea"
 		rows="3"
+		readonly={saving}
 		use:begin
 		on:paste={pasteTable}
 		on:keydown={(e) => {
@@ -59,13 +61,13 @@
 				commit();
 			} else if (e.key === 'Escape') {
 				e.preventDefault();
-				onCancel();
+				if (!saving) onCancel();
 			}
 		}}
 	></textarea>
 	<TextSuggestions {field} bind:this={suggestions} bind:value={draft} />
 	<div class="edit-actions">
-		<button type="button" class="edit-cancel" on:click={onCancel}>{$_('common.cancel')}</button>
+		<button type="button" class="edit-cancel" disabled={saving} on:click={onCancel}>{$_('common.cancel')}</button>
 		<button type="button" class="edit-save" aria-busy={saving} on:click={commit}>{$_('common.save')}</button>
 	</div>
 </div>
