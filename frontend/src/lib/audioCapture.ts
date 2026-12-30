@@ -270,6 +270,12 @@ async function requestAudioSourceStream(mode: EffectiveAudioProcessingMode): Pro
 			},
 			clearPreferredDevice: true
 		});
+		// Picked in the middle of a call, and it does not start: then rather the one people are heard through now than any other.
+		const inUse = captureOwner.current?.sourceStream.getAudioTracks()[0];
+		const inUseId = inUse?.readyState === 'live' ? inUse.getSettings().deviceId : undefined;
+		if (inUseId && inUseId !== preferredMicId) {
+			attempts.push({ label: 'microphone in use', audio: { ...baseAudioConstraints, deviceId: { exact: inUseId } } });
+		}
 	}
 
 	attempts.push(
@@ -297,7 +303,7 @@ async function requestAudioSourceStream(mode: EffectiveAudioProcessingMode): Pro
 			}
 			if (attempt.clearPreferredDevice && !notThere(error)) { // one that is only unplugged stays the choice
 				console.warn('[WebRTC] Preferred microphone failed, clearing saved mic device preference:', error);
-				setPreferredMicDeviceId(null);
+				if (getPreferredMicDeviceId() === preferredMicId) setPreferredMicDeviceId(null); // another one may be the choice by now
 			} else {
 				console.warn(`[WebRTC] Audio capture attempt failed (${attempt.label}), retrying with fallback.`, error);
 			}

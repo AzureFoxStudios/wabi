@@ -45,24 +45,33 @@ export async function lookForCallDevices(): Promise<void> {
 	devices.set({ all, ...inUse() });
 }
 
-let wanted = '';
+/** The microphone in use was unplugged, and no other one was there. */
+let nobodyHearsMe = false;
+let picks = 0;
+/** The microphone that was the choice before somebody began to try others. */
+let choiceBefore: string | null | undefined;
 /** Another microphone or speaker, at once. When it does not start the call goes on with the one before, and that is said. */
 export async function pickCallDevice(kind: 'audioinput' | 'audiooutput', id: string): Promise<void> {
 	if (kind === 'audiooutput') {
 		if (!await pickCallSpeaker(id)) toast(get(_)('call.speaker_not_started'), { tone: 'warning' });
 	} else {
-		wanted = id;
-		setPreferredMicDeviceId(id === 'default' ? null : id);
+		const mine = ++picks, any = id === 'default'; // Firefox and Safari have no device of this name: whichever they take is right
+		if (choiceBefore === undefined) choiceBefore = getPreferredMicDeviceId();
+		setPreferredMicDeviceId(any ? null : id);
 		await applyCurrentAudioProcessingToLocalTrack();
+		if (mine !== picks) return; // another one was picked meanwhile, and that one decides
 		const now = microphoneInUse();
-		// Another one may have been picked meanwhile.
-		if (wanted === id && now?.id && now.id !== id) toast(get(_)('call.mic_not_started', { values: { name: now.name } }), { tone: 'warning' });
+		nobodyHearsMe = !now && !!getActiveAudioCaptureSession();
+		if (nobodyHearsMe) toast(get(_)('call.mic_gone'), { tone: 'error', timeout: 10_000 });
+		if (now?.id && !any && now.id !== id) {
+			setPreferredMicDeviceId(choiceBefore);
+			toast(get(_)('call.mic_not_started', { values: { name: now.name } }), { tone: 'warning' });
+		}
+		choiceBefore = undefined;
 	}
 	devices.update((before) => ({ ...before, ...inUse() }));
 }
 
-/** The microphone in use was unplugged, and no other one was there. */
-let nobodyHearsMe = false;
 async function anotherMicrophone(): Promise<void> {
 	await applyCurrentAudioProcessingToLocalTrack();
 	if (!getActiveAudioCaptureSession()) { nobodyHearsMe = false; return; } // the call is over

@@ -10,14 +10,13 @@ const { callDevices, lookForCallDevices, pickCallDevice } = await import('./call
 const { getPreferredMicDeviceId, setPreferredMicDeviceId } = await import('./mediaRuntime');
 const { toasts } = await import('./toast');
 
-const LAPTOP = { deviceId: 'default', label: 'Laptop' }, HEADSET = { deviceId: 'headset', label: 'Headset' };
+const LAPTOP = { deviceId: 'default', label: 'Laptop' }, HEADSET = { deviceId: 'headset', label: 'Headset' }, DESK = { deviceId: 'desk', label: 'Desk' };
 const plugged = (...these: typeof microphones) => { microphones.splice(0, microphones.length, ...these); };
 /** Microphones that are switched on now. */
 const on = () => tracks.filter((track) => track.kind === 'audio' && track.readyState === 'live');
 const words = (key: keyof typeof en.call, name = '') => en.call[key].replace('{name}', name);
 /** What the app has said since the test began. */
-let before = 0;
-const said = () => { const { current, queued } = get(toasts); return [current, ...queued].filter((one) => one && one.id > before).map((one) => one!.message); };
+const said = () => { const { current, queued } = toasts.snapshot(); return [current, ...queued].flatMap((one) => one?.message ?? []); };
 const heard = (socket: FixtureSocket) => { const sent = socket.all('wabidb-media').length; speak(); return socket.all('wabidb-media').length > sent; };
 
 let socket: FixtureSocket;
@@ -25,8 +24,7 @@ const join = async () => { await calling.joinVoiceChannel(socket as never, 'room
 const leave = async () => { calling.cleanupAllConnections(); await disconnectWabidbCall(); await settle(); };
 beforeEach(async () => {
 	plugged(LAPTOP, HEADSET);
-	const { current, queued } = get(toasts);
-	before = Math.max(0, ...[current, ...queued].map((one) => one?.id ?? 0));
+	toasts.clear();
 	socket = connect();
 	await join();
 	expect(on().map(({ label }) => label)).toEqual(['Laptop']);
@@ -46,12 +44,43 @@ test('the one that is picked is in use at once, and stays the choice for the nex
 	expect([on().map(({ label }) => label), getPreferredMicDeviceId(), said()]).toEqual([['Laptop'], null, []]);
 });
 
-test('one that does not start: another one stays in use, and people read which', async () => {
-	plugged(LAPTOP, { ...HEADSET, busy: true });
+test('one that does not start: the one before stays in use and stays the choice, and people read which', async () => {
+	plugged(LAPTOP, DESK, { ...HEADSET, busy: true });
+	await pickCallDevice('audioinput', 'desk');
 	await pickCallDevice('audioinput', 'headset');
 	await settle();
-	expect(on().map(({ label }) => label)).toEqual(['Laptop']);
-	expect([heard(socket), get(callDevices).microphone, said()]).toEqual([true, 'default', [words('mic_not_started', 'Laptop')]]);
+	expect(on().map(({ label }) => label)).toEqual(['Desk']);
+	expect([heard(socket), get(callDevices).microphone, getPreferredMicDeviceId(), said()]).toEqual([true, 'desk', 'desk', [words('mic_not_started', 'Desk')]]);
+});
+
+test('picked twice in a row, or one after the other: the last one counts, and nobody reads that it did not start', async () => {
+	plugged(LAPTOP, DESK, HEADSET);
+	await Promise.all([pickCallDevice('audioinput', 'headset'), pickCallDevice('audioinput', 'headset')]);
+	await settle();
+	expect([on().map(({ label }) => label), said()]).toEqual([['Headset'], []]);
+	await Promise.all([pickCallDevice('audioinput', 'default'), pickCallDevice('audioinput', 'desk')]);
+	await settle();
+	expect([on().map(({ label }) => label), getPreferredMicDeviceId(), said()]).toEqual([['Desk'], 'desk', []]);
+	plugged(LAPTOP, { ...DESK, busy: true }, HEADSET);
+	await Promise.all([pickCallDevice('audioinput', 'desk'), pickCallDevice('audioinput', 'headset')]);
+	await settle();
+	expect([on().map(({ label }) => label), getPreferredMicDeviceId(), said()]).toEqual([['Headset'], 'headset', []]);
+});
+
+test('several that do not start: the choice is the one from before the first of them', async () => {
+	plugged(LAPTOP, { ...DESK, busy: true }, { ...HEADSET, busy: true });
+	setPreferredMicDeviceId('unplugged today');
+	await Promise.all([pickCallDevice('audioinput', 'desk'), pickCallDevice('audioinput', 'headset')]);
+	await settle();
+	expect([on().map(({ label }) => label), getPreferredMicDeviceId(), said()]).toEqual([['Laptop'], 'unplugged today', [words('mic_not_started', 'Laptop')]]);
+});
+
+test('a browser without a device called "default": whichever it takes is right', async () => {
+	plugged({ deviceId: 'laptop', label: 'Laptop' }, HEADSET);
+	await pickCallDevice('audioinput', 'headset');
+	await pickCallDevice('audioinput', 'default');
+	await settle();
+	expect([on().map(({ label }) => label), getPreferredMicDeviceId(), said()]).toEqual([['Laptop'], null, []]);
 });
 
 test('one that is not plugged in today: the call goes on with another one, and it stays the choice', async () => {
@@ -88,6 +117,23 @@ test('the only one is unplugged: people read that nobody hears them, and the nex
 	await settle();
 	expect(on().map(({ label }) => label)).toEqual(['Headset']);
 	expect([heard(socket), said()]).toEqual([true, [words('mic_gone'), words('mic_back', 'Headset')]]);
+});
+
+test('nobody hears them, and they pick one by hand: that is the one from then on, whatever is plugged in later', async () => {
+	plugged({ ...HEADSET, busy: true });
+	on()[0].unplug();
+	await settle();
+	await pickCallDevice('audioinput', 'headset');
+	await settle();
+	expect([on(), said()]).toEqual([[], [words('mic_gone')]]);
+	plugged(LAPTOP, HEADSET);
+	await pickCallDevice('audioinput', 'headset');
+	await settle();
+	const [picked] = on();
+	devicesChanged();
+	await settle();
+	expect(on()).toEqual([picked]);
+	expect([picked.label, said()]).toEqual(['Headset', [words('mic_gone')]]);
 });
 
 test('after the call nothing is switched on and nothing is said', async () => {
