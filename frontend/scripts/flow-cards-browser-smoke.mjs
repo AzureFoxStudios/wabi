@@ -159,8 +159,8 @@ const sameAsAlone = async (map, where) => {
 		const looks = (root) => {
 			const map = new Map();
 			for (const node of root.querySelectorAll('.flow, .flow *')) {
-				// The other one does not play, and the mouse is not over it.
-				if (node.closest('.w-ibtn, .w-icon, .tick')) continue;
+				// The other one does not play, so its dots are elsewhere, and the mouse is not over it.
+				if (node.closest('.w-ibtn, .w-icon, .tick') || node.matches('svg g > .tok')) continue;
 				const name = `${node.tagName} ${[...node.classList].filter((one) => !/^(svelte-|is-)/.test(one)).join('.')} < ${node.parentElement.tagName} ${[...node.parentElement.classList].filter((one) => !/^(svelte-|is-)/.test(one)).join('.')}`;
 				if (map.has(name)) continue;
 				const style = getComputedStyle(node);

@@ -2,12 +2,55 @@ import { describe, expect, test } from 'bun:test';
 import { copyState, passOver, playRound, quietRounds, readyToRun, startRun } from './engine';
 import { FLOW_EXAMPLES } from './examples';
 import { countUp } from './stats';
-import { countAt, frameAt, marksOf, recordRun, roundAt, secondsAt } from './tape';
+import { countAt, dayLines, frameAt, marksOf, recordRun, roundAt, secondsAt, type FlowTape } from './tape';
 import { readFlowText } from './text';
+import { FLOW_LIMITS } from './types';
 
 const docOf = (key: string) => readFlowText(FLOW_EXAMPLES.find((one) => one.key === key)!.text).doc;
 
+/** In every frame, what each store has more or less than before is what came in and went out in that frame. */
+function balance(tape: FlowTape): number {
+	const { net } = tape;
+	let looked = 0;
+	const change = new Float64Array(net.parts.length);
+	for (let f = 1; f < tape.frames; f++) {
+		change.fill(0);
+		for (let e = tape.from[f]; e < tape.from[f + 1]; e++) {
+			const l = tape.what[e];
+			if (l < 0) continue;
+			change[net.from[l]] -= tape.many[e];
+			change[net.to[l]] += tape.many[e];
+		}
+		net.parts.forEach((part, i) => {
+			if (part.kind !== 'store' || net.kinds[i]) return;
+			looked++;
+			if (countAt(tape, f, i) - countAt(tape, f - 1, i) !== change[i]) throw new Error(`${part.name} in frame ${f}: ${countAt(tape, f - 1, i)} to ${countAt(tape, f, i)}, but ${change[i]} moved`);
+		});
+	}
+	return looked;
+}
+
 describe('the tape', () => {
+	test('says for every frame what led to it', () => {
+		for (const { key } of FLOW_EXAMPLES) {
+			const tape = recordRun(docOf(key), {});
+			expect(tape.from[1]).toBe(0);
+			expect(tape.from[tape.frames]).toBe(tape.what.length);
+			expect(balance(tape)).toBeGreaterThan(50);
+		}
+	});
+	test('still does when it had to put frames together', () => {
+		const doc = readFlowText(`length: 100000 rounds\n${Array.from({ length: 12 }, (_, i) => `source S${i}: 1-3 x\nstore T${i}: limit ${7 + i}\nS${i} -> T${i}: 3\nT${i} -> T${(i + 1) % 12}: 2\nT${i} -> Out: 1`).join('\n').replaceAll('1-3 x', '2')}`).doc;
+		const tape = recordRun(doc, {});
+		expect(tape.cut).toBe(false);
+		expect(tape.frames).toBeLessThan(25_000);
+		expect(tape.at[tape.frames - 1]).toBe(tape.rounds);
+		balance(tape);
+	});
+	test('the table of days counts everything, from the first thing on', () => {
+		const doc = readFlowText('length: 4 rounds\nstore A: start 10\nA -> B: 5\nB: store\nchart: B').doc;
+		expect(dayLines(recordRun(doc, {}), 'B', []).slice(0, 2).map(({ got, gone, left }) => [got, gone, left])).toEqual([[5, 0, 5], [5, 0, 10]]);
+	});
 	test('has at every moment what the engine has', () => {
 		for (const { key } of FLOW_EXAMPLES) {
 			const doc = docOf(key);
@@ -95,4 +138,52 @@ test('passing over quiet rounds leaves a copy alone', () => {
 	const quiet = quietRounds(net, state);
 	if (quiet > 0) passOver(net, state, quiet);
 	expect(copy.round).toBe(1);
+});
+
+describe('a map made to be too much', () => {
+	const heavy = {
+		'a million into a collection': 'length: 250000 rounds\nsource S: 1000000\nstore C: 5 kinds\nS -> C: 1000000\nnumber x: C at the end',
+		'full stores in a circle': `length: 250000 rounds\n${Array.from({ length: 20 }, (_, i) => `store A${i}: start 1000000, limit 1000000\nstore B${i}: start 1000000, limit 1000000\nS${i} -> A${i}\nA${i} -> B${i}: 1000000\nB${i} -> A${i}: 1000000`).join('\n')}\nnumber x: A0 at the end`,
+		'everything to everywhere': `length: 250000 rounds\n${Array.from({ length: 20 }, (_, i) => `source S${i}: 8`).join('\n')}\n${Array.from({ length: 160 }, (_, i) => `S${i % 20} -> G${Math.floor(i / 20)}`).join('\n')}\nnumber x: G0 at the end`,
+		'sixty chances': `length: 250000 rounds\n${Array.from({ length: 29 }, (_, i) => `source S${i}: 400\nS${i} -> C${i}?: 400\nC${i}? -> G: 50%`).join('\n')}\nnumber x: G at the end`
+	};
+	for (const [what, text] of Object.entries(heavy)) {
+		test(what, () => {
+			const { doc, mistakes } = readFlowText(text);
+			expect(mistakes).toEqual([]);
+			const start = performance.now();
+			const tape = recordRun(doc, {});
+			const took = performance.now() - start;
+			console.log(`${what}: ${Math.round(took)} ms, ${tape.rounds} rounds, ${tape.frames} frames, ${tape.what.length} moves`);
+			expect(took).toBeLessThan(1500);
+			expect(tape.cut).toBe(tape.rounds < 250_000);
+			expect(tape.frames * tape.width + 2 * tape.what.length).toBeLessThan(5_000_000);
+			expect([...recordRun(doc, {}).at]).toEqual([...tape.at]);
+			// The averages take a breath in time, and come to an end.
+			const work = countUp(doc, {}, [], tape.rounds);
+			let longest = 0;
+			let all = 0;
+			for (let more = true; more; ) {
+				const from = performance.now();
+				more = work.more(6);
+				const bite = performance.now() - from;
+				longest = Math.max(longest, bite);
+				all += bite;
+			}
+			console.log(`  averages: ${Math.round(all)} ms in bites of up to ${Math.round(longest)} ms, ${work.stats().runs} runs`);
+			expect(longest).toBeLessThan(150);
+			expect(all).toBeLessThan(15_000);
+		}, 30_000);
+	}
+	test('an honest map is never cut', () => {
+		for (const { key, text } of FLOW_EXAMPLES) {
+			const doc = readFlowText(text).doc;
+			const net = readyToRun(doc);
+			const s = startRun(net);
+			while (s.round < net.rounds) if (!playRound(net, s)) passOver(net, s, Math.min(quietRounds(net, s), net.rounds - s.round));
+			console.log(`${key}: ${s.work} of ${FLOW_LIMITS.work}`);
+			expect(s.work).toBeLessThan(FLOW_LIMITS.work / 4);
+			expect(recordRun(doc, {}).cut).toBe(false);
+		}
+	});
 });

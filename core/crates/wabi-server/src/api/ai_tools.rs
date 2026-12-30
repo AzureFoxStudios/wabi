@@ -186,6 +186,8 @@ async fn call(state: Arc<AppState>, bot: AuthUser, member: Member, connection: &
     let tool = tools.iter().find(|tool| tool["name"] == name).ok_or("Unknown Project tool.")?;
     validate(tool, &args)?;
     if name == "flow_map_guide" {
+        // No room to ask, so a pause is asked about here.
+        let _credential = bot.admit_current(&state).await.map_err(words)?;
         return Ok(json!({"guide": FLOW_MAP_GUIDE}));
     }
     if name == "search" && matches!(connection.reach, Reach::Project(_)) {

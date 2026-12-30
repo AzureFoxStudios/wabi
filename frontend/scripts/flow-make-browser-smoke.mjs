@@ -106,6 +106,21 @@ try {
 		await box.press('Enter');
 		await shown(page.locator('.chat-container'), 'Bee house');
 	});
+	await part('closing asks before it throws a map away, and a pasted block loses its fence', async () => {
+		await writeMessage();
+		await page.keyboard.press('Escape');
+		await maker().waitFor({ state: 'detached' });
+		await writeMessage();
+		await text().fill('```flow\ntitle: Tea\nPot -> Cup: 3 tea\n```');
+		assert.equal(await text().inputValue(), 'title: Tea\nPot -> Cup: 3 tea\n');
+		await page.keyboard.press('Escape');
+		const question = page.getByRole('alertdialog').or(page.getByRole('dialog', { name: 'Throw this map away?' })).first();
+		await question.getByRole('button', { name: 'Keep writing' }).click();
+		assert.match(await text().inputValue(), /^title: Tea/);
+		await maker().getByRole('button', { name: 'Close' }).click();
+		await question.getByRole('button', { name: 'Throw it away' }).click();
+		await maker().waitFor({ state: 'detached' });
+	});
 	await part('a copy of somebody\'s map, changed and sent on', async () => {
 		await page.locator('.chat-container').getByRole('button', { name: 'Change a copy' }).first().click();
 		await maker().waitFor();
@@ -115,6 +130,16 @@ try {
 		await picker().locator('.flow--card').waitFor();
 		assert.equal(await picker().locator('.row', { hasText: 'pictures' }).count(), 0, 'nothing for a gallery');
 		await app.picture(page, 'make-send');
+		// Enter in a number of the preview is that number, not Send.
+		await picker().locator('.row', { hasText: 'garden' }).click();
+		await picker().locator('.preview').getByText('Hotel', { exact: true }).first().click();
+		const numbers = picker().locator('.preview input[type=number], .preview input[inputmode]');
+		if (await numbers.count()) {
+			await numbers.first().fill('4');
+			await numbers.first().press('Enter');
+			await page.waitForTimeout(400);
+		} else console.log('no number to type in the preview');
+		assert.ok(await picker().isVisible(), 'still open');
 		await pick('news');
 		await maker().waitFor({ state: 'detached' });
 		await page.getByRole('button', { name: 'Go there' }).click();
@@ -168,8 +193,8 @@ try {
 		await ask(`/wiki/${rooms.wiki}/pages/${id}`, { token: owner.token, method: 'PUT', body: { expectedUpdatedAtMicros: Number(first.updatedAtMicros), title: first.title, body: `Words before.\n\n${first.body}\n\nWords after.` } });
 		await openFlowPanel();
 		// Something is different on the board now.
-		await page.locator('.flow').getByRole('combobox').first().click();
-		await page.getByRole('option', { name: 'Forest', exact: true }).click();
+		await page.locator('.flow').getByRole('button', { name: 'On the board' }).click();
+		await page.getByRole('menuitemradio', { name: 'Forest', exact: true }).click();
 		await page.locator('.flow-fields').getByLabel('Per round', { exact: true }).fill('7');
 		await sendTheBoard();
 		await picker().getByRole('textbox', { name: 'Name of the map' }).fill('Wood to gold');

@@ -54,7 +54,7 @@ export interface Part {
 	every?: Span;
 	/** Source: in percent, whether it gives anything when its time has come. */
 	odds?: Num;
-	/** Source: only during one of these. */
+	/** Source or store: gives something only during one of these. */
 	during?: string[];
 	/** Source: only in these hours, as rounds into the day. */
 	hours?: [number, number];
@@ -242,8 +242,18 @@ export const FLOW_LIMITS = {
 	/** Characters in one block. */
 	text: 12_000,
 	parts: 60,
+	/** With the lines that rules draw. */
 	links: 160,
+	/** Steps of a visit. */
+	steps: 40,
+	/** Lines of any other kind: sliders, rows of the day, things a player does. */
+	lines: 24,
 	/** Rounds in one run. */
 	rounds: 250_000,
-	count: 1_000_000
+	count: 1_000_000,
+	/**
+	 * What one run may cost: every part, link and roll that is looked at. A run that costs more ends there, at the
+	 * same round for everybody. Anybody can write a map into a room, and nobody's page may stand still for it.
+	 */
+	work: 12_000_000
 } as const;

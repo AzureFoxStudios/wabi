@@ -11,7 +11,7 @@
 	import { FlowRun } from './run.svelte';
 	import { readFlowText } from './text';
 
-	let { source, mode = 'card' }: { source: string; mode?: 'card' | 'page' } = $props();
+	let { source, mode = 'card', kept }: { source: string; mode?: 'card' | 'page'; kept?: () => string | null | undefined } = $props();
 
 	const { doc, mistakes } = untrack(() => readFlowText(source));
 	const empty = mistakes.some((one) => one.why === 'empty' || one.why === 'long');
@@ -53,7 +53,7 @@
 			<FlowStage {run} {mode}>
 				{#snippet actions()}
 					<span class="actions">
-						<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('flow.own_copy')} title={$_('flow.own_copy')} onclick={() => void openFlowMaker({ source })}><Icon name="pencil" size={16} /></button>
+						<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('flow.own_copy')} title={$_('flow.own_copy')} onclick={() => void openFlowMaker({ source, kept: kept?.() })}><Icon name="pencil" size={16} /></button>
 						<button type="button" class="w-ibtn w-ibtn--sm" aria-label={copied ? $_('flow.copied') : $_('flow.copy')} title={$_('flow.copy')} onclick={copy}><Icon name={copied ? 'check' : 'copy'} size={16} /></button>
 						{#if mode === 'card'}<button type="button" class="w-ibtn w-ibtn--sm" aria-label={$_('flow.open_big')} title={$_('flow.open_big')} onclick={() => (big = true)}><Icon name="expand" size={16} /></button>{/if}
 					</span>
@@ -66,7 +66,7 @@
 			</BaseModal>
 		{/if}
 	{:else}
-		<pre class="raw">{source}</pre>
+		<pre class="flow-raw">{source}</pre>
 	{/if}
 	{#if mistakes.length}
 		<details class="mistakes">
@@ -88,7 +88,7 @@
 		flex: none;
 		gap: 2px;
 	}
-	.raw {
+	.flow-raw {
 		overflow-x: auto;
 		white-space: pre-wrap;
 	}

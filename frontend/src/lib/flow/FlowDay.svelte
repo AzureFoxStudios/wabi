@@ -2,20 +2,21 @@
 <script lang="ts">
 	import { _, locale } from 'svelte-i18n';
 	import { untrack } from 'svelte';
-	import { playerOf } from './engine';
+	import { playerOf, roundsInDay } from './engine';
 	import type { FlowRun } from './run.svelte';
 	import { playTime, timeOfDay } from './words';
 
 	let { run }: { run: FlowRun } = $props();
 
 	const { doc } = untrack(() => run);
-	const cycle = doc.cycle.rounds;
+	/** Once around the clock, even when the map counts in weeks. */
+	const whole = roundsInDay(doc);
 	let width = $state(0);
 	const lang = $derived($locale ?? 'en');
 	const words = $derived({ say: $_, locale: lang });
-	const inDay = $derived(run.round % cycle);
-	const day = $derived(Math.floor(run.round / cycle));
-	const percent = (round: number) => `${((round / cycle) * 100).toFixed(2)}%`;
+	const inDay = $derived(run.moment % whole);
+	const day = $derived(Math.floor(run.moment / whole));
+	const percent = (round: number) => `${((round / whole) * 100).toFixed(2)}%`;
 
 	const player = $derived(playerOf(doc, run.choices));
 	const now = $derived(run.tape.net.visit?.[Math.floor(inDay)] ?? -1);
@@ -26,10 +27,10 @@
 			const rounds = visit.does.reduce((sum, one) => sum + one.rounds, 0);
 			const at = visit.at + rounds / 2;
 			// Two names too close to stand side by side: the second goes a line lower.
-			low = ((at - last) / cycle) * width < 84 && !low;
+			low = ((at - last) / whole) * width < 84 && !low;
 			last = at;
 			// A name at the very edge moves in; its dot stays where it is.
-			const middle = (at / cycle) * width;
+			const middle = (at / whole) * width;
 			return { v, name: visit.name, at, low, nudge: Math.max(0, 34 - middle) - Math.max(0, middle + 34 - width), long: doc.round ? playTime((rounds * doc.round) / 60, words) : String(rounds), size: Math.min(26, 13 + Math.sqrt((rounds * (doc.round || 60)) / 60) * 1.5) };
 		});
 	});
@@ -37,7 +38,7 @@
 
 	/** Bars that overlap get a line each. */
 	function lanes(bars: readonly { from: number; to: number; name: string }[]) {
-		const pieces = bars.flatMap((bar) => (bar.to > bar.from ? [{ ...bar, head: true }] : [{ from: bar.from, to: cycle, name: bar.name, head: true }, { from: 0, to: bar.to, name: bar.name, head: false }]));
+		const pieces = bars.flatMap((bar) => (bar.to > bar.from ? [{ ...bar, head: true }] : [{ from: bar.from, to: whole, name: bar.name, head: true }, { from: 0, to: bar.to, name: bar.name, head: false }]));
 		const ends: number[] = [];
 		const lane = new Map<string, number>();
 		for (const piece of [...pieces].sort((a, b) => a.from - b.from)) {
@@ -57,34 +58,28 @@
 				const marks: number[] = [];
 				for (let f = 1; f < tape.frames; f++) {
 					const at = tape.at[f] - 1;
-					if (at < day * cycle) continue;
-					if (at >= (day + 1) * cycle) break;
-					for (let e = tape.from[f]; e < tape.from[f + 1]; e++) if (tape.what[e] >= 0 && tape.net.to[tape.what[e]] === i) marks.push(at - day * cycle);
+					if (at < day * whole) continue;
+					if (at >= (day + 1) * whole) break;
+					for (let e = tape.from[f]; e < tape.from[f + 1]; e++) if (tape.what[e] >= 0 && tape.net.to[tape.what[e]] === i) marks.push(at - day * whole);
 				}
 				return { ...row, kind: 'marks' as const, marks: marks.slice(0, 80), count: 1, pieces: [] };
 			}
-			if (row.every) return { ...row, kind: 'ticks' as const, marks: Array.from({ length: Math.min(96, Math.floor(cycle / row.every)) }, (__, k) => k * row.every!), count: 1, pieces: [] };
+			if (row.every) return { ...row, kind: 'ticks' as const, marks: Array.from({ length: Math.min(96, Math.floor(whole / row.every)) }, (__, k) => k * row.every!), count: 1, pieces: [] };
 			return { ...row, kind: 'bars' as const, marks: [] as number[], ...lanes(row.bars) };
 		})
 	);
 
 	const hours = $derived.by(() => {
 		if (!doc.round) {
-			const step = Math.max(1, Math.ceil(cycle / (width < 420 ? 4 : 8)));
-			return Array.from({ length: Math.floor(cycle / step) + 1 }, (__, i) => ({ at: i * step, text: String(i * step) }));
+			const step = Math.max(1, Math.ceil(whole / (width < 420 ? 4 : 8)));
+			return Array.from({ length: Math.floor(whole / step) + 1 }, (__, i) => ({ at: i * step, text: String(i * step) }));
 		}
-		const long = cycle * doc.round;
-		if (Math.abs(long - 86400) > 1) {
-			const days = long / 86400;
-			const step = Math.max(1, Math.ceil(days / (width < 420 ? 5 : 10)));
-			return Array.from({ length: Math.floor(days / step) + 1 }, (__, i) => ({ at: ((i * step) / days) * cycle, text: String(i * step + (i * step < days ? 1 : 0)) }));
-		}
-		const step = cycle / (width < 420 ? 4 : 8);
+		const step = whole / (width < 420 ? 4 : 8);
 		return Array.from({ length: width < 420 ? 5 : 9 }, (__, i) => ({ at: i * step, text: timeOfDay(doc, i * step, lang, true) }));
 	});
 	const jump = (event: MouseEvent) => {
 		const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
-		run.goTo(day * cycle + Math.min(cycle - 1, Math.max(0, ((event.clientX - box.left) / box.width) * cycle)));
+		run.goTo(day * whole + Math.min(whole - 1, Math.max(0, ((event.clientX - box.left) / box.width) * whole)));
 	};
 </script>
 
@@ -92,9 +87,9 @@
 	{#if visits.length}
 		<div class="row row--visits" class:is-low={lower}>
 			<span class="label">{$_('flow.plays')}</span>
-			<div class="track" bind:clientWidth={width}>
+			<div class="track">
 				{#each visits as visit (visit.v)}
-					<button type="button" class="visit" class:is-now={now === visit.v} class:is-low={visit.low} style:left={percent(visit.at)} style:--nudge="{visit.nudge}px" onclick={() => run.goTo(day * cycle + (player?.visits[visit.v].at ?? 0))}>
+					<button type="button" class="visit" class:is-now={now === visit.v} class:is-low={visit.low} style:left={percent(visit.at)} style:--nudge="{visit.nudge}px" onclick={() => run.goTo(day * whole + (player?.visits[visit.v].at ?? 0))}>
 						<span class="visit__name">{visit.name}</span>
 						<span class="visit__long">{visit.long}</span>
 						<span class="visit__dot" style:--size="{visit.size}px"></span>
@@ -104,7 +99,8 @@
 		</div>
 	{/if}
 	<div class="rows">
-		{#each rows as row (row.name)}
+		<div class="lines" aria-hidden="true">{#each hours as hour (hour.at)}<i style:left={percent(hour.at)}></i>{/each}</div>
+		{#each rows as row, r (r)}
 			<div class="row">
 				<span class="label">{row.name}</span>
 				<div class="track track--{row.kind}" style:--lanes={row.count}>
@@ -122,7 +118,7 @@
 		{/each}
 		<div class="row row--clock">
 			<span class="label"></span>
-			<div class="track">
+			<div class="track" bind:clientWidth={width}>
 				{#each hours as hour, i (hour.at)}<span class="hour" class:is-first={i === 0} class:is-last={i === hours.length - 1} style:left={percent(hour.at)}>{hour.text}</span>{/each}
 			</div>
 		</div>
@@ -151,6 +147,18 @@
 		display: grid;
 		grid-template-columns: var(--label) minmax(0, 1fr);
 		align-items: center;
+	}
+	.lines {
+		position: absolute;
+		inset: 0 0 20px var(--label);
+	}
+	.lines i {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		width: 1px;
+		margin-left: -0.5px;
+		background: var(--w-line);
 	}
 	.label {
 		padding-inline-end: 10px;
@@ -232,7 +240,8 @@
 		padding: 0 7px;
 		overflow: hidden;
 		border-radius: 4px;
-		background: color-mix(in srgb, var(--flow-2) 20%, var(--flow-paper));
+		background: color-mix(in srgb, var(--flow-2) 34%, var(--flow-paper));
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--flow-2) 65%, var(--flow-paper));
 		font-size: calc(12px * var(--w-fs));
 		line-height: 18px;
 		text-overflow: ellipsis;
@@ -240,17 +249,18 @@
 		transition: background var(--w-dur-2) var(--w-ease);
 	}
 	.bar.is-now {
-		background: color-mix(in srgb, var(--flow-2) 42%, var(--flow-paper));
+		background: color-mix(in srgb, var(--flow-2) 46%, var(--flow-paper));
+		box-shadow: inset 0 0 0 2px var(--flow-2);
 	}
 	.tick {
 		position: absolute;
 		top: 1px;
 		height: 14px;
 		border-radius: 3px;
-		background: color-mix(in srgb, var(--w-text) 14%, var(--flow-paper));
+		background: color-mix(in srgb, var(--w-text) 20%, var(--flow-paper));
 	}
 	.tick.is-now {
-		background: color-mix(in srgb, var(--w-text) 38%, var(--flow-paper));
+		background: color-mix(in srgb, var(--w-text) 44%, var(--flow-paper));
 	}
 	.mark {
 		position: absolute;
@@ -301,10 +311,16 @@
 		.row--clock .label {
 			display: none;
 		}
-		.glass {
+		:is(.glass, .lines) {
 			inset-inline-start: 0;
 		}
+		/* The line for now goes behind the names. */
 		.label {
+			position: relative;
+			z-index: 1;
+			justify-self: start;
+			background: var(--flow-paper);
+			pointer-events: none;
 			color: var(--w-mute);
 			font-size: calc(12px * var(--w-fs));
 		}

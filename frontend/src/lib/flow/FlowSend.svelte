@@ -13,7 +13,7 @@
 	import type { Channel } from '$lib/socket-types';
 	import { showToast, toast } from '$lib/toast';
 	import { createWikiWorkspace, type WikiPage } from '$lib/wikiStore';
-	import { asBlock, flowNamed, sketchOf, withTitle } from './fences';
+	import { asBlock, flowNamed, overFlow, sketchOf, withTitle } from './fences';
 	import FlowStage from './FlowStage.svelte';
 	import { FlowRun } from './run.svelte';
 	import { readFlowText } from './text';
@@ -23,7 +23,12 @@
 	/** Rooms with no place for a text. */
 	const NOWHERE = new Set(['gallery', 'voice', 'reception', 'category', 'planning', 'lore']);
 	const calm = prefersReducedMotion() || document.documentElement.dataset.motion === 'reduce';
-	const run = untrack(() => new FlowRun(readFlowText(source).doc, calm));
+	const { doc, mistakes } = untrack(() => readFlowText(source));
+	/** Too long to be played anywhere: it would arrive as a wall of lines. */
+	const tooLong = mistakes.some((one) => one.why === 'long');
+	/** What cost the most: a map that arrives cut comes before a word it does not know. */
+	const worst = mistakes.find((one) => one.why === 'long' || one.why === 'many') ?? mistakes[0];
+	const run = new FlowRun(doc, calm);
 	let name = $state(untrack(() => sketchOf(source).title));
 	/** The wiki page that has a map with this name already. */
 	let old = $state.raw<{ channelId: string; note: string; page: WikiPage } | null>(null);
@@ -37,6 +42,13 @@
 		return () => run.see(false);
 	});
 	$effect(() => (run.playing ? run.play() : undefined));
+
+	/** Enter in a number field means that number. The window around it would take it for Send. */
+	function enter(event: KeyboardEvent): void {
+		if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement)) return;
+		event.preventDefault();
+		event.target.blur();
+	}
 
 	const nameOf = (channel: Channel): string => (channel.type === 'dm' ? getDMOtherUser(channel, $currentUser, $userLookup)?.username || channel.name : channel.name);
 	const words = (note: string): string => (note ? `${note}\n\n${asBlock(written)}` : asBlock(written));
@@ -62,6 +74,9 @@
 		busy = true;
 		try {
 			await wiki.loadWiki(channelId);
+			// Without the list nobody knows whether the map is there already.
+			const trouble = get(wiki.wikiErrorStore);
+			if (trouble) return finish(channelId, false, trouble);
 			const pages = get(wiki.wikiPagesStore);
 			if (!over) {
 				const page = pages.find((one) => flowNamed(one.body, name.trim()));
@@ -74,7 +89,7 @@
 				// As it is now, not as it was when the question came up.
 				const page = pages.find((one) => one.pageId === over.pageId);
 				const spot = page && flowNamed(page.body, name.trim());
-				const body = page && spot ? page.body.slice(0, spot.from) + words(note) + page.body.slice(spot.to) : '';
+				const body = page && spot ? overFlow(page.body, spot, words(note)) : '';
 				return finish(channelId, !!body && !!(await wiki.updateWikiPage(channelId, page!.pageId, { expectedUpdatedAtMicros: page!.updatedAtMicros, title: page!.title, body })), get(wiki.wikiErrorStore));
 			}
 			finish(channelId, !!(await wiki.createWikiPage(channelId, { title, body: words(note) })), get(wiki.wikiErrorStore));
@@ -109,6 +124,7 @@
 		note
 		{nameOf}
 		focusSearch={false}
+		ready={!tooLong}
 		takes={(type) => !NOWHERE.has(type ?? '')}
 		fits={(channel) => !composerPostingBlocked(channel.type, $currentUser?.highestRole)}
 		onpick={send}
@@ -117,7 +133,8 @@
 		{#snippet preview()}
 			<input class="w-field" bind:value={name} maxlength="120" placeholder={$_('flow.name')} aria-label={$_('flow.name')} />
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-			<div class="preview" tabindex="0" role="group" aria-label={$_('flow.see')}><FlowStage {run} mode="card" titled={false} /></div>
+			<div class="preview" tabindex="0" role="group" aria-label={$_('flow.see')} onkeydown={enter}><FlowStage {run} mode="card" titled={false} /></div>
+			{#if mistakes.length}<p class="left-out">{$_('flow.mistakes', { values: { n: mistakes.length } })}: {$_(`flow.mistake_${worst.why}`, { values: { what: worst.what } })}</p>{/if}
 		{/snippet}
 	</ChannelPickerDialog>
 {/if}
@@ -125,12 +142,17 @@
 <style>
 	.preview {
 		flex: none;
-		max-height: min(300px, 34vh);
+		max-height: min(240px, 27vh);
 		overflow-y: auto;
 		border-radius: var(--radius-lg);
 	}
 	.preview:focus-visible {
 		outline: 2px solid var(--w-accent);
+	}
+	.left-out {
+		margin: 0;
+		color: var(--w-warn);
+		font: var(--w-t-small);
 	}
 	.ask {
 		margin: 0 0 16px;

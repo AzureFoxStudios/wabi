@@ -43,7 +43,7 @@ source A regular says thanks: 2 every 1 min, chance 1 in 4, while cook, planned,
 source While you're away: 1 every 5 h, planned, at 4 1, "one every 5 hours"
 chance Tip?: at 1 2, "a coin or a recipe"
 chance Applause?: planned, at 2 2, "2 in 5 give a coin"
-store Tip jar: limit 5, planned, at 4 2, "5 at most"
+store Tip jar: limit 5, while look or serve or cook or play, planned, at 4 2, "5 at most"
 store Recipes: 18 kinds, at 1 3, "18 kinds"
 step Swap doubles: planned, at 2 3, "2 for 1 coin"
 store Coins: at 3 3

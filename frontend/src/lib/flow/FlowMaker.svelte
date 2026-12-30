@@ -7,7 +7,8 @@
 	import Segmented from '$lib/components/ui/Segmented.svelte';
 	import { prefersReducedMotion } from '$lib/motion/reducedMotion';
 	import { FLOW_EXAMPLES } from './examples';
-	import { asBlock } from './fences';
+	import { confirmAction } from '$lib/confirm';
+	import { asBlock, insideFence } from './fences';
 	import FlowForm from './FlowForm.svelte';
 	import FlowStage from './FlowStage.svelte';
 	import { openFlowSender } from './make';
@@ -15,7 +16,7 @@
 	import { readFlowText, type FlowMistake } from './text';
 	import { PART_KINDS, type FlowDoc, type FlowViewName, type PartKind } from './types';
 
-	let { source = '', put, onclose }: { source?: string; put?: (source: string) => boolean; onclose: () => void } = $props();
+	let { source = '', put, kept, onclose }: { source?: string; put?: (source: string) => boolean; kept?: string | null; onclose: () => void } = $props();
 
 	const calm = prefersReducedMotion() || document.documentElement.dataset.motion === 'reduce';
 	const HELP = [
@@ -77,6 +78,7 @@
 	}
 	function typed(): void {
 		picked = 'mine';
+		if (text.includes('```') || text.includes('~~~')) text = insideFence(text);
 		if (!fresh || !field) return;
 		// Its name is being typed over: the line that leads to it goes along.
 		const lines = text.split('\n');
@@ -136,15 +138,28 @@
 		else gone = true;
 	}
 	const send = () => void openFlowSender({ source: text, onsent: onclose });
+	/** The last text that is somewhere else too, so closing loses nothing. */
+	let safe = untrack(() => text);
+	let asking = false;
+	async function leave(): Promise<void> {
+		const written = picked === 'mine' ? text : mine;
+		if (!written.trim() || written.trim() === safe.trim() || FLOW_EXAMPLES.some((one) => one.text.trim() === written.trim())) return onclose();
+		if (asking) return;
+		asking = true;
+		const sure = await confirmAction({ title: $_('flow.leave'), body: $_('flow.leave_text'), confirm: $_('flow.leave_yes'), cancel: $_('flow.leave_no'), danger: true });
+		asking = false;
+		if (sure) onclose();
+	}
 	async function copy(): Promise<void> {
 		await navigator.clipboard?.writeText(asBlock(text)).then(() => {
+			safe = text;
 			copied = true;
 			setTimeout(() => (copied = false), 1600);
 		}, () => {});
 	}
 </script>
 
-<BaseModal isOpen onClose={onclose} width="1120px" title={$_('flow.map')} closeLabel={$_('flow.close')} closeOnScrim={false} panelClass="flow-maker" padded>
+<BaseModal isOpen onClose={leave} width="1120px" title={$_('flow.map')} closeLabel={$_('flow.close')} closeOnScrim={false} panelClass="flow-maker" padded>
 	<div class="maker" data-side={side}>
 		<div class="sides"><Segmented label={$_('flow.map')} options={[{ value: 'write', label: $_('flow.write') }, { value: 'see', label: $_('flow.see') }]} bind:value={side} /></div>
 		<div class="write">
@@ -171,9 +186,9 @@
 		</div>
 	</div>
 	<footer class="w-dialog__foot" slot="footer">
-		{#if gone}<span class="gone" role="alert">{$_('flow.place_gone')}</span>{/if}
+		{#if gone}<span class="gone" role="alert">{$_('flow.place_gone')}</span>{:else if kept}<span class="gone" id="flow-kept">{kept}</span>{/if}
 		<button type="button" class="w-btn w-btn--quiet copy" onclick={copy}><Icon name={copied ? 'check' : 'copy'} size={16} /><span>{$_(copied ? 'flow.copied' : 'flow.copy_text')}</span></button>
-		<button type="button" class="w-btn" class:w-btn--primary={!put || gone} disabled={nothing} onclick={send}>{$_('flow.send')}</button>
+		<button type="button" class="w-btn" class:w-btn--primary={!put || gone} disabled={nothing || !!kept} aria-describedby={kept ? 'flow-kept' : undefined} onclick={send}>{$_('flow.send')}</button>
 		{#if put && !gone}<button type="button" class="w-btn w-btn--primary" disabled={nothing} onclick={done}>{$_('flow.put_in')}</button>{/if}
 	</footer>
 </BaseModal>

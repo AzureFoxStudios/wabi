@@ -10,11 +10,11 @@
 
 	const { doc } = $derived(run);
 	const lang = $derived($locale ?? 'en');
-	const clock = $derived(clockWords(doc, run.round, { say: $_, locale: lang }));
+	const clock = $derived(clockWords(doc, run.moment, { say: $_, locale: lang }));
 	const says = $derived.by(() => {
 		const { net } = run.tape;
 		if (!net.doing) return '';
-		const now = net.doing[Math.floor(run.round) % net.cycle];
+		const now = net.doing[Math.floor(run.moment) % net.day];
 		return now < 0 ? $_('flow.nobody_plays') : doc.doings[now].says || doc.doings[now].key;
 	});
 	const faster = () => (run.speed = SPEEDS[(SPEEDS.indexOf(run.speed as (typeof SPEEDS)[number]) + 1) % SPEEDS.length]);

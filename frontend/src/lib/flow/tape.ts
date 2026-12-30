@@ -1,5 +1,5 @@
 import { copyState, passOver, playRound, quietRounds, readyToRun, startRun, priceNow, type FlowNet, type FlowState } from './engine';
-import type { FlowChoices, FlowDoc } from './types';
+import { FLOW_LIMITS, type FlowChoices, type FlowDoc } from './types';
 
 // ---------------------------------------------------------------------------
 // A whole run, played ahead and written down. Map, day, visit, chart and table
@@ -8,6 +8,8 @@ import type { FlowChoices, FlowDoc } from './types';
 
 /** More rounds with something in them than this are put together two by two. */
 const MOST_FRAMES = 24_000;
+/** The same when so many things moved: a big map in which everything moves in every round. */
+const MOST_MOVES = 600_000;
 
 export interface FlowTape {
 	doc: FlowDoc;
@@ -15,13 +17,18 @@ export interface FlowTape {
 	net: FlowNet;
 	/** Rounds in the run. */
 	rounds: number;
+	/** It would have gone on, but it was too much work. */
+	cut: boolean;
 	frames: number;
 	/** The round after which each frame stands. */
 	at: Int32Array;
 	/** `frames` rows of `width` numbers: one per part, then the extras. */
 	width: number;
 	table: Float64Array;
-	/** What moved, all frames one after the other: link (or -1 - part for what a chance let go) and how many. */
+	/**
+	 * What moved, all frames one after the other: link (or -1 - part for what a chance let go) and how many.
+	 * `from[f]` to `from[f + 1]` is what led to frame f: the counts of the frame before plus this are its own.
+	 */
 	from: Int32Array;
 	what: Int32Array;
 	many: Float64Array;
@@ -61,6 +68,7 @@ export function recordRun(doc: FlowDoc, choices: FlowChoices = {}): FlowTape {
 	const net = readyToRun(doc, choices);
 	const s = startRun(net);
 	const n = net.parts.length;
+	const m = net.links.length;
 	const busy = new Int32Array(n).fill(-1);
 	const costs = new Int32Array(n).fill(-1);
 	let width = n;
@@ -74,20 +82,32 @@ export function recordRun(doc: FlowDoc, choices: FlowChoices = {}): FlowTape {
 	const from = new Grow(1024);
 	const what = new Grow(2048);
 	const many = new Grow(2048);
-	const write = () => {
-		at.push(s.round);
+	/** What moved since the last frame: by link, then what each chance let go. */
+	const moves = new Float64Array(m + n);
+	const writeMoves = () => {
+		for (let e = 0; e < m + n; e++) {
+			if (!moves[e]) continue;
+			what.push(e < m ? e : m - 1 - e);
+			many.push(moves[e]);
+			moves[e] = 0;
+		}
+	};
+	const frame = (round: number) => {
+		from.push(what.length);
+		writeMoves();
+		at.push(round);
 		for (let i = 0; i < n; i++) table.push(net.parts[i].kind === 'rule' ? ruleCount(net, s, i) : shows(net, s, i));
 		for (let i = 0; i < n; i++) {
 			if (busy[i] >= 0) table.push(s.job[i] > 0 ? 1 - s.job[i] / net.takes[i] : 0);
 			if (costs[i] >= 0) table.push(priceNow(net, s, net.outs[i][s.pick[i]]));
 		}
 	};
-	from.push(0);
-	write();
+	frame(0);
 	const working = new Uint8Array(n);
 	let every = 1;
 	let skipped = 0;
-	while (s.round < net.rounds) {
+	let last = 0;
+	while (s.round < net.rounds && s.work < FLOW_LIMITS.work) {
 		const moved = playRound(net, s);
 		let news = moved;
 		for (let i = 0; i < n; i++) {
@@ -96,19 +116,19 @@ export function recordRun(doc: FlowDoc, choices: FlowChoices = {}): FlowTape {
 			if (now !== working[i]) news = true;
 			working[i] = now;
 		}
-		if (moved) {
-			for (let l = 0; l < net.links.length; l++) if (s.moved[l] > 0) (what.push(l), many.push(s.moved[l]));
-			for (let i = 0; i < n; i++) if (s.lost[i] > 0) (what.push(-1 - i), many.push(s.lost[i]));
-		}
+		if (moved) for (let l = 0; l < m; l++) moves[l] += s.moved[l];
+		if (moved) for (let i = 0; i < n; i++) moves[m + i] += s.lost[i];
 		// The count of a rule starts over with the day.
 		if (net.usesToday && s.round % net.cycle === 1) news = true;
-		if (news && ++skipped >= every) {
-			skipped = 0;
-			from.push(what.length);
-			write();
-			if (at.length >= MOST_FRAMES) {
-				halve();
-				every *= 2;
+		if (news) {
+			last = s.round;
+			if (++skipped >= every) {
+				skipped = 0;
+				frame(last);
+				if ((at.length >= MOST_FRAMES || what.length >= MOST_MOVES) && at.length % 2) {
+					halve();
+					every *= 2;
+				}
 			}
 		}
 		if (!moved) {
@@ -116,22 +136,27 @@ export function recordRun(doc: FlowDoc, choices: FlowChoices = {}): FlowTape {
 			if (quiet > 0) passOver(net, s, quiet);
 		}
 	}
+	if (skipped) frame(last);
 	from.push(what.length);
 	return {
-		doc, choices, net, rounds: net.rounds, frames: at.length, at: Int32Array.from(at.data.subarray(0, at.length)), width, table: table.data.slice(0, table.length),
+		doc, choices, net, rounds: s.round, cut: s.round < net.rounds, frames: at.length, at: Int32Array.from(at.data.subarray(0, at.length)), width, table: table.data.slice(0, table.length),
 		from: Int32Array.from(from.data.subarray(0, from.length)), what: Int32Array.from(what.data.subarray(0, what.length)), many: many.data.slice(0, many.length), busy, costs, pace: paceOf(doc, net)
 	};
 
-	/** Keeps every other frame. What moved in between belongs to the one that stays. */
+	/** Puts frames together two by two, and what moved in both of them too. The first one stays by itself. */
 	function halve() {
+		from.push(what.length);
+		what.length = many.length = 0;
 		let to = 1;
 		for (let f = 2; f < at.length; f += 2) {
+			for (let e = from.data[f - 1]; e < from.data[f + 1]; e++) moves[what.data[e] < 0 ? m - 1 - what.data[e] : what.data[e]] += many.data[e];
+			from.data[to] = what.length;
+			// Over the old ones: two frames never have more to write than they had apart.
+			writeMoves();
 			at.data[to] = at.data[f];
 			table.data.copyWithin(to * width, f * width, (f + 1) * width);
-			from.data[to] = from.data[f - 1];
 			to++;
 		}
-		// from[f] is where frame f starts, and the frame before ends.
 		at.length = to;
 		table.length = to * width;
 		from.length = to;
@@ -183,6 +208,7 @@ export function progressAt(tape: FlowTape, frame: number, part: number, round: n
 
 /** Seconds of watching. A day of playing takes about 14, the hours in between are over in no time. */
 export interface Pace {
+	/** After so many rounds it is all the same again. */
 	cycle: number;
 	/** Seconds from the start of a day to each of its rounds, one more than there are rounds. */
 	inDay: Float64Array;
@@ -193,10 +219,10 @@ export interface Pace {
 const AWAY_SECONDS = 0.7;
 
 function paceOf(doc: FlowDoc, net: FlowNet): Pace {
-	const cycle = net.cycle;
-	const weight = new Float64Array(cycle);
 	const visit = net.visit;
 	const active = visit ? visit.reduce((sum, v) => sum + (v >= 0 ? 1 : 0), 0) : 0;
+	const cycle = active ? net.day : net.cycle;
+	const weight = new Float64Array(cycle);
 	if (visit && active) {
 		const rate = Math.max(active / 14, Math.min(8, active / 3));
 		for (let i = 0; i < cycle; i++) {

@@ -44,7 +44,7 @@
 		if (!layout || !dots) return;
 		const lines = new Map(layout.wires.map((wire) => [wire.id, wire]));
 		const placed = layout.shapes;
-		const group = dots.parentElement!;
+		const group = dots.closest('.drawing')!;
 		const next = new Traffic(
 			tape,
 			tape.net.links.map((link) => lines.get(link.id)),
@@ -163,8 +163,8 @@
 		label={doc.title || $_('flow.map')}
 		bind:layout
 		bind:dots
-		lit={(id) => (id.includes('>') || id.endsWith('<')) && !id.includes(' -> ') && isOn(id.split(/[<>]/)[0])}
-		dim={(id) => !id.includes(' -> ') && (run.choices.off ?? []).includes(id.split(/[<>]/)[0])}
+		lit={(id) => id.includes('\n') && isOn(id.split('\n')[0])}
+		dim={(id) => id.includes('\n') && (run.choices.off ?? []).includes(id.split('\n')[0])}
 	>
 		{#snippet shape(one, placed)}
 			{@const part = partOf.get(one.id)!}

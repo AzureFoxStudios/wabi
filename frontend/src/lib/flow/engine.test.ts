@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { startFlow, step as oldStep } from '$lib/whiteboard/flowSim';
 import type { FlowMap } from '$lib/whiteboard/flowMap';
 import { copyState, passOver, playRound, quietRounds, readyToRun, roll, startRun, type FlowNet, type FlowState } from './engine';
+import { readFlowText } from './text';
 import { emptyDoc, type FlowChoices, type FlowDoc, type Link, type Part } from './types';
 
 const map = (parts: (Partial<Part> & Pick<Part, 'id' | 'kind'>)[], links: (Partial<Link> & Pick<Link, 'from' | 'to'>)[], more: Partial<FlowDoc> = {}): FlowDoc => ({
@@ -282,6 +283,38 @@ describe('collections and what is not built', () => {
 		expect(has(play(doc, 10), 'g')).toBe(20);
 		expect(has(play(doc, 10, { built: true }), 'g')).toBe(10);
 	});
+});
+
+describe('the clock and the cycle', () => {
+	test('a shop is open every day of the week', () => {
+		const { doc } = readFlowText('round: 1 h\ncycle: week, 7 days\nlength: 2 weeks\nsource Shop: 1 every 1 h, between 9:00 and 17:00\nShop -> Sold');
+		expect(has(play(doc, 14 * 24), 'Sold')).toBe(14 * 8);
+	});
+	test('and in every shift of eight hours that it falls into', () => {
+		const { doc } = readFlowText('round: 1 h\ncycle: shift, 8 h\nlength: 9 shifts\nsource Shop: 1 every 1 h, between 9:00 and 17:00\nShop -> Sold');
+		expect(has(play(doc, 3 * 24), 'Sold')).toBe(3 * 8);
+	});
+	test('quiet rounds are passed over without a cycle too', () => {
+		const { doc } = readFlowText('length: 1000 rounds\nsource Drip: 1 every 100 rounds\nDrip -> Sea\nrule R: when Sea gets 1 a round, stop Drip');
+		const net = readyToRun(doc);
+		const quick = startRun(net);
+		const slow = startRun(net);
+		let played = 0;
+		while (quick.round < 1000) {
+			played++;
+			if (!playRound(net, quick)) passOver(net, quick, Math.min(quietRounds(net, quick), 1000 - quick.round));
+			while (slow.round < quick.round) playRound(net, slow);
+			expect([...quick.have, ...quick.clock, ...quick.today]).toEqual([...slow.have, ...slow.clock, ...slow.today]);
+		}
+		expect(played).toBeLessThan(50);
+	});
+});
+
+test('a chance never gives away more than it got', () => {
+	const doc = map([{ id: 'rain', kind: 'source', gives: 1000 }, { id: 'lands', kind: 'chance' }, { id: 'field', kind: 'goal' }, { id: 'river', kind: 'goal' }], [{ from: 'rain', to: 'lands', amount: 1000 }, { from: 'lands', to: 'field', share: 80 }, { from: 'lands', to: 'river', share: 40 }]);
+	const run = play(doc, 11);
+	expect(has(run, 'field') + has(run, 'river')).toBe(10_000);
+	expect(Math.abs(has(run, 'river') - 2000)).toBeLessThan(200);
 });
 
 test('a copied state goes its own way', () => {

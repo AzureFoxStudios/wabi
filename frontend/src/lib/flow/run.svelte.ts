@@ -32,6 +32,8 @@ export class FlowRun {
 	#pressed = false;
 	tape: FlowTape = $derived.by(() => recordRun(this.doc, this.choices));
 	round: number = $derived(Math.min(this.tape.rounds, roundAt(this.tape.pace, this.seconds)));
+	/** The same for clocks: the end of the last day is still that day, not the first moment of the next. */
+	moment: number = $derived(this.doc.cycle.rounds > 1 ? Math.min(this.tape.rounds - 0.001, this.round) : this.round);
 	frame: number = $derived(frameAt(this.tape, this.round));
 	player: string = $derived.by(() => playerOf(this.doc, this.choices)?.name ?? '');
 	touched: boolean = $derived(Object.values(this.choices).some((value) => (typeof value === 'object' ? Object.keys(value).length > 0 : value !== undefined && value !== false)));
@@ -68,13 +70,14 @@ export class FlowRun {
 		this.#seen = seen;
 		if (seen) {
 			waiting.add(this);
-			if (first || (this.#wanted && !leader?.#pressed)) this.#lead();
+			if (first || (this.#wanted && !(leader && leader.#pressed))) this.#lead();
 		} else {
 			waiting.delete(this);
 			if (leader === this) {
 				leader = null;
 				this.#leads = false;
-				[...waiting].findLast((one) => one.#wanted)?.#lead();
+				const next = [...waiting].findLast((one) => one.#wanted);
+				if (next) next.#lead();
 			}
 		}
 	}
@@ -135,10 +138,10 @@ export class FlowRun {
 
 	/** Works out the averages in small bites. Returns how to stop. */
 	count(): () => void {
-		const { doc, choices } = this;
+		const { doc, choices, tape } = this;
 		const players = this.comparing ? doc.players.map((player) => player.name) : [];
 		if (!doc.numbers.length && !doc.chart) return () => {};
-		const work = countUp(doc, choices, players);
+		const work = countUp(doc, choices, players, tape.rounds);
 		let stopped = false;
 		let shown = 0;
 		const bite = () => {

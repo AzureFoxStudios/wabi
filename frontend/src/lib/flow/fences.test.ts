@@ -4,7 +4,7 @@ import { plainWords } from '../forumPreview';
 import { documentMarked, messageMarked } from '../markdown';
 import { noteSnippet } from '../notes/snippet';
 import { FLOW_EXAMPLES } from './examples';
-import { flowAt, flowBlock, flowNamed, flowsAsWords, hasFlow, outsideFlows, putFlow, sketchOf, withTitle } from './fences';
+import { MOST_MAPS, asBlock, flowAt, flowBlock, flowNamed, flowsAsWords, hasFlow, insideFence, outsideFlows, overFlow, putFlow, sketchOf, withTitle } from './fences';
 
 const stall = FLOW_EXAMPLES.find((one) => one.key === 'stall')!.text;
 const fenced = (source: string, mark = '```') => `${mark}flow\n${source}\n${mark}`;
@@ -32,6 +32,21 @@ describe('finding a map in a text', () => {
 	test('without a title it is the way through it', () => {
 		expect(flowsAsWords(fenced('Rain -> Barrel -> Garden'))).toBe('Rain → Barrel → Garden');
 		expect(flowsAsWords(fenced(''))).toBe('Flow map');
+	});
+	test('in a quote, in a list and with Windows line ends too, but not inside other code', () => {
+		expect(flowsAsWords('> Look\n> ```flow\n> title: Rain\n> A -> B\n> ```\nand')).toBe('> Look\n> Rain\nand');
+		expect(flowsAsWords('- ```flow\n  title: Rain\n  A -> B\n  ```\n- next')).toBe('- Rain\n- next');
+		expect(flowsAsWords('1. one\n   ```flow\n   title: Rain\n   ```\n2. two')).toBe('1. one\n   Rain\n2. two');
+		// The quote ends, and the map with it.
+		expect(flowsAsWords('> ```flow\n> title: Rain\nafter')).toBe('> Rain\nafter');
+		expect(flowsAsWords('Hi\r\n```flow\r\ntitle: Rain\r\nA -> B\r\n```\r\nand')).toBe('Hi\r\nRain\r\nand');
+		const code = '````md\n```flow\nA -> B\n```\n````';
+		expect(flowsAsWords(code)).toBe(code);
+	});
+	test('only the first few maps of a message are for free', () => {
+		const wall = Array.from({ length: 300 }, () => fenced('a->b')).join('\n');
+		expect(outsideFlows(wall).match(/a->b/g)!.length).toBe(300 - MOST_MAPS);
+		expect(shouldPromoteLongMessage('text', wall)).toBe(true);
 	});
 	test('odd text does not hold it up', () => {
 		const start = performance.now();
@@ -105,6 +120,33 @@ describe('putting a map into a text', () => {
 		// What was just put in is what the next opening changes.
 		const put = putFlow('Hi', 2, 2, map);
 		expect(putFlow(put.text, put.cursor, put.cursor, 'E -> F').text).toBe('Hi\n\n```flow\nE -> F\n```');
+	});
+	test('a map in a quote or a list is changed where it stands', () => {
+		const quote = 'Hi\n\n> ```flow\n> A -> B\n> ```\n\nand';
+		expect(flowAt(quote, 16)?.source).toBe('A -> B');
+		expect(putFlow(quote, 16, 16, 'C -> D\nD -> E').text).toBe('Hi\n\n> ```flow\n> C -> D\n> D -> E\n> ```\n\nand');
+		const list = '- one\n  ```flow\n  A -> B\n  ```\n- two';
+		const put = putFlow(list, 20, 20, 'C -> D');
+		expect(put.text).toBe('- one\n  ```flow\n  C -> D\n  ```\n- two');
+		expect(putFlow(put.text, put.cursor, put.cursor, 'A -> B').text).toBe(list);
+		const first = '- ```flow\n  title: One\n  A -> B\n  ```';
+		expect(overFlow(first, flowNamed(first, 'one')!, `New:\n\n${asBlock('C -> D')}`)).toBe('- New:\n  \n  ```flow\n  C -> D\n  ```');
+	});
+	test('a whole block that is pasted loses its fence, other text stays as it is', () => {
+		expect(insideFence(`\n${block}\n`)).toBe('Tap -> Bucket\n');
+		expect(insideFence('~~~ flow\nTap -> Bucket\n~~~')).toBe('Tap -> Bucket\n');
+		expect(insideFence(`Look:\n${block}`)).toBe(`Look:\n${block}`);
+		expect(insideFence(map)).toBe(map);
+	});
+	test('backticks in a map do not end it', () => {
+		const odd = 'A -> B: 1 ```x```\n```\nB -> C';
+		expect(flowAt(asBlock(odd), 0)?.source).toBe(odd);
+		expect(insideFence(asBlock(odd))).toBe(`${odd}\n`);
+	});
+	test('one endless line holds nobody up', () => {
+		const start = performance.now();
+		expect(sketchOf(`a->b${':'.repeat(190_000)}"`).way).toEqual(['a', 'b']);
+		expect(performance.now() - start).toBeLessThan(200);
 	});
 	test('a map is found by its name, and gets a new one', () => {
 		const page = `Text\n\n\`\`\`flow\ntitle: The $1 stall\nA -> B\n\`\`\`\n`;

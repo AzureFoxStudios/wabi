@@ -66,12 +66,11 @@
 					<g transform="translate({placed.x.toFixed(1)} {placed.y.toFixed(1)})"><g data-shape={one.id}>{@render shape(one, placed)}</g></g>
 				{/if}
 			{/each}
-			<g bind:this={dots}></g>
 		</svg>
 		{#each drawn.wires as wire (wire.id)}
 			{@const text = wires.find((one) => one.id === wire.id)?.label}
 			{#if wire.label && text}
-				<span class="flow-text flow-text--wire at" style:left="{wire.label.x - 4}px" style:top="{wire.label.y}px" style:width="{wire.label.w + 8}px">{text}</span>
+				<span class="flow-text flow-text--wire at" style:left="{wire.label.x - 1}px" style:top="{wire.label.y}px" style:width="{wire.label.w + 2}px">{text}</span>
 			{/if}
 		{/each}
 		{#each shapes as one (one.id)}
@@ -80,13 +79,15 @@
 				{#if words && placed.label.side === 'inside'}
 					<div class="at inside" style:left="{placed.x - placed.w}px" style:top="{placed.y - placed.h}px" style:width="{placed.w * 2}px" style:height="{placed.h * 2}px">{@render words(one, placed)}</div>
 				{:else}
-					<div class="at name name--{placed.label.side}" style:left="{placed.label.x - 3}px" style:top="{placed.label.y}px" style:width="{placed.label.w + 6}px">
+					<div class="at name name--{placed.label.side}" style:left="{placed.label.x - 1}px" style:top="{placed.label.y}px" style:width="{placed.label.w + 2}px">
 						<span class="flow-text flow-text--name">{one.name}</span>
 						{#if one.note}<span class="flow-text flow-text--note">{one.note}</span>{/if}
 					</div>
 				{/if}
 			{/if}
 		{/each}
+		<!-- Above the words: the paper behind those must not cut what is on its way. -->
+		<svg class="dots" width={drawn.width} height={Math.ceil(drawn.height)} aria-hidden="true"><g bind:this={dots}></g></svg>
 		{@render over?.(drawn)}
 	{/if}
 </div>
@@ -102,6 +103,9 @@
 		inset: 0;
 		display: block;
 		overflow: visible;
+	}
+	.dots {
+		pointer-events: none;
 	}
 	.at {
 		position: absolute;

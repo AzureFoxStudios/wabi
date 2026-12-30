@@ -1,5 +1,5 @@
-import { passOver, playRound, playerOf, quietRounds, readyToRun, roundsIn, startRun, dialValues, valueOf } from './engine';
-import type { FlowChoices, FlowDoc, Measure } from './types';
+import { passOver, playRound, playerOf, quietRounds, readyToRun, roundsIn, startRun, dialValues, valueOf, type FlowNet } from './engine';
+import { FLOW_LIMITS, type FlowChoices, type FlowDoc, type Measure } from './types';
 
 // ---------------------------------------------------------------------------
 // The big numbers: not one lucky run but the average over many. How many runs
@@ -35,10 +35,15 @@ interface Job {
 	values: number[][];
 	missed: number[];
 	points: number[][][];
+	net: FlowNet | null;
 }
 
 const MOST_RUNS = 150;
 const FEWEST_RUNS = 12;
+/** For a map that takes a phone seconds to play once. */
+const FEWEST_HEAVY = 3;
+/** What is done before the next look at the clock, in the engine's own measure. */
+const BITE = 10_000;
 /** Rounds with something in them that all runs of one player may cost together. */
 const WORK = 60_000;
 
@@ -51,18 +56,20 @@ export function perUnit(doc: FlowDoc, measure: Measure): number {
 
 /**
  * Works through all runs in small bites: every call goes on for about so many milliseconds and says
- * whether there is more. The caller decides when to take a breath.
+ * whether there is more. The caller decides when to take a breath. `rounds`: no further than the run people see.
  */
-export function countUp(doc: FlowDoc, choices: FlowChoices, players: readonly string[] = []): { more: (ms?: number) => boolean; stats: () => FlowStats } {
+export function countUp(doc: FlowDoc, choices: FlowChoices, players: readonly string[] = [], rounds = Infinity): { more: (ms?: number) => boolean; stats: () => FlowStats } {
 	const chosen = playerOf(doc, choices)?.name ?? '';
 	const measures = doc.numbers;
 	const parts = doc.chart?.parts ?? [];
 	const names = new Set<string>([chosen, ...measures.flatMap((measure) => measure.as ?? []), ...players]);
-	const jobs: Job[] = [...names].map((player) => ({ player, choices: { ...choices, player }, wants: player === chosen, seeds: MOST_RUNS, done: 0, values: measures.map(() => []), missed: measures.map(() => 0), points: parts.map(() => Array.from({ length: RANGE_POINTS + 1 }, () => [])) }));
+	const jobs: Job[] = [...names].map((player) => ({ player, choices: { ...choices, player }, wants: player === chosen, seeds: MOST_RUNS, done: 0, values: measures.map(() => []), missed: measures.map(() => 0), points: parts.map(() => Array.from({ length: RANGE_POINTS + 1 }, () => [])), net: null }));
 	const dials = dialValues(doc, choices);
 
 	function* one(job: Job): Generator<void> {
-		const net = readyToRun(doc, { ...job.choices, seed: ((choices.seed ?? doc.seed) + job.done * 7919) | 0 });
+		const net = (job.net ??= readyToRun(doc, job.choices));
+		net.seed = ((choices.seed ?? doc.seed) + job.done * 7919) | 0;
+		net.rounds = Math.min(net.rounds, rounds);
 		const s = startRun(net);
 		const goals = measures.map((measure) => ({ i: net.index.get(measure.part) ?? -1, need: valueOf(measure.count, dials, 1), at: -1, kind: measure.kind }));
 		const lines = job.wants ? parts.map((id) => net.index.get(id) ?? -1) : [];
@@ -71,11 +78,16 @@ export function countUp(doc: FlowDoc, choices: FlowChoices, players: readonly st
 			for (; next <= RANGE_POINTS && (next * net.rounds) / RANGE_POINTS <= until; next++) lines.forEach((i, k) => job.points[k][next].push(i < 0 ? 0 : s.have[i]));
 		};
 		note(0);
-		let work = 0;
-		while (s.round < net.rounds) {
+		let busy = 0;
+		let breath = BITE;
+		while (s.round < net.rounds && s.work < FLOW_LIMITS.work) {
 			const moved = playRound(net, s);
+			if (s.work > breath) {
+				breath = s.work + BITE;
+				yield;
+			}
 			if (moved) {
-				if (++work % 64 === 0) yield;
+				busy++;
 				for (const goal of goals) if (goal.at < 0 && goal.i >= 0 && (goal.kind === 'time' || goal.kind === 'chance') && net.start[goal.i] + total(goal.i) >= goal.need) goal.at = s.round;
 			}
 			note(s.round - 1);
@@ -92,13 +104,13 @@ export function countUp(doc: FlowDoc, choices: FlowChoices, players: readonly st
 		goals.forEach((goal, k) => {
 			const measure = measures[k];
 			if (goal.i < 0) job.missed[k]++;
-			else if (goal.kind === 'per') job.values[k].push((total(goal.i) / net.rounds) * perUnit(doc, measure));
+			else if (goal.kind === 'per') job.values[k].push((total(goal.i) / s.round) * perUnit(doc, measure));
 			else if (goal.kind === 'end') job.values[k].push(s.have[goal.i]);
 			else if (goal.kind === 'chance') job.values[k].push(goal.at >= 0 ? 100 : 0);
 			else if (goal.at >= 0) job.values[k].push(goal.at / perUnit(doc, measure));
 			else job.missed[k]++;
 		});
-		if (job.done === 0) job.seeds = Math.min(MOST_RUNS, Math.max(FEWEST_RUNS, Math.floor(WORK / Math.max(1, work))));
+		if (job.done === 0) job.seeds = Math.min(MOST_RUNS, Math.max(FEWEST_RUNS, Math.floor(WORK / Math.max(1, busy))), Math.max(FEWEST_HEAVY, Math.floor((3 * FLOW_LIMITS.work) / Math.max(1, s.work))));
 		job.done++;
 	}
 

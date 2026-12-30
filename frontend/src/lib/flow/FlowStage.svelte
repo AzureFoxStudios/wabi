@@ -3,7 +3,7 @@
 	below each other. In a chat there is one at a time, with the rest a tap away.
 -->
 <script lang="ts">
-	import { _ } from 'svelte-i18n';
+	import { _, locale } from 'svelte-i18n';
 	import { untrack, type Snippet } from 'svelte';
 	import FlowChart from './FlowChart.svelte';
 	import FlowCompare from './FlowCompare.svelte';
@@ -16,6 +16,7 @@
 	import FlowTry from './FlowTry.svelte';
 	import { viewsOf, type FlowRun } from './run.svelte';
 	import type { FlowViewName } from './types';
+	import { clockWords } from './words';
 
 	let { run, mode, actions, titled = true, view: chosen = $bindable() }: { run: FlowRun; mode: 'card' | 'page'; actions?: Snippet; titled?: boolean; view?: FlowViewName } = $props();
 
@@ -25,7 +26,7 @@
 	const canTry = doc.dials.length > 0 || doc.parts.some((part) => part.rule || part.planned);
 	let trying = $state(untrack(() => mode === 'page') && canTry);
 	const tab = $derived<FlowViewName>(chosen && big.includes(chosen) ? chosen : !doc.show && big.includes('map') ? 'map' : big[0]);
-	const names: Record<FlowViewName, string> = $derived({ numbers: '', day: $_('flow.view_day'), loop: doc.loop?.name || $_('flow.view_loop'), map: $_('flow.map'), chart: $_('flow.view_chart'), compare: $_('flow.view_compare') });
+	const names: Record<FlowViewName, string> = $derived({ numbers: '', day: doc.round ? $_('flow.view_day') : $_('flow.view_cycle', { values: { cycle: doc.cycle.name } }), loop: doc.loop?.name || $_('flow.view_loop'), map: $_('flow.map'), chart: $_('flow.view_chart'), compare: $_('flow.view_compare') });
 	const shown = $derived(mode === 'page' ? views : views.filter((view) => view === 'numbers' || view === tab));
 	const heading = (view: FlowViewName): string => (mode === 'card' ? (view === 'chart' ? doc.chart?.name ?? '' : '') : view === 'chart' ? doc.chart?.name || names.chart : view === (views.includes('numbers') ? 'numbers' : 'map') && big.length > 1 ? $_('flow.view_map') : view === 'map' || view === 'numbers' ? '' : names[view]);
 
@@ -45,6 +46,7 @@
 		</header>
 	{/if}
 	<div class="playbar"><FlowPlayBar {run} bind:trying {canTry} /></div>
+	{#if run.tape.cut}<div class="small">{$_('flow.cut', { values: { when: clockWords(doc, run.tape.rounds - 0.001, { say: $_, locale: $locale ?? 'en' }) } })}</div>{/if}
 	{#if trying}<FlowTry {run} />{/if}
 	{#if mode === 'card' && big.length > 1}
 		<div class="tabs" role="group" aria-label={$_('flow.views')}>
@@ -146,6 +148,13 @@
 		margin: -8px 0;
 		padding: 8px 0;
 		background: var(--flow-paper);
+	}
+	/* On a page there is room to say loud and clear when all this is. */
+	@container flow (min-width: 520px) {
+		.flow--page .playbar :global(.clock strong) {
+			font-size: calc(25px * var(--w-fs));
+			line-height: calc(31px * var(--w-fs));
+		}
 	}
 	.tabs {
 		display: flex;

@@ -4,7 +4,8 @@
 // flow maps is loaded, and most people never load the rest.
 // ---------------------------------------------------------------------------
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*flow(?:[ \t][^\n]*)?\n([\s\S]*?)(?:\n? {0,3}\1[ \t]*(?=\n|$(?![\s\S]))|$(?![\s\S]))/gim;
+/** So many maps of one message are played. More than that is a wall, and stays what it is: lines. */
+export const MOST_MAPS = 5;
 
 export const hasFlow = (text: string): boolean => /(?:`{3}|~{3})[ \t]*flow(?:\s|$)/i.test(text);
 
@@ -33,11 +34,15 @@ export interface FlowSketch {
 }
 
 /** The little that can be told without reading the whole map. */
-export function sketchOf(source: string): FlowSketch {
+export function sketchOf(whole: string): FlowSketch {
+	// No map is longer than this (FLOW_LIMITS.text), so nobody has to look further.
+	const source = whole.slice(0, 12_000);
 	const head = (word: string) => source.match(new RegExp(`^[ \\t]*${word}:[ \\t]*(.+)$`, 'im'))?.[1].trim() ?? '';
 	const next = new Map<string, Set<string>>();
 	let lines = 0;
-	for (const line of source.split('\n')) {
+	for (const long of source.split('\n')) {
+		// Names stand at the start. A line without an end must not hold anybody up.
+		const line = long.slice(0, 400);
 		if (!line.includes('->') || /^\s*[-*]\s/.test(line) || ++lines > 200) continue;
 		const names = line.split(/:(?=(?:[^"]*"[^"]*")*[^"]*$)/)[0].split('->').map((name) => name.trim().replace(/^"(.*)"$/, '$1').slice(0, 40));
 		for (let i = 0; i + 1 < names.length; i++) if (names[i] && names[i + 1]) next.set(names[i], (next.get(names[i]) ?? new Set()).add(names[i + 1]));
@@ -66,39 +71,112 @@ export function sketchOf(source: string): FlowSketch {
 	return { title: head('title').slice(0, 120), about: head('about').slice(0, 300), way, numbers: has('number'), views: has('chart|row|loop|player') };
 }
 
-/** For previews of one line: the title of the map in place of its lines. */
-export function flowsAsWords(text: string): string {
-	if (!hasFlow(text)) return text;
-	return text.replace(FENCE, (_, __, source: string) => {
-		const { title, way } = sketchOf(source);
-		return title || way.slice(0, 5).join(' → ') || 'Flow map';
-	});
-}
-
-/** The words around the maps. A map is looked at, not read, so it does not make a message long. */
-export const outsideFlows = (text: string): string => (hasFlow(text) ? text.replace(FENCE, '') : text);
-
 export interface FlowSpot {
+	/** Where the fence starts and ends. */
 	from: number;
 	to: number;
 	source: string;
+	/** What stands in front of it: nothing, or the marks of a quote or a list. */
+	lead: string;
 }
-const blocks = (text: string): FlowSpot[] => (hasFlow(text) ? [...text.matchAll(FENCE)].map((found) => ({ from: found.index, to: found.index + found[0].length, source: found[2] })) : []);
+
+const FENCE = /^((?:[ \t]|>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))*)(`{3,}|~{3,})([^`]*)$/;
+
+/** A line without the marks of the quote or the list it stands in. Null when it stands outside. */
+function within(line: string, lead: string): string | null {
+	let at = 0;
+	for (const mark of lead) {
+		const blank = line[at] === ' ' || line[at] === '\t';
+		if (mark === '>') {
+			while (line[at] === ' ' || line[at] === '\t') at++;
+			if (line[at++] !== '>') return null;
+		} else if (blank) at++;
+		else if (mark !== ' ' && mark !== '\t' && line.trim()) return null;
+	}
+	return line.slice(at);
+}
+
+/** Every map in a text, in order. */
+function blocks(text: string): FlowSpot[] {
+	if (!hasFlow(text)) return [];
+	const found: FlowSpot[] = [];
+	const lines = text.split('\n');
+	let at = 0;
+	let open: (FlowSpot & { mark: string; flow: boolean; lines: string[] }) | null = null;
+	const close = () => {
+		if (open?.flow) found.push({ from: open.from, to: open.to, source: open.lines.join('\n'), lead: open.lead });
+		open = null;
+	};
+	for (const whole of lines) {
+		const line = whole.replace(/\r$/, '');
+		const inner = open ? within(line, open.lead) : null;
+		if (open && inner === null) close();
+		if (open) {
+			const end = inner!.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/);
+			open.to = at + line.length;
+			if (end && end[1].startsWith(open.mark)) close();
+			else open.lines.push(inner!);
+		} else {
+			const start = line.match(FENCE);
+			if (start) open = { from: at + start[1].length, to: at + line.length, source: '', lead: start[1], mark: start[2], flow: /^[ \t]*flow(?:\s|$)/i.test(start[3]), lines: [] };
+		}
+		at += whole.length + 1;
+	}
+	close();
+	return found;
+}
+
+const instead = (text: string, spots: readonly FlowSpot[], words: (spot: FlowSpot) => string): string => {
+	let out = '';
+	let at = 0;
+	for (const spot of spots) {
+		out += text.slice(at, spot.from) + words(spot);
+		at = spot.to;
+	}
+	return out + text.slice(at);
+};
+
+/** For previews of one line: the title of the map in place of its lines. */
+export const flowsAsWords = (text: string): string =>
+	instead(text, blocks(text), ({ source }) => {
+		const { title, way } = sketchOf(source);
+		return title || way.slice(0, 5).join(' → ') || 'Flow map';
+	});
+
+/** The words around the maps. A map is looked at, not read, so it does not make a message long. */
+export const outsideFlows = (text: string): string => instead(text, blocks(text).slice(0, MOST_MAPS), () => '');
 
 /** The map somebody's cursor is in, or stands right behind. */
-export const flowAt = (text: string, cursor: number): FlowSpot | null => blocks(text).find((one) => cursor >= one.from && cursor <= one.to) ?? null;
+export const flowAt = (text: string, cursor: number): FlowSpot | null => blocks(text).find((one) => cursor >= one.from - one.lead.length && cursor <= one.to) ?? null;
 
 /** The map with this title in a longer text. */
 export const flowNamed = (text: string, title: string): FlowSpot | null => blocks(text).find((one) => title !== '' && sketchOf(one.source).title.toLowerCase() === title.toLowerCase()) ?? null;
 
 /** A map as it is written into a message or a page. */
-export const asBlock = (source: string): string => `\`\`\`flow\n${source.trim()}\n\`\`\``;
+export function asBlock(source: string): string {
+	// Longer than anything like it inside, so the map cannot end too early.
+	const fence = '`'.repeat(Math.max(2, ...[...source.matchAll(/`+/g)].map(([run]) => run.length)) + 1);
+	return `${fence}flow\n${source.trim()}\n${fence}`;
+}
+
+/** The lines of a map without the fence around them, as they come when a whole block is pasted. */
+export function insideFence(text: string): string {
+	const [only] = blocks(text);
+	return only && !text.slice(0, only.from - only.lead.length).trim() && !text.slice(only.to).trim() ? `${only.source.trim()}\n` : text;
+}
+
+/** Puts something in place of a map, and keeps it in the quote or the list that one stood in. */
+export const overFlow = (text: string, { from, to, lead }: FlowSpot, words: string): string => text.slice(0, from) + words.replace(/\n/g, `\n${lead.replace(/[^>\s]/g, ' ')}`) + text.slice(to);
 
 /** Puts a map into a text: over the one at the cursor, or on lines of its own. */
 export function putFlow(text: string, from: number, to: number, source: string): { text: string; cursor: number } {
 	const here = from === to ? flowAt(text, from) : null;
-	const before = text.slice(0, here?.from ?? from);
 	const after = text.slice(here?.to ?? to);
+	if (here?.lead) {
+		const whole = overFlow(text, here, asBlock(source));
+		return { text: whole, cursor: whole.length - after.length };
+	}
+	const before = text.slice(0, here?.from ?? from);
 	const lead = !before.trim() || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
 	const trail = !after || after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
 	const upTo = `${before.trim() ? before : ''}${lead}${asBlock(source)}`;

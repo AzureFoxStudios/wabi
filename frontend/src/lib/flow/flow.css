@@ -70,5 +70,10 @@
 	--w-lift: color-mix(in srgb, var(--reader-ink) 4%, var(--reader-paper));
 	--w-sink: color-mix(in srgb, var(--reader-ink) 5%, var(--reader-paper));
 	--w-accent: var(--reader-link);
+	--w-on-accent: var(--reader-paper);
+	/* Halfway to the ink, so they can be seen on white, on cream and on night paper. */
+	--w-online: color-mix(in srgb, #2e9e6b 62%, var(--reader-ink));
+	--w-warn: color-mix(in srgb, #c98a1b 62%, var(--reader-ink));
+	--w-seal: color-mix(in srgb, #d2483a 62%, var(--reader-ink));
 	break-inside: avoid;
 }

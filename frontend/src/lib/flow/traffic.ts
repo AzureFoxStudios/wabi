@@ -11,6 +11,8 @@ import type { Token } from './look';
 
 /** Seconds along a line. */
 const TRAVEL = 0.62;
+/** Seconds between two that set off together. */
+const APART = 0.1;
 const MOST = 60;
 
 export interface Flyer {
@@ -68,7 +70,8 @@ export class Traffic {
 			const from = net.from[l];
 			const to = net.to[l];
 			const many = this.tape.many[e];
-			const pieces = Math.min(5, many);
+			// As many as the line has room for, one behind the other.
+			const pieces = Math.min(5, many, Math.max(1, Math.floor(line.length / 16)));
 			const kind = net.parts[to].kind;
 			// A collection only grows by what is new in it, a goal by what was bought.
 			let brings = kind === 'store' && !net.kinds[to] ? many : kind === 'exit' ? many : 0;
@@ -77,7 +80,7 @@ export class Traffic {
 			const start = Math.max(this.clock, Math.min(this.#landing[from], this.clock + 1.4));
 			for (let k = 0; k < pieces; k++) {
 				const part = (whole: number) => Math.floor(((k + 1) * whole) / pieces) - Math.floor((k * whole) / pieces);
-				const flyer: Flyer = { el: this.#dot(this.tokens[l]), points: line.points, from, to, start: start + k * 0.075, end: start + k * 0.075 + TRAVEL, brings: part(brings), takes: part(takes), away: false, lost: false };
+				const flyer: Flyer = { el: this.#dot(this.tokens[l]), points: line.points, from, to, start: start + k * APART, end: start + k * APART + TRAVEL, brings: part(brings), takes: part(takes), away: false, lost: false };
 				this.#flyers.push(flyer);
 				this.#coming[to] += flyer.brings;
 				this.#waiting[from] += flyer.takes;

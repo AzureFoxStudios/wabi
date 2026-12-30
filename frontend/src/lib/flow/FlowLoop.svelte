@@ -17,7 +17,7 @@
 
 	const doing = $derived.by(() => {
 		const { net } = run.tape;
-		const now = net.doing?.[Math.floor(run.round) % net.cycle] ?? -1;
+		const now = net.doing?.[Math.floor(run.moment) % net.day] ?? -1;
 		return now >= 0 ? net.doings[now] : null;
 	});
 	/** A step that names a part is lit for a moment whenever that part gets something. */

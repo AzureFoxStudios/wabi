@@ -38,7 +38,7 @@
 			add(part.id, 'start', $_('flow.field_start'), part.start, 0, FLOW_LIMITS.count);
 			add(part.id, 'limit', $_('flow.field_limit'), part.limit, 0, FLOW_LIMITS.count);
 		} else if (part.rule) {
-			add(part.id, 'than', $_('flow.field_than'), part.rule.than, 0, FLOW_LIMITS.count);
+			add(part.id, 'than', $_(part.rule.when === 'over' ? 'flow.field_over' : part.rule.when === 'under' ? 'flow.field_under' : 'flow.field_than'), part.rule.than, 0, FLOW_LIMITS.count);
 			if (part.rule.then === 'slow') add(part.id, 'speed', $_('flow.field_speed'), typeof part.rule.speed === 'number' ? Math.round(part.rule.speed) : part.rule.speed, 100, 100, '%');
 		}
 		const name = (id: string) => doc.parts.find((one) => one.id === id)?.name ?? '';

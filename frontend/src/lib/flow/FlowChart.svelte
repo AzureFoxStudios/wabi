@@ -74,12 +74,12 @@
 			return `M${range.high.map((n, k) => `${at(k)} ${f1(y(n))}`).join('L')}L${[...range.low].map((n, k) => [k, n] as const).reverse().map(([k, n]) => `${at(k)} ${f1(y(n))}`).join('L')}Z`;
 		})
 	);
-	/** The names only where they fit; every mark keeps its dot. */
+	/** Several kinds of mark have a number each, with its name above the chart. A single kind has the name beside it, where that fits. */
+	const kinds = $derived(chart.marks.filter((id) => run.tape.net.index.has(id)));
 	const marks = $derived.by(() => {
 		const { tape } = run;
 		if (!lines.length) return [];
 		const i = lines[0].i;
-		const kinds = new Set(chart.marks).size;
 		let end = -Infinity;
 		return marksOf(tape, chart.marks)
 			.slice(0, 200)
@@ -90,7 +90,9 @@
 				const px = x(mark.round);
 				const wide = text.length * 6.4 + 14;
 				const flip = px + wide > width;
-				const named = (flip ? px - wide > end : px > end + 2) && (kinds > 1 || true);
+				let named = kinds.length < 2 && (flip ? px - wide > end : px > end + 2);
+				// Not where the line itself runs through it.
+				for (let f = mark.frame, on = flip ? -1 : 1; named && f >= 0 && f < tape.frames && Math.abs(x(tape.at[f]) - px) < wide; f += on) if (y(countAt(tape, f, i)) < y(high) - 3) named = false;
 				if (named) end = flip ? px : px + wide;
 				return { ...mark, x: px, y: y(high), text, named, flip };
 			});
@@ -116,10 +118,18 @@
 	const sheet = $derived(table ? dayLines(run.tape, chart.parts[0], chart.marks, 366) : []);
 </script>
 
+{#snippet dot(part: string, past: boolean)}
+	<g class="mark" class:is-past={past}>
+		<circle r={kinds.length > 1 ? 7 : 4.2} />
+		{#if kinds.length > 1}<text dy="0.35em" text-anchor="middle">{kinds.indexOf(part) + 1}</text>{/if}
+	</g>
+{/snippet}
+
 <figure class="chart">
 	<figcaption>
-		<span>{clockWords(doc, pointed, { say: $_, locale: lang })}</span>
+		<span>{clockWords(doc, doc.cycle.rounds > 1 ? Math.min(run.tape.rounds - 0.001, pointed) : pointed, { say: $_, locale: lang })}</span>
 		{#each reading as line, k (line.name)}<span class="reading"><i class="stroke stroke--{k}"></i>{line.name} <b>{amount(line.n, lang)}</b></span>{/each}
+		{#if kinds.length > 1}{#each kinds as id (id)}<span class="reading"><svg width="16" height="16" viewBox="-8 -8 16 16" aria-hidden="true">{@render dot(id, true)}</svg>{nameOf(id)}</span>{/each}{/if}
 	</figcaption>
 	<div bind:clientWidth={width} style:height="{HEIGHT}px">
 		{#if width > 0}
@@ -134,7 +144,7 @@
 				{#each bands as d, k (k)}<path class="band band--{k}" {d} />{/each}
 				{#each paths as d, k (k)}<path class="line line--{k}" {d} />{/each}
 				{#each marks as mark (`${mark.frame} ${mark.part}`)}
-					<circle class="mark" class:is-past={mark.round <= run.round} cx={mark.x} cy={mark.y} r="4.2" />
+					<g transform="translate({f1(mark.x)} {f1(mark.y)})"><title>{mark.text}</title>{@render dot(mark.part, mark.round <= run.round)}</g>
 					{#if mark.named}<text class="mark-name" x={mark.x + (mark.flip ? -8 : 8)} y={mark.y - 5} text-anchor={mark.flip ? 'end' : 'start'}>{mark.text}</text>{/if}
 				{/each}
 				<path class="now" d="M{f1(x(run.round))} {TOP - 8}V{HEIGHT - BOTTOM}" />
@@ -195,7 +205,10 @@
 	.stroke--3 {
 		border-top: 2.5px double var(--flow-4);
 	}
-	svg {
+	figcaption svg {
+		flex: none;
+	}
+	div > svg {
 		display: block;
 		cursor: crosshair;
 		touch-action: pan-y;
@@ -239,13 +252,20 @@
 	.band--3 {
 		fill: color-mix(in srgb, var(--flow-4) 13%, transparent);
 	}
-	.mark {
+	.mark circle {
 		fill: var(--flow-paper);
 		stroke: var(--flow-1);
 		stroke-width: 2;
 	}
-	.mark.is-past {
+	.mark text {
+		fill: var(--w-text);
+		font: 600 10px / 1 var(--w-sans);
+	}
+	.mark.is-past circle {
 		fill: var(--flow-1);
+	}
+	.mark.is-past text {
+		fill: var(--flow-paper);
 	}
 	.mark-name {
 		fill: var(--w-text);

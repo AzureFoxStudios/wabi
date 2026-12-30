@@ -13,6 +13,8 @@ const COLUMN = 324;
 const ROW = 150;
 /** Wider than this and a map in a message is easier to read when it lays itself out. */
 const MOST_COLUMNS = 5;
+/** Further down than a text can say. */
+const MOST_ROWS = 24;
 
 /** `nameOf` gives the word for a part without a name. `only`: just these parts. */
 export function boardToDoc(elements: readonly BoardElement[], title: string, nameOf: (role: FlowRole) => string, only?: ReadonlySet<string>): FlowDoc {
@@ -22,9 +24,9 @@ export function boardToDoc(elements: readonly BoardElement[], title: string, nam
 	const names = new Map<string, string>();
 	const taken = new Set<string>();
 	for (const node of nodes) {
-		const base = node.label.replace(/\s+/g, ' ').trim() || nameOf(node.role);
+		const base = node.label.replace(/\s+/g, ' ').trim().slice(0, 80).trim() || nameOf(node.role);
 		let name = base;
-		for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} ${n}`;
+		for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base.slice(0, 76).trim()} ${n}`;
 		taken.add(name.toLowerCase());
 		names.set(node.id, name);
 	}
@@ -60,7 +62,7 @@ function arranged(middles: [number, number][]): [number, number][] | null {
 	const places = middles.map(([x, y]): [number, number] => [half((x - left) / COLUMN), half((y - top) / ROW)]);
 	const across = Math.max(...places.map(([column]) => column));
 	const rows = new Set(places.map(([, row]) => row)).size;
-	if (across > MOST_COLUMNS || rows < 2) return null;
+	if (across > MOST_COLUMNS || rows < 2 || Math.max(...places.map(([, row]) => row)) > MOST_ROWS) return null;
 	const close = places.some(([x, y], i) => places.some(([a, b], j) => j > i && Math.abs(x - a) < 1 && Math.abs(y - b) < 1));
 	return close ? null : places;
 }

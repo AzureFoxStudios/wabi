@@ -36,6 +36,7 @@
 	import LoreChatCitation from '$lib/components/lore/LoreChatCitation.svelte';
 	import RemoteMediaGate from './RemoteMediaGate.svelte';
 	import { albumsHint, keepReasonFor } from '$lib/privacy/contentEgress';
+	import { serverReadableActionBlock } from './messageListGuards';
 	import { isWabiServerMediaUrl, remoteAttachmentUrls } from '$lib/privacy/remoteMedia';
 	import { e2eeStatusRevision, roomContentKeepReason } from '$lib/dm/dmE2eeState';
 	import { isE2eeEnvelopeText } from '$lib/e2eeEnvelope';
@@ -122,6 +123,8 @@
 	);
 	$: keepReason = keepReasonFor(message, roomKeep);
 	$: contentOnDevice = keepReason !== null;
+	// A flow map can be sent on from the map itself: the same rule as Forward.
+	$: mapKept = serverReadableActionBlock('forward', message, roomKeep);
 	// The same URLs MessageFileContent renders (resolveAttachmentUrl), so the gate decides on
 	// exactly what would load.
 	$: remoteAttachments = contentOnDevice ? remoteAttachmentUrls(message) : [];
@@ -166,8 +169,8 @@
 			const root = getComputedStyle(document.documentElement);
 			const scale = Number.parseFloat(root.getPropertyValue('--w-fs')) || 1;
 			// A table is looked over at one glance, so it gets twice the room before it folds.
-			// A flow map is for looking at whole, and its player has its own way to open big.
-			if (body.querySelector('.flow-place')) { textCollapsible = false; return; }
+			// A flow map is for looking at whole, and its player has its own way to open big. Not when it is only its lines.
+			if (body.querySelector('.flow-place') && !body.querySelector('.flow-raw, pre.language-flow:not([style*="none"])')) { textCollapsible = false; return; }
 			const limit = (body.querySelector('.md-table') ? 44 : 22) * (Number.parseFloat(root.fontSize) || 16) * scale;
 			textCollapsible = body.scrollHeight > limit + 1;
 		};
@@ -446,7 +449,7 @@
 		{#if !albumAnnouncement && messageText && (message.files ? messageText !== `Shared ${message.files.length} files` : messageText !== `Shared: ${message.fileName}`)}
 			<!-- svelte-ignore a11y-click-events-have-key-events -->
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
-			<div class="markdown-content" use:flowMaps={{ html: messageText }} on:click={onHandleMarkdownContentClick}>
+			<div class="markdown-content" use:flowMaps={{ html: showTranslation ? '' : messageText, kept: mapKept }} on:click={onHandleMarkdownContentClick}>
 				{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html parseMessage(messageText, message.entities || [], { remoteImages: !contentOnDevice })}{/if}
 			</div>
 		{/if}
@@ -478,7 +481,7 @@
 		<div class="message-text" class:is-clamped={textCollapsible && !textExpanded} use:measureLongText>
 			<!-- svelte-ignore a11y-click-events-have-key-events -->
 			<!-- svelte-ignore a11y-no-static-element-interactions -->
-			<div class="markdown-content" data-emotes={largeEmotes(showTranslation ? (translatedText ?? '').replace(/</g, '&lt;') : body)} use:flowMaps={{ html: body }} on:click={onHandleMarkdownContentClick}>
+			<div class="markdown-content" data-emotes={largeEmotes(showTranslation ? (translatedText ?? '').replace(/</g, '&lt;') : body)} use:flowMaps={{ html: body, kept: mapKept }} on:click={onHandleMarkdownContentClick}>
 				{#if showTranslation}<span class="translated-text">{translatedText}</span>{:else}{@html body}{/if}
 			</div>
 		</div>

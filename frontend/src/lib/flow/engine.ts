@@ -8,6 +8,7 @@ import { FLOW_LIMITS, type FlowChoices, type FlowDoc, type Link, type Num, type 
 //  - Every count is read first, then everything moves at once. What arrives in
 //    a round can only leave in the next one.
 //  - A source makes something when its time has come. What nobody takes is not made.
+//  - A store with "while" keeps what it has until somebody does that.
 //  - A step collects per link and works when every input is full and everything
 //    it gives fits. It works whole or not at all.
 //  - A chance rolls for each thing the moment it arrives. What is rolled never
@@ -73,14 +74,16 @@ export interface FlowNet {
 	every: Float64Array;
 	everyTo: Float64Array;
 	takes: Float64Array;
-	/** Per source: 1 for each doing it runs in, or null for always. */
+	/** Per source or store: 1 for each doing it gives something in, or null for always. */
 	during: (Uint8Array | null)[];
 	hours: ([number, number] | null)[];
 	/** Per choice: the out link that is always taken, or -1 for in turn. */
 	fixed: Int32Array;
 	rules: NetRule[];
-	/** Rounds in a day. */
+	/** After so many rounds a new day begins, or whatever the map calls it. */
 	cycle: number;
+	/** Rounds once around the clock. The same as `cycle` on a map without one. */
+	day: number;
 	/** What is being done in each round of the day, or null without players. -1: nobody plays. */
 	doing: Int16Array | null;
 	/** Which visit, the same way. */
@@ -92,10 +95,14 @@ export interface FlowNet {
 	rounds: number;
 	seed: number;
 	usesToday: boolean;
+	/** What it costs to go through everything once. */
+	weight: number;
 }
 
 export interface FlowState {
 	round: number;
+	/** What the run has cost so far, see FLOW_LIMITS.work. */
+	work: number;
 	have: Float64Array;
 	/** Doubles in a collection that nobody took yet. */
 	spare: Float64Array;
@@ -137,17 +144,21 @@ export function roundsIn(doc: Pick<FlowDoc, 'round'>, n: number, unit: TimeUnit)
 	return unit === 'round' || !doc.round ? n : (n * SECONDS[unit]) / doc.round;
 }
 
+/** Rounds once around the clock, whatever the map counts its days as. */
+export const roundsInDay = (doc: Pick<FlowDoc, 'round' | 'cycle'>): number => (doc.round ? Math.max(1, Math.round(SECONDS.day / doc.round)) : doc.cycle.rounds);
+
 /** The value of a number or of the dial it names. */
 export function valueOf(num: Num | undefined, dials: Record<string, number>, fallback: number): number {
-	const n = typeof num === 'string' ? dials[num] : num;
+	const n = typeof num === 'string' ? dials[num.toLowerCase()] : num;
 	return typeof n === 'number' && Number.isFinite(n) ? n : fallback;
 }
 
+/** What every dial stands at, by its name in small letters: people don't write {price} the same way twice. */
 export function dialValues(doc: FlowDoc, choices: FlowChoices = {}): Record<string, number> {
-	const values: Record<string, number> = {};
+	const values: Record<string, number> = Object.create(null);
 	for (const dial of doc.dials) {
 		const turned = choices.dials?.[dial.name];
-		values[dial.name] = turned === undefined || !Number.isFinite(turned) ? dial.value : Math.min(dial.max, Math.max(dial.min, turned));
+		values[dial.name.toLowerCase()] = turned === undefined || !Number.isFinite(turned) ? dial.value : Math.min(dial.max, Math.max(dial.min, turned));
 	}
 	return values;
 }
@@ -188,7 +199,7 @@ export function readyToRun(doc: FlowDoc, choices: FlowChoices = {}): FlowNet {
 	});
 	const m = links.length;
 
-	const cycle = Math.max(1, Math.round(doc.cycle.rounds));
+	const cycle = Math.min(FLOW_LIMITS.rounds, Math.max(1, Math.round(doc.cycle.rounds)));
 	const net: FlowNet = {
 		parts,
 		links,
@@ -217,13 +228,15 @@ export function readyToRun(doc: FlowDoc, choices: FlowChoices = {}): FlowNet {
 		fixed: new Int32Array(n).fill(-1),
 		rules: [],
 		cycle,
+		day: Math.min(FLOW_LIMITS.rounds, roundsInDay(doc)),
 		doing: null,
 		visit: null,
 		until: new Int32Array(0),
 		doings: doc.doings.map((doing) => doing.key),
 		rounds: Math.max(1, Math.min(FLOW_LIMITS.rounds, Math.round(doc.length * cycle))),
 		seed: (choices.seed ?? doc.seed) | 0,
-		usesToday: false
+		usesToday: false,
+		weight: n + m
 	};
 
 	const outs: number[][] = parts.map(() => []);
@@ -241,17 +254,20 @@ export function readyToRun(doc: FlowDoc, choices: FlowChoices = {}): FlowNet {
 		const open = outs[i].filter((l) => links[l].share === undefined && choices.edits?.[`${links[l].id}.share`] === undefined);
 		const left = Math.max(0, 100 - outs[i].reduce((sum, l) => sum + net.share[l], 0));
 		for (const l of open) net.share[l] = left / open.length;
+		// More than everything can't be given away: the last ones get what is left.
+		let rest = 100;
+		for (const l of outs[i]) rest -= net.share[l] = Math.min(rest, net.share[l]);
 	});
 
 	const hundredths = (span: Span | undefined, end: 'from' | 'to', least: number) => (span ? Math.max(least, Math.round(roundsIn(doc, span[end], span.unit) * 100)) : least);
 	parts.forEach((part, i) => {
+		if (part.during?.length) net.during[i] = Uint8Array.from(net.doings, (key) => (part.during!.includes(key) ? 1 : 0));
 		if (part.kind === 'source') {
 			net.gives[i] = whole(edited(part.id, 'gives', part.gives, 1));
 			net.odds[i] = Math.min(100, Math.max(0, edited(part.id, 'odds', part.odds, 100)));
 			const pace = choices.edits?.[`${part.id}.every`];
 			net.every[i] = pace === undefined ? hundredths(part.every, 'from', 100) : Math.max(100, Math.round(roundsIn(doc, pace, part.every?.unit ?? 'round') * 100));
 			net.everyTo[i] = pace === undefined ? Math.max(net.every[i], hundredths(part.every, 'to', 100)) : net.every[i];
-			if (part.during?.length) net.during[i] = Uint8Array.from(net.doings, (key) => (part.during!.includes(key) ? 1 : 0));
 		} else if (part.kind === 'store') {
 			net.kinds[i] = part.kinds ? Math.max(1, whole(part.kinds)) : 0;
 			const limit = whole(edited(part.id, 'limit', part.limit, 0));
@@ -273,8 +289,9 @@ export function readyToRun(doc: FlowDoc, choices: FlowChoices = {}): FlowNet {
 				than: edited(part.id, 'than', part.rule.than, 0),
 				then: part.rule.then,
 				speed: Math.min(100, Math.max(0, edited(part.id, 'speed', part.rule.speed, 100))),
-				on: Int32Array.from(part.rule.on.map((id) => index.get(id) ?? -1).filter((one) => one >= 0))
+				on: Int32Array.from(new Set(part.rule.on.map((id) => index.get(id) ?? -1).filter((one) => one >= 0)))
 			});
+			net.weight += part.rule.on.length + 1;
 			if (part.rule.when === 'today') net.usesToday = true;
 		}
 	});
@@ -285,20 +302,22 @@ export function readyToRun(doc: FlowDoc, choices: FlowChoices = {}): FlowNet {
 
 /** Writes out who does what in every round of a day, and how long nothing about it changes. */
 function planTheDay(doc: FlowDoc, choices: FlowChoices, net: FlowNet): void {
-	const { cycle } = net;
+	const { day } = net;
 	const edges = new Set<number>();
-	const wrap = (round: number) => ((Math.round(round) % cycle) + cycle) % cycle;
+	const wrap = (round: number) => ((Math.round(round) % day) + day) % day;
 	for (const hours of net.hours) if (hours) for (const edge of hours) edges.add(wrap(edge));
 
 	const player = playerOf(doc, choices);
 	if (player && doc.doings.length) {
-		net.doing = new Int16Array(cycle).fill(-1);
-		net.visit = new Int16Array(cycle).fill(-1);
+		net.doing = new Int16Array(day).fill(-1);
+		net.visit = new Int16Array(day).fill(-1);
 		player.visits.forEach((visit, v) => {
 			let at = Math.round(visit.at);
+			let left = day;
 			for (const { doing, rounds } of visit.does) {
 				const key = net.doings.indexOf(doing);
-				const long = Math.max(0, Math.min(cycle, Math.round(rounds)));
+				const long = Math.max(0, Math.min(left, Math.round(rounds)));
+				left -= long;
 				edges.add(wrap(at));
 				for (let i = 0; i < long; i++) {
 					net.doing![wrap(at + i)] = key;
@@ -310,9 +329,9 @@ function planTheDay(doc: FlowDoc, choices: FlowChoices, net: FlowNet): void {
 		});
 	}
 
-	net.until = new Int32Array(cycle);
-	let next = cycle;
-	for (let i = cycle - 1; i >= 0; i--) {
+	net.until = new Int32Array(day);
+	let next = day;
+	for (let i = day - 1; i >= 0; i--) {
 		net.until[i] = next - i;
 		if (edges.has(i)) next = i;
 	}
@@ -328,6 +347,7 @@ export function startRun(net: FlowNet): FlowState {
 	const m = net.links.length;
 	const state: FlowState = {
 		round: 0,
+		work: 0,
 		have: Float64Array.from(net.start),
 		spare: new Float64Array(n),
 		held: new Float64Array(m),
@@ -351,9 +371,7 @@ export function startRun(net: FlowNet): FlowState {
 }
 
 export function copyState(state: FlowState): FlowState {
-	const copy = { round: state.round } as Record<string, unknown>;
-	for (const [key, value] of Object.entries(state)) if (key !== 'round') copy[key] = (value as Float64Array).slice();
-	return copy as unknown as FlowState;
+	return Object.fromEntries(Object.entries(state).map(([key, value]) => [key, typeof value === 'number' ? value : value.slice()])) as unknown as FlowState;
 }
 
 function drawNeed(net: FlowNet, i: number, round: number): number {
@@ -468,7 +486,8 @@ function readRules(net: FlowNet, s: FlowState, speed: Float64Array): void {
 	}
 }
 
-function isOpen(net: FlowNet, i: number, inDay: number): boolean {
+function isOpen(net: FlowNet, i: number, round: number): boolean {
+	const inDay = round % net.day;
 	const hours = net.hours[i];
 	if (hours) {
 		const [from, to] = hours;
@@ -488,15 +507,14 @@ export function playRound(net: FlowNet, s: FlowState): boolean {
 	const x = scratchOf(net);
 	const { speed, offer, ready, works, claimed, want, flow, cap } = x;
 	const t = s.round;
-	const inDay = t % net.cycle;
-	if (inDay === 0) s.today.fill(0);
+	if (t % net.cycle === 0) s.today.fill(0);
 	readRules(net, s, speed);
 
 	for (let i = 0; i < n; i++) {
 		offer[i] = 0;
 		works[i] = 0;
 		if (kind[i] === SOURCE) {
-			if (speed[i] <= 0 || !isOpen(net, i, inDay)) continue;
+			if (speed[i] <= 0 || !isOpen(net, i, t)) continue;
 			s.clock[i] += speed[i];
 			if (s.clock[i] < s.need[i]) continue;
 			s.clock[i] -= s.need[i];
@@ -505,7 +523,7 @@ export function playRound(net: FlowNet, s: FlowState): boolean {
 			continue;
 		}
 		s.clock[i] = Math.min(100, s.clock[i] + speed[i]);
-		ready[i] = speed[i] > 0 && s.clock[i] >= 100 ? 1 : 0;
+		ready[i] = speed[i] > 0 && s.clock[i] >= 100 && isOpen(net, i, t) ? 1 : 0;
 		if (kind[i] === STEP) {
 			const list = ins[i];
 			const timed = net.takes[i] > 0;
@@ -587,11 +605,15 @@ export function playRound(net: FlowNet, s: FlowState): boolean {
 			}
 		} else if (net.kinds[i] > 0) {
 			s.spare[i] -= out;
-			for (let g = 0; g < got; g++) {
-				if (roll(net.seed, net.key[i], t, 11 + g) * net.kinds[i] < s.have[i]) {
-					if (outs[i].length) s.spare[i]++;
-				} else s.have[i]++;
+			let g = 0;
+			let doubles = 0;
+			for (; g < got && s.have[i] < net.kinds[i]; g++) {
+				if (roll(net.seed, net.key[i], t, 11 + g) * net.kinds[i] < s.have[i]) doubles++;
+				else s.have[i]++;
 			}
+			s.work += g;
+			// Once it has every kind, everything is a double.
+			if (outs[i].length) s.spare[i] += doubles + got - g;
 		} else {
 			const now = s.have[i] + got - out;
 			s.grew[i] = k === STORE && now > s.have[i] ? s.grew[i] + 1 : 0;
@@ -619,6 +641,7 @@ function rollOut(net: FlowNet, s: FlowState, i: number, got: number, t: number):
 	const outs = net.outs[i];
 	// Many at once: most of them go by share, and only the last hundreds are rolled one by one.
 	const rolled = Math.min(got, 400);
+	s.work += rolled;
 	const sure = got - rolled;
 	let gone = got;
 	for (const l of outs) {
@@ -656,6 +679,7 @@ function settle(net: FlowNet, s: FlowState, x: Scratch, reuseRoom: boolean): boo
 
 	const passes = reuseRoom ? 200 : 100_000;
 	for (let pass = 0; pass < passes; pass++) {
+		s.work += net.weight;
 		// What would leave each part, given what is still allowed.
 		claimed.fill(0);
 		for (let i = 0; i < n; i++) {
@@ -768,15 +792,15 @@ function settle(net: FlowNet, s: FlowState, x: Scratch, reuseRoom: boolean): boo
  */
 export function quietRounds(net: FlowNet, s: FlowState): number {
 	const { speed } = scratchOf(net);
-	const inDay = s.round % net.cycle;
-	if (inDay === 0) return 0;
+	const inCycle = s.round % net.cycle;
+	if (inCycle === 0 && net.cycle > 1) return 0;
 	readRules(net, s, speed);
-	let quiet = net.until[inDay] - 0;
+	let quiet = Math.min(net.cycle > 1 ? net.cycle - inCycle : Infinity, net.day > 1 ? net.until[s.round % net.day] : Infinity);
 	for (let i = 0; i < net.parts.length; i++) {
 		if (speed[i] <= 0) continue;
 		let left = 0;
 		if (net.kind[i] === SOURCE) {
-			if (!isOpen(net, i, inDay)) continue;
+			if (!isOpen(net, i, s.round)) continue;
 			left = s.need[i] - s.clock[i];
 		} else if (net.kind[i] === STEP && s.job[i] > 0) {
 			if (s.job[i] === STUCK) continue;
@@ -793,11 +817,11 @@ export function quietRounds(net: FlowNet, s: FlowState): number {
 
 export function passOver(net: FlowNet, s: FlowState, rounds: number): void {
 	const { speed } = scratchOf(net);
-	const inDay = s.round % net.cycle;
+	const { round } = s;
 	readRules(net, s, speed);
 	for (let i = 0; i < net.parts.length; i++) {
 		if (net.kind[i] === SOURCE) {
-			if (speed[i] > 0 && isOpen(net, i, inDay)) s.clock[i] += rounds * speed[i];
+			if (speed[i] > 0 && isOpen(net, i, round)) s.clock[i] += rounds * speed[i];
 			continue;
 		}
 		s.clock[i] = Math.min(100, s.clock[i] + rounds * speed[i]);

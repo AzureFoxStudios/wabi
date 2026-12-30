@@ -15,6 +15,8 @@ export interface FlowMaking {
 	source?: string;
 	/** Puts it where it was asked for. False when that place is gone meanwhile. */
 	put?: (source: string) => boolean;
+	/** Why this map may not go to a room the server can read, in words. */
+	kept?: string | null;
 }
 export interface FlowSending {
 	source: string;
@@ -28,7 +30,11 @@ export const openFlowSender = (sending: FlowSending): Promise<void> => open(() =
 /** The map on a whiteboard, or only the chosen parts of it. */
 export async function sendFromBoard(elements: readonly BoardElement[], nameOf: (role: FlowRole) => string, only?: ReadonlySet<string>): Promise<void> {
 	const parts = await Promise.all([import('./board'), import('./text')]).catch(noLine);
-	if (parts) await openFlowSender({ source: parts[1].writeFlowText(parts[0].boardToDoc(elements, '', nameOf, only)) });
+	if (!parts) return;
+	const doc = parts[0].boardToDoc(elements, '', nameOf, only);
+	// Parts with nothing between them are no map anybody could play.
+	if (!doc.links.length) return showToast(get(_)('flow.no_links'));
+	await openFlowSender({ source: parts[1].writeFlowText(doc) });
 }
 
 /** For a plain text box: starts with the map at the cursor, or a new one. */
@@ -52,21 +58,34 @@ export function makeFlowIn(field: HTMLTextAreaElement | null | undefined, write:
 	});
 }
 
+/** One window is on its way. A second press on a slow line must not bring a second one. */
+let coming = false;
+
 async function open(load: () => Promise<{ default: unknown }>, props: Record<string, unknown>): Promise<void> {
+	if (coming) return;
+	coming = true;
+	let app: Record<string, unknown> | null = null;
+	let over = false;
+	let take = (_app: Record<string, unknown>): void => {};
+	const close = () => {
+		over = true;
+		off();
+		const gone = app;
+		app = null;
+		if (gone) take(gone);
+	};
+	// Nothing of one account opens or stays open for the next.
+	const off = onAuthSessionCleared(close);
 	try {
 		const [{ mount, unmount }, view] = await Promise.all([import('svelte'), load()]);
-		const close = () => {
-			if (!app) return;
-			const gone = app;
-			app = null;
-			off();
-			void unmount(gone);
-		};
-		// Nothing of one account stays open for the next.
-		const off = onAuthSessionCleared(close);
-		let app: Record<string, unknown> | null = mount(view.default as never, { target: document.body, props: { ...props, onclose: close } as never });
+		if (over) return;
+		take = (gone) => void unmount(gone);
+		app = mount(view.default as never, { target: document.body, props: { ...props, onclose: close } as never });
 	} catch (error) {
+		off();
 		noLine(error);
+	} finally {
+		coming = false;
 	}
 }
 

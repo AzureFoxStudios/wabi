@@ -71,8 +71,9 @@ export function drawingOf(doc: FlowDoc, words: { note: (part: Part) => string; w
 	const wires: Wire[] = doc.links.map((link, i) => ({ id: link.id, from: link.from, to: link.to, kind: link.remark ? 'hint' : 'flow', label: words.wire(i) || undefined }));
 	for (const part of doc.parts) {
 		if (!part.rule) continue;
-		wires.push({ id: `${part.id}<`, from: part.rule.of, to: part.id, kind: 'rule' });
-		for (const on of part.rule.on) if (on !== part.id) wires.push({ id: `${part.id}>${on}`, from: part.id, to: on, kind: 'rule' });
+		// No name has a line break in it, so none of these is ever the name of a link.
+		wires.push({ id: `${part.id}\n<`, from: part.rule.of, to: part.id, kind: 'rule' });
+		for (const on of part.rule.on) if (on !== part.id) wires.push({ id: `${part.id}\n>${on}`, from: part.id, to: on, kind: 'rule' });
 	}
 	return { shapes, wires };
 }
