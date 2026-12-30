@@ -1,6 +1,7 @@
 import { derived, type Readable } from 'svelte/store';
 import { activeCallSessionId, activeVoiceChannel, isInCall } from './callingStateStores';
 import { resumeCallAudioGraph } from './callAudioGraph';
+import { keepLineFree } from './pwa/quietPage';
 
 /**
  * Keep a live call usable when the user leaves the app.
@@ -16,6 +17,8 @@ import { resumeCallAudioGraph } from './callAudioGraph';
  * - Audio resume: a backgrounded AudioContext comes back suspended (or
  *   'interrupted' on iOS) and the call goes silently deaf unless it is
  *   resumed when the app is visible again.
+ *
+ * A new version of Wabi waits with its download until the call is over.
  *
  * None of this can keep capture alive on platforms that suspend background
  * microphones (notably iOS PWAs); the installed APK/desktop app is the answer
@@ -49,6 +52,7 @@ export function installCallBackgroundSupport(deps?: Partial<CallBackgroundDeps>)
 	let inCall = false;
 	let lock: WakeLockSentinelLike | null = null;
 	let acquiring = false;
+	let lineIsFree = (): void => {};
 
 	const acquireWakeLock = async (): Promise<void> => {
 		const api = (nav as Navigator & { wakeLock?: { request(type: 'screen'): Promise<WakeLockSentinelLike> } }).wakeLock;
@@ -98,6 +102,8 @@ export function installCallBackgroundSupport(deps?: Partial<CallBackgroundDeps>)
 		if (value === inCall) return;
 		inCall = value;
 		setMediaSession(value);
+		lineIsFree();
+		if (value) lineIsFree = keepLineFree();
 		if (value) void acquireWakeLock();
 		else releaseWakeLock();
 	});
@@ -110,6 +116,7 @@ export function installCallBackgroundSupport(deps?: Partial<CallBackgroundDeps>)
 		doc.removeEventListener('visibilitychange', onVisibility);
 		win?.removeEventListener('pageshow', onVisibility);
 		releaseWakeLock();
+		lineIsFree();
 		if (inCall) setMediaSession(false);
 		inCall = false;
 	};

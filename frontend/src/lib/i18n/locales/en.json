@@ -523,6 +523,7 @@
       "retrying": "Retrying…",
       "retry": "Retry"
     },
+    "not_here_yet": "No connection right now, and this room's messages aren't on this device. They'll show up as soon as there's a signal.",
     "pagination": {
       "loading": "Loading…",
       "show_older_loaded": "Show older loaded messages",

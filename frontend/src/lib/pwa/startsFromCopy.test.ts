@@ -1,0 +1,234 @@
+import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+/**
+ * The real service worker (static/sw.js) on a small stand-in for a phone: its storage outlives a
+ * worker, its server changes versions, loses the signal and goes behind a sign-in page.
+ */
+const source = readFileSync(new URL('../../../static/sw.js', import.meta.url), 'utf8');
+const ORIGIN = 'https://wabi.test';
+const LATE = 14 * 24 * 60 * 60 * 1000;
+
+class Page {
+	status: number; ok: boolean; type: string; url: string; headers: Headers;
+	constructor(readonly body = '', init: { status?: number; headers?: Record<string, string>; kind?: string; url?: string } = {}) {
+		this.status = init.status ?? 200;
+		this.ok = this.status >= 200 && this.status < 300;
+		this.type = init.kind ?? 'default';
+		this.url = init.url ?? '';
+		this.headers = new Headers(init.headers);
+	}
+	async text() { return this.body; }
+	clone() { return new Page(this.body, { status: this.status, headers: Object.fromEntries(this.headers), kind: this.type, url: this.url }); }
+}
+const path = (asked: string | { url: string }) => new URL(typeof asked === 'string' ? asked : asked.url, ORIGIN).pathname;
+
+function phone() {
+	const stores = new Map<string, Map<string, Page>>();
+	const told: { type: string; version?: string }[] = [];
+	const asked: string[] = [];
+	const server = {
+		version: 'one', breaks: 0, assets: ['a.js', 'same.js'], signal: true, silent: false,
+		/** Answers instead of the page, like a sign-in page in front of the server. */
+		inFront: null as Page | null,
+		/** The signal ends after this many files. */
+		endsAfter: Infinity
+	};
+	let now = 1_800_000_000_000;
+	const open = async (name: string) => {
+		if (!stores.has(name)) stores.set(name, new Map());
+		const store = stores.get(name)!;
+		return {
+			match: async (key: string | { url: string }) => store.get(path(key))?.clone(),
+			put: async (key: string | { url: string }, value: Page) => void store.set(path(key), value.clone()),
+			delete: async (key: string | { url: string }) => store.delete(path(key)),
+			keys: async () => [...store.keys()].map((key) => ({ url: ORIGIN + key }))
+		};
+	};
+	const caches = {
+		open, keys: async () => [...stores.keys()], delete: async (name: string) => stores.delete(name),
+		match: async (key: string) => { for (const store of stores.values()) { const kept = store.get(path(key)); if (kept) return kept.clone(); } }
+	};
+	const fetch = async (request: { url: string }): Promise<Page> => {
+		const wanted = path(request);
+		asked.push(wanted);
+		if (server.silent) return new Promise(() => {});
+		if (!server.signal || server.endsAfter-- <= 0) throw new Error('no signal');
+		if (wanted === '/' && server.inFront) return server.inFront.clone();
+		if (wanted === '/') return new Page(`<meta name="wabi-breaks-older" content="${server.breaks}" /><meta name="wabi-version" content="${server.version}" />`, { headers: { 'content-type': 'text/html' }, kind: 'basic', url: `${ORIGIN}/` });
+		if (wanted.startsWith('/_app/') && !server.assets.includes(wanted.split('/').pop()!)) return new Page('gone', { status: 404, kind: 'basic' });
+		return new Page(`${wanted} of ${server.version}`, { headers: { 'content-type': 'text/javascript' }, kind: 'basic', url: ORIGIN + wanted });
+	};
+
+	/** The worker the server hands out now. Each one starts without a memory of its own. */
+	function worker(version = server.version, breaks = server.breaks) {
+		const handlers = new Map<string, (event: any) => void>();
+		const code = source.replace("const BUILD_ID = 'unversioned';", `const BUILD_ID = '${version}';`)
+			.replace('const BREAKS_OLDER = 0;', `const BREAKS_OLDER = ${breaks};`)
+			.replace('const APP_PRECACHE_URLS = [];', `const APP_PRECACHE_URLS = ${JSON.stringify(server.assets.map((name) => `/_app/immutable/${name}`))};`);
+		class Clock extends Date { static now() { return now; } }
+		vm.runInNewContext(code, {
+			self: {
+				location: { origin: ORIGIN }, registration: { active: null }, skipWaiting: async () => {},
+				clients: { claim: async () => {}, matchAll: async () => [{ postMessage: (message: { type: string }) => told.push(message) }] },
+				addEventListener: (name: string, handler: (event: any) => void) => handlers.set(name, handler)
+			},
+			caches, fetch, URL, Headers, Response: Page, Date: Clock, Promise,
+			Request: class { url: string; constructor(url: string) { this.url = new URL(url, ORIGIN).href; } },
+			// The ten seconds a start waits for the server only run out when it is silent.
+			setTimeout: (run: () => void, ms: number) => { if (ms !== 10_000 || server.silent) setTimeout(run, 0); }
+		});
+		const send = async (name: string, event: Record<string, unknown> = {}) => {
+			const work: Promise<unknown>[] = [];
+			let answer: Promise<Page> | undefined;
+			handlers.get(name)!({ ...event, waitUntil: (part: Promise<unknown>) => work.push(part), respondWith: (value: Promise<Page>) => { answer = value; } });
+			const page = await answer;
+			if (!server.silent) await Promise.all(work);
+			return page;
+		};
+		return {
+			install: async () => { await send('install'); await send('activate'); },
+			open: (at = '/') => send('fetch', { request: { url: ORIGIN + at, method: 'GET', mode: 'navigate' } }),
+			started: (which = version) => send('message', { data: { type: 'wabi-started', version: which } }),
+			async start(at = '/') { const page = await this.open(at); await this.started(); return versionOf(page); }
+		};
+	}
+	return { server, worker, told, asked, stores, later: (ms: number) => { now += ms; } };
+}
+const versionOf = (page: Page | undefined) => /wabi-version" content="(\w+)"/.exec(page?.body ?? '')?.[1] ?? page?.body;
+
+async function withVersionOne() {
+	const here = phone(), first = here.worker();
+	await first.install();
+	return { ...here, first };
+}
+
+test('Wabi opens from the phone, with and without a signal', async () => {
+	const { first, server, asked } = await withVersionOne();
+	asked.length = 0;
+	expect(await first.start('/?invite=abc')).toBe('one');
+	expect(asked).toEqual(['/']); // only the question behind it
+	server.signal = false;
+	expect(await first.start()).toBe('one');
+	server.signal = true;
+	server.silent = true; // "connected", and nothing comes
+	expect(await first.start()).toBe('one');
+});
+
+test('a new version comes behind the old one, and what did not change is not fetched again', async () => {
+	const { first, server, worker, asked, told, stores } = await withVersionOne();
+	Object.assign(server, { version: 'two', assets: ['b.js', 'same.js'] });
+	expect(await first.start()).toBe('one');
+	asked.length = 0;
+	const second = worker();
+	await second.install();
+	expect(asked).toContain('/_app/immutable/b.js');
+	expect(asked).not.toContain('/_app/immutable/same.js');
+	expect(told).toContainEqual({ type: 'wabi-version', version: 'two' });
+	expect(await second.start()).toBe('two');
+	// A tab from before may still ask for a file of its own version.
+	expect(stores.has('app-assets-one')).toBe(true);
+});
+
+test('an update that is cut off leaves the version before whole, and goes on from there', async () => {
+	const { first, server, worker, asked } = await withVersionOne();
+	Object.assign(server, { version: 'two', assets: ['b.js', 'c.js', 'd.js'], endsAfter: 2 });
+	const second = worker();
+	await expect(second.install()).rejects.toThrow('no signal');
+	server.signal = false;
+	expect(await first.start()).toBe('one');
+	Object.assign(server, { signal: true, endsAfter: Infinity });
+	asked.length = 0;
+	await second.install();
+	expect(asked).not.toContain('/_app/immutable/b.js');
+	expect(await second.start()).toBe('two');
+});
+
+test('files of one version are never kept with the page of another', async () => {
+	const { server, worker, first } = await withVersionOne();
+	server.version = 'two';
+	const second = worker();
+	server.version = 'three'; // the server changed again while two was on its way
+	await expect(second.install()).rejects.toThrow('another version');
+	expect(await first.start()).toBe('one');
+	const third = worker();
+	await third.install();
+	expect(await third.start()).toBe('three');
+});
+
+test('a version that does not start is not opened from the phone a second time', async () => {
+	const { first, server, worker } = await withVersionOne();
+	expect(versionOf(await first.open())).toBe('one'); // and never says that it runs
+	server.version = 'two';
+	expect(versionOf(await first.open())).toBe('two');
+	// That the server's page runs says nothing about the broken copy.
+	await first.started('two');
+	expect(versionOf(await first.open())).toBe('two');
+	server.signal = false; // better a doubtful copy than none
+	expect(versionOf(await first.open())).toBe('one');
+	server.signal = true;
+	const second = worker();
+	await second.install();
+	expect(await second.start()).toBe('two');
+	expect(await second.start()).toBe('two');
+});
+
+test('a worker that was stopped remembers it too', async () => {
+	const { first, server, worker } = await withVersionOne();
+	await first.open();
+	server.version = 'two';
+	expect(versionOf(await worker('one').open())).toBe('two');
+});
+
+test('after two weeks without the server the copy is only for when there is no signal', async () => {
+	const { first, server, later } = await withVersionOne();
+	server.signal = false;
+	later(LATE - 1);
+	expect(await first.start()).toBe('one');
+	later(2);
+	server.signal = true;
+	server.version = 'two';
+	expect(await first.start()).toBe('two');
+	server.silent = true;
+	expect(await first.start()).toBe('one');
+});
+
+test('a server that no longer speaks with this version says so once, and is asked first until it is replaced', async () => {
+	const { first, server, worker, told } = await withVersionOne();
+	Object.assign(server, { version: 'two', breaks: 1 });
+	expect(await first.start()).toBe('one');
+	expect(told.map((message) => message.type)).toContain('wabi-too-old');
+	for (let start = 0; start < 3; start++) expect(await first.start()).toBe('two');
+	const second = worker();
+	await second.install();
+	expect(await second.start()).toBe('two');
+	expect(told.filter((message) => message.type === 'wabi-too-old').length).toBe(1);
+});
+
+test('a sign-in page in front of the server gets its turn, and is never kept', async () => {
+	const { first, server } = await withVersionOne();
+	server.inFront = new Page('', { status: 0, kind: 'opaqueredirect' });
+	expect(await first.start()).toBe('one');
+	expect((await first.open())?.type).toBe('opaqueredirect');
+	expect((await first.open())?.type).toBe('opaqueredirect');
+	server.inFront = null;
+	expect(await first.start()).toBe('one');
+	expect(await first.start()).toBe('one');
+	server.signal = false;
+	expect(await first.start()).toBe('one');
+});
+
+test('while the server is away its proxy does not get in the way', async () => {
+	const { first, server } = await withVersionOne();
+	await first.open(); // now it asks first
+	server.inFront = new Page('Bad Gateway', { status: 502, kind: 'basic', headers: { 'content-type': 'text/html' } });
+	expect(versionOf(await first.open())).toBe('one');
+});
+
+test('other pages always come from the server', async () => {
+	const { first, asked } = await withVersionOne();
+	asked.length = 0;
+	await first.open('/connect-ai?x=1');
+	expect(asked).toEqual(['/connect-ai']);
+});

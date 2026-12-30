@@ -1,14 +1,29 @@
 let keepers = 0;
 let released: (() => void)[] = [];
+let telling: ReturnType<typeof setInterval> | undefined;
+let channel: BroadcastChannel | null = null;
 
-/** Something on the page needs the line for itself, like signing in: the offline copy waits until this is called off. */
+/** The worker that fetches a new version listens to this (static/sw.js). It can't see what the page does. */
+function tellWorker(): void {
+	channel ??= typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('wabi-line');
+	channel?.postMessage('busy');
+}
+
+/**
+ * Something on the page needs the line for itself, like signing in or a call: the offline copy and new
+ * versions wait until this is called off.
+ */
 export function keepLineFree(): () => void {
 	let mine = true;
-	keepers++;
+	if (!keepers++) {
+		tellWorker();
+		telling = setInterval(tellWorker, 1000);
+	}
 	return () => {
 		if (!mine) return;
 		mine = false;
 		if (--keepers) return;
+		clearInterval(telling);
 		const waiting = released;
 		released = [];
 		for (const go of waiting) go();

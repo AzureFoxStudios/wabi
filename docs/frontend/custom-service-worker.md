@@ -1,49 +1,42 @@
-# Custom Service Worker
+# The service worker
 
-## Status
+`frontend/static/sw.js`, no library. `+layout.svelte` registers it in the browser (not in the native apps, not on local preview addresses), once the page no longer needs the line. The only web app manifest is `static/manifest.webmanifest`.
 
-**Implemented.** Active files:
+## What it does
 
-- `frontend/static/sw.js` — custom SW (no workbox)
-- `frontend/static/manifest.webmanifest` — **canonical** web app manifest
-- `frontend/static/offline.html` — offline navigation fallback
-- Registered from app layout as `/sw.js`
+| Asked for | Answer |
+|---|---|
+| `/` and `/personal` | The copy on the device. Two seconds later it asks the server whether there is a newer page |
+| Any other page | The server first, the copy when there is no signal. Some pages need the headers the server sends with them (`/connect-ai`) |
+| `/_app/immutable/*` | The copy, else the server; what somebody used is kept |
+| `/uploads/*` | Always asks the server; the bytes come from the copy when the server says they are the same |
+| `/api/*` | Not touched |
 
-## Canonical manifest (finding 26)
+## A new version
 
-| File | Role |
-|------|------|
-| `static/manifest.webmanifest` | **Active** — linked from `src/app.html` |
-| `static/manifest.json` | **Removed** — was a divergent duplicate |
+The browser finds that `sw.js` changed and starts the new worker beside the old one. It
 
-Do not reintroduce `manifest.json`. Edit only `manifest.webmanifest`.
+1. waits 20 s, since an update begins while somebody is opening Wabi;
+2. takes unchanged files from the version before and fetches the rest, one at a time on a slow line, up to four at once on a quick one. While a page says on the channel `wabi-line` that it needs the line (`keepLineFree()`: signing in, opening, a call), nothing new is started;
+3. fetches the page `/` last. It has to name this same version (`wabi-version`), so files and page always belong together;
+4. takes over and tells the open pages its version. A page of another version offers to reload.
 
-App shell theme/description should stay aligned with `app.html` (`theme-color`, meta description).
+A browser stops a worker's install after about five minutes. What has arrived stays, and the page registers it again (`goOnAfterStop` in `src/lib/pwa/offlineCopy.ts`: after 15 s, then twice as long each time, 10 minutes at most). Until everything is there, the version before stays in use, whole.
 
-## What the SW does (current)
+The 3D engine, the pictures of the looks and those of What's new are stored only when somebody opens them (`scripts/on-demand-assets.mjs`).
 
-| Feature | Behavior |
-|---------|----------|
-| Install | `event.waitUntil` precaches shell into `shell-cache-v2`: `/`, `/offline.html`, `/manifest.webmanifest`, `/favicon.png`, `/wabi-logo.png` |
-| Navigate | Network-first; on failure → cached shell → `/offline.html` → inline 503 |
-| Media | `/uploads/*` and whiteboard files come from the network each time and are never kept: they can be closed, and a signed file link is a key |
-| API | Pass-through (no SW caching of `/api/*`) |
-| Logout | App clears `media-cache-*` caches |
+## When the copy is not used first
 
-## Cache names
+Nobody may be stuck on a version that doesn't work. The server is asked first, for ten seconds at most, when
 
-- `shell-cache-v2` — app shell + offline page
-- `media-cache-*` — older workers kept uploads here; nothing is written to it any more
+- **this version did not start the last time.** Each start leaves a note, and the page takes it away once Wabi runs (`tellWorkerItStarted`). Closing Wabi before that costs one question to the server and nothing else;
+- **the server no longer works with it.** `app.html` has a number, `wabi-breaks-older`. **Raise it by one when the server changes so that pages already on people's devices stop working with it.** An old page then learns on its next start that it has to reload;
+- **something in front of the server wants a sign-in** (a redirect, 401 or 403);
+- **the server was last seen handing out this version more than 14 days ago.**
 
-Activate deletes any cache name not in the expected set (drops stale v1 shells/media).
+Reloading with Shift goes past the worker.
 
-## Registration
+## Checks
 
-Keep existing `+layout.svelte` registration pointing at `/sw.js`. No vite-plugin-pwa / workbox.
-
-## Verify
-
-1. Hard reload online once so install precaches shell.
-2. DevTools → Application → Service Workers: `sw.js` activated.
-3. Offline → reload: shell or offline.html, not a bare browser error.
-4. Only `manifest.webmanifest` is linked from `app.html`.
+- `src/lib/pwa/startsFromCopy.test.ts`: the worker on a stand-in for a phone, with updates cut off, versions that do not start and servers that moved on
+- `scripts/pwa-production-smoke.mjs`: the built app in a real browser, without a connection and through an update

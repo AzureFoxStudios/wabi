@@ -12,6 +12,11 @@ const build = resolve(fileURLToPath(new URL('../build/', import.meta.url)));
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.wasm': 'application/wasm' };
 // `vary` as the real server (and many a proxy) sends it: without it this check once passed while
 // every start without a connection failed.
+const { buildId } = JSON.parse(await readFile(join(build, 'precache-manifest.json'), 'utf8'));
+const nextId = 'f'.repeat(buildId.length);
+/** From here on the server hands out the next version: the same files under another name. */
+let updated = false;
+const send = (body, type) => updated && /html|javascript/.test(type) ? body.toString('utf8').replaceAll(buildId, nextId) : body;
 const server = createServer(async (request, response) => {
   const pathname = decodeURIComponent(new URL(request.url, 'http://wabi.test').pathname);
   const candidate = resolve(build, `.${pathname}`);
@@ -22,10 +27,10 @@ const server = createServer(async (request, response) => {
   try {
     const body = await readFile(candidate === build ? join(build, 'index.html') : candidate);
     const contentType = candidate === build ? 'text/html' : types[extname(candidate)] || 'application/octet-stream';
-    response.writeHead(200, { 'content-type': contentType, 'cache-control': 'no-store', vary: 'origin, accept-encoding' }).end(body);
+    response.writeHead(200, { 'content-type': contentType, 'cache-control': 'no-store', vary: 'origin, accept-encoding' }).end(send(body, contentType));
   } catch {
     if (request.headers.accept?.includes('text/html')) {
-      response.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }).end(await readFile(join(build, 'index.html')));
+      response.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' }).end(send(await readFile(join(build, 'index.html')), 'text/html'));
     } else {
       response.writeHead(404).end();
     }
@@ -103,7 +108,20 @@ try {
   const unvisitedOfflineStatus = await page.evaluate(async (path) => (await fetch(path)).status, unvisitedAsset);
   assert.equal(unvisitedOfflineStatus, 200, 'an unvisited lazy chunk loads from cache offline');
   assert.ok(await page.locator('body').innerText(), 'offline shell rendered');
-  console.log('PASS: installable PWA and offline application assets', JSON.stringify({ ...result, assetCount }));
+  // A new version on the server: Wabi opens from the device as it is, fetches the new one behind it,
+  // offers it, and opens with it the next time.
+  updated = true;
+  await context.setOffline(false);
+  const opened = () => page.evaluate(() => document.querySelector('meta[name="wabi-version"]')?.content);
+  await page.reload({ waitUntil: 'load' });
+  assert.equal(await opened(), buildId, 'the start does not wait for the new version');
+  await page.locator('.pwa-update').waitFor({ timeout: 90_000 });
+  assert.equal(await opened(), buildId, 'nobody is moved to the new version while they use Wabi');
+  await context.setOffline(true);
+  await page.reload({ waitUntil: 'load' });
+  assert.equal(await opened(), nextId, 'the next start has the new version, without a signal too');
+  assert.ok(await page.locator('body').innerText(), 'the new version rendered');
+  console.log('PASS: installable PWA, offline application assets and a new version behind the open one', JSON.stringify({ ...result, assetCount }));
 } finally {
   await browser?.close();
   await new Promise(resolve => server.close(resolve));

@@ -14,6 +14,7 @@
 	import AppLoading from '$lib/components/AppLoading.svelte';
 	import { keepLineFree } from '$lib/pwa/quietPage';
 	import { appCanComeWhileTyping } from '$lib/signingIn';
+	import { tellWorkerItStarted } from '$lib/pwa/offlineCopy';
 	import Notice from '$lib/components/ui/Notice.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import SharedInHost from '$lib/share/SharedInHost.svelte';
@@ -118,6 +119,7 @@
 	// On a quick line it does not have to wait until somebody at the sign-in form has made up their mind.
 	const quickLine = typeof performance !== 'undefined' && appCanComeWhileTyping(performance.now());
 	$: if (loggedIn ? LayoutRouterCmp : quickLine && !isBootstrapping) lineIsFree();
+	$: if (!isBootstrapping && (!loggedIn || LayoutRouterCmp)) tellWorkerItStarted();
 	onDestroy(lineIsFree);
 	let appTries = 0;
 
@@ -156,6 +158,8 @@
 					console.error('[App] App bundle failed to load:', err);
 					loginNoticeKey = 'app_page.bundle_failed';
 					layoutRouterPromise = null;
+					// This version may simply not work: then the next one has to get through.
+					if (appTries >= 3) lineIsFree();
 					tryAppAgainLater();
 				});
 		}

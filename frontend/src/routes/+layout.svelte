@@ -41,6 +41,7 @@
 	import { startFailedScreenLoadNotice } from '$lib/failedScreenLoad';
 	import { startInstallPromptCapture } from '$lib/pwa/installPrompt';
 	import { whenPageIsQuiet } from '$lib/pwa/quietPage';
+	import { goOnAfterStop, pageVersion } from '$lib/pwa/offlineCopy';
 	import { startMobileShell } from '$lib/pwa/mobileShell';
 	import { startUploadKeeper } from '$lib/fileLinks/uploadKeeper';
 	import {
@@ -256,29 +257,34 @@ function isLocalPreviewHost(): boolean {
 				console.warn('Failed to clear local preview service workers:', error);
 			}
 		} else if (import.meta.env.PROD && 'serviceWorker' in navigator && !isRunningInTauri()) {
-			let hadController = Boolean(navigator.serviceWorker.controller);
 			let registrationForChecks: ServiceWorkerRegistration | null = null;
-			const onControllerChange = () => {
-				if (hadController) pwaUpdateReady = true;
-				hadController = true;
-			};
 			const checkForUpdate = () => {
 				if (document.visibilityState === 'visible' && navigator.onLine) {
 					void registrationForChecks?.update().catch(() => {});
 				}
 			};
-			navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+			// Another version than this page is complete on the device, or the server has moved on so far
+			// that this page no longer fits it.
+			const onWorkerMessage = (event: MessageEvent) => {
+				if (event.data?.type === 'wabi-too-old' || (event.data?.type === 'wabi-version' && event.data.version !== pageVersion())) pwaUpdateReady = true;
+			};
+			navigator.serviceWorker.addEventListener('message', onWorkerMessage);
 			window.addEventListener('focus', checkForUpdate);
 			document.addEventListener('visibilitychange', checkForUpdate);
 			cleanupSwUpdate = () => {
-				navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+				navigator.serviceWorker.removeEventListener('message', onWorkerMessage);
 				window.removeEventListener('focus', checkForUpdate);
 				document.removeEventListener('visibilitychange', checkForUpdate);
 			};
+			const register = () => navigator.serviceWorker.register(`/sw.js?v=${__WABI_SW_VERSION__}`);
 			void whenPageIsQuiet().then(() => {
 				startupMark('layout:sw:register:start');
-				return navigator.serviceWorker.register(`/sw.js?v=${__WABI_SW_VERSION__}`);
+				return register();
 			}).then((registration) => {
+				goOnAfterStop(registration, () => register().then(async (next) => {
+					if (next.active && !next.installing) await next.update();
+					return next;
+				}));
 				console.log('✅ Service Worker registered:', registration);
 				registrationForChecks = registration;
 				checkForUpdate();

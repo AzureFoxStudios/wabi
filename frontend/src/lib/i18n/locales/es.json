@@ -523,6 +523,7 @@
       "retrying": "Reintentando…",
       "retry": "Reintentar"
     },
+    "not_here_yet": "Ahora no hay conexión y los mensajes de esta sala no están en este dispositivo. Aparecerán en cuanto haya señal.",
     "pagination": {
       "loading": "Cargando…",
       "show_older_loaded": "Mostrar mensajes antiguos ya cargados",
