@@ -1493,7 +1493,7 @@ button.wiki-crumb:hover {
 }
 .wiki-changes .removed { --change-ink: var(--w-danger); }
 .wiki-changes .added { --change-ink: var(--w-ok); }
-.wiki-changes p span {
+.wiki-changes p > span {
 	color: var(--change-ink);
 	font: var(--w-t-label-sm);
 }

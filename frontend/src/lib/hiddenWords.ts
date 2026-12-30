@@ -135,6 +135,23 @@ export function holdPieces(text: string): { held: string; whole: (part: string) 
 		: { held: asTyped(held), whole: (part) => part.replace(/<wabi-hidden (\d+)>/g, (place, piece) => pieces[piece] ?? place) };
 }
 
+/** The lines of a text as typed, for a list of what changed: each in turns what stands open and what is hidden, open first. */
+export function pieceLines(text: string): string[][] {
+	const { plain, asTyped } = takeSigns(text);
+	const lines = [['']];
+	const add = (words: string, hidden: boolean): string => {
+		asTyped(words).split('\n').forEach((part, index) => {
+			if (index > 0) lines.push(['']);
+			const line = lines[lines.length - 1];
+			if (hidden) line.push(part, '');
+			else line[line.length - 1] += part;
+		});
+		return '';
+	};
+	mapPieces(plain, ({ typed }) => add(typed, true), (words) => add(words, false));
+	return lines;
+}
+
 /**
  * For a page that is put together from the words of a message, as in the Reader: `text` with a place
  * for each hidden piece, and the pieces as they were typed. A block of code has a paragraph for itself.

@@ -15,6 +15,7 @@ import {
 	wikiHighlights,
 	wikiDate,
 	slugifyWikiTitle,
+	drawWikiLinks,
 	mapWikiLinks,
 	wikiBacklinks,
 	wikiLead,
@@ -25,6 +26,7 @@ import {
 	wikiReadingOrder,
 	wikiWantedPages,
 } from './wikiHelpers';
+import { COVER } from './hiddenWords';
 import type { WikiPage } from './wikiStore';
 import { afterWikiEdit, sourceMarkdown, wikiChanges, wikiSourceUrl } from './wikiEvidence';
 import {
@@ -148,6 +150,25 @@ describe('finding the way through a wiki', () => {
 		const body = 'See [[Opening]] and [[closing | the evening]].\n\n`[[not this]]`\n\n```\n[[nor this]]\n```\n\n[[opening]]';
 		expect(wikiLinkTitles(body)).toEqual(['Opening', 'closing']);
 		expect(mapWikiLinks(body, (title, label) => `<${label ?? title}>`)).toContain('See <Opening> and <the evening>.\n\n`[[not this]]`');
+	});
+
+	test('a link between hidden marks is told nowhere else, and its words are covered where they stand', () => {
+		const body = 'See [[Opening]], ||ask [[Rose]]|| or [[Lamp|the ||key||]].';
+		expect(wikiLinkTitles(body)).toEqual(['Opening', 'Lamp']);
+		expect(wikiWantedPages([at('home', '', { body })]).map((one) => one.title)).toEqual(['Opening', 'Lamp']);
+		expect(wikiBacklinks([at('home', '', { body }), at('rose')], 'rose')).toEqual([]);
+		expect(wikiLead('||Rose|| did it.\n\nThe rest.')).toBe('••• did it. The rest.');
+		const link = (title: string, words: string) => `<a href="#${title}">${words}</a>`;
+		expect(drawWikiLinks('[[Lamp|the ||<key>||]] and [[A & B]]', (staged) => `<p>${staged}</p>`, link)).toBe(`<p><a href="#Lamp">the ${COVER}&lt;key&gt;</span></a> and <a href="#A & B">A &amp; B</a></p>`);
+	});
+
+	test('a link in the words of another link, or in a tag, is words', () => {
+		const link = (title: string, words: string) => `<a href="#${title}">${words}</a>`;
+		const around = (staged: string) => `<a href="https://a.example" title="1 > 0, ${staged}">${COVER}see ${staged}</span></a> ${staged}`;
+		expect(drawWikiLinks('[[Lamp|the ||key||]]', around, link)).toBe(
+			`<a href="https://a.example" title="1 > 0, the •••">${COVER}see the ${COVER}key</span></span></a> <a href="#Lamp">the ${COVER}key</span></a>`);
+		// Somebody who writes such a word in a page keeps it.
+		expect(drawWikiLinks('wabiwikilinkx7x', (staged) => `<p title="${staged}">${staged}</p>`, link)).toBe('<p title="wabiwikilinkx7x">wabiwikilinkx7x</p>');
 	});
 
 	test('a link finds its page by title, slug or words, and never a page in another script', () => {

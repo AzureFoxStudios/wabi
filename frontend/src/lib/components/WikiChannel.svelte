@@ -62,7 +62,7 @@
 	import WikiSourceForm from './WikiSourceForm.svelte';
 	import { afterWikiEdit, indexWikiSources, type WikiSource } from '$lib/wikiEvidence';
 	import { toast } from '$lib/toast';
-	import { canDeleteWikiPage, formatWikiCitationMarkdown, getWikiBreadcrumbs, getWikiCitation, mapWikiLinks, wikiChildPages, wikiDate, wikiLinkIndex, wikiParentOptions, wikiRevisionCaption, wikiTimestamp, type WikiWantedPage } from '$lib/wikiHelpers';
+	import { canDeleteWikiPage, drawWikiLinks, escapeWikiText, formatWikiCitationMarkdown, getWikiBreadcrumbs, getWikiCitation, wikiChildPages, wikiDate, wikiLinkIndex, wikiParentOptions, wikiRevisionCaption, wikiTimestamp, type WikiWantedPage } from '$lib/wikiHelpers';
 	import {
 		buildWikiOutline,
 		currentSectionIndex,
@@ -832,22 +832,13 @@
 	// [[Page title]] and [[Page title|label]] link wiki pages to each other. Unknown titles stay visible as
 	// "missing" links so a typo or an unwritten page is obvious instead of silently plain text; pressing
 	// one starts that page.
-	// [[Title]] and [[Title|label]] become anchors AFTER markdown parsing: parseMessage treats a
-	// "#wikipage-…" destination as a channel reference and breaks the surrounding link.
-	function escapeWikiText(value: string): string {
-		return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-	}
 	function renderWikiBody(markdown: string, target = linkTarget): string {
-		const links: string[] = [];
-		const staged = mapWikiLinks(markdown, (title, label) => {
+		return drawWikiLinks(markdown, (staged) => parseMessage(staged, [], { allowTables: true }), (title, words) => {
 			const page = target(title);
-			const text = escapeWikiText(label || title);
-			links.push(page
-				? `<a href="#wikipage-${escapeWikiText(String(page.pageId))}" class="wiki-link">${text}</a>`
-				: `<a href="#wikipage-missing" class="wiki-link wiki-link-missing" data-wiki-title="${escapeWikiText(title)}" title="${escapeWikiText($_(canWrite ? 'wiki.missing_link_write' : 'wiki.missing_link_title'))}">${text}</a>`);
-			return `wabiwikilinkx${links.length - 1}x`;
+			return page
+				? `<a href="#wikipage-${escapeWikiText(String(page.pageId))}" class="wiki-link">${words}</a>`
+				: `<a href="#wikipage-missing" class="wiki-link wiki-link-missing" data-wiki-title="${escapeWikiText(title)}" title="${escapeWikiText($_(canWrite ? 'wiki.missing_link_write' : 'wiki.missing_link_title'))}">${words}</a>`;
 		});
-		return parseMessage(staged, [], { allowTables: true }).replace(/wabiwikilinkx(\d+)x/g, (_m, i: string) => links[Number(i)] ?? '');
 	}
 	let mentionedUser = null as User | null;
 	let mentionAnchor = null as HTMLElement | null;

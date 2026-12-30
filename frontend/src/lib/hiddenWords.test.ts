@@ -5,7 +5,7 @@ import { expect, mock, test } from 'bun:test';
 mock.module('dompurify', () => ({ default: { sanitize: (html: string, { ALLOWED_TAGS }: { ALLOWED_TAGS: string[] }) =>
 	html.replace(/<\/?([a-z]\w*)(?:"[^"]*"|[^">])*>/gi, (tag, name) => (ALLOWED_TAGS.includes(name.toLowerCase()) ? tag : '')) } }));
 const { parseMessage } = await import('./markdown');
-const { COVER, coversIn, dressCovers, shownWords } = await import('./hiddenWords');
+const { COVER, coversIn, dressCovers, pieceLines, shownWords } = await import('./hiddenWords');
 
 const words = (html: string) => html.replace(/<[^>]+>/g, '');
 
@@ -133,4 +133,11 @@ test('a cover says which one it is, and only what can be pressed is a button', (
 		+ '<span class="spoiler revealed" data-spoiler="true" data-covers="m&#34;1/1" tabindex="-1">b</span></p>');
 	expect(dressCovers(html, 'm', () => 'shown', '')).not.toContain('data-spoiler="true"');
 	expect(dressCovers(html, 'm', () => 'covered', '')).not.toContain('role=');
+});
+
+test('a list of what changed knows in every line what is hidden', () => {
+	expect(pieceLines('It was ||Rose|| and ||Lamp||\n`a || b || c`\n||```\nthe key\n```|| x\n\nend')).toEqual([
+		['It was ', '||Rose||', ' and ', '||Lamp||', ''], ['`a || b || c`'], ['', '||```', ''], ['', 'the key', ''], ['', '```||', ' x'], [''], ['end']
+	]);
+	expect(pieceLines('a\nb')).toEqual([['a'], ['b']]);
 });

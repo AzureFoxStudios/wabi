@@ -12,6 +12,7 @@ const { render } = await import('svelte/server');
 const { uncover, coverAgain } = await import('$lib/spoilers');
 const { setServerSpoilAll, setServerUnspoilAll } = await import('$lib/serverSettings');
 const { default: MessageContent } = await import('./MessageContent.svelte');
+const { default: WikiChanges } = await import('../WikiChanges.svelte');
 const { default: LinkPreviewMarker } = await import('../../../../test/fixtures/LinkPreviewMarker.svelte');
 
 const noop = () => {};
@@ -151,4 +152,11 @@ test('in a post, a picked name stands where it was picked', () => {
 	const { draw } = message('**Soup**\n\nAsk @mira first, then everybody who likes soup can come.', { ...soup, entities });
 	expect(draw(NEWS).replace(/<[^>]+>/g, '')).toContain('Ask @mira first, then everybody who likes soup can come.');
 	expect(draw(NEWS)).toContain('data-ref-id="mira"');
+});
+
+test('the list of what changed on a wiki page covers hidden words too', () => {
+	const before = { title: 'Lamp', body: 'It was ||Rose||.\n||```\nthe butler\n```||' }, after = { title: 'Lamp', body: 'It was ||the butler||, `a || b`.\nend' };
+	const html = render(WikiChanges as any, { props: { before, after, label: 'What changed' } }).body.replace(/<!--.*?-->/g, '');
+	expect(html).toContain('It was <span class="spoiler" data-spoiler="true">||the butler||</span>, `a || b`.');
+	expect(html.replace(/<span class="spoiler".*?<\/span>/gs, '')).not.toMatch(/Rose|butler/);
 });
