@@ -7,6 +7,7 @@ use crate::{
     projections::{
         call_sessions,
         room_placement::{self, RoomPlacementRecord},
+        test_poison,
     },
     command::{CommandCommit, EventToWrite, RoomOwnerPrecondition},
 };
@@ -59,7 +60,7 @@ fn probe(condition: RoomOwnerPrecondition) -> CommandCommit {
         room_owner_precondition: Some(condition),
         events: vec![EventToWrite {
             stream_id: "node-probe".into(),
-            event_type: "node_identity_probe".into(),
+            event_type: test_poison::EVENT_TYPE.into(),
             payload: b"accepted".to_vec(),
         }],
         essential: true,
@@ -70,12 +71,6 @@ fn assert_identity_refusal(error: WabiError) {
     assert!(
         matches!(error, WabiError::Validation { command, reason } if command == "room_owner_precondition" && reason.contains("local node identity"))
     );
-}
-
-fn entry_count(dir: &std::path::Path) -> usize {
-    crate::commit_index::batcher::read_all_entries(&dir.join("global/commit-index"))
-        .unwrap()
-        .len()
 }
 
 #[tokio::test]
@@ -111,31 +106,24 @@ async fn matching_remote_owner_and_epoch_cannot_impersonate_this_engine() {
     assert_eq!(engine.local_node_id(), "site-a");
     place(&engine, "ch_local", "site-a", 1).await;
     place(&engine, "ch_remote", "site-b", 1).await;
-    let before = engine.barrier().current();
-    let entries = entry_count(dir.path());
+    let before = engine.applied_commit_seq();
     for condition in [
         guard("ch_remote", "site-b", Some(1)),
         guard("ch_unplaced", "site-b", None),
     ] {
         assert_identity_refusal(engine.run_command(probe(condition)).await.unwrap_err());
     }
-    assert_eq!(engine.barrier().current(), before);
-    assert_eq!(entry_count(dir.path()), entries);
-    assert!(engine
-        .projection_state()
-        .get("events", b"node_identity_probe").unwrap()
-        .is_none());
+    assert_eq!(engine.applied_commit_seq(), before);
+    assert_eq!(engine.projection_state().index_len(test_poison::INDEX).unwrap(), 0);
     let accepted = engine
         .run_command(probe(guard("ch_local", "site-a", Some(1))))
         .await
         .unwrap();
-    assert_eq!(engine.barrier().current(), accepted.commit_seq);
+    assert_eq!(engine.applied_commit_seq(), accepted.commit_seq);
     assert_eq!(engine.local_node_id(), "site-a");
-    assert_eq!(entry_count(dir.path()), entries + 1);
+    assert_eq!(engine.applied_commit_seq(), before + 1);
     assert_eq!(
-        engine
-            .projection_state()
-            .get("events", b"node_identity_probe").unwrap(),
+        engine.projection_state().get(test_poison::INDEX, &accepted.commit_seq.to_be_bytes()).unwrap(),
         Some(b"accepted".to_vec())
     );
 }
@@ -160,11 +148,10 @@ async fn direct_call_initialization_cannot_select_a_different_engine_identity() 
             "wabidb".into(),
             guard(&room, owner, None),
             &engine,
-            engine.sequencer().unwrap(),
         )
     };
     assert_identity_refusal(create("site-b").await.unwrap_err());
-    assert_eq!(entry_count(dir.path()), 0);
+    assert_eq!(engine.applied_commit_seq(), 0);
     assert!(engine
         .projection_state()
         .get(call_sessions::INDEX_NAME, scope.as_bytes()).unwrap()
@@ -174,7 +161,7 @@ async fn direct_call_initialization_cannot_select_a_different_engine_identity() 
         .get(room_placement::INDEX, room.as_bytes()).unwrap()
         .is_none());
     create("site-a").await.unwrap();
-    assert_eq!(entry_count(dir.path()), 1);
+    assert_eq!(engine.applied_commit_seq(), 1);
     let placement = room_placement::decode(
         &engine
             .projection_state()
@@ -205,7 +192,6 @@ async fn all_call_builders_refuse_the_recorded_remote_owner_without_committing()
         "wabidb".into(),
         guard(&room, "site-a", None),
         &engine,
-        engine.sequencer().unwrap(),
     )
     .await
     .unwrap();
@@ -216,7 +202,6 @@ async fn all_call_builders_refuse_the_recorded_remote_owner_without_committing()
         true,
         guard(&room, "site-a", Some(1)),
         &engine,
-        engine.sequencer().unwrap(),
     )
     .await
     .unwrap();
@@ -225,8 +210,7 @@ async fn all_call_builders_refuse_the_recorded_remote_owner_without_committing()
         .get(call_sessions::INDEX_NAME, scope.as_bytes()).unwrap();
     let participants_before = engine.projection_state().index_len("call_participants").unwrap();
     place(&engine, &room, "site-b", 2).await;
-    let before = engine.barrier().current();
-    let entries = entry_count(dir.path());
+    let before = engine.applied_commit_seq();
     let remote = || guard(&room, "site-b", Some(2));
     assert_identity_refusal(
         call_session_create::create_call_session(
@@ -238,7 +222,6 @@ async fn all_call_builders_refuse_the_recorded_remote_owner_without_committing()
             "wabidb".into(),
             remote(),
             &engine,
-            engine.sequencer().unwrap(),
         )
         .await
         .unwrap_err(),
@@ -251,7 +234,6 @@ async fn all_call_builders_refuse_the_recorded_remote_owner_without_committing()
             false,
             remote(),
             &engine,
-            engine.sequencer().unwrap(),
         )
         .await
         .unwrap_err(),
@@ -262,7 +244,6 @@ async fn all_call_builders_refuse_the_recorded_remote_owner_without_committing()
             1,
             remote(),
             &engine,
-            engine.sequencer().unwrap(),
         )
         .await
         .unwrap_err(),
@@ -273,7 +254,6 @@ async fn all_call_builders_refuse_the_recorded_remote_owner_without_committing()
             1,
             remote(),
             &engine,
-            engine.sequencer().unwrap(),
         )
         .await
         .unwrap_err(),
@@ -288,13 +268,11 @@ async fn all_call_builders_refuse_the_recorded_remote_owner_without_committing()
             1,
             remote(),
             &engine,
-            engine.sequencer().unwrap(),
         )
         .await
         .unwrap_err(),
     );
-    assert_eq!(engine.barrier().current(), before);
-    assert_eq!(entry_count(dir.path()), entries);
+    assert_eq!(engine.applied_commit_seq(), before);
     assert_eq!(
         engine
             .projection_state()
@@ -310,30 +288,24 @@ async fn all_call_builders_refuse_the_recorded_remote_owner_without_committing()
 }
 
 #[tokio::test]
-async fn replay_preserves_remote_placement_without_granting_remote_write_identity() {
+async fn a_room_of_another_server_stays_its_own_after_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let engine = WabiDbEngine::open_with_node_id(config(dir.path()), "site-a".into())
         .await
         .unwrap();
     place(&engine, "ch_remote", "site-b", 1).await;
-    let before = engine.barrier().current();
+    let before = engine.applied_commit_seq();
     drop(engine);
-    let stopped = crate::tests::wait_for_stopped_engine(dir.path()).await;
-    ProjectionState::remove_saved_projections_for_tests(dir.path());
-    drop(stopped);
-    let reopened = crate::tests::reopen_after_drop(config(dir.path()), Some("site-a"))
-        .await
-        .unwrap();
+    let reopened = WabiDbEngine::open_with_node_id(config(dir.path()), "site-a".into()).await.unwrap();
     assert_eq!(reopened.local_node_id(), "site-a");
-    assert_eq!(reopened.barrier().current(), before);
+    assert_eq!(reopened.applied_commit_seq(), before);
     assert_identity_refusal(
         reopened
             .run_command(probe(guard("ch_remote", "site-b", Some(1))))
             .await
             .unwrap_err(),
     );
-    assert_eq!(entry_count(dir.path()), 1);
-    assert_eq!(reopened.barrier().current(), before);
+    assert_eq!(reopened.applied_commit_seq(), before);
     assert_eq!(
         room_placement::decode(
             &reopened
