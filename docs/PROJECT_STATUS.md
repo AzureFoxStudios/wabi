@@ -356,6 +356,16 @@ Built on 2026-12-01: a 1:1 DM that uses experimental encryption offers "Talk dir
 
 See the [design](plans/2026-12-01-direct-dm-when-server-down.md) and the [encryption research](research/2026-12-01-encryption-baseline-rsa-signal-matrix.md).
 
+## A file straight to the other person of a private chat — on a branch, device checks open
+
+Built on 2026-12-30: the paper clip of a 1:1 DM has "Send straight to *name*" under "Upload file". The file goes from one device to the other over a WebRTC data channel, and no copy of it stays on the server.
+- **When it works:** both people are online, the other one is neither a bot nor a guest, and the web engine has WebRTC. Otherwise the row is grey and says why. Each person chooses who may offer them a file (accepted friends at first); whoever may not is told to upload it instead.
+- **The question:** the other person sees who it is from and how big it is, and says yes or no. Nothing connects before that, unless they turned asking off, for one person or for everybody. A file counts as complete only when the other device says that it has all of it.
+- **What the server sees:** who offers whom a file, when and how big, and the connection details with network addresses. It gets the file's name only in a chat that it can read anyway. See "Direct person-to-person transfers" in the [security model](SECURITY-MODEL.md).
+- **What it reveals:** connecting shows each person the other's IP address. Both are told where they decide.
+- **Limits:** an offer waits ten minutes, and ends earlier when one of the two is gone for half a minute. Closing the page ends what runs, and a file that was cut off starts from the beginning. The receiving browser or app holds it until it is complete. It does not become part of the conversation. Two people behind two home routers need the STUN or the relay that a 1:1 call needs ([With no STUN or TURN](deployment/TURN_SETUP.md#with-no-stun-or-turn)); without it both read that the devices could not connect. A chat in a window of its own has no such row: the main window does it, and gets the offers.
+- **Verification:** unit tests, and two people in Chromium on one machine. Two real networks, a TURN relay, phones, Firefox, Safari and the desktop apps are not tried.
+
 ## Flow maps on whiteboards — live since 29 December 2026
 
 A new whiteboard tool draws how something flows: sources, stores, steps, exits and goals, joined by links that carry an amount per round. Everybody who may draw can play the map, pause it, go one round or reset it, and everybody on the board sees it run. Two hints stand on the parts: *Leads nowhere* and *Piling up* (a store that grew ten rounds in a row). Four ready-made maps come with it. It uses made-up numbers only, never those of the community, and nothing about people. How it works and what it leaves out: [Flow maps](architecture/FLOW_MAPS.md).

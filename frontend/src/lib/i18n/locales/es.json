@@ -6250,6 +6250,8 @@
     "retry_title": "Reintentar transferencia",
     "retry": "Reintentar",
     "to": "para {name}",
+    "send_to": "Enviar directamente a {name}",
+    "not_for_them": "{name} no puede recibir archivos así.",
     "offered": "{name} quiere enviarte un archivo ({size}).",
     "coming": "{name} te está enviando un archivo ({size}).",
     "ip_note": "Conectar directamente muestra a cada uno la dirección IP del otro.",

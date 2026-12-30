@@ -6250,6 +6250,8 @@
     "retry_title": "Retry transfer",
     "retry": "Retry",
     "to": "to {name}",
+    "send_to": "Send straight to {name}",
+    "not_for_them": "{name} cannot get files this way.",
     "offered": "{name} wants to send you a file ({size}).",
     "coming": "{name} is sending you a file ({size}).",
     "ip_note": "Connecting directly shows each of you the other's IP address.",
