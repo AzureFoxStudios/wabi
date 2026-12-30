@@ -1,5 +1,7 @@
 # Upload revocation persistence check
 
+> Some records named here went with the take-over code on 30 December 2026. They are under the git tag `takeover-code-2026-12-30`.
+
 **Date:** 2026-09-27  
 **Scope:** Disposable upload registry files, first boot, resumable upload publication, and an existing volunteer-delivery contract. This checks local revocation and publication safety, not cross-site upload replication or physical deletion.
 
@@ -20,7 +22,7 @@ Two projection checks passed for the versioned, bounded `upload_revoked_v1` even
 
 The `/uploads/` URL is still a capability URL, and a revoked file's bytes may remain on disk or in caches/backups. A missing registry is accepted only when the uploads directory is absent or empty. The startup guard cannot detect a deliberately replaced but valid empty registry for revocations that were never imported into WabiDB, or old bytes placed in the uploads directory after startup. The directory sync improves local publication durability but is not a power-loss proof or a shared checkpoint with WabiDB. The event does not prove secure erasure, incremental upload bytes/metadata or other sidecar replication, or a recoverable standby. Operators must restore `upload_registry.json` with its matching upload tree and other Authority state; deleting or replacing a damaged registry is not a safe recovery step.
 
-**Later follow-up:** The [expanded two-process check](DB_REPLICA_PROCESS_2026-09-27.md) now covers optional verified upload-byte copying and current-tree removal of revoked files after WabiDB catch-up and receiver restart. A separate opt-in lane copies a fixed set of top-level sidecars, including the upload registry, but has no shared checkpoint with WabiDB or uploads. Neither path erases caches/backups or establishes a recoverable standby. The counts and limitations above describe the earlier local check.
+**Later follow-up:** The expanded two-process check now covers optional verified upload-byte copying and current-tree removal of revoked files after WabiDB catch-up and receiver restart. A separate opt-in lane copies a fixed set of top-level sidecars, including the upload registry, but has no shared checkpoint with WabiDB or uploads. Neither path erases caches/backups or establishes a recoverable standby. The counts and limitations above describe the earlier local check.
 
 The [real Authority plus two-Anchor preflight](THREE_SITE_REAL_AUTHORITY_PREFLIGHT_2026-09-27.md) found a fresh-boot conflict with this guard: the server created an empty uploads `.tmp` directory before checking for a missing registry. Startup now creates staging after the guard, and a focused unit check permits only an empty, real `.tmp` left by an earlier attempt. A populated staging directory or actual uploaded file without the registry still refuses Authority startup.
 

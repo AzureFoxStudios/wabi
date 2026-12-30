@@ -86,12 +86,12 @@ listeners in that configuration describe the source; they are not automatically
 applied to the destination.
 
 Every V2 restore receives both `writer-fenced-v1` and `live-checkpoint-v1` before
-publication, even when the CLI's passive flag is omitted. Main Wabi refuses
+publication, even when the CLI's `--inactive` flag is omitted. Main Wabi refuses
 Authority startup with either marker. The engine also refuses local commands
 with the live marker alone. The existing stopped-move activation commands
 refuse live checkpoint trees. Removing markers manually is not a promotion
 protocol: the copy still has the checkpoint's sign-in key, so every old sign-in
-would work again. A passive engine can be inspected while keeping its write fence.
+would work again. A fenced engine can be inspected while keeping its write fence.
 
 ## Inactive core verification candidate
 

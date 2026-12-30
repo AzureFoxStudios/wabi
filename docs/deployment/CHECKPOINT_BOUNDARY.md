@@ -29,7 +29,7 @@ preempted by the timer; preparation also refuses a result that completes after
 the deadline. This is not a hard wall-clock bound for blocking work and does
 not bound a started copy, whose guards remain held until it actually finishes.
 
-The engine checks known application/replication health, flushes the commit-index
+The engine checks that the database is healthy, flushes the commit-index
 batcher and requires the indexed position to equal the applied position. The
 guard records that position and its commit-prefix fingerprint and retains the
 engine so shutdown cannot release its process lock during a copy. The existing
@@ -88,8 +88,7 @@ starts owned, bounded core exports; no complete-instance readiness verdict is en
 inventory and comprehensive clean restore acceptance remain required. A private staging
 copy must not be labeled recovery-ready until those checks pass. Manual
 unavailable-host promotion, durable distributed fencing and old-node reseeding
-come afterward. The current standby endpoints remain unavailable and the
-development receiver remains `fullInstanceReady: false`.
+come afterward.
 
 Local evidence and fixture-specific limits are recorded in
 [the dated checks](../testing/CHECKPOINT_BOUNDARY_2026-09-28.md).

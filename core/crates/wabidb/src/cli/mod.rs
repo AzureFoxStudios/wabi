@@ -146,8 +146,7 @@ pub(crate) fn resolve_stream_id<'a>(
 
 /// What the commit index says the segments must hold, matched against what
 /// they do hold. No key is needed: each index entry carries the BLAKE3 hash
-/// of every record's stored (encrypted) payload, the same hash
-/// `validate_replicated_events` checks.
+/// of every record's stored (encrypted) payload.
 ///
 /// This is the only way these commands can see a damaged payload. The
 /// sequencer writes records with `payload_crc32c = 0` (the AES-GCM tag is

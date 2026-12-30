@@ -202,8 +202,8 @@ embedded WabiDB, not an external SQL or SpacetimeDB service. Container host port
 and native launch arguments must match the chosen configuration; desktop ports
 are assigned on first use and then saved.
 
-Wabi does not provide federation or production automatic failover. Experimental
-Anchor, replication and standby work is described in
+Wabi does not provide federation, and no second server takes over when yours is
+down. What helper computers can do is described in
 [project status](../PROJECT_STATUS.md). Server operators can read current
 messages and DMs; private transport and retention do not make content E2EE.
 

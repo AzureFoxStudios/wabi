@@ -27,7 +27,7 @@ Tiers say how much a thing matters, not how finished it is. Experimental encrypt
 |---|---|---|
 | **Core** | Chat, direct messages and groups, voice and calls (including several calls at once), install, backup, upgrade and recovery, the terminal client, switching between servers | Must be excellent. Regressions here stop other work. |
 | **Tools** | Workspaces (wiki, forum, whiteboard, gallery, albums, maps, documents and sheets, 3D and CAD review, planning), Lore, payments, games, plugins | Optional. A tool may never weaken a core guarantee. A tool that cannot honour a room's protection is switched off in that room. |
-| **Experimental** | Replication, standby, Anchor, mesh, pilots | Off by default and labelled. Never described as finished. |
+| **Experimental** | Anchor, mesh, pilots | Off by default and labelled. Never described as finished. |
 
 ## Three questions for any change
 
