@@ -3,7 +3,10 @@
 import { beforeEach, expect, mock, test } from 'bun:test';
 
 mock.module('$app/environment', () => ({ browser: true, dev: false, building: false }));
-mock.module('./tauri-platform', () => ({ isTauriRuntime: () => false, isDesktopTauri: () => false }));
+let inApp = false;
+mock.module('./tauri-platform', () => ({ isTauriRuntime: () => inApp, isDesktopTauri: () => inApp }));
+let nativeCall: (command: string) => Promise<unknown> = async () => null;
+mock.module('@tauri-apps/api/core', () => ({ invoke: (command: string) => nativeCall(command) }));
 mock.module('./tunnelDoor', () => ({ forgetTunnelAddress: () => {} }));
 const named: unknown[] = [];
 mock.module('./savedServerActions', () => ({
@@ -28,7 +31,7 @@ const { getAuthToken } = await import('./authSession');
 
 const server = 'http://192.168.1.23:3001';
 const account = { accessToken: 'access', refreshToken: 'refresh', user: { id: 7, username: 'Mia' } };
-beforeEach(() => { localStorage.clear(); sessionStorage.clear(); named.length = gone.length = 0; });
+beforeEach(() => { localStorage.clear(); sessionStorage.clear(); named.length = gone.length = 0; inApp = false; });
 
 test('a new account is still signed in after the browser was closed', () => {
 	useCommunityAccount(server, account, 'Kitchen table');
@@ -41,4 +44,18 @@ test('a new account is still signed in after the browser was closed', () => {
 test('a community opens on the first page, where the sign-in is picked up', async () => {
 	await openCommunity(server);
 	expect(gone).toEqual(['/']);
+});
+
+test('the app leaves the page when the system has stored the new sign-in, not before', async () => {
+	inApp = true; Object.assign(window, { __TAURI_INTERNALS__: {} });
+	let stored = () => {}; let asked = () => {};
+	const storing = new Promise<void>((resolve) => { stored = resolve; }); const wasAsked = new Promise<void>((resolve) => { asked = resolve; });
+	nativeCall = async (command) => { if (command === 'secure_auth_set') { asked(); await storing; } };
+	useCommunityAccount(server, account);
+	const opened = openCommunity(server);
+	await wasAsked; await new Promise((resolve) => setTimeout(resolve, 20));
+	expect(gone).toEqual([]);
+	stored(); await opened;
+	expect(gone).toEqual(['/']);
+	Reflect.deleteProperty(window, '__TAURI_INTERNALS__');
 });

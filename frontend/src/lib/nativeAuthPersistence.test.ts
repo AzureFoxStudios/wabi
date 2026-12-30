@@ -119,6 +119,46 @@ test('a second sign-in that was not to be remembered stays out of the store', as
 		.toEqual({ before: [], renewal: [] });
 });
 
+test('a sign-in lent from another address of the community leaves the stored refresh token alone', async () => {
+	const server = 'https://second-address.example';
+	const old = (turn: number) => `h.${btoa(JSON.stringify({ sub: 1, exp: turn })).replace(/=+$/, '')}.s`; // from before sign-ins had a name
+	const calls: string[] = [];
+	nativeCall = async (command) => { calls.push(command); return command === 'secure_auth_get' ? { accessToken: old(1), refreshToken: 'refresh-1' } : null; };
+	setAuthToken(old(2), server); // and no refresh token
+	await hydrateNativePersistentAuthToken(server);
+	await nativeAuthQueue.settled(server);
+	expect(calls).toEqual(['secure_auth_get']);
+});
+
+// REAL BUG. Saved servers that are not open are renewed as well, to ask them for friend requests. Only
+// the open one had been compared with the store: whoever closed the app in B was signed out of A.
+async function renewTwice(server: string, stored: unknown) {
+	const calls: unknown[] = []; const asked = deferred<void>();
+	nativeCall = async (command, args) => {
+		calls.push(command === 'secure_auth_set' ? [args.accessToken, args.refreshToken] : command);
+		if (command === 'secure_auth_get') { asked.resolve(); return stored; }
+		return null;
+	};
+	setAuthToken(tokenOf('a', 1), server); setRefreshToken('refresh-1', server);
+	const previousFetch = globalThis.fetch;
+	try {
+		for (const turn of [2, 3]) {
+			globalThis.fetch = (async () => Response.json({ accessToken: tokenOf('a', turn), refreshToken: `refresh-${turn}` })) as unknown as typeof fetch;
+			expect(await tryRefresh(server)).toBe(true);
+			await asked.promise;
+			for (let i = 0; i < 5; i++) { await nativeAuthQueue.settled(server); await new Promise((resolve) => setTimeout(resolve, 0)); }
+		}
+	} finally { globalThis.fetch = previousFetch; }
+	return calls;
+}
+test('a remembered server that is not the open one is renewed into the store too', async () => {
+	expect(await renewTwice('https://saved.example', { accessToken: tokenOf('a', 1), refreshToken: 'refresh-1' }))
+		.toEqual(['secure_auth_get', [tokenOf('a', 2), 'refresh-2'], [tokenOf('a', 3), 'refresh-3']]);
+});
+test('the store is asked once about a sign-in that was not to be remembered, and gets nothing', async () => {
+	expect(await renewTwice('https://not-remembered.example', null)).toEqual(['secure_auth_get']);
+});
+
 test('session cleanup retains the temporary guest cleanup', async () => {
 	const deleted = deferred<void>(); nativeCall = async command => { if (command === 'secure_auth_delete') deleted.resolve(); return null; };
 	setTemporaryGuestSession(true, scope); clearAuthSession(scope); await deleted.promise;

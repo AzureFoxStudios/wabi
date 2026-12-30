@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { isTauriRuntime } from '$lib/tauri-platform';
 import { getServerUrl, normalizeServerUrl } from '$lib/serverUrl';
-import { setRefreshToken } from '$lib/api/authRefresh';
+import { getRefreshToken, setRefreshToken } from '$lib/api/authRefresh';
 import {
 	clearPlaintextPersistentAuthTokenForMigration,
 	getPlaintextPersistentAuthTokenForMigration,
@@ -40,6 +40,18 @@ export async function persistNativeAuthToken(
 	return true;
 }
 
+/** Servers whose sign-in was compared with the store since this page was loaded. */
+const compared = new Set<string>();
+
+/**
+ * A sign-in was renewed that this page does not know as a remembered one. If it is the one in the
+ * store, the store has to learn of it: a refresh token works once. Asked once per server and page,
+ * because a locked store asks the person for a password each time.
+ */
+export async function keepRenewalIfRemembered(serverScope: string): Promise<void> {
+	if (!compared.has(serverScope)) await hydrateNativePersistentAuthToken(serverScope);
+}
+
 /**
  * Hydrate remembered installed-app credentials before SvelteKit page hydration.
  *
@@ -63,16 +75,19 @@ export async function hydrateNativePersistentAuthToken(serverUrl?: string | null
 			if (!current()) return;
 			nativeBundle = await invoke<SecureAuthBundle | null>('secure_auth_get', { serverScope });
 		} catch (error) {
+			compared.add(serverScope);
 			console.warn('[auth] Native credential store unavailable during bootstrap:', error);
 			return;
 		}
 		if (!current()) return;
+		compared.add(serverScope);
 		if (nativeBundle?.accessToken) {
 			if (accessBefore && accessBefore !== legacyToken) {
 				// The page was loaded again while the app runs. This is the sign-in the store remembers, so what
 				// it is renewed to belongs there too: a used refresh token would sign the person out at the next start.
 				if (accessBefore === nativeBundle.accessToken) markNativeAuthRemembered(serverScope);
-				else if (sameSignIn(accessBefore, nativeBundle.accessToken)) setPersistentAuthToken(accessBefore, serverScope);
+				// Without a refresh token of its own (borrowed from another address) it would erase the stored one.
+				else if (getRefreshToken(serverScope) && sameSignIn(accessBefore, nativeBundle.accessToken)) setPersistentAuthToken(accessBefore, serverScope);
 				return;
 			}
 			setAuthToken(nativeBundle.accessToken, serverScope);

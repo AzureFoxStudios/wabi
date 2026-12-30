@@ -20,7 +20,14 @@ export function persistRememberedAuthAfterRefresh(serverUrl: string): void {
 		setPersistentAuthToken(getAuthToken(serverUrl), serverUrl);
 		return;
 	}
-	if (browser && !isTauriLikeRuntime() && ownRememberedToken(serverUrl)) {
+	if (isTauriLikeRuntime()) {
+		// A saved server that is not the open one is renewed too, and nothing on this page has asked
+		// the store about it yet.
+		void import('./nativeAuthPersistence').then(({ keepRenewalIfRemembered }) => keepRenewalIfRemembered(scope))
+			.catch((error) => console.warn('[auth] Native remember-me storage unavailable:', error));
+		return;
+	}
+	if (browser && ownRememberedToken(serverUrl)) {
 		setPersistentAuthToken(getAuthToken(serverUrl), serverUrl);
 	}
 }
