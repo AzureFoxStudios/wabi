@@ -21,6 +21,7 @@
 	import Switch from '$lib/components/ui/Switch.svelte';
 	import EmptyState from '$lib/components/ui/EmptyState.svelte';
 	import { parseMessage } from '$lib/markdown';
+	import { flowMaps } from '$lib/flow/show';
 	import { journalCodeBlock } from '$lib/business/journalFormatting';
 	import { plannerActor as currentUser } from '$lib/business/personalWorkspace';
 	import {
@@ -32,6 +33,8 @@
 	} from '$lib/business/store';
 	import type { DiaryEntry } from '$lib/business/types';
 	import { confirmAction } from '$lib/confirm';
+	import { thing, type Thing } from '$lib/context-menu/thing';
+	import { pictureThing } from '$lib/context-menu/pictureThing';
 	import { DAY_MS, sameDay, startOfDay } from '$lib/business/plannerCalendar';
 	import { isMobile } from '$lib/layoutStoreStates';
 	import SignatureRow from './SignatureRow.svelte';
@@ -295,15 +298,34 @@
 		loadEntry();
 	}
 
+	const entryThing = (entry: DiaryEntry): Thing => ({
+		kind: 'day_entry',
+		title: kickerDate.format(new Date(entry.date)),
+		actions: () => ({
+			open: () => selectEntry(entry),
+			copyText: entry.content.trim() || null,
+			edit: isReadOnly ? undefined : () => selectEntry(entry, true),
+			remove: isReadOnly ? undefined : { label: $_('diary.delete_entry'), asks: 'itself', run: async () => {
+				if (await askDelete(new Date(entry.date))) deleteDiaryEntry(entry.id);
+			} }
+		})
+	});
+	const entryPicture = (image: string, date: number): Thing => pictureThing({
+		title: `${$_('diary.journal_picture')} ${new Date(date).toLocaleDateString('sv')}`,
+		url: image,
+		open: () => (viewingImage = image)
+	});
+
+	const askDelete = (day: Date) => confirmAction({
+		title: $_('diary.delete_title'),
+		body: $_('diary.delete_body', { values: { date: kickerDate.format(day) } }),
+		confirm: $_('diary.delete_entry'),
+		danger: true
+	});
+
 	async function handleDelete() {
 		if (!currentEntry || !selectedDate) return;
-		const confirmed = await confirmAction({
-			title: $_('diary.delete_title'),
-			body: $_('diary.delete_body', { values: { date: kickerDate.format(selectedDate) } }),
-			confirm: $_('diary.delete_entry'),
-			danger: true
-		});
-		if (!confirmed || !currentEntry) return;
+		if (!await askDelete(selectedDate) || !currentEntry) return;
 		deleteDiaryEntry(currentEntry.id);
 		currentEntry = null;
 		resetForm();
@@ -400,7 +422,7 @@
 						{#each month.entries as entry (entry.id)}
 							{@const day = new Date(entry.date)}
 							{@const word = relativeDay(day)}
-							<article class="jr-entry" aria-labelledby={`journal-${uid}-e-${entry.id}`}>
+							<article class="jr-entry" aria-labelledby={`journal-${uid}-e-${entry.id}`} use:thing={entryThing(entry)}>
 								<div class="jr-entry__head">
 									<h4 class="jr-kicker" id={`journal-${uid}-e-${entry.id}`}>
 										<button type="button" class="jr-kicker__link" on:click={() => selectEntry(entry)}>
@@ -412,12 +434,12 @@
 									{/if}
 								</div>
 								{#if entry.content.trim()}
-									<div class="w-prose jr-prose">{@html parseMessage(entry.content, [], { allowTables: true })}</div>
+									<div class="w-prose jr-prose" use:flowMaps={{ html: entry.content }}>{@html parseMessage(entry.content, [], { allowTables: true })}</div>
 								{/if}
 								{#if entry.images?.length}
 									<div class="jr-gallery">
 										{#each entry.images.slice(0, 4) as image, i}
-											<button type="button" class="jr-thumb" on:click={() => (viewingImage = image)} aria-label={$_('diary.view_picture', { values: { n: i + 1, total: entry.images.length } })}>
+											<button type="button" class="jr-thumb" use:thing={entryPicture(image, entry.date)} on:click={() => (viewingImage = image)} aria-label={$_('diary.view_picture', { values: { n: i + 1, total: entry.images.length } })}>
 												<img src={image} alt="" />
 											</button>
 										{/each}
@@ -479,7 +501,7 @@
 					{/if}
 
 					{#if editorMode === 'preview'}
-						<div class="w-prose jr-prose jr-preview" aria-label={$_('diary.preview')}>
+						<div class="w-prose jr-prose jr-preview" aria-label={$_('diary.preview')} use:flowMaps={{ html: formContent, mode: 'page' }}>
 							{#if formContent.trim()}
 								{@html parseMessage(formContent, [], { allowTables: true })}
 							{:else}
@@ -536,12 +558,12 @@
 			{:else if currentEntry}
 				<article class="jr-entry jr-entry--page">
 					{#if currentEntry.content.trim()}
-						<div class="w-prose jr-prose">{@html parseMessage(currentEntry.content, [], { allowTables: true })}</div>
+						<div class="w-prose jr-prose" use:flowMaps={{ html: currentEntry.content, mode: 'page' }}>{@html parseMessage(currentEntry.content, [], { allowTables: true })}</div>
 					{/if}
 					{#if currentEntry.images?.length}
 						<div class="jr-gallery jr-gallery--page">
 							{#each currentEntry.images as image, i}
-								<button type="button" class="jr-thumb" on:click={() => (viewingImage = image)} aria-label={`View picture ${i + 1} of ${currentEntry.images.length}`}>
+								<button type="button" class="jr-thumb" use:thing={entryPicture(image, currentEntry.date)} on:click={() => (viewingImage = image)} aria-label={`View picture ${i + 1} of ${currentEntry.images.length}`}>
 									<img src={image} alt="" />
 								</button>
 							{/each}

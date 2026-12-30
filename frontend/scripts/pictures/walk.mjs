@@ -129,6 +129,7 @@ export async function member(tools) {
 		await page.locator('.emoji-btn').first().waitFor();
 	}, noEmojis);
 	await stop('Chat', 'Attach', async () => { await open.room('general'); await button('Attach a file', composer).click(); await anyItem.waitFor(); });
+	await stop('Chat', 'Making a flow map', async () => { await open.room('general'); await button('Attach a file', composer).click(); await item('Flow map').click(); await page.locator('.flow-maker').waitFor(FIRST); });
 	await stop('Chat', 'Files, ready to send', async () => {
 		await open.room('general');
 		const files = ['spire', 'krathong'].map((name) => new URL(`../../src/styles/looks/art/${name}.webp`, import.meta.url).pathname);

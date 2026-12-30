@@ -34,10 +34,10 @@ import { applyRemoteRecordingPresence } from './callRecordingPresence';
 import { applyServerRoleUpdate, parseServerRoleUpdate } from './serverRoleUpdates';
 import { isCurrentUserProfile } from './profileIdentity';
 import { editRefusalText, limitRefusalText, sendRefusalText } from './limitRefusal';
-import { messageDeliveries, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
+import { messageDeliveries, noteKnowsRepeats, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
 import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
-import { isLocalRow } from './historyWindow';
+import { isLocalRow, placePage } from './historyWindow';
 import { inRuns, insideRoom, isRun, rowsAt, runsOf, sendAway, withoutRooms } from './historyRuns';
 import { channels, currentChannel, joinChannel, roomsOnScreen, descendantIds, _updatePinnedChannels, readLastChannel, persistLastChannel, settlePendingReorder, rejectPendingReorder, _resetPendingReorders } from './channelStore';
 import { accessPolicyUpdateRefreshesRooms, type ChannelAccessPolicyUpdate } from './channelAccessEvents';
@@ -46,12 +46,13 @@ import { refreshRoleHolders } from './serverRoles';
 import { upsertBreakoutRooms, removeBreakoutRooms } from './breakoutChannels';
 import { SURFACED_SOCKET_ERRORS } from './surfacedSocketErrors';
 import { roomLeftByModerator, VOICE_REMOVED_EVENT } from './voiceRemovedNotice';
-import { channelMessages, openEnvelopes, _letGoOfLiveRoom, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingEdit, settlePendingEdit, rejectPendingDelete, settlePendingDelete, forgetFilesOfMessage } from './messageStore';
+import { channelMessages, openEnvelopes, _letGoOfLiveRoom, _incrementUnreadCount, _updateOptimisticMessage, _removeOptimisticMessage, rejectPendingEdit, settlePendingEdit, rejectPendingDelete, settlePendingDelete, forgetFilesOfMessage, _tellIfNoRow } from './messageStore';
 import { forgetMediaCopies } from './fileLinks/mediaCopies';
 import {
 	loadDmPreview, _awaitsHistory, _completeHistoryRequest, _applyHistoryPage, _refuseHistoryRequest, _restartHistoryRequests, _forgetHistory, _noteArrival, _dropOwnBelowGap,
 	_acceptsSnapshot, _snapshotApplied, _acceptsNewMessage, _noteHistoryChange, _historyCleared, boundHistory
 } from './messagePagination';
+import { markNotOpened } from './roomsNotOpened';
 import { _forgetPins, _notePin, _pinsLoaded, _setPins, loadPins } from './channelPins';
 import { isRenderableMessage } from '$lib/displayEnhancements';
 import { mergeServerEmotes, removeServerEmote, clearServerEmotes, type ServerEmote } from './emoji-store';
@@ -118,21 +119,15 @@ function dedupeMessagesKeepOrder(items: Message[]): Message[] {
 	return out;
 }
 
-/**
- * `above`: the page goes in front of what is there. The server gives messages of the same millisecond
- * no order of their own, so each list keeps its order and the place of the page decides between the two.
- */
-export function mergeHistoryMessages(existing: Message[], incoming: Message[], above = false): Message[] {
-	const held = [...existing];
-	const added: Message[] = [];
-	for (const message of incoming) {
+export function mergeHistoryMessages(existing: Message[], incoming: Message[], older = false): Message[] {
+	const held = [...existing], shared = new Set<number>();
+	const page = incoming.map((message) => {
 		const index = held.findIndex((candidate) => isSameMessageRow(candidate, message));
-		if (index >= 0) held[index] = mergeMessageRow(held[index], message);
-		else added.push(message);
-	}
-	const merged = above ? [...added, ...held] : [...held, ...added];
-	merged.sort((left, right) => (Number(left.timestamp) || 0) - (Number(right.timestamp) || 0));
-	return dedupeMessagesKeepOrder(merged);
+		if (index < 0) return message;
+		shared.add(index);
+		return (held[index] = mergeMessageRow(held[index], message));
+	});
+	return dedupeMessagesKeepOrder(placePage(held, shared, page, older));
 }
 
 /** Collapse list items that would crash Svelte keyed {#each} blocks. */
@@ -804,7 +799,9 @@ export class SocketManager {
 			voiceState?: Record<string, unknown>;
 			ringing?: Ring[];
 			downtime?: unknown;
+			knowsRepeats?: string;
 		}) => {
+			noteKnowsRepeats(sock, payload?.knowsRepeats);
 			setDowntime(payload?.downtime);
 			_restartHistoryRequests();
 			_resetPendingReorders();
@@ -941,14 +938,15 @@ export class SocketManager {
 			const token = getAuthToken(server);
 			if (!token) return;
 			const known = new Set(get(channels).map(channel => channel.id));
+			const again = () => {
+				if (retry) setTimeout(() => { if (request === channelListRequest && currentConnection()) refreshAccessibleChannels(reloadOpenRoom, false); }, 2000 + Math.random() * 3000);
+			};
 			void fetch(`${server}/api/channels`, { headers: { Authorization: `Bearer ${token}` }, credentials: 'include' })
 				.then(async response => {
 					if (request !== channelListRequest || !currentConnection()) return;
 					if (!response.ok) {
 						// Everyone asks at about the same moment; behind one shared address the limit refuses some.
-						if (retry && (response.status === 429 || response.status >= 500)) {
-							setTimeout(() => { if (request === channelListRequest && currentConnection()) refreshAccessibleChannels(reloadOpenRoom, false); }, 2000 + Math.random() * 3000);
-						}
+						if (response.status === 429 || response.status >= 500) again();
 						return;
 					}
 					const data = await response.json();
@@ -973,7 +971,7 @@ export class SocketManager {
 						currentChannel.set(next); persistLastChannel(next);
 						if (next) joinChannel(next);
 					} else if (active && reloadOpenRoom) joinChannel(active);
-				}).catch(() => {});
+				}).catch(again);
 		};
 		// Someone made a room this person may see. Only the list changes.
 		// Spread over a short moment, and one request for several new rooms.
@@ -1206,6 +1204,15 @@ export class SocketManager {
 				(message) => message.clientMessageId === payload.clientMessageId && isOwnMessage(message, get(currentUser)),
 				patch
 			);
+			// Sent a second time, it may have come with the room's messages already: then it stands here twice.
+			// The server's row has its place among the others and everything that happened to it since.
+			channelMessages.update((state) => inRuns(state, runsOf(payload.channelId), (rows) => {
+				const [first, ...more] = rows.filter((row) => row.id === payload.messageId);
+				if (!more.length) return rows;
+				const kept = [first, ...more].find((row) => row.clientMessageId !== payload.clientMessageId) ?? first;
+				return rows.filter((row) => row === kept || row.id !== payload.messageId)
+					.map((row) => (row === kept ? { ...row, clientMessageId: payload.clientMessageId } : row));
+			}));
 			// Written in a live room and left before the server had it: nothing keeps it here now.
 			if (passedBy(payload.channelId)) _letGoOfLiveRoom(payload.channelId);
 			const db = getWabiDB();
@@ -1221,6 +1228,7 @@ export class SocketManager {
 				message => message.clientMessageId === failure.clientMessageId && isOwnMessage(message, get(currentUser)) &&
 					Boolean(message.deliveryState) && (message.deliveryOutcome !== 'rejected' || failure.outcome === 'rejected'),
 				{ deliveryState: 'failed', deliveryError: failure.error, deliveryOutcome: failure.outcome });
+			_tellIfNoRow(failure.channelId, failure.clientMessageId, failure.error);
 			void getWabiDB()?.settleMessageReceipt(failure.channelId, failure.clientMessageId, realm,
 				{ status: 'failed', error: failure.error, outcome: failure.outcome }).catch(error => console.warn('[queue] Could not record message rejection', error));
 		});
@@ -1321,6 +1329,8 @@ export class SocketManager {
 
 		// The toast comes from SURFACED_SOCKET_ERRORS; this undoes the refused batch on screen.
 		on('reorder-channels-error', () => rejectPendingReorder());
+
+		on('join-error', (payload: { channelId?: string }) => { if (payload?.channelId) markNotOpened(payload.channelId); });
 
 		on('edit-error', (payload: { messageId?: string; code?: string; error?: string }) => {
 			console.warn('[socket] edit-error', payload?.messageId, payload?.code, payload?.error);

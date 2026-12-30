@@ -14,7 +14,7 @@ import { currentUser } from './presenceStore';
 import { groupMembership } from './groupAccess';
 import { authSessionGeneration, getGuestSessionId, onAuthSessionCleared } from './authSession';
 import { getServerUrl, normalizeServerUrl } from './serverUrl';
-import { isOwnMessage, messageDeliveries, UNCONFIRMED_MESSAGE } from './messageDelivery';
+import { isOwnMessage, messageDeliveries, PATIENT_RECEIPT_MS, serverKnowsRepeats, UNCONFIRMED_MESSAGE } from './messageDelivery';
 import { MESSAGE_QUEUE_OWNERSHIP_ERROR } from './wabidb/queue/groupPolicy';
 import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, prepareIncomingE2eeMessage } from './e2ee';
 import { E2EE_OBSERVED, E2EE_READ, isE2eeObserved, isE2eeRead, keepE2eeRead, rememberE2eeRead, sealedBesideWords } from './e2eeEnvelope';
@@ -366,32 +366,64 @@ export async function sendMessage(
 		} finally { unsubscribe(); }
 	}
 
-	_trackMessageDelivery(sock!, channelId, clientMessageId);
+	const outgoing = { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId };
+	const attemptedAt = Date.now();
+	// No answer came: it goes into the queue, and the queue sends it again.
+	_trackMessageDelivery(sock!, channelId, clientMessageId, undefined, db ? async (sentTo) => {
+		await db.enqueue({ scopeId: 'corechat', type: 'send-message', payload: outgoing, attemptedAt, sentTo });
+		if (get(connected)) await (await import('./wabidb/drain')).drainOutboundQueue();
+	} : undefined);
 	try {
-		sock!.emit('message', { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId });
+		sock!.emit('message', outgoing);
 	} catch {
 		messageDeliveries.unconfirm(sock!, { channelId, clientMessageId });
-		return { ok: false, reason: 'no_socket' };
+		// In the queue it goes out by itself. The text must not wait in the composer as well.
+		return db && serverKnowsRepeats(sock!) ? { ok: true, clientMessageId } : { ok: false, reason: 'no_socket' };
 	}
 	return { ok: true, clientMessageId };
 }
 
+/** No row on the screen says what became of this message, after a reload for instance. Then it is said like this. */
+export function _tellIfNoRow(channelId: string, clientMessageId: string, text: string): void {
+	const state = get(channelMessages);
+	if (!runsOf(channelId).some((run) => state[run]?.some((row) => row.clientMessageId === clientMessageId))) showToast(text, 'error');
+}
+
+/** Rows that still say "Queued". Another tab may have sent theirs. */
+export function _queuedRows(): Array<{ channelId: string; clientMessageId: string }> {
+	return Object.entries(get(channelMessages)).flatMap(([run, rows]) => rows.flatMap((row) =>
+		row.deliveryState === 'queued' && row.clientMessageId ? [{ channelId: roomOf(run), clientMessageId: row.clientMessageId }] : []));
+}
+
+/** `sendAgain` keeps the message for the next connection, when the server recognises one it already has. */
 export function _trackMessageDelivery(sock: object, channelId: string, clientMessageId: string,
-	onUnknown: () => void = () => {}): void {
+	onUnknown: () => void = () => {}, sendAgain?: (sentTo: string) => Promise<unknown>): void {
 	const realm = groupMembership.realm();
 	const lease = groupMembership.tracks(channelId) ? groupMembership.capture(channelId) : null;
 	const server = normalizeServerUrl(getServerUrl());
 	const guest = getGuestSessionId();
 	let sessionCurrent = true;
 	let unsubscribe = () => {};
+	const stillHere = () => sessionCurrent && normalizeServerUrl(getServerUrl()) === server && groupMembership.realm() === realm &&
+		getGuestSessionId() === guest && (!lease || groupMembership.current(lease));
+	const show = (from: Message['deliveryState'], patch: Partial<Message>) =>
+		updateOptimisticMessage(channelId, m => m.clientMessageId === clientMessageId && m.deliveryState === from, patch);
+	const unconfirmed: Partial<Message> = { deliveryState: 'failed', deliveryError: UNCONFIRMED_MESSAGE, deliveryOutcome: 'unknown' };
 	const cancel = messageDeliveries.start(sock, { channelId, clientMessageId }, () => {
-		if (sessionCurrent && normalizeServerUrl(getServerUrl()) === server && groupMembership.realm() === realm &&
-			getGuestSessionId() === guest && (!lease || groupMembership.current(lease))) {
-			updateOptimisticMessage(channelId, m => m.clientMessageId === clientMessageId && m.deliveryState === 'sending',
-				{ deliveryState: 'failed', deliveryError: UNCONFIRMED_MESSAGE, deliveryOutcome: 'unknown' });
+		// Asked now: when it was sent, `init` may not have been there yet.
+		const sentTo = serverKnowsRepeats(sock);
+		if (sentTo && sendAgain) {
+			if (!stillHere()) return;
+			show('sending', { deliveryState: 'queued' });
+			sendAgain(sentTo).catch((error) => {
+				console.warn('[queue] Could not keep a message to send it again', error);
+				if (stillHere()) show('queued', unconfirmed);
+			});
+			return;
 		}
+		if (stillHere()) show('sending', unconfirmed);
 		onUnknown();
-	}, () => unsubscribe());
+	}, () => unsubscribe(), serverKnowsRepeats(sock) ? PATIENT_RECEIPT_MS : undefined);
 	unsubscribe = onAuthSessionCleared(clearedServer => {
 		if (normalizeServerUrl(clearedServer) === server) { sessionCurrent = false; cancel(); }
 	});

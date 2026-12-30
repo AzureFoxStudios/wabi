@@ -4,6 +4,8 @@
 	import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 	import { channelHasMoreHistory, channelHasNewerHistory, channelHistoryLoading, channels, currentUser, serverMembers, users, type Message, type User } from '$lib/socket';
 	import { connected } from '$lib/socketConnectionState';
+	import { joinChannel } from '$lib/channelStore';
+	import { markNotOpened, roomsNotOpened } from '$lib/roomsNotOpened';
 	import { inkFor } from '$lib/theme/identity';
 	import { isPrivateConversationType } from '$lib/privacy/privacyState';
 	import { composerPostingBlocked } from './composerPrivacy';
@@ -91,6 +93,17 @@
 	}
 	$: watchSignal(roomEmpty && !$connected);
 	onDestroy(() => clearTimeout(noSignalTimer));
+	// With a connection it takes the server's answer: on a weak signal a full room was called empty for seconds.
+	// The server answers for an empty room too. When it refuses or says nothing, there is a button to try again.
+	let answerTimer: ReturnType<typeof setTimeout> | undefined;
+	function watchAnswer(room: string, waiting: boolean): void {
+		clearTimeout(answerTimer);
+		if (waiting) answerTimer = setTimeout(() => markNotOpened(room), 30_000);
+	}
+	$: unanswered = $channelHasMoreHistory[historyKey || currentChannel] === undefined;
+	$: notOpened = unanswered && Boolean($roomsNotOpened[currentChannel]);
+	$: watchAnswer(currentChannel, roomEmpty && $connected && unanswered && !notOpened);
+	onDestroy(() => clearTimeout(answerTimer));
 
 	// ---- typing row (§7.17): a 20px stamp, "Iris is writing", three dots; one polite
 	// announcement per 10 seconds, read from words the row does not repeat to assistive tech.
@@ -161,9 +174,17 @@
 				<h2 class="stream-start__title">{roomName}</h2>
 				<p class="stream-start__desc stream-start__next" role="status">{$_('messages.not_here_yet')}</p>
 			</div>
-		{:else if roomEmpty && (historyLoading || !$connected)}
+		{:else if roomEmpty && (historyLoading || !$connected || (unanswered && !notOpened))}
 			<div class="stream-older stream-older--first">
 				<Skeleton variant="message" rows={3} label={$_('messages.pagination.loading')} />
+			</div>
+		{:else if roomEmpty && notOpened}
+			<div class="stream-start stream-start--empty">
+				<h2 class="stream-start__title">{roomName}</h2>
+				<p class="stream-start__desc stream-start__next" role="status">{$_('messages.did_not_open')}</p>
+				<div class="stream-start__actions">
+					<button class="w-btn w-btn--sm" type="button" on:click={() => joinChannel(currentChannel)}>{$_('messages.pagination.try_again')}</button>
+				</div>
 			</div>
 		{:else if roomEmpty}
 			<!-- The start-of-channel block MessageList draws above the first message, for a room

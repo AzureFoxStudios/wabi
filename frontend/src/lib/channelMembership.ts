@@ -1,9 +1,25 @@
+import { API_TIMEOUT_MS, RequestTimeoutError, type RequestWithTimeout } from './apiRequest';
+
+/** Nobody refused anything: the answer got lost, or the server or something in front of it was too busy. */
+export class RoomNotReachedError extends Error {
+	constructor(message: string) { super(message); this.name = 'RoomNotReachedError'; }
+}
+const TOO_BUSY = new Set([429, 502, 503, 504]);
+export const notReached = (error: unknown): boolean =>
+	error instanceof RoomNotReachedError || error instanceof RequestTimeoutError || error instanceof TypeError;
+
+/** The answer has begun, but on a dead line its end may never come. */
+function inTime<T>(work: Promise<T>, ms: number): Promise<T> {
+	let timer: ReturnType<typeof setTimeout>;
+	return Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new RequestTimeoutError()), ms); })]).finally(() => clearTimeout(timer));
+}
+
 /** In-flight coordination only, never a cache of authorization. Server checks
  * remain authoritative for every operation, including after membership loss. */
 export function createChannelMembership(deps: {
 	server: () => string;
 	token: () => string | null;
-	fetch: (url: string, options: RequestInit) => Promise<Response>;
+	fetch: (url: string, options: RequestWithTimeout) => Promise<Response>;
 	access?: (channelId: string) => () => boolean;
 	/** Another value on every connection: a join that hangs on a lost one is not waited for on the next. */
 	line?: () => number;
@@ -25,7 +41,7 @@ export function createChannelMembership(deps: {
 		}
 		return next;
 	}
-	function ensure(channelId: string): Promise<{ server: string; token: string }> {
+	function ensure(channelId: string, timeoutMs = API_TIMEOUT_MS): Promise<{ server: string; token: string }> {
 		let hasAccess: () => boolean;
 		try { hasAccess = deps.access?.(channelId) ?? (() => true); }
 		catch (error) { return Promise.reject(error); }
@@ -37,10 +53,19 @@ export function createChannelMembership(deps: {
 		if (existing) return existing;
 		const work = (async () => {
 			const response = await deps.fetch(`${server}/api/channels/${encodeURIComponent(channelId)}/join`, {
-				method: 'POST', headers: { Authorization: `Bearer ${token}` }
+				method: 'POST', headers: { Authorization: `Bearer ${token}` }, timeoutMs
 			});
-			const body = await response.json().catch(() => null);
-			if (!response.ok) throw Object.assign(new Error(body?.error || `Cannot open channel (${response.status})`), { status: response.status });
+			const body = await inTime(response.json(), timeoutMs).catch((error: unknown) => {
+				// Something that isn't JSON came whole. Anything else means that the end got lost.
+				if (response.ok && !(error instanceof SyntaxError)) throw error;
+				return null;
+			});
+			if (!response.ok) {
+				const words = body?.error || `Cannot open channel (${response.status})`;
+				// A server that ends a sign-in takes the token away here. With the token still there, only its renewal got lost.
+				const renewalLost = response.status === 401 && Boolean(deps.token());
+				throw renewalLost || TOO_BUSY.has(response.status) ? new RoomNotReachedError(words) : new Error(words);
+			}
 			if (body?.joined !== true || body?.channelId !== channelId) {
 				throw new Error('Server did not confirm channel membership');
 			}

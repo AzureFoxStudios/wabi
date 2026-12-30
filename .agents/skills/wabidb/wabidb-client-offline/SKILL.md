@@ -119,9 +119,15 @@ Resolve writes on **transaction completion**, not request success.
 `QueueDB.updateAction` does read-modify-write in a single transaction;
 `claimMessage` uses it so concurrent tabs cannot both send one queued message.
 Persist `attemptedAt` BEFORE emit, then recheck the socket and group access.
-A crash/lost reply may leave an uncertain attempt. Never automatically replay it:
-the server currently echoes clientMessageId but does not use it as a durable
-deduplication key.
+A crash/lost reply may leave an uncertain attempt. Since January 2027 the server
+derives a message's id from writer, room, `clientMessageId` and text, so it knows
+one it already has (`message_repeats.rs`) and says so in `init` (`knowsRepeats`,
+another value after each start). An attempt is replayed only when `mayGoAgain`
+allows it: the server that got it (`sentTo` on the queue row, written with
+`attemptedAt`) and this one both know repeats, it is less than a day old, and in a
+Live room it is the same run of the server and less than ten minutes ago. Every
+other uncertain attempt stays unconfirmed; an older server's copy has a random id.
+No message leaves the queue before `init`, because nobody knows the server until then.
 
 A queued chat message becomes synced only after a complete `message-accepted`,
 via concrete `getWabiDB().settleMessageReceipt(channelId, clientMessageId, realm,
@@ -135,7 +141,9 @@ online and queued sends. Disconnect/timeout/transport exceptions are unknown,
 not proof of rejection. Correlated pre-write denials are rejected. Acceptance
 wins over rejection, which wins over uncertainty, including a resumed drain or
 another tab's late transaction. A late valid receipt may confirm a failed
-attempt; no uncertain attempt is automatically retried. Receipt callbacks and
+attempt. Without an answer an online send goes into the queue with its original
+`attemptedAt` and is sent again under the rule above; the drain sorts by that time.
+Signing out forgets what is on its way (`forget`). Receipt callbacks and
 drains capture `authSessionGeneration` as well as realm/socket: logout/re-login
 to the same account must not revive old work. If reconnect drained before an
 enqueue committed, request a fresh serialized drain after successful enqueue;

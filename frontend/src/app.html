@@ -122,7 +122,7 @@
 					patience();
 					try {
 						const response = await fetch(href, { priority: 'low', signal: hangs.signal });
-						if (!response.ok) throw new Error(`${response.status} for ${href}`);
+						if (!response.ok) throw Object.assign(new Error(`${response.status} for ${href}`), { status: response.status });
 						const reader = response.body.getReader();
 						for (let part; !(part = await reader.read()).done; listening.forEach((tell) => tell())) {
 							file.bytes += part.value.length;
@@ -156,6 +156,8 @@
 					listening.add(hear);
 					return Promise.all(wanted.map(bring)).finally(() => listening.delete(hear));
 				};
+				// Somebody comes near a flow map, or opens a window that makes or sends one.
+				window.__wabiFetchFlow = (windows) => Promise.all([...files.flow, ...(windows ? files.flowWindows : [])].map(bring));
 				if (!page) return;
 				window.__wabiStartSize = files.size.join; // for the line on the start screen of an invitation
 				// The door first: it opens the live connection while the others are still arriving.

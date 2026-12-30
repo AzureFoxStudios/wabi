@@ -42,6 +42,7 @@ async fn a_signed_address_is_never_stored_or_sent_on() {
     ben.emit("join-channel", json!(room)).await;
     ben.first(&["channel-messages"]).await;
     ben.drain().await;
+    let mut sent = 0;
     for (address, stored) in [
         (format!("/uploads/a.png{SIGNED}"), "/uploads/a.png"),
         ("/uploads/a.png?lk=0".into(), "/uploads/a.png"),
@@ -54,15 +55,18 @@ async fn a_signed_address_is_never_stored_or_sent_on() {
             let mut message = files.clone();
             message["channelId"] = json!(room);
             message["type"] = json!("file");
-            message["clientMessageId"] = json!("client-1");
+            // The same file under the same name twice would be one message that comes again.
+            sent += 1;
+            let client = format!("client-{sent}");
+            message["clientMessageId"] = json!(client);
             let (event, answer) = anna.ask("message", message, &["message-accepted", "message-error"]).await;
             assert_eq!(event, "message-accepted", "{answer}");
-            assert_eq!(answer["clientMessageId"], "client-1");
+            assert_eq!(answer["clientMessageId"], client.as_str());
             let id = answer["messageId"].as_str().unwrap();
             let saved = server.state.wdb.get_message_typed(id).await.unwrap().unwrap();
             assert_eq!(saved.files[0].file_url, stored);
             let (_, heard) = ben.first(&["message"]).await;
-            assert_eq!(heard["message"]["clientMessageId"], "client-1");
+            assert_eq!(heard["message"]["clientMessageId"], client.as_str());
             let shown = heard["message"]["fileUrl"].as_str().or(heard["message"]["files"][0]["fileUrl"].as_str());
             assert_eq!(shown, Some(stored), "{heard}");
         }
@@ -592,8 +596,12 @@ async fn signing_out_ends_that_sign_ins_links_and_no_others() {
     let three = sign_in(&server, "carla", id).await;
     let link_three = three.link(&server).await;
     let again = json!({"refreshToken": three.refresh});
-    assert_eq!(api(&server, "/api/auth/refresh", None, again.clone()).await.0, StatusCode::OK);
+    let (status, renewed) = api(&server, "/api/auth/refresh", None, again.clone()).await;
+    assert_eq!(status, StatusCode::OK);
     assert_eq!(opens(&server, &link_three).await, StatusCode::OK, "a refresh keeps the sign-in and its links");
+    // The new pair is in use. Until then the answer may have got lost, and asking again is no theft.
+    let access = renewed["accessToken"].as_str().unwrap();
+    wabi_server::auth_extractor::authenticate_access_token(&server.state, access).await.unwrap();
     api(&server, "/api/auth/refresh", None, again).await;
     assert_eq!(opens(&server, &link_three).await, StatusCode::UNAUTHORIZED);
     assert_eq!(opens(&server, &link_two).await, StatusCode::OK);

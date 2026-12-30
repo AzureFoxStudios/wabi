@@ -190,6 +190,8 @@
 	color: var(--w-sig);
 }
 .wiki-tree-title {
+	color: inherit;
+	text-decoration: none;
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -1236,7 +1238,8 @@ button.wiki-crumb:hover {
 	list-style: none;
 	padding: 0 8px;
 }
-.wiki-results button {
+.wiki-results a {
+	text-decoration: none;
 	display: grid;
 	gap: 4px;
 	width: 100%;
@@ -1249,7 +1252,7 @@ button.wiki-crumb:hover {
 	overflow-wrap: anywhere;
 	cursor: pointer;
 }
-.wiki-results button:is(:hover, [aria-current]) {
+.wiki-results a:is(:hover, [aria-current]) {
 	background: var(--w-raise);
 }
 .wiki-result-parent {
