@@ -6,7 +6,7 @@
 //!   the page has it;
 //! - `shared-out/<id>/<number>/<name>`: written by the page for the share sheet.
 //!   The other app reads it after the sheet closed, so it stays a day, and goes
-//!   with the next share or start of Wabi after that.
+//!   when Wabi is opened after that.
 //!
 //! No path from the page is used: an id and a number are checked, a name is cleaned.
 use serde::{Deserialize, Serialize};
@@ -35,10 +35,6 @@ pub(crate) fn init<R: Runtime>() -> TauriPlugin<R> {
                 use tauri::Manager;
                 let handle = _api.register_android_plugin("chat.wabi.app", "PhoneSharePlugin")?;
                 _app.manage(Phone(handle));
-                // Here too, for whoever never shares again.
-                if let Ok(root) = folder(_app, "shared-out") {
-                    forget_old(&root);
-                }
             }
             Ok(())
         })
@@ -169,9 +165,13 @@ fn name_files(root: &Path, id: &str, files: Vec<OutgoingFile>) -> Result<Vec<Rea
     Ok(ready)
 }
 
-/// Shares from other apps that the page has not taken yet.
+/// Shares from other apps that the page has not taken yet. It asks whenever Wabi comes to the front,
+/// so what somebody gave out goes here too, if they never share again.
 #[tauri::command]
 pub async fn phone_share_waiting(app: AppHandle) -> Result<serde_json::Value, String> {
+    if let Ok(root) = folder(&app, "shared-out") {
+        forget_old(&root);
+    }
     phone(&app, "waiting", ()).await
 }
 
