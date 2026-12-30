@@ -35,6 +35,8 @@ const SLOWER_AT_MOST_MS = 1_000;
 const VOICES_SLOWER_AT_MOST_MS = 250;
 const MARK_EVERY_MS = 200;
 const QUIET_MARK_EVERY_MS = 500;
+/** Pictures that come on time keep nothing waiting: when the answers are late all the same, the way has become longer. */
+const IN_THE_WAY_MS = 150;
 /** Answers that came within so long of each other came in one go. That is one moment, and the quickest of them counts. */
 const ONE_MOMENT_MS = 40;
 /** The line is full when this many moments were late, one after the other. */
@@ -77,7 +79,9 @@ export class CallLine {
 	/** How late the line is now and then by itself. `alone`: it was on time, and no picture has been on it since. */
 	private itself = { late: 0, at: -Infinity };
 	private alone = false;
+	/** When a picture of somebody else came last, and when one came that had to wait. */
 	private othersAt = -Infinity;
+	private othersLateAt = -Infinity;
 	private moments: Answer[] = [];
 	private refusedAt = -Infinity;
 	private cutAt = -Infinity;
@@ -152,11 +156,12 @@ export class CallLine {
 		return Math.max(0, this.now() - Math.max(this.heardAt, due));
 	}
 
-	/** Something else came in over this line, so it is not dead. `inTheWay`: a picture that had to wait, so an answer may have
-	 *  waited behind it. */
-	heard(inTheWay = false): void {
+	/** Something else came in over this line, so it is not dead. `picture`: how late a piece of a picture was, in ms. */
+	heard(picture: number | null = null): void {
 		this.heardAt = this.now();
-		if (inTheWay) this.othersAt = this.heardAt;
+		if (picture === null) return;
+		this.othersAt = this.heardAt;
+		if (picture > IN_THE_WAY_MS) this.othersLateAt = this.heardAt;
 	}
 
 	/** How late the line is now and then without any picture on it. */
@@ -212,7 +217,7 @@ export class CallLine {
 		this.answered = true;
 		this.readUntil = mark.at;
 		this.heard();
-		const came = Math.max(0, mark.handed - this.arrived), quiet = !mark.tried && mark.ahead <= 0 && this.othersAt < mark.at;
+		const came = Math.max(0, mark.handed - this.arrived), quiet = !mark.tried && mark.ahead <= 0 && this.othersLateAt < mark.at;
 		this.arrived += came;
 		this.trips = [...this.trips.slice(-2), trip];
 		const before = this.moments.at(-1);
@@ -220,7 +225,7 @@ export class CallLine {
 		else if (trip < before.trip) this.moments[this.moments.length - 1] = { ...answer, at: before.at };
 		if (mark.ahead > 0) this.rates = [...this.rates.slice(-4), mark.ahead * 1000 / trip];
 		this.noteQuiet(answer, quiet);
-		this.noteUneven(trip - this.quiet, quiet, now);
+		this.noteUneven(trip - this.quiet, quiet && this.othersAt < mark.at, now);
 
 		// Twice as much with each trip until it was too much once, then with care.
 		if (this.full && this.late() < EASY_MS + this.uneven) {
@@ -276,7 +281,7 @@ export class CallLine {
 	/** A new connection knows nothing of the one before. */
 	private readonly reset = (): void => {
 		Object.assign(this, { handed: 0, arrived: 0, window: FIRST, marks: [], marked: { at: -Infinity, handed: 0 }, trips: [], rates: [], moments: [],
-			quiet: Infinity, quickest: Infinity, slower: [], itself: { late: 0, at: -Infinity }, alone: false, othersAt: -Infinity, behind: 0,
+			quiet: Infinity, quickest: Infinity, slower: [], itself: { late: 0, at: -Infinity }, alone: false, othersAt: -Infinity, othersLateAt: -Infinity, behind: 0,
 			refusedAt: -Infinity, cutAt: -Infinity, firstMarkAt: Infinity, readUntil: -Infinity, heardAt: -Infinity });
 	};
 

@@ -550,8 +550,7 @@ export class WabidbVideoLane {
     this.deaf = env.at === undefined;
     this.got.at = Math.max(this.got.at, env.at ?? 0);
     this.sayWhatCame(now);
-    // Pictures that come on time keep nothing waiting: when the answers are late all the same, the way has become longer.
-    if (this.viewer.piece(key, env.at, env.payload.length + PIECE_WORDS, now) >= STRAINED_MS) this.line.heard(true);
+    this.line.heard(this.viewer.piece(key, env.at, env.payload.length + PIECE_WORDS, now));
     // While this one is left out it is only what was still under way.
     if (!this.cameAt.has(key) || !(this.viewer.away || this.viewer.leftOut.includes(env.source ?? 'camera'))) this.cameAt.set(key, now);
     this.pictureAt = now;
