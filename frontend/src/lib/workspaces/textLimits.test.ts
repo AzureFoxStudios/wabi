@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import { bytes, characters, fitting, parts, SLIDE_BODY, SLIDE_TITLE, tooMany, typed } from './textLimits';
-import { collection, fromMarkdown, initialize, readSlides, tooLong, validateNative } from './present/model';
+import { addSlide, collection, fromMarkdown, removeSlide, initialize, readSlides, tooLong, validateNative } from './present/model';
 
 const LETTERS = ['a', 'я', 'ก', '🙂'];
 
@@ -30,6 +30,10 @@ describe('typing at the limit', () => {
 		expect(typed('abcdef', 'abcXdef', 6)).toEqual({ text: 'abcdef', caret: 3 });
 		expect(typed('กขค', 'กข🙂🙂ค', 4)).toEqual({ text: 'กข🙂ค', caret: 4 });
 		expect(typed('🙂', '🙂🙃', 1)).toEqual({ text: '🙂', caret: 2 });
+	});
+	test('an emoji is one character, also when letters replace it', () => {
+		expect(typed('🙂🙂🙂', 'กขคง', 3)).toEqual({ text: 'กขค', caret: 3 });
+		expect(typed('กขค', '🙂🙂', 3)).toBeNull();
 	});
 	test('below the limit and while shortening nothing is touched', () => {
 		expect(typed('abc', 'abcd', 4)).toBeNull();
@@ -62,6 +66,17 @@ describe('slides from a document', () => {
 	});
 	test('more slides than a deck takes are still refused', () => {
 		expect(() => fromMarkdown('word '.repeat(SLIDE_BODY * 30), 'Lesson')).toThrow();
+	});
+	test('a removed slide that was too long no longer holds up the deck, and Undo brings its text back', () => {
+		const doc = new Y.Doc(), data = doc.getMap('data');
+		initialize(data, 'Opening');
+		const id = addSlide(data, { title: 'Long', body: 'ก'.repeat(SLIDE_BODY + 100) }), undo = new Y.UndoManager(data, { trackedOrigins: new Set(['me']) });
+		doc.transact(() => removeSlide(data, id), 'me');
+		expect(readSlides(data)).toHaveLength(1);
+		expect(bytes(String(collection(data).get(id)!.get('body')))).toBeLessThanOrEqual(SLIDE_BODY);
+		undo.undo();
+		expect(readSlides(data)[1].body).toBe('ก'.repeat(SLIDE_BODY + 100));
+		doc.destroy();
 	});
 	test('a deck names the slide that is too long', () => {
 		const doc = new Y.Doc(), data = doc.getMap('data');

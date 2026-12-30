@@ -73,8 +73,12 @@ Native desktop/mobile acceptance, owner tests, performance targets, and the full
 ## October 2 integration boundary
 
 The integration branch preserves the Authority's global 2 MiB JSON request
-budget. The CRDT/local import and converter format limits are additional upper
-bounds, not a promise that a large local file fits a shared JSON request. A
+budget for everything but work in shared files: a new file, changes to one and a
+suggested wording may bring 17 MiB, which is what a file of 12 MB takes as text.
+Texts are limited in characters, the same number in every script: 1,048,576 in a
+document or a suggested wording, 2,000 in the title of a slide and 16,000 in its
+text. The converter format limits are additional upper bounds, not a promise that
+a large local file fits. A
 request rejected for size leaves local work available; reduce the import or
 export a private copy before sharing. This integration does not weaken the
 server's auth, guest/bot admission or current rules acknowledgment checks.

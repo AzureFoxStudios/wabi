@@ -1,7 +1,7 @@
 import * as Y from 'yjs';
 import { writable, get } from 'svelte/store';
 import { request, WorkspaceError, registerWorkspaceDisposer, type Scope, type ArtifactKind, type Meta, type Review } from './bridge';
-import { inPieces, load } from './pieces';
+import { inPieces, load, room } from './pieces';
 import { noteWaiting, OFFICE_DATABASE, sendSoon, waitingFiles } from './waiting';
 
 export interface PrivateDraft {kind:'cell'|'review';text:string;context:Record<string,unknown>;updatedAt:number;}
@@ -250,7 +250,7 @@ export class ArtifactSession {
                 const offer=offerOf(this.record);
                 const held=!asked&&!!this.refusal&&Date.now()<(offer===this.refusal.offer?this.refusal.again:this.refusal.next);
                 sending=ready()&&!held&&!look;
-                const next=sending?load(this.record,together||this.record.meta.mode!=='live'):null,more=!!next&&next.ids.length<Object.keys(this.record.pending).length;
+                const next=sending?load(this.record,together||this.record.meta.mode!=='live',await room(this.scope,this.record.pending)):null,more=!!next&&next.ids.length<Object.keys(this.record.pending).length;
                 try{this.accept(await converse(this.scope,this.record,Y.encodeStateVector(this.doc),next&&{publish,update:next.update},this.abort.signal),next?.ids??[]);this.more=more;}
                 catch(error){
                     if(more&&!together&&refused(error)){together=true;continue;}
@@ -374,7 +374,7 @@ async function deliver(scope:Scope,id:string):Promise<void>{
     for(let look=!maySend(record.meta!)||together,late=0;;){
         const offer=offerOf(record),known=turnedDown.get(k);
         if(!look&&known?.offer===offer&&Date.now()<known.until)return;
-        const next=look?null:load(record,together),more=!!next&&next.ids.length<Object.keys(record.pending).length;
+        const next=look?null:load(record,together,await room(scope,record.pending)),more=!!next&&next.ids.length<Object.keys(record.pending).length;
         let response:SyncResponse;
         try{response=await converse(scope,record,Y.encodeStateVectorFromUpdate(record.update),next&&{publish:false,update:next.update});sameFile(record,response);}
         catch(error){
