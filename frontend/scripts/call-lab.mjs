@@ -126,10 +126,10 @@ export async function startCallLab(chromium, { mode = 'p2p-only', env = {}, hidi
 	const sounds = talk ? await mkdtemp(join(tmpdir(), 'wabi-talking-')) : null;
 	const browser = await chromium.launch({
 		headless: false,
-		ignoreDefaultArgs: hiding ? NOT_SLOWED : undefined,
 		args: ['--use-fake-device-for-media-stream=device-count=2', '--use-fake-ui-for-media-stream', '--auto-select-desktop-capture-source=Entire screen', '--autoplay-policy=no-user-gesture-required',
 			...(sounds ? [`--use-file-for-fake-audio-capture=${await talking(sounds)}`] : [])],
-		executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined
+		executablePath: process.env.WABI_SMOKE_CHROMIUM_PATH || undefined,
+		ignoreDefaultArgs: hiding ? NOT_SLOWED : undefined
 	});
 
 	async function visitor(name) {
