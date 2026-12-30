@@ -14,7 +14,7 @@ It ends with "7 of 7 passed" or names what failed, shows the last lines and says
 | Name | What it looks at | Needs |
 |---|---|---|
 | `records` | Documents, set-up scripts and records say what the code does | Python 3 |
-| `changes` | Every change to the app has a [change note](../../changes/README.md), compared with `origin/main` | Node 22, git |
+| `changes` | Every change to the app has a [change note](../../changes/README.md), and a picture when people can see it, compared with `origin/main` | Node 22, git |
 | `scripts` | The helper programs in `scripts/` | Node 22 |
 | `private` | No private addresses, no data of a running server, no unpinned programs | Python 3 |
 | `languages` | Every text is there in English, Spanish and Thai | Node |
