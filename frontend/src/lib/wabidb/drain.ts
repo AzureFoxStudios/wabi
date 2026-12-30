@@ -5,11 +5,11 @@ import { connected } from '$lib/socket';
 import { groupQueueDecision, queueRejectionCode, queueRejectionReason } from './queue/groupPolicy';
 import { groupMembership } from '$lib/groupAccess';
 import { _updateOptimisticMessage, _trackMessageDelivery } from '$lib/messageStore';
-import { messageDeliveries, UNCONFIRMED_MESSAGE } from '$lib/messageDelivery';
-import { _sealFirst } from '$lib/unsentMessages';
+import { messageDeliveries, serverKnowsRepeats, UNCONFIRMED_MESSAGE } from '$lib/messageDelivery';
+import { _goesAgain, _noteRepeat, _sealFirst } from '$lib/unsentMessages';
 import { authSessionGeneration } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
-import type { MessagePayload } from './types';
+import type { MessagePayload, QueuedAction } from './types';
 
 /** An edit is not among them: it goes out when its room is here again, because the message may have been changed since (messageEdits.ts). */
 const DRAIN_DISPATCH: Record<string, string> = {
@@ -27,6 +27,9 @@ const DRAIN_DISPATCH: Record<string, string> = {
 	'delete-emoji-role-rule': 'delete-emoji-role-rule',
 	'toggle-reception': 'toggle-reception',
 };
+
+/** An earlier Wabi put a message here only when its answer did not come. */
+const writtenAt = (action: QueuedAction): number => Math.min(action.createdAt, action.attemptedAt ?? action.createdAt);
 
 let draining: Promise<void> | null = null;
 let requested = false;
@@ -57,16 +60,15 @@ async function drainOnce(): Promise<void> {
 	const current = () => getSocket() === sock && sock.connected && sock.id === socketId && groupMembership.realm() === realm &&
 		authSessionGeneration(server) === generation;
 
-	const pending = (await db.listQueue({ status: 'pending' })).sort(
-		(a, b) => a.createdAt - b.createdAt
-	);
+	const pending = (await db.listQueue({ status: 'pending' })).sort((a, b) => writtenAt(a) - writtenAt(b));
 
 	for (const action of pending) {
 		if (!current()) return;
 		const eventName = DRAIN_DISPATCH[action.type];
 		// It may have reached the server already, from here, from another tab or before the page was loaded
-		// again. It is never sent a second time by itself: unsentMessages.ts finds out what became of it.
-		if (eventName === 'message' && action.attemptedAt !== undefined) continue;
+		// again. A server that posts it only once gets it again. For any other, unsentMessages.ts finds out what became of it.
+		const again = eventName === 'message' && action.attemptedAt !== undefined;
+		if (again && !_goesAgain(action)) continue;
 		const decision = groupQueueDecision(action, groupMembership);
 		if (decision === 'defer') continue;
 		if (decision === 'reject') {
@@ -81,25 +83,31 @@ async function drainOnce(): Promise<void> {
 				await db.markFailed(action.id, UNCONFIRMED_MESSAGE, false);
 				continue;
 			}
-			if (!await db.claimMessage(action.id)) continue;
-			// Claimed before it is sent, so that no other tab and no reload can send it too. The claim
-			// takes a moment, and in it the line, the group or the session can be gone. Nothing has left yet.
-			const still = groupQueueDecision(action, groupMembership);
-			if (authSessionGeneration(server) !== generation) {
-				await db.markFailed(action.id, 'Not sent: signed out before it was sent.', false, 'signed_out');
-				return;
-			}
-			if (still === 'reject') {
-				await db.markFailed(action.id, queueRejectionReason(action), false, queueRejectionCode(action, groupMembership));
-				continue;
-			}
-			if (still === 'defer' || !current()) {
-				await db.releaseMessage(action.id);
-				continue;
+			// `init` says what this server can do, and starts the queue once more.
+			const sentTo = serverKnowsRepeats(sock);
+			if (sentTo === undefined) continue;
+			if (!again) {
+				if (!await db.claimMessage(action.id, sentTo || undefined)) continue;
+				// Claimed before it is sent, so that no other tab and no reload can send it too. The claim
+				// takes a moment, and in it the line, the group or the session can be gone. Nothing has left yet.
+				const still = groupQueueDecision(action, groupMembership);
+				if (authSessionGeneration(server) !== generation) {
+					await db.markFailed(action.id, 'Not sent: signed out before it was sent.', false, 'signed_out');
+					return;
+				}
+				if (still === 'reject') {
+					await db.markFailed(action.id, queueRejectionReason(action), false, queueRejectionCode(action, groupMembership));
+					continue;
+				}
+				if (still === 'defer' || !current()) {
+					await db.releaseMessage(action.id);
+					continue;
+				}
 			}
 			_updateOptimisticMessage(channelId, message => message.clientMessageId === clientMessageId,
 				{ deliveryState: 'sending', deliveryError: undefined, deliveryOutcome: undefined });
-			if (_sealFirst(action.payload as MessagePayload)) continue;
+			if (again) _noteRepeat(sock, clientMessageId);
+			else if (_sealFirst(action.payload as MessagePayload)) continue;
 			_trackMessageDelivery(sock, channelId, clientMessageId);
 			// It stays in the queue until message-accepted: that socket.io took it is no answer from the server.
 			try { sock.emit(eventName, payload); }

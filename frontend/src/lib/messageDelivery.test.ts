@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { MessageDeliveryTracker, parseMessageAcceptance, parseMessageFailure, UNCONFIRMED_MESSAGE, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
+import { mayGoAgain, MessageDeliveryTracker, noteKnowsRepeats, serverKnowsRepeats, parseMessageAcceptance, parseMessageFailure, UNCONFIRMED_MESSAGE, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
 
 const key = { channelId: 'channel', clientMessageId: 'intent' };
 const receipt = { ...key, messageId: 'msg_123', timestamp: 123 };
@@ -62,5 +62,25 @@ describe('message delivery receipts', () => {
     tracker.start(socket, key, () => unknown++);
     expect(() => tracker.start(socket, key, () => unknown += 10)).toThrow();
     expire(); expect(unknown).toBe(1);
+  });
+  test('after a sign-out nobody waits for an answer any more', () => {
+    const { tracker, expire } = fixture(); const socket = {}; let unknown = 0;
+    tracker.start(socket, key, () => unknown++); tracker.forget(socket);
+    tracker.unconfirm(socket); expire();
+    expect([unknown, tracker.has(socket, key)]).toEqual([0, false]);
+  });
+  test('only a server that said so gets a message again, and not for ever', () => {
+    const socket = {}, hour = 3_600_000, now = 100 * hour;
+    expect(serverKnowsRepeats(socket)).toBeUndefined();
+    const may = (ago: number, live = false, sentTo: string | undefined = 'this run') => mayGoAgain(socket, { attemptedAt: now - ago, sentTo }, live, now);
+    expect(may(0)).toBe(false);
+    noteKnowsRepeats(socket, 'this run');
+    expect([may(23 * hour), may(25 * hour)]).toEqual([true, false]);
+    expect([may(60_000, true), may(hour, true)]).toEqual([true, false]);
+    // After a restart the server still has what it stored, and nothing of a live room.
+    expect([may(60_000, false, 'an earlier run'), may(60_000, true, 'an earlier run')]).toEqual([true, false]);
+    // It went to a server that couldn't do this yet. That copy has another id.
+    expect(mayGoAgain(socket, { attemptedAt: now }, false, now)).toBe(false);
+    for (const older of [undefined, true, '']) { noteKnowsRepeats(socket, older); expect([serverKnowsRepeats(socket), may(0)]).toEqual([false, false]); }
   });
 });

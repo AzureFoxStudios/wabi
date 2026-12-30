@@ -194,6 +194,8 @@ struct SendMessageRequest {
     message_type: Option<String>,
     #[serde(default)]
     is_spoiler: bool,
+    /// The app's own name for this message. Sent again with the same one, it is not posted twice.
+    client_message_id: Option<String>,
 }
 
 async fn send_message(
@@ -218,6 +220,20 @@ async fn send_message(
     admission.run(&operation_state, async move {
         // Channel policy changes use this same boundary when evicting live rooms.
         let retention_guard = state.retention_policy_lock.read().await;
+        let sent = crate::message_repeats::Sent {
+            user_id: auth.user_id, channel_id: &req.channel_id, client_message_id: req.client_message_id.as_deref(), text: &req.content, carries: &[],
+        };
+        let turn = sent.turn(&state).await;
+        // Here already: the first answer once more, and nothing else happens. As in `on_message`.
+        if let Some(known) = sent.known(&state).await? {
+            let encrypted = crate::api::e2ee::is_ciphertext(&req.content);
+            return Ok(Json(MessageResponse {
+                id: known.message_id, channel_id: req.channel_id, user_id: auth.user_id.to_string(), author_is_bot: false,
+                username: auth.username, content: req.content, message_type: req.message_type.unwrap_or_else(|| "text".into()),
+                created_at: known.timestamp, edited_at: None, is_spoiler: req.is_spoiler, encrypted, files: vec![],
+                is_pinned: false, reply_to: None, gif_url: None, emoji_url: None,
+            }));
+        }
         let channel = crate::channel_access::require_access(&state, auth.user_id, &req.channel_id).await?;
         match state.wdb.require_local_room_owner(&req.channel_id, "send_message") {
             Ok(()) => {}
@@ -298,15 +314,17 @@ async fn send_message(
         let message_type = if e2ee { "text".to_string() } else { req.message_type.unwrap_or_else(|| "text".into()) };
         // A retention epoch must not be inserted between selecting Live/durable
         // mode and assigning the durable message its database timestamp.
-        let created_at_micros = state.wdb.now_in(&req.channel_id);
+        let mut created_at_micros = state.wdb.now_in(&req.channel_id);
         let is_live = state.channel_auto_delete_label.read().await.get(&req.channel_id).map(|s| s == "live").unwrap_or(false);
         let channel_force_spoiler = state.wdb.get_channel(&req.channel_id).await.ok().flatten().map(|c| c.force_spoiler).unwrap_or(false);
         let is_spoiler = if e2ee { false } else { req.is_spoiler || channel_force_spoiler };
 
         let message_id = if is_live {
-            format!("live_{}", uuid::Uuid::new_v4())
+            sent.message_id(true)
         } else {
-            state.wdb.send_message(&req.channel_id, sender_id, &req.content, is_spoiler, &[]).await?
+            let (message_id, stored_at) = state.wdb.send_message_with_extras(&req.channel_id, sender_id, &req.content, is_spoiler, &[], Default::default(), sent.message_id(false)).await?;
+            created_at_micros = stored_at;
+            message_id
         };
 
         // As the apps get it over the live connection (`on_message`).
@@ -321,9 +339,11 @@ async fn send_message(
             let _names_upload = state.wdb.upload_writes.begin("live_message", req.content.as_bytes()).await;
             let mut session = state.session_messages.write().await;
             let msgs = session.entry(req.channel_id.clone()).or_default();
-            if msgs.len() >= cap as usize { msgs.drain(0..msgs.len() - (cap as usize).saturating_sub(1)); }
+            state.live_sent.make_room(msgs, cap as usize);
             msgs.push(view.clone());
+            state.live_sent.remember(&message_id, created_at_micros / 1000);
         }
+        drop(turn);
         drop(retention_guard);
 
         if let Some(rule) = safety_flag {

@@ -36,6 +36,10 @@ pub fn create_socket_layer(app: Arc<AppState>) -> SocketIoLayer {
         .with_state(state)
         // Who opens a connection and does not sign in is cut off after this.
         .connect_timeout(std::time::Duration::from_secs(20))
+        // Who may send how much is decided in `live_requests`. The library also uses
+        // it for what it sends at once, but never more than the 128 events it keeps for
+        // somebody; most are well under a kilobyte.
+        .max_payload(MEMBER_REQUEST_BYTES)
         .build_layer();
 
     // Layers run outermost first: authorize_socket_connect, then the

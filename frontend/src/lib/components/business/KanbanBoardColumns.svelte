@@ -37,6 +37,11 @@
 	import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
 	import Menu from '$lib/components/ui/Menu.svelte';
 	import Icon from '$lib/components/ui/Icon.svelte';
+	import { thing } from '$lib/context-menu/thing';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
+	import type { Thing } from '$lib/context-menu/openThing';
+	import type { Remove } from '$lib/context-menu/thingItems';
+	import { moveTo } from '$lib/business/plannerThings';
 	import PlannerAvatar from './PlannerAvatar.svelte';
 	import { parseAssigneeId } from '$lib/business/plannerUsers';
 	import LoreRefChips from './LoreRefChips.svelte';
@@ -95,6 +100,10 @@
 	 * dialog closes, so focus goes back to the card instead.
 	 */
 	export let openTaskField: ((todo: Todo, field: TaskField, opener?: HTMLElement | null) => void) | null = null;
+	/** A task of one's own Planner, or a card everybody in the project sees. */
+	export let cardKind: 'task' | 'card' = 'task';
+	/** What takes a card away here; without it the menu has no such entry. */
+	export let removeCard: ((todo: Todo) => Remove) | null = null;
 	export let onHideColumn: ((status: TodoStatus) => void) | null = null;
 	export let onEditColumns: (() => void) | null = null;
 
@@ -166,6 +175,27 @@
 		await focusCard(todo.id);
 	}
 
+	const cardThing = (todo: Todo): Thing => ({
+		kind: cardKind,
+		title: todo.title,
+		actions: () => ({
+			open: () => handleCardClick(todo),
+			copyText: [todo.title, todo.description?.trim()].filter(Boolean).join('\n\n'),
+			own: [
+				...(canClaim(todo) && !isReadOnly ? [{ id: 'claim', label: getClaimLabel(todo), icon: 'check', onSelect: () => claimTask(todo) } satisfies MenuEntry] : []),
+				...(openTaskField && !isReadOnly ? fieldItems(todo) : [])
+			],
+			choices: moveTodo && !isReadOnly ? [moveTo(lanes, todo.status, (status) => move(todo, status))] : [],
+			remove: isReadOnly ? undefined : removeCard?.(todo)
+		})
+	});
+
+	const fieldItems = (todo: Todo): MenuEntry[] => [
+		{ id: 'field-due', label: 'Due date…', icon: 'calendar', onSelect: () => openField(todo, 'due') },
+		{ id: 'field-assignee', label: 'Assignee…', icon: 'user', onSelect: () => openField(todo, 'assignee') },
+		{ id: 'field-priority', label: 'Priority…', icon: 'flag', onSelect: () => openField(todo, 'priority') }
+	];
+
 	function openMoveMenu(todo: Todo, anchor: HTMLElement): void {
 		moveTarget = todo;
 		moveAnchor = (anchor.closest('.kanban-card') as HTMLElement | null) ?? anchor;
@@ -190,12 +220,7 @@
 			}))
 		];
 		if (openTaskField) {
-			items.push(
-				{ id: 'move-sep', type: 'separator', label: '' },
-				{ id: 'field-due', label: 'Due date…', icon: 'calendar', onSelect: () => openField(todo, 'due') },
-				{ id: 'field-assignee', label: 'Assignee…', icon: 'user', onSelect: () => openField(todo, 'assignee') },
-				{ id: 'field-priority', label: 'Priority…', icon: 'flag', onSelect: () => openField(todo, 'priority') }
-			);
+			items.push({ id: 'move-sep', type: 'separator', label: '' }, ...fieldItems(todo));
 		}
 		return items;
 	}
@@ -317,6 +342,7 @@
 					{@const hasFoot = peopleFoot && (Boolean(aid) || !closed)}
 					{@const hasMeta = Boolean(dueText || showMark || projectName || steps || todo.estimatedMinutes || signed || (!peopleFoot && (working || aid)))}
 					{@const describedBy = [signals.length && 'signals', hasMeta && 'meta', hasFoot && 'foot'].filter(Boolean).map((part) => `${uid}-${part}-${todo.id}`).join(' ')}
+					{@const itself = cardThing(todo)}
 					<li class="kanban-card-item">
 						<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions: the whole card is a pointer convenience; its title button is the keyboard path -->
 						<div
@@ -324,10 +350,12 @@
 							class:is-done={closed}
 							class:dragging={draggingId === todo.id}
 							draggable={!isReadOnly}
+							use:thing={itself}
 							on:dragstart={(e) => startDrag(e, todo)}
 							on:dragend={handleDragEnd}
 							on:click={(e) => handleCardSurfaceClick(e, todo)}
 						>
+							<ThingDots thing={itself} over />
 							<h4 class="card-title">
 								<button
 									type="button"

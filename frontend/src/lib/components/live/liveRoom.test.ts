@@ -77,10 +77,10 @@ describe('a room set to Live', () => {
 		for (const time of [undefined, null, '24h']) expect(composerNoFiles(member, 'text', time)).toBeNull();
 		// A private chat has a time of its own and never a door.
 		for (const kind of ['dm', 'group']) expect(composerNoFiles(member, kind, 'live')).toBeNull();
-		const rows = [{ id: 'gallery' }, { id: 'file' }, { id: 'photo' }, { id: 'audio' }, { id: 'emoji' }, { id: 'payment-sep', type: 'separator' }, { id: 'payment' }];
+		const rows = [{ id: 'gallery' }, { id: 'file' }, { id: 'straight' }, { id: 'photo' }, { id: 'audio' }, { id: 'emoji' }, { id: 'payment-sep', type: 'separator' }, { id: 'payment' }];
 		expect(rowsWithoutFiles(rows).map((row) => row.id)).toEqual(['emoji', 'payment-sep', 'payment']);
 		expect(rowsWithoutFiles(rows.filter((row) => row.id !== 'emoji')).map((row) => row.id)).toEqual(['payment']);
-		expect(rowsWithoutFiles(rows.slice(0, 4))).toEqual([]);
+		expect(rowsWithoutFiles(rows.slice(0, 5))).toEqual([]);
 	});
 
 	test('a guest is offered no files anywhere: the server takes none', () => {

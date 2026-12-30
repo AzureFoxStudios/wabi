@@ -2,7 +2,8 @@ import { get, writable } from 'svelte/store';
 import type {
 	ReaderDocumentFormat,
 	ReaderDocumentSelection,
-	ReaderDocumentSource
+	ReaderDocumentSource,
+	ReaderKept
 } from '$lib/readerWorkspace';
 
 export type ReaderWorkMode = 'read' | 'edit' | 'suggest' | 'comment';
@@ -40,6 +41,8 @@ export interface ReaderLocalDocument {
 	/** Reader/source key this local document was derived from. */
 	sourceDocKey: string;
 	source: ReaderDocumentSource | 'document';
+	/** It was made from a kept message, so it is as private. Missing in documents from before 31 December 2026. */
+	kept?: ReaderKept | null;
 	originalTitle: string;
 	originalContent: string;
 	title: string;
@@ -623,6 +626,7 @@ export function createReaderDocumentRecord(
 		kind: selection.source === 'document' ? 'native' : 'working-copy',
 		sourceDocKey: selection.sourceDocKey || selection.docKey,
 		source: selection.source,
+		kept: keptOf(selection),
 		originalTitle: selection.title,
 		originalContent: selection.content,
 		title: selection.title,
@@ -636,6 +640,16 @@ export function createReaderDocumentRecord(
 		suggestions: [],
 		comments: []
 	};
+}
+
+/** Whether what is open came from a kept message, as a post or as a document made from one. */
+export function keptOf({ kept, post, remoteMedia }: ReaderDocumentSelection): ReaderKept | null {
+	return post && remoteMedia === false ? { reason: post.kept ?? 'encrypted-message', roomId: post.roomId } : (kept ?? null);
+}
+
+/** Nobody wrote down which chat an older document came out of, so it counts as kept, without a room. */
+export function documentKept({ kept, source, sourceDocKey }: Pick<ReaderLocalDocument, 'kept' | 'source' | 'sourceDocKey'>): ReaderKept | null {
+	return kept === undefined && (source === 'chat' || sourceDocKey?.startsWith('chat:')) ? { reason: 'encrypted-message', roomId: '' } : (kept ?? null);
 }
 
 export function findReaderDocumentForSelection(selection: ReaderDocumentSelection | null): ReaderLocalDocument | null {

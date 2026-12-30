@@ -1,0 +1,97 @@
+/* The small first picture of a flow map: its title and the longest way through it, drawn from the
+   text alone. It stands there until the player is loaded, at about the height the map will have. */
+.flow-place {
+	margin: 10px 0;
+	white-space: normal;
+}
+/* On a page a map has no edge of its own, so it needs air: two in a row would run together. */
+.flow-place--page {
+	margin: 28px 0;
+}
+.flow-sketch {
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	padding: 14px 16px 16px;
+	border: var(--w-bw) solid var(--w-line);
+	border-radius: var(--radius-lg);
+	background: var(--w-bg2);
+	color: var(--w-mute);
+	font: var(--w-t-small);
+}
+.flow-sketch strong {
+	color: var(--w-text);
+	font: var(--w-t-subhead);
+}
+.flow-sketch__way {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	align-items: center;
+	padding: 24px 0 12px;
+}
+.flow-sketch__way span {
+	max-width: 100%;
+	padding: 6px 14px;
+	border: 1.5px solid color-mix(in srgb, var(--w-text) 40%, transparent);
+	border-radius: 999px;
+	color: var(--w-text);
+	text-align: center;
+	overflow-wrap: anywhere;
+}
+.flow-sketch__way i {
+	flex: 1;
+	width: 1.5px;
+	min-height: 20px;
+	background: color-mix(in srgb, var(--w-text) 40%, transparent);
+}
+.flow-sketch__lost {
+	color: var(--w-text);
+}
+.flow-sketch__way.is-flat {
+	flex-direction: row;
+	justify-content: center;
+	padding: 0;
+}
+.is-flat i {
+	width: auto;
+	min-width: 12px;
+	max-width: 80px;
+	height: 1.5px;
+	min-height: 0;
+}
+/* The Reader has paper and ink of its own, whatever the rest of Wabi looks like. The theme's
+   signal colours go halfway to that ink, so they can be seen on white, on cream and on night
+   paper (3:1 with every theme). They are mixed out here, because a colour can't be made of itself. */
+.reader-document-body {
+	--flow-paper-online: color-mix(in srgb, var(--w-online) 45%, var(--reader-ink));
+	--flow-paper-warn: color-mix(in srgb, var(--w-warn) 45%, var(--reader-ink));
+	--flow-paper-seal: color-mix(in srgb, var(--w-seal) 45%, var(--reader-ink));
+}
+.reader-document-body .flow-place {
+	--w-bg: var(--reader-paper);
+	--w-bg2: var(--reader-paper);
+	--w-text: var(--reader-ink);
+	--w-mute: var(--reader-muted);
+	--w-faint: var(--reader-muted);
+	--w-line: var(--reader-rule);
+	--w-line-strong: color-mix(in srgb, var(--reader-ink) 45%, var(--reader-paper));
+	--w-raise: color-mix(in srgb, var(--reader-ink) 8%, var(--reader-paper));
+	--w-lift: color-mix(in srgb, var(--reader-ink) 4%, var(--reader-paper));
+	--w-sink: color-mix(in srgb, var(--reader-ink) 5%, var(--reader-paper));
+	--w-accent: var(--reader-link);
+	--w-on-accent: var(--reader-paper);
+	--w-online: var(--flow-paper-online);
+	--w-warn: var(--flow-paper-warn);
+	--w-seal: var(--flow-paper-seal);
+	break-inside: avoid;
+}
+/* Paper and Night have green for a first colour already, so the second thing that travels is amber there. */
+.reader-shell:not([data-reader-theme='sepia'], [data-reader-theme='wabi']) .flow-place {
+	--flow-second: var(--w-warn);
+	--flow-fourth: var(--w-online);
+}
+.reader-shell[data-reader-theme='sepia'] .flow-place {
+	--flow-second: var(--w-online);
+	--flow-fourth: var(--w-warn);
+}

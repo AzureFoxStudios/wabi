@@ -40,6 +40,7 @@
   import { confirmAction } from '$lib/confirm';
   import { inkFor } from '$lib/theme/identity';
   import { conversationMatches } from '$lib/dm/dmConversationCopy';
+  import { leaveRow } from '$lib/dm/leaveConversation';
   import type { MenuEntry } from '$lib/components/context-menu/ContextMenu.svelte';
   import Icon from '$lib/components/ui/Icon.svelte';
   import Menu from '$lib/components/ui/Menu.svelte';
@@ -223,7 +224,8 @@
         { id: 'open-center', label: $_('dm_hub.open_center'), icon: 'expand', onSelect: () => openInCenter(contextMenuChannel!) },
         { id: 'open-side', label: $_('dm_hub.open_side'), icon: 'sidebarRight', onSelect: () => openInSidePanel(contextMenuChannel!) },
         ...(canOpenDetachedPanel() ? [{ id: 'open-window', label: $_('dm_hub.open_window'), icon: 'externalLink' as const, onSelect: () => { const channel = contextMenuChannel!; void openChannelWindow({ id: channel.id, name: conversationLabel(channel, $_) }); } }] : []),
-        { id: 'pin-toggle', label: pinnedDmSet.has(contextMenuChannel.id) ? $_('dm.unpin') : $_('dm.pin'), icon: 'pin', onSelect: () => togglePinnedDm(contextMenuChannel!.id) }
+        { id: 'pin-toggle', label: pinnedDmSet.has(contextMenuChannel.id) ? $_('dm.unpin') : $_('dm.pin'), icon: 'pin', onSelect: () => togglePinnedDm(contextMenuChannel!.id) },
+        leaveRow(contextMenuChannel, $_)
       ]
     : [];
 

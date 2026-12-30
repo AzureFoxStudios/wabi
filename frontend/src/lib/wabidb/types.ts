@@ -15,9 +15,11 @@ export interface WabiDB {
 	listQueue(filter?: QueueFilter): Promise<QueuedAction[]>;
 	markSynced(actionId: string): Promise<void>;
 	markFailed(actionId: string, error: string, retryable?: boolean, reason?: string): Promise<void>;
-	claimMessage(actionId: string): Promise<boolean>;
+	claimMessage(actionId: string, sentTo?: string): Promise<boolean>;
 	releaseMessage(actionId: string): Promise<void>;
-	noteAttempt(payload: MessagePayload): Promise<void>;
+	noteAttempt(payload: MessagePayload, sentTo?: string, unwritten?: boolean): Promise<void>;
+	noteSentTo(clientMessageId: string, sentTo: string): Promise<void>;
+	signedOut(server: string): Promise<void>;
 	keepEdit(payload: EditPayload, was: string[] | undefined, attempted: boolean): Promise<void>;
 	settleEdit(payload: EditPayload, refused?: { error: string; reason?: string }): Promise<void>;
 	takeMessage(channelId: string, clientMessageId: string, options?: { onlyWaiting?: boolean }): Promise<QueuedAction | null>;
@@ -79,8 +81,12 @@ export interface QueuedAction {
 	retryable?: boolean;
 	/** Local cancellation scope, never proof of server authorization. */
 	authority?: { realm: string; membershipRevision?: string };
-	/** A durable send attempt is never automatically repeated without server idempotency. */
+	/** When it was first sent. */
 	attemptedAt?: number;
+	/** The server it went to, if that one recognises a message it already has. Without it, it never goes again by itself (`mayGoAgain`). */
+	sentTo?: string;
+	/** Said in a live room, where nothing is saved: it stays in the memory of this page. */
+	unwritten?: boolean;
 	/** A classified rejection is stronger evidence than a missing reply. */
 	deliveryOutcome?: 'rejected' | 'unknown';
 	/** Why it was not sent, as a code: whoever reads it gets the words in their language (limitRefusal.ts). */

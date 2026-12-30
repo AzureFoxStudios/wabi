@@ -4,6 +4,7 @@
 	import type { LoreFileInfo } from '$lib/api/lore';
 	import { LoreConflictError, downloadLoreFileText, getSignedLoreUrl, saveLoreFileContent } from '$lib/api/lore';
 	import { renderLoreDocument } from '$lib/lore/documentMarkdown';
+	import { flowMaps } from '$lib/flow/show';
 	import { formatBytes, SelectionEpoch } from '$lib/lore/workspacePresentation';
 	import { isMarkdownPath } from '$lib/lore/readmeDefault';
 	import { EditorState, RangeSetBuilder, type Extension } from '@codemirror/state';
@@ -211,7 +212,7 @@
 		{#if loading}<span class="sr-only" role="status">{$_('lore_viewer.loading_file')}</span>
 		{:else if mediaUrl}<div class="viewer-image"><img src={mediaUrl} alt={filePath} /></div>
 		{:else if source === null}<div class="viewer-empty"><EmptyState icon="file" as="h3" title={$_('lore_viewer.preview_unavailable')} text={$_('lore_viewer.preview_download_body')} action={$_('lore_project.download_file')} onaction={() => void download()} /></div>
-		{:else if mode === 'read' && readable}<article class="lore-document">{@html renderLoreDocument(source)}</article>
+		{:else if mode === 'read' && readable}<article class="lore-document" use:flowMaps={{ html: source, mode: 'page' }}>{@html renderLoreDocument(source)}</article>
 		{:else}<div class="viewer-editor" bind:this={host}></div>{/if}
 	</div>
 </section>

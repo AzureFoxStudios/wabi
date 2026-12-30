@@ -15,7 +15,7 @@ import { currentUser } from './presenceStore';
 import { groupMembership } from './groupAccess';
 import { authSessionGeneration, getGuestSessionId, onAuthSessionCleared } from './authSession';
 import { getServerUrl, normalizeServerUrl } from './serverUrl';
-import { messageDeliveries } from './messageDelivery';
+import { messageDeliveries, PATIENT_RECEIPT_MS, serverKnowsRepeats, type MessageReceiptKey } from './messageDelivery';
 import { MESSAGE_QUEUE_OWNERSHIP_ERROR } from './wabidb/queue/groupPolicy';
 import { sendRefusalText } from './limitRefusal';
 import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, prepareIncomingE2eeMessage } from './e2ee';
@@ -389,22 +389,23 @@ export async function sendMessage(
 	}
 
 	_trackMessageDelivery(sock!, channelId, clientMessageId);
-	try {
-		sock!.emit('message', payload);
-	} catch {
-		messageDeliveries.unconfirm(sock!, { channelId, clientMessageId });
-		return { ok: false, reason: 'no_socket' };
-	}
-	// Written down while it is on its way, never before: a slow disk must not hold a message up.
-	void later?.noteAttempt(payload).catch((error) => console.warn('[queue] Could not keep what is being sent', error));
-	return { ok: true, clientMessageId };
+	let left = true;
+	try { sock!.emit('message', payload); } catch { left = false; }
+	// Written down while it is on its way, never before: a slow disk must not hold a message up. What is said in a live room stays in memory.
+	const sentTo = serverKnowsRepeats(sock!) || undefined;
+	const noted = notKept === 'later_off' ? undefined : db?.noteAttempt(payload, sentTo, notKept === 'live_offline');
+	noted?.catch((error) => console.warn('[queue] Could not keep what is being sent', error));
+	if (left) return { ok: true, clientMessageId };
+	messageDeliveries.unconfirm(sock!, { channelId, clientMessageId });
+	// One that goes again by itself must not wait in the message box as well.
+	return noted && sentTo ? { ok: true, clientMessageId } : { ok: false, reason: 'no_socket' };
 }
 
 /** On its way, and nobody has answered: whether it arrived is being found out. */
 export const NO_ANSWER_YET = { deliveryState: 'sending', deliveryOutcome: 'unknown', deliveryError: undefined } satisfies Partial<Message>;
 
 /** Finds out what became of a message without an answer. Set by unsentMessages.ts, which imports this module. */
-let lookFor: (channelId: string, sock: object) => void = () => {};
+let lookFor: (message: MessageReceiptKey, sock: object) => void = () => {};
 export function whenUnanswered(look: typeof lookFor): void { lookFor = look; }
 
 /** The server answers in time, or whether the message arrived has to be found out. */
@@ -419,9 +420,9 @@ export function _trackMessageDelivery(sock: object, channelId: string, clientMes
 		if (sessionCurrent && normalizeServerUrl(getServerUrl()) === server && groupMembership.realm() === realm &&
 			getGuestSessionId() === guest && (!lease || groupMembership.current(lease))) {
 			updateOptimisticMessage(channelId, m => m.clientMessageId === clientMessageId && m.deliveryState === 'sending', NO_ANSWER_YET);
-			lookFor(channelId, sock);
+			lookFor({ channelId, clientMessageId }, sock);
 		}
-	}, () => unsubscribe());
+	}, () => unsubscribe(), serverKnowsRepeats(sock) ? PATIENT_RECEIPT_MS : undefined);
 	unsubscribe = onAuthSessionCleared(clearedServer => {
 		if (normalizeServerUrl(clearedServer) === server) { sessionCurrent = false; cancel(); }
 	});

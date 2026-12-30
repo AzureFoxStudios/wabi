@@ -24,6 +24,8 @@ export class QueueManager {
 	private otherTabs: BroadcastChannel | null = null;
 	/** Attempts still being written down: their answer can be faster than the disk. */
 	private noting = new Map<string, Promise<void>>();
+	/** What must never be written down, by its key. It goes with this page, and no other tab knows of it. */
+	private unwritten = new Map<string, QueuedAction>();
 
 	constructor() {
 		this.db = new QueueDB();
@@ -80,15 +82,40 @@ export class QueueManager {
 		return { ...action, authority: realm ? { realm, membershipRevision: revision } : undefined };
 	}
 
-	/** A message that leaves over a live connection right now. It stays here until the server has it. */
-	async noteAttempt(payload: MessagePayload): Promise<void> {
-		await this.note({ scopeId: 'corechat', type: 'send-message', payload });
+	/** On the disk, or in the memory of this page alone. */
+	private async put(record: QueuedAction): Promise<void> {
+		const key = `${record.scopeId}:${record.id}`;
+		if (record.unwritten) this.unwritten.set(key, record);
+		else await this.db.put(key, record);
+	}
+	private async update(key: string, how: (current: QueuedAction) => QueuedAction | null): Promise<boolean> {
+		const held = this.unwritten.get(key);
+		if (!held) return this.db.updateAction(key, how);
+		const next = how(held);
+		if (next) this.unwritten.set(key, next);
+		return next !== null;
+	}
+	private async take(key: string, expected: (current: QueuedAction) => boolean): Promise<QueuedAction | null> {
+		const held = this.unwritten.get(key);
+		if (!held) return this.db.takeAction(key, expected);
+		return expected(held) && this.unwritten.delete(key) ? held : null;
+	}
+
+	/** A message that leaves over a live connection right now. It stays here until the server has it. `sentTo`, `unwritten`: see QueuedAction. */
+	async noteAttempt(payload: MessagePayload, sentTo?: string, unwritten?: boolean): Promise<void> {
+		await this.note({ scopeId: 'corechat', type: 'send-message', payload, sentTo, unwritten });
+	}
+	/** One that left before the server had said what it can do. */
+	async noteSentTo(clientMessageId: string, sentTo: string): Promise<void> {
+		await this.noting.get(clientMessageId)?.catch(() => {});
+		const key = await this.keyOf(clientMessageId);
+		if (key && await this.update(key, current => current.attemptedAt === undefined || current.sentTo ? null : { ...current, sentTo })) this.changed();
 	}
 	private async note(action: NewAction): Promise<void> {
 		const owned = this.owned({ ...action, attemptedAt: Date.now() });
 		const id = nameOf(action);
 		if (!owned.authority || !id) return;
-		const noted = this.db.put(`${action.scopeId}:${id}`, this._serialize(owned, id));
+		const noted = this.put(this._serialize(owned, id));
 		this.noting.set(id, noted);
 		try { await noted; } finally { if (this.noting.get(id) === noted) this.noting.delete(id); }
 		this.changed();
@@ -114,14 +141,14 @@ export class QueueManager {
 			if (!matches(item)) continue;
 			const key = `${item.scopeId}:${item.id}`;
 			settled = (refused
-				? await this.db.updateAction(key, current => matches(current) ? { ...current, ...refused, status: 'failed', deliveryOutcome: 'rejected', retryable: false } : null)
-				: Boolean(await this.db.takeAction(key, matches))) || settled;
+				? await this.update(key, current => matches(current) ? { ...current, ...refused, status: 'failed', deliveryOutcome: 'rejected', retryable: false } : null)
+				: Boolean(await this.take(key, matches))) || settled;
 		}
 		if (settled) this.changed();
 	}
 
 	async listQueue(filter?: QueueFilter): Promise<QueuedAction[]> {
-		const all = await this.db.getAll();
+		const all = [...await this.db.getAll(), ...this.unwritten.values()];
 		let results = all.filter((item): item is QueuedAction =>
 			this._isQueuedAction(item),
 		);
@@ -147,14 +174,14 @@ export class QueueManager {
 	async markFailed(actionId: string, error: string, retryable = true, reason?: string): Promise<void> {
 		const key = await this.keyOf(actionId);
 		if (!key) return;
-		await this.db.updateAction(key, current => current.status === 'synced' ? null :
+		await this.update(key, current => current.status === 'synced' ? null :
 			({ ...current, status: 'failed', error, retryable, reason }));
 		this.changed();
 	}
 
-	async claimMessage(actionId: string): Promise<boolean> {
+	async claimMessage(actionId: string, sentTo?: string): Promise<boolean> {
 		const key = await this.keyOf(actionId);
-		const claimed = key !== null && await this.db.updateAction(key, current => isWaiting(current) ? { ...current, attemptedAt: Date.now() } : null);
+		const claimed = key !== null && await this.update(key, current => isWaiting(current) ? { ...current, attemptedAt: Date.now(), sentTo } : null);
 		if (claimed) this.changed();
 		return claimed;
 	}
@@ -162,7 +189,7 @@ export class QueueManager {
 	/** The line was gone between the claim and the sending. Nothing has left this device, so it waits again. */
 	async releaseMessage(actionId: string): Promise<void> {
 		const key = await this.keyOf(actionId);
-		if (key && await this.db.updateAction(key, current => current.status === 'pending' ? { ...current, attemptedAt: undefined } : null)) this.changed();
+		if (key && await this.update(key, current => current.status === 'pending' ? { ...current, attemptedAt: undefined, sentTo: undefined } : null)) this.changed();
 	}
 
 	/** Its writer takes it back. `onlyWaiting`: not when it may be on its way already. */
@@ -174,7 +201,7 @@ export class QueueManager {
 			const payload = item.payload as Partial<MessagePayload> | null;
 			if (!MESSAGE_QUEUE_ACTIONS.has(item.type) || !realm || item.authority?.realm !== realm ||
 				payload?.channelId !== channelId || payload.clientMessageId !== clientMessageId) continue;
-			const taken = await this.db.takeAction(`${item.scopeId}:${item.id}`, current => !onlyWaiting || isWaiting(current));
+			const taken = await this.take(`${item.scopeId}:${item.id}`, current => !onlyWaiting || isWaiting(current));
 			if (taken) this.changed();
 			return taken;
 		}
@@ -183,7 +210,19 @@ export class QueueManager {
 
 	/** One that was taken out goes back as it was. */
 	async putBack(action: QueuedAction): Promise<void> {
-		await this.db.put(`${action.scopeId}:${action.id}`, action);
+		await this.put(action);
+		this.changed();
+	}
+
+	/** Whoever signs out takes nothing along: what was on its way does not go again by itself at the next sign-in, and nothing said in a live room is left. */
+	async signedOut(server: string): Promise<void> {
+		await Promise.allSettled(this.noting.values());
+		for (const item of await this.listQueue()) {
+			if (!item.authority || JSON.parse(item.authority.realm)[0] !== server) continue;
+			const key = `${item.scopeId}:${item.id}`;
+			if (item.unwritten) this.unwritten.delete(key);
+			else if (item.sentTo) await this.update(key, current => ({ ...current, sentTo: undefined }));
+		}
 		this.changed();
 	}
 
@@ -207,8 +246,8 @@ export class QueueManager {
 			if (!matches(item)) continue;
 			const key = `${item.scopeId}:${item.id}`;
 			// The server has it. Gone from here, no later word about it can bring it back.
-			if (result.status === 'synced') settled = Boolean(await this.db.takeAction(key, matches)) || settled;
-			else settled = await this.db.updateAction(key, current => {
+			if (result.status === 'synced') settled = Boolean(await this.take(key, matches)) || settled;
+			else settled = await this.update(key, current => {
 				if (!matches(current) || current.status === 'synced') return null;
 				// A late timeout must not replace a correlated rejection.
 				if (current.status !== 'pending' && !(current.deliveryOutcome === 'unknown' && result.outcome === 'rejected')) return null;
@@ -241,13 +280,9 @@ export class QueueManager {
 	}
 
 	async clearScope(scopeId: string): Promise<void> {
-		const all = await this.db.getAll();
-		for (const item of all) {
-			if (!this._isQueuedAction(item)) continue;
-			if (item.scopeId === scopeId) {
-				const key = `${item.scopeId}:${item.id}`;
-				await this.db.delete(key);
-			}
+		for (const item of await this.listQueue({ scopeId })) {
+			const key = `${item.scopeId}:${item.id}`;
+			if (!this.unwritten.delete(key)) await this.db.delete(key);
 		}
 		this.changed();
 	}

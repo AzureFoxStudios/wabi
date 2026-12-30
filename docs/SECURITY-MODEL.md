@@ -1067,6 +1067,15 @@ with a new token pair that continues the caller's sign-in; every other session i
 still cut off. When guest access closes, every guest account gets the account
 cut-off and a guest refresh answers 401.
 
+One exception, since 30 December 2026 (`lost_renewals.rs`): when the answer to a renewal got lost on
+the way, the device only has the spent token. For 24 hours from the moment it was spent, or until it expires
+if that is sooner, the server renews with it again, as long as nobody has used either half of the pair it sent. Both halves are
+revoked in the same write, so of the pairs sent for one spent token never more than one works. Once either was used, the rule above
+holds. This is kept in memory, for the last 16 unused renewals of an account: after a restart, or above
+that number, the rule above holds until the next renewal. The price, accepted by the owner: whoever
+holds a copy of the spent token can renew in that time too, until the device or somebody else uses
+what the server sent. Then the next one who comes with a spent token ends the sign-in for both.
+
 Push (in `main` since 24 December 2026): a Web Push record in `web_push.json` remembers the session
 that registered it. Nothing is sent while the account is banned, switched off or
 missing, and a record whose session was cut off (account sign-out, staff reset,
@@ -1932,7 +1941,13 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   in `socketio/media_reactions_signaling.rs`): its file name, size, the
   sender's account and name, and the connection details with network
   addresses go only to the recipient's account room `user-<id>`, which staff
-  cannot join. The server does not store them, list them, or show them to
+  cannot join. So the recipient's app gets the sender's addresses with the
+  offer, before they have answered; the sender's app gets theirs only with the
+  yes. The app puts the file name into the offer only when the server
+  can read that chat anyway, and where somebody had to choose that, only when
+  the sender has chosen it too; in every other private chat the offer says `file`,
+  and the name goes from device to device with the file. The server does not
+  store them, list them, or show them to
   staff in the app; the test reads the decoded WabiDB event log and scans
   the plaintext read model and uploads (`realtime_security_contract.rs`
   `direct_transfer_offers_reach_only_the_recipient_not_staff`). At the default

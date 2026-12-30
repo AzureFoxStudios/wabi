@@ -127,6 +127,8 @@ declare global {
 		 */
 		__wabiFetchApp?: (tell?: (here: number, all: number) => void) => Promise<unknown>;
 		__wabiFetchText?: () => Promise<unknown>;
+		/** The same for what plays a flow map, or also for the windows that make and send one. */
+		__wabiFetchFlow?: (windows?: boolean) => Promise<unknown>;
 		/** Done when the stylesheets of the page are here: the start screen does not wait for them. */
 		__wabiLook?: () => Promise<unknown>;
 		__enterReconnectMode?: () => void;

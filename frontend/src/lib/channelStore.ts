@@ -12,19 +12,21 @@ import { getWabiDB } from '$lib/wabidb';
 import { createChannelApi, deleteChannelApi } from './api';
 import type { NewRoomAccess } from './api/types';
 import { ensureChannelMembership } from './api/channelAccess';
+import { API_TIMEOUT_MS } from './apiRequest';
+import { notReached } from './channelMembership';
 import { getAuthToken, getStoredDbUserId, getStoredUsername, authSessionGeneration, onAuthSessionCleared } from './authSession';
 import { getServerUrl } from './serverUrl';
 import { accountPreferenceKey } from './openingSurfacePreference';
 import { showToast } from './toast';
 import { _ } from './i18n';
 import { sharedReorderBatch } from './channelReorder';
+import { markNotOpened } from './roomsNotOpened';
 import { captureGroupAccess, groupMembership } from './groupAccess';
 import { holdsChat, isLiveRoom } from './channelTypes';
 import { insideRoom, roomsInView } from './historyRuns';
 import { centerDmChannelId, selectedDmChannelId } from './layoutStoreStates';
 import { parseRetentionTimeline } from './messageRetentionTimeline';
 import { roomRetention } from './retentionDisplay';
-import { noAnswer } from './signingIn';
 
 export const channels = writable<Channel[]>([]);
 export const pinnedChannels = writable<Channel[]>([]);
@@ -159,8 +161,8 @@ export function atLiveDoor(channelId: string): boolean {
 
 /** Questions about a room that the server answers only to its members, and that wait for this person to be one. */
 const untilLetIn = new Map<string, (() => void)[]>();
-async function becomeMember(channelId: string): Promise<void> {
-	await ensureChannelMembership(channelId);
+async function becomeMember(channelId: string, timeoutMs?: number): Promise<void> {
+	await ensureChannelMembership(channelId, timeoutMs);
 	const waiting = untilLetIn.get(channelId) ?? [];
 	untilLetIn.delete(channelId);
 	for (const goOn of waiting) goOn();
@@ -185,29 +187,30 @@ export async function enterForBoard(channelId: string): Promise<void> {
 }
 
 interface Refusal {
-	why: string;
-	/** Nobody said no. The server did not get to it, as in the moment when everybody comes back to it. */
+	why: unknown;
+	/** Nobody said no. The answer got lost, or the server did not get to it, as in the moment when everybody comes back to it. */
 	later: boolean;
 }
 
 /** One question. Null: this person is in, or it is not for this connection to ask any more. */
-async function askToJoin(channelId: string): Promise<Refusal | null> {
+async function askToJoin(channelId: string, timeoutMs: number): Promise<Refusal | null> {
 	const sock = getSocket();
 	if (!sock || !channelId || atLiveDoor(channelId)) return null;
 	const socketId = sock.id;
 	let hasAccess: () => boolean;
 	try { hasAccess = captureGroupAccess(channelId); }
-	catch { return { why: 'You no longer have access to this group', later: false }; }
+	catch { return { why: new Error('You no longer have access to this group'), later: false }; }
 	try {
-		await becomeMember(channelId);
-		if (hasAccess() && getSocket() === sock && (!socketId || sock.id === socketId)) sock.emit('join-channel', channelId);
+		await becomeMember(channelId, timeoutMs);
+		if (hasAccess() && getSocket() === sock && (!socketId || sock.id === socketId)) {
+			markNotOpened(channelId, false);
+			sock.emit('join-channel', channelId);
+		}
 		return null;
-	} catch (error) {
+	} catch (why) {
+		const later = notReached(why);
 		// The line went down on the way: the room says so itself, and is asked for again when it is back.
-		if (getSocket() !== sock || sock.id !== socketId || (noAnswer(error) && sock.connected === false)) return null;
-		const status = (error as { status?: number })?.status ?? 0;
-		const later = noAnswer(error) || status === 401 || status === 429 || status >= 500;
-		return { later, why: later ? get(_)('messages.room_no_answer') : error instanceof Error ? error.message : 'Could not open channel' };
+		return getSocket() !== sock || sock.id !== socketId || (later && sock.connected === false) ? null : { why, later };
 	}
 }
 
@@ -236,22 +239,39 @@ export async function joinChannel(channelId: string, once = false): Promise<bool
 	const socketId = sock?.id;
 	const mine = {};
 	const began = Date.now();
+	const wasListed = Boolean(getChannelById(channelId));
+	/** Deleted or closed meanwhile: nobody wants it any more, and nobody has to hear about it. */
+	const gone = () => wasListed && !getChannelById(channelId);
 	const onScreen = () => roomsOnScreen().includes(channelId);
-	const wanted = () => asking.get(channelId) === mine && getSocket() === sock && sock?.id === socketId && (onScreen() || words.wait(channelId));
+	const wanted = () => asking.get(channelId) === mine && getSocket() === sock && sock?.id === socketId && !gone() && (onScreen() || words.wait(channelId));
 	asking.set(channelId, mine);
+	if (sock) markNotOpened(channelId, false);
 	try {
 		let said = false;
-		for (let pause = askingAgain.first; ; pause = Math.min(pause * 2, askingAgain.longest)) {
-			const refusal = await askToJoin(channelId);
+		// A line that is too slow for the first try gets twice the time after that.
+		for (let pause = askingAgain.first, time = API_TIMEOUT_MS; ; pause = Math.min(pause * 2, askingAgain.longest), time = 2 * API_TIMEOUT_MS) {
+			const refusal = await askToJoin(channelId, time);
 			if (!refusal) return true;
-			if (!refusal.later) words.noWay(channelId);
-			if (once || !refusal.later) { showToast(refusal.why, 'error'); return false; }
+			if (!refusal.later || gone()) words.noWay(channelId);
+			if (gone()) return true;
+			if (once || !refusal.later) {
+				markNotOpened(channelId);
+				showToast(refusal.later ? get(_)('messages.room_no_answer') : refusal.why instanceof Error ? refusal.why.message : 'Could not open channel', 'error');
+				return false;
+			}
 			if (!wanted()) return true;
-			if (!said && onScreen() && Date.now() - began >= askingAgain.say) { said = true; showToast(get(_)('messages.room_behind'), 'warning'); }
+			if (!said && onScreen() && Date.now() - began >= askingAgain.say) { said = true; void sayBehind(channelId); }
 			await new Promise((goOn) => setTimeout(goOn, pause * (1 + Math.random() / 4)));
 			if (!wanted()) return true;
 		}
 	} finally { if (asking.get(channelId) === mine) asking.delete(channelId); }
+}
+
+/** A room with nothing on screen says it itself (ChatMessagesPane). One that shows messages looks as if they were all. */
+async function sayBehind(channelId: string): Promise<void> {
+	markNotOpened(channelId);
+	const { channelHasMoreHistory } = await import('./messagePagination');
+	if (get(channelHasMoreHistory)[channelId] !== undefined) showToast(get(_)('messages.room_behind'), 'warning');
 }
 
 export function switchChannel(channelId: string): void {
@@ -419,7 +439,7 @@ function askRetention(channelId: string, change?: string): Promise<Response> {
 		...(change ? { method: 'PUT', body: JSON.stringify({ retention: change }) } : {}),
 		credentials: 'include',
 		headers: change ? { ...headers, 'Content-Type': 'application/json' } : headers,
-		signal: AbortSignal.timeout(30_000)
+		signal: AbortSignal.timeout?.(30_000)
 	});
 }
 
@@ -467,7 +487,7 @@ async function changeLifetime(channelId: string, value: string | number | null):
 		channels.update((list) => list.map((ch) => ch.id === channelId ? { ...ch, autoDeleteAfter: held as Channel['autoDeleteAfter'] } : ch));
 		if (answer === 'unknown' && held !== undefined) answer = roomRetention({ autoDeleteAfter: held }) === roomRetention({ autoDeleteAfter: value }) ? 'saved' : 'not saved';
 	}
-	if (answer !== 'saved') showToast(get(_)(answer === 'unknown' ? 'dmconv.lifetime_unknown' : 'file_offers.save_error'), 'error');
+	if (answer !== 'saved') showToast(get(_)(answer === 'unknown' ? 'messages.time_unknown' : 'messages.time_not_saved'), 'error');
 	return answer === 'saved';
 }
 

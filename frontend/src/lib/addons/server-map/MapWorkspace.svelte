@@ -7,6 +7,7 @@
 	import { currentUser } from '$lib/socket';
 	import { getAuthToken } from '$lib/authSession';
 	import { getServerUrl } from '$lib/serverUrl';
+	import { withoutPlace } from '$lib/privacy/photoPlace';
 	import {
 		buildMapEmbedUrl,
 		buildMapExternalUrl,
@@ -534,6 +535,13 @@
 		seedEditorFromPlace(activePlace);
 	}
 
+	/** Editing and deleting work on the place that is open: from the list it is opened first. */
+	async function onPlace(place: PlaceRecord | undefined, act: () => Promise<void>): Promise<void> {
+		if (place && place.id !== activePlace?.id) await selectPlace(place);
+		await tick();
+		if (!place || activePlace?.id === place.id) await act();
+	}
+
 	async function startQuickMapUpload(): Promise<void> {
 		if (!canManagePlaces) return;
 		if (editorMode === 'view') {
@@ -772,8 +780,7 @@
 	}
 
 	async function uploadMapImage(file: File): Promise<void> {
-		const token = getAuthToken();
-		if (!token) {
+		if (!getAuthToken()) {
 			loadError = $_('map.err_login_upload');
 			return;
 		}
@@ -781,11 +788,11 @@
 		loadError = '';
 		try {
 			const formData = new FormData();
-			formData.append('file', file);
+			formData.append('file', await withoutPlace(file));
 			const response = await fetch(`${getServerUrl()}/api/upload`, {
 				method: 'POST',
 				headers: {
-					Authorization: `Bearer ${token}`
+					Authorization: `Bearer ${getAuthToken()}`
 				},
 				body: formData
 			});
@@ -846,7 +853,8 @@
 		on:refresh={() => void hydrateWorkspace()}
 		on:searchChange={(event) => (searchQuery = event.detail)}
 		on:newPlace={beginNewPlace}
-		on:editPlace={beginEditingCurrentPlace}
+		on:editPlace={(event) => void onPlace(event.detail, beginEditingCurrentPlace)}
+		on:deletePlace={(event) => void onPlace(event.detail, deleteCurrentPlaceRecord)}
 		on:selectPlace={(event) => void selectPlace(event.detail)}
 	/>
 	</div>

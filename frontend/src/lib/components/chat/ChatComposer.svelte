@@ -43,8 +43,10 @@ import type { MediaAlbum } from '$lib/api';
 	import { outgoingWords } from './outgoingWords';
 	import { orchestrateUpload } from './uploadOrchestrator';
 	import { uploadFailureText } from './uploadFailure';
+	import { NotSent } from '$lib/privacy/photoPlace';
 	import { createArrivalRun } from '$lib/uploadArrival/run';
 	import { mayGetSmallCopy } from './smallCopy';
+	import { makeFlowIn } from '$lib/flow/make';
 	import { sharedIntoRoom, takeSharedIntoRoom, type SharedIntoRoom } from '$lib/share/sharedIntoRoom';
 	import { isAndroidApp, pickAndroidMedia } from '$lib/share/androidShare';
 	import VideoCompressionController from './VideoCompressionController.svelte';
@@ -54,6 +56,7 @@ import type { MediaAlbum } from '$lib/api';
 	import Menu from '../ui/Menu.svelte';
 	import Tooltip from '../ui/Tooltip.svelte';
 	import PrivacyBadge from '../PrivacyBadge.svelte';
+	import { directFileRow, pickDirectFiles } from '$lib/directFileSend';
 	import type { MenuEntry } from '../context-menu/ContextMenu.svelte';
 	import { stageAiNotice, stagePrivacySummary } from './ChatHeader.svelte';
 	import { cachedE2eeStatus, refreshE2eeStatus } from '$lib/dm/dmE2eeState';
@@ -137,6 +140,7 @@ import type { MediaAlbum } from '$lib/api';
 	let textareaElement: HTMLTextAreaElement = $state();
 	let fileInput: HTMLInputElement = $state();
 	let mediaInput: HTMLInputElement = $state();
+	let directInput: HTMLInputElement = $state();
 	let typingTimeout: number;
 	let lastTypingEmit = 0;
 	let showEmojiPicker = $state(false);
@@ -305,6 +309,7 @@ import type { MediaAlbum } from '$lib/api';
 	}
 	const attachItems = $derived.by<MenuEntry[]>(() => {
 		const items: MenuEntry[] = [{ id: 'file', label: $_('chat.compose.upload_file'), icon: 'upload', onSelect: () => fileInput?.click() }];
+		if (roomChannel?.type === 'dm') items.push(...$directFileRow(getDMOtherUser(roomChannel, $currentUser, $userLookup), (person) => pickDirectFiles(person, { input: directInput, room: draftChannel, privacy: () => privacyStateFor(privacyInput), upload: addPickedFiles })));
 		// On a phone, pictures and videos first, in the phone's own picker: a grid, several at once, no permission.
 		if ($isMobile) items.unshift({ id: 'gallery', label: $_('chat.compose.photos_videos'), icon: 'image', onSelect: () => void openGallery() });
 		if (canCapture) {
@@ -314,6 +319,7 @@ import type { MediaAlbum } from '$lib/api';
 		// Phones have no emoji key in the field (the keyboard has emoji); the picker's GIFs stay here.
 		// Opened after the click that chose it, so the outside-click close does not catch that click.
 		if ($isMobile) items.push({ id: 'emoji', label: $_('chat.compose.add_emoji'), icon: 'smile', onSelect: () => { setTimeout(openEmojiPicker, 0); } });
+		if (!editingMessage) items.push({ id: 'flow', label: $_('flow.map'), icon: 'flow', onSelect: addFlowMap });
 		if (offersPayment) {
 			items.push({ id: 'payment-sep', type: 'separator' });
 			items.push({ id: 'payment', label: $_('chat_composer.create_payment_request'), icon: 'transfers', onSelect: () => onOpenPaymentSheet() });
@@ -326,6 +332,7 @@ import type { MediaAlbum } from '$lib/api';
 		showMediaMenu = false;
 		ensureEmojiPickerLoaded();
 	}
+	function addFlowMap(): void { makeFlowIn(textareaElement, (text) => { messageInput = text; syncComposerEntities(); }); }
 	let composerCharCounterWarn = $derived(composerInputMaxLength > 0 && composerCharCount / composerInputMaxLength >= 0.9);
 	let gifCaptionDraftLength = $derived(gifCaptionInput.trim().length);
 	let gifCaptionDraftWarn = $derived(gifCaptionDraftLength > 0 && gifCaptionDraftLength / MAX_GIF_CAPTION_LENGTH >= 0.9);
@@ -867,7 +874,7 @@ import type { MediaAlbum } from '$lib/api';
 			} finally { transaction.finish(); recheckRoomPrivacy(); }
 		} catch (error) {
 			if (!operationCurrent()) { /* the editor left: its upload ends without a word */ }
-			else if (stop.signal.aborted) { showToast($_('chat_composer.upload_stopped'), 'info'); if (!$isMobile) textareaElement?.focus(); }
+			else if (stop.signal.aborted || error instanceof NotSent) { showToast($_('chat_composer.upload_stopped'), 'info'); if (!$isMobile) textareaElement?.focus(); }
 			else { console.error('Upload error:', error); showToast(uploadFailureText(error), 'error'); }
 		} finally { isUploading = false; goingUp = []; uploadStop = null; uploadStopState = 'none'; uploadStatusLabel = ''; uploadProgress = 0; arrival.over(); }
 	}
@@ -1020,6 +1027,7 @@ import type { MediaAlbum } from '$lib/api';
 			{/if}
 		</div>
 		<input type="file" bind:this={fileInput} onchange={handleFileSelect} multiple hidden />
+		{#if roomChannel?.type === 'dm'}<input type="file" bind:this={directInput} multiple hidden />{/if}
 		<input type="file" bind:this={mediaInput} accept="image/*,video/*" onchange={handleFileSelect} multiple hidden data-media-input />
 		{#if commandSlow}<div class="composer__notice" role="status"><Icon name="clock" size={14} /><span>{$_('common.loading')}</span></div>{/if}
 		{#if sendCooldownMessage}<div class="composer__notice" role="status" aria-live="polite"><Icon name="clock" size={14} /><span>{sendCooldownMessage}</span></div>{/if}

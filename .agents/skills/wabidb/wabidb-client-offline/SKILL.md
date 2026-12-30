@@ -119,7 +119,7 @@ key; old unowned hints remain untouched and are not adopted. Upload work recheck
 its captured editor/realm/group before continuing after awaits.
 
 Records contain `id/type/scopeId/status/createdAt/payload` plus optional
-`retriedAt/error/retryable/authority/attemptedAt/deliveryOutcome/reason/was`. These are client IndexedDB
+`retriedAt/error/retryable/authority/attemptedAt/sentTo/deliveryOutcome/reason/was`. These are client IndexedDB
 records, not Rust postcard records. `reason` is a code; its words come from `limitRefusal.ts`
 (`delivery.why_*`), so a reason kept here is read in the language of today. Preserve `key: scopeId + ':' + id` on every
 write: passing a separate put argument does not satisfy an inline keyPath.
@@ -130,11 +130,8 @@ Resolve writes on **transaction completion**, not request success.
 For what waited, persist `attemptedAt` BEFORE emit, then recheck the socket and group
 access; if the line went in between, `releaseMessage` lets it wait again. What leaves
 over a live connection is noted right after the emit (`noteAttempt`), never before:
-a slow disk must not hold a message up. A receipt waits for that note.
-
-A crash/lost reply may leave an uncertain attempt. Never automatically replay it:
-the server currently echoes clientMessageId but does not use it as a durable
-deduplication key.
+a slow disk must not hold a message up. A receipt waits for that note. No message leaves
+the queue before `init`, because nobody knows the server until then.
 
 A chat message leaves the queue only after a complete `message-accepted` (or when its
 room comes from the server with it), via concrete
@@ -145,14 +142,28 @@ a delivered message stays on the device. Never settle by a bare client ID or ado
 unowned legacy chat rows; retain those as non-retryable failures. New chat enqueue
 requires an account realm.
 
-Nothing said in a live room is ever written down, and nothing at all while "Send chat
-messages later" is off: `_whyNotKept` in `messageStore.ts` says which, before every
-write. Without a line such a message is refused at once and stays in its field.
+Nothing said in a live room is ever written to disk, and nothing at all is kept while
+"Send chat messages later" is off: `_whyNotKept` in `messageStore.ts` says which, before
+every write. Without a line such a message is refused at once and stays in its field. One
+that left in a live room is noted in the memory of the page (`unwritten`), until its answer.
 
 ### An attempt without an answer
 
-`unsentMessages.ts` owns this. The row says that Wabi is checking. After a reconnect the
-room comes by itself; a line that stands and gives no answer is asked for the room, once.
+`unsentMessages.ts` owns this. The row says that Wabi is checking.
+
+**A server that knows repeats gets it again.** Since January 2027 the server derives a
+message's id from writer, room, `clientMessageId` and text, so it knows one it already has
+(`message_repeats.rs`) and says so in `init` (`knowsRepeats`, another value after each
+start). An attempt goes again by itself only when `mayGoAgain` allows it: the server that
+got it (`sentTo`) and this one both know repeats, it is less than a day old, and in a live
+room it is the same run of the server and less than ten minutes ago. `_goesAgain` adds:
+once over each line, not into a group whose membership changed, and no open words into a
+conversation that is sealed by now. Signing out takes `sentTo` off what stays
+(`signedOut`), so nothing goes again by itself after that. Every other uncertain attempt
+stays uncertain; an older server's copy has a random id.
+
+**Otherwise its room is asked.** After a reconnect the room comes by itself; a line that
+stands and gives no answer is asked for the room, once.
 The message is found by its client ID, or, because a restarted server has forgotten those,
 by the same words from the same account at that time. If it is not there after a short
 wait, the row says that nobody knows, and sending again is its writer's decision. That is
@@ -183,7 +194,10 @@ online and queued sends. Disconnect/timeout/transport exceptions are unknown,
 not proof of rejection. Correlated pre-write denials are rejected. Acceptance
 wins over rejection, which wins over uncertainty, including a resumed drain or
 another tab's late transaction. A late valid receipt may confirm a failed
-attempt; no uncertain attempt is automatically retried. Receipt callbacks and
+attempt. An online send stands in the queue from the moment it left, with its
+`attemptedAt`, and goes again under the rule above; the drain sorts by the time a
+message was written or sent, whichever was first.
+Signing out forgets what is on its way (`forget`). Receipt callbacks and
 drains capture `authSessionGeneration` as well as realm/socket: logout/re-login
 to the same account must not revive old work. If reconnect drained before an
 enqueue committed, request a fresh serialized drain after successful enqueue;

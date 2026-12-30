@@ -28,6 +28,7 @@
 	import { remoteFriendRequests } from '$lib/crossServerFriendRequests';
 	import { normalizeServerUrl, resolveServerUrl } from '$lib/serverUrl';
 	import { messageMentionsUser } from '$lib/notificationDisplay';
+	import { flowsAsWords } from '$lib/flow/fences';
 	import { isNotificationPreviewEnabled } from '$lib/notificationSettings';
 	import { cardArrivals, cardTime, type ProjectArrivals } from '$lib/projectCards';
 	import { openRightPanel } from '$lib/layoutStoreRightPanel';
@@ -143,20 +144,20 @@
 			key: `dm:${channel.id}`, kind: 'dm', name: who.name, color: who.color, glyph: who.group ? 'users' : null,
 			text: who.group ? $_(unread === 1 ? 'notif.has_new_one' : 'notif.has_new_many', { values: { count: unread } }) : $_(unread === 1 ? 'notif.sent_one' : 'notif.sent_many', { values: { count: unread } }),
 			place: `${currentServerName} · ${who.group ? $_('panels.group') : $_('chat.dm.badge')}`,
-			preview: showPreviews && last && !last.id.startsWith('live_') ? last.text || $_('panels.new_message') : undefined,
+			preview: showPreviews && last && !last.id.startsWith('live_') ? flowsAsWords(last.text ?? '') || $_('panels.new_message') : undefined,
 			time: last?.timestamp, unread: true, open: () => dispatch('openDm', { channelId: channel.id })
 		};
 	});
 	$: mentionRows = mentionAlerts.map(({ channel, message }): Row => ({
 		key: `mention:${channel.id}`, kind: 'mention', name: message?.user || $_('notif.someone'), color: colorOf(message?.user), glyph: null,
 		text: $_('notif.mentioned_in'), where: `#${channel.name}`, place: currentServerName,
-		preview: showPreviews && message && !message.id.startsWith('live_') ? message.text : undefined,
+		preview: showPreviews && message && !message.id.startsWith('live_') ? flowsAsWords(message.text ?? '') : undefined,
 		time: message?.timestamp, unread: true, open: () => dispatch('openChannel', { channelId: channel.id })
 	}));
 	$: followRows = followItems.map((item): Row => ({
 		key: `follow:${item.serverUrl}:${item.channelId}`, kind: 'follow', name: `#${item.channelName}`, color: null, glyph: 'hash',
 		text: item.unreadCount ? $_(item.unreadCount === 1 ? 'notif.has_new_one' : 'notif.has_new_many', { values: { count: item.unreadCount } }) : $_('notif.is_quiet'), place: item.serverName || item.serverUrl,
-		preview: showPreviews && item.previewMessages.length ? item.previewMessages.at(-1)?.text : undefined,
+		preview: showPreviews && item.previewMessages.length ? flowsAsWords(item.previewMessages.at(-1)?.text ?? '') : undefined,
 		time: item.lastActivityAt, unread: item.unreadCount > 0, open: () => openFollow(item.serverUrl, item.channelId)
 	}));
 	// Cards being made while this page is open. They are company, not something that needs you: they

@@ -44,6 +44,7 @@
 		searchFiles,
 		splitPath
 	} from '$lib/filesBrowse';
+	import { listIsAbout } from '$lib/fileSearch';
 	import { formatBytes } from '$lib/lore/workspacePresentation';
 	import { setStageHeader, clearStageHeader, type StageHeaderAction, type StageHeaderInput } from '$lib/stageHeader';
 	import { isMobile } from '$lib/layoutStoreStates';
@@ -55,6 +56,11 @@
 	import Select, { type SelectOption } from './ui/Select.svelte';
 	import Skeleton from './ui/Skeleton.svelte';
 	import LoreFileViewer from './lore/LoreFileViewer.svelte';
+	import { thing } from '$lib/context-menu/thing';
+	import type { Thing } from '$lib/context-menu/openThing';
+	import { loreFileLink, openHere } from '$lib/context-menu/thingLinks';
+	import { shareFile } from '$lib/context-menu/thingActs';
+	import ThingDots from '$lib/context-menu/ThingDots.svelte';
 
 	// One mounted workspace owns one session: no shared module state, so two
 	// mounted instances (or two servers/accounts) never exchange results.
@@ -94,10 +100,12 @@
 	let previewLoading = $state(false);
 	let previewError = $state<string | null>(null);
 	let globalSearchResults = $state<SearchResult[]>([]);
+	let globalSearchTotal = $state(0);
 	let globalSearchLoading = $state(false);
 	let globalSearchError = $state<string | null>(null);
 	let globalSearchWarning = $state<string | null>(null);
-	let globalSearchTouched = $state(false);
+	/** The text the matches from all spaces belong to; empty before a search. */
+	let searched = $state('');
 	let uploadJobs = $state<UploadJob[]>([]);
 
 	$effect(() => {
@@ -150,6 +158,9 @@
 			session.searchResults.subscribe((v) => {
 				globalSearchResults = v;
 			}),
+			session.searchTotal.subscribe((v) => {
+				globalSearchTotal = v;
+			}),
 			session.searchLoading.subscribe((v) => {
 				globalSearchLoading = v;
 			}),
@@ -167,6 +178,7 @@
 				// selection so the auto-pick effect re-resolves once spaces reload.
 				selectedChannelId = null;
 				folder = '';
+				searched = '';
 			})
 		];
 		return () => {
@@ -190,6 +202,7 @@
 	/** "All spaces" is a scope of the space picker; the selected space is kept for when you pick a result. */
 	let scopeAll = $state(false);
 	let query = $state('');
+	const searchedThis = $derived(listIsAbout(query, searched));
 	let isDragging = $state(false);
 	let fileInput = $state<HTMLInputElement | null>(null);
 	// Measured, like Notes: the stage can be narrower than the window (sidebar and dock). A guess
@@ -322,12 +335,12 @@
 
 	/** Cross-space file search (Enter to run). Partial results are kept with an honest warning. */
 	function searchAcrossSpaces(): void {
-		globalSearchTouched = true;
-		void session.searchSpaces(query, Object.values(spaces));
+		searched = query.trim();
+		void session.searchSpaces(searched, Object.values(spaces));
 	}
 
 	function clearGlobalSearch() {
-		globalSearchTouched = false;
+		searched = '';
 		void session.searchSpaces('', []);
 	}
 
@@ -391,6 +404,29 @@
 		void session.download(selectedChannelId, path);
 	}
 
+	const fileLink = (path: string, channelId = selectedChannelId) =>
+		(channelId !== null && loreFileLink(spaces[channelId]?.channelKey ?? '', path)) || undefined;
+
+	const fileThing = (path: string, open: () => void, channelId = selectedChannelId): Thing => ({
+		kind: 'file',
+		title: splitPath(path).name,
+		actions: () => channelId === null ? {} : {
+			open,
+			href: fileLink(path, channelId),
+			share: shareFile(splitPath(path).name, () => session.read(channelId, path)),
+			download: () => session.download(channelId, path)
+		}
+	});
+
+	const folderThing = (path: string, name: string): Thing => ({
+		kind: 'folder',
+		title: name,
+		actions: () => ({
+			open: () => openFolder(path),
+			own: canUpload ? [{ id: 'upload', label: $_('files_ws.upload_here'), icon: 'upload', onSelect: () => { openFolder(path); fileInput?.click(); } }] : []
+		})
+	});
+
 	/** Batched uploads keep the existing server contract (incl. post-batch reload). */
 	function handleUploadFiles(fileList: File[]) {
 		const channelId = selectedChannelId;
@@ -429,7 +465,10 @@
 	}
 
 	const itemsLabel = (count: number) => $_(count === 1 ? 'files_ws.items_one' : 'files_ws.items_many', { values: { count } });
-	const matchesLabel = (count: number) => $_(count === 1 ? 'files_ws.matches_one' : 'files_ws.matches_many', { values: { count } });
+	const matchesLabel = (shown: number, total: number) =>
+		total > shown
+			? $_('files_ws.matches_capped', { values: { shown, total } })
+			: $_(total === 1 ? 'files_ws.matches_one' : 'files_ws.matches_many', { values: { count: total } });
 
 	const JOB_GLYPH: Record<UploadStatus, IconName> = {
 		pending: 'clock',
@@ -442,22 +481,25 @@
 	const jobWord = (status: UploadStatus) => $_(`files_ws.job_${status}`);
 </script>
 
-{#snippet pathRow(item: { path: string; size: number }, sub: string, pick: () => void)}
+{#snippet pathRow(item: { path: string; size: number }, sub: string, pick: () => void, channelId: number | null)}
 	{@const parts = splitPath(item.path)}
-	<li>
-		<button
-			type="button"
+	{@const itself = fileThing(item.path, pick, channelId)}
+	<li use:thing={itself}>
+		<a
+			href={fileLink(item.path, channelId)}
+			data-thing-link
 			class="files-row files-row--result"
 			class:selected={previewPath === item.path}
 			aria-current={previewPath === item.path ? 'true' : undefined}
 			title={item.path}
-			onclick={pick}
+			onclick={(event) => openHere(event, pick)}
 		>
 			<Icon name={fileGlyph(item.path)} size={18} />
 			<span class="files-row__name">{parts.name}</span>
-			<span class="files-row__meta">{formatBytes(item.size)}</span>
+			<span class="files-row__meta" data-thing-tail>{formatBytes(item.size)}</span>
 			{#if sub}<span class="files-row__sub">{sub}</span>{/if}
-		</button>
+		</a>
+		<ThingDots thing={itself} over />
 	</li>
 {/snippet}
 
@@ -548,7 +590,9 @@
 
 					{#if scopeAll}
 						<div class="files-scroll">
-							{#if globalSearchLoading}
+							{#if !searchedThis}
+								<div class="files-pad"><EmptyState as="p" title={$_('files_ws.type_query')} /></div>
+							{:else if globalSearchLoading}
 								<div class="files-pad"><Skeleton variant="row" rows={6} label={$_('files_ws.searching_all')} /></div>
 							{:else if globalSearchError}
 								<div class="files-notices">
@@ -574,22 +618,16 @@
 									</div>
 								{/if}
 								{#if !globalSearchResults.length}
-									<div class="files-pad">
-										<EmptyState
-											as="p"
-											title={globalSearchTouched && query.trim()
-												? $_('files_ws.no_matches', { values: { query: query.trim() } })
-												: $_('files_ws.type_query')}
-										/>
-									</div>
+									<div class="files-pad"><EmptyState as="p" title={$_('files_ws.no_matches', { values: { query: searched } })} /></div>
 								{:else}
-									<p class="files-count" role="status">{matchesLabel(globalSearchResults.length)}</p>
+									<p class="files-count" role="status">{matchesLabel(globalSearchResults.length, globalSearchTotal)}</p>
 									<ul class="files-rows" role="list">
 										{#each globalSearchResults as result (result.channelId + ':' + result.path)}
 											{@render pathRow(
 												result,
 												[result.channelName, splitPath(result.path).dir].filter(Boolean).join(' · '),
-												() => openResult(result)
+												() => openResult(result),
+												result.channelId
 											)}
 										{/each}
 									</ul>
@@ -607,14 +645,10 @@
 									</EmptyState>
 								</div>
 							{:else}
-								<p class="files-count" role="status">
-									{found.total > found.items.length
-										? $_('files_ws.matches_capped', { values: { shown: found.items.length, total: found.total } })
-										: matchesLabel(found.total)}
-								</p>
+								<p class="files-count" role="status">{matchesLabel(found.items.length, found.total)}</p>
 								<ul class="files-rows" role="list">
 									{#each found.items as item (item.path)}
-										{@render pathRow(item, splitPath(item.path).dir, () => openFile(item.path))}
+										{@render pathRow(item, splitPath(item.path).dir, () => openFile(item.path), selectedChannelId)}
 									{/each}
 								</ul>
 							{/if}
@@ -705,7 +739,8 @@
 							{:else}
 								<ul class="files-rows" role="list">
 									{#each rows as node (node.path)}
-										<li>
+										{@const itself = node.isFolder ? folderThing(node.path, node.name) : fileThing(node.path, () => openFile(node.path))}
+										<li use:thing={itself}>
 											{#if node.isFolder}
 												<button type="button" class="files-row files-row--folder" onclick={() => openFolder(node.path)}>
 													<Icon name="folder" size={18} />
@@ -714,17 +749,19 @@
 													<Icon name="chevRight" size={14} class="files-row__chev" />
 												</button>
 											{:else}
-												<button
-													type="button"
+												<a
+													href={fileLink(node.path)}
+													data-thing-link
 													class="files-row"
 													class:selected={previewPath === node.path}
 													aria-current={previewPath === node.path ? 'true' : undefined}
-													onclick={() => openFile(node.path)}
+													onclick={(event) => openHere(event, () => openFile(node.path))}
 												>
 													<Icon name={fileGlyph(node.path)} size={18} />
 													<span class="files-row__name">{node.name}</span>
-													<span class="files-row__meta">{formatBytes(node.file?.size ?? 0)}</span>
-												</button>
+													<span class="files-row__meta" data-thing-tail>{formatBytes(node.file?.size ?? 0)}</span>
+												</a>
+												<ThingDots thing={itself} over />
 											{/if}
 										</li>
 									{/each}
@@ -1034,6 +1071,7 @@
 		color: var(--w-text);
 		font: var(--w-t-ui);
 		text-align: left;
+		text-decoration: none;
 		cursor: pointer;
 		transition: background-color var(--w-dur-1) var(--w-ease);
 	}

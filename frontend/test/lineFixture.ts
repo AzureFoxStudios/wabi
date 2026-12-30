@@ -78,16 +78,24 @@ export async function until(so: () => boolean): Promise<void> { for (let left = 
 /** Everything the person was told, by toast. */
 export const told = () => { const now = toasts.snapshot(); return [now.current, ...now.queued].flatMap((item) => (item ? [item.message] : [])); };
 
-/** The server answers: the newest connection stands, and the app has its rooms. */
-export async function arrive(): Promise<FixtureSocket> {
+/** `run`: this server posts a message only once, however often it comes, and goes by this name until it is started anew. Without one it is an older server. */
+export const server = { run: undefined as string | undefined };
+/** The newest connection stands. The server has not said anything yet. */
+export async function reach(): Promise<FixtureSocket> {
 	const now = sockets.at(-1)!;
 	now.connected = true;
 	now.receive('connect');
 	await settle();
-	now.receive('init', { channels: ROOMS, users: [ACCOUNT], serverMembers: [ACCOUNT] });
+	return now;
+}
+/** The server says what it can do, and the app has its rooms. */
+export async function greet(now: FixtureSocket): Promise<FixtureSocket> {
+	now.receive('init', { channels: ROOMS, users: [ACCOUNT], serverMembers: [ACCOUNT], ...(server.run && { knowsRepeats: server.run }) });
 	await settle();
 	return now;
 }
+/** The server answers. */
+export const arrive = async (): Promise<FixtureSocket> => greet(await reach());
 let unfollow = () => {};
 /** The page is loaded, or loaded again: it remembers nothing but what the device keeps, and no server has answered yet. */
 export async function load(rooms: Record<string, any[]> = {}): Promise<void> {

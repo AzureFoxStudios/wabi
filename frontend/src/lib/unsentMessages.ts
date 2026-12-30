@@ -3,10 +3,11 @@
  * (wabidb/queue), so they outlive the page. This module puts each one into its room, finds out what
  * became of one whose answer never came, and says so when nobody has that room open.
  *
- * The server does not recognise a message that comes twice. So where nobody knows whether one arrived,
- * sending it again is its writer's decision (`sendAgain`). One that the server refused is not there: what
- * the app can put right itself, it puts right, once (`_messageRefused`). Edits can go twice; they have a
- * module of their own (messageEdits.ts), which this one starts and which waits for the same rooms.
+ * A server that posts a message only once, however often it comes, gets it again by itself (`_goesAgain`).
+ * For any other its room is asked. Where nobody knows in the end whether one arrived, sending it again is
+ * its writer's decision (`sendAgain`). One that the server refused is not there: what the app can put
+ * right itself, it puts right, once (`_messageRefused`). Edits can go twice; they have a module of their
+ * own (messageEdits.ts), which this one starts and which waits for the same rooms.
  */
 import { derived, get, writable, type Readable } from 'svelte/store';
 import type { Message } from './socket-types';
@@ -14,19 +15,23 @@ import type { MessageType } from '../../../packages/wabi-protocol/src/generated/
 import type { MessagePayload, QueuedAction } from './wabidb/types';
 import { getWabiDB, openWabiDB } from './wabidb';
 import { drainOutboundQueue } from './wabidb/drain';
-import { MESSAGE_QUEUE_ACTIONS } from './wabidb/queue/groupPolicy';
+import { groupQueueDecision, MESSAGE_QUEUE_ACTIONS } from './wabidb/queue/groupPolicy';
 import { ensureChannelMembership } from './api/channelAccess';
+import { onAuthSessionCleared } from './authSession';
+import { notReached } from './channelMembership';
 import { connected, getSocket } from './socketConnection';
-import { channels, joinChannel, roomsOnScreen, whenWordsWait } from './channelStore';
+import { atLiveDoor, channels, joinChannel, roomsOnScreen, whenWordsWait } from './channelStore';
 import { groupMembership } from './groupAccess';
 import { currentUser } from './presenceStore';
 import { inRuns, roomsInView, runsOf } from './historyRuns';
 import { isLocalRow, isStoredRow } from './historyWindow';
-import { isOwnMessage, messageDeliveries, UNCONFIRMED_MESSAGE, type MessageFailure, type MessageSettlement } from './messageDelivery';
+import {
+	isOwnMessage, mayGoAgain, messageDeliveries, serverKnowsRepeats, UNCONFIRMED_MESSAGE, type MessageFailure, type MessageReceiptKey, type MessageSettlement
+} from './messageDelivery';
 import { forgetReadable, prepareIncomingE2eeMessage, storedE2eeRoomStatus } from './e2ee';
 import { isE2eeEnvelopeText, keepE2eeRead, sealedBesideWords, sealedFields, sealedForGroup, wireTextOf } from './e2eeEnvelope';
 import { isPrivateConversationType } from './privacy/privacyState';
-import { noAnswer } from './signingIn';
+import { isLiveRetention } from '../../../shared/messageRetention.js';
 import { refusalReason, sendRefusalText } from './limitRefusal';
 import { _editsWait, _editsWithoutRoom, _readEdits, _repaintEdits, _roomsWithEdits, _withoutItsEdit } from './messageEdits';
 import {
@@ -35,7 +40,7 @@ import {
 
 /** How long is waited for what, in milliseconds. */
 export const patience = {
-	/** A line that stands but gives no answer: then the room itself is asked, once. */
+	/** A line that stands but gives no answer: then the room itself is asked. */
 	ask: 45_000,
 	/** The room came without the message: the server may still be working through what the old line brought. */
 	late: 20_000
@@ -50,8 +55,8 @@ const CLOCKS_MS = 10_000;
 const kept = writable<QueuedAction[]>([]);
 /** This account's messages on this device: waiting, on their way, or not sent. The oldest first. */
 export const unsentMessages: Readable<QueuedAction[]> = { subscribe: kept.subscribe };
-/** How many of them go by themselves as soon as there is a connection. */
-export const waitingMessages: Readable<number> = derived(kept, (all) => all.filter((action) => action.status === 'pending' && action.attemptedAt === undefined).length);
+/** How many of them go by themselves as soon as there is a connection: also one that was sent, if its server posts it only once. */
+export const waitingMessages: Readable<number> = derived(kept, (all) => all.filter((action) => action.status === 'pending' && (action.attemptedAt === undefined || action.sentTo)).length);
 
 const of = (action: QueuedAction): MessagePayload => action.payload as MessagePayload;
 const keptIn = (channelId: string): QueuedAction[] => get(kept).filter((action) => of(action).channelId === channelId);
@@ -62,7 +67,7 @@ const isAccountOwned = (action: QueuedAction, realm: string): boolean =>
 const isUndecided = (action: QueuedAction): boolean => action.status === 'pending' && action.attemptedAt !== undefined && !isUnderWay(of(action));
 /** This tab sent it a moment ago and still waits for the answer, or is just putting it right. */
 const isUnderWay = (key: { channelId: string; clientMessageId?: string }): boolean =>
-	mending.has(key.clientMessageId ?? '') || messageDeliveries.has(getSocket() ?? {}, key as { channelId: string; clientMessageId: string });
+	mending.has(key.clientMessageId ?? '') || messageDeliveries.has(getSocket() ?? {}, key as MessageReceiptKey);
 
 // ---------------------------------------------------------------- the queue, and the rows that show it
 
@@ -95,7 +100,7 @@ async function read(here: boolean): Promise<void> {
 
 /** Follow the queue from now on. Returns the way to stop. */
 export function followUnsentMessages(): () => void {
-	whenUnanswered(askTheRoom);
+	whenUnanswered(nobodyAnswered);
 	whenDeleting(_withoutItsEdit);
 	whenWordsWait({ wait: (channelId) => unanswered(channelId).length > 0 || _editsWait(channelId), noWay: noRoom });
 	const failed = (error: unknown) => console.warn('[queue] Could not read what waits on this device', error);
@@ -106,7 +111,8 @@ export function followUnsentMessages(): () => void {
 	let stop: Array<() => void> = [];
 	void openWabiDB().then((db) => {
 		if (over) return;
-		stop = [db.onChange((here) => void readAll(here).catch(failed)), groupMembership.onContextChanged(start), connected.subscribe(_repaintEdits)];
+		stop = [db.onChange((here) => void readAll(here).catch(failed)), groupMembership.onContextChanged(start), connected.subscribe(_repaintEdits),
+			onAuthSessionCleared((server) => void db.signedOut(server).catch(failed))];
 		start();
 	}).catch(failed);
 	return () => { over = true; stop.forEach((end) => end()); };
@@ -169,6 +175,40 @@ function place(action: QueuedAction): void {
 }
 
 // ---------------------------------------------------------------- an answer that never came
+
+/** What went again over each line. */
+const repeats = new WeakMap<object, Set<string>>();
+export function _noteRepeat(sock: object, clientMessageId: string): void { repeats.set(sock, (repeats.get(sock) ?? new Set()).add(clientMessageId)); }
+
+/**
+ * Sent, and no answer came: it goes again by itself, once over each line, to a server that posts it only once
+ * (`mayGoAgain`). Not into a group that changed since, and no open words into a conversation that is sealed by now.
+ */
+export function _goesAgain(action: QueuedAction): boolean {
+	const sock = getSocket();
+	const { channelId, clientMessageId, text } = of(action);
+	return sock !== null && action.status === 'pending' && !isUnderWay(of(action)) && !repeats.get(sock)?.has(clientMessageId) &&
+		groupQueueDecision(action, groupMembership) === 'send' && (isE2eeEnvelopeText(text) || !storedE2eeRoomStatus(channelId)?.enabled) &&
+		mayGoAgain(sock, action, action.unwritten || isLiveRetention(get(channels).find((channel) => channel.id === channelId)?.autoDeleteAfter));
+}
+const goesAgain = ({ channelId, clientMessageId }: MessageReceiptKey): boolean =>
+	keptIn(channelId).some((action) => of(action).clientMessageId === clientMessageId && _goesAgain(action));
+
+/**
+ * No answer came. Over a line that still stands it goes again at once, where that can be. When that brings nothing
+ * either, the room is asked. After a lost line, the next one does all this.
+ */
+function nobodyAnswered({ channelId, clientMessageId }: MessageReceiptKey, sock: object): void {
+	const stands = () => getSocket() === sock && get(connected);
+	const sentTo = serverKnowsRepeats(sock);
+	if (sentTo) void getWabiDB()?.noteSentTo(clientMessageId, sentTo).then(() => { if (stands()) return drainOutboundQueue(); })
+		.catch((error) => console.warn('[queue] Could not send a message again', error));
+	setTimeout(() => {
+		if (!stands() || !openRows(channelId).some((row) => row.deliveryState === 'sending')) return;
+		if (atLiveDoor(channelId)) noRoom(channelId);
+		else void joinChannel(channelId);
+	}, patience.ask);
+}
 
 /** The rows of a room nobody knows the end of: they may stand in it already, or never have arrived. */
 const openRows = (channelId: string): Message[] => (get(channelMessages)[channelId] ?? []).filter((row) =>
@@ -237,28 +277,22 @@ export function _roomArrived(channelId: string, stored: Message[], before: Messa
 /** It did not come. Its writer decides now: it may be on the server all the same. */
 function notConfirmed(channelId: string, clientMessageId: string | null | undefined): void {
 	if (!clientMessageId || isUnderWay({ channelId, clientMessageId })) return;
+	if (goesAgain({ channelId, clientMessageId })) { void drainOutboundQueue(); return; }
 	_updateOptimisticMessage(channelId, (message) => message.clientMessageId === clientMessageId && isLocalRow(message) && message.deliveryState === 'sending',
 		{ deliveryState: 'failed', deliveryOutcome: 'unknown', deliveryError: undefined });
 	settle(channelId, clientMessageId, { status: 'failed', error: UNCONFIRMED_MESSAGE, outcome: 'unknown', reason: 'unconfirmed' });
 }
 
-/** The messages of a room that nobody knows the end of, by the names they have here. */
+/** The messages of a room of which only the room can tell what became of them, by the names they have here. */
 const unanswered = (channelId: string): string[] => [...new Set([
 	...keptIn(channelId).filter(isUndecided).map((action) => of(action).clientMessageId),
 	...openRows(channelId).filter((row) => row.deliveryState === 'sending').map((row) => String(row.clientMessageId))
-])];
+])].filter((clientMessageId) => !goesAgain({ channelId, clientMessageId }));
 
-/** It is not there any more, or does not open for this person. So nobody finds out more. */
+/** It is not there any more, or does not open for this person, or it is live and they are not inside. So nobody finds out more. */
 function noRoom(channelId: string): void {
 	for (const clientMessageId of unanswered(channelId)) notConfirmed(channelId, clientMessageId);
 	_editsWithoutRoom(channelId);
-}
-
-/** After a reconnect the room comes by itself. A line that stands has given no answer, so the room is asked, once. */
-function askTheRoom(channelId: string, sock: object): void {
-	setTimeout(() => {
-		if (getSocket() === sock && openRows(channelId).some((row) => row.deliveryState === 'sending')) void joinChannel(channelId);
-	}, patience.ask);
 }
 
 /** Signed in, and the list of rooms is here: find out about every message without an answer, and about every edit. */
@@ -266,8 +300,8 @@ export function _askAboutUnanswered(): void {
 	if (!groupMembership.ready()) return;
 	const open = new Set(roomsOnScreen());
 	const edited = new Set(_roomsWithEdits());
-	for (const channelId of new Set([...get(kept).filter(isUndecided).map((action) => of(action).channelId), ...edited])) {
-		if (!get(channels).some((channel) => channel.id === channelId)) { noRoom(channelId); continue; }
+	for (const channelId of new Set([...get(kept).filter((action) => isUndecided(action) && !_goesAgain(action)).map((action) => of(action).channelId), ...edited])) {
+		if (atLiveDoor(channelId) || !get(channels).some((channel) => channel.id === channelId)) { noRoom(channelId); continue; }
 		const isHere = arrivedOver.sock === getSocket() && arrivedOver.rooms.has(channelId);
 		if (isHere) _roomArrived(channelId, (get(channelMessages)[channelId] ?? []).filter(isStoredRow));
 		// One that somebody has open comes by itself. An edit needs what the server has now.
@@ -325,7 +359,7 @@ async function putRight({ channelId, clientMessageId, reason = 'refused' }: Mess
 	const sealed = isE2eeEnvelopeText(wire);
 	/** The line went in the middle of it: it waits, and all of this starts anew with the next one. */
 	const waits = async (): Promise<boolean> => {
-		if (!action || !sameSession() || (getSocket() === sock && get(connected))) return false;
+		if (!action || action.unwritten || !sameSession() || (getSocket() === sock && get(connected))) return false;
 		mending.delete(clientMessageId);
 		await getWabiDB()?.releaseMessage(action.id);
 		if (get(connected)) void drainOutboundQueue();
@@ -333,7 +367,7 @@ async function putRight({ channelId, clientMessageId, reason = 'refused' }: Mess
 	};
 	if (reason === 'access_denied') {
 		try { await ensureChannelMembership(channelId); }
-		catch (error) { return await waits() ? null : noAnswer(error) ? 'no_answer' : reason; }
+		catch (error) { return await waits() ? null : notReached(error) ? 'no_answer' : reason; }
 	} else if (!sealed) forgetReadable(channelId);
 	if (!sameSession()) return reason;
 	const group = groupMembership.tracks(channelId) ? action?.authority?.membershipRevision ?? sealedForGroup(wire) : undefined;

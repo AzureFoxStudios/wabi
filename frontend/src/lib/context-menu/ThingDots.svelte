@@ -1,0 +1,49 @@
+<!--
+	Three dots that open the menu of a thing: the way there without a right mouse button.
+
+	With `over` they lie on the end of the row and come with the pointer or the focus; whatever stands
+	there and has `data-thing-tail` steps aside meanwhile. The row holds `use:thing` and these dots.
+-->
+<script lang="ts">
+	import Icon from '$lib/components/ui/Icon.svelte';
+	import { _ } from '$lib/i18n';
+	import { closeThingMenu, openThing, showThingMenu, type Thing } from './openThing';
+
+	let { thing, over = false, class: className = 'w-ibtn w-ibtn--sm' }: { thing: Thing; over?: boolean; class?: string } = $props();
+	let button = $state<HTMLButtonElement | null>(null);
+	const open = $derived($openThing !== null && $openThing.from === button);
+
+	function press(event: MouseEvent) {
+		event.stopPropagation();
+		if (open) closeThingMenu();
+		else if (button) showThingMenu(thing, { below: button, align: 'end' }, button);
+	}
+</script>
+
+<!-- Over a row the arrow keys and Tab go from row to row; its menu is on the menu key there. -->
+<button
+	bind:this={button}
+	type="button"
+	class={['thing-dots', className, over && 'thing-dots--over', open && 'thing-dots--open']}
+	tabindex={over ? -1 : undefined}
+	aria-haspopup="menu"
+	aria-expanded={open}
+	aria-label={$_('thing_menu.more_for', { values: { name: thing.title } })}
+	onclick={press}
+	onkeydown={(event) => event.stopPropagation()}
+>
+	<Icon name="more" size={16} />
+</button>
+
+<style>
+	:global([data-thing]:has(> .thing-dots--over)) { position: relative; }
+	.thing-dots--over { position: absolute; top: 50%; right: 6px; opacity: 0; transform: translateY(-50%); }
+	:global([data-thing]:is(:hover, :focus-within)) > .thing-dots--over,
+	.thing-dots--open { opacity: 1; }
+	:global([data-thing]:has(> .thing-dots--over):is(:hover, :focus-within) [data-thing-tail]) { visibility: hidden; }
+	/* A finger has the long press; dots nobody sees would only catch taps meant for the row. */
+	@media (hover: none) {
+		.thing-dots--over { display: none; }
+		:global([data-thing]:has(> .thing-dots--over):is(:hover, :focus-within) [data-thing-tail]) { visibility: visible; }
+	}
+</style>

@@ -55,6 +55,7 @@ test('the last message in a few words: never the envelope, never what a spoiler 
 	expect(words({ text: 'soup\n at   seven' })).toBe('soup at seven');
 	expect(words({ text: 'soup at seven', userId: 'user-1' })).toBe('You: soup at seven');
 	expect(words({ text: 'it was ||the butler||' })).toBe('it was •••');
+	expect(words({ text: 'look:\n```flow\ntitle: The harbour\nboat -> pier\n```' })).toBe('look: The harbour');
 	expect(words({ text: 'the butler', isSpoiler: true })).toBe('Spoiler');
 	expect(words({ text: 'the butler' }, { forceSpoiler: true })).toBe('Spoiler');
 	// Encrypted and not opened yet, or it failed a check that opening it repeats.

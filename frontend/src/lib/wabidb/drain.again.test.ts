@@ -1,0 +1,200 @@
+/** A message whose answer never came goes again by itself, to a server that posts it only once. */
+import { beforeEach, expect, mock, setSystemTime, test } from 'bun:test';
+import { get } from 'svelte/store';
+import { back, channelMessages, greet, kept, load, lose, ME, mine, moment, openPage, reach, ROOMS, row, rows, server, SERVER, settle, told, waiting } from '../../../test/lineFixture';
+
+/** Conversations that are encrypted by now. */
+let sealed: string[] = [];
+const realE2ee = await import('../e2ee');
+mock.module('../e2ee', () => ({ ...realE2ee, storedE2eeRoomStatus: (channelId: string) => sealed.includes(channelId) ? { enabled: true } : null, encryptMessageForChannel: async () => null }));
+
+const { clearAuthSession, setAuthToken, setStoredDbUserId } = await import('../authSession');
+const { askingAgain } = await import('../channelStore');
+const { sendMessage } = await import('../messageStore');
+const { patience, unsentMessages, waitingMessages } = await import('../unsentMessages');
+patience.ask = patience.late = 0;
+
+type Line = Awaited<ReturnType<typeof openPage>>;
+type Sent = { channelId: string; clientMessageId: string; text: string };
+const sent = (line: Line): Sent[] => line.all('message');
+const texts = (line: Line) => sent(line).map(({ text }) => text);
+const takes = (line: Line, { channelId, clientMessageId } = sent(line)[0], messageId = 'm1') =>
+	line.receive('message-accepted', { channelId, clientMessageId, messageId, timestamp: Date.now() });
+const NOBODY_KNOWS = { deliveryState: 'failed', deliveryOutcome: 'unknown' };
+const CAMPFIRE = { id: 'campfire', type: 'text', name: 'campfire', autoDeleteAfter: 'live' };
+beforeEach(() => { server.run = 'one'; sealed = []; ROOMS.splice(2); });
+
+test('a server that knows repeats gets the same message once more, and nobody sees anything but that it is on its way', async () => {
+	const line = await openPage();
+	const states = new Set<unknown>();
+	const stop = channelMessages.subscribe((all) => all.hall?.forEach((message) => states.add(message.deliveryState)));
+	await sendMessage('hall', 'hello', 'text', { replyTo: 'm0' });
+	await lose();
+	expect(get(waitingMessages)).toBe(1);
+	const next = await back();
+	expect(sent(next)).toEqual(sent(line));
+	expect(get(waitingMessages)).toBe(0);
+	takes(next);
+	await settle();
+	expect(rows()).toMatchObject([{ id: 'm1', text: 'hello', replyTo: 'm0' }]);
+	expect(row('m1')?.deliveryState).toBeUndefined();
+	expect([kept.size, told()]).toEqual([0, []]);
+	expect(states).not.toContain('failed');
+	stop();
+});
+
+test('the room comes back with it before the answer does: it stands there once, under its name', async () => {
+	await openPage();
+	await sendMessage('hall', 'hello');
+	await lose();
+	// Started anew, the server has forgotten the names messages had here.
+	server.run = 'two';
+	const line = await back();
+	line.receive('channel-messages', { channelId: 'hall', messages: [mine('m1', 'hello')] });
+	await moment();
+	takes(line);
+	await settle();
+	expect(rows()).toMatchObject([{ id: 'm1', text: 'hello', clientMessageId: sent(line)[0].clientMessageId }]);
+	expect([rows().length, kept.size]).toEqual([1, 0]);
+});
+
+test('to an older server, or when it went to an older one, it does not go again: its room is asked, and its writer decides', async () => {
+	for (const [before, after] of [['one', undefined], [undefined, 'two']]) {
+		server.run = before;
+		await openPage();
+		await sendMessage('hall', 'hello');
+		await lose();
+		server.run = after;
+		const line = await back();
+		expect(texts(line)).toEqual([]);
+		line.receive('channel-messages', { channelId: 'hall', messages: [] });
+		await moment();
+		expect(texts(line)).toEqual([]);
+		expect(rows()).toMatchObject([{ text: 'hello', ...NOBODY_KNOWS }]);
+		expect(kept.size).toBe(1);
+	}
+});
+
+test('until the server has said what it can do, everything waits, also after the page was loaded again. Then it goes in the order it was written', async () => {
+	await openPage();
+	await sendMessage('hall', 'first');
+	await sendMessage('attic', 'second');
+	await lose();
+	await sendMessage('hall', 'third');
+	// An earlier Wabi wrote one down only when its answer did not come.
+	for (const entry of waiting()) if (entry.attemptedAt) entry.createdAt = Date.now() + 5_000;
+	await load();
+	const line = await reach();
+	expect(texts(line)).toEqual([]);
+	expect(waiting().map(({ attemptedAt }) => attemptedAt !== undefined)).toEqual([true, true, false]);
+	await greet(line);
+	expect(texts(line)).toEqual(['first', 'second', 'third']);
+	expect(waiting().map(({ sentTo }) => sentTo)).toEqual(['one', 'one', 'one']);
+});
+
+test('one that left before the server had said what it can do goes again all the same', async () => {
+	await load({ hall: [] });
+	const line = await reach();
+	await sendMessage('hall', 'early');
+	expect(texts(line)).toEqual(['early']);
+	await greet(line);
+	expect(texts(line)).toEqual(['early']);
+	await lose();
+	expect(texts(await back())).toEqual(['early']);
+	kept.clear();
+});
+
+test('the line stands, and the server cannot say what became of it: once more over the same line, then the room is asked', async () => {
+	const line = await openPage();
+	await sendMessage('hall', 'hello');
+	const joined = line.all('join-channel').length;
+	const { channelId, clientMessageId } = sent(line)[0];
+	const nobodyKnows = () => line.receive('message-error', { channelId, clientMessageId, code: 'persistence_unconfirmed', outcome: 'unknown', error: 'English.' });
+	nobodyKnows();
+	await settle();
+	expect(sent(line).map((message) => message.clientMessageId)).toEqual([clientMessageId, clientMessageId]);
+	nobodyKnows();
+	await moment();
+	expect(sent(line)).toHaveLength(2);
+	expect(line.all('join-channel').slice(joined)).toEqual(['hall']);
+	line.receive('channel-messages', { channelId: 'hall', messages: [] });
+	await moment();
+	expect(rows()).toMatchObject([{ text: 'hello', ...NOBODY_KNOWS }]);
+	expect([sent(line).length, kept.size]).toEqual([2, 1]);
+});
+
+test('the group changed since, or the chat is encrypted by now: it does not go again, and nobody claims that it did not arrive', async () => {
+	const trip = { id: 'group-1', type: 'group', name: 'Trip', ownerId: 'user-1', members: ['user-1', 'user-2'], membershipRevision: '1' };
+	const chat = { id: 'dm-1-2', type: 'dm', name: 'dm', members: ['user-1', 'user-2'] };
+	for (const room of [trip, chat]) {
+		ROOMS.splice(2, 1, room);
+		sealed = [];
+		const line = await openPage();
+		await sendMessage(room.id, 'see you at eight');
+		expect(texts(line)).toEqual(['see you at eight']);
+		await lose();
+		Object.assign(trip, { members: ['user-1', 'user-2', 'user-3'], membershipRevision: '2' });
+		sealed = [chat.id];
+		const next = await back();
+		expect(texts(next)).toEqual([]);
+		next.receive('channel-messages', { channelId: room.id, messages: [] });
+		await moment();
+		expect(texts(next)).toEqual([]);
+		expect(rows(room.id)).toMatchObject([{ text: 'see you at eight', ...NOBODY_KNOWS }]);
+	}
+});
+
+test('whoever signs out takes nothing along: at the next sign-in nothing goes again by itself', async () => {
+	ROOMS.push(CAMPFIRE);
+	await openPage();
+	await sendMessage('hall', 'hello');
+	await sendMessage('campfire', 'pass the salt');
+	await lose();
+	expect(get(unsentMessages)).toHaveLength(2);
+	clearAuthSession();
+	await settle();
+	setAuthToken(`header.${btoa(JSON.stringify({ sub: String(ME), exp: 4102444800 }))}.fixture`, SERVER);
+	setStoredDbUserId(ME);
+	expect([...kept.values()]).toMatchObject([{ payload: { text: 'hello' } }]);
+	expect([...kept.values()][0].sentTo).toBeUndefined();
+	await load();
+	expect(texts(await greet(await reach()))).toEqual([]);
+	expect(get(unsentMessages).map(({ payload }) => (payload as Sent).text)).toEqual(['hello']);
+});
+
+test('after a day it does not go again by itself', async () => {
+	await openPage();
+	await sendMessage('hall', 'hello');
+	await lose();
+	for (const entry of kept.values()) entry.attemptedAt -= 25 * 3_600_000;
+	expect(texts(await back())).toEqual([]);
+});
+
+// The last one: it moves the clock.
+test('said in a live room: it goes again from the memory of the page alone, to the same run of the server, for ten minutes', async () => {
+	ROOMS.push(CAMPFIRE);
+	const say = askingAgain.say;
+	const spoken = async (text: string) => { await sendMessage('campfire', text); await settle(); await lose(); };
+	await openPage();
+	await spoken('pass the salt');
+	let line = await back();
+	expect([texts(line), kept.size]).toEqual([['pass the salt'], 0]);
+	takes(line, sent(line)[0], 'live_1');
+	await settle();
+	expect(get(unsentMessages)).toEqual([]);
+
+	await spoken('and the bread');
+	// Started anew, a server has nothing left of what was said there, so nobody can tell.
+	server.run = 'two';
+	line = await back();
+	await moment();
+	expect(texts(line)).toEqual([]);
+	expect(rows('campfire').at(-1)).toMatchObject({ text: 'and the bread', ...NOBODY_KNOWS });
+
+	await spoken('and the wine');
+	setSystemTime(new Date(Date.now() + 11 * 60_000));
+	expect(texts(await back())).toEqual([]);
+	expect(kept.size).toBe(0);
+	askingAgain.say = say;
+	setSystemTime();
+});
