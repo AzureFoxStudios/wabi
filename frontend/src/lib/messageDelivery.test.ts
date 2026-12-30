@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { MessageDeliveryTracker, parseMessageAcceptance, parseMessageFailure, UNCONFIRMED_MESSAGE, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
+import { mayGoAgain, MessageDeliveryTracker, noteKnowsRepeats, serverKnowsRepeats, parseMessageAcceptance, parseMessageFailure, UNCONFIRMED_MESSAGE, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
 
 const key = { channelId: 'channel', clientMessageId: 'intent' };
 const receipt = { ...key, messageId: 'msg_123', timestamp: 123 };
@@ -62,5 +62,24 @@ describe('message delivery receipts', () => {
     tracker.start(socket, key, () => unknown++);
     expect(() => tracker.start(socket, key, () => unknown += 10)).toThrow();
     expire(); expect(unknown).toBe(1);
+  });
+  test('a broken connection is told apart from an answer that takes long', () => {
+    const { tracker, expire } = fixture(); const socket = {}; const gone: boolean[] = [];
+    tracker.start(socket, key, (connection) => gone.push(connection)); expire();
+    tracker.start(socket, key, (connection) => gone.push(connection)); tracker.unconfirm(socket, key);
+    tracker.start(socket, key, (connection) => gone.push(connection)); tracker.unconfirm(socket);
+    expect(gone).toEqual([false, false, true]);
+  });
+  test('only a server that said so gets a message again, and not for ever', () => {
+    const socket = {}, hour = 3_600_000, now = 100 * hour;
+    expect(serverKnowsRepeats(socket)).toBeUndefined();
+    expect(mayGoAgain(socket, now, false, now)).toBe(false);
+    noteKnowsRepeats(socket, true);
+    expect(mayGoAgain(socket, now - 23 * hour, false, now)).toBe(true);
+    expect(mayGoAgain(socket, now - 25 * hour, false, now)).toBe(false);
+    expect(mayGoAgain(socket, now - hour, true, now)).toBe(false);
+    expect(mayGoAgain(socket, now - 60_000, true, now)).toBe(true);
+    noteKnowsRepeats(socket, false);
+    expect(mayGoAgain(socket, now, false, now)).toBe(false);
   });
 });

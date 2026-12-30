@@ -14,7 +14,7 @@ import { currentUser } from './presenceStore';
 import { groupMembership } from './groupAccess';
 import { authSessionGeneration, getGuestSessionId, onAuthSessionCleared } from './authSession';
 import { getServerUrl, normalizeServerUrl } from './serverUrl';
-import { messageDeliveries, UNCONFIRMED_MESSAGE } from './messageDelivery';
+import { messageDeliveries, PATIENT_RECEIPT_MS, serverKnowsRepeats, UNCONFIRMED_MESSAGE } from './messageDelivery';
 import { MESSAGE_QUEUE_OWNERSHIP_ERROR } from './wabidb/queue/groupPolicy';
 import { E2EE_MESSAGE_PREFIX, encryptMessageForChannel, prepareIncomingE2eeMessage } from './e2ee';
 import { E2EE_OBSERVED, E2EE_READ, isE2eeRead, keepE2eeRead, rememberE2eeRead } from './e2eeEnvelope';
@@ -356,9 +356,15 @@ export async function sendMessage(
 		} finally { unsubscribe(); }
 	}
 
-	_trackMessageDelivery(sock!, channelId, clientMessageId);
+	const outgoing = { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId };
+	const attemptedAt = Date.now();
+	// The connection broke before the answer came: it goes into the queue, and the queue sends it again.
+	_trackMessageDelivery(sock!, channelId, clientMessageId, undefined, db ? async () => {
+		await db.enqueue({ scopeId: 'corechat', type: 'send-message', payload: outgoing, attemptedAt });
+		if (get(connected)) await (await import('./wabidb/drain')).drainOutboundQueue();
+	} : undefined);
 	try {
-		sock!.emit('message', { ...wireOptions, channelId, text: wireText, type: wireType, clientMessageId });
+		sock!.emit('message', outgoing);
 	} catch {
 		messageDeliveries.unconfirm(sock!, { channelId, clientMessageId });
 		return { ok: false, reason: 'no_socket' };
@@ -367,21 +373,32 @@ export async function sendMessage(
 }
 
 export function _trackMessageDelivery(sock: object, channelId: string, clientMessageId: string,
-	onUnknown: () => void = () => {}): void {
+	onUnknown: () => void = () => {}, sendAgain?: () => Promise<unknown>): void {
 	const realm = groupMembership.realm();
 	const lease = groupMembership.tracks(channelId) ? groupMembership.capture(channelId) : null;
 	const server = normalizeServerUrl(getServerUrl());
 	const guest = getGuestSessionId();
 	let sessionCurrent = true;
 	let unsubscribe = () => {};
-	const cancel = messageDeliveries.start(sock, { channelId, clientMessageId }, () => {
-		if (sessionCurrent && normalizeServerUrl(getServerUrl()) === server && groupMembership.realm() === realm &&
-			getGuestSessionId() === guest && (!lease || groupMembership.current(lease))) {
-			updateOptimisticMessage(channelId, m => m.clientMessageId === clientMessageId && m.deliveryState === 'sending',
-				{ deliveryState: 'failed', deliveryError: UNCONFIRMED_MESSAGE, deliveryOutcome: 'unknown' });
+	const stillHere = () => sessionCurrent && normalizeServerUrl(getServerUrl()) === server && groupMembership.realm() === realm &&
+		getGuestSessionId() === guest && (!lease || groupMembership.current(lease));
+	const show = (from: Message['deliveryState'], patch: Partial<Message>) =>
+		updateOptimisticMessage(channelId, m => m.clientMessageId === clientMessageId && m.deliveryState === from, patch);
+	const unconfirmed: Partial<Message> = { deliveryState: 'failed', deliveryError: UNCONFIRMED_MESSAGE, deliveryOutcome: 'unknown' };
+	const patient = serverKnowsRepeats(sock);
+	const cancel = messageDeliveries.start(sock, { channelId, clientMessageId }, (connectionGone) => {
+		if (patient && connectionGone && sendAgain) {
+			if (!stillHere()) return;
+			show('sending', { deliveryState: 'queued' });
+			sendAgain().catch((error) => {
+				console.warn('[queue] Could not keep a message to send it again', error);
+				if (stillHere()) show('queued', unconfirmed);
+			});
+			return;
 		}
+		if (stillHere()) show('sending', unconfirmed);
 		onUnknown();
-	}, () => unsubscribe());
+	}, () => unsubscribe(), patient ? PATIENT_RECEIPT_MS : undefined);
 	unsubscribe = onAuthSessionCleared(clearedServer => {
 		if (normalizeServerUrl(clearedServer) === server) { sessionCurrent = false; cancel(); }
 	});

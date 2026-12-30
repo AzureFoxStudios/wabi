@@ -34,7 +34,7 @@ import { applyRemoteRecordingPresence } from './callRecordingPresence';
 import { applyServerRoleUpdate, parseServerRoleUpdate } from './serverRoleUpdates';
 import { isCurrentUserProfile } from './profileIdentity';
 import { editRefusalText, limitRefusalText, sendRefusalText } from './limitRefusal';
-import { messageDeliveries, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
+import { messageDeliveries, noteKnowsRepeats, parseMessageAcceptance, parseMessageFailure, isOwnMessage, isSameMessageIdentity } from './messageDelivery';
 import type { Channel, Message, User } from './socket-types';
 import { isE2eeEnvelopeText, keepE2eeRead } from './e2eeEnvelope';
 import { isLocalRow } from './historyWindow';
@@ -804,8 +804,10 @@ export class SocketManager {
 			voiceState?: Record<string, unknown>;
 			ringing?: Ring[];
 			downtime?: unknown;
+			knowsRepeats?: boolean;
 		}) => {
 			setDowntime(payload?.downtime);
+			noteKnowsRepeats(sock, payload?.knowsRepeats === true);
 			_restartHistoryRequests();
 			_resetPendingReorders();
 			void refreshRoleHolders();
@@ -1211,6 +1213,10 @@ export class SocketManager {
 				(message) => message.clientMessageId === payload.clientMessageId && isOwnMessage(message, get(currentUser)),
 				patch
 			);
+			// Sent a second time, it may have come with the room's messages already: then it stands here twice.
+			channelMessages.update((state) => inRuns(state, runsOf(payload.channelId), (rows) =>
+				rows.filter((row) => row.id === payload.messageId).length > 1
+					? rows.filter((row) => row.id !== payload.messageId || row.clientMessageId === payload.clientMessageId) : rows));
 			const db = getWabiDB();
 			void db?.settleMessageReceipt(payload.channelId, payload.clientMessageId, realm, { status: 'synced' })
 				.catch(error => console.warn('[queue] Could not record message acceptance', error));

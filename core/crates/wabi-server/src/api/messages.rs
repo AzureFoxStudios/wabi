@@ -194,6 +194,8 @@ struct SendMessageRequest {
     message_type: Option<String>,
     #[serde(default)]
     is_spoiler: bool,
+    /// The app's own name for this message. Sent again with the same one, it is not posted twice.
+    client_message_id: Option<String>,
 }
 
 async fn send_message(
@@ -218,6 +220,19 @@ async fn send_message(
     admission.run(&operation_state, async move {
         // Channel policy changes use this same boundary when evicting live rooms.
         let retention_guard = state.retention_policy_lock.lock().await;
+        let sent = crate::message_repeats::Sent {
+            user_id: auth.user_id, channel_id: &req.channel_id, client_message_id: req.client_message_id.as_deref(), text: &req.content,
+        };
+        // Here already: the first answer once more, and nothing else happens. As in `on_message`.
+        if let Some(known) = sent.known(&state).await? {
+            let encrypted = crate::api::e2ee::is_ciphertext(&req.content);
+            return Ok(Json(MessageResponse {
+                id: known.message_id, channel_id: req.channel_id, user_id: auth.user_id.to_string(), author_is_bot: false,
+                username: auth.username, content: req.content, message_type: req.message_type.unwrap_or_else(|| "text".into()),
+                created_at: known.timestamp, edited_at: None, is_spoiler: req.is_spoiler, encrypted, files: vec![],
+                is_pinned: false, reply_to: None, gif_url: None, emoji_url: None,
+            }));
+        }
         let channel = crate::channel_access::require_access(&state, auth.user_id, &req.channel_id).await?;
         match state.wdb.require_local_room_owner(&req.channel_id, "send_message") {
             Ok(()) => {}
@@ -304,9 +319,9 @@ async fn send_message(
         let is_spoiler = if e2ee { false } else { req.is_spoiler || channel_force_spoiler };
 
         let message_id = if is_live {
-            format!("live_{}", uuid::Uuid::new_v4())
+            sent.message_id(true)
         } else {
-            state.wdb.send_message(&req.channel_id, sender_id, &req.content, is_spoiler, &[]).await?
+            state.wdb.send_message_with_extras(&req.channel_id, sender_id, &req.content, is_spoiler, &[], Default::default(), sent.message_id(false)).await?
         };
 
         // As the apps get it over the live connection (`on_message`).

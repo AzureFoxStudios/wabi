@@ -5,7 +5,9 @@ import { connected } from '$lib/socket';
 import { groupQueueDecision, queueRejectionReason } from './queue/groupPolicy';
 import { groupMembership } from '$lib/groupAccess';
 import { _updateOptimisticMessage, _trackMessageDelivery } from '$lib/messageStore';
-import { messageDeliveries, UNCONFIRMED_MESSAGE } from '$lib/messageDelivery';
+import { mayGoAgain, messageDeliveries, serverKnowsRepeats, UNCONFIRMED_MESSAGE } from '$lib/messageDelivery';
+import { channels } from '$lib/channelStore';
+import { isLiveRetention } from '../../../../shared/messageRetention.js';
 import { authSessionGeneration } from '$lib/authSession';
 import { getServerUrl } from '$lib/serverUrl';
 function markUnconfirmed(channelId: string, clientMessageId: string, error: string): void {
@@ -85,7 +87,11 @@ async function drainOnce(): Promise<void> {
 				await db.markFailed(action.id, UNCONFIRMED_MESSAGE, false);
 				continue;
 			}
-			if (action.attemptedAt !== undefined) {
+			// `init` starts the queue once more, and says what this server can do.
+			if (action.attemptedAt !== undefined && serverKnowsRepeats(sock) === undefined) continue;
+			const liveRoom = isLiveRetention(get(channels).find((channel) => channel.id === payload.channelId)?.autoDeleteAfter);
+			const again = action.attemptedAt !== undefined && mayGoAgain(sock, action.attemptedAt, liveRoom);
+			if (action.attemptedAt !== undefined && !again) {
 				// Another tab or a previous process may have submitted this intent.
 				// Use the same monotonic receipt transaction as the live deadline.
 				await db.settleMessageReceipt(payload.channelId, payload.clientMessageId, realm,
@@ -93,7 +99,7 @@ async function drainOnce(): Promise<void> {
 				if (current()) markUnconfirmed(payload.channelId, payload.clientMessageId, UNCONFIRMED_MESSAGE);
 				continue;
 			}
-			if (!await db.claimMessage(action.id)) continue;
+			if (!again && !await db.claimMessage(action.id)) continue;
 			// Claim before emit prevents cross-tab/reload duplicate delivery.
 			// Recheck after the storage await: removal may have won the race.
 			if (!current() || groupQueueDecision(action, groupMembership) !== 'send') {
@@ -105,7 +111,8 @@ async function drainOnce(): Promise<void> {
 			_trackMessageDelivery(sock, payload.channelId, payload.clientMessageId, () => {
 				void db.settleMessageReceipt(payload.channelId!, payload.clientMessageId!, realm,
 					{ status: 'failed', error: UNCONFIRMED_MESSAGE, outcome: 'unknown' }).catch(error => console.warn('[queue] Could not record unconfirmed delivery', error));
-			});
+			// It stays in the queue as it is, for the next connection.
+			}, async () => {});
 		}
 		try {
 			sock.emit(eventName, action.payload);

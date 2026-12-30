@@ -2205,3 +2205,110 @@ async fn forum_posts_and_bot_messages_wake_members_who_switched_the_room_on() {
         assert!(!woken_recently(switched_off as i64, PushKind::ChannelMessage, room), "a room that is off woke somebody");
     }
 }
+
+/// The answer to a message got lost, so the app sends it once more.
+#[tokio::test]
+async fn a_message_sent_again_is_there_once_whichever_way_it_comes_and_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, recipient_id, room) = seed(&state).await;
+    let mut webhook = WebhookProbe::start().await;
+    state.wdb.upsert_webhook(&room, "delivery fixture", &webhook.url).await.unwrap();
+    let app = router(&state);
+    let bearer = token(&state, sender_id);
+    let message = |id: &str, text: &str| json!({"channelId": room, "clientMessageId": id, "text": text});
+    async fn post(app: &Router, bearer: &str, room: &str, id: Option<&str>, text: &str) -> Value {
+        let mut body = json!({"channel_id": room, "content": text});
+        if let Some(id) = id { body["client_message_id"] = json!(id); }
+        let answer = app.clone().oneshot(Request::builder().method(Method::POST).uri("/api/messages")
+            .header("content-type", "application/json").header("authorization", format!("Bearer {bearer}"))
+            .body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK);
+        serde_json::from_slice(&to_bytes(answer.into_body(), 1024 * 1024).await.unwrap()).unwrap()
+    }
+    let texts = |state: Arc<AppState>, room: String| async move {
+        state.wdb.list_messages_typed(&room, 100).await.unwrap().into_iter().filter(|m| !m.is_deleted).map(|m| m.content).collect::<Vec<_>>()
+    };
+
+    let mut sender = Client::connect(&app, &bearer).await;
+    let mut recipient = Client::connect(&app, &token(&state, recipient_id)).await;
+    recipient.join_channel(&room).await;
+    sender.emit("message", message("c1", "hello")).await;
+    let first = sender.event("message-accepted").await;
+    assert_eq!(recipient.event("message").await["message"]["id"], first["messageId"]);
+    assert_eq!(webhook.next().await["message_id"], first["messageId"]);
+
+    // Again over the live connection, and over the other way in: the same receipt, and nobody else hears of it.
+    sender.emit("message", message("c1", "hello")).await;
+    assert_eq!(sender.event("message-accepted").await, first);
+    let over_http = post(&app, &bearer, &room, Some("c1"), "hello").await;
+    assert_eq!((&over_http["id"], &over_http["created_at"]), (&first["messageId"], &first["timestamp"]));
+    sender.assert_no_delivery().await;
+    recipient.assert_no_delivery().await;
+    assert!(tokio::time::timeout(Duration::from_millis(200), webhook.received.recv()).await.is_err());
+
+    // Two at the same moment, from the page that goes and the one that takes over.
+    let mut other = Client::connect(&app, &bearer).await;
+    let (_, _, http) = tokio::join!(sender.emit("message", message("c2", "both")), other.emit("message", message("c2", "both")),
+        post(&app, &bearer, &room, Some("c2"), "both"));
+    let (one, two) = (sender.event("message-accepted").await, other.event("message-accepted").await);
+    assert_eq!((&one["messageId"], &two["messageId"]), (&http["id"], &http["id"]));
+
+    // The same words under another name, without a name, and other words under the same name are new messages.
+    sender.emit("message", message("c3", "hello")).await;
+    assert_ne!(sender.event("message-accepted").await["messageId"], first["messageId"]);
+    post(&app, &bearer, &room, None, "nameless").await;
+    post(&app, &bearer, &room, None, "nameless").await;
+    post(&app, &bearer, &room, Some("c1"), "other words").await;
+    // And somebody else's message is never taken for this one.
+    recipient.emit("message", message("c1", "hello")).await;
+    assert_ne!(recipient.event("message-accepted").await["messageId"], first["messageId"]);
+    let all = ["hello", "both", "hello", "nameless", "nameless", "other words", "hello"];
+    assert_eq!(texts(state.clone(), room.clone()).await, all);
+
+    // Deleted meanwhile: it stays away, and its writer's app takes it off the screen.
+    state.wdb.delete_message(first["messageId"].as_str().unwrap(), sender_id).await.unwrap();
+    sender.emit("message", message("c1", "hello")).await;
+    assert_eq!(sender.event("message-accepted").await, first);
+    assert_eq!(sender.event("message-deleted").await["messageId"], first["messageId"]);
+    assert_eq!(texts(state.clone(), room.clone()).await, all[1..]);
+
+    // A timeout since then doesn't turn "it is there" into "not sent".
+    let blacklist = state.get_blacklist().await.unwrap();
+    blacklist.restrict_channel_by_rule(&room, sender_id as i64, "test", None).await.unwrap();
+    sender.emit("message", message("c2", "both")).await;
+    assert_eq!(sender.event_one_of(&["message-accepted", "message-error"]).await, ("message-accepted".into(), one.clone()));
+    sender.emit("message", message("c4", "new")).await;
+    assert_eq!(sender.event_one_of(&["message-accepted", "message-error"]).await.0, "message-error");
+
+    // What is on the disk now, as after the power went.
+    let copy = tempfile::tempdir().unwrap();
+    assert!(std::process::Command::new("cp").arg("-r").arg(format!("{}/.", dir.path().display())).arg(copy.path()).status().unwrap().success());
+    let after = server(copy.path()).await;
+    let mut again = Client::connect(&router(&after), &token(&after, sender_id)).await;
+    again.emit("message", message("c2", "both")).await;
+    assert_eq!(again.event("message-accepted").await, one);
+    assert_eq!(texts(after.clone(), room.clone()).await, all[1..]);
+}
+
+#[tokio::test]
+async fn a_message_sent_again_is_there_once_in_a_room_that_keeps_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = server(dir.path()).await;
+    let (sender_id, _, room) = seed(&state).await;
+    state.channel_auto_delete_label.write().await.insert(room.clone(), "live".into());
+    let app = router(&state);
+    let mut sender = Client::connect(&app, &token(&state, sender_id)).await;
+    let message = json!({"channelId": room, "clientMessageId": "c1", "text": "only now"});
+    sender.emit("message", message.clone()).await;
+    let first = sender.event("message-accepted").await;
+    assert!(first["messageId"].as_str().unwrap().starts_with("live_"));
+    sender.emit("message", message.clone()).await;
+    assert_eq!(sender.event("message-accepted").await, first);
+    assert_eq!(state.session_messages.read().await[&room].len(), 1);
+    // The room keeps its messages from now on. This one is still the same.
+    state.channel_auto_delete_label.write().await.remove(&room);
+    sender.emit("message", message).await;
+    assert_eq!(sender.event("message-accepted").await, first);
+    assert!(state.wdb.list_messages_typed(&room, 100).await.unwrap().is_empty());
+}

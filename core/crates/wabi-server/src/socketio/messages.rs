@@ -236,6 +236,31 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
         fail("authentication_required", "rejected", "Sign in before sending a message.");
         return;
     }
+    let sent = crate::message_repeats::Sent {
+        user_id: user_id_num, channel_id: &channel_id, client_message_id: client_message_id.as_deref(), text: &text,
+    };
+    // True when this message is here already, or nobody can tell. Its writer hears the first receipt
+    // once more and nobody else hears anything. Asked before the checks: somebody who was timed out
+    // since would otherwise be told that it wasn't sent.
+    let repeated = || async {
+        match sent.known(&state.app).await {
+            Ok(None) => return false,
+            Ok(Some(known)) => {
+                let _ = socket.emit("message-accepted", &json!({
+                    "channelId": channel_id, "messageId": known.message_id, "clientMessageId": client_message_id, "timestamp": known.timestamp,
+                }));
+                if known.deleted {
+                    let _ = socket.emit("message-deleted", &json!({ "channelId": channel_id, "messageId": known.message_id }));
+                }
+            }
+            Err(error) => {
+                warn!("[sio] could not look for an earlier copy of a message: {error}");
+                fail("persistence_unconfirmed", "unknown", "Delivery could not be confirmed. Check history before sending again.");
+            }
+        }
+        true
+    };
+    if repeated().await { return; }
     let reached_by = socket.req_parts();
     let reached_by = reached_by.headers.get(axum::http::header::HOST).and_then(|host| host.to_str().ok())
         .or_else(|| reached_by.uri.authority().map(|host| host.as_str())).unwrap_or("");
@@ -310,6 +335,8 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     // Encryption transitions and durable message writes share one ordering
     // boundary, including the new-room pending state and explicit fallback.
     let retention_guard = state.app.retention_policy_lock.lock().await;
+    // Every message is written under this lock, so of two copies at once the second sees the first here.
+    if repeated().await { return; }
     if restricted().await { return; }
     if let Err(error) = state.app.wdb.require_local_room_owner(&channel_id, "send_message") {
         warn!("[sio] local room write refused: {error}");
@@ -390,13 +417,13 @@ async fn on_message(socket: SocketRef, mut cmd: Value, state: SioState, io: Sock
     }
 
     if is_live {
-        message_id = format!("live_{}", uuid::Uuid::new_v4());
+        message_id = sent.message_id(true);
         if e2ee {
             state.app.live_encrypted_files.remember(&message_id, files.iter()
                 .filter_map(|file| crate::upload_uses::upload_name(&file.file_url)).map(str::to_owned).collect());
         }
     } else {
-        match state.app.wdb.send_message_with_extras(&channel_id, user_id_num as u64, &text, is_spoiler, &files, extras).await {
+        match state.app.wdb.send_message_with_extras(&channel_id, user_id_num as u64, &text, is_spoiler, &files, extras, sent.message_id(false)).await {
             Ok(wdb_id) => message_id = wdb_id,
             Err(wabidb::error::WabiError::Validation { command, .. })
                 if command == "room_owner_precondition" => {

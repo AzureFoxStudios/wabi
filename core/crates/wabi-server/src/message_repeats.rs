@@ -1,0 +1,95 @@
+//! A message that comes a second time.
+//!
+//! On a weak signal the answer to a message can get lost, and the app can't tell whether the message
+//! arrived. So it sends it again, with the same `clientMessageId`, and the server has to know it.
+//! No list is kept for that: the id of a stored message is made from who wrote what, where and under
+//! which `clientMessageId`. The same message gets the same id again, also after a restart and over
+//! the other way in (live connection or `POST /api/messages`). The text is part of it, because an app
+//! may use one `clientMessageId` for two different messages.
+
+use crate::state::AppState;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use wabidb::engine::wabi_store::WabiStore;
+
+/// What makes a message this one and no other.
+pub(crate) struct Sent<'a> {
+    pub user_id: i64,
+    pub channel_id: &'a str,
+    pub client_message_id: Option<&'a str>,
+    pub text: &'a str,
+}
+
+/// The message the server has already.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Known {
+    pub message_id: String,
+    pub timestamp: i64,
+    /// Deleted since. It must not come back.
+    pub deleted: bool,
+}
+
+impl Sent<'_> {
+    fn number(&self) -> Option<uuid::Uuid> {
+        let client_id = self.client_message_id.filter(|id| !id.trim().is_empty())?;
+        let mut hash = Sha256::new();
+        for part in [&self.user_id.to_string(), self.channel_id, client_id, self.text] {
+            hash.update((part.len() as u64).to_le_bytes());
+            hash.update(part.as_bytes());
+        }
+        let hash: [u8; 32] = hash.finalize().into();
+        Some(uuid::Builder::from_custom_bytes(hash[..16].try_into().expect("16 of 32 bytes")).into_uuid())
+    }
+
+    /// The id it gets, or has. A message without a `clientMessageId` is new each time.
+    pub fn message_id(&self, live: bool) -> String {
+        let number = self.number().unwrap_or_else(uuid::Uuid::new_v4);
+        if live { format!("live_{number}") } else { format!("msg_{}", number.simple()) }
+    }
+
+    /// The same message from before, also one that was deleted since.
+    pub async fn known(&self, state: &AppState) -> wabidb::error::Result<Option<Known>> {
+        if self.number().is_none() { return Ok(None); }
+        // Both, because the room may have changed what it keeps in between.
+        let live = self.message_id(true);
+        let shown = state.session_messages.read().await.get(self.channel_id)
+            .and_then(|rows| rows.iter().rev().find(|row| row["id"] == live.as_str()).and_then(|row| row["timestamp"].as_i64()));
+        if let Some(timestamp) = shown { return Ok(Some(Known { message_id: live, timestamp, deleted: false })); }
+        let stored = state.wdb.get_message_typed(&self.message_id(false)).await?;
+        Ok(stored.map(|message| Known { message_id: message.message_id, timestamp: message.created_at_micros / 1000, deleted: message.is_deleted }))
+    }
+}
+
+/// Said in `init`: an app sends a message again by itself only to a server that says this.
+pub(crate) fn announce(init: &mut Value) {
+    init["knowsRepeats"] = Value::Bool(true);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sent<'a>(user_id: i64, channel_id: &'a str, client: &'a str, text: &'a str) -> Sent<'a> {
+        Sent { user_id, channel_id, client_message_id: Some(client), text }
+    }
+
+    #[test]
+    fn the_same_message_has_the_same_id_and_any_difference_another() {
+        let id = sent(1, "general", "c1", "hello").message_id(false);
+        assert_eq!(id, sent(1, "general", "c1", "hello").message_id(false));
+        assert_eq!((id.len(), &id[..4]), (36, "msg_"));
+        assert!(id[4..].bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()));
+        for other in [sent(2, "general", "c1", "hello"), sent(1, "other", "c1", "hello"), sent(1, "general", "c2", "hello"),
+            sent(1, "general", "c1", "hello!"), sent(1, "general", "c1h", "ello"), sent(1, "generalc", "1", "hello")] {
+            assert_ne!(id, other.message_id(false));
+        }
+    }
+
+    #[test]
+    fn without_a_client_id_every_message_is_new() {
+        for none in [None, Some(""), Some("  ")] {
+            let message = Sent { user_id: 1, channel_id: "general", client_message_id: none, text: "hello" };
+            assert_ne!(message.message_id(false), message.message_id(false));
+        }
+    }
+}

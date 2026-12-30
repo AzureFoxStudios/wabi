@@ -72,7 +72,7 @@ export interface QueuedAction {
 	retryable?: boolean;
 	/** Local cancellation scope, never proof of server authorization. */
 	authority?: { realm: string; membershipRevision?: string };
-	/** A durable send attempt is never automatically repeated without server idempotency. */
+	/** When it was first sent. Only a server that knows repeated messages gets it again (`mayGoAgain`). */
 	attemptedAt?: number;
 	/** A classified rejection is stronger evidence than a missing reply. */
 	deliveryOutcome?: 'rejected' | 'unknown';
