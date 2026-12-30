@@ -138,6 +138,13 @@
 	.strip > :global(*) {
 		flex: 0 0 clamp(132px, 20%, 220px);
 	}
+	/* On a tile this small the name would cover the lower half of the face, and words under the name all of it. */
+	.strip :global(.stamp) {
+		margin-bottom: 26px;
+	}
+	.strip :global(.media-tile:has(.away) .stamp) {
+		visibility: hidden;
+	}
 	.even {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));

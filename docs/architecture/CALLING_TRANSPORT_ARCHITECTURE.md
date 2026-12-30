@@ -399,7 +399,7 @@ takes 0.3 s):
 |---|---|---|
 | Half a minute after the line got weak | 3 to 4 s late, with holes | 0.7 and 0.8 s late |
 | Another half a minute later | the same | 0.7 and 0.7 s late |
-| Voices only, from a browser that keeps its voice as it is | 3.7 s late | 1.5 s late |
+| Voices only, from a browser that keeps its voice as it is | 3.7 s late | 1.5 to 1.7 s late |
 
 In the first half minute words are 2 to 3 seconds late: they pile up before anybody
 can know, and the browser that plays them keeps the longer reserve for a while.
