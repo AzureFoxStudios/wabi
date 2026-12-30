@@ -9,6 +9,7 @@ import type { Expr, Ref, Scalar } from './formula';
 import type { CellStyle } from './model';
 import { dateToSerial, daysInMonth, serialToDate } from './formulaFunctions';
 import { movePoint, numberText } from './numbers';
+import { typedNumber } from './values';
 
 /** How a person writes numbers and days. */
 export interface Way {
@@ -132,7 +133,9 @@ const digits = (read: Read, shown: number): CellStyle => (read.decimals > shown 
  */
 export function understand(typed: string, way: Way, style: CellStyle = {}, times = true, now = new Date().getFullYear()): Typed {
 	const text = typed.trim(), format = style.format ?? 'general';
-	if (!text || typed.startsWith('=') || typed.startsWith("'") || format === 'text' || text.length > 60) return { input: typed };
+	if (!text || typed.startsWith('=') || typed.startsWith("'") || text.length > 60) return { input: typed };
+	// In a cell for text, 640 is a room and no number, as in Excel.
+	if (format === 'text') return { input: typedNumber(text) !== null || Number.isFinite(Number(text)) || /^(true|false)$/i.test(text) ? `'${typed}` : typed };
 	const as = (value: number | string, next?: CellStyle): Typed => ({ input: typeof value === 'number' ? String(value) : value, ...(next && next.format !== format ? { style: next } : {}) });
 
 	const number = readNumber(text, way);
@@ -200,6 +203,8 @@ export function editText(value: number, style: CellStyle, way: Way, times = true
 }
 /** What the editor shows for what somebody typed; formulas and text stay as they are. */
 export function editInput(input: string, literal: Scalar, style: CellStyle, way: Way, times = true): string {
+	// The mark Wabi put there itself; it comes back when the text is typed again.
+	if (style.format === 'text' && input.startsWith("'") && understand(input.slice(1), way, style, times).input === input) return input.slice(1);
 	return typeof literal === 'number' && !input.startsWith('=') ? editText(literal, style, way, times) : input;
 }
 

@@ -3,7 +3,7 @@ import { calculate } from './calculate';
 import { cellKey, parseFormula, renderFormula, shiftFormula, type Expr, type Ref, type WorkbookSnapshot } from './formula';
 import { formatValue, type CellStyle } from './model';
 import { shiftFormulaText } from './refText';
-import { editText, isoText, resultFormat, understand, wayOf } from './typing';
+import { editInput, editText, isoText, resultFormat, understand, wayOf } from './typing';
 
 const US = wayOf('en-US'), GB = wayOf('en-GB'), ES = wayOf('es-ES'), MX = wayOf('es-MX'), TH = wayOf('th'), YEAR = 2026;
 const DAY = 46386; // 30 December 2026
@@ -59,6 +59,17 @@ test('what was plain before stays plain', () => {
 	expect(typed('4111111111111111234')).toEqual({ input: "'4111111111111111234" });
 	// In a cell marked as text nothing is changed.
 	expect(typed('30/12/2026', GB, { format: 'text' })).toEqual({ input: '30/12/2026' });
+});
+test('a cell for text keeps a number as text, and nobody sees how', () => {
+	const style: CellStyle = { format: 'text' };
+	for (const text of ['640', '1,200', '50%', '2026-12-30', 'TRUE', '1e5']) {
+		expect(typed(text, GB, style)).toEqual({ input: `'${text}` });
+		expect(editInput(`'${text}`, text, style, GB)).toBe(text);
+	}
+	expect(typed('=A1', GB, style)).toEqual({ input: '=A1' });
+	// This one somebody typed themselves: without it, it would be a formula.
+	expect(editInput("'=A1", '=A1', style, GB)).toBe("'=A1");
+	expect(editInput("'640", '640', {}, GB)).toBe("'640");
 });
 test('the format somebody chose stays, unless what they type says otherwise', () => {
 	expect(typed('1,234', GB, { format: 'currency', currency: 'EUR' })).toEqual({ input: '1234' });

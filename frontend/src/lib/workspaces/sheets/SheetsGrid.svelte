@@ -25,7 +25,7 @@
     import {accept as acceptName,callAt,signatureParts,suggest} from './autocomplete';
     import {FUNCTION_CATALOG,type FunctionInfo} from './functionCatalog';
     import {arrowAction,canPoint,liveSpan,pointInsert,type EditMode,type PointSpan} from './pointMode';
-    import {cycleAbsolute,shiftFormulaText} from './refText';
+    import {fromSheet,cycleAbsolute,shiftFormulaText} from './refText';
     import {fillValues} from './fillSeries';
     import {findCells,replaceInput,stepHit,type FindCell,type FindOptions} from './sheetFind';
     import {autoSumRange,excelSerial,explainError} from './cellHelpers';
@@ -279,7 +279,8 @@
         if(!pointAnchor||!pointCursor)return;
         const at=editorEl()?.selectionStart??draft.length,picked=sheetRowsOf(pointAnchor.r,pointCursor.r),pieces=stretches(picked).length;
         // Rows that lie apart in the sheet are written one by one, where the formula takes several ranges.
-        if(pieces>1&&(pieces>MOST_PIECES||!takesSeveral(draft,liveSpan(draft,pointSpan)?.start??at))){error=$_('office.sheets.rows_apart');return;}
+        const span=liveSpan(draft,pointSpan);
+        if(pieces>1&&(pieces>MOST_PIECES||!takesSeveral(draft,span?.start??at,span?.end??at))){error=$_('office.sheets.rows_apart');return;}
         error='';
         const result=pointInsert(draft,at,references(picked,Math.min(pointAnchor.c,pointCursor.c),Math.max(pointAnchor.c,pointCursor.c)),pointSpan);
         pointSpan=result.span;
@@ -289,13 +290,14 @@
     // ---- the mouse: click and drag to select; while a formula wants a reference, click and drag write it ----
     /** Inside an open editor the mouse and the clipboard belong to the text. */
     const inEditor=(event:Event)=>event.target instanceof HTMLInputElement||event.target instanceof HTMLTextAreaElement;
+    /** Whether the formula being typed goes on with a cell. */
+    const wantsCell=()=>editing&&draft.startsWith('=')&&(!!liveSpan(draft,pointSpan)||canPoint(draft,editorEl()?.selectionStart??draft.length));
     function cellPointerDown(event:PointerEvent,r:number,c:number,rowId:string,columnId:string){
         if(inEditor(event))return;
         pointerHandled=event.pointerType==='mouse';
         if(!pointerHandled||event.button!==0)return;
         if(editing){
-            const at=editorEl()?.selectionStart??draft.length;
-            if(draft.startsWith('=')&&(liveSpan(draft,pointSpan)||canPoint(draft,at))){
+            if(wantsCell()){
                 event.preventDefault();
                 const pos={r,c};
                 if(event.shiftKey&&pointAnchor&&liveSpan(draft,pointSpan))pointCursor=pos;else{pointAnchor=pos;pointCursor=pos;}
@@ -445,6 +447,8 @@
     function cellClick(event:MouseEvent,rowId:string,columnId:string){
         if(inEditor(event))return;
         if(pointerHandled){pointerHandled=false;return;}
+        // A finger writes the cell into the formula too.
+        if(wantsCell()){pointAnchor=pointCursor={r:rowIndex.get(rowId)??0,c:colIndex.get(columnId)??0};writePoint();return;}
         choose(rowId,columnId,event.shiftKey);
     }
     function selectColumn(index:number,extend=false){
@@ -619,6 +623,13 @@
             let clip=parseClip(event.clipboardData?.getData(WABI_CELLS_MIME));
             // Some browsers drop custom clipboard types: our own last copy is recognised by its text.
             if(!clip&&lastClip&&lastClip.tsv===plain)clip=lastClip.clip;
+            // Cut here, pasted on another sheet: the cells leave the first one, and their formulas keep pointing there.
+            const cutFrom=clip?.cut&&lastClip?.clip.cut&&lastClip.tsv===plain?book.sheets.find(other=>other.id===lastClip!.sheet&&other.id!==sheet.id):undefined;
+            if(clip&&cutFrom){
+                const own=$sessionState.meta?.role==='owner';
+                if(!own&&lastClip!.cells.some(cell=>protections.some(range=>range.sheetId===cutFrom.id&&range.rows.includes(cell.row)&&range.columns.includes(cell.column))))throw new Error($_('office.sheets.cut_protected'));
+                clip={...clip,cells:clip.cells.map(line=>line.map(input=>fromSheet(input,cutFrom.name)))};
+            }
             const placements:Placement[]=clip
                 ?placeClip(clip,at,selection.length>1?bounds:null,{rows:sheet.rows.length,columns:columns.length},rowOf)
                 :parseTsv(plain).flatMap((cells,r)=>cells.map((input,c)=>({r:at.r+r,c:at.c+c,input})));
@@ -631,7 +642,8 @@
             if(moving)for(const cell of lastClip!.cells)changes.set(cellKey(cell.row,cell.column),{...cell,input:'',look:{}});
             for(const place of placements){const row=rows[place.r].id,column=columns[place.c].id;changes.set(cellKey(row,column),{row,column,...(foreign?understood(place.input,sheet.id,row,column):{input:place.input,look:place.look})});}
             const list=[...changes.values()];permitted(list);setCells(session.data,sheet.id,list,session.origin);
-            if(moving)lastClip=null;
+            if(cutFrom){const left=cutFrom;setCells(session.data,left.id,lastClip!.cells.filter(cell=>left.cells[cellKey(cell.row,cell.column)]).map(cell=>({...cell,input:''})),session.origin);}
+            if(moving||cutFrom)lastClip=null;
             copied=new Set();
             // The pasted block becomes the selection, as in Excel (one cell over a selection keeps that selection).
             if(!(clip&&clip.rows===1&&clip.columns===1&&selection.length>1)&&placements.length>1){endRow=rows[Math.max(...placements.map(place=>place.r))].id;endColumn=columns[Math.max(...placements.map(place=>place.c))].id;}
@@ -745,7 +757,7 @@
     /** The cell's own value (calculated, else its literal) for the footer and number alignment. */
     function raw(row:string,column:string):Scalar|undefined{
         if(!current)return undefined;const key=`${current.id}/${cellKey(row,column)}`;
-        return calculations.values[key]??typed(heads(current.cells[cellKey(row,column)]||[])[0]);
+        return calculations.counts?.[key]??calculations.values[key]??typed(heads(current.cells[cellKey(row,column)]||[])[0]);
     }
     const numeric=(row:string,column:string)=>typeof raw(row,column)==='number';
     // ---- conditional formatting: shared rules, evaluated for display only ----
@@ -770,7 +782,11 @@
         const condition=$_(spec.key);
         return spec.args===0?$_('office.sheets.rule_plain',{values:{condition}}):spec.args===1?$_('office.sheets.rule_one',{values:{condition,value:rule.a}}):$_('office.sheets.rule_two',{values:{condition,from:rule.a,to:rule.b}});
     }
-    const selectionCorners=$derived({r0:selectedRow,r1:endRow||selectedRow,c0:selectedColumn,c1:endColumn||selectedColumn});
+    const selectionCorners=$derived.by(()=>{
+        // In a sorted view the first row somebody sees need not be the first one in the sheet.
+        const picked=bounds?sheetRowsOf(bounds.r0,bounds.r1):[],first=current?.rows[Math.min(...picked)]?.id,last=current?.rows[Math.max(...picked)]?.id;
+        return{r0:first??selectedRow,r1:last??(endRow||selectedRow),c0:selectedColumn,c1:endColumn||selectedColumn};
+    });
     /** A colour rule covers a block of the sheet. Rows a sorted or filtered view only shows side by side are none. */
     const selectionApart=$derived(!!bounds&&stretches(sheetRowsOf(bounds.r0,bounds.r1)).length>1);
     const selectionLabel=$derived(bounds?cfRangeLabel(selectionCorners):'');
@@ -1026,7 +1042,7 @@
     <div class="sheet-grid" class:freeze id={gridId} bind:this={grid} tabindex="0" role="region" aria-label={$_('office.sheets.grid')} aria-busy={calculating} onkeydown={keydown} onpaste={paste} oncopy={copyEvent} oncut={event=>copyEvent(event,true)} onscroll={()=>{scrollTop=grid.scrollTop;viewportHeight=grid.clientHeight;}}>
         {#if current}<table role="grid" aria-label={current.name} aria-rowcount={rows.length+1} aria-colcount={current.columns.length+1} aria-multiselectable="true" style:--sheet-row={`${rowHeight}px`} style:width={`${tableWidth}px`}><colgroup><col class="sheet-col-label"/>{#each current.columns as column(column.id)}<col style:width={`${widthOf(column.id)}px`}/>{/each}</colgroup><thead><tr><!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions --><th class="row-label corner" scope="col" title={$_('office.sheets.select_all')} onclick={selectAll}><span class="sr-only">{$_('office.sheets.row')}</span></th>{#each current.columns as column,index(column.id)}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions --><th scope="col" class:selected-head={selectedColumns.has(column.id)} style:width={`${widthOf(column.id)}px`} onpointerdown={event=>headPointerDown(event,columnName(index))} onclick={event=>{if(!headHandled)selectColumn(index,event.shiftKey);headHandled=false;}}>{columnName(index)}<!-- svelte-ignore a11y_no_static_element_interactions --><span class="col-resize" aria-hidden="true" onpointerdown={event=>resizeStart(event,column.id)} onclick={event=>event.stopPropagation()} ondblclick={event=>{event.stopPropagation();autoFit(column.id);}}></span></th>{/each}</tr></thead><tbody>
             {#if first>0}<tr aria-hidden="true"><td colspan={current.columns.length+1} style:height={`${first*rowHeight}px`} class="spacer"></td></tr>{/if}
-            {#each visible as row(row.id)}{@const ri=rowIndex.get(row.id)??-1}<tr aria-rowindex={ri+2} style:height={`${rowHeight}px`}><!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions --><th class="row-label" class:selected-head={selectedRows.has(row.id)} scope="row" onpointerdown={event=>headPointerDown(event,String((sheetRow.get(row.id)??-1)+1))} onclick={event=>{if(!headHandled)selectRow(ri,event.shiftKey);headHandled=false;}}>{(sheetRow.get(row.id)??-1)+1}</th>{#each current.columns as column(column.id)}{@const cellStyle=ysheet?styleOf(ysheet,row.id,column.id):{}}{@const isNumber=numeric(row.id,column.id)}{@const ci=colIndex.get(column.id)??-1}{@const cf=cfAt(row.id,column.id)}<td role="gridcell" class:edge-t={bounds?.r0===ri} class:edge-b={bounds?.r1===ri} class:edge-l={bounds?.c0===ci} class:edge-r={bounds?.c1===ci} aria-readonly={!editable||isProtected(row.id,column.id)} aria-selected={selectedSet.has(cellKey(row.id,column.id))} class:selected={selectedSet.has(cellKey(row.id,column.id))} class:active={row.id===activeRow&&column.id===activeColumn} class:protected={isProtected(row.id,column.id)} class:bordered={cellStyle.border} class:num={isNumber} style:font-weight={cf?.bold||cellStyle.bold?'700':undefined} style:font-style={cellStyle.italic?'italic':undefined} style:text-decoration={cellStyle.underline?'underline':undefined} style:text-align={cellStyle.align||(isNumber?'right':undefined)} style:background-color={cf?.fill||cellStyle.fill||undefined} style:color={cf?.color||cellStyle.color||(cf?.fill||cellStyle.fill?'#172326':undefined)} style:white-space={cellStyle.wrap?'normal':undefined} style:width={`${widthOf(column.id)}px`} style:max-width={`${widthOf(column.id)}px`} class:copied={copied.has(cellKey(row.id,column.id))} class:found={findKeys.has(cellKey(row.id,column.id))} class:fillpreview={!!fillPreview&&ri>=fillPreview.r0&&ri<=fillPreview.r1&&ci>=fillPreview.c0&&ci<=fillPreview.c1} class:pointed={!!pointCells&&ri>=pointCells.r0&&ri<=pointCells.r1&&ci>=pointCells.c0&&ci<=pointCells.c1} title={cellTitle(row.id,column.id)} oncontextmenu={event=>openCellMenu(event,row.id,column.id)} onpointerdown={event=>cellPointerDown(event,ri,ci,row.id,column.id)} data-row={row.id} data-col={column.id} onclick={event=>cellClick(event,row.id,column.id)} ondblclick={event=>{if(!inEditor(event)&&choose(row.id,column.id))startEdit();}}>{#if editing&&editSurface==='cell'&&row.id===activeRow&&column.id===activeColumn}<textarea class="sheet-cell-editor" rows={Math.min(8,draft.split('\n').length)} wrap="off" bind:this={cellEditor} role="combobox" aria-label={$_('office.sheets.editing_cell',{values:{cell:cellName}})} aria-autocomplete="list" aria-expanded={suggestions.length>0} aria-controls={suggestId} value={draft} maxlength="8192" spellcheck="false" autocomplete="off" oninput={cellInput} onkeydown={editorKeydown} onkeyup={syncCaret} onclick={syncCaret} onblur={cellBlur}></textarea>{:else}<span style:max-height={`${rowHeight-8}px`}>{value(row.id,column.id)||' '}</span>{/if}</td>{/each}</tr>{/each}
+            {#each visible as row(row.id)}{@const ri=rowIndex.get(row.id)??-1}<tr aria-rowindex={ri+2} style:height={`${rowHeight}px`}><!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions --><th class="row-label" class:selected-head={selectedRows.has(row.id)} scope="row" onpointerdown={event=>headPointerDown(event,String((sheetRow.get(row.id)??-1)+1))} onclick={event=>{if(!headHandled)selectRow(ri,event.shiftKey);headHandled=false;}}>{(sheetRow.get(row.id)??-1)+1}</th>{#each current.columns as column(column.id)}{@const cellStyle=ysheet?styleOf(ysheet,row.id,column.id):{}}{@const isNumber=numeric(row.id,column.id)}{@const ci=colIndex.get(column.id)??-1}{@const cf=cfAt(row.id,column.id)}<td role="gridcell" class:edge-t={bounds?.r0===ri} class:edge-b={bounds?.r1===ri} class:edge-l={bounds?.c0===ci} class:edge-r={bounds?.c1===ci} aria-readonly={!editable||isProtected(row.id,column.id)} aria-selected={selectedSet.has(cellKey(row.id,column.id))} class:selected={selectedSet.has(cellKey(row.id,column.id))} class:active={row.id===activeRow&&column.id===activeColumn} class:protected={isProtected(row.id,column.id)} class:bordered={cellStyle.border} class:num={isNumber} style:font-weight={cf?.bold||cellStyle.bold?'700':undefined} style:font-style={cellStyle.italic?'italic':undefined} style:text-decoration={cellStyle.underline?'underline':undefined} style:text-align={cellStyle.align||(isNumber?'right':undefined)} style:background-color={cf?.fill||cellStyle.fill||undefined} style:color={cf?.color||cellStyle.color||(cf?.fill||cellStyle.fill?'#172326':undefined)} style:white-space={cellStyle.wrap?'normal':undefined} style:width={`${widthOf(column.id)}px`} style:max-width={`${widthOf(column.id)}px`} class:copied={copied.has(cellKey(row.id,column.id))} class:found={findKeys.has(cellKey(row.id,column.id))} class:fillpreview={!!fillPreview&&ri>=fillPreview.r0&&ri<=fillPreview.r1&&ci>=fillPreview.c0&&ci<=fillPreview.c1} class:pointed={!!pointCells&&ri>=pointCells.r0&&ri<=pointCells.r1&&ci>=pointCells.c0&&ci<=pointCells.c1} title={cellTitle(row.id,column.id)} oncontextmenu={event=>openCellMenu(event,row.id,column.id)} onpointerdown={event=>cellPointerDown(event,ri,ci,row.id,column.id)} onmousedown={event=>{if(!inEditor(event)&&wantsCell())event.preventDefault();}} data-row={row.id} data-col={column.id} onclick={event=>cellClick(event,row.id,column.id)} ondblclick={event=>{if(!inEditor(event)&&choose(row.id,column.id))startEdit();}}>{#if editing&&editSurface==='cell'&&row.id===activeRow&&column.id===activeColumn}<textarea class="sheet-cell-editor" rows={Math.min(8,draft.split('\n').length)} wrap="off" bind:this={cellEditor} role="combobox" aria-label={$_('office.sheets.editing_cell',{values:{cell:cellName}})} aria-autocomplete="list" aria-expanded={suggestions.length>0} aria-controls={suggestId} value={draft} maxlength="8192" spellcheck="false" autocomplete="off" oninput={cellInput} onkeydown={editorKeydown} onkeyup={syncCaret} onclick={syncCaret} onblur={cellBlur}></textarea>{:else}<span style:max-height={`${rowHeight-8}px`}>{value(row.id,column.id)||' '}</span>{/if}</td>{/each}</tr>{/each}
             {#if last<rows.length}<tr aria-hidden="true"><td colspan={current.columns.length+1} style:height={`${(rows.length-last)*rowHeight}px`} class="spacer"></td></tr>{/if}
         </tbody></table>{/if}
         {#if fillHandle&&editable&&!editing}<!-- svelte-ignore a11y_no_static_element_interactions --><span class="fill-handle" aria-hidden="true" title={$_('office.sheets.drag_to_fill')} style:left={`${fillHandle.left}px`} style:top={`${fillHandle.top}px`} onpointerdown={fillStart}></span>{/if}
