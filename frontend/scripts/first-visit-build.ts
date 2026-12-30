@@ -48,8 +48,8 @@ const GROUPS: Group[] = [
 	{ name: 'app', roots: APP }
 ];
 
-/** Files the first page can ask for before the scripts that would ask for them have arrived. */
-export interface VisitFiles { door: string[]; app: string[]; languages: Record<string, { door: string[]; app: string[] }> }
+/** Files the first page can ask for before the scripts that would ask for them have arrived: the page at `/`, an invitation, the app behind both. */
+export interface VisitFiles { door: string[]; join: string[]; app: string[]; languages: Record<string, { door: string[]; app: string[] }> }
 
 export function firstVisitChunks(): Plugin {
 	const groupOf = new Map<string, string>();
@@ -97,11 +97,12 @@ export function firstVisitChunks(): Plugin {
 					return [...files].map((file) => `/${file}`);
 				};
 				const door = filesOf(/\/client-optimized\/nodes\/0\.js$/, /\/client-optimized\/nodes\/1\.js$/, /\/client-optimized\/nodes\/2\.js$/);
+				const join = filesOf(/\/client-optimized\/nodes\/0\.js$/, /\/client-optimized\/nodes\/1\.js$/, /\/src\/routes\/join\/\+page\.svelte$/);
 				const app = filesOf(/\/src\/lib\/components\/LayoutRouter\.svelte$/, /\/src\/lib\/components\/RightPanel\.svelte$/, /\/src\/lib\/prismGrammars\.ts$/, /\/src\/lib\/prism\.ts$/).filter((file) => !door.includes(file));
 				const words = (code: string) => filesOf(new RegExp(`/src/lib/i18n/locales/${code}\\.json$`)).filter((file) => !door.includes(file));
 				const languages: VisitFiles['languages'] = { en: { door: [], app: words('en') } };
 				for (const code of ['es', 'th']) languages[code] = { door: filesOf(new RegExp(`/src/lib/i18n/door/${code}\\.ts$`)).filter((file) => !door.includes(file)), app: words(code) };
-				this.emitFile({ type: 'asset', fileName: 'wabi-first-visit.json', source: JSON.stringify({ door, app, languages } satisfies VisitFiles, null, 2) });
+				this.emitFile({ type: 'asset', fileName: 'wabi-first-visit.json', source: JSON.stringify({ door, join, app, languages } satisfies VisitFiles, null, 2) });
 			}
 		},
 		outputOptions(options) {

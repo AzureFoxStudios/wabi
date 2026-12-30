@@ -16,10 +16,10 @@ async function boardCode(): Promise<string> {
 		'$lib/authSession': "export const getAuthToken = () => 'token', getGuestSessionId = () => null;",
 		'../fileLinks/fetchSigned': 'export const fetchUpload = env.load;',
 		'./imageImports': 'export const uploadWhiteboardImage = env.upload;',
-		app: `import { createSyncSession } from '${HERE}boardSync';
+		app: `import * as sync from '${HERE}boardSync';
 			import { boardStore } from '${HERE}boardStore';
 			import * as paint from '${HERE}rasterLayers';
-			env.app = { createSyncSession, boardStore, ...paint };`
+			env.app = { ...sync, boardStore, ...paint };`
 	};
 	const built = await Bun.build({
 		entrypoints: ['app'], format: 'iife',
@@ -115,6 +115,12 @@ export interface Lines {
 	largest?: number;
 }
 
+/** Who may do what on a board, as the server reads it. */
+const rules = ({ policy }: Any): string => {
+	const { access = 'open', writeAccess = 'anyone', drawRole = 'participants', drawRoles = [] } = policy ?? {};
+	return JSON.stringify([access, writeAccess, drawRole, drawRoles]);
+};
+
 const bytes = (value: Any): number => new TextEncoder().encode(JSON.stringify(value)).length;
 
 export class BoardPeople {
@@ -126,8 +132,11 @@ export class BoardPeople {
 	board: Any = null;
 	pictures = new Map<string, Any>();
 	people: Person[] = [];
-	/** Why the server takes no save at all, if it does not. */
+	/** Why the server takes nothing from anybody, if it does not. */
 	refuses = '';
+	/** Why it does not open the board, if it does not, and whether everybody may only look at it. */
+	closed = '';
+	looksOnly = false;
 
 	constructor(seed: number, readonly lines: Lines) { this.#seed = seed * 7919 + 1; }
 
@@ -167,27 +176,35 @@ export class BoardPeople {
 		return person;
 	}
 
+	/** The owner, on a page somewhere else, changes who may do what on the board. */
+	rule(policy: Any) {
+		this.board = { ...this.board, policy, version: this.board.version + 1 };
+		for (const { line } of this.people) if (line?.joined) line.say('whiteboard:snapshot', { document: this.board });
+	}
+
 	/** What one person's app sends has arrived. */
 	hear(from: Line, event: string, { document, patch }: Any) {
-		const board = this.board, toOthers = (event: string, payload: Any) => {
+		const board = this.board, refuses = this.refuses || (this.looksOnly ? 'READ_ONLY' : ''), toOthers = (event: string, payload: Any) => {
 			for (const { line } of this.people) if (line && line !== from && line.joined) line.say(event, payload);
 		};
 		if (event === 'whiteboard:join') {
+			if (this.closed) return from.say('whiteboard:error', { code: this.closed });
 			from.joined = true;
-			from.say('whiteboard:joined', { document: board, capability: { read: true, write: true } });
+			from.say('whiteboard:joined', { document: board, capability: { read: true, write: !this.looksOnly } });
 		} else if (event === 'whiteboard:leave') {
 			from.joined = false;
 			from.say('whiteboard:left', {});
 		} else if (event === 'whiteboard:patch') {
 			if (this.chance() < (this.lines.refused ?? 0)) return;
 			if (bytes(patch) > 128 * 1024) return from.say('whiteboard:error', { code: 'PAYLOAD_TOO_LARGE' });
+			if (refuses) return from.say('whiteboard:error', { code: refuses });
 			toOthers(event, { patch });
 			from.say('whiteboard:ack', { patchId: '', version: board.version });
 		} else if (event === 'whiteboard:snapshot') {
 			if (this.chance() < (this.lines.dropped ?? 0)) return;
 			if (this.chance() < (this.lines.refused ?? 0)) return from.say('whiteboard:error', { code: 'RATE_LIMITED' });
 			if (bytes(document) > (this.lines.largest ?? Infinity)) return from.say('whiteboard:error', { code: 'PAYLOAD_TOO_LARGE' });
-			if (this.refuses) return from.say('whiteboard:error', { code: this.refuses });
+			if (refuses || rules(document) !== rules(board)) return from.say('whiteboard:error', { code: refuses || 'READ_ONLY' });
 			if (document.version !== board.version) return from.say('whiteboard:error', { code: 'VERSION_CONFLICT' });
 			this.board = { ...document, version: board.version + 1 };
 			toOthers(event, { document: this.board });
@@ -335,6 +352,13 @@ export class Person {
 		let asked = false;
 		for (const run of [...this.#closing]) run({ preventDefault() { asked = true; } });
 		return asked;
+	}
+
+	/** What one of the app's signals says now. */
+	now(signal: 'boardFill' | 'boardRefused' | 'boardSyncError'): Any {
+		let value: Any;
+		this.app[signal]?.subscribe((now: Any) => { value = now; })();
+		return value;
 	}
 
 	/** Where this person looks, the layer they draw on, and what they have selected. */

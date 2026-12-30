@@ -67,6 +67,13 @@ function thing(board: SharedBoard, key: string): Thing | null {
 	return (board[list].find((one) => one.id === id) as unknown as Thing) ?? null;
 }
 
+/** Something of it is on this page only. What is back as it was is not, although the server is still to be told. */
+export const wouldLose = (own: OwnChanges, board: SharedBoard): boolean =>
+	[...own].some(([key, { was }]) => {
+		const now = thing(board, key);
+		return was && now ? changedFields(was, now).length > 0 : was !== now;
+	});
+
 /** Others can have seen the board like this, although the server has not confirmed it. */
 export function tellOwn(own: OwnChanges, board: SharedBoard): OwnChanges {
 	return new Map([...own].map(([key, change]) => {

@@ -340,6 +340,8 @@ try {
 	assert.equal(await page.locator('.reader-image-page').count(), 120);
 	assert.match(await page.locator('.reader-pagination').innerText(), /1 of 120/);
 	const corner = (n) => page.locator('.drawn-page img').nth(n - 1).evaluate(async (image) => { await image.decode(); const canvas = document.createElement('canvas'); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight; const context = canvas.getContext('2d'); context.drawImage(image, 0, 0); return [...context.getImageData(20, canvas.height - 20, 1, 1).data]; });
+	// Until a page is drawn it shows an empty white one, and another page can be ready before the first.
+	await page.waitForFunction(() => document.querySelector('.drawn-page img')?.src.startsWith('blob:'));
 	const [red, green] = await corner(1);
 	assert.ok(red > 230 && green < 30, `page 1 must be drawn, got ${red},${green}`);
 	await capture('21-pdf.png');

@@ -78,7 +78,7 @@
 	$: menuItems = forumShareItems(
 		{
 			kind: 'forum_post' as const,
-			id: reply.post_id,
+			id: reply.thread_id, // the forum opens threads: a reply is found in its own
 			slug: slugify(reply.title),
 			title: reply.title,
 			channelId,
