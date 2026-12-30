@@ -1461,7 +1461,7 @@ async fn promote_from_message(
         // A promotion writes a durable chat announcement after committing to
         // Lore. Reject up front so a Live room never reports a failed request
         // after the external promotion has already succeeded.
-        let _retention_guard = state.retention_policy_lock.lock().await;
+        let _retention_guard = state.retention_policy_lock.read().await;
         if state
             .channel_auto_delete_label
             .read()
@@ -1692,14 +1692,12 @@ async fn promote_from_message(
     // The rights were let go for the wait on Lore: a sign-out or a server ban since
     // then keeps the announcement out too.
     let still_admitted = crate::channel_access::admit_mutation(&state, &auth).await;
-    let retention_guard = state.retention_policy_lock.lock().await;
+    let retention_guard = state.retention_policy_lock.read().await;
     // The check above ran before the wait on Lore. A ban or mute placed
     // meanwhile must still keep the announcement out: recheck under the
     // channel's publication gate, which eviction also takes. The commit has
     // landed, so a refusal here only skips the announcement.
-    let publication = crate::channel_access::publication_gate(&state, &message.channel_id)
-        .lock()
-        .await;
+    let publication = crate::channel_access::message_turn(&state, &message.channel_id).await;
     let may_post = still_admitted.is_ok()
         && crate::channel_access::require_chat_participation(&state, auth.user_id, &message.channel_id)
             .await

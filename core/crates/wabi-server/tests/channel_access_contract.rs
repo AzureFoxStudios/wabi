@@ -3535,7 +3535,7 @@ async fn exact_retention_overrides_stale_database_day_count() {
                 .days,
             1
         );
-        let _guard = state.retention_policy_lock.lock().await;
+        let _guard = state.retention_policy_lock.write().await;
         assert_eq!(
             wabi_server::api::retention_policy::channel_expiry_micros(&state, &room)
                 .await

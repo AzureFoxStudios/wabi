@@ -279,7 +279,7 @@ async fn a_safety_rule_never_waits_for_a_board_that_is_being_saved() {
         member.emit("message", json!({"channelId": w.text, "clientMessageId": "m", "text": "turnip"})).await;
         let answer = tokio::time::timeout(Duration::from_secs(3), member.event("message-error")).await;
         assert_eq!(answer.expect("the rule waited for the gate")["code"], code);
-        let lock = tokio::time::timeout(Duration::from_secs(3), w.s.state.retention_policy_lock.lock()).await;
+        let lock = tokio::time::timeout(Duration::from_secs(3), w.s.state.retention_policy_lock.write()).await;
         drop(lock.expect("the retention lock is still held"));
         drop(held);
         other.settle().await;
