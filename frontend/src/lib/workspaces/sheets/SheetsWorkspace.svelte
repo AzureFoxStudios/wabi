@@ -165,6 +165,11 @@
 		const original = active?.record.original;
 		if (original) download(original.name, original.blob);
 	}
+	/** How much of the top left corner is filled, up to five by five. */
+	function corner(sheet: ImportedSheet) {
+		const filled = sheet.cells.filter((cell) => cell.input !== '' && cell.r < 5 && cell.c < 5);
+		return { rows: Math.max(0, ...filled.map((cell) => cell.r + 1)), columns: Math.max(0, ...filled.map((cell) => cell.c + 1)) };
+	}
 	/** The first rows of a sheet as they will look. */
 	function peek(sheet: ImportedSheet, r: number, c: number): string {
 		const cell = sheet.cells.find((one) => one.r === r && one.c === c);
@@ -256,9 +261,10 @@
 				<section class="sheet-import__sheet">
 					<h3 class="sheet-import__name">{sheet.name}</h3>
 					<p class="sheet-import__facts">{$_('office.sheets.import_facts', { values: { rows: sheet.rows, columns: sheet.columns, cells: sheet.cells.filter((cell) => cell.input !== '').length } })}</p>
-					<div class="sheet-import__preview">
-						<table><tbody>{#each [0, 1, 2, 3, 4] as r}<tr>{#each [0, 1, 2, 3, 4] as c}<td>{peek(sheet, r, c)}</td>{/each}</tr>{/each}</tbody></table>
-					</div>
+					{@const size = corner(sheet)}
+					{#if size.rows}<div class="sheet-import__preview">
+						<table><tbody>{#each { length: size.rows } as _row, r}<tr>{#each { length: size.columns } as _column, c}<td>{peek(sheet, r, c)}</td>{/each}</tr>{/each}</tbody></table>
+					</div>{/if}
 				</section>
 			{/each}
 			{#if importData.left.length}

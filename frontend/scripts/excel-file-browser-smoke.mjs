@@ -81,7 +81,7 @@ try {
 	assert.deepEqual(book.SheetNames, ['Household', 'In baht']);
 	assert.deepEqual([sheet.A3.w, sheet.C3.v, sheet.C7.v, sheet.C7.f, sheet.C8.w], ['01/12/2026', 700, 973.39, 'SUM(C3:C6)', '12:30']);
 	assert.deepEqual(sheet['!merges'].map(XLSX.utils.encode_range), ['A1:D1']);
-	assert.equal(book.Sheets['In baht'].B2.f.replace(/\$/g, ''), 'Household!C7*B1');
+	assert.equal(book.Sheets['In baht'].B2.f.replace(/[$']/g, ''), 'Household!C7*B1');
 	console.log('- before saving it says what is lost, the original is one click away, and the file holds the rest');
 
 	// ---- As text ----
