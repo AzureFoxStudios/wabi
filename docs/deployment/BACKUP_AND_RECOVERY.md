@@ -529,13 +529,13 @@ A newer version can change how things are stored. It can always open the data of
 
 Until then Wabi kept an encrypted log of every change, with several files beside it. Now everything is in one SQLite file, `wabidb/wabi.sqlite3`. **The first start moves the data over, once.**
 
-- It takes seconds for a small community, and says on the screen when it is done. Do not stop it. If it is cut off all the same, nothing is lost: the next start begins again.
+- It takes seconds for a small community, and says on the screen when it is done. Do not stop it. If it is cut off all the same, nothing is lost: the next start begins again. With Docker the server counts as "starting" meanwhile, for five minutes at most (`start_period` in `docker-compose.yml`); with many gigabytes make that longer first.
 - Every row is compared with the old files before they are put away. When something does not fit, the server does not start, says why, and has changed nothing: the version before still runs on that folder.
 - It needs about as much room as the folder `wabidb/projections` has now. Without that room it says how much is missing, and changes nothing.
 - The old files are in `wabidb/before-sqlite` for a week, then the server deletes them. **What somebody deletes in that week is still in there.** If you do not need them, delete the folder yourself.
 - The database is not encrypted on the disk. Before, the log was, but the messages were also readable in the files beside it. If the disk can be stolen, encrypt the disk.
 
-**Backups from before** can be put back on this version: the first start moves them over in the same way. The other way round, the version before refuses a backup of this one, before it unpacks anything.
+**Backups from before** can be put back on this version: the first start moves them over in the same way. The other way round, the version before refuses a backup of this one: a live backup before it unpacks anything, the copy of a stopped server when it is started on it.
 
 **Data older than the summer of 2026**, or from a version that did not know voice mutes yet (before the end of September 2026): when the start refuses and asks for it, start the last version with a log once (Git tag `before-sqlite`), stop it in the ordinary way, and start this one again.
 
@@ -544,14 +544,14 @@ Until then Wabi kept an encrypted log of every change, with several files beside
 **Going back**, to the state before the move, within the week:
 
 ```bash
-# The server is stopped.
-cd data/wabi-server/wabidb
-rm wabi.sqlite3* projections
-mv before-sqlite/* .
-rmdir before-sqlite
+# The server is stopped. Each step runs only if the one before it worked. The newer data
+# goes to data/after-the-move, outside of the folder that is backed up.
+cd data/wabi-server/wabidb && test -d before-sqlite/global && mkdir ../../after-the-move \
+  && mv wabi.sqlite3* projections ../../after-the-move/ \
+  && mv before-sqlite/* . && rmdir before-sqlite && echo "The older files are back."
 ```
 
-Then start the version from before the update. Everything written since is lost. **To keep it**, run this instead, with the server stopped, and do what it prints; it also works after the week:
+Then start the version from before the update. Everything written since is lost. **To keep it**, run this instead, with the server stopped, and do what it prints; it also works after the week. What it writes is a copy of everything, not encrypted: delete it when you do not go back after all.
 
 ```bash
 wabi-server --data-dir data/wabi-server --write-older-files ../older
@@ -659,7 +659,11 @@ A power cut or a crash does not damage it. A failing disk can, or a program that
 1. Stop the server and copy the whole data folder. Work on nothing but copies from here on.
 2. `wabidb-cli check <data>/wabidb` lists what is wrong. Build the tool from the same version as the server: `cargo build --release -p wabidb --bin wabidb-cli`. The server image does not contain it.
 3. Put back the newest backup, on another disk if this one is failing.
-4. If the backup is too old to lose what came after it, SQLite's own tool can save what is still readable, from the copy: `sqlite3 wabi.sqlite3 .recover | sqlite3 saved.sqlite3`. Look at the result with `check` before you use it, and expect gaps.
+4. If the backup is too old to lose what came after it, SQLite's own tool can save what is still readable, from the copy: `sqlite3 wabi.sqlite3 .recover | sqlite3 saved.sqlite3`. Then move `wabi.sqlite3`, `wabi.sqlite3-wal` and `wabi.sqlite3-shm` of the copy away, all three, and give `saved.sqlite3` the name `wabi.sqlite3`. Look at it with `check` before you use it, and expect gaps.
+
+**Never put a `wabi.sqlite3` beside the `wabi.sqlite3-wal` of another one**, also not when you take just that file out of a backup. SQLite would write the one into the other. Move all files whose name begins with `wabi.sqlite3` away first.
+
+A stopped server with a damaged database gives no backup: `wabi-instance-snapshot export` looks at every page first and refuses. To save what is left all the same, add `--even-if-damaged`.
 
 ## Candidate first-boot and disposable restore gate
 

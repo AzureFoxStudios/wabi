@@ -48,8 +48,8 @@ limits or decryption keys.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `WABI_CHECKPOINT_DRAIN_SECONDS` | 15 | Deadline to drain admitted work and prepare the database boundary |
-| `WABI_CHECKPOINT_COPY_SECONDS` | 30 | Cooperative deadline for encryption, source verification and publication |
+| `WABI_CHECKPOINT_DRAIN_SECONDS` | 15 | Deadline to drain admitted work |
+| `WABI_CHECKPOINT_COPY_SECONDS` | 30 | Deadline for copying and checking the database, and once more, counted anew, for encryption, source verification and publication |
 | `WABI_CHECKPOINT_MAX_ENTRIES` | 100000 | Archived directory/file count ceiling |
 | `WABI_CHECKPOINT_MAX_BYTES` | 1073741824 | Cumulative plaintext file byte ceiling |
 | `WABI_CHECKPOINT_MAX_PATH_BYTES` | 16777216 | Cumulative inventory path byte ceiling |
@@ -93,7 +93,7 @@ Phases are `queued`, `draining`, `copying`, `ready`, and `failed`. The server
 owns the task after returning 202; disconnecting the requester does not cancel
 it or release its guards. A copy keeps all boundary guards until its blocking
 work actually finishes. Failure codes contain no source configuration, keys or
-exception text. A failed drain/copy releases this job; an interrupted admitted
+exception text; the reason is in the server's log. A failed drain/copy releases this job; an interrupted admitted
 application operation still vetoes further checkpoints until restart/recovery.
 
 A completed job produces `<id>.age` and a private `<id>.json` record. Receipts

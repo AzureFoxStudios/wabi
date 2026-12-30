@@ -61,7 +61,7 @@ into `spawn_blocking`.
 | `store::state` | `ProjectionState`: tables as keys and rows. |
 | `store::readers`, `store::connection` | The connections, and every setting of SQLite. |
 | `store::schema`, `store::rows` | The tables that are more than key and value, and their SQL. |
-| `store::upkeep` | The thread that folds the write-ahead log into the file. |
+| `store::upkeep`, `store::gaps`, `store::written` | The thread that folds the write-ahead log into the file, and what it overwrites there: old copies of rows that SQLite moved, in the pages that were written. |
 | `store::repeats` | Commands with a key are not done twice within a day (in memory, not after a restart). |
 | `store::content` | The fingerprint of all rows, for backups. |
 | `projections` | What each event does to the tables, and which are allowed (`admission`). |

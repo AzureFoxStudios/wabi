@@ -90,8 +90,10 @@ in place; PID text and file presence do not establish ownership. A legacy root
 legacy file is explicitly resolved. Hash manifests reject altered or extra
 data files, symlinks and incomplete identity. Four exact runtime coordination
 paths are excluded: `.lock`, `wabidb/.lock`, `.wabi-secret-publication.lock` and
-`wabidb/.wabi-secret-publication.lock`. Uploaded files with those names remain
-data. Older version-1 snapshots listing publication locks remain readable;
+`wabidb/.wabi-secret-publication.lock`. So is what stands beside the database without
+being part of it: `wabidb/before-sqlite`, `wabidb/copies`, `wabidb/wabi.sqlite3.new` and
+`wabidb/wabi.sqlite3-shm`. Uploaded files with those names remain data. A folder whose
+database is missing or empty gives no snapshot. Older version-1 snapshots listing publication locks remain readable;
 these runtime entries are not installed. Failed/forced stop is not a backup
 boundary.
 

@@ -21,9 +21,15 @@ database, and the files beside it (uploads, settings, keys).
 Then the files are copied (`with_files`), and everything goes on when that is done.
 
 A server that takes no changes any more because its disk failed makes no backup: what is on
-the disk is not sure enough then. With the deadline of `prepare_with_timeout` it gives up
-waiting and lets everything go on. The deadline does not stop a copy that has begun; the
-backup has its own for that.
+the disk is not sure enough then. When the check finds damage, the database itself is looked
+at as well, and if it is the damaged one, the server takes no changes from then on and says so
+in its health.
+
+Three limits, each for itself, so a large database does not count as a server that was too
+busy: waiting for what has begun (`WABI_CHECKPOINT_DRAIN_SECONDS`), copying and checking the
+database, and copying the files (`WABI_CHECKPOINT_COPY_SECONDS` for each of the two). When one
+is over, everything goes on and the backup has failed; its record says which step it was, and
+the server's log says why.
 
 Whoever asked for the backup can go away: the guards belong to the copying itself and are
 held until it really ends. A copy that panics leaves the server as it was (test:

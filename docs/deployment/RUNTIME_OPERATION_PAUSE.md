@@ -62,11 +62,12 @@ made recoverable by this gate.
 
 Owned work can outlive a client request. A client timeout still means an unknown
 application outcome; it is not evidence that an accepted write was cancelled.
-A stalled handler can delay a pause. The candidate checkpoint controller's
-`prepare_with_timeout` refuses after its asynchronous drain deadline, without
-interrupting admitted work. Synchronous validation cannot be preempted, and a
-late result is also refused. A started blocking copy needs its own cooperative
-deadline while retaining its guards until it actually stops.
+A stalled handler can delay a pause. A backup gives up after its limit for that
+(`StandingStill::begin_within`), without interrupting admitted work. The copy of the
+database has a limit of its own; it is one moment of the database, so everybody can go on
+even while a copy that took too long is still being written. A started blocking copy of the
+other files needs its own cooperative deadline while retaining its guards until it
+actually stops.
 
 ## Work still required for complete recovery
 

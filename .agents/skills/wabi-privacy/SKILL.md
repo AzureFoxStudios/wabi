@@ -43,6 +43,9 @@ typing. No telemetry.
 - A deleted or edited message: the old text is overwritten in the database, and the write-ahead
   log is emptied before the answer (test: `tests::store_flow::deleted_text_is_in_no_file` in
   `core/crates/wabidb`). The same when its time is over and when a room is cleared.
+- SQLite leaves old copies of rows behind when it moves them. They are overwritten within a few
+  minutes, not at once (`store/gaps.rs`). So say "within a few minutes" where you say anything
+  about the server's disk.
 - The sweep for keep times runs every minute (`api/retention_policy.rs`). A room without a choice
   keeps a day.
 - **Not reached**: older backups, `wabidb/before-sqlite/` in the week after the move from an older

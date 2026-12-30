@@ -20,7 +20,7 @@ The Appearance setting controls only the small per-message badge: Static (the de
 
 ## What a delete does
 
-A delete takes the text out of the database (built 30 December 2026, not in `main` yet). What stays is a row that says that this message was there, who wrote it and when. The older texts of an edited message go with it, and the freed bytes in the file are filled with zeros. A timer that runs out, an edit and a cleared channel do the same. Before that, every version of Wabi kept the text for good, encrypted in a log.
+A delete takes the text out of the database (built 30 December 2026, not in `main` yet). What stays is a row that says that this message was there, who wrote it and when. The older texts of an edited message go with it, and the freed bytes in the file are filled with zeros; old copies that SQLite left somewhere else in the file follow within a few minutes. A timer that runs out, an edit and a cleared channel do the same. Before that, every version of Wabi kept the text for good, encrypted in a log.
 
 What a delete does not reach: backups and copies made before it, the older files that a server keeps for a week after its move into one database, what the disk itself keeps for a while, and what is on other people's devices ([what a delete does](../architecture/PERSISTENCE_MODEL.md#5-what-a-delete-does)).
 
@@ -45,7 +45,7 @@ node scripts/authority-retention-smoke.mjs --binary target/debug/wabi-server
 
 The runtime script creates its own temporary data directory, account, channel and upload. It verifies that earlier Forever messages survive a switch to five seconds, a later one-hour message keeps its original lifetime, five-second messages leave active history promptly before and after restart, the uploaded file remains independent, and a durable bot send is rejected in Live mode. It also checks that canary bodies do not appear in default logs. It never opens an operator's data directory.
 
-`message_retention_contract.rs` checks that a deleted message stays gone after a restart and has no text any more, that its file is still on the disk, and that a backup made before the delete still has the message. That the text is in no file of the database, its log included, is checked by `tests::store_flow::deleted_text_is_in_no_file` in the crate `wabidb`.
+`message_retention_contract.rs` checks that a deleted message stays gone after a restart and has no text any more, that its file is still on the disk, and that a backup made before the delete still has the message. That the text is in no file of the database, its log included, is checked by `tests::store_flow::deleted_text_is_in_no_file` and `old_copies_of_deleted_text_go_too` in the crate `wabidb`.
 
 These are bounded checks. They do not certify report-evidence expiry, every client cache, external backups, debug logging, malicious plugins, what a disk keeps, or every failure during a multi-store policy update. See [backup and recovery](../deployment/BACKUP_AND_RECOVERY.md) and the [privacy stance](../PRIVACY_STANCE.md).
 

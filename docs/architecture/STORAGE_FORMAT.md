@@ -44,7 +44,11 @@ Use SQLite's own tools on the file only while no server runs, or `wabidb-cli`
   A file of another program or of a newer layout is refused, and not one byte of it
   changed (test: `tests::store_flow::a_file_this_build_cannot_use_is_refused_and_not_touched`).
 - Write-ahead log, `synchronous = FULL`: an answered change is on the disk.
-- `secure_delete = ON`: freed space is overwritten with zeros.
+- `secure_delete = ON`: freed space is overwritten with zeros. What SQLite leaves behind
+  when it moves rows to another page is overwritten a little later
+  ([what a delete does](PERSISTENCE_MODEL.md#5-what-a-delete-does)). That needs the table
+  of pages, which SQLite only has when it is built with `SQLITE_ENABLE_DBPAGE_VTAB`
+  (`.cargo/config.toml`; a build without it stops with a message).
 
 `store/schema.rs` has the statements and says what each column holds. In short:
 

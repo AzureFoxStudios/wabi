@@ -84,11 +84,23 @@ when nobody writes.
 ## 5. What a delete does
 
 A message that somebody deletes, an edit, a room that is cleared, a message whose time
-is over: the text is overwritten in the file, and the write-ahead log, which still has
-the old page, is emptied before the delete is answered. After that the text is in no file
-of the data folder (test: `tests::store_flow::deleted_text_is_in_no_file`). When
-something reads the whole database at that moment, such as a backup, it is emptied right
-after that.
+is over: the text is overwritten where it is in the file, and the write-ahead log, which
+still has the old page, is emptied before the delete is answered (test:
+`tests::store_flow::deleted_text_is_in_no_file`). When something reads the whole database
+at that moment, such as a backup, it is emptied right after that.
+
+One thing is left then. When a page of the file is full, SQLite moves a part of its rows
+to another page, and their bytes stay where they were, in a gap that nothing points to.
+`secure_delete` does not reach those old copies. In a test with 20,000 messages in 50 rooms
+and half of them deleted, about one text in a hundred was still in the file like that. So a
+minute after a delete, and an hour after any other change, the engine looks at the pages
+that were written since and fills these gaps with zeros (`store/gaps.rs`; test:
+`tests::store_flow::old_copies_of_deleted_text_go_too`). After that the text is in no file
+of the database. Which pages were written it reads from the write-ahead log
+(`store/written.rs`), so this costs as much as there is written and not as much as there is
+stored. Only a minute after a start it goes through all pages once, because the last server
+may have been stopped before it got to it: that takes less than a second for 25 MB, and a
+quarter of a minute for a gigabyte.
 
 What a delete does not reach:
 
