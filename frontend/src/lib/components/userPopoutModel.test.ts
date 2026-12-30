@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { buildProfileMenu, memberSince, noteProblemCopy, presenceLabelKey, presenceOf, stampInitial, type ProfileMenuInput } from './userPopoutModel';
+import type { User } from '$lib/socket-types';
+import { buildProfileMenu, memberSince, noteProblemCopy, presenceLabelKey, presenceOf, stampInitial, statusNow, type ProfileMenuInput } from './userPopoutModel';
 
 const noop = () => {};
 function input(patch: Partial<ProfileMenuInput> = {}): ProfileMenuInput {
@@ -44,6 +45,13 @@ describe('profile popout words', () => {
 		expect(presenceOf(undefined)).toBe('offline');
 		expect(presenceLabelKey('online')).toBe('user.status.online');
 		expect(presenceLabelKey('busy')).toBe('user.status.busy');
+	});
+
+	test('somebody who left is offline, whatever the list of members still says', () => {
+		const me = { id: 'user-1', username: 'mira', status: 'away' } as User;
+		const here = { id: 'socket-2', username: 'kai', status: 'busy' } as User;
+		const gone = { id: 'user-3', username: 'iris', status: 'active' } as User;
+		expect([me, here, gone, null].map((person) => statusNow(person, me, [here]))).toEqual(['away', 'busy', 'offline', 'offline']);
 	});
 
 	test('the stamp takes one initial, emoji and combining marks included', () => {

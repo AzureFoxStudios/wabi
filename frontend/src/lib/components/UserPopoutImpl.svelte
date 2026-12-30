@@ -48,7 +48,7 @@
 	import { rolesOfferedTo } from '$lib/adminRankAffordances';
 	import { roleBadgeLabel } from '$lib/badges';
 	import { resolveUserDisplayColor } from '$lib/accessibility';
-	import { memberSince, noteProblemCopy, presenceLabelKey, presenceOf, stampInitial, type NoteProblemKind } from './userPopoutModel';
+	import { memberSince, noteProblemCopy, presenceLabelKey, presenceOf, stampInitial, statusNow, type NoteProblemKind } from './userPopoutModel';
 	import RoleBadge from '$lib/components/RoleBadge.svelte';
 	import { requestLiveRoleChange, selectAssignableRoles } from './userListHelpers';
 	import { askAdminRoleStepup, roleChangeErrorText } from '$lib/adminRoleStepupPrompt';
@@ -165,8 +165,7 @@
 		(user && $users.find((candidate) => sameProfileIdentity(candidate, user))) ||
 		(user && $serverMembers.find((candidate) => sameProfileIdentity(candidate, user))) || user || null;
 	$: if (isOpen && liveUser) void loadHandle(liveUser);
-	$: popoutStatus = liveUser?.status || user?.status || 'offline';
-	$: presence = presenceOf(popoutStatus);
+	$: presence = presenceOf(statusNow(liveUser, $currentUser, $users));
 	$: presenceWord = $_(presenceLabelKey(presence));
 	/** Identity ink for the stamp and the name (§5.5); a CSS-variable color inherits the text color. */
 	$: identityColor = (() => {
