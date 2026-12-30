@@ -1540,7 +1540,9 @@
     },
     "present": {
       "private_notes": "Private notes · this device",
-      "only_you_marks": "Only you see these marks"
+      "only_you_marks": "Only you see these marks",
+      "removed": "Removed slides",
+      "bring_back": "Bring back “{title}”"
     },
     "share": {
       "add_people": "Add people by name",
