@@ -2,6 +2,8 @@
 // small stand-in for the server, the lines to it and the canvas. Time is made up, so that minutes take
 // milliseconds, and everything that happens by chance comes from the seed.
 
+import { applyChange, keysOf } from './boardChange';
+
 type Any = any;
 const HERE = new URL('./', import.meta.url).pathname;
 export const CHANNEL = 'room', BOARD = 'channel:room';
@@ -113,6 +115,8 @@ export interface Lines {
 	dropped?: number;
 	/** The most bytes a board may have. A live change may have 128 KB, as on the server. */
 	largest?: number;
+	/** The server is an older one: it takes and gives only whole boards. */
+	old?: boolean;
 }
 
 /** Who may do what on a board, as the server reads it. */
@@ -137,6 +141,8 @@ export class BoardPeople {
 	/** Why it does not open the board, if it does not, and whether everybody may only look at it. */
 	closed = '';
 	looksOnly = false;
+	/** Which things each version changed, as far as the server knows. */
+	changed = new Map<number, string[]>();
 
 	constructor(seed: number, readonly lines: Lines) { this.#seed = seed * 7919 + 1; }
 
@@ -169,8 +175,10 @@ export class BoardPeople {
 		if (Number.isFinite(ms)) this.now = until;
 	}
 
-	async person(name: string): Promise<Person> {
+	/** Somebody whose name starts with "old" has a page from before saves of only what changed. */
+	async person(name: string, old = name.startsWith('old')): Promise<Person> {
 		const person = new Person(this, name, this.people.length + 1);
+		person.old = old;
 		this.people.push(person);
 		await person.connect();
 		return person;
@@ -183,19 +191,20 @@ export class BoardPeople {
 	}
 
 	/** What one person's app sends has arrived. */
-	hear(from: Line, event: string, { document, patch }: Any) {
-		const board = this.board, refuses = this.refuses || (this.looksOnly ? 'READ_ONLY' : ''), toOthers = (event: string, payload: Any) => {
-			for (const { line } of this.people) if (line && line !== from && line.joined) line.say(event, payload);
+	hear(from: Line, event: string, { document, patch, changes, saveId, base, change }: Any) {
+		const board = this.board, refuses = this.refuses || (this.looksOnly ? 'READ_ONLY' : ''), toOthers = (event: string, payload: Any, which = (_: Line) => true) => {
+			for (const { line } of this.people) if (line && line !== from && line.joined && which(line)) line.say(event, payload);
 		};
 		if (event === 'whiteboard:join') {
 			if (this.closed) return from.say('whiteboard:error', { code: this.closed });
 			from.joined = true;
-			from.say('whiteboard:joined', { document: board, capability: { read: true, write: !this.looksOnly } });
+			from.changes = !!changes && !this.lines.old && !from.old;
+			from.say('whiteboard:joined', { document: board, capability: { read: true, write: !this.looksOnly, ...(from.changes ? { changes: true, ...(this.lines.largest ? { maxBytes: this.lines.largest } : {}) } : {}) } });
 		} else if (event === 'whiteboard:leave') {
 			from.joined = false;
 			from.say('whiteboard:left', {});
 		} else if (event === 'whiteboard:patch') {
-			if (this.chance() < (this.lines.refused ?? 0)) return;
+			if (this.chance() < (this.lines.refused ?? 0)) return from.changes ? from.say('whiteboard:left-out', {}) : undefined;
 			if (bytes(patch) > 128 * 1024) return from.say('whiteboard:error', { code: 'PAYLOAD_TOO_LARGE' });
 			if (refuses) return from.say('whiteboard:error', { code: refuses });
 			toOthers(event, { patch });
@@ -209,17 +218,48 @@ export class BoardPeople {
 			this.board = { ...document, version: board.version + 1 };
 			toOthers(event, { document: this.board });
 			from.say('whiteboard:ack', { patchId: null, version: this.board.version });
+		} else if (event === 'whiteboard:save' && !this.lines.old) {
+			if (this.chance() < (this.lines.dropped ?? 0)) return;
+			const refuse = (code: string) => from.say('whiteboard:error', { code, saveId });
+			if (this.chance() < (this.lines.refused ?? 0)) return refuse('RATE_LIMITED');
+			if (refuses) return refuse(refuses);
+			const next = applyChange(board, change, board.version + 1) as Any;
+			let same = base <= board.version;
+			for (let version = base + 1; same && version <= board.version; version++) {
+				const known = this.changed.get(version);
+				same = !!known && !keysOf(change).some((key) => known.includes(key) && !this.#asBefore(board, next, key));
+			}
+			if (!next || !same) return refuse('VERSION_CONFLICT');
+			if (bytes(next) > (this.lines.largest ?? Infinity)) return refuse('PAYLOAD_TOO_LARGE');
+			if (rules(next) !== rules(board)) return refuse('READ_ONLY');
+			this.board = JSON.parse(JSON.stringify(next));
+			this.changed.set(next.version, keysOf(change));
+			toOthers('whiteboard:saved', { version: next.version, change }, (line) => line.changes);
+			toOthers('whiteboard:snapshot', { document: this.board }, (line) => !line.changes);
+			from.say('whiteboard:ack', { patchId: null, version: next.version, saveId });
 		}
 	}
+
+	/** Whether this change leaves the thing as the server has it. */
+	#asBefore(board: Any, next: Any, key: string): boolean {
+		const [list, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+		const one = ({ [list]: things = [] }: Any) => JSON.stringify(sorted(things.find((thing: Any) => thing.id === id) ?? null));
+		return !next || one(board) === one(next);
+	}
 }
+
+const sorted = (value: Any): Any => Array.isArray(value) ? value.map(sorted)
+	: value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, sorted(value[key])])) : value;
 
 /** One connection. What is on its way when it breaks may still reach the server; the app hears nothing more. */
 class Line {
 	joined = false;
 	broken = false;
+	/** The page on it takes others' saves as only what changed. `old`: that page is from before. */
+	changes = false;
 	#heard = new Map<string, Set<(payload: Any) => void>>();
 	#last = { up: 0, down: 0 };
-	constructor(readonly all: BoardPeople, readonly sent: Person['sent']) {}
+	constructor(readonly all: BoardPeople, readonly sent: Person['sent'], readonly old = false) {}
 	on(event: string, run: (payload: Any) => void) { this.#heard.set(event, (this.#heard.get(event) ?? new Set()).add(run)); }
 	off(event: string, run: (payload: Any) => void) { this.#heard.get(event)?.delete(run); }
 	#send(way: 'up' | 'down', run: () => void) {
@@ -245,6 +285,8 @@ const store = (value: Any) => {
 /** One person: their app, and what they do with it. */
 export class Person {
 	line: Line | null = null;
+	/** Their page is from before saves of only what changed. */
+	old = false;
 	/** Uploads and pictures go another way than the live connection, so that one can work without the other. */
 	files = true;
 	app: Any;
@@ -308,7 +350,7 @@ export class Person {
 	async connect() {
 		this.files = true;
 		if (this.line) return;
-		this.line = new Line(this.all, this.sent);
+		this.line = new Line(this.all, this.sent, this.old);
 		this.#env.socket.set(this.line);
 		this.#env.connected.set(true);
 	}

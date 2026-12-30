@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, test } from 'bun:test';
 import { BOARD, BoardPeople, type Person } from './boardPeople.fixture';
 
 // A server keeps 2 MB of a board and no more, and it can refuse what somebody drew. What it does not take is still on
@@ -10,7 +10,7 @@ const note = (id: string, size = 10, letter = 'x') => ({ id, type: 'text', x: 0,
 const add = (person: Person, id: string, size?: number, letter?: string) => person.app.boardStore.addElement(note(id, size, letter));
 const erase = (person: Person, id: string) => person.app.boardStore.deleteElements([id]);
 const ids = ({ elements }: Any) => elements.map(({ id }: Any) => id).sort();
-const names = ({ sent }: Person) => sent.map(({ event, payload }) => payload.patch ? `${event} ${payload.patch.op}` : event);
+const names = ({ sent }: Person) => sent.map(({ event, payload }) => payload.patch ? `${event} ${payload.patch.op}` : event.replace(/^whiteboard:(snapshot|save)$/, 'a save'));
 /** What this person's app sends while something is done. */
 async function sends(person: Person, act: () => unknown): Promise<string[]> {
 	const before = person.sent.length;
@@ -18,9 +18,11 @@ async function sends(person: Person, act: () => unknown): Promise<string[]> {
 	return names(person).slice(before);
 }
 
+/** Everything holds with an older server too, which takes only whole boards. */
+let old = false;
 /** Ann and Ben have a board open with notes of these sizes. */
 async function annAndBen(sizes: number[], largest = LARGEST, seed = 1) {
-	const all = new BoardPeople(seed, { message: 50, upload: 50, largest });
+	const all = new BoardPeople(seed, { message: 50, upload: 50, largest, old });
 	all.board = { boardId: BOARD, version: 1, layers: [{ id: 'main', name: 'Main', order: 0 }], elements: sizes.map((size, n) => note(`old ${n}`, size)) };
 	const ann = await all.person('ann'), ben = await all.person('ben');
 	for (const one of [ann, ben]) one.open();
@@ -28,7 +30,8 @@ async function annAndBen(sizes: number[], largest = LARGEST, seed = 1) {
 	return { all, ann, ben };
 }
 
-describe('a board that is full', () => {
+describe.each([['', false], [', on an older server', true]] as const)('a board that is full%s', (_, isOld) => {
+	beforeEach(() => { old = isOld; });
 	test('says how full it is, also when somebody else fills it', async () => {
 		const { all, ann, ben } = await annAndBen([500_000]);
 		expect(ann.now('boardFill')).toBeCloseTo(500_000 / LARGEST, 2);
@@ -94,9 +97,9 @@ describe('a board that is full', () => {
 		expect(ann.asksBeforeClosing()).toBe(false);
 	});
 
-	test('of a server that keeps less than the app thinks: it is tried once, and not again and again', async () => {
+	test('of a server that keeps less than the app thinks: it is tried once, or not at all if the server said so', async () => {
 		const { all, ann, ben } = await annAndBen([3000], 5000);
-		expect((await sends(ann, async () => { add(ann, 'too much', 3000); await all.pass(); })).filter((one) => one === 'whiteboard:snapshot')).toHaveLength(1);
+		expect((await sends(ann, async () => { add(ann, 'too much', 3000); await all.pass(); })).filter((one) => one === 'a save')).toHaveLength(isOld ? 1 : 0);
 		expect(ann.now('boardFill')).toBeGreaterThan(1);
 		expect(ann.asksBeforeClosing()).toBe(true);
 		erase(ann, 'old 0');
@@ -161,7 +164,8 @@ describe('a board that is full', () => {
 	});
 });
 
-describe('what the server refuses', () => {
+describe.each([['', false], [', on an older server', true]] as const)('what the server refuses%s', (_, isOld) => {
+	beforeEach(() => { old = isOld; });
 	test('is said, stays on the page, and closing it asks, also after leaving the board', async () => {
 		const { all, ann, ben } = await annAndBen([10]);
 		all.refuses = 'RESTRICTED';
@@ -169,7 +173,7 @@ describe('what the server refuses', () => {
 		await all.pass(500);
 		// The live change was refused, so a save will be too.
 		expect(ann.now('boardRefused')).toBe('RESTRICTED');
-		expect(await sends(ann, async () => { add(ann, 'two'); await all.pass(); })).toEqual(['whiteboard:snapshot']);
+		expect(await sends(ann, async () => { add(ann, 'two'); await all.pass(); })).toEqual(['a save']);
 		expect(ann.now('boardRefused')).toBe('RESTRICTED');
 		expect(ids(ann.board())).toEqual(['old 0', 'one', 'two']);
 		expect([ann.asksBeforeClosing(), ben.asksBeforeClosing()]).toEqual([true, false]);
@@ -219,7 +223,7 @@ describe('what the server refuses', () => {
 	test('the owner changes the rules while a save is under way: it is saved all the same', async () => {
 		const { all, ann, ben } = await annAndBen([10]);
 		add(ann, 'one');
-		while (!names(ann).includes('whiteboard:snapshot')) await all.pass(1);
+		while (!names(ann).includes('a save')) await all.pass(1);
 		all.rule({ access: 'open', writeAccess: 'anyone', drawRole: 'participants', drawRoles: ['artists'] });
 		await all.pass();
 		for (const board of [all.board, ann.board(), ben.board()]) expect(ids(board)).toEqual(['old 0', 'one']);
@@ -307,7 +311,7 @@ describe('what the server refuses', () => {
 		await all.pass();
 		all.refuses = 'RESTRICTED';
 		const sent = await sends(ann, async () => { add(ann, 'one'); await all.pass(); });
-		expect(sent.filter((one) => one === 'whiteboard:snapshot').length).toBeLessThan(3);
+		expect(sent.filter((one) => one === 'a save').length).toBeLessThan(3);
 		expect([ann.now('boardRefused'), ann.asksBeforeClosing()]).toEqual(['RESTRICTED', true]);
 	});
 

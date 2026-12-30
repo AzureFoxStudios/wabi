@@ -1548,7 +1548,12 @@ async fn run_scoped_event<F>(
         return;
     }
     let _until_done = match entry {
-        Entry::LeftOut => return,
+        Entry::LeftOut => {
+            if let Some((name, answer)) = event.left_out() {
+                let _ = socket.emit(name, &answer);
+            }
+            return;
+        }
         Entry::Refused => {
             for (name, answer) in event.refusals() {
                 let _ = socket.emit(name, &answer);

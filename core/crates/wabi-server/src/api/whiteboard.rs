@@ -301,15 +301,7 @@ async fn upload_whiteboard_image(
     }
 
     // Check channel access (board IDs are channel:xxx)
-    let channel_id = if board_id.starts_with("channel:") {
-        board_id
-            .strip_prefix("channel:")
-            .unwrap_or(&board_id)
-            .to_string()
-    } else {
-        // For non-channel-scoped boards, look up the scope
-        board_id.clone()
-    };
+    let channel_id = crate::api::whiteboard_policy::channel_id(&board_id);
 
     if !can_open_board(&state, user_id, &board_id, &channel_id).await {
         return Ok(json_error_response(StatusCode::FORBIDDEN, "Access denied"));
@@ -423,14 +415,7 @@ async fn upload_whiteboard_font(
         ));
     }
 
-    let channel_id = if board_id.starts_with("channel:") {
-        board_id
-            .strip_prefix("channel:")
-            .unwrap_or(&board_id)
-            .to_string()
-    } else {
-        board_id.clone()
-    };
+    let channel_id = crate::api::whiteboard_policy::channel_id(&board_id);
 
     if !can_open_board(&state, user_id, &board_id, &channel_id).await {
         return Ok(json_error_response(StatusCode::FORBIDDEN, "Access denied"));
@@ -554,14 +539,7 @@ async fn list_whiteboard_fonts(
         ));
     }
 
-    let channel_id = if board_id.starts_with("channel:") {
-        board_id
-            .strip_prefix("channel:")
-            .unwrap_or(&board_id)
-            .to_string()
-    } else {
-        board_id.clone()
-    };
+    let channel_id = crate::api::whiteboard_policy::channel_id(&board_id);
 
     if !can_open_board(&state, user_id, &board_id, &channel_id).await {
         return Ok(json_error_response(StatusCode::FORBIDDEN, "Access denied"));
@@ -673,14 +651,7 @@ async fn serve_whiteboard_file(
     }
 
     // Check channel access
-    let channel_id = if board_id.starts_with("channel:") {
-        board_id
-            .strip_prefix("channel:")
-            .unwrap_or(&board_id)
-            .to_string()
-    } else {
-        board_id.clone()
-    };
+    let channel_id = crate::api::whiteboard_policy::channel_id(&board_id);
 
     if !can_open_board(&state, user_id, &board_id, &channel_id).await {
         return Ok(Response::builder()
@@ -747,14 +718,7 @@ async fn get_board_document(
         ));
     }
 
-    let channel_id = if board_id.starts_with("channel:") {
-        board_id
-            .strip_prefix("channel:")
-            .unwrap_or(&board_id)
-            .to_string()
-    } else {
-        board_id.clone()
-    };
+    let channel_id = crate::api::whiteboard_policy::channel_id(&board_id);
 
     if !can_open_board(&state, user_id, &board_id, &channel_id).await {
         return Ok(json_error_response(StatusCode::FORBIDDEN, "Access denied"));
@@ -820,14 +784,7 @@ async fn put_board_document(
         ));
     }
 
-    let channel_id = if board_id.starts_with("channel:") {
-        board_id
-            .strip_prefix("channel:")
-            .unwrap_or(&board_id)
-            .to_string()
-    } else {
-        board_id.clone()
-    };
+    let channel_id = crate::api::whiteboard_policy::channel_id(&board_id);
 
     let admission = crate::channel_access::admit_mutation(&state, &auth).await?;
     let operation_state = state.clone();

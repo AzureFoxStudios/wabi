@@ -3,6 +3,7 @@ import {
 	joinWhiteboardChannel,
 	leaveWhiteboard,
 	rejoinWhiteboardBoard,
+	saveWhiteboardChange,
 	saveWhiteboardSnapshot,
 	sendWhiteboardPatch,
 	sendWhiteboardCursor,
@@ -12,7 +13,8 @@ import {
 } from './boardSocket';
 import { getChannelBoardId, type WhiteboardDocument } from './boardTypes';
 import { BOARD_BYTES, bytesOf, CHANGE_BYTES } from './boardSize';
-import { boardStore, isDirty, policy, setPatchListener } from './boardStore';
+import type { BoardChange } from './boardChange';
+import { boardStore, isDirty, policy, SAVED_BY_THEMSELVES_MS, setPatchListener } from './boardStore';
 import { clearRasterLayerCache, commitUnsentLayers, confirmPaint, hasUnstoredPaint } from './rasterLayers';
 import type { FlowRunMessage } from './flowPlayer';
 import { fromTransportElement, toTransportElement, type BoardElement } from './elementTypes';
@@ -231,9 +233,13 @@ interface OpenBoard {
 	/**
 	 * The last save the server has not confirmed. While `wait` runs its answer is awaited, and nothing else is saved.
 	 * `before`: how many boards still come that were asked for before it. `again`: another save with this version was
-	 * sent, and the server takes one of them.
+	 * sent, and the server takes one of them. `change`: only this was sent, and the answer names `id`.
 	 */
-	sent: { document: WhiteboardDocument; through: number; before: number; again: boolean; wait?: ReturnType<typeof setTimeout> } | null;
+	sent: { document: WhiteboardDocument; through: number; before: number; again: boolean; id?: string; change?: BoardChange; wait?: ReturnType<typeof setTimeout> } | null;
+	/** This server takes a save of only what changed, and says what others saved in the same way. */
+	changes: boolean;
+	/** Until it is looked at whether others have saved what they drew. */
+	forOthers?: ReturnType<typeof setTimeout>;
 	/** How many live changes the server has not answered. An error says neither to which of them it belongs, nor whether to a save. */
 	live: number;
 	/** How often the server was asked for the board and has not answered. */
@@ -337,21 +343,40 @@ function stopWaiting({ sent }: OpenBoard): void {
 	sent.wait = undefined;
 }
 
-export function flushSnapshotSave(boardId: string): void {
+let saves = 0;
+
+/** `forOthers`: also when this person did nothing. */
+export function flushSnapshotSave(boardId: string, forOthers = false): void {
 	flushPendingUpdates(boardId);
 	const board = openBoards.get(boardId), room = !board || fits(boardId, board);
 	cancelSnapshotSave(boardId);
-	if (!board?.joined || !boardStore.hasUnsaved(boardId)) return;
+	if (!board?.joined || (!boardStore.hasUnsaved(boardId) && !forOthers)) return;
 	if (board.sent?.wait) return scheduleSnapshotSave(boardId);
 	// It would only be refused. For whoever may just look that stays so until the board is opened again.
 	if (!room || board.refused === 'READ_ONLY') return board.left ? board.end() : undefined;
 	const document = boardStore.getSnapshotDocument(boardId);
 	// An earlier save with this version may still arrive.
 	const again = board.sent?.document.version === document.version;
-	board.sent = { document, through: boardStore.ownAt(boardId), before: board.asked, again };
+	const change = board.changes ? boardStore.changeToSave(boardId) : null;
+	board.sent = { document, through: boardStore.ownAt(boardId), before: board.asked, again, ...(change ? { change, id: `${saves += 1}` } : {}) };
 	awaitAnswer(boardId, board);
 	boardStore.told(boardId);
-	saveWhiteboardSnapshot(boardId, document);
+	if (change) saveWhiteboardChange(boardId, board.sent.id!, document.version, change);
+	else saveWhiteboardSnapshot(boardId, document);
+}
+
+/**
+ * What others drew while this person saved is theirs to save. If that does not happen, because their page is gone, it is
+ * done from here, once.
+ */
+function saveForOthers(boardId: string, board: OpenBoard): void {
+	if (!board.changes || board.left || board.forOthers || !boardStore.unsavedOfOthers(boardId).all) return;
+	board.forOthers = setTimeout(() => {
+		board.forOthers = undefined;
+		if (openBoards.get(boardId) !== board || !board.changes || board.left || !board.write || board.refused) return;
+		if (boardStore.unsavedOfOthers(boardId).late) flushSnapshotSave(boardId, true);
+		else saveForOthers(boardId, board);
+	}, SAVED_BY_THEMSELVES_MS);
 }
 
 export function cancelSnapshotSave(boardId: string): void {
@@ -393,15 +418,17 @@ export interface SyncSession {
 const REJOIN_LIMIT = 3;
 const REJOIN_WINDOW_MS = 10000;
 
-function rejoinAfterConflict(boardId: string, board: OpenBoard): void {
+function saveAgainNow(board: OpenBoard): boolean {
 	const now = Date.now();
 	board.conflicts = board.conflicts.filter((t) => now - t < REJOIN_WINDOW_MS);
-	if (board.conflicts.length >= REJOIN_LIMIT) {
-		setTimeout(() => askForBoard(boardId), REJOIN_WINDOW_MS);
-		return;
-	}
+	if (board.conflicts.length >= REJOIN_LIMIT) return false;
 	board.conflicts.push(now);
-	askForBoard(boardId);
+	return true;
+}
+
+function rejoinAfterConflict(boardId: string, board: OpenBoard): void {
+	if (saveAgainNow(board)) askForBoard(boardId);
+	else setTimeout(() => askForBoard(boardId), REJOIN_WINDOW_MS);
 }
 
 /** Whose unsaved changes a board holds: on another server the same room name is another board. */
@@ -472,15 +499,16 @@ export function createSyncSession(
 	}
 
 	const board: OpenBoard = {
-		joined: false, left: false, end, sent: boardStore.hasUnsaved(boardId) ? before?.sent ?? null : null, live: 0, asked: 0,
+		joined: false, left: false, end, sent: boardStore.hasUnsaved(boardId) ? before?.sent ?? null : null, changes: false, live: 0, asked: 0,
 		limit: BOARD_BYTES, size: 0, full: false, write: true, checked: false, refused: null, conflicts: []
 	};
 	openBoards.set(boardId, board);
 	/** Nobody has seen what was done here since the server last gave the board. */
 	let away = true;
-	/** The board as the server has it. */
-	const take = (document: WhiteboardDocument) => {
-		const both = boardStore.takeDocument(document, boardId, away);
+	/** What the server has is here now. */
+	const taken = () => {
+		// What others drew and nobody saved must not take the room of what is.
+		if (board.changes && boardStore.bytes(boardId) > board.limit) boardStore.dropHeard(boardId);
 		if (!boardStore.hasUnsaved(boardId)) {
 			// What the server has it can keep. And nothing is left here that it does not take.
 			board.limit = Math.max(board.limit, boardStore.bytes(boardId));
@@ -488,7 +516,24 @@ export function createSyncSession(
 		}
 		fits(boardId, board);
 		confirmPaint(boardId);
+	};
+	/** The board as the server has it. */
+	const take = (document: WhiteboardDocument) => {
+		const both = boardStore.takeDocument(document, boardId, away);
+		taken();
 		return both;
+	};
+	/** Somebody else saved, and `run` takes that on. */
+	const takeOthers = (run: () => void) => {
+		const rules = JSON.stringify(get(policy));
+		run();
+		if (board.left) void savePaint();
+		// Whoever could only look may be able to draw now. Only the server knows.
+		else if (!board.write && JSON.stringify(get(policy)) !== rules) askForBoard(boardId);
+	};
+	/** Something the server said did not arrive, so it is asked for the board. */
+	const missed = () => {
+		if (board.asked === 0) askForBoard(boardId);
 	};
 	/** What was painted is stored first. Then it is on the board, which is saved like the rest. */
 	const savePaint = () => commitUnsentLayers(boardId, board.left).then(() => {
@@ -518,8 +563,11 @@ export function createSyncSession(
 		if (!earlier && board.sent && boardStore.sameBoards(payload.document, board.sent.document)) {
 			boardStore.confirmSaved(boardId, payload.document, board.sent.through);
 		}
+		const capability = typeof payload.capability === 'object' ? payload.capability : null;
+		board.changes = capability?.changes === true;
+		if (typeof capability?.maxBytes === 'number') board.limit = capability.maxBytes;
 		const both = earlier ? 0 : take(payload.document);
-		const canWrite = typeof payload.capability !== 'object' || payload.capability.write;
+		const canWrite = !capability || capability.write;
 		board.joined = true;
 		board.write = canWrite;
 		if (!canWrite) board.checked = false;
@@ -539,7 +587,7 @@ export function createSyncSession(
 			hasHydratedFromSnapshot = true;
 			handlers.onReady?.();
 		}
-		boardFlowRuns.set(canWrite && typeof payload.capability === 'object' && payload.capability.flowRuns === true);
+		boardFlowRuns.set(canWrite && capability?.flowRuns === true);
 		boardSyncReady.set(true);
 		boardSyncError.set(canWrite ? null : 'READ_ONLY');
 		if (both > 0) handlers.onKeptBoth?.(both);
@@ -554,11 +602,18 @@ export function createSyncSession(
 		},
 		onSnapshot: (payload) => {
 			if (payload.boardId !== boardId || !board.joined) return;
-			const rules = JSON.stringify(get(policy));
-			take(payload.document);
-			if (board.left) void savePaint();
-			// Whoever could only look may be able to draw now. Only the server knows.
-			else if (!board.write && JSON.stringify(get(policy)) !== rules) askForBoard(boardId);
+			takeOthers(() => take(payload.document));
+		},
+		onSaved: (payload) => {
+			if (payload.boardId !== boardId || !board.joined) return;
+			takeOthers(() => {
+				if (boardStore.takeChange(payload.change, payload.version, boardId)) taken();
+				else if (payload.version > boardStore.version(boardId)) missed();
+			});
+		},
+		onLeftOut: (payload) => {
+			// It comes with the saved board.
+			if (payload.boardId === boardId) board.live = Math.max(0, board.live - 1);
 		},
 		onPatch: (payload) => {
 			// After leaving, the store shows another board; the saved one brings what others draw.
@@ -577,20 +632,36 @@ export function createSyncSession(
 		},
 		onAck: (payload: WhiteboardAckPayload) => {
 			if (payload.boardId && payload.boardId !== boardId) return;
-			if (typeof payload.version === 'number') {
+			if (typeof payload.version === 'number' && !board.changes) {
 				boardStore.setVersion(payload.version, boardId);
 			}
 			if ((payload.patchId as string | null) !== null) board.live = Math.max(0, board.live - 1);
-			// The answer to a save names no patch; that to a patch has at least an empty name. The server counts up by one with each save.
-			if ((payload.patchId as string | null) !== null || !board.sent || payload.version !== board.sent.document.version + 1) return;
-			stopWaiting(board);
-			if (board.sent.again) {
-				// It does not say which of them it took. The board does.
-				awaitAnswer(boardId, board);
-				askForBoard(boardId);
-				return;
+			if (board.changes) {
+				if (!payload.saveId || payload.saveId !== board.sent?.id) {
+					// What others save is said before an answer that counts it. So here something is missing.
+					if (board.joined && payload.version > boardStore.version(boardId)) missed();
+					return;
+				}
+				stopWaiting(board);
+				if (payload.differs || !boardStore.confirmChange(boardId, board.sent.change!, payload.version, board.sent.through)) {
+					// The board says what the server made of it.
+					awaitAnswer(boardId, board);
+					askForBoard(boardId);
+					return;
+				}
+				saveForOthers(boardId, board);
+			} else {
+				// The answer to a save names no patch; that to a patch has at least an empty name. The server counts up by one with each save.
+				if ((payload.patchId as string | null) !== null || !board.sent || payload.version !== board.sent.document.version + 1) return;
+				stopWaiting(board);
+				if (board.sent.again) {
+					// It does not say which of them it took. The board does.
+					awaitAnswer(boardId, board);
+					askForBoard(boardId);
+					return;
+				}
+				boardStore.confirmSaved(boardId, board.sent.document, board.sent.through);
 			}
-			boardStore.confirmSaved(boardId, board.sent.document, board.sent.through);
 			confirmPaint(boardId);
 			board.sent = null;
 			board.checked = false;
@@ -607,16 +678,32 @@ export function createSyncSession(
 		},
 		onError: (payload) => {
 			// An error without a board is that of a pointer. A save of which there were too many at once is made again by boardSocket.ts.
-			if (payload.boardId !== boardId || payload.code === 'RATE_LIMITED') return;
+			if (payload.boardId !== boardId) return;
+			// The answer to a save that is no longer waited for.
+			if (payload.saveId && payload.saveId !== board.sent?.id) return;
+			if (payload.code === 'RATE_LIMITED') {
+				if (!payload.saveId) return;
+				stopWaiting(board);
+				board.sent = null;
+				scheduleSnapshotSave(boardId);
+				return;
+			}
 			// The first two are about a save. Any other can be about a live change, and the save under way is still waited for.
-			if (board.live && !['VERSION_CONFLICT', 'PAYLOAD_TOO_LARGE'].includes(payload.code)) board.live -= 1;
-			else stopWaiting(board);
-			if (payload.code === 'VERSION_CONFLICT') {
+			if (payload.saveId) stopWaiting(board);
+			else if (board.live && (board.changes || !['VERSION_CONFLICT', 'PAYLOAD_TOO_LARGE'].includes(payload.code))) board.live -= 1;
+			else if (!board.changes) stopWaiting(board);
+			if (payload.saveId && payload.code === 'VERSION_CONFLICT' && boardStore.version(boardId) > board.sent!.document.version) {
+				// Somebody else changed the same thing first. That came before this answer, and this person's is on top of it already.
+				board.sent = null;
+				if (saveAgainNow(board)) flushSnapshotSave(boardId);
+				else scheduleSnapshotSave(boardId);
+			} else if (payload.code === 'VERSION_CONFLICT') {
 				// Somebody else saved first. Theirs comes with the join, and this person's is saved on top.
 				clearPendingUpdates(boardId);
 				cancelSnapshotSave(boardId);
+				if (payload.saveId) board.sent = null;
 				rejoinAfterConflict(boardId, board);
-			} else if (payload.code === 'PAYLOAD_TOO_LARGE') {
+			} else if (payload.code === 'PAYLOAD_TOO_LARGE' && (payload.saveId || !board.changes)) {
 				// Only a save is ever that large, and this server keeps less than the app thought.
 				if (board.sent) board.limit = Math.min(board.limit, bytesOf(board.sent.document) - 1);
 				board.sent = null;
@@ -732,6 +819,7 @@ export function createSyncSession(
 	function end(): void {
 		openBoards.delete(boardId);
 		stopWaiting(board);
+		clearTimeout(board.forOthers);
 		unsubDirty();
 		cancelSnapshotSave(boardId);
 		clearPendingUpdates(boardId);

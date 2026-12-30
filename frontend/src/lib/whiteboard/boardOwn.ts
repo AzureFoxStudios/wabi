@@ -64,7 +64,7 @@ export function noteOwn(own: OwnChanges, before: SharedBoard, after: SharedBoard
 	return next;
 }
 
-function thing(board: SharedBoard, key: string): Thing | null {
+export function thing(board: SharedBoard, key: string): Thing | null {
 	if (key === 'board') return wholeBoard(board);
 	const [list, id] = [key.slice(0, key.indexOf(':')) as List, key.slice(key.indexOf(':') + 1)];
 	return (board[list].find((one) => one.id === id) as unknown as Thing) ?? null;
@@ -91,6 +91,12 @@ export function stillTold(own: OwnChanges, mine: SharedBoard, board: SharedBoard
 	return next;
 }
 
+/** What somebody else saved left these things here as they were. So a save that is under way still holds them. */
+export function sameAsBefore(own: OwnChanges, before: OwnChanges, mine: SharedBoard, board: SharedBoard): OwnChanges {
+	const kept = [...own].filter(([key]) => before.has(key)), was = new Map(kept.length ? differences(mine, board).map(([key]) => [key, true]) : []);
+	return new Map([...own].map(([key, change]) => [key, before.has(key) && !was.has(key) ? { ...change, at: before.get(key)!.at } : change]));
+}
+
 /** Others can have seen the board like this, although the server has not confirmed it. `keys`: only these things. */
 export function tellOwn(own: OwnChanges, board: SharedBoard, at = 0, keys?: Set<string>): OwnChanges {
 	return new Map([...own].map(([key, change]) =>
@@ -98,10 +104,10 @@ export function tellOwn(own: OwnChanges, board: SharedBoard, at = 0, keys?: Set<
 }
 
 /** Somebody else changed it: that is no change of this person's, and what they erased is gone. */
-export function noteOthers(own: OwnChanges, before: SharedBoard, after: SharedBoard): OwnChanges {
+export function noteOthers(own: OwnChanges, before: SharedBoard, after: SharedBoard, changes = own.size ? differences(before, after) : []): OwnChanges {
 	if (!own.size) return own;
 	const next = new Map(own);
-	for (const [key, was, is] of differences(before, after)) {
+	for (const [key, was, is] of changes) {
 		const mine = next.get(key);
 		if (!mine) continue;
 		if (!is) next.delete(key);
@@ -111,6 +117,27 @@ export function noteOthers(own: OwnChanges, before: SharedBoard, after: SharedBo
 		}
 	}
 	return next;
+}
+
+/**
+ * `theirs`, the board as the server has it, with what this person `heard` from others and nobody has saved yet: things that
+ * others are still moving do not jump back because somebody saved something else.
+ */
+export function withHeard(theirs: SharedBoard, heard: Iterable<string>, own: OwnChanges, mine: SharedBoard): SharedBoard {
+	const shown = { elements: new Map(), layers: new Map() } as Record<List, Map<string, Thing | null>>;
+	const elements = byId(mine.elements), layers = byId(mine.layers);
+	for (const key of heard) {
+		const [list, id] = [key.slice(0, key.indexOf(':')) as List, key.slice(key.indexOf(':') + 1)];
+		const change = own.get(key);
+		// With something of this person's on it: as it is for the others.
+		shown[list]?.set(id, change ? change.was : (list === 'layers' ? layers : elements).get(id) ?? null);
+	}
+	const put = <T extends { id: string }>(list: T[], of: Map<string, Thing | null>): T[] => {
+		if (!of.size) return list;
+		const there = new Set(list.map(({ id }) => id));
+		return [...list.map((one) => of.has(one.id) ? of.get(one.id) : one), ...[...of].map(([id, one]) => there.has(id) ? null : one)].filter(Boolean) as unknown as T[];
+	};
+	return { ...theirs, elements: put(theirs.elements, shown.elements), layers: put(theirs.layers, shown.layers) };
 }
 
 /** The server confirmed `saved`, which held everything done until `through`. */

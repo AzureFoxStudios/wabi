@@ -54,7 +54,13 @@ test.each([
 	['one person, messages take up to half a minute', ['ann'], { message: 30_000, upload: 0 }, 20, false, 500],
 	['one person, some saves are refused or dropped', ['ann'], { message: 8000, upload: 0, refused: 0.1, dropped: 0.1 }, 30, false, 300],
 	['one person, whose connection breaks and who leaves', ['ann'], { message: 3000, upload: 0 }, 40, true, 300],
-	['two people', ['ann', 'ben'], { message: 300, upload: 0 }, 30, false, 150]
+	['two people', ['ann', 'ben'], { message: 300, upload: 0 }, 30, false, 150],
+	['three people, slow lines', ['ann', 'ben', 'carl'], { message: 8000, upload: 0 }, 30, false, 100],
+	['two people, one with an old page', ['ann', 'old ben'], { message: 300, upload: 0 }, 30, false, 150],
+	['an older server, one person, messages take up to half a minute', ['ann'], { message: 30_000, upload: 0, old: true }, 20, false, 500],
+	['an older server, one person, some saves are refused or dropped', ['ann'], { message: 8000, upload: 0, refused: 0.1, dropped: 0.1, old: true }, 30, false, 300],
+	['an older server, one person, whose connection breaks and who leaves', ['ann'], { message: 3000, upload: 0, old: true }, 40, true, 300],
+	['an older server, two people', ['ann', 'ben'], { message: 300, upload: 0, old: true }, 30, false, 150]
 ] as Array<[string, string[], Lines, number, boolean, number]>)('nothing is lost, and nothing erased comes back: %s', async (_, names, lines, steps, breaks, seeds) => {
 	const found: Array<[number, string[]]> = [];
 	for (let seed = 1; seed <= seeds; seed++) {

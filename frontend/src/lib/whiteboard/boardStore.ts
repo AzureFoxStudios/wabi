@@ -34,7 +34,8 @@ import {
 	type Step,
 	type Way
 } from './boardUndo';
-import { changedFields, confirmOwn, differences, mergeOwn, noteOthers, noteOwn, pick, stillTold, tellOwn, wouldLose as losesOwn, type Difference, type OwnChanges, type SharedBoard, type Thing } from './boardOwn';
+import { changedFields, confirmOwn, differences, mergeOwn, noteOthers, noteOwn, pick, sameAsBefore, stillTold, tellOwn, thing, withHeard, wouldLose as losesOwn, type Difference, type OwnChanges, type SharedBoard, type Thing } from './boardOwn';
+import { applyChange, changeOfThing, fieldsOf, keysOf, type BoardChange, type ThingChange } from './boardChange';
 import { bytesOf, bytesOfList, bytesOfOne } from './boardSize';
 import * as elemOps from './boardElements';
 import * as layerOps from './boardLayerOps';
@@ -79,6 +80,10 @@ export interface BoardState {
 	ownAt: number;
 	/** The layers of the saved board this one goes on from, which is that of `version`. */
 	saved: WhiteboardLayer[];
+	/** That saved board itself, as the server has it. A save says what is different from it. */
+	server: WhiteboardDocument | null;
+	/** What others changed live and nobody has saved yet, and when it was heard last. */
+	heard: Map<string, number>;
 	/** The server has given this board. From then on the view, the layer drawn on and the selection are this person's. */
 	opened: boolean;
 	canvasBgColor?: string;
@@ -107,6 +112,8 @@ function defaultState(): BoardState {
 		own: new Map(),
 		ownAt: 0,
 		saved: [],
+		server: null,
+		heard: new Map(),
 		opened: false,
 		canvasBgColor: '#e6e6e6'
 	};
@@ -249,10 +256,10 @@ const sameBoards = (one: WhiteboardDocument, other: WhiteboardDocument): boolean
  * both had changed, of which both versions are now there.
  * Where this person looks, their layer and what they selected stay: the board says that of whoever saved it.
  */
-function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = false): number {
+function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = false, unsavedOfOthers?: BoardState['heard']): number {
 	let both = 0;
 	getStore(boardId).update((s) => {
-		const theirs = sharedIn(doc), theirLayers = theirs.layers;
+		const saved = sharedIn(doc), theirLayers = saved.layers, theirs = withHeard(saved, unsavedOfOthers?.keys() ?? [], s.own, s);
 		const sameBoard = s.boardId === (doc.boardId || s.boardId);
 		const unsaved = sameBoard && s.own.size > 0;
 		const merged = unsaved ? mergeOwn(s.own, s, theirs, away, generateElementId) : { ...theirs, both: 0 };
@@ -261,7 +268,8 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 		const elements = normalizeElements(merged.elements, layers);
 		const { canvasBgColor, policy } = merged;
 		const now = { elements, layers, canvasBgColor, policy };
-		const own: OwnChanges = unsaved ? stillTold(s.own, s, now, noteOwn(new Map(), theirs, now, s.ownAt + 1)) : new Map();
+		const left: OwnChanges = unsaved ? stillTold(s.own, s, now, noteOwn(new Map(), theirs, now, s.ownAt + 1)) : new Map();
+		const own = unsavedOfOthers ? sameAsBefore(left, s.own, s, now) : left;
 		showPictures(boardId, layers);
 		// Whoever comes back is where they were, and whoever drew before the board had arrived stays there.
 		const stays = unsaved || (sameBoard && s.opened) || _places.has(boardId);
@@ -287,10 +295,77 @@ function takeDocument(doc: WhiteboardDocument, boardId = _activeBoardId, away = 
 			own,
 			ownAt: s.ownAt + 1,
 			saved: theirLayers,
+			server: doc,
+			heard: unsavedOfOthers ?? new Map(),
 			isDirty: own.size > 0
 		};
 	});
 	return both;
+}
+
+const without = (heard: BoardState['heard'], keys: string[]): BoardState['heard'] => {
+	const next = new Map(heard);
+	for (const key of keys) next.delete(key);
+	return next;
+};
+
+/**
+ * Somebody else saved this change, and the board has this version with it. Everything it is about is then here as the
+ * server has it. False when it does not go on from the board as it was last saved, and nothing is done: something is missing.
+ */
+function takeChange(change: BoardChange, version: number, boardId = _activeBoardId): boolean {
+	const s = get(getStore(boardId)), next = s.server?.version === version - 1 ? applyChange(s.server, change, version) : null;
+	if (next) takeDocument(next, boardId, false, without(s.heard, keysOf(change)));
+	return !!next;
+}
+
+/** What somebody else changed and did not save within this time is saved from here: their page may be gone. */
+export const SAVED_BY_THEMSELVES_MS = 10_000;
+
+const lateOnes = (s: BoardState): string[] =>
+	[...s.heard].filter(([key, since]) => !s.own.has(key) && Date.now() - since >= SAVED_BY_THEMSELVES_MS).map(([key]) => key);
+
+/** How much others did that nobody has saved yet: all of it, and that which has been waiting for too long. */
+function unsavedOfOthers(boardId = _activeBoardId): { all: number; late: number } {
+	const s = get(getStore(boardId));
+	return { all: s.heard.size, late: lateOnes(s).length };
+}
+
+/** The board as it is saved, with what this person did and without what others have not saved. */
+function dropHeard(boardId = _activeBoardId): void {
+	const { heard, server } = get(getStore(boardId));
+	if (heard.size && server) takeDocument(server, boardId, false, new Map());
+}
+
+/**
+ * What to save: how each thing this person touched is now, compared with the saved board. A thing that is back as it was is
+ * named as well, for others can have seen it differently. So is what the app itself put in order. What others changed is
+ * theirs to save, unless it has been waiting for too long. Null if this board never came from a server.
+ */
+function changeToSave(boardId = _activeBoardId): BoardChange | null {
+	const s = get(getStore(boardId)), { server } = s;
+	if (!server) return null;
+	const late = lateOnes(s), change: BoardChange = {};
+	const byId = (list: Array<{ id?: string }>) => new Map(list.map((one): [string, Thing] => [one.id ?? '', one as Thing]));
+	for (const list of ['elements', 'layers'] as const) {
+		const was = byId(server[list] ?? []), now = byId(s[list]);
+		const touched = new Set([...s.own.keys(), ...late].filter((key) => key.startsWith(`${list}:`)).map((key) => key.slice(list.length + 1)));
+		for (const [id, one] of now) {
+			if (touched.has(id) || s.heard.has(`${list}:${id}`)) continue;
+			const before = was.get(id);
+			if (list === 'layers' ? !before || changedFields(before, one).length : before && before.layerId !== one.layerId) touched.add(id);
+		}
+		const things = [...touched].map((id): ThingChange => changeOfThing(id, was.get(id) ?? null, now.get(id) ?? null));
+		if (things.length) change[list] = things;
+	}
+	const { canvasBgColor, policy, activeLayerId, viewport, updatedAt } = snapshot(s, []);
+	// A board that has no colour yet gets the one everybody sees.
+	const own = s.own.has('board'), board = { ...(own || !server.canvasBgColor ? { canvasBgColor } : {}), ...(own ? { policy } : {}), activeLayerId, viewport, updatedAt } as unknown as Thing;
+	const { set, unset } = fieldsOf(pick(server, Object.keys(board)), board);
+	if (updatedAt !== server.updatedAt) set.updatedAt = updatedAt;
+	if (unset || Object.keys(set).length) change.board = { ...(Object.keys(set).length ? { set } : {}), ...(unset ? { unset } : {}) };
+	// As it arrives there.
+	return JSON.parse(JSON.stringify(change));
 }
 
 /** Paint layers are pictures, which come on screen when they are here. */
@@ -415,9 +490,10 @@ function bringBack({ elements, layers, canvasBgColor }: { elements: BoardElement
 
 /** A change that came from somebody else. */
 function fromOthers(s: BoardState, partial: Partial<BoardState>): BoardState {
-	const next = fromState(s, partial);
-	const own = noteOthers(s.own, s, next);
-	return { ...next, own, isDirty: own.size > 0 };
+	const next = fromState(s, partial), changes = differences(s, next);
+	const own = noteOthers(s.own, s, next, changes), heard = new Map(s.heard);
+	for (const [key] of changes) heard.set(key, Date.now());
+	return { ...next, own, heard, isDirty: own.size > 0 };
 }
 
 function addElementSilent(el: BoardElement): void {
@@ -718,9 +794,18 @@ function confirmSaved(boardId: string, saved: WhiteboardDocument, through: numbe
 		const own = confirmOwn(s.own, { elements: saved.elements.map(fromTransportElement), layers: saved.layers ?? [], canvasBgColor: saved.canvasBgColor, policy: saved.policy ?? s.policy }, through);
 		// A picture that somebody else made without the saved one can have come meanwhile.
 		const layers = s.layers.map((layer) => onSavedPicture(layer, saved.layers ?? []));
-		return { ...s, own, isDirty: own.size > 0, saved: saved.layers ?? [], layers };
+		return { ...s, own, isDirty: own.size > 0, saved: saved.layers ?? [], server: saved, layers };
 	});
 	showPictures(boardId, get(getStore(boardId)).layers);
+}
+
+/** The server put this change into its board, which has this version now. False as for `takeChange`. */
+function confirmChange(boardId: string, change: BoardChange, version: number, through: number): boolean {
+	const { server } = get(getStore(boardId)), next = server?.version === version - 1 ? applyChange(server, change, version) : null;
+	if (!next) return false;
+	confirmSaved(boardId, next, through);
+	getStore(boardId).update((s) => ({ ...s, version, heard: without(s.heard, keysOf(change)) }));
+	return true;
 }
 
 function hasUnsaved(boardId = _activeBoardId): boolean {
@@ -746,6 +831,9 @@ function setVersion(version: number, boardId = _activeBoardId): void {
 	getStore(boardId).update((s) => ({ ...s, version }));
 }
 
+/** The version of the board as the server last gave it. */
+const version = (boardId = _activeBoardId): number => get(getStore(boardId)).version;
+
 export const elements = deriveActiveStore((s) => s.elements);
 export const layers = deriveActiveStore((s) => s.layers);
 export const viewport = deriveActiveStore((s) => s.viewport);
@@ -765,6 +853,11 @@ export const boardStore = {
 	loadDocument,
 	setDocument,
 	takeDocument,
+	takeChange,
+	changeToSave,
+	unsavedOfOthers,
+	dropHeard,
+	confirmChange,
 	sameBoards,
 	reset,
 	forget,
@@ -830,5 +923,6 @@ export const boardStore = {
 	hasUnsaved,
 	wouldLose,
 	repaint,
-	setVersion
+	setVersion,
+	version
 };

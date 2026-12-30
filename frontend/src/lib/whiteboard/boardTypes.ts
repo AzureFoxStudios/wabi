@@ -117,6 +117,8 @@ export interface WhiteboardCursorPayload {
 export interface WhiteboardErrorPayload {
 	message: string;
 	code?: string;
+	/** The save of only what changed that this is the answer to. */
+	saveId?: string;
 	boardId?: string;
 	channelId?: string;
 }
