@@ -51,7 +51,7 @@ const SOURCE = `<?xml version="1.0" encoding="UTF-8"?>
 ${row(text('Household, December', 'title', ' table:number-columns-spanned="4" table:number-rows-spanned="1"'), '<table:covered-table-cell table:number-columns-repeated="3"/>')}
 ${row(text('Day', 'head'), text('What for', 'head'), text('Amount', 'head'), text('Share', 'head'))}
 ${spent.map(([date, what, amount], index) => row(day(date), text(what), number(amount, 'dollar'), number(amount / 913.39, 'share', `[.C${index + 3}]/[.C$7]`))).join('\n')}
-${row(none(), text('Total', 'head'), number(913.39, 'total', 'SUM([.C3:.C6])'), number(1, 'share', 'SUM([.D3:.D6])'), `<table:table-cell office:value-type="string" table:formula="of:=COM.MICROSOFT.BAHTTEXT([.C7])"/>`)}
+${row(none(), text('Total', 'head'), number(913.39, 'total', 'SUM([.C3:.C6])'), number(1, 'share', 'SUM([.D3:.D6])'), `<table:table-cell office:value-type="string" table:formula="of:=ROMAN([.C7])"/>`)}
 ${row(none(), text('Next talk about it at'), `<table:table-cell office:value-type="time" office:time-value="PT12H30M00S" table:style-name="time"><office:annotation><text:p>after lunch</text:p></office:annotation></table:table-cell>`)}
 </table:table>
 <table:table table:name="In baht">${width('wide')}${width('narrow')}
