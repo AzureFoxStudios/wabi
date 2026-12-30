@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import { carried, followMove } from './follow';
 import { cellKey, columnIndex, heads } from './formula';
-import { axes, initialize, orderedSheets, removeAxis, setCell, setCells, snapshot } from './model';
+import { addSheet, axes, initialize, orderedSheets, removeAxis, setCell, setCells, snapshot } from './model';
 import { stillOther, toldOf } from './moves';
 import { otherResults } from './otherResults';
 
@@ -49,6 +49,18 @@ test('where something is written over, what follows from that alone is no news, 
 	expect(told({ A1: 'Food', A2: 'Bus', A3: 'Rent', B1: '1', B2: '2', B3: '40', D9: 'note', H1: '=SUMIF(A1:A3,"Rent",B1)' }, ['B3'], ['D9'])).toEqual(['H1']);
 	expect(told({ A1: '1', A2: '2', A3: '3', A4: '9', H1: '=SUM(A1:A5)' }, ['A1', 'A2', 'A3'], ['A2', 'A3', 'A4'])).toEqual([]);
 });
+test('a circle is always news', () => {
+	expect(told({ D1: '1', D2: '5', D3: '6', A4: '=SUM(D1:D3)', H5: '=A4*2' }, ['A4'], ['D2'])).toEqual(['D2', 'H5']);
+});
+test('ten thousand named formulas do not hold up the page', () => {
+	const doc = new Y.Doc(), data = doc.getMap<unknown>('data'); initialize(data);
+	const { id: sheet } = addSheet(data, 'Long', 10000, 3), book = snapshot(data), page = book.sheets.find(({ id }) => id === sheet)!, [column] = page.columns;
+	const places = page.rows.map(({ id }) => ({ sheet, row: id, column: column.id }));
+	for (const { row } of places) { const cell = cellKey(row, column.id); page.cells[cell] = [{ id: row, cell, input: '=1', parents: [], expression: { type: 'value', value: 1 } }]; }
+	const move = { sheet, cell: cellKey(places[0].row, column.id), entry: places[0].row, went: new Map(), over: new Set<string>(), places }, start = performance.now();
+	expect(stillOther([move], book).length).toBe(10000);
+	expect(performance.now() - start).toBeLessThan(150);
+});
 test('the notice goes with a formula, and ends when the move is undone or the formula is gone', () => {
 	const doc = new Y.Doc(), data = doc.getMap<unknown>('data'), origin = {}; initialize(data);
 	const [{ id: sheet, value }] = orderedSheets(data), rows = axes(value, 'rows'), columns = axes(value, 'columns'), undo = new Y.UndoManager(data, { trackedOrigins: new Set([origin]), captureTimeout: 0 });
@@ -65,4 +77,9 @@ test('the notice goes with a formula, and ends when the move is undone or the fo
 	undo.undo(); expect(stillOther(both, snapshot(data))).toEqual([formula]);
 	removeAxis(data, sheet, 'rows', formula.row, origin); expect(stillOther(both, snapshot(data))).toEqual([]);
 	undo.undo(); undo.undo(); expect(stillOther(both, snapshot(data))).toEqual([]);
+	// Another formula is put down on it: that one shows what it always did.
+	const other = at(4, 5); put(other, '=1+1');
+	const covered = [{ ...step(away, number, '4'), places: [formula] }, step(other, formula, '=1+1')];
+	expect(stillOther(covered, snapshot(data))).toEqual([]);
+	undo.undo(); expect(stillOther(covered, snapshot(data))).toEqual([formula]);
 });
