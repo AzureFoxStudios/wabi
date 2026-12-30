@@ -8,16 +8,23 @@ let sent: unknown[][] = [];
 mock.module('./p2pFileTransfer', () => ({ sendFileP2P: async (...what: unknown[]) => void sent.push(what) }));
 const opened = mock((_room: string) => {});
 mock.module('./channelNavigation', () => ({ openChannel: opened }));
+/** What this device knows of the chat with kai; nothing before it has asked. */
+let status: { serverReadableSelected: boolean; serverReadableAllowedByMe: boolean } | null = null;
+mock.module('./dm/dmE2eeState', () => ({ cachedE2eeStatus: (room: string) => (room === 'dm-kai' ? status : null) }));
 (await import('$lib/i18n')).initI18n();
-const { transfersTab } = await import('./fileTransfers');
+const { sameNetworkOnly, transfersTab } = await import('./fileTransfers');
 const { activeRightTab } = await import('./layoutStoreStates');
-const { users } = await import('./presenceIdentity');
+const { currentUser, users } = await import('./presenceIdentity');
 const { sharedIntoRoom } = await import('./share/sharedIntoRoom');
 const { connected } = await import('./socketConnectionState');
+const { expressionScope } = await import('./stickers/preferences');
 const { toasts } = await import('./toast');
 const { directFileRow, pickDirectFiles, sendStraight } = await import('./directFileSend');
 
 const KAI = { id: 'member-2', dbUserId: 2, username: 'kai', isRegistered: true } as never;
+const IP_NOTE = "You see each other's IP address: the sender's comes with the question, the other one's with the yes.";
+/** The server can read every message of this chat, and nobody had to choose that. */
+const OLDER = { serverReadableSelected: false, serverReadableAllowedByMe: false };
 const file = new File(['hello'], 'plan.txt');
 /** The row as a person meets it: what it says, and whether it can be pressed. */
 function row(person: unknown): (string | boolean | undefined)[] {
@@ -38,6 +45,9 @@ async function pick(files: File[], privacy: PrivacyState = 'checking', isConnect
 
 beforeEach(() => {
 	sent = [];
+	status = OLDER;
+	sameNetworkOnly.set('');
+	currentUser.set({ id: 'socket-1', dbUserId: 1, username: 'mira' } as never);
 	toasts.clear();
 	Object.assign(globalThis, { RTCPeerConnection: class {} });
 	connected.set(true);
@@ -47,7 +57,12 @@ beforeEach(() => {
 
 describe('a file straight to the other person of a private chat', () => {
 	test('the row says what it shows them, and why it cannot be pressed', () => {
-		expect(row(KAI)).toEqual(['Send straight to kai', "Connecting directly shows each of you the other's IP address.", true]);
+		expect(row(KAI)).toEqual(['Send straight to kai', IP_NOTE, true]);
+		// The server had neither STUN nor a relay when this page last looked. On another one that says nothing.
+		sameNetworkOnly.set(get(expressionScope));
+		expect(row(KAI)[1]).toBe(`On this server it only works in the same network. ${IP_NOTE}`);
+		sameNetworkOnly.set('elsewhere');
+		expect(row(KAI)[1]).toBe(IP_NOTE);
 		expect(row(null)).toEqual([]);
 		Object.assign(globalThis, { window: { location: { pathname: '/detached' } } });
 		expect(row(KAI)).toEqual([]);
@@ -75,6 +90,16 @@ describe('a file straight to the other person of a private chat', () => {
 		// Another chat is on the screen by then, and what is said here is about that one.
 		await pick([file], 'server-readable', false);
 		expect(sent.map(([, , options]) => options)).toEqual([false, false, true, true, true, true].map((nameless) => ({ nameless })));
+	});
+
+	test('a chat that somebody else made readable is not that for me until I choose it too', async () => {
+		status = { serverReadableSelected: true, serverReadableAllowedByMe: false };
+		await pick([file], 'server-readable');
+		status = { serverReadableSelected: true, serverReadableAllowedByMe: true };
+		await pick([file], 'server-readable-by-choice');
+		status = null;
+		await pick([file], 'server-readable');
+		expect(sent.map(([, , options]) => options)).toEqual([{ nameless: true }, { nameless: false }, { nameless: true }]);
 	});
 
 	test('when the part that connects does not load, it is said and the file is still there to upload', async () => {

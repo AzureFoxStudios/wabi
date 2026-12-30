@@ -1,30 +1,42 @@
-import { afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, mock, setSystemTime, test } from 'bun:test';
 import { get } from 'svelte/store';
 import { FakePeer, installFakeLine, settled, type FakeChannel } from '../../test/fakeDataLine';
 
 mock.module('$app/environment', () => ({ browser: false, dev: false, building: false }));
-/** What reached the disk of this device. */
+/** What this device was asked to save, and what becomes of it there. While that is a promise, the save window stands open. */
 const saved: { name: string; text: Promise<string> }[] = [];
-let saving = 'download-requested';
+let saving: string | Promise<string> = 'download-requested';
 mock.module('./workspaces/fileExport', () => ({
 	saveToComputer: async (name: string, blob: Blob) => {
 		saved.push({ name, text: blob.text() });
 		return saving;
 	}
 }));
+/** The Android app has a share sheet instead. */
+let android = false;
+const shared: string[] = [];
+mock.module('./share/androidShare', () => ({ isAndroidApp: () => android, openAndroidShareSheet: async ({ files }: { files: File[] }) => void shared.push(...files.map(({ name, size }) => `${name} ${size}`)) }));
+/** What the server has to help two devices find each other. */
+const STUN = [{ urls: 'stun:home.example' }];
+let help = STUN;
+mock.module('./turnConfig', () => ({ buildRTCConfig: () => ({ iceServers: help }), getStunServers: () => help, getTurnConfig: () => null, prefetchTurnCredentials: async () => {} }));
 installFakeLine();
 
 (await import('$lib/i18n')).initI18n();
 const { clearAuthSession } = await import('./authSession');
 const { connected, socket } = await import('./socketConnectionState');
 const { currentUser, users } = await import('./presenceIdentity');
-const { activeTransfers, incomingFileOffers, transferHistory } = await import('./fileTransfers');
+const { activeTransfers, incomingFileOffers, sameNetworkOnly, transferHistory } = await import('./fileTransfers');
+const { stubStrip } = await import('./layoutStoreStates');
+const { activeServerUrl } = await import('./serverUrl');
+const { expressionScope } = await import('./stickers/preferences');
 const { toasts } = await import('./toast');
 const { changeTransferSettings } = await import('./transferSettings');
 const transport = await import('./p2pFileTransfer');
 const { cancelTransfer, handleP2PAnswer, handleP2PIceCandidate, handleP2PIncomingOffer, handleP2PRefused, pauseTransfer, restartTransfer, resumeTransfer } = transport;
 
 const KAI = { id: 'user-2', name: 'kai' };
+const HOME = get(activeServerUrl);
 const MIRA = { id: 'socket-1', dbUserId: 1, username: 'mira' } as never;
 const kaiIsHere = () => users.set([{ id: 'socket-2', dbUserId: 2, username: 'kai', status: 'active' } as never]);
 const send = (file: File, options?: { nameless?: boolean }) => transport.sendFileP2P(KAI, file, options);
@@ -69,7 +81,7 @@ async function turns(): Promise<void> {
 }
 
 /** kai offers a file. */
-function offer(id: string, change: Partial<{ fileName: string; fileSize: number; senderId: string; senderUsername: string }> = {}): void {
+function offer(id: string, change: Partial<{ fileName: string; fileSize: number; senderId: string; senderUsername: string; offer: RTCSessionDescriptionInit }> = {}): void {
 	handleP2PIncomingOffer({ transferId: id, senderId: KAI.id, senderUsername: KAI.name, fileName: 'plan.txt', fileSize: 5, offer: { type: 'offer', sdp: 'their offer' }, ...change });
 }
 const answer = (id: string, content: object, senderId = KAI.id) => handleP2PAnswer({ transferId: id, senderId, answer: content as RTCSessionDescriptionInit });
@@ -105,11 +117,27 @@ async function receiving(id: string, change: Parameters<typeof offer>[1] = {}): 
 	return { pc, channel };
 }
 
+/** All of a file from kai is here. */
+async function received(id: string, change: Parameters<typeof offer>[1] = {}): Promise<FakeChannel> {
+	const { channel } = await receiving(id, change);
+	channel.receive(bytes('hello'));
+	channel.receive({ type: 'file-complete' });
+	await settled();
+	return channel;
+}
+/** The line on the screen, or the one that comes when the last has gone: what it says and what can be pressed. */
+const shown = () => { const { current, queued } = toasts.snapshot(); return [current, ...queued].find((item) => item && !item.leaving); };
+const line = () => [shown()?.message, shown()?.action];
+
 beforeEach(() => {
 	FakePeer.reset();
 	said = [];
-	saved.length = 0;
+	saved.length = shared.length = 0;
 	saving = 'download-requested';
+	android = false;
+	help = STUN;
+	toasts.clear();
+	stubStrip.set(['users', 'dms']);
 	activeTransfers.set([]);
 	transferHistory.set([]);
 	incomingFileOffers.set([]);
@@ -121,7 +149,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	// Nothing of one test is still on its way in the next.
-	clearAuthSession();
+	clearAuthSession(HOME);
 	jest.useRealTimers();
 });
 
@@ -393,13 +421,146 @@ describe('a file that comes straight from another device', () => {
 		expect(row('lost')).toMatchObject({ status: 'failed', note: { key: 'transfer.why_lost', values: { name: 'kai' } } });
 	});
 
-	test('that the app could not save is not called complete', async () => {
+});
+
+describe('a file that has arrived', () => {
+	test('stays in its row, because a browser may have asked and got a no; once it is on the disk it goes', async () => {
+		await received('kept');
+		expect(row('kept')?.status).toBe('complete');
+		expect(filed('kept')?.kept?.size).toBe(5);
 		saving = 'error';
-		const { channel } = await receiving('unsaved');
-		channel.receive(bytes('hello'));
-		channel.receive({ type: 'file-complete' });
+		transport.saveTransfer('kept');
 		await settled();
-		expect(row('unsaved')).toMatchObject({ status: 'failed', note: { key: 'transfer.why_not_saved' } });
+		// It may well have worked the first time, so it stays complete.
+		expect([filed('kept')?.status, ...line()]).toEqual(['complete', 'plan.txt: It arrived, but this device could not save it.', undefined]);
+		saving = 'saved';
+		transport.saveTransfer('kept');
+		await settled();
+		expect(await Promise.all(saved.map(({ text }) => text))).toEqual(['hello', 'hello', 'hello']);
+		expect([get(transferHistory).length, filed('kept')?.status, filed('kept')?.kept]).toEqual([1, 'complete', undefined]);
+	});
+
+	test.each(['error', 'uncertain'])('is not called complete when saving it ended in "%s", and Save tries again', async (what) => {
+		saving = what;
+		const channel = await received('stuck');
+		// The sender has done their part, whatever becomes of it here.
+		expect(channel.words().at(-1)).toMatchObject({ action: 'received' });
+		expect(row('stuck')).toMatchObject({ status: 'failed', note: { key: 'transfer.why_not_saved' } });
+		expect([row('stuck')?.kept?.size, filed('stuck')]).toEqual([5, undefined]);
+		saving = 'download-requested';
+		transport.saveTransfer('stuck');
+		await settled();
+		expect([row('stuck')?.status, row('stuck')?.note, filed('stuck')?.status]).toEqual(['complete', undefined, 'complete']);
+	});
+
+	test('whose save window was closed is still here, and the line that says so can save it', async () => {
+		saving = 'cancelled';
+		await received('closed window');
+		expect(row('closed window')).toMatchObject({ status: 'unsaved', note: { key: 'transfer.not_saved_yet' } });
+		expect(line()).toEqual(["plan.txt: It's here, but not saved yet. It's gone when you close Wabi.", 'Save']);
+		saving = 'saved';
+		toasts.act(shown()!.id);
+		await settled();
+		expect([saved.length, row('closed window')?.status, row('closed window')?.kept]).toEqual([2, 'complete', undefined]);
+		// Saved from its row, the line about it goes too.
+		saving = 'cancelled';
+		await received('another');
+		saving = 'saved';
+		transport.saveTransfer('another');
+		await settled();
+		expect([row('another')?.status, shown()]).toEqual(['complete', undefined]);
+	});
+
+	test('waits until the save window of the one before is closed: the app has only one', async () => {
+		let close = (_: string): void => {};
+		saving = new Promise((done) => { close = done; });
+		const channels = [await received('first'), await received('second'), await received('third')];
+		expect(saved).toHaveLength(1);
+		expect(['first', 'second', 'third'].map((id) => row(id)?.status)).toEqual(['saving', 'saving', 'saving']);
+		expect(channels.map((channel) => channel.words().at(-1).action)).toEqual(['received', 'received', 'received']);
+		// One that is taken away meanwhile is not asked about any more.
+		cancelTransfer('second');
+		close('saved');
+		await until(() => row('third')?.status === 'complete');
+		expect([saved.length, row('first')?.status, row('second'), row('third')?.status]).toEqual([2, 'complete', undefined, 'complete']);
+	});
+
+	test('in the Android app nothing opens by itself, and Save opens the share sheet', async () => {
+		android = true;
+		await received('phone');
+		expect(saved).toEqual([]);
+		expect(row('phone')).toMatchObject({ status: 'unsaved', note: { key: 'transfer.not_saved_yet' } });
+		expect(line()[1]).toBe('Save');
+		transport.saveTransfer('phone');
+		await settled();
+		expect([shared, saved.length, row('phone')?.status, filed('phone')?.kept?.size]).toEqual([['plan.txt 5'], 0, 'complete', 5]);
+	});
+
+	test('above a gigabyte the oldest make room, but never one that nobody has saved', async () => {
+		const big = (id: string, megabytes: number, status: 'complete' | 'unsaved') => ({
+			id, fileName: `${id}.zip`, fileSize: 1, transferredBytes: 1, person: KAI, direction: 'receive' as const, progress: 1, totalChunks: 1, completedChunks: 1,
+			status, kept: Object.defineProperty(file('x'), 'size', { value: megabytes * 1024 * 1024 })
+		});
+		transferHistory.set([{ transfer: big('newer', 300, 'complete'), completedAt: 2 }, { transfer: big('older', 600, 'complete'), completedAt: 1 }]);
+		activeTransfers.set([big('never saved', 600, 'unsaved')]);
+		await received('last');
+		expect(['last', 'newer', 'older'].map((id) => Boolean(filed(id)?.kept))).toEqual([true, true, false]);
+		expect(row('never saved')?.kept).toBeDefined();
+	});
+
+	test('goes with its row, and its number is not taken over by another offer before that', async () => {
+		saving = 'cancelled';
+		await received('mine now');
+		offer('mine now', { fileName: 'other.txt' });
+		expect([listed(), row('mine now')?.kept?.size]).toEqual([[], 5]);
+		transport.removeTransfer('mine now');
+		expect([row('mine now'), shown()]).toEqual([undefined, undefined]);
+	});
+});
+
+describe('more than a person can look at', () => {
+	test('fifty offers from one person and a hundred in all are listed, and the others are refused', () => {
+		for (let number = 0; number < 55; number += 1) offer(`from kai ${number}`);
+		expect([listed().length, words().length]).toEqual([50, 5]);
+		expect(words()[0]).toEqual(['user-2', 'declined']);
+		for (let number = 0; number < 55; number += 1) offer(`from lena ${number}`, { senderId: 'user-3', senderUsername: 'lena' });
+		expect(listed()).toHaveLength(100);
+		offer('from tom', { senderId: 'user-4', senderUsername: 'tom' });
+		expect([listed().length, words().at(-1)]).toEqual([100, ['user-4', 'declined']]);
+		// That was not a no of this person: once there is room, the same offer is listed.
+		reject('from kai 0');
+		offer('from tom', { senderId: 'user-4', senderUsername: 'tom' });
+		expect(get(incomingFileOffers).at(-1)?.id).toBe('from tom');
+	});
+
+	test('an offer is as long as it has to be: names are cut, and what no browser says is dropped', () => {
+		offer('endless', { offer: { type: 'offer', sdp: 'x'.repeat(64 * 1024 + 1) } });
+		offer('empty', { offer: {} as RTCSessionDescriptionInit });
+		expect(listed()).toEqual([]);
+		offer('long', { fileName: `${'n'.repeat(400)}.txt` });
+		expect([listed()[0].length, listed()[0].endsWith('n.txt')]).toEqual([255, true]);
+	});
+
+	test('of the ways to reach somebody only so many wait, and none longer than one ever is', async () => {
+		const ways = (id: string) => { for (let number = 0; number < 60; number += 1) handleP2PIceCandidate({ transferId: id, senderId: KAI.id, candidate: { candidate: number ? `way ${number}` : 'x'.repeat(5_000) } }); };
+		offer('theirs');
+		ways('theirs');
+		const { late } = get(incomingFileOffers)[0];
+		expect([late.length, late[0].candidate]).toEqual([50, 'way 1']);
+		const id = await offered(file('hello'));
+		ways(id);
+		await answer(id, { type: 'answer', sdp: 'his answer' });
+		expect([peer().candidates.length, (peer().candidates as RTCIceCandidateInit[])[0].candidate]).toEqual([50, 'way 1']);
+	});
+
+	test('empty pieces are nothing', async () => {
+		const { channel } = await receiving('hollow');
+		let drawn = -1;
+		const stop = activeTransfers.subscribe(() => { drawn += 1; });
+		for (let number = 0; number < 300; number += 1) channel.receive(new ArrayBuffer(0));
+		stop();
+		expect(drawn).toBe(0);
+		expect(row('hollow')?.status).toBe('transferring');
 	});
 });
 
@@ -422,6 +583,13 @@ describe('what somebody chose about direct files', () => {
 		choose({ askEveryTime: false });
 		offer('from anybody', lena);
 		expect(asked()).toEqual(['somebody else']);
+	});
+
+	test('one above 500 MB always comes with a question', () => {
+		choose({ askEveryTime: false });
+		offer('huge', { fileSize: 500 * 1024 * 1024 + 1 });
+		expect(asked()).toEqual(['huge']);
+		expect(line()).toEqual(['kai wants to send you a file (500.0 MB).', 'Show']);
 	});
 
 	test('what cannot be accepted right now is asked as usual', () => {
@@ -497,6 +665,22 @@ describe('somebody who goes away while an offer waits', () => {
 		expect(words()).toEqual([['user-2', 'withdrawn']]);
 	});
 
+	test('hears that this device took them for gone, and is not told "no"', () => {
+		jest.useFakeTimers();
+		offer('gone');
+		users.set([]);
+		jest.advanceTimersByTime(31_000);
+		expect(words()).toEqual([['user-2', 'unreachable']]);
+		// One who is invisible looks gone from the start, and has the ten minutes.
+		offer('hidden');
+		jest.advanceTimersByTime(60_000);
+		expect(get(incomingFileOffers).map(({ id }) => id)).toEqual(['hidden']);
+		// They were there after all, and say it once more.
+		offer('gone');
+		expect(get(incomingFileOffers).map(({ id }) => id)).toEqual(['hidden', 'gone']);
+		expect(filed('gone')).toBeUndefined();
+	});
+
 	test('or was not there in the first place, is not waited for either', async () => {
 		jest.useFakeTimers();
 		users.set([]);
@@ -562,10 +746,122 @@ describe('somebody who goes away while an offer waits', () => {
 	});
 });
 
-test('signing out stops what runs and leaves no names behind', async () => {
+describe('two that wait for each other', () => {
+	test('a yes and a no that may have got lost with my line are said again on the next one', async () => {
+		offer('yes');
+		const accepted = accept('yes');
+		await settled();
+		peer().gathered();
+		await accepted;
+		offer('no');
+		reject('no');
+		expect(words()).toEqual([['user-2', 'answer'], ['user-2', 'declined']]);
+		said = [];
+		newLine()();
+		expect(words()).toEqual([['user-2', 'answer'], ['user-2', 'declined']]);
+		// The two are connected, and he has heard the no.
+		peer().arrive();
+		await answer('no', { type: 'settled' });
+		said = [];
+		newLine()();
+		expect(words()).toEqual([]);
+	});
+
+	test('a no is said again for as long as he may still wait for it', () => {
+		offer('no');
+		reject('no');
+		said = [];
+		try {
+			setSystemTime(new Date(Date.now() + 9 * 60_000));
+			newLine()();
+			expect(words()).toEqual([['user-2', 'declined']]);
+			setSystemTime(new Date(Date.now() + 2 * 60_000));
+			newLine()();
+			expect(words()).toEqual([['user-2', 'declined']]);
+		} finally {
+			setSystemTime();
+		}
+	});
+
+	test('a yes that finds no line goes with the next one', async () => {
+		offer('off');
+		const accepted = accept('off');
+		await settled();
+		socket.set({ id: 'socket-1', connected: false, emit: () => {}, on: () => {} });
+		peer().gathered();
+		await accepted;
+		expect(row('off')?.status).toBe('connecting');
+		newLine()();
+		expect(words()).toEqual([['user-2', 'answer']]);
+	});
+
+	test('when this device finds no way to him, he hears that and not "no"; offered again, it is asked again', async () => {
+		jest.useFakeTimers();
+		offer('far');
+		void accept('far');
+		await turns();
+		peer().gathered();
+		await turns();
+		jest.advanceTimersByTime(46_000);
+		expect(words()).toEqual([['user-2', 'answer'], ['user-2', 'unreachable']]);
+		expect(row('far')).toMatchObject({ status: 'failed', note: { key: 'direct_dm.problem.connect_failed' } });
+		offer('far');
+		expect([listed(), row('far'), filed('far')]).toEqual([['plan.txt'], undefined, undefined]);
+	});
+
+	test('when his device finds no way to me, my row says that and not "no"', async () => {
+		const id = await offered(file('hello'));
+		await answer(id, { type: 'unreachable' });
+		expect(row(id)).toMatchObject({ status: 'failed', note: { key: 'direct_dm.problem.connect_failed' } });
+		// His other devices still have it on their list.
+		expect(words()).toEqual([['user-2', 'settled']]);
+
+		// The two have found each other meanwhile, or another device of his has it: it goes on.
+		const running = await sending(file('hello'));
+		await answer(running.id, { type: 'unreachable', by: 'phone' });
+		const taken = await offered(file('hello'));
+		await answer(taken, { type: 'answer', sdp: 'his answer', by: 'phone' });
+		await answer(taken, { type: 'unreachable', by: 'laptop' });
+		await until(() => row(running.id)?.status === 'verifying');
+		expect([row(running.id)?.status, row(taken)?.status]).toEqual(['verifying', 'connecting']);
+		await answer(taken, { type: 'unreachable', by: 'phone' });
+		expect(row(taken)?.status).toBe('failed');
+	});
+
+	test('where the server has neither STUN nor a relay, both read that it only works in the same network', async () => {
+		help = [];
+		const id = await offered(file('hello'));
+		peer().state('failed');
+		expect(row(id)).toMatchObject({ status: 'failed', note: { key: 'transfer.no_way_upload', values: { name: 'kai' } } });
+		expect(get(expressionScope)).not.toBe('');
+		expect(get(sameNetworkOnly)).toBe(get(expressionScope));
+		offer('far');
+		const accepted = accept('far');
+		await settled();
+		peer().gathered();
+		await accepted;
+		peer().state('failed');
+		expect(row('far')).toMatchObject({ status: 'failed', note: { key: 'transfer.no_way', values: { name: 'kai' } } });
+		help = STUN;
+		await offered(file('hello'));
+		expect(get(sameNetworkOnly)).toBe('');
+	});
+});
+
+test('an offer takes its place on the rail, where it is found after its line is gone', () => {
+	offer('one');
+	offer('two');
+	expect(get(stubStrip)).toEqual(['users', 'dms', 'transfers']);
+});
+
+test('signing out stops what runs and leaves no names behind, but only here', async () => {
+	await received('on the disk');
 	const { pc, channel } = await sending(file('x'.repeat(100)));
 	offer('waiting');
-	clearAuthSession();
+	// Another tab signs out of another server, and that is heard in this one too.
+	clearAuthSession('https://elsewhere.example');
+	expect([get(activeTransfers).length, listed().length, get(transferHistory).length]).toEqual([2, 1, 1]);
+	clearAuthSession(HOME);
 	expect([get(activeTransfers), get(incomingFileOffers), get(transferHistory)]).toEqual([[], [], []]);
 	expect(channel.words().at(-1)).toMatchObject({ action: 'cancel' });
 	channel.drop();

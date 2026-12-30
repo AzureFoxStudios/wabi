@@ -50,7 +50,7 @@
 	$: running = transfer.status === 'transferring';
 	$: ended = isTerminalStatus(transfer.status);
 	$: held = ended && Boolean(transfer.kept);
-	$: figures = transfer.status === 'complete' ? transferSize(transfer.fileSize) : `${transferSize(transfer.transferredBytes)} / ${transferSize(transfer.fileSize)}`;
+	$: figures = transfer.kept || transfer.status === 'complete' ? transferSize(transfer.fileSize) : `${transferSize(transfer.transferredBytes)} / ${transferSize(transfer.fileSize)}`;
 	$: speed = running ? formatSpeed(transfer.speedBytesPerSec) : '';
 </script>
 

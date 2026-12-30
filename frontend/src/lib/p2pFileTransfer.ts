@@ -156,8 +156,6 @@ function begin(what: Pick<Run, 'id' | 'way' | 'person' | 'name' | 'size' | 'file
 		open: false, ready: what.way === 'receive', placed: false, waiting: false, paused: false, sent: false, over: false, late: [], chunks: [], blocks: [], speed: []
 	};
 	const { id, way, person, name, size } = run;
-	// The row of a try before this one goes.
-	removeTransfer(id);
 	runs.set(id, run);
 	activeTransfers.update((rows) => [...rows, {
 		id, fileName: name, fileSize: size, transferredBytes: 0, person, direction: way, progress: 0,
@@ -782,6 +780,8 @@ export function handleP2PIncomingOffer(data: { transferId: string; senderId: str
 		timer: setTimeout(() => offerGone(id, 'transfer.why_withdrawn'), ANSWER_LIMIT_MS + GONE_MS)
 	});
 	if (known) return;
+	// The row of a try before this one goes.
+	removeTransfer(id);
 	incomingFileOffers.update((offers) => [...offers, offer]);
 	// Whoever does not catch the line below finds it on the rail.
 	addStub('transfers');
