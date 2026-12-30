@@ -52,15 +52,13 @@ export async function runComposerSendChecks(page, account) {
     await send.click();
     await page.waitForFunction(expected => document.querySelector('.chat-container .composer__input')?.value === expected && !(document.querySelector('.chat-container .composer__send')?.getAttribute('aria-disabled') === 'true'), third);
     assert.deepEqual(await page.evaluate(() => window.__polishSend.sent), [first, second, third], 'partial retry does not resend an accepted prefix');
-    const failedRow = await page.evaluate(async text => {
+    const notKept = await page.evaluate(async text => {
       const { channelMessages } = await import('/src/lib/messageStore.ts');
       let messages; channelMessages.subscribe(value => messages = value)();
-      const row = Object.values(messages).flat().find(message => message.text === text);
-      return { state: row?.deliveryState, error: row?.deliveryError, stable: row?.id === row?.clientMessageId };
+      return Object.values(messages).flat().filter(message => message.text === text).length;
     }, third);
-    assert.equal(failedRow.state, 'failed', 'queue abort does not leave a forever-sending optimistic row');
-    assert.match(failedRow.error, /Not queued/);
-    assert.equal(failedRow.stable, true, 'failed queue handoff preserves the optimistic message key');
+    assert.equal(notKept, 0, 'words this device could not keep stand in the message box, and not a second time as a message');
+    await page.locator('.w-toast').filter({ hasText: 'This device could not keep it for later.' }).waitFor();
     await page.evaluate(() => { window.__polishSend.rejectAt = -1; });
     await send.click();
     await page.waitForFunction(() => document.querySelector('.chat-container .composer__input')?.value === '');

@@ -1,16 +1,25 @@
 <script lang="ts">
 	import MessageDeliveryRow from '../src/lib/components/message/MessageDeliveryRow.svelte';
 	import MessagePersistenceRow from '../src/lib/components/message/MessagePersistenceRow.svelte';
+	import type { UnsentActs } from '../src/lib/unsentActions';
 
 	let deliveryState = $state<'queued' | 'sending' | 'failed' | undefined>('sending');
 	let deliveryError = $state<string | undefined>();
+	let deliveryOutcome = $state<'rejected' | 'unknown' | undefined>();
 	let ownMessage = $state(true);
+	let acts = $state<UnsentActs | null>(null);
+	/** The buttons somebody pressed. */
+	let pressed: string[] = [];
 
-	export function setDelivery(state: 'queued' | 'sending' | 'failed' | undefined, error?: string, own = true) {
+	export function setDelivery(state: 'queued' | 'sending' | 'failed' | undefined, error?: string, own = true, outcome?: 'rejected' | 'unknown', withActs = false) {
 		deliveryState = state;
 		deliveryError = error;
 		ownMessage = own;
+		deliveryOutcome = outcome;
+		pressed = [];
+		acts = withActs ? { tryAgain: () => pressed.push('again'), edit: () => pressed.push('edit'), copy: () => pressed.push('copy'), remove: () => pressed.push('remove') } : null;
 	}
+	export const wasPressed = () => pressed;
 </script>
 
 <main>
@@ -18,7 +27,7 @@
 	<div class="fixture-message" id="changing-message">
 		<div class="fixture-author">You <small>09:41</small></div>
 		<div>I’ll bring the project notes to our call.</div>
-		<MessageDeliveryRow {ownMessage} {deliveryState} {deliveryError} />
+		<MessageDeliveryRow {ownMessage} {deliveryState} {deliveryOutcome} {deliveryError} {acts} />
 	</div>
 	<div class="fixture-message">
 		<div class="fixture-author">You <small>09:42</small></div>

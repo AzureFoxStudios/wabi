@@ -154,7 +154,7 @@ try {
   await page.evaluate(async () => { window.__group.init(window.__group.group('5')); await window.__group.drain(); });
   const message = await sent('message'); assert.equal(message.clientMessageId, 'fresh-draft');
   let queue = await page.evaluate(() => window.__group.queueState());
-  assert.notEqual(queue.find(action => action.payload.clientMessageId === 'fresh-draft').status, 'synced');
+  assert.equal(queue.find(action => action.payload.clientMessageId === 'fresh-draft').status, 'pending');
   await page.evaluate(() => window.__group.drain());
   assert.equal(await page.evaluate(() => window.__group.sent().filter(([event]) => event === 'message').length), 1);
   assert.equal(queue.find(action => action.id === 'legacy-leave').retryable, false);
@@ -173,10 +173,10 @@ try {
     const deadline = Date.now() + 5000;
     while (Date.now() < deadline) {
       const queue = await window.__group.queueState();
-      if (queue.find(action => action.payload.clientMessageId === 'fresh-draft')?.status === 'synced') return;
+      if (!queue.some(action => action.payload.clientMessageId === 'fresh-draft')) return; // the server has it, nothing of it stays here
       await new Promise(resolve => setTimeout(resolve, 20));
     }
-    throw new Error('Message acceptance did not commit the synced queue state');
+    throw new Error('An accepted message stayed in the queue of this device');
   });
   await page.evaluate(() => window.__group.queue('send-message', 'revoked-draft'));
   await receive('group-removed', { channelId: 'group-test', membershipRevision: '7' });

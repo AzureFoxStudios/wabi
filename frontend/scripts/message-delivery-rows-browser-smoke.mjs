@@ -64,10 +64,24 @@ try {
 			assert.equal(await page.evaluate(() => window.fixtureXss), undefined);
 			assert.ok(await changing.getByRole('status').evaluate(node => node.scrollWidth <= node.clientWidth), 'long errors wrap inside narrow messages');
 			assert.ok(await changing.getByRole('status').evaluate(node => node.getAnimations().length === 0), 'status changes add no animation');
+			// It left, and nobody has answered: that is neither "sending" nor an error yet.
+			await page.evaluate(() => window.__deliveryRows.setDelivery('sending', undefined, true, 'unknown'));
+			await changing.getByRole('status').filter({ hasText: 'Wabi is checking whether it arrived.' }).waitFor();
+			assert.equal(await changing.locator('.is-failed').count(), 0, 'finding out is not an error');
+			// What its writer can do with one that was not sent stands beside it, and fits.
+			await page.evaluate(() => window.__deliveryRows.setDelivery('failed', 'Not sent: You are muted here.', true, 'rejected', true));
+			await changing.getByRole('status').filter({ hasText: 'You are muted here.' }).waitFor();
+			for (const name of ['Try again', 'Edit', 'Copy', 'Remove']) {
+				const button = changing.getByRole('button', { name, exact: true });
+				assert.ok(await button.evaluate(node => { const box = node.getBoundingClientRect(), row = node.closest('.fixture-message').getBoundingClientRect(); return box.left >= row.left - 1 && box.right <= row.right + 1; }), `${name} stays inside its message`);
+				await button.click();
+			}
+			assert.deepEqual(await page.evaluate(() => window.__deliveryRows.wasPressed()), ['again', 'edit', 'copy', 'remove']);
+			await page.screenshot({ path: `${evidence}/${theme}-${width}-not-sent.png`, fullPage: true });
 			await page.evaluate(() => window.__deliveryRows.setDelivery(undefined));
 			await changing.getByRole('status').waitFor({ state: 'hidden' });
-			await page.evaluate(() => window.__deliveryRows.setDelivery('failed', 'Private sender diagnostic', false));
-			assert.equal(await changing.getByRole('status').count(), 0, 'received message must not show another sender’s local error');
+			await page.evaluate(() => window.__deliveryRows.setDelivery('failed', 'Private sender diagnostic', false, 'rejected', true));
+			assert.equal(await changing.locator('[role="status"], button').count(), 0, 'received message must not show another sender’s local error');
 		}
 	}
 	await page.evaluate(() => window.__deliveryRows.setDelivery('failed'));

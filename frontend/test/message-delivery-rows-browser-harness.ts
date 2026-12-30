@@ -10,5 +10,6 @@ applyTheme(darkTheme);
 const fixture = mount(MessageDeliveryFixture, { target: document.getElementById('harness')! });
 (window as any).__deliveryRows = {
 	setDelivery: fixture.setDelivery,
+	wasPressed: fixture.wasPressed,
 	setTheme: (theme: string) => applyTheme(theme === 'light' ? lightTheme : darkTheme)
 };
