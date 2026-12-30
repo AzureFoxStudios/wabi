@@ -200,7 +200,7 @@ fn takes_changes(socket: &SocketRef, board_id: &str) -> bool {
 
 fn set_takes_changes(socket: &SocketRef, board_id: &str, takes: bool) {
     let boards = match socket.extensions.get::<TakesChanges>() {
-        Some(boards) => (*boards).clone(),
+        Some(boards) => boards,
         None if !takes => return,
         None => {
             let boards = TakesChanges::default();
