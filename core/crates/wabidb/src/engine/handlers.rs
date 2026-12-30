@@ -63,6 +63,7 @@ fn own() -> Vec<Arc<dyn Projection>> {
         Arc::new(reactions::ReactionsProjection),
         Arc::new(recovery_codes::RecoveryCodesProjection),
         Arc::new(room_placement::RoomPlacementProjection),
+        Arc::new(server_notes::ServerNotesProjection),
         Arc::new(service_access::ServiceAccessProjection),
         Arc::new(upload_assets::UploadAssetsProjection),
         Arc::new(upload_revocations::UploadRevocationsProjection),

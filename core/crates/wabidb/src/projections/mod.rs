@@ -43,6 +43,7 @@ pub(crate) mod records;
 pub mod recovery_codes;
 pub mod room_placement;
 pub mod room_writes;
+pub mod server_notes;
 pub mod service_access;
 pub mod upload_assets;
 pub mod upload_revocations;

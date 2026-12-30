@@ -28,7 +28,7 @@ const PUT_BACK: &[&str] = &["admin_policies.json", "ai_spaces.json", "upload_lin
 const WAITED_FOR: &[&str] = &["server_center.json"];
 /// Files of older versions that move into the database. Such a one is waited for
 /// too, until that is done (`taken_over`).
-const MOVES: &[&str] = &["channel_retention.json"];
+const MOVES: &[&str] = &["channel_retention.json", "conversation_hidden.json", "e2ee_state.json"];
 pub const NOBODY_JOINS: &str = "Nobody can join right now: the server misses a settings file, and its owner has to see to that first";
 const PLACEHOLDER: &str = "This file was missing when the server started. Put it back from a backup and restart the server. See docs/deployment/BACKUP_AND_RECOVERY.md.\n";
 
@@ -106,9 +106,7 @@ impl SeenFiles {
                 }
             }
             for name in list.waiting.keys() {
-                let told = format!("{} was there before and is missing. Only the owner is let in, so that nothing it closed is open. Put it back from a backup and restart the server, or let the owner say in Admin › Rules overview that the server goes on without it", this.path(name).display());
-                tracing::error!("{told}");
-                eprintln!("{told}");
+                this.tell_it_is_missed(name);
             }
         });
         this.wait_is_over = waited && !this.is_waiting();
@@ -131,6 +129,18 @@ impl SeenFiles {
         self.change(|list| for name in PUT_BACK.iter().chain(WAITED_FOR).chain(&[BANS]).filter(|name| self.is_there(name)) {
             list.seen.insert(name.to_string());
         });
+    }
+
+    fn tell_it_is_missed(&self, name: &str) {
+        let told = format!("{} was there before and is missing. Only the owner is let in, so that nothing it closed is open. Put it back from a backup and restart the server, or let the owner say in Admin › Rules overview that the server goes on without it", self.path(name).display());
+        tracing::error!("{told}");
+        eprintln!("{told}");
+    }
+
+    /// The database shows that this file was there, and it is not. It is waited for.
+    pub(crate) fn misses(&self, name: &str) {
+        self.change(|list| list.waiting.insert(name.to_owned(), false));
+        self.tell_it_is_missed(name);
     }
 
     /// What was in this file is in the database now. It may stay or go.

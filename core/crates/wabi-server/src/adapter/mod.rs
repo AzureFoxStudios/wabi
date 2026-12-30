@@ -30,6 +30,7 @@ mod group_commands;
 mod keep_times;
 mod message_writes;
 mod messages_page;
+mod server_notes;
 pub(crate) mod project_decisions;
 pub(crate) mod project_handovers;
 pub(crate) mod project_reviews;
@@ -58,24 +59,15 @@ pub struct WdbAdapter {
     /// records. Held only around one write; nothing else is asked for under it
     /// but `upload_writes`.
     album_item_write: tokio::sync::Mutex<()>,
-    /// Per room, the earliest date something new may get (`now_in`).
-    clock_floor: std::sync::OnceLock<ClockFloor>,
     pub(crate) upload_writes: crate::upload_uses::UploadWrites,
     room_changes: std::sync::RwLock<Option<tokio::sync::mpsc::UnboundedSender<room_changes::RoomChange>>>,
 }
 
-type ClockFloor = Box<dyn Fn(&str) -> i64 + Send + Sync>;
-
 impl WdbAdapter {
-    /// Set once, when the server starts (`ConversationHidden::first_free_micros`).
-    pub fn set_clock_floor(&self, floor: ClockFloor) {
-        let _ = self.clock_floor.set(floor);
-    }
-
     /// The date for something new in this room: the clock, and later than that
     /// only in a DM that was deleted while the clock was ahead.
     pub fn now_in(&self, channel_id: &str) -> i64 {
-        now_micros().max(self.clock_floor.get().map_or(0, |floor| floor(channel_id)))
+        now_micros().max(crate::conversation_hidden::first_free_micros(self.engine.projection_state(), channel_id))
     }
 }
 
@@ -235,7 +227,6 @@ impl WdbAdapter {
             wiki_write: tokio::sync::Mutex::new(()),
             payment_write: tokio::sync::Mutex::new(()),
             album_item_write: Default::default(),
-            clock_floor: std::sync::OnceLock::new(),
             upload_writes: Default::default(),
             room_changes: std::sync::RwLock::new(None),
         })

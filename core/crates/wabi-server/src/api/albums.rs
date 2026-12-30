@@ -80,7 +80,7 @@ async fn require_scope(state: &AppState, auth: &AuthUser, scope_type: &str, scop
 /// Albums are server-readable. Where messages are encrypted or wait for it, an AI
 /// account reads nothing, also not what was put there before it came.
 pub(super) fn refuse_ai_where_encrypted(state: &AppState, auth: &AuthUser, scope_id: &str) -> Result<()> {
-    if auth.is_bot && crate::api::e2ee::room_blocks_server_content(&state.config.data_dir, scope_id)? {
+    if auth.is_bot && crate::api::e2ee::room_blocks_server_content(state, scope_id)? {
         return Err(AppError::Forbidden("AI accounts cannot open albums in a conversation that uses experimental encryption or is waiting for it".into()));
     }
     Ok(())

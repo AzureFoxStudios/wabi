@@ -209,7 +209,7 @@ pub(super) async fn search(State(state): State<Arc<AppState>>, auth: AuthUser, P
     let mut hunt = Hunt { words, asked: &asked, hits: vec![], messages_left: MOST_MESSAGES, stopped_early: false };
     let mut open = vec![];
     for room in &rooms {
-        if channel_access::require_access(&state, auth.user_id, &room.channel_id).await.is_err() || room_blocks_server_content(&state.config.data_dir, &room.channel_id)? {
+        if channel_access::require_access(&state, auth.user_id, &room.channel_id).await.is_err() || room_blocks_server_content(&state, &room.channel_id)? {
             continue;
         }
         open.push(room);

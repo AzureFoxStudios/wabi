@@ -53,6 +53,7 @@ pub(crate) fn record_of(table: &str, key: &[u8], value: &[u8]) -> Option<Result<
         "payment_intents" => record(payments::PaymentIntentRecord::decode(value)),
         "payment_policies" => record(payments::PaymentPolicyRecord::decode(value)),
         "payment_user_blocks" => record(payments::PaymentUserBlockRecord::decode(value)),
+        server_notes::TABLE => record(server_notes::is_readable(key, value)),
         project_decisions::INDEX_NAME => record(project_decisions::decode_record(value)),
         project_handovers::INDEX_NAME => record(project_handovers::decode_record(value)),
         project_reviews::INDEX_NAME => record(project_reviews::decode_record(value)),

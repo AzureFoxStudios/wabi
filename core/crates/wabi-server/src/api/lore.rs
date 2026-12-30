@@ -1746,7 +1746,7 @@ async fn promote_from_message(
     let announcement_posted = may_post
         && !state.wdb.room_is_live(&message.channel_id)?
         && !crate::api::e2ee::room_blocks_server_content(
-            &state.config.data_dir,
+            &state,
             &message.channel_id,
         )?;
     if announcement_posted {

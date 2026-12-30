@@ -37,7 +37,7 @@ use crate::error::{DatabaseFault, Result, WabiError};
 use crate::fingerprint::root_key_name;
 use crate::inspect;
 use crate::projections::handler::{DispatchTable, DurableEvent, Projection};
-use crate::projections::{albums, channel_members, channels, forum, keep_times, user_deletion, voice_restrictions};
+use crate::projections::{albums, channel_members, channels, forum, keep_times, server_notes, user_deletion, voice_restrictions};
 use crate::storage::fsync::fsync_dir_sync;
 use crate::store::{self, schema, sql_error, Opened, ProjectionState, MAX_COMMIT_SEQ};
 use log::{KeyFits, Log};
@@ -577,7 +577,12 @@ const LEFT_BEHIND: [&str; 11] = [
     "message_by_id_v1",
     "events",
     keep_times::TABLE,
+    server_notes::TABLE,
 ];
+
+/// Tables that no version with a log had. It kept what is in them in files beside its data,
+/// and the server brings that over.
+const ONLY_HERE: [&str; 2] = [keep_times::TABLE, server_notes::TABLE];
 
 fn comes_over(table: &str) -> bool {
     // Rows of domain modules are made again from their events.
@@ -611,7 +616,7 @@ fn tables_differ(state: &ProjectionState, snapshot: &Path) -> Result<Option<Stri
     if other.is_some() {
         return Ok(other);
     }
-    for table in state.table_names().iter().filter(|table| ***table != *keep_times::TABLE) {
+    for table in state.table_names().iter().filter(|table| !ONLY_HERE.contains(&&***table)) {
         let (before, now) = (rows.remove(&**table).unwrap_or(0), state.index_len(table)?);
         if before != now {
             return Ok(Some(format!("{table} had {before} rows and has {now}")));

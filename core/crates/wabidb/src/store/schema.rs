@@ -15,7 +15,10 @@ const APPLICATION_ID: i64 = 0x5741_4249;
 ///
 /// 1: messages as the versions with a log had them (`import::old_messages`).
 /// 2: each message is one row (`messages`).
-pub(crate) const SCHEMA_VERSION: i64 = 2;
+/// 3: the tables of 2. But documents that the server had in files beside the database
+/// can be in it (`projections::server_notes`), and a version that goes by those files
+/// must not open it.
+pub(crate) const SCHEMA_VERSION: i64 = 3;
 
 /// The row of `about` that names the root key (`engine::check_root_key`).
 pub(crate) const ROOT_KEY_NAME: &str = "root_key";
@@ -198,6 +201,11 @@ pub(super) fn layout(sql: &Connection, path: &Path) -> Result<Option<i64>> {
 /// The layout that a file says it has.
 pub(crate) fn layout_of(sql: &Connection) -> Result<i64> {
     sql.query_row("PRAGMA user_version", [], |row| row.get(0)).map_err(sql_error)
+}
+
+/// Say that the file has the layout of this build. Its tables have it already.
+pub(crate) fn note_layout(sql: &Connection) -> Result<()> {
+    sql.pragma_update(None, "user_version", SCHEMA_VERSION).map_err(sql_error)
 }
 
 /// Fill a new file. All in one transaction: a start that is cut off leaves an

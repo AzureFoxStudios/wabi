@@ -513,6 +513,12 @@ impl MessagesProjection {
         Ok(first.into_iter().filter(|message| message.created < micros).map(|message| message.id).collect())
     }
 
+    /// Whether the text of any message, in any room, begins like this. It reads all of
+    /// them when there is none.
+    pub fn is_there_text_beginning_with(state: &ProjectionState, beginning: &str) -> Result<bool> {
+        state.read(|sql| rows::begins_with(sql, beginning))
+    }
+
     /// Messages whose time is over, the longest overdue first and not more than
     /// `most`; of one room only, when there is one.
     pub fn over(state: &ProjectionState, room: Option<&str>, now_micros: i64, most: usize) -> Result<Vec<Over>> {

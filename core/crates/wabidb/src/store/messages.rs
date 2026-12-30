@@ -473,6 +473,17 @@ pub(crate) fn made_between(sql: &Connection, room: Span, made: (i64, i64), most:
     )
 }
 
+/// Whether the text of any message begins like this. There is no index for it: this reads
+/// all of them when there is none.
+pub(crate) fn begins_with(sql: &Connection, beginning: &str) -> Result<bool> {
+    sql.query_row(
+        "SELECT EXISTS (SELECT 1 FROM messages WHERE substr(body, 1, length(?1)) = ?1)",
+        [beginning],
+        |row| row.get(0),
+    )
+    .map_err(sql_error)
+}
+
 /// When the newest message of a room was made. `None`: it has none.
 pub(crate) fn newest_made(sql: &Connection, room: Span) -> Result<Option<i64>> {
     sql.prepare_cached("SELECT max(created) FROM messages WHERE n BETWEEN ?1 AND ?2")

@@ -8,7 +8,8 @@
 //! Not in the list: `community_roster.json`, `revocations.json` and
 //! `recovery_codes.json`. An older version wrote them; they are read once, when
 //! their content moves into the database, and never again. That is true of
-//! `channel_retention.json` as well, but its first start needs it to be there.
+//! `channel_retention.json` and the files in `moved_files` as well, but their
+//! first start needs them to be there.
 
 use crate::state::AppState;
 use std::path::Path;
@@ -66,11 +67,11 @@ pub const FILES: &[SmallFile] = &[
     file("conversation_bot_workspace.json", "in which private chats a bot may use shared work", "",
         |state| state.conversation_bots.file_is_damaged()),
     file("conversation_hidden.json", "which private chats people deleted for themselves", "",
-        |state| state.conversation_hidden.file_is_damaged()),
+        |_| false),
     file("conversation_notes.json", "the shared notes of private chats", "",
         |state| !crate::api::conversation_notes::file_reads(&state.config.data_dir)),
     file("e2ee_state.json", "the devices and rooms of the experimental encryption", "",
-        |state| !crate::api::e2ee::file_reads(&state.config.data_dir)),
+        |_| false),
     file("field_sessions_v1.json", "the sessions of the field pilot", "",
         |state| !crate::api::field::file_reads(&state.config.data_dir)),
     file("file_offer_policy.json", "who accepts direct file offers", "", |state| state.file_offers.file_is_damaged()),

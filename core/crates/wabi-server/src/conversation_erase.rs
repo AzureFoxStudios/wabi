@@ -150,13 +150,13 @@ async fn erase(state: &AppState, channel_id: &str, mut left: usize, looked: Opti
     state.upload_state.drop_channel(channel_id).await?;
     crate::call_access::end_with_dm(state, channel_id, actor).await?;
     crate::socketio::evict_channel_games(state, channel_id);
-    crate::api::e2ee::forget_albums_agreement(&state.config.data_dir, channel_id)?;
+    crate::api::e2ee::forget_albums_agreement(state, channel_id).await?;
     crate::api::workspace::unlink_channel(state, channel_id).await?;
     state.conversation_bots.forget(channel_id).map_err(not_erased)?;
     state.live_channel_ttl_ms.write().await.remove(channel_id);
     state.live_channel_cap.write().await.remove(channel_id);
     state.wdb.delete_channel(channel_id, actor).await?;
-    state.conversation_hidden.forget(channel_id).map_err(not_erased)?;
+    state.conversation_hidden.forget(channel_id).await?;
     tracing::info!("a direct chat was erased: everyone in it had deleted it");
     Ok(Turn::Done)
 }

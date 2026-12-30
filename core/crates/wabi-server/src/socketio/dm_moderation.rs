@@ -107,7 +107,7 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
     let mut reopened = false;
     if existing {
         let answer = match state.app.conversation_hidden.is_deleted(&channel_id, my_user_id) {
-            Ok(true) => { reopened = true; state.app.conversation_hidden.reopen_for(&channel_id, my_user_id) }
+            Ok(true) => { reopened = true; state.app.conversation_hidden.reopen_for(&channel_id, my_user_id).await }
             Ok(false) => Ok(()),
             Err(error) => Err(error),
         };
@@ -139,11 +139,10 @@ async fn on_create_dm(socket: SocketRef, data: Value, state: SioState, io: Socke
         // An AI has no device to encrypt with. The member agreed on the Allow page
         // that the server reads the chat with their own AI; with any other bot
         // they choose that here, as before.
-        let data_dir = &state.app.config.data_dir;
         let prepared = if crate::api::ai_private_chat::is_own_ai(&state.app, my_user_id, parsed_target_user_id).await {
-            crate::api::e2ee::mark_new_room_readable(data_dir, &channel_id, my_user_id).map(|_| ())
+            crate::api::e2ee::mark_new_room_readable(&state.app, &channel_id, my_user_id).await.map(|_| ())
         } else {
-            crate::api::e2ee::mark_new_room_pending(data_dir, &channel_id)
+            crate::api::e2ee::mark_new_room_pending(&state.app, &channel_id, my_user_id).await
         };
         if let Err(error) = prepared {
             warn!("[e2ee] failed to prepare new DM {}: {}", channel_id, error);
@@ -284,8 +283,7 @@ async fn delete_dm_for(state: &SioState, io: &SocketIo, user_id: i64, channel_id
         // After everything written so far, also when the clock went back.
         let newest = app.wdb.list_messages_typed(channel_id, 1).await?.iter().map(|message| message.created_at_micros).max();
         let before = chrono::Utc::now().timestamp_micros().max(newest.map_or(0, |micros| micros.saturating_add(1)));
-        app.conversation_hidden.delete_for(channel_id, &leaving, before, &boards)
-            .map_err(crate::channel_access::marks_unreadable)?;
+        app.conversation_hidden.delete_for(channel_id, &leaving, before, &boards).await?;
     }
     close_channel_for_user(io, app, channel_id, user_id, false, false).await;
     // The delete is done. If the erase stops halfway, the minute sweep or the

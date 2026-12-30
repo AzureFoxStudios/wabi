@@ -213,7 +213,7 @@ pub struct AppState {
     /// Socket dispatch owns read guards; group lifecycle commands own writers.
     /// Helpers called inside either boundary must not acquire it recursively.
     pub membership_gate: Arc<RwLock<()>>,
-    /// Who deleted which DM (`crate::conversation_hidden`). Read from memory.
+    /// Who deleted which DM.
     pub conversation_hidden: Arc<crate::conversation_hidden::ConversationHidden>,
     /// The community set-up that is being built, and the ones that are done.
     pub community_setups: crate::community_setup::CommunitySetups,
@@ -657,7 +657,6 @@ impl AppState {
         let bot_registry = BotRegistry::new_persistent_with_operations(
             PathBuf::from(&config.data_dir), instance_operations.clone(),
         ).map_err(cannot_read("bots.json"))?;
-        let conversation_hidden = Arc::new(crate::conversation_hidden::ConversationHidden::open(&config.data_dir));
         let community_setups = crate::community_setup::CommunitySetups::open(&config.data_dir);
         let conversation_bots = crate::api::conversation_bots::ConversationBots::open(&config.data_dir);
         let bot_sponsors = crate::bot_sponsor::BotSponsors::open(&config.data_dir);
@@ -698,8 +697,11 @@ impl AppState {
         // Nobody gets an answer until it is done. The log has it too, but on the
         // screen of the server (`docker logs`) is only what is printed.
         let moves = wabidb::inspect::moves_at_the_next_start(&wdb_data_dir);
+        // Better now than after the move.
+        if wabidb::inspect::newest_change(&wdb_data_dir).is_some() {
+            crate::moved_files::look(&config.data_dir, &wdb_data_dir.join("wabi.sqlite3"))?;
+        }
         if moves {
-            // Better now than after the move.
             crate::api::retention_policy::look_at_old_file(&config.data_dir)?;
             eprintln!(
                 "Wabi: the data of this server was written by an older version. It moves into one database now, once. \
@@ -719,10 +721,7 @@ impl AppState {
         if let Some(perhaps_lost) = wdb.engine().perhaps_lost() {
             eprintln!("Wabi: {perhaps_lost}. If something is missing, a backup may have it.");
         }
-        wdb.set_clock_floor({
-            let hidden = conversation_hidden.clone();
-            Box::new(move |channel_id| hidden.first_free_micros(channel_id))
-        });
+        let conversation_hidden = Arc::new(crate::conversation_hidden::ConversationHidden::new(wdb.clone()));
         // Also cover a marker created while the engine was opening.
         anyhow::ensure!(
             !wdb.engine().local_writer_fenced().await,
@@ -733,6 +732,7 @@ impl AppState {
         blob_registry.forget_unfinished().await;
         // Before anybody writes: otherwise the first message of a Live room is stored.
         crate::api::retention_policy::take_over(&wdb, &config.data_dir, &seen_files).await?;
+        crate::moved_files::take_over(&wdb, &config.data_dir, &seen_files).await?;
         upload_registry.reconcile_revocations(wdb.engine()).await?;
         upload_registry
             .reconcile_published_assets(Path::new(&config.uploads_dir), wdb.engine())

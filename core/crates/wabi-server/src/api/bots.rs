@@ -1053,7 +1053,7 @@ fn stopped_by(rule: SafetyRule) -> AppError {
 /// the server cannot read is never looked at.
 async fn apply_bot_word_filters(state: &AppState, channel: &wabidb::domain::Channel, bot: &AuthUser, content: &str) -> Result<Option<SafetyRule>> {
     let room = channel.channel_id.as_str();
-    if super::e2ee::room_blocks_server_content(&state.config.data_dir, room)
+    if super::e2ee::room_blocks_server_content(state, room)
         .map_err(|error| AppError::Internal(format!("Encryption state could not be checked; bot post refused: {error}")))?
     {
         return Ok(None);

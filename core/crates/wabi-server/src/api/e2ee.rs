@@ -5,6 +5,11 @@
 //! participant devices. Message bodies remain opaque `wabi-e2ee-v1:` envelopes.
 //! This is deliberately separate from WabiDB at-rest encryption: possession of
 //! server data + server-held keys must not be sufficient to recover plaintext.
+//!
+//! It is in the database as documents of the server's own (`server_notes`): one for the
+//! devices of each account, and for each room one for its keys, one for its mode and one
+//! for the agreement to albums. When one of them cannot be read, whatever depends on it
+//! is refused.
 
 use axum::{
     extract::{Path, State},
@@ -13,13 +18,18 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
-    collections::{BTreeSet, HashMap},
-    path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::Arc,
 };
 
-use crate::{auth_extractor::AuthUser, error::{AppError, Result}, state::AppState};
-use wabidb::engine::wabi_store::WabiStore;
+use crate::{
+    auth_extractor::AuthUser, error::{AppError, Result}, moved_files::{Documents, MovedFile}, state::AppState,
+};
+use wabidb::{
+    engine::wabi_store::WabiStore,
+    projections::server_notes::{self, ALBUM_AGREEMENTS, ENCRYPTED_ROOMS, ENCRYPTION_DEVICES, NEW_ROOM_MODES},
+    store::ProjectionState,
+};
 
 pub const MESSAGE_PREFIX: &str = "wabi-e2ee-v1:";
 const MAX_DEVICES_PER_USER: usize = 8;
@@ -82,12 +92,13 @@ struct NewRoomPolicy {
     consenting_user_ids: BTreeSet<i64>,
 }
 
+/// What is known about some rooms and the devices of some accounts. Versions before
+/// layout 3 of the database had all of it in one file of this form.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct E2eeData {
     devices: Vec<DeviceBundle>,
     rooms: HashMap<String, RoomState>,
-    // Added to the JSON sidecar, never to postcard channel/message records.
     // Old rooms without an entry retain their existing server-readable mode.
     #[serde(default)]
     new_room_policies: HashMap<String, NewRoomPolicy>,
@@ -135,42 +146,76 @@ pub struct MessageEnvelope {
     pub signature: String,
 }
 
-fn disk_lock() -> &'static Mutex<()> {
-    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(()))
-}
-
-fn store_path(data_dir: &str) -> PathBuf {
-    PathBuf::from(data_dir).join("e2ee_state.json")
-}
-
 const REGISTRY_UNAVAILABLE: &str = "Encryption state could not be read. Sending and key changes are paused; ask the operator to restore the encryption registry.";
 
-fn read_unlocked(data_dir: &str) -> Result<E2eeData> {
-    match std::fs::read(store_path(data_dir)) {
-        Ok(bytes) => crate::sidecar_store::from_object(&bytes)
-            .map_err(|_| AppError::Internal(REGISTRY_UNAVAILABLE.into())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(E2eeData::default()),
-        Err(_) => Err(AppError::Internal(REGISTRY_UNAVAILABLE.into())),
+fn unavailable(error: wabidb::error::WabiError) -> AppError {
+    tracing::error!(%error, "the encryption registry cannot be read");
+    AppError::Internal(REGISTRY_UNAVAILABLE.into())
+}
+
+/// What is known about this room, and the devices of these accounts.
+fn read_data(state: &AppState, channel_id: Option<&str>, accounts: &BTreeSet<i64>) -> Result<E2eeData> {
+    read_from(state.wdb.engine().projection_state(), channel_id, accounts).map_err(unavailable)
+}
+
+fn read_room(state: &AppState, channel_id: &str) -> Result<E2eeData> {
+    read_data(state, Some(channel_id), &BTreeSet::new())
+}
+
+fn read_from(tables: &ProjectionState, channel_id: Option<&str>, accounts: &BTreeSet<i64>) -> wabidb::error::Result<E2eeData> {
+    let mut data = E2eeData::default();
+    if let Some(id) = channel_id {
+        data.rooms.extend(server_notes::get(tables, ENCRYPTED_ROOMS, id)?.map(|room| (id.to_owned(), room)));
+        data.new_room_policies.extend(server_notes::get(tables, NEW_ROOM_MODES, id)?.map(|mode| (id.to_owned(), mode)));
+        data.album_agreements.extend(server_notes::get(tables, ALBUM_AGREEMENTS, id)?.map(|agreed| (id.to_owned(), agreed)));
     }
+    for account in accounts {
+        data.devices.extend(server_notes::get::<Vec<DeviceBundle>>(tables, ENCRYPTION_DEVICES, &account.to_string())?.into_iter().flatten());
+    }
+    // In the order in which they came.
+    data.devices.sort_by(|one, other| one.created_at.cmp(&other.created_at));
+    Ok(data)
 }
 
-fn read_data(data_dir: &str) -> Result<E2eeData> {
-    let _guard = disk_lock().lock().unwrap_or_else(|p| p.into_inner());
-    read_unlocked(data_dir)
+/// The documents in which this is stored.
+fn documents(data: &E2eeData) -> Documents {
+    let mut devices: BTreeMap<i64, Vec<&DeviceBundle>> = BTreeMap::new();
+    for device in &data.devices {
+        devices.entry(device.user_id).or_default().push(device);
+    }
+    let mut all = Documents::new();
+    all.extend(devices.into_iter().map(|(account, devices)| ((ENCRYPTION_DEVICES, account.to_string()), json!(devices))));
+    all.extend(data.rooms.iter().map(|(id, room)| ((ENCRYPTED_ROOMS, id.clone()), json!(room))));
+    all.extend(data.new_room_policies.iter().map(|(id, mode)| ((NEW_ROOM_MODES, id.clone()), json!(mode))));
+    all.extend(data.album_agreements.iter().map(|(id, agreed)| ((ALBUM_AGREEMENTS, id.clone()), json!(agreed))));
+    all
 }
 
-/// For Admin › Rules overview.
-pub(crate) fn file_reads(data_dir: &str) -> bool {
-    read_data(data_dir).is_ok()
+pub(crate) const OLD_FILE: MovedFile = MovedFile {
+    name: "e2ee_state.json",
+    lists: &[ENCRYPTION_DEVICES, ENCRYPTED_ROOMS, NEW_ROOM_MODES, ALBUM_AGREEMENTS],
+    read: |bytes| Ok(documents(&crate::sidecar_store::from_object(bytes)?)),
+    write: |tables| {
+        let mut devices: Vec<DeviceBundle> = server_notes::all::<Vec<_>>(tables, ENCRYPTION_DEVICES)?.into_values().flatten().collect();
+        devices.sort_by(|one, other| one.created_at.cmp(&other.created_at));
+        let data = E2eeData {
+            devices,
+            rooms: server_notes::all(tables, ENCRYPTED_ROOMS)?.into_iter().collect(),
+            new_room_policies: server_notes::all(tables, NEW_ROOM_MODES)?.into_iter().collect(),
+            album_agreements: server_notes::all(tables, ALBUM_AGREEMENTS)?.into_iter().collect(),
+        };
+        Ok(serde_json::to_vec_pretty(&data).expect("JSON"))
+    },
+    // Without the file the rooms would take readable text again.
+    is_missed: |tables| wabidb::projections::messages::MessagesProjection::is_there_text_beginning_with(tables, MESSAGE_PREFIX),
+};
+
+pub(super) fn room_is_enabled(state: &AppState, channel_id: &str) -> Result<bool> {
+    Ok(read_room(state, channel_id)?.rooms.get(channel_id).is_some_and(|room| room.enabled))
 }
 
-pub(super) fn room_is_enabled(data_dir: &str, channel_id: &str) -> Result<bool> {
-    Ok(read_data(data_dir)?.rooms.get(channel_id).is_some_and(|room| room.enabled))
-}
-
-pub(super) fn room_blocks_server_content(data_dir: &str, channel_id: &str) -> Result<bool> {
-    let data = read_data(data_dir)?;
+pub(super) fn room_blocks_server_content(state: &AppState, channel_id: &str) -> Result<bool> {
+    let data = read_room(state, channel_id)?;
     Ok(data.rooms.get(channel_id).is_some_and(|room| room.enabled)
         || data.new_room_policies.get(channel_id).is_some_and(|policy| policy.mode == NewRoomMode::PendingEncryption))
 }
@@ -178,8 +223,8 @@ pub(super) fn room_blocks_server_content(data_dir: &str, channel_id: &str) -> Re
 /// Called before a newly-created DM/group is made visible in WabiDB. An
 /// orphaned policy after a failed create is harmless; the opposite ordering
 /// could briefly accept a plaintext message in a new private room.
-pub(crate) fn mark_new_room_pending(data_dir: &str, channel_id: &str) -> Result<()> {
-    mutate_data(data_dir, |data| {
+pub(crate) async fn mark_new_room_pending(state: &AppState, channel_id: &str, by: i64) -> Result<()> {
+    change_room(state, "new_private_room", by, channel_id, |data| {
         if !data.rooms.contains_key(channel_id) {
             data.new_room_policies.insert(channel_id.to_string(), NewRoomPolicy {
                 mode: NewRoomMode::PendingEncryption,
@@ -189,15 +234,15 @@ pub(crate) fn mark_new_room_pending(data_dir: &str, channel_id: &str) -> Result<
             });
         }
         Ok(())
-    })
+    }).await
 }
 
 /// A new private chat of a member with their own AI, which the server has to
 /// read. The member agreed to that on the Allow page, so theirs is the consent.
 /// A mode the chat already has is kept, also a pending one. True when this
 /// gave it its mode.
-pub(crate) fn mark_new_room_readable(data_dir: &str, channel_id: &str, member: i64) -> Result<bool> {
-    mutate_data(data_dir, |data| {
+pub(crate) async fn mark_new_room_readable(state: &AppState, channel_id: &str, member: i64) -> Result<bool> {
+    change_room(state, "new_private_room", member, channel_id, |data| {
         if data.rooms.contains_key(channel_id) || data.new_room_policies.contains_key(channel_id) {
             return Ok(false);
         }
@@ -208,74 +253,58 @@ pub(crate) fn mark_new_room_readable(data_dir: &str, channel_id: &str, member: i
             consenting_user_ids: BTreeSet::from([member]),
         });
         Ok(true)
-    })
+    }).await
 }
 
 /// True when a private chat with this id has been there. Its mode stays after
 /// it is deleted.
-pub(super) fn room_was_known(data_dir: &str, channel_id: &str) -> Result<bool> {
-    let data = read_data(data_dir)?;
+pub(super) fn room_was_known(state: &AppState, channel_id: &str) -> Result<bool> {
+    let data = read_room(state, channel_id)?;
     Ok(data.rooms.contains_key(channel_id) || data.new_room_policies.contains_key(channel_id))
 }
 
 /// Undo a `mark_new_room_readable` that answered true, for a chat that could
 /// not be made.
-pub(super) fn forget_new_room(data_dir: &str, channel_id: &str) -> Result<()> {
-    mutate_data(data_dir, |data| {
+pub(super) async fn forget_new_room(state: &AppState, channel_id: &str) -> Result<()> {
+    change_room(state, "forget_new_private_room", 0, channel_id, |data| {
         data.new_room_policies.remove(channel_id);
         Ok(())
-    })
+    }).await
 }
 
-fn write_unlocked(data_dir: &str, data: &E2eeData) -> anyhow::Result<()> {
-    use std::io::Write;
-    let path = store_path(data_dir);
-    let parent = path.parent().ok_or_else(|| anyhow::anyhow!("E2EE state path has no parent"))?;
-    std::fs::create_dir_all(parent)?;
-    let bytes = serde_json::to_vec_pretty(data)?;
-    let temporary = parent.join(format!(".e2ee-state-{}.tmp", uuid::Uuid::new_v4()));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&temporary)?;
-    let result = (|| -> anyhow::Result<()> {
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&temporary, &path)?;
-        // The pending-room policy is written before WabiDB exposes a new
-        // channel. Sync the rename too, or power loss could leave a durable
-        // channel without its fail-closed privacy boundary.
-        #[cfg(unix)]
-        std::fs::File::open(parent)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() { let _ = std::fs::remove_file(&temporary); }
-    result
+/// One change of what is known about a room.
+async fn change_room<T>(state: &AppState, name: &str, by: i64, channel_id: &str, f: impl FnOnce(&mut E2eeData) -> Result<T>) -> Result<T> {
+    mutate_data(state, name, by, Some(channel_id), &BTreeSet::new(), f).await
 }
 
-fn mutate_data<T>(data_dir: &str, f: impl FnOnce(&mut E2eeData) -> Result<T>) -> Result<T> {
-    let _guard = disk_lock().lock().unwrap_or_else(|p| p.into_inner());
-    let mut data = read_unlocked(data_dir)?;
+/// One change: read what is known about the room and the devices of these accounts, let
+/// `f` decide, and save what it changed, all of it together. One change after the other.
+async fn mutate_data<T>(
+    state: &AppState, name: &str, by: i64, channel_id: Option<&str>, accounts: &BTreeSet<i64>,
+    f: impl FnOnce(&mut E2eeData) -> Result<T>,
+) -> Result<T> {
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _this_one = ONE_AT_A_TIME.lock().await;
+    let mut data = read_data(state, channel_id, accounts)?;
+    let mut before = documents(&data);
     let out = f(&mut data)?;
-    write_unlocked(data_dir, &data)
-        .map_err(|e| AppError::Internal(format!("persist E2EE state: {e}")))?;
+    let mut changes = Vec::new();
+    for ((list, key), document) in documents(&data) {
+        if before.remove(&(list, key.clone())).as_ref() != Some(&document) {
+            changes.push(server_notes::set(list, &key, document));
+        }
+    }
+    changes.extend(before.into_keys().map(|(list, key)| server_notes::remove(list, &key)));
+    state.wdb.save_notes(u64::try_from(by).unwrap_or(0), name, changes).await?;
     Ok(out)
 }
 
 /// The agreement to readable albums ends with an erased DM.
-pub(crate) fn forget_albums_agreement(data_dir: &str, channel_id: &str) -> Result<()> {
-    if !read_data(data_dir)?.album_agreements.contains_key(channel_id) {
-        return Ok(());
-    }
-    mutate_data(data_dir, |data| {
+pub(crate) async fn forget_albums_agreement(state: &AppState, channel_id: &str) -> Result<()> {
+    change_room(state, "forget_albums_agreement", 0, channel_id, |data| {
         data.album_agreements.remove(channel_id);
         Ok(())
-    })
+    }).await
 }
 
 fn valid_device_id(value: &str) -> bool {
@@ -359,9 +388,8 @@ pub fn routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 
 async fn list_my_devices(State(state): State<Arc<AppState>>, auth: AuthUser) -> Result<Json<serde_json::Value>> {
     if auth.is_guest { return Err(AppError::Forbidden("Guests cannot register E2EE devices".into())); }
-    let data = read_data(&state.config.data_dir)?;
-    let devices: Vec<_> = data.devices.into_iter().filter(|d| d.user_id == auth.user_id).collect();
-    Ok(Json(json!({ "devices": devices })))
+    let data = read_data(&state, None, &BTreeSet::from([auth.user_id]))?;
+    Ok(Json(json!({ "devices": data.devices })))
 }
 
 async fn register_device(
@@ -395,7 +423,8 @@ async fn register_device(
     let operation_state = state.clone();
     admission.run(&operation_state, async move {
     let now = chrono::Utc::now().to_rfc3339();
-    let device = mutate_data(&state.config.data_dir, |data| {
+    let mine = BTreeSet::from([auth.user_id]);
+    let device = mutate_data(&state, "register_encryption_device", auth.user_id, None, &mine, |data| {
         if let Some(existing) = data.devices.iter_mut().find(|d| d.user_id == auth.user_id && d.device_id == input.device_id) {
             if existing.encryption_public_key != input.encryption_public_key || existing.signing_public_key != input.signing_public_key {
                 return Err(AppError::Conflict("This device ID is already pinned to different public keys. Create a new device identity instead of replacing it silently.".into()));
@@ -423,7 +452,7 @@ async fn register_device(
         };
         data.devices.push(bundle.clone());
         Ok(bundle)
-    })?;
+    }).await?;
     Ok(Json(json!({ "device": device })))
     }).await
 }
@@ -443,7 +472,8 @@ async fn revoke_device(
     admission
         .run(&operation_state, async move {
             let now = chrono::Utc::now().to_rfc3339();
-            mutate_data(&state.config.data_dir, |data| {
+            let mine = BTreeSet::from([auth.user_id]);
+            mutate_data(&state, "revoke_encryption_device", auth.user_id, None, &mine, |data| {
                 let device = data
                     .devices
                     .iter_mut()
@@ -453,7 +483,7 @@ async fn revoke_device(
                     device.revoked_at = Some(now.clone());
                 }
                 Ok(())
-            })?;
+            }).await?;
             Ok(Json(
                 json!({ "success": true, "deviceId": device_id, "rekeyRequired": true }),
             ))
@@ -474,7 +504,7 @@ async fn room_status(
     let (members, current_revision) =
         private_room_members(&state, auth.user_id, &channel_id).await?;
     let (people, ai_accounts) = split_ai_accounts(&state, &members).await;
-    let data = read_data(&state.config.data_dir)?;
+    let data = read_data(&state, Some(&channel_id), &people)?;
     let devices = active_devices(&data, &people);
     let encrypted = data.rooms.get(&channel_id).is_some_and(|r| r.enabled);
     let missing_user_ids = members_without_device(&devices, &people, &ai_accounts, encrypted);
@@ -563,7 +593,7 @@ async fn allow_server_readable(
             // Serialize the explicit choice with messages and room enable/rekey. Once
             // encryption is enabled, this endpoint can never downgrade it.
             let _policy_guard = state.retention_policy_lock.write().await;
-            mutate_data(&state.config.data_dir, |data| {
+            change_room(&state, "allow_readable_messages", auth.user_id, &channel_id, |data| {
                 if data.rooms.get(&channel_id).is_some_and(|room| room.enabled) {
                     return Err(AppError::Conflict(
                         "This conversation is already encrypted and cannot be downgraded".into(),
@@ -580,7 +610,7 @@ async fn allow_server_readable(
                 }
                 policy.consenting_user_ids.insert(auth.user_id);
                 Ok(())
-            })?;
+            }).await?;
             Ok(Json(json!({ "serverReadableSelected": true })))
         })
         .await
@@ -633,7 +663,7 @@ async fn set_albums_agreement(
             let (_, ai_accounts) = split_ai_accounts(&state, &members).await;
             // Serialized with album writes, which read the agreement under the same lock.
             let _policy_guard = state.retention_policy_lock.write().await;
-            let agreed = mutate_data(&state.config.data_dir, |data| {
+            let agreed = change_room(&state, "agree_to_albums", auth.user_id, &channel_id, |data| {
                 let entry = data.album_agreements.entry(channel_id.clone()).or_default();
                 if input.agree {
                     entry.insert(auth.user_id);
@@ -644,7 +674,7 @@ async fn set_albums_agreement(
                     data.album_agreements.remove(&channel_id);
                 }
                 Ok(ai_accounts.is_empty() && albums_agreed_by_all(data, &channel_id, &members))
-            })?;
+            }).await?;
             drop(_policy_guard);
             if let Some(io) = state.socket_io() {
                 let _ = io
@@ -694,7 +724,7 @@ async fn set_room(
     }
     let now = chrono::Utc::now().to_rfc3339();
     let (people, ai_accounts) = split_ai_accounts(&state, &members).await;
-    let room = mutate_data(&state.config.data_dir, |data| {
+    let room = mutate_data(&state, "set_room_keys", auth.user_id, Some(&channel_id), &people, |data| {
         let devices: Vec<&DeviceBundle> = active_devices(data, &people);
         // With one person left the room would be encrypted for nobody else, so there an
         // AI is waited for as before: that chat goes on by the person's own choice.
@@ -740,7 +770,7 @@ async fn set_room(
         };
         data.rooms.insert(channel_id.to_string(), next.clone());
         Ok(next)
-    })?;
+    }).await?;
     if let Some(io) = state.socket_io() {
         let _ = io.to(channel_id.to_string()).emit("e2ee-room-updated", &json!({
             "channelId": channel_id,
@@ -803,7 +833,7 @@ fn new_room_plaintext_refusal(data: &E2eeData, channel_id: &str, user_id: i64) -
 /// a sender who made that choice. Call under `retention_policy_lock`, like a
 /// send; `feature` names what is unavailable, e.g. "Wiki pages".
 pub(crate) fn require_server_readable_text(state: &AppState, channel_id: &str, user_id: i64, feature: &str) -> Result<()> {
-    let data = read_data(&state.config.data_dir)
+    let data = read_room(state, channel_id)
         .map_err(|_| AppError::Forbidden(REGISTRY_UNAVAILABLE.into()))?;
     if data.rooms.get(channel_id).is_some_and(|room| room.enabled) {
         return Err(AppError::Forbidden(format!(
@@ -865,7 +895,7 @@ pub async fn admit_album_write<'a>(
         .into_iter()
         .filter_map(|member| i64::try_from(member.user_id).ok())
         .collect();
-    let data = read_data(&state.config.data_dir)
+    let data = read_room(state, &channel.channel_id)
         .map_err(|_| AppError::Forbidden(REGISTRY_UNAVAILABLE.into()))?;
     // An AI account would read them: here it may read nothing.
     if !split_ai_accounts(state, &members).await.1.is_empty() {
@@ -892,7 +922,7 @@ pub(crate) async fn require_bot_post_allowed(
     credential: &crate::auth_extractor::CurrentAuthorizationGuard,
     channel_id: &str,
 ) -> Result<()> {
-    let data = read_data(&state.config.data_dir)?;
+    let data = read_room(state, channel_id)?;
     if data.rooms.get(channel_id).is_some_and(|room| room.enabled)
         || data.new_room_policies.get(channel_id).is_some_and(|policy| policy.mode == NewRoomMode::PendingEncryption)
     {
@@ -958,14 +988,13 @@ pub async fn admit_channel_upload<'a>(
 pub async fn validate_outbound_message(
     state: &AppState, channel_id: &str, user_id: i64, content: &str,
 ) -> std::result::Result<bool, String> {
-    // An ordinary room is never encrypted, so what is written there does not wait
-    // for the file with the keys. A room that nobody knows is looked for in it.
+    // An ordinary room is never encrypted. A room that nobody knows is looked for.
     let room = state.wdb.get_channel(channel_id).await.ok().flatten();
     if room.is_some_and(|room| !crate::channel_access::is_conversation(room.channel_kind)) && !is_ciphertext(content) {
         return Ok(false);
     }
-    let data = read_data(&state.config.data_dir).map_err(|_| REGISTRY_UNAVAILABLE.to_string())?;
-    let room = data.rooms.get(channel_id).filter(|r| r.enabled).cloned();
+    let mut data = read_room(state, channel_id).map_err(|_| REGISTRY_UNAVAILABLE.to_string())?;
+    let room = data.rooms.remove(channel_id).filter(|r| r.enabled);
     let Some(room) = room else {
         if is_ciphertext(content) { return Err("E2EE envelopes are only accepted in an E2EE conversation".into()); }
         if let Some(refusal) = new_room_plaintext_refusal(&data, channel_id, user_id) {
@@ -985,6 +1014,7 @@ pub async fn validate_outbound_message(
         .map_err(|e| format!("Could not verify encrypted recipients: {e}"))?
         .into_iter().filter_map(|m| i64::try_from(m.user_id).ok()).collect();
     let (people, _) = split_ai_accounts(state, &member_ids).await;
+    let data = read_data(state, None, &people).map_err(|_| REGISTRY_UNAVAILABLE.to_string())?;
     let expected_devices = device_pairs(active_devices(&data, &people));
     if room.membership_revision != current_revision || envelope_revision != current_revision || envelope_revision != room.membership_revision || envelope.membership_revision != current_revision.to_string() {
         return Err("Conversation membership changed. Rekey this E2EE room before sending more messages.".into());

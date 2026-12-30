@@ -188,8 +188,8 @@ pub async fn private_chat_hidden_from(state: &AppState, user_id: i64, channel_id
     }
 }
 
-/// True while `user_id` has this DM deleted (`conversation_hidden`). It reads
-/// memory only. When the marks cannot be read, no DM is open to anyone.
+/// True while `user_id` has this DM deleted (`conversation_hidden`). When the
+/// marks cannot be read, no DM is open to anyone.
 pub fn dm_deleted_by(state: &AppState, user_id: i64, channel: &Channel) -> Result<bool> {
     if channel.channel_kind != ChannelKind::Dm {
         return Ok(false);
@@ -197,7 +197,7 @@ pub fn dm_deleted_by(state: &AppState, user_id: i64, channel: &Channel) -> Resul
     state.conversation_hidden.is_deleted(&channel.channel_id, user_id).map_err(marks_unreadable)
 }
 
-pub(crate) fn marks_unreadable(error: crate::sidecar_store::SidecarError) -> AppError {
+pub(crate) fn marks_unreadable(error: wabidb::error::WabiError) -> AppError {
     AppError::Internal(format!("Deleted chats could not be checked: {error}"))
 }
 

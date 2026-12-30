@@ -76,7 +76,7 @@ async fn open(state: &Arc<AppState>, bot: &AuthUser, member: Member, chat: &str)
     if exists(state, member.id, chat).await? {
         return Ok(());
     }
-    if e2ee::room_was_known(&state.config.data_dir, chat)? {
+    if e2ee::room_was_known(state, chat)? {
         return Err(AppError::BadRequest(CLOSED.into()));
     }
     // A chat from before modes were kept may have been deleted and left messages.
@@ -85,7 +85,7 @@ async fn open(state: &Arc<AppState>, bot: &AuthUser, member: Member, chat: &str)
     // Asked after every wait, so that a call refused later leaves no empty chat.
     member.require_allowed(state).await?;
     drop(bot.admit_current(state).await?);
-    let marked = e2ee::mark_new_room_readable(&state.config.data_dir, chat, member.id)?;
+    let marked = e2ee::mark_new_room_readable(state, chat, member.id).await?;
     let mut people = vec![format!("user-{}", member.id), format!("user-{}", bot.user_id)];
     people.sort();
     let name = format!("DM with {}", bot.username);
@@ -96,7 +96,7 @@ async fn open(state: &Arc<AppState>, bot: &AuthUser, member: Member, chat: &str)
         }
         // Otherwise the next try would take it for a chat the member deleted.
         if marked {
-            e2ee::forget_new_room(&state.config.data_dir, chat)?;
+            e2ee::forget_new_room(state, chat).await?;
         }
         return Err(error.into());
     }
@@ -115,7 +115,7 @@ async fn open(state: &Arc<AppState>, bot: &AuthUser, member: Member, chat: &str)
 pub(super) async fn write(state: Arc<AppState>, bot: AuthUser, member: Member, text: &Value) -> Result<Value> {
     let chat = chat_id(member.id, bot.user_id);
     open(&state, &bot, member, &chat).await?;
-    if e2ee::room_blocks_server_content(&state.config.data_dir, &chat)? {
+    if e2ee::room_blocks_server_content(&state, &chat)? {
         return Err(AppError::BadRequest(ENCRYPTED.into()));
     }
     // One at a time, so that messages sent together are counted.
