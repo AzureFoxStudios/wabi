@@ -1,9 +1,11 @@
 // @ts-nocheck — TS 6.0 typed-array generics vs Web Crypto BufferSource types; verified runtime-safe.
+import { get } from 'svelte/store';
 import { browser } from '$app/environment';
 import { getAuthToken } from '$lib/authSession';
 import { tryRefresh } from '$lib/api/authRefresh';
 import { canKeepKeys } from '$lib/canKeepKeys';
 import { getServerUrl } from '$lib/serverUrl';
+import { connected } from '$lib/socketConnectionState';
 import type { Message } from '$lib/socket-types';
 import { E2eeNoKeyError, classifyUnreadable, unreadableMessageText, type E2eeUnreadableClass } from './e2eeUnreadable';
 import { E2eeUnansweredError } from './e2eeSendFailure';
@@ -654,12 +656,16 @@ const roomStatusForReading = (channelId: string) => roomStatusWithin(channelId, 
 
 /**
  * Sealing asks first, because that saves a refusal. A conversation that this device knows to be encrypted is
- * not held up for long by it: nothing goes out readable there, and the server checks the key, the members and
- * their devices again when the message arrives. Where it is not known to be encrypted, only the answer counts.
+ * not held up for long by it, and without a connection not at all, because the question would only hang too:
+ * nothing goes out readable there, and the server checks the key, the members and their devices again when
+ * the message arrives. Where it is not known to be encrypted, only the answer counts.
  */
 export const sealing = { patience: 4_000 };
-const roomStatusForSealing = (channelId: string) =>
-	cachedRoomStatus(channelId)?.enabled ? roomStatusWithin(channelId, sealing.patience) : getE2eeRoomStatus(channelId);
+async function roomStatusForSealing(channelId: string): Promise<E2eeRoomStatus> {
+	const known = cachedRoomStatus(channelId);
+	if (!known?.enabled) return getE2eeRoomStatus(channelId);
+	return get(connected) ? roomStatusWithin(channelId, sealing.patience) : known;
+}
 
 function roomKeyCanonical(channelId: string, epoch: number, revision: string, envelope: Omit<WrappedRoomKey, 'signature'>): string {
 	return [

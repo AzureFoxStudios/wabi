@@ -40,6 +40,8 @@ mock.module('$lib/serverUrl', () => ({ getServerUrl: () => SERVER }));
 const { E2EE_MESSAGE_PREFIX, decryptAttachmentBlob, enableE2eeRoom, encryptAttachmentForChannel, encryptMessageForChannel, forgetReadable, getE2eeRoomStatus, prepareIncomingE2eeMessage, storedE2eeRoomStatus } = await import('./e2ee');
 const { isE2eeObserved } = await import('./e2eeEnvelope');
 const { E2eeUnansweredError } = await import('./e2eeSendFailure');
+const { connected } = await import('./socketConnectionState');
+connected.set(true);
 
 const subtle = globalThis.crypto.subtle;
 const enc = new TextEncoder();
@@ -580,6 +582,26 @@ test('a device that is not listed, has other keys there, or was removed register
 			await expect(send()).rejects.toThrow('Failed to fetch');
 			later();
 		}
+	});
+});
+
+test('without a connection an encrypted conversation is sealed at once, and nothing is asked', async () => {
+	await withItsOwnIdentity(async (mine, asked, later) => {
+		setStatus({ devices: [senderBundle, mine] });
+		await send();
+		later();
+		roomStatus = (() => new Promise(() => {})) as never;
+		connected.set(false);
+		try {
+			expect((await send())?.epoch).toBe(1);
+			expect(asked).toEqual([]);
+			// Nobody here knows whether this one is encrypted, so its words wait for the answer.
+			channel = `${channel}-next`;
+			let sent: unknown = 'nothing yet';
+			void send().then((result) => { sent = result; });
+			await moment(30);
+			expect(sent).toBe('nothing yet');
+		} finally { connected.set(true); }
 	});
 });
 
