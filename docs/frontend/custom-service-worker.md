@@ -19,7 +19,7 @@ The browser finds that `sw.js` changed and starts the new worker beside the old 
 1. waits 8 s, since an update begins while somebody is opening Wabi;
 2. takes unchanged files from the version before and fetches the rest, one at a time on a slow line, up to four at once on a quick one. While a page says on the channel `wabi-line` that it needs the line (`keepLineFree()`), nothing new is started: for a call to its end, for signing in or opening 20 seconds at most, because a page that never gets done may be the broken one;
 3. fetches the page `/` last. It has to name this same version (`wabi-version`), so files and page always belong together;
-4. takes over and tells the open pages its version. A page of another version offers to reload. Taking over waits until the old worker has nothing to do, so a page sends that one no message while a new one is `waiting`.
+4. takes over and tells the open pages its version. A page of another version offers to reload. Taking over waits until the old worker has nothing to do, so a page doesn't ask that one for news when somebody comes back while a new one is `waiting`.
 
 A browser stops a worker's install after a while: Chrome after five minutes, Firefox after about one. What has arrived stays, and the page registers it again (`goOnAfterStop` in `src/lib/pwa/offlineCopy.ts`: after 15 s, and twice as long after each try that brought nothing, 10 minutes at most). Until everything is there, the version before stays in use, whole.
 

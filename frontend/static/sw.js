@@ -257,13 +257,13 @@ async function tellPages(message) {
 /** Whether this page belongs to a server that no longer works with this version. */
 const breaksThisVersion = (page) => Number(/name="wabi-breaks-older" content="(\d+)"/.exec(page)?.[1] ?? 0) > BREAKS_OLDER;
 
-/** A page asks when it is ready to listen, and when somebody comes back to it: what it was told before may have been lost. */
+/** A page asks when it is ready to listen, and when somebody comes back to it, unless a new worker is waiting: what it was told before may have been lost. */
 async function tellWhatWasMissed(page, version) {
   if (version === BUILD_ID) {
     const why = await (await (await caches.open(SHELL_CACHE)).match(ASK_FIRST))?.text();
     if (why) page.postMessage({ type: why });
   } else if (await caches.has(`shell-cache-${version}`) && await (await caches.open(`shell-cache-${version}`)).match('/')) {
-    // It has a copy of its own that this worker took the place of. A page without one is newer than this worker.
+    // It has a copy of its own that this worker took the place of. A page without one is newer than this worker. So may one with a copy be, for a moment: its own worker then corrects this.
     page.postMessage({ type: 'wabi-version', version: BUILD_ID });
   }
 }

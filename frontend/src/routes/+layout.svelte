@@ -274,6 +274,8 @@ function isLocalPreviewHost(): boolean {
 			// that this page no longer fits it.
 			const onWorkerMessage = (event: MessageEvent) => {
 				const news = event.data?.version ?? event.data?.type;
+				// This page is the new version already; the worker before it had answered for its own.
+				if (event.data?.type === 'wabi-version' && event.data.version === pageVersion() && pwaUpdateReady === 'version' && pwaNews !== 'wabi-too-old') pwaUpdateReady = '';
 				if (pwaPutOff.has(news)) return;
 				if (event.data?.type === 'wabi-too-old' || (event.data?.type === 'wabi-version' && event.data.version !== pageVersion())) {
 					pwaUpdateReady = 'version';
@@ -303,7 +305,7 @@ function isLocalPreviewHost(): boolean {
 				}));
 				console.log('✅ Service Worker registered:', registration);
 				registrationForChecks = registration;
-				// Often the very moment a new version gets ready, see above.
+				// No question to the worker here: this is often the very moment a new version gets ready.
 				void registration.update().catch(() => {});
 				startupMark('layout:sw:register:end');
 				startupMeasure('layout:sw:register', 'layout:sw:register:start', 'layout:sw:register:end');
