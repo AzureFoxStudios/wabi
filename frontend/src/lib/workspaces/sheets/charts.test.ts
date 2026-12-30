@@ -44,18 +44,38 @@ test('no more than fit, and none over cells that are gone', () => {
 	expect(() => addChart(other.data, other.id, { kind: 'bar', ...other.corners, r1: 'gone' }, 'me')).toThrow('office.sheets.rule_gone');
 });
 describe('what a chart draws', () => {
-	test('names on the left, words on top, several columns', () => {
-		expect(draw([['Month', 'In', 'Out'], ['Jan', 5, 3], ['Feb', 7, null], [null, null, null], ['Mar', 'x', 2]])).toEqual({
-			labels: ['Jan', 'Feb', 'Mar'], series: [{ name: 'In', values: [5, 7, null] }, { name: 'Out', values: [3, null, 2] }], left: 0
+	const fit = { turned: false, left: { rows: 0, columns: 0 } };
+	test('names on the left, words on top, several columns; an empty month is a gap', () => {
+		expect(draw([['Month', 'In', 'Out'], ['Jan', 5, 3], ['Feb', 7, null], [null, null, null], ['Mar', 'x', 2], ['Apr', null, null]])).toEqual({
+			...fit, labels: ['Jan', 'Feb', 'Mar', 'Apr'], series: [{ at: 1, name: 'In', values: [5, 7, null, null] }, { at: 2, name: 'Out', values: [3, null, 2, null] }]
 		});
-		expect(draw([['Rent', 640], ['Food', 215.4]])).toEqual({ labels: ['Rent', 'Food'], series: [{ name: '', values: [640, 215.4] }], left: 0 });
+		expect(draw([['Rent', 640], ['Food', 215.4]])).toEqual({ ...fit, labels: ['Rent', 'Food'], series: [{ at: 1, name: '', values: [640, 215.4] }] });
+		// A title above it is no row of the chart.
+		expect(draw([['Our year', null], ['Month', 'In'], ['Jan', null], ['Feb', 7]])).toEqual({ ...fit, labels: ['Jan', 'Feb'], series: [{ at: 1, name: 'In', values: [null, 7] }] });
 	});
 	test('years as names, a single column, nothing at all, too much', () => {
 		expect(draw([[2025, 1], [2026, 2]]).labels).toEqual(['2025', '2026']);
-		expect(draw([[4], [5]])).toEqual({ labels: ['1', '2'], series: [{ name: '', values: [4, 5] }], left: 0 });
-		expect(draw([['a', 'b'], ['c', 'd']])).toEqual({ labels: [], series: [], left: 0 });
-		const many = draw(Array.from({ length: 70 }, (_, i) => [`n${i}`, i]));
-		expect([many.labels.length, many.left]).toEqual([60, 10]);
+		expect(draw([[4], [5]])).toEqual({ ...fit, labels: ['1', '2'], series: [{ at: 0, name: '', values: [4, 5] }] });
+		expect(draw([['a', 'b'], ['c', 'd']])).toEqual({ ...fit, labels: [], series: [] });
+		const many = draw(Array.from({ length: 70 }, (_, i) => [`n${i}`, i])), wide = draw(Array.from({ length: 12 }, (_, i) => [`n${i}`, ...Array.from({ length: 8 }, (_, c) => c)]));
+		expect([many.labels.length, many.left.rows]).toEqual([60, 10]);
+		expect([wide.series.length, wide.left]).toEqual([6, { rows: 0, columns: 2 }]);
+	});
+	test('twelve months side by side are a whole year', () => {
+		const months = Array.from({ length: 12 }, (_, i) => `M${i + 1}`), year = draw([['', ...months], ['Rent', ...months.map((_, i) => i)], ['Food', ...months.map(() => 2)]]);
+		expect(year.turned).toBe(true);
+		expect(year.labels).toEqual(months);
+		expect(year.series.map(({ at, name, values }) => [at, name, values.length])).toEqual([[1, 'Rent', 12], [2, 'Food', 12]]);
+	});
+	test('years and days on top are names, and a column of days is not drawn', () => {
+		const years = draw([['', 2025, 2026], ['Rent', 640, 650], ['Food', 215, 230]]);
+		expect(years.series.map(({ name }) => name)).toEqual(['2025', '2026']); expect(years.labels).toEqual(['Rent', 'Food']);
+		// Numbers of about that size are numbers all the same.
+		expect(draw([['Mon', 1990, 2010], ['Tue', 1950, 2005]]).labels).toEqual(['Mon', 'Tue']);
+		const DAY = 46386, dated = (cells: Scalar[][]) => drawn(cells.length, cells[0].length, (r, c) => cells[r][c], (r, c) => String(cells[r][c] ?? ''), (r, c) => Number(cells[r][c]) >= DAY);
+		expect(dated([['Rent', DAY, 640], ['Food', DAY + 1, 215]]).series).toEqual([{ at: 2, name: '', values: [640, 215] }]);
+		expect(dated([['', DAY, DAY + 1], ['Rent', 640, 650], ['Food', 215, 230]]).series.map(({ name }) => name)).toEqual([String(DAY), String(DAY + 1)]);
+		expect(dated([[DAY, 640], [DAY + 1, 215]]).labels).toEqual([String(DAY), String(DAY + 1)]);
 	});
 	test('round numbers along the side, with 0 among them', () => {
 		expect(ticks(0, 650)).toEqual([0, 200, 400, 600, 800]);

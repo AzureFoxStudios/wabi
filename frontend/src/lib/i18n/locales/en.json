@@ -1770,6 +1770,8 @@
       "chart_change": "Another kind of chart",
       "chart_own": "only you see this chart",
       "chart_left": "{count, plural, one {# more row doesn’t fit} other {# more rows don’t fit}}",
+      "chart_left_columns": "{count, plural, one {# more column doesn’t fit} other {# more columns don’t fit}}",
+      "chart_pie_first": "a pie shows only the first of these",
       "chart_rows_apart": "In this view the rows aren’t next to each other in the sheet. Turn the sorting or the filter off first.",
       "most_charts": "A sheet holds at most {count} charts.",
       "thing_charts": "charts",

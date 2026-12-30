@@ -790,8 +790,9 @@
                 if(c0>0&&column(c0-1)){c0--;grown=true;}if(c1<current.columns.length-1&&column(c1+1)){c1++;grown=true;}
             }
         }
-        if(stretches(sheetRowsOf(r0,r1)).length>1)throw new Told('office.sheets.chart_rows_apart');
-        return{r0:rows[r0].id,r1:rows[r1].id,c0:current.columns[c0].id,c1:current.columns[c1].id};
+        // Sorted the other way round, the first row somebody sees is the last one in the sheet.
+        const picked=sheetRowsOf(r0,r1);if(stretches(picked).length>1)throw new Told('office.sheets.chart_rows_apart');
+        return{r0:current.rows[Math.min(...picked)].id,r1:current.rows[Math.max(...picked)].id,c0:current.columns[c0].id,c1:current.columns[c1].id};
     }
     function makeChart(kind:ChartKind){
         attempt(()=>{
@@ -808,9 +809,11 @@
     /** The rows between the corners in the sheet's own order, whatever somebody sorts or filters. */
     function chartOf(chart:Chart){
         const covers=coveredBy(cfPlaces,chart),rs=current!.rows.filter(row=>covers('rows',row.id)),cs=current!.columns.filter(column=>covers('columns',column.id));
-        const data=drawn(rs.length,cs.length,(r,c)=>raw(rs[r].id,cs[c].id) as Scalar|undefined,(r,c)=>value(rs[r].id,cs[c].id));
-        const numbers=cs[Math.min(1,cs.length-1)],look=numbers&&rs.map(row=>lookAt(row.id,numbers.id)).find(style=>style.format&&style.format!=='general'&&style.format!=='text')||{};
-        const format=(number:number)=>formatValue(number,look.format==='currency'&&Number.isInteger(number)?{...look,precision:0}:look,$dateLocale);
+        const lookOf=(r:number,c:number)=>lookAt(rs[r].id,cs[c].id),told=(style:CellStyle)=>style.format&&style.format!=='general'&&style.format!=='text';
+        const data=drawn(rs.length,cs.length,(r,c)=>raw(rs[r].id,cs[c].id) as Scalar|undefined,(r,c)=>value(rs[r].id,cs[c].id),(r,c)=>['date','datetime'].includes(lookOf(r,c).format??''));
+        // Money is money and a share a share, side by side too. The numbers along the side belong to all of them.
+        const looks=data.series.map(({at})=>(data.turned?cs.map((_,c)=>lookOf(at,c)):rs.map((_,r)=>lookOf(r,at))).find(told)??{}),same=looks.every(look=>look.format===looks[0].format&&look.currency===looks[0].currency);
+        const format=(number:number,which?:number)=>{const look=(which===undefined?same&&looks[0]:looks[which])||{};return formatValue(number,look.format==='currency'&&Number.isInteger(number)?{...look,precision:0}:look,$dateLocale);};
         return{data,format,range:cfRangeLabel(chart)};
     }
 

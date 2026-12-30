@@ -1770,6 +1770,8 @@
       "chart_change": "Otro tipo de gráfico",
       "chart_own": "solo tú ves este gráfico",
       "chart_left": "{count, plural, one {no cabe # fila más} other {no caben # filas más}}",
+      "chart_left_columns": "{count, plural, one {# columna más no cabe} other {# columnas más no caben}}",
+      "chart_pie_first": "un gráfico circular solo muestra la primera serie",
       "chart_rows_apart": "En esta vista las filas no están juntas en la hoja. Quita antes el orden o el filtro.",
       "most_charts": "Una hoja admite como máximo {count} gráficos.",
       "thing_charts": "los gráficos",
