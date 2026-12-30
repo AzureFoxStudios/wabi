@@ -70,7 +70,7 @@ const HALF: Record<Form, [number, number]> = { drop: [20, 23], round: [31, 31], 
 const BIG = 46;
 const PAD = 8;
 /** Narrower than this and a column can't hold a word. */
-const LEAST_COLUMN = 76;
+const LEAST_COLUMN = 70;
 const WIDEST_NAME = 156;
 
 const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n));
@@ -255,9 +255,17 @@ function place(shapes: readonly Shape[], wires: readonly Wire[], grid: Grid, wid
 	const column = (width - 2 * pad) / grid.across;
 	const scale = clamp(column / 140, 0.74, 1);
 	const big = Math.min(BIG * scale, column < 110 ? column * 0.39 : Infinity);
+	/** A box next to something leaves room for a line between the two, as long as its words fit. */
+	const besideBox = (id: string): number => {
+		const col = grid.columns?.get(id);
+		const row = grid.rows.find((one) => one.includes(id)) ?? [];
+		if (col === undefined) return Infinity;
+		const room = row.filter((other) => other !== id).map((other) => Math.abs(grid.columns!.get(other)! - col) * column - (byId.get(other)!.big ? big : HALF[byId.get(other)!.form][0] * scale) - 34);
+		return Math.max(84, 2 * Math.min(Infinity, ...room));
+	};
 	const half = (shape: Shape): [number, number] => {
 		if (shape.form === 'box') {
-			const most = Math.min(190, column < 110 ? column - 4 : column * (down ? 1.2 : 1.05) - 8);
+			const most = Math.min(190, column < 110 ? column - 4 : column * (down ? 1.2 : 1.05) - 8, besideBox(shape.id));
 			const inner = labelSize(shape, most - 16, sizeOf);
 			return [Math.min(most, Math.max(84, inner.w + 20)) / 2, inner.h / 2 + 9];
 		}
@@ -437,7 +445,13 @@ function labelRect(x: number, y: number, w: number, h: number, size: { w: number
 // ---------------------------------------------------------------------------
 
 const STEP = 7;
+/** Cells around the map, for lines that leave it a little. */
+const RIM = 6;
+const ROOM = 28;
+/** Heights a dotted line tries out, and how many when there are lines everywhere. */
 const MOST_LANES = 12;
+const FEW_LANES = 4;
+const CROWDED = 60;
 
 /** How far from the middle the edge of a shape is, in this direction. */
 function edge(form: Form, w: number, h: number, dx: number, dy: number): number {
@@ -453,15 +467,20 @@ const overlap = (a: Rect, b: Rect): number => Math.max(0, Math.min(a.x + a.w, b.
 
 const side = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) => Math.sign((qx - px) * (ry - py) - (qy - py) * (rx - px));
 
-/** How often two chains of points cross. */
-function crossing(a: readonly [number, number][], b: readonly [number, number][]): number {
+/** How often two chains of points cross. `box` is the room the second one takes. */
+function crossing(a: readonly [number, number][], b: readonly [number, number][], box: Rect): number {
 	let sum = 0;
 	for (let i = 0; i + 1 < a.length; i++) {
-		const [ax, ay] = a[i];
-		const [bx, by] = a[i + 1];
+		const ax = a[i][0];
+		const ay = a[i][1];
+		const bx = a[i + 1][0];
+		const by = a[i + 1][1];
+		if (Math.max(ax, bx) < box.x || Math.min(ax, bx) > box.x + box.w || Math.max(ay, by) < box.y || Math.min(ay, by) > box.y + box.h) continue;
 		for (let k = 0; k + 1 < b.length; k++) {
-			const [cx, cy] = b[k];
-			const [dx, dy] = b[k + 1];
+			const cx = b[k][0];
+			const cy = b[k][1];
+			const dx = b[k + 1][0];
+			const dy = b[k + 1][1];
 			if (Math.max(ax, bx) < Math.min(cx, dx) || Math.max(cx, dx) < Math.min(ax, bx) || Math.max(ay, by) < Math.min(cy, dy) || Math.max(cy, dy) < Math.min(ay, by)) continue;
 			if (side(ax, ay, bx, by, cx, cy) * side(ax, ay, bx, by, dx, dy) < 0 && side(cx, cy, dx, dy, ax, ay) * side(cx, cy, dx, dy, bx, by) < 0) sum++;
 		}
@@ -499,24 +518,32 @@ const n1 = (n: number) => Math.round(n * 10) / 10;
 
 /** The points of all lines by where they are, so that nobody has to go through every line to find its neighbours. */
 class Trail {
-	#cells = new Map<number, number[]>();
-	#key = (cx: number, cy: number) => (cx + 1000) * 1e6 + cy + 1000;
+	#across: number;
+	#down: number;
+	#cells: (number[] | null)[];
+	constructor(width: number, height: number) {
+		this.#across = Math.ceil(width / STEP) + 2 * RIM;
+		this.#down = Math.ceil(height / STEP) + 2 * RIM;
+		this.#cells = new Array(this.#across * this.#down).fill(null);
+	}
+	/** What lies outside goes with the outermost cells. */
+	#key(cx: number, cy: number): number {
+		return clamp(cx + RIM, 0, this.#across - 1) + clamp(cy + RIM, 0, this.#down - 1) * this.#across;
+	}
 	add(line: number, points: readonly number[]): void {
 		for (let i = 0; i < points.length; i += 2) {
 			const key = this.#key(Math.floor(points[i] / STEP), Math.floor(points[i + 1] / STEP));
-			const cell = this.#cells.get(key);
-			if (cell) cell.push(line, points[i], points[i + 1]);
-			else this.#cells.set(key, [line, points[i], points[i + 1]]);
+			(this.#cells[key] ??= []).push(line, points[i], points[i + 1]);
 		}
 	}
 	/** The lines that pass close by this point. */
-	near(x: number, y: number): Set<number> | null {
-		let found: Set<number> | null = null;
+	near(x: number, y: number): number[] | null {
+		let found: number[] | null = null;
 		const cx = Math.floor(x / STEP);
 		const cy = Math.floor(y / STEP);
 		for (let i = cx - 1; i <= cx + 1; i++) for (let k = cy - 1; k <= cy + 1; k++) {
-			const cell = this.#cells.get(this.#key(i, k));
-			if (cell) for (let q = 0; q < cell.length; q += 3) if (Math.abs(cell[q + 1] - x) + Math.abs(cell[q + 2] - y) < STEP) (found ??= new Set()).add(cell[q]);
+			const cell = this.#cells[this.#key(i, k)];
+			if (cell) for (let q = 0; q < cell.length; q += 3) if (Math.abs(cell[q + 1] - x) + Math.abs(cell[q + 2] - y) < STEP && !found?.includes(cell[q])) (found ??= []).push(cell[q]);
 		}
 		return found;
 	}
@@ -524,18 +551,23 @@ class Trail {
 	inside(x: number, y: number, w: number, h: number, but = -1): number {
 		let sum = 0;
 		for (let i = Math.floor(x / STEP); i <= Math.floor((x + w) / STEP); i++) for (let k = Math.floor(y / STEP); k <= Math.floor((y + h) / STEP); k++) {
-			const cell = this.#cells.get(this.#key(i, k));
+			const cell = this.#cells[this.#key(i, k)];
 			if (cell) for (let q = 0; q < cell.length; q += 3) if (cell[q] !== but && cell[q + 1] > x && cell[q + 1] < x + w && cell[q + 2] > y && cell[q + 2] < y + h) sum++;
 		}
 		return sum;
 	}
 }
 
+type Chain = [number, number][];
 interface Way {
-	d: string;
-	chain: [number, number][];
+	/** What it costs at least, before anybody has looked at what is in the way. */
+	least: number;
 	extra: number;
+	/** Drawn only for a way that may still win. */
+	draw(): { d: string; chain: Chain };
 }
+const PER_FLOW = 0.12;
+const PER_DOTTED = 0.07;
 
 function curve(a: Placed, fa: Form, b: Placed, fb: Form, bend: number): Way | null {
 	const dx = b.x - a.x;
@@ -553,20 +585,35 @@ function curve(a: Placed, fa: Form, b: Placed, fb: Form, bend: number): Way | nu
 	const ay = a.y + ((cy - a.y) / la) * out;
 	const bx = b.x + ((cx - b.x) / lb) * into;
 	const by = b.y + ((cy - b.y) / lb) * into;
-	if (!bend) return { d: `M${n1(ax)} ${n1(ay)}L${n1(bx)} ${n1(by)}`, chain: [[ax, ay], [bx, by]], extra: 0 };
-	const chain: [number, number][] = [];
-	for (let i = 0; i <= 16; i++) {
-		const t = i / 16;
-		chain.push([(1 - t) ** 2 * ax + 2 * (1 - t) * t * cx + t * t * bx, (1 - t) ** 2 * ay + 2 * (1 - t) * t * cy + t * t * by]);
-	}
-	return { d: `M${n1(ax)} ${n1(ay)}Q${n1(cx)} ${n1(cy)} ${n1(bx)} ${n1(by)}`, chain, extra: 6 + Math.abs(bend) * 26 };
+	const straight = Math.hypot(bx - ax, by - ay);
+	if (!bend) return { extra: 0, least: straight * PER_DOTTED, draw: () => ({ d: `M${n1(ax)} ${n1(ay)}L${n1(bx)} ${n1(by)}`, chain: [[ax, ay], [bx, by]] }) };
+	const extra = 6 + Math.abs(bend) * 26;
+	return {
+		extra,
+		least: extra + straight * PER_DOTTED,
+		draw() {
+			const chain: Chain = [];
+			for (let i = 0; i <= 16; i++) {
+				const t = i / 16;
+				chain.push([(1 - t) ** 2 * ax + 2 * (1 - t) * t * cx + t * t * bx, (1 - t) ** 2 * ay + 2 * (1 - t) * t * cy + t * t * by]);
+			}
+			return { d: `M${n1(ax)} ${n1(ay)}Q${n1(cx)} ${n1(cy)} ${n1(bx)} ${n1(by)}`, chain };
+		}
+	};
 }
 
 /** Straight pieces with round corners. */
-function angled(raw: [number, number][]): Way {
+function angled(raw: Chain, more = 0): Way {
 	const corners = raw.filter(([x, y], i) => !i || Math.hypot(x - raw[i - 1][0], y - raw[i - 1][1]) > 0.5);
+	const extra = 4 * (corners.length - 2) + more;
+	let long = 0;
+	for (let i = 1; i < corners.length; i++) long += Math.hypot(corners[i][0] - corners[i - 1][0], corners[i][1] - corners[i - 1][1]);
+	return { extra, least: extra + (long - 6 * corners.length) * PER_DOTTED, draw: () => rounded(corners) };
+}
+
+function rounded(corners: Chain): { d: string; chain: Chain } {
 	let d = `M${n1(corners[0][0])} ${n1(corners[0][1])}`;
-	const chain: [number, number][] = [corners[0]];
+	const chain: Chain = [corners[0]];
 	for (let i = 1; i < corners.length; i++) {
 		const [x, y] = corners[i];
 		const next = corners[i + 1];
@@ -582,7 +629,7 @@ function angled(raw: [number, number][]): Way {
 		d += `L${n1(before[0])} ${n1(before[1])}Q${n1(x)} ${n1(y)} ${n1(after[0])} ${n1(after[1])}`;
 		chain.push(before, [(before[0] + 2 * x + after[0]) / 4, (before[1] + 2 * y + after[1]) / 4], after);
 	}
-	return { d, chain, extra: 4 * (corners.length - 2) };
+	return { d, chain };
 }
 
 function route(shapes: readonly Shape[], wires: readonly Wire[], placed: Places & { width: number }, sizeOf: SizeOf): Routed[] {
@@ -592,23 +639,37 @@ function route(shapes: readonly Shape[], wires: readonly Wire[], placed: Places 
 	const left = Math.min(...all.map((one) => Math.min(one.x - one.w, one.label.x)));
 	const ys = [...new Set(all.map((one) => Math.round(one.y)))].sort((a, b) => a - b);
 	const laneY = [...ys.slice(1).map((_, i) => laneBetween(all, ys[i], ys[i + 1])).flatMap((lane) => lane), placed.height + 8];
-	const laneX = [Math.max(3, left - 9), Math.max(3, left - 3), right - 6, ...gapsX(all)];
+	const laneX = [Math.max(3, left - 9), Math.max(3, left - 3), Math.min(placed.width - 3, right - 6), ...gapsX(all)];
+	const mostLanes = wires.length > CROWDED ? FEW_LANES : MOST_LANES;
 	const done: Routed[] = [];
-	const chains: { chain: [number, number][]; box: Rect }[] = [];
-	const trail = new Trail();
+	const chains: { chain: Chain; box: Rect }[] = [];
+	const trail = new Trail(placed.width, placed.height);
+
+	// The shapes by where they and their names are, so that a point only asks the ones it may touch.
+	const across = Math.ceil(placed.width / ROOM) + 1;
+	const shapesAt: Placed[][] = [];
+	for (const one of all) {
+		const { label } = one;
+		const last = Math.min(across - 1, Math.floor((Math.max(one.x + one.w, label.x + label.w) + 6) / ROOM));
+		const bottom = Math.floor((Math.max(one.y + one.h, label.y + label.h) + 6) / ROOM);
+		for (let cy = Math.max(0, Math.floor((Math.min(one.y - one.h, label.y) - 6) / ROOM)); cy <= bottom; cy++)
+			for (let cx = Math.max(0, Math.floor((Math.min(one.x - one.w, label.x) - 6) / ROOM)); cx <= last; cx++) (shapesAt[cx + cy * across] ??= []).push(one);
+	}
 
 	/** What a way costs, or null as soon as it is dearer than the best one so far. */
-	const price = (way: Way, wire: Wire, most: number): { cost: number; points: number[]; length: number } | null => {
-		const { points, length } = sample(way.chain);
-		let cost = length * (wire.kind === 'flow' ? 0.12 : 0.07) + way.extra;
-		const box = boxOf(way.chain);
-		const around = all.filter((other) => overlap(box, { x: Math.min(other.x - other.w, other.label.x) - 6, y: Math.min(other.y - other.h, other.label.y) - 6, w: Math.max(other.x + other.w, other.label.x + other.label.w) - Math.min(other.x - other.w, other.label.x) + 12, h: Math.max(other.y + other.h, other.label.y + other.label.h) - Math.min(other.y - other.h, other.label.y) + 12 }) > 0);
+	const price = (chain: Chain, extra: number, wire: Wire, most: number): { cost: number; points: number[]; length: number } | null => {
+		const { points, length } = sample(chain);
+		let cost = length * (wire.kind === 'flow' ? PER_FLOW : PER_DOTTED) + extra;
+		const box = boxOf(chain);
 		for (let i = 0; i < points.length; i += 2) {
 			if (cost >= most) return null;
 			const px = points[i];
 			const py = points[i + 1];
-			if (px < 1 || py < 0 || px > placed.width - 1) cost += 60;
-			for (const other of around) {
+			if (px < 1 || py < 0 || px > placed.width - 1) {
+				cost += 60;
+				continue;
+			}
+			for (const other of shapesAt[Math.floor(px / ROOM) + Math.floor(py / ROOM) * across] ?? []) {
 				const mine = other.id === wire.from || other.id === wire.to;
 				const w = other.w + (mine ? -4 : 5);
 				const h = other.h + (mine ? -4 : 5);
@@ -619,7 +680,7 @@ function route(shapes: readonly Shape[], wires: readonly Wire[], placed: Places 
 		}
 		for (const other of chains) {
 			if (cost >= most) return null;
-			if (overlap(box, other.box)) cost += crossing(way.chain, other.chain) * 22;
+			if (overlap(box, other.box)) cost += crossing(chain, other.chain, other.box) * 22;
 		}
 		for (let i = 0; i < points.length; i += 4) for (const k of trail.near(points[i], points[i + 1]) ?? []) {
 			// The dotted lines of one rule may share their way. A dotted arrow that ends on a full line would look like that line's own.
@@ -647,14 +708,17 @@ function route(shapes: readonly Shape[], wires: readonly Wire[], placed: Places 
 		const bends = wire.kind === 'rule' ? (level ? [0] : []) : [0, 0.12, -0.12, 0.2, -0.2, 0.3, -0.3, 0.42, -0.42, 0.6, -0.6, 0.9, -0.9];
 		for (const bend of bends) {
 			const way = curve(a, fa, b, fb, bend);
-			if (way && wire.kind === 'hint') way.extra += 10;
+			if (way && wire.kind === 'hint') {
+				way.extra += 10;
+				way.least += 10;
+			}
 			ways.push(way);
 		}
 		if (wire.kind === 'rule' || (wire.kind === 'hint' && !twin)) {
 			// Only the lanes nearby: in a map of thirty rows there are too many to try them all.
 			const [upper, lower] = a.y < b.y ? [a.y, b.y] : [b.y, a.y];
 			const off = (lane: number) => Math.max(0, upper - lane, lane - lower);
-			const lanes = laneY.length <= MOST_LANES ? laneY : [...laneY].sort((p, q) => off(p) - off(q)).slice(0, MOST_LANES);
+			const lanes = laneY.length <= mostLanes ? laneY : [...laneY].sort((p, q) => off(p) - off(q)).slice(0, mostLanes);
 			const tipX = (side: number) => b.x + side * (b.w + 10);
 			const tipY = (side: number) => b.y + side * (b.h + 10);
 			for (const s of [-1, 1]) {
@@ -662,11 +726,7 @@ function route(shapes: readonly Shape[], wires: readonly Wire[], placed: Places 
 				const ay = a.y + s * (a.h + 2);
 				for (const e of [-1, 1]) {
 					for (const lane of laneX)
-						for (const aside of [0, 9, -9]) if ((lane - ax) * s >= 0 && (lane - tipX(e)) * e >= (aside ? 4 : 0)) {
-							const way = angled([[ax, a.y], [lane, a.y], [lane, b.y + aside], [tipX(e), b.y + aside]]);
-							if (aside) way.extra += 8;
-							ways.push(way);
-						}
+						for (const aside of [0, 9, -9]) if ((lane - ax) * s >= 0 && (lane - tipX(e)) * e >= (aside ? 4 : 0)) ways.push(angled([[ax, a.y], [lane, a.y], [lane, b.y + aside], [tipX(e), b.y + aside]], aside ? 8 : 0));
 					for (const lane of lanes)
 						for (const aside of [0, 9, -9]) if ((lane - ay) * s >= 0 && (lane - tipY(e)) * e >= 4) ways.push(angled([[a.x, ay], [a.x, lane], [b.x + aside, lane], [b.x + aside, tipY(e)]]));
 					if ((b.x - ax) * s >= 0 && (a.y - tipY(e)) * e >= 0) ways.push(angled([[ax, a.y], [b.x, a.y], [b.x, tipY(e)]]));
@@ -676,36 +736,39 @@ function route(shapes: readonly Shape[], wires: readonly Wire[], placed: Places 
 				}
 			}
 		}
-		let best: { way: Way; cost: number; points: number[]; length: number } | null = null;
-		for (const way of ways) {
-			if (!way || (best && way.extra >= best.cost)) continue;
-			const now = price(way, wire, best?.cost ?? Infinity);
-			if (now) best = { way, ...now };
+		let best: { d: string; chain: Chain; cost: number; points: number[]; length: number } | null = null;
+		// The most promising first: most of the others can't win after that and are never looked at.
+		for (const way of ways.filter((one) => one !== null).sort((p, q) => p.least - q.least)) {
+			if (best && way.least >= best.cost) break;
+			const { d, chain } = way.draw();
+			const now = price(chain, way.extra, wire, best?.cost ?? Infinity);
+			if (now) best = { d, chain, ...now };
 		}
 		if (!best) continue;
-		const { chain } = best.way;
+		const { chain } = best;
 		const [ex, ey] = chain[chain.length - 1];
 		const [qx, qy] = chain[chain.length - 2];
 		const angle = Math.atan2(ey - qy, ex - qx);
-		done.push({ id: wire.id, kind: wire.kind, d: best.way.d, points: best.points, length: best.length, tip: { x: ex + Math.cos(angle) * 7, y: ey + Math.sin(angle) * 7, angle } });
+		done.push({ id: wire.id, kind: wire.kind, d: best.d, points: best.points, length: best.length, tip: { x: ex + Math.cos(angle) * 7, y: ey + Math.sin(angle) * 7, angle } });
 		trail.add(chains.length, best.points);
 		chains.push({ chain, box: boxOf(chain) });
 	}
 
 	settleLabels(shapes, placed, trail, sizeOf);
-	const texts: Rect[] = all.filter((one) => one.label.side !== 'inside').map((one) => one.label);
+	const texts: (Rect & { of?: string })[] = all.filter((one) => one.label.side !== 'inside').map((one) => ({ ...one.label, of: one.id }));
 	const tips = done.map(({ tip }): Rect => ({ x: tip.x - 5 - 5 * Math.cos(tip.angle), y: tip.y - 5 - 5 * Math.sin(tip.angle), w: 10, h: 10 }));
 	const byId = new Map(wires.map((wire) => [wire.id, wire]));
+	const spots = wires.length > CROWDED ? [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8] : [0.5, 0.45, 0.55, 0.4, 0.6, 0.35, 0.65, 0.3, 0.7, 0.25, 0.75, 0.2, 0.8, 0.15, 0.85];
 	// Long words first, they have the fewest places to go.
 	for (const [k, line] of [...done.entries()].sort(([, a], [, b]) => (byId.get(b.id)!.label?.length ?? 0) - (byId.get(a.id)!.label?.length ?? 0))) {
-		const { label: words, kind } = byId.get(line.id)!;
+		const { label: words, kind, from, to } = byId.get(line.id)!;
 		if (!words) continue;
-		// A remark close to a name reads as if it were about that part.
-		const air = kind === 'hint' ? 8 : 1;
+		// Words close to a name read as if they were about that part.
+		const airTo = ({ of }: { of?: string }) => (kind === 'hint' ? 8 : of === from || of === to ? 1 : 6);
 		let best: { rect: Rect; cost: number } | null = null;
 		for (const most of [130, 84, 56]) {
 			const size = sizeOf(words, 'wire', most);
-			for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
+			for (const t of spots) {
 				const i = Math.min(line.points.length - 4, Math.max(0, Math.round((t * line.points.length) / 2) * 2));
 				const [px, py, qx, qy] = line.points.slice(i, i + 4);
 				const long = Math.hypot(qx - px, qy - py) || 1;
@@ -717,13 +780,17 @@ function route(shapes: readonly Shape[], wires: readonly Wire[], placed: Places 
 					let cost = Math.abs(t - 0.5) * 16 + (s === 0 ? 14 : Math.abs(s) > 1 ? 9 : 0) + (most === 130 ? 0 : most === 84 ? 5 : 12);
 					if (rect.x < 0 || rect.x + rect.w > placed.width || rect.y < 0) cost += 400;
 					for (const other of all) cost += overlap(rect, { x: other.x - other.w - 2, y: other.y - other.h - 2, w: 2 * other.w + 4, h: 2 * other.h + 4 }) * (form.get(other.id) === 'diamond' ? 0.5 : 1);
-					for (const text of texts) cost += overlap(rect, { x: text.x - 3, y: text.y - air, w: text.w + 6, h: text.h + 2 * air }) * 1.2;
+					for (const text of texts) cost += overlap(rect, { x: text.x - 3, y: text.y - airTo(text), w: text.w + 6, h: text.h + 2 * airTo(text) }) * 1.2;
 					for (const tip of tips) cost += overlap(rect, tip) * 0.6;
 					if (best && cost >= best.cost) continue;
 					cost += trail.inside(rect.x - 1, rect.y, rect.w + 2, rect.h, k) * 9;
 					if (best && cost >= best.cost) continue;
 					// Close to another line it reads as that line's words.
 					cost += trail.inside(rect.x - 9, rect.y - 7, rect.w + 18, rect.h + 14, k) * 4;
+					if (best && cost >= best.cost) continue;
+					// Further from its own line than from another one.
+					const gap = Math.abs(s) > 1 ? Math.abs(away) / 3 + 6 : 6;
+					if (s && trail.inside(rect.x - gap, rect.y - gap, rect.w + 2 * gap, rect.h + 2 * gap, k)) cost += 20;
 					if (!best || cost < best.cost) best = { rect, cost };
 				}
 			}

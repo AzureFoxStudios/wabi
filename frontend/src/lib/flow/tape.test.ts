@@ -40,10 +40,11 @@ describe('the tape', () => {
 		}
 	});
 	test('still does when it had to put frames together', () => {
-		const doc = readFlowText(`length: 100000 rounds\n${Array.from({ length: 12 }, (_, i) => `source S${i}: 1-3 x\nstore T${i}: limit ${7 + i}\nS${i} -> T${i}: 3\nT${i} -> T${(i + 1) % 12}: 2\nT${i} -> Out: 1`).join('\n').replaceAll('1-3 x', '2')}`).doc;
+		const doc = readFlowText(`length: 30000 rounds\n${Array.from({ length: 8 }, (_, i) => `source S${i}: 1-3 x\nstore T${i}: limit ${7 + i}\nS${i} -> T${i}: 3\nT${i} -> T${(i + 1) % 8}: 2\nT${i} -> Out: 1`).join('\n').replaceAll('1-3 x', '2')}`).doc;
 		const tape = recordRun(doc, {});
 		expect(tape.cut).toBe(false);
-		expect(tape.frames).toBeLessThan(25_000);
+		expect(tape.frames).toBeLessThan(24_000);
+		expect(tape.at[2] - tape.at[1]).toBe(2);
 		expect(tape.at[tape.frames - 1]).toBe(tape.rounds);
 		balance(tape);
 	});

@@ -20,6 +20,7 @@
 	const HEIGHT = 216;
 	const TOP = 22;
 	const BOTTOM = 22;
+	const MOST_NAMED = 5;
 	const lines = $derived(chart.parts.map((id) => ({ id, i: run.tape.net.index.get(id) ?? -1 })).filter((line) => line.i >= 0));
 	const top = $derived.by(() => {
 		let most = 1;
@@ -74,7 +75,7 @@
 			return `M${range.high.map((n, k) => `${at(k)} ${f1(y(n))}`).join('L')}L${[...range.low].map((n, k) => [k, n] as const).reverse().map(([k, n]) => `${at(k)} ${f1(y(n))}`).join('L')}Z`;
 		})
 	);
-	/** Several kinds of mark have a number each, with its name above the chart. A single kind has the name beside it, where that fits. */
+	/** Several kinds of mark have a number each, with its name above the chart. A single kind has its name beside it, while there are few of them and it fits. */
 	const kinds = $derived(chart.marks.filter((id) => run.tape.net.index.has(id)));
 	const marks = $derived.by(() => {
 		const { tape } = run;
@@ -97,6 +98,7 @@
 				return { ...mark, x: px, y: y(high), text, named, flip };
 			});
 	});
+	const keyed = $derived(kinds.length > 1 || marks.length > MOST_NAMED || (marks.length > 0 && !marks.some((mark) => mark.named)));
 	const days = $derived.by(() => {
 		const count = run.tape.rounds / doc.cycle.rounds;
 		const byDay = doc.cycle.rounds > 1;
@@ -129,7 +131,7 @@
 	<figcaption>
 		<span>{clockWords(doc, doc.cycle.rounds > 1 ? Math.min(run.tape.rounds - 0.001, pointed) : pointed, { say: $_, locale: lang })}</span>
 		{#each reading as line, k (line.name)}<span class="reading"><i class="stroke stroke--{k}"></i>{line.name} <b>{amount(line.n, lang)}</b></span>{/each}
-		{#if kinds.length > 1}{#each kinds as id (id)}<span class="reading"><svg width="16" height="16" viewBox="-8 -8 16 16" aria-hidden="true">{@render dot(id, true)}</svg>{nameOf(id)}</span>{/each}{/if}
+		{#if keyed}{#each kinds as id (id)}<span class="reading"><svg width="16" height="16" viewBox="-8 -8 16 16" aria-hidden="true">{@render dot(id, true)}</svg>{nameOf(id)}</span>{/each}{/if}
 	</figcaption>
 	<div bind:clientWidth={width} style:height="{HEIGHT}px">
 		{#if width > 0}
@@ -145,7 +147,7 @@
 				{#each paths as d, k (k)}<path class="line line--{k}" {d} />{/each}
 				{#each marks as mark (`${mark.frame} ${mark.part}`)}
 					<g transform="translate({f1(mark.x)} {f1(mark.y)})"><title>{mark.text}</title>{@render dot(mark.part, mark.round <= run.round)}</g>
-					{#if mark.named}<text class="mark-name" x={mark.x + (mark.flip ? -8 : 8)} y={mark.y - 5} text-anchor={mark.flip ? 'end' : 'start'}>{mark.text}</text>{/if}
+					{#if mark.named && !keyed}<text class="mark-name" x={mark.x + (mark.flip ? -8 : 8)} y={mark.y - 5} text-anchor={mark.flip ? 'end' : 'start'}>{mark.text}</text>{/if}
 				{/each}
 				<path class="now" d="M{f1(x(run.round))} {TOP - 8}V{HEIGHT - BOTTOM}" />
 				{#if hover !== null}<path class="hover" d="M{f1(x(hover))} {TOP - 8}V{HEIGHT - BOTTOM}" />{/if}

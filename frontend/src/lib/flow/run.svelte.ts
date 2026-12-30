@@ -33,7 +33,7 @@ export class FlowRun {
 	tape: FlowTape = $derived.by(() => recordRun(this.doc, this.choices));
 	round: number = $derived(Math.min(this.tape.rounds, roundAt(this.tape.pace, this.seconds)));
 	/** The same for clocks: the end of the last day is still that day, not the first moment of the next. */
-	moment: number = $derived(this.doc.cycle.rounds > 1 ? Math.min(this.tape.rounds - 0.001, this.round) : this.round);
+	moment: number = $derived(this.tape.doc.cycle.rounds > 1 ? Math.min(this.tape.rounds - 0.001, this.round) : this.round);
 	frame: number = $derived(frameAt(this.tape, this.round));
 	player: string = $derived.by(() => playerOf(this.doc, this.choices)?.name ?? '');
 	touched: boolean = $derived(Object.values(this.choices).some((value) => (typeof value === 'object' ? Object.keys(value).length > 0 : value !== undefined && value !== false)));

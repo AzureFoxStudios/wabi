@@ -132,7 +132,7 @@
 	>
 		{#snippet preview()}
 			<input class="w-field" bind:value={name} maxlength="120" placeholder={$_('flow.name')} aria-label={$_('flow.name')} />
-			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 			<div class="preview" tabindex="0" role="group" aria-label={$_('flow.see')} onkeydown={enter}><FlowStage {run} mode="card" titled={false} /></div>
 			{#if mistakes.length}<p class="left-out">{$_('flow.mistakes', { values: { n: mistakes.length } })}: {$_(`flow.mistake_${worst.why}`, { values: { what: worst.what } })}</p>{/if}
 		{/snippet}

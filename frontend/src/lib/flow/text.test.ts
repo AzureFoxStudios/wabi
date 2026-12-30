@@ -147,7 +147,7 @@ describe('too much of everything', () => {
 			expect({ what, slow: performance.now() - from > 400 }).toEqual({ what, slow: false });
 			expect({ what, many: mistakes.filter(({ why }) => why === 'many').length }).toEqual({ what, many: 1 });
 			expect(doc.parts.length).toBeLessThanOrEqual(FLOW_LIMITS.parts);
-			expect(doc.links.length + doc.parts.reduce((sum, part) => sum + (part.rule ? part.rule.on.length + 1 : 0), 0)).toBeLessThanOrEqual(FLOW_LIMITS.links);
+			expect(doc.links.length + doc.parts.reduce((sum, part) => sum + (part.rule?.on.length ?? 0), 0)).toBeLessThanOrEqual(FLOW_LIMITS.links);
 			expect(doc.loop?.steps.length ?? 0).toBeLessThanOrEqual(FLOW_LIMITS.steps);
 			for (const list of [doc.rows, doc.dials, doc.doings, doc.players, ...doc.players.map((player) => player.visits)]) expect(list.length).toBeLessThanOrEqual(FLOW_LIMITS.lines);
 		}
@@ -232,5 +232,5 @@ test('the guide for AIs shows a map without a mistake, and every word in it is k
 	expect(doc.numbers).toHaveLength(2);
 	const more = `${source}\ncycle: day\ndoing cook: At the stove\nplayer Quick: 12:30 Lunch = look 1, cook 5\nsource Fans: 1 every 5 min, while cook\nFans -> Coins: 20 coins, first 5, then +10\nloop One visit:\n- Look -> Serve: who is here?`;
 	expect(readFlowText(more).mistakes).toEqual([]);
-	expect(readFlowText('length: 60 rounds\ncycle: fight, 20 rounds\nsource Rain: 2 every 3 rounds, at 2 3\nRain -> Barrel').mistakes).toEqual([]);
+	expect(readFlowText('length: 60 rounds\ncycle: fight, 20 rounds\nsource Rain: 2 every 3 rounds, at 2 3\nstore Barrel: at 2 4\nRain -> Barrel').mistakes).toEqual([]);
 });

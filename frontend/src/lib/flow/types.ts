@@ -242,7 +242,7 @@ export const FLOW_LIMITS = {
 	/** Characters in one block. */
 	text: 12_000,
 	parts: 60,
-	/** With the lines that rules draw. */
+	/** With the lines that rules draw. The one from a rule to what it watches is always there. */
 	links: 160,
 	/** Steps of a visit. */
 	steps: 40,
@@ -255,5 +255,5 @@ export const FLOW_LIMITS = {
 	 * What one run may cost: every part, link and roll that is looked at. A run that costs more ends there, at the
 	 * same round for everybody. Anybody can write a map into a room, and nobody's page may stand still for it.
 	 */
-	work: 12_000_000
+	work: 5_000_000
 } as const;
