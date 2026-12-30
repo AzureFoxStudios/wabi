@@ -35,7 +35,7 @@
 	const problem = $derived.by((): { title: string; text: string } | null => {
 		const { state, list, lastSeenMillis } = data;
 		// Never heard of it in this session of the page: it may be on its way.
-		if (list.id === null && state !== 'none') return null;
+		if (list.id === null && state === 'away') return null;
 		if (state === 'away') return { title: $_('computer_chats.away_title'), text: lastSeenMillis ? $_('computer_chats.away_text', { values: { when: new Date(lastSeenMillis).toLocaleString($currentLocale || undefined, { dateStyle: 'medium', timeStyle: 'short' }) } }) : $_('computer_chats.away_never') };
 		if (state === 'connected') return null;
 		return { title: $_(`computer_chats.${state}_title`), text: $_(`computer_chats.${state}_text`) };
@@ -47,7 +47,7 @@
 		<div class="top">
 			<button type="button" class="w-ibtn" bind:this={back} onclick={closeComputer} aria-label={$_('computer_chats.back')}><Icon name="chevLeft" size={18} /></button>
 			<h2 id="computer-title">{$_('computer_chats.title')}</h2>
-			{#if data.list.id !== null && ['connected', 'away', 'paused'].includes(data.state)}
+			{#if (data.list.id !== null || data.state === 'paused') && ['connected', 'away', 'paused'].includes(data.state)}
 				<span class="state" class:fine={data.state === 'connected'} role="status" title={$_(`computer_chats.${data.state}`)}><span class="dot" class:on={data.state === 'connected'} aria-hidden="true"></span><span class="word">{$_(`computer_chats.${data.state}`)}</span></span>
 			{/if}
 		</div>
@@ -90,6 +90,7 @@
 				</ul>
 			{/each}
 		</nav>
+		{#if data.list.more}<p class="note">{$_('computer_chats.more', { values: { count: data.list.more } })}</p>{/if}
 	</div>
 </section>
 

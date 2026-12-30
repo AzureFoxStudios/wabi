@@ -69,11 +69,13 @@ async fn chats(state: &AppState, member: Member, brought: &Value) -> Value {
         .and_then(|brought| state.computer_chats.bring(member.id, brought, now()));
     match taken {
         Ok((wanted, news)) => {
-            // Nobody looks: nobody needs to hear of it.
-            if news && wanted.looking { super::my_computer::tell(state, member.id).await; }
+            if news { super::my_computer::tell(state, member.id).await; }
             json!(wanted)
         }
-        Err(why) => json!({"error": why}),
+        Err(why) => {
+            state.computer_chats.refused(member.id, now());
+            json!({"error": why})
+        }
     }
 }
 

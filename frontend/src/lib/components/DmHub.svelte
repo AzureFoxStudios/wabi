@@ -41,11 +41,11 @@
   import Menu from '$lib/components/ui/Menu.svelte';
   import EmptyState from '$lib/components/ui/EmptyState.svelte';
   import GroupAvatar from './GroupAvatar.svelte';
-  import { myComputer, openComputer } from '$lib/computerChatsLive';
+  import { hasComputer as askComputer } from '$lib/computerChatsLive';
 
   export let friendsOpenRequest = 0;
   export let messagesOpenRequest = 0;
-  const dispatch = createEventDispatcher<{ tabChange: { tab: 'messages' | 'friends' } }>();
+  const dispatch = createEventDispatcher<{ tabChange: { tab: 'messages' | 'friends' }; openComputer: void }>();
 
   let showPeoplePicker = false;
   /** The server lets only registered members start conversations or groups. */
@@ -65,12 +65,18 @@
 
   /** The person has connected a computer of their own (Settings › My AI). */
   let hasComputer = false;
-  $: if ($currentUser?.dbUserId && $connected) void myComputer().then((name) => { hasComputer = name !== null; });
+  let computerOf: unknown = null;
+  $: findComputer($currentUser?.dbUserId ?? null, $connected);
+  function findComputer(person: unknown, online: boolean) {
+    if (person !== computerOf) hasComputer = false;
+    computerOf = person;
+    // No answer changes nothing: the row does not come and go with the line.
+    if (person && online) void askComputer().then((has) => { if (has !== undefined && person === computerOf) hasComputer = has; });
+  }
 
   function openMyComputer() {
     selectTab('messages');
-    layoutStore.closeCenterDm();
-    openComputer();
+    dispatch('openComputer');
   }
 
   onMount(() => {

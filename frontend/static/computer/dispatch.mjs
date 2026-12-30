@@ -149,6 +149,7 @@ export class Desk {
 		} catch (error) {
 			this.reader.unsure();
 			if (!error.refused) throw error;
+			this.reader.refused();
 			// An older Wabi, or bots are paused. The private chat goes on.
 			if (this.refusal !== error.message) this.log('Wabi does not take reports:', error.message);
 			this.refusal = error.message;

@@ -27,7 +27,7 @@ import DmConversationView from '$lib/components/DmConversationView.svelte';
 import DmHub from '$lib/components/DmHub.svelte';
 import ComputerChats from '$lib/components/ComputerChats.svelte';
 import ComputerChatText from '$lib/components/ComputerChatText.svelte';
-import { closeComputer, computerView, openComputerChat } from '$lib/computerChatsLive';
+import { closeComputer, computerView, openComputer, openComputerChat } from '$lib/computerChatsLive';
 	import ChannelSidebar from '$lib/components/ChannelSidebar.svelte';
 	import FloatingPanelHost from '$lib/components/windowing/FloatingPanelHost.svelte';
 	import ServerRail from '$lib/components/ServerRail.svelte';
@@ -1829,7 +1829,7 @@ import { displayEnhancementSettingsStore } from '$lib/displayEnhancements';
 					<div class="center-dm-layout" class:friends-directory={!$computerView.open && dmHubActiveTab === 'friends' && !$layoutStore.centerDmChannelId}>
 						<div class="center-dm-list">
 							{#if $computerView.open}<ComputerChats />{/if}
-							<div class="center-dm-hub" hidden={$computerView.open}><DmHub {friendsOpenRequest} {messagesOpenRequest} on:tabChange={(event) => (dmHubActiveTab = event.detail.tab)} /></div>
+							<div class="center-dm-hub" hidden={$computerView.open}><DmHub {friendsOpenRequest} {messagesOpenRequest} on:tabChange={(event) => (dmHubActiveTab = event.detail.tab)} on:openComputer={() => { layoutStore.closeCenterDm(); activeView = 'dm'; openComputer(); }} /></div>
 						</div>
 						<div class="center-dm-thread">
 							{#if $computerView.open && $computerView.chat}

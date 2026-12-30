@@ -336,7 +336,8 @@ The member's AIs, their own and the shared ones they signed in to, then have the
     asked, none is shown. A new choice holds from the next call on, also while the program runs: Wabi first drops the old list. A chat that is not on the list cannot be read through Wabi, whoever asks.
   - Names go to the server only while you have the list open, the text of a chat only while you have that chat open.
     Both are kept in memory and never written down. A text is dropped when you close its chat, or 75 seconds after
-    the page stopped asking; the names when the server restarts or you hide them on the computer.
+    the page stopped asking; the names when the server restarts, you hide them on the computer or the server owner pauses your AIs.
+    The list holds 250 chats at most and says how many more there are. Of one chat 600 messages or 400 KB are held.
     Whoever runs the server could read along while it is open, and the page says so.
   - Only you get them. No AI does, not yours either: `list_coding_sessions` is another list, and no order can name one of these chats.
   - What an AI is still writing is not passed on. A message comes when it is finished.

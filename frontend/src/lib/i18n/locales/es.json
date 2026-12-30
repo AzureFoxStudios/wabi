@@ -7081,7 +7081,14 @@
     "answer_t3": "Respóndele en T3 Code.",
     "read_only": "Por ahora solo para leer. Se escribe en T3 Code.",
     "readable": "El servidor puede leerlo",
-    "readable_rest": "mientras está abierto · no se guarda en Wabi"
+    "readable_rest": "mientras está abierto · no se guarda en Wabi",
+    "silent_title": "T3 Code no responde",
+    "silent_text": "Tu ordenador está encendido, pero T3 Code no está abierto allí. Los chats aparecen solos cuando lo esté.",
+    "more": "Hay {count} más en T3 Code.",
+    "asks_permission": "Quiere permiso para hacer algo.",
+    "asks_elsewhere": "Pregunta algo que solo T3 Code puede mostrar.",
+    "trouble_refused": "T3 Code no ha dado este chat.",
+    "trouble_no_answer": "El ordenador de este chat no responde. Lo intenta de nuevo."
   },
   "dm_hub": {
     "and_more": " y {count} más",

@@ -63,8 +63,11 @@ async fn look(State(state): State<Arc<AppState>>, auth: AuthUser, Json(asked): J
         state.computer_chats.forget(auth.user_id);
         return Ok(Json(json!({"state": "none"})));
     };
+    if !may_report {
+        state.computer_chats.pause(auth.user_id, now);
+        return Ok(Json(json!({"state": "paused"})));
+    }
     let mut out = state.computer_chats.look(auth.user_id, &asked.list, asked.chat.as_ref(), now);
-    if !may_report { out["state"] = json!("paused"); }
     out["limits"] = state.ai_dispatch.limits(auth.user_id, now)["providers"].take();
     Ok(Json(out))
 }

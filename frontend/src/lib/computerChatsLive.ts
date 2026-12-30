@@ -22,20 +22,21 @@ async function ask(path: string, body?: object): Promise<Record<string, unknown>
 	const token = getAuthToken(at), here = () => at === server() && account === authSessionGeneration(at);
 	if (!token || !here()) return null;
 	const response = await fetch(`${at}/api/my-computer${path}`, {
-		method: body ? 'POST' : 'GET', signal: AbortSignal.timeout(20_000), headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {})
+		method: body ? 'POST' : 'GET', signal: AbortSignal.timeout(45_000), headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {})
 	});
 	const answer = response.ok ? await response.json() : null;
 	return here() ? answer : null;
 }
 
-/** The name of the person's own computer in Wabi, or null: none, an older server, a guest. */
-export async function myComputer(): Promise<string | null> {
+/** Whether the person has a computer of their own in Wabi. Undefined: no answer. */
+export async function hasComputer(): Promise<boolean | undefined> {
 	const found = await ask('').catch(() => null);
-	return typeof found?.computer === 'string' ? found.computer : null;
+	return found ? typeof found.computer === 'string' : undefined;
 }
 
 let looking = 0, asking = false, again = false, earlier = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
+let asked: Promise<unknown> = Promise.resolve();
 
 export async function askComputer(): Promise<void> {
 	if (!looking || document.hidden) return;
@@ -45,7 +46,9 @@ export async function askComputer(): Promise<void> {
 	const { chat } = get(computerView), at = server(), before = earlier;
 	earlier = false;
 	try {
-		const answer = await ask('/look', question(get(computerData), chat, before));
+		const look = ask('/look', question(get(computerData), chat, before));
+		asked = look.catch(() => undefined);
+		const answer = await look;
 		if (at === server() && looking) {
 			if (answer) computerData.update((data) => merge(data, answer as never, get(computerView).chat));
 			computerTrouble.set(!answer);
@@ -75,9 +78,12 @@ export function lookAtComputer(): () => void {
 	};
 }
 
+/** Its text leaves the server's memory now, not when it would run out. After a question that is on its way, which would open it again. */
+function drop(chat: string | null): void {
+	if (chat) void asked.then(() => { if (!looking || get(computerView).chat !== chat) return ask('/close', { key: chat }); }).catch(() => undefined);
+}
 function forget(): void {
-	const { chat } = get(computerView);
-	if (chat) void ask('/close', { key: chat }).catch(() => undefined);
+	drop(get(computerView).chat);
 	computerData.set(nothing());
 	computerTrouble.set(false);
 }
@@ -86,13 +92,17 @@ export function openComputer(): void { computerView.set({ open: true, chat: null
 export function openComputerChat(key: string | null): void {
 	const { chat } = get(computerView);
 	if (chat === key) return;
-	// Its text leaves the server's memory now, not when it would run out.
-	if (chat) void ask('/close', { key: chat }).catch(() => undefined);
 	computerView.set({ open: true, chat: key });
+	drop(chat);
 	computerData.update((data) => ({ ...data, text: null }));
 	void askComputer();
 }
-export function closeComputer(): void { if (get(computerView).open) computerView.set({ open: false, chat: null }); }
+export function closeComputer(): void {
+	const { open, chat } = get(computerView);
+	if (!open) return;
+	computerView.set({ open: false, chat: null });
+	drop(chat);
+}
 
 /** Another person or another server: nothing of this one stays on the page. */
 function leave(): void { computerView.set({ open: false, chat: null }); computerData.set(nothing()); }

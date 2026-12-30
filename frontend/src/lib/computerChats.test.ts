@@ -24,6 +24,11 @@ describe('the chats of a computer', () => {
 		expect(data.text).toBeNull();
 		expect(question(data, null)).toEqual({ list: { list: 'L', seen: 1 } });
 	});
+	test('an answer that was on its way while the page left and came back is not taken for the whole', () => {
+		expect(merge(nothing(), { state: 'connected', list: list({ whole: false, chats: [chat('b')], seen: 7 }) }, null)).toEqual(nothing());
+		const data = merge(nothing(), { state: 'connected', list: list(), chat: text({ whole: false, seen: 7 }) }, 'a');
+		expect(question(data, 'a')).toMatchObject({ chat: { reading: null, seen: 0 } });
+	});
 	test('no computer, and one whose chat is gone', () => {
 		expect(merge(merge(nothing(), { state: 'connected', list: list() }, null), { state: 'none' }, null).list.chats).toEqual([]);
 		expect(merge(nothing(), { state: 'connected', list: list(), chat: { key: 'x', gone: true, loaded: false } }, 'x').text).toMatchObject({ gone: true, messages: [] });

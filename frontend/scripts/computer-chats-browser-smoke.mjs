@@ -186,7 +186,7 @@ try {
 
 	// ── The person keeps them to themself; somebody else ────────────────────
 	Object.assign(choice, { show: null, told: false });
-	await list(page).getByText('Your computer keeps its chats to itself').waitFor({ timeout: 40_000 });
+	await list(page).getByText('Your computer keeps its chats to itself').waitFor({ timeout: 10_000 });
 	assert.equal(await list(page).locator('.chat').count(), 0);
 	await list(page).getByRole('button', { name: 'Back to DMs' }).click();
 	await page.locator('.dm-hub-computer').waitFor();

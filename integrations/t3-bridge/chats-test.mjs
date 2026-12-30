@@ -90,9 +90,30 @@ test('a question is shown, and a chat that cannot be read says so once', async (
 	assert.equal((await it.bring()).pages[0].question, 'Red?\n1. Yes');
 	broken = refused('gone');
 	it.took(wants({ list: 'L', open: [open({ after: 3, question: 'Red?\n1. Yes' })] }));
-	const [page] = (await it.bring()).pages; assert.match(page.trouble, /did not give this chat: gone/);
+	const [page] = (await it.bring()).pages; assert.equal(page.trouble, 'refused');
 	it.took(wants({ list: 'L', open: [open({ after: 3, trouble: page.trouble })] })); assert.deepEqual((await it.bring()).pages, []);
 	broken = new SignedOut('over'); await assert.rejects(it.bring(), SignedOut);
+});
+
+test('after a refusal nothing is sent until Wabi says again that somebody looks', async () => {
+	const it = reader(one(() => [row('a')])); await it.bring(); it.took(wants({ open: [open()] })); assert(it.due);
+	it.refused(); assert.equal(it.due, false); assert.equal((await it.bring()).names, null);
+	it.took(wants()); assert(it.due); it.took({ error: 'odd' }); it.took(wants()); assert.equal(it.due, false, 'not the same again at once');
+});
+
+test('a linked machine that is silent for a moment keeps its chats; one that hangs holds up nobody', async () => {
+	let status = 'reachable';
+	const t3 = door({ t3_environment_links: () => ({ links: [{ environmentId: 'z', label: 'Zephyr', status }] }), t3_thread_list: ({ environmentId }) => ({ threads: [row(environmentId ? 'far' : 'a')] }), t3_project_list: projects,
+		t3_thread_read: ({ environmentId }) => environmentId ? Promise.reject(new Error('silent')) : { thread: {}, items: [{ position: 1, type: 'assistant_message', text: 'Near' }] } });
+	const it = reader(t3); await it.bring(); it.took(wants()); assert.equal((await it.bring()).names.chats.length, 2); it.took(wants({ list: 'L' }));
+	status = 'away'; it.lookedAt = 0; assert.equal((await it.bring()).names, null);
+	const both = wants({ list: 'L', open: [open({ key: 'z|far' }), open()] });
+	it.took(both); const { pages } = await it.bring();
+	assert.deepEqual(pages.map((page) => [page.key, page.trouble, page.messages.length]), [['z|far', 'no_answer', 0], ['here|a', null, 1]]);
+	const reads = () => t3.calls.filter(([name, args]) => name === 't3_thread_read' && args.environmentId).length, before = reads();
+	it.took(both); await it.bring(); assert.equal(reads(), before, 'it rests');
+	it.heard.set('z', 1); it.lookedAt = 0; it.took(wants({ list: 'L' }));
+	const { names } = await it.bring(); assert.deepEqual([names.gone, names.away], [['z|far'], ['Zephyr']]);
 });
 
 test('the choice on the computer: all, some or none', async () => {
@@ -115,7 +136,7 @@ test('a new choice holds while the program runs: Wabi drops the old list first, 
 	assert.deepEqual(await it.bring(), { shown: false, names: null, pages: [] });
 	assert.equal(shown.read().told, false, 'the call may still be lost');
 	it.took(wants({ looking: false })); assert.equal(shown.read().told, true);
-	it.took(wants({ open: [open()] })); assert.deepEqual(await it.bring(), { shown: true, names: null, pages: [] });
+	it.took(wants({ open: [open()] })); assert.deepEqual(await it.bring(), { shown: true, silent: true, names: null, pages: [] });
 	silent = false; it.lookedAt = 0;
 	const brought = await it.bring(); assert.deepEqual([brought.names.base, brought.names.chats.map((chat) => chat.key), brought.pages], [null, ['here|b'], []]);
 	// Chosen once more while the call was on its way.
@@ -133,6 +154,16 @@ test('a call stays within what Wabi takes, in any script, and holds no half char
 	it.took(wants({ list: 'L', open: [open({ key: 'here|t0' }), open({ key: 'here|t1' })] }));
 	const second = await it.bring(); assert.equal(second.pages[0].messages.at(-1).position, 30); assert(size(second) < 150_000);
 	const beside = await it.bring(200_000); assert(size(beside) < 60_000); assert.equal(beside.pages[0].messages[0].cut, true);
+});
+
+test('a restart of T3 Code with two calls on their way is no ended sign-in', async () => {
+	const real = globalThis.fetch;
+	globalThis.fetch = async () => { await new Promise((done) => { setTimeout(done, 5); }); return new Response('', { status: 404 }); };
+	try {
+		const it = new Door('T3 Code', { t3: { url: 'x' } }, 't3'); Object.assign(it, { open: true, session: 's' });
+		const both = await Promise.allSettled([it.tool('a'), it.tool('b')]);
+		assert.deepEqual(both.map(({ reason }) => reason.message), ['T3 Code was restarted', 'T3 Code was restarted']); assert.equal(it.open, false);
+	} finally { globalThis.fetch = real; }
 });
 
 test('two calls at once renew a sign-in once', async () => {

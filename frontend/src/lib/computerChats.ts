@@ -18,14 +18,14 @@ export type OpenText = {
 	question: string | null; trouble: string | null;
 	reading: string | null; seen: number;
 };
-export type ComputerState = 'connected' | 'away' | 'paused' | 'hidden' | 'old' | 'none';
+export type ComputerState = 'connected' | 'silent' | 'away' | 'paused' | 'hidden' | 'old' | 'none';
 export type ComputerData = {
 	state: ComputerState; lastSeenMillis: number | null;
-	list: { id: string | null; seen: number; loaded: boolean; away: string[]; chats: ComputerChat[] };
+	list: { id: string | null; seen: number; loaded: boolean; away: string[]; more: number; chats: ComputerChat[] };
 	left: { provider: string; percent: number }[];
 	text: OpenText | null;
 };
-export const nothing = (): ComputerData => ({ state: 'away', lastSeenMillis: null, list: { id: null, seen: 0, loaded: false, away: [], chats: [] }, left: [], text: null });
+export const nothing = (): ComputerData => ({ state: 'away', lastSeenMillis: null, list: { id: null, seen: 0, loaded: false, away: [], more: 0, chats: [] }, left: [], text: null });
 
 /** What the page has, so that the server gives only the rest. */
 export function question(data: ComputerData, open: string | null, earlier = false): object {
@@ -38,7 +38,7 @@ export function question(data: ComputerData, open: string | null, earlier = fals
 
 type Answer = {
 	state: ComputerState; lastSeenMillis?: number | null;
-	list?: { id: string; seen: number; whole: boolean; loaded: boolean; chats: ComputerChat[]; gone: string[]; away: string[] };
+	list?: { id: string; seen: number; whole: boolean; loaded: boolean; chats: ComputerChat[]; gone: string[]; away: string[]; more?: number };
 	chat?: { key: string; gone: boolean; loaded: boolean; reading?: string; seen?: number; whole?: boolean; messages?: ChatMessage[]; earlier?: boolean; loadingEarlier?: boolean; full?: boolean; question?: string | null; trouble?: string | null };
 	limits?: { provider: string; windows: AiLimitWindow[] }[];
 };
@@ -47,14 +47,16 @@ type Answer = {
 export function merge(data: ComputerData, answer: Answer, open: string | null): ComputerData {
 	if (answer.state === 'none' || !answer.list) return { ...nothing(), state: answer.state };
 	const { list, chat } = answer;
-	const chats = new Map(list.whole || list.id !== data.list.id ? [] : data.list.chats.map((row) => [row.key, row] as const));
+	// Changes on top of something this page does not have any more. The next question asks for all of it.
+	if (!list.whole && list.id !== data.list.id) return data;
+	const chats = new Map(list.whole ? [] : data.list.chats.map((row) => [row.key, row] as const));
 	for (const key of list.gone) chats.delete(key);
 	for (const row of list.chats) chats.set(row.key, row);
 	let text = data.text?.key === open ? data.text : null;
-	if (chat && chat.key === open) {
+	if (chat && chat.key === open && !(chat.reading && !chat.whole && chat.reading !== text?.reading)) {
 		if (chat.gone || !chat.reading) text = { key: chat.key, gone: chat.gone, loaded: false, messages: [], earlier: false, loadingEarlier: false, full: false, question: null, trouble: null, reading: null, seen: 0 };
 		else {
-			const messages = new Map(chat.whole || chat.reading !== text?.reading ? [] : (text?.messages ?? []).map((message) => [message.position, message] as const));
+			const messages = new Map(chat.whole ? [] : (text?.messages ?? []).map((message) => [message.position, message] as const));
 			for (const message of chat.messages ?? []) messages.set(message.position, message);
 			text = {
 				key: chat.key, gone: false, loaded: chat.loaded, messages: [...messages.values()].sort((a, b) => a.position - b.position),
@@ -67,7 +69,7 @@ export function merge(data: ComputerData, answer: Answer, open: string | null): 
 		const week = windows.find((window) => { const { key, model } = limitWindow(window); return key === 'week' && !model; });
 		return week?.leftPercent == null ? [] : [{ provider, percent: Math.round(week.leftPercent) }];
 	});
-	return { state: answer.state, lastSeenMillis: answer.lastSeenMillis ?? null, list: { id: list.id, seen: list.seen, loaded: list.loaded, away: list.away, chats: [...chats.values()] }, left, text };
+	return { state: answer.state, lastSeenMillis: answer.lastSeenMillis ?? null, list: { id: list.id, seen: list.seen, loaded: list.loaded, away: list.away, more: list.more ?? 0, chats: [...chats.values()] }, left, text };
 }
 
 export type ChatGroup = { id: 'needs_you' | 'working' | 'resting'; chats: ComputerChat[] };

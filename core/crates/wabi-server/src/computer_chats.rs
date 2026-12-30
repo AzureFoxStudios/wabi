@@ -19,7 +19,8 @@ const MAX_CHATS: usize = 500;
 /// Two devices of one member can have two chats open.
 const MAX_OPEN: usize = 3;
 const MAX_MESSAGES: usize = 600;
-const MAX_CHARS: usize = 1_500_000;
+/// A page that opens it anew gets all of it in one answer, also on a weak line.
+const MAX_CHARS: usize = 400_000;
 const MAX_TEXT: usize = 20_000;
 /// Beside the report, so that a long text never costs the computer its limits and orders.
 pub const MAX_BROUGHT: usize = 150_000;
@@ -84,6 +85,9 @@ pub struct Names {
     pub gone: Vec<String>,
     /// Linked machines that did not answer, by name.
     pub away: Vec<String>,
+    /// Chats that found no room on the list.
+    #[serde(default)]
+    pub more: u32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -105,6 +109,9 @@ pub struct Page {
 pub struct Brought {
     /// Whether the person chose on the computer that its chats may be shown.
     pub shown: bool,
+    /// T3 Code does not answer there.
+    #[serde(default)]
+    pub silent: bool,
     pub names: Option<Names>,
     #[serde(default)]
     pub pages: Vec<Page>,
@@ -143,22 +150,27 @@ struct Open {
     /// The person asked for what came before, and it is not here yet.
     wants_earlier: bool,
     loaded: bool,
+    /// Older words fell out: no more is taken in at that end.
+    full: bool,
     question: Option<String>,
     trouble: Option<String>,
 }
 
 impl Open {
     fn new(now: i64) -> Self {
-        Self { id: uuid::Uuid::new_v4().to_string(), until: now + LOOKING_SECONDS, counter: 0, messages: BTreeMap::new(), earlier: false, wants_earlier: false, loaded: false, question: None, trouble: None }
+        Self { id: uuid::Uuid::new_v4().to_string(), until: now + LOOKING_SECONDS, counter: 0, messages: BTreeMap::new(), earlier: false, wants_earlier: false, loaded: false, full: false, question: None, trouble: None }
     }
-    fn full(&self) -> bool {
+    fn too_long(&self) -> bool {
         self.messages.len() >= MAX_MESSAGES || self.messages.values().map(|(_, message)| message.text.len()).sum::<usize>() >= MAX_CHARS
     }
     /// Whether anything is different now.
     fn take(&mut self, page: Page) -> bool {
+        if !self.loaded && page.earlier.is_none() && page.trouble.is_none() {
+            return false; // News for an earlier reading of this chat. The first words are still to come.
+        }
         let next = self.counter + 1;
         let first_before = self.messages.keys().next().copied();
-        let mut changed = !self.loaded;
+        let mut changed = !self.loaded && page.trouble.is_none();
         for message in page.messages {
             if self.messages.get(&message.position).is_none_or(|(_, old)| *old != message) {
                 self.messages.insert(message.position, (next, message));
@@ -174,13 +186,13 @@ impl Open {
             }
         }
         changed |= self.question != page.question || self.trouble != page.trouble;
+        self.loaded |= page.trouble.is_none();
         self.question = page.question;
         self.trouble = page.trouble;
-        self.loaded = true;
-        while self.full() && self.messages.len() > 1 {
-            // The newest is what matters. What falls out can be asked for again, but only so much is kept.
+        while self.too_long() && self.messages.len() > 1 {
+            // The newest is what matters.
             self.messages.pop_first();
-            self.earlier = true;
+            (self.earlier, self.full) = (true, true);
         }
         if changed { self.counter = next; }
         changed
@@ -194,17 +206,19 @@ struct Desk {
     chats: HashMap<String, (u64, Option<Chat>)>,
     loaded: bool,
     away: Vec<String>,
+    more: u32,
     looked_until: i64,
     open: HashMap<String, Open>,
     /// When the computer last called, and whether it knows how to bring chats.
     seen: i64,
     knows: bool,
     shown: bool,
+    silent: bool,
 }
 
 impl Default for Desk {
     fn default() -> Self {
-        Self { list: uuid::Uuid::new_v4().to_string(), counter: 0, chats: HashMap::new(), loaded: false, away: vec![], looked_until: 0, open: HashMap::new(), seen: 0, knows: false, shown: false }
+        Self { list: uuid::Uuid::new_v4().to_string(), counter: 0, chats: HashMap::new(), loaded: false, away: vec![], more: 0, looked_until: 0, open: HashMap::new(), seen: 0, knows: false, shown: false, silent: false }
     }
 }
 
@@ -214,6 +228,7 @@ impl Desk {
         self.counter = 0;
         self.chats.clear();
         self.away.clear();
+        self.more = 0;
         self.loaded = false;
     }
     fn take(&mut self, names: Names) -> bool {
@@ -222,7 +237,7 @@ impl Desk {
         }
         let whole = names.base.is_none();
         let next = self.counter + 1;
-        let mut changed = !self.loaded || self.away != names.away;
+        let mut changed = !self.loaded || self.away != names.away || self.more != names.more;
         let kept: std::collections::HashSet<&str> = names.chats.iter().map(|chat| chat.key.as_str()).collect();
         for (key, row) in &mut self.chats {
             if row.1.is_some() && !kept.contains(key.as_str()) && (whole || names.gone.contains(key)) {
@@ -237,6 +252,7 @@ impl Desk {
             }
         }
         self.away = names.away;
+        self.more = names.more;
         self.loaded = true;
         if changed { self.counter = next; }
         if self.chats.len() > 2 * MAX_CHATS {
@@ -320,19 +336,37 @@ impl ComputerChats {
         self.with(member, now, |desk| (desk.seen, desk.knows) = (now, false));
     }
 
-    /// Takes what the computer brought. Says what it should bring next, and whether an open page has news.
+    /// What it brought could not be used. It called all the same.
+    pub fn refused(&self, member: i64, now: i64) {
+        self.with(member, now, |desk| (desk.seen, desk.knows) = (now, true));
+    }
+    /// The server owner paused it, so nothing can be heard from it, not even that its chats are hidden now.
+    pub fn pause(&self, member: i64, now: i64) {
+        self.with(member, now, |desk| {
+            if desk.loaded { desk.forget_names(); }
+            desk.open.clear();
+            (desk.knows, desk.looked_until) = (false, now + LOOKING_SECONDS);
+        });
+    }
+
+    /// Takes what the computer brought. Says what it should bring next, and whether somebody who looks has news.
     pub fn bring(&self, member: i64, mut brought: Brought, now: i64) -> Result<(Wanted, bool), &'static str> {
         check(&mut brought)?;
         Ok(self.with(member, now, |desk| {
-            let mut news = desk.shown != brought.shown || !desk.knows || now - desk.seen > AWAY_SECONDS;
-            (desk.seen, desk.knows, desk.shown) = (now, true, brought.shown);
+            let looked = desk.looked_until > now;
+            let mut news = desk.shown != brought.shown || desk.silent != brought.silent || !desk.knows || now - desk.seen > AWAY_SECONDS;
+            (desk.seen, desk.knows, desk.shown, desk.silent) = (now, true, brought.shown, brought.silent);
             if !desk.shown {
                 // Taken back on the computer: nothing of it stays here.
                 if desk.loaded { desk.forget_names(); }
                 desk.open.clear();
-                return (Wanted { list: None, looking: false, open: vec![] }, news);
+                return (Wanted { list: None, looking: false, open: vec![] }, news && looked);
             }
-            if let Some(names) = brought.names { news |= desk.take(names); }
+            if let Some(names) = brought.names {
+                news |= desk.take(names);
+                let Desk { chats, open, .. } = desk;
+                open.retain(|key, _| chats.get(key).is_some_and(|row| row.1.is_some()));
+            }
             for page in brought.pages {
                 // Closed meanwhile: then it is not kept.
                 if let Some(open) = desk.open.get_mut(&page.key) { news |= open.take(page); }
@@ -343,7 +377,7 @@ impl ComputerChats {
                 question: open.question.clone(), trouble: open.trouble.clone(),
             }).collect();
             open.sort_by(|a, b| a.key.cmp(&b.key));
-            (Wanted { list: desk.loaded.then(|| desk.list.clone()), looking: desk.looked_until > now, open }, news)
+            (Wanted { list: desk.loaded.then(|| desk.list.clone()), looking: looked, open }, news && looked)
         }))
     }
 
@@ -351,7 +385,7 @@ impl ComputerChats {
     pub fn look(&self, member: i64, has: &Has, opened: Option<&Opened>, now: i64) -> Value {
         self.with(member, now, |desk| {
             desk.looked_until = now + LOOKING_SECONDS;
-            let state = if desk.seen == 0 || now - desk.seen > AWAY_SECONDS { "away" } else if !desk.knows { "old" } else if !desk.shown { "hidden" } else { "connected" };
+            let state = if desk.seen == 0 || now - desk.seen > AWAY_SECONDS { "away" } else if !desk.knows { "old" } else if !desk.shown { "hidden" } else if desk.silent { "silent" } else { "connected" };
             let same = has.list.as_deref() == Some(desk.list.as_str()) && has.seen <= desk.counter;
             let since = if same { has.seen } else { 0 };
             let mut chats: Vec<&Chat> = desk.chats.values().filter(|row| row.0 > since).filter_map(|row| row.1.as_ref()).collect();
@@ -359,7 +393,7 @@ impl ComputerChats {
             let gone: Vec<&String> = desk.chats.iter().filter(|(_, row)| same && row.0 > since && row.1.is_none()).map(|(key, _)| key).collect();
             let mut out = json!({
                 "state": state, "lastSeenMillis": (desk.seen > 0).then_some(desk.seen * 1000),
-                "list": {"id": desk.list, "seen": desk.counter, "whole": !same, "loaded": desk.loaded, "chats": chats, "gone": gone, "away": desk.away},
+                "list": {"id": desk.list, "seen": desk.counter, "whole": !same, "loaded": desk.loaded, "chats": chats, "gone": gone, "away": desk.away, "more": desk.more},
             });
             // Only what is on the list can be opened, so a page cannot make the computer read anything else.
             let Some(opened) = opened else { return out };
@@ -373,13 +407,13 @@ impl ComputerChats {
             }
             let open = desk.open.entry(opened.key.clone()).or_insert_with(|| Open::new(now));
             open.until = now + LOOKING_SECONDS;
-            open.wants_earlier |= opened.earlier && open.earlier && !open.full();
+            open.wants_earlier |= opened.earlier && open.earlier && !open.full;
             let same = opened.reading.as_deref() == Some(open.id.as_str()) && opened.seen <= open.counter;
             let since = if same { opened.seen } else { 0 };
             let messages: Vec<&Message> = open.messages.values().filter(|row| row.0 > since).map(|row| &row.1).collect();
             out["chat"] = json!({
                 "key": opened.key, "gone": false, "reading": open.id, "seen": open.counter, "whole": !same, "loaded": open.loaded, "messages": messages,
-                "earlier": open.earlier, "full": open.full(), "loadingEarlier": open.wants_earlier, "question": open.question, "trouble": open.trouble,
+                "earlier": open.earlier, "full": open.full, "loadingEarlier": open.wants_earlier, "question": open.question, "trouble": open.trouble,
             });
             out
         })
@@ -465,6 +499,40 @@ mod tests {
     }
 
     #[test]
+    fn news_for_a_chat_that_was_opened_anew_waits_for_its_first_words() {
+        let desk = ComputerChats::default();
+        desk.bring(1, names(None, vec![chat("a", "Beans")], vec![]), 10).unwrap();
+        desk.look(1, &Has::default(), Some(&open("a")), 10);
+        desk.bring(1, page("a", vec![(41, "News")], None), 11).unwrap();
+        assert_eq!(desk.look(1, &Has::default(), Some(&open("a")), 11)["chat"]["loaded"], false);
+        // A chat that cannot be read has no words, and is not an empty one.
+        let trouble = json!({"shown": true, "names": null, "pages": [{"key": "a", "messages": [], "earlier": null, "question": null, "trouble": "no_answer"}]});
+        desk.bring(1, serde_json::from_value(trouble).unwrap(), 11).unwrap();
+        let out = desk.look(1, &Has::default(), Some(&open("a")), 11);
+        assert_eq!((&out["chat"]["loaded"], &out["chat"]["trouble"]), (&json!(false), &json!("no_answer")));
+        let (wanted, _) = desk.bring(1, page("a", vec![(1, "Seeds"), (41, "News")], Some(false)), 12).unwrap();
+        assert_eq!(wanted.open[0].after, Some(41));
+        assert_eq!(desk.look(1, &Has::default(), Some(&open("a")), 12)["chat"]["messages"].as_array().unwrap().len(), 2);
+        // Put away meanwhile: its text goes with its name.
+        assert!(desk.bring(1, names(None, vec![], vec![]), 13).unwrap().0.open.is_empty());
+    }
+
+    #[test]
+    fn who_looks_hears_that_chats_were_hidden_and_a_pause_leaves_none() {
+        let desk = ComputerChats::default();
+        let hidden = || serde_json::from_value::<Brought>(json!({"shown": false, "names": null})).unwrap();
+        desk.bring(1, names(None, vec![chat("a", "Beans")], vec![]), 10).unwrap();
+        desk.look(1, &Has::default(), None, 10);
+        assert!(desk.bring(1, hidden(), 11).unwrap().1);
+        assert!(!desk.bring(1, hidden(), 12).unwrap().1);
+        desk.bring(1, names(None, vec![chat("a", "Beans")], vec![]), 13).unwrap();
+        desk.pause(1, 14);
+        assert_eq!(desk.look(1, &Has::default(), None, 14)["list"]["chats"], json!([]));
+        assert!(desk.bring(1, serde_json::from_value(json!({"shown": true, "silent": true, "names": null})).unwrap(), 15).unwrap().1);
+        assert_eq!(desk.look(1, &Has::default(), None, 15)["state"], "silent");
+    }
+
+    #[test]
     fn only_a_chat_of_the_list_can_be_opened_and_hiding_them_takes_all_away() {
         let desk = ComputerChats::default();
         desk.bring(1, names(None, vec![chat("a", "Beans")], vec![]), 10).unwrap();
@@ -489,7 +557,7 @@ mod tests {
         let out = desk.look(1, &Has::default(), Some(&open("a")), 10);
         let rows = out["chat"]["messages"].as_array().unwrap();
         assert!(rows.len() <= MAX_MESSAGES && rows.last().unwrap()["position"] == 999);
-        assert_eq!(out["chat"]["earlier"], true);
+        assert_eq!((&out["chat"]["earlier"], &out["chat"]["full"]), (&json!(true), &json!(true)), "the rest is in T3 Code only");
         let mut long = page("a", vec![(1_000, "x")], None);
         long.pages[0].messages[0].text = "ä".repeat(MAX_TEXT + 1);
         desk.bring(1, long, 10).unwrap();

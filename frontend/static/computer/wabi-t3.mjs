@@ -93,10 +93,11 @@ export class Door {
 		save(this.state);
 	}
 	async rpc(method, params, again = true) {
+		const { session } = this; // Two calls can be on their way when T3 Code starts anew.
 		if (this.at.refresh && this.at.until < Date.now() + 60_000) await this.refresh();
 		const response = await fetch(this.at.url, {
 			method: 'POST', redirect: 'error', signal: AbortSignal.timeout(60_000),
-			headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${this.at.access}`, 'MCP-Protocol-Version': '2025-06-18', ...(this.session ? { 'Mcp-Session-Id': this.session } : {}) },
+			headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: `Bearer ${this.at.access}`, 'MCP-Protocol-Version': '2025-06-18', ...(session ? { 'Mcp-Session-Id': session } : {}) },
 			body: JSON.stringify({ jsonrpc: '2.0', ...(method.startsWith('notifications/') ? {} : { id: randomUUID() }), method, params }),
 		});
 		if (response.status === 401) {
@@ -104,7 +105,7 @@ export class Door {
 			await this.refresh();
 			return this.rpc(method, params, false);
 		}
-		if (response.status === 404 && this.session) { this.session = null; this.open = false; throw new Error(`${this.name} was restarted`); }
+		if (response.status === 404 && session) { if (this.session === session) { this.session = null; this.open = false; } throw new Error(`${this.name} was restarted`); }
 		if (response.status === 404) throw new SignedOut(`The connection at ${this.name} was removed. Run: ${RUN} setup`);
 		if (!response.ok) throw new Error(`${this.name} answered ${response.status}`);
 		this.session = response.headers.get('mcp-session-id') ?? this.session;

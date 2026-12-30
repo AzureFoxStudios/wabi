@@ -7081,7 +7081,14 @@
     "answer_t3": "Answer it in T3 Code.",
     "read_only": "Only to read for now. You write in T3 Code.",
     "readable": "Server-readable",
-    "readable_rest": "while it's open · not saved in Wabi"
+    "readable_rest": "while it's open · not saved in Wabi",
+    "silent_title": "T3 Code doesn't answer",
+    "silent_text": "Your computer is on, but T3 Code isn't open there. The chats come by themselves once it is.",
+    "more": "{count} more are in T3 Code.",
+    "asks_permission": "It wants permission to do something.",
+    "asks_elsewhere": "It asks something that only T3 Code can show.",
+    "trouble_refused": "T3 Code didn't give this chat.",
+    "trouble_no_answer": "No answer from the computer this chat is on. Trying again."
   },
   "dm_hub": {
     "and_more": " and {count} more",

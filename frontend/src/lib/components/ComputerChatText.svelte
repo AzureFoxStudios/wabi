@@ -32,6 +32,8 @@
 			});
 		});
 	});
+	/** What the computer says in a word of its own, in the person's language. */
+	const asks = (words: string) => words === '?permission' || words === '?elsewhere' ? $_(`computer_chats.asks_${words.slice(1)}`) : words;
 	const who = (message: ChatMessage) => message.who === 'person' ? $_('computer_chats.you') : message.who === 'other' ? $_('computer_chats.someone') : limitName(chat?.by ?? '') || 'AI';
 	const at = (millis: number) => {
 		if (!millis) return '';
@@ -60,7 +62,7 @@
 			{#if text?.gone}
 				<p class="note">{$_('computer_chats.gone')}</p>
 			{:else if !text?.loaded}
-				<p class="note" role="status">{$_('computer_chats.loading')}</p>
+				{#if !text?.trouble}<p class="note" role="status">{$_($computerData.state === 'connected' || $computerData.list.id === null && $computerData.state === 'away' ? 'computer_chats.loading' : `computer_chats.${$computerData.state}_title`)}</p>{/if}
 			{:else}
 				{#if text.earlier && text.full}
 					<p class="note">{$_('computer_chats.earlier_t3')}</p>
@@ -79,12 +81,12 @@
 				{#if text.question}
 					<div class="asks" role="note">
 						<p class="who"><b>{$_('computer_chats.asks')}</b></p>
-						<p class="words">{text.question}</p>
+						<p class="words">{asks(text.question)}</p>
 						<p class="note">{$_('computer_chats.answer_t3')}</p>
 					</div>
 				{/if}
 			{/if}
-			{#if text?.trouble}<p class="note" role="status">{text.trouble}</p>{/if}
+			{#if text?.trouble}<p class="note" role="status">{$_(text.trouble === 'refused' ? 'computer_chats.trouble_refused' : 'computer_chats.trouble_no_answer')}</p>{/if}
 		</div>
 	</div>
 
