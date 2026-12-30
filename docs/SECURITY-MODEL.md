@@ -1933,8 +1933,11 @@ A defensive security review of wabi-server/socket.io/addons/Tauri was conducted
   in `socketio/media_reactions_signaling.rs`): its file name, size, the
   sender's account and name, and the connection details with network
   addresses go only to the recipient's account room `user-<id>`, which staff
-  cannot join. The app puts the file name into the offer only when the server
-  can read that chat anyway; in every other private chat the offer says `file`,
+  cannot join. So the recipient's app gets the sender's addresses with the
+  offer, before they have answered; the sender's app gets theirs only with the
+  yes. The app puts the file name into the offer only when the server
+  can read that chat anyway, and where somebody had to choose that, only when
+  the sender has chosen it too; in every other private chat the offer says `file`,
   and the name goes from device to device with the file. The server does not
   store them, list them, or show them to
   staff in the app; the test reads the decoded WabiDB event log and scans
