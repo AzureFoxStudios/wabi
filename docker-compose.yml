@@ -96,7 +96,9 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
-      start_period: 10s
+      # The first start after an update may move all data into the database first.
+      # It counts as healthy as soon as it answers.
+      start_period: 5m
     # A stop lets a Lore change that runs end (up to 60 s) and closes the
     # database. It is usually over in a second.
     stop_grace_period: 90s

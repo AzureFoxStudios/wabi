@@ -324,6 +324,9 @@ pub fn snapshot(data: &Path, destination: &Path) -> Result<()> {
                 ));
             }
         }
+        if !has_a_database(data) {
+            return Err("Cannot snapshot: the database (wabidb/wabi.sqlite3) is missing or empty. Keep the snapshots you have".into());
+        }
         lease.verify()?;
         let manifest = Manifest { version: 1, files };
         write_private(
@@ -336,6 +339,11 @@ pub fn snapshot(data: &Path, destination: &Path) -> Result<()> {
         let _ = fs::remove_dir_all(destination);
     }
     result
+}
+/// The manifest is what versions from before the database had.
+fn has_a_database(data: &Path) -> bool {
+    let length = |name: &str| fs::metadata(data.join("wabidb").join(name)).map_or(0, |found| found.len());
+    length("wabi.sqlite3") > 0 || length("storage-manifest.json") > 0
 }
 fn verified_manifest(snapshot: &Path) -> Result<Manifest> {
     let metadata =
@@ -675,6 +683,7 @@ mod tests {
             private_dir(&data.join("wabidb")).unwrap();
             write_private(&data.join("jwt_secret"), b"jwt-identity").unwrap();
             write_private(&data.join("wabidb/root_key"), b"root-identity").unwrap();
+            write_private(&data.join("wabidb/storage-manifest.json"), b"{}").unwrap();
             data
         }
     }
@@ -956,6 +965,24 @@ mod tests {
             }
         }
         assert!(!t.0.join("restore/wabidb/before-sqlite").exists());
+    }
+    /// It would look like every other snapshot, and one of the good ones would be
+    /// deleted for it.
+    #[test]
+    fn there_is_no_backup_of_a_server_without_its_database() {
+        let t = Temporary::new();
+        let data = t.data();
+        for name in ["storage-manifest.json", "wabi.sqlite3"] {
+            let _ = fs::remove_file(data.join("wabidb").join(name));
+        }
+        for empty in [false, true] {
+            if empty {
+                fs::write(data.join("wabidb/wabi.sqlite3"), b"").unwrap();
+            }
+            let backup = t.0.join("1");
+            assert!(snapshot(&data, &backup).unwrap_err().contains("wabi.sqlite3"));
+            assert!(!backup.exists());
+        }
     }
     #[test]
     fn older_v1_publication_lock_entries_are_readable_but_not_restored() {

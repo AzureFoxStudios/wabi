@@ -335,7 +335,7 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
             .map_err(|e| e.to_string())?;
     }
     let output = child.output().ok_or("Authority output pipe unavailable")?;
-    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (tx, mut rx) = tokio::sync::oneshot::channel();
     std::thread::Builder::new()
         .name("wabi-host-address".into())
         .spawn(move || {
@@ -360,9 +360,19 @@ async fn start_inner(app: &tauri::AppHandle, host: &mut Host, lan: bool) -> Resu
     host.lan = lan;
     host.bootstrap_token = Some(bootstrap_token);
     let result: Result<()> = async {
-        let value = tokio::time::timeout(Duration::from_secs(60), rx).await
-            .map_err(|_| "Authority startup timed out; inspect hosting/logs".to_string())?
-            .map_err(|_| "Authority stopped during startup. The port may be occupied, data locked, or recovery may have failed; inspect hosting/logs.".to_string())?;
+        // The first start after an update may move the data into the database. That
+        // takes as long as it takes; its file is there meanwhile.
+        let move_goes_on = root.join("data/wabidb/wabi.sqlite3.new");
+        let mut since = tokio::time::Instant::now();
+        let value = loop {
+            match tokio::time::timeout(Duration::from_secs(1), &mut rx).await {
+                Ok(answer) => break answer
+                    .map_err(|_| "Authority stopped during startup. The port may be occupied, data locked, or recovery may have failed; inspect hosting/logs.".to_string())?,
+                Err(_) if move_goes_on.exists() => since = tokio::time::Instant::now(),
+                Err(_) if since.elapsed() >= Duration::from_secs(60) => return Err("Authority startup timed out; inspect hosting/logs".to_string()),
+                Err(_) => {}
+            }
+        };
         let address: SocketAddr = value.parse().map_err(|_| "Invalid Authority listener record".to_string())?;
         let expected = if lan { "0.0.0.0" } else { "127.0.0.1" };
         if address.ip().to_string() != expected || address.port() == 0 || (port != 0 && port != address.port()) { return Err("Authority did not honor its requested listener".into()); }
