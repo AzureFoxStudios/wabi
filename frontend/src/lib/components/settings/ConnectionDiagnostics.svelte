@@ -7,7 +7,8 @@
 	 */
 	import { onMount } from 'svelte';
 	import { activeServerUrl } from '$lib/serverUrl';
-	import { callTransportState, spatialAudioRuntimeStatus } from '$lib/calling';
+	import { spatialAudioRuntimeStatus } from '$lib/calling';
+	import { CALL_ROUTE_LABELS, lastCallRoute } from '$lib/callRoute';
 	import { loadEffectiveMediaSettingsSnapshot, getBoosterRelayRequestedMode, getBoosterRelayEffectiveMode, type ServerMediaRuntimeResponse } from '$lib/mediaRuntime';
 
 	let mediaRuntimeSnapshot = $state<ServerMediaRuntimeResponse | null>(null);
@@ -36,15 +37,7 @@
 		};
 	});
 
-	const routeWord = $derived(
-		$callTransportState.checkedAt === null
-			? $_('conn_diag.no_call')
-			: $callTransportState.activeTransport === 'wabidb'
-			? $_('calls.route_server')
-			: $callTransportState.activeTransport === 'p2p'
-				? $_('calls.route_direct')
-					: $_('conn_diag.media_server_route')
-	);
+	const routeWord = $derived($_($lastCallRoute ? CALL_ROUTE_LABELS[$lastCallRoute] : 'conn_diag.no_call'));
 
 	/** Plain words for why spatial audio is not running; never the raw reason code. */
 	const SPATIAL_REASONS: Record<string, string> = {

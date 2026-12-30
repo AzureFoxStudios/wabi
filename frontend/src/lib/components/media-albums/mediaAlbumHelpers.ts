@@ -126,12 +126,13 @@ export function resolveAlbumAssetUrl(attachmentUrl: string): string {
 
 export function isImageAlbumItem(item: MediaAlbumItem): boolean {
 	const mime = (item.attachmentMime || '').toLowerCase();
-	return mime.startsWith('image/') || /\.(avif|bmp|gif|heic|jpe?g|png|svg|webp)$/i.test(item.attachmentName);
+	// The type decides where there is one: a title can end like a file name of another kind.
+	return mime.startsWith('image/') || !mime.startsWith('video/') && /\.(avif|bmp|gif|heic|jpe?g|png|svg|webp)$/i.test(item.attachmentName);
 }
 
 export function isVideoAlbumItem(item: MediaAlbumItem): boolean {
 	const mime = (item.attachmentMime || '').toLowerCase();
-	return mime.startsWith('video/') || /\.(m4v|mov|mp4|ogv|webm)$/i.test(item.attachmentName);
+	return mime.startsWith('video/') || !mime.startsWith('image/') && /\.(m4v|mov|mp4|ogv|webm)$/i.test(item.attachmentName);
 }
 
 export function albumItemKindLabel(item: MediaAlbumItem): string {

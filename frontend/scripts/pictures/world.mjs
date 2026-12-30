@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { personOnline } from '../history-pages.mjs';
-import { CARDS, CHAT, DRAWINGS, IN_THE_LOUD_ROOM, PAGES, PEOPLE, PRIVATE, ROOMS, SERVER, THREADS, WORKS } from './night-crew.mjs';
+import * as crew from './night-crew.mjs';
+
+const { DRAWINGS, PEOPLE, SERVER } = crew;
 
 // Every picture is taken in the evening: the browser stands where it is nine now. Nothing pretends to be another time.
 const hours = (21 - new Date().getUTCHours() + 36) % 24 - 12;
@@ -25,26 +27,27 @@ const inTime = (answer, what) => {
 
 const file = (path) => readFile(new URL(path, import.meta.url));
 
-/** The faces: squares cut out of our own drawings. */
-async function faces(browser) {
-	const context = await browser.newContext(), page = await context.newPage(), found = {};
-	for (const [who, { face }] of Object.entries(PEOPLE)) {
-		if (!face) continue;
-		const [path, square, behind] = face;
-		const picture = await page.evaluate(async ({ source, square, behind }) => {
-			const image = new Image();
-			image.src = source;
-			await image.decode();
-			const canvas = Object.assign(document.createElement('canvas'), { width: 256, height: 256 }), paper = canvas.getContext('2d');
+/** Draws in the browser, on a page of its own: a square cut out of one of our drawings, or the drawing as a pencil sketch. */
+async function easel(browser) {
+	const context = await browser.newContext(), page = await context.newPage();
+	const draw = async (path, how) => Buffer.from(await page.evaluate(async ({ source, square, behind, sketch }) => {
+		const image = new Image();
+		image.src = source;
+		await image.decode();
+		const [x, y, side] = square ?? [0, 0, image.naturalWidth], whole = sketch ? { width: image.naturalWidth, height: image.naturalHeight } : { width: 256, height: 256 };
+		const canvas = Object.assign(document.createElement('canvas'), whole), paper = canvas.getContext('2d');
+		if (sketch) {
+			// Grey, then lighter by its own blurred negative: what stays are the lines.
+			for (const [filter, over] of [['grayscale(1)', 'source-over'], ['grayscale(1) invert(1) blur(5px)', 'color-dodge']]) { Object.assign(paper, { filter, globalCompositeOperation: over }); paper.drawImage(image, 0, 0); }
+			Object.assign(paper, { filter: 'none', globalCompositeOperation: 'multiply', fillStyle: '#efe6d2' });
+			paper.fillRect(0, 0, canvas.width, canvas.height);
+		} else {
 			if (behind) { paper.fillStyle = behind; paper.fillRect(0, 0, 256, 256); }
-			const [x, y, side] = square ?? [0, 0, image.naturalWidth];
 			paper.drawImage(image, x, y, side, side, 0, 0, 256, 256);
-			return canvas.toDataURL('image/webp', 0.92).split(',')[1];
-		}, { source: `data:image/webp;base64,${(await file(path)).toString('base64')}`, square, behind });
-		found[who] = Buffer.from(picture, 'base64');
-	}
-	await context.close();
-	return found;
+		}
+		return canvas.toDataURL('image/webp', 0.92).split(',')[1];
+	}, { source: `data:image/webp;base64,${(await file(path)).toString('base64')}`, ...how }), 'base64');
+	return { draw, close: () => context.close() };
 }
 
 /**
@@ -57,7 +60,10 @@ export async function fillWorld({ api, server, browser }) {
 	const idOf = (room) => rooms[room] ?? chats[room] ?? room;
 
 	const ask = async (path, who, body, method = body === undefined ? 'GET' : 'POST') => {
-		const answer = await api(path, { token: people[who].token, body, method });
+		const send = () => api(path, { token: people[who].token, body, method });
+		let answer = await send();
+		// A sign-in lasts 15 minutes, a tour takes longer.
+		if (answer.status === 401) { Object.assign(people[who], await api.signIn(people[who].name)); answer = await send(); }
 		assert(answer.status < 300, `${method} ${path} as ${who}: ${answer.status} ${JSON.stringify(answer.body)}`);
 		return answer.body;
 	};
@@ -107,7 +113,8 @@ export async function fillWorld({ api, server, browser }) {
 	await ask(looks, owner, { ...defaults, ...config, ...SERVER });
 
 	// Nobody is new here: the welcome page is done with.
-	const pictures = await faces(browser);
+	const desk = await easel(browser), pictures = {};
+	for (const [who, { face }] of Object.entries(PEOPLE)) if (face) pictures[who] = await desk.draw(face[0], { square: face[1], behind: face[2] });
 	await Promise.all(everyone.map(async (who) => {
 		const { name, color, status: statusMessage, bio } = PEOPLE[who];
 		await ask('/server-center/reception/complete', who, {});
@@ -121,7 +128,7 @@ export async function fillWorld({ api, server, browser }) {
 		await tell(who, 'update-profile', { color, statusMessage, bio, ...face }, 'profile-updated', 'profile-update-failed');
 	}));
 
-	for (const [name, channel_type, description, folder] of ROOMS) {
+	for (const [name, channel_type, description, folder] of crew.ROOMS) {
 		const { id } = await ask('/channels', owner, { name, channel_type, description, ...(folder ? { parent_id: folders[folder] } : {}) });
 		if (channel_type === 'category') { folders[name] = id; continue; }
 		rooms[name] = id;
@@ -129,33 +136,88 @@ export async function fillWorld({ api, server, browser }) {
 	}
 	await tell(owner, 'assign-role', { targetUserId: people.nora.id, roleName: 'moderator' }, 'assign-role-success', 'assign-role-error');
 
-	for (const [title, status, due, who, priority, more] of CARDS) await card(title, { status, due, who, priority, ...more });
+	const cards = {};
+	for (const [title, status, due, who, priority, more] of crew.CARDS) cards[title] = await card(title, { status, due, who, priority, ...more });
 
-	const pages = {};
-	for (const [orderIndex, [title, body, under]] of PAGES.entries()) {
-		({ pageId: pages[title] } = await ask(`/wiki/${rooms.handbook}/pages`, 'nora', { title, body, orderIndex, ...(under ? { parentPageId: pages[under] } : {}) }));
-	}
-
-	const forum = `/forum/${rooms['bug-hunt']}/threads`;
-	for (const { who, title, body, category, tags = [], up, replies } of THREADS) {
-		const { post_id: thread } = await ask(forum, who, { title, body, category, tags });
-		const votes = async (post, fans = []) => { for (const fan of fans) await ask(`${forum}/${thread}/posts/${post}/vote`, fan, { direction: 'up' }); };
-		await votes(thread, up);
-		for (const [by, text, more = {}] of replies) {
-			const { post_id: reply } = await ask(`${forum}/${thread}/posts`, by, { body: text });
-			await votes(reply, more.up);
-			if (more.solves) await ask(`${forum}/${thread}/posts/${reply}/solution`, who, {});
+	const wiki = async (room, who, list) => {
+		const pages = {};
+		for (const [orderIndex, [title, body, under]] of list.entries()) {
+			({ pageId: pages[title] } = await ask(`/wiki/${rooms[room]}/pages`, who, { title, body, orderIndex, ...(under ? { parentPageId: pages[under] } : {}) }));
 		}
-	}
+	};
+	const forum = async (room, threads) => {
+		const top = `/forum/${rooms[room]}/threads`;
+		for (const { who, title, body, category, tags = [], up, replies } of threads) {
+			const { post_id: thread } = await ask(top, who, { title, body, category, tags });
+			const votes = async (post, fans = []) => { for (const fan of fans) await ask(`${top}/${thread}/posts/${post}/vote`, fan, { direction: 'up' }); };
+			await votes(thread, up);
+			for (const [by, text, more = {}] of replies) {
+				const { post_id: reply } = await ask(`${top}/${thread}/posts`, by, { body: text });
+				await votes(reply, more.up);
+				if (more.solves) await ask(`${top}/${thread}/posts/${reply}/solution`, who, {});
+			}
+		}
+	};
+	const gallery = async (room, works) => {
+		const { album } = await ask('/albums', 'sofia', { scopeType: 'channel', scopeId: rooms[room], name: room });
+		for (const [name, caption, who] of works) {
+			const { fileUrl, fileName, fileSize } = await drawing(who, room, name, true);
+			await ask(`/albums/${album.id}/items`, who, { attachmentUrl: fileUrl, attachmentName: fileName, attachmentSize: fileSize, attachmentMime: 'image/webp', caption });
+		}
+	};
+	await wiki('handbook', 'nora', crew.PAGES);
+	await forum('bug-hunt', crew.THREADS);
+	await gallery('sketches', crew.WORKS);
+	await wiki('Driftwood', 'jun', crew.PROJECT_PAGES);
+	await forum('Driftwood', crew.PROJECT_THREADS);
+	await gallery('Driftwood', crew.PROJECT_WORKS);
 
-	const { album } = await ask('/albums', 'sofia', { scopeType: 'channel', scopeId: rooms.sketches, name: 'sketches' });
-	for (const [name, caption, who] of WORKS) {
-		const { fileUrl, fileName, fileSize } = await drawing(who, 'sketches', name, true);
-		await ask(`/albums/${album.id}/items`, who, { attachmentUrl: fileUrl, attachmentName: fileName, attachmentSize: fileSize, attachmentMime: 'image/webp', caption });
+	const project = `/projects/${rooms.Driftwood}`, make = (what, who, body) => ask(`${project}/${what}`, who, { operationId: randomUUID(), ...body });
+	for (const [question, answer, reason, who, open] of crew.DECISIONS) await make('decisions', who, { question, answer, reason, approve: !open });
+	for (const { who, drawing: name, card: about, checks, says, ...work } of crew.REVIEWS) {
+		const [fileName, path] = DRAWINGS[name] ?? [];
+		const items = name ? [
+			{ label: 'Sketch', role: 'before', link: (await upload(who, 'Driftwood', `sketch-of-${fileName}`, await desk.draw(path, { sketch: true }))).fileUrl },
+			{ label: 'Finished', role: 'after', link: (await drawing(who, 'Driftwood', name)).fileUrl }
+		] : [];
+		let { reviewId, revision } = await make('reviews', who, { ...work, items, checks: checks.map(([name, result, note]) => ({ name, result, note })), taskId: cards[about]?.taskId });
+		for (const [by, verdict, note] of says) ({ revision } = await ask(`${project}/reviews/${reviewId}/verdicts`, by, { expectedRevision: revision, verdict, note }));
 	}
+	await desk.close();
+	for (const [name, trigger, card] of crew.AUTOMATIONS) await make('automations', owner, { name, trigger: { ...trigger, ...(trigger.weekdays ? { utcOffsetMinutes: hours * 60 } : {}) }, card: { description: '', ...card }, turnOn: true });
+	for (const [who, state, title, note] of crew.AT_WORK) await ask(`${project}/workroom/me`, who, { state, note, ...(title ? { taskId: cards[title].taskId } : { freeFor: 1 }) });
+	const { who: tired, to, card: given, ...offer } = crew.HANDOVER;
+	await make('handovers', tired, { ...offer, taskId: cards[given].taskId, toUserId: people[to].id });
+
+	// The AI has a key of its own. It takes a card that is nobody's.
+	const proof = { 'X-Stepup-Token': await api.stepup(people[owner].token) };
+	const asOwner = async (path, body) => { const answer = await api(path, { token: people[owner].token, headers: proof, body }); assert(answer.status < 300, `${path}: ${answer.status} ${JSON.stringify(answer.body)}`); return answer.body; };
+	const { botUserId, botToken } = await asOwner('/bot/create', { username: crew.HELPER.name });
+	await asOwner('/bot/project-access', { botUserId, channelId: rooms.Driftwood, allow: true });
+	const asHelper = async (path, body) => { const answer = await api(`${project}${path}`, { headers: { Authorization: `Bot ${botToken}` }, body }); assert(answer.status < 300, `${path}: ${answer.status} ${JSON.stringify(answer.body)}`); };
+	const { taskId, revision } = await card(crew.HELPER.card, { by: 'iris' });
+	await asHelper(`/tasks/${taskId}/claim`, { expectedRevision: revision });
+	await asHelper('/workroom/me', { state: 'working', taskId, note: crew.HELPER.note });
+
+	const now = Date.now(), boardId = `channel:${rooms.Driftwood}`, layerId = 'layer-default', by = people.iris.id;
+	await ask(`/whiteboard/boards/${encodeURIComponent(boardId)}/document`, 'iris', {
+		boardId, version: 0, updatedAt: now, activeLayerId: layerId, viewport: { x: 0, y: 0, zoom: 1 }, canvasBgColor: '#f7f4ec', meta: { updatedAt: now, updatedBy: by },
+		layers: [{ id: layerId, name: 'Main', kind: 'content', visible: true, locked: false, opacity: 1, order: 0, createdAt: now, updatedAt: now, blendMode: 'source-over', mode: 'vector' }],
+		elements: crew.BOARD.map(([type, [x, y, width, height], look], zIndex) => ({ id: randomUUID(), type, x, y, width, height, zIndex, layerId, rotation: 0, opacity: 1, strokeColor: '#111111', strokeWidth: 4, fillColor: 'transparent', createdBy: String(by), updatedAt: now, locked: false, ...look }))
+	}, 'PUT');
+
+	const { rules } = await ask('/server-center/rules', owner, { text: crew.RULES, requireAckBeforePosting: false, materialChange: true }, 'PUT');
+	await Promise.all(everyone.map((who) => ask('/server-center/rules/ack', who, { revision: rules.revision })));
+	const roles = '/server-center/community-roles', roleId = (role) => `community-${role}`;
+	await ask(roles, owner, { expectedRevision: (await ask(roles, owner)).revision, roles: crew.ROLES.map(([id, name, description]) => ({ id: roleId(id), name, description, selfAssignable: true })) }, 'PUT');
+	for (const [who, has] of Object.entries(crew.HAS_ROLES)) await ask(`/server-center/members/${people[who].id}/roles`, owner, { roleIds: has.map(roleId) }, 'PUT');
+
+	const { of: him, yes, asks } = crew.FRIENDS;
+	for (const who of [...yes, asks]) await ask('/friends/requests', who, { user_id: people[him].id });
+	for (const request of (await ask('/friends', him)).incoming) if (yes.some((who) => people[who].id === request.user_id)) await ask(`/friends/requests/${request.id}/accept`, him, null);
 
 	// A chat that a script writes is one the server can read. Everybody in it has to agree to that first.
-	for (const { with: others, name, lines } of PRIVATE) {
+	for (const { with: others, name, lines } of crew.PRIVATE) {
 		const targets = others.map((who) => `user-${people[who].id}`);
 		const { channelId } = name
 			? await tell('theo', 'create-group', { groupName: name, userIds: targets }, 'group-created', 'group-error')
@@ -165,15 +227,63 @@ export async function fillWorld({ api, server, browser }) {
 		for (const [who, text] of lines) await say(who, channelId, text);
 	}
 
-	for (const [room, lines] of Object.entries(CHAT)) {
+	for (const [room, lines] of Object.entries(crew.CHAT)) {
 		for (const [who, text, { file: one, files = one ? [one] : [], ...more } = {}] of lines) {
 			await say(who, room, text, { ...more, files: await Promise.all(files.map((name) => drawing(who, room, name))) });
 		}
 	}
-	for (const who of IN_THE_LOUD_ROOM) await tell(who, 'voice-channel-join', { channelId: rooms['Loud Room'], muted: false, deafened: false }, 'voice-channel-admitted', 'voice-channel-error');
-	for (const [who, { away, gone }] of Object.entries(PEOPLE)) {
-		if (away) online[who].socket.emit('set-presence', { presence: 'away' });
-		if (gone) online[who].socket.disconnect();
+	const { who: upset, room, about, ...report } = crew.REPORT;
+	await ask('/server-center/reports', upset, { ...report, channelId: rooms[room], messageId: said[about] });
+	/** Where everybody is while the pictures are taken. */
+	const takeSeat = async (who) => {
+		if (crew.IN_THE_LOUD_ROOM.includes(who)) await tell(who, 'voice-channel-join', { channelId: rooms['Loud Room'], muted: false, deafened: false }, 'voice-channel-admitted', 'voice-channel-error');
+		if (PEOPLE[who].away) online[who].socket.emit('set-presence', { presence: 'away' });
+	};
+	for (const who of everyone) {
+		const { socket } = online[who];
+		await takeSeat(who);
+		if (PEOPLE[who].gone) { socket.disconnect(); continue; }
+		// A sign-in lasts 15 minutes and a tour takes longer. Then the server hangs up, and they sign in again and sit down where they were.
+		socket.on('disconnect', async (reason) => {
+			if (reason === 'io client disconnect') return;
+			try {
+				socket.disconnect(); // no attempts with the old sign-in
+				Object.assign(people[who], await api.signIn(PEOPLE[who].name)); // the old renewal goes with the old sign-in
+				socket.auth = { token: people[who].token };
+				const back = new Promise((resolve) => socket.once('init', resolve));
+				socket.once('connect', () => socket.emit('join', PEOPLE[who].name));
+				socket.connect();
+				await back;
+				await takeSeat(who);
+			} catch { /* the server has stopped */ }
+		});
 	}
 	return { people, rooms, chats, online, ask, tell, say, card, upload, drawing, day };
+}
+
+/**
+ * Notes and the planner live in the browser of whoever writes them, not on the server. This puts Theo's there,
+ * once for each browser, when one of the two is opened.
+ */
+export async function fillOwnThings(page) {
+	const at = (days, hour) => day(days).getTime() + (hour - 12) * 3_600_000;
+	await page.evaluate(async ({ notes, scratch, events, tasks, diary }) => {
+		const mark = 'wabi-pictures:own-things';
+		if (localStorage.getItem(mark)) return;
+		localStorage.setItem(mark, '1');
+		const [{ LocalNotebook }, { captureNotebookOwner }, planner, { flushBusinessStorage }] = await Promise.all([import('/src/lib/notes/db.ts'), import('/src/lib/notes/scope.ts'), import('/src/lib/business/store.ts'), import('/src/lib/business/deviceStorage.ts')]);
+		const book = new LocalNotebook(await captureNotebookOwner());
+		for (const [title, text, pinned = false] of notes) { const note = await book.create(title, text); if (pinned) await book.save(note.id, note.revision, { pinned }); }
+		const pad = await book.getScratchpad();
+		await book.save(pad.id, pad.revision, { text: scratch });
+		for (const event of events) planner.addCalendarEvent(event);
+		for (const task of tasks) planner.addTodo(task);
+		for (const entry of diary) planner.addDiaryEntry(entry);
+		await flushBusinessStorage();
+	}, {
+		notes: crew.NOTES, scratch: crew.SCRATCH,
+		events: crew.EVENTS.map(([days, from, to, title, color, weekly]) => ({ title, startDate: at(days, from), endDate: at(days, to), allDay: false, color, createdBy: 'theo', ...(weekly ? { recurring: { frequency: 'weekly', interval: 1 } } : {}) })),
+		tasks: crew.TASKS.map(([title, status, days, priority]) => ({ title, status, priority, createdBy: 'theo', ...(days === null ? {} : { dueDate: at(days, 12) }) })),
+		diary: crew.DIARY.map(([days, mood, content]) => ({ date: at(days, 22), mood, content, createdBy: 'theo', isPrivate: true }))
+	});
 }

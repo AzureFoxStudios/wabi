@@ -12,6 +12,7 @@ mock.module('$lib/wabidb', () => ({ getWabiDB: () => null }));
 mock.module('./api', () => ({ createChannelApi: async () => null, deleteChannelApi: async () => {} }));
 
 const { clearAuthSession, setAuthToken } = await import('./authSession');
+const { getServerUrl } = await import('./serverUrl');
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
 
@@ -43,6 +44,16 @@ test('so are the project files and the names of files that were sent', async () 
 	incomingFileOffers.set([{ fileName: 'secret.txt' } as never]);
 	clearAuthSession();
 	expect([get(lore.loreRepo), get(lore.loreFiles), get(lore.loreFileDiff), get(transferHistory), get(incomingFileOffers)]).toEqual([null, [], null, [], []]);
+});
+
+test('and the pictures that wait for a whiteboard', async () => {
+	const { openWhiteboardSurface, queueWhiteboardImport, whiteboardPendingImports, whiteboardSurfaces } = await import('./whiteboard/whiteboardSurface');
+	openWhiteboardSurface('dm-user-1-user-2');
+	queueWhiteboardImport('dm-user-1-user-2', new File(['screen'], 'screen.png'), 'capture');
+	clearAuthSession('https://another.example');
+	expect(Object.keys(get(whiteboardPendingImports))).toEqual(['dm-user-1-user-2']);
+	clearAuthSession(getServerUrl());
+	expect([get(whiteboardSurfaces), get(whiteboardPendingImports)]).toEqual([{}, {}]);
 });
 
 test('and the names of rooms and of the people somebody has a private chat with', async () => {

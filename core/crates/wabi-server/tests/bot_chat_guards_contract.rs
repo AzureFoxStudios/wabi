@@ -135,7 +135,7 @@ async fn two_bots_and_a_new_key_do_not_stop_everybodys_messages() {
         let w = w.clone();
         tokio::spawn(async move { w.call(Method::POST, &path, &key, body).await })
     };
-    let kept = w.state.retention_policy_lock.lock().await;
+    let kept = w.state.retention_policy_lock.write().await;
     let post = send("/bot/send-message".into(), helper.key.clone(), json!({"channel_id": room, "content": "soup", "replyTo": call}));
     tokio::time::sleep(Duration::from_millis(300)).await;
     let thread = send(format!("/forum/{group}/threads"), writer.key.clone(), json!({"title": "t", "body": "b"}));
@@ -148,4 +148,32 @@ async fn two_bots_and_a_new_key_do_not_stop_everybodys_messages() {
     let (post, thread, renewed) = done.expect("the two bots and the new key wait for each other");
     assert_eq!((post.0, thread.0), (200, 200), "{} {}", post.1, thread.1);
     assert!(renewed.is_some());
+}
+
+/// A bot's post waits behind the other messages of its room, and staff do not: whoever
+/// stopped the bot meanwhile sees no post of it any more.
+#[tokio::test]
+async fn a_post_that_waited_is_refused_once_the_bot_was_stopped() {
+    use std::time::Duration;
+    let w = std::sync::Arc::new(world().await);
+    let room = w.room("Chat", ChannelKind::Text, &[w.owner, w.milo]).await;
+    let bot = w.bot("helper", &[&room]).await;
+    let list = w.state.get_blacklist().await.unwrap();
+    let soon = (chrono::Utc::now().timestamp() + 600) as u64;
+    for (until, why) in [(Some(soon), "timed out"), (None, "Banned")] {
+        let call = w.state.wdb.send_message(&room, w.milo, "@helper what now?", false, &[]).await.unwrap();
+        let held = wabi_server::channel_access::publication_gate(&w.state, &room).lock().await;
+        let (world, key, body) = (w.clone(), bot.key.clone(), json!({"channel_id": room, "content": "soup", "replyTo": call}));
+        let post = tokio::spawn(async move { world.call(Method::POST, "/bot/send-message", &key, body).await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!post.is_finished(), "the post was not held up");
+        list.restrict_channel_by_rule(&room, bot.id as i64, "enough", until).await.unwrap();
+        drop(held);
+        let (status, answer) = tokio::time::timeout(Duration::from_secs(5), post).await.expect("the post never ended").unwrap();
+        assert_eq!((status, bot_messages(&w, &room, &bot).await), (403, 0), "{answer}");
+        assert!(answer.to_string().contains(why), "{answer}");
+        let line = w.log(bot.id).await.pop().unwrap();
+        assert_eq!(line["event"], "post_refused", "{line}");
+        list.remove_channel_timeouts(bot.id as i64, &[room.clone()]).await.unwrap();
+    }
 }
